@@ -94,3 +94,7 @@ func TestRunModeSwitchRefusalsAreTyped(t *testing.T) {
 		t.Fatalf("invalid state: %+v", perr)
 	}
 }
+
+func (f *fakeRuns) SwitchAgent(_ context.Context, _ domain.RunID, _, _ domain.MemberID, _, _ string, admit func(func() error) error) error {
+	return admit(func() error { return nil })
+}

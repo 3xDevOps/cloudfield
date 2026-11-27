@@ -918,6 +918,9 @@ move, interactive sessions park as **Needs you**, a Background session fails, an
 | `Usage limit reached on <A>'s account; continuing on <B>'s account failed: <error>` | The move started and failed. The session fails. `start container: runtime: <path> in the container is inode <n>, not <login> in <B's home> ...` means the container would have signed in with another login than B's; the rest of the error says whether Docker or the container runtime left B's login out. |
 | `Usage limit reached on <A>'s account; the session is on <B>'s account and its session could not be restored: <error>` | The session moved, but the Enhanced session did not come back. Send a message to start fresh. |
 
+For a live session parked on the usage limit, open **Details** to switch
+accounts or hand the work to another Enhanced agent. See [Switch agents or accounts in a session](teams.md#switch-agents-or-accounts-in-a-session).
+
 A paused session, or one being closed or killed, is not moved. A move survives a
 server restart: the next start finishes it.
 

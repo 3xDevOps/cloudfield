@@ -722,6 +722,8 @@ export const api = {
     }),
   runACPItem: (runID: string, seq: number) =>
     call<{ item: SessionItem }>('run.acp.item', { run_id: runID, seq }).then((r) => r.item),
+  runAgentSwitch: (runID: string, account: string, agent: string, handoff: string, lease?: SessionLease) =>
+    call<{ run: Run }>('run.agent.switch', { run_id: runID, account_member_id: account, agent, handoff, ...lease }).then((r) => r.run),
   runModeSwitch: (runID: string, mode: 'tui' | 'acp', lease?: SessionLease) =>
     call<{ run: Run }>('run.mode.switch', { run_id: runID, mode, ...lease }).then((r) => r.run),
   runClose: (runID: string, outcome: 'merged' | 'abandoned') =>

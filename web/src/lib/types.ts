@@ -1031,6 +1031,7 @@ export interface RunControllerPayload {
 }
 /** `requested_account_member_id` is absent once the run is back on the account it asked for. */
 export interface RunAccountPayload {
+  harness?: string
   account_member_id: string
   previous_account_member_id: string
   requested_account_member_id?: string

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -191,7 +192,15 @@ func (f *fakeRuns) Interrupt(_ context.Context, run *domain.Run, actor domain.Me
 	return func() error { return nil }, nil
 }
 
-func (f *fakeRuns) ACPSetOption(_ context.Context, run domain.RunID, optionID string, value any) error {
+func (f *fakeRuns) ACPSetOption(ctx context.Context, run domain.RunID, optionID string, value any, admit func() error) error {
+	if err := admit(); err != nil {
+		return err
+	}
+	if f.optionPending != nil {
+		if err := f.optionPending(ctx); err != nil {
+			return err
+		}
+	}
 	return f.record(fmt.Sprintf("acp.set_option:%s:%s:%v", run, optionID, value))
 }
 
@@ -220,4 +229,57 @@ func (f *fakeRuns) ACPItem(run domain.RunID, seq int64) (acphost.Item, error) {
 		}
 	}
 	return acphost.Item{}, scheduler.ErrACPItemNotFound
+}
+
+func TestACPOptionWaitAllowsInputOnTheSameLease(t *testing.T) {
+	e, run := newACPEnv(t)
+	e.runs.acpStream = scheduler.ACPStream{Items: make(chan acphost.Item)}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	writer, ack, err := e.srv.Local(e.member.ID).ACP(ctx, protocol.ACPStreamRequest{RunID: string(run.ID), Write: true, ControlSessionID: "tab-option"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = writer.Close() }()
+	lease := protocol.ACPLease{ControlSessionID: "tab-option", ControlGeneration: ack.ControlGeneration}
+	pending, answered := make(chan struct{}), make(chan struct{})
+	e.runs.optionPending = func(ctx context.Context) error {
+		close(pending)
+		select {
+		case <-answered:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	call := func(method string, params any) *protocol.Error {
+		raw, err := json.Marshal(params)
+		if err != nil {
+			panic(err)
+		}
+		_, perr := e.srv.Local(e.member.ID).Call(ctx, method, raw)
+		return perr
+	}
+	done := make(chan *protocol.Error, 1)
+	go func() {
+		done <- call(protocol.MethodRunACPSetOption, protocol.RunACPSetOptionParams{
+			RunID: string(run.ID), OptionID: "mode", Value: json.RawMessage(`"plan"`), ACPLease: lease,
+		})
+	}()
+	select {
+	case <-pending:
+	case err := <-done:
+		t.Fatalf("option returned before the agent answered: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if perr := call(protocol.MethodRunInputAnswer, protocol.RunInputAnswerParams{
+		RunID: string(run.ID), RequestID: "permission", OptionID: "allow", ACPLease: lease,
+	}); perr != nil {
+		t.Fatalf("answer while setting the option: %v", perr)
+	}
+	close(answered)
+	if perr := <-done; perr != nil {
+		t.Fatalf("set option: %v", perr)
+	}
 }

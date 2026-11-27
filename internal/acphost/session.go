@@ -15,6 +15,7 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
+	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
@@ -190,7 +191,7 @@ type Session struct {
 	mu sync.Mutex
 	// Serialize option RPCs without holding mu, which inbound updates need
 	// before the SDK can finish the corresponding response.
-	optionMu   sync.Mutex
+	optionMu   ctxlock.Mutex
 	options    optionCatalog
 	proj       *projector
 	turn       int64

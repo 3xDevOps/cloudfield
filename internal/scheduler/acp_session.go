@@ -249,7 +249,7 @@ func (s *Scheduler) Interrupt(ctx context.Context, run *domain.Run, actor domain
 	return client.Interrupt(ctx)
 }
 
-func (s *Scheduler) ACPSetOption(ctx context.Context, run domain.RunID, optionID string, value any) error {
+func (s *Scheduler) ACPSetOption(ctx context.Context, run domain.RunID, optionID string, value any, admit func() error) error {
 	awake, err := s.holdAwakeNow(run)
 	if err != nil {
 		return err
@@ -258,14 +258,33 @@ func (s *Scheduler) ACPSetOption(ctx context.Context, run domain.RunID, optionID
 	if err = s.optionsAnswered(run); err != nil {
 		return err
 	}
-	sess, err := s.acp.live(ctx, run)
+	sess, err := s.acp.liveStarted(ctx, run)
 	if err != nil {
 		return err
 	}
 	isModel := optionID == sess.ModelOptionID()
 	effortID := sess.EffortOptionID()
-	if err = sess.SetOption(ctx, optionID, value); err != nil {
+	if err = sess.SetOptionAdmitted(ctx, optionID, value, admit); err != nil {
 		return err
+	}
+	s.mu.Lock()
+	entry := s.runs[run]
+	s.mu.Unlock()
+	if entry == nil {
+		return ErrACPNotRunning
+	}
+	if err := entry.lockLifecycle(ctx); err != nil {
+		return err
+	}
+	defer entry.lifecycleMu.Unlock()
+	if s.acp.session(run) != sess {
+		return ErrACPNotRunning
+	}
+	s.mu.Lock()
+	moving := entry.moving
+	s.mu.Unlock()
+	if moving {
+		return ErrACPNotRunning
 	}
 	if effortID != "" && optionID == effortID {
 		effort := sess.Effort()
@@ -317,8 +336,7 @@ func (s *Scheduler) ACPSetOption(ctx context.Context, run domain.RunID, optionID
 }
 
 // optionsAnswered refuses a session that is paused or whose VM is frozen:
-// its agent answers nothing, and the caller holds control admission until
-// its call returns. It goes before the live session, which a session paused
+// its agent answers nothing. It goes before the live session, which a session paused
 // across a server restart lacks until its resume.
 func (s *Scheduler) optionsAnswered(run domain.RunID) error {
 	s.mu.Lock()
@@ -385,7 +403,7 @@ func (s *Scheduler) ACPSetModelEffort(ctx context.Context, run *domain.Run, acto
 		if id == "" {
 			return "", "", fmt.Errorf("%w: %s", ErrNoSuchOption, option.name)
 		}
-		if err = s.ACPSetOption(ctx, run.ID, id, option.value); err != nil {
+		if err = s.ACPSetOption(ctx, run.ID, id, option.value, nil); err != nil {
 			return "", "", fmt.Errorf("set the session's %s: %w", option.name, err)
 		}
 		set = append(set, option.name+" "+option.now())

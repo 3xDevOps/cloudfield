@@ -77,6 +77,9 @@ type accountSwap struct {
 	FromLogin domain.LoginID  `json:"from_login,omitempty"`
 	To        domain.MemberID `json:"to"`
 	ToLogin   domain.LoginID  `json:"to_login,omitempty"`
+	Agent     string          `json:"agent,omitempty"`
+	Manual    bool            `json:"manual,omitempty"`
+	Sending   bool            `json:"sending,omitempty"`
 	// Container is the container created on To, empty until it exists.
 	Container string `json:"container,omitempty"`
 	// Continuation is the prompt the Enhanced session on To is still owed.
@@ -606,11 +609,11 @@ func (s *Scheduler) tryMove(ctx context.Context, entry *supervised, m accountMov
 	stop := func(cause string) (usageOutcome, string) {
 		return usageNoFallback, m.cannotContinue(fromName, cause)
 	}
-	if run.Fallback.Disabled {
+	if run.Fallback.Disabled && m.target.Member == "" {
 		return usageNoFallback, m.stopped(fromName) + "fallback is off for this session"
 	}
 	f := s.usageFallbackSeam()
-	if f == nil || f.Usage == nil {
+	if f == nil || (f.Usage == nil && m.target.Member == "") {
 		return stop("usage fallback is not configured on this server")
 	}
 	if run.HomeMemberID == "" {
@@ -639,7 +642,9 @@ func (s *Scheduler) tryMove(ctx context.Context, entry *supervised, m accountMov
 		}
 	}
 	var measured fallback.Measured
-	if m.revoked {
+	if m.target.Member != "" {
+		measured = fallback.Measured{m.target: fallback.Unknown}
+	} else if m.revoked {
 		measured, err = fallback.MeasureAway(ctx, s.cfg.Store, f.Usage, run.MemberID, from, run.Harness, run.Fallback)
 	} else {
 		var segments []*store.RunAccountSegment
@@ -656,6 +661,9 @@ func (s *Scheduler) tryMove(ctx context.Context, entry *supervised, m accountMov
 		s.mu.Unlock()
 		used := make([]domain.Account, 0, len(segments))
 		for _, segment := range segments {
+			if segment.Reason == store.RunAgentSwitchReason {
+				used = used[:0]
+			}
 			account := segment.Account()
 			if account == domain.AccountOf(run.HomeMember()) || slices.Contains(verified, account) {
 				used = append(used, account)
@@ -678,6 +686,8 @@ func (s *Scheduler) tryMove(ctx context.Context, entry *supervised, m accountMov
 		return stop(err.Error())
 	case to.Member == "" && excluded != nil:
 		return stop(excluded.Error())
+	case to.Member == "" && m.target.Member != "":
+		return stop("the selected account cannot run the selected agent in this session")
 	case to.Member == "" && m.revoked:
 		return usageNoFallback, m.stopped(fromName) + "no other account can run " + run.Harness
 	case to.Member == "":
@@ -725,6 +735,12 @@ func (s *Scheduler) chooseMove(ctx context.Context, entry *supervised, f *UsageF
 	if err != nil {
 		return nil, none, nil, fmt.Errorf("load the session: %w", err)
 	}
+	if m.actor != "" && run.MemberID != m.actor {
+		return nil, none, nil, errors.New("the session was handed off meanwhile")
+	}
+	if m.target == from && m.agent == "" {
+		return nil, none, nil, errors.New("the session already uses that agent and account")
+	}
 	if run.Account() != from {
 		return nil, none, nil, fmt.Errorf("the session moved to %s's account meanwhile", s.memberName(ctx, run.AccountMember()))
 	}
@@ -747,11 +763,12 @@ func (s *Scheduler) chooseMove(ctx context.Context, entry *supervised, f *UsageF
 		}
 		off = settings.Off
 	}
-	to, excluded := fallback.Select(ctx, s.cfg.Store, measured, run.MemberID, from, run.Harness, workspaces, run.Fallback, func(ctx context.Context, account domain.Account) (bool, error) {
-		// Moves between an account's logins, and onto an added login, need
-		// the checks a move between logins makes; until then a running
-		// session moves only between members' default logins.
-		if off.Covers(run.Harness, account.Member) || loginMove(from, account) {
+	agent := run.Harness
+	if m.agent != "" {
+		agent = m.agent
+	}
+	launchable := func(ctx context.Context, account domain.Account) (bool, error) {
+		if off.Covers(agent, account.Member) || m.target.Member == "" && loginMove(from, account) {
 			return false, nil
 		}
 		if home != run.MemberID {
@@ -766,7 +783,7 @@ func (s *Scheduler) chooseMove(ctx context.Context, entry *supervised, f *UsageF
 		// implies one, an Unknown one does not. A workspace variable the agent
 		// signs in with in this mode counts as one.
 		if account == domain.AccountOf(home) && measured[account] == fallback.Unknown && s.cfg.Homes != nil {
-			profile, _, profileErr := s.launchProfile(ctx, home, account.Member, run.Harness)
+			profile, _, profileErr := s.launchProfile(ctx, home, account.Member, agent)
 			if profileErr != nil {
 				return false, profileErr
 			}
@@ -780,33 +797,55 @@ func (s *Scheduler) chooseMove(ctx context.Context, entry *supervised, f *UsageF
 			if loginErr != nil {
 				return false, loginErr
 			}
-			if !signedIn {
+			if !signedIn && !(m.target.Member != "" && len(paths) == 0) {
 				// One the server cannot read is not counted; a workspace
 				// variable may still sign the agent in.
-				own, ownErr := s.cfg.Homes.OwnerLogin(account.Member, run.Harness)
+				own, ownErr := s.cfg.Homes.OwnerLogin(account.Member, agent)
 				if ownErr != nil {
-					slog.Warn("scheduler: cannot read the login the agent keeps outside its login file", "agent", run.Harness, "account", account, "error", ownErr)
+					slog.Warn("scheduler: cannot read the login the agent keeps outside its login file", "agent", agent, "account", account, "error", ownErr)
 				}
 				signedIn = own != nil
 			}
-			if !signedIn {
-				if byEnv, envErr := s.environmentSignsIn(ctx, run.WorkspaceID, run.Harness, profile, mode); envErr != nil || !byEnv {
+			if !signedIn && !(m.target.Member != "" && len(paths) == 0) {
+				if byEnv, envErr := s.environmentSignsIn(ctx, run.WorkspaceID, agent, profile, mode); envErr != nil || !byEnv {
 					return false, envErr
 				}
 			}
 		}
-		return s.FallbackLaunchable(ctx, home, from.Member, account, run.Harness, mode, run.Permission)
-	})
-	if to == from {
-		return run, none, excluded, nil
+		return s.FallbackLaunchable(ctx, home, from.Member, account, agent, mode, run.Permission)
 	}
-	perUse, err := s.LoginPerUse(ctx, home, to, run.Harness)
+	var to domain.Account
+	var excluded error
+	if m.target.Member == "" {
+		to, excluded = fallback.Select(ctx, s.cfg.Store, measured, run.MemberID, from, agent, workspaces, run.Fallback, launchable)
+		if to == from {
+			return run, none, excluded, nil
+		}
+	} else {
+		to = m.target
+		if _, err := fallback.ResolveLaunchAccountIn(ctx, s.cfg.Store, run.MemberID, string(to.Member), workspaces); err != nil {
+			return nil, none, nil, err
+		}
+		if err := s.ValidateLaunch(ctx, home, to.Member, agent, mode, "", ""); err != nil {
+			return nil, none, nil, err
+		}
+		if ok, err := launchable(ctx, to); !ok || err != nil {
+			return run, none, err, nil
+		}
+	}
+	perUse, err := s.LoginPerUse(ctx, home, to, agent)
 	if err != nil {
 		return nil, none, nil, err
 	}
-	swap := &accountSwap{From: from.Member, FromLogin: from.Login, To: to.Member, ToLogin: to.Login, perUse: perUse}
+	swap := &accountSwap{From: from.Member, FromLogin: from.Login, To: to.Member, ToLogin: to.Login, Agent: m.agent, perUse: perUse, Manual: m.target.Member != ""}
 	if run.ACP {
 		swap.Continuation = m.continuation(s.memberName(ctx, from.Member), s.memberName(ctx, to.Member))
+		if swap.Manual && (m.agent != "" || run.HarnessSessionID == "") {
+			swap.Continuation += "\n\nOriginal task:\n" + run.Task
+		}
+		if m.handoff != "" {
+			swap.Continuation += "\n\nHandoff notes:\n" + m.handoff
+		}
 	}
 	s.mu.Lock()
 	if entry.killRequested {
@@ -856,7 +895,12 @@ func (s *Scheduler) commitMove(ctx context.Context, entry *supervised, f *UsageF
 	if killed {
 		return 0, errors.New("the session is being killed")
 	}
-	seq, err := s.cfg.Store.SetRunAccount(ctx, run.ID, to, perUse, m.segment(), time.Now().UTC())
+	var seq int
+	if m.agent != "" {
+		seq, err = s.cfg.Store.SetRunAgent(ctx, run.ID, to, perUse, m.agent, time.Now().UTC())
+	} else {
+		seq, err = s.cfg.Store.SetRunAccount(ctx, run.ID, to, perUse, m.segment(), time.Now().UTC())
+	}
 	if err != nil {
 		return 0, fmt.Errorf("record the session's account: %w", err)
 	}
@@ -943,7 +987,18 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 	}
 	next := *run
 	next.AccountMemberID, next.AccountLogin = to.Member, to.Login
-	profile, _, err := s.launchProfile(ctx, home.ID, to.Member, run.Harness)
+	s.mu.Lock()
+	next.AccountLoginPerUse = entry.accountSwap.perUse
+	s.mu.Unlock()
+	if m.agent != "" {
+		next.Harness = m.agent
+		next.HarnessSessionID, next.Model, next.RefusedModel, next.ModelError, next.Effort = "", "", "", "", ""
+		s.mu.Lock()
+		entry.agentSessionID = ""
+		entry.verifiedLogins = nil
+		s.mu.Unlock()
+	}
+	profile, _, err := s.launchProfile(ctx, home.ID, to.Member, next.Harness)
 	if err != nil {
 		return failed(err)
 	}
@@ -988,7 +1043,7 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 	}
 	killed, cid := entry.killRequested, entry.containerID
 	s.mu.Unlock()
-	s.publishAccount(ctx, run.ID, from.Member)
+	s.publishAccount(ctx, run.ID, from.Member, m.agent)
 	s.startSupervision(entry)
 	if err := s.reopenDevelopment(ctx, run.ID); err != nil {
 		slog.Warn("scheduler: reopen the run's terminals", "run", run.ID, "error", err)
@@ -1048,14 +1103,14 @@ func (s *Scheduler) clearAccountSwap(entry *supervised, swap *accountSwap) {
 	}
 }
 
-func (s *Scheduler) publishAccount(ctx context.Context, id domain.RunID, from domain.MemberID) {
+func (s *Scheduler) publishAccount(ctx context.Context, id domain.RunID, from domain.MemberID, agent string) {
 	run, err := s.cfg.Store.GetRun(ctx, id)
 	if err != nil {
 		slog.Warn("scheduler: publish the run's account", "run", id, "error", err)
 		return
 	}
 	s.publish(ctx, events.Event{WorkspaceID: run.WorkspaceID, RunID: id, Payload: events.RunAccountPayload{
-		Account: run.AccountMember(), Previous: from, Requested: run.RequestedAccountMemberID,
+		Agent: agent, Account: run.AccountMember(), Previous: from, Requested: run.RequestedAccountMemberID,
 	}})
 }
 

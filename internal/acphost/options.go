@@ -301,8 +301,21 @@ func (s *Session) projectLocked(it Item) {
 // SetOption sets an advertised option, using the legacy API only for selectors
 // synthesized from the agent's models or modes.
 func (s *Session) SetOption(ctx context.Context, configID string, value any) error {
-	s.optionMu.Lock()
+	return s.SetOptionAdmitted(ctx, configID, value, nil)
+}
+
+// SetOptionAdmitted checks admission when this change reaches the front of the
+// option queue. The agent can ask for input while its answer is outstanding.
+func (s *Session) SetOptionAdmitted(ctx context.Context, configID string, value any, admit func() error) error {
+	if err := s.optionMu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer s.optionMu.Unlock()
+	if admit != nil {
+		if err := admit(); err != nil {
+			return err
+		}
+	}
 	s.mu.Lock()
 	category, err := s.options.selection(configID, value)
 	nativeRevision := s.options.nativeRevision

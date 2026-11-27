@@ -962,7 +962,7 @@ func TestACPCallsInsideControlAdmissionDoNotWaitForASleep(t *testing.T) {
 	if err := e.sched.ACPCancel(t.Context(), run.ID); !errors.Is(err, errFallingAsleep) {
 		t.Fatalf("Cancel while falling asleep = %v, want errFallingAsleep", err)
 	}
-	if err := e.sched.ACPSetOption(t.Context(), run.ID, "model", "other"); !errors.Is(err, errFallingAsleep) {
+	if err := e.sched.ACPSetOption(t.Context(), run.ID, "model", "other", nil); !errors.Is(err, errFallingAsleep) {
 		t.Fatalf("SetOption while falling asleep = %v, want errFallingAsleep", err)
 	}
 	e.sched.mu.Lock()

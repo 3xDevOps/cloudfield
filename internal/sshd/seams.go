@@ -162,7 +162,7 @@ type RunController interface {
 	// scheduler.ErrNoInterrupt for an agent that takes none from outside
 	// its terminal. stopped waits for the agent's answer.
 	Interrupt(ctx context.Context, run *domain.Run, actor domain.MemberID) (stopped func() error, err error)
-	ACPSetOption(ctx context.Context, run domain.RunID, optionID string, value any) error
+	ACPSetOption(ctx context.Context, run domain.RunID, optionID string, value any, admit func() error) error
 	// ACPSetModelEffort sets an enhanced run's model, then its effort, by
 	// value, and returns the two as the agent then reports them; an empty
 	// one is left as it is. What it set is recorded on the timeline with
@@ -178,6 +178,7 @@ type RunController interface {
 	// mode: Aether could not wake it when mail arrives.
 	WakeRefusal(agent string, mode domain.LaunchMode) error
 	SwitchMode(ctx context.Context, run domain.RunID, actor domain.MemberID, mode domain.LaunchMode, admit func(begin func() error) error) error
+	SwitchAgent(ctx context.Context, run domain.RunID, owner, target domain.MemberID, agent, handoff string, admit func(func() error) error) error
 	Switching(run domain.RunID) domain.LaunchMode
 	CloseRun(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus) error
 	Relaunch(ctx context.Context, run domain.RunID, actor domain.MemberID) (*domain.Run, error)

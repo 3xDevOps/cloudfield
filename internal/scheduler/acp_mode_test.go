@@ -203,7 +203,7 @@ func TestEnhancedRunReportsTheModelItKeepsAfterARefusal(t *testing.T) {
 			strings.HasPrefix(stored.ModelError, `The agent refused "opus", so the session runs on "sonnet": `)
 	})
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
-	if err = e.sched.ACPSetOption(t.Context(), run.ID, e.sched.acp.session(run.ID).ModelOptionID(), "sonnet"); err != nil {
+	if err = e.sched.ACPSetOption(t.Context(), run.ID, e.sched.acp.session(run.ID).ModelOptionID(), "sonnet", nil); err != nil {
 		t.Fatal(err)
 	}
 	if stored, err := e.cfg.Store.GetRun(t.Context(), run.ID); err != nil || stored.Model != "sonnet" || stored.RefusedModel != "" || stored.ModelError != "" {
@@ -220,14 +220,14 @@ func TestComposerModelChoiceIsRecorded(t *testing.T) {
 	}
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	sub := e.subscribe(t)
-	if err = e.sched.ACPSetOption(t.Context(), run.ID, "mode", "plan"); err != nil {
+	if err = e.sched.ACPSetOption(t.Context(), run.ID, "mode", "plan", nil); err != nil {
 		t.Fatal(err)
 	}
 	row, err := e.db.GetRun(t.Context(), run.ID)
 	if err != nil || row.Model != "" {
 		t.Fatalf("after a mode change the session's model is %q (%v), want none", row.Model, err)
 	}
-	if err = e.sched.ACPSetOption(t.Context(), run.ID, "model", "opus"); err != nil {
+	if err = e.sched.ACPSetOption(t.Context(), run.ID, "model", "opus", nil); err != nil {
 		t.Fatal(err)
 	}
 	if row, err = e.db.GetRun(t.Context(), run.ID); err != nil || row.Model != "opus" {
@@ -332,7 +332,7 @@ func TestComposerEffortChoiceIsRecorded(t *testing.T) {
 	}
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	sub := e.subscribe(t)
-	if err = e.sched.ACPSetOption(t.Context(), run.ID, "mode", "plan"); err != nil {
+	if err = e.sched.ACPSetOption(t.Context(), run.ID, "mode", "plan", nil); err != nil {
 		t.Fatal(err)
 	}
 	row, err := e.db.GetRun(t.Context(), run.ID)
@@ -342,7 +342,7 @@ func TestComposerEffortChoiceIsRecorded(t *testing.T) {
 	// The adapter's "default" is the agent's own level, which a run records
 	// as no effort.
 	for _, pick := range []struct{ value, want string }{{"medium", "medium"}, {"default", ""}} {
-		if err = e.sched.ACPSetOption(t.Context(), run.ID, "effort", pick.value); err != nil {
+		if err = e.sched.ACPSetOption(t.Context(), run.ID, "effort", pick.value, nil); err != nil {
 			t.Fatal(err)
 		}
 		if row, err = e.db.GetRun(t.Context(), run.ID); err != nil || row.Effort != pick.want {
@@ -483,7 +483,7 @@ func TestAnOptionOfAPausedOrFrozenSessionIsRefusedUnasked(t *testing.T) {
 	if err = e.sched.Pause(t.Context(), run.ID, e.member.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err = e.sched.ACPSetOption(t.Context(), run.ID, "effort", "low"); !errors.Is(err, ErrInvalidTransition) || !strings.Contains(err.Error(), "cloudfield resume "+string(run.ID)) {
+	if err = e.sched.ACPSetOption(t.Context(), run.ID, "effort", "low", nil); !errors.Is(err, ErrInvalidTransition) || !strings.Contains(err.Error(), "cloudfield resume "+string(run.ID)) {
 		t.Fatalf("an effort for a paused session = %v, want it refused naming cloudfield resume", err)
 	}
 	if model, effort := exec.wire.setOption(t, "model"), exec.wire.setOption(t, "effort"); len(model)+len(effort) != 0 {

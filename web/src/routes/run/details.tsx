@@ -21,6 +21,7 @@ import { stateTone } from '@/lib/status'
 import type { RoomMessage } from '@/lib/types'
 import { modeLabel } from '@/routes/run/agent-name'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
+import { AgentSwitch } from '@/routes/run/agent-switch'
 import { ChildRuns } from '@/routes/run/child-runs'
 import { RetryRead } from '@/routes/run/retry-read'
 import { usePrimaryAction, type RunNavigation } from '@/routes/run/header'
@@ -198,7 +199,12 @@ function Facts({ run, agent, agentName, inset }: { run: RunRecord; agent: AgentT
       <dl className="text-ui-sm">
         <Row label="Owner"><Person id={run.member_id} /></Row>
         {run.account_member_id && run.account_member_id !== run.member_id && <Row label="Agent account"><Person id={run.account_member_id} /></Row>}
-        <Row label="Agent">{agentName} · {modeLabel[run.mode] ?? run.mode}</Row>
+        <Row label="Agent">
+          <div className="flex flex-wrap items-center gap-x-2">
+            <span>{agentName} · {modeLabel[run.mode] ?? run.mode}</span>
+            <AgentSwitch run={run} terminal={agent} />
+          </div>
+        </Row>
         <Row label="Branch">
           <Button variant="quiet" size="sm" hint="Copy branch name" aria-label={`Copy branch ${run.branch}`} className="max-w-full" onClick={(event) => void copyText(run.branch, event.currentTarget)}>
             <span className="min-w-0 truncate font-code">{run.branch}</span>

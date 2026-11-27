@@ -1019,6 +1019,7 @@ call is refused with `-32602`, and with a lease another session holds with
 | `run.mode.switch` | `{run_id, mode, control_session_id, control_generation}`; `mode` is `tui` (Standard) or `acp` (Enhanced); the lease may be omitted while nobody holds the session's control | `{run: {...}}` once the switch is done; see [Switching a running agent](enhanced-sessions.md#switching-a-running-agent) |
 | `run.interrupt` | `{run_id}`; **Steer**, no lease | `{}`; a session with no turn running answers the same |
 | `run.option.set` | `{run_id, model, effort}`, at least one of `model` and `effort`; **Steer**, no lease | `{model, effort}` as the agent reports them afterwards; each is recorded as by `run.acp.set_option` |
+| `run.agent.switch` | `{run_id, account_member_id, agent, handoff, control_session_id, control_generation}`. Only the session owner can switch. The lease may be omitted while nobody holds control | `{run: {...}}` once the sandbox is replaced. Enhanced sessions can switch agents and accept optional handoff notes. Standard sessions can switch accounts. See [Switch agents or accounts in a session](teams.md#switch-agents-or-accounts-in-a-session) |
 
 Use the option IDs and values from the session's `config_options` snapshot,
 including selectors synthesized from an agent's separate `models` or `modes`.

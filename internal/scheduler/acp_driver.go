@@ -136,18 +136,39 @@ func (d *acpDriver) continuationOwed(entry *supervised) bool {
 	return entry.accountSwap != nil && entry.accountSwap.Continuation != ""
 }
 
+func (d *acpDriver) continuationMode(entry *supervised) acpOpen {
+	d.s.mu.Lock()
+	defer d.s.mu.Unlock()
+	if entry.accountSwap != nil && entry.accountSwap.Agent != "" {
+		return openHandoff
+	}
+	return openContinue
+}
+
 func (d *acpDriver) sendContinuation(entry *supervised) {
 	d.s.mu.Lock()
 	swap := entry.accountSwap
-	d.s.mu.Unlock()
-	if swap == nil || swap.Continuation == "" {
+	if swap == nil || swap.Continuation == "" || swap.Sending {
+		d.s.mu.Unlock()
 		return
 	}
+	if swap.Manual {
+		swap.Sending = true
+		if err := d.s.writeSidecar(entry.sidecar()); err != nil {
+			swap.Sending = false
+			d.s.mu.Unlock()
+			d.notice(entry.runID, "error", "Handoff message was not sent", err.Error())
+			return
+		}
+	}
+	d.s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), acpConnectTimeout)
 	defer cancel()
 	sess, err := d.live(ctx, entry.runID)
 	if err == nil {
-		_, err = sess.Prompt(ctx, []acp.ContentBlock{acp.TextBlock(swap.Continuation)}, false, nil)
+		instructions, settle := d.claimInstructions(entry.runID, sess)
+		_, err = sess.Prompt(ctx, []acp.ContentBlock{acp.TextBlock(withInstructions(swap.Continuation, instructions))}, false, nil)
+		settle(err)
 	}
 	d.s.clearAccountSwap(entry, swap)
 	switch {
@@ -190,7 +211,7 @@ func (d *acpDriver) Resume(ctx context.Context, entry *supervised, att runtime.A
 		d.connect(ctx, entry, openRestore)
 		return nil
 	}
-	d.connect(ctx, entry, openContinue)
+	d.connect(ctx, entry, d.continuationMode(entry))
 	d.sendContinuation(entry)
 	return nil
 }
@@ -418,6 +439,7 @@ const (
 	// openContinue restores the session in a container that replaced the
 	// run's, on another account; the move sends it its continuation.
 	openContinue
+	openHandoff
 	// openWake takes up the session in a container a sleep stopped or
 	// saved, and fails rather than start a conversation the member did not
 	// have.
@@ -512,7 +534,7 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 	// A restart during a launch's open leaves no session to restore: the
 	// run's first one is still owed, with its mode, model, effort and task,
 	// whatever a keeper of the unfinished open holds.
-	fresh := how == openNew || how == openRestore && run.HarnessSessionID == "" && cachedSession == ""
+	fresh := how == openNew || how == openRestore && run.HarnessSessionID == "" && cachedSession == "" || how == openHandoff && run.HarnessSessionID == ""
 	sessionID, mode := "", profile.ACPMode
 	if !fresh {
 		sessionID = run.HarnessSessionID
@@ -588,8 +610,14 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 	}
 	runID := entry.runID
 	prompt, systemPrompt := task, instructions
+	if how == openHandoff {
+		prompt = ""
+	}
 	if !profile.ACPSystemPrompt {
-		prompt, systemPrompt = withInstructions(task, instructions), ""
+		systemPrompt = ""
+		if how != openHandoff {
+			prompt = withInstructions(prompt, instructions)
+		}
 	}
 	var mcp []acp.McpServer
 	if coordDir != "" {
@@ -611,7 +639,7 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 		Cwd:            d.s.cfg.WorktreeMount,
 		MCPServers:     mcp,
 		SessionID:      sessionID,
-		RequireRestore: how == openSwitch || how == openContinue || how == openWake,
+		RequireRestore: how == openSwitch || how == openContinue || how == openWake || how == openHandoff,
 		Logger:         slog.Default().With("run", runID),
 		AutoAllow:      oneShot,
 		SystemPrompt:   systemPrompt,
@@ -758,7 +786,7 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 	r.session = sess
 	// A session that started anew, here or after a failed restore, or
 	// refused its prompts so far has not had them yet.
-	if task == "" && systemPrompt == "" && (fresh || !acphost.Answered(sess.Log())) {
+	if systemPrompt == "" && (how == openHandoff || (task == "" && (fresh || !acphost.Answered(sess.Log())))) {
 		r.instructions = instructions
 	}
 	if !oneShot {
@@ -789,7 +817,7 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 		d.endOneShot(entry, false, agentstatus.Report{State: agentstatus.Idle, Reason: "model not set: " + modelErr.Error()})
 	case oneShot && effortErr != nil:
 		d.endOneShot(entry, false, agentstatus.Report{State: agentstatus.Idle, Reason: "effort not set: " + effortErr.Error()})
-	case how == openContinue:
+	case how == openContinue || how == openHandoff:
 	case oneShot && adopt != nil && sess.State().TurnInFlight:
 		// The adopted turn runs on; its end ends the run.
 	case oneShot:

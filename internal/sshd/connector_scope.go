@@ -93,6 +93,7 @@ var connectorMethodScopes = map[string][]string{
 	protocol.MethodRunClose:          scopeControl,
 	protocol.MethodRunPRCreate:       scopeControl,
 	protocol.MethodRunPRMerge:        scopeControl,
+	protocol.MethodRunAgentSwitch:    scopeControl,
 	protocol.MethodRunModeSwitch:     scopeControl,
 	protocol.MethodRunHandoff:        scopeControl,
 }

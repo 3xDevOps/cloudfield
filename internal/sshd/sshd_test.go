@@ -389,6 +389,7 @@ type fakeRuns struct {
 	unswitchable   map[string]bool
 	switchErr      error
 	acpStream      scheduler.ACPStream
+	optionPending  func(context.Context) error
 	acpPending     map[domain.RunID][]acphost.Request
 	sudo           map[domain.RunID][]domain.RunInputRequest
 	readImage      func(context.Context, domain.RunID, string) ([]byte, string, error)

@@ -3014,6 +3014,11 @@ and editing the list never drops it; changed from automatic, the list adds
 it last, ticked. An account the changed list did not hold, such as one
 shared since, joins it unticked.
 
+A live interactive session's **Details** shows **Switch account** in Standard
+or **Switch agent or account** in Enhanced to its owner. The dialog reads the
+available accounts and agents, then sends the selection with the current
+control lease when held. Enhanced sessions also accept handoff notes.
+
 The launch form does not ask which workspace to launch into: it takes
 `activeWorkspace` and says where the session will land, naming the workspace and its
 base branch. The switcher is the picker, so a second one inside the dialog

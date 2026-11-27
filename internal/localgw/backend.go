@@ -473,6 +473,8 @@ var noReplay = map[string]bool{
 	protocol.MethodRunResume:       true,
 	protocol.MethodRunRelaunch:     true,
 	protocol.MethodRunHandoff:      true,
+	protocol.MethodRunAgentSwitch:  true,
+	protocol.MethodRunACPSetOption: true,
 	protocol.MethodRunModeSwitch:   true,
 	protocol.MethodRunInputAnswer:  true,
 	protocol.MethodRunInputRespond: true,

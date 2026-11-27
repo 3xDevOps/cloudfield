@@ -15,8 +15,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
-// acpOptionTimeout bounds a config option change, which waits for the
-// agent's answer while the run's admission lock is held.
+// acpOptionTimeout bounds a config option change and its wait for the agent.
 const acpOptionTimeout = 15 * time.Second
 
 func init() {
@@ -87,11 +86,15 @@ func (s *Server) runACPSetOption(ctx context.Context, member domain.MemberID, ra
 	if err := s.cfg.Runs.WakeRun(ctx, run, member); err != nil {
 		return nil, rpcError(err)
 	}
-	return struct{}{}, s.admitACP(ctx, member, run, p.ACPLease, func() error {
-		optionCtx, cancel := context.WithTimeout(ctx, acpOptionTimeout)
-		defer cancel()
-		return s.cfg.Runs.ACPSetOption(optionCtx, run, p.OptionID, value)
+	optionCtx, cancel := context.WithTimeout(ctx, acpOptionTimeout)
+	defer cancel()
+	err := s.cfg.Runs.ACPSetOption(optionCtx, run, p.OptionID, value, func() error {
+		if perr := s.admitACP(optionCtx, member, run, p.ACPLease, func() error { return nil }); perr != nil {
+			return perr
+		}
+		return nil
 	})
+	return struct{}{}, acpError(err)
 }
 
 func (s *Server) runACPHistory(ctx context.Context, _ domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {

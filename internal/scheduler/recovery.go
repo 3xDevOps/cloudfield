@@ -1466,10 +1466,13 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 	if swap := sc.AccountSwap; swap != nil {
 		switch {
 		case sc.ContainerID == swap.Container:
-			if swap.Continuation == "" {
+			if swap.Sending {
+				s.acp.switchNotice(r.ID, "warning", "Session switched", "The handoff message may not have been delivered.")
+			}
+			if swap.Continuation == "" || swap.Sending {
 				s.dropAccountSwap(r.ID, &sc)
 			}
-		case r.Account() == swap.to():
+		case r.Account() == swap.to() && (swap.Agent == "" || r.Harness == swap.Agent):
 			s.didNotSurvive(ctx, r, runtime.ID(sc.ContainerID))
 			return
 		default:

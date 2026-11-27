@@ -126,7 +126,7 @@ export interface RunsSlice {
   applyRunEffort: (runID: string, effort: string) => void
   applyRunProtected: (runID: string, isProtected: boolean) => void
   applyRunController: (runID: string, memberID: string, lastMemberID?: string) => void
-  applyRunAccount: (runID: string, accountID: string, requestedID?: string) => void
+  applyRunAccount: (runID: string, accountID: string, requestedID?: string, harness?: string) => void
   applyRunArchived: (
     runID: string,
     archivedAt: string | null,
@@ -318,14 +318,19 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
         },
       }
     }),
-  applyRunAccount: (runID, accountID, requestedID) =>
+  applyRunAccount: (runID, accountID, requestedID, harness) =>
     set((s) => {
       const current = s.runs[runID]
       if (!current) return {}
       return {
         runs: {
           ...s.runs,
-          [runID]: { ...current, account_member_id: accountID, requested_account_member_id: requestedID },
+          [runID]: {
+            ...current, account_member_id: accountID, requested_account_member_id: requestedID,
+            ...(harness && harness !== current.harness
+              ? { harness, harness_session_id: undefined, model: undefined, effort: undefined, refused_model: undefined, model_error: undefined }
+              : {}),
+          },
         },
       }
     }),

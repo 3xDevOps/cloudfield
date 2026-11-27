@@ -24,6 +24,7 @@ const TypeRunAccount Type = "run.account"
 // the account the run first asked for, empty when it is Account; the run
 // snapshot carries the same fields.
 type RunAccountPayload struct {
+	Agent     string          `json:"harness,omitempty"`
 	Account   domain.MemberID `json:"account_member_id"`
 	Previous  domain.MemberID `json:"previous_account_member_id"`
 	Requested domain.MemberID `json:"requested_account_member_id,omitempty"`

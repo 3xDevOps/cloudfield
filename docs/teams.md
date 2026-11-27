@@ -708,6 +708,20 @@ lists exactly what is shared.
   fails with `runtime: docker engine API "1.44" cannot mount a path beneath a
   member home; that needs API 1.45 (Docker Engine 26.0) or newer`.
 
+### Switch agents or accounts in a session
+
+In a live interactive session you own, open **Details** and select **Switch
+account** in Standard or **Switch agent or account** in Enhanced. Choose
+your account or one a teammate shares with you. In Enhanced, choose an
+available agent. The session keeps its ID, checkout, and branch. The sandbox
+restarts, which ends running processes, including terminals.
+
+An account switch resumes the current agent's conversation if that agent
+supports resuming in the session's mode. To choose a different agent, use
+Enhanced mode. The new agent starts a conversation with the original task and
+any handoff notes you enter. Earlier messages stay in Chat. The new agent
+uses its default model and effort.
+
 ### Usage fallback
 
 When a `claude` or `codex` launch's account has used 95% or more of its

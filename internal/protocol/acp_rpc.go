@@ -21,7 +21,8 @@ const (
 	// MethodRunModeSwitch moves a live run between Standard (tui) and
 	// Enhanced (acp). It needs Steer and, while anyone holds the run's
 	// control, that lease.
-	MethodRunModeSwitch = "run.mode.switch"
+	MethodRunModeSwitch  = "run.mode.switch"
+	MethodRunAgentSwitch = "run.agent.switch"
 	// The data.reason of the CodeInvalidState run.mode.switch returns for an
 	// agent that cannot switch, a run whose agent has not reported its
 	// session yet, and a switch to Enhanced without the agent's ACP server.
@@ -45,6 +46,14 @@ const (
 type RunModeSwitchParams struct {
 	RunID string `json:"run_id"`
 	Mode  string `json:"mode"`
+	ACPLease
+}
+
+type RunAgentSwitchParams struct {
+	RunID   string `json:"run_id"`
+	Account string `json:"account_member_id"`
+	Agent   string `json:"agent"`
+	Handoff string `json:"handoff,omitempty"`
 	ACPLease
 }
 

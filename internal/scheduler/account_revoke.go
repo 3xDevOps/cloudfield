@@ -28,7 +28,13 @@ const revokedSegment = "share revoked"
 
 // accountMove is why a run leaves the account it is on: the account's usage
 // ran out, or its owner revoked the share the run uses it by.
-type accountMove struct{ revoked bool }
+type accountMove struct {
+	revoked bool
+	target  domain.Account
+	actor   domain.MemberID
+	agent   string
+	handoff string
+}
 
 var (
 	usageMove  = accountMove{}
@@ -36,6 +42,9 @@ var (
 )
 
 func (m accountMove) segment() string {
+	if m.target.Member != "" {
+		return store.RunAccountSwitchReason
+	}
 	if m.revoked {
 		return revokedSegment
 	}
@@ -44,6 +53,9 @@ func (m accountMove) segment() string {
 
 // because says why the run left from's account.
 func (m accountMove) because(from string) string {
+	if m.target.Member != "" {
+		return "the session owner requested the switch"
+	}
 	if m.revoked {
 		return from + " revoked access to their account"
 	}
@@ -53,6 +65,9 @@ func (m accountMove) because(from string) string {
 // stopped starts the reason of a run that did not leave from's account, or
 // whose move off it failed.
 func (m accountMove) stopped(from string) string {
+	if m.target.Member != "" {
+		return "Switch agent or account: "
+	}
 	if m.revoked {
 		return revokedReason + m.because(from) + "; "
 	}
@@ -64,6 +79,9 @@ func (m accountMove) cannotContinue(from, cause string) string {
 }
 
 func (m accountMove) continuation(from, to string) string {
+	if m.target.Member != "" {
+		return "The session owner changed the agent or account. Continue the task from the current checkout."
+	}
 	return fmt.Sprintf("Your previous turn stopped because %s. The session continues on %s's account. Continue the task where you stopped.", m.because(from), to)
 }
 
