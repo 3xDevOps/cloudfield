@@ -584,3 +584,75 @@ func TestTheDispatcherStartsAWaitingLaunchAndEndsWithItsContext(t *testing.T) {
 		t.Fatal("the dispatcher did not end with its context")
 	}
 }
+
+// scriptedConnectors answers GetConnector from a script, one entry a call
+// and the last one from then on.
+type scriptedConnectors struct {
+	store.Store
+	store.ConnectorStore
+	answers []func() (*store.Connector, error)
+	calls   int
+}
+
+func (s *scriptedConnectors) GetConnector(context.Context, string) (*store.Connector, error) {
+	answer := s.answers[min(s.calls, len(s.answers)-1)]
+	s.calls++
+	return answer()
+}
+
+func (e waitEnv) connectorLaunch(connectors *scriptedConnectors) *domain.LaunchIntent {
+	e.t.Helper()
+	in, _, err := e.db.CreateLaunchIntent(e.t.Context(), &domain.LaunchIntent{
+		MemberID: e.member.ID, WorkspaceID: e.ws.ID, Method: protocol.MethodRunLaunch,
+		Params: []byte(fmt.Sprintf(`{"workspace_id":%q,"harness":"claude","task":"from a connector"}`, e.ws.ID)),
+		Via:    "ChatGPT", Connector: "con-1", Refusal: errTestNoRoom.Error(),
+	}, maxWaitingLaunches, maxDailyWaiting)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	connectors.Store, connectors.ConnectorStore = e.srv.cfg.Store, e.db
+	e.srv.cfg.Store = connectors
+	e.setRoom(true)
+	return in
+}
+
+// A connector removed after a try's first check and before the try holds
+// the admission lock stops the launch: the check is made again there.
+func TestAConnectorRevokedWhileATryWaitsForAdmissionStopsTheLaunch(t *testing.T) {
+	e := newWaitEnv(t)
+	admitted := func() (*store.Connector, error) {
+		return &store.Connector{ID: "con-1", Member: e.member.ID, ClientName: "ChatGPT", Scopes: []string{ConnectorScopeRead, ConnectorScopeWrite},
+			RefreshExpiresAt: time.Now().Add(48 * time.Hour)}, nil
+	}
+	removed := func() (*store.Connector, error) { return nil, fmt.Errorf("%w: connector con-1", store.ErrNotFound) }
+	connectors := &scriptedConnectors{answers: []func() (*store.Connector, error){admitted, removed}}
+	in := e.connectorLaunch(connectors)
+	tried := e.launches()
+	e.srv.startWaitingLaunches(t.Context(), time.Now().Add(launchRetryEvery))
+	got := e.intent(string(in.ID))
+	if connectors.calls != 2 || got.State != domain.IntentRefused || !strings.Contains(got.Refusal, "is no longer admitted") || e.launches() != tried {
+		t.Fatalf("after %d connector reads: %+v, %d launches; want the launch refused at the second read and never launched", connectors.calls, got, e.launches()-tried)
+	}
+}
+
+// A connector that cannot be read is neither admitted nor refused: the
+// launch waits and is tried again, and the fifth such try in a row ends it.
+func TestAConnectorThatCannotBeReadLeavesTheLaunchWaiting(t *testing.T) {
+	e := newWaitEnv(t)
+	unread := func() (*store.Connector, error) {
+		return nil, fmt.Errorf("store: connector: %w", errors.New("disk I/O error"))
+	}
+	connectors := &scriptedConnectors{answers: []func() (*store.Connector, error){unread}}
+	in := e.connectorLaunch(connectors)
+	tried := e.launches()
+	for try := 1; try < maxLaunchFailures; try++ {
+		e.srv.startWaitingLaunches(t.Context(), time.Now().Add(time.Duration(try)*launchRetryEvery))
+		if got := e.intent(string(in.ID)); got.State != domain.IntentWaiting || got.Failures != try || !strings.Contains(got.Refusal, "could not be checked") {
+			t.Fatalf("after %d unreadable tries = %+v, want it waiting with %d failures", try, got, try)
+		}
+	}
+	e.srv.startWaitingLaunches(t.Context(), time.Now().Add(maxLaunchFailures*launchRetryEvery))
+	if got := e.intent(string(in.ID)); got.State != domain.IntentRefused || e.launches() != tried {
+		t.Fatalf("after %d unreadable tries = %+v, %d launches; want it refused and never launched", maxLaunchFailures, got, e.launches()-tried)
+	}
+}

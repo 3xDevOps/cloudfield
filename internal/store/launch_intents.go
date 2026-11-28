@@ -246,10 +246,9 @@ func (d *DB) RecoverLaunchIntents(ctx context.Context) error {
 	}
 	// A server stopped after a start and before its key's receipt named the
 	// session: the receipt must, before the started intent is deleted.
-	if _, err := d.db.ExecContext(ctx, `UPDATE run_launch_receipts SET run_id = (
-			SELECT i.id FROM launch_intents i WHERE i.member_id = run_launch_receipts.member_id AND i.idempotency_key = run_launch_receipts.idempotency_key AND i.state = 'started')
-		WHERE run_id = '' AND idempotency_key <> '' AND EXISTS (
-			SELECT 1 FROM launch_intents i WHERE i.member_id = run_launch_receipts.member_id AND i.idempotency_key = run_launch_receipts.idempotency_key AND i.state = 'started')`); err != nil {
+	if _, err := d.db.ExecContext(ctx, `UPDATE run_launch_receipts SET run_id = i.id FROM launch_intents i
+		WHERE i.state = 'started' AND i.idempotency_key <> '' AND run_launch_receipts.member_id = i.member_id
+			AND run_launch_receipts.idempotency_key = i.idempotency_key AND run_launch_receipts.run_id = ''`); err != nil {
 		return fmt.Errorf("store: recover launch intents: bind receipts: %w", err)
 	}
 	return nil
