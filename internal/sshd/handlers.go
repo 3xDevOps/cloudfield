@@ -400,6 +400,14 @@ func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, 
 	}
 	unlockAuthorization := sync.OnceFunc(s.authorizationMu.Unlock)
 	defer unlockAuthorization()
+	if attempt != nil {
+		switch err = attempt.recheck(ctx); {
+		case errors.Is(err, errUnverified):
+			return nil, &protocol.Error{Code: protocol.CodeInternal, Message: err.Error()}
+		case err != nil:
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: err.Error()}
+		}
+	}
 	admission, perr := authorize()
 	if perr != nil {
 		return nil, perr
@@ -868,6 +876,22 @@ func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params 
 	}
 	if derr := checkLaunchIn(recipientActor, runWorkspaces(run)); derr != nil {
 		return nil, invalidParams(fmt.Sprintf("cannot hand off to %s: they have no access to every workspace of this session", recipient.DisplayName))
+	}
+	// A session on a login that is off for shares goes only to its owner.
+	if to != run.AccountMember() {
+		logins, lerr := s.cfg.Store.ListAgentLogins(ctx, run.AccountMember(), run.Harness)
+		if lerr != nil {
+			return nil, rpcError(lerr)
+		}
+		id := run.AccountLogin
+		if id == "" {
+			id = domain.DefaultLogin
+		}
+		for _, l := range logins {
+			if l.ID == id && !l.Shared {
+				return nil, invalidParams(fmt.Sprintf("cannot hand off to %s: the session is on a login its owner keeps out of shares", recipient.DisplayName))
+			}
+		}
 	}
 	from := run.MemberID
 	outbox, ok := s.cfg.Store.(store.HandoffOutboxStore)

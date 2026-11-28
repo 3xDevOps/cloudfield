@@ -192,6 +192,10 @@ type Server struct {
 	noticesErr atomic.Pointer[string]
 	// configErr is the same for reading the options file's edge-url.
 	configErr atomic.Pointer[string]
+	// connectorNoticesErr is the last error reading the edge's stored
+	// notices for connectors, empty after a read that succeeded, so each
+	// is logged once.
+	connectorNoticesErr atomic.Pointer[string]
 	// tailnetDashboardURL and tailnetDashboardErr are what server.info
 	// reports as dashboard_url and tailnet_dashboard_error. Guarded by mu.
 	tailnetDashboardURL string
@@ -235,7 +239,7 @@ type Server struct {
 	launchPruned atomic.Int64
 	// launchPass keeps passes over the waiting launches from overlapping.
 	launchPass sync.Mutex
-	// launchRoom carries RoomAppeared to dispatchLaunchIntents.
+	// launchRoom carries RoomAppeared to DispatchWaitingLaunches.
 	launchRoom   chan struct{}
 	launchKeysMu sync.Mutex
 	launchKeys   map[launchKey]*launchKeyLock
@@ -510,11 +514,6 @@ func (s *Server) Serve(ctx context.Context) error {
 	go func() {
 		defer s.wg.Done()
 		s.replayHandoffOutbox(serveCtx, outbox, rooms, evidenceCapture)
-	}()
-	s.wg.Add(1)
-	go func() {
-		defer s.wg.Done()
-		s.dispatchLaunchIntents(serveCtx)
 	}()
 	s.mu.Unlock()
 

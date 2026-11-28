@@ -160,6 +160,70 @@ func TestIntentsLeftStartingAreSettledAfterARestart(t *testing.T) {
 	}
 }
 
+// An attempt whose claim was taken back may not end the launch refused:
+// it waits again, and whoever claims it next decides.
+func TestOnlyTheAttemptThatClaimedAnIntentRefusesIt(t *testing.T) {
+	db := openTestDB(t)
+	ctx := t.Context()
+	in := waitingIntent(t, db, mustCreateWorkspace(t, db), mustCreateMember(t, db), "k-1")
+	if err := db.EndLaunchIntent(ctx, in.ID, domain.IntentRefused, "a stale attempt", time.Now()); !errors.Is(err, ErrConflict) {
+		t.Fatalf("refusing an intent nobody claimed = %v, want a conflict", err)
+	}
+	if got, err := db.GetLaunchIntent(ctx, in.ID); err != nil || got.State != domain.IntentWaiting {
+		t.Fatalf("the intent after that = %+v, %v; want it waiting", got, err)
+	}
+	if err := db.ClaimLaunchIntent(ctx, in.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.EndLaunchIntent(ctx, in.ID, domain.IntentRefused, "role viewer may not launch", time.Now()); err != nil {
+		t.Fatalf("refusing a claimed intent = %v", err)
+	}
+	// Cancelling and expiring need no claim.
+	other := waitingIntent(t, db, mustCreateWorkspace(t, db), mustCreateMember(t, db), "k-2")
+	if err := db.EndLaunchIntent(ctx, other.ID, domain.IntentCancelled, "cancelled", time.Now()); err != nil {
+		t.Fatalf("cancelling a waiting intent = %v", err)
+	}
+}
+
+// A try that began as a member merged away since may not start the launch,
+// which is another member's now; and a started launch whose key's receipt
+// never named its session gets it named when launches are next settled.
+func TestAStartIsItsCurrentMembersAndItsReceiptIsBoundLater(t *testing.T) {
+	db := openTestDB(t)
+	ctx := t.Context()
+	w, m, other := mustCreateWorkspace(t, db), mustCreateMember(t, db), mustCreateMember(t, db)
+	in := waitingIntent(t, db, w, m, "k-1")
+	if err := db.ReserveLaunchReceipt(ctx, m.ID, "k-1", "fingerprint"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ClaimLaunchIntent(ctx, in.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	stale := intentRun(in)
+	stale.MemberID = other.ID
+	if err := db.CreateRunForIntent(ctx, stale); !errors.Is(err, ErrConflict) {
+		t.Fatalf("starting an intent as a member it is not = %v, want a conflict", err)
+	}
+	if _, err := db.GetRun(ctx, in.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("its session after that = %v, want none", err)
+	}
+	if err := db.CreateRunForIntent(ctx, intentRun(in)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := db.GetLaunchIntent(ctx, in.ID); err != nil || got.State != domain.IntentStarted || got.Task != "" || len(got.Params) != 0 {
+		t.Fatalf("the started intent = %+v, %v; want it started and keeping neither task nor request", got, err)
+	}
+	if run, _, err := db.LaunchReceipt(ctx, m.ID, "k-1"); err != nil || run != "" {
+		t.Fatalf("the receipt before it is settled = %q, %v; want it unbound", run, err)
+	}
+	if err := db.RecoverLaunchIntents(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if run, _, err := db.LaunchReceipt(ctx, m.ID, "k-1"); err != nil || run != in.ID {
+		t.Fatalf("the receipt once settled = %q, %v; want the session %s", run, err, in.ID)
+	}
+}
+
 func TestWaitingIntentsCountTheLaunchesThatPassedThem(t *testing.T) {
 	db := openTestDB(t)
 	ctx := t.Context()

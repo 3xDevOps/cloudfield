@@ -811,10 +811,14 @@ func (s *Server) Run(ctx context.Context) error {
 			s.edge.Run(runCtx)
 		}()
 	}
-	wg.Add(1)
+	wg.Add(2)
 	go func() {
 		defer wg.Done()
 		s.offerRoom(runCtx)
+	}()
+	go func() {
+		defer wg.Done()
+		s.ssh.DispatchWaitingLaunches(runCtx)
 	}()
 	if s.web != nil {
 		// Nor does the dashboard, and SSH does not wait on its
@@ -957,6 +961,11 @@ func (s *Server) offerRoom(ctx context.Context) {
 				return
 			}
 			if status, isStatus := e.Payload.(events.RunStatusPayload); isStatus && !status.To.Terminal() {
+				continue
+			}
+			// A wake that begins or ends publishes the same event and frees
+			// nothing; one that failed gives back what it had claimed.
+			if sleep, isSleep := e.Payload.(events.RunSleepPayload); isSleep && (sleep.AsleepSince == nil || sleep.Waking) {
 				continue
 			}
 			s.ssh.RoomAppeared()
