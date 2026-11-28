@@ -892,7 +892,11 @@ the assistant's turn, could not be checked again when it started.
   What admitted the request must still admit it: a launch asked for from an
   edge device is tried only while that device is admitted, and one asked
   for through a connector as that connector, with the grant and scopes it
-  has then. A launch that fails a check ends `refused` with that error. A
+  has then; that is checked again once the try holds the admission lock,
+  so a revocation that finished while it waited for the lock stops it. A
+  launch that fails a check ends `refused` with that error. A launch whose
+  member is merged into another while it is tried goes back to waiting and
+  is tried as that member. A
   try that fails on something that may pass, such as a database read or a
   repository that cannot be reached, leaves it waiting; the fifth such try
   in a row ends it `refused` with that error.

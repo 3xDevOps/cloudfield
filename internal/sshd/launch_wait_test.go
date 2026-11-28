@@ -445,6 +445,7 @@ func (e waitEnv) restart() *Server {
 	if err != nil {
 		e.t.Fatal(err)
 	}
+	e.t.Cleanup(func() { _ = srv.Close() })
 	e.srv = srv
 	return srv
 }
@@ -551,5 +552,35 @@ func TestAServerKilledAfterTheSessionExistsStartsNothingMore(t *testing.T) {
 	}
 	if got := e.sessions(); got != before+1 {
 		t.Fatalf("the launch became %d sessions, want one", got-before)
+	}
+}
+
+// The loop the server runs beside Serve starts a waiting launch by itself
+// once there is room, and ends with its context.
+func TestTheDispatcherStartsAWaitingLaunchAndEndsWithItsContext(t *testing.T) {
+	e := newWaitEnv(t)
+	first, perr := e.launch(e.member.ID, protocol.RunLaunchParams{Task: "wait", IdempotencyKey: "k-1", Wait: true})
+	if perr != nil || first.Waiting == nil {
+		t.Fatalf("a launch that asks to wait = %+v, %v", first, perr)
+	}
+	e.setRoom(true)
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		e.srv.DispatchWaitingLaunches(ctx)
+	}()
+	deadline := time.Now().Add(4 * launchRoomGap)
+	for e.intent(first.Waiting.ID).State != domain.IntentStarted {
+		if time.Now().After(deadline) {
+			t.Fatalf("the dispatcher left the launch %+v with room for %s", e.intent(first.Waiting.ID), 4*launchRoomGap)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	stop()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the dispatcher did not end with its context")
 	}
 }

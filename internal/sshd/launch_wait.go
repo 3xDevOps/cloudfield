@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -60,6 +61,8 @@ type launchAttempt struct {
 	// reclaim, when set, lets this try free disk when disk is what it
 	// lacks, and spends the allowance when it does.
 	reclaim func()
+	// recheck verifies again what admitted the request.
+	recheck func(context.Context) error
 	// created closes once the session's row exists, and refused is the
 	// launch's own error when it fails.
 	created chan struct{}
@@ -328,6 +331,7 @@ func (s *Server) startWaitingLaunches(ctx context.Context, now time.Time) {
 		slog.Warn("launch: list waiting launches", "error", err)
 		return
 	}
+	began := time.Now()
 	for _, in := range waiting {
 		if ctx.Err() != nil {
 			return
@@ -335,16 +339,18 @@ func (s *Server) startWaitingLaunches(ctx context.Context, now time.Time) {
 		if in.State != domain.IntentWaiting {
 			continue
 		}
-		if now.Sub(in.CreatedAt) >= launchWaitLimit {
+		// A try can take a while: the ones after it are judged at their own time.
+		at := now.Add(time.Since(began))
+		if at.Sub(in.CreatedAt) >= launchWaitLimit {
 			reason := "no room within 24 hours; the last refusal: " + in.Refusal
-			if err := s.cfg.Store.EndLaunchIntent(ctx, in.ID, domain.IntentExpired, reason, now); err == nil {
-				s.launchEnded(ctx, in, domain.IntentExpired, reason, now)
+			if err := s.cfg.Store.EndLaunchIntent(ctx, in.ID, domain.IntentExpired, reason, at); err == nil {
+				s.launchEnded(ctx, in, domain.IntentExpired, reason, at)
 			} else if !errors.Is(err, store.ErrConflict) {
 				slog.Warn("launch: expire a waiting launch", "launch", in.ID, "error", err)
 			}
 			continue
 		}
-		if !s.startWaitingLaunch(ctx, in, now) {
+		if !s.startWaitingLaunch(ctx, in, at) {
 			return
 		}
 	}
@@ -360,8 +366,15 @@ func (s *Server) startWaitingLaunch(ctx context.Context, in *domain.LaunchIntent
 		}
 		return true
 	}
+	// The row as it is now: the list carries no request, and a member merge
+	// since may have given the launch to another member.
+	in, err := s.cfg.Store.GetLaunchIntent(ctx, in.ID)
+	if err != nil {
+		slog.Warn("launch: read a claimed launch; the next pass returns it to waiting", "error", err)
+		return true
+	}
 	var p protocol.RunLaunchParams
-	if err := json.Unmarshal(in.Params, &p); err != nil {
+	if err = json.Unmarshal(in.Params, &p); err != nil {
 		s.endRefused(ctx, in, "the stored request cannot be read: "+err.Error(), now)
 		return true
 	}
@@ -371,48 +384,18 @@ func (s *Server) startWaitingLaunch(ctx context.Context, in *domain.LaunchIntent
 		s.endRefused(ctx, in, "the stored request cannot be written: "+err.Error(), now)
 		return true
 	}
-	// What admitted the request must still admit it: a launch asked for
-	// through a connector is tried as that connector, with the grant and
-	// scopes it has now, and one asked for from an edge device only while
-	// that device is admitted.
-	local := s.Local(in.MemberID)
-	switch {
-	case in.Connector != "":
-		connectors, ok := s.cfg.Store.(store.ConnectorStore)
-		if !ok {
-			s.endRefused(ctx, in, fmt.Sprintf("the connector that asked for it (%s) cannot be checked on this server", in.Via), now)
-			return true
-		}
-		c, err := connectors.GetConnector(ctx, in.Connector)
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			// The read failed; whether the connector stands is not known.
-			if in.Failures+1 < maxLaunchFailures {
-				s.release(ctx, in, "the connector that asked for it could not be read: "+err.Error(), true)
-			} else {
-				s.endRefused(ctx, in, fmt.Sprintf("the connector that asked for it (%s) could not be read: %v", in.Via, err), now)
-			}
-			return true
-		}
-		if err == nil && (c.Member != in.MemberID || !c.RefreshExpiresAt.After(now)) {
-			err = store.ErrNotFound
-		}
-		var grant ConnectorGrant
-		if err == nil {
-			grant = ConnectorGrant{Member: c.Member, Device: c.Device, Provider: c.Provider, Subject: c.Subject}
-			err = s.CheckConnectorGrant(ctx, grant)
-		}
-		if err != nil {
-			s.endRefused(ctx, in, fmt.Sprintf("the connector that asked for it (%s) is no longer admitted: %v", in.Via, err), now)
-			return true
-		}
-		local = s.ConnectorLocal(grant, c.ID, c.ClientName, c.Scopes)
-	case in.Device != "":
-		if err := s.checkConnIdentity(ctx, connIdentity{member: in.MemberID, device: in.Device}); err != nil {
-			s.endRefused(ctx, in, fmt.Sprintf("the device that asked for it is no longer admitted: %v", err), now)
-			return true
-		}
+	local, err := s.launchIdentity(ctx, in, now)
+	if err != nil {
+		s.unverified(ctx, in, err, now)
+		return true
 	}
 	attempt := &launchAttempt{intent: in, created: make(chan struct{})}
+	// Again once the launch holds the admission lock: a revocation that
+	// finished while it waited for the lock must stop it.
+	attempt.recheck = func(ctx context.Context) error {
+		_, err := s.launchIdentity(ctx, in, time.Now())
+		return err
+	}
 	if now.Sub(time.Unix(0, s.launchReclaimed.Load())) >= launchReclaimEvery {
 		attempt.reclaim = func() { s.launchReclaimed.Store(now.UnixNano()) }
 	}
@@ -448,9 +431,14 @@ func (s *Server) startWaitingLaunch(ctx context.Context, in *domain.LaunchIntent
 	}
 	switch {
 	case perr == nil:
-		if _, err := s.cfg.Store.GetRun(ctx, in.ID); err == nil {
+		switch _, err := s.cfg.Store.GetRun(ctx, in.ID); {
+		case err == nil:
 			// Its session existed already; the next pass settles the row.
 			return started()
+		case !errors.Is(err, store.ErrNotFound):
+			// Not known whether it exists: the next pass settles the row.
+			slog.Warn("launch: read the session of a launch that answered", "launch", in.ID, "error", err)
+			return true
 		}
 		// Answered without this launch: its key already named a session.
 		s.endRefused(ctx, in, "its idempotency key already answers with another session, so this one was not started", now)
@@ -471,6 +459,60 @@ func (s *Server) startWaitingLaunch(ctx context.Context, in *domain.LaunchIntent
 	return true
 }
 
+// errUnverified marks a check of what admitted a launch that could not be
+// made, as opposed to one that refused it.
+var errUnverified = errors.New("could not be checked")
+
+// launchIdentity is who starts in: its member, or the connector that asked
+// for it with the grant and scopes it has now, and only while the edge
+// device it was asked from is admitted. What admitted the request must
+// still admit it. An error is a refusal unless it is errUnverified.
+func (s *Server) launchIdentity(ctx context.Context, in *domain.LaunchIntent, now time.Time) (*Local, error) {
+	// A read that failed says nothing about access; a missing row does.
+	read := func(what string, err error) error {
+		if errors.Unwrap(err) != nil && !errors.Is(err, store.ErrNotFound) && !errors.Is(err, permissions.ErrNoAccess) {
+			return fmt.Errorf("%w: %s: %w", errUnverified, what, err)
+		}
+		return fmt.Errorf("%s is no longer admitted: %w", what, err)
+	}
+	switch {
+	case in.Connector != "":
+		what := fmt.Sprintf("the connector that asked for it (%s)", in.Via)
+		connectors, ok := s.cfg.Store.(store.ConnectorStore)
+		if !ok {
+			return nil, fmt.Errorf("%s cannot be checked on this server", what)
+		}
+		c, err := connectors.GetConnector(ctx, in.Connector)
+		if err == nil && (c.Member != in.MemberID || !c.RefreshExpiresAt.After(now)) {
+			err = store.ErrNotFound
+		}
+		if err != nil {
+			return nil, read(what, err)
+		}
+		grant := ConnectorGrant{Member: c.Member, Device: c.Device, Provider: c.Provider, Subject: c.Subject}
+		if err = s.CheckConnectorGrant(ctx, grant); err != nil {
+			return nil, read(what, err)
+		}
+		return s.ConnectorLocal(grant, c.ID, c.ClientName, c.Scopes), nil
+	case in.Device != "":
+		if err := s.checkConnIdentity(ctx, connIdentity{member: in.MemberID, device: in.Device}); err != nil {
+			return nil, read("the device that asked for it", err)
+		}
+	}
+	return s.Local(in.MemberID), nil
+}
+
+// unverified settles a claimed launch whose identity check did not pass:
+// refused when the check refused it, and waiting again, a few times, when
+// the check could not be made.
+func (s *Server) unverified(ctx context.Context, in *domain.LaunchIntent, err error, now time.Time) {
+	if errors.Is(err, errUnverified) && in.Failures+1 < maxLaunchFailures {
+		s.release(ctx, in, err.Error(), true)
+		return
+	}
+	s.endRefused(ctx, in, err.Error(), now)
+}
+
 // release returns a claimed launch to waiting with the reason its try did
 // not start it.
 func (s *Server) release(ctx context.Context, in *domain.LaunchIntent, reason string, failed bool) {
@@ -482,6 +524,12 @@ func (s *Server) release(ctx context.Context, in *domain.LaunchIntent, reason st
 // endRefused ends a claimed launch refused, unless a cancel or its own
 // session's creation settled it first.
 func (s *Server) endRefused(ctx context.Context, in *domain.LaunchIntent, reason string, now time.Time) {
+	// A member merge during the try gave the launch to another member: what
+	// refused the old one says nothing about the new, who is tried next.
+	if fresh, err := s.cfg.Store.GetLaunchIntent(ctx, in.ID); err == nil && fresh.MemberID != in.MemberID {
+		s.release(ctx, in, "its member was merged into another while it was tried", false)
+		return
+	}
 	err := s.cfg.Store.EndLaunchIntent(ctx, in.ID, domain.IntentRefused, reason, now)
 	switch {
 	case err == nil:

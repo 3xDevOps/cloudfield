@@ -400,6 +400,14 @@ func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, 
 	}
 	unlockAuthorization := sync.OnceFunc(s.authorizationMu.Unlock)
 	defer unlockAuthorization()
+	if attempt != nil {
+		switch err = attempt.recheck(ctx); {
+		case errors.Is(err, errUnverified):
+			return nil, &protocol.Error{Code: protocol.CodeInternal, Message: err.Error()}
+		case err != nil:
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: err.Error()}
+		}
+	}
 	admission, perr := authorize()
 	if perr != nil {
 		return nil, perr

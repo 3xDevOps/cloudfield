@@ -963,6 +963,10 @@ func (s *Server) offerRoom(ctx context.Context) {
 			if status, isStatus := e.Payload.(events.RunStatusPayload); isStatus && !status.To.Terminal() {
 				continue
 			}
+			// A wake that begins, ends or fails publishes the same event and frees nothing.
+			if sleep, isSleep := e.Payload.(events.RunSleepPayload); isSleep && (sleep.AsleepSince == nil || sleep.Waking || sleep.WakeError != "") {
+				continue
+			}
 			s.ssh.RoomAppeared()
 		}
 	}
