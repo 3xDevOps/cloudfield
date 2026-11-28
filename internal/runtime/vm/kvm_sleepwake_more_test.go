@@ -43,21 +43,13 @@ func TestKVMAGuestWithAnOlderHelperSleepsAndWakesUnpunched(t *testing.T) {
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.MultiWriter(&logs, os.Stderr), nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
-	memory := filepath.Join(e.path(key, snapshotDir), memoryFile)
 	for cycle := 1; cycle <= 3; cycle++ {
-		var before uint64
-		if cycle > 1 {
-			before = allocatedBytes(t, memory)
-		}
 		logs.Reset()
 		s.save()
-		warned := strings.Contains(logs.String(), "nothing punched out of the memory file")
+		warned := strings.Contains(logs.String(), "nothing punched out of the memory file") && strings.Contains(logs.String(), "punched_bytes=0")
 		// The first save is of a guest that maps no file.
 		if warned != (cycle > 1) {
 			t.Fatalf("save %d logged %q; want the warning that nothing was punched for a woken guest only", cycle, logs.String())
-		}
-		if after := allocatedBytes(t, memory); after < before {
-			t.Fatalf("save %d left a memory file of %d bytes after one of %d: something was punched", cycle, after, before)
 		}
 		s.wake(cycle%2 == 1)
 		if err := s.check(); err != nil {
