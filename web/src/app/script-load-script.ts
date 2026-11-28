@@ -10,7 +10,9 @@
  * itself a second time. Only an address that is as it was opened and has no
  * fragment is reloaded: the app takes a handed link out of the address into
  * memory, where a reload loses it, and a link still in the fragment would go
- * to whatever answers on the gateway's port by then.
+ * to whatever answers on the gateway's port by then. A reload does not stop
+ * the page it replaces, so that page's `App`, should it still mount, finds
+ * `data-script-reload` on the document and leaves the mark alone.
  */
 export const scriptReloadKey = 'aether.script-reload'
 
@@ -52,6 +54,7 @@ export const scriptLoadScript = `(() => {
     try {
       if (location.href === address && !location.hash && sessionStorage.getItem('${scriptReloadKey}') === null) {
         sessionStorage.setItem('${scriptReloadKey}', '1')
+        document.documentElement.dataset.scriptReload = ''
         reloading = true
       }
     } catch {}

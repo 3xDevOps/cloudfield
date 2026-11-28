@@ -94,7 +94,9 @@ export function App() {
 
   // The script-load script reloads a page once and no more until one starts;
   // its notice may be up for a script the framework then fetched again and got.
+  // A page it is already replacing has not started.
   useEffect(() => {
+    if ('scriptReload' in document.documentElement.dataset) return
     try {
       sessionStorage.removeItem(scriptReloadKey)
     } catch {

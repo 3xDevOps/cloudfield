@@ -151,8 +151,8 @@ the import error with a Reload button, and nothing reloads on its own.
 A script written in the first page's HTML that does not load would leave the
 splash up for ever, and Chromium cancels requests in flight when the device
 changes network. An inline script (`web/src/app/script-load-script.ts`)
-hears the failure and reloads the page once, unlike a view's script above,
-because nothing is on screen yet to lose. It marks the tab in
+hears the failure and reloads the page once, unlike a view's script above:
+the app has not started. It marks the tab in
 `sessionStorage` before it does, and `App` clears the mark when it mounts, so
 a second failure in a row loads nothing more: the page says `Cloudfield could not load this script, so the
 dashboard cannot start:` with the path of the latest script to fail and a
@@ -161,7 +161,10 @@ at the first failure, and so does an address that has changed since the page
 opened or that carries a fragment: the app takes a handed `#join=` or
 `#claim=` link out of the address into memory, where a reload would lose it,
 and a link still in the fragment would be read by whatever answers on the
-gateway's port by then. Next writes its stylesheet and scripts ahead of
+gateway's port by then. A reload does not stop the page it replaces, which
+can still start when the framework's second fetch of a script succeeds
+first; that page finds `data-script-reload` on the document and leaves the
+mark alone. Next writes its stylesheet and scripts ahead of
 anything a layout puts in the head, so `bun run build` runs
 `web/head-script.ts` after `next build` to move the script to the start of
 the head of `web/dist/index.html`, the one page that starts the dashboard;

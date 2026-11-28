@@ -122,3 +122,33 @@ test('with a handed link still in the address nothing reloads by itself', async 
   expect(new URL(page.url()).hash).toBe('#claim=handed')
   expect(await mark(page)).toBeNull()
 })
+
+test('the page being replaced does not forget the reload when it starts after all', async ({ page, aether }) => {
+  const alice = await aether.member('alice')
+  const written = await writtenInThePage(page, alice.url)
+  // Each reloaded page is slow to come, so the framework's second fetch of
+  // its script lets the page before it start in the meantime.
+  let pages = 0
+  await page.route(alice.url, async (route) => {
+    if (pages++ > 0) await new Promise((resolve) => setTimeout(resolve, 1500))
+    await route.continue()
+  })
+  // One script the framework asks for itself fails on every first try and
+  // loads on every second.
+  let retried: string | undefined
+  let requests = 0
+  await page.route(chunks, (route) => {
+    const path = pathOf(route.request().url())
+    if (written.includes(path)) return route.continue()
+    retried ??= path
+    if (path !== retried || requests++ % 2 === 1) return route.continue()
+    return route.abort('internetdisconnected')
+  })
+  await page.goto(alice.url)
+  await expect.poll(() => pages).toBe(2)
+  // Long enough for two more slow reloads, had the mark been cleared.
+  await page.waitForTimeout(5000)
+  expect(pages).toBe(2)
+  await expect(page.locator('[data-app]')).toBeAttached()
+  await expect(page.locator('[data-script-error]')).toHaveCount(0)
+})

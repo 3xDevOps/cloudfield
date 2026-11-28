@@ -19,6 +19,7 @@ describe('first-page script that does not load', () => {
     vi.unstubAllGlobals()
     reload.mockReset()
     sessionStorage.clear()
+    delete document.documentElement.dataset.scriptReload
     document.body.replaceChildren()
   })
 
@@ -36,6 +37,7 @@ describe('first-page script that does not load', () => {
     fail(`${window.location.origin}/_next/static/chunks/def.js`)
     expect(reload).toHaveBeenCalledTimes(1)
     expect(sessionStorage.getItem(scriptReloadKey)).not.toBeNull()
+    expect('scriptReload' in document.documentElement.dataset).toBe(true)
     expect(alerts()).toHaveLength(0)
   })
 
