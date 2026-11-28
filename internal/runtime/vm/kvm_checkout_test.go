@@ -61,7 +61,7 @@ func newCheckoutHost(t *testing.T) *checkoutHost {
 	}
 	h.diffs = sub.Events()
 	h.e = newEngine(Config{
-		DataDir: dir, Images: images, Monitor: []string{server, MonitorCommand}, Helper: server,
+		DataDir: dir, Images: images, Monitor: []string{server, MonitorCommand}, Helper: server, MinFreeDisk: -1,
 		CheckoutDisks: func(ctx context.Context, path, target string, uid, gid int) (string, guest.Checkout, bool, error) {
 			return h.git.VMCheckoutDisk(ctx, path, target, uid, gid)
 		},
