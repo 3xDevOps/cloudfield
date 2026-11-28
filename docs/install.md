@@ -69,11 +69,14 @@ The old names keep working, with no end date.
   of the filesystem, at least 5 GiB, at most 20 GiB; `min-free-disk` overrides
   it) plus 1 GiB per starting session free
   ([environments.md](environments.md#resource-limits-and-launch-admission)).
-  With `session-runtime vm`, count 1 GiB more for each member who
-  launches Enhanced Claude Code sessions: the server keeps them a
-  [spare session](enhanced-sessions.md#spare-sessions) for 15 minutes after
-  a launch, while twice that memory reserve plus 1 GiB stays available.
   `cloudfield-server install` warns below this.
+  With `session-runtime vm`, the server keeps each member who launches
+  Enhanced Claude Code sessions a
+  [spare session](enhanced-sessions.md#spare-sessions) for 15 minutes after
+  a launch, and makes one only while twice that memory reserve plus 1 GiB
+  stays available. What a spare holds once Claude Code has started is not
+  measured. A started session VM with no agent held 140 MiB in the VM
+  tests.
 - Optional: Sysbox, so agents can run Docker inside their sessions. Setup offers
   it on Ubuntu and Debian
   ([environments.md](environments.md#docker-inside-sessions)).

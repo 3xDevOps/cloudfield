@@ -218,9 +218,10 @@ What follows from an agent that started before the launch:
   which the claim renames in the checkout before the task reaches the
   agent.
 - The server makes a spare only while 1 GiB is available for it above its
-  other memory reserves ([install.md](install.md#server-prerequisites)), and
-  the tool caches a spare writes are kept out of your cache pool until a
-  launch claims it ([vm-guest.md](vm-guest.md#kernel-command-line)).
+  other memory reserves. What a spare then holds is not measured
+  ([install.md](install.md#server-prerequisites)). The tool caches a spare
+  writes are kept out of your cache pool until a launch claims it
+  ([vm-guest.md](vm-guest.md#kernel-command-line)).
 
 The server log has one line for each claim and each miss
 ([failure-handling.md](failure-handling.md#where-a-launch-or-a-wake-spends-its-time)).
