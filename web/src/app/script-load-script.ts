@@ -1,15 +1,16 @@
 /**
  * The first thing in the head of the built `index.html` (`head-script.ts`
  * moves it there, ahead of the stylesheet and scripts Next writes before a
- * layout's own head). A browser cancels a request in flight when the device
+ * layout's own head). Chromium cancels a request in flight when the device
  * changes network, and a script written in the page that does not load
  * leaves the splash up for ever. The page reloads itself once; `App` clears
  * the mark when it mounts, so a second failure in a row is named with a
  * Reload button and nothing loads a third time. The notice names the latest
  * failure, and `App` removes it: the framework fetches a script it asked for
- * itself a second time. Once the app has taken a handed link or a token out
- * of the address a reload would lose it, and the framework is running by
- * then and reports its own scripts, so this stands aside.
+ * itself a second time. Only an address that is as it was opened and has no
+ * fragment is reloaded: the app takes a handed link out of the address into
+ * memory, where a reload loses it, and a link still in the fragment would go
+ * to whatever answers on the gateway's port by then.
  */
 export const scriptReloadKey = 'aether.script-reload'
 
@@ -47,9 +48,9 @@ export const scriptLoadScript = `(() => {
     if (!(event.target instanceof HTMLScriptElement)) return
     const url = new URL(event.target.src, location.href)
     if (url.origin !== location.origin || !url.pathname.startsWith('/_next/static/')) return
-    if (reloading || location.href !== address || document.querySelector('[data-app]')) return
+    if (reloading || document.querySelector('[data-app]')) return
     try {
-      if (sessionStorage.getItem('${scriptReloadKey}') === null) {
+      if (location.href === address && !location.hash && sessionStorage.getItem('${scriptReloadKey}') === null) {
         sessionStorage.setItem('${scriptReloadKey}', '1')
         reloading = true
       }

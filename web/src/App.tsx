@@ -98,7 +98,7 @@ export function App() {
     try {
       sessionStorage.removeItem(scriptReloadKey)
     } catch {
-      // Storage the browser refuses holds no mark.
+      // A mark the browser will not clear costs only the next automatic reload.
     }
     document.querySelector('[data-script-error]')?.remove()
   }, [])

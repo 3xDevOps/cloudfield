@@ -67,12 +67,20 @@ describe('first-page script that does not load', () => {
     expect(alerts()).toHaveLength(1)
   })
 
-  it('stands aside once the app has rewritten the address', () => {
-    location.href = `${location.href}#taken`
+  it('names the script without reloading once the address has changed', () => {
+    location.href = `${location.href}?route=settings`
     fail(chunk)
     expect(reload).not.toHaveBeenCalled()
     expect(sessionStorage.getItem(scriptReloadKey)).toBeNull()
-    expect(alerts()).toHaveLength(0)
+    expect(alerts()).toHaveLength(1)
+  })
+
+  it('names the script without reloading while a handed link is in the address', () => {
+    location.hash = '#join=link'
+    fail(chunk)
+    expect(reload).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem(scriptReloadKey)).toBeNull()
+    expect(alerts()).toHaveLength(1)
   })
 
   it('leaves a script that fails once the app has mounted to the view that asked for it', () => {

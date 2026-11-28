@@ -104,3 +104,21 @@ test('a script the framework fetches again and gets leaves no message on the run
   await expect(page.locator('[data-script-error]')).toHaveCount(0)
   expect(await mark(page)).toBeNull()
 })
+
+test('with a handed link still in the address nothing reloads by itself', async ({ page, aether }) => {
+  const alice = await aether.member('alice')
+  const loads = countLoads(page)
+  let failed = false
+  await page.route(chunks, (route) => {
+    if (failed) return route.continue()
+    failed = true
+    return route.abort('internetdisconnected')
+  })
+  await page.goto(`${alice.url}#claim=handed`)
+  await expect(page.getByRole('alert')).toContainText('Cloudfield could not load this script')
+  // Long enough for a reload to have begun, had the script made one.
+  await page.waitForTimeout(2000)
+  expect(loads.count).toBe(1)
+  expect(new URL(page.url()).hash).toBe('#claim=handed')
+  expect(await mark(page)).toBeNull()
+})
