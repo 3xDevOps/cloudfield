@@ -57,14 +57,22 @@ describe('first-page script that does not load', () => {
     expect(reload).toHaveBeenCalledTimes(1)
   })
 
-  it('names the script without reloading when the browser keeps no session storage', () => {
-    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+  it.each(['getItem', 'setItem'] as const)('names the script without reloading when session storage refuses %s', (method) => {
+    vi.spyOn(Storage.prototype, method).mockImplementation(() => {
       throw new Error('denied')
     })
     fail(chunk)
     vi.restoreAllMocks()
     expect(reload).not.toHaveBeenCalled()
     expect(alerts()).toHaveLength(1)
+  })
+
+  it('stands aside once the app has rewritten the address', () => {
+    location.href = `${location.href}#taken`
+    fail(chunk)
+    expect(reload).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem(scriptReloadKey)).toBeNull()
+    expect(alerts()).toHaveLength(0)
   })
 
   it('leaves a script that fails once the app has mounted to the view that asked for it', () => {

@@ -95,7 +95,11 @@ export function App() {
   // The script-load script reloads a page once and no more until one starts;
   // its notice may be up for a script the framework then fetched again and got.
   useEffect(() => {
-    sessionStorage.removeItem(scriptReloadKey)
+    try {
+      sessionStorage.removeItem(scriptReloadKey)
+    } catch {
+      // Storage the browser refuses holds no mark.
+    }
     document.querySelector('[data-script-error]')?.remove()
   }, [])
 

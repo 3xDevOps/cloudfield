@@ -7,17 +7,21 @@
  * the mark when it mounts, so a second failure in a row is named with a
  * Reload button and nothing loads a third time. The notice names the latest
  * failure, and `App` removes it: the framework fetches a script it asked for
- * itself a second time.
+ * itself a second time. Once the app has taken a handed link or a token out
+ * of the address a reload would lose it, and the framework is running by
+ * then and reports its own scripts, so this stands aside.
  */
 export const scriptReloadKey = 'aether.script-reload'
 
 export const scriptLoadScript = `(() => {
+  const address = location.href
+  let failed = ''
   let reloading = false
-  const show = (path) => {
+  const show = () => {
     if (document.querySelector('[data-app]')) return
     const shown = document.querySelector('[data-script-error] code')
     if (shown) {
-      shown.textContent = path
+      shown.textContent = failed
       return
     }
     const box = document.createElement('div')
@@ -29,7 +33,7 @@ export const scriptLoadScript = `(() => {
     text.textContent = 'Cloudfield could not load this script, so the dashboard cannot start:'
     const code = document.createElement('code')
     code.style.cssText = 'display:block;margin-top:4px;font:13px/1.5 var(--font-code);color:var(--state-failed);white-space:nowrap;overflow-x:auto'
-    code.textContent = path
+    code.textContent = failed
     text.append(code)
     const reload = document.createElement('button')
     reload.type = 'button'
@@ -43,16 +47,16 @@ export const scriptLoadScript = `(() => {
     if (!(event.target instanceof HTMLScriptElement)) return
     const url = new URL(event.target.src, location.href)
     if (url.origin !== location.origin || !url.pathname.startsWith('/_next/static/')) return
-    if (reloading || document.querySelector('[data-app]')) return
-    let tried = true
+    if (reloading || location.href !== address || document.querySelector('[data-app]')) return
     try {
-      tried = sessionStorage.getItem('${scriptReloadKey}') !== null
-      sessionStorage.setItem('${scriptReloadKey}', '1')
+      if (sessionStorage.getItem('${scriptReloadKey}') === null) {
+        sessionStorage.setItem('${scriptReloadKey}', '1')
+        reloading = true
+      }
     } catch {}
-    if (!tried) {
-      reloading = true
-      location.reload()
-    } else if (document.body) show(url.pathname)
-    else addEventListener('DOMContentLoaded', () => show(url.pathname), { once: true })
+    if (reloading) return location.reload()
+    failed = url.pathname
+    if (document.body) show()
+    else addEventListener('DOMContentLoaded', show, { once: true })
   }, true)
 })()`

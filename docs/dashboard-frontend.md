@@ -157,7 +157,10 @@ because nothing is on screen yet to lose. It marks the tab in
 a second failure in a row loads nothing more: the page says `Cloudfield could not load this script, so the
 dashboard cannot start:` with the path of the latest script to fail and a
 **Reload** button. A browser that refuses `sessionStorage` gets that message
-at the first failure. Next writes its stylesheet and scripts ahead of
+at the first failure. Once the app has rewritten the address (it takes a
+handed link and the token out of it, and a reload would lose them) the
+script does nothing: the framework is running by then and reports its own
+scripts. Next writes its stylesheet and scripts ahead of
 anything a layout puts in the head, so `bun run build` runs
 `web/head-script.ts` after `next build` to move the script to the start of
 the head of `web/dist/index.html`, the one page that starts the dashboard;
