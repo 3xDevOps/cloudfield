@@ -41,7 +41,7 @@ func TestRefusedWakesBelowTheReserveShareOneReclaimPass(t *testing.T) {
 	for range 3 {
 		run := e.launchACP(t, "say pong").ID
 		waitItems(t, e.sched, run, "the task's turn", turnEnded("end_turn", 1))
-		e.saveRun(t, run)
+		e.sleepRun(t, run)
 		asleep = append(asleep, run)
 	}
 	var free atomic.Uint64

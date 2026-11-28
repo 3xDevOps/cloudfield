@@ -26,7 +26,7 @@ func stoppedVM(t *testing.T, mutate func(*Config)) (*testEnv, *checkoutVMs, *dom
 	})
 	run := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
-	e.saveRun(t, run.ID)
+	e.sleepRun(t, run.ID)
 	vr.saveMu.Lock()
 	vr.restoreErr = errors.New("restore: monitor exited")
 	vr.saveMu.Unlock()
