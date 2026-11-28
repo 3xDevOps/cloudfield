@@ -130,11 +130,11 @@ func (r *keptDiskRuntime) DropKeptCheckoutDisks() error {
 
 func TestReclaimDiskDropsKeptCheckoutDisksBeforeAClosedSession(t *testing.T) {
 	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
-	run := closeRetained(t, e, "closed session")
 	var free atomic.Uint64
+	e.sched.cfg.Runtime = &keptDiskRuntime{fakeRuntime: e.rt, dropped: func() { free.Store(80 << 30) }}
+	run := closeRetained(t, e, "closed session")
 	free.Store(1 << 30)
 	setFreeBytes(e, &free)
-	e.sched.cfg.Runtime = &keptDiskRuntime{fakeRuntime: e.rt, dropped: func() { free.Store(80 << 30) }}
 	e.sched.reclaimDisk(t.Context(), "")
 	if free.Load() != 80<<30 {
 		t.Fatal("reclaim below the floor kept the prepared checkout disks")
