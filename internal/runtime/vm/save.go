@@ -173,8 +173,12 @@ func (e *engine) save(ctx context.Context, key string) error {
 		err = e.awaitStopped(ctx, key)
 	}
 	e.warnLogged(key, logged, "restore source not cloned")
-	// The state the guest was mapped from, once its monitor is gone.
-	return errors.Join(err, os.RemoveAll(next))
+	// The state the guest was mapped from, once its monitor is gone. The
+	// save is committed: what stays is removed by the next wake or stop.
+	if removeErr := os.RemoveAll(next); removeErr != nil {
+		slog.Warn("vm runtime: the state a save replaced stays on disk until the VM next wakes or stops", "vm", key, "error", removeErr)
+	}
+	return err
 }
 
 // punch punches the frames a woken guest listed as free out of its memory

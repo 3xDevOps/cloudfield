@@ -340,3 +340,33 @@ func TestWakeRefusesAGuestWhoseMemoryIsNotMappedFromTheSavedFile(t *testing.T) {
 		t.Error("the woken guest's clock was not set")
 	}
 }
+
+// A save that is committed stays a save when the state it replaced cannot
+// be removed: the VM is saved and wakes, and the wake removes what stayed.
+func TestACommittedSaveSucceedsWhenTheReplacedStateStays(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root removes files from a directory it may not write")
+	}
+	h := newHarness(t)
+	h.woken("run-a")
+	dir, next := h.engine.path("run-a", snapshotDir), h.engine.path("run-a", nextSnapshotDir)
+	finish := h.saving("run-a")
+	// The old state, which the swap moves aside: its files cannot be removed.
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	logs, err := finish()
+	if err != nil || !strings.Contains(logs, "the state a save replaced stays on disk") {
+		t.Fatalf("the save = %v, logged %q; want a saved VM and a warning", err, logs)
+	}
+	if rec, _ := h.engine.load("run-a"); !rec.Saved {
+		t.Error("the record does not say saved")
+	}
+	if err = os.Chmod(next, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.engine.restore(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	h.gone("run-a", nextSnapshotDir)
+}
