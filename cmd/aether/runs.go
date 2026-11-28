@@ -65,12 +65,10 @@ type runView struct {
 	Branch        string          `json:"branch"`
 	Report        *runReport      `json:"report,omitempty"`
 	// AsleepSince is when idleness stopped the session's container or
-	// paused or saved its VM; AsleepSaved while the VM keeps every process,
-	// AsleepInMemory while it is paused in memory rather than saved to disk.
-	AsleepSince    *string `json:"asleep_since,omitempty"`
-	AsleepSaved    bool    `json:"asleep_saved,omitempty"`
-	AsleepInMemory bool    `json:"asleep_in_memory,omitempty"`
-	WakeError      string  `json:"wake_error,omitempty"`
+	// saved its VM; AsleepSaved while the saved VM keeps every process.
+	AsleepSince *string `json:"asleep_since,omitempty"`
+	AsleepSaved bool    `json:"asleep_saved,omitempty"`
+	WakeError   string  `json:"wake_error,omitempty"`
 	// Agent and Mode are the values --agent and --mode take, not the wire's
 	// harness and mode.
 	Agent              string                   `json:"agent"`
@@ -86,6 +84,11 @@ type runView struct {
 	OldestUnackedAt    *string                  `json:"oldest_unacked_at,omitempty"`
 	WaitConditions     []protocol.WaitCondition `json:"wait_conditions,omitempty"`
 	ControllerMemberID string                   `json:"controller_member_id,omitempty"`
+	// AccountLogin is the added login the session spends; empty on the
+	// default login, and AccountLoginName empty once the login is removed.
+	AccountLogin       string `json:"account_login,omitempty"`
+	AccountLoginName   string `json:"account_login_name,omitempty"`
+	AccountLoginPerUse bool   `json:"account_login_per_use,omitempty"`
 }
 
 // pendingInput.Options are those aether answer accepts; a standard run's
@@ -105,11 +108,12 @@ func viewOf(r protocol.Run, workspace string, items []protocol.AttentionItem, re
 	v := runView{
 		ID: r.ID, WorkspaceID: r.WorkspaceID, Workspace: workspace, Status: displayStatus(r), State: r.Status,
 		Reason: r.Reason, Wait: r.Wait, WaitText: r.Wait.Text(time.Now()), Branch: r.Branch, PendingInputs: []pendingInput{},
-		AsleepSince: r.AsleepSince, AsleepSaved: r.AsleepSaved, AsleepInMemory: r.AsleepInMemory, WakeError: r.WakeError,
+		AsleepSince: r.AsleepSince, AsleepSaved: r.AsleepSaved, WakeError: r.WakeError,
 		Agent: r.Harness, Mode: modeName(r.Mode), Model: r.Model, Effort: r.Effort,
 		ParentRunID: r.ParentRunID, RootRunID: r.RootRunID, ChildPurpose: r.ChildPurpose, Detached: r.Detached, Children: r.Children,
 		UnackedMessages: r.UnackedMessages, OldestUnackedAt: r.OldestUnackedAt,
 		WaitConditions: r.WaitConditions, ControllerMemberID: r.ControllerMemberID,
+		AccountLogin: r.AccountLogin, AccountLoginName: r.AccountLoginName, AccountLoginPerUse: r.AccountLoginPerUse,
 	}
 	offered := map[string][]protocol.AttentionOption{}
 	for _, it := range items {
@@ -246,10 +250,7 @@ func printRunView(w io.Writer, v runView, items []protocol.AttentionItem, contro
 			wakes = "aether reopen " + v.ID + " wakes it"
 		}
 		held := "its container is stopped"
-		switch {
-		case v.AsleepInMemory:
-			held = "it is paused in memory with every process"
-		case v.AsleepSaved:
+		if v.AsleepSaved {
 			held = "it is saved to disk with every process"
 		}
 		_, _ = fmt.Fprintf(tw, "asleep\tsince %s; %s until %s\n", *v.AsleepSince, held, wakes)
@@ -273,6 +274,16 @@ func printRunView(w io.Writer, v runView, items []protocol.AttentionItem, contro
 	}
 	for _, wc := range v.WaitConditions {
 		_, _ = fmt.Fprintf(tw, "until\t%s %s %s\n", wc.ID, wc.Spec, cmp.Or(wc.Outcome, wc.State))
+	}
+	if v.AccountLogin != "" {
+		login := v.AccountLogin
+		if v.AccountLoginName != "" {
+			login = v.AccountLoginName + " (" + v.AccountLogin + ")"
+		}
+		if v.AccountLoginPerUse {
+			login += ", billed per use"
+		}
+		_, _ = fmt.Fprintf(tw, "login\t%s\n", login)
 	}
 	if v.Report != nil {
 		_, _ = fmt.Fprintf(tw, "report\t%s: %s\n", v.Report.Outcome, printable(v.Report.Summary))
@@ -419,6 +430,12 @@ func renderRuns(w, stderr io.Writer, runs []protocol.Run, memberName func(string
 		title = clipCell(printable(strings.ReplaceAll(strings.TrimSpace(title), "\n", " ")), titleCell)
 		task := clipCell(printable(strings.ReplaceAll(strings.TrimSpace(r.Task), "\n", " ")), taskCell)
 		account := memberName(r.AccountMemberID)
+		if r.AccountLogin != "" {
+			account += ", login " + cmp.Or(r.AccountLoginName, r.AccountLogin)
+		}
+		if r.AccountLoginPerUse {
+			account += ", billed per use"
+		}
 		if r.RequestedAccountMemberID != "" {
 			account += " (fallback)"
 		}
@@ -514,7 +531,7 @@ func runRuns(args []string) error {
 	onlyNeedsYou := fs.Bool("needs-you", false, "list only sessions that need a member (state needs-you or disconnected, or an unseen failure; never paused, never a finished session awaiting review), then on stderr what each needs from you with the command that answers it, or that it waits on another member")
 	archived := fs.Bool("archived", false, "list only archived sessions")
 	all := fs.Bool("all", false, "list every finished session, not only the newest 100")
-	asJSON := fs.Bool("json", false, "print a JSON array, or with a session id one JSON object: id, workspace_id, workspace, status, state, reason, pending_inputs, branch, report, agent, mode, parent_run_id, unacked_messages, wait_conditions, controller_member_id")
+	asJSON := fs.Bool("json", false, "print a JSON array, or with a session id one JSON object: id, workspace_id, workspace, status, state, reason, pending_inputs, branch, report, agent, mode, parent_run_id, unacked_messages, wait_conditions, controller_member_id, and on an added login account_login, account_login_name, account_login_per_use")
 	runID := ""
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		runID, args = args[0], args[1:]
