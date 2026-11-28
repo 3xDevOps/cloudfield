@@ -366,7 +366,8 @@ many files. The server now stores the first three paths and a count for
 each of those sessions, and rewrites the events stored the old way as that
 summary, which is what every read of them already answers. It does so by
 itself after each start, once the open sessions are reconnected: oldest
-first, 8 events in a transaction, 250 ms apart. A restart resumes where it
+first, 250 ms apart, 8 events in a transaction or fewer, because the event
+that brings a transaction to 2.5 MiB ends it. A restart resumes where it
 stopped, and a start with nothing left to rewrite reads only the events
 stored since the one before. A transaction that fails, as when another
 writer holds the database for more than 5 seconds or the disk is full, is
@@ -380,9 +381,12 @@ failed transaction is logged as `events: rewrite stored overlap events as
 summaries; trying again in=<wait> error=<error>`. An event whose stored
 payload cannot be decoded is passed over and logged once as `events: leave a
 stored overlap event as it is seq=<n> error=<error>`. In testing, 2,000
-events of 310 KB took 90 to 102 seconds, and a transaction held the
-database's write lock for about 25 ms at the median and 750 ms at the
-longest, most of it overwriting the old lists.
+events of 310 KB took 90 to 102 seconds, and a transaction of 8 of them
+held the database's write lock for about 25 ms at the median and 750 ms at
+the longest, most of it overwriting the old lists. A transaction of one
+3 MB event held it about as long. An event published meanwhile waits for
+the transaction to end, so a live update reaches the dashboard that much
+later.
 
 The rewrite frees pages and so stops the file growing; it does not shrink
 it. To see how many bytes of `aether.db` are free pages, with the server

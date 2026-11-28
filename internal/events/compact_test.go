@@ -449,3 +449,85 @@ func TestCompactOverlapsLeavesNoFileListInTheDatabaseFile(t *testing.T) {
 		}
 	})
 }
+
+// A transaction ends with the event that brings what it rewrites to
+// overlapCompactBatchBytes, so the events of megabytes a server from before
+// file counts stored for sessions sharing a generated tree hold the write
+// lock no longer than the usual ones do, and the WAL is cleared between
+// transactions.
+func TestCompactOverlapsEndsATransactionAtItsBytes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		path := filepath.Join(t.TempDir(), "aether.db")
+		log, err := OpenSQLiteLog(path)
+		if err != nil {
+			t.Fatalf("open the event log: %v", err)
+		}
+		defer func() { _ = log.Close() }()
+		// A path is stored in 44 bytes: 44 KB, 1.1 MB, 176 KB, 2.8 MB and
+		// 528 KB an event.
+		files := slices.Concat(slices.Repeat([]int{1_000}, 10), slices.Repeat([]int{25_000, 4_000, 64_000, 64_000, 12_000}, 3))
+		for i, n := range files {
+			peer := OverlapPeer{RunID: "run-peer-a", Files: make([]string, n)}
+			for f := range peer.Files {
+				peer.Files[f] = fmt.Sprintf("internal/billing/export/handler_%06d.go", f)
+			}
+			appendN(t, log, logEvent(uint64(i+1), "ws-0", "run-1", OverlapPayload{With: []OverlapPeer{peer}}))
+		}
+		if _, err = log.db.ExecContext(ctx, `
+			INSERT INTO overlap_compaction (id, seq) VALUES (1, 0);
+			CREATE TABLE written (bytes INTEGER);
+			CREATE TRIGGER record_rewrite AFTER UPDATE ON events
+			BEGIN INSERT INTO written (bytes) VALUES (octet_length(old.payload)); END;
+			CREATE TRIGGER record_transaction AFTER UPDATE ON overlap_compaction
+			BEGIN INSERT INTO written (bytes) VALUES (NULL); END`); err != nil {
+			t.Fatalf("record transactions: %v", err)
+		}
+		if _, err = log.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+			t.Fatalf("checkpoint the database: %v", err)
+		}
+
+		if err = log.CompactOverlaps(ctx); err != nil {
+			t.Fatalf("pass: %v", err)
+		}
+		rows, err := log.reads.QueryContext(ctx, `SELECT bytes FROM written ORDER BY rowid`)
+		if err != nil {
+			t.Fatalf("read the recorded transactions: %v", err)
+		}
+		defer func() { _ = rows.Close() }()
+		var (
+			events []int
+			sizes  [][]int64
+			open   []int64
+			total  int64
+		)
+		for rows.Next() {
+			var rewrote sql.NullInt64
+			if err = rows.Scan(&rewrote); err != nil {
+				t.Fatalf("scan a recorded transaction: %v", err)
+			}
+			if rewrote.Valid {
+				open, total = append(open, rewrote.Int64), total+rewrote.Int64
+				continue
+			}
+			events, sizes, open = append(events, len(open)), append(sizes, open), nil
+		}
+		if err = rows.Err(); err != nil {
+			t.Fatalf("read the recorded transactions: %v", err)
+		}
+		// Eight small events; then one of 2.8 MB ends each transaction it
+		// is in, and is alone in the one after another.
+		if want := []int{overlapCompactBatch, 5, 1, 4, 1, 4, 1, 1}; !slices.Equal(events, want) {
+			t.Fatalf("the pass rewrote %v events a transaction, of %v bytes, want %v", events, sizes, want)
+		}
+		// SQLite never shrinks the WAL file here, so its size is the most
+		// it held.
+		wal, err := os.Stat(path + "-wal")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if wal.Size() > total/2 {
+			t.Fatalf("the WAL held %d bytes during a pass that rewrote %d, want it cleared between transactions", wal.Size(), total)
+		}
+	})
+}

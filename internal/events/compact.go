@@ -12,9 +12,12 @@ const (
 	// overlapCompactBytes is one database page: SQLite keeps a larger
 	// payload on overflow pages, which rewriting it releases.
 	overlapCompactBytes = 4096
-	// overlapCompactBatch events are rewritten per transaction, which
-	// bounds how long one holds the database's write lock.
-	overlapCompactBatch = 8
+	// overlapCompactBatch events are rewritten per transaction, fewer once
+	// they hold overlapCompactBatchBytes. Overwriting what a rewrite frees
+	// is what holds the database's write lock, and nothing bounded the
+	// size of an event stored before file counts.
+	overlapCompactBatch      = 8
+	overlapCompactBatchBytes = 5 << 19
 	// overlapCompactPause between transactions leaves the write lock to
 	// the server's other writers nearly all of the time.
 	overlapCompactPause = 250 * time.Millisecond
@@ -82,11 +85,11 @@ const oversizedOverlapsQuery = `SELECT seq, payload FROM events INDEXED BY idx_e
 	WHERE type = ? AND seq > ? AND seq <= ? AND octet_length(payload) > ?
 	ORDER BY seq LIMIT ?`
 
-// compactOverlapBatch rewrites the first overlapCompactBatch oversized
-// run.overlap events in (after, top] and returns the seq it reached, top
-// once none is left. Payloads are read and summarised before the
-// transaction that writes them begins, so it holds the write lock only to
-// write.
+// compactOverlapBatch rewrites the first oversized run.overlap events in
+// (after, top], up to the one that brings them to overlapCompactBatch or to
+// overlapCompactBatchBytes, and returns the seq it reached, top once none
+// is left. Payloads are read and summarised before the transaction that
+// writes them begins, so it holds the write lock only to write.
 func (l *SQLiteLog) compactOverlapBatch(ctx context.Context, after, top uint64) (reached uint64, rewritten, freed int64, err error) {
 	rows, err := l.reads.QueryContext(ctx, oversizedOverlapsQuery,
 		string(TypeRunOverlap), after, top, overlapCompactBytes, overlapCompactBatch)
@@ -100,16 +103,16 @@ func (l *SQLiteLog) compactOverlapBatch(ctx context.Context, after, top uint64) 
 		saves int64
 	}
 	var (
-		found   int
-		last    uint64
-		smaller []summary
+		found, held int
+		last        uint64
+		smaller     []summary
 	)
-	for rows.Next() {
+	for held < overlapCompactBatchBytes && rows.Next() {
 		var stored []byte
 		if err = rows.Scan(&last, &stored); err != nil {
 			return 0, 0, 0, fmt.Errorf("events: scan oversized overlap event: %w", err)
 		}
-		found++
+		found, held = found+1, held+len(stored)
 		payload, decodeErr := DecodePayload(TypeRunOverlap, stored)
 		if decodeErr != nil {
 			// No retry decodes it, and failing here would keep every
@@ -129,8 +132,13 @@ func (l *SQLiteLog) compactOverlapBatch(ctx context.Context, after, top uint64) 
 	if err = rows.Err(); err != nil {
 		return 0, 0, 0, fmt.Errorf("events: find oversized overlap events: %w", err)
 	}
+	// A read left open keeps the checkpoint after the write from clearing
+	// the WAL, which then grows for the whole pass.
+	if err = rows.Close(); err != nil {
+		return 0, 0, 0, fmt.Errorf("events: find oversized overlap events: %w", err)
+	}
 	reached = top
-	if found == overlapCompactBatch {
+	if found == overlapCompactBatch || held >= overlapCompactBatchBytes {
 		reached = last
 	}
 
