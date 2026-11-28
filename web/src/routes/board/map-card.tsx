@@ -20,7 +20,9 @@ import { diffTotals } from '@/store/diff'
 
 interface FoldProps {
   unitKey: string
+  /** The subsessions the fold hides or shows: those the map holds, which `partial` says are not all of them. */
   childRuns: number
+  partial: boolean
   hidden: number
   hiddenNeedsYou: number
   controls: string
@@ -115,7 +117,7 @@ export const MapNodeCard = memo(function MapNodeCard({ card, agentName, showOwne
   )
 }, dequal)
 
-function FoldButton({ label, unitKey, childRuns, hidden, hiddenNeedsYou, controls, onFold }: FoldProps & { label: string }) {
+function FoldButton({ label, unitKey, childRuns, partial, hidden, hiddenNeedsYou, controls, onFold }: FoldProps & { label: string }) {
   const folded = hidden > 0
   return (
     <Button
@@ -129,7 +131,7 @@ function FoldButton({ label, unitKey, childRuns, hidden, hiddenNeedsYou, control
       onClick={() => onFold(unitKey, !folded)}
     >
       {hiddenNeedsYou > 0 && <StatusDot tone="needs-you" />}
-      {folded ? `+${hidden}` : childRuns}
+      {folded ? `+${hidden}` : partial ? `${childRuns} shown` : childRuns}
       {hiddenNeedsYou > 0 && ` · ${hiddenNeedsYou} need you`}
       <ChevronDown aria-hidden className={cn('size-3 transition-transform duration-100 motion-reduce:transition-none', folded && '-rotate-90')} />
     </Button>

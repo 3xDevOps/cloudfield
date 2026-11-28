@@ -126,6 +126,7 @@ func (launcher) Cause(domain.RunID, domain.RunActivity) events.RunStatusCause { 
 func (launcher) Wait(domain.RunID, domain.RunActivity) *domain.RunWait        { return nil }
 func (launcher) Liveness(domain.RunID) (domain.RunLiveness, bool)             { return domain.RunLiveness{}, false }
 func (launcher) Switching(domain.RunID) domain.LaunchMode                     { return "" }
+func (launcher) Owned() ([]domain.RunID, error)                               { return nil, nil }
 func (launcher) Retention(*domain.Run) (scheduler.RetentionInfo, error) {
 	return scheduler.RetentionInfo{}, nil
 }

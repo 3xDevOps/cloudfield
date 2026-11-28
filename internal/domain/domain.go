@@ -184,6 +184,11 @@ const ReportedSuccessReason = "agent reported success"
 // parked or ended, before any retention suffix.
 const ReportedFailureReason = "agent reported failure"
 
+// RetainedReasonSuffix ends the reason a run is closed or reported with
+// while the server keeps its container. It words the reason only: which
+// runs keep a container is the scheduler's record (Scheduler.Owned).
+const RetainedReasonSuffix = "; retained container"
+
 // NeedsAttention is the one rule for whether a run needs a member, which
 // push notifications, assistant follow notices, aether sessions --needs-you and
 // the dashboard's Needs you list share: a live run with an open human

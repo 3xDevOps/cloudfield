@@ -77,6 +77,24 @@ function SearchButton() {
 }
 
 describe('command palette', () => {
+  // The store holds the newest finished sessions; a server from before pages answers every session to any question.
+  it('asks only a server that pages for older sessions matching the words typed', async () => {
+    const old = run({ id: 'run_old', task: 'port the ledger export', status: 'merged' })
+    vi.mocked(api.runList).mockResolvedValue({ runs: [old] })
+    useStore.setState({ runsPaged: false })
+    open()
+    const search = screen.getByRole('combobox')
+    fireEvent.change(search, { target: { value: 'ledger' } })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(api.runList).not.toHaveBeenCalled()
+
+    act(() => useStore.setState({ runsPaged: true }))
+    expect(await screen.findByRole('option', { name: /port the ledger export/ })).toBeDefined()
+    expect(api.runList).toHaveBeenCalledExactlyOnceWith({ workspace_id: workspace.id, query: 'ledger' })
+    // A hit is a row of the palette alone: typing adds no session to the lists behind it.
+    expect(useStore.getState().runs.run_old).toBeUndefined()
+  })
+
   // xterm swallows Tab, so this shortcut is the way out of a terminal; a modal
   // still claims it.
   it.each([

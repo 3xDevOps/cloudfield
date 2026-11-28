@@ -24,8 +24,8 @@ import (
 func init() {
 	register(command{
 		name:  "sessions",
-		short: "list sessions (--needs-you: sessions that need a member; --archived: only archived), or show one: cloudfield sessions <session-id>",
-		usage: "cloudfield sessions [--needs-you|--archived] [--json]\n" +
+		short: "list open sessions and the newest finished ones (--needs-you: sessions that need a member; --archived: only archived; --all: every finished one), or show one: cloudfield sessions <session-id>",
+		usage: "cloudfield sessions [--needs-you|--archived] [--all] [--json]\n" +
 			"cloudfield sessions <session-id> [--json]",
 		example: "cloudfield sessions --json\n" +
 			"cloudfield sessions --needs-you\n" +
@@ -367,6 +367,46 @@ func parentCell(parentID string, detached bool) string {
 	return parentID
 }
 
+// The widest a TITLE, a TASK and an OVERLAP path print, so a row fits a
+// terminal whatever the session holds.
+const (
+	titleCell = 60
+	taskCell  = 80
+	pathCell  = 48
+)
+
+// clipCell holds s to n characters; a cut one ends in "...".
+func clipCell(s string, n int) string {
+	runes := []rune(s)
+	if len(runes) <= n {
+		return s
+	}
+	return string(runes[:n-3]) + "..."
+}
+
+// overlapCell names the first peer of a session's overlaps, its first
+// shared file and how many more there are, then how many other sessions
+// overlap. A server from before file counts sends every path instead.
+func overlapCell(o protocol.Overlap, memberName func(string) string) string {
+	first := o.With[0]
+	var cell strings.Builder
+	if len(first.Files) > 0 {
+		path := []rune(first.Files[0])
+		if len(path) > pathCell {
+			path = append([]rune("..."), path[len(path)-pathCell+3:]...)
+		}
+		cell.WriteString(string(path))
+		if more := max(first.FileCount, len(first.Files)) - 1; more > 0 {
+			fmt.Fprintf(&cell, " +%d", more)
+		}
+	}
+	cell.WriteString(" with " + memberName(first.MemberID))
+	if more := len(o.With) - 1; more > 0 {
+		fmt.Fprintf(&cell, "; +%d sessions", more)
+	}
+	return cell.String()
+}
+
 // renderRuns writes the table to w, filtering archived runs independently of
 // status. With onlyNeedsYou it then writes what each listed run needs to
 // stderr, so a pipeline reading the table sees the table alone.
@@ -387,8 +427,8 @@ func renderRuns(w, stderr io.Writer, runs []protocol.Run, memberName func(string
 		if title == "" {
 			title = r.Task
 		}
-		title = printable(strings.ReplaceAll(title, "\n", " "))
-		task := printable(strings.ReplaceAll(r.Task, "\n", " "))
+		title = clipCell(printable(strings.ReplaceAll(strings.TrimSpace(title), "\n", " ")), titleCell)
+		task := clipCell(printable(strings.ReplaceAll(strings.TrimSpace(r.Task), "\n", " ")), taskCell)
 		account := memberName(r.AccountMemberID)
 		if r.AccountLogin != "" {
 			account += ", login " + cmp.Or(r.AccountLoginName, r.AccountLogin)
@@ -490,6 +530,7 @@ func runRuns(args []string) error {
 	fs := newFlagSet("sessions")
 	onlyNeedsYou := fs.Bool("needs-you", false, "list only sessions that need a member (state needs-you or disconnected, or an unseen failure; never paused, never a finished session awaiting review), then on stderr what each needs from you with the command that answers it, or that it waits on another member")
 	archived := fs.Bool("archived", false, "list only archived sessions")
+	all := fs.Bool("all", false, "list every finished session, not only the newest 100")
 	asJSON := fs.Bool("json", false, "print a JSON array, or with a session id one JSON object: id, workspace_id, workspace, status, state, reason, pending_inputs, branch, report, agent, mode, parent_run_id, unacked_messages, wait_conditions, controller_member_id, and on an added login account_login, account_login_name, account_login_per_use")
 	runID := ""
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -501,36 +542,94 @@ func runRuns(args []string) error {
 	if runID == "" && fs.NArg() == 1 {
 		runID = fs.Arg(0)
 	} else if fs.NArg() > 0 {
-		return fmt.Errorf("usage: cloudfield sessions [--needs-you|--archived] [--json]\n   or: cloudfield sessions <session-id> [--json]")
+		return fmt.Errorf("usage: cloudfield sessions [--needs-you|--archived] [--all] [--json]\n   or: cloudfield sessions <session-id> [--json]")
 	}
 	if *onlyNeedsYou && *archived {
 		return fmt.Errorf("aether sessions: --needs-you and --archived cannot be used together")
 	}
 	if runID != "" {
-		if *onlyNeedsYou || *archived {
-			return fmt.Errorf("aether sessions <session-id> shows one session: drop --needs-you and --archived")
+		if *onlyNeedsYou || *archived || *all {
+			return fmt.Errorf("aether sessions <session-id> shows one session: drop --needs-you, --archived and --all")
 		}
 		return withControl(func(c *protocol.Client) error { return runShow(c, os.Stdout, runID, *asJSON) })
 	}
 	return withControl(func(c *protocol.Client) error {
-		return listRuns(c, os.Stdout, os.Stderr, *onlyNeedsYou, *archived, *asJSON)
+		return listRuns(c, os.Stdout, os.Stderr, *onlyNeedsYou, *archived, *all, *asJSON)
 	})
 }
 
-func listRuns(c *protocol.Client, stdout, stderr io.Writer, onlyNeedsYou, archived, asJSON bool) error {
+// readRuns reads run.list, and with all every later page of each
+// workspace's finished sessions. It returns how many finished sessions the
+// server holds past the ones read.
+func readRuns(c *protocol.Client, p protocol.RunListParams, all bool) ([]protocol.Run, int, error) {
 	var rl protocol.RunListResult
-	if err := c.Call(protocol.MethodRunList, protocol.RunListParams{}, &rl); err != nil {
+	if err := c.Call(protocol.MethodRunList, p, &rl); err != nil {
+		return nil, 0, err
+	}
+	// A finished session the first answer lists as current is on its page too.
+	read := make(map[string]bool, len(rl.Runs))
+	for _, r := range rl.Runs {
+		read[r.ID] = true
+	}
+	older := 0
+	for _, h := range rl.History {
+		if p.Archived {
+			older += h.Archived
+		} else {
+			older += h.Finished
+		}
+		for all && h.NextBefore != "" {
+			var page protocol.RunListResult
+			if err := c.Call(protocol.MethodRunList, protocol.RunListParams{WorkspaceID: h.WorkspaceID, Archived: p.Archived, Before: h.NextBefore}, &page); err != nil {
+				return nil, 0, err
+			}
+			for _, r := range page.Runs {
+				if !read[r.ID] {
+					read[r.ID] = true
+					rl.Runs = append(rl.Runs, r)
+				}
+			}
+			h.NextBefore = ""
+			for _, next := range page.History {
+				if next.WorkspaceID == h.WorkspaceID {
+					h.NextBefore = next.NextBefore
+				}
+			}
+		}
+	}
+	for _, r := range rl.Runs {
+		if domain.RunStatus(r.Status).Terminal() && (r.ArchivedAt != nil) == p.Archived {
+			older--
+		}
+	}
+	return rl.Runs, max(older, 0), nil
+}
+
+func listRuns(c *protocol.Client, stdout, stderr io.Writer, onlyNeedsYou, archived, all, asJSON bool) error {
+	// A session that needs a member is open, so --needs-you reads no history.
+	runs, older, err := readRuns(c, protocol.RunListParams{ActiveOnly: onlyNeedsYou, Archived: archived}, all)
+	if err != nil {
 		return err
 	}
+	// On stderr, so it never lands in a pipeline reading the list.
+	noteOlder := func() {
+		if older > 0 {
+			_, _ = fmt.Fprintf(stderr, "\n%s not listed: add --all\n", plural(older, "older finished session"))
+		}
+	}
 	if asJSON {
-		listed := slices.DeleteFunc(rl.Runs, func(r protocol.Run) bool {
+		listed := slices.DeleteFunc(runs, func(r protocol.Run) bool {
 			return (r.ArchivedAt != nil) != archived || onlyNeedsYou && !needsYou(r)
 		})
 		views, err := listRunViews(c, listed)
 		if err != nil {
 			return err
 		}
-		return writeJSON(stdout, views)
+		if err := writeJSON(stdout, views); err != nil {
+			return err
+		}
+		noteOlder()
+		return nil
 	}
 	var ml protocol.MemberListResult
 	if err := c.Call(protocol.MethodMemberList, struct{}{}, &ml); err != nil {
@@ -560,14 +659,10 @@ func listRuns(c *protocol.Client, stdout, stderr io.Writer, onlyNeedsYou, archiv
 	}
 	overlapOf := map[string]string{}
 	for _, o := range ol.Overlaps {
-		flags := make([]string, 0, len(o.With))
-		for _, p := range o.With {
-			flags = append(flags, strings.Join(p.Files, ",")+" with "+memberName(p.MemberID))
-		}
-		overlapOf[o.RunID] = strings.Join(flags, "; ")
+		overlapOf[o.RunID] = overlapCell(o, memberName)
 	}
 	waiting := 0
-	for _, r := range rl.Runs {
+	for _, r := range runs {
 		if needsYou(r) {
 			waiting++
 		}
@@ -579,7 +674,7 @@ func listRuns(c *protocol.Client, stdout, stderr io.Writer, onlyNeedsYou, archiv
 			return err
 		}
 	}
-	if err := renderRuns(stdout, stderr, rl.Runs, memberName, overlapOf, items, onlyNeedsYou, archived); err != nil {
+	if err := renderRuns(stdout, stderr, runs, memberName, overlapOf, items, onlyNeedsYou, archived); err != nil {
 		return err
 	}
 	// The notice goes to stderr so it never lands in a pipeline reading
@@ -588,5 +683,6 @@ func listRuns(c *protocol.Client, stdout, stderr io.Writer, onlyNeedsYou, archiv
 		_, _ = fmt.Fprintf(stderr, "\n%s waiting for a member: aether sessions --needs-you\n",
 			plural(waiting, "session"))
 	}
+	noteOlder()
 	return nil
 }

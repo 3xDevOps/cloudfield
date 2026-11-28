@@ -381,7 +381,7 @@ func inputKey(r *domain.RunInputRequest) string {
 // is the same finish. The caller clears prev when the run went back to
 // work since, so a later finish is a new one.
 func runFinish(run *domain.Run, prev string) (key, body string, ok bool) {
-	reason := strings.TrimSuffix(run.Reason, "; retained container")
+	reason := strings.TrimSuffix(run.Reason, domain.RetainedReasonSuffix)
 	if run.Status == domain.RunCompleted && strings.HasPrefix(prev, "reported|live|") {
 		return prev, "Agent reported done", true
 	}
