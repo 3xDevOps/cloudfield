@@ -47,7 +47,9 @@ kernel:
 # reflink, which session VMs need of the data directory, in a sparse file of
 # KVM_DISK beside it, so the tests run the same on a host whose own
 # filesystem is another. Its loop device reads and writes the file
-# directly: through the page cache every block would be cached twice.
+# directly: through the page cache every block would be cached twice. With
+# discard, what the tests delete leaves the file, which otherwise only
+# grows towards KVM_DISK on the host's disk.
 KVM_DISK    ?= 48G
 KVM_TIMEOUT ?= 40m
 
@@ -58,7 +60,7 @@ test-kvm:
 	@[ -s '$(KVM_KERNEL)' ] || { echo 'make test-kvm: no kernel at $(KVM_KERNEL); run make kernel or set KVM_KERNEL' >&2; exit 1; }
 	dir=$$(mktemp -d "$${TMPDIR:-/tmp}/aether-kvm.XXXXXX") && truncate -s $(KVM_DISK) "$$dir.xfs" && mkfs.xfs -q -m reflink=1 "$$dir.xfs" && \
 		loop=$$(losetup --find --show --direct-io=on "$$dir.xfs") && \
-		trap 'umount "$$dir" || umount -l "$$dir"; losetup -d "$$loop"; rm -rf "$$dir" "$$dir.xfs"' EXIT && mount "$$loop" "$$dir" && \
+		trap 'umount "$$dir" || umount -l "$$dir"; losetup -d "$$loop"; rm -rf "$$dir" "$$dir.xfs"' EXIT && mount -o discard "$$loop" "$$dir" && \
 		mkdir "$$dir/engine" && CGO_ENABLED=0 go build -o "$$dir/aether-server" ./cmd/aether-server && \
 		CGO_ENABLED=0 TMPDIR="$$dir" \
 		AETHER_TEST_KERNEL='$(KVM_KERNEL)' AETHER_TEST_IMAGE='$(KVM_IMAGE)' \
