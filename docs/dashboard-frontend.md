@@ -148,6 +148,30 @@ can take over the gateway's loopback port after the local GUI exits. A chunk
 that failed to load stays failed until the page is reloaded; its view shows
 the import error with a Reload button, and nothing reloads on its own.
 
+A script written in the first page's HTML that does not load would leave the
+splash up for ever, and Chromium cancels requests in flight when the device
+changes network. An inline script (`web/src/app/script-load-script.ts`)
+hears the failure and reloads the page once, unlike a view's script above:
+the app has not started. It marks the tab in
+`sessionStorage` before it does, and `App` clears the mark when it mounts, so
+a second failure in a row loads nothing more: the page says `Cloudfield could not load this script, so the
+dashboard cannot start:` with the path of the latest script to fail and a
+**Reload** button. A browser that refuses `sessionStorage` gets that message
+at the first failure, and so does an address that has changed since the page
+opened or that carries a fragment or a shared `prompt`: the app takes a
+handed `#join=` or `#claim=` link and a shared prompt out of the address
+into memory, where a reload would lose them, and one still in the address
+would go to whatever answers on the gateway's port by then. A reload does not stop the page it replaces, which
+can still start when the framework's second fetch of a script succeeds
+first; that page finds `data-script-reload` on the document and leaves the
+mark alone. Next writes its stylesheet and scripts ahead of
+anything a layout puts in the head, so `bun run build` runs
+`web/head-script.ts` after `next build` to move the script to the start of
+the head of `web/dist/index.html`, the one page that starts the dashboard;
+under `next dev` it stays where the layout renders it. The framework fetches
+a script it asked for itself a second time, so `App` also removes the message
+when it mounts. After that, a view's own script is `lazyChunk`'s to report.
+
 `web/embed.go` embeds `web/dist` with `//go:embed all:dist`, which fails to
 compile against an empty directory. The build output is not committed, so the
 invariant is kept by two placeholder files:
@@ -2962,7 +2986,18 @@ installed ("The Enhanced adapter for <agent> is not installed.", with
 **Set up**). A launch never switches mode on its own: the mode sent is the
 one the control shows, and a refusal from `run.launch` appears in the dialog
 verbatim under "Launch failed" while the dialog stays open, until another
-agent or mode is chosen. `run.launch` answers only once the session is
+agent or mode is chosen. On a server whose `server.info` lists `launch-wait` the
+dialog sends `wait` and an `idempotency_key`, so a launch the server has no
+memory or disk for is not a failure: the server keeps it (unless it is over
+the server's limits for waiting launches, which it refuses), the dialog closes with the toast
+`The server has no room yet. The launch waits and starts by itself.`, and
+the dashboard opens the [waiting launch](#missing-run) under the session ID
+reserved for it. A launch whose answer never arrived (no response, or the
+gateway's "server did not answer") is sent again under the same key when the
+member presses Launch with the form unchanged, so the server returns the
+launch it kept and not a second. A changed form, a reload and any refusal
+but the server's "unavailable", which keeps nothing under the key, each end
+it. A launch that does not wait is answered only once the session is
 provisioned, which can take seconds, so the dialog navigates only then: until
 the answer the button reads "Launching…" with a spinner,
 and past the deadline "Still waiting for the server…". A refusal that
@@ -6068,7 +6103,37 @@ store holds the open sessions and the newest finished ones, so once it has
 hydrated the session is read by its ID, with the sessions it is listed
 under: found, it opens; a failed read shows its error. Only
 when the server answers that it has no such session does it say the session is not on the server, and
-offer **Back to board**. The launch paths seed the session they just started -
+offer **Back to board**. A launch waiting for room is not a session yet, so
+on a server with `launch-wait` its ID shows the launch in place of "Session
+not found" (`src/components/waiting-launch.tsx`): **Waiting for room on the
+server**, the task, that no session exists yet, when the server gives up,
+how long ago it was asked, how often it was tried and how many launches
+started while it waited, the server's last refusal verbatim, and **Cancel
+launch** (`launch.waiting.cancel`) beside **Back to board** (**Back to
+sessions** on a phone). A launch that ended without a session reads
+**Launch gave up waiting**, **Launch refused** or **Launch cancelled** with
+why and when, in the failed colour, and has no Cancel. Once the session
+exists its own page takes over.
+
+The store holds these launches (`src/store/waiting-launches.ts`): the
+member's own from `launch.waiting.list`, waiting or ended without a session
+in the last day (the server leaves out those the member cancelled), and any
+other a tab shows, read by ID. Hydration reads them before it closes the
+tabs of unknown sessions, so a waiting launch's tab and link survive a
+reload and a reconnect; when that read fails, no tab is closed until one
+succeeds. While the store holds a launch whose ending it has not seen the
+connection asks again every 5 seconds, one read at a time, and once a minute
+it reads the list for a launch made elsewhere. A launch that started is
+replaced by its session, fetched with `run.get` when its event has not
+arrived; when that session has been deleted since, nothing is left of it. An ID the
+server answers "not found" for shows "Session not found"; any other read
+error is shown as it is and asked again. The phone's Sessions list and the
+All workspaces list show the member's launches above their sessions: each
+row opens the launch and shows its state and refusal, and a waiting one has
+**Cancel launch**. The sidebar shows the same rows without the refusal and
+the button, which the launch's page has.
+
+The launch paths seed the session they just started -
 both template launches and the onboarding first-session form, the way
 `launch-dialog.tsx` does - so a launch never lands on the deleted claim. On
 a desktop it fills the tile whose tab names the session, and the tab closes
@@ -6976,12 +7041,15 @@ share line and the Automatic line each sit under the switch they explain.
 
 **Add login** (`add-login.tsx`) asks for a name (placeholder "e.g.
 team-max", which no login can be named), and a line under the field says
-Automatic and Use for shares both start on: Cloudfield may start or move the
-member's sessions onto it, and the teammates `account.list` names
-("teammates you share your account with" until it answers) can use it, that
-a Console account's organisation is charged per use for those sessions,
-the member's and theirs, and that the next screen can turn either off as
-soon as the login is added. The switches
+three things on a server with the `logins-per-use-unshared` feature (an
+older one adds every login shared, and the line says both switches start on
+and that a Console account's organisation is charged for those sessions, the
+member's and theirs). Automatic starts on, so Cloudfield may start or move
+the member's sessions onto it. Use for shares lets sessions of the teammates
+`account.list` names ("teammates you share your account with" until it
+answers) run on it, and starts on for a subscription and off for a Console
+account, which charges its organisation per use. The next screen changes
+either. The switches
 cannot sit on this step: `agent.login.add` takes only the name, and the
 login does not exist until its sign-in ends. It calls `agent.login.add`,
 and runs the sign-in under the heading "Sign in to <name>" in the
@@ -6999,8 +7067,11 @@ this login: "Sessions can move here when the automatic logins above it run
 out.", adding ", charged per use to <organisation>" for a login billed per
 use, and "Sessions of <teammates> can run here too", with the same addition
 ("No new teammate session starts or moves onto it while Automatic is off;
-one already on it keeps running." once Automatic is off). The
-callout is as wide as the form.
+one already on it keeps running." once Automatic is off). A login billed
+per use arrives with **Use for shares** off, and while it is off its line
+reads "Off, because sessions of <teammates> here would be charged per use
+to <organisation>. Turn it on to let them run here."
+The callout is as wide as the form.
 The switches show the login as the page's read of the list holds it, which
 each change reads again. A refused sign-in shows the refusal with **Start
 again**. The

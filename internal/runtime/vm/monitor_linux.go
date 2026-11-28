@@ -67,7 +67,9 @@ func Monitor(args []string) error {
 		if listenErr != nil {
 			return fmt.Errorf("vm monitor: listen for the file service: %w", listenErr)
 		}
-		go func() { served <- home.Serve(listener, *l.Home) }()
+		// The unit's tmpfs hides the data directory, whose filesystem the
+		// VM's own directory, bound back through it, is on.
+		go func() { served <- home.Serve(listener, *l.Home, home.Reserve{Dir: dir, MinFree: l.MinFreeDisk}) }()
 	}
 	return runHypervisor(l.Args, served, flush)
 }

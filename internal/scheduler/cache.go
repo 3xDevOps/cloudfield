@@ -213,6 +213,13 @@ type vmImageSweeper interface {
 	DropKeptCheckoutDisks() error
 }
 
+// replacedContainerRemover is a runtime that keeps the Docker container a VM
+// replaced as a member's terminal. RemoveReplacedContainer reports whether it
+// removed the one created with key; with onlyStopped a running one stays.
+type replacedContainerRemover interface {
+	RemoveReplacedContainer(ctx context.Context, key string, onlyStopped bool) (bool, error)
+}
+
 // sweepCaches is shared by startup, the existing hourly maintenance and one
 // pressure retry. It never waits for a busy owner, kills idle work or prunes
 // unrelated runtime resources. Lock order is terminal -> cache -> short mu.

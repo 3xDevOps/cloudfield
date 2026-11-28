@@ -45,12 +45,12 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	s.mu.Lock()
 	dashboardURL, dashboardErr := s.tailnetDashboardURL, s.tailnetDashboardErr
 	s.mu.Unlock()
-	features := []string{protocol.FeatureMultiRepo, protocol.FeaturePermission, protocol.FeatureWorkspaceAccess}
+	features := []string{protocol.FeatureMultiRepo, protocol.FeaturePermission, protocol.FeatureWorkspaceAccess, protocol.FeatureLaunchWait}
 	if s.dictationInstalled() {
 		features = append(features, protocol.FeatureDictation)
 	}
 	if s.cfg.Logins != nil && s.cfg.LoginSignIns != nil {
-		features = append(features, protocol.FeatureLogins)
+		features = append(features, protocol.FeatureLogins, protocol.FeatureLoginsPerUseUnshared)
 	}
 	floor := s.minClient()
 	return protocol.ServerInfoResult{
@@ -241,6 +241,14 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	}
 	key := p.IdempotencyKey
 	p.IdempotencyKey = ""
+	// Whether a launch may wait is not part of what it launches: a retry
+	// with or without it is the same request.
+	// The assistant's launches do not wait: nothing of what asked for one,
+	// a connector or a device behind an assistant turn, would be there to
+	// check again when it starts.
+	wait := p.Wait && !fromAssistant(ctx)
+	p.Wait = false
+	attempt := attemptOf(ctx)
 	var earlier any
 	if explicitDefault {
 		given := p
@@ -255,24 +263,92 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	defer context.AfterFunc(s.authCtx(), cancel)()
+	// A member merge brings a waiting launch's key without the receipt that
+	// held its request, so no receipt refuses another request under it.
+	// This does, before that request reserves the key for itself.
+	if attempt == nil && key != "" {
+		if prior, err := s.cfg.Store.LaunchIntentByKey(ctx, member, key); err == nil && prior.State.Open() && !sameRequest(prior.Params, p) {
+			return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("%s: idempotency_key %q is the key of a launch with other params that is waiting for room; use a new key for a new launch", protocol.MethodRunLaunch, key)}
+		}
+	}
 	var skipped []protocol.SkippedAccount
 	var childrenErr *protocol.Error
+	var waiting *domain.LaunchIntent
 	run, replayed, perr := s.idempotentLaunch(ctx, member, key, protocol.MethodRunLaunch, p, earlier, func(created func(domain.RunID)) (*domain.Run, *protocol.Error) {
+		// The key of a launch that waits answers with that launch, or with
+		// how it ended, and never launches a second one.
+		if attempt == nil && key != "" {
+			prior, err := s.cfg.Store.LaunchIntentByKey(ctx, member, key)
+			switch {
+			case errors.Is(err, store.ErrNotFound):
+			case err != nil:
+				return nil, rpcError(err)
+			case prior.State.Open() && !wait:
+				// A caller that did not ask to wait gets no result it may
+				// not know: the refusal, as a launch always answered.
+				return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf("%s: %s; the launch under idempotency_key %q is waiting for room and starts by itself",
+					protocol.MethodRunLaunch, prior.Refusal, key)}
+			case prior.State.Open():
+				waiting = prior
+				return nil, nil
+			case prior.State == domain.IntentStarted:
+				started, getErr := s.reachableRun(ctx, member, prior.ID)
+				if getErr != nil {
+					return nil, rpcError(getErr)
+				}
+				return started, nil
+			default:
+				return nil, endedLaunchError(prior)
+			}
+		}
 		launched := p
 		launched.LinearIssueURL = linkedIssue
-		return s.launchRun(ctx, caller, member, launched, mode, policy, func(id domain.RunID) {
-			if created != nil {
-				created(id)
+		var refused error
+		try := func(queue bool) (*domain.Run, *protocol.Error) {
+			return s.launchRun(ctx, caller, member, launched, mode, policy, attempt, queue, &refused, func(id domain.RunID) {
+				if created != nil {
+					created(id)
+				}
+				if attempt != nil {
+					close(attempt.created)
+				}
+				// Recorded with the row, before the agent starts, so the agent
+				// never runs under the member setting the launcher overrode.
+				if p.Children != "" {
+					childrenErr = s.setRunChildren(ctx, member, id, p.Children)
+				}
+			}, &skipped)
+		}
+		started, launchErr := try(wait)
+		if attempt != nil {
+			attempt.refused = refused
+		}
+		if launchErr != nil && wait && attempt == nil && scheduler.IsCapacityRefusal(refused) {
+			in, untried, waitErr := s.waitForRoom(ctx, member, key, p, refused)
+			if waitErr != nil {
+				return nil, waitErr
 			}
-			// Recorded with the row, before the agent starts, so the agent
-			// never runs under the member setting the launcher overrode.
-			if p.Children != "" {
-				childrenErr = s.setRunChildren(ctx, member, id, p.Children)
+			if in != nil {
+				waiting = in
+				return nil, nil
 			}
-		}, &skipped)
+			// Past a limit on waiting, and never tried: it is launched as it
+			// would have been without asking to wait, and a refusal for
+			// room says why it does not wait.
+			refused = nil
+			started, launchErr = try(false)
+			if launchErr != nil && scheduler.IsCapacityRefusal(refused) {
+				launchErr = &protocol.Error{Code: launchErr.Code, Data: launchErr.Data, Message: launchErr.Message + "; " + untried}
+			}
+			return started, launchErr
+		}
+		return started, launchErr
 	})
 	if perr != nil {
 		return nil, perr
+	}
+	if waiting != nil {
+		return protocol.RunLaunchResult{Waiting: wireWaiting(waiting)}, nil
 	}
 	// A run whose child-run choice was not recorded must not go on under the
 	// member setting it overrode, and must not survive to be launched again
@@ -286,8 +362,11 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	return protocol.RunLaunchResult{Run: s.runSnapshot(run), Replayed: replayed, SkippedFallbackAccounts: skipped}, nil
 }
 
+// launchRun admits and starts p as member. attempt is the waiting launch it
+// starts, if any; queue sends it behind the launches already waiting; and
+// refused receives the launch's own error when the scheduler refuses it.
 func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, p protocol.RunLaunchParams, mode domain.LaunchMode, policy domain.AccountFallback,
-	created func(domain.RunID), skipped *[]protocol.SkippedAccount) (*domain.Run, *protocol.Error) {
+	attempt *launchAttempt, queue bool, refused *error, created func(domain.RunID), skipped *[]protocol.SkippedAccount) (*domain.Run, *protocol.Error) {
 	ctx = runtime.WithSteps(ctx)
 	workspaces := append([]domain.WorkspaceID{domain.WorkspaceID(p.WorkspaceID)}, workspaceIDs(p.ExtraWorkspaceIDs)...)
 	authorize := func() (LaunchAdmission, *protocol.Error) {
@@ -328,7 +407,8 @@ func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, 
 		return MeasureUnnamed(ctx, &s.cfg, member, domain.Account{Member: account, Login: login}, p.Harness, policy, payer)
 	}
 	var warming sync.WaitGroup
-	if mirrors := s.cfg.Services.Mirrors; mirrors != nil && p.CachedBase == "" {
+	// A waiting launch starts from the base it kept.
+	if mirrors := s.cfg.Services.Mirrors; mirrors != nil && p.CachedBase == "" && attempt == nil {
 		// The launch's own base capture reports a refresh that fails.
 		warming.Go(func() { _ = mirrors.Warm(ctx, domain.WorkspaceID(p.WorkspaceID)) })
 	}
@@ -342,6 +422,14 @@ func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, 
 	}
 	unlockAuthorization := sync.OnceFunc(s.authorizationMu.Unlock)
 	defer unlockAuthorization()
+	if attempt != nil {
+		switch err = attempt.recheck(ctx); {
+		case errors.Is(err, errUnverified):
+			return nil, &protocol.Error{Code: protocol.CodeInternal, Message: err.Error()}
+		case err != nil:
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: err.Error()}
+		}
+	}
 	admission, perr := authorize()
 	if perr != nil {
 		return nil, perr
@@ -379,13 +467,19 @@ func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, 
 	if p.Limits != nil {
 		limits = domain.RunLimits{CPUs: p.Limits.CPUs, MemoryBytes: p.Limits.MemoryBytes, Pids: p.Limits.Pids}
 	}
-	run, err := launchWithOptions(ctx, s.cfg.Runs, domain.WorkspaceID(p.WorkspaceID), member, account, p.Task, p.Harness, mode, domain.LaunchOptions{
+	opts := domain.LaunchOptions{
 		Limits:     limits,
 		CachedBase: p.CachedBase, Model: p.Model, Effort: p.Effort, Permission: permission, RequestedAccount: requested, AccountLogin: chosen.Login, Fallback: policy,
-		Admitted: unlockAuthorization, Created: created,
+		Admitted: unlockAuthorization, Created: created, Queue: queue,
 		ExtraWorkspaces: workspaceIDs(p.ExtraWorkspaceIDs), LinearIssueURL: p.LinearIssueURL,
-	})
+	}
+	if attempt != nil {
+		in := attempt.intent
+		opts.ReservedRunID, opts.Intent, opts.Base, opts.Retry, opts.Reclaim, opts.Queue, opts.CachedBase = in.ID, true, &in.Base, true, attempt.reclaim, false, ""
+	}
+	run, err := launchWithOptions(ctx, s.cfg.Runs, domain.WorkspaceID(p.WorkspaceID), member, account, p.Task, p.Harness, mode, opts)
 	if err != nil {
+		*refused = err
 		if errors.Is(err, errLaunchOptionsUnsupported) {
 			return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "run.launch: launch options (a cached base, a model or an effort) are not supported by this server"}
 		}

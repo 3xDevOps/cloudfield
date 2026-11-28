@@ -632,6 +632,9 @@ The rewritten sections were reviewed again by Claude Opus
 Built in #1142, #1148, #1149, #1144 and #1143. Where the build differs from
 the plan above:
 
+- A login billed per use is added with Use for shares off, so no teammate's
+  session is charged to it before its owner turns sharing on. A subscription
+  login is added with it on, as planned.
 - A merge moves the absorbed member's login directories after its
   transaction commits, not in the step that moves the home; a crash between
   the two, or a move or a member removal that fails to move or delete the
