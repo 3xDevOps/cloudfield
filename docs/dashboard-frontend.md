@@ -471,9 +471,11 @@ title keeps its room.
 the row's right edge (`run-details.tsx`): the whole title, the state's
 reason, the workspace, the agent and mode, the branch, a root's subsession counts, when the session started, when it last changed if that is later,
 its owner, the account it is on in the header's words when it is on an added
-login or a fallback (from a server with the `logins` feature, or for a run
-that carries a login), and the people on it with the controller marked
-**Controlling**.
+login, a default login billed per use, or a fallback (from a server with the
+`logins` feature, or for a run that carries a login), with the **Billed per
+use** badge on a login billed per use, and the people on it with the
+controller marked **Controlling**. The row itself names no account and
+carries no badge.
 A live session nobody controls says so above them and names who had control
 last, when the server knows. Moving to another row swaps the box without
 the delay or the animation. The box takes no pointer events, closes when the
@@ -691,7 +693,8 @@ under the title (from a server with the `logins` feature, or for a run that
 carries a login; a server without them shows the phone what it did before), wrapping rather than cut: "On your account, login console"
 with a **Billed per use** badge, whose tooltip and accessible name say
 "Billed per use to your account, login console", or "On Ada's account, …"
-on a teammate's; a removed login is named by its id.
+on a teammate's; a removed login is named by its id. The line and its
+badge hide while the on-screen keyboard is up.
 
 **More** opens with a **Views** group (Trace, Files, Browser, **Session
 details**, **Session tree**, **Search…**, **Assistant**), then the session's
@@ -3009,8 +3012,8 @@ owner's when the caller has none.
 **Login** (`login-picker.tsx`) is a select under Account for Claude Code on
 the caller's own account, where `server.info` lists the `logins` feature and
 `agent.login.list` returns more than one login. Its value is short:
-**Automatic**, which sends no `login`, or the picked login's name, which it
-sends as `run.launch` `login`. A line under it says what happens: Automatic
+**Automatic**, which sends no `login`, or the picked login's name; it sends
+that login's id as `run.launch` `login` (`default` for the default login). A line under it says what happens: Automatic
 "Starts on the first automatic login in your order with usage left, and
 moves to the first other one with usage left when it runs out." (the Agents
 page's lead says the same), and a picked login "The session starts on this
@@ -3091,7 +3094,7 @@ dialog that reads it as Off keeps it saved unless the fallback was changed. Sett
 
 Where the server offers `run.children.allow`, the form has a **Child
 sessions** select: **Use my setting** (naming it, "(off)"), **Allow for this
-session** and **Off for this session**, sent as `run.launch` `subsessions: "on"` or
+session** and **Off for this session**, sent as `run.launch` `children: "on"` or
 `"off"`; the first sends nothing.
 
 The collapsed **Fallback** under the account list, whose caption reads
@@ -4307,10 +4310,12 @@ Details sheet and focuses the card; on other views it lists the cards. `routes/r
 **Retry Enhanced** and **Open in Standard**, which starts a new Standard
 session when the switch is refused with `session_not_reported`, and a sign-in failure with the
 agent's auth methods, plus **Retry Enhanced** when the agent failed to start,
-since signing in does not start it. **Open in Standard** that starts a replacement launches
-it on the owner's account, fallback and subsession setting, naming no
-login: a run does not say whether its login was named at launch or chosen by
-the server, so the replacement is chosen as a launch that names none. On a run on the viewer's own account it adds **Sign in
+since signing in does not start it. **Open in Standard** that starts a replacement keeps,
+when the viewer owns the run, its account, fallback and subsession setting,
+naming no login: a run does not say whether its login was named at launch or
+chosen by the server, so the replacement is chosen as a launch that names
+none. Another viewer's replacement launches as any launch of theirs does, on
+their own account and settings. On a run on the viewer's own account it adds **Sign in
 on Agents**, and when that agent's `agent.list` row has `login_problem` its
 title is the alert's ("Claude Code is signed out" or "Claude Code's sign-in
 was refused"); a login-file problem shows verbatim, while a refusal is
@@ -6794,7 +6799,8 @@ session that names no login is refused until Automatic is on, here or with
 pick with one login. Turned back on, the server drops the row; the page keeps
 it, and the focus on its switch, until the member leaves the page. With more, the row's status reads "Installed · 3
 logins" ("Installed · 3 logins · default login signed out" while
-`login_problem` names the default one), the row offers **Run** while any
+`login_problem` names the default one and `login_blocks_launch` is set,
+"… · default login sign-in refused" while it is not), the row offers **Run** while any
 login is found (an added login whose kind the list reads counts as
 `login_found` does; the list does not say whether a login can still sign
 in), and the row lists `agent.login.list` in priority order
@@ -6830,10 +6836,11 @@ login billed per use adds ", charged per use to <organisation>" ("login
 <name>" when it has no organisation); "No new teammate session starts or
 moves onto it while Automatic is off; one already on it keeps running."; or "A share cannot use this kind of login." for a default login
 kept as an API key or a Console profile, which has no file a share mounts.
-Nothing is said while `account.list` is unanswered, whose error the list's
-lead shows verbatim, or when the account is shared with nobody, which the
-lead says. The lead ends with **How logins work**, a link to
-[agents.md](agents.md#several-logins). The badge's tooltip and accessible name name the payer, "Billed
+The teammates line is left out while `account.list` is unanswered, whose
+error the list's lead shows verbatim, and when the account is shared with
+nobody, which the lead says; the other two do not wait for it. The lead ends
+with **How logins work**, a link to [agents.md](agents.md#several-logins).
+The badge's tooltip and accessible name name the payer, "Billed
 per use to <organisation>"; its
 **Automatic** (`agent.login.automatic`) and **Use for shares**
 (`agent.login.share`) switches, each a row of its own; and its usage windows
@@ -6846,9 +6853,10 @@ add "Last read, not current:" with its error. A login billed per use with Automa
 the first automatic login, adds "Sessions can move here when the automatic
 logins above it run out, charged per use to <organisation>." An added login has **Rename** (inline,
 `agent.login.rename`) and **Remove** as icon buttons on its name line;
-**Remove** confirms first, naming the account the login is signed in as and
-saying it does not sign the login out at Anthropic (`agent.login.remove`).
-A
+**Remove** confirms first, naming the email and organisation recorded for
+the login when there are any and saying it does not sign the login out at
+Anthropic (`agent.login.remove`). **Save** of a rename and **Remove** close
+once their call answers, and the list is read again after. A
 refusal shows verbatim and leaves only **Cancel** until the dialog is opened
 again; on a login off for shares that teammates' sessions still hold, a line
 above it says "Use for shares is off, so no teammate's session starts or
@@ -7347,7 +7355,10 @@ opens a dialog with two tabs:
   default logins, archived, and its added logins moving to the survivor,
   off for shares, each under the name it arrives with: "If <survivor>
   already has a login with the same name, the moved login is renamed
-  `<name>-2`, or the next free number"; a plan from a
+  `<name>-2`, or the next free number". The preview does not say that the
+  server keeps each moved login's Automatic switch, puts it after the
+  survivor's own logins, and cuts a long name to fit 32 characters before
+  the suffix ([teams.md](teams.md#link-or-merge-sign-ins)). A plan from a
   server without logins carries none and the preview says nothing of them.
   Each card lists
   its added logins with what the plan carries for each, name, agent and id;
