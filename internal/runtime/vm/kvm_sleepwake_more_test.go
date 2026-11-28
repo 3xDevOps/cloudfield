@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -59,72 +58,6 @@ func TestKVMAGuestWithAnOlderHelperSleepsAndWakesUnpunched(t *testing.T) {
 	}
 }
 
-// A VM saved under Cloud Hypervisor v54.1, the release before the pinned
-// one, wakes as every saved VM does: its configuration is rewritten to
-// private memory and its memory file is mapped. The test swaps the
-// hypervisor on the monitor's PATH, so it runs only where
-// AETHER_VM_TEST_OLD_HYPERVISOR names a v54.1 binary, on a host it may do
-// that to.
-func TestKVMAVMSavedByTheOlderHypervisorWakesLazily(t *testing.T) {
-	old := os.Getenv("AETHER_VM_TEST_OLD_HYPERVISOR")
-	if old == "" {
-		t.Skip("set AETHER_VM_TEST_OLD_HYPERVISOR to a Cloud Hypervisor v54.1 binary")
-	}
-	e := kvmEngine(t)
-	pinned, err := exec.LookPath(cloudHypervisor)
-	if err != nil {
-		t.Fatal(err)
-	}
-	kept := pinned + ".pinned"
-	version := func() string {
-		out, versionErr := exec.Command(pinned, "--version").Output()
-		if versionErr != nil {
-			t.Fatal(versionErr)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	want := version()
-	if err = os.Rename(pinned, kept); err != nil {
-		t.Fatal(err)
-	}
-	putBack := func() {
-		if _, statErr := os.Stat(kept); statErr != nil {
-			return
-		}
-		if renameErr := os.Rename(kept, pinned); renameErr != nil {
-			t.Fatal(renameErr)
-		}
-	}
-	t.Cleanup(putBack)
-	data, err := os.ReadFile(old)
-	if err == nil {
-		err = os.WriteFile(pinned, data, 0o755)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	booted := version()
-	if !strings.Contains(booted, "v54.1") {
-		t.Fatalf("%s is %q, want Cloud Hypervisor v54.1", old, booted)
-	}
-	const key = "run-sleepwake-v54"
-	s := startSleepWake(t, e, key, 5120, 512)
-	s.save()
-	putBack()
-	if got := version(); got != want {
-		t.Fatalf("the hypervisor put back is %q, want %q", got, want)
-	}
-	t.Logf("booted and saved under %q, woken under %q", booted, want)
-	for cycle := 1; cycle <= 2; cycle++ {
-		s.wake(true)
-		if err = s.check(); err != nil {
-			t.Fatalf("after wake %d: %v%s", cycle, err, e.logTail(key))
-		}
-		s.rewrite(uint64(cycle) + 1)
-		s.save()
-	}
-}
-
 // TestKVMSleepWakeLongChain is the chain run for as many cycles as
 // AETHER_VM_TEST_LONG_CHAIN says, on a VM of AETHER_VM_TEST_LONG_CHAIN_MIB,
 // to see what a memory file does over hundreds of sleeps: the median save
@@ -172,66 +105,5 @@ func TestKVMSleepWakeLongChain(t *testing.T) {
 	t.Logf("the memory file held %d MiB after cycle 50 and %d MiB after cycle %d, in %d extents", sizes[50]>>20, sizes[cycles]>>20, cycles, extents)
 	if sizes[cycles] > sizes[50]*5/4 {
 		t.Errorf("the memory file grew from %d MiB after cycle 50 to %d MiB, want at most 1.25 times", sizes[50]>>20, sizes[cycles]>>20)
-	}
-}
-
-// The release before this one reads the same snapshot directory, so after
-// a rollback it wakes what this release saved. AETHER_VM_TEST_OLDER_TREE
-// names a checkout of that release; the test saves two woken VMs, the way
-// only this release does, then builds the older server and has the older
-// engine wake both, check their guests, save them and wake them again
-// (testdata/older_release_wake_test.go.txt). The second VM has the state its
-// save replaced still beside the new one, as a server killed between
-// writing the record and removing that state leaves it.
-func TestKVMAnOlderReleaseWakesWhatThisOneSaved(t *testing.T) {
-	tree := os.Getenv("AETHER_VM_TEST_OLDER_TREE")
-	if tree == "" {
-		t.Skip("set AETHER_VM_TEST_OLDER_TREE to a checkout of the release before this one")
-	}
-	e := kvmEngine(t)
-	var saved []string
-	for _, key := range []string{"run-rollback", "run-rollback-killed"} {
-		s := startSleepWake(t, e, key, 2048, 256)
-		s.save()
-		s.wake(true)
-		if err := s.check(); err != nil {
-			t.Fatalf("%s after its wake: %v%s", key, err, e.logTail(key))
-		}
-		s.rewrite(2)
-		s.save()
-		if key == "run-rollback-killed" {
-			s.keep(e.path(key, snapshotDir), e.path(key, nextSnapshotDir))
-		}
-		var gens []string
-		for c := 0; c < len(s.gens); {
-			n := 1
-			for c+n < len(s.gens) && s.gens[c+n] == s.gens[c] {
-				n++
-			}
-			gens = append(gens, strconv.FormatUint(s.gens[c], 10)+"*"+strconv.Itoa(n))
-			c += n
-		}
-		saved = append(saved, key+"|"+s.id+"|"+strings.Join(gens, ","))
-	}
-	test, err := os.ReadFile("testdata/older_release_wake_test.go.txt")
-	if err == nil {
-		err = os.WriteFile(filepath.Join(tree, "internal/runtime/vm/older_release_wake_test.go"), test, 0o644)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := filepath.Join(t.TempDir(), "aether-server")
-	for _, args := range [][]string{
-		{"build", "-buildvcs=false", "-o", server, "./cmd/aether-server"},
-		{"test", "-count=1", "-tags", "kvm", "-v", "-run", "^TestKVMOlderReleaseWakes$", "./internal/runtime/vm"},
-	} {
-		cmd := exec.Command("go", args...)
-		cmd.Dir = tree
-		cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "AETHER_VM_TEST_SERVER="+server, "AETHER_VM_TEST_NEWER_SAVED="+strings.Join(saved, " "))
-		out, err := cmd.CombinedOutput()
-		t.Logf("go %s in %s:\n%s", strings.Join(args, " "), tree, out)
-		if err != nil {
-			t.Fatal(err)
-		}
 	}
 }

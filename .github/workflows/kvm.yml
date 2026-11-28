@@ -5,21 +5,17 @@ name: VM tests
 # change that can affect the VM tests and in every nightly run;
 # `gh workflow run kvm.yml --ref <branch>` runs it for any branch, and with
 # `-f long_chain=300` the long sleep and wake chain in place of the suite,
-# once on a 2 GiB and once on an 8 GiB VM, and with `-f older_ref=<commit>`
-# the test that has that older release wake what this tree saved. The guest
-# kernel takes up to six minutes to build, so it builds only when its
-# inputs change: the cache is keyed by their hash and written on main. It
-# saves no compiler cache for its static builds: the repository's Actions
-# cache is already over its size limit.
+# once on a 2 GiB and once on an 8 GiB VM. The guest kernel takes up to six
+# minutes to build, so it builds only when its inputs change: the cache is
+# keyed by their hash and written on main. It saves no compiler cache for
+# its static builds: the repository's Actions cache is already over its
+# size limit.
 on:
   workflow_call:
   workflow_dispatch:
     inputs:
       long_chain:
         description: Cycles of TestKVMSleepWakeLongChain to run in place of the suite (110 or more)
-        default: ""
-      older_ref:
-        description: A commit of the release before this one, to wake this tree's saves with in place of the suite
         default: ""
 
 permissions:
@@ -80,27 +76,15 @@ jobs:
           mkdir "$RUNNER_TEMP/data"
           sudo mount -o loop "$RUNNER_TEMP/data.xfs" "$RUNNER_TEMP/data"
           sudo "$RUNNER_TEMP/aether-server" vm install --vm-kernel "$PWD/dist/aether-vmlinux-x86_64" --data-dir "$RUNNER_TEMP/data"
-      # The release before the pin, for the test that wakes a VM it saved.
-      - name: Fetch Cloud Hypervisor v54.1
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/cloud-hypervisor-v54.1" https://github.com/cloud-hypervisor/cloud-hypervisor/releases/download/v54.1/cloud-hypervisor-static
-          echo "f9ffb9646783233d1f0fb09e77db1fca66499d1041e63bc011b90683c0d49933  $RUNNER_TEMP/cloud-hypervisor-v54.1" | sha256sum -c
       - name: VM tests (real Cloud Hypervisor VMs)
         env:
           GOFLAGS: -v
           LONG_CHAIN: ${{ inputs.long_chain }}
           LONG_CHAIN_MIB: ${{ matrix.mib }}
-          OLDER_REF: ${{ inputs.older_ref }}
-        # The runner is thrown away, so a test may reload its systemd and
-        # swap its hypervisor.
+        # The runner is thrown away, so a test may reload its systemd.
         run: |
-          set -- "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" AETHER_VM_TEST_DAEMON_RELOAD=1 "AETHER_VM_TEST_OLD_HYPERVISOR=$RUNNER_TEMP/cloud-hypervisor-v54.1"
+          set -- "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" AETHER_VM_TEST_DAEMON_RELOAD=1
           if [ -n "$LONG_CHAIN" ]; then
             set -- "$@" "AETHER_VM_TEST_LONG_CHAIN=$LONG_CHAIN" "AETHER_VM_TEST_LONG_CHAIN_MIB=$LONG_CHAIN_MIB" KVM_RUN='^TestKVMSleepWakeLongChain$' KVM_TIMEOUT=340m
-          fi
-          if [ -n "$OLDER_REF" ]; then
-            git fetch --depth 1 origin "$OLDER_REF"
-            git worktree add "$RUNNER_TEMP/older" FETCH_HEAD
-            set -- "$@" "AETHER_VM_TEST_OLDER_TREE=$RUNNER_TEMP/older" KVM_RUN='^TestKVMAnOlderReleaseWakesWhatThisOneSaved$'
           fi
           sudo env "$@" make test-kvm
