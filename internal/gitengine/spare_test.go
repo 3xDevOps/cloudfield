@@ -91,7 +91,8 @@ func TestASpareHasNoBranchUntilALaunchNamesIt(t *testing.T) {
 	}
 
 	hook := commitInCheckout(t, checkout, "a hook's commit")
-	if published, err := e.PublishRunBranch(ctx, "run-spare1"); err != nil || published != hook {
+	published, err := e.PublishRunBranch(ctx, "run-spare1")
+	if err != nil || published != hook {
 		t.Fatalf("PublishRunBranch of the spare = %q, %v; want %s", published, err, hook)
 	}
 	if tip := runCheckoutGit(t, repo, "rev-parse", spareRef("run-spare1")); tip != hook {
@@ -130,7 +131,7 @@ func TestASpareHasNoBranchUntilALaunchNamesIt(t *testing.T) {
 
 	runCheckoutGit(t, checkout, "branch", "-m", made, branch)
 	work := commitInCheckout(t, checkout, "work")
-	if published, err := e.PublishRunBranch(ctx, "run-spare1"); err != nil || published != work {
+	if published, err = e.PublishRunBranch(ctx, "run-spare1"); err != nil || published != work {
 		t.Fatalf("PublishRunBranch of the claimed session = %q, %v; want %s", published, err, work)
 	}
 	if tip := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch); tip != work {
