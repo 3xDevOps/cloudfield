@@ -107,9 +107,8 @@ func (r *systemReader) owner(ctx context.Context, key string) (sysstats.Owner, e
 	if err != nil {
 		return sysstats.Owner{}, fmt.Errorf("sandbox owner lookup failed for %q: %w", key, err)
 	}
-	// A spare is the member's as their terminal is: no member can open it.
 	if run.Spare {
-		return sysstats.Owner{Kind: "member", ID: string(run.MemberID), MemberID: string(run.MemberID)}, nil
+		return sysstats.Owner{Kind: "spare"}, nil
 	}
 	return sysstats.Owner{
 		Kind: "run", ID: string(run.ID), MemberID: string(run.MemberID),

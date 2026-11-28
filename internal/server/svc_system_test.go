@@ -50,9 +50,9 @@ func TestBrowserSidecarIsItsOwnEntryOwnedByItsRun(t *testing.T) {
 	if env := kinds["env"]; env.Owner.Kind != "member" || env.Owner.MemberID != "mem-2" {
 		t.Errorf("environment = %+v", env)
 	}
-	// A spare session is its member's, as their environment is, and names
-	// no session a member could open.
-	if spare := kinds["spare"]; spare.Owner != (sysstats.Owner{Kind: "member", ID: "mem-3", MemberID: "mem-3"}) {
+	// A spare session names neither its member nor a session: no member is
+	// shown it, its own included.
+	if spare := kinds["spare"]; spare.Owner != (sysstats.Owner{Kind: "spare"}) {
 		t.Errorf("spare session = %+v", spare.Owner)
 	}
 	if orphan := kinds["orphan"]; orphan.Owner.Kind != "" {

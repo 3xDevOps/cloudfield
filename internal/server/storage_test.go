@@ -264,10 +264,15 @@ func TestServerDiskAttributesContainerSizes(t *testing.T) {
 	if err := s.db.CreateRun(t.Context(), run); err != nil {
 		t.Fatal(err)
 	}
+	spare := &domain.Run{WorkspaceID: workspace.ID, MemberID: admin.ID, Harness: "fake", Mode: domain.LaunchACP, Status: domain.RunRunning, Spare: true}
+	if err := s.db.CreateRun(t.Context(), spare); err != nil {
+		t.Fatal(err)
+	}
 	var calls atomic.Int32
 	rt := sizedRuntime{calls: &calls, release: make(chan struct{}), sizes: map[string]uint64{
 		"terminal:" + string(admin.ID):       2 << 20,
 		string(run.ID):                       47 << 30,
+		string(spare.ID):                     3 << 20,
 		"harness-update-" + string(admin.ID): 5,
 	}}
 	gauge := newStorageGauge(Deps{Store: s.db, Spares: s.db.WithSpares(), Runtime: rt, DataDir: root})

@@ -133,8 +133,8 @@ func attributeContainers(ctx context.Context, db store.Store, sizes map[string]u
 			failure = "Container owner lookup failed"
 			continue
 		}
+		// A spare session is in nobody's list, as it is in no session list.
 		if run.Spare {
-			containers = append(containers, disk.Container{OwnerKind: "member", OwnerID: string(run.MemberID), MemberID: string(run.MemberID), Bytes: size})
 			continue
 		}
 		containers = append(containers, disk.Container{OwnerKind: "run", OwnerID: string(run.ID), MemberID: string(run.MemberID), Bytes: size})
