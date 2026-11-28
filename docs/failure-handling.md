@@ -296,9 +296,29 @@ again within 10 minutes of such a resume stays paused until you resume it
 (`Paused again: ...`). While a session is held, its Files view and closing it
 wait for the resume. A server restart leaves a held session paused with its
 VM stopped, and it resumes the same way. Files a session deletes give their
-space back to the host. What a session writes to its home, which lives on
-the server rather than on a VM disk, is not counted, as it is not for a
-Docker session.
+space back to the host.
+
+A session's home lives on the server rather than on a VM disk, so the guard
+does not count it. Instead, while the Cloudfield data filesystem is below the
+reserve, no VM takes new space in its home, or in any other server file it
+reaches through the [file service](vm-guest.md#the-file-service): appending
+to a file, writing past its end or into a hole, writing to a new file and
+lengthening one with `truncate` fail with `No space left on device`. `df` in
+a VM session never counts the reserve as available, so it shows none
+available in the home while they fail. They fail for an agent's own files in
+the home too, such as its conversation log and shell history: what the agent
+could not append is missing when it later resumes the conversation from that
+log. Overwriting what a file already holds, shortening or emptying it,
+deleting, renaming, and creating directories, links and empty files keep
+working. A file a VM shortened or emptied while the filesystem is below the
+reserve can be written again up to the disk space it held before, so an agent
+that empties its login file and writes the refreshed login saves it, unless
+the new login needs more disk blocks than the old one. A tool that writes a
+new file to rename over the old one fails, and the old file stays. An agent
+install or update running meanwhile fails with the installer's own
+out-of-space error. Writes that take space work again within a second of the
+reserve being free. A negative `--min-free-disk` turns this off. The home of
+a Docker session is a bind mount and is not held to the reserve.
 
 Attaching, messaging, pulling, closing, killing and deleting sessions keep
 working below the reserve, and so does reopening a closed session whose container
