@@ -1031,7 +1031,7 @@ libraries. It builds them, and keeps the disks, in a new private directory
 under `$TMPDIR` (default `/tmp`), the mount point of that XFS, and unmounts
 and removes both at the end: root runs that
 server, so no other user may be able to replace it. A VM in the default run gets at most 5 GiB; on a CI runner the tests take
-about 24 minutes.
+about 28 minutes.
 
 `TestKVMASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain` runs
 `systemctl daemon-reload` during a save only when

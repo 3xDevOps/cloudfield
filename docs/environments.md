@@ -512,8 +512,7 @@ What changes:
   running in Docker when it starts with `vm`, as it does the terminal's.
 - **Save environment** freezes the terminal's root filesystem while it
   copies the root disk, which holds only the changes since the image (well
-  under a second on a host whose filesystem can share blocks, such as XFS or
-  Btrfs), then builds a new base disk from the copy over the image while
+  under a second on the XFS with reflink session VMs need), then builds a new base disk from the copy over the image while
   the terminal goes on. A session started from a saved image gets a
   copy-on-write layer over it, as over any image. Writes to `/` wait
   meanwhile; the home and `/tmp` stay writable. A copy that takes longer

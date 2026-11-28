@@ -92,6 +92,12 @@ exits on a kernel whose KVM lacks `KVM_CAP_USER_MEMORY2`, which 6.8 added.
 `uname -r` prints the version. Ubuntu 24.04 ships 6.8; the 6.1 Debian 12
 ships is too old.
 
+On a cloud VM, a session that has just woken from sleep runs slower until
+it has used its memory again: the guest reads each page from its saved
+memory file on first use. On a GitHub-hosted runner, itself a VM, the first
+write to 341 MiB after a wake took 5.5 to 10.8 seconds, and the wake itself
+0.2 to 1.2 seconds ([failure-handling.md](failure-handling.md#sessions-in-vms)).
+
 Before installing, put the data directory on XFS made with `reflink=1`,
 the `mkfs.xfs` default. Session VMs run on no other filesystem. A VM that
 wakes from sleep maps its memory from the file its last save wrote, and the

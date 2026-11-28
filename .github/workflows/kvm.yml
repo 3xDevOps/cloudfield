@@ -93,7 +93,6 @@ jobs:
         # The runner is thrown away, so a test may reload its systemd and
         # swap its hypervisor.
         run: |
-          df -h /tmp
           set -- "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" AETHER_VM_TEST_DAEMON_RELOAD=1 "AETHER_VM_TEST_OLD_HYPERVISOR=$RUNNER_TEMP/cloud-hypervisor-v54.1"
           if [ -n "$LONG_CHAIN" ]; then
             set -- "$@" "AETHER_VM_TEST_LONG_CHAIN=$LONG_CHAIN" "AETHER_VM_TEST_LONG_CHAIN_MIB=$LONG_CHAIN_MIB" KVM_RUN='^TestKVMSleepWakeLongChain$' KVM_TIMEOUT=340m
