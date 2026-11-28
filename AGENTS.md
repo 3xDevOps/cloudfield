@@ -162,7 +162,10 @@ Many sessions share the same CI runners.
 
 - Keep a pull request as a draft while you iterate. Pull request CI runs
   only `changes`, `audit`, `lint`, `build-and-test`, `store-tests` and
-  `dashboard`; the merge queue runs the full suite.
+  `dashboard`; the merge queue runs the full suite. A draft's Go unit tests
+  run without the race detector. Marking it ready runs CI again on the
+  same commit with the detector, as the merge queue does, and so does
+  every push while it is ready.
 - Push milestones freely. Do not wait on CI or rerun it between pushes.
 - Run the checks for what you changed locally first; see
   [docs/testing.md](docs/testing.md).
@@ -176,7 +179,9 @@ Many sessions share the same CI runners.
   - When those fixes change behavior, another such reviewer checks them;
     repeat until no finding blocks. A rebase or a wording-only fix needs
     no new review.
-  - `CI gate` green on the current head.
+  - `CI gate` green on the current head, from the run that started when
+    the pull request became ready or later: a draft run's green did not
+    run the race detector.
 
   Then `gh pr merge <n> --squash` puts it in the merge queue, which runs
   the full suite once per batch before `main` moves. Never pass `--admin`.

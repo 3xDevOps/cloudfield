@@ -1097,7 +1097,8 @@ the server". Nothing Cloudfield builds or installs is excluded.
 The `CI` workflow (`.github/workflows/ci.yml`) runs on every pull request,
 every merge queue entry, every push to `main` or a `release/X.Y` hotfix
 branch and nightly on `main` at 08:00 UTC. A pull request, draft or ready, runs `changes`, `audit`, `lint`,
-`build-and-test`, `store-tests` and `dashboard`. Every other job lives in
+`build-and-test`, `store-tests` and `dashboard`. Marking a draft ready starts the run again on the same commit:
+`build-and-test` runs the unit tests without the race detector for a draft and with it for a ready pull request. Every other job lives in
 `.github/workflows/ci-suite.yml`, which `ci.yml` calls as the `suite` job, so
 a run that skips them shows one skipped `suite` check; in a run that calls it
 each job shows as `suite / <job>`. The merge queue runs every job, so the full
