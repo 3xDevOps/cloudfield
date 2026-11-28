@@ -358,11 +358,20 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 			}
 		}
 	}
+	if opts.Queue {
+		ahead, countErr := s.cfg.Store.OpenLaunchIntents(ctx)
+		if countErr != nil {
+			return nil, countErr
+		}
+		if ahead > 0 {
+			return nil, ErrLaunchesWaiting
+		}
+	}
 	var release func()
 	if sp != nil {
 		release, err = s.reserveSpare(ctx)
 	} else {
-		release, err = s.reserveLaunch(ctx, reservedID, opts.Retry)
+		release, err = s.reserveLaunch(ctx, reservedID, opts.Retry, opts.Reclaim)
 	}
 	if err != nil {
 		return nil, err
@@ -378,7 +387,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		}
 	}
 	run.Spare = sp != nil
-	if err := createRun(ctx, s.cfg.Store, run, reservedID); err != nil {
+	if err := createRun(ctx, s.cfg.Store, run, reservedID, opts.Intent); err != nil {
 		if reservedID != "" {
 			existing, getErr := s.cfg.Store.GetRun(ctx, reservedID)
 			if getErr == nil && sameReservedRun(existing, run) && (opts.CachedBase == "" || opts.CachedBase == existing.BaseCommit) {
@@ -403,6 +412,9 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	defer s.finishPending(run.ID, pending)
 	if opts.Admitted != nil {
 		opts.Admitted()
+	}
+	if !opts.Intent && sp == nil {
+		s.passWaitingLaunches(ctx, run.ID)
 	}
 	if err := s.provision(ctx, run, ws, actor, argv, profile, sp); err != nil {
 		return nil, err
@@ -899,11 +911,14 @@ func (s *Scheduler) command(ctx context.Context, workspace domain.WorkspaceID, m
 
 // createRun stores run under reserved when a caller minted its ID beforehand,
 // so a retry after a lost response cannot mint a second run.
-func createRun(ctx context.Context, st store.Store, run *domain.Run, reserved domain.RunID) error {
+func createRun(ctx context.Context, st store.Store, run *domain.Run, reserved domain.RunID, intent bool) error {
 	if reserved == "" {
 		return st.CreateRun(ctx, run)
 	}
 	run.ID = reserved
+	if intent {
+		return st.CreateRunForIntent(ctx, run)
+	}
 	byID, ok := st.(store.ReservedRunStore)
 	if !ok {
 		return errors.New("scheduler: reserved session IDs are unavailable")
