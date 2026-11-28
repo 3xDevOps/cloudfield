@@ -289,6 +289,13 @@ func TestWaitingLaunchesAreCappedPerMember(t *testing.T) {
 	if w, perr := e.launch(member.ID, protocol.RunLaunchParams{Task: "another member", Wait: true}); perr != nil || w.Waiting == nil {
 		t.Fatalf("another member's launch = %+v, %v; want it waiting", w, perr)
 	}
+	// Past the limit a launch cannot wait, but it is still a launch: with
+	// room it starts, as it would have without asking to wait.
+	e.setRoom(true)
+	if started, perr := e.launch(e.member.ID, protocol.RunLaunchParams{Task: "past the limit, with room", Wait: true}); perr != nil || started.Waiting != nil || started.Run.ID == "" {
+		t.Fatalf("a launch past the limit with room = %+v, %v; want a session", started, perr)
+	}
+	e.setRoom(false)
 	// A request too large to keep gets the refusal with its size and the limit.
 	if _, perr := e.launch(member.ID, protocol.RunLaunchParams{Task: strings.Repeat("a", maxWaitingParams), Wait: true}); perr == nil || perr.Code != protocol.CodeUnavailable ||
 		!strings.Contains(perr.Message, "insufficient host memory headroom") || !strings.Contains(perr.Message, "at most 65536 bytes") || !strings.Contains(perr.Message, "its request is 655") {

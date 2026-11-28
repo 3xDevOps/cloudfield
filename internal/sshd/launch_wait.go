@@ -91,29 +91,31 @@ func wireWaiting(in *domain.LaunchIntent) *protocol.LaunchWaiting {
 
 // waitForRoom keeps the launch p, which refusal refused for want of room,
 // to start when there is room. The base is captured now, so the wait does
-// not move it. Over the member's cap the refusal stands.
-func (s *Server) waitForRoom(ctx context.Context, member domain.MemberID, key string, p protocol.RunLaunchParams, refusal error) (*domain.LaunchIntent, *protocol.Error) {
+// not move it. Over the member's cap the refusal stands; a launch that was
+// only sent behind the waiting ones then has none, and comes back untried.
+func (s *Server) waitForRoom(ctx context.Context, member domain.MemberID, key string, p protocol.RunLaunchParams, refusal error) (kept *domain.LaunchIntent, untried string, perr *protocol.Error) {
 	// What is refused here was not kept, so its refusal must not say it
-	// waits: a launch sent behind the waiting ones is refused for them.
-	notKept := func(why string) *protocol.Error {
-		reason := refusal.Error()
+	// waits. A launch sent behind the waiting ones was never tried: it is
+	// neither kept nor refused, and its caller tries it, with untried as
+	// why it could not wait, as a launch that did not ask to.
+	notKept := func(why string) (*domain.LaunchIntent, string, *protocol.Error) {
 		if errors.Is(refusal, scheduler.ErrLaunchesWaiting) {
-			reason = "launches asked for earlier are waiting for room on the server"
+			return nil, why, nil
 		}
-		return &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf("%s: %s; this launch was not kept to wait: %s", protocol.MethodRunLaunch, reason, why)}
+		return nil, "", &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf("%s: %s; %s", protocol.MethodRunLaunch, refusal.Error(), why)}
 	}
 	params, err := json.Marshal(p)
 	if err != nil {
-		return nil, rpcError(err)
+		return nil, "", rpcError(err)
 	}
 	if len(params) > maxWaitingParams {
-		return nil, notKept(fmt.Sprintf("its request is %d bytes, and a launch that waits may be at most %d bytes", len(params), maxWaitingParams))
+		return notKept(fmt.Sprintf("this launch was not kept to wait: its request is %d bytes, and a launch that waits may be at most %d bytes", len(params), maxWaitingParams))
 	}
 	base, err := s.cfg.Runs.CaptureLaunchBase(ctx, domain.WorkspaceID(p.WorkspaceID), p.CachedBase)
 	if err != nil {
 		// The launch could not start with room either: its own error,
 		// with its code, is the answer.
-		return nil, rpcError(err)
+		return nil, "", rpcError(err)
 	}
 	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
 	in, existing, err := s.cfg.Store.CreateLaunchIntent(ctx, &domain.LaunchIntent{
@@ -123,12 +125,12 @@ func (s *Server) waitForRoom(ctx context.Context, member domain.MemberID, key st
 	}, maxWaitingLaunches, maxDailyWaiting)
 	switch {
 	case errors.Is(err, store.ErrTooManyWaiting):
-		return nil, notKept(fmt.Sprintf("you already have %d launches waiting for room, the most one member may have", maxWaitingLaunches))
+		return notKept(fmt.Sprintf("this launch was not kept to wait: you already have %d launches waiting for room, the most one member may have", maxWaitingLaunches))
 	case errors.Is(err, store.ErrTooManyWaitingToday):
-		return nil, notKept(fmt.Sprintf("%d of your launches have waited for room in the last 24 hours, the most one member may have", maxDailyWaiting))
+		return notKept(fmt.Sprintf("this launch was not kept to wait: %d of your launches have waited for room in the last 24 hours, the most one member may have", maxDailyWaiting))
 	}
 	if err != nil {
-		return nil, rpcError(err)
+		return nil, "", rpcError(err)
 	}
 	if !existing {
 		s.countLaunchWait(ctx, domain.CapacityEvent{Kind: domain.CapacityWait, Op: waitingLaunchOp, Run: in.ID, Text: in.Refusal})
@@ -137,7 +139,7 @@ func (s *Server) waitForRoom(ctx context.Context, member domain.MemberID, key st
 	if errors.Is(refusal, scheduler.ErrLaunchesWaiting) {
 		s.RoomAppeared()
 	}
-	return in, nil
+	return in, "", nil
 }
 
 // countLaunchWait logs e as the scheduler logs its capacity events and adds

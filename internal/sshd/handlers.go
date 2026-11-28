@@ -304,29 +304,42 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 		launched := p
 		launched.LinearIssueURL = linkedIssue
 		var refused error
-		started, launchErr := s.launchRun(ctx, caller, member, launched, mode, policy, attempt, wait, &refused, func(id domain.RunID) {
-			if created != nil {
-				created(id)
-			}
-			if attempt != nil {
-				close(attempt.created)
-			}
-			// Recorded with the row, before the agent starts, so the agent
-			// never runs under the member setting the launcher overrode.
-			if p.Children != "" {
-				childrenErr = s.setRunChildren(ctx, member, id, p.Children)
-			}
-		}, &skipped)
+		try := func(queue bool) (*domain.Run, *protocol.Error) {
+			return s.launchRun(ctx, caller, member, launched, mode, policy, attempt, queue, &refused, func(id domain.RunID) {
+				if created != nil {
+					created(id)
+				}
+				if attempt != nil {
+					close(attempt.created)
+				}
+				// Recorded with the row, before the agent starts, so the agent
+				// never runs under the member setting the launcher overrode.
+				if p.Children != "" {
+					childrenErr = s.setRunChildren(ctx, member, id, p.Children)
+				}
+			}, &skipped)
+		}
+		started, launchErr := try(wait)
 		if attempt != nil {
 			attempt.refused = refused
 		}
 		if launchErr != nil && wait && attempt == nil && scheduler.IsCapacityRefusal(refused) {
-			in, waitErr := s.waitForRoom(ctx, member, key, p, refused)
+			in, untried, waitErr := s.waitForRoom(ctx, member, key, p, refused)
 			if waitErr != nil {
 				return nil, waitErr
 			}
-			waiting = in
-			return nil, nil
+			if in != nil {
+				waiting = in
+				return nil, nil
+			}
+			// Past a limit on waiting, and never tried: it is launched as it
+			// would have been without asking to wait, and a refusal for
+			// room says why it does not wait.
+			started, launchErr = try(false)
+			if launchErr != nil && scheduler.IsCapacityRefusal(refused) {
+				launchErr = &protocol.Error{Code: launchErr.Code, Data: launchErr.Data, Message: launchErr.Message + "; " + untried}
+			}
+			return started, launchErr
 		}
 		return started, launchErr
 	})
