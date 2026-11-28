@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MissingRun } from '@/components/missing-run'
 import { WaitingLaunches } from '@/components/waiting-launch'
 import { api, ApiError } from '@/lib/api'
@@ -81,8 +81,18 @@ describe('a launch waiting for room', () => {
     vi.mocked(api.runGet).mockRejectedValue(new ApiError(404, 'run.get: not found'))
     render(<MissingRun runId="run-w" />)
     expect(await screen.findByText('This session is not on the server. It may have been deleted.')).toBeDefined()
-    expect(api.runGet).toHaveBeenCalledWith('run-w')
+    expect(api.runGet).toHaveBeenCalledTimes(2)
     expect(useStore.getState().waitingLaunches['run-w']).toBeUndefined()
+  })
+
+  it('shows a launch the store comes to hold over an earlier failed session read', async () => {
+    vi.mocked(api.runGet).mockRejectedValue(new ApiError(503, 'run.get: the server is restarting'))
+    render(<MissingRun runId="run-w" />)
+    expect((await screen.findByRole('alert')).textContent).toContain('the server is restarting')
+
+    act(() => holding(waiting()))
+    expect(screen.getByRole('heading', { name: 'Waiting for room on the server' })).toBeDefined()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('shows the error of a read that is no answer, not "Session not found"', async () => {

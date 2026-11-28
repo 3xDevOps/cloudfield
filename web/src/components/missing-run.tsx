@@ -39,7 +39,7 @@ export function MissingRun({ runId, tiled }: { runId?: string; tiled?: boolean }
       current = false
     }
   }, [runId, launch, hydrated, connectionError])
-  const answered = read?.id === runId ? read : null
+  const answered = !launch && read?.id === runId ? read : null
   const reading = Boolean(runId) && !launch && hydrated && answered === null
   const error = connectionError ?? answered?.error ?? null
   const dead = useStore((s) => s.streamDead)
