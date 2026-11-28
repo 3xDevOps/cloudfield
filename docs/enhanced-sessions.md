@@ -181,9 +181,9 @@ in no session list, count, notification or event, and
   session that launch would start now: the same workspace, agent, permission
   tier and limits, base commit, profile snapshot and sandbox (image, user,
   mounts, environment, secrets, installed agent programs and agent command).
-  The launch returns the spare's session, renames its branch after the task,
-  sets its `--model` and `--effort` on the running agent and sends the task
-  as the agent's first prompt. The agent is not started again.
+  The launch returns the spare's session, makes its branch, named after the
+  task, sets its `--model` and `--effort` on the running agent and sends the
+  task as the agent's first prompt. The agent is not started again.
 - **Miss.** When anything differs, the spare is removed and the launch runs
   as it does without one. A launch while your spare is still starting
   cancels that spare and does the same.
@@ -200,16 +200,23 @@ What follows from an agent that started before the launch:
   date in the agent's instructions are from the spare's start, up to 15
   minutes before your launch.
 - Your own Claude Code `SessionStart` hooks run when a spare starts, and
-  your `SessionEnd` hooks when a spare nobody claimed is removed. What such
-  a spare's hooks or agent committed is deleted with its branch.
+  your `SessionEnd` hooks when a spare nobody claimed is removed. Such a
+  spare is removed as it is: the server commits nothing in its checkout and
+  publishes nothing of it, so what its hooks or agent committed goes with
+  it.
 - What Claude Code reads from your home when it starts, such as
   `~/.claude/settings.json` (hooks), `~/.claude.json` (MCP servers) and
   `~/.claude/CLAUDE.md`, is as it was at the spare's start. The claim does
   not compare these files, so a change made after the spare started first
   applies to the session after the claimed one.
-- The agent started on the branch `cloudfield/run-<id>`. The claim renames
-  it to `cloudfield/run-<task>-<id>`, the name every session branch has,
-  before the task reaches the agent.
+- A spare has no branch in the workspace's repository, so no `git fetch`
+  and no `cloudfield sync` sees one. Until the claim the server keeps its
+  checkout under `refs/aether/spare/<session-id>`, a ref it offers to no
+  fetch. The claim creates `cloudfield/run-<task>-<id>` there, the name
+  every session branch has, at what the spare's hooks committed, if
+  anything. The agent started on the local branch `cloudfield/run-<id>`,
+  which the claim renames in the checkout before the task reaches the
+  agent.
 - The server makes a spare only while 1 GiB is available for it above its
   other memory reserves ([install.md](install.md#server-prerequisites)), and
   the tool caches a spare writes are kept out of your cache pool until a
