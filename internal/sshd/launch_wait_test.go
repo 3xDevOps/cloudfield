@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -288,6 +289,13 @@ func TestWaitingLaunchesAreCappedPerMember(t *testing.T) {
 	if w, perr := e.launch(member.ID, protocol.RunLaunchParams{Task: "another member", Wait: true}); perr != nil || w.Waiting == nil {
 		t.Fatalf("another member's launch = %+v, %v; want it waiting", w, perr)
 	}
+	// Past the limit a launch cannot wait, but it is still a launch: with
+	// room it starts, as it would have without asking to wait.
+	e.setRoom(true)
+	if started, perr := e.launch(e.member.ID, protocol.RunLaunchParams{Task: "past the limit, with room", Wait: true}); perr != nil || started.Waiting != nil || started.Run.ID == "" {
+		t.Fatalf("a launch past the limit with room = %+v, %v; want a session", started, perr)
+	}
+	e.setRoom(false)
 	// A request too large to keep gets the refusal with its size and the limit.
 	if _, perr := e.launch(member.ID, protocol.RunLaunchParams{Task: strings.Repeat("a", maxWaitingParams), Wait: true}); perr == nil || perr.Code != protocol.CodeUnavailable ||
 		!strings.Contains(perr.Message, "insufficient host memory headroom") || !strings.Contains(perr.Message, "at most 65536 bytes") || !strings.Contains(perr.Message, "its request is 655") {
@@ -465,6 +473,8 @@ func TestAServerKilledBeforeTheSessionExistsStartsTheLaunchOnce(t *testing.T) {
 	// The killed server's try never goes on: it is held where it was until
 	// the test ends, which also lets that server close.
 	stalled, stallEnd := make(chan struct{}), make(chan struct{})
+	endStall := sync.OnceFunc(func() { close(stallEnd) })
+	t.Cleanup(endStall)
 	e.runs.mu.Lock()
 	e.runs.stalled, e.runs.stallEnd = stalled, stallEnd
 	e.runs.mu.Unlock()
@@ -506,7 +516,7 @@ func TestAServerKilledBeforeTheSessionExistsStartsTheLaunchOnce(t *testing.T) {
 		t.Fatalf("a later pass and the key = %+v, %v, %d launches; want the one session and no second launch", replay, perr, e.launches()-tried)
 	}
 	// Were the killed server's try to go on after all, it changes nothing.
-	close(stallEnd)
+	endStall()
 	<-pass
 	if in = e.intent(id); in.State != domain.IntentStarted {
 		t.Fatalf("after the dead try ended = %+v, want the launch still started", in)
@@ -654,5 +664,33 @@ func TestAConnectorThatCannotBeReadLeavesTheLaunchWaiting(t *testing.T) {
 	e.srv.startWaitingLaunches(t.Context(), time.Now().Add(maxLaunchFailures*launchRetryEvery))
 	if got := e.intent(string(in.ID)); got.State != domain.IntentRefused || e.launches() != tried {
 		t.Fatalf("after %d unreadable tries = %+v, %d launches; want it refused and never launched", maxLaunchFailures, got, e.launches()-tried)
+	}
+}
+
+// A member merge brings a waiting launch's key to the surviving member
+// without the receipt that held its request. Another request under that
+// key is refused, not answered with the waiting launch as if it were it.
+func TestAMergedInKeyIsNotAnsweredToAnotherRequest(t *testing.T) {
+	e := newWaitEnv(t)
+	_, survivor := addMember(t, e.testEnv, "Grace", domain.RoleCollaborator, false)
+	// As a merge leaves it: the intent is the survivor's, and no receipt of
+	// the survivor's holds its request.
+	absorbed, perr := e.launch(e.member.ID, protocol.RunLaunchParams{Task: "task X", IdempotencyKey: "k-merged", Wait: true})
+	if perr != nil || absorbed.Waiting == nil {
+		t.Fatalf("a launch that asks to wait = %+v, %v", absorbed, perr)
+	}
+	first, _, err := e.db.CreateLaunchIntent(t.Context(), &domain.LaunchIntent{
+		MemberID: survivor.ID, WorkspaceID: e.ws.ID, IdempotencyKey: "k-merged", Method: protocol.MethodRunLaunch, Params: e.intent(absorbed.Waiting.ID).Params,
+		Harness: "claude", Task: "task X", Refusal: errTestNoRoom.Error(),
+	}, maxWaitingLaunches, maxDailyWaiting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, perr = e.launch(survivor.ID, protocol.RunLaunchParams{Task: "task Y", IdempotencyKey: "k-merged", Wait: true}); perr == nil || perr.Code != protocol.CodeConflict {
+		t.Fatalf("another request under the merged-in key = %v, want a conflict", perr)
+	}
+	same, perr := e.launch(survivor.ID, protocol.RunLaunchParams{Task: "task X", IdempotencyKey: "k-merged", Wait: true})
+	if perr != nil || same.Waiting == nil || same.Waiting.ID != string(first.ID) {
+		t.Fatalf("the same request under the merged-in key: waiting %+v, error %v; want the waiting launch", same.Waiting, perr)
 	}
 }

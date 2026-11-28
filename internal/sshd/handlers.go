@@ -263,6 +263,14 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	defer context.AfterFunc(s.authCtx(), cancel)()
+	// A member merge brings a waiting launch's key without the receipt that
+	// held its request, so no receipt refuses another request under it.
+	// This does, before that request reserves the key for itself.
+	if attempt == nil && key != "" {
+		if prior, err := s.cfg.Store.LaunchIntentByKey(ctx, member, key); err == nil && prior.State.Open() && !sameRequest(prior.Params, p) {
+			return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("%s: idempotency_key %q is the key of a launch with other params that is waiting for room; use a new key for a new launch", protocol.MethodRunLaunch, key)}
+		}
+	}
 	var skipped []protocol.SkippedAccount
 	var childrenErr *protocol.Error
 	var waiting *domain.LaunchIntent
@@ -296,29 +304,43 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 		launched := p
 		launched.LinearIssueURL = linkedIssue
 		var refused error
-		started, launchErr := s.launchRun(ctx, caller, member, launched, mode, policy, attempt, wait, &refused, func(id domain.RunID) {
-			if created != nil {
-				created(id)
-			}
-			if attempt != nil {
-				close(attempt.created)
-			}
-			// Recorded with the row, before the agent starts, so the agent
-			// never runs under the member setting the launcher overrode.
-			if p.Children != "" {
-				childrenErr = s.setRunChildren(ctx, member, id, p.Children)
-			}
-		}, &skipped)
+		try := func(queue bool) (*domain.Run, *protocol.Error) {
+			return s.launchRun(ctx, caller, member, launched, mode, policy, attempt, queue, &refused, func(id domain.RunID) {
+				if created != nil {
+					created(id)
+				}
+				if attempt != nil {
+					close(attempt.created)
+				}
+				// Recorded with the row, before the agent starts, so the agent
+				// never runs under the member setting the launcher overrode.
+				if p.Children != "" {
+					childrenErr = s.setRunChildren(ctx, member, id, p.Children)
+				}
+			}, &skipped)
+		}
+		started, launchErr := try(wait)
 		if attempt != nil {
 			attempt.refused = refused
 		}
 		if launchErr != nil && wait && attempt == nil && scheduler.IsCapacityRefusal(refused) {
-			in, waitErr := s.waitForRoom(ctx, member, key, p, refused)
+			in, untried, waitErr := s.waitForRoom(ctx, member, key, p, refused)
 			if waitErr != nil {
 				return nil, waitErr
 			}
-			waiting = in
-			return nil, nil
+			if in != nil {
+				waiting = in
+				return nil, nil
+			}
+			// Past a limit on waiting, and never tried: it is launched as it
+			// would have been without asking to wait, and a refusal for
+			// room says why it does not wait.
+			refused = nil
+			started, launchErr = try(false)
+			if launchErr != nil && scheduler.IsCapacityRefusal(refused) {
+				launchErr = &protocol.Error{Code: launchErr.Code, Data: launchErr.Data, Message: launchErr.Message + "; " + untried}
+			}
+			return started, launchErr
 		}
 		return started, launchErr
 	})
@@ -562,7 +584,7 @@ func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
 		out.Paused = s.cfg.Runs.Paused(run.ID)
 		if sleep := s.cfg.Runs.Sleep(run.ID); sleep.AsleepSince != nil {
 			since := sleep.AsleepSince.UTC().Format(time.RFC3339Nano)
-			out.AsleepSince, out.AsleepSaved, out.AsleepInMemory, out.Waking, out.WakeError = &since, sleep.Saved, sleep.InMemory, sleep.Waking, sleep.WakeError
+			out.AsleepSince, out.AsleepSaved, out.Waking, out.WakeError = &since, sleep.Saved, sleep.Waking, sleep.WakeError
 		}
 		out.Cause = string(s.cfg.Runs.Cause(run.ID, run.Activity))
 		out.Wait = s.cfg.Runs.Wait(run.ID, run.Activity)

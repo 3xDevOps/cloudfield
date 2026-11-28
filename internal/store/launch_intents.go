@@ -42,10 +42,13 @@ type LaunchIntentStore interface {
 	// something other than room; one refused for room clears the count.
 	// ErrConflict when it is not starting.
 	ReleaseLaunchIntent(ctx context.Context, id domain.RunID, refusal string, failed bool) error
-	// EndLaunchIntent moves an open intent to a final state that is not
-	// started, with why. ErrConflict when it is not open, and for refused
-	// when it is not starting: only the attempt that claimed it refuses it.
+	// EndLaunchIntent moves an open intent to cancelled or expired, with
+	// why. ErrConflict when it is not open.
 	EndLaunchIntent(ctx context.Context, id domain.RunID, to domain.LaunchIntentState, reason string, at time.Time) error
+	// RefuseLaunchIntent ends refused the intent an attempt claimed as
+	// member. ErrConflict when it is not starting or is another member's
+	// now: only the attempt that claimed it, as who it is, refuses it.
+	RefuseLaunchIntent(ctx context.Context, id domain.RunID, member domain.MemberID, reason string, at time.Time) error
 	// CreateRunForIntent creates the intent's session and marks the intent
 	// started in one transaction.
 	// ErrConflict, with nothing written, when the intent is not starting.
@@ -207,12 +210,17 @@ func (d *DB) ReleaseLaunchIntent(ctx context.Context, id domain.RunID, refusal s
 }
 
 func (d *DB) EndLaunchIntent(ctx context.Context, id domain.RunID, to domain.LaunchIntentState, reason string, at time.Time) error {
-	if to.Open() || to == domain.IntentStarted {
-		return fmt.Errorf("store: end launch intent: %q is not an ending", to)
+	if to != domain.IntentCancelled && to != domain.IntentExpired {
+		return fmt.Errorf("store: end launch intent: %q is not an ending anyone but an attempt may give", to)
 	}
 	return d.moveLaunchIntent(ctx, "end", id,
-		`UPDATE launch_intents SET state = ?1, refusal = ?2, params = '', ended_at = ?3 WHERE id = ?4 AND (state = 'starting' OR (state = 'waiting' AND ?1 != 'refused'))`,
-		to, reason, at.UTC().UnixNano(), id)
+		`UPDATE launch_intents SET state = ?, refusal = ?, params = '', ended_at = ? WHERE id = ? AND state IN ('waiting', 'starting')`, to, reason, at.UTC().UnixNano(), id)
+}
+
+func (d *DB) RefuseLaunchIntent(ctx context.Context, id domain.RunID, member domain.MemberID, reason string, at time.Time) error {
+	return d.moveLaunchIntent(ctx, "refuse", id,
+		`UPDATE launch_intents SET state = 'refused', refusal = ?, params = '', ended_at = ? WHERE id = ? AND state = 'starting' AND member_id = ?`,
+		reason, at.UTC().UnixNano(), id, member)
 }
 
 func (d *DB) CreateRunForIntent(ctx context.Context, r *domain.Run) error {
