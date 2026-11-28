@@ -6872,8 +6872,8 @@ team-max", which no login can be named), and a line under the field says
 three things on a server with the `logins-per-use-unshared` feature (an
 older one adds every login shared, and the line says both switches start on
 and that a Console account's organisation is charged for those sessions, the
-member's and theirs). Automatic starts on: Cloudfield may start or move the member's
-sessions onto it. Use for shares starts on for a subscription, so the
+member's and theirs). Automatic starts on: Cloudfield may start or move the
+member's sessions onto it. Use for shares starts on for a subscription, so the
 teammates `account.list` names ("teammates you share your account with"
 until it answers) can use it, and off for a Console account, whose
 organisation is charged per use for the sessions on it. The next screen can

@@ -547,6 +547,7 @@ describe('add login', () => {
     expect(screen.getByRole('form', { name: 'Add a Claude Code login' }).textContent).toContain('Automatic and Use for shares both start on: Cloudfield may start or move your sessions onto it, and teammates you share your account with can use it too. If you sign in to a Console account, its organisation is charged per use for those sessions, yours and theirs. You can turn either off on the next screen as soon as the login is added.')
     unmountOlder()
     const info = useStore.getState().info
+    onTestFinished(() => { useStore.setState({ info }) })
     useStore.setState({ info: { ...serverInfo, features: ['logins', 'logins-per-use-unshared'] } })
     const { unmount } = addLogin({ client })
     expect(screen.getByRole('form', { name: 'Add a Claude Code login' }).textContent).toContain('Automatic starts on: Cloudfield may start or move your sessions onto it. Use for shares starts on for a subscription, so teammates you share your account with can use it too, and off for a Console account, whose organisation is charged per use for the sessions on it. You can change either on the next screen as soon as the login is added.')
@@ -565,7 +566,6 @@ describe('add login', () => {
     expect(described('Automatic')).toBe('Sessions can move here when the automatic logins above it run out, charged per use to Alice API.')
     expect(screen.getByRole('switch', { name: 'Use for shares' }).getAttribute('aria-checked')).toBe('false')
     expect(described('Use for shares')).toBe(`Off, because a teammate's session here would be charged per use to Alice API. Turn it on to let sessions of ${bob.display_name} run here.`)
-    useStore.setState({ info })
   })
 
   it('shows the server refusing the sign-in verbatim and starts again', async () => {

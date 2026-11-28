@@ -329,7 +329,9 @@ run the two commands the sign-in prints last as soon as it ends. A Console
 login starts with **Use for shares** off, because a teammate's session on it
 would be charged per use to your Console organisation; `cloudfield agent
 logins share <name> on` turns it on, and Cloudfield does not tell you when a
-teammate's session lands there. A Console login added before this rule keeps
+teammate's session lands there. A server that does not list the
+`logins-per-use-unshared` feature adds it shared, and the sign-in's last line
+says which it did. A Console login added before this rule keeps
 the setting it has, on unless you turned it off: `cloudfield agent logins`
 shows it under `SHARES`, and `cloudfield agent logins share <name> off` turns
 it off.
