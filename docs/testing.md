@@ -41,9 +41,9 @@ checkptr, which `-race` turns on, is off for the SQLite library's packages
 and stays on for every other package. `make test TEST_RACE=` drops the race
 detector and those `-gcflags`; the SQLite driver is transpiled C, which the
 detector slows ten to twenty times (`internal/store` takes 26 s without it and
-over five minutes with it). CI runs with `-race` on every event, pull
-requests included: a race that first showed in the merge queue failed every
-entry queued behind it.
+over five minutes with it). In CI `make test` and `make test-store` run with
+`-race` on every event, pull requests included: a race that first showed in
+the merge queue failed every entry queued behind it.
 
 `make test-store` runs `internal/store` alone under `-race` with the same
 `-gcflags`. CI runs it on every event as the `store-tests` job and leaves

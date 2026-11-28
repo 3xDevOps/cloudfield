@@ -162,8 +162,8 @@ Many sessions share the same CI runners.
 
 - Keep a pull request as a draft while you iterate. Pull request CI runs
   only `changes`, `audit`, `lint`, `build-and-test`, `store-tests` and
-  `dashboard`; the merge queue runs the full suite. Its Go unit tests run
-  under the race detector, as the merge queue's do.
+  `dashboard`; the merge queue runs the full suite. Pull request CI runs
+  the Go unit tests under the race detector too, as the merge queue does.
 - Push milestones freely. Do not wait on CI or rerun it between pushes.
 - Run the checks for what you changed locally first; see
   [docs/testing.md](docs/testing.md).
