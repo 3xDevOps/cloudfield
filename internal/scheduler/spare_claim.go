@@ -42,28 +42,31 @@ func (s *Scheduler) claimSpare(ctx context.Context, launch *domain.Run, ws *doma
 		return nil, nil
 	}
 	defer entry.lifecycleMu.Unlock()
-	s.mu.Lock()
-	cid, session := entry.containerID, entry.agentSessionID
-	s.mu.Unlock()
-	if err := s.nameSpareBranch(ctx, cid, run); err != nil {
-		miss("name its branch: " + err.Error())
-		return nil, nil
-	}
 	// The run forgets its agent session until the task has reached it, so a
 	// server that restarts in between sends the task to a new one. The
 	// sidecar goes first: a row claimed beside a sidecar that still names
 	// the session would be taken up again without its task.
 	s.mu.Lock()
+	cid, session := entry.containerID, entry.agentSessionID
 	entry.agentSessionID = ""
 	err := s.writeSidecar(entry.sidecar())
 	s.mu.Unlock()
 	// The brake leaves a spare's VM alone, and must leave the session it
 	// becomes alone until its agent has the task.
 	defer s.needGuest(cid)()
-	if err == nil {
-		err = s.cfg.Store.ClaimSpareRun(ctx, run)
-	}
 	if err != nil {
+		miss("claim its session: " + err.Error())
+		return nil, nil
+	}
+	// The branch is made last before the row is claimed with it: until
+	// then the workspace's repository shows nothing of the spare, and the
+	// removal of a spare whose claim stops here deletes the branch.
+	made := run.Branch
+	if run.Branch, err = s.cfg.Git.NameRunBranch(ctx, run.ID, run.Task); err != nil {
+		miss("name its branch: " + err.Error())
+		return nil, nil
+	}
+	if err = s.cfg.Store.ClaimSpareRun(ctx, run); err != nil {
 		miss("claim its session: " + err.Error())
 		return nil, nil
 	}
@@ -98,7 +101,9 @@ func (s *Scheduler) claimSpare(ctx context.Context, launch *domain.Run, ws *doma
 			s.updateHarness(run, plan, profile)
 			unlock()
 		}
-		err = s.acp.claim(ctx, entry, run, profile, session)
+		if err = s.renameCheckoutBranch(ctx, cid, made, run.Branch); err == nil {
+			err = s.acp.claim(ctx, entry, run, profile, session)
+		}
 	}
 	if err != nil {
 		// The run is the member's now: it ends as a session whose sandbox
@@ -114,25 +119,20 @@ func (s *Scheduler) claimSpare(ctx context.Context, launch *domain.Run, ws *doma
 	return s.freshen(ctx, run), nil
 }
 
-// nameSpareBranch gives the spare whose row run is the branch a cold launch
-// of run's task reserves: in the workspace's repository, in the row and in
-// the checkout of the VM cid. Nothing of the spare is visible yet, so a
-// failure is a miss and no session ever shows the name it was made with.
-func (s *Scheduler) nameSpareBranch(ctx context.Context, cid runtime.ID, run *domain.Run) error {
-	made := run.Branch
-	branch, err := s.cfg.Git.RenameRunBranch(ctx, run.ID, run.Task)
-	if err != nil || branch == made {
-		return err
-	}
-	run.Branch = branch
-	if err = s.cfg.Store.SetRunCheckout(ctx, run.ID, run.Worktree, branch); err != nil {
-		return err
+// renameCheckoutBranch gives the checkout in the VM cid of a claimed spare
+// the branch name the claim made, before its agent has the task.
+func (s *Scheduler) renameCheckoutBranch(ctx context.Context, cid runtime.ID, made, branch string) error {
+	if branch == made {
+		return nil
 	}
 	code, _, stderr, err := s.cfg.Runtime.Exec(ctx, cid, []string{"git", "branch", "-m", made, branch}, s.cfg.WorktreeMount)
 	if err == nil && code != 0 {
-		err = fmt.Errorf("git branch -m exited %d: %s", code, strings.TrimSpace(stderr))
+		err = fmt.Errorf("exited %d: %s", code, strings.TrimSpace(stderr))
 	}
-	return err
+	if err != nil {
+		return fmt.Errorf("rename its checkout's branch to %s: %w", branch, err)
+	}
+	return nil
 }
 
 // spareFor compares sp with the session a cold launch would make of launch

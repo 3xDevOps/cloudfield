@@ -23,7 +23,8 @@ const (
 	// spare, which also bounds how old its agent session can be.
 	spareWindow = 15 * time.Minute
 	// spareMemoryBytes is the room above the memory guard's calm line a
-	// spare is made in: what a session VM with a started agent holds.
+	// spare is made in. What its VM holds with the agent started is not
+	// measured.
 	spareMemoryBytes = 2 * startupMemoryBytes
 )
 
@@ -249,8 +250,8 @@ func (s *Scheduler) goRemoveSpare(sp *spare) <-chan struct{} {
 	return removed
 }
 
-// removeSpareRun deletes a spare's run with its sandbox, checkout and the
-// branch name it reserved. It outlives the caller: a spare half removed
+// removeSpareRun deletes a spare's run with its sandbox, checkout and what
+// it holds in the workspace's repository. It outlives the caller: a spare half removed
 // would stay hidden and hold memory. The run is supervised or ended, which
 // recovery sees to for the spares a stopped server left: deleting one
 // nothing supervises would leave its sandbox.
@@ -267,8 +268,9 @@ func (s *Scheduler) removeSpareRun(run domain.RunID) {
 	case err == nil && !row.Spare:
 		return
 	case err == nil:
-		if err = s.DeleteRun(ctx, run, ""); err == nil && row.Branch != "" {
-			err = s.cfg.Git.ReleaseRunBranch(ctx, row.WorkspaceID, row.Branch)
+		// Before the row goes, which alone says the run is a spare still.
+		if err = s.cfg.Git.ReleaseSpareBranch(ctx, row.WorkspaceID, run); err == nil {
+			err = s.DeleteRun(ctx, run, "")
 		}
 	}
 	if err != nil {

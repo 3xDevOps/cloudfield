@@ -392,8 +392,8 @@ func TestNoSpareIsMadeWithoutAnEligibleLaunchOrARuntimeThatKeepsItsCache(t *test
 	})
 }
 
-// A launch the spare cannot stand in for removes it, with the branch name
-// it reserved, and runs as a launch always did.
+// A launch the spare cannot stand in for removes it, with what it holds in
+// the workspace's repository, and runs as a launch always did.
 func TestALaunchTheSpareDiffersFromRemovesItAndRunsCold(t *testing.T) {
 	t.Parallel()
 	for name, change := range map[string]func(t *testing.T, e *testEnv) domain.WorkspaceID{
@@ -425,7 +425,7 @@ func TestALaunchTheSpareDiffersFromRemovesItAndRunsCold(t *testing.T) {
 		"its branch cannot take the task's name": func(_ *testing.T, e *testEnv) domain.WorkspaceID {
 			e.git.mu.Lock()
 			defer e.git.mu.Unlock()
-			e.git.renameErr = errors.New("the name is taken")
+			e.git.nameErr = errors.New("the name is taken")
 			return e.ws.ID
 		},
 	} {
@@ -434,11 +434,6 @@ func TestALaunchTheSpareDiffersFromRemovesItAndRunsCold(t *testing.T) {
 			e, rt := newSpareEnv(t)
 			e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
 			spare := e.waitSpare(t)
-			row, err := e.sched.cfg.Store.GetRun(t.Context(), spare)
-			if err != nil || row.Branch == "" {
-				t.Fatalf("the spare's row = %+v, %v", row, err)
-			}
-			branch := row.Branch
 			cid := e.cid(t, spare)
 			ws := change(t, e)
 			run, err := e.sched.LaunchWithOptions(t.Context(), ws, e.member.ID, e.member.ID, "say pong again", "claude", domain.LaunchACP, domain.LaunchOptions{})
@@ -451,7 +446,7 @@ func TestALaunchTheSpareDiffersFromRemovesItAndRunsCold(t *testing.T) {
 			waitItems(t, e.sched, run.ID, "the cold launch's turn", turnEnded("end_turn", 1))
 			waitFor(t, "the missed spare to go", func() bool {
 				_, err := e.sched.cfg.Store.GetRun(t.Context(), spare)
-				return errors.Is(err, store.ErrNotFound) && slices.Contains(e.git.releasedBranches(), branch)
+				return errors.Is(err, store.ErrNotFound) && slices.Contains(e.git.releasedSpares(), spare)
 			})
 			if _, err := rt.get(cid); !errors.Is(err, runtime.ErrNotFound) {
 				t.Fatalf("the missed spare's sandbox: %v, want it gone", err)
@@ -728,10 +723,6 @@ func TestASpareNobodyClaimsIsRemovedAfterTheWindow(t *testing.T) {
 	e, rt := newSpareEnv(t)
 	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
 	spare := e.waitSpare(t)
-	row, err := e.sched.cfg.Store.GetRun(t.Context(), spare)
-	if err != nil {
-		t.Fatal(err)
-	}
 	cid := e.cid(t, spare)
 	e.sched.sweepSpares()
 	if e.spare() != spare {
@@ -745,8 +736,8 @@ func TestASpareNobodyClaimsIsRemovedAfterTheWindow(t *testing.T) {
 	if _, err := rt.get(cid); !errors.Is(err, runtime.ErrNotFound) {
 		t.Fatalf("the old spare's VM: %v, want it gone", err)
 	}
-	if released := e.git.releasedBranches(); !slices.Equal(released, []string{row.Branch}) {
-		t.Fatalf("released branches = %v, want %s", released, row.Branch)
+	if released := e.git.releasedSpares(); !slices.Equal(released, []domain.RunID{spare}) {
+		t.Fatalf("released spares = %v, want %s", released, spare)
 	}
 	if _, err := os.Stat(e.git.checkoutPath(spare)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the old spare's checkout: %v, want it gone", err)
@@ -786,10 +777,6 @@ func TestARestartRemovesTheSpareTheLastServerLeft(t *testing.T) {
 	first := e.launchClaude(t, "say pong", domain.LaunchOptions{})
 	waitItems(t, e.sched, first.ID, "the first task's turn", turnEnded("end_turn", 1))
 	spare := e.waitSpare(t)
-	row, err := e.sched.cfg.Store.GetRun(t.Context(), spare)
-	if err != nil {
-		t.Fatal(err)
-	}
 	cid := e.cid(t, spare)
 	sub := e.subscribe(t)
 	next := e.restartACP(t)
@@ -798,8 +785,8 @@ func TestARestartRemovesTheSpareTheLastServerLeft(t *testing.T) {
 		_, vmErr := rt.get(cid)
 		return err == nil && len(spares) == 0 && errors.Is(vmErr, runtime.ErrNotFound)
 	})
-	if released := e.git.releasedBranches(); !slices.Equal(released, []string{row.Branch}) {
-		t.Fatalf("released branches = %v, want %s", released, row.Branch)
+	if released := e.git.releasedSpares(); !slices.Equal(released, []domain.RunID{spare}) {
+		t.Fatalf("released spares = %v, want %s", released, spare)
 	}
 	for len(sub.Events()) > 0 {
 		if ev := <-sub.Events(); ev.RunID == spare {

@@ -143,7 +143,8 @@ func (d *DB) createRun(ctx context.Context, r *domain.Run, reserved bool) error 
 // ClaimSpareRun turns spare run r.ID into the queued run a launch with r's
 // fields would have created now, and unhides it. What the spare already
 // made stays: its owner, account, home, agent, mode, permission, limits,
-// base commit and branch, worktree, profile snapshot and title. Its state
+// base commit and branch, worktree, profile snapshot and title. Its branch
+// becomes r.Branch, the one the claim made for the launch's task. Its state
 // history starts at the claim, and its agent session is forgotten until
 // the launch's task has reached it, so a restart in between still owes the
 // session its first prompt.
@@ -174,10 +175,10 @@ func (d *DB) ClaimSpareRun(ctx context.Context, r *domain.Run) error {
 		     fallback_disabled = ?, fallback_order = ?, harness_session_id = '',
 		     base_source = ?, base_checked_at = ?, status = ?, reason = '', activity = '', status_seq = 1,
 		     created_at = ?, status_changed_at = ?, started_at = NULL, finished_at = NULL,
-		     outcome_unseen = 0, finish_unopened = 0, review = '', review_changed_at = NULL, spare = 0
+		     outcome_unseen = 0, finish_unopened = 0, review = '', review_changed_at = NULL, branch = ?, spare = 0
 		 WHERE id = ? AND spare = 1`,
 		r.Task, r.Model, r.Effort, r.Fallback.Disabled, fallbackOrder, r.BaseSource, baseCheckedAt,
-		domain.RunQueued, now, now, r.ID))
+		domain.RunQueued, now, now, r.Branch, r.ID))
 	if err != nil {
 		if !errors.Is(err, ErrNotFound) {
 			err = fmt.Errorf("store: claim spare session: %w", mapConstraint(err, ErrNotFound))

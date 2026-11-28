@@ -192,6 +192,8 @@ func TestClaimedSpareMatchesAColdLaunch(t *testing.T) {
 	spare := launch()
 	spare.Spare, spare.Task, spare.Model, spare.Effort, spare.HarnessSessionID = true, "", "", "", "session-1"
 	spare.Fallback, spare.BaseSource, spare.BaseCheckedAt = domain.AccountFallback{Disabled: true}, "", time.Time{}
+	// The name its checkout was made on, before the task was known.
+	spare.Branch = "cloudfield/run-spare"
 	if err := db.CreateRun(ctx, spare); err != nil {
 		t.Fatal(err)
 	}

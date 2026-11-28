@@ -730,10 +730,11 @@ type fakeGit struct {
 	mu sync.Mutex
 	// historyErr fails RemoveRunHistory.
 	historyErr error
-	// released are the branches ReleaseRunBranch gave back.
-	released []string
-	// renameErr fails RenameRunBranch.
-	renameErr     error
+	// released are the spares ReleaseSpareBranch released, after
+	// releaseHook ran, and nameErr fails NameRunBranch.
+	released      []domain.RunID
+	releaseHook   func(run domain.RunID)
+	nameErr       error
 	commits       map[domain.RunID][]string
 	published     map[domain.RunID]int
 	watching      map[domain.RunID]domain.WorkspaceID
@@ -774,20 +775,30 @@ func (g *fakeGit) CreateRunCheckout(ctx context.Context, ws domain.WorkspaceID, 
 	return g.CreateRunCheckoutAt(ctx, ws, run, baseBranch, baseBranch, task, origin)
 }
 
-func (g *fakeGit) ReleaseRunBranch(_ context.Context, _ domain.WorkspaceID, branch string) error {
+func (g *fakeGit) CreateSpareCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, origin string) (string, string, error) {
+	return g.CreateRunCheckoutAt(ctx, ws, run, baseCommit, baseBranch, "", origin)
+}
+
+func (g *fakeGit) ReleaseSpareBranch(_ context.Context, _ domain.WorkspaceID, run domain.RunID) error {
+	g.mu.Lock()
+	hook := g.releaseHook
+	g.mu.Unlock()
+	if hook != nil {
+		hook(run)
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.released = append(g.released, branch)
+	g.released = append(g.released, run)
 	return nil
 }
 
-// RenameRunBranch names the branch after the task, as no branch
+// NameRunBranch names the branch after the task, as no branch
 // CreateRunCheckoutAt makes is.
-func (g *fakeGit) RenameRunBranch(_ context.Context, run domain.RunID, task string) (string, error) {
+func (g *fakeGit) NameRunBranch(_ context.Context, run domain.RunID, task string) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.renameErr != nil {
-		return "", g.renameErr
+	if g.nameErr != nil {
+		return "", g.nameErr
 	}
 	if task == "" {
 		return "aether/run-" + string(run), nil
@@ -795,7 +806,7 @@ func (g *fakeGit) RenameRunBranch(_ context.Context, run domain.RunID, task stri
 	return "aether/run-" + strings.ReplaceAll(task, " ", "-") + "-" + string(run), nil
 }
 
-func (g *fakeGit) releasedBranches() []string {
+func (g *fakeGit) releasedSpares() []domain.RunID {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return slices.Clone(g.released)
