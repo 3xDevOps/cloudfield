@@ -41,8 +41,9 @@ checkptr, which `-race` turns on, is off for the SQLite library's packages
 and stays on for every other package. `make test TEST_RACE=` drops the race
 detector and those `-gcflags`; the SQLite driver is transpiled C, which the
 detector slows ten to twenty times (`internal/store` takes 26 s without it and
-over five minutes with it). CI runs pull requests without `-race`, except
-`internal/store`, and the merge queue and `main` with it.
+over five minutes with it). In CI `make test` and `make test-store` run with
+`-race` on every event, pull requests included: a race that first showed in
+the merge queue failed every entry queued behind it.
 
 `make test-store` runs `internal/store` alone under `-race` with the same
 `-gcflags`. CI runs it on every event as the `store-tests` job and leaves
@@ -1119,8 +1120,10 @@ branch and nightly on `main` at 08:00 UTC. A pull request, draft or ready, runs 
 `.github/workflows/ci-suite.yml`, which `ci.yml` calls as the `suite` job, so
 a run that skips them shows one skipped `suite` check; in a run that calls it
 each job shows as `suite / <job>`. The merge queue runs every job, so the full
-suite runs once per change, on the merge result, before `main` moves; a
-failure there removes the pull request from the queue. The one exception is
+suite runs once per change, on the merge result, before `main` moves. A
+pull request whose run fails there is removed from the queue, but not always
+at once: while it stays, the groups queued behind it are built on top of it
+and fail with it. The one exception is
 `kvm`, which boots VMs: the queue runs it only when the change can affect
 the VM tests (the `vm` mode below), and the nightly run always does.
 
@@ -1171,7 +1174,7 @@ reaches a published image.
 | --- | --- | --- |
 | `audit` | `scripts/public-audit.sh` | `make public-audit` |
 | `lint` | Formatting, workflow lint, `make lint` (golangci-lint, which includes `go vet` and shadow), then the script and native hook tests; `make vulncheck` as advice on every session that runs the full suite | `make fmt-check lint-workflows lint test-scripts test-native-hooks` |
-| `build-and-test` | Unit tests except `internal/store` (`-race` on the merge queue and `main` only), then `make build` | `make test TEST_SKIP=./internal/store build` |
+| `build-and-test` | Unit tests except `internal/store`, with `-race`, then `make build` | `make test TEST_SKIP=./internal/store build` |
 | `store-tests` | `internal/store`'s unit tests, always with `-race` | `make test-store` |
 | `integration (server-rest, browser)`, `integration (server-flows, scheduler, rest, agents, smoke)` | [Integration tests](#integration-tests), the [smoke tests](#real-agent-smoke-tests), [real agents against a mock model](#real-agents-against-a-mock-model) and [the browser companion](#the-browser-companion), on amd64 | See the table under Integration tests |
 | `arm64` | Standard and browser image builds, smoke tests and browser runtime tests on arm64 | Same commands on an arm64 host |
