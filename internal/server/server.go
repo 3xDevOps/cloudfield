@@ -811,10 +811,14 @@ func (s *Server) Run(ctx context.Context) error {
 			s.edge.Run(runCtx)
 		}()
 	}
-	wg.Add(1)
+	wg.Add(2)
 	go func() {
 		defer wg.Done()
 		s.offerRoom(runCtx)
+	}()
+	go func() {
+		defer wg.Done()
+		s.ssh.DispatchWaitingLaunches(runCtx)
 	}()
 	if s.web != nil {
 		// Nor does the dashboard, and SSH does not wait on its

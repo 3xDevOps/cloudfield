@@ -160,6 +160,31 @@ func TestIntentsLeftStartingAreSettledAfterARestart(t *testing.T) {
 	}
 }
 
+// An attempt whose claim was taken back may not end the launch refused:
+// it waits again, and whoever claims it next decides.
+func TestOnlyTheAttemptThatClaimedAnIntentRefusesIt(t *testing.T) {
+	db := openTestDB(t)
+	ctx := t.Context()
+	in := waitingIntent(t, db, mustCreateWorkspace(t, db), mustCreateMember(t, db), "k-1")
+	if err := db.EndLaunchIntent(ctx, in.ID, domain.IntentRefused, "a stale attempt", time.Now()); !errors.Is(err, ErrConflict) {
+		t.Fatalf("refusing an intent nobody claimed = %v, want a conflict", err)
+	}
+	if got, err := db.GetLaunchIntent(ctx, in.ID); err != nil || got.State != domain.IntentWaiting {
+		t.Fatalf("the intent after that = %+v, %v; want it waiting", got, err)
+	}
+	if err := db.ClaimLaunchIntent(ctx, in.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.EndLaunchIntent(ctx, in.ID, domain.IntentRefused, "role viewer may not launch", time.Now()); err != nil {
+		t.Fatalf("refusing a claimed intent = %v", err)
+	}
+	// Cancelling and expiring need no claim.
+	other := waitingIntent(t, db, mustCreateWorkspace(t, db), mustCreateMember(t, db), "k-2")
+	if err := db.EndLaunchIntent(ctx, other.ID, domain.IntentCancelled, "cancelled", time.Now()); err != nil {
+		t.Fatalf("cancelling a waiting intent = %v", err)
+	}
+}
+
 func TestWaitingIntentsCountTheLaunchesThatPassedThem(t *testing.T) {
 	db := openTestDB(t)
 	ctx := t.Context()

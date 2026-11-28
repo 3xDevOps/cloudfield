@@ -42,7 +42,8 @@ type LaunchIntentStore interface {
 	// ErrConflict when it is not starting.
 	ReleaseLaunchIntent(ctx context.Context, id domain.RunID, refusal string, failed bool) error
 	// EndLaunchIntent moves an open intent to a final state that is not
-	// started, with why. ErrConflict when it is not open.
+	// started, with why. ErrConflict when it is not open, and for refused
+	// when it is not starting: only the attempt that claimed it refuses it.
 	EndLaunchIntent(ctx context.Context, id domain.RunID, to domain.LaunchIntentState, reason string, at time.Time) error
 	// CreateRunForIntent creates the intent's session and marks the intent
 	// started in one transaction.
@@ -207,7 +208,8 @@ func (d *DB) EndLaunchIntent(ctx context.Context, id domain.RunID, to domain.Lau
 		return fmt.Errorf("store: end launch intent: %q is not an ending", to)
 	}
 	return d.moveLaunchIntent(ctx, "end", id,
-		`UPDATE launch_intents SET state = ?, refusal = ?, params = '', ended_at = ? WHERE id = ? AND state IN ('waiting', 'starting')`, to, reason, at.UTC().UnixNano(), id)
+		`UPDATE launch_intents SET state = ?1, refusal = ?2, params = '', ended_at = ?3 WHERE id = ?4 AND (state = 'starting' OR (state = 'waiting' AND ?1 != 'refused'))`,
+		to, reason, at.UTC().UnixNano(), id)
 }
 
 func (d *DB) CreateRunForIntent(ctx context.Context, r *domain.Run) error {

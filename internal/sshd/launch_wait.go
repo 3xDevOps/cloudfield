@@ -271,19 +271,18 @@ func (s *Server) RoomAppeared() {
 	}
 }
 
-// dispatchLaunchIntents starts waiting launches until ctx ends: the oldest
-// every launchRetryEvery, and at once, launchRoomGap apart, after
-// RoomAppeared, so room that appears is offered to them first.
-func (s *Server) dispatchLaunchIntents(ctx context.Context) {
+// DispatchWaitingLaunches starts waiting launches until ctx ends: the
+// oldest every launchRetryEvery, and at once, launchRoomGap apart, after
+// RoomAppeared, so room that appears is offered to them first. The server
+// that owns s runs it, once, beside Serve. Each pass first settles the
+// launches a stopped server left claimed, so nothing else may.
+func (s *Server) DispatchWaitingLaunches(ctx context.Context) {
 	if s.cfg.Recovered != nil {
 		select {
 		case <-s.cfg.Recovered:
 		case <-ctx.Done():
 			return
 		}
-	}
-	if err := s.cfg.Store.RecoverLaunchIntents(ctx); err != nil {
-		slog.Warn("launch: recover the launches a stopped server left starting", "error", err)
 	}
 	tick := time.NewTicker(launchRoomGap)
 	defer tick.Stop()

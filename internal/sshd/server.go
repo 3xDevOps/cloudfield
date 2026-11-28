@@ -239,7 +239,7 @@ type Server struct {
 	launchPruned atomic.Int64
 	// launchPass keeps passes over the waiting launches from overlapping.
 	launchPass sync.Mutex
-	// launchRoom carries RoomAppeared to dispatchLaunchIntents.
+	// launchRoom carries RoomAppeared to DispatchWaitingLaunches.
 	launchRoom   chan struct{}
 	launchKeysMu sync.Mutex
 	launchKeys   map[launchKey]*launchKeyLock
@@ -514,11 +514,6 @@ func (s *Server) Serve(ctx context.Context) error {
 	go func() {
 		defer s.wg.Done()
 		s.replayHandoffOutbox(serveCtx, outbox, rooms, evidenceCapture)
-	}()
-	s.wg.Add(1)
-	go func() {
-		defer s.wg.Done()
-		s.dispatchLaunchIntents(serveCtx)
 	}()
 	s.mu.Unlock()
 
