@@ -62,7 +62,7 @@ export function BoardMap({ agentNames }: { agentNames: Record<string, string> })
           </Select>
           <Button variant={mineOnly ? 'secondary' : 'ghost'} size="sm" aria-pressed={mineOnly} onClick={() => setMineOnly(!mineOnly)} hint="Mine filters Working and Finished. Needs you always includes every workspace.">Mine</Button>
           {older.left > 0 && (
-            <Button variant="ghost" size="sm" disabled={older.reading} onClick={older.more}>Show older ({older.left})</Button>
+            <Button variant="link" size="sm" disabled={older.reading} onClick={older.more}>Show older ({older.left})</Button>
           )}
           {(archivedCount > 0 || showArchived) && (
             <Button variant="ghost" size="sm" aria-pressed={showArchived} onClick={() => setShowArchived(!showArchived)}>
