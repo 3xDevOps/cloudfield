@@ -2005,7 +2005,10 @@ not loaded" while some are no card.
 reads 100 finished subsessions across the families in view, the failed ones
 first and then the newest; a
 family with more shows **Show older (n)** beside its caption, which reads
-its next 100, and its fold button then reads "n shown", the cards it folds. Relationships come from `parent_run_id`
+its next 100, and its fold button then reads "n shown", the cards it folds.
+A session in Needs you elsewhere counts only the subsessions shown with it
+and reads none: its finished ones are outside the scope too, so no page
+would add a card. Relationships come from `parent_run_id`
 (a detached subsession is its own unit). Up to four subsessions hang in one row from
 a bus; five or more fill four fixed columns row by row, each on a rail, so a
 new subsession is appended without moving the others.
