@@ -158,10 +158,10 @@ a second failure in a row loads nothing more: the page says `Cloudfield could no
 dashboard cannot start:` with the path of the latest script to fail and a
 **Reload** button. A browser that refuses `sessionStorage` gets that message
 at the first failure, and so does an address that has changed since the page
-opened or that carries a fragment: the app takes a handed `#join=` or
-`#claim=` link out of the address into memory, where a reload would lose it,
-and a link still in the fragment would be read by whatever answers on the
-gateway's port by then. A reload does not stop the page it replaces, which
+opened or that carries a fragment or a shared `prompt`: the app takes a
+handed `#join=` or `#claim=` link and a shared prompt out of the address
+into memory, where a reload would lose them, and one still in the address
+would go to whatever answers on the gateway's port by then. A reload does not stop the page it replaces, which
 can still start when the framework's second fetch of a script succeeds
 first; that page finds `data-script-reload` on the document and leaves the
 mark alone. Next writes its stylesheet and scripts ahead of

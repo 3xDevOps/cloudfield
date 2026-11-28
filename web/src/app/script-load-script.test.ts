@@ -77,8 +77,11 @@ describe('first-page script that does not load', () => {
     expect(alerts()).toHaveLength(1)
   })
 
-  it('names the script without reloading while a handed link is in the address', () => {
-    location.hash = '#join=link'
+  it.each([
+    ['a handed link', { hash: '#join=link' }],
+    ['a shared prompt', { search: '?new=1&prompt=text' }],
+  ])('names the script without reloading while %s is in the address', (_, address) => {
+    Object.assign(location, address)
     fail(chunk)
     expect(reload).not.toHaveBeenCalled()
     expect(sessionStorage.getItem(scriptReloadKey)).toBeNull()

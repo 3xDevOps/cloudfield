@@ -7,10 +7,11 @@
  * the mark when it mounts, so a second failure in a row is named with a
  * Reload button and nothing loads a third time. The notice names the latest
  * failure, and `App` removes it: the framework fetches a script it asked for
- * itself a second time. Only an address that is as it was opened and has no
- * fragment is reloaded: the app takes a handed link out of the address into
- * memory, where a reload loses it, and a link still in the fragment would go
- * to whatever answers on the gateway's port by then. A reload does not stop
+ * itself a second time. Only an address that is as it was opened and has
+ * neither a fragment nor a shared prompt is reloaded: the app takes a handed
+ * link out of the address into memory, where a reload loses it, and a link
+ * or a prompt still in the address would go to whatever answers on the
+ * gateway's port by then. A reload does not stop
  * the page it replaces, so that page's `App`, should it still mount, finds
  * `data-script-reload` on the document and leaves the mark alone.
  */
@@ -52,7 +53,7 @@ export const scriptLoadScript = `(() => {
     if (url.origin !== location.origin || !url.pathname.startsWith('/_next/static/')) return
     if (reloading || document.querySelector('[data-app]')) return
     try {
-      if (location.href === address && !location.hash && sessionStorage.getItem('${scriptReloadKey}') === null) {
+      if (location.href === address && !location.hash && !new URLSearchParams(location.search).has('prompt') && sessionStorage.getItem('${scriptReloadKey}') === null) {
         sessionStorage.setItem('${scriptReloadKey}', '1')
         document.documentElement.dataset.scriptReload = ''
         reloading = true
