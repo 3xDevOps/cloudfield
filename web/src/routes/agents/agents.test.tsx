@@ -482,7 +482,7 @@ describe('Claude Code logins', () => {
     await flush()
     fireEvent.click(within(claudeRow()).getByRole('button', { name: 'Add login' }))
     const form = screen.getByRole('form', { name: 'Add a Claude Code login' })
-    await waitFor(() => expect(form.textContent).toContain('so sessions of Bob can run on it too,'))
+    await waitFor(() => expect(form.textContent).toContain('Use for shares lets sessions of Bob run on it;'))
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.getByRole('list', { name: 'Agents' })).toBeDefined()
   })

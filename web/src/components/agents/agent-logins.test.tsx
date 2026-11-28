@@ -550,11 +550,11 @@ describe('add login', () => {
     onTestFinished(() => { useStore.setState({ info }) })
     useStore.setState({ info: { ...serverInfo, features: ['logins', 'logins-per-use-unshared'] } })
     const { unmount } = addLogin({ client })
-    expect(screen.getByRole('form', { name: 'Add a Claude Code login' }).textContent).toContain('Automatic starts on: Cloudfield may start or move your sessions onto it. Use for shares starts on for a subscription, so teammates you share your account with can use it too, and off for a Console account, whose organisation is charged per use for the sessions on it. You can change either on the next screen as soon as the login is added.')
+    expect(screen.getByRole('form', { name: 'Add a Claude Code login' }).textContent).toContain('Automatic starts on, so Cloudfield may start or move your sessions onto it. Use for shares lets sessions of teammates you share your account with run on it; it starts on for a subscription and off for a Console account, which charges your organisation per use. Change either on the next screen.')
     unmount()
 
     const { rerender } = addLogin({ client, sharedWith: [bob] })
-    expect(screen.getByRole('form', { name: 'Add a Claude Code login' }).textContent).toContain(`so sessions of ${bob.display_name} can run on it too, and off for a Console account`)
+    expect(screen.getByRole('form', { name: 'Add a Claude Code login' }).textContent).toContain(`Use for shares lets sessions of ${bob.display_name} run on it; it starts on for a subscription and off for a Console account`)
     await user.type(screen.getByRole('textbox', { name: 'Name' }), 'api')
     await user.click(screen.getByRole('button', { name: 'Start sign-in' }))
     await screen.findByRole('heading', { name: 'Sign in to api' })
@@ -565,7 +565,7 @@ describe('add login', () => {
     const described = (name: string) => document.getElementById(screen.getByRole('switch', { name }).getAttribute('aria-describedby')!)!.textContent
     expect(described('Automatic')).toBe('Sessions can move here when the automatic logins above it run out, charged per use to Alice API.')
     expect(screen.getByRole('switch', { name: 'Use for shares' }).getAttribute('aria-checked')).toBe('false')
-    expect(described('Use for shares')).toBe(`Off, because a teammate's session here would be charged per use to Alice API. Turn it on to let sessions of ${bob.display_name} run here.`)
+    expect(described('Use for shares')).toBe(`Off, because sessions of ${bob.display_name} here would be charged per use to Alice API. Turn it on to let them run here.`)
   })
 
   it('shows the server refusing the sign-in verbatim and starts again', async () => {
