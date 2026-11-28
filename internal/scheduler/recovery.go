@@ -1291,7 +1291,7 @@ func (s *Scheduler) preserveRecoveryWork(ctx context.Context, run domain.RunID, 
 		return s.preserveRecoveryEvidence(ctx, r)
 	}
 	var committed, published string
-	if r.Worktree != "" {
+	if r.Worktree != "" && !r.Spare {
 		var commitErr error
 		committed, commitErr = s.commitAll(ctx, run, "wip: "+taskLine(task))
 		if commitErr != nil {

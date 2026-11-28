@@ -4,12 +4,95 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
+
+// nothingPublished fails when the server committed in spare's checkout or
+// published it.
+func (e *testEnv) nothingPublished(t *testing.T, spare domain.RunID) {
+	t.Helper()
+	if commits, published := e.git.commitsFor(spare), e.git.publishedCount(spare); len(commits) != 0 || published != 0 {
+		t.Fatalf("removing the spare committed %q and published %d times, want neither", commits, published)
+	}
+}
+
+// A spare no launch claimed goes as it is: its removal commits nothing in
+// its checkout and publishes nothing, and what it holds in the workspace's
+// repository is released while its row still says it is a spare.
+func TestRemovingASpareCommitsAndPublishesNothing(t *testing.T) {
+	t.Parallel()
+	e, _ := newSpareEnv(t)
+	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+	spare := e.waitSpare(t)
+	var rowAtRelease atomic.Pointer[domain.Run]
+	e.git.mu.Lock()
+	e.git.releaseHook = func(run domain.RunID) {
+		if row, err := e.sched.cfg.Store.GetRun(context.Background(), run); err == nil {
+			rowAtRelease.Store(row)
+		}
+	}
+	e.git.mu.Unlock()
+	e.sched.DropSpares(t.Context(), e.member.ID, true)
+	e.waitNoSpares(t)
+	if row := rowAtRelease.Load(); row == nil || row.ID != spare || !row.Spare {
+		t.Fatalf("the spare's row when its refs were released = %+v, want it there and a spare", row)
+	}
+	e.nothingPublished(t, spare)
+}
+
+// The spare a server left is removed the same way when the next server
+// cannot take it up: its VM is gone, as after the host restarted, or the
+// server supervises nothing of it.
+func TestRemovingALeftoverSpareCommitsAndPublishesNothing(t *testing.T) {
+	t.Parallel()
+	t.Run("its VM is gone at the restart", func(t *testing.T) {
+		t.Parallel()
+		e, rt := newSpareEnv(t)
+		e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+		spare := e.waitSpare(t)
+		cid := e.cid(t, spare)
+		if err := e.sched.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := rt.Destroy(t.Context(), cid); err != nil {
+			t.Fatal(err)
+		}
+		cfg := e.cfg
+		cfg.PTY = newFakePTY()
+		cfg.PTY.(*fakePTY).logDir = e.pty.logDir
+		next, err := New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = next.Close() })
+		startScheduler(t, next)
+		<-next.RecoveryReady()
+		waitFor(t, "the leftover spare to go", func() bool {
+			spares, err := next.cfg.Store.ListSpareRuns(t.Context())
+			return err == nil && len(spares) == 0
+		})
+		e.nothingPublished(t, spare)
+	})
+	t.Run("nothing supervises it", func(t *testing.T) {
+		t.Parallel()
+		e, _ := newSpareEnv(t)
+		e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+		spare := e.waitSpare(t)
+		e.sched.mu.Lock()
+		delete(e.sched.runs, spare)
+		e.sched.mu.Unlock()
+		e.sched.removeSpareRun(spare)
+		if _, err := e.sched.cfg.Store.GetRun(t.Context(), spare); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("the spare's row: %v, want it gone", err)
+		}
+		e.nothingPublished(t, spare)
+	})
+}
 
 // failingClaimStore fails the claim of a spare's row.
 type failingClaimStore struct{ store.Store }
@@ -38,6 +121,7 @@ func TestAClaimThatStopsAfterItsBranchWasMadeRemovesTheSpare(t *testing.T) {
 	if released := e.git.releasedSpares(); !slices.Contains(released, spare) {
 		t.Fatalf("released spares = %v, want %s", released, spare)
 	}
+	e.nothingPublished(t, spare)
 	if _, err := rt.get(cid); !errors.Is(err, runtime.ErrNotFound) {
 		t.Fatalf("the spare's sandbox: %v, want it gone", err)
 	}

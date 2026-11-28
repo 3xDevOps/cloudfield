@@ -175,6 +175,7 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 		reported = ""
 	}
 	failReason := entry.failReason
+	spare := entry.spare != nil
 	s.mu.Unlock()
 
 	var detail string
@@ -186,13 +187,17 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 	if !killed && (reported == domain.RunCompleted || (reported == "" && code == 0)) {
 		msg = "aether: "
 	}
-	committed, commitErr := s.commitAll(ctx, entry.runID, msg+taskLine(entry.task))
-	if commitErr != nil {
-		slog.Warn("scheduler: commit results", "run", entry.runID, "error", commitErr)
-	}
-	published, publishErr := s.cfg.Git.PublishRunBranch(ctx, entry.runID)
-	if publishErr != nil {
-		slog.Warn("scheduler: publish run branch", "run", entry.runID, "error", publishErr)
+	// A spare no launch claimed goes as it is: nothing of it is committed
+	// or published.
+	var committed, published string
+	if !spare {
+		var err error
+		if committed, err = s.commitAll(ctx, entry.runID, msg+taskLine(entry.task)); err != nil {
+			slog.Warn("scheduler: commit results", "run", entry.runID, "error", err)
+		}
+		if published, err = s.cfg.Git.PublishRunBranch(ctx, entry.runID); err != nil {
+			slog.Warn("scheduler: publish run branch", "run", entry.runID, "error", err)
+		}
 	}
 
 	// Serialize the terminal ownership handoff with Kill. Retention keeps

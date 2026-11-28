@@ -788,6 +788,7 @@ func TestARestartRemovesTheSpareTheLastServerLeft(t *testing.T) {
 	if released := e.git.releasedSpares(); !slices.Equal(released, []domain.RunID{spare}) {
 		t.Fatalf("released spares = %v, want %s", released, spare)
 	}
+	e.nothingPublished(t, spare)
 	for len(sub.Events()) > 0 {
 		if ev := <-sub.Events(); ev.RunID == spare {
 			t.Fatalf("the restart published %+v about the spare", ev)
