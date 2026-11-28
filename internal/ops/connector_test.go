@@ -363,7 +363,7 @@ func TestConnectorReadTools(t *testing.T) {
 	f := newFake(t)
 	other := testRun
 	other.ID, other.Title, other.Task, other.CreatedAt, other.ACP, other.Branch = "run-2", "", "upgrade the parser", "2026-10-22T11:00:00Z", false, "aether/edge-parser"
-	f.answers[protocol.MethodRunList] = returns(protocol.RunListResult{Runs: []protocol.Run{testRun, other}})
+	f.answers[protocol.MethodRunList] = returns(protocol.RunListResult{Runs: []protocol.Run{testRun}})
 	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{
 		{Kind: protocol.AttentionKindQuestion, RunID: "run-1", WorkspaceID: "ws-1", Reason: "bo asked you: " + injection,
 			Request: &protocol.AttentionRequest{ID: "req-1", Kind: "question", Title: "Which database?",
@@ -382,16 +382,17 @@ func TestConnectorReadTools(t *testing.T) {
 		strings.Contains(trusted(t, out), injection) {
 		t.Fatalf("aether_list_sessions query = %q %v", text, out)
 	}
-	if got := called(f, protocol.MethodRunList); got[0].params != `{"mine":true}` {
-		t.Fatalf("run.list = %+v, want mine by default", got)
+	if got := called(f, protocol.MethodRunList); got[0].params != `{"query":"LOGIN","mine":true}` {
+		t.Fatalf("run.list = %+v, want the server to match the query, and mine by default", got)
 	}
-	for query, want := range map[string]string{"api parser": "run-2", "edge-parser": "run-2"} {
-		if _, out = run(t, cs, "aether_list_sessions", map[string]any{"query": query}); len(out["runs"].([]any)) != 1 || out["runs"].([]any)[0].(map[string]any)["id"] != want {
-			t.Errorf("aether_list_sessions query %q = %v, want %s by workspace name or branch", query, out, want)
-		}
-	}
+	// The answer holds the open sessions and one page of finished ones; the
+	// history counts the finished ones it left out.
+	done := other
+	done.ID, done.Status = "run-3", "merged"
+	f.answers[protocol.MethodRunList] = returns(protocol.RunListResult{Runs: []protocol.Run{testRun, other, done},
+		History: []protocol.RunHistory{{WorkspaceID: "ws-1", Finished: 40, NextBefore: "1.run-3"}}})
 	text, out = run(t, cs, "aether_list_sessions", map[string]any{"mine": false, "limit": 1})
-	if runs := out["runs"].([]any); text != "1 of 2 sessions." || out["total"] != float64(2) || out["truncated"] != true || len(runs) != 1 ||
+	if runs := out["runs"].([]any); text != "1 of 42 sessions." || out["total"] != float64(42) || out["truncated"] != true || len(runs) != 1 ||
 		runs[0].(map[string]any)["id"] != "run-2" || runs[0].(map[string]any)["untrusted"].(map[string]any)["title"] != "upgrade the parser" {
 		t.Fatalf("newest session first, cut to the limit = %q %v", text, out)
 	}
@@ -640,6 +641,9 @@ func TestConnectorSearchFetch(t *testing.T) {
 	results := out["results"].([]any)
 	if len(results) != 1 || results[0].(map[string]any)["id"] != "run:run-1" {
 		t.Fatalf("search results = %v", results)
+	}
+	if got := called(f, protocol.MethodRunList); len(got) != 1 || got[0].params != `{"query":"login fix","any":true}` {
+		t.Fatalf("search read run.list as %+v, want one ranked read for every word", got)
 	}
 	text, out = run(t, cs, "fetch", map[string]any{"id": "run:run-1"})
 	if !sameJSON(t, text, out) || out["id"] != "run:run-1" || out["url"] != "https://aether.example/?run=run-1" || !strings.Contains(out["text"].(string), "fix the login test") {

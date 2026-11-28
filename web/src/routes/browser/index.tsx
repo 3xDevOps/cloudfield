@@ -556,7 +556,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   }, [annotating, tileFocused])
 
   const waiting = useDelayed(!status && !readError)
-  if (!run) return <MissingRun tiled />
+  if (!run) return <MissingRun runId={runID} tiled />
   const loading = pending === 'load'
   const compact = pane.width > 0 && pane.width < compactBelow
   // A phone's row has no room for one more 44px button: Annotate starts from

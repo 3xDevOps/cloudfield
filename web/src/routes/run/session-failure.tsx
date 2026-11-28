@@ -79,7 +79,7 @@ function OpenInStandard({ run, switchable, nav }: { run: RunRecord; switchable: 
       const fallback = run.no_fallback ? { no_fallback: true } : run.fallback_account_member_ids?.length ? { fallback_account_member_ids: run.fallback_account_member_ids } : {}
       const next = await api.runLaunch({
         workspace_id: run.workspace_id,
-        task: run.task,
+        task: run.task_bytes === undefined ? run.task : (await api.runGet(run.id)).task,
         harness: run.harness,
         mode: 'tui',
         ...(run.model ? { model: run.model } : {}),

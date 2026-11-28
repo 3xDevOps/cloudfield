@@ -10,7 +10,7 @@ import { useAttention } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
 import { hydrate } from '@/store/sync'
-import { alice, bob, fakeApi, otherWorkspace, run, updateStatus, vera, workspace } from '@/test/fixtures'
+import { alice, bob, fakeApi, otherWorkspace, run, runHistory, updateStatus, vera, workspace } from '@/test/fixtures'
 import { atViewport } from '@/test/viewport'
 
 vi.mock('@/components/ui/agent-glyph', async (importOriginal) => {
@@ -271,6 +271,46 @@ describe('run rows', () => {
     act(() => useStore.getState().applyAgentEvent('run_1', { kind: 'tool_call', tool: 'Read', tool_use_id: 'tool_1' }, new Date().toISOString()))
 
     expect(vi.mocked(AgentGlyph).mock.calls.map(([props]) => props.agent)).toEqual(['claude'])
+  })
+
+  // A lead that started hundreds of subsessions: the store holds the open ones, the server counts the rest.
+  it('counts the finished subsessions the server holds, and reads them a page at a time when asked', async () => {
+    const history = [runHistory({ finished: 140, finished_mine: 140, next_before: '5.run_x' })]
+    const lead = run({ id: 'run_lead', task: 'coordinate', subsessions: { finished: 298, failed: 2 } })
+    const working = run({ id: 'run_working', task: 'still at it', parent_run_id: 'run_lead' })
+    act(() => useStore.getState().setRuns([lead, working, run({ id: 'run_4', task: 'tidy the readme', status: 'merged' })], history))
+    const page = (from: number, next?: string) => ({
+      runs: [
+        { ...lead, subsessions: { finished: 298, failed: 2, next_before: next } },
+        ...Array.from({ length: 10 }, (_, i) => run({ id: `run_child_${from + i}`, task: `check ${from + i}`, status: 'merged', parent_run_id: 'run_lead' })),
+      ],
+    })
+    const read = vi.spyOn(api, 'runList').mockImplementation(async (params = {}) => (params.before ? page(10) : page(0, '3.run_child_9')))
+    render(<AppShell />)
+
+    expect(runList().getByRole('button', { name: /^Working · coordinate · 299 subsessions · 1 working · 2 failed · 296 done · / })).toBeDefined()
+    // The Finished group counts the rows not read yet, and offers them.
+    expect(runList().getByRole('button', { name: /^Finished\s*140$/ })).toBeDefined()
+    expect(runList().getByRole('button', { name: 'Show older (139)' })).toBeDefined()
+
+    fireEvent.click(runList().getByRole('button', { name: '298 finished' }))
+    expect(await runList().findByText('check 0')).toBeDefined()
+    expect(read).toHaveBeenCalledExactlyOnceWith({ parents: ['run_lead'], ancestors: true })
+    fireEvent.click(runList().getByRole('button', { name: 'Show older (288)' }))
+    expect(await runList().findByText('check 19')).toBeDefined()
+    expect(read).toHaveBeenLastCalledWith({ parents: ['run_lead'], ancestors: true, before: '3.run_child_9' })
+    expect(runList().getByRole('button', { name: 'Show older (278)' })).toBeDefined()
+    expect(runList().getByRole('button', { name: /^Working · coordinate · 299 subsessions · 1 working · 2 failed · 296 done · / })).toBeDefined()
+  })
+
+  it('keeps Finished, and the way to its older rows, when Mine hides every row it holds', () => {
+    const history = [runHistory({ finished: 9, finished_mine: 4, next_before: '5.run_x' })]
+    act(() => useStore.getState().setRuns([run({ id: 'run_theirs', task: 'tidy the readme', status: 'merged', member_id: bob.id })], history))
+    act(() => useStore.setState({ mineOnly: true }))
+    render(<AppShell />)
+
+    expect(runList().getByRole('button', { name: /^Finished\s*4$/ })).toBeDefined()
+    expect(runList().getByRole('button', { name: 'Show older (4)' })).toBeDefined()
   })
 
   it('leaves finished subsessions out until asked, and keeps a failed one listed', () => {

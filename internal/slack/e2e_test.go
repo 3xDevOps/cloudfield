@@ -67,6 +67,7 @@ func (*e2eRuns) Sleep(domain.RunID) scheduler.SleepState                      { 
 func (*e2eRuns) WakeRun(context.Context, domain.RunID, domain.MemberID) error { return nil }
 func (*e2eRuns) SettleSleep(context.Context, domain.RunID) error              { return nil }
 func (*e2eRuns) Switching(domain.RunID) domain.LaunchMode                     { return "" }
+func (*e2eRuns) Owned() ([]domain.RunID, error)                               { return nil, nil }
 func (*e2eRuns) Retention(*domain.Run) (scheduler.RetentionInfo, error) {
 	return scheduler.RetentionInfo{}, nil
 }

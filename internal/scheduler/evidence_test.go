@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -450,6 +451,32 @@ func TestFailedFinishCaptureRetainsResources(t *testing.T) {
 	if err != nil || sc.EvidenceIdentity != "tip" {
 		t.Fatalf("retained sidecar = %+v, %v", sc, err)
 	}
+	// The exit's reason names no container, so ownership is what tells a
+	// list this finished session still holds one.
+	failed, err := e.db.GetRun(t.Context(), run.ID)
+	if err != nil || strings.Contains(failed.Reason, domain.RetainedReasonSuffix) {
+		t.Fatalf("failed session reason = %q, %v; want the exit's own", failed.Reason, err)
+	}
+	if owned, err := e.sched.Owned(); err != nil || !slices.Contains(owned, run.ID) {
+		t.Fatalf("Owned = %v, %v; want the session whose cleanup waits", owned, err)
+	}
+	// The next server process supervises nothing yet: the state file alone
+	// tells it the session is still its to clean up.
+	cfg := e.cfg
+	cfg.PTY = newFakePTY()
+	next, nextErr := New(cfg)
+	if nextErr != nil {
+		t.Fatal(nextErr)
+	}
+	t.Cleanup(func() { _ = next.Close() })
+	if owned, err := next.Owned(); err != nil || !slices.Contains(owned, run.ID) {
+		t.Fatalf("Owned after a restart = %v, %v; want the session whose cleanup waits", owned, err)
+	}
+	e.sched.sweepRetained(t.Context())
+	waitFor(t, "ownership released once evidence is captured", func() bool {
+		owned, err := e.sched.Owned()
+		return err == nil && !slices.Contains(owned, run.ID)
+	})
 }
 
 func TestReleaseRejectsTerminalRunWhileFinishEvidenceIsPending(t *testing.T) {

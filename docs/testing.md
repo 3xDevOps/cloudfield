@@ -861,6 +861,14 @@ Each test gets its own stack:
 again on the same port and data directory, for specs about what survives a
 crash.
 
+`session-history.spec.ts` and `session-history.mobile.spec.ts` run that
+stack and answer `run.list`, `run.get`, `run.overlaps` and `attention.list`
+in the browser (`serveHistory` in `web/e2e/session-history.ts`): a workspace
+with 1,500 finished sessions cannot be launched in a test. They test what
+the dashboard does with a paged answer, not the paging: change how the
+server orders, counts or pages sessions and you change `serveHistory` to
+match, and `internal/sshd/bounded_reads_test.go` is what tests the server.
+
 Specs that open a real session need Docker and skip without it.
 `onboarding-github` and `remote-development-git/native.spec.ts` fail
 without Docker instead. Some specs need more:

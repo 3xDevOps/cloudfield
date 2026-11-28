@@ -5,6 +5,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AppShell } from '@/components/shell/app-shell'
+import { api, ApiError } from '@/lib/api'
 import { useStore } from '@/store'
 import { hydrate } from '@/store/sync'
 import { fakeApi, serverInfo, vera } from '@/test/fixtures'
@@ -156,10 +157,11 @@ describe('navigation shortcuts', () => {
     expect(useStore.getState().route.name).toBe('members')
   })
 
-  it('leaves a run that is not in the store on Escape', () => {
+  it('leaves a run that is not in the store on Escape', async () => {
+    vi.spyOn(api, 'runGet').mockRejectedValue(new ApiError(404, 'session not found'))
     useStore.setState({ route: { name: 'run', params: { runId: 'run_gone' } } })
     render(<AppShell />)
-    expect(screen.getByRole('heading', { name: 'Session not found' })).toBeDefined()
+    expect(await screen.findByRole('heading', { name: 'Session not found' })).toBeDefined()
 
     press('Escape')
     expect(useStore.getState().route.name).toBe('board')

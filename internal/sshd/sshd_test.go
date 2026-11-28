@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -401,6 +402,12 @@ type fakeRuns struct {
 	perUse map[domain.LoginID]bool
 	// environmentPays is whether LoginPayer names a payer.
 	environmentPays bool
+}
+
+func (f *fakeRuns) Owned() ([]domain.RunID, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Collect(maps.Keys(f.retentions)), nil
 }
 
 func (f *fakeRuns) Retention(run *domain.Run) (scheduler.RetentionInfo, error) {

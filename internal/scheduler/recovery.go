@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	retainedCloseReason       = "closed; retained container"
+	retainedCloseReason       = "closed" + domain.RetainedReasonSuffix
 	retainedExpiredReason     = "retained container expired"
 	retainedUnavailableReason = "retained container unavailable"
 	retainedReclaimedReason   = "retained container reclaimed for disk space"

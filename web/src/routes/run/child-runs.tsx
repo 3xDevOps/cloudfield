@@ -1,5 +1,5 @@
 import { isAdminRole } from '@/lib/permissions'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Network } from '@/components/icons'
@@ -18,6 +18,7 @@ import { limitsText } from '@/routes/settings/children'
 import { useStore } from '@/store'
 import { useChildTouches } from '@/store/child-touches'
 import { useCapability, useSelf } from '@/store/hooks'
+import { useHeldRuns } from '@/store/run-history'
 import { isTerminal, type RunRecord } from '@/store/runs'
 import { descendantRuns } from '@/store/selectors'
 
@@ -155,8 +156,10 @@ function RunLink({ runID }: { runID: string }) {
 
 /** Where a child run sits: the run that started it and the top of its tree. */
 export function RunLineage({ run }: { run: RunRecord }) {
-  if (!run.parent_run_id) return null
   const root = run.root_run_id && run.root_run_id !== run.parent_run_id ? run.root_run_id : undefined
+  // A parent that finished long ago is named by its title once read.
+  useHeldRuns(useMemo(() => [run.parent_run_id, root].filter((id): id is string => Boolean(id)), [run.parent_run_id, root]))
+  if (!run.parent_run_id) return null
   return (
     <nav aria-label="Session lineage" className="flex min-w-0 items-center gap-1.5 border-b border-seam px-4 py-1 text-ui-sm text-muted">
       {root && (

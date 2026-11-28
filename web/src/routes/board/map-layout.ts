@@ -69,8 +69,10 @@ export interface MapUnit extends MapRect {
   kind: 'standalone' | 'family'
   /** Every node, world coordinates, in tab order: the root, then child runs by creation. */
   nodes: MapNode[]
-  /** All child runs in the input, shown or folded away. */
+  /** All child runs: those in the input, shown or folded away, and the `unread` ones. */
   childRuns: number
+  /** Finished child runs the server counts under the root that the input does not hold. */
+  unread: number
   /** Child runs a fold hides, in creation order. */
   hidden: MapCard[]
   lines: MapLine[]
@@ -138,7 +140,7 @@ export function rootKey(key: string, parents: Map<string, string>): string {
 /** Everything that decides geometry; live state, titles and timestamps stay out of it. */
 function structureOf(cards: Map<string, MapCard>, input: MapLayoutInput): string {
   const runs = [...cards].sort(([a], [b]) => compare(a, b)).map(([key, { run, visiting }]) => [
-    key, run.member_id, run.parent_run_id, run.detached, visiting, input.folded[key] === true,
+    key, run.member_id, run.parent_run_id, run.detached, visiting, input.folded[key] === true, run.subsessionsLeft?.finished,
   ])
   return JSON.stringify([input.viewerID, input.metrics, runs])
 }
@@ -152,6 +154,7 @@ interface Draft {
 
 function makeUnit(draft: Draft, folded: boolean, m: MapMetrics): MapUnit {
   const { root, childRuns, kind } = draft
+  const unread = root.run.subsessionsLeft?.finished ?? 0
   const shown = folded ? [] : childRuns
   const nodes: MapNode[] = []
   const lines: MapLine[] = []
@@ -209,7 +212,7 @@ function makeUnit(draft: Draft, folded: boolean, m: MapMetrics): MapUnit {
   return {
     key: draft.key, kind,
     x: 0, y: 0, width, height: Math.max(...nodes.map((node) => node.y + node.height)),
-    nodes, childRuns: childRuns.length, hidden: shown === childRuns ? [] : childRuns, lines, dots,
+    nodes, childRuns: childRuns.length + unread, unread, hidden: shown === childRuns ? [] : childRuns, lines, dots,
   }
 }
 
@@ -343,7 +346,7 @@ export function layoutRunMap(cards: MapCard[], input: MapLayoutInput, previous?:
   for (const card of ordered) {
     if (parents.has(runKey(card))) continue
     const key = runKey(card)
-    drafts.set(key, { key, kind: 'standalone', root: card, childRuns: [] })
+    drafts.set(key, { key, kind: card.run.subsessionsLeft ? 'family' : 'standalone', root: card, childRuns: [] })
   }
   for (const card of ordered) {
     const key = runKey(card)

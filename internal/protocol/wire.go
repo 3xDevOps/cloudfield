@@ -28,10 +28,16 @@ type Run struct {
 	// an API key or a Console profile by a member who added logins.
 	AccountLoginPerUse bool   `json:"account_login_per_use,omitempty"`
 	Task               string `json:"task"`
-	Title              string `json:"title,omitempty"`
-	Harness            string `json:"harness"`
-	Mode               string `json:"mode"`
-	Model              string `json:"model,omitempty"`
+	// TaskBytes is set on a run.list row whose Task is only the first
+	// RunListTaskBytes of the task: the task's whole length. run.get
+	// returns the whole task.
+	TaskBytes int `json:"task_bytes,omitempty"`
+	// Subsessions is set on a run.list row with finished subsessions.
+	Subsessions *RunSubsessions `json:"subsessions,omitempty"`
+	Title       string          `json:"title,omitempty"`
+	Harness     string          `json:"harness"`
+	Mode        string          `json:"mode"`
+	Model       string          `json:"model,omitempty"`
 	// RefusedModel is the model the run asked for and the agent refused,
 	// ModelError why; Model is then the one the session runs on, empty for
 	// the agent's default.
@@ -570,14 +576,102 @@ type SkippedAccount struct {
 	Error           string `json:"error"`
 }
 
+// RunListPage is the most finished sessions one page of run.list holds,
+// and the most session IDs it takes.
+const RunListPage = 100
+
+// RunListTaskBytes is the most task text a run.list row carries.
+const RunListTaskBytes = 512
+
+// RunListParams are the params of run.list. With none it answers the
+// current sessions the caller reaches, which are the open ones, the
+// completed ones that await their owner's review and the finished ones
+// whose container the server keeps, and the RunListPage finished sessions
+// that changed status last. No answer grows with the sessions a server has
+// ever run or the workspaces it holds.
 type RunListParams struct {
 	WorkspaceID string `json:"workspace_id,omitempty"`
 	MemberID    string `json:"member_id,omitempty"`
-	ActiveOnly  bool   `json:"active_only,omitempty"`
+	// ActiveOnly answers the open sessions alone.
+	ActiveOnly bool `json:"active_only,omitempty"`
+	// Archived answers a page of the archived sessions, which are all
+	// finished, and no current ones.
+	Archived bool `json:"archived,omitempty"`
+	// Query keeps the sessions that hold each of its words in their title,
+	// task, branch, ID, agent or workspace name.
+	Query string `json:"query,omitempty"`
+	// Any answers a search instead of a listing: the RunListPage sessions
+	// that hold the most of Query's words, at least one, best first and
+	// the newest first among equals, with no History.
+	Any bool `json:"any,omitempty"`
+	// Before is a RunHistory's NextBefore: the answer is that workspace's
+	// next page of finished sessions and no current ones. It needs
+	// WorkspaceID.
+	Before string `json:"before,omitempty"`
+	// IDs answers exactly these sessions, whatever their status, and
+	// ignores every other param.
+	IDs []string `json:"ids,omitempty"`
+	// TopLevel pages the rows of a list that draws subsessions under their
+	// parent, in the order it shows them. The finished subsessions are left
+	// out of the page and of the History row counts: each is reached
+	// through the session it is listed under, whose row counts it. The
+	// sessions that ended failed or interrupted come first, the last to
+	// change status first among them and among the rest; archived ones come
+	// the last archived first.
+	TopLevel bool `json:"top_level,omitempty"`
+	// Parents answers these sessions and one page, across them, of the
+	// finished subsessions below them, those that ended failed or
+	// interrupted first and the newest first among each, and ignores every
+	// other param but Before: the NextBefore of one parent's row, which
+	// continues that parent alone.
+	Parents []string `json:"parents,omitempty"`
+	// Ancestors adds, whatever else is asked, every session an answered
+	// one is listed under, at any depth: a client that draws trees then
+	// never holds a subsession without its parent.
+	Ancestors bool `json:"ancestors,omitempty"`
 }
 
+// RunListResult is the result of run.list: the current sessions oldest
+// first, then one page of the finished ones newest first. History is
+// present, empty when no session has finished, on every answer that pages;
+// a server from before pages answers every session and no History.
 type RunListResult struct {
-	Runs []Run `json:"runs"`
+	Runs    []Run        `json:"runs"`
+	History []RunHistory `json:"history,omitzero"`
+}
+
+// RunHistory is one workspace's finished sessions as a run.list answer
+// left them: NextBefore continues that workspace past the page answered,
+// empty when nothing older is left, and the counts are of every finished
+// session the params keep, on the page or not. Finished are the rows not
+// archived and Archived the archived ones. Failed and ArchivedFailed count,
+// among the finished sessions not archived and the archived ones, those
+// that ended failed or interrupted, subsessions included even when
+// TopLevel leaves them out of the rows. The Mine counts are the caller's
+// own among each.
+type RunHistory struct {
+	WorkspaceID        string `json:"workspace_id"`
+	NextBefore         string `json:"next_before,omitempty"`
+	Finished           int    `json:"finished"`
+	FinishedMine       int    `json:"finished_mine"`
+	Archived           int    `json:"archived"`
+	ArchivedMine       int    `json:"archived_mine"`
+	Failed             int    `json:"failed"`
+	FailedMine         int    `json:"failed_mine"`
+	ArchivedFailed     int    `json:"archived_failed"`
+	ArchivedFailedMine int    `json:"archived_failed_mine"`
+}
+
+// RunSubsessions counts the finished subsessions below a session, at any
+// depth: the ones a list shows under it, which are attached to it,
+// archived exactly when it is, and under a parent the caller reaches.
+// Failed are those of Finished that ended failed or interrupted.
+// NextBefore is set on a row a Parents read asked for while older
+// subsessions than its page are left.
+type RunSubsessions struct {
+	Finished   int    `json:"finished"`
+	Failed     int    `json:"failed"`
+	NextBefore string `json:"next_before,omitempty"`
 }
 
 // RunIDParams are the params of methods addressing one run by ID

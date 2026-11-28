@@ -24,6 +24,8 @@ import {
   pendingDevice,
   roomMessage,
   run,
+  runHistory,
+  runsLeft,
   serverInfo,
   workspace,
 } from '@/test/fixtures'
@@ -71,6 +73,7 @@ function seed(runs: Run[], { active = workspace.id, self = alice } = {}) {
     roomStatus: {},
     diffs: {},
     overlaps: {},
+    runsLeft: {},
     mineOnly: false,
     boardViews: {},
     boardMapAllWorkspaces: false,
@@ -486,6 +489,33 @@ describe('Needs you actions', () => {
 })
 
 describe('Finished footer', () => {
+  // The store holds a page of finished sessions; the footer counts the rest and reads them on request.
+  it('offers the finished and archived sessions the server has not been asked for', async () => {
+    seed([merged])
+    const left = runsLeft({ finished: 7, finishedMine: 2, archived: 4, archivedMine: 1, before: '1.run_x' })
+    act(() => useStore.setState({ runsLeft: { [workspace.id]: left } }))
+    const older = { ...merged, id: 'run_older', title: 'landed last month' }
+    const filed = { ...archivedMerged, id: 'run_filed', title: 'filed last year' }
+    vi.mocked(api.runList).mockImplementation(async (params = {}) => ({
+      runs: [params.archived ? filed : older],
+      history: [runHistory({ finished: 8, finished_mine: 3, archived: 4, archived_mine: 1 })],
+    }))
+    renderBoard()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show older (7)' }))
+    expect(api.runList).toHaveBeenLastCalledWith({ workspace_id: workspace.id, archived: false, top_level: true, ancestors: true, before: '1.run_x' })
+    expect(await column('Finished').findByText('landed last month')).toBeDefined()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Show older (6)' })).toBeDefined())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Archived (4)' }))
+    expect(api.runList).toHaveBeenLastCalledWith({ workspace_id: workspace.id, archived: true, top_level: true, ancestors: true })
+    expect(await screen.findByText('filed last year')).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Show older (3)' })).toBeDefined()
+
+    act(() => useStore.setState({ mineOnly: true }))
+    expect(screen.queryByRole('button', { name: /Show older/ })).toBeNull()
+  })
+
   it('keeps old archived runs reachable through the Finished toggle', () => {
     seed([merged, archivedMerged])
     renderBoard()

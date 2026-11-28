@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -246,7 +247,7 @@ func listRuns(ctx context.Context, c calls, in connectorListRunsInput) (string, 
 	params := struct {
 		protocol.RunListParams
 		Mine bool `json:"mine,omitempty"`
-	}{protocol.RunListParams{WorkspaceID: in.WorkspaceID, ActiveOnly: in.ActiveOnly}, *in.Mine}
+	}{protocol.RunListParams{WorkspaceID: in.WorkspaceID, ActiveOnly: in.ActiveOnly, Query: in.Query}, *in.Mine}
 	var res protocol.RunListResult
 	if err = c.read(ctx, protocol.MethodRunList, params, &res); err != nil {
 		return "", nil, err
@@ -261,20 +262,28 @@ func listRuns(ctx context.Context, c calls, in connectorListRunsInput) (string, 
 			waiting[it.RunID] = attentionLabel(it.Kind)
 		}
 	}
-	words := strings.Fields(strings.ToLower(in.Query))
 	slices.SortStableFunc(res.Runs, func(a, b protocol.Run) int { return strings.Compare(b.CreatedAt, a.CreatedAt) })
 	rows, total := []runRow{}, 0
 	for _, r := range res.Runs {
 		label, needs := waiting[r.ID]
-		if (in.NeedsYou && !needs) || !matchesAll(strings.ToLower(strings.Join([]string{r.Title, r.Task, names[r.WorkspaceID], r.Branch}, " ")), words) {
+		if in.NeedsYou && !needs {
 			continue
 		}
-		if total++; len(rows) == rowLimit(in.Limit) {
+		if !domain.RunStatus(r.Status).Terminal() || in.NeedsYou {
+			total++
+		}
+		if len(rows) == rowLimit(in.Limit) {
 			continue
 		}
 		row := rowOf(r, l, names)
 		row.NeedsYou = label
 		rows = append(rows, row)
+	}
+	// The answer holds one page of finished sessions; the history counts them all.
+	for _, h := range res.History {
+		if !in.NeedsYou {
+			total += h.Finished
+		}
 	}
 	if err := addLastReports(ctx, c.read, rows); err != nil {
 		return "", nil, err
@@ -312,15 +321,6 @@ func addLastReports(ctx context.Context, read Call, rows []runRow) error {
 		}
 	}
 	return nil
-}
-
-func matchesAll(text string, words []string) bool {
-	for _, w := range words {
-		if !strings.Contains(text, w) {
-			return false
-		}
-	}
-	return true
 }
 
 func getRunRecord(ctx context.Context, read Call, id string) (protocol.Run, error) {
@@ -933,6 +933,7 @@ func overlaps(ctx context.Context, c calls, in overlapsInput) (string, any, erro
 	type pair struct {
 		Runs      [2]side  `json:"runs"`
 		Files     []string `json:"files"`
+		FileCount int      `json:"file_count"`
 		Untrusted struct {
 			Titles [2]string `json:"titles"`
 		} `json:"untrusted"`
@@ -948,7 +949,7 @@ func overlaps(ctx context.Context, c calls, in overlapsInput) (string, any, erro
 			if o.RunID > p.RunID || (in.RunID != "" && in.RunID != o.RunID && in.RunID != p.RunID) {
 				continue
 			}
-			row := pair{Runs: [2]side{sideOf(o.RunID), sideOf(p.RunID)}, Files: p.Files}
+			row := pair{Runs: [2]side{sideOf(o.RunID), sideOf(p.RunID)}, Files: p.Files, FileCount: p.FileCount}
 			row.Untrusted.Titles = [2]string{runTitle(runs[o.RunID]), runTitle(runs[p.RunID])}
 			pairs = append(pairs, row)
 		}

@@ -72,9 +72,12 @@ request ([What an edge stores](#what-an-edge-stores)).
   - the server info: version, your member (without git name or email) and
     the tailnet host name;
   - the workspace list (name, base branch, id; not the git origin URL);
-  - every session the server listed, as the server sent it: task text,
-    title, branch, status, pending question ids and wait conditions, but not
-    the last tool the agent used;
+  - every session the dashboard held, as the server sent it: task text
+    (the first 512 bytes of one the list sent), title, branch, status,
+    pending question ids and wait conditions, but not the last tool the
+    agent used;
+  - how many finished sessions the server counted past those, per workspace
+    and under each session;
   - the member list without git names and emails;
   - the gateway's capability list.
 
