@@ -1024,6 +1024,12 @@ under `$TMPDIR` (default `/tmp`) that it removes at the end: root runs that
 server, so no other user may be able to replace it. A VM in the default run gets at most 5 GiB; on a CI runner the tests take
 about 24 minutes.
 
+`TestKVMASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain` runs
+`systemctl daemon-reload` during a save only when
+`AETHER_VM_TEST_DAEMON_RELOAD` is set, as CI's `kvm` job sets it. A reload
+applies the settings of every unit on the host again, so leave it unset on
+a host that runs sessions.
+
 On a KVM host without Go, build on your machine, copy the directory over,
 and run each test binary there with the variables `make test-kvm` sets:
 
@@ -1062,6 +1068,16 @@ Start Menu and the registry, so they refuse to run unless
 `GITHUB_ACTIONS=true` and `RUNNER_ENVIRONMENT=github-hosted`. When one
 fails, `scripts/defender-diagnostics.ps1` prints Defender's detections in the
 job log. The screenshots are uploaded as `windows-desktop-*` artifacts.
+
+`update-smoke.ps1` fails on any Defender detection made while it runs, with
+one exception: a detection whose every resource is the fake release server
+the job builds (`-FakeRelease`), a fixture that is never shipped and that
+Defender's machine-learning signature sometimes names. It prints
+`note: Defender detection ... of the test fixture alone, not counted:` with
+the threat and the path, and goes on. A detection that names any other file,
+alone or beside the fixture, fails the job. `scripts/defender-fixture.ps1`
+holds the rule and `pwsh scripts/defender-fixture-test.ps1` checks it on any
+system; the smoke test runs that check before it starts.
 
 When `update-smoke.ps1` cannot move `aether.exe` because another process
 holds it open, it prints the processes Windows Restart Manager names and
