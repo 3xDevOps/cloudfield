@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/sysstats"
 )
 
 // Capacity refusals only affect new provisioning, never evict existing work.
@@ -112,8 +113,9 @@ func memoryFloor(total uint64) uint64 {
 // show as used yet.
 type memoryClaim struct {
 	bytes uint64
-	// spare is a spare session's start, which fits only above the memory
-	// guard's calm line, twice the floor: the guard removes spares below it.
+	// spare is a spare session's start, which fits only above the lines
+	// below which spares are removed: the memory guard's calm line, twice
+	// the floor, and disk reclaim's, the reserve plus disk.ReclaimHeadroom.
 	spare bool
 	// op and run name the admission in the capacity counters.
 	op  string
@@ -153,10 +155,18 @@ func (s *Scheduler) reserveCapacity(ctx context.Context) (func(), error) {
 
 // reserveSpare admits a spare session only into room nobody needs: it
 // frees no memory or disk, and waits behind a session the memory guard
-// saved while it worked and behind every launch that waits for room.
+// saved while it worked and behind every launch that waits for room. It
+// admits none while the memory guard works or the host stalls on memory,
+// when the guard would remove it.
 func (s *Scheduler) reserveSpare(ctx context.Context) (func(), error) {
 	if s.savedWaits() {
 		return nil, fmt.Errorf("%w: a saved session waits for memory to wake", ErrMemoryPressure)
+	}
+	s.vmMemoryMu.Lock()
+	low := s.vmMemoryLow
+	s.vmMemoryMu.Unlock()
+	if stall, _ := sysstats.HostMemoryStall(procRoot); low || stall != nil && *stall >= memoryStallLimit {
+		return nil, fmt.Errorf("%w: the host is short of memory or stalls on it", ErrMemoryPressure)
 	}
 	waiting, err := s.cfg.Store.OpenLaunchIntents(ctx)
 	if err != nil {
@@ -391,6 +401,10 @@ func (s *Scheduler) tryReserveCapacity(ctx context.Context, claim *memoryClaim) 
 		floor := disk.Reserve(fs.TotalBytes, s.cfg.MinFreeBytes)
 		if claim.wake {
 			floor = 0
+		}
+		// Disk reclaim removes the spares below this line.
+		if claim.spare {
+			floor += disk.ReclaimHeadroom
 		}
 		if !hasProvisioningHeadroom(fs.FreeBytes, floor, startupDiskBytes, s.capacityReservations) {
 			return fmt.Errorf("%w: %s has %d free bytes; reserve %d bytes plus %d bytes per provisioning (%d already in flight)",

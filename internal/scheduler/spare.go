@@ -64,6 +64,8 @@ type memberSpare struct {
 	last      time.Time
 	target    *spareTarget
 	spare     *spare
+	// dropped counts the calls of DropSpares for the member.
+	dropped int
 }
 
 // spareable reports whether a spare can stand in for the launch of run: an
@@ -93,6 +95,7 @@ func (s *Scheduler) launchBegan(member domain.MemberID) func(run *domain.Run, ta
 		s.members[member] = m
 	}
 	m.launching++
+	dropped := m.dropped
 	var starting *spare
 	if m.spare != nil && !m.spare.ready {
 		starting, m.spare = m.spare, nil
@@ -105,11 +108,14 @@ func (s *Scheduler) launchBegan(member domain.MemberID) func(run *domain.Run, ta
 	return func(run *domain.Run, target *spareTarget) {
 		s.mu.Lock()
 		m.launching--
-		if run != nil && target != nil {
+		// A launch DropSpares ran during was admitted as what the member
+		// was before, so it leaves no target.
+		kept := run != nil && target != nil && m.dropped == dropped
+		if kept {
 			m.last, m.target = time.Now(), target
 		}
 		s.mu.Unlock()
-		if run != nil {
+		if kept {
 			// After the launch's agent has opened, so the spare's start
 			// takes nothing from it.
 			s.acp.afterOpening(run.ID, func() { s.goSpare(member) })
@@ -234,10 +240,19 @@ func (s *Scheduler) goRemoveSpare(sp *spare) <-chan struct{} {
 		return removed
 	}
 	s.wg.Add(1)
+	if s.sparesGoing == nil {
+		s.sparesGoing = make(map[*spare]<-chan struct{})
+	}
+	s.sparesGoing[sp] = removed
 	s.mu.Unlock()
 	go func() {
 		defer s.wg.Done()
-		defer close(removed)
+		defer func() {
+			s.mu.Lock()
+			delete(s.sparesGoing, sp)
+			s.mu.Unlock()
+			close(removed)
+		}()
 		<-sp.done
 		s.mu.Lock()
 		run, ready := sp.run, sp.ready
@@ -252,14 +267,16 @@ func (s *Scheduler) goRemoveSpare(sp *spare) <-chan struct{} {
 
 // removeSpareRun deletes a spare's run with its sandbox, checkout and what
 // it holds in the workspace's repository. It outlives the caller: a spare half removed
-// would stay hidden and hold memory. The run is supervised or ended, which
-// recovery sees to for the spares a stopped server left: deleting one
-// nothing supervises would leave its sandbox.
+// would stay hidden and hold memory. A server that stops ends it, as
+// nothing finishes a run then, and leaves the spare for the next start to
+// remove. The run is supervised or ended, which recovery sees to for the
+// spares a stopped server left: deleting one nothing supervises would
+// leave its sandbox.
 func (s *Scheduler) removeSpareRun(run domain.RunID) {
-	if run == "" {
+	if run == "" || s.superCtx.Err() != nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), finalizeTimeout)
+	ctx, cancel := context.WithTimeout(s.superCtx, finalizeTimeout)
 	defer cancel()
 	row, err := s.cfg.Store.GetRun(ctx, run)
 	switch {
@@ -273,6 +290,9 @@ func (s *Scheduler) removeSpareRun(run domain.RunID) {
 			err = s.DeleteRun(ctx, run, "")
 		}
 	}
+	if s.superCtx.Err() != nil {
+		return
+	}
 	if err != nil {
 		slog.Warn("scheduler: remove a spare session; trying again", "run", run, "error", err)
 		s.mu.Lock()
@@ -284,11 +304,18 @@ func (s *Scheduler) removeSpareRun(run domain.RunID) {
 }
 
 // dropSpares removes the spares match selects, every one with a nil match,
-// and reports whether there was one. They go before anything is taken from
-// a member's session. With wait it returns once their sandboxes are gone.
+// and reports whether there was one, or one whose removal has not ended:
+// its sandbox still holds what the caller is short of. They go before
+// anything is taken from a member's session. With wait it returns once
+// their sandboxes are gone.
 func (s *Scheduler) dropSpares(ctx context.Context, wait bool, match func(*spare) bool) bool {
 	var removed []<-chan struct{}
 	s.mu.Lock()
+	for sp, done := range s.sparesGoing {
+		if match == nil || match(sp) {
+			removed = append(removed, done)
+		}
+	}
 	var dropped []*spare
 	for _, m := range s.members {
 		if m.spare != nil && (match == nil || match(m.spare)) {
@@ -311,7 +338,7 @@ func (s *Scheduler) dropSpares(ctx context.Context, wait bool, match func(*spare
 		case <-ctx.Done():
 		}
 	}
-	return len(dropped) > 0
+	return len(removed) > 0
 }
 
 // DropSpares removes the spare kept for member and forgets what it was made
@@ -321,6 +348,7 @@ func (s *Scheduler) DropSpares(ctx context.Context, member domain.MemberID, wait
 	s.mu.Lock()
 	if m := s.members[member]; m != nil {
 		m.target = nil
+		m.dropped++
 	}
 	s.mu.Unlock()
 	s.dropSpares(ctx, wait, func(sp *spare) bool { return sp.member == member })

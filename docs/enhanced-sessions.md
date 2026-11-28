@@ -166,11 +166,14 @@ session** for each member who launched recently: a session VM with its
 checkout and a started agent, and no task. No member can see a spare. It is
 in no session list, count, notification or event, and
 `cloudfield kill <session-id>` of one answers that the session is not found.
+On **Insights → System** it is in nobody's list of sandboxes or container
+layers. A super admin sees it only in the count of **Other sandboxes** and,
+by its member, among the largest storage owners.
 
-- **Who gets one.** When a launch of yours succeeds, the server makes you a
-  spare if, in the last 15 minutes, you launched a session a spare can stand
-  in for. The spare copies that launch's workspace, agent, permission tier
-  and limits. Its start begins once the launch's own agent has started.
+- **Who gets one.** When a launch of yours that a spare can stand in for
+  succeeds, the server makes you a spare. The spare copies that launch's
+  workspace, agent, permission tier and limits. Its start begins once the
+  launch's own agent has started.
 - **Which launches.** An Enhanced Claude Code session on your own default
   login, in one repository, from the workspace's base. A launch on an added,
   per-use or shared login, with extra repositories, from another session's
@@ -186,7 +189,9 @@ in no session list, count, notification or event, and
   task as the agent's first prompt. The agent is not started again.
 - **Miss.** When anything differs, the spare is removed and the launch runs
   as it does without one. A launch while your spare is still starting
-  cancels that spare and does the same.
+  cancels that spare and does the same. Only a launch a spare can stand in
+  for starts the next one, so a subsession's launch cancels a starting spare
+  and leaves none.
 - **Removal.** A spare is removed 15 minutes after your last launch, when
   memory or disk runs short
   ([failure-handling.md](failure-handling.md#recover-from-memory-pressure)),

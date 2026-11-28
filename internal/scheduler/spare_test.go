@@ -596,17 +596,14 @@ func TestSparesGoFirstUnderPressure(t *testing.T) {
 		e.brake(rt.freezeRuntime, testFloor+1<<30)
 		rt.setAvailable(testFloor - 2<<30)
 		e.sched.brakeVMMemory(t.Context(), rt)
-		if frozen := rt.Frozen(); len(frozen) != 0 {
-			t.Fatalf("the brake froze %v on the check that found a spare", frozen)
+		// A freeze takes nothing from a session and cannot wait: the check
+		// that starts the spare's removal freezes too.
+		if frozen := rt.Frozen(); !slices.Equal(frozen, []runtime.ID{session}) {
+			t.Fatalf("the brake's check froze %v, want the session %s", frozen, session)
 		}
 		e.waitNoSpares(t)
-		rt.setAvailable(testFloor - 2<<30)
-		e.sched.brakeVMMemory(t.Context(), rt)
-		if frozen := rt.Frozen(); !slices.Equal(frozen, []runtime.ID{session}) {
-			t.Fatalf("the brake's next check froze %v, want the session %s", frozen, session)
-		}
-		if slices.Contains(rt.did(), "freeze "+string(spare)) {
-			t.Fatal("the brake froze a spare's VM")
+		if got := rt.did(); !slices.Equal(got, []string{"freeze " + string(session), "destroy " + string(spare)}) {
+			t.Fatalf("the brake's check did %q, want the session frozen and the spare removed", got)
 		}
 	})
 	t.Run("disk reclaim", func(t *testing.T) {
@@ -645,14 +642,13 @@ func TestSparesGoFirstUnderPressure(t *testing.T) {
 	})
 }
 
-// With no spare to remove, the brake freezes before it takes the scheduler's
-// lock, which a slow status write may hold while the VMs take the host's
-// last memory.
-func TestTheBrakeFreezesBeforeAnyLockWhenNoSpareIsKept(t *testing.T) {
+// With a spare to remove too, the brake freezes before it takes the
+// scheduler's lock, which a slow status write may hold while the VMs take
+// the host's last memory.
+func TestTheBrakeFreezesBeforeAnyLock(t *testing.T) {
 	t.Parallel()
 	e, rt := newSpareEnv(t)
 	session, _ := spareAndSession(t, e, rt)
-	e.sched.DropSpares(t.Context(), e.member.ID, true)
 	e.brake(rt.freezeRuntime, testFloor+1<<30)
 	rt.setAvailable(testFloor - 2<<30)
 	e.sched.mu.Lock()

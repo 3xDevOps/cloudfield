@@ -259,6 +259,9 @@ type Scheduler struct {
 	// sparesLeft the spares whose removal failed, both guarded by mu.
 	members    map[domain.MemberID]*memberSpare
 	sparesLeft []domain.RunID
+	// sparesGoing is the spares being removed, each with the channel that
+	// closes once it is gone, guarded by mu.
+	sparesGoing map[*spare]<-chan struct{}
 	// sparesKept counts the spares members holds, for the memory brake,
 	// which reads it before it may take a lock.
 	sparesKept atomic.Int32

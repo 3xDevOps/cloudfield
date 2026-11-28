@@ -472,14 +472,18 @@ removes every spare and measures again before it saves an idle VM. The
 guard removes them whenever less than twice the floor is free, a memory
 stall has lasted, or a session it saved waits for memory to wake, and saves
 nothing on that check. As after a save, only a stall that then lasts 30
-seconds again has it save a session. The
-brake, on a check that finds memory below the floor and a spare, starts the
-spares' removal and freezes nothing; its next check, 500 ms later, freezes
-as described below if memory is still short. A spare's VM is never frozen
+seconds again has it save a session. A spare whose removal has not ended
+counts as one still there, so nothing is saved until its VM is gone. The
+brake cannot wait for a removal: on a check that finds memory below the
+floor it freezes as described below, which takes nothing from a session,
+and starts the spares' removal. A spare's VM is never frozen
 or saved. A spare is made only while twice the floor plus 1 GiB, and what
-admitted starts have yet to take, is available, and never while a saved
+admitted starts have yet to take, is available, and never while the guard
+is saving VMs, the host stalls on memory, a saved
 session waits for memory or a
-[launch waits for room](#a-launch-that-waits-for-room). The log has `scheduler: removed a spare session
+[launch waits for room](#a-launch-that-waits-for-room). On disk it is made
+only while the reserve plus 5 GiB is free, 1 GiB above the line disk
+reclaim removes spares at. The log has `scheduler: removed a spare session
 member=<member id>` for each one removed for room.
 
 The brake reads `MemAvailable` from `/proc/meminfo` every 500 ms. Below the

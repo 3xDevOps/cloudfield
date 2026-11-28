@@ -70,18 +70,17 @@ func (s *Scheduler) brakeVMMemory(ctx context.Context, vms runtime.FreezeRuntime
 	if err != nil {
 		return
 	}
-	// Spares go first: their removal starts here, nothing is frozen on this
-	// check, and the next one freezes as ever if memory is still short.
-	// Only a spare to remove is worth the lock that takes.
-	if available < floor && s.sparesKept.Load() > 0 && s.dropSpares(ctx, false, nil) {
-		return
-	}
 	var froze []runtime.ID
 	if available < floor {
 		for _, id := range s.vmBrakeTargets {
 			if ok, _ := vms.Freeze(id); ok {
 				froze = append(froze, id)
 			}
+		}
+		// The spares' removal starts on the same check, after the freeze,
+		// which waits for no lock. Only a spare to remove is worth one.
+		if s.sparesKept.Load() > 0 {
+			s.dropSpares(ctx, false, nil)
 		}
 		if !s.vmMemoryBraked {
 			slog.Warn("scheduler: memory guard: the host is short of memory; froze the session VMs", "available", available, "floor", floor, "vms", len(froze))

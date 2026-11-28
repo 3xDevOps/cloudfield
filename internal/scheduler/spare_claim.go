@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -62,7 +63,9 @@ func (s *Scheduler) claimSpare(ctx context.Context, launch *domain.Run, ws *doma
 	// then the workspace's repository shows nothing of the spare, and the
 	// removal of a spare whose claim stops here deletes the branch.
 	made := run.Branch
-	if run.Branch, err = s.cfg.Git.NameRunBranch(ctx, run.ID, run.Task); err != nil {
+	// A git stopped between its ref writes would leave both the branch and
+	// the spare's hidden ref, so a launch that is cancelled does not stop it.
+	if run.Branch, err = s.cfg.Git.NameRunBranch(context.WithoutCancel(ctx), run.ID, run.Task); err != nil {
 		miss("name its branch: " + err.Error())
 		return nil, nil
 	}
@@ -151,7 +154,8 @@ func (s *Scheduler) spareFor(ctx context.Context, sp *spare, launch *domain.Run,
 		return nil, nil, nil, "another workspace"
 	case run.Harness != launch.Harness || run.Mode != launch.Mode:
 		return nil, nil, nil, "another agent or mode"
-	case sp.target.permission != launch.Permission || sp.target.limits != launch.Limits:
+	// No tier named is the default tier.
+	case cmp.Or(sp.target.permission, domain.PermissionDefault) != cmp.Or(launch.Permission, domain.PermissionDefault) || sp.target.limits != launch.Limits:
 		return nil, nil, nil, "another permission tier or limits"
 	case run.BaseCommit != launch.BaseCommit || run.BaseBranch != launch.BaseBranch:
 		return nil, nil, nil, "the base moved"
