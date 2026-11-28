@@ -20,10 +20,11 @@ import { readRunsByID } from '@/store/run-history'
 export function MissingRun({ runId, tiled }: { runId?: string; tiled?: boolean }) {
   const hydrated = useStore((s) => s.hydrated)
   const connectionError = useStore((s) => s.hydrationError)
+  const launch = useStore((s) => (runId ? s.waitingLaunches[runId] : undefined))
   // The read's answer for `id`: null once the server said it has no such session, else why the read failed.
   const [read, setRead] = useState<{ id: string; error: string | null } | null>(null)
   useEffect(() => {
-    if (!runId || !hydrated || connectionError !== null) return
+    if (!runId || launch || !hydrated || connectionError !== null) return
     let current = true
     readRunsByID(useStore, [runId]).then(
       () => {
@@ -37,9 +38,9 @@ export function MissingRun({ runId, tiled }: { runId?: string; tiled?: boolean }
     return () => {
       current = false
     }
-  }, [runId, hydrated, connectionError])
+  }, [runId, launch, hydrated, connectionError])
   const answered = read?.id === runId ? read : null
-  const reading = Boolean(runId) && hydrated && answered === null
+  const reading = Boolean(runId) && !launch && hydrated && answered === null
   const error = connectionError ?? answered?.error ?? null
   const dead = useStore((s) => s.streamDead)
   const navigate = useStore((s) => s.navigate)

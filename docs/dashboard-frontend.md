@@ -6103,7 +6103,8 @@ store holds the open sessions and the newest finished ones, so once it has
 hydrated the session is read by its ID, with the sessions it is listed
 under: found, it opens; a failed read shows its error. Only
 when the server answers that it has no such session does it say the session is not on the server, and
-offer **Back to board**. A launch waiting for room is not a session yet, so
+offer **Back to board**. A launch the store holds is shown without that
+read. A launch waiting for room is not a session yet, so
 on a server with `launch-wait` its ID shows the launch in place of "Session
 not found" (`src/components/waiting-launch.tsx`): **Waiting for room on the
 server**, the task, that no session exists yet, when the server gives up,

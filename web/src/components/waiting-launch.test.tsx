@@ -28,6 +28,7 @@ const holding = (...launches: LaunchWaiting[]) =>
 beforeEach(() => {
   vi.mocked(api.launchWaitingList).mockReset().mockResolvedValue([])
   vi.mocked(api.launchWaitingCancel).mockReset()
+  vi.mocked(api.runGet).mockReset().mockRejectedValue(new ApiError(404, 'run.get: not found'))
   useStore.setState({ hydrated: true, hydrationError: null, streamDead: false, info: { ...serverInfo, features: ['launch-wait'] } })
   holding()
 })
@@ -71,7 +72,7 @@ describe('a launch waiting for room', () => {
     vi.mocked(api.launchWaitingList).mockClear()
     useStore.setState({ info: serverInfo })
     render(<MissingRun runId="run-x" />)
-    expect(screen.getByText('This session is not on the server. It may have been deleted.')).toBeDefined()
+    expect(await screen.findByText('This session is not on the server. It may have been deleted.')).toBeDefined()
     expect(api.launchWaitingList).not.toHaveBeenCalled()
   })
 
