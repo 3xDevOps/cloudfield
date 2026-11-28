@@ -14,6 +14,7 @@ import { ServerTooOldBanner } from '@/components/server-too-old-banner'
 import { UpdateGate } from '@/components/update-gate'
 import { useKeyboardInset } from '@/lib/keyboard-inset'
 import { bindRouteToUrl, handedLink, onHandedLink, onHandedLinkForgotten } from '@/lib/url-state'
+import { scriptReloadKey } from '@/app/script-load-script'
 import { useStore } from '@/store'
 import { connect } from '@/store/sync'
 import { serverTooOld } from '@/store/updates'
@@ -89,6 +90,19 @@ export function App() {
       window.removeEventListener('pointerdown', pointer, true)
       delete root.dataset.tabbing
     }
+  }, [])
+
+  // The script-load script reloads a page once and no more until one starts;
+  // its notice may be up for a script the framework then fetched again and got.
+  // A page it is already replacing has not started.
+  useEffect(() => {
+    if ('scriptReload' in document.documentElement.dataset) return
+    try {
+      sessionStorage.removeItem(scriptReloadKey)
+    } catch {
+      // A mark the browser will not clear costs only the next automatic reload.
+    }
+    document.querySelector('[data-script-error]')?.remove()
   }, [])
 
   useEffect(() => connect(useStore), [attempt, epoch])
