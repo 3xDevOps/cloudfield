@@ -20,7 +20,7 @@ const DefaultVMKernel = "/usr/local/lib/aether/vmlinux"
 // newVMRuntime runs sessions in VMs whose monitor is this binary's
 // vm-monitor subcommand and whose in-VM helper is this binary too. Their
 // checkouts live on disks of their own, which checkouts makes. members are
-// this server's: their containers left in Docker are stopped.
+// this server's: their containers left in Docker are retired.
 func newVMRuntime(ctx context.Context, dataDir, kernel, browserImage string, minFreeDisk int64, members []string, docker *runtime.Docker, checkouts vm.CheckoutDisks) (*vm.Runtime, *vmimage.Store, error) {
 	if os.Geteuid() != 0 {
 		return nil, nil, errors.New("server: session-runtime vm needs the server to run as root: it starts each VM in a systemd unit and sets up its network")
@@ -43,9 +43,9 @@ func newVMRuntime(ctx context.Context, dataDir, kernel, browserImage string, min
 	}
 	ctx, cancel := context.WithTimeout(ctx, dockerCleanupTimeout)
 	defer cancel()
-	rt.StopDockerContainers(ctx, members)
+	rt.RetireDockerContainers(ctx, members)
 	return rt, images, nil
 }
 
-// dockerCleanupTimeout bounds stopping the Docker containers VMs replace.
+// dockerCleanupTimeout bounds retiring the Docker containers VMs replace.
 const dockerCleanupTimeout = 2 * time.Minute

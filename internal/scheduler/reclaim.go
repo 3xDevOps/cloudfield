@@ -75,6 +75,9 @@ func (s *Scheduler) reclaimDiskLocked(ctx context.Context, keep domain.MemberID)
 	if s.reclaimSessions(ctx, keep, floor) {
 		return
 	}
+	if s.reclaimReplacedTerminals(ctx, floor) {
+		return
+	}
 	s.sweepCaches(ctx, true)
 	if floor("caches and images") {
 		return
@@ -142,6 +145,34 @@ func (s *Scheduler) reclaimSessions(ctx context.Context, keep domain.MemberID, r
 			if destroyed && recovered("stopped terminal") {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// reclaimReplacedTerminals removes the stopped Docker containers VMs replaced
+// as members' terminals, and reports whether recovered said that was enough.
+// It is the last step anyone loses by: each holds what its member installed
+// and never saved, for a server switched back to the Docker runtime. The
+// image a container was created from goes in the image sweep after it.
+func (s *Scheduler) reclaimReplacedTerminals(ctx context.Context, recovered func(step string) bool) bool {
+	kept, ok := s.cfg.Runtime.(replacedContainerRemover)
+	if !ok {
+		return false
+	}
+	members, err := s.cfg.Store.ListMembers(ctx)
+	if err != nil {
+		slog.Warn("scheduler: disk reclaim: list members", "error", err)
+		return false
+	}
+	for _, member := range members {
+		removed, err := kept.RemoveReplacedContainer(ctx, terminalCreationKey(member.ID), true)
+		if err != nil {
+			slog.Warn("scheduler: disk reclaim: remove the terminal container a VM replaced", "member", member.ID, "error", err)
+			continue
+		}
+		if removed && recovered("terminal container a VM replaced") {
+			return true
 		}
 	}
 	return false
