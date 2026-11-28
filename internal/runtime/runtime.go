@@ -504,7 +504,11 @@ type Runtime interface {
 	// ExportImage streams the filesystem of a local image as a tar, with
 	// owners as stored in the image.
 	ExportImage(ctx context.Context, ref string) (io.ReadCloser, error)
-	// RemoveImage untags a local image. Removing a tag that does not
-	// exist is not an error.
+	// RemoveImage untags a local image, or deletes one no tag names by its
+	// ID. Removing one that does not exist is not an error.
 	RemoveImage(ctx context.Context, tag string) error
+	// ListUntaggedImages returns the IDs of the local images no tag names
+	// that were committed from the container created with
+	// Spec.CreationKey == key.
+	ListUntaggedImages(ctx context.Context, key string) ([]string, error)
 }

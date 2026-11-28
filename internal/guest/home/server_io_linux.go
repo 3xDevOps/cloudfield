@@ -61,15 +61,15 @@ type openFile struct {
 
 // setattr changes the open file itself, which may have been renamed over
 // or removed since it was opened.
-func (f *openFile) setattr(req *guestpb.HomeSetattrRequest) (unix.Statx_t, syscall.Errno) {
+func (f *openFile) setattr(sp *space, req *guestpb.HomeSetattrRequest) (unix.Statx_t, syscall.Errno) {
 	if f.share.ReadOnly {
 		return unix.Statx_t{}, unix.EROFS
 	}
 	var st unix.Statx_t
 	errno := withFD(f.File, func(fd int) syscall.Errno {
 		if req.Size != nil {
-			if err := unix.Ftruncate(fd, int64(req.GetSize())); err != nil {
-				return errnoOf(err)
+			if errno := sp.truncate(fd, int64(req.GetSize())); errno != 0 {
+				return errno
 			}
 		}
 		if req.Mode != nil {
@@ -220,6 +220,9 @@ func (s *server) Write(_ context.Context, req *guestpb.HomeWriteRequest) (*guest
 	}
 	n := 0
 	errno = withFD(f, func(fd int) syscall.Errno {
+		if refused := s.space.write(fd, req.GetOffset(), int64(len(req.GetData()))); refused != 0 {
+			return refused
+		}
 		var err error
 		n, err = unix.Pwrite(fd, req.GetData(), req.GetOffset())
 		return errnoOf(err)
@@ -271,8 +274,12 @@ func (s *server) Statfs(_ context.Context, req *guestpb.HomeNodeRequest) (*guest
 	if err := unix.Fstatfs(e.root, &st); err != nil {
 		return &guestpb.HomeStatfsReply{Errno: int32(errnoOf(err))}, nil
 	}
+	avail, errno := s.space.avail(e.root, &st)
+	if errno != 0 {
+		return &guestpb.HomeStatfsReply{Errno: int32(errno)}, nil
+	}
 	return &guestpb.HomeStatfsReply{
-		Blocks: st.Blocks, Bfree: st.Bfree, Bavail: st.Bavail, Files: st.Files, Ffree: st.Ffree,
+		Blocks: st.Blocks, Bfree: st.Bfree, Bavail: avail, Files: st.Files, Ffree: st.Ffree,
 		Bsize: uint32(st.Bsize), Namelen: uint32(st.Namelen), Frsize: uint32(st.Frsize),
 	}, nil
 }

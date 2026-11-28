@@ -470,6 +470,10 @@ func (r *e2eRuntime) RemoveImage(_ context.Context, ref string) error {
 	return nil
 }
 
+func (r *e2eRuntime) ListUntaggedImages(context.Context, string) ([]string, error) {
+	return nil, nil
+}
+
 type e2eAttachment struct {
 	c  *e2eContainer
 	pr *io.PipeReader
