@@ -10,10 +10,7 @@ on:
   # commit passed the merge queue and changed nothing a cache key hashes. A
   # push to a release/X.Y hotfix branch runs every job and boots the VMs:
   # release.yml reads its verdict.
-  # ready_for_review: a draft's unit tests run without the race detector, so
-  # marking it ready runs them again with it, on the same commit.
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
   # Refreshes the per-commit caches, which only a run on main can write, and
   # tests main against today's agent CLIs, mirrors and published release.
@@ -244,9 +241,9 @@ jobs:
       # internal/vmimage's store tests make qcow2 disks.
       - name: Install qemu-img
         run: command -v qemu-img || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends qemu-utils; }
+      # With the race detector on a pull request too: a race that first
+      # shows in the merge queue fails every entry queued behind it.
       - name: Unit tests
-        env:
-          TEST_RACE: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && '-race' || '' }}
         run: make test TEST_SKIP=./internal/store
       # Only root keeps other owners, set-user-ID bits and file capabilities
       # when it extracts an image, as the server does.
