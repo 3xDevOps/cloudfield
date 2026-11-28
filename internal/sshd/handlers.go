@@ -263,6 +263,14 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	defer context.AfterFunc(s.authCtx(), cancel)()
+	// A member merge brings a waiting launch's key without the receipt that
+	// held its request, so no receipt refuses another request under it.
+	// This does, before that request reserves the key for itself.
+	if attempt == nil && key != "" {
+		if prior, err := s.cfg.Store.LaunchIntentByKey(ctx, member, key); err == nil && prior.State.Open() && !sameRequest(prior.Params, p) {
+			return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("%s: idempotency_key %q is the key of a launch with other params that is waiting for room; use a new key for a new launch", protocol.MethodRunLaunch, key)}
+		}
+	}
 	var skipped []protocol.SkippedAccount
 	var childrenErr *protocol.Error
 	var waiting *domain.LaunchIntent

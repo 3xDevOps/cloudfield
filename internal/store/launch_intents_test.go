@@ -166,7 +166,7 @@ func TestOnlyTheAttemptThatClaimedAnIntentRefusesIt(t *testing.T) {
 	db := openTestDB(t)
 	ctx := t.Context()
 	in := waitingIntent(t, db, mustCreateWorkspace(t, db), mustCreateMember(t, db), "k-1")
-	if err := db.EndLaunchIntent(ctx, in.ID, domain.IntentRefused, "a stale attempt", time.Now()); !errors.Is(err, ErrConflict) {
+	if err := db.RefuseLaunchIntent(ctx, in.ID, in.MemberID, "a stale attempt", time.Now()); !errors.Is(err, ErrConflict) {
 		t.Fatalf("refusing an intent nobody claimed = %v, want a conflict", err)
 	}
 	if got, err := db.GetLaunchIntent(ctx, in.ID); err != nil || got.State != domain.IntentWaiting {
@@ -175,7 +175,10 @@ func TestOnlyTheAttemptThatClaimedAnIntentRefusesIt(t *testing.T) {
 	if err := db.ClaimLaunchIntent(ctx, in.ID, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.EndLaunchIntent(ctx, in.ID, domain.IntentRefused, "role viewer may not launch", time.Now()); err != nil {
+	if err := db.RefuseLaunchIntent(ctx, in.ID, "mem-someone-else", "a merged member's attempt", time.Now()); !errors.Is(err, ErrConflict) {
+		t.Fatalf("refusing a claimed intent as another member = %v, want a conflict", err)
+	}
+	if err := db.RefuseLaunchIntent(ctx, in.ID, in.MemberID, "role viewer may not launch", time.Now()); err != nil {
 		t.Fatalf("refusing a claimed intent = %v", err)
 	}
 	// Cancelling and expiring need no claim.

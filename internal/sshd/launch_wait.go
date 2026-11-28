@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -315,16 +316,17 @@ func (s *Server) DispatchWaitingLaunches(ctx context.Context) {
 func (s *Server) startWaitingLaunches(ctx context.Context, now time.Time) {
 	s.launchPass.Lock()
 	defer s.launchPass.Unlock()
-	if last := time.Unix(0, s.launchPruned.Load()); now.Sub(last) >= time.Hour {
+	// Passes do not overlap and a try holds its claim only within one, so
+	// an intent still starting was left by a try whose last write failed.
+	// Settling comes before deleting: it names a started launch's session in
+	// its key's receipt, which must outlive the intent.
+	if err := s.cfg.Store.RecoverLaunchIntents(ctx); err != nil {
+		slog.Warn("launch: settle the launches a try left starting", "error", err)
+	} else if last := time.Unix(0, s.launchPruned.Load()); now.Sub(last) >= time.Hour {
 		s.launchPruned.Store(now.UnixNano())
 		if err := s.cfg.Store.PruneLaunchIntents(ctx, now.Add(-launchIntentsKept)); err != nil {
 			slog.Warn("launch: delete old waiting launches", "error", err)
 		}
-	}
-	// Passes do not overlap and a try holds its claim only within one, so
-	// an intent still starting was left by a try whose last write failed.
-	if err := s.cfg.Store.RecoverLaunchIntents(ctx); err != nil {
-		slog.Warn("launch: settle the launches a try left starting", "error", err)
 	}
 	waiting, err := s.cfg.Store.LaunchIntents(ctx, "", time.Time{})
 	if err != nil {
@@ -459,6 +461,12 @@ func (s *Server) startWaitingLaunch(ctx context.Context, in *domain.LaunchIntent
 	return true
 }
 
+// sameRequest is whether stored, the request a waiting launch keeps, is p.
+func sameRequest(stored json.RawMessage, p protocol.RunLaunchParams) bool {
+	sent, err := json.Marshal(p)
+	return err == nil && bytes.Equal(stored, sent)
+}
+
 // errUnverified marks a check of what admitted a launch that could not be
 // made, as opposed to one that refused it.
 var errUnverified = errors.New("could not be checked")
@@ -526,11 +534,11 @@ func (s *Server) release(ctx context.Context, in *domain.LaunchIntent, reason st
 func (s *Server) endRefused(ctx context.Context, in *domain.LaunchIntent, reason string, now time.Time) {
 	// A member merge during the try gave the launch to another member: what
 	// refused the old one says nothing about the new, who is tried next.
-	if fresh, err := s.cfg.Store.GetLaunchIntent(ctx, in.ID); err == nil && fresh.MemberID != in.MemberID {
+	err := s.cfg.Store.RefuseLaunchIntent(ctx, in.ID, in.MemberID, reason, now)
+	if fresh, getErr := s.cfg.Store.GetLaunchIntent(ctx, in.ID); errors.Is(err, store.ErrConflict) && getErr == nil && fresh.State == domain.IntentStarting && fresh.MemberID != in.MemberID {
 		s.release(ctx, in, "its member was merged into another while it was tried", false)
 		return
 	}
-	err := s.cfg.Store.EndLaunchIntent(ctx, in.ID, domain.IntentRefused, reason, now)
 	switch {
 	case err == nil:
 		s.launchEnded(ctx, in, domain.IntentRefused, reason, now)
