@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -81,5 +82,26 @@ func TestTheBootCheckReadsTheKernelsOwnReportOfZeroing(t *testing.T) {
 		if refused == "" && err != nil || refused != "" && (err == nil || !strings.Contains(err.Error(), refused)) {
 			t.Errorf("boot check of %q = %v, want %q", line, err, refused)
 		}
+	}
+}
+
+// The list of a large guest is longer than any other reply: one bit per
+// frame is over 1 MiB from 32 GiB of guest addresses on.
+func TestSyncCarriesTheFreeFramesOfALargeGuest(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "vsock.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := newService(testProcs, nil, "boot-"+t.Name(), "")
+	// A session limit of 32 GiB: 34224 MiB of RAM, which ends 1 GiB higher.
+	list := bytes.Repeat([]byte{0xa5}, 35248<<20/4096/8)
+	svc.freeFrames = func() ([]byte, error) { return list, nil }
+	server := newServer(svc)
+	go func() { _ = server.Serve(hybridVsock{listener}) }()
+	t.Cleanup(server.Stop)
+	free, err := dial(t, socket).Sync(testContext(t), len(list))
+	if err != nil || !bytes.Equal(free.Bits, list) {
+		t.Errorf("Sync asked for %d bytes of free frames = %d bytes, %v", len(list), len(free.Bits), err)
 	}
 }

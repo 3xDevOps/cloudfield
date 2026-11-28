@@ -115,6 +115,9 @@ func TestSaveOfAWokenVMPunchesItsFreeFramesAndSwapsTheNewStateIn(t *testing.T) {
 	if strings.Contains(logs, "nothing punched") {
 		t.Errorf("the save logged %q", logs)
 	}
+	if asked := h.guest("run-a").asked; asked != len(freeFrames.Bits) {
+		t.Errorf("the save allowed for a list of %d bytes, and the guest's frames take %d", asked, len(freeFrames.Bits))
+	}
 	if got := h.memory("run-a"); !bytes.Equal(got, bytes.Repeat([]byte{0xa5}, fakeRAM)) {
 		t.Error("after the save the snapshot directory does not hold the new memory file")
 	}
@@ -152,13 +155,17 @@ func TestSaveWithoutAUsableListOfFreeFramesPunchesNothingAndSaves(t *testing.T) 
 		})
 	}
 
-	// A VM that never slept maps no file: nothing to punch, nothing to say.
+	// A VM that never slept maps no file: no list to ask for, nothing to
+	// punch, nothing to say.
 	h := newHarness(t)
 	h.createStarted("run-b", sessionSpec("run-b"))
 	h.guest("run-b").free = freeFrames
 	var err error
 	if logs := logged(func() { err = h.engine.save(t.Context(), "run-b") }); err != nil || strings.Contains(logs, "nothing punched") {
 		t.Errorf("the first save of a VM = %v, logged %q", err, logs)
+	}
+	if asked := h.guest("run-b").asked; asked != 0 {
+		t.Errorf("the first save of a VM asked for a list of %d bytes of free frames", asked)
 	}
 }
 

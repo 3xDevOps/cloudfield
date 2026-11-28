@@ -95,7 +95,7 @@ func (e *engine) save(ctx context.Context, key string) error {
 	paused := state == "Paused"
 	synced := false
 	if !paused && !frozen {
-		_, synced = e.syncGuest(ctx, key, false)
+		_, synced = e.syncGuest(ctx, key, 0)
 	}
 	if synced {
 		// The second sync writes what the session wrote during the wait.
@@ -103,7 +103,7 @@ func (e *engine) save(ctx context.Context, key string) error {
 		var free guest.FreeFrames
 		if ctx.Err() != nil {
 			synced = false
-		} else if free, synced = e.syncGuest(ctx, key, true); synced {
+		} else if free, synced = e.syncGuest(ctx, key, e.listBytes(key)); synced {
 			e.punch(ctx, rec, free)
 		}
 	}
@@ -191,6 +191,18 @@ func (e *engine) punch(ctx context.Context, rec *record, free guest.FreeFrames) 
 	}
 }
 
+// listBytes is the size of the list of free frames a save asks key's guest
+// for: that of the memory its last saved state names, which a woken guest
+// is mapped from. A guest that never slept has none and is asked for no
+// list.
+func (e *engine) listBytes(key string) int {
+	ranges, err := savedRanges(e.path(key, snapshotDir))
+	if err != nil {
+		return 0
+	}
+	return frameBytes(ranges)
+}
+
 // dropSnapshots removes what no save or wake under way reads: the state a
 // save was writing or replaced, the state a wake of an older release used
 // and, with saved set, the saved state itself, which is also the file a
@@ -234,14 +246,14 @@ func (e *engine) warnLogged(key string, from int64, phrases ...string) {
 
 // syncGuest writes the guest's dirty data to the VM's disks, so a saved
 // cache disk that is never restored, or a database disk the next VM takes
-// over, holds what the session wrote. With frames set it also returns the
-// page frames the guest holds free.
-func (e *engine) syncGuest(ctx context.Context, key string, frames bool) (guest.FreeFrames, bool) {
+// over, holds what the session wrote. With frameBytes above 0 it also returns the
+// page frames the guest holds free, in a list of about frameBytes.
+func (e *engine) syncGuest(ctx context.Context, key string, frameBytes int) (guest.FreeFrames, bool) {
 	var free guest.FreeFrames
 	h, err := e.helper(key)
 	if err == nil {
 		syncCtx, cancel := context.WithTimeout(ctx, syncTimeout)
-		free, err = h.Sync(syncCtx, frames)
+		free, err = h.Sync(syncCtx, frameBytes)
 		cancel()
 	}
 	if err != nil {

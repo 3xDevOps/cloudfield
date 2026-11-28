@@ -78,6 +78,13 @@ func savedRanges(dir string) ([]ramRange, error) {
 	return ranges, nil
 }
 
+// frameBytes is the size of a list of the page frames ranges span: one bit
+// per frame from frame 0 to the end of the last range.
+func frameBytes(ranges []ramRange) int {
+	last := ranges[len(ranges)-1]
+	return int(((last.gpa+last.length)/frameSize + 7) / 8)
+}
+
 // hypervisor is the process ID of the Cloud Hypervisor that runs key's
 // guest: the monitor's child, not the unit's main process.
 func (e *engine) hypervisor(ctx context.Context, key string) (int, error) {
@@ -184,10 +191,8 @@ func (e *engine) mappedPrivately(ctx context.Context, key string, f *os.File, ra
 // as free. A bitmap of any other length lists nothing. It returns the bytes
 // punched.
 func punchFrames(f *os.File, ranges []ramRange, free []byte) (uint64, error) {
-	last := ranges[len(ranges)-1]
-	frames := (last.gpa + last.length) / frameSize
-	if uint64(len(free)) != (frames+7)/8 {
-		return 0, fmt.Errorf("the guest listed %d bytes of free frames, and %d frames take %d", len(free), frames, (frames+7)/8)
+	if len(free) != frameBytes(ranges) {
+		return 0, fmt.Errorf("the guest listed %d bytes of free frames, and its memory takes %d", len(free), frameBytes(ranges))
 	}
 	isFree := func(frame uint64) bool { return free[frame/8]&(1<<(frame%8)) != 0 }
 	var punched uint64

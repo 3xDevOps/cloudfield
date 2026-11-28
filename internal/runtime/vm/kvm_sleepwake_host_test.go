@@ -173,16 +173,20 @@ func (r *earlyReader) end() int {
 // if the guest listed its frame as free and it now reads as zero. It
 // returns how many pages differ and the file offsets of those that may
 // not. shift moves the range table the punch goes by, which punches frames
-// the guest uses: the control that this check can fail.
+// the guest uses: the control that this check can fail. The check finds a
+// frame of a page by the range table the punch goes by, so it catches a
+// punch of frames the guest did not list, and not a file Cloud Hypervisor
+// lays out in another order than that table: the guest's own pattern and
+// loops catch that, after the wake.
 func (s *sleepWake) saveChecked(shift uint64) (differ int, wrong []int64) {
 	t, e, key := s.t, s.e, s.key
 	t.Helper()
 	ctx := t.Context()
-	if _, ok := e.syncGuest(ctx, key, false); !ok {
+	if _, ok := e.syncGuest(ctx, key, 0); !ok {
 		t.Fatal("the guest did not sync")
 	}
 	e.awaitReported(ctx, key)
-	free, ok := e.syncGuest(ctx, key, true)
+	free, ok := e.syncGuest(ctx, key, e.listBytes(key))
 	if !ok || free.Error != "" {
 		t.Fatalf("the guest listed no free frames: %q", free.Error)
 	}

@@ -609,8 +609,10 @@ type fakeHelper struct {
 	syncs     int
 	// onSync, when set, runs during each Sync.
 	onSync func()
-	// free is what a Sync asked for the free frames returns.
-	free guest.FreeFrames
+	// free is what a Sync asked for the free frames returns, and asked the
+	// size of the list the last Sync allowed for.
+	free  guest.FreeFrames
+	asked int
 	// cacheUse and cacheUseErr are what CacheUse answers.
 	cacheUse    guest.CacheUse
 	cacheUseErr error
@@ -759,18 +761,19 @@ func (g *fakeHelper) PowerOff(ctx context.Context) error {
 }
 
 // Sync returns the free frames the test set, when asked for them.
-func (g *fakeHelper) Sync(_ context.Context, frames bool) (guest.FreeFrames, error) {
+func (g *fakeHelper) Sync(_ context.Context, frameBytes int) (guest.FreeFrames, error) {
 	if g.unresponsive {
 		return guest.FreeFrames{}, context.DeadlineExceeded
 	}
 	g.mu.Lock()
 	g.syncs++
+	g.asked = frameBytes
 	onSync, free := g.onSync, g.free
 	g.mu.Unlock()
 	if onSync != nil {
 		onSync()
 	}
-	if !frames {
+	if frameBytes == 0 {
 		free = guest.FreeFrames{}
 	}
 	return free, g.syncErr

@@ -23,8 +23,8 @@ import (
 // free frames does: with none.
 type oldHelper struct{ helper }
 
-func (h oldHelper) Sync(ctx context.Context, _ bool) (guest.FreeFrames, error) {
-	return h.helper.Sync(ctx, false)
+func (h oldHelper) Sync(ctx context.Context, _ int) (guest.FreeFrames, error) {
+	return h.helper.Sync(ctx, 0)
 }
 
 // A guest booted by an older release keeps its helper through every sleep

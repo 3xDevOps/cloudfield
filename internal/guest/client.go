@@ -27,8 +27,9 @@ import (
 const Protocol = 2
 
 const (
-	// maxReply bounds every message the helper sends. Read replies, the
-	// largest, carry at most readChunk bytes.
+	// maxReply bounds every message the helper sends but a list of free
+	// frames (Sync). Read replies, the largest, carry at most readChunk
+	// bytes.
 	maxReply = 1 << 20
 	// readChunk and writeChunk bound one Read and one Write call.
 	readChunk  = 64 << 10
@@ -348,11 +349,13 @@ type FreeFrames struct {
 }
 
 // Sync writes the guest's dirty data to the VM's disks and hands its page
-// cache back to the host, before a save. With frames set it also asks for
-// the guest's free page frames, which no Sync fails for.
-func (c *Client) Sync(ctx context.Context, frames bool) (FreeFrames, error) {
+// cache back to the host, before a save. With frameBytes above 0 it also
+// asks for the guest's free page frames, which no Sync fails for: a list of
+// frameBytes fits in the reply, which one bit per frame takes past maxReply
+// from 32 GiB of guest addresses on.
+func (c *Client) Sync(ctx context.Context, frameBytes int) (FreeFrames, error) {
 	r, err := retry(ctx, func() (*guestpb.SyncReply, error) {
-		return c.api.Sync(ctx, &guestpb.SyncRequest{ReportFreeFrames: frames})
+		return c.api.Sync(ctx, &guestpb.SyncRequest{ReportFreeFrames: frameBytes > 0}, grpc.MaxCallRecvMsgSize(maxReply+frameBytes))
 	})
 	if err != nil {
 		return FreeFrames{}, fmt.Errorf("guest: sync: %w", err)

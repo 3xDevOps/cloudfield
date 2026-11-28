@@ -455,7 +455,7 @@ func (e *engine) destroy(ctx context.Context, key string) error {
 	if up && loadErr == nil && rec.State.Path != "" {
 		syncCtx, cancel := context.WithTimeout(ctx, destroySyncTimeout)
 		if state, stateErr := newCHAPI(e.path(key, apiSocket)).state(syncCtx); stateErr == nil && state != "Paused" {
-			e.syncGuest(syncCtx, key, false)
+			e.syncGuest(syncCtx, key, 0)
 		}
 		cancel()
 	}
