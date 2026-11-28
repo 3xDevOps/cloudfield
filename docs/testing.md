@@ -1101,8 +1101,10 @@ branch and nightly on `main` at 08:00 UTC. A pull request, draft or ready, runs 
 `.github/workflows/ci-suite.yml`, which `ci.yml` calls as the `suite` job, so
 a run that skips them shows one skipped `suite` check; in a run that calls it
 each job shows as `suite / <job>`. The merge queue runs every job, so the full
-suite runs once per change, on the merge result, before `main` moves; a
-failure there removes the pull request from the queue. The one exception is
+suite runs once per change, on the merge result, before `main` moves. A
+pull request whose run fails there is removed from the queue, but not always
+at once: while it stays, the groups queued behind it are built on top of it
+and fail with it. The one exception is
 `kvm`, which boots VMs: the queue runs it only when the change can affect
 the VM tests (the `vm` mode below), and the nightly run always does.
 
