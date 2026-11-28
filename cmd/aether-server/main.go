@@ -420,15 +420,6 @@ func serve(args []string) error {
 		drainMu.Unlock()
 		stopServe(errors.New("restarting for a server update"))
 	}
-	// Under its unit, as the check for KVM below. A data directory session
-	// VMs cannot use fails an update's trial; on any other start the server
-	// keeps serving the VMs it has and starts no new one.
-	var vmHostErr error
-	if *o.sessionRuntime == server.SessionRuntimeVM && os.Getenv("INVOCATION_ID") != "" && vmHostSupported() == nil {
-		if vmHostErr = serversetup.CheckReflink(*o.dataDir); vmHostErr != nil {
-			slog.Error("session VMs: no new session VM starts until the data directory is on XFS with reflink", "error", vmHostErr)
-		}
-	}
 	srv, err := server.New(ctx, server.Config{
 		DataDir:           *o.dataDir,
 		Addr:              *o.addr,
@@ -469,7 +460,6 @@ func serve(args []string) error {
 		ContainerRuntime: *o.containerRuntime,
 		SessionRuntime:   *o.sessionRuntime,
 		VMKernel:         *o.vmKernel,
-		VMHostError:      vmHostErr,
 		SysboxInstaller:  true,
 	})
 	if err != nil {
@@ -491,13 +481,20 @@ func serve(args []string) error {
 		})
 		defer timer.Stop()
 	}
-	if vmHostErr != nil && !deadline.IsZero() {
-		return trial.Fail(errors.Join(vmHostErr, srv.Close()))
-	}
-	// Under its unit, before any VM starts. Files that cannot be installed
-	// fail an update's trial, which rolls back to the binary whose files
-	// are still in place; on any other start the server keeps serving.
+	// Under its unit, before any VM starts. A data directory session VMs
+	// cannot use, or files that cannot be installed, fail an update's
+	// trial, which rolls back to the binary whose files are still in
+	// place; on any other start the server keeps serving. The runtime
+	// checks the data directory again before each new VM.
 	if *o.sessionRuntime == server.SessionRuntimeVM && os.Getenv("INVOCATION_ID") != "" {
+		if vmHostSupported() == nil {
+			if err = serversetup.CheckReflink(*o.dataDir); err != nil && !deadline.IsZero() {
+				return trial.Fail(errors.Join(err, srv.Close()))
+			}
+			if err != nil {
+				slog.Error("session VMs: no new VM starts while the data directory fails this check", "error", err)
+			}
+		}
 		if _, nerr := serversetup.ExcludeVMsFromNeedrestart(serversetup.NeedrestartDir); nerr != nil {
 			slog.Error("session VMs: the next package upgrade may restart every running VM; `sudo aether-server vm install` retries", "error", nerr)
 		}

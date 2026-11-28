@@ -67,16 +67,17 @@ type Config struct {
 	// MinFreeDisk is the server's free-disk reserve override, which every
 	// VM's file service holds the data filesystem to (home.Reserve).
 	MinFreeDisk int64
-	// HostError, when set, is why this host may start no new VM: Create
-	// fails with it. VMs that exist keep running, sleeping and waking.
-	HostError error
+	// HostCheck runs before each new VM: its error is why this host may
+	// start none, and Create fails with it. VMs that exist keep running,
+	// sleeping and waking.
+	HostCheck func() error
 }
 
 // New returns a Runtime that keeps its VMs under DataDir/vm, and starts
 // building the browser's disk.
 func New(cfg Config) (*Runtime, error) {
-	if cfg.Docker == nil || cfg.Images == nil || len(cfg.Monitor) == 0 || cfg.Helper == "" {
-		return nil, errors.New("vm runtime: Docker, the image store, the monitor command and the helper binary are required")
+	if cfg.Docker == nil || cfg.Images == nil || len(cfg.Monitor) == 0 || cfg.Helper == "" || cfg.HostCheck == nil {
+		return nil, errors.New("vm runtime: Docker, the image store, the monitor command, the helper binary and the host check are required")
 	}
 	e := newEngine(cfg, SystemdUnits{}, dialHelper)
 	go e.settle(context.Background())
@@ -138,7 +139,7 @@ func (r *Runtime) Create(ctx context.Context, spec runtime.Spec) (runtime.ID, er
 	if !ok {
 		return r.Docker.Create(ctx, spec)
 	}
-	if err := r.vms.cfg.HostError; err != nil {
+	if err := r.vms.cfg.HostCheck(); err != nil {
 		return "", err
 	}
 	return r.vms.create(ctx, name, spec, opts)

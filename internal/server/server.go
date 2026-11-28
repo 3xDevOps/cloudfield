@@ -203,10 +203,6 @@ type Config struct {
 	// VMKernel is the guest kernel session VMs boot; empty means
 	// DefaultVMKernel.
 	VMKernel string
-	// VMHostError, when set, is why this host may start no new session VM:
-	// every launch of one fails with it. VMs that exist keep running,
-	// sleeping and waking.
-	VMHostError error
 
 	// SysboxInstaller lets admins install Sysbox on the host through the
 	// control channel. Only cmd/aether-server sets it; an embedded server
@@ -355,7 +351,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			checkouts := func(ctx context.Context, path, target string, uid, gid int) (string, guest.Checkout, bool, error) {
 				return s.git.VMCheckoutDisk(ctx, path, target, uid, gid)
 			}
-			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, cfg.VMHostError, ids, s.docker, checkouts)
+			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ids, s.docker, checkouts)
 			if vmErr != nil {
 				return nil, vmErr
 			}

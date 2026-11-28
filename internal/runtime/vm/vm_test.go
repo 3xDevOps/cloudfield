@@ -120,16 +120,22 @@ func TestDestroyLeavesAStoppedDockerTerminal(t *testing.T) {
 	}
 }
 
-// A host the start-up check found unfit starts no new VM, with the check's
-// error.
-func TestCreateRefusesANewVMOnAHostThatFailedItsCheck(t *testing.T) {
+// A host that fails its check starts no new VM, with the check's error, and
+// starts one again once the check passes: a full disk is no reason to
+// refuse VMs until the next restart.
+func TestCreateChecksTheHostBeforeEachNewVM(t *testing.T) {
 	h := newHarness(t)
-	h.engine.cfg.HostError = errors.New("session VMs need the data directory on XFS with reflink: clone a file in /data/vm: operation not supported")
+	hostErr := errors.New("session VMs need the data directory on XFS with reflink: write /data/vm/.reflink-check.1: no space left on device")
+	h.engine.cfg.HostCheck = func() error { return hostErr }
 	r := &Runtime{vms: h.engine}
-	if _, err := r.Create(t.Context(), sessionSpec("run-a")); !errors.Is(err, h.engine.cfg.HostError) {
+	if _, err := r.Create(t.Context(), sessionSpec("run-a")); !errors.Is(err, hostErr) {
 		t.Errorf("Create of a session VM = %v, want the host's error", err)
 	}
 	if _, err := h.engine.load("run-a"); !errors.Is(err, runtime.ErrNotFound) {
 		t.Errorf("the refused VM has a record: %v", err)
+	}
+	hostErr = nil
+	if _, err := r.Create(t.Context(), sessionSpec("run-a")); err != nil {
+		t.Errorf("Create once the host passes its check = %v", err)
 	}
 }
