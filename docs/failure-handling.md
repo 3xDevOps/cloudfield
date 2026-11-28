@@ -917,8 +917,9 @@ the assistant's turn, could not be checked again when it started.
 - **Limits.** One member may have 8 launches waiting, and 200 that waited
   in the last 24 hours; `run.launch` has no size limit of its own, and a
   request over 64 KiB is not kept. A launch past a limit is still a
-  launch: it starts when there is room, and with none it is refused as it
-  was before launches could wait, with `-32004` and the server's refusal,
+  launch, tried at once as one that did not ask to wait is, ahead of the
+  waiting ones: it starts when there is room, and with none it is refused
+  as it was before launches could wait, with `-32004` and the server's refusal,
   followed by which limit it met and the figure: for example `this launch
   was not kept to wait: you already have 8 launches waiting for room, the
   most one member may have`.

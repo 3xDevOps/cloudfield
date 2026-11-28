@@ -335,6 +335,7 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 			// Past a limit on waiting, and never tried: it is launched as it
 			// would have been without asking to wait, and a refusal for
 			// room says why it does not wait.
+			refused = nil
 			started, launchErr = try(false)
 			if launchErr != nil && scheduler.IsCapacityRefusal(refused) {
 				launchErr = &protocol.Error{Code: launchErr.Code, Data: launchErr.Data, Message: launchErr.Message + "; " + untried}
