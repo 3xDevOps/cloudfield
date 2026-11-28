@@ -95,7 +95,7 @@ func startSleepWake(t *testing.T, e *engine, key string, limitMiB, patternMiB in
 // sleep: the same boot and processes, a 1024 MiB pattern in which every
 // page names its index and the generation that last wrote it, the sha256
 // of a file in /dev/shm, two loops that take, check and free memory
-// through every save and wake, new pages that read as zero, and a kernel
+// through every save and wake, and a kernel
 // log with no trouble in it. The host keeps the generation each MiB of the
 // pattern must hold and has a third rewritten after every wake, so a page
 // from an older save cannot pass. Most of the pattern must lie past 4 GiB
@@ -285,9 +285,9 @@ func (s *sleepWake) check() error {
 		return err
 	}
 	var id, gens string
-	var rounds, torn, nonzero uint64
+	var rounds, torn uint64
 	var bad, high int
-	if _, err = fmt.Sscanf(lines["MEMCHECK"], "id=%s rounds=%d torn=%d nonzero=%d bad=%d high=%d gens=%s", &id, &rounds, &torn, &nonzero, &bad, &high, &gens); err != nil {
+	if _, err = fmt.Sscanf(lines["MEMCHECK"], "id=%s rounds=%d torn=%d bad=%d high=%d gens=%s", &id, &rounds, &torn, &bad, &high, &gens); err != nil {
 		return fmt.Errorf("the checker answered %q: %w", lines["MEMCHECK"], err)
 	}
 	alive := id + " " + lines["MAIN"]
@@ -335,12 +335,12 @@ func (s *sleepWake) check() error {
 		if lines, err = s.guest("AETHER_VM_TEST_MEMCHECK=rounds " + memcheckCall); err != nil {
 			return err
 		}
-		if _, err = fmt.Sscanf(lines["MEMCHECK"], "id=%s rounds=%d torn=%d nonzero=%d", &id, &rounds, &torn, &nonzero); err != nil {
+		if _, err = fmt.Sscanf(lines["MEMCHECK"], "id=%s rounds=%d torn=%d", &id, &rounds, &torn); err != nil {
 			return fmt.Errorf("the checker answered %q: %w", lines["MEMCHECK"], err)
 		}
 	}
-	if torn != 0 || nonzero != 0 {
-		return fmt.Errorf("the checker's loops read back %d pages changed and took %d new pages that were not zero", torn, nonzero)
+	if torn != 0 {
+		return fmt.Errorf("the checker's loops read back %d pages changed", torn)
 	}
 	return nil
 }

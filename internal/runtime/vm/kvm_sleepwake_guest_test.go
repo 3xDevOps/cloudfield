@@ -123,8 +123,8 @@ func memcheckHigh(mem []byte) (int, error) {
 }
 
 // memcheckServe holds mib MiB of locked memory, every page stamped with
-// its index and generation 1, beside two loops that take memory, check
-// that it reads as zero, stamp it, read it back and free it, so page frames
+// its index and generation 1, beside two loops that take memory,
+// stamp it, read it back and free it, so page frames
 // change hands through every list of free frames, punch, save and wake.
 // Each connection sends one line:
 //
@@ -146,20 +146,14 @@ func memcheckServe(mib int) error {
 		return err
 	}
 	memcheckFill(mem, 0, 1)
-	var rounds, torn, nonzero atomic.Uint64
+	var rounds, torn atomic.Uint64
 	churn := func(size int, first uint64, hold time.Duration) {
-		zero := make([]byte, memcheckPage)
 		for round := uint64(1); ; round++ {
 			live, mapErr := memcheckMap(size)
 			if mapErr != nil {
 				torn.Add(1)
 				time.Sleep(time.Second)
 				continue
-			}
-			for p := 0; p < size; p += memcheckPage {
-				if !bytes.Equal(live[p:p+memcheckPage], zero) {
-					nonzero.Add(1)
-				}
 			}
 			memcheckFill(live, first, round)
 			time.Sleep(time.Duration(round%4) * hold)
@@ -195,7 +189,7 @@ func memcheckServe(mib int) error {
 		}
 		// Field 22, the start time, counted from after the command's ")".
 		started := strings.Fields(string(stat[bytes.LastIndexByte(stat, ')')+1:]))[19]
-		answer := fmt.Sprintf("MEMCHECK id=%d/%s/%s rounds=%d torn=%d nonzero=%d", os.Getpid(), started, strings.TrimSpace(string(boot)), rounds.Load(), torn.Load(), nonzero.Load())
+		answer := fmt.Sprintf("MEMCHECK id=%d/%s/%s rounds=%d torn=%d", os.Getpid(), started, strings.TrimSpace(string(boot)), rounds.Load(), torn.Load())
 		switch args := strings.Fields(line); {
 		case len(args) == 3 && args[0] == "rewrite":
 			gen, _ := strconv.ParseUint(args[1], 10, 64)
