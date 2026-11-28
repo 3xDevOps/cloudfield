@@ -241,9 +241,9 @@ jobs:
       # internal/vmimage's store tests make qcow2 disks.
       - name: Install qemu-img
         run: command -v qemu-img || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends qemu-utils; }
+      # With the race detector on a pull request too: a race that first
+      # shows in the merge queue fails every entry queued behind it.
       - name: Unit tests
-        env:
-          TEST_RACE: ${{ github.event_name != 'pull_request' && '-race' || '' }}
         run: make test TEST_SKIP=./internal/store
       # Only root keeps other owners, set-user-ID bits and file capabilities
       # when it extracts an image, as the server does.

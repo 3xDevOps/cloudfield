@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -90,29 +91,31 @@ func wireWaiting(in *domain.LaunchIntent) *protocol.LaunchWaiting {
 
 // waitForRoom keeps the launch p, which refusal refused for want of room,
 // to start when there is room. The base is captured now, so the wait does
-// not move it. Over the member's cap the refusal stands.
-func (s *Server) waitForRoom(ctx context.Context, member domain.MemberID, key string, p protocol.RunLaunchParams, refusal error) (*domain.LaunchIntent, *protocol.Error) {
+// not move it. Over the member's cap the refusal stands; a launch that was
+// only sent behind the waiting ones then has none, and comes back untried.
+func (s *Server) waitForRoom(ctx context.Context, member domain.MemberID, key string, p protocol.RunLaunchParams, refusal error) (kept *domain.LaunchIntent, untried string, perr *protocol.Error) {
 	// What is refused here was not kept, so its refusal must not say it
-	// waits: a launch sent behind the waiting ones is refused for them.
-	notKept := func(why string) *protocol.Error {
-		reason := refusal.Error()
+	// waits. A launch sent behind the waiting ones was never tried: it is
+	// neither kept nor refused, and its caller tries it, with untried as
+	// why it could not wait, as a launch that did not ask to.
+	notKept := func(why string) (*domain.LaunchIntent, string, *protocol.Error) {
 		if errors.Is(refusal, scheduler.ErrLaunchesWaiting) {
-			reason = "launches asked for earlier are waiting for room on the server"
+			return nil, why, nil
 		}
-		return &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf("%s: %s; this launch was not kept to wait: %s", protocol.MethodRunLaunch, reason, why)}
+		return nil, "", &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf("%s: %s; %s", protocol.MethodRunLaunch, refusal.Error(), why)}
 	}
 	params, err := json.Marshal(p)
 	if err != nil {
-		return nil, rpcError(err)
+		return nil, "", rpcError(err)
 	}
 	if len(params) > maxWaitingParams {
-		return nil, notKept(fmt.Sprintf("its request is %d bytes, and a launch that waits may be at most %d bytes", len(params), maxWaitingParams))
+		return notKept(fmt.Sprintf("this launch was not kept to wait: its request is %d bytes, and a launch that waits may be at most %d bytes", len(params), maxWaitingParams))
 	}
 	base, err := s.cfg.Runs.CaptureLaunchBase(ctx, domain.WorkspaceID(p.WorkspaceID), p.CachedBase)
 	if err != nil {
 		// The launch could not start with room either: its own error,
 		// with its code, is the answer.
-		return nil, rpcError(err)
+		return nil, "", rpcError(err)
 	}
 	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
 	in, existing, err := s.cfg.Store.CreateLaunchIntent(ctx, &domain.LaunchIntent{
@@ -122,12 +125,12 @@ func (s *Server) waitForRoom(ctx context.Context, member domain.MemberID, key st
 	}, maxWaitingLaunches, maxDailyWaiting)
 	switch {
 	case errors.Is(err, store.ErrTooManyWaiting):
-		return nil, notKept(fmt.Sprintf("you already have %d launches waiting for room, the most one member may have", maxWaitingLaunches))
+		return notKept(fmt.Sprintf("this launch was not kept to wait: you already have %d launches waiting for room, the most one member may have", maxWaitingLaunches))
 	case errors.Is(err, store.ErrTooManyWaitingToday):
-		return nil, notKept(fmt.Sprintf("%d of your launches have waited for room in the last 24 hours, the most one member may have", maxDailyWaiting))
+		return notKept(fmt.Sprintf("this launch was not kept to wait: %d of your launches have waited for room in the last 24 hours, the most one member may have", maxDailyWaiting))
 	}
 	if err != nil {
-		return nil, rpcError(err)
+		return nil, "", rpcError(err)
 	}
 	if !existing {
 		s.countLaunchWait(ctx, domain.CapacityEvent{Kind: domain.CapacityWait, Op: waitingLaunchOp, Run: in.ID, Text: in.Refusal})
@@ -136,7 +139,7 @@ func (s *Server) waitForRoom(ctx context.Context, member domain.MemberID, key st
 	if errors.Is(refusal, scheduler.ErrLaunchesWaiting) {
 		s.RoomAppeared()
 	}
-	return in, nil
+	return in, "", nil
 }
 
 // countLaunchWait logs e as the scheduler logs its capacity events and adds
@@ -315,16 +318,17 @@ func (s *Server) DispatchWaitingLaunches(ctx context.Context) {
 func (s *Server) startWaitingLaunches(ctx context.Context, now time.Time) {
 	s.launchPass.Lock()
 	defer s.launchPass.Unlock()
-	if last := time.Unix(0, s.launchPruned.Load()); now.Sub(last) >= time.Hour {
+	// Passes do not overlap and a try holds its claim only within one, so
+	// an intent still starting was left by a try whose last write failed.
+	// Settling comes before deleting: it names a started launch's session in
+	// its key's receipt, which must outlive the intent.
+	if err := s.cfg.Store.RecoverLaunchIntents(ctx); err != nil {
+		slog.Warn("launch: settle the launches a try left starting", "error", err)
+	} else if last := time.Unix(0, s.launchPruned.Load()); now.Sub(last) >= time.Hour {
 		s.launchPruned.Store(now.UnixNano())
 		if err := s.cfg.Store.PruneLaunchIntents(ctx, now.Add(-launchIntentsKept)); err != nil {
 			slog.Warn("launch: delete old waiting launches", "error", err)
 		}
-	}
-	// Passes do not overlap and a try holds its claim only within one, so
-	// an intent still starting was left by a try whose last write failed.
-	if err := s.cfg.Store.RecoverLaunchIntents(ctx); err != nil {
-		slog.Warn("launch: settle the launches a try left starting", "error", err)
 	}
 	waiting, err := s.cfg.Store.LaunchIntents(ctx, "", time.Time{})
 	if err != nil {
@@ -459,6 +463,12 @@ func (s *Server) startWaitingLaunch(ctx context.Context, in *domain.LaunchIntent
 	return true
 }
 
+// sameRequest is whether stored, the request a waiting launch keeps, is p.
+func sameRequest(stored json.RawMessage, p protocol.RunLaunchParams) bool {
+	sent, err := json.Marshal(p)
+	return err == nil && bytes.Equal(stored, sent)
+}
+
 // errUnverified marks a check of what admitted a launch that could not be
 // made, as opposed to one that refused it.
 var errUnverified = errors.New("could not be checked")
@@ -526,11 +536,11 @@ func (s *Server) release(ctx context.Context, in *domain.LaunchIntent, reason st
 func (s *Server) endRefused(ctx context.Context, in *domain.LaunchIntent, reason string, now time.Time) {
 	// A member merge during the try gave the launch to another member: what
 	// refused the old one says nothing about the new, who is tried next.
-	if fresh, err := s.cfg.Store.GetLaunchIntent(ctx, in.ID); err == nil && fresh.MemberID != in.MemberID {
+	err := s.cfg.Store.RefuseLaunchIntent(ctx, in.ID, in.MemberID, reason, now)
+	if fresh, getErr := s.cfg.Store.GetLaunchIntent(ctx, in.ID); errors.Is(err, store.ErrConflict) && getErr == nil && fresh.State == domain.IntentStarting && fresh.MemberID != in.MemberID {
 		s.release(ctx, in, "its member was merged into another while it was tried", false)
 		return
 	}
-	err := s.cfg.Store.EndLaunchIntent(ctx, in.ID, domain.IntentRefused, reason, now)
 	switch {
 	case err == nil:
 		s.launchEnded(ctx, in, domain.IntentRefused, reason, now)
