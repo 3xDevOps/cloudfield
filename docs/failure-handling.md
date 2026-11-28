@@ -1024,7 +1024,7 @@ launch retried on an older image, is on the line twice.
 | `restore_ms` | Wake: Cloud Hypervisor mapping the saved memory. |
 | `resume_ms` | Wake: resuming the guest. |
 | `helper_ms` | Wake: until the guest's helper answers. |
-| `saved_state_ms` | Wake: setting the guest's clock, recording the wake and deleting the saved state. |
+| `saved_state_ms` | Wake: setting the guest's clock and recording the wake. The saved state stays: the guest's memory is mapped from it. |
 | `reattach_ms` | Wake: taking up the agent, its terminal, the diff watch and the terminals again. In a Docker container, also starting the container. |
 
 An Enhanced session's launch returns before its agent has started. The start
@@ -1359,12 +1359,14 @@ what is kept, and the first line of the restore's error. A wake that then
 cannot reattach to the session says in its error that the session started
 from its disk without its processes, with that first line. A guest
 that keeps running but does not answer within 90 seconds holds the session
-from then on: its saved state is deleted, and the wake takes the guest up
-as it is, or saves it again when the agent cannot be reached. A wake also
+from then on: the record no longer says saved, its saved state stays on
+disk as the file the guest's memory is mapped from, and the wake takes the
+guest up as it is, or saves it again when the agent cannot be reached. A wake also
 ends as soon as the VM stops under it, with
 `the session's container exited with status <n> while the session woke`,
 rather than after its time runs out: 3 minutes, plus 1 second per 20 MiB
-of saved memory to read it back
+of saved memory, which is more than a wake needs now that it maps that
+memory and reads none of it
 ([vm-guest.md](vm-guest.md#save-and-restore)).
 
 A saved VM takes about as much disk as the memory its processes use, after

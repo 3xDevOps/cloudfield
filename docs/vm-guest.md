@@ -616,7 +616,7 @@ Free page reporting hands the freed memory to the host in passes 2 seconds
 apart, each about a sixteenth of the guest's free memory, so the server
 waits until a 4-second check sees under 16 MiB more come back, at most 40
 seconds, then calls `Sync` again for what the session wrote meanwhile, and
-saves. That second `Sync` also asks for the guest's free page frames
+saves. That second `Sync` also asks a woken guest for its free page frames
 ([Save and restore](#save-and-restore)). The saved state then holds about what the session uses: a 2 GiB VM
 whose page cache held 1400 MiB wrote 137 MiB of memory in a 21-second
 save, against 1228 to 1315 MiB in 7 seconds before the wait
@@ -648,11 +648,16 @@ A VM directory holds one saved state, in `snapshot`:
 A save goes in these steps:
 
 1. `Sync`, the wait for free page reporting, and `Sync` again, as above.
-   The second asks for the guest's free page frames: the helper reads
-   `/proc/kpageflags` and returns one bit per frame, from frame 0 to the end
-   of the last range of RAM in `/proc/iomem`, set where the page allocator
-   holds the frame free. A list it cannot make comes back as an error in
-   its own field of the reply and fails no `Sync`.
+   The second asks a woken guest for its free page frames: the helper
+   reads `/proc/kpageflags` and returns one bit per frame, from frame 0 to
+   the end of the last range of RAM in `/proc/iomem`, set where the page
+   allocator holds the frame free. A list it cannot make comes back as an
+   error in its own field of the reply and fails no `Sync`. The list is 1
+   MiB per 32 GiB of guest addresses, more than any other reply of the
+   helper, so the server allows that `Sync` a reply as large as the list
+   of the memory ranges in `snapshot/state.json`, plus the 1 MiB every
+   reply may take. A VM that never slept has no memory file to punch and
+   is asked for no list.
 2. The punch. On a woken guest the server punches every listed frame out of
    `snapshot/memory-ranges`, the file the guest is mapped from, so the next
    state, a clone of that file, takes no disk for memory the guest has

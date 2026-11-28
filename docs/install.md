@@ -128,12 +128,22 @@ session VMs need the data directory on XFS with reflink: /var/lib/aether/vm is o
 ```
 
 The check runs in `install --session-runtime vm` and `vm install`, which
-stop with the error and write nothing, and at every start of a server
-under its systemd unit. An update whose first start fails it rolls back to
-the release it replaced, and the update fails with that error
-([Update the server](#update-the-server)). On any other start the server
-logs the error and keeps serving: the VMs it has keep running, sleeping and
-waking, and every launch of a new session VM fails with the error.
+stop with the error and write nothing, at every start of a server under
+its systemd unit, and before each new VM. An update whose first start
+fails it rolls back to the release it replaced, and the update fails with
+that error ([Update the server](#update-the-server)). On any other start
+the server logs the error and keeps serving: the VMs it has keep running,
+sleeping and waking, and every new VM fails with the error while the check
+does: a session, an environment terminal, the assistant and an agent
+update alike. Any error of the check refuses the VM, a full data disk
+included (`no space left on device`), and the next VM starts once the
+check passes again.
+
+A server that [updates by itself](#automatic-updates) declines the build
+that rolled back and tries the next one: on a nightly channel every new
+build restarts the server, fails its first start and rolls back again.
+Set `AETHER_NO_UPDATE_CHECK=1` in `/etc/aether/aether-server.env` and
+restart the server to stop that until the data directory has moved.
 [Moving the data directory to XFS](#moving-the-data-directory-to-xfs)
 describes the move for a server installed on another filesystem.
 
@@ -241,19 +251,24 @@ processes.
 
 4. Copy the whole data directory in one pass. `-H` keeps the hard links
    between VM disks, checkouts and the image store, `-S` the holes in disks
-   and saved memory, and `-a` owners, modes and modification times: a wake
-   that was under way when the server stopped restores its saved memory
-   again only while the VM's disks have the modification times its record
-   holds.
+   and saved memory, `-A` and `-X` ACLs and extended attributes, SELinux
+   labels among them, and `-a` owners, modes and modification times: a
+   wake that was under way when the server stopped restores its saved
+   memory again only while the VM's disks have the modification times its
+   record holds.
 
    ```sh
-   sudo rsync -aHS /var/lib/aether/ /mnt/aether-xfs/
+   sudo rsync -aHAXS /var/lib/aether/ /mnt/aether-xfs/
    ```
 
 5. Mount the new filesystem at the same absolute path, with the old copy
-   moved out of the way. The path must not change: every saved VM's
+   out of the way. The path must not change: every saved VM's
    `config.json` names its disks, its kernel and its sockets by absolute
-   path.
+   path. `findmnt -no SOURCE /var/lib/aether` prints a device when the
+   data directory is a mount of its own, and nothing when it is a
+   directory of a larger filesystem.
+
+   A directory of a larger filesystem:
 
    ```sh
    sudo umount /mnt/aether-xfs
@@ -262,8 +277,18 @@ processes.
    sudo mount /dev/<device> /var/lib/aether
    ```
 
-   Add the mount to `/etc/fstab`, so it is there before the server starts
-   after a reboot.
+   A mount of its own, which `mv` refuses with `Device or resource busy`:
+   unmount the old filesystem and leave it on its device as the old copy.
+
+   ```sh
+   sudo umount /mnt/aether-xfs
+   sudo umount /var/lib/aether
+   sudo mount /dev/<device> /var/lib/aether
+   ```
+
+   Put the new mount in `/etc/fstab`, in place of the old filesystem's
+   line if it had one, so it is there before the server starts after a
+   reboot.
 6. Check it, and start the server:
 
    ```sh
@@ -274,7 +299,17 @@ processes.
    ```
 
 7. Wake a session that slept through the move. Once it answers, remove
-   `/var/lib/aether.old`.
+   `/var/lib/aether.old`, or reuse the old filesystem's device.
+8. Take the release. A server whose own update rolled back on the old
+   filesystem has declined that build and waits for a newer one
+   ([Automatic updates](#automatic-updates)):
+
+   ```sh
+   sudo cloudfield-server update
+   ```
+
+   Remove `AETHER_NO_UPDATE_CHECK=1` from `/etc/aether/aether-server.env`
+   if you set it for the move, and restart the server.
 
 ## The install script
 
@@ -953,9 +988,9 @@ after an update from one of them saves each VM still paused that way whose
 memory fits on the data disk, while it reconnects sessions, 4 at a time. A
 VM with a checkout disk first writes its dirty data and waits up to 40
 seconds for the host to get its page cache back, so that update's wait at
-the end is longer. A wake then restores the VM from disk and reads all of
-its saved memory back first ([vm-guest.md](vm-guest.md#save-and-restore)),
-where a paused VM only resumed.
+the end is longer. A wake then restores the VM from disk, mapping its
+saved memory ([vm-guest.md](vm-guest.md#save-and-restore)), where a paused
+VM only resumed.
 
 Those saves are part of the first start, which has 5 minutes from
 migrating the database to finish. An update that cannot finish them in
