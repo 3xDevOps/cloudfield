@@ -267,7 +267,7 @@ func TestDeletedMemberImageFailureRetainsDiscoverableRetry(t *testing.T) {
 	path := writeCacheFixture(t, e, e.member.ID, "terminal", 4096)
 	tag := memberImageRepo(e.member.ID) + ":obsolete"
 	e.rt.images = map[string]string{tag: "image"}
-	e.rt.holdImage(tag, true)
+	e.rt.removeImageErr = errors.New("test: daemon unreachable")
 	if err := e.db.DeleteMember(t.Context(), e.member.ID, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +277,7 @@ func TestDeletedMemberImageFailureRetainsDiscoverableRetry(t *testing.T) {
 	if err != nil || info.CleanupError == "" || !e.rt.hasImage(tag) {
 		t.Fatalf("failed image retry lost: %+v, %v", info, err)
 	}
-	e.rt.holdImage(tag, false)
+	e.rt.removeImageErr = nil
 	e.sched.sweepCaches(t.Context(), false)
 	if e.rt.hasImage(tag) {
 		t.Fatal("normal maintenance did not retry removed-member image")

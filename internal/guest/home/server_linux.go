@@ -18,6 +18,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/keepalive"
 
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
 
@@ -43,8 +44,10 @@ const (
 // beneath its share without following a symlink, nothing but regular files
 // and directories is opened, a read-only share is never written, device
 // nodes are never created, and new files get cfg's owner and no set-ID bits.
-func Serve(l net.Listener, cfg Config) error {
-	s := newServer(cfg)
+// While the data filesystem is below reserve, no file takes more space than
+// it has held.
+func Serve(l net.Listener, cfg Config, reserve Reserve) error {
+	s := newServer(cfg, reserve)
 	defer s.close()
 	g := grpc.NewServer(
 		grpc.MaxRecvMsgSize(maxRequest), grpc.MaxSendMsgSize(maxMessage), grpc.MaxConcurrentStreams(maxStreams),
@@ -59,6 +62,7 @@ type server struct {
 	shares   []share
 	uid, gid int
 	started  time.Time
+	space    space
 
 	mu      sync.Mutex
 	handles map[uint64]*openFile
@@ -72,8 +76,11 @@ type share struct {
 	errno syscall.Errno
 }
 
-func newServer(cfg Config) *server {
-	s := &server{uid: int(cfg.UID), gid: int(cfg.GID), started: time.Now(), handles: map[uint64]*openFile{}}
+func newServer(cfg Config, reserve Reserve) *server {
+	s := &server{
+		uid: int(cfg.UID), gid: int(cfg.GID), started: time.Now(), handles: map[uint64]*openFile{},
+		space: space{reserve: reserve, measure: disk.Filesystem, held: map[uint64]int64{}},
+	}
 	for _, sh := range cfg.Shares {
 		fd, err := unix.Open(sh.Source, unix.O_PATH|unix.O_CLOEXEC, 0)
 		s.shares = append(s.shares, share{Share: sh, fd: fd, errno: errnoOf(err)})
@@ -311,7 +318,7 @@ func (s *server) writable(e *entry) syscall.Errno {
 
 func (s *server) Setattr(_ context.Context, req *guestpb.HomeSetattrRequest) (*guestpb.HomeEntryReply, error) {
 	if f := s.known(req.GetHandle()); f != nil {
-		return s.entryReply(f.setattr(req)), nil
+		return s.entryReply(f.setattr(&s.space, req)), nil
 	}
 	if req.GetPath() == "" {
 		return &guestpb.HomeEntryReply{Errno: int32(unix.EPERM)}, nil
@@ -324,7 +331,7 @@ func (s *server) Setattr(_ context.Context, req *guestpb.HomeSetattrRequest) (*g
 	if errno = s.writable(e); errno != 0 {
 		return &guestpb.HomeEntryReply{Errno: int32(errno)}, nil
 	}
-	return s.entryReply(e.statAfter(e.setattr(req))), nil
+	return s.entryReply(e.statAfter(e.setattr(&s.space, req))), nil
 }
 
 // statAfter returns e's attributes after an operation that ended in errno.
@@ -355,7 +362,7 @@ func times(req *guestpb.HomeSetattrRequest) []unix.Timespec {
 	return ts
 }
 
-func (e *entry) setattr(req *guestpb.HomeSetattrRequest) syscall.Errno {
+func (e *entry) setattr(sp *space, req *guestpb.HomeSetattrRequest) syscall.Errno {
 	obj, errno := e.object()
 	if errno != 0 {
 		return errno
@@ -371,10 +378,10 @@ func (e *entry) setattr(req *guestpb.HomeSetattrRequest) syscall.Errno {
 		if errno != 0 {
 			return errno
 		}
-		err := f.Truncate(int64(req.GetSize()))
+		errno = withFD(f, func(fd int) syscall.Errno { return sp.truncate(fd, int64(req.GetSize())) })
 		_ = f.Close()
-		if err != nil {
-			return errnoOf(err)
+		if errno != 0 {
+			return errno
 		}
 	}
 	if req.Mode != nil && !link {

@@ -113,7 +113,9 @@ pushed to a registry.
   records a previous image: the saved image your environment was created
   from, or, when it runs the standard image, the image new sessions started
   from until then. Cloudfield keeps that one on the server and removes older
-  ones. To fix a bad save, repair it and save again, or reset.
+  ones, and any saved image left in Docker without a tag. One a container
+  still uses is removed by the hourly cleanup after that container is gone.
+  To fix a bad save, repair it and save again, or reset.
 - Every save is checked before it becomes your saved image
   ([Saved image checks](#saved-image-checks)).
 - Saving needs a running terminal. If it is stopped, `cloudfield env save` fails
@@ -502,14 +504,19 @@ What changes:
   still running in Docker and leaves it there, so its unsaved changes come
   back if you set `session-runtime` back to `docker`; the next open creates
   the VM from the saved image. Save first to keep unsaved changes in the VM.
+  The container stays until its member resets their environment or is
+  removed, or until disk space runs low: it is the last thing
+  [disk reclaim](failure-handling.md#recover-from-disk-pressure) removes that
+  anyone loses. The image it was created from can go only after it.
   A terminal VM the host cannot start, as when its VM monitor fails, keeps
   its disk for the next open; one whose root disk no longer mounts is
   replaced, as a container that fails to start is.
 - The assistant runs in `aether-vm-assistant-<member id>.service`, its
   install step in `aether-vm-assistant-install-<member id>.service` and the
   agent updater in `aether-vm-harness-update-<member id>-<agent>.service`,
-  each from a fresh root disk. The server stops their containers still
-  running in Docker when it starts with `vm`, as it does the terminal's.
+  each from a fresh root disk. The server removes their containers left in
+  Docker when it starts with `vm`: unlike the terminal's they hold nothing,
+  and with `docker` each is removed before the next is created.
 - **Save environment** freezes the terminal's root filesystem while it
   copies the root disk, which holds only the changes since the image (well
   under a second on the XFS with reflink session VMs need), then builds a new base disk from the copy over the image while
