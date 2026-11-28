@@ -75,8 +75,8 @@ INTEGRATION_PKGS = $(filter-out $(INTEGRATION_SKIP),$(shell \
 TEST_PKGS = $(filter-out $(TEST_SKIP),$(shell go list ./... | sed 's|^$(MODULE)|.|'))
 
 # Race detector for `test`. The SQLite driver is transpiled C, which the
-# detector slows ten to twenty times, so a pull request in CI sets this empty
-# and the merge queue and main keep -race. -parallel 16 lets the tests that
+# detector slows ten to twenty times, so a draft pull request in CI sets this
+# empty; a ready one, the merge queue and main keep -race. -parallel 16 lets the tests that
 # wait on a timer or a socket overlap instead of queueing behind GOMAXPROCS.
 TEST_RACE ?= -race
 
