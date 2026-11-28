@@ -602,7 +602,7 @@ export async function applyEvent(
     case 'run.sleep': {
       // A run this client has not loaded arrives with its sleep in its snapshot.
       const p = ev.payload as RunSleepPayload
-      store.getState().patchRun(ev.run_id, { asleep_since: p.asleep_since, asleep_saved: p.asleep_saved, asleep_in_memory: p.asleep_in_memory, waking: p.waking, wake_error: p.wake_error })
+      store.getState().patchRun(ev.run_id, { asleep_since: p.asleep_since, asleep_saved: p.asleep_saved, waking: p.waking, wake_error: p.wake_error })
       break
     }
     case 'run.protected': {
@@ -642,7 +642,7 @@ export async function applyEvent(
     }
     case 'run.account': {
       const p = ev.payload as RunAccountPayload
-      store.getState().applyRunAccount(ev.run_id, p.account_member_id, p.requested_account_member_id)
+      store.getState().applyRunAccount(ev.run_id, p)
       break
     }
     case 'run.archived': {
@@ -1038,12 +1038,18 @@ export function connect(store: RootStore, client: Api = api): () => void {
       coalesce(store, 'devices', () => loadDevices(store, client).catch(ignore))
       coalesce(store, 'watches', () => loadWatches(store, client).catch(ignore))
       coalesce(store, 'merges', () => loadMergeProposals(store, client))
+      coalesce(store, 'edge', () => loadEdge(store, client).catch(ignore))
       return
     }
     clearTimeout(retryTimer)
     retryTimer = null
     attempts = 0
     void load()
+  })
+
+  // server.edge answers a super admin with more than a member; watchEdge drops the answer when the role changes.
+  const stopRole = store.subscribe((state, previous) => {
+    if (!signal.aborted && state.info?.member.role !== previous.info?.member.role) coalesce(store, 'edge', () => loadEdge(store, client).catch(ignore))
   })
 
   // Proposing and cancelling a merge publish no event, so while a code or proposal is open it is polled.
@@ -1096,6 +1102,7 @@ export function connect(store: RootStore, client: Api = api): () => void {
   return () => {
     lifecycle.abort()
     stopWake()
+    stopRole()
     document.removeEventListener('visibilitychange', onHide)
     window.removeEventListener('pagehide', saveNow)
     if (saveTimer) clearTimeout(saveTimer)

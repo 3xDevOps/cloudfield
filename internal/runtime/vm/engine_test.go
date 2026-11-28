@@ -397,6 +397,25 @@ func TestRestoreServesTheSharesTheGuestMountedAtBoot(t *testing.T) {
 	}
 }
 
+func TestEveryMonitorStartsWithTheServersDiskReserve(t *testing.T) {
+	h := newHarness(t)
+	h.engine.cfg.MinFreeDisk = 7 << 30
+	h.createStarted("run-a", sessionSpec("run-a"))
+	if got := h.units.last().launch.MinFreeDisk; got != 7<<30 {
+		t.Errorf("a boot gives the monitor a reserve of %d, the server's is %d", got, 7<<30)
+	}
+	if err := h.engine.save(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	h.engine.cfg.MinFreeDisk = -1
+	if err := h.engine.restore(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.units.last().launch.MinFreeDisk; got != -1 {
+		t.Errorf("a restore gives the monitor a reserve of %d, not the -1 the server has now", got)
+	}
+}
+
 func TestStopEndsMainRecordsItsExitAndPowersOff(t *testing.T) {
 	h := newHarness(t)
 	h.createStarted("run-a", sessionSpec("run-a"))

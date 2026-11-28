@@ -165,7 +165,7 @@ func TestProtectedCacheTrimsOldestGoBuildEntriesToMemberCap(t *testing.T) {
 	oldest := write(filepath.Join(runs, "go-build", "ab", "oldest-d"), entry, 5*time.Hour)
 	older := write(filepath.Join(terminal, "go-build", "cd", "older-a"), entry, 4*time.Hour)
 	newer := write(filepath.Join(runs, "go-build", "ab", "newer-d"), entry, 3*time.Hour)
-	inUse := write(filepath.Join(runs, "go-build", "ab", "in-use-a"), entry, goBuildCacheInUseAge-time.Minute)
+	inUse := write(filepath.Join(runs, "go-build", "ab", "in-use-a"), entry, disk.GoBuildInUseAge-time.Minute)
 	other := write(filepath.Join(runs, "go-build", "ab", "other"), 0, 6*time.Hour)
 	e.sched.sweepCaches(t.Context(), false)
 	requireCacheExists(t, oldest, false)
@@ -267,7 +267,7 @@ func TestDeletedMemberImageFailureRetainsDiscoverableRetry(t *testing.T) {
 	path := writeCacheFixture(t, e, e.member.ID, "terminal", 4096)
 	tag := memberImageRepo(e.member.ID) + ":obsolete"
 	e.rt.images = map[string]string{tag: "image"}
-	e.rt.holdImage(tag, true)
+	e.rt.removeImageErr = errors.New("test: daemon unreachable")
 	if err := e.db.DeleteMember(t.Context(), e.member.ID, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +277,7 @@ func TestDeletedMemberImageFailureRetainsDiscoverableRetry(t *testing.T) {
 	if err != nil || info.CleanupError == "" || !e.rt.hasImage(tag) {
 		t.Fatalf("failed image retry lost: %+v, %v", info, err)
 	}
-	e.rt.holdImage(tag, false)
+	e.rt.removeImageErr = nil
 	e.sched.sweepCaches(t.Context(), false)
 	if e.rt.hasImage(tag) {
 		t.Fatal("normal maintenance did not retry removed-member image")
@@ -764,7 +764,7 @@ func TestALaunchTriedAgainUnaskedReclaimsNoDisk(t *testing.T) {
 		calls++
 		return disk.Usage{TotalBytes: 100 << 30, FreeBytes: 1}, nil
 	}
-	if _, err := e.sched.reserveRetry(t.Context()); !errors.Is(err, ErrDiskFull) {
+	if _, err := e.sched.reserveLaunch(t.Context(), "", true); !errors.Is(err, ErrDiskFull) {
 		t.Fatalf("a retry under disk pressure = %v, want the refusal", err)
 	}
 	if calls != 1 {

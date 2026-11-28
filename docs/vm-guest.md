@@ -140,7 +140,7 @@ The volumes:
 | `share` | The virtio-fs share tagged `aether`, on `/run/aether-guest/share`. Binds are `nosuid,nodev`, and `virtiofsd` drops `CAP_MKNOD` and `CAP_SETFCAP`, so the guest cannot land a device node or a file-capability binary on the host. Only checkouts left on the server's disk use it. | A path in the share |
 | `home` | The [file service](#the-file-service), on `/run/aether-guest/home`. Binds are `nosuid,nodev`. | The index of a shared host file |
 | `data` | The disk with serial `data`, on `/run/aether-guest/data`. A missing source directory is created with the mode and owner its target has in the image, so `/tmp` keeps its sticky bit. | A path on the disk |
-| `cache` | The disk with serial `cache`, on `/run/aether-guest/cache`: the session's copy-on-write layer over the member's newest tool caches, or an empty disk. Its root is mode `1777` and has no `lost+found`. When the VM stops for good, the disk becomes the member's newest caches, except the disk of a [spare session](enhanced-sessions.md#spare-sessions) no launch claimed, which is deleted: `cache_unpublished` in the VM's record keeps it out, and a claim clears it. | `.` |
+| `cache` | The disk with serial `cache`, on `/run/aether-guest/cache`: the session's copy-on-write layer over the member's newest tool caches, or an empty disk. Its root is mode `1777` and has no `lost+found`. Every 10 minutes, while the disk is more than half full, the helper deletes the least recently used entries of `go-build` whose use time is more than 2 hours old, until the disk is back to half. Go moves an entry's use time at most once an hour, so an entry used in the last hour stays. Deleting an entry that came with the member's caches frees nothing on the server. A wake sets the VM's clock forward, so a go command that runs across a save of more than an hour can lose entries it still reads. When the VM stops for good, the disk becomes the member's newest caches, except the disk of a [spare session](enhanced-sessions.md#spare-sessions) no launch claimed, which is deleted: `cache_unpublished` in the VM's record keeps it out, and a claim clears it. | `.` |
 | `state` | The disk with serial `state`, on `/run/aether-guest/state`: the session's own agent databases, which outlive the VM. A missing source directory is created as on `data`. | A path on the disk |
 | `helper` | The helper's own executable, the server binary the VM booted with, bound read-only. | `.` |
 
@@ -260,6 +260,27 @@ mounted. It is package `internal/guest/home`, API
   databases are kept apart.
 - A VM can hold at most 128 requests in flight, each no larger than one
   1 MiB write, and the unit's `MemoryMax` bounds the rest.
+- While the data filesystem is below the server's disk reserve, the service
+  lets no file take new space: a write that appends, or reaches past a
+  file's end or into a hole, and a truncate to a larger size fail with
+  `ENOSPC`
+  ([failure-handling.md](failure-handling.md#recover-from-disk-pressure)).
+  The exception is a file the VM truncated to a smaller size since the
+  filesystem fell below: it can reach as many bytes as it held on disk
+  before the first such truncate. That bound is each file's own and is set
+  once, so truncating and rewriting never holds more than the files did.
+  A write is checked against the file's size before it, so a client that
+  sends several appends to one such file at once, which the guest kernel
+  does not, can pass the bound once.
+  `statfs` of a share on the data filesystem reports as available only the
+  blocks above the reserve. A share on another filesystem reports its own
+  available blocks, and its writes are refused all the same. The monitor
+  reads the free space through its VM directory at most once a second. While a reading fails, those writes fail
+  with its error, which the VM's `monitor.log` shows. The monitor gets
+  `--min-free-disk` as `min_free_disk` in `launch.json` each time it starts,
+  so a VM running since before a server update or a change of the option
+  keeps what its monitor started with until it next boots or wakes from a
+  save. The guest has no `fallocate` on these mounts.
 
 ## Agent programs
 
@@ -487,6 +508,54 @@ Every process the helper starts begins in its leaf `/sys/fs/cgroup/session/procs
 and dockerd puts nested containers beside it, so they count too. The helper
 itself stays outside.
 
+At the session's memory limit the kernel kills the process with the highest
+OOM score in the session, which is the largest one unless scores are
+adjusted. An Enhanced Claude Code agent would often be that process, so its
+keeper, which runs as root, writes `-500` to its own `oom_score_adj` before
+it starts the agent, and to that of the exec that started it; the bridge the
+server attaches through does the same. The agent's adapter and CLI inherit
+the score. The keeper also sets `CLAUDE_CODE_SHELL_PREFIX` to
+`/run/aether-acp-command`, a three-line script it writes, through which
+Claude Code runs every Bash tool call, shell-form hook, status line command
+and stdio MCP server: the script writes `0` to its own `oom_score_adj` and
+runs the command with `bash -c`. So the kernel kills any process in the
+session at the default score before the agent, unless the agent holds half
+the session's memory and swap more than that process: a command of the
+agent, a process started from a terminal, a nested container. It picks the
+largest of them, so a database started from a terminal can die before a
+smaller command of the agent, and nothing restarts it. Without this the
+agent, where it was the largest, died first and was restarted with its
+conversation
+([enhanced-sessions.md](enhanced-sessions.md#restarts-and-failures)). The
+script adds about 0.2 ms to a command. What
+Claude Code starts without its prefix keeps the agent's score: exec-form
+hooks, the language servers of its plugins, and the `rg` and `git` it runs
+for itself. A language server that grows large is then killed after the
+agent's commands. A command can lower its own score back to `-500`, so this
+orders accidents, not a hostile command. The keeper leaves the agent's
+score as it was and sets no prefix when the session's environment already
+sets `CLAUDE_CODE_SHELL_PREFIX`, when `bash` is not on the `PATH` or `zsh`
+is, since Claude Code may then build its commands for zsh, when its own
+score is not the default `0`, or when the kernel refuses the write. A Docker
+session's container runs at `500`, under runc and Sysbox alike, which is
+what has a host out of memory kill its processes first
+([failure-handling.md](failure-handling.md#recover-from-memory-pressure)),
+so the agent keeps `500` there. The bridge, which only relays, lowers its
+own score from `0` whatever the keeper did. Except for a prefix the
+session already sets, the keeper logs the reason to `keeper.log` beside its
+socket, in a directory of `/run/aether-acp` that only root can read and that
+goes when the agent stops:
+`sudo sh -c 'grep OOM /run/aether-acp/*/keeper.log'`. A prefix set in Claude
+Code's own `settings.json` replaces the keeper's inside Claude Code: the
+agent's commands then keep the agent's score, and the kernel kills other
+session processes, such as a terminal's, before them. The same holds when
+an administrator's `--agent-definitions` entry for `claude` runs a program
+that does not honour `CLAUDE_CODE_SHELL_PREFIX`: the keeper protects every
+agent launched under that name. No other agent has a way to tell its
+commands apart, so no
+other agent's score changes: its commands would inherit the lower score with
+it. A Standard session has no keeper and is unchanged.
+
 `Stats` reports CPU time outside idle and I/O wait from `/proc/stat`, and
 from the session cgroup its OOM kills less the development browser's, its
 task count, its memory in use and its `memory.max`, the limit a process of
@@ -515,7 +584,7 @@ as nothing. A wake is admitted only when that fits
 
 A restored VM's clock stopped while it was saved. The server calls
 `SetClock`, through `guest.Client.SyncClock`, after every restore. Before a
-save of a running VM it calls `Sync`, which writes every filesystem's dirty data to its
+save it calls `Sync`, which writes every filesystem's dirty data to its
 disk, so the cache disk of a saved VM that is deleted without a restore
 holds what the session wrote. `Sync` then drops the guest's page cache.
 `CacheUse` returns how many blocks and inodes the cache volume has free
@@ -535,11 +604,7 @@ as each pass reports it, before the save ends. A VM frozen because the host
 was running out of memory
 ([failure-handling.md](failure-handling.md#recover-from-memory-pressure))
 is saved with neither `Sync` nor the wait, which would let its guest run:
-its saved state holds its page cache too. An idle VM is paused in memory
-after one `Sync`, so it holds what its processes use and not its page
-cache: a frozen session's guest kernel reports the freed pages after the
-pause, and a VM whose vCPUs stop waits for them first, as a save does. A
-later save of the paused VM writes it as it stands.
+its saved state holds its page cache too.
 
 ## Save and restore
 
@@ -553,30 +618,36 @@ The page cache the snapshot writes is charged to the VM's unit. Held to
 the unit's `MemoryMax`, the save of a VM whose session filled it reached
 the limit, and the kernel could then kill Cloud Hypervisor (`Memory cgroup
 out of memory: Killed process ... (cloud-hyperviso)`), which lost the
-session's memory. So the save writes `max` to the unit's `memory.max` once
-the guest is paused and can take no more memory
-(`TestKVMSaveOfAFullVMNeverReachesTheUnitsMemoryLimit`).
+session's memory. So the save lifts the unit's limit once the guest is
+paused and can take no more memory, with `systemctl set-property --runtime
+<unit> MemoryMax=infinity`
+(`TestKVMSaveOfAFullVMNeverReachesTheUnitsMemoryLimit`). It does not write
+the unit's `memory.max` itself: systemd writes `MemoryMax` back from its
+own record whenever it applies the unit's settings again. `systemctl
+daemon-reload` does that, and so does the start of a unit with a CPU
+setting beside a VM that has no CPU limit, when no other unit in the slice
+has one. With the limit lifted in systemd's record, both leave it lifted
+(`TestKVMASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain`).
 
-A saved VM's unit ends, and its next one starts with `MemoryMax`. A guest
-that stays paused in its unit, after a save that failed or one a stopping
-server cut short, keeps `max` until it is resumed. The resume writes the
-limit from the VM's record once Cloud Hypervisor has answered, which it
+A saved VM's unit ends, and the lifted limit ends with it: systemd keeps
+the setting in `/run/systemd/transient/<unit>.d/` and removes it with the
+unit, so the next unit of that VM, after a wake or a start, has the
+`MemoryMax` it starts with (the same test). A guest that stays paused in
+its unit, after a save that failed or one a stopping server cut short,
+keeps no limit until it is resumed. The resume sets the limit from the
+VM's record the same way, once Cloud Hypervisor has answered, which it
 does only when it is done writing a snapshot, and once the files of a
 snapshot that saved nothing are removed: resumed with the limit under
 their page cache, the monitor was killed the same way
 (`TestKVMAResumeAfterASnapshotGivesTheUnitItsMemoryLimitBack`).
-A snapshot is not covered while systemd applies the unit's settings again,
-which writes `MemoryMax` back from its own state: `systemctl daemon-reload`
-does that, and so does a start or stop of another unit in the slice that
-changes the slice's enabled controllers.
 
-Cloud Hypervisor v54.1 can load that memory on demand instead
+Cloud Hypervisor can load that memory on demand instead
 (`memory_restore_mode=ondemand`): it resumes at once and copies each page in
-through `userfaultfd` on its first use. That mode is not used. It takes a
-page that is already in the guest's memory as loaded
+through `userfaultfd` on its first use. That mode is not used. Through v55.0
+it takes a page that is already in the guest's memory as loaded
 (`UFFDIO_COPY` answers `EEXIST`), so a page anything read before the
 `userfaultfd` was registered keeps the zeros of that read instead of its
-saved bytes. On a hosted runner a host process reads each new process's
+saved bytes. Measured with v54.1: on a hosted runner a host process reads each new process's
 memory through `/proc/<pid>/mem`: of 31 restores of one saved 5 GiB VM
 whose memory file was read from disk, 12 came back with 11 to 419 saved
 pages zeroed at the start of the RAM past 4 GiB, and all 7 such VMs that
@@ -766,8 +837,7 @@ what it creates to the checkout's owner, and keeps its staging under
 `/run/aether-guest/data/git/mutagen`. Live sync to a sleeping session wakes
 it and holds it awake while the overlay runs.
 
-While the VM does not run, because the session sleeps saved to disk or
-ended, its Files
+While the VM does not run, because the session sleeps or ended, its Files
 view and diffs come from the last snapshot the server recorded: nothing can
 have changed the checkout since. A Files write or upload to a sleeping
 session wakes it first; one to an ended session, whose VM was removed,

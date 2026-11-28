@@ -74,9 +74,9 @@ INTEGRATION_PKGS = $(filter-out $(INTEGRATION_SKIP),$(shell \
 # Every package, minus TEST_SKIP. Assigned lazily - only `test` reads it.
 TEST_PKGS = $(filter-out $(TEST_SKIP),$(shell go list ./... | sed 's|^$(MODULE)|.|'))
 
-# Race detector for `test`. The SQLite driver is transpiled C, which the
-# detector slows ten to twenty times, so a pull request in CI sets this empty
-# and the merge queue and main keep -race. -parallel 16 lets the tests that
+# Race detector for `test`, which CI runs with it on every event. The SQLite driver is
+# transpiled C, which the detector slows ten to twenty times; set this empty
+# for a quick local pass. -parallel 16 lets the tests that
 # wait on a timer or a socket overlap instead of queueing behind GOMAXPROCS.
 TEST_RACE ?= -race
 
@@ -169,8 +169,8 @@ ANDROID_JNILIBS  := android/app/src/main/jniLibs
 # crashes running Next's TypeScript step, so Next runs on Node like the CI
 # dashboard job: the Bun binary is copied out of its image into the Node one.
 # Their module and build caches live outside the tree, like Gradle's.
-ANDROID_GO_VERSION  := 1.26.10
-ANDROID_GO_IMAGE    := golang:$(ANDROID_GO_VERSION)@sha256:24a707af49702fa44f02785475d02fb752f6982d3e9c0afb7696e1f0204e7ce9
+ANDROID_GO_VERSION  := 1.26.11
+ANDROID_GO_IMAGE    := golang:$(ANDROID_GO_VERSION)@sha256:6e59e17a20f13c102e49d82dffab66d41cffe6c266b225d82794328aea859ab5
 ANDROID_BUN_VERSION := 1.3.14
 ANDROID_BUN_IMAGE   := oven/bun:$(ANDROID_BUN_VERSION)@sha256:e10577f0db68676a7024391c6e5cb4b879ebd17188ab750cf10024a6d700e5c4
 ANDROID_NODE_IMAGE  := node:22@sha256:0e5f906573693feaa1e21057ebdcfdb5bd5021f050b2dc7c9deceb629c7da2a8

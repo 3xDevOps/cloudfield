@@ -124,13 +124,16 @@ func (s *Scheduler) ensureTerminalAdmittedLocked(ctx context.Context, member dom
 		terminal, err = s.ensureTerminalLocked(ctx, member)
 	}
 	if !errors.Is(err, ErrDiskFull) || ctx.Err() != nil {
+		s.countRefusal(ctx, &memoryClaim{op: opStart}, err)
 		return terminal, err
 	}
 	lock := s.terminalLock(member)
 	lock.Unlock()
 	s.reclaimDisk(ctx, member)
 	lock.Lock()
-	return s.ensureTerminalLocked(ctx, member)
+	terminal, err = s.ensureTerminalLocked(ctx, member)
+	s.countRefusal(ctx, &memoryClaim{op: opStart}, err)
+	return terminal, err
 }
 
 func (s *Scheduler) ensureTerminalLocked(ctx context.Context, member domain.MemberID) (*domain.Terminal, error) {
@@ -411,10 +414,16 @@ func (s *Scheduler) DestroyStoppedTerminal(ctx context.Context, member domain.Me
 }
 
 // destroyKeptTerminalLocked destroys the container found by the member's
-// creation key. With onlyStopped, a supervised or running one is left alone.
+// creation key. With onlyStopped, a supervised or running one is left alone;
+// without, the Docker container a VM replaced as the terminal goes too.
 func (s *Scheduler) destroyKeptTerminalLocked(ctx context.Context, member domain.MemberID, onlyStopped bool) (bool, error) {
 	if onlyStopped && s.lookupLiveTerminal(member) != nil {
 		return false, nil
+	}
+	if kept, ok := s.cfg.Runtime.(replacedContainerRemover); ok && !onlyStopped {
+		if _, err := kept.RemoveReplacedContainer(ctx, terminalCreationKey(member), false); err != nil {
+			return false, fmt.Errorf("scheduler: destroy kept terminal: %w", err)
+		}
 	}
 	cid, err := s.cfg.Runtime.FindByCreationKey(ctx, terminalCreationKey(member))
 	if errors.Is(err, runtime.ErrNotFound) {

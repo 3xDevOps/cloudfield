@@ -113,6 +113,46 @@ driven over ACP fails rather than run at the default. An effort you pick later
 from the composer menu becomes the session's recorded effort and survives a reopen
 and a switch to Standard, like the model.
 
+To change either on a running Enhanced session from a shell:
+
+```sh
+cloudfield session set <session-id> --model opus --effort high
+```
+
+Give one flag or both. Each value is one the agent offers, as in the composer
+menu, and is recorded like a pick there. `cloudfield agent models <agent>`
+lists models and `cloudfield agent list --json` each agent's `effort_levels`.
+The command prints what the agent reports afterwards, such as
+`session <session-id> set to model opus, effort high`, which can differ from
+what you typed: Claude Code's adapter takes `Sonnet` as `sonnet`.
+`cloudfield timeline <session-id>` then shows the note
+`set model opus, effort high` with the member who ran it. A value the agent
+refuses fails with its reason:
+
+```text
+aether: rpc error -32603: set the session's model: acphost: session/set_config_option: {"code":-32603,"message":"Internal error","data":{"details":"Invalid value for config option model: xyz"}}
+```
+
+The model is set first and stays changed if the effort then fails: the error
+then ends with `; the session is now set to model <model>`, and the timeline
+note names the model alone. The effort levels can depend on the model, and an
+agent with no option for one is refused:
+
+```text
+aether: rpc error -32602: scheduler: the session's agent offers no such option: effort
+```
+
+A paused session is refused, and the error names
+`cloudfield resume <session-id>`. A Standard session is refused too, because
+its model and effort change only inside the agent's own terminal:
+
+```text
+aether: rpc error -32002: run.option.set: session run-d6ay38tj8j is a Standard session, where the model and effort change only inside the agent's own terminal: run cloudfield attach run-d6ay38tj8j and change them there, or run cloudfield session switch run-d6ay38tj8j --mode enhanced first
+```
+
+The error names `cloudfield session switch` only when the session's agent can
+switch a running session ([Switching a running agent](#switching-a-running-agent)).
+
 The session's sandbox is the same as a Standard session's, with the same image, home,
 retention, Pause and Close. The agent's ACP server runs beside a login shell,
 and the **Terminal** tab is that shell: use it to log the agent in or inspect
@@ -269,10 +309,12 @@ Steering, answering, interrupting and changing options need control of the sessi
 The owner's desktop tab takes it when it first shows Chat and nobody holds
 it. Without control you still get **Send**, and the message waits for the
 controller as in a Standard session ([Messages and
-notes](terminal.md#messages-and-notes)). `cloudfield interrupt <session-id>`
-stops the turn from a shell: it works while nobody holds control or you hold
-it in a tab, and while another member holds it the command fails with their
-name.
+notes](terminal.md#messages-and-notes)). From a shell,
+`cloudfield interrupt <session-id>` stops the turn and
+`cloudfield session set <session-id>` changes the model or effort
+([Launch an Enhanced session](#launch-an-enhanced-session)): they work while
+nobody holds control or you hold it in a tab, and while another member holds
+it they fail with that member's name.
 
 **Attach files** adds files to the composer, at most eight: images up to 8 MiB,
 other files up to 64 MiB. Images go to the agent as image content and other files
@@ -517,6 +559,32 @@ restores the conversation in a fresh adapter as above. Send the failed message
 again. If the agent loses the conversation again within 5 minutes, Cloudfield stops the
 adapter and the session parks with
 `enhanced session failed: the agent lost its conversation again within 5 minutes: ...`.
+
+When a signal kills the agent's process itself, as the kernel does with
+signal 9 when the session runs out of memory and as `pkill node` does,
+Cloudfield starts the agent again and restores the conversation the same way,
+with no **Retry Enhanced**. The **Agent killed** notice names the signal,
+and for signal 9 the session's memory limit when the session ran out of
+memory at that limit in the two minutes before. A kill by the host's own
+out-of-memory killer names no limit. The turn in flight ends with **Turn
+interrupted**, and its commands and background tasks are gone: send the
+message again. An agent killed within 5 minutes of such a restart or of a
+lost conversation is not restarted again, and the session parks with
+`enhanced session ended: the agent's ACP server exited with code <n>; ...;
+it was killed within 5 minutes of its last restart, so Cloudfield did not
+restart it again`. A Background session is not restarted.
+
+Two cases park the session instead. It still records its conversation,
+which **Retry Enhanced** restores when the agent can:
+
+- The host's available memory is under the floor every launch keeps free
+  ([failure-handling.md](failure-handling.md#recover-from-memory-pressure)):
+  `...; the host has <n> GiB of memory available, under the <n> GiB every
+  launch keeps free, so Cloudfield did not restart it`.
+- Claude Code cannot restore the conversation in the restarted agent:
+  `enhanced session failed: open the agent conversation: restore
+  conversation <id>: ...`. Other agents start a new conversation, with
+  **Started a new agent conversation**.
 
 If the agent refuses a turn with `Authentication required`, Cloudfield shows
 **Sign-in refused**, or **Agent signed out** when the login file cannot sign

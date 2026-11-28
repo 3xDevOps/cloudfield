@@ -115,7 +115,8 @@ const (
 	// PromptRun followed by a shell command on the same line runs it in
 	// the agent's container, as an agent's tool call would, replies with
 	// its output and ends the turn. Lines after it, such as the run's
-	// instructions, are ignored.
+	// instructions, are ignored. With CLAUDE_CODE_SHELL_PREFIX set the
+	// command runs through that program, as Claude Code's Bash tool does.
 	PromptRun = "run: "
 )
 
@@ -429,10 +430,25 @@ func (a *Agent) setOption(id string, value any) []map[string]any {
 		a.options = r.ConfigOptions
 	}
 	for _, option := range a.options {
-		if option["id"] == id {
-			option["currentValue"] = value
-			return a.options
+		if option["id"] != id {
+			continue
 		}
+		// Claude Code's adapter takes a model under another name and every
+		// other option by its exact value: this one takes a model it offers
+		// in any letter case.
+		var choices []any
+		if option["category"] == "model" {
+			choices, _ = option["options"].([]any)
+		}
+		for _, choice := range choices {
+			fields, _ := choice.(map[string]any)
+			offered, _ := fields["value"].(string)
+			if sent, isString := value.(string); isString && strings.EqualFold(offered, sent) {
+				value = offered
+			}
+		}
+		option["currentValue"] = value
+		return a.options
 	}
 	a.options = append(a.options, map[string]any{"id": id, "currentValue": value})
 	return a.options
@@ -584,7 +600,11 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 	}
 	if command, ok := strings.CutPrefix(text, PromptRun); ok {
 		command, _, _ = strings.Cut(command, "\n")
-		out, err := exec.CommandContext(ctx, "sh", "-c", command).CombinedOutput()
+		argv := []string{"sh", "-c", command}
+		if prefix := os.Getenv("CLAUDE_CODE_SHELL_PREFIX"); prefix != "" {
+			argv = []string{prefix, command}
+		}
+		out, err := exec.CommandContext(ctx, argv[0], argv[1:]...).CombinedOutput()
 		if err != nil {
 			out = append(out, []byte("\n"+err.Error())...)
 		}

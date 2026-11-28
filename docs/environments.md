@@ -113,7 +113,9 @@ pushed to a registry.
   records a previous image: the saved image your environment was created
   from, or, when it runs the standard image, the image new sessions started
   from until then. Cloudfield keeps that one on the server and removes older
-  ones. To fix a bad save, repair it and save again, or reset.
+  ones, and any saved image left in Docker without a tag. One a container
+  still uses is removed by the hourly cleanup after that container is gone.
+  To fix a bad save, repair it and save again, or reset.
 - Every save is checked before it becomes your saved image
   ([Saved image checks](#saved-image-checks)).
 - Saving needs a running terminal. If it is stopped, `cloudfield env save` fails
@@ -396,8 +398,11 @@ What changes:
 - `/tmp` is on the session's data disk. `/aether-cache` is a copy-on-write
   layer over the member's newest caches, made when the session is created
   and at each start after a stop, so sessions share those caches' blocks and
-  each holds only what it wrote. A session's caches become the member's
-  newest when its VM stops for good: it is stopped, or deleted while stopped
+  each holds only what it wrote. The layer holds at most 32 GiB, and the VM
+  deletes the least recently used Go build cache files while it is more
+  than half full ([environment-home.md](environment-home.md#tool-caches)). A
+  session's caches become the member's newest when its VM stops for good:
+  it is stopped, or deleted while stopped
   or saved. A VM that holds its session's checkout stays up for up to 10
   minutes after a stop, so its caches go back when it powers off, and a
   reopen before then keeps them on the session. The server writes the
@@ -499,14 +504,19 @@ What changes:
   still running in Docker and leaves it there, so its unsaved changes come
   back if you set `session-runtime` back to `docker`; the next open creates
   the VM from the saved image. Save first to keep unsaved changes in the VM.
+  The container stays until its member resets their environment or is
+  removed, or until disk space runs low: it is the last thing
+  [disk reclaim](failure-handling.md#recover-from-disk-pressure) removes that
+  anyone loses. The image it was created from can go only after it.
   A terminal VM the host cannot start, as when its VM monitor fails, keeps
   its disk for the next open; one whose root disk no longer mounts is
   replaced, as a container that fails to start is.
 - The assistant runs in `aether-vm-assistant-<member id>.service`, its
   install step in `aether-vm-assistant-install-<member id>.service` and the
   agent updater in `aether-vm-harness-update-<member id>-<agent>.service`,
-  each from a fresh root disk. The server stops their containers still
-  running in Docker when it starts with `vm`, as it does the terminal's.
+  each from a fresh root disk. The server removes their containers left in
+  Docker when it starts with `vm`: unlike the terminal's they hold nothing,
+  and with `docker` each is removed before the next is created.
 - **Save environment** freezes the terminal's root filesystem while it
   copies the root disk, which holds only the changes since the image (well
   under a second on a host whose filesystem can share blocks, such as XFS or
@@ -532,8 +542,7 @@ What changes:
   until it next starts from its disk; every such cold start also takes the
   current browser image, so a VM running across an upgrade keeps its older
   browser until then.
-- An idle session's VM is paused in memory, and saved to disk when the
-  host needs that memory or after an hour, with every process
+- An idle session's VM is saved to disk with every process
   ([Sessions in VMs](failure-handling.md#sessions-in-vms)), and closing a
   session stops its VM, which keeps its disks except the cache disk
   ([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session)). Closing a

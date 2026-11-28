@@ -207,6 +207,19 @@ func (s *Scheduler) takeSpare(member domain.MemberID) *spare {
 	return sp
 }
 
+// savedWaits reports whether a session the memory guard saved while it
+// worked waits for memory to wake: a spare never holds what it needs.
+func (s *Scheduler) savedWaits() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range s.runs {
+		if e.asleepSaved && !e.retained && e.waking == nil && e.memorySaved > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // goRemoveSpare destroys a spare its member no longer holds, and closes the
 // returned channel once it is gone.
 func (s *Scheduler) goRemoveSpare(sp *spare) <-chan struct{} {
