@@ -270,6 +270,16 @@ above, and after them every cache, image and scratch directory nobody uses:
    `--checkout-ttl` is negative.
 4. Other members' stopped environments. Anything they installed and
    did not save with `cloudfield env save` is lost; their homes are kept.
+5. With `session-runtime vm`, the environment containers the server stopped
+   in Docker when it started with `vm` ([Sessions in virtual
+   machines](environments.md#sessions-in-virtual-machines)), one member's at
+   a time; one that is still running is kept. What the member installed in
+   it and did not save is lost; it would have come back only with
+   `session-runtime` set back to `docker`. The server logs `vm runtime:
+   removed a terminal container a VM replaced` for each. The image a
+   container was created from, unless it is still the member's saved or
+   previous image, goes in the next image cleanup: the one that ends this
+   pass if space is still short, otherwise the hourly one.
 
 If that is not enough, the launch is refused:
 
