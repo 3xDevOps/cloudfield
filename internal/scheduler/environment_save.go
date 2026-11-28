@@ -220,14 +220,27 @@ func (s *Scheduler) removeObsoleteMemberImages(ctx context.Context, member domai
 	if err != nil {
 		return err
 	}
+	// A saved image that lost its tag still carries its terminal's creation key.
+	untagged, err := s.cfg.Runtime.ListUntaggedImages(ctx, terminalCreationKey(member))
+	if err != nil {
+		return err
+	}
 	var failures []error
+	// Docker refuses to remove an image a container uses. That is no
+	// failure: the sweep after that container is gone removes the image.
+	remove := func(image string) {
+		if err := s.cfg.Runtime.RemoveImage(ctx, image); err != nil && !cerrdefs.IsConflict(err) {
+			failures = append(failures, err)
+		}
+	}
 	for _, tag := range append(tags, pending...) {
 		if refs[tag] || !strings.HasPrefix(tag, repo+":") && !strings.HasPrefix(tag, pendingImageRepo(member)+":") {
 			continue
 		}
-		if err := s.cfg.Runtime.RemoveImage(ctx, tag); err != nil {
-			failures = append(failures, err)
-		}
+		remove(tag)
+	}
+	for _, id := range untagged {
+		remove(id)
 	}
 	return errors.Join(failures...)
 }
