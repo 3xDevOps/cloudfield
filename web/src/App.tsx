@@ -14,6 +14,7 @@ import { ServerTooOldBanner } from '@/components/server-too-old-banner'
 import { UpdateGate } from '@/components/update-gate'
 import { useKeyboardInset } from '@/lib/keyboard-inset'
 import { bindRouteToUrl, handedLink, onHandedLink, onHandedLinkForgotten } from '@/lib/url-state'
+import { scriptReloadKey } from '@/app/script-load-script'
 import { useStore } from '@/store'
 import { connect } from '@/store/sync'
 import { serverTooOld } from '@/store/updates'
@@ -91,9 +92,12 @@ export function App() {
     }
   }, [])
 
-  // The inline script in the document head put it up for a script the
-  // framework then fetched again and got.
-  useEffect(() => document.querySelector('[data-script-error]')?.remove(), [])
+  // The script-load script reloads a page once and no more until one starts;
+  // its notice may be up for a script the framework then fetched again and got.
+  useEffect(() => {
+    sessionStorage.removeItem(scriptReloadKey)
+    document.querySelector('[data-script-error]')?.remove()
+  }, [])
 
   useEffect(() => connect(useStore), [attempt, epoch])
   // Edge serves script from a loopback port another app can take over later.

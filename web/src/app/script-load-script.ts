@@ -1,15 +1,25 @@
 /**
- * The first thing in the head of the built `index.html` (`head-script.ts` puts it there,
- * ahead of the stylesheet and scripts Next writes before a layout's own head).
- * A browser cancels a request in flight when the device changes network, and
- * a script written in the page that does not load leaves the splash up for
- * ever. This names the script and offers Reload; nothing reloads on its own,
- * for the reason `lazy-chunk.tsx` does not. `App` removes the notice when it
- * mounts: the framework fetches a script it asked for itself a second time.
+ * The first thing in the head of the built `index.html` (`head-script.ts`
+ * moves it there, ahead of the stylesheet and scripts Next writes before a
+ * layout's own head). A browser cancels a request in flight when the device
+ * changes network, and a script written in the page that does not load
+ * leaves the splash up for ever. The page reloads itself once; `App` clears
+ * the mark when it mounts, so a second failure in a row is named with a
+ * Reload button and nothing loads a third time. The notice names the latest
+ * failure, and `App` removes it: the framework fetches a script it asked for
+ * itself a second time.
  */
+export const scriptReloadKey = 'aether.script-reload'
+
 export const scriptLoadScript = `(() => {
+  let reloading = false
   const show = (path) => {
-    if (document.querySelector('[data-app], [data-script-error]')) return
+    if (document.querySelector('[data-app]')) return
+    const shown = document.querySelector('[data-script-error] code')
+    if (shown) {
+      shown.textContent = path
+      return
+    }
     const box = document.createElement('div')
     box.dataset.scriptError = ''
     box.setAttribute('role', 'alert')
@@ -33,7 +43,16 @@ export const scriptLoadScript = `(() => {
     if (!(event.target instanceof HTMLScriptElement)) return
     const url = new URL(event.target.src, location.href)
     if (url.origin !== location.origin || !url.pathname.startsWith('/_next/static/')) return
-    if (document.body) show(url.pathname)
+    if (reloading || document.querySelector('[data-app]')) return
+    let tried = true
+    try {
+      tried = sessionStorage.getItem('${scriptReloadKey}') !== null
+      sessionStorage.setItem('${scriptReloadKey}', '1')
+    } catch {}
+    if (!tried) {
+      reloading = true
+      location.reload()
+    } else if (document.body) show(url.pathname)
     else addEventListener('DOMContentLoaded', () => show(url.pathname), { once: true })
   }, true)
 })()`
