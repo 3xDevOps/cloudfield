@@ -250,7 +250,6 @@ func (s *sleepWake) wake(cold bool) time.Duration {
 	if cold {
 		dropCache(t, filepath.Join(e.path(s.key, snapshotDir), memoryFile))
 	}
-	logged := e.monitorLogSize(s.key)
 	reader := readEarly(e, s.key)
 	start := time.Now()
 	err := e.restore(t.Context(), s.key)
@@ -269,9 +268,10 @@ func (s *sleepWake) wake(cold bool) time.Duration {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Each launch starts the monitor's log again.
 	for _, phrase := range []string{"falling back to copy", "restore source not cloned", "snapshots will write all guest memory"} {
-		if bytes.Contains(log[logged:], []byte(phrase)) {
-			t.Fatalf("the monitor logged %q:\n%s", phrase, log[logged:])
+		if bytes.Contains(log, []byte(phrase)) {
+			t.Fatalf("the monitor logged %q:\n%s", phrase, log)
 		}
 	}
 	return took

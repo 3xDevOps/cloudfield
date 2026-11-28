@@ -524,7 +524,6 @@ func (e *engine) loadSaved(ctx context.Context, rec *record) error {
 		}
 	}
 	runtime.Step(ctx, "network")
-	logged := e.monitorLogSize(key)
 	if err = e.launch(ctx, rec, l); err != nil {
 		return err
 	}
@@ -543,7 +542,8 @@ func (e *engine) loadSaved(ctx context.Context, rec *record) error {
 		e.kill(context.WithoutCancel(ctx), key)
 		return err
 	}
-	e.warnLogged(key, logged, "snapshots will write all guest memory")
+	// Each launch starts the monitor's log again.
+	e.warnLogged(key, 0, "snapshots will write all guest memory")
 	return nil
 }
 

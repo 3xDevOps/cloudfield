@@ -66,7 +66,7 @@ func TestKVMAResumeAfterASnapshotGivesTheUnitItsMemoryLimitBack(t *testing.T) {
 		data, _ := os.ReadFile(filepath.Join(filepath.Dir(e.memoryMaxFile(key)), "memory.current"))
 		return strings.TrimSpace(string(data))
 	}
-	dir := e.path(key, snapshotDir)
+	dir := e.path(key, nextSnapshotDir)
 	for round := range 5 {
 		if err = e.pause(t.Context(), key); err != nil {
 			t.Fatal(err)
