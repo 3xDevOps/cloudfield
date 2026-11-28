@@ -43,16 +43,23 @@ kernel:
 # tests run: the helper's unit tests reap every child of the test binary,
 # the VM monitor's too. KVM_RUN replaces the -run pattern. The server and
 # the disks go in a new private directory: root starts that server, so no
-# other user may be able to replace it.
+# other user may be able to replace it. That directory is a new XFS with
+# reflink, which session VMs need of the data directory, in a sparse file of
+# KVM_DISK beside it, so the tests run the same on a host whose own
+# filesystem is another.
+KVM_DISK    ?= 48G
+KVM_TIMEOUT ?= 40m
+
 test-kvm:
 	@[ "$$(id -u)" = 0 ] && [ -c /dev/kvm ] || { echo 'make test-kvm: run it as root on a host with /dev/kvm' >&2; exit 1; }
-	@for tool in cloud-hypervisor qemu-img mkfs.ext4 /usr/libexec/virtiofsd; do \
+	@for tool in cloud-hypervisor qemu-img mkfs.ext4 mkfs.xfs filefrag /usr/libexec/virtiofsd; do \
 		command -v $$tool >/dev/null || { echo "make test-kvm: $$tool not found" >&2; exit 1; }; done
 	@[ -s '$(KVM_KERNEL)' ] || { echo 'make test-kvm: no kernel at $(KVM_KERNEL); run make kernel or set KVM_KERNEL' >&2; exit 1; }
-	dir=$$(mktemp -d "$${TMPDIR:-/tmp}/aether-kvm.XXXXXX") && trap 'rm -rf "$$dir"' EXIT && \
+	dir=$$(mktemp -d "$${TMPDIR:-/tmp}/aether-kvm.XXXXXX") && trap 'umount -l "$$dir"; rm -rf "$$dir" "$$dir.xfs"' EXIT && \
+		truncate -s $(KVM_DISK) "$$dir.xfs" && mkfs.xfs -q -m reflink=1 "$$dir.xfs" && mount -o loop "$$dir.xfs" "$$dir" && \
 		mkdir "$$dir/engine" && CGO_ENABLED=0 go build -o "$$dir/aether-server" ./cmd/aether-server && \
 		CGO_ENABLED=0 TMPDIR="$$dir" \
 		AETHER_TEST_KERNEL='$(KVM_KERNEL)' AETHER_TEST_IMAGE='$(KVM_IMAGE)' \
 		AETHER_VM_TEST_KERNEL='$(KVM_KERNEL)' AETHER_VM_TEST_DIR="$$dir/engine" \
 		AETHER_VM_TEST_SERVER="$$dir/aether-server" \
-		go test -count=1 -p 1 -timeout=40m -tags kvm -run '$(or $(KVM_RUN),^TestKVM)' $(KVM_PKGS)
+		go test -count=1 -p 1 -timeout=$(KVM_TIMEOUT) -tags kvm -run '$(or $(KVM_RUN),^TestKVM)' $(KVM_PKGS)

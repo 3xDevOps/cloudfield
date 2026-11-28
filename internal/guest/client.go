@@ -338,15 +338,26 @@ func (c *Client) SyncClock(ctx context.Context, now time.Time) error {
 	return nil
 }
 
+// FreeFrames is the guest's list of the page frames its kernel holds free:
+// one bit per frame, from frame 0 to the end of the last range of RAM,
+// lowest bit first. Error is why the guest made no list. Both are empty
+// from a helper older than the list, and when none was asked for.
+type FreeFrames struct {
+	Bits  []byte
+	Error string
+}
+
 // Sync writes the guest's dirty data to the VM's disks and hands its page
-// cache back to the host, before a save.
-func (c *Client) Sync(ctx context.Context) error {
-	if _, err := retry(ctx, func() (*guestpb.SyncReply, error) {
-		return c.api.Sync(ctx, &guestpb.SyncRequest{})
-	}); err != nil {
-		return fmt.Errorf("guest: sync: %w", err)
+// cache back to the host, before a save. With frames set it also asks for
+// the guest's free page frames, which no Sync fails for.
+func (c *Client) Sync(ctx context.Context, frames bool) (FreeFrames, error) {
+	r, err := retry(ctx, func() (*guestpb.SyncReply, error) {
+		return c.api.Sync(ctx, &guestpb.SyncRequest{ReportFreeFrames: frames})
+	})
+	if err != nil {
+		return FreeFrames{}, fmt.Errorf("guest: sync: %w", err)
 	}
-	return nil
+	return FreeFrames{Bits: r.GetFreeFrames(), Error: r.GetFreeFramesError()}, nil
 }
 
 // CacheUse is what the guest counts free on its cache volume.

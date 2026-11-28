@@ -3,7 +3,10 @@ name: VM tests
 # make test-kvm on a hosted x86-64 runner, which exposes /dev/kvm through
 # nested virtualization. ci-suite.yml calls it in the merge queue for a
 # change that can affect the VM tests and in every nightly run;
-# `gh workflow run kvm.yml --ref <branch>` runs it for any branch. The guest
+# `gh workflow run kvm.yml --ref <branch>` runs it for any branch, and with
+# `-f long_chain=300` the long sleep and wake chain in place of the suite,
+# once on a 2 GiB and once on an 8 GiB VM, and with `-f older_ref=<commit>`
+# the test that has that older release wake what this tree saved. The guest
 # kernel takes up to six minutes to build, so it builds only when its
 # inputs change: the cache is keyed by their hash and written on main. It
 # saves no compiler cache for its static builds: the repository's Actions
@@ -11,15 +14,26 @@ name: VM tests
 on:
   workflow_call:
   workflow_dispatch:
+    inputs:
+      long_chain:
+        description: Cycles of TestKVMSleepWakeLongChain to run in place of the suite (110 or more)
+        default: ""
+      older_ref:
+        description: A commit of the release before this one, to wake this tree's saves with in place of the suite
+        default: ""
 
 permissions:
   contents: read
 
 jobs:
   kvm:
-    name: make test-kvm
+    name: ${{ inputs.long_chain && format('long chain, {0} MiB', matrix.mib) || 'make test-kvm' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: ${{ inputs.long_chain && 350 || 45 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        mib: ${{ fromJSON(inputs.long_chain && '[2048, 8192]' || '[0]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,13 +64,43 @@ jobs:
           path: dist/aether-vmlinux-x86_64
           key: ${{ steps.kernel.outputs.key }}
       # The install a server runs, so the job uses the Cloud Hypervisor pin
-      # and the tool list servers get.
+      # and the tool list servers get. It refuses the runner's own ext4 and
+      # accepts a data directory on XFS with reflink.
       - name: Install what session VMs need (aether-server vm install)
         run: |
+          sudo apt-get install -y -qq xfsprogs >/dev/null
           CGO_ENABLED=0 go build -o "$RUNNER_TEMP/aether-server" ./cmd/aether-server
-          sudo "$RUNNER_TEMP/aether-server" vm install --vm-kernel "$PWD/dist/aether-vmlinux-x86_64"
+          if sudo "$RUNNER_TEMP/aether-server" vm install --vm-kernel "$PWD/dist/aether-vmlinux-x86_64" --data-dir "$RUNNER_TEMP/ext4-data"; then
+            echo "vm install accepted a data directory on $(stat --file-system --format=%T "$RUNNER_TEMP")" >&2
+            exit 1
+          fi
+          truncate -s 1G "$RUNNER_TEMP/data.xfs"
+          mkfs.xfs -q -m reflink=1 "$RUNNER_TEMP/data.xfs"
+          mkdir "$RUNNER_TEMP/data"
+          sudo mount -o loop "$RUNNER_TEMP/data.xfs" "$RUNNER_TEMP/data"
+          sudo "$RUNNER_TEMP/aether-server" vm install --vm-kernel "$PWD/dist/aether-vmlinux-x86_64" --data-dir "$RUNNER_TEMP/data"
+      # The release before the pin, for the test that wakes a VM it saved.
+      - name: Fetch Cloud Hypervisor v54.1
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/cloud-hypervisor-v54.1" https://github.com/cloud-hypervisor/cloud-hypervisor/releases/download/v54.1/cloud-hypervisor-static
+          echo "f9ffb9646783233d1f0fb09e77db1fca66499d1041e63bc011b90683c0d49933  $RUNNER_TEMP/cloud-hypervisor-v54.1" | sha256sum -c
       - name: VM tests (real Cloud Hypervisor VMs)
         env:
           GOFLAGS: -v
-        # The runner is thrown away, so a test may reload its systemd.
-        run: sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" AETHER_VM_TEST_DAEMON_RELOAD=1 make test-kvm
+          LONG_CHAIN: ${{ inputs.long_chain }}
+          LONG_CHAIN_MIB: ${{ matrix.mib }}
+          OLDER_REF: ${{ inputs.older_ref }}
+        # The runner is thrown away, so a test may reload its systemd and
+        # swap its hypervisor. make test-kvm puts the VMs on a new XFS in a
+        # file under TMPDIR; /mnt is the runner's larger disk.
+        run: |
+          set -- "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" TMPDIR=/mnt AETHER_VM_TEST_DAEMON_RELOAD=1 "AETHER_VM_TEST_OLD_HYPERVISOR=$RUNNER_TEMP/cloud-hypervisor-v54.1"
+          if [ -n "$LONG_CHAIN" ]; then
+            set -- "$@" "AETHER_VM_TEST_LONG_CHAIN=$LONG_CHAIN" "AETHER_VM_TEST_LONG_CHAIN_MIB=$LONG_CHAIN_MIB" KVM_RUN='^TestKVMSleepWakeLongChain$' KVM_TIMEOUT=340m
+          fi
+          if [ -n "$OLDER_REF" ]; then
+            git fetch --depth 1 origin "$OLDER_REF"
+            git worktree add "$RUNNER_TEMP/older" FETCH_HEAD
+            set -- "$@" "AETHER_VM_TEST_OLDER_TREE=$RUNNER_TEMP/older" KVM_RUN='^TestKVMAnOlderReleaseWakesWhatThisOneSaved$'
+          fi
+          sudo env "$@" make test-kvm
