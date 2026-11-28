@@ -51,7 +51,7 @@ func kvmEnhancedSession(t *testing.T) (*testEnv, *domain.Run, runtime.ID) {
 	}
 	vms, err := vm.New(vm.Config{
 		Docker: docker, DataDir: dir, Images: images,
-		Monitor: []string{server, vm.MonitorCommand}, Helper: server, ProgramUnit: memberhome.ProgramUnit,
+		Monitor: []string{server, vm.MonitorCommand}, Helper: server, ProgramUnit: memberhome.ProgramUnit, MinFreeDisk: -1,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -260,6 +260,27 @@ mounted. It is package `internal/guest/home`, API
   databases are kept apart.
 - A VM can hold at most 128 requests in flight, each no larger than one
   1 MiB write, and the unit's `MemoryMax` bounds the rest.
+- While the data filesystem is below the server's disk reserve, the service
+  lets no file take new space: a write that appends, or reaches past a
+  file's end or into a hole, and a truncate to a larger size fail with
+  `ENOSPC`
+  ([failure-handling.md](failure-handling.md#recover-from-disk-pressure)).
+  The exception is a file the VM truncated to a smaller size since the
+  filesystem fell below: it can reach as many bytes as it held on disk
+  before the first such truncate. That bound is each file's own and is set
+  once, so truncating and rewriting never holds more than the files did.
+  A write is checked against the file's size before it, so a client that
+  sends several appends to one such file at once, which the guest kernel
+  does not, can pass the bound once.
+  `statfs` of a share on the data filesystem reports as available only the
+  blocks above the reserve. A share on another filesystem reports its own
+  available blocks, and its writes are refused all the same. The monitor
+  reads the free space through its VM directory at most once a second. While a reading fails, those writes fail
+  with its error, which the VM's `monitor.log` shows. The monitor gets
+  `--min-free-disk` as `min_free_disk` in `launch.json` each time it starts,
+  so a VM running since before a server update or a change of the option
+  keeps what its monitor started with until it next boots or wakes from a
+  save. The guest has no `fallocate` on these mounts.
 
 ## Agent programs
 
