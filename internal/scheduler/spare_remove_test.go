@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -128,6 +129,35 @@ func TestAClaimThatStopsAfterItsBranchWasMadeRemovesTheSpare(t *testing.T) {
 	}
 	if renames := slices.DeleteFunc(rt.execRuns(), func(c fakeExecCall) bool { return c.argv[0] != "git" }); len(renames) != 0 {
 		t.Fatalf("the VM's checkout was renamed by %+v before the row was claimed", renames)
+	}
+}
+
+// The checkout in the VM is renamed once the row is claimed. A VM that
+// cannot rename it fails that session, as anything after the claim does:
+// the task never reaches an agent on the name the spare was made with.
+func TestAClaimWhoseCheckoutCannotBeRenamedFailsTheSession(t *testing.T) {
+	t.Parallel()
+	e, rt := newSpareEnv(t)
+	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+	spare := e.waitSpare(t)
+	agent := &rt.all()[len(rt.all())-1].wire
+	rt.mu.Lock()
+	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
+		if argv[0] == "git" {
+			return 128, "", nil
+		}
+		return 0, "", nil
+	}
+	rt.mu.Unlock()
+	_, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong again", "claude", domain.LaunchACP, domain.LaunchOptions{})
+	if err == nil || !strings.Contains(err.Error(), "session "+string(spare)+" failed") || !strings.Contains(err.Error(), "git branch -m exited 128") {
+		t.Fatalf("the launch = %v, want the claimed session's failure to rename its checkout", err)
+	}
+	if row := e.waitTerminal(t, spare); row.Task != "say pong again" || row.Spare {
+		t.Fatalf("the failed session = %+v, want the launch's own", row)
+	}
+	if prompts := agent.prompts(t); len(prompts) != 0 {
+		t.Fatalf("the agent was prompted %v on a checkout that kept the spare's branch name", prompts)
 	}
 }
 
