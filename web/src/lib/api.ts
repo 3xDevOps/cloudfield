@@ -8,6 +8,7 @@ import type {
   AgentModelsResult,
   AgentRemoveResult,
   AgentInfo,
+  AgentLogin,
   LinearIssue,
   LinearStatus,
   LinearTeam,
@@ -114,6 +115,7 @@ import type {
   FilesTreeResult,
   Permission,
   CloseOutcome,
+  LaunchWaiting,
   Run,
   RunCloseCheck,
   RunPatch,
@@ -126,6 +128,7 @@ import type {
   ServerUpdateResult,
   ServerUpdateStatus,
   RunLimits,
+  ServerCapacity,
   ServerRunLimits,
   SysboxStatus,
   ServerUpdateWhen,
@@ -507,6 +510,31 @@ export function browserStreamURL(params: DevBrowserStreamRequest): string {
 }
 
 
+/** What `run.launch` takes. */
+export interface RunLaunchParams {
+  /** A linear.app issue URL; the server links the run to it. */
+  linear_issue_url?: string
+  workspace_id: string
+  task?: string
+  harness: string
+  mode?: string
+  model?: string
+  effort?: string
+  permission?: Permission
+  account_member_id?: string
+  /** One of the caller's own logins, `default` or `lgn-…`; absent lets the server choose. */
+  login?: string
+  fallback_account_member_ids?: string[]
+  no_fallback?: boolean
+  extra_workspace_ids?: string[]
+  /** The run's own child-run setting; absent follows the owner's. */
+  children?: 'on' | 'off'
+  /** Overrides the server's run limits for this run. */
+  limits?: RunLimits
+  /** The same launch sent again under the same key is that launch, not a second. */
+  idempotency_key?: string
+}
+
 export const api = {
   serverInfo: () => call<ServerInfo>('server.info'),
   serverEdge: () => call<ServerEdge>('server.edge'),
@@ -515,7 +543,8 @@ export const api = {
     call<{ text: string }>('dictation.transcribe', { audio_base64: audioBase64, hints }, signal),
   memberList: () => call<MemberList>('member.list'),
   accountList: () => call<AccountAccess>('account.list'),
-  accountUsage: (params: { account_member_id?: string; refresh?: boolean } = {}) =>
+  /** `login` reads one of the caller's own logins; empty is the default login. */
+  accountUsage: (params: { account_member_id?: string; login?: string; refresh?: boolean } = {}) =>
     call<UsageResult>('account.usage', params),
   insightsGet: (params: InsightsParams) => call<InsightsResult>('insights.get', params),
   systemStats: (params: SystemStatsParams, signal?: AbortSignal) => call<SystemStatsResult>('system.stats', params, signal),
@@ -541,25 +570,14 @@ export const api = {
     call<{ run: Run }>('run.get', { run_id: runID }).then((r) => r.run),
   runWithPullRequests: (runID: string) =>
     call<{ run: Run; pull_requests?: RecordedPullRequest[] }>('run.get', { run_id: runID }),
-  runLaunch: (params: {
-    /** A linear.app issue URL; the server links the run to it. */
-    linear_issue_url?: string
-    workspace_id: string
-    task?: string
-    harness: string
-    mode?: string
-    model?: string
-    effort?: string
-    permission?: Permission
-    account_member_id?: string
-    fallback_account_member_ids?: string[]
-    no_fallback?: boolean
-    extra_workspace_ids?: string[]
-    /** The run's own child-run setting; absent follows the owner's. */
-    children?: 'on' | 'off'
-    /** Overrides the server's run limits for this run. */
-    limits?: RunLimits
-  }) => call<{ run: Run }>('run.launch', params).then((r) => r.run),
+  runLaunch: (params: RunLaunchParams) => call<{ run: Run }>('run.launch', params).then((r) => r.run),
+  /** `runLaunch` on a server with the `launch-wait` feature: a launch it has
+   * no room for is kept, and the answer is `waiting` instead of `run`. */
+  runLaunchOrWait: (params: RunLaunchParams) =>
+    call<{ run?: Run; waiting?: LaunchWaiting }>('run.launch', { ...params, wait: true }),
+  launchWaitingList: (id?: string, signal?: AbortSignal) =>
+    call<{ waiting: LaunchWaiting[] }>('launch.waiting.list', id ? { id } : {}, signal).then((r) => r.waiting),
+  launchWaitingCancel: (id: string) => call<LaunchWaiting>('launch.waiting.cancel', { id }),
   linearStatus: () => call<LinearStatus>('linear.status'),
   linearConnect: (apiKey: string) => call<LinearStatus>('linear.connect', { api_key: apiKey }),
   linearDisconnect: () => call<unknown>('linear.disconnect'),
@@ -815,6 +833,9 @@ export const api = {
    * next idle moment, or to cancel the pending one. */
   serverUpdate: (when: ServerUpdateWhen) =>
     call<ServerUpdateResult>('server.update', { when }),
+  /** What the server measures before it starts or wakes a session, its
+   * session VMs and what it did for want of memory or disk. */
+  serverCapacity: (signal?: AbortSignal) => call<ServerCapacity>('server.capacity', undefined, signal),
   /** Reads the server-wide run limits; with a field set, an admin changes
    * them. Zero clears a field. */
   serverRunLimits: (params: { cpus?: number; memory_bytes?: number; pids?: number } = {}) =>
@@ -1004,6 +1025,21 @@ export const api = {
     call<{ agents: AgentInfo[] }>('agent.list', {
       ...(accountMemberID ? { account_member_id: accountMemberID } : {}),
     }).then((r) => r.agents),
+  agentLoginList: (agent: string) =>
+    call<{ agent: string; logins: AgentLogin[] }>('agent.login.list', { agent }).then((r) => r.logins),
+  /** Reserves the sign-in that agentLoginSocket then runs. */
+  agentLoginAdd: (agent: string, name: string) => call<{ login_id: string }>('agent.login.add', { agent, name }),
+  /** Waits for the sign-in to end: the new login, or the reason it was not added. */
+  agentLoginResult: (agent: string, loginID: string, signal?: AbortSignal) => call<AgentLogin>('agent.login.result', { agent, login_id: loginID }, signal),
+  agentLoginRename: (agent: string, loginID: string, name: string) => call<unknown>('agent.login.rename', { agent, login_id: loginID, name }),
+  agentLoginRemove: (agent: string, loginID: string) => call<unknown>('agent.login.remove', { agent, login_id: loginID }),
+  /** Names every login once, `default` included, first to last. */
+  agentLoginOrder: (agent: string, loginIDs: string[]) => call<unknown>('agent.login.order', { agent, login_ids: loginIDs }),
+  agentLoginAutomatic: (agent: string, loginID: string, automatic: boolean) =>
+    call<unknown>('agent.login.automatic', { agent, login_id: loginID, automatic }),
+  /** Off moves teammates' sessions off the login. */
+  agentLoginShare: (agent: string, loginID: string, shared: boolean) =>
+    call<unknown>('agent.login.share', { agent, login_id: loginID, shared }),
   agentModels: (name: string, accountMemberID?: string, refresh?: boolean) =>
     call<AgentModelsResult>('agent.models', {
       name,
@@ -1170,6 +1206,8 @@ export const api = {
     socketURL(`/ws/terminal?tab=${encodeURIComponent(tab)}`),
   assistantLoginSocket: (agent: string) =>
     socketURL(`/ws/terminal?assistant_login=${encodeURIComponent(agent)}`),
+  agentLoginSocket: (loginID: string) =>
+    socketURL(`/ws/terminal?agent_login=${encodeURIComponent(loginID)}`),
   eventsSocket: () => socketURL('/ws/events'),
   attachSocket: (runID: string) =>
     socketURL(`/ws/attach/${encodeURIComponent(runID)}`),

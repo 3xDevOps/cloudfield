@@ -365,13 +365,13 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 		}
 		if entry != nil {
 			if pendingDestroy {
-				if err := s.Kill(ctx, run, actor); err != nil {
+				if err := s.deleteUncaptured(entry, s.Kill(ctx, run, actor)); err != nil {
 					return "", err
 				}
 				continue
 			}
 			if retained {
-				if err := s.expireRetained(ctx, entry); err != nil {
+				if err := s.deleteUncaptured(entry, s.expireRetained(ctx, entry)); err != nil {
 					return "", err
 				}
 				continue
@@ -410,7 +410,7 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 			continue
 		}
 		if retainedEntry != nil {
-			if err := s.expireRetained(ctx, retainedEntry); err != nil {
+			if err := s.deleteUncaptured(retainedEntry, s.expireRetained(ctx, retainedEntry)); err != nil {
 				return "", err
 			}
 			continue
@@ -665,6 +665,10 @@ func (s *Scheduler) Cause(run domain.RunID, activity domain.RunActivity) events.
 	return ""
 }
 
+// ErrMoving refuses a message to a session moving to another account or
+// login.
+var ErrMoving = errors.New("scheduler: the session is moving")
+
 // Inject delivers a steering message to the live run's agent through its
 // driver; the tui driver ends it with the harness's submit sequence so the
 // text reaches the agent's conversation rather than sitting in its input box.
@@ -674,6 +678,12 @@ func (s *Scheduler) Inject(ctx context.Context, run domain.RunID, actor domain.M
 	if entry != nil && entry.switching != "" {
 		s.mu.Unlock()
 		return "", fmt.Errorf("%w: %w; send the message when it finishes", ptyhost.ErrNoSession, ErrSwitching)
+	}
+	// The agent a move replaces would take the message, and the move would
+	// stop it mid-turn.
+	if entry != nil && entry.moving {
+		s.mu.Unlock()
+		return "", s.movingError(ctx, run)
 	}
 	// A terminal showing a dialog takes the typed message as its answer.
 	if entry != nil && !entry.acp && len(entry.pendingInputs) != 0 {
@@ -692,6 +702,27 @@ func (s *Scheduler) Inject(ctx context.Context, run domain.RunID, actor domain.M
 		return "", err
 	}
 	return "", fmt.Errorf("%w: inject requires a running or needs-attention session", ptyhost.ErrNoSession)
+}
+
+// movingError refuses a message to run, which a move holds.
+func (s *Scheduler) movingError(ctx context.Context, run domain.RunID) error {
+	var to domain.MemberID
+	s.mu.Lock()
+	if entry := s.runs[run]; entry != nil && entry.accountSwap != nil {
+		to = entry.accountSwap.To
+	}
+	s.mu.Unlock()
+	// Members of a move where nobody keeps added logins never see the word.
+	where := "another account"
+	if r, err := s.cfg.Store.GetRun(ctx, run); err == nil {
+		for _, member := range []domain.MemberID{r.MemberID, r.HomeMember(), r.AccountMember(), to} {
+			if logins, listErr := s.cfg.Store.ListAgentLogins(ctx, member, r.Harness); member != "" && listErr == nil && len(logins) > 0 {
+				where += " or login"
+				break
+			}
+		}
+	}
+	return fmt.Errorf("%w: %w to %s; send the message when it finishes", ptyhost.ErrNoSession, ErrMoving, where)
 }
 
 const steerRecordTimeout = 10 * time.Second
@@ -1168,8 +1199,7 @@ func (s *Scheduler) settleRetainedCompletion(ctx context.Context, entry *supervi
 		s.setPaused(entry, true)
 	}
 	cause = cleanupEvidenceError
-	if err := s.captureFinishEvidence(ctx, entry.runID, outcome, identity); err != nil {
-		logEvidenceFailure(entry.runID, err)
+	if err := s.captureRetained(ctx, entry, outcome, identity); err != nil {
 		return err
 	}
 	cause = cleanupRuntimeError

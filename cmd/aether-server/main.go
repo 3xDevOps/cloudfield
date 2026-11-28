@@ -119,6 +119,8 @@ func main() {
 		exitOn(dictationCmd(args))
 	case "vm":
 		exitOn(vmCmd(args))
+	case "status":
+		exitOn(statusCmd(args))
 	default:
 		_, _ = fmt.Fprintf(os.Stderr, "aether-server: unknown command %q\n", cmd)
 		usage(os.Stderr)
@@ -142,6 +144,19 @@ show or change the options file serve reads; set and edit need root
 
 example:
   sudo cloudfield-server config set edge-access approved-devices
+`,
+	"status": `usage: cloudfield-server status [--config <file>]
+
+print the machine as the server measures it before it starts or wakes a
+session: memory against the floor, the memory stall, the data filesystem
+against its reserve, the session VMs, the last refused launch and wake with
+admission's refusal, and the counts of the last 24 hours and 14 days. It
+measures memory, the stall and the data filesystem itself and never changes
+the database, so it prints those while the server cannot answer
+(docs/failure-handling.md)
+
+example:
+  sudo cloudfield-server status
 `,
 	"device": `usage: cloudfield-server device approve <code> [--config <file>]
        cloudfield-server device review [--config <file>]
@@ -244,6 +259,7 @@ commands:
   slack    setup | remove: store or remove the Slack bot's tokens (docs/slack.md)
   dictation install [--gpu] | status | remove: speech-to-text for the dashboard (docs/dictation.md)
   vm       install: what sessions in VMs need (session-runtime vm)
+  status   memory, disk and session VMs against their limits, and what was refused for want of them
   version  print the version (also --version)
 
 serve and install options, which are also the config file keys:
@@ -335,7 +351,7 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 		"how long an idle Enhanced session of an agent that can resume its conversation keeps its container running before it is stopped until its next use (0 = never); "+
 			"unset, an idle session VM is saved to disk after "+scheduler.DefaultVMSleepAfter.String()+" instead")
 	o.minFreeDisk = fs.Int64("min-free-disk", 0,
-		"free-byte reserve on data/runtime filesystems (0 = automatic 5-20GiB, negative = disable disk admission and the free-space check on cache promotions)")
+		"free-byte reserve on data/runtime filesystems (0 = automatic 5-20GiB, negative = disable disk admission, the free-space check on cache promotions and the reserve VM session homes keep)")
 	o.runCPUs = new(runCPUValue)
 	fs.Var(o.runCPUs, "run-cpus", "CPU ceiling per session/member environment (0 = automatic, up to 8 host CPUs)")
 	o.runMemory = new(runCountValue)

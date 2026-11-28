@@ -52,11 +52,15 @@ type fakeRuntime struct {
 	// daemon does.
 	removedVolumes []string
 	volumeErr      error
-	commitErr      error
-	commits        []fakeCommitCall
+	// removeVolumeHook runs at the start of every RemoveSubpathVolume.
+	removeVolumeHook func(context.Context)
+	commitErr        error
+	commits          []fakeCommitCall
 	// heldImages are tags the fake daemon refuses to remove, as Docker does
-	// while a container still uses them.
-	heldImages map[string]bool
+	// while a container still uses them. removeImageErr fails every removal,
+	// as an unreachable daemon does.
+	heldImages     map[string]bool
+	removeImageErr error
 	// attachHook can inject one-shot adoption failures without changing the
 	// fake container's liveness.
 	attachHook func(context.Context, runtime.ID) (runtime.Attachment, error)
@@ -74,6 +78,9 @@ type fakeRuntime struct {
 	execRunCalls []fakeExecCall
 	attaches     int
 	images       map[string]string
+	// untagged are the images no tag names, by ID, each with the creation
+	// key of the container it was committed from.
+	untagged map[string]string
 	// imageLabels are the labels Commit set, by image tag.
 	imageLabels map[string]map[string]string
 	// exports are the tar streams ExportImage returns for an image committed
@@ -291,7 +298,13 @@ func (r *fakeRuntime) Stop(_ context.Context, id runtime.ID, _ time.Duration) er
 	return nil
 }
 
-func (r *fakeRuntime) RemoveSubpathVolume(_ context.Context, hostPath string) error {
+func (r *fakeRuntime) RemoveSubpathVolume(ctx context.Context, hostPath string) error {
+	r.mu.Lock()
+	hook := r.removeVolumeHook
+	r.mu.Unlock()
+	if hook != nil {
+		hook(ctx)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.volumeErr != nil {
@@ -605,21 +618,38 @@ func (r *fakeRuntime) ListImageTags(_ context.Context, repo string) ([]string, e
 	return tags, nil
 }
 
+func (r *fakeRuntime) ListUntaggedImages(_ context.Context, key string) ([]string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var ids []string
+	for id, committedFrom := range r.untagged {
+		if committedFrom == key {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
 func (r *fakeRuntime) hasImage(tag string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	_, ok := r.images[tag]
-	return ok
+	_, tagged := r.images[tag]
+	_, untagged := r.untagged[tag]
+	return tagged || untagged
 }
 
 // RemoveImage treats a missing tag as success, matching Docker.
 func (r *fakeRuntime) RemoveImage(_ context.Context, tag string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.removeImageErr != nil {
+		return r.removeImageErr
+	}
 	if r.heldImages[tag] {
 		return fmt.Errorf("fake runtime: image %s is in use by a container: %w", tag, cerrdefs.ErrConflict)
 	}
 	delete(r.images, tag)
+	delete(r.untagged, tag)
 	return nil
 }
 
@@ -760,6 +790,8 @@ func (g *fakeGit) CreateRunCheckoutAt(_ context.Context, ws domain.WorkspaceID, 
 }
 
 func (g *fakeGit) IsVMCheckout(domain.RunID) bool { return false }
+
+func (g *fakeGit) HostCheckout(domain.RunID) bool { return true }
 
 func (g *fakeGit) baseCommitFor(run domain.RunID) string {
 	g.mu.Lock()

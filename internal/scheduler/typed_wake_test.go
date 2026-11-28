@@ -251,7 +251,7 @@ func TestATypedWakeTypesAfterItsVMWakes(t *testing.T) {
 	e.sched.mu.Lock()
 	entry.activity = domain.ActivityAnswered
 	e.sched.mu.Unlock()
-	e.saveRun(t, run)
+	e.sleepRun(t, run)
 	if !sr.isSaved(e.cid(t, run)) || !e.sched.Wakeable(run) {
 		t.Fatal("the saved Standard VM is not wakeable for mail")
 	}

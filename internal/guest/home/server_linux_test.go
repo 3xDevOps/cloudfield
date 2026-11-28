@@ -41,7 +41,7 @@ func fixture(t *testing.T) (dir string, s *server) {
 	}
 	s = newServer(Config{UID: uint32(os.Getuid()), GID: uint32(os.Getgid()), Shares: []Share{
 		{Source: h}, {Source: h, Subpath: "dir/login.json"}, {Source: h, ReadOnly: true}, {Source: h, Subpath: "escape/secret"},
-	}})
+	}}, Reserve{MinFree: -1})
 	t.Cleanup(s.close)
 	return dir, s
 }
@@ -168,7 +168,7 @@ func TestServerOpensAHandleAgainAfterARestart(t *testing.T) {
 	if r, _ := s.Write(ctx, &guestpb.HomeWriteRequest{Path: "1", Handle: rw, Data: []byte("token-2")}); r.GetWritten() != 7 {
 		t.Fatalf("write = %+v", r)
 	}
-	restarted := newServer(Config{UID: uint32(os.Getuid()), GID: uint32(os.Getgid()), Shares: []Share{{Source: filepath.Join(dir, "home")}}})
+	restarted := newServer(Config{UID: uint32(os.Getuid()), GID: uint32(os.Getgid()), Shares: []Share{{Source: filepath.Join(dir, "home")}}}, Reserve{MinFree: -1})
 	t.Cleanup(restarted.close)
 	if r, _ := restarted.Read(ctx, &guestpb.HomeReadRequest{Path: "0/dir/login.json", Handle: rw, Size: 64}); r.GetErrno() != 0 || string(r.GetData()) != "token-2" {
 		t.Errorf("read through a handle the service never opened = %+v", r)
@@ -193,7 +193,7 @@ func TestServerOpensAHandleAgainAfterARestart(t *testing.T) {
 	if err := os.Rename(filepath.Join(dir, "home/dir/new.json"), filepath.Join(dir, "home/dir/login.json")); err != nil {
 		t.Fatal(err)
 	}
-	replaced := newServer(Config{Shares: []Share{{Source: filepath.Join(dir, "home")}}})
+	replaced := newServer(Config{Shares: []Share{{Source: filepath.Join(dir, "home")}}}, Reserve{MinFree: -1})
 	t.Cleanup(replaced.close)
 	if r, _ := replaced.Write(ctx, &guestpb.HomeWriteRequest{Path: "0/dir/login.json", Handle: rw, Data: []byte("x")}); syscall.Errno(r.GetErrno()) != unix.ESTALE {
 		t.Errorf("write through a handle whose file was replaced since the restart = %v, want ESTALE", syscall.Errno(r.GetErrno()))
@@ -204,7 +204,7 @@ func TestServerOpensAHandleAgainAfterARestart(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, "home/dir/login.json")); err != nil {
 		t.Fatal(err)
 	}
-	again := newServer(Config{Shares: []Share{{Source: filepath.Join(dir, "home")}}})
+	again := newServer(Config{Shares: []Share{{Source: filepath.Join(dir, "home")}}}, Reserve{MinFree: -1})
 	t.Cleanup(again.close)
 	if r, _ := again.Read(ctx, &guestpb.HomeReadRequest{Path: "0/dir/login.json", Handle: rw, Size: 64}); syscall.Errno(r.GetErrno()) != unix.ESTALE {
 		t.Errorf("read of a file deleted since the restart = %v, want ESTALE", syscall.Errno(r.GetErrno()))
@@ -217,7 +217,9 @@ func TestServeAnswersOverASocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	go func() { _ = Serve(l, Config{Shares: []Share{{Source: filepath.Join(dir, "home")}}}) }()
+	go func() {
+		_ = Serve(l, Config{Shares: []Share{{Source: filepath.Join(dir, "home")}}}, Reserve{MinFree: -1})
+	}()
 	t.Cleanup(func() { _ = l.Close() })
 	conn, err := grpc.NewClient("unix://"+l.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {

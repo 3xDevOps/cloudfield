@@ -363,6 +363,22 @@ func (u *fakeUnits) Stop(_ context.Context, name string) error {
 	return os.RemoveAll(u.cgroup(name))
 }
 
+// SetProperty writes a MemoryMax to the unit's memory.max, as systemd does.
+func (u *fakeUnits) SetProperty(_ context.Context, name, property string) error {
+	value, ok := strings.CutPrefix(property, "MemoryMax=")
+	if !ok {
+		return fmt.Errorf("fake units: set-property %s", property)
+	}
+	if value == "infinity" {
+		value = "max"
+	}
+	return os.WriteFile(filepath.Join(u.cgroup(name), "memory.max"), []byte(value), 0o644)
+}
+
+func (e *engine) memoryMaxFile(key string) string {
+	return filepath.Join(e.cgroupRoot, runtime.SessionSlice, unitName(key), "memory.max")
+}
+
 func (u *fakeUnits) State(_ context.Context, name string) (unitState, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -446,11 +462,19 @@ func startVMM(socket string, args []string, exit func()) (*fakeVMM, error) {
 		case "vm.info":
 			_ = json.NewEncoder(w).Encode(map[string]string{"state": v.state})
 		case "vm.pause":
+			if v.state == "Paused" {
+				http.Error(w, "InvalidStateTransition(Paused, Paused)", http.StatusInternalServerError)
+				return
+			}
 			v.state = "Paused"
 		case "vm.resume":
 			if v.refuseResumes > 0 {
 				v.refuseResumes--
 				http.Error(w, "resume refused", http.StatusInternalServerError)
+				return
+			}
+			if v.state == "Running" {
+				http.Error(w, "InvalidStateTransition(Running, Running)", http.StatusInternalServerError)
 				return
 			}
 			v.state = "Running"
@@ -483,8 +507,10 @@ func startVMM(socket string, args []string, exit func()) (*fakeVMM, error) {
 			_ = os.WriteFile(disk, nil, 0o600)
 			_ = os.WriteFile(filepath.Join(dir, "config.json"), fmt.Appendf(nil, `{"disks":[{"path":%q}]}`, disk), 0o600)
 		case "vm.counters":
-			_ = json.NewEncoder(w).Encode(map[string]map[string]uint64{
-				"net0": {"rx_bytes": 10, "tx_bytes": 20}, "root": {"read_bytes": 1, "write_bytes": 2}, "data": {"read_bytes": 3, "write_bytes": 4},
+			_ = json.NewEncoder(w).Encode(map[string]map[string]any{
+				"net0": {"device_type": "net", "rx_bytes": 10, "tx_bytes": 20},
+				"root": {"device_type": "block", "read_bytes": 1, "write_bytes": 2},
+				"data": {"device_type": "block", "read_bytes": 3, "write_bytes": 4},
 			})
 		case "vmm.shutdown":
 			exit()

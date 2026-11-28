@@ -15,6 +15,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -25,9 +26,9 @@ import (
 // container; loginSignInTimeout is how long the sign-in may then run;
 // loginSignInKept is how long its result waits to be collected.
 const (
-	loginSignInOpenWithin = 10 * time.Minute
-	loginSignInProvision  = 5 * time.Minute
-	loginSignInTimeout    = 15 * time.Minute
+	loginSignInOpenWithin = protocol.AgentLoginSignInOpenWithin
+	loginSignInProvision  = protocol.AgentLoginSignInProvision
+	loginSignInTimeout    = protocol.AgentLoginSignInTimeout
 	loginSignInKept       = 10 * time.Minute
 )
 
@@ -113,7 +114,7 @@ func (s *Scheduler) BeginLoginSignIn(ctx context.Context, member domain.MemberID
 	defer s.mu.Unlock()
 	for _, other := range s.loginSignIns {
 		if other.member == member && !other.ended {
-			return "", fmt.Errorf("%w: the sign-in of login %q is still running; finish it first", store.ErrConflict, other.name)
+			return "", fmt.Errorf("%w: the sign-in of login %q (%s) is still running; finish it first", store.ErrConflict, other.name, other.id)
 		}
 	}
 	if s.loginSignIns == nil {
@@ -355,8 +356,19 @@ func (s *Scheduler) endLoginSignIn(sign *loginSignIn, login domain.AgentLogin, e
 	s.mu.Unlock()
 	// A merge that committed while the login was added gave its row to the
 	// survivor and left the directory, which its reconcile skipped then.
-	if err == nil {
-		if reconcileErr := s.ReconcileLogins(context.Background(), sign.member); reconcileErr != nil {
+	// Close cancels this reconcile and waits for it, so nothing of the
+	// sign-in works on the store once Close has returned.
+	s.mu.Lock()
+	reconcile := err == nil && s.superCtx.Err() == nil
+	if reconcile {
+		s.wg.Add(1)
+	}
+	s.mu.Unlock()
+	if reconcile {
+		defer s.wg.Done()
+		ctx, cancel := context.WithTimeout(s.superCtx, time.Minute)
+		defer cancel()
+		if reconcileErr := s.ReconcileLogins(ctx, sign.member); reconcileErr != nil && s.superCtx.Err() == nil {
 			slog.Warn("scheduler: reconcile the logins of a finished sign-in", "login", sign.id, "error", reconcileErr)
 		}
 	}
@@ -451,6 +463,9 @@ func (s *Scheduler) settleLoginSignIn(ctx context.Context, sign *loginSignIn) (d
 	}
 	login, err := s.cfg.Store.AddAgentLogin(ctx, domain.AgentLogin{
 		MemberID: sign.member, Agent: sign.agent, ID: sign.id, Name: sign.name, CreatedAt: time.Now().UTC(),
+		// A teammate's session on a login billed per use spends its owner's
+		// money, so only the owner puts one in a share.
+		Shared: !identity.PerUse(),
 	}, s.addedLoginPlace(sign, identity, logins))
 	switch {
 	case errors.Is(err, store.ErrConflict):
