@@ -52,7 +52,7 @@ func (e *loginEnv) seed(t *testing.T, member domain.MemberID, id domain.LoginID,
 	if err := e.logins.Settle(member, "claude", id, memberhome.LoginIdentity{Kind: memberhome.LoginSubscription, Plan: "max", Email: email, OrganizationID: "org-" + name}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.db.AddAgentLogin(context.Background(), domain.AgentLogin{MemberID: member, Agent: "claude", ID: id, Name: name, CreatedAt: time.Now()}, ""); err != nil {
+	if _, err := e.db.AddAgentLogin(context.Background(), domain.AgentLogin{MemberID: member, Agent: "claude", ID: id, Name: name, Shared: true, CreatedAt: time.Now()}, ""); err != nil {
 		t.Fatal(err)
 	}
 }

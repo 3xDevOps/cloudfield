@@ -63,7 +63,7 @@ func addLogin(ctx context.Context, t *testing.T, srv *coordServer, dataDir strin
 	if err := logins.Settle(member, "claude", id, memberhome.LoginIdentity{Kind: memberhome.LoginSubscription, Plan: "max"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.srv.Store().AddAgentLogin(ctx, domain.AgentLogin{MemberID: member, Agent: "claude", ID: id, Name: name, CreatedAt: time.Now()}, ""); err != nil {
+	if _, err := srv.srv.Store().AddAgentLogin(ctx, domain.AgentLogin{MemberID: member, Agent: "claude", ID: id, Name: name, Shared: true, CreatedAt: time.Now()}, ""); err != nil {
 		t.Fatal(err)
 	}
 }
