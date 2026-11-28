@@ -399,6 +399,10 @@ const FeatureWorkspaceAccess = "workspace-access"
 // runs. An older server ignores login and launches on the default login.
 const FeatureLogins = "logins"
 
+// FeatureLoginsPerUseUnshared marks a server that adds a login billed per
+// use with Use for shares off. An older server adds every login shared.
+const FeatureLoginsPerUseUnshared = "logins-per-use-unshared"
+
 // CapabilityRunRepos is listed in a gateway's capability methods but is not an RPC method.
 const CapabilityRunRepos = "run.repos"
 

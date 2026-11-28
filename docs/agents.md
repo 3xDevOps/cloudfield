@@ -329,7 +329,10 @@ run the two commands the sign-in prints last as soon as it ends. A Console
 login starts with **Use for shares** off, because a teammate's session on it
 would be charged per use to your Console organisation; `cloudfield agent
 logins share <name> on` turns it on, and Cloudfield does not tell you when a
-teammate's session lands there.
+teammate's session lands there. A Console login added before this rule keeps
+the setting it has, on unless you turned it off: `cloudfield agent logins`
+shows it under `SHARES`, and `cloudfield agent logins share <name> off` turns
+it off.
 
 `--as <name>` runs `claude auth login` in a container of its own, with your
 home mounted and the new login's directory mounted over the files that hold

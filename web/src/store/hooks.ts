@@ -187,6 +187,11 @@ export function useLoginsServer(): boolean {
   return useStore((s) => !!s.info?.features?.includes('logins'))
 }
 
+/** Whether the server adds a login billed per use with Use for shares off; an older one adds every login shared. */
+export function usePerUseUnsharedServer(): boolean {
+  return useStore((s) => !!s.info?.features?.includes('logins-per-use-unshared'))
+}
+
 export function useIsSuperAdmin(): boolean {
   return useStore((s) => administersServer(s.info))
 }

@@ -251,7 +251,7 @@ describe('agents page', () => {
 
 describe('Claude Code logins', () => {
   const claudeRow = () => within(screen.getByRole('list', { name: 'Agents' })).getAllByRole('listitem')[0]
-  const loginsServer = () => useStore.setState({ info: { ...serverInfo, features: ['logins'] } })
+  const loginsServer = () => useStore.setState({ info: { ...serverInfo, features: ['logins', 'logins-per-use-unshared'] } })
 
   beforeEach(() => {
     useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: ['events', 'attach', 'terminal'] } })

@@ -335,7 +335,7 @@ file yours is mounted over and detach it. For `claude` that is
 Code sign-in through the Anthropic Console lives elsewhere in your home
 (`primaryApiKey` in `~/.claude.json`, or `~/.config/anthropic`) and is never
 mounted into their session; an added Console login, outside your home, can be
-once you turn its **Use for shares** on ([Several logins](#several-logins)). The server reads the one in your home to
+while its **Use for shares** is on ([Several logins](#several-logins)). The server reads the one in your home to
 decide whether the account is signed in and keeps a digest of it, never the
 key or token. A member the account is shared with can learn that the sign-in exists, which of
 `~/.claude.json`, `~/.claude/.config.json` and `~/.config/anthropic` holds it,

@@ -18,10 +18,10 @@ type AgentLoginStore interface {
 	// ListAgentLogins returns member's logins of agent in order; none when
 	// they added none.
 	ListAgentLogins(ctx context.Context, member domain.MemberID, agent string) ([]domain.AgentLogin, error)
-	// AddAgentLogin adds login, automatic and shared as login.Shared says, just before the login
-	// before, or last when before is empty, first writing the default
-	// login's row when it is the member's first. ErrConflict when its name
-	// or id is taken.
+	// AddAgentLogin adds login, automatic and shared as login.Shared says,
+	// just before the login before, or last when before is empty, first
+	// writing the default login's row, automatic and shared, when it is the
+	// member's first. ErrConflict when its name or id is taken.
 	AddAgentLogin(ctx context.Context, login domain.AgentLogin, before domain.LoginID) (domain.AgentLogin, error)
 	// RenameAgentLogin renames an added login; ErrConflict when the name is
 	// taken.

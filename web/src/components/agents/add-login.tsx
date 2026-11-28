@@ -10,7 +10,7 @@ import { useClock } from '@/lib/clock'
 import { message } from '@/lib/format'
 import type { AgentLogin, Member } from '@/lib/types'
 import { sameIdentity } from '@/store'
-import { useHeaderPrimary } from '@/store/hooks'
+import { useHeaderPrimary, usePerUseUnsharedServer } from '@/store/hooks'
 import type { LoginSignIn, LoginSignInOutcome } from '@/store/login-sign-in'
 
 // The server refuses a second sign-in while one runs, naming it; its terminal reattaches until it ends.
@@ -52,7 +52,7 @@ function AddedSwitches({ login, sharedWith, client, onChanged }: {
         label="Use for shares"
         detail={
           !login.automatic ? 'No new teammate session starts or moves onto it while Automatic is off; one already on it keeps running.'
-            : login.per_use && !login.shared ? `Starts off, because a teammate's session here would be charged per use to ${perUsePayer(login)}. Turn it on to let ${sharedWith?.length ? `sessions of ${names(sharedWith)}` : 'sessions of teammates you share your account with'} run here.`
+            : login.per_use && !login.shared ? `Off, because a teammate's session here would be charged per use to ${perUsePayer(login)}. Turn it on to let ${sharedWith?.length ? `sessions of ${names(sharedWith)}` : 'sessions of teammates you share your account with'} run here.`
               : shareWords(login, sharedWith)
         }
         checked={login.shared}
@@ -83,6 +83,7 @@ export function AddLogin({ client, sharedWith, logins, onChanged, running, ended
   onOpened: (id: string) => void
   onClose: () => void
 }) {
+  const perUseUnshared = usePerUseUnsharedServer()
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -209,10 +210,17 @@ export function AddLogin({ client, sharedWith, logins, onChanged, running, ended
         <p className="text-ui-sm text-muted">Lowercase letters, digits and <span className="font-code">-</span>, up to 32 characters.</p>
       </div>
       <p className="text-ui-sm text-text">
+        {perUseUnshared ? <>
         Automatic starts on: Cloudfield may start or move your sessions onto it. Use for shares starts on for a subscription, so
         {sharedWith?.length ? ` sessions of ${names(sharedWith)} can run on it too,` : ' teammates you share your account with can use it too,'} and
-        off for a Console account, whose organisation is charged per use for every session on it. You can change either on
+        off for a Console account, whose organisation is charged per use for the sessions on it. You can change either on
         the next screen as soon as the login is added.
+        </> : <>
+        Automatic and Use for shares both start on: Cloudfield may start or move your sessions onto it, and
+        {sharedWith?.length ? ` sessions of ${names(sharedWith)} can run on it too.` : ' teammates you share your account with can use it too.'} If
+        you sign in to a Console account, its organisation is charged per use for those sessions, yours and theirs. You can
+        turn either off on the next screen as soon as the login is added.
+        </>}
       </p>
       {error && (
         <Callout tone="failed" role="alert" title="Sign-in not started">
