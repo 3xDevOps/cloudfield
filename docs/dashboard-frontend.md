@@ -150,15 +150,15 @@ the import error with a Reload button, and nothing reloads on its own.
 
 A script written in the first page's HTML that does not load would leave the
 splash up for ever, and a browser cancels requests in flight whenever the
-device changes network. An inline script in the document head
-(`web/src/app/script-load-script.ts`) says `Cloudfield could not load this
-script, so the dashboard cannot start:` with the script's path and a
-**Reload** button. It does not reload by itself either. It hears the failure
-as an `error` event, and reads from the browser's resource timings the
-failures of the scripts that started loading before it ran. The framework
-fetches a script it asked for itself a second time, so `App` removes the
-message when it mounts. After that, a view's own script is `lazyChunk`'s to
-report.
+device changes network. An inline script (`web/src/app/script-load-script.ts`)
+hears the failure and says `Cloudfield could not load this script, so the
+dashboard cannot start:` with the script's path and a **Reload** button. It
+does not reload by itself either. Next writes its stylesheet and scripts
+ahead of anything a layout puts in the head, so `bun run build` runs
+`web/head-script.ts` after `next build` to put the script first in the head
+of every built page; `next dev` does not have it. The framework fetches a
+script it asked for itself a second time, so `App` removes the message when
+it mounts. After that, a view's own script is `lazyChunk`'s to report.
 
 `web/embed.go` embeds `web/dist` with `//go:embed all:dist`, which fails to
 compile against an empty directory. The build output is not committed, so the

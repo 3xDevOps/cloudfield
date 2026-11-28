@@ -2,7 +2,6 @@ import type { Metadata, Viewport } from 'next'
 import type { ReactNode } from 'react'
 import '../index.css'
 import { themeColor } from './theme-color'
-import { scriptLoadScript } from './script-load-script'
 import { themeScript } from './theme-script'
 
 /**
@@ -44,7 +43,6 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
     <html lang="en" className="dark" data-theme="dark" style={{ colorScheme: 'dark' }} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
-        <script dangerouslySetInnerHTML={{ __html: scriptLoadScript }} />
       </head>
       <body className="h-full">
         <div id="root" className="h-full">

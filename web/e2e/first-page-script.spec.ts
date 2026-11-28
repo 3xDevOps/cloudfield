@@ -41,7 +41,9 @@ test('a script that fails while the stylesheet is still on its way is named too'
     await new Promise((resolve) => setTimeout(resolve, 1000))
     await route.continue()
   })
-  await page.route(chunks, (route) => (pathOf(route.request().url()) === first ? route.abort('internetdisconnected') : route.continue()))
+  // An answer with a status is in the browser's resource timings as a
+  // response, so only the error event tells that the script did not load.
+  await page.route(chunks, (route) => (pathOf(route.request().url()) === first ? route.fulfill({ status: 404 }) : route.continue()))
   await page.goto(alice.url)
   await expect(page.getByRole('alert').locator('code')).toHaveText(first)
 })
