@@ -26,10 +26,10 @@ const idPrefix = "vm-"
 type Runtime struct {
 	*runtime.Docker
 	vms *engine
-	// stopped are the Docker containers StopDockerContainers stopped. This
-	// server never removes them, so a server switched back to docker finds
-	// them as they were, even when a terminal open finds one first by the
-	// ID its record kept.
+	// stopped are the Docker terminal containers RetireDockerContainers
+	// kept, with their creation keys. Only RemoveReplacedContainer removes
+	// them, so a server switched back to docker finds them as they were,
+	// even when a terminal open finds one first by the ID its record kept.
 	stopped sync.Map
 }
 
@@ -64,6 +64,9 @@ type Config struct {
 	// ~/.local/bin/<executable> runs from, which a session VM may load from a
 	// disk of its own (memberhome.ProgramUnit).
 	ProgramUnit func(home, executable string) (string, error)
+	// MinFreeDisk is the server's free-disk reserve override, which every
+	// VM's file service holds the data filesystem to (home.Reserve).
+	MinFreeDisk int64
 }
 
 // New returns a Runtime that keeps its VMs under DataDir/vm, and starts
@@ -73,7 +76,7 @@ func New(cfg Config) (*Runtime, error) {
 		return nil, errors.New("vm runtime: Docker, the image store, the monitor command and the helper binary are required")
 	}
 	e := newEngine(cfg, SystemdUnits{}, dialHelper)
-	go e.lingering(context.Background())
+	go e.settle(context.Background())
 	e.warmBrowser()
 	return &Runtime{Docker: cfg.Docker, vms: e}, nil
 }
@@ -85,11 +88,14 @@ var kinds = []struct {
 	key, name string
 	opts      options
 }{
-	{"terminal:", "terminal-", options{}},
+	{terminalKind, "terminal-", options{}},
 	{"assistant:", "assistant-", options{}},
 	{"assistant-install:", "assistant-install-", options{}},
 	{"harness-update-", "harness-update-", options{Lifetime: updaterLifetime}},
 }
+
+// terminalKind is the one kind whose Docker container holds anything.
+const terminalKind = "terminal:"
 
 // updaterLifetime ends an agent updater's VM that a server crash left
 // running: the container's own sleep 900 would have ended it.
@@ -136,31 +142,72 @@ func (r *Runtime) Create(ctx context.Context, spec runtime.Spec) (runtime.ID, er
 // and a kill loses nothing of a container's filesystem.
 const dockerStopGrace = time.Second
 
-// StopDockerContainers stops the containers Docker still runs of members'
+// RetireDockerContainers ends the containers Docker still has of members'
 // kinds that now run in VMs, as the server left them when it ran them in
 // Docker. FindByCreationKey no longer finds them, so each is replaced by a
-// VM at its next use, and a stopped terminal keeps its unsaved changes for a
-// server switched back to docker. Only these members' containers are
-// touched: another server may share the daemon. The server runs it at
-// start, before it recovers anything; it logs each container, and one that
-// will not stop stays in Docker until it ends.
-func (r *Runtime) StopDockerContainers(ctx context.Context, members []string) {
+// VM at its next use. A terminal's is stopped and kept: it holds its
+// member's unsaved changes for a server switched back to docker, until
+// RemoveReplacedContainer. The others are removed: a docker server reuses
+// none of them, it removes each before it creates the next. Only these
+// members' containers are touched: another server may share the daemon. The
+// server runs it at start, before it recovers anything; it logs each
+// container.
+func (r *Runtime) RetireDockerContainers(ctx context.Context, members []string) {
 	keys, err := r.CreationKeys(ctx)
 	if err != nil {
-		slog.Warn("vm runtime: list Docker's containers to stop the ones VMs replace", "error", err)
+		slog.Warn("vm runtime: list Docker's containers to retire the ones VMs replace", "error", err)
 		return
 	}
 	for key, id := range keys {
 		if !memberKind(key, members) {
 			continue
 		}
-		r.stopped.Store(id, true)
-		if err := r.Docker.Stop(ctx, id, dockerStopGrace); err != nil {
-			slog.Warn("vm runtime: stop a container a VM replaces", "creation_key", key, "container", id, "error", err)
+		if !strings.HasPrefix(key, terminalKind) {
+			if err := r.Docker.Destroy(ctx, id); err != nil {
+				slog.Warn("vm runtime: remove a container a VM replaces", "creation_key", key, "container", id, "error", err)
+				continue
+			}
+			slog.Info("vm runtime: removed a container a VM replaces", "creation_key", key, "container", id)
 			continue
 		}
-		slog.Info("vm runtime: stopped a container a VM replaces; it stays in Docker", "creation_key", key, "container", id)
+		r.stopped.Store(id, key)
+		if err := r.Docker.Stop(ctx, id, dockerStopGrace); err != nil {
+			slog.Warn("vm runtime: stop a terminal container a VM replaces", "creation_key", key, "container", id, "error", err)
+			continue
+		}
+		slog.Info("vm runtime: stopped a terminal container a VM replaces; it stays in Docker until its member resets or is removed, or disk space runs low", "creation_key", key, "container", id)
 	}
+}
+
+// RemoveReplacedContainer removes the terminal container that
+// RetireDockerContainers kept for key, with the unsaved changes it holds,
+// and reports whether it did. With onlyStopped it leaves a running one: a
+// terminal open adopts a container that would not stop as the live terminal.
+func (r *Runtime) RemoveReplacedContainer(ctx context.Context, key string, onlyStopped bool) (bool, error) {
+	var id runtime.ID
+	r.stopped.Range(func(kept, of any) bool {
+		if of == key {
+			id = kept.(runtime.ID)
+		}
+		return id == ""
+	})
+	if id == "" {
+		return false, nil
+	}
+	if onlyStopped {
+		switch pid, err := r.Docker.InitPID(ctx, id); {
+		case err != nil && !errors.Is(err, runtime.ErrNotFound):
+			return false, fmt.Errorf("vm runtime: inspect the container a VM replaced as %s: %w", key, err)
+		case pid != 0:
+			return false, nil
+		}
+	}
+	if err := r.Docker.Destroy(ctx, id); err != nil {
+		return false, fmt.Errorf("vm runtime: remove the container a VM replaced as %s: %w", key, err)
+	}
+	r.stopped.Delete(id)
+	slog.Info("vm runtime: removed a terminal container a VM replaced", "creation_key", key, "container", id)
+	return true, nil
 }
 
 // memberKind reports whether key is the creation key of one of members'
@@ -397,14 +444,6 @@ func (r *Runtime) Save(ctx context.Context, id runtime.ID) error {
 		return errors.New("vm runtime: only a session VM can be saved; Docker containers cannot")
 	}
 	return r.vms.save(ctx, key)
-}
-
-func (r *Runtime) Park(ctx context.Context, id runtime.ID) error {
-	key, ok := vmKey(id)
-	if !ok {
-		return errors.New("vm runtime: only a session VM can be parked; Docker containers cannot")
-	}
-	return r.vms.park(ctx, key)
 }
 
 func (r *Runtime) SavedMemory(id runtime.ID) (uint64, error) {

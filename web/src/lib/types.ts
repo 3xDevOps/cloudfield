@@ -213,6 +213,12 @@ export interface Run {
   account_member_id?: string
   /** The account the launcher chose, present only when usage fallback moved the run to `account_member_id`. */
   requested_account_member_id?: string
+  /** The account's login the run is on; empty or `default` is the default login. */
+  account_login?: string
+  /** That login's name; empty for the default login. */
+  account_login_name?: string
+  /** The run is on a login billed per use: a Console login, or a default login kept as an API key or a Console profile or signed in by `~/.claude/settings.json`. */
+  account_login_per_use?: boolean
   /** The run's fallback order; absent means automatic, or a server too old to say. */
   fallback_account_member_ids?: string[]
   no_fallback?: boolean
@@ -273,10 +279,8 @@ export interface Run {
   paused?: boolean
   /** When idleness stopped the live session's container or saved its VM; absent while it is awake. */
   asleep_since?: string
-  /** The sleeping session's VM keeps every process, which a wake brings back. */
+  /** The sleeping session's VM was saved with every process, which a wake restores. */
   asleep_saved?: boolean
-  /** That VM is paused in the server's memory, not saved to disk: a wake resumes it. */
-  asleep_in_memory?: boolean
   /** A wake is starting the sleeping container. */
   waking?: boolean
   /** The last wake's failure while the session stays asleep. */
@@ -388,6 +392,25 @@ export interface AccountAccess {
   /** Members the caller has allowed to use their account. */
   shared_with: Member[]
 }
+
+/** One of the member's own logins of an agent, from agent.login.list. Only Claude Code has added logins. */
+export interface AgentLogin {
+  /** `default`, the login in the member's home, or an added login's `lgn-…` id. */
+  id: string
+  name: string
+  /** `api_key` is the default login's only; absent when no login is found. */
+  kind?: 'subscription' | 'console' | 'api_key'
+  plan?: string
+  email?: string
+  organization_id?: string
+  organization_name?: string
+  /** Billed per use: a Console login, or a default login kept as an API key. */
+  per_use?: boolean
+  automatic: boolean
+  /** Whether the owner's account shares reach this login. */
+  shared: boolean
+  position: number
+}
 export type UsageProviderName = 'claude' | 'codex'
 
 export type UsageProviderStatus =
@@ -419,6 +442,7 @@ export interface UsageProvider {
 /** account.usage: read-only subscription quota measurements. */
 export interface UsageResult {
   account_member_id: string
+  login?: string
   providers: UsageProvider[]
 }
 
@@ -1017,7 +1041,6 @@ export interface RunEffortPayload {
 export interface RunSleepPayload {
   asleep_since?: string
   asleep_saved?: boolean
-  asleep_in_memory?: boolean
   waking?: boolean
   wake_error?: string
 }
@@ -1034,6 +1057,14 @@ export interface RunAccountPayload {
   account_member_id: string
   previous_account_member_id: string
   requested_account_member_id?: string
+  /** Login ids; empty or `default` is the default login. */
+  login?: string
+  previous_login?: string
+  /** Login names; empty for the default login. */
+  login_name?: string
+  previous_login_name?: string
+  /** The login that now pays is billed per use. */
+  per_use?: boolean
 }
 /** Null means the run was restored. */
 export interface RunArchivedPayload {
@@ -1056,6 +1087,10 @@ export interface RunMessage {
   outcome?: string
   summary?: string
   next_action?: string
+  /** Size of the body a report carries beside its summary; unset for none. */
+  report_body_bytes?: number
+  /** That body, when the list was asked for report bodies. */
+  report_body?: string
 }
 
 export interface CoordMessagesListResult {
@@ -1413,9 +1448,18 @@ export interface EdgeLogin {
   error?: string
 }
 
+/** edge.status's `retiring`: what an edge address says of itself, that it
+ * is retiring or, as a refusal, retired, and the address to use instead.
+ * Nothing authenticates it. */
+export interface EdgeStatusNotice {
+  state: 'retiring' | 'retired'
+  replacement: string
+  date?: string
+}
+
 /** edge.status: every edge this machine is signed in to. */
 export interface EdgeStatus {
-  edges: { edge: string; signin_origin?: string; account?: EdgeAccount; error?: string }[]
+  edges: { edge: string; signin_origin?: string; account?: EdgeAccount; error?: string; retiring?: EdgeStatusNotice }[]
   login?: EdgeLogin
 }
 
@@ -1515,6 +1559,35 @@ export interface ServerEdge {
   owner: { provider: string; login: string } | null
   connected: boolean
   claimed: boolean
+  /** What the pinned edge key signed about edge_url; absent when it said nothing. */
+  notice?: EdgeNotice
+  /** What it signed about the edge-url a restart applies, when that address is leaving too. */
+  pending?: EdgePending
+}
+
+/** The edge-url the server's options file names for the next restart is itself retiring or retired. */
+export interface EdgePending {
+  state: 'retiring' | 'retired'
+  /** YYYY-MM-DD, text for people. */
+  date?: string
+  /** Super admins only: that edge-url, the address the edge names for it, and whether the notice came on first use. */
+  edge_url?: string
+  replacement?: string
+  first_use?: boolean
+}
+
+/** The server's edge address is retiring or retired; `replacement` is the address of the same edge to move to. */
+export interface EdgeNotice {
+  state: 'retiring' | 'retired'
+  replacement: string
+  /** YYYY-MM-DD, text for people. */
+  date?: string
+  /** Came with the connection that pinned the edge key: trusted on first use only. */
+  first_use?: boolean
+  /** The server's options file names another edge-url than edge_url: moved, not yet restarted. */
+  restart_pending?: boolean
+  /** Super admins only: that edge-url, canonical. */
+  moved_to?: string
 }
 
 /** server.edge.claimcode: a claim code bound to the calling admin. */
@@ -1649,6 +1722,15 @@ export interface MergeMember {
   runs: number
   schedules: number
   settings: MergeSettings
+  /** The member's added logins; absent from a server without them. */
+  logins?: MergeLogin[]
+}
+
+/** An added login a merge moves: the absorbed member's go to the survivor. */
+export interface MergeLogin {
+  agent: string
+  id: string
+  name: string
 }
 
 /** Keeping `keep_settings_of`'s settings absorbs `absorbed_id` and
@@ -2135,6 +2217,69 @@ export interface ServerRunLimits {
   effective: RunLimits
 }
 
+/** server.capacity, from internal/protocol/capacity.go: the one machine the
+ * server runs on. A failed measurement leaves its figures zero and sets its
+ * error. */
+export interface ServerCapacity {
+  memory_total_bytes: number
+  memory_available_bytes: number
+  /** Under it a launch is refused and session VMs are frozen and saved; a
+   * launch needs at least `start_memory_bytes` above it. */
+  memory_floor_bytes: number
+  start_memory_bytes: number
+  memory_error?: string
+  /** Percent of the last 60 s the server's cgroup stalled on memory. */
+  server_stall?: number
+  server_stall_limit: number
+  /** Percent of the last 10 s every task on the host stalled on memory. */
+  host_stall?: number
+  host_stall_limit: number
+  stall_error?: string
+  disks: ServerCapacityDisk[]
+  start_disk_bytes: number
+  disk_error?: string
+  /** The disk check is off: `disks` is empty and no launch is refused for disk. `disk_error` can still say the runtime could not be asked. */
+  disk_unchecked?: boolean
+  /** Of open sessions: `awake` includes one a member paused; `stopped` is asleep with nothing kept: stopped, or still being saved. `closed` are VMs of closed sessions that can still hold memory. */
+  vms: { awake: number; frozen: number; paused: number; saved: number; stopped: number; closed: number }
+  last_launch_refusal?: ServerCapacityRefusal
+  last_wake_refusal?: ServerCapacityRefusal
+  day: ServerCapacityCount[]
+  fortnight: ServerCapacityCount[]
+}
+
+export interface ServerCapacityDisk {
+  name: string
+  total_bytes: number
+  free_bytes: number
+  reserve_bytes: number
+}
+
+export interface ServerCapacityRefusal {
+  at: string
+  op: string
+  cause: string
+  text: string
+  /** Present for a super admin only. */
+  run_id?: string
+}
+
+/** One counter, summed over whole UTC hours; the byte and second fields are sums over its `count` events. */
+export interface ServerCapacityCount {
+  kind: 'refusal' | 'wait' | 'wait-end' | 'freeze' | 'save'
+  op?: string
+  cause?: string
+  count: number
+  available_bytes?: number
+  floor_bytes?: number
+  used_bytes?: number
+  idle_hour_bytes?: number
+  vm_bytes?: number
+  waited_seconds?: number
+  max_waited_seconds?: number
+  last_at: string
+}
+
 /** When an update applies: immediately, at the next idle moment, or never
  * (which clears the pending one). */
 export type ServerUpdateWhen = 'now' | 'idle' | 'cancel'
@@ -2299,6 +2444,21 @@ export interface Connector {
   scopes: string[]
   created_at: string
   last_used_at?: string
+  /** Set when the server's edge says the address of `resource` is retiring or retired. */
+  notice?: ConnectorNotice
+}
+
+/**
+ * What the server's edge says about the address a connector was added at:
+ * `retiring` still works, `retired` no longer does. `url` is the
+ * connector's path at the address the edge names instead, absent while
+ * the server does not take connectors there or the notice came with the
+ * edge's pin; `date`, YYYY-MM-DD, is text for people.
+ */
+export interface ConnectorNotice {
+  state: 'retiring' | 'retired'
+  url?: string
+  date?: string
 }
 
 /**
@@ -2307,7 +2467,8 @@ export interface Connector {
  * which differs from `url` until the member links a GitHub account;
  * `universal_urls` that URL at every address of the edge, `universal_url`
  * among them; `sign_in` means the consent page takes the edge sign-in,
- * no code.
+ * no code. `url` and `universal_url` avoid an address the edge names as
+ * retiring or retired when it takes connectors at the replacement.
  */
 export interface ConnectorList {
   connectors: Connector[]

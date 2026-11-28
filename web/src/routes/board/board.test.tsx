@@ -358,6 +358,25 @@ describe('Needs you actions', () => {
     expect(composer.getByRole('textbox')).toHaveProperty('value', 'hello')
   })
 
+  it('keeps the draft and shows the reason when the server does not send a reply', async () => {
+    seed([stopped])
+    const moving = 'ptyhost: no terminal for session: scheduler: the session is moving to another account or login; send the message when it finishes'
+    vi.mocked(api.runInject).mockResolvedValueOnce({
+      message: roomMessage({ kind: 'steer_request', state: 'not_sent', failure: { code: 'session_unavailable', message: moving } }),
+      receipt: 'not_sent',
+    })
+    renderBoard()
+
+    fireEvent.click(cardOf('waiting on you').getByRole('button', { name: 'Reply' }))
+    const composer = within(await screen.findByRole('dialog'))
+    await userEvent.type(composer.getByRole('textbox'), 'hello')
+    fireEvent.click(composer.getByRole('button', { name: 'Send' }))
+
+    expect(await composer.findByRole('alert')).toHaveProperty('textContent', `Message not sent: ${moving}`)
+    expect(composer.getByRole('textbox')).toHaveProperty('value', 'hello')
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
   it('keeps an open reply and its draft while its group starts and stops virtualizing', async () => {
     sizedViewport(600, 100)
     const others = Array.from({ length: virtualizeAbove - 1 }, (_, i) => run({ ...stopped, id: `run_wait_${i}`, task: `ask ${i}` }))
@@ -989,6 +1008,73 @@ describe('lanes view', () => {
     expect(history.events[0].seq).toBe(501)
   })
 
+  it('offers Load more beside a capped history, shows the read running, and reads on from where it stopped', async () => {
+    seed([working])
+    const start = Date.now() - 30 * 60_000
+    const mail = (seq: number): Event => ({
+      id: `evt_${seq}`, seq, time: new Date(start + seq).toISOString(), workspace_id: workspace.id,
+      run_id: working.id, actor_id: '', type: 'coord.message', payload: {},
+    })
+    const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => mail(from + i))
+    let older!: (page: TimelinePage) => void
+    vi.mocked(api.workspaceTimeline)
+      .mockResolvedValueOnce({ events: range(1001, historyBudget + 1000), next_seq: 0, more: true, older_seq: 1001 })
+      .mockImplementationOnce(() => new Promise((resolve) => { older = resolve }))
+    await openLanes()
+    expect(await screen.findByText('Older history not loaded')).toBeDefined()
+    expect(api.workspaceTimeline).toHaveBeenCalledTimes(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    expect(useStore.getState().laneBudget).toBe(historyBudget + 10_000)
+    // While the read runs the control stays, says so, and cannot start a second read.
+    expect((await screen.findByRole('button', { name: 'Loading…' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByText('Older history not loaded')).toBeDefined()
+    expect(api.workspaceTimeline).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(api.workspaceTimeline).mock.calls[1][0]).toMatchObject({ before_seq: 1001 })
+    await act(async () => older({ events: range(1, 1000), next_seq: 0, more: false }))
+    await waitFor(() => expect(useStore.getState().laneHistory[workspace.id]).toMatchObject({ floor: -Infinity, capped: false, loading: false }))
+    expect(useStore.getState().laneHistory[workspace.id].events).toHaveLength(historyBudget + 1000)
+    expect(screen.queryByText('Older history not loaded')).toBeNull()
+  })
+
+  it('shows a failed Load more read with the server message and reads on from Retry', async () => {
+    seed([working])
+    const start = Date.now() - 30 * 60_000
+    const mail = (seq: number): Event => ({
+      id: `evt_${seq}`, seq, time: new Date(start + seq).toISOString(), workspace_id: workspace.id,
+      run_id: working.id, actor_id: '', type: 'coord.message', payload: {},
+    })
+    const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => mail(from + i))
+    vi.mocked(api.workspaceTimeline)
+      .mockResolvedValueOnce({ events: range(1001, historyBudget + 1000), next_seq: 0, more: true, older_seq: 1001 })
+      .mockRejectedValueOnce(new ApiError(503, 'server did not answer workspace.timeline within 1m0s'))
+      .mockResolvedValueOnce({ events: range(1, 1000), next_seq: 0, more: false })
+    await openLanes()
+    await userEvent.click(await screen.findByRole('button', { name: 'Load more' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('server did not answer workspace.timeline within 1m0s')
+    await userEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(useStore.getState().laneHistory[workspace.id]).toMatchObject({ floor: -Infinity, error: null }))
+    expect(vi.mocked(api.workspaceTimeline).mock.calls[2][0]).toMatchObject({ before_seq: 1001 })
+    expect(useStore.getState().laneHistory[workspace.id].events).toHaveLength(historyBudget + 1000)
+  })
+
+  it('offers Load more only for history the window lacks and only where no read has failed', async () => {
+    seed([working])
+    await openLanes()
+    await waitFor(() => expect(useStore.getState().laneHistory[workspace.id]?.loading).toBe(false))
+    const hour = 60 * 60_000
+    // Capped, but held back to three hours ago: the 1h window lacks nothing.
+    act(() => useStore.getState().setLaneHistory(workspace.id, { capped: true, floor: Date.now() - 3 * hour, olderSeq: 10 }))
+    expect(screen.queryByText('Older history not loaded')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
+    act(() => useStore.getState().setLaneHistory(workspace.id, { floor: Date.now() - 10 * 60_000 }))
+    expect(screen.getByRole('button', { name: 'Load more' })).toBeDefined()
+    // A failed read is Retry's to repeat; Load more would raise the budget and read nothing.
+    act(() => useStore.getState().setLaneHistory(workspace.id, { error: 'server did not answer workspace.timeline within 1m0s' }))
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeDefined()
+  })
+
   it('keeps none of a page that live events left no room for', async () => {
     seed([working])
     const start = Date.now() - 30 * 60_000
@@ -1010,6 +1096,25 @@ describe('lanes view', () => {
     expect(history.events).toHaveLength(historyBudget)
     expect(history.events[0].seq).toBe(1001)
     expect(history.floor).toBe(Date.parse(mail(1001).time))
+  })
+
+  it('reads history again when the signed-in member changed during a read, and does not stay loading', async () => {
+    seed([working])
+    let first!: (page: TimelinePage) => void
+    vi.mocked(api.workspaceTimeline)
+      .mockImplementationOnce(() => new Promise((resolve) => { first = resolve }))
+      .mockResolvedValueOnce({ events: [], next_seq: 0, more: false })
+    await openLanes()
+    await waitFor(() => expect(api.workspaceTimeline).toHaveBeenCalledTimes(1))
+    // Another member signs in on this dashboard while the page is on its way.
+    const before = useStore.getState().identityKey
+    onTestFinished(() => { useStore.setState({ identityKey: before }) })
+    act(() => useStore.setState({ identityKey: 'another member' }))
+    await act(async () => first({ events: [], next_seq: 0, more: false }))
+    // The page was read for the member before: it is not kept, and the view reads for the new one.
+    await waitFor(() => expect(api.workspaceTimeline).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(useStore.getState().laneHistory[workspace.id]).toMatchObject({ loading: false, floor: -Infinity }))
+    expect(screen.queryByText('Loading history…')).toBeNull()
   })
 
   it('drops an older history page read while live events trimmed held history, so no gap reads as loaded', async () => {

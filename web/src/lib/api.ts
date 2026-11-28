@@ -8,6 +8,7 @@ import type {
   AgentModelsResult,
   AgentRemoveResult,
   AgentInfo,
+  AgentLogin,
   LinearIssue,
   LinearStatus,
   LinearTeam,
@@ -126,6 +127,7 @@ import type {
   ServerUpdateResult,
   ServerUpdateStatus,
   RunLimits,
+  ServerCapacity,
   ServerRunLimits,
   SysboxStatus,
   ServerUpdateWhen,
@@ -293,7 +295,9 @@ async function uploadTerminalFile(file: File, runID?: string): Promise<{ path: s
 
 /** A JSON-RPC error's data. The local gateway sets `refusal` on every
  * failure on the edge path; other fields belong to the method. */
-export type ApiErrorData = { refusal?: EdgeRefusal; edge_path?: EdgePath } & Record<string, unknown>
+/** `retired` is set when the edge address dialed refused as retired; its
+ * text is `refusal.refusal`. */
+export type ApiErrorData = { refusal?: EdgeRefusal; edge_path?: EdgePath; retired?: { replacement: string } } & Record<string, unknown>
 
 // internal/protocol's error codes.
 export const codeNotFound = -32000
@@ -513,7 +517,8 @@ export const api = {
     call<{ text: string }>('dictation.transcribe', { audio_base64: audioBase64, hints }, signal),
   memberList: () => call<MemberList>('member.list'),
   accountList: () => call<AccountAccess>('account.list'),
-  accountUsage: (params: { account_member_id?: string; refresh?: boolean } = {}) =>
+  /** `login` reads one of the caller's own logins; empty is the default login. */
+  accountUsage: (params: { account_member_id?: string; login?: string; refresh?: boolean } = {}) =>
     call<UsageResult>('account.usage', params),
   insightsGet: (params: InsightsParams) => call<InsightsResult>('insights.get', params),
   systemStats: (params: SystemStatsParams, signal?: AbortSignal) => call<SystemStatsResult>('system.stats', params, signal),
@@ -550,6 +555,8 @@ export const api = {
     effort?: string
     permission?: Permission
     account_member_id?: string
+    /** One of the caller's own logins, `default` or `lgn-…`; absent lets the server choose. */
+    login?: string
     fallback_account_member_ids?: string[]
     no_fallback?: boolean
     extra_workspace_ids?: string[]
@@ -740,6 +747,7 @@ export const api = {
     correlation_id?: string
     before?: string
     limit?: number
+    report_bodies?: boolean
   }) => call<CoordMessagesListResult>('coord.messages.list', params),
   runRoomStatus: (params: { workspace_id: string; run_id: string }, signal?: AbortSignal) =>
     call<RoomStatusResult>('run.room.status', params, signal),
@@ -812,6 +820,9 @@ export const api = {
    * next idle moment, or to cancel the pending one. */
   serverUpdate: (when: ServerUpdateWhen) =>
     call<ServerUpdateResult>('server.update', { when }),
+  /** What the server measures before it starts or wakes a session, its
+   * session VMs and what it did for want of memory or disk. */
+  serverCapacity: (signal?: AbortSignal) => call<ServerCapacity>('server.capacity', undefined, signal),
   /** Reads the server-wide run limits; with a field set, an admin changes
    * them. Zero clears a field. */
   serverRunLimits: (params: { cpus?: number; memory_bytes?: number; pids?: number } = {}) =>
@@ -940,6 +951,10 @@ export const api = {
     call<WorkspaceMirrorResult>('workspace.mirror.refresh', {
       workspace_id: workspaceID,
     }),
+  workspaceMirrorWarm: (workspaceID: string) =>
+    call<Record<string, never>>('workspace.mirror.warm', {
+      workspace_id: workspaceID,
+    }),
   workspaceMirrorAdopt: (workspaceID: string, generation: number, expectedCommit: string) =>
     call<WorkspaceMirrorResult>('workspace.mirror.adopt', {
       workspace_id: workspaceID,
@@ -997,6 +1012,21 @@ export const api = {
     call<{ agents: AgentInfo[] }>('agent.list', {
       ...(accountMemberID ? { account_member_id: accountMemberID } : {}),
     }).then((r) => r.agents),
+  agentLoginList: (agent: string) =>
+    call<{ agent: string; logins: AgentLogin[] }>('agent.login.list', { agent }).then((r) => r.logins),
+  /** Reserves the sign-in that agentLoginSocket then runs. */
+  agentLoginAdd: (agent: string, name: string) => call<{ login_id: string }>('agent.login.add', { agent, name }),
+  /** Waits for the sign-in to end: the new login, or the reason it was not added. */
+  agentLoginResult: (agent: string, loginID: string, signal?: AbortSignal) => call<AgentLogin>('agent.login.result', { agent, login_id: loginID }, signal),
+  agentLoginRename: (agent: string, loginID: string, name: string) => call<unknown>('agent.login.rename', { agent, login_id: loginID, name }),
+  agentLoginRemove: (agent: string, loginID: string) => call<unknown>('agent.login.remove', { agent, login_id: loginID }),
+  /** Names every login once, `default` included, first to last. */
+  agentLoginOrder: (agent: string, loginIDs: string[]) => call<unknown>('agent.login.order', { agent, login_ids: loginIDs }),
+  agentLoginAutomatic: (agent: string, loginID: string, automatic: boolean) =>
+    call<unknown>('agent.login.automatic', { agent, login_id: loginID, automatic }),
+  /** Off moves teammates' sessions off the login. */
+  agentLoginShare: (agent: string, loginID: string, shared: boolean) =>
+    call<unknown>('agent.login.share', { agent, login_id: loginID, shared }),
   agentModels: (name: string, accountMemberID?: string, refresh?: boolean) =>
     call<AgentModelsResult>('agent.models', {
       name,
@@ -1089,7 +1119,9 @@ export const api = {
   localLinkReset: () => local<{ deleted: string }>('link.reset'),
   /** Starts a sign-in at the edge; edge.status reports how it ends. */
   localEdgeLogin: (edge?: string) => local<EdgeLogin>('edge.login', edge ? { edge } : {}),
-  localEdgeStatus: () => local<EdgeStatus>('edge.status'),
+  /** With `notices`, the gateway asks each signed-in edge for its retiring
+   * notice: only for a screen that shows it, never in a polling loop. */
+  localEdgeStatus: (notices = false) => local<EdgeStatus>('edge.status', notices ? { notices } : {}),
   localEdgeServers: (edge: string) =>
     local<{ edge: string; servers: EdgeServer[] }>('edge.servers', { edge }),
   localEdgeHostKey: (serverID: string, edge: string) =>
@@ -1161,6 +1193,8 @@ export const api = {
     socketURL(`/ws/terminal?tab=${encodeURIComponent(tab)}`),
   assistantLoginSocket: (agent: string) =>
     socketURL(`/ws/terminal?assistant_login=${encodeURIComponent(agent)}`),
+  agentLoginSocket: (loginID: string) =>
+    socketURL(`/ws/terminal?agent_login=${encodeURIComponent(loginID)}`),
   eventsSocket: () => socketURL('/ws/events'),
   attachSocket: (runID: string) =>
     socketURL(`/ws/attach/${encodeURIComponent(runID)}`),

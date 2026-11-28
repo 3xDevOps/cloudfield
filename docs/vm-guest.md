@@ -140,7 +140,7 @@ The volumes:
 | `share` | The virtio-fs share tagged `aether`, on `/run/aether-guest/share`. Binds are `nosuid,nodev`, and `virtiofsd` drops `CAP_MKNOD` and `CAP_SETFCAP`, so the guest cannot land a device node or a file-capability binary on the host. Only checkouts left on the server's disk use it. | A path in the share |
 | `home` | The [file service](#the-file-service), on `/run/aether-guest/home`. Binds are `nosuid,nodev`. | The index of a shared host file |
 | `data` | The disk with serial `data`, on `/run/aether-guest/data`. A missing source directory is created with the mode and owner its target has in the image, so `/tmp` keeps its sticky bit. | A path on the disk |
-| `cache` | The disk with serial `cache`, on `/run/aether-guest/cache`: the session's copy-on-write layer over the member's newest tool caches, or an empty disk. Its root is mode `1777` and has no `lost+found`. | `.` |
+| `cache` | The disk with serial `cache`, on `/run/aether-guest/cache`: the session's copy-on-write layer over the member's newest tool caches, or an empty disk. Its root is mode `1777` and has no `lost+found`. Every 10 minutes, while the disk is more than half full, the helper deletes the least recently used entries of `go-build` whose use time is more than 2 hours old, until the disk is back to half. Go moves an entry's use time at most once an hour, so an entry used in the last hour stays. Deleting an entry that came with the member's caches frees nothing on the server. A wake sets the VM's clock forward, so a go command that runs across a save of more than an hour can lose entries it still reads. | `.` |
 | `state` | The disk with serial `state`, on `/run/aether-guest/state`: the session's own agent databases, which outlive the VM. A missing source directory is created as on `data`. | A path on the disk |
 | `helper` | The helper's own executable, the server binary the VM booted with, bound read-only. | `.` |
 
@@ -260,6 +260,27 @@ mounted. It is package `internal/guest/home`, API
   databases are kept apart.
 - A VM can hold at most 128 requests in flight, each no larger than one
   1 MiB write, and the unit's `MemoryMax` bounds the rest.
+- While the data filesystem is below the server's disk reserve, the service
+  lets no file take new space: a write that appends, or reaches past a
+  file's end or into a hole, and a truncate to a larger size fail with
+  `ENOSPC`
+  ([failure-handling.md](failure-handling.md#recover-from-disk-pressure)).
+  The exception is a file the VM truncated to a smaller size since the
+  filesystem fell below: it can reach as many bytes as it held on disk
+  before the first such truncate. That bound is each file's own and is set
+  once, so truncating and rewriting never holds more than the files did.
+  A write is checked against the file's size before it, so a client that
+  sends several appends to one such file at once, which the guest kernel
+  does not, can pass the bound once.
+  `statfs` of a share on the data filesystem reports as available only the
+  blocks above the reserve. A share on another filesystem reports its own
+  available blocks, and its writes are refused all the same. The monitor
+  reads the free space through its VM directory at most once a second. While a reading fails, those writes fail
+  with its error, which the VM's `monitor.log` shows. The monitor gets
+  `--min-free-disk` as `min_free_disk` in `launch.json` each time it starts,
+  so a VM running since before a server update or a change of the option
+  keeps what its monitor started with until it next boots or wakes from a
+  save. The guest has no `fallocate` on these mounts.
 
 ## Agent programs
 
@@ -580,9 +601,14 @@ as nothing. A wake is admitted only when that fits
 
 A restored VM's clock stopped while it was saved. The server calls
 `SetClock`, through `guest.Client.SyncClock`, after every restore. Before a
-save of a running VM it calls `Sync`, which writes every filesystem's dirty data to its
+save it calls `Sync`, which writes every filesystem's dirty data to its
 disk, so the cache disk of a saved VM that is deleted without a restore
 holds what the session wrote. `Sync` then drops the guest's page cache.
+`CacheUse` returns how many blocks and inodes the cache volume has free
+(`statfs`). The server asks before `Boot` on a new cache disk, after the
+`Sync` of a save and before `PowerOff`, and promotes the cache only when a
+count moved ([environments.md](environments.md#sessions-in-virtual-machines)); a helper
+that does not answer counts as one whose cache grew.
 Free page reporting hands the freed memory to the host in passes 2 seconds
 apart, each about a sixteenth of the guest's free memory, so the server
 waits until a 4-second check sees under 16 MiB more come back, at most 40
@@ -595,11 +621,7 @@ as each pass reports it, before the save ends. A VM frozen because the host
 was running out of memory
 ([failure-handling.md](failure-handling.md#recover-from-memory-pressure))
 is saved with neither `Sync` nor the wait, which would let its guest run:
-its saved state holds its page cache too. An idle VM is paused in memory
-after one `Sync`, so it holds what its processes use and not its page
-cache: a frozen session's guest kernel reports the freed pages after the
-pause, and a VM whose vCPUs stop waits for them first, as a save does. A
-later save of the paused VM writes it as it stands.
+its saved state holds its page cache too.
 
 ## Save and restore
 
@@ -609,18 +631,45 @@ holds for it. A restore starts Cloud Hypervisor with `--restore` in its
 default mode, which writes every saved page into the guest's memory before
 the VM can be resumed.
 
-Cloud Hypervisor v54.1 can load that memory on demand instead
+The page cache the snapshot writes is charged to the VM's unit. Held to
+the unit's `MemoryMax`, the save of a VM whose session filled it reached
+the limit, and the kernel could then kill Cloud Hypervisor (`Memory cgroup
+out of memory: Killed process ... (cloud-hyperviso)`), which lost the
+session's memory. So the save lifts the unit's limit once the guest is
+paused and can take no more memory, with `systemctl set-property --runtime
+<unit> MemoryMax=infinity`
+(`TestKVMSaveOfAFullVMNeverReachesTheUnitsMemoryLimit`). It does not write
+the unit's `memory.max` itself: systemd writes `MemoryMax` back from its
+own record whenever it applies the unit's settings again. `systemctl
+daemon-reload` does that, and so does the start of a unit with a CPU
+setting beside a VM that has no CPU limit, when no other unit in the slice
+has one. With the limit lifted in systemd's record, both leave it lifted
+(`TestKVMASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain`).
+
+A saved VM's unit ends, and the lifted limit ends with it: systemd keeps
+the setting in `/run/systemd/transient/<unit>.d/` and removes it with the
+unit, so the next unit of that VM, after a wake or a start, has the
+`MemoryMax` it starts with (the same test). A guest that stays paused in
+its unit, after a save that failed or one a stopping server cut short,
+keeps no limit until it is resumed. The resume sets the limit from the
+VM's record the same way, once Cloud Hypervisor has answered, which it
+does only when it is done writing a snapshot, and once the files of a
+snapshot that saved nothing are removed: resumed with the limit under
+their page cache, the monitor was killed the same way
+(`TestKVMAResumeAfterASnapshotGivesTheUnitItsMemoryLimitBack`).
+
+Cloud Hypervisor can load that memory on demand instead
 (`memory_restore_mode=ondemand`): it resumes at once and copies each page in
-through `userfaultfd` on its first use. That mode is not used. It takes a
-page that is already in the guest's memory as loaded
+through `userfaultfd` on its first use. That mode is not used. Through v55.0
+it takes a page that is already in the guest's memory as loaded
 (`UFFDIO_COPY` answers `EEXIST`), so a page anything read before the
 `userfaultfd` was registered keeps the zeros of that read instead of its
-saved bytes. On a hosted runner a host process reads each new process's
+saved bytes. Measured with v54.1: on a hosted runner a host process reads each new process's
 memory through `/proc/<pid>/mem`: of 31 restores of one saved 5 GiB VM
 whose memory file was read from disk, 12 came back with 11 to 419 saved
 pages zeroed at the start of the RAM past 4 GiB, and all 7 such VMs that
-were resumed died by their third wake
-(`TestKVMRepeatedSaveAndWakeKeepsMemoryAndProcesses`).
+were resumed died by their third wake. `TestKVMSleepWakeChain` wakes a
+5 GiB VM twelve times, every other time with its memory file read from disk.
 
 The load gets 60 seconds plus 1 second per 20 MiB of the VM unit's memory
 cap, and the wake around it 1 second per 20 MiB of saved memory beyond its
@@ -691,8 +740,15 @@ the workspace is deleted or the server runs low on disk
 ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)).
 When a source mirror moves the base branch, the
 server builds the new commit's prepared disk in the background for every owner
-kept there. A launch after that build does not wait for it; the launch whose
-own refresh moved the base waits for the rest of it.
+kept there, for one commit at a time per workspace: a commit the base has left
+before its turn is skipped. A launch after that build does not wait for it;
+the launch whose own refresh moved the base waits for the rest of it. A
+refresh from the launch panel
+([Launch and mirror failures](failure-handling.md#launch-and-mirror-failures))
+moves the base too, so each upstream commit that arrives while someone edits
+a task costs one build per owner, and the disk of the commit before it stays
+until the server next deletes unused disks, every hour and when a VM is
+removed.
 
 The helper mounts each checkout disk on `/run/aether-guest/checkouts/<key>`,
 binds its `checkout/` at `/run/aether-guest/data/git/<key>` for the git
@@ -798,8 +854,7 @@ what it creates to the checkout's owner, and keeps its staging under
 `/run/aether-guest/data/git/mutagen`. Live sync to a sleeping session wakes
 it and holds it awake while the overlay runs.
 
-While the VM does not run, because the session sleeps saved to disk or
-ended, its Files
+While the VM does not run, because the session sleeps or ended, its Files
 view and diffs come from the last snapshot the server recorded: nothing can
 have changed the checkout since. A Files write or upload to a sleeping
 session wakes it first; one to an ended session, whose VM was removed,

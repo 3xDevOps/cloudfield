@@ -45,13 +45,13 @@ func kvmEnhancedSession(t *testing.T) (*testEnv, *domain.Run, runtime.ID) {
 		t.Fatalf("NewDocker: %v", err)
 	}
 	t.Cleanup(func() { _ = docker.Close() })
-	images, err := vmimage.Open(filepath.Join(dir, "vm", "images"), kernel, docker)
+	images, err := vmimage.Open(filepath.Join(dir, "vm", "images"), kernel, docker, -1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	vms, err := vm.New(vm.Config{
 		Docker: docker, DataDir: dir, Images: images,
-		Monitor: []string{server, vm.MonitorCommand}, Helper: server, ProgramUnit: memberhome.ProgramUnit,
+		Monitor: []string{server, vm.MonitorCommand}, Helper: server, ProgramUnit: memberhome.ProgramUnit, MinFreeDisk: -1,
 	})
 	if err != nil {
 		t.Fatal(err)

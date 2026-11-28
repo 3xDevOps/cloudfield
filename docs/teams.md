@@ -146,7 +146,12 @@ run `cloudfield member merge <code>` (options `--keep <member id>`, `--keep-admi
 discarded before you confirm. The survivor takes the other member's sessions,
 schedules, devices and accounts, and the lower of the two roles. The absorbed
 member's home moves to `<data-dir>/merged/<merge id>/home` and their private
-signing key to `signing-key` beside it. Both hold credentials, so remove the
+signing key to `signing-key` beside it. Their added Claude Code logins
+([agents.md](agents.md#several-logins)) move to the survivor after the
+survivor's own, off for shares and with their Automatic switch as it was, so the survivor's sessions can move onto them;
+check `cloudfield agent logins` afterwards. A name the survivor already uses
+gets the first free suffix, `-2`, `-3` and so on, the name cut to fit 32
+characters. Both hold credentials, so remove the
 directory with `sudo rm -r` once nothing in it is needed. A merge is
 refused, with the reason, when either member is pending or has an unfinished
 session or terminal. It is also refused when the merged role would be below
@@ -156,8 +161,8 @@ Nothing undoes a merge.
 
 ### Remove access
 
-`cloudfield member remove <id>` deletes a member, their environment and their
-private signing key, and closes their connections. `cloudfield device revoke <id>` refuses a device key everywhere.
+`cloudfield member remove <id>` deletes a member, their environment, their added
+Claude Code logins and their private signing key, and closes their connections. `cloudfield device revoke <id>` refuses a device key everywhere.
 `cloudfield member unlink <member-id> github:<user id>` unbinds one GitHub account,
 revokes the devices that signed in with it and deletes the connectors its
 sign-in authorized. `cloudfield invite revoke <id>` kills
@@ -354,6 +359,19 @@ cloudfield workspace origin --workspace myproject --clear
 A `git@github.com:` address is stored as its HTTPS form, because sessions can
 authenticate over HTTPS only.
 
+Do not put a credential in the address (`https://user:token@host/...`);
+git credentials belong in your environment home
+([environment-home.md](environment-home.md)). The
+address is stored as given and every member who can read the workspace sees
+it: `workspace.list` returns it, the dashboard shows it, and it is the
+`origin` remote in every session's checkout, where its agent can read it.
+`cloudfield link` copies your clone's `origin` when the workspace has none, so
+check `git remote get-url origin` first. The timeline note for a change says
+"workspace origin set" without the address when the address holds an `@`,
+`?` or `#`; notes written before that change keep what they hold. If a token
+was ever set this way, rotate it: it reached every member who could read the
+workspace, the agents that ran in it, and anything that read its timeline.
+
 ### Source mirror
 
 A local-only workspace lets collaborators push the base branch directly. A
@@ -477,12 +495,13 @@ more than one workspace exists`. `cloudfield sessions` lists sessions from every
 
 | Command | What it does |
 | --- | --- |
-| `cloudfield sessions` | Every session you can see, colored by owner, with an overlap column. `--needs-you` lists only sessions that need you |
+| `cloudfield sessions` | Every session you can see, colored by owner, with its `MODE`, the `PARENT` of a subsession, the count of agent `MAIL` it has not acknowledged, and an `OVERLAP` column. `--needs-you` lists only sessions that need a member |
 | `cloudfield who` | Who is online and which sessions they watch |
 | `cloudfield attach [--read-only] <session>` | Attach to a session's terminal. Several people can attach at once |
 | `cloudfield message [--steer] [--attach <path>]... <session> "..."` | Message a session's agent. It shows as a banner in your color. `--attach` sends a file with it, `--steer` adds it to an Enhanced agent's running turn |
 | `cloudfield pause`, `resume`, `kill <session>` | Suspend, thaw or stop a session. The checkout and transcript survive a kill |
-| `cloudfield sessions --needs-you` | Sessions waiting on you. `cloudfield sessions <session-id>` shows what one needs and the command that answers it |
+| `cloudfield interrupt <session>` | Stop the agent's current turn and keep the session open: an Enhanced session, or a Standard Codex one. Any other Standard agent stops on its own key after `cloudfield attach` |
+| `cloudfield sessions --needs-you` | Sessions waiting on a member, then on stderr what each needs from you with the command that answers it, or that it waits on another member. `cloudfield sessions <session-id>` prints that for one session on stdout, with its agent, mode, parent, unacknowledged mail, controller and wait conditions |
 | `cloudfield timeline` | The workspace history. `cloudfield timeline <session-id>` shows one session's. Filter with `--member`, `--type`, `--limit`. `--jsonl` exports |
 | `cloudfield messages` | The messages agents sent each other, with bodies. `cloudfield messages <session-id>` shows one session's, `--thread <id>` one question and its replies ([coordination.md](coordination.md#seeing-agent-messages)) |
 | `cloudfield changes` | Session changes since a cursor: status, reports, mail, pull requests and lifecycle. `--follow` keeps polling ([coordination.md](coordination.md#follow-changes-from-a-cursor)) |
@@ -537,8 +556,15 @@ cloudfield schedule set nightly-triage "0 6 * * *"
 `--mode` defaults to `background`, and `--budget` is an advisory per-session cost
 hint in USD. Use `{{name}}` in the task for a parameter. The dashboard's
 Templates page fills parameters inline before **Launch** and edits their
-defaults; any session's composer can insert a filled-in template as a draft. Cron is five-field
-syntax or an `@descriptor`, in UTC. A schedule that was due while the server was
+defaults; any session's composer can insert a filled-in template as a draft.
+
+A schedule is a cron rule: five fields or an `@descriptor`, evaluated in UTC
+unless it starts with `CRON_TZ=<IANA zone> `, as in `cloudfield schedule set
+standup "CRON_TZ=Europe/Berlin 30 9 * * 1-5"`. A zoned rule keeps its wall-clock
+time across daylight saving changes: a time the clocks skip does not fire
+that day, and a time they repeat fires once. On the Templates page, **Schedule** picks daily, weekly or monthly at
+a time in a zone, your browser's by default, and shows the rule it saves;
+**Cron** takes any rule. A schedule that was due while the server was
 down waits for its next occurrence. `cloudfield template list|delete` and `cloudfield
 schedule list|delete` manage the rest. A `--model` the agent has no flag for
 fails with `scheduler: agent "<agent>" has no model flag; launch it without a
@@ -608,8 +634,10 @@ See [memory.md](memory.md).
 
 Each member signs in to each agent once, in their own environment (`cloudfield agent
 add <name>`, then `cloudfield terminal`). That home is mounted into every session they
-launch. A member's **agent account** is that vendor login and the subscription
-behind it. One member can let a collaborator launch sessions on theirs.
+launch. A member's **agent account** is that vendor login, their **default login**,
+and the subscription behind it, plus, for Claude Code, the logins they added
+outside their home ([Shares and several logins](#shares-and-several-logins)).
+One member can let a collaborator launch sessions on theirs.
 
 The owner turns on **Share my account** on the recipient's row in **Members**. The
 recipient picks the owner under **New session → Account**, below the agent.
@@ -660,11 +688,13 @@ lists exactly what is shared.
 - An owner with no login shows **Needs `<owner>`'s login**. A CLI launch fails with `Grace
   is not logged in to claude: no login at ~/.claude/.credentials.json in their
   home; Grace logs in to claude in their own environment terminal`.
-- A Claude Code sign-in through the Anthropic Console is never shared
-  ([harnesses.md](harnesses.md#claude-code)): it holds an API key or a token
-  for the API, which stays in its owner's sessions. An owner with only that
-  sign-in shows **Needs `<owner>`'s login**, and a CLI launch fails with `Grace
-  is not logged in to claude with a login Cloudfield shares: ~/.claude.json
+- A Claude Code sign-in through the Anthropic Console in the owner's home is
+  never shared ([harnesses.md](harnesses.md#claude-code)): it holds an API key
+  or a token for the API, which stays in its owner's sessions. An added
+  Console login can be ([Shares and several
+  logins](#shares-and-several-logins)). An owner with only that sign-in shows
+  **Needs `<owner>`'s login**, and a CLI launch fails with `Grace is not
+  logged in to claude with a login Cloudfield shares: ~/.claude.json
   holds an Anthropic Console sign-in, which stays in Grace's own sessions;
   sharing needs a subscription login at ~/.claude/.credentials.json`.
 - Every member's containers mount their own Claude Code and Gemini login files
@@ -687,16 +717,73 @@ lists exactly what is shared.
   fails with `runtime: docker engine API "1.44" cannot mount a path beneath a
   member home; that needs API 1.45 (Docker Engine 26.0) or newer`.
 
+### Shares and several logins
+
+An owner can keep several Claude Code logins
+([agents.md](agents.md#several-logins)). A share reaches every one of them the
+owner left on for shares and automatic, until the owner turns one off:
+
+```sh
+cloudfield agent logins share work off   # owner: teammates' sessions leave work; only the owner's run on it
+cloudfield agent logins auto work off    # owner: no new session starts on work unless the owner names it
+```
+
+The owner's order decides which login serves you: a launch on their account
+starts on the first login in their order that is on for both and can serve
+the session, and moves on in that order when one runs out. When you launch
+on your own account, your own logins come before any teammate's. When you
+launch on a teammate's account, their other logins come first, then yours if
+you added logins and your account is among the fallback accounts (it is
+unless `--fallback` leaves it out), then the other accounts.
+
+You cannot name a teammate's login: `--login` on their account fails with
+`run.launch: only a login's owner names it; a launch on a teammate's account is
+served in their order`. Cloudfield shows you a login's name wherever its
+session shows the account, `, login work` in `cloudfield sessions`, but not
+its email or organisation; a session on the login can still learn whose it is
+([security.md](security.md#several-logins)). An account none of whose logins
+is open to you fails with `run.launch: permission denied: none of this
+account's logins is available to you, so it is not shared with you`; one
+whose open logins cannot serve the session fails with `run.launch: permission
+denied: none of this account's logins can serve you: <login>: <why>`, with
+`; <login>: <why>` for each further open login. Launch on another account, or
+ask the owner to fix what `<why>` names.
+
+- Turning a login off for shares moves teammates' running sessions off it to
+  another login or account they may use, as revoking the share does, and
+  stops those that cannot move with a reason that starts `login share revoked:
+  <owner> turned use for shares off for login <name>; ` and says why it could
+  not move. The owner's own sessions stay.
+  Turning a login automatic off moves nothing: sessions already on it stay
+  ([agents.md](agents.md#manage-logins)).
+- A session on a login that is off for shares is handed off only to that
+  login's owner: `cannot hand off to <name>: the session is on a login its
+  owner keeps out of shares`.
+- A subsession that names no account, runs its parent's agent and belongs to
+  the member whose home its parent mounts starts on its parent's login when
+  its owner owns that login or the login is on for shares, the login is automatic and can still serve
+  it, and it is not billed per use. Otherwise it starts on the first login
+  that serves it, as a launch that names none.
+
 ### Usage fallback
 
 When a `claude` or `codex` launch's account has used 95% or more of its
 subscription quota, Cloudfield starts the session on another account with usage left.
 Other agents always launch as requested, and so does an account whose usage
-cannot be read (an API-key login, signed out, or a vendor read over 3 seconds).
+cannot be read (an API-key login, signed out, or a vendor read over 3 seconds),
+unless a launch that names no login chose a login billed per use, which yields
+to one with usage left ([agents.md](agents.md#when-a-login-runs-out)).
 
 Candidates are your own account and every account shared with you whose owner is
-logged in to the agent. The one with the most usage left wins. In the launch
-dialog, **Fallback → Fall back to another account** turns it off and lists
+logged in to the agent. The one with the most usage left wins. Where members keep
+several Claude Code logins ([shares and several
+logins](#shares-and-several-logins)), each account is scored by its first
+automatic login with usage left, after the requested account's own logins and,
+when your account is among the fallback accounts, your own. `--fallback` lists
+the other accounts; the requested account's own logins stay candidates. In the
+launch dialog, **Fallback → Fall back to another account** (with several logins
+of your own, the **Let this session move to another login or account** switch)
+turns it off and lists
 **Fallback accounts**, which you untick or reorder; an account a launch could
 not run on reads **Skipped:** and the reason. Your own account with no login
 file for the agent reads **No saved login**: a launch may still fall back to
@@ -808,7 +895,8 @@ subsessions, because it still runs the previous owner's agent on their home;
 launch a session of your own to use them. The
 agent can pick your account or any account shared with you whose owner reaches
 the session's workspaces instead. The subsession appears under its parent in the
-dashboard, with its purpose, agent, model, account and state, and you open,
+dashboard, with its purpose, agent, model, account and state, and
+`cloudfield sessions` names its parent in the `PARENT` column. You open,
 message, take over or stop it like any session. Its result reaches the parent's
 inbox, as does a notice when it has sat idle or waiting for over an hour, or
 stopped on an error such as a signed-out login for a minute, so the parent can
@@ -879,7 +967,8 @@ change.
 switch in the launch panel, allows or stops them for that one session without changing your
 setting. Only the session's owner allows it, and a handoff to another member voids
 it. An admin can turn it off. Handing a session to another member detaches it from
-its parent and from its subsessions, so no lineage spans two owners.
+its parent and from its subsessions, so no lineage spans two owners;
+`cloudfield sessions` then shows the subsession's `PARENT` with `(detached)`.
 
 The quick-launch button beside **New session** launches your last agent again
 with no task, and always allows subsessions for that session.

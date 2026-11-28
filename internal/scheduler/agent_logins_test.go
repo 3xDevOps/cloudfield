@@ -204,6 +204,97 @@ func TestSignInAddsTheLoginItSavedAndTouchesNoOtherLogin(t *testing.T) {
 	}
 }
 
+// signInWithSlowReconcile signs a login in for a member who has a login
+// directory no row names, which the reconcile after the sign-in removes. It
+// returns once that reconcile is removing the directory's volume, where it
+// stays until release is closed; cancelled is closed if its context ends
+// first.
+func signInWithSlowReconcile(t *testing.T) (e *signInEnv, orphan string, release, cancelled chan struct{}) {
+	t.Helper()
+	e = newSignInEnv(t)
+	orphan, err := e.logins.Add(e.member.ID, "claude", "lgn-orphan0000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reconciling, release, cancelled := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	e.rt.mu.Lock()
+	e.rt.removeVolumeHook = func(ctx context.Context) {
+		close(reconciling)
+		select {
+		case <-ctx.Done():
+			close(cancelled)
+			<-release
+		case <-release:
+		}
+	}
+	e.rt.mu.Unlock()
+	if _, _, err = e.signIn(t, "work", func(spec runtime.Spec) {
+		dir, pathErr := e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "aether-login-")))
+		if pathErr != nil {
+			t.Error(pathErr)
+			return
+		}
+		writeHomeFile(t, dir, memberhome.LoginCredentials, addedLoginFile)
+		writeHomeFile(t, dir, memberhome.LoginConfig, cachedAccount("ada@work.example.test", "org-work"))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-reconciling:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the sign-in's reconcile never reached the orphaned login")
+	}
+	return e, orphan, release, cancelled
+}
+
+// A sign-in's result does not wait for the reconcile that follows it, which
+// still removes the member's login directories no row names.
+func TestSignInResultComesBeforeItsReconcile(t *testing.T) {
+	_, orphan, release, _ := signInWithSlowReconcile(t)
+	if _, err := os.Lstat(orphan); err != nil {
+		t.Fatalf("the orphaned login directory while its reconcile is held: %v; want it there, the result having come first", err)
+	}
+	close(release)
+	waitFor(t, "the reconcile removing the orphaned login directory", func() bool {
+		_, err := os.Lstat(orphan)
+		return errors.Is(err, fs.ErrNotExist)
+	})
+}
+
+// Close cancels the reconcile a finished sign-in started and waits for it,
+// so nothing of the sign-in works on the store once Close has returned.
+func TestCloseWaitsForAFinishedSignInsReconcile(t *testing.T) {
+	e, _, release, cancelled := signInWithSlowReconcile(t)
+	closed := make(chan struct{})
+	go func() {
+		_ = e.sched.Close()
+		close(closed)
+	}()
+	select {
+	case <-cancelled:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Close did not cancel the sign-in's reconcile")
+	}
+	select {
+	case <-closed:
+		t.Fatal("Close returned while the sign-in's reconcile was running")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Close did not return once the reconcile ended")
+	}
+}
+
 // A sign-in that saved a Console API key, saved nothing, or signed in to the
 // account of a login the member already has adds no login and leaves no
 // directory.
@@ -283,12 +374,13 @@ func TestAMemberWithoutAddedLoginsGetsNoRowOrFile(t *testing.T) {
 // stopped during, goes; one with a row stays.
 func TestReconcileRemovesOnlyLoginsWithoutARow(t *testing.T) {
 	e := newSignInEnv(t)
-	kept, _, err := e.signIn(t, "work", func(spec runtime.Spec) {
-		dir, _ := e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "aether-login-")))
-		writeHomeFile(t, dir, memberhome.LoginCredentials, addedLoginFile)
-		writeHomeFile(t, dir, memberhome.LoginConfig, cachedAccount("ada@work.example.test", "org-work"))
-	})
-	if err != nil {
+	// The kept login is added without a sign-in, whose own reconcile would
+	// run beside this test's.
+	const kept = domain.LoginID("lgn-kept000000")
+	if _, err := e.logins.Add(e.member.ID, "claude", kept); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.AddAgentLogin(t.Context(), domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: kept, Name: "work", CreatedAt: time.Now()}, ""); err != nil {
 		t.Fatal(err)
 	}
 	orphan, err := e.logins.Add(e.member.ID, "claude", "lgn-orphan0000")
@@ -311,11 +403,12 @@ func TestReconcileRemovesOnlyLoginsWithoutARow(t *testing.T) {
 // once: a new sign-in under it starts.
 func TestASignInThatEndedFreesItsName(t *testing.T) {
 	e := newSignInEnv(t)
-	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "other"); err != nil {
+	pending, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "other")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work"); !errors.Is(err, store.ErrConflict) {
-		t.Fatalf("a second sign-in while one is pending: %v; want a conflict", err)
+	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work"); !errors.Is(err, store.ErrConflict) || !strings.Contains(err.Error(), `"other" (`+string(pending)+`)`) {
+		t.Fatalf("a second sign-in while one is pending: %v; want a conflict naming the pending one and its id", err)
 	}
 	if err := e.sched.EndLoginSignIns(t.Context(), e.member.ID); err != nil {
 		t.Fatal(err)
@@ -455,6 +548,89 @@ func TestASignInOfAMemberRemovedBeforeItStartsMakesNothing(t *testing.T) {
 	}
 }
 
+// A sign-in whose member is removed after its start read the member, while
+// its container is made, stops before the sign-in command runs and leaves
+// no login directory.
+func TestASignInOfAMemberRemovedWhileItStartsRunsNothing(t *testing.T) {
+	e := newSignInEnv(t)
+	other := &domain.Member{DisplayName: "Bo", PublicKey: testPublicKey(t), Color: "#3cb44b", Role: domain.RoleCollaborator}
+	if err := e.db.CreateMember(t.Context(), other); err != nil {
+		t.Fatal(err)
+	}
+	id, err := e.sched.BeginLoginSignIn(t.Context(), other.ID, "claude", "work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.rt.mu.Lock()
+	e.rt.createHook = func() {
+		if delErr := e.db.DeleteMember(t.Context(), other.ID, ""); delErr != nil {
+			t.Error(delErr)
+		}
+	}
+	e.rt.execTTYHook = func(context.Context, runtime.ID, []string, string, uint, uint) (runtime.Attachment, error) {
+		t.Error("the sign-in command ran for a removed member")
+		return newSignInAttachment(), nil
+	}
+	e.rt.mu.Unlock()
+	if _, err := e.sched.StartLoginSignIn(t.Context(), other.ID, id, 80, 24); err == nil || !strings.Contains(err.Error(), "removed or merged") {
+		t.Fatalf("the sign-in of a member removed while it started: %v; want it stopped", err)
+	}
+	dir, _ := e.logins.Path(other.ID, "claude", id)
+	if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the removed member's login directory: %v; want none", err)
+	}
+}
+
+// When a removed member's running sign-in cannot be ended, reconciling
+// the member's logins keeps that sign-in's directory, by which the next
+// start finds its container, and removes the settled logins.
+func TestReconcileAfterASignInCouldNotEndKeepsOnlyItsDirectory(t *testing.T) {
+	e := newSignInEnv(t)
+	ctx := t.Context()
+	settled, err := e.logins.Add(e.member.ID, "claude", "lgn-settled000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeHomeFile(t, settled, memberhome.LoginCredentials, addedLoginFile)
+	if err = e.logins.Settle(e.member.ID, "claude", "lgn-settled000", memberhome.LoginIdentity{Kind: memberhome.LoginSubscription}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: "lgn-settled000", Name: "settled", CreatedAt: time.Now()}, ""); err != nil {
+		t.Fatal(err)
+	}
+	id, err := e.sched.BeginLoginSignIn(ctx, e.member.ID, "claude", "work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.rt.mu.Lock()
+	e.rt.execTTYHook = func(context.Context, runtime.ID, []string, string, uint, uint) (runtime.Attachment, error) {
+		return newSignInAttachment(), nil
+	}
+	e.rt.mu.Unlock()
+	if _, err := e.sched.StartLoginSignIn(ctx, e.member.ID, id, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	e.rt.mu.Lock()
+	e.rt.destroyErr = errors.New("test: destroy unavailable")
+	e.rt.mu.Unlock()
+	if err := e.db.DeleteMember(ctx, e.member.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.EndLoginSignIns(ctx, e.member.ID); err == nil {
+		t.Fatal("ending a sign-in whose container cannot be removed reported nothing")
+	}
+	if err := e.sched.ReconcileLogins(ctx, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(settled); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the removed member's settled login: %v; want it gone", err)
+	}
+	signIn, _ := e.logins.Path(e.member.ID, "claude", id)
+	if _, err := os.Lstat(signIn); err != nil {
+		t.Fatalf("the directory of the sign-in whose container lives: %v; want it kept", err)
+	}
+}
+
 // A login row whose directory is gone holds nothing to duplicate, so it
 // does not block the next sign-in.
 func TestALoginWithoutADirectoryDoesNotBlockASignIn(t *testing.T) {
@@ -475,5 +651,41 @@ func TestALoginWithoutADirectoryDoesNotBlockASignIn(t *testing.T) {
 	}
 	if _, _, err := e.signIn(t, "spare", save("ada@spare.example.test")); err != nil {
 		t.Fatalf("a sign-in beside a login whose directory is gone: %v", err)
+	}
+}
+
+// A sign-in that adds nothing removes its login's Docker volume with its
+// directory. A volume that stays keeps the directory, through which the
+// next reconcile finds and removes both.
+func TestASignInThatAddsNothingRemovesItsVolume(t *testing.T) {
+	for _, volumeStays := range []bool{false, true} {
+		e := newSignInEnv(t)
+		var dir string
+		_, _, err := e.signIn(t, "work", func(spec runtime.Spec) {
+			dir, _ = e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "aether-login-")))
+			if volumeStays {
+				e.rt.mu.Lock()
+				e.rt.volumeErr = errors.New("test: daemon unreachable")
+				e.rt.mu.Unlock()
+			}
+		})
+		if err == nil {
+			t.Fatal("a sign-in that saved nothing added a login")
+		}
+		if _, statErr := os.Lstat(dir); volumeStays != (statErr == nil) {
+			t.Fatalf("volume stays %v: the sign-in's directory: %v", volumeStays, statErr)
+		}
+		e.rt.mu.Lock()
+		e.rt.volumeErr = nil
+		e.rt.mu.Unlock()
+		if err := e.sched.ReconcileLogins(t.Context(), ""); err != nil {
+			t.Fatal(err)
+		}
+		e.rt.mu.Lock()
+		removed := slices.Contains(e.rt.removedVolumes, dir)
+		e.rt.mu.Unlock()
+		if _, statErr := os.Lstat(dir); !removed || !errors.Is(statErr, fs.ErrNotExist) {
+			t.Fatalf("volume stays %v: volume removed %v, directory %v; want both gone", volumeStays, removed, statErr)
+		}
 	}
 }

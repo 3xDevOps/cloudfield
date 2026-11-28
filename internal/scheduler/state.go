@@ -128,6 +128,7 @@ func publicRunStatusReason(reason string) string {
 // paths, command output or credentials. The detailed error stays in server logs.
 const (
 	cleanupEvidenceError = "Evidence preservation failed; cleanup will retry"
+	cleanupKeptError     = "Evidence preservation failed; cleanup stopped retrying and keeps the sandbox until the session is deleted"
 	cleanupRuntimeError  = "Execution cleanup failed; cleanup will retry"
 	cleanupStateError    = "Cleanup state persistence failed; cleanup will retry"
 	cleanupLookupError   = "Execution ownership lookup failed; cleanup will retry"
@@ -136,7 +137,7 @@ const (
 
 func publicCleanupError(cause string) string {
 	switch cause {
-	case "", cleanupEvidenceError, cleanupRuntimeError, cleanupStateError, cleanupLookupError, cleanupUnknownError:
+	case "", cleanupEvidenceError, cleanupKeptError, cleanupRuntimeError, cleanupStateError, cleanupLookupError, cleanupUnknownError:
 		return cause
 	default:
 		return cleanupUnknownError
@@ -155,7 +156,7 @@ func (s *Scheduler) recordCleanupErrorLocked(entry *supervised, cause string) {
 	if entry == nil || s.runs[entry.runID] != entry {
 		return
 	}
-	cause = publicCleanupError(cause)
+	cause = entry.evidenceCause(publicCleanupError(cause))
 	changed := entry.cleanupError != cause
 	entry.cleanupError = cause
 	if err := s.persistRetainedSidecar(entry.sidecar()); err != nil {
@@ -432,15 +433,22 @@ type sidecar struct {
 	RetainedUntil   *time.Time        `json:"retained_until,omitempty"`
 	DestroyPending  bool              `json:"destroy_pending,omitempty"`
 	EvidencePending bool              `json:"evidence_pending,omitempty"`
+	CaptureAttempts int               `json:"capture_attempts,omitempty"`
+	CaptureRetryAt  time.Time         `json:"capture_retry_at,omitzero"`
+	CaptureWaived   bool              `json:"capture_waived,omitempty"`
 	CleanupError    string            `json:"cleanup_error,omitempty"`
 	RunUser         string            `json:"run_user,omitempty"`
 	Home            string            `json:"home,omitempty"`
 	// LoginMember is the account owner whose login paths the container
 	// mounts, empty when it mounts none.
 	LoginMember string `json:"login_member,omitempty"`
+	// LoginID is LoginMember's added login the container mounts.
+	LoginID domain.LoginID `json:"login_id,omitempty"`
 	// VerifiedLogins are the account owners whose own login the runtime
 	// confirmed in a container of this run.
-	VerifiedLogins      []domain.Account         `json:"verified_logins,omitempty"`
+	VerifiedLogins []domain.Account `json:"verified_logins,omitempty"`
+	// Restricted are the accounts the run left on a restriction message.
+	Restricted          []domain.MemberID        `json:"restricted,omitempty"`
 	Reporter            harness.Reporter         `json:"reporter,omitempty"`
 	Egress              bool                     `json:"egress,omitempty"`
 	AgentState          agentstatus.State        `json:"agent_state,omitempty"`
@@ -482,10 +490,9 @@ type sidecar struct {
 	UsageLimit  string        `json:"usage_limit,omitempty"`
 	// AsleepSince is when idleness stopped the container; WakeError is the
 	// last wake's failure.
-	AsleepSince    *time.Time `json:"asleep_since,omitempty"`
-	AsleepSaved    bool       `json:"asleep_saved,omitempty"`
-	AsleepResident bool       `json:"asleep_resident,omitempty"`
-	WakeError      string     `json:"wake_error,omitempty"`
+	AsleepSince *time.Time `json:"asleep_since,omitempty"`
+	AsleepSaved bool       `json:"asleep_saved,omitempty"`
+	WakeError   string     `json:"wake_error,omitempty"`
 }
 
 // sidecar snapshots the entry's durable state. Caller must hold s.mu.
@@ -538,11 +545,16 @@ func (e *supervised) sidecar() sidecar {
 		RetainedUntil:       e.retainedUntil,
 		DestroyPending:      e.destroyPending,
 		EvidencePending:     e.evidencePending,
+		CaptureAttempts:     e.captureRetry.attempts,
+		CaptureRetryAt:      e.captureRetry.next,
+		CaptureWaived:       e.captureWaived,
 		CleanupError:        publicCleanupError(e.cleanupError),
 		RunUser:             e.runUser,
 		Home:                e.home,
 		LoginMember:         string(e.loginMember),
+		LoginID:             e.loginID,
 		VerifiedLogins:      e.verifiedLogins,
+		Restricted:          e.restricted,
 		Reporter:            e.reporter,
 		Egress:              e.egress,
 		AgentState:          e.agentReport.State,
@@ -577,7 +589,6 @@ func (e *supervised) sidecar() sidecar {
 		UsageLimit:          e.usageLimit,
 		AsleepSince:         asleepSince,
 		AsleepSaved:         e.asleepSaved,
-		AsleepResident:      e.asleepResident,
 		WakeError:           wakeError,
 	}
 }

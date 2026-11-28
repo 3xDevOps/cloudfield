@@ -94,12 +94,9 @@ type MemoryUseRuntime interface {
 // Restore of a container that holds no saved state fails with ErrNotSaved.
 // SetCommand replaces the main command the next Start of a stopped
 // container runs, so one that starts again from its disk does not run its
-// launch command, with the task, again. Park is Pause for an idle container
-// that stays paused: it first has the container give back the memory it
-// only caches.
+// launch command, with the task, again.
 type SaveRuntime interface {
 	Saves(ID) bool
-	Park(context.Context, ID) error
 	Save(context.Context, ID) error
 	Restore(context.Context, ID) error
 	SavedMemory(ID) (uint64, error)
@@ -507,7 +504,11 @@ type Runtime interface {
 	// ExportImage streams the filesystem of a local image as a tar, with
 	// owners as stored in the image.
 	ExportImage(ctx context.Context, ref string) (io.ReadCloser, error)
-	// RemoveImage untags a local image. Removing a tag that does not
-	// exist is not an error.
+	// RemoveImage untags a local image, or deletes one no tag names by its
+	// ID. Removing one that does not exist is not an error.
 	RemoveImage(ctx context.Context, tag string) error
+	// ListUntaggedImages returns the IDs of the local images no tag names
+	// that were committed from the container created with
+	// Spec.CreationKey == key.
+	ListUntaggedImages(ctx context.Context, key string) ([]string, error)
 }

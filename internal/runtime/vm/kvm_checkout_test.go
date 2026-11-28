@@ -45,7 +45,7 @@ func newCheckoutHost(t *testing.T) *checkoutHost {
 	if dir == "" || kernel == "" || server == "" || os.Geteuid() != 0 {
 		t.Skip("set AETHER_VM_TEST_DIR, AETHER_VM_TEST_KERNEL and AETHER_VM_TEST_SERVER and run as root to boot real VMs")
 	}
-	images, err := vmimage.Open(filepath.Join(dir, "vm", "images"), kernel, nil)
+	images, err := vmimage.Open(filepath.Join(dir, "vm", "images"), kernel, nil, -1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func newCheckoutHost(t *testing.T) *checkoutHost {
 	}
 	h.diffs = sub.Events()
 	h.e = newEngine(Config{
-		DataDir: dir, Images: images, Monitor: []string{server, MonitorCommand}, Helper: server,
+		DataDir: dir, Images: images, Monitor: []string{server, MonitorCommand}, Helper: server, MinFreeDisk: -1,
 		CheckoutDisks: func(ctx context.Context, path, target string, uid, gid int) (string, guest.Checkout, bool, error) {
 			return h.git.VMCheckoutDisk(ctx, path, target, uid, gid)
 		},
