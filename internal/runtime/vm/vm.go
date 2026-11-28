@@ -64,6 +64,9 @@ type Config struct {
 	// ~/.local/bin/<executable> runs from, which a session VM may load from a
 	// disk of its own (memberhome.ProgramUnit).
 	ProgramUnit func(home, executable string) (string, error)
+	// HostError, when set, is why this host may start no new VM: Create
+	// fails with it. VMs that exist keep running, sleeping and waking.
+	HostError error
 }
 
 // New returns a Runtime that keeps its VMs under DataDir/vm, and starts
@@ -128,6 +131,9 @@ func (r *Runtime) Create(ctx context.Context, spec runtime.Spec) (runtime.ID, er
 	name, opts, ok := vmFor(spec)
 	if !ok {
 		return r.Docker.Create(ctx, spec)
+	}
+	if err := r.vms.cfg.HostError; err != nil {
+		return "", err
 	}
 	return r.vms.create(ctx, name, spec, opts)
 }

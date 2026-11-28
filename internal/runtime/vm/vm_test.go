@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -116,5 +117,19 @@ func TestDestroyLeavesAStoppedDockerTerminal(t *testing.T) {
 	r.stopped.Store(runtime.ID("0123abcd"), true)
 	if err := r.Destroy(t.Context(), "0123abcd"); err != nil {
 		t.Fatalf("Destroy of a Docker terminal the server stopped = %v; it must leave it for a server switched back to docker", err)
+	}
+}
+
+// A host the start-up check found unfit starts no new VM, with the check's
+// error.
+func TestCreateRefusesANewVMOnAHostThatFailedItsCheck(t *testing.T) {
+	h := newHarness(t)
+	h.engine.cfg.HostError = errors.New("session VMs need the data directory on XFS with reflink: clone a file in /data/vm: operation not supported")
+	r := &Runtime{vms: h.engine}
+	if _, err := r.Create(t.Context(), sessionSpec("run-a")); !errors.Is(err, h.engine.cfg.HostError) {
+		t.Errorf("Create of a session VM = %v, want the host's error", err)
+	}
+	if _, err := h.engine.load("run-a"); !errors.Is(err, runtime.ErrNotFound) {
+		t.Errorf("the refused VM has a record: %v", err)
 	}
 }
