@@ -68,6 +68,7 @@ jobs:
       # accepts a data directory on XFS with reflink.
       - name: Install what session VMs need (aether-server vm install)
         run: |
+          sudo apt-get update -qq
           sudo apt-get install -y -qq xfsprogs >/dev/null
           CGO_ENABLED=0 go build -o "$RUNNER_TEMP/aether-server" ./cmd/aether-server
           if sudo "$RUNNER_TEMP/aether-server" vm install --vm-kernel "$PWD/dist/aether-vmlinux-x86_64" --data-dir "$RUNNER_TEMP/ext4-data"; then
