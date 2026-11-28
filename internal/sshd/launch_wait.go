@@ -40,9 +40,11 @@ const (
 	// launchIntentsKept is how long an ended waiting launch is kept, to
 	// answer its idempotency key.
 	launchIntentsKept = 7 * 24 * time.Hour
-	// maxWaitingParams bounds the request a waiting launch stores; a
-	// larger one is refused as a launch always was.
-	maxWaitingParams = 64 << 10
+	// maxWaitingParams bounds the request a waiting launch stores: what
+	// the dashboard's gateway accepts for a launch (webgate.MaxRequestBody),
+	// so a launch that can be sent there can wait. A larger one, which only
+	// the control channel carries, is refused as a launch always was.
+	maxWaitingParams = 1 << 20
 	// maxDailyWaiting bounds the waiting launches one member may make in
 	// a day, cancelled and ended ones included: they are kept a while.
 	maxDailyWaiting = 200

@@ -298,7 +298,7 @@ func TestWaitingLaunchesAreCappedPerMember(t *testing.T) {
 	e.setRoom(false)
 	// A request too large to keep gets the refusal with its size and the limit.
 	if _, perr := e.launch(member.ID, protocol.RunLaunchParams{Task: strings.Repeat("a", maxWaitingParams), Wait: true}); perr == nil || perr.Code != protocol.CodeUnavailable ||
-		!strings.Contains(perr.Message, "insufficient host memory headroom") || !strings.Contains(perr.Message, "at most 65536 bytes") || !strings.Contains(perr.Message, "its request is 655") {
+		!strings.Contains(perr.Message, "insufficient host memory headroom") || !strings.Contains(perr.Message, "at most 1048576 bytes") || !strings.Contains(perr.Message, "its request is 1048") {
 		t.Fatalf("a launch too large to keep = %v, want the refusal with its size and the limit", perr)
 	}
 }
