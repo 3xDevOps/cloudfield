@@ -153,10 +153,17 @@ func (s *Scheduler) reserveCapacity(ctx context.Context) (func(), error) {
 
 // reserveSpare admits a spare session only into room nobody needs: it
 // frees no memory or disk, and waits behind a session the memory guard
-// saved while it worked.
+// saved while it worked and behind every launch that waits for room.
 func (s *Scheduler) reserveSpare(ctx context.Context) (func(), error) {
 	if s.savedWaits() {
 		return nil, fmt.Errorf("%w: a saved session waits for memory to wake", ErrMemoryPressure)
+	}
+	waiting, err := s.cfg.Store.OpenLaunchIntents(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if waiting > 0 {
+		return nil, ErrLaunchesWaiting
 	}
 	return s.tryReserveCapacity(ctx, &memoryClaim{bytes: spareMemoryBytes, spare: true})
 }

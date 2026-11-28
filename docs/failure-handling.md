@@ -478,7 +478,8 @@ spares' removal and freezes nothing; its next check, 500 ms later, freezes
 as described below if memory is still short. A spare's VM is never frozen
 or saved. A spare is made only while twice the floor plus 1 GiB, and what
 admitted starts have yet to take, is available, and never while a saved
-session waits for memory. The log has `scheduler: removed a spare session
+session waits for memory or a
+[launch waits for room](#a-launch-that-waits-for-room). The log has `scheduler: removed a spare session
 member=<member id>` for each one removed for room.
 
 The brake reads `MemAvailable` from `/proc/meminfo` every 500 ms. Below the
@@ -961,7 +962,9 @@ the assistant's turn, could not be checked again when it started.
 - **Order.** Oldest first. Every launch needs the same room, so the oldest
   never holds up one that would fit. A launch that asks to wait while others
   wait goes behind them without a try of its own, and is tried within 5
-  seconds. A launch that does not ask
+  seconds, unless it claims its member's
+  [spare session](enhanced-sessions.md#spare-sessions), which takes no
+  room. A launch that does not ask
   to wait, a subsession and a wake are admitted as before and can take room
   a waiting launch was about to get; each such launch or subsession, not a
   wake, is counted against every waiting one (`passed`).
