@@ -85,7 +85,9 @@ func (s *Scheduler) checkVMMemory(ctx context.Context) (uint64, bool) {
 	}
 	// Spares go before any member's session is saved, and before one the
 	// guard saved waits longer; the next check measures what that freed.
+	// As after a save, only a stall that lasts again calls for more.
 	if (available < 2*floor || lasting || s.savedWaits()) && s.dropSpares(ctx, false, nil) {
+		s.vmMemoryStallSince = time.Time{}
 		return 0, false
 	}
 	calm := available >= 2*floor && stall < memoryStallLimit

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -127,5 +128,38 @@ func TestAClaimThatStopsAfterItsBranchWasMadeRemovesTheSpare(t *testing.T) {
 	}
 	if renames := slices.DeleteFunc(rt.execRuns(), func(c fakeExecCall) bool { return c.argv[0] != "git" }); len(renames) != 0 {
 		t.Fatalf("the VM's checkout was renamed by %+v before the row was claimed", renames)
+	}
+}
+
+// Removing a spare restarts the stall's clock as a save does: the stall's
+// average takes seconds to fall, so the next check must not save a member's
+// session on the numbers the spare was removed for. Only a stall that lasts
+// again saves one. Not parallel: it points procRoot at a fake procfs.
+func TestTheGuardWaitsOutTheStallAgainAfterItRemovedASpare(t *testing.T) {
+	proc := t.TempDir()
+	procRoot = proc
+	t.Cleanup(func() { procRoot = isolatedProcRoot })
+	e, rt := newSpareEnv(t)
+	session, spare := spareAndSession(t, e, rt)
+	rt.setAvailable(20 << 30)
+	writeMemoryStall(t, proc, "80.00")
+	lasting := func() {
+		e.sched.vmMemoryMu.Lock()
+		e.sched.vmMemoryStallSince = time.Now().Add(-memoryStallFor)
+		e.sched.vmMemoryMu.Unlock()
+	}
+
+	lasting()
+	e.sched.guardVMMemory(t.Context())
+	e.waitNoSpares(t)
+	e.sched.guardVMMemory(t.Context())
+	if got := rt.did(); !slices.Equal(got, []string{"destroy " + string(spare)}) {
+		t.Fatalf("the check after the spare was removed did %q, want nothing more: the stall has not lasted again", got)
+	}
+
+	lasting()
+	e.sched.guardVMMemory(t.Context())
+	if got := rt.did(); !slices.Equal(got, []string{"destroy " + string(spare), "save " + string(session)}) {
+		t.Fatalf("with the stall lasting again the guard did %q, want the session saved", got)
 	}
 }
