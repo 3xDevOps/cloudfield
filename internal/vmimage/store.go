@@ -59,9 +59,8 @@ type Store struct {
 	// helper is the helper binary HelperDisk last hashed, guarded by mu. The
 	// sweep keeps its disk, so a host without VMs does not rebuild it.
 	helper helperDigest
-	// promoting is the sum of what each cache promotion under way was
-	// allowed to write, held until it ends, guarded by mu.
-	promoting uint64
+	// promoting is whether a cache promotion is copying, guarded by mu.
+	promoting bool
 }
 
 type helperDigest struct {
