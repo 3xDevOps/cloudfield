@@ -408,6 +408,9 @@ func (e *engine) restore(ctx context.Context, key string) error {
 	}
 	// Deleted behind the wake: unlinking 0.9 GiB of saved memory took
 	// 200 ms. The next save removes what a host that stopped meanwhile left.
+	if zzRestoreOpts != "" {
+		return err
+	}
 	used := e.path(key, usedSnapshotDir)
 	if renameErr := os.Rename(dir, used); renameErr != nil {
 		if errors.Is(renameErr, fs.ErrNotExist) {
@@ -435,7 +438,7 @@ func (e *engine) loadSaved(ctx context.Context, rec *record) error {
 	}
 	l := launch{Home: booted.Home, Reveal: booted.Reveal, Args: []string{
 		"--api-socket", "path=" + e.path(key, apiSocket), "--event-monitor", "path=" + e.path(key, eventsFile),
-		"--restore", "source_url=file://" + e.path(key, snapshotDir),
+		"--restore", "source_url=file://" + e.path(key, snapshotDir) + zzRestoreOpts,
 	}}
 	if rec.Net != offline {
 		if err = e.ensureNetwork(ctx); err != nil {
@@ -490,6 +493,8 @@ func diskTimes(dir string) (map[string]int64, error) {
 	}
 	return times, nil
 }
+
+var zzRestoreOpts string
 
 // awaitRestored waits until Cloud Hypervisor holds the restored, still
 // paused VM.
