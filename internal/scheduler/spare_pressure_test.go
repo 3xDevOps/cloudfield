@@ -195,3 +195,27 @@ func TestALaunchThatRanThroughADropLeavesNoSpare(t *testing.T) {
 		t.Fatalf("after the drop the member has target %+v and a spare started = %v, want neither", target, e.spareStarted())
 	}
 }
+
+// A spare that still starts has no VM, so its removal frees nothing, and it
+// can wait on its member's cache lock for as long as another holder keeps
+// it. The guard neither counts nor waits for it: it saves the idle session.
+func TestTheGuardDoesNotWaitForASpareWithNoVMYet(t *testing.T) {
+	t.Parallel()
+	e, rt := newSpareEnv(t)
+	session, _ := spareAndSession(t, e, rt)
+	e.sched.dropSpares(t.Context(), true, nil)
+	unlock := e.sched.cfg.Homes.LockCaches(e.member.ID)
+	defer unlock()
+	e.sched.goSpare(e.member.ID)
+	waitFor(t, "the spare's start to reach the cache lock", func() bool {
+		spares, err := e.sched.cfg.Store.ListSpareRuns(t.Context())
+		return err == nil && len(spares) == 1 && spares[0].Worktree != ""
+	})
+	rt.setAvailable(testFloor - 2<<30)
+	for range 6 {
+		e.sched.guardVMMemory(t.Context())
+	}
+	if got := rt.did(); !slices.Contains(got, "save "+string(session)) {
+		t.Fatalf("the guard did %q while a spare with no VM waited on the cache lock, want the idle session saved", got)
+	}
+}

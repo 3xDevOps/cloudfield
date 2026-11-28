@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -56,6 +57,8 @@ type spare struct {
 	ready bool
 	// spec digests the sandbox the spare started in.
 	spec string
+	// sandbox is set once the spare's start creates its VM.
+	sandbox atomic.Bool
 }
 
 // memberSpare is what the spares follow of one member.
@@ -303,16 +306,24 @@ func (s *Scheduler) removeSpareRun(run domain.RunID) {
 	s.cfg.Bus.(runHider).Show(run)
 }
 
-// dropSpares removes the spares match selects, every one with a nil match,
-// and reports whether there was one, or one whose removal has not ended:
-// its sandbox still holds what the caller is short of. They go before
-// anything is taken from a member's session. With wait it returns once
-// their sandboxes are gone.
+// dropSpares removes the spares match selects, every one with a nil match.
+// With wait it returns once they are gone. A nil match is a caller short of
+// memory or disk: it is told whether a sandbox still holds what it is short
+// of, a spare's or that of one whose removal has not ended, and waits for
+// those alone. A spare that still starts has no VM, frees nothing, and
+// unwinds only once it has its member's cache lock. Spares go before
+// anything is taken from a member's session.
 func (s *Scheduler) dropSpares(ctx context.Context, wait bool, match func(*spare) bool) bool {
+	counts := func(sp *spare) bool {
+		if match == nil {
+			return sp.sandbox.Load()
+		}
+		return match(sp)
+	}
 	var removed []<-chan struct{}
 	s.mu.Lock()
 	for sp, done := range s.sparesGoing {
-		if match == nil || match(sp) {
+		if counts(sp) {
 			removed = append(removed, done)
 		}
 	}
@@ -327,7 +338,9 @@ func (s *Scheduler) dropSpares(ctx context.Context, wait bool, match func(*spare
 	s.mu.Unlock()
 	for _, sp := range dropped {
 		slog.Info("scheduler: removed a spare session", "member", sp.member)
-		removed = append(removed, s.goRemoveSpare(sp))
+		if done := s.goRemoveSpare(sp); counts(sp) {
+			removed = append(removed, done)
+		}
 	}
 	for _, done := range removed {
 		if !wait {
