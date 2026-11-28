@@ -34,6 +34,16 @@ type Config struct {
 	GID    uint32  `json:"gid"`
 }
 
+// Reserve is the free space the service leaves on the server's data
+// filesystem, the one holding Dir, where the member home lives: while it has
+// less free than disk.Reserve gives for MinFree, the server's
+// --min-free-disk, no file a VM writes takes more space. A negative MinFree
+// turns that off, as it does the server's own disk checks.
+type Reserve struct {
+	Dir     string
+	MinFree int64
+}
+
 // maxPath is Linux's PATH_MAX.
 const maxPath = 4096
 

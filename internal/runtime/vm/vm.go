@@ -64,6 +64,9 @@ type Config struct {
 	// ~/.local/bin/<executable> runs from, which a session VM may load from a
 	// disk of its own (memberhome.ProgramUnit).
 	ProgramUnit func(home, executable string) (string, error)
+	// MinFreeDisk is the server's free-disk reserve override, which every
+	// VM's file service holds the data filesystem to (home.Reserve).
+	MinFreeDisk int64
 }
 
 // New returns a Runtime that keeps its VMs under DataDir/vm, and starts
