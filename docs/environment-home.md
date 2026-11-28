@@ -93,11 +93,11 @@ member's newest copy, which the server writes in the background, one copy at
 a time on the whole server: only the layer being copied outlasts its VM, in
 `<data dir>/vm/images/tmp` beside the copy, until that copy is written. The
 session's next start begins from the member's newest copy, not always its
-own, and may download and build again. The server keeps at most two copies per member,
-each at most 20 GiB: the newest, until no VM has used it for 7 days, and one
-older while a VM that started from it has not stopped. While other VMs read
-both, a stopping session's caches are dropped and the newest copy stays. A
-member's VM sessions share at most 40 GiB of copies, and each session whose
+own, and may download and build again. The server keeps at most three copies per member,
+each at most 20 GiB: the newest, until no VM has used it for 7 days, and two
+older while VMs that started from them have not stopped. While other VMs read
+all three, a stopping session's caches are dropped and the newest copy stays. A
+member's VM sessions share at most 60 GiB of copies, and each session whose
 VM runs or sleeps holds its own layer besides.
 [environments.md](environments.md#sessions-in-virtual-machines) lists every
 case in which a session's caches do not become the newest copy.

@@ -421,21 +421,25 @@ What changes:
   sessions that stop together never copy at once and only the one being
   copied keeps its layer. The server log says
   `vmimage: promote cache: skipped: another cache is being copied, and the store copies one at a time`.
-  The server also keeps at most two copies of a member's caches, each at
-  most 20 GiB: the newest, and one older that VMs started before the newest
+  The server also keeps at most three copies of a member's caches, each at
+  most 20 GiB: the newest, and two older that VMs started before the newest
   still read, so sessions left open cannot each hold a copy. Nor did a
-  session's caches go back while other VMs read through both, which the
+  session's caches go back while other VMs read through all three, which the
   server log reports as
-  `vmimage: promote cache: skipped: disks still read through 2 caches of the pool, which holds at most 2`.
+  `vmimage: promote cache: skipped: disks still read through 3 caches of the pool, which holds at most 3`.
   The session's tools then download and build
-  again. A stop replaces the member's newest copy once no other VM is on
-  it, or once the last VM on the older copy has stopped. The newest copy
-  therefore stays as it is while one VM holds the older copy and some other
-  VM is always on the newest, as when a session stays open for days and
-  launches subsessions that overlap: each new session then builds again
-  what the newest copy lacks, until one of the two copies is free. A member
-  with more than two copies from an older server keeps them until the VMs
-  that read them stop.
+  again. A copy that is no longer the newest gets no new sessions, so it is
+  free once the VMs that started from it have stopped. A session that stays
+  open for days and launches subsessions that overlap holds one older copy,
+  and the newest still moves each time the subsessions on the copy before
+  it have stopped. The newest copy stays as it is while VMs hold both older
+  copies and another VM is on the newest, or starts from it before the
+  stopping session's copy is written: two sessions that started from
+  different copies and both stay open, or one such session and a subsession
+  that sleeps on the copy before the newest. Each new session then builds
+  again what the newest copy lacks, until one of the older copies is free.
+  A member with more than three copies from an older server keeps them
+  until the VMs that read them stop.
   A sleeping session's VM keeps its cache disk and promotes nothing
   until it is stopped: when the session is closed, or when its saved memory
   is deleted because disk space was low

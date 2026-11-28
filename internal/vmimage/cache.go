@@ -21,9 +21,10 @@ const (
 	// cacheLimit is the most a pool's newest cache may take on the host; a
 	// larger one is dropped, so the pool's next session starts empty.
 	cacheLimit = 20 << 30
-	// poolCaches is the most caches a pool holds: its newest, and one that
-	// disks made before the newest still read through.
-	poolCaches = 2
+	// poolCaches is the most caches a pool holds: its newest, and two that
+	// disks made before the newest still read through. With one, a VM that
+	// stays up on it leaves the newest fixed while any other VM is on that.
+	poolCaches = 3
 	// currentCache names, in a pool's directory, the link to its newest
 	// cache.
 	currentCache = "current"
