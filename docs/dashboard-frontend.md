@@ -148,6 +148,30 @@ can take over the gateway's loopback port after the local GUI exits. A chunk
 that failed to load stays failed until the page is reloaded; its view shows
 the import error with a Reload button, and nothing reloads on its own.
 
+A script written in the first page's HTML that does not load would leave the
+splash up for ever, and Chromium cancels requests in flight when the device
+changes network. An inline script (`web/src/app/script-load-script.ts`)
+hears the failure and reloads the page once, unlike a view's script above:
+the app has not started. It marks the tab in
+`sessionStorage` before it does, and `App` clears the mark when it mounts, so
+a second failure in a row loads nothing more: the page says `Cloudfield could not load this script, so the
+dashboard cannot start:` with the path of the latest script to fail and a
+**Reload** button. A browser that refuses `sessionStorage` gets that message
+at the first failure, and so does an address that has changed since the page
+opened or that carries a fragment or a shared `prompt`: the app takes a
+handed `#join=` or `#claim=` link and a shared prompt out of the address
+into memory, where a reload would lose them, and one still in the address
+would go to whatever answers on the gateway's port by then. A reload does not stop the page it replaces, which
+can still start when the framework's second fetch of a script succeeds
+first; that page finds `data-script-reload` on the document and leaves the
+mark alone. Next writes its stylesheet and scripts ahead of
+anything a layout puts in the head, so `bun run build` runs
+`web/head-script.ts` after `next build` to move the script to the start of
+the head of `web/dist/index.html`, the one page that starts the dashboard;
+under `next dev` it stays where the layout renders it. The framework fetches
+a script it asked for itself a second time, so `App` also removes the message
+when it mounts. After that, a view's own script is `lazyChunk`'s to report.
+
 `web/embed.go` embeds `web/dist` with `//go:embed all:dist`, which fails to
 compile against an empty directory. The build output is not committed, so the
 invariant is kept by two placeholder files:
