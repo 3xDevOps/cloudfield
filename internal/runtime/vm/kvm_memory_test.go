@@ -62,10 +62,12 @@ func TestKVMColdMemoryReturnsToTheHost(t *testing.T) {
 		"dd if=/dev/urandom of=/var/tmp/hot bs=1M count=%d iflag=fullblock oflag=direct status=none", coldMiB, hotMiB), 0)
 	time.Sleep(5 * time.Second)
 	before := guestRAMOnHost(t, key)
-	free := parseUint(t, guestFields(t, e, key, "cat /var/tmp/cold >/dev/null && awk '/^MemFree:/ {print $2}' /proc/meminfo", 1)[0])
+	// The lowest free memory during the read and just after it: the helper's
+	// trim can free a quarter of the cache between the read and one sample.
+	free := parseUint(t, guestFields(t, e, key, lowestFreeWhile("cat /var/tmp/cold >/dev/null"), 1)[0])
 	read := time.Now()
 	if free*5 > memTotalKiB {
-		t.Fatalf("reading %d MiB left %d of %d KiB free, not under 20%%", coldMiB, free, memTotalKiB)
+		t.Fatalf("reading %d MiB never left under 20%% free: the least was %d of %d KiB", coldMiB, free, memTotalKiB)
 	}
 	held := guestRAMOnHost(t, key)
 	if held < before+coldMiB<<20/2 {
@@ -87,7 +89,7 @@ func TestKVMColdMemoryReturnsToTheHost(t *testing.T) {
 		}
 		time.Sleep(5 * time.Second)
 	}
-	t.Logf("reading %d MiB left %d of %d KiB free; the host's share of the guest went %d -> %d -> %d bytes, a third back %s after the read (min_age %s)",
+	t.Logf("reading %d MiB left as little as %d of %d KiB free; the host's share of the guest went %d -> %d -> %d bytes, a third back %s after the read (min_age %s)",
 		coldMiB, free, memTotalKiB, before, held, guestRAMOnHost(t, key), time.Since(read).Round(time.Second), minAge)
 
 	if n := rootReads() - readIn; n > hotMiB<<20/8 {
@@ -219,6 +221,16 @@ func TestKVMWakeLoadsBackWhatWasSaved(t *testing.T) {
 		t.Errorf("the woken VM holds %d bytes, want the %d it filled and at most the %d saved plus a start", after, uint64(fill), saved)
 	}
 	t.Logf("booted with %d bytes; held %d before the save, %d saved on disk, %d after the wake", booted, before, saved, after)
+}
+
+// lowestFreeWhile is a guest script that runs command and prints the least
+// MemFree, in KiB, it saw while command ran and once after it. It exits as
+// command did.
+func lowestFreeWhile(command string) string {
+	const free = `awk '/^MemFree:/ {print $2}' /proc/meminfo`
+	return command + ` & pid=$!; min=$(` + free + `); ` +
+		`while kill -0 $pid 2>/dev/null; do now=$(` + free + `); [ "$now" -lt "$min" ] && min=$now; sleep 0.2; done; ` +
+		`wait $pid || exit; now=$(` + free + `); [ "$now" -lt "$min" ] && min=$now; echo "$min"`
 }
 
 func guestFields(t *testing.T, e *engine, key, script string, n int) []string {
