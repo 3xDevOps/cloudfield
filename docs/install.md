@@ -75,7 +75,7 @@ The old names keep working, with no end date.
   [spare session](enhanced-sessions.md#spare-sessions) for 15 minutes after
   a launch, and makes one only while twice that memory reserve plus 1 GiB
   stays available. What a spare holds once Claude Code has started is not
-  measured. A started session VM with no agent held 140 MiB in the VM
+  measured. A started session VM with no agent held 139 to 140 MiB in the VM
   tests.
 - Optional: Sysbox, so agents can run Docker inside their sessions. Setup offers
   it on Ubuntu and Debian
