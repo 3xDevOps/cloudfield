@@ -2235,6 +2235,31 @@ describe('connect', () => {
     }
   })
 
+  // Mine is kept across reloads, and only a click on Show older reads on past other members' rows.
+  it('reads one page of the active workspace on a load while Mine is on, however far back the viewer\'s own sessions sit', async () => {
+    const left = (id: string, next?: string) => runHistory({ workspace_id: id, next_before: next, finished: 500, finished_mine: 1 })
+    let pages = 0
+    const runList = vi.fn(async (params: { workspace_id?: string; before?: string } = {}) => {
+      if (!params.before) return { runs: [run()], history: [left(workspace.id, '9.run_x'), left(otherWorkspace.id, '9.run_x')] }
+      const id = `run_b${++pages}`
+      return {
+        runs: [run({ id, workspace_id: params.workspace_id, member_id: bob.id, status: 'merged' })],
+        history: [left(params.workspace_id!, pages < 5 ? `${pages}.${id}` : undefined)],
+      }
+    })
+    const store = createRootStore()
+    store.setState({ mineOnly: true })
+    const stop = connect(store, fakeApi({ runList, workspaceListFull: vi.fn(async () => [workspace, otherWorkspace]) }))
+    try {
+      await subscribe()
+      await vi.waitFor(() => expect(store.getState().runsLeft[store.getState().activeWorkspace]?.read).toBe(true))
+      expect(runList).toHaveBeenCalledTimes(2)
+      expect(store.getState().runsLeft[store.getState().activeWorkspace].before).toBe('1.run_b1')
+    } finally {
+      stop()
+    }
+  })
+
   // A list re-read answers what the server held when it started and replaces every session, so the events behind it wait
   // for it as they do for a load: applied meanwhile, an archive would be undone and a new session dropped.
   it('holds the events that follow a list re-read until its answer is in the store', async () => {

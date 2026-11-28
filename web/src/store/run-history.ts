@@ -66,29 +66,35 @@ function once(store: RootStore, key: string, read: () => Promise<void>): Promise
   return next
 }
 
+/** Reads the next page of a workspace's finished rows, or with `archived` of its archived ones, into the store. */
+function readRunPage(store: RootStore, workspaceID: string, archived: boolean, client: Api): Promise<void> {
+  const left = store.getState().runsLeft[workspaceID]
+  const before = archived ? left?.archivedBefore : left?.before
+  if (!left || (!before && !(archived && !left.archivedRead))) return Promise.resolve()
+  const same = current(store)
+  return once(store, `rows\u0000${workspaceID}\u0000${archived}`, async () => {
+    const page = await client.runList({ workspace_id: workspaceID, archived, top_level: true, ancestors: true, ...(before ? { before } : {}) })
+    if (same()) store.getState().addRunPage(page.runs, page.history ?? [], archived)
+  })
+}
+
 /**
- * Reads the next page of a workspace's finished rows, or with `archived` of
- * its archived ones, into the store. Pages hold every member's rows, so with
- * Mine on it reads on until a page brings one of the viewer's or none of
- * theirs is left.
+ * The read a control asks for: the next page, and with Mine on the pages
+ * after it until one brings a row of the viewer's or none of theirs is
+ * left, because a page holds every member's rows.
  */
-export function readOlderRuns(store: RootStore, workspaceID: string, archived: boolean, client: Api = api): Promise<void> {
+export async function readOlderRuns(store: RootStore, workspaceID: string, archived: boolean, client: Api = api): Promise<void> {
   const left = () => store.getState().runsLeft[workspaceID]
   const cursor = () => (archived ? left()?.archivedBefore : left()?.before)
   const mine = () => (archived ? left()?.archivedMine : left()?.finishedMine) ?? 0
-  if (!left() || (!cursor() && !(archived && !left().archivedRead))) return Promise.resolve()
   const same = current(store)
-  return once(store, `rows\u0000${workspaceID}\u0000${archived}`, async () => {
-    for (;;) {
-      const before = cursor()
-      const hidden = mine()
-      const page = await client.runList({ workspace_id: workspaceID, archived, top_level: true, ancestors: true, ...(before ? { before } : {}) })
-      if (!same()) return
-      store.getState().addRunPage(page.runs, page.history ?? [], archived)
-      const next = cursor()
-      if (!store.getState().mineOnly || !next || next === before || mine() === 0 || mine() < hidden) return
-    }
-  })
+  for (;;) {
+    const before = cursor()
+    const hidden = mine()
+    await readRunPage(store, workspaceID, archived, client)
+    const next = cursor()
+    if (!same() || !store.getState().mineOnly || !next || next === before || mine() === 0 || mine() < hidden) return
+  }
 }
 
 /**
@@ -164,7 +170,7 @@ export function watchActiveHistory(store: RootStore, client: Api, signal: AbortS
     if (state.activeWorkspace === previous.activeWorkspace && state.runSnapshots === previous.runSnapshots) return
     const left = state.runsLeft[state.activeWorkspace]
     if (!left || left.read) return
-    readOlderRuns(store, state.activeWorkspace, false, client).catch((err: unknown) => {
+    readRunPage(store, state.activeWorkspace, false, client).catch((err: unknown) => {
       if (!signal.aborted) toast.error(errorSentence(err))
     })
   })

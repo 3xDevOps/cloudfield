@@ -1371,8 +1371,8 @@ or Archived header, a parent's **N subsessions** and its working, failed and
 done counts, **n finished**, the Map's captions and its **N failed** chip.
 `src/store/run-history.ts` reads further only for these:
 
-- A load or a workspace switch reads the active workspace's own next page
-  when one is left.
+- A load, a list re-read or a workspace switch reads the active
+  workspace's own next page when one is left: one page, with Mine on too.
 - **Show older (n)** reads a workspace's next page; opening **Archived
   (n)** reads the archived rows. A page holds every member's rows, so with
   Mine on the read continues page by page until one brings a row of the
