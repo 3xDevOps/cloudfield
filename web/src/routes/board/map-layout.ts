@@ -152,9 +152,18 @@ interface Draft {
   childRuns: MapCard[]
 }
 
+/**
+ * The finished child runs the server counts under `card` that would be cards
+ * once read: none under a run from outside the scope, whose finished child
+ * runs are outside it too.
+ */
+export function unreadUnder(card: MapCard): number {
+  return card.visiting ? 0 : card.run.subsessionsLeft?.finished ?? 0
+}
+
 function makeUnit(draft: Draft, folded: boolean, m: MapMetrics): MapUnit {
   const { root, childRuns, kind } = draft
-  const unread = root.run.subsessionsLeft?.finished ?? 0
+  const unread = unreadUnder(root)
   const shown = folded ? [] : childRuns
   const nodes: MapNode[] = []
   const lines: MapLine[] = []
@@ -346,7 +355,7 @@ export function layoutRunMap(cards: MapCard[], input: MapLayoutInput, previous?:
   for (const card of ordered) {
     if (parents.has(runKey(card))) continue
     const key = runKey(card)
-    drafts.set(key, { key, kind: card.run.subsessionsLeft ? 'family' : 'standalone', root: card, childRuns: [] })
+    drafts.set(key, { key, kind: unreadUnder(card) > 0 ? 'family' : 'standalone', root: card, childRuns: [] })
   }
   for (const card of ordered) {
     const key = runKey(card)

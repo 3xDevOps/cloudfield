@@ -361,6 +361,25 @@ describe('Needs you actions', () => {
     expect(composer.getByRole('textbox')).toHaveProperty('value', 'hello')
   })
 
+  it('keeps the draft and shows the reason when the server does not send a reply', async () => {
+    seed([stopped])
+    const moving = 'ptyhost: no terminal for session: scheduler: the session is moving to another account or login; send the message when it finishes'
+    vi.mocked(api.runInject).mockResolvedValueOnce({
+      message: roomMessage({ kind: 'steer_request', state: 'not_sent', failure: { code: 'session_unavailable', message: moving } }),
+      receipt: 'not_sent',
+    })
+    renderBoard()
+
+    fireEvent.click(cardOf('waiting on you').getByRole('button', { name: 'Reply' }))
+    const composer = within(await screen.findByRole('dialog'))
+    await userEvent.type(composer.getByRole('textbox'), 'hello')
+    fireEvent.click(composer.getByRole('button', { name: 'Send' }))
+
+    expect(await composer.findByRole('alert')).toHaveProperty('textContent', `Message not sent: ${moving}`)
+    expect(composer.getByRole('textbox')).toHaveProperty('value', 'hello')
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
   it('keeps an open reply and its draft while its group starts and stops virtualizing', async () => {
     sizedViewport(600, 100)
     const others = Array.from({ length: virtualizeAbove - 1 }, (_, i) => run({ ...stopped, id: `run_wait_${i}`, task: `ask ${i}` }))
@@ -752,6 +771,20 @@ describe('map view', () => {
     expect(screen.queryByRole('button', { name: 'other workspace' })).toBeNull()
     expect(useStore.getState().activeWorkspace).toBe(workspace.id)
   })
+  it('offers no older subsessions under a session from outside the scope, whose finished ones it never shows', async () => {
+    const theirs = run({ ...working, id: 'run_theirs', task: 'teammate lead', member_id: bob.id, controller_member_id: alice.id, pending_inputs: [{ id: 'p', session_id: 's', kind: 'permission' }] })
+    seed([working, theirs])
+    useStore.setState((s) => ({ mineOnly: true, runs: { ...s.runs, run_theirs: { ...s.runs.run_theirs, subsessionsLeft: { finished: 300, failed: 0, read: false } } } }))
+    const read = vi.spyOn(api, 'runList').mockResolvedValue({ runs: [] })
+    renderBoard()
+    await userEvent.click(screen.getByRole('tab', { name: 'Map' }))
+
+    expect(within(screen.getByRole('region', { name: 'Needs you elsewhere' })).getByRole('button', { name: 'teammate lead' })).toBeDefined()
+    expect(screen.getByRole('heading', { name: 'Sessions 2' })).toBeDefined()
+    expect(screen.queryByRole('button', { name: /^Show older/ })).toBeNull()
+    expect(read).not.toHaveBeenCalled()
+  })
+
   it('shows a waiting device above the map', async () => {
     seed([working])
     useStore.setState({ devices: [pendingDevice()] })

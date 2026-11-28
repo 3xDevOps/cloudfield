@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useDelayed } from '@/lib/hooks'
-import { runKey, runParents } from '@/routes/board/map-layout'
+import { runKey, runParents, unreadUnder } from '@/routes/board/map-layout'
 import { RunMap } from '@/routes/board/run-map'
 import { useMapRuns } from '@/routes/board/selectors'
 import { useStore } from '@/store'
@@ -37,7 +37,7 @@ export function BoardMap({ agentNames }: { agentNames: Record<string, string> })
   // A family shows the subsessions the store holds: the newest page of the rest is read with the map, across the families in view.
   const families = useMemo(() => {
     const parents = runParents(visible)
-    return visible.filter((card) => card.run.subsessionsLeft && !parents.has(runKey(card))).map((card) => card.run.id)
+    return visible.filter((card) => unreadUnder(card) > 0 && !parents.has(runKey(card))).map((card) => card.run.id)
   }, [visible])
   const unread = useSubsessions(families, true).left
 
@@ -62,7 +62,7 @@ export function BoardMap({ agentNames }: { agentNames: Record<string, string> })
           </Select>
           <Button variant={mineOnly ? 'secondary' : 'ghost'} size="sm" aria-pressed={mineOnly} onClick={() => setMineOnly(!mineOnly)} hint="Mine filters Working and Finished. Needs you always includes every workspace.">Mine</Button>
           {older.left > 0 && (
-            <Button variant="ghost" size="sm" disabled={older.reading} onClick={older.more}>Show older ({older.left})</Button>
+            <Button variant="link" size="sm" disabled={older.reading} onClick={older.more}>Show older ({older.left})</Button>
           )}
           {(archivedCount > 0 || showArchived) && (
             <Button variant="ghost" size="sm" aria-pressed={showArchived} onClick={() => setShowArchived(!showArchived)}>

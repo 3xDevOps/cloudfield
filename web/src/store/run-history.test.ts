@@ -5,7 +5,7 @@ import type { RunHistory, RunListParams, RunListResult } from '@/lib/types'
 import { createRootStore, useStore } from '@/store'
 import { readFinishedSince, readOlderRuns, readRunsByID, readSubsessions, useHeldRuns } from '@/store/run-history'
 import { hydrate } from '@/store/sync'
-import { bob, fakeApi, run, runHistory, workspace } from '@/test/fixtures'
+import { alice, bob, fakeApi, run, runHistory, workspace } from '@/test/fixtures'
 
 const done = (id: string, over = {}) => run({ id, status: 'merged', state: undefined, finished_at: '2026-08-14T11:00:00Z', ...over })
 
@@ -290,5 +290,15 @@ describe('sessions a view names by ID', () => {
     act(() => useStore.getState().setRuns([run()], []))
     await vi.waitFor(() => expect(useStore.getState().runs.run_old?.status).toBe('merged'))
     expect(runList).toHaveBeenCalledTimes(2)
+  })
+
+  it('keep the login a run.account event set when the row was read before the move', async () => {
+    const store = createRootStore()
+    const client = fakeApi({ runList: server((params) => (params.ids ? { runs: [run()] } : { runs: [run()], history: [history()] })) })
+    await hydrate(store, client)
+    store.getState().applyRunAccount('run_1', { account_member_id: alice.id, previous_account_member_id: alice.id, login: 'lgn-work0000001', login_name: 'work' })
+
+    await readRunsByID(store, ['run_1'], client)
+    expect(store.getState().runs.run_1).toMatchObject({ account_login: 'lgn-work0000001', account_login_name: 'work' })
   })
 })
