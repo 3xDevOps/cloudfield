@@ -101,7 +101,17 @@ func (s *Scheduler) claimSpare(ctx context.Context, launch *domain.Run, ws *doma
 			s.updateHarness(run, plan, profile)
 			unlock()
 		}
-		if err = s.renameCheckoutBranch(ctx, cid, made, run.Branch); err == nil {
+		// The checkout in the VM takes the branch's name before the task
+		// reaches the agent.
+		if run.Branch != made {
+			var code int
+			var stderr string
+			code, _, stderr, err = s.cfg.Runtime.Exec(ctx, cid, []string{"git", "branch", "-m", made, run.Branch}, s.cfg.WorktreeMount)
+			if err == nil && code != 0 {
+				err = fmt.Errorf("git branch -m exited %d: %s", code, strings.TrimSpace(stderr))
+			}
+		}
+		if err == nil {
 			err = s.acp.claim(ctx, entry, run, profile, session)
 		}
 	}
@@ -117,22 +127,6 @@ func (s *Scheduler) claimSpare(ctx context.Context, launch *domain.Run, ws *doma
 	s.leaveIfRevoked(ctx, entry, run)
 	slog.Info("scheduler: launch claimed the spare session", "member", sp.member, "run", run.ID, "took", time.Since(began).Round(time.Millisecond))
 	return s.freshen(ctx, run), nil
-}
-
-// renameCheckoutBranch gives the checkout in the VM cid of a claimed spare
-// the branch name the claim made, before its agent has the task.
-func (s *Scheduler) renameCheckoutBranch(ctx context.Context, cid runtime.ID, made, branch string) error {
-	if branch == made {
-		return nil
-	}
-	code, _, stderr, err := s.cfg.Runtime.Exec(ctx, cid, []string{"git", "branch", "-m", made, branch}, s.cfg.WorktreeMount)
-	if err == nil && code != 0 {
-		err = fmt.Errorf("exited %d: %s", code, strings.TrimSpace(stderr))
-	}
-	if err != nil {
-		return fmt.Errorf("rename its checkout's branch to %s: %w", branch, err)
-	}
-	return nil
 }
 
 // spareFor compares sp with the session a cold launch would make of launch
