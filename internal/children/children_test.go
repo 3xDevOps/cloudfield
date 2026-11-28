@@ -1194,7 +1194,7 @@ func TestASubsessionOnAnAddedLoginIgnoresASignedOutDefault(t *testing.T) {
 
 func (h *harness) addLogin(member domain.MemberID, id domain.LoginID, name string) {
 	h.t.Helper()
-	if _, err := h.db.AddAgentLogin(h.ctx, domain.AgentLogin{MemberID: member, Agent: "claude", ID: id, Name: name, CreatedAt: time.Now()}, ""); err != nil {
+	if _, err := h.db.AddAgentLogin(h.ctx, domain.AgentLogin{MemberID: member, Agent: "claude", ID: id, Name: name, Shared: true, CreatedAt: time.Now()}, ""); err != nil {
 		h.t.Fatal(err)
 	}
 }

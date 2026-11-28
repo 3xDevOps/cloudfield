@@ -399,6 +399,10 @@ const FeatureWorkspaceAccess = "workspace-access"
 // runs. An older server ignores login and launches on the default login.
 const FeatureLogins = "logins"
 
+// FeatureLoginsPerUseUnshared marks a server that adds a login billed per
+// use with Use for shares off. An older server adds every login shared.
+const FeatureLoginsPerUseUnshared = "logins-per-use-unshared"
+
 // FeatureLaunchWait marks a server whose run.launch takes wait and that
 // serves launch.waiting.*. An older server refuses wait as an unknown
 // param.

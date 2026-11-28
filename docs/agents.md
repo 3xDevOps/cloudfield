@@ -320,14 +320,21 @@ older one it stops with `--as: server <version> lacks the "logins" feature, so
 it keeps only the login in your home; update the server with cloudfield
 server update`, which a super admin runs.
 
-A new login starts with **Automatic** and **Use for shares** on, at once:
-Cloudfield may start or move your sessions onto it, and the sessions of
+A new login starts with **Automatic** on, at once: Cloudfield may start or
+move your sessions onto it. A subscription login also starts with **Use for
+shares** on, with no interval in which it is yours alone: the sessions of
 teammates you share your account with can run on it
-([teams.md](teams.md#shares-and-several-logins)). On a Console login each of
-those sessions is charged per use to your Console organisation, and Cloudfield
-does not tell you when a teammate's session lands there. There is no interval in which the login
-is yours alone; to keep it out of reach, run the two commands the sign-in
-prints last as soon as it ends.
+([teams.md](teams.md#shares-and-several-logins)); to keep it out of reach,
+run the two commands the sign-in prints last as soon as it ends. A Console
+login starts with **Use for shares** off, because a teammate's session on it
+would be charged per use to your Console organisation; `cloudfield agent
+logins share <name> on` turns it on, and Cloudfield does not tell you when a
+teammate's session lands there. A server that does not list the
+`logins-per-use-unshared` feature adds it shared, and the sign-in's last line
+says which it did. A Console login added before this rule keeps
+the setting it has, on unless you turned it off: `cloudfield agent logins`
+shows it under `SHARES`, and `cloudfield agent logins share <name> off` turns
+it off.
 
 `--as <name>` runs `claude auth login` in a container of its own, with your
 home mounted and the new login's directory mounted over the files that hold
@@ -351,8 +358,12 @@ Use for shares is on: teammates you share your account with can be served by it;
 ```
 
 The first line leaves out what Claude Code did not record and ends with
-`billed per use` for a Console login, whose two switch lines add `, and those
-sessions are charged per use to it` before the `;`.
+`billed per use` for a Console login, whose Automatic line adds `, and those
+sessions are charged per use to it` before the `;` and whose last line reads:
+
+```text
+Use for shares is off, because a teammate's session on it would be charged per use to it; turn it on with: cloudfield agent logins share console on
+```
 
 A name has 1 to 32 lowercase letters, digits and `-`, starts with a letter or
 digit, and is unique among your logins. `default` and names starting with
@@ -428,9 +439,10 @@ cloudfield agent logins remove personal         # asks first; --yes without a te
 - **Rename** changes the name; the id stays.
 - **Remove** deletes the login's files and its row from the server.
   Cloudfield does not sign the login out at Anthropic. Adding it again gives
-  a new id, the place a new login gets, and both switches on.
+  a new id, and the place and switches a new login gets.
 
-Each switch is on when the login is added:
+Automatic is on when the login is added, and Use for shares is too unless
+the login is billed per use:
 
 | Off | Does | Does not |
 | --- | --- | --- |

@@ -75,7 +75,7 @@ func newLoginWorld(t *testing.T, added ...string) *loginWorld {
 	for i, spec := range added {
 		member, name, _ := strings.Cut(spec, "/")
 		id := domain.LoginID("lgn-" + strings.Repeat("0", 9) + string(rune('a'+i)))
-		if _, err := db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: w.ids[member], Agent: "claude", ID: id, Name: name, CreatedAt: time.Now()}, ""); err != nil {
+		if _, err := db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: w.ids[member], Agent: "claude", ID: id, Name: name, Shared: true, CreatedAt: time.Now()}, ""); err != nil {
 			t.Fatal(err)
 		}
 		w.logins[spec] = domain.Account{Member: w.ids[member], Login: id}

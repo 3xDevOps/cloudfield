@@ -6,7 +6,7 @@ import { LoginList, useAgentLogins } from '@/components/agents/agent-logins'
 import type { Api } from '@/lib/api'
 import type { AgentLogin, Member } from '@/lib/types'
 import { useStore } from '@/store'
-import { alice, bob, fakeApi } from '@/test/fixtures'
+import { alice, bob, fakeApi, serverInfo } from '@/test/fixtures'
 import { StubSocket } from '@/test/stub-socket'
 import { atViewport } from '@/test/viewport'
 import { stillWaiting } from '@/store/optimistic'
@@ -540,25 +540,32 @@ describe('add login', () => {
     expect(screen.getByText(/^Added as number/).textContent).toBe('Added as number 3 in your order, after console, billed per use.')
   })
 
-  it('says before the sign-in what the new login is used for, and after it that a Console login is billed per use and charged for whom', async () => {
+  it('says before the sign-in what the new login is used for, and after it that a Console login is billed per use, charged for whom and off for shares', async () => {
     const user = userEvent.setup()
     const client = fakeApi({ agentLoginAdd: vi.fn(async () => ({ login_id: 'lgn-new00000009' })) })
-    const { unmount } = addLogin({ client })
+    const { unmount: unmountOlder } = addLogin({ client })
     expect(screen.getByRole('form', { name: 'Add a Claude Code login' }).textContent).toContain('Automatic and Use for shares both start on: Cloudfield may start or move your sessions onto it, and teammates you share your account with can use it too. If you sign in to a Console account, its organisation is charged per use for those sessions, yours and theirs. You can turn either off on the next screen as soon as the login is added.')
+    unmountOlder()
+    const info = useStore.getState().info
+    onTestFinished(() => { useStore.setState({ info }) })
+    useStore.setState({ info: { ...serverInfo, features: ['logins', 'logins-per-use-unshared'] } })
+    const { unmount } = addLogin({ client })
+    expect(screen.getByRole('form', { name: 'Add a Claude Code login' }).textContent).toContain('Automatic starts on, so Cloudfield may start or move your sessions onto it. Use for shares lets sessions of teammates you share your account with run on it; it starts on for a subscription and off for a Console account, which charges your organisation per use. Change either on the next screen.')
     unmount()
 
     const { rerender } = addLogin({ client, sharedWith: [bob] })
-    expect(screen.getByRole('form', { name: 'Add a Claude Code login' }).textContent).toContain(`and sessions of ${bob.display_name} can run on it too.`)
+    expect(screen.getByRole('form', { name: 'Add a Claude Code login' }).textContent).toContain(`Use for shares lets sessions of ${bob.display_name} run on it; it starts on for a subscription and off for a Console account`)
     await user.type(screen.getByRole('textbox', { name: 'Name' }), 'api')
     await user.click(screen.getByRole('button', { name: 'Start sign-in' }))
     await screen.findByRole('heading', { name: 'Sign in to api' })
-    const login = { id: 'lgn-new00000009', name: 'api', kind: 'console' as const, per_use: true, email: 'alice@example.test', organization_name: 'Alice API', automatic: true, shared: true, position: 3 }
+    const login = { id: 'lgn-new00000009', name: 'api', kind: 'console' as const, per_use: true, email: 'alice@example.test', organization_name: 'Alice API', automatic: true, shared: false, position: 3 }
     rerender(<AddLogin client={client} sharedWith={[bob]} logins={null} onChanged={async () => {}} running={null} ended={{ id: 'lgn-new00000009', outcome: { login } }} onRunning={() => {}} onOpened={() => {}} onClose={() => {}} />)
     expect(await screen.findByRole('heading', { name: 'Added api' })).toBeDefined()
     expect(screen.getAllByRole('status')[0]!.textContent).toBe('Console · alice@example.test · Alice APIBilled per useBilled per use to Alice API')
     const described = (name: string) => document.getElementById(screen.getByRole('switch', { name }).getAttribute('aria-describedby')!)!.textContent
     expect(described('Automatic')).toBe('Sessions can move here when the automatic logins above it run out, charged per use to Alice API.')
-    expect(described('Use for shares')).toBe(`Sessions of ${bob.display_name} can run here too, charged per use to Alice API.`)
+    expect(screen.getByRole('switch', { name: 'Use for shares' }).getAttribute('aria-checked')).toBe('false')
+    expect(described('Use for shares')).toBe(`Off, because sessions of ${bob.display_name} here would be charged per use to Alice API. Turn it on to let them run here.`)
   })
 
   it('shows the server refusing the sign-in verbatim and starts again', async () => {
