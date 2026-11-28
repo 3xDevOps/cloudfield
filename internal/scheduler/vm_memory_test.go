@@ -162,6 +162,13 @@ func (e *testEnv) launchVM(t *testing.T, mr *memoryRuntime, task string, memory 
 		})
 	}
 	cid := e.cid(t, run.ID)
+	// The open holds the guest a moment longer than awaitOpening waits, and
+	// the brake leaves out a VM whose guest is needed.
+	waitFor(t, "the open letting go of the guest", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		return e.sched.guestsNeeded[cid] == 0
+	})
 	mr.memMu.Lock()
 	mr.vm[cid] = memory
 	mr.memMu.Unlock()
