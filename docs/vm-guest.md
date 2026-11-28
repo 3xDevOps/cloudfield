@@ -504,6 +504,54 @@ Every process the helper starts begins in its leaf `/sys/fs/cgroup/session/procs
 and dockerd puts nested containers beside it, so they count too. The helper
 itself stays outside.
 
+At the session's memory limit the kernel kills the process with the highest
+OOM score in the session, which is the largest one unless scores are
+adjusted. An Enhanced Claude Code agent would often be that process, so its
+keeper, which runs as root, writes `-500` to its own `oom_score_adj` before
+it starts the agent, and to that of the exec that started it; the bridge the
+server attaches through does the same. The agent's adapter and CLI inherit
+the score. The keeper also sets `CLAUDE_CODE_SHELL_PREFIX` to
+`/run/aether-acp-command`, a three-line script it writes, through which
+Claude Code runs every Bash tool call, shell-form hook, status line command
+and stdio MCP server: the script writes `0` to its own `oom_score_adj` and
+runs the command with `bash -c`. So the kernel kills any process in the
+session at the default score before the agent, unless the agent holds half
+the session's memory and swap more than that process: a command of the
+agent, a process started from a terminal, a nested container. It picks the
+largest of them, so a database started from a terminal can die before a
+smaller command of the agent, and nothing restarts it. Without this the
+agent, where it was the largest, died first and was restarted with its
+conversation
+([enhanced-sessions.md](enhanced-sessions.md#restarts-and-failures)). The
+script adds about 0.2 ms to a command. What
+Claude Code starts without its prefix keeps the agent's score: exec-form
+hooks, the language servers of its plugins, and the `rg` and `git` it runs
+for itself. A language server that grows large is then killed after the
+agent's commands. A command can lower its own score back to `-500`, so this
+orders accidents, not a hostile command. The keeper leaves the agent's
+score as it was and sets no prefix when the session's environment already
+sets `CLAUDE_CODE_SHELL_PREFIX`, when `bash` is not on the `PATH` or `zsh`
+is, since Claude Code may then build its commands for zsh, when its own
+score is not the default `0`, or when the kernel refuses the write. A Docker
+session's container runs at `500`, under runc and Sysbox alike, which is
+what has a host out of memory kill its processes first
+([failure-handling.md](failure-handling.md#recover-from-memory-pressure)),
+so the agent keeps `500` there. The bridge, which only relays, lowers its
+own score from `0` whatever the keeper did. Except for a prefix the
+session already sets, the keeper logs the reason to `keeper.log` beside its
+socket, in a directory of `/run/aether-acp` that only root can read and that
+goes when the agent stops:
+`sudo sh -c 'grep OOM /run/aether-acp/*/keeper.log'`. A prefix set in Claude
+Code's own `settings.json` replaces the keeper's inside Claude Code: the
+agent's commands then keep the agent's score, and the kernel kills other
+session processes, such as a terminal's, before them. The same holds when
+an administrator's `--agent-definitions` entry for `claude` runs a program
+that does not honour `CLAUDE_CODE_SHELL_PREFIX`: the keeper protects every
+agent launched under that name. No other agent has a way to tell its
+commands apart, so no
+other agent's score changes: its commands would inherit the lower score with
+it. A Standard session has no keeper and is unchanged.
+
 `Stats` reports CPU time outside idle and I/O wait from `/proc/stat`, and
 from the session cgroup its OOM kills less the development browser's, its
 task count, its memory in use and its `memory.max`, the limit a process of
@@ -532,7 +580,7 @@ as nothing. A wake is admitted only when that fits
 
 A restored VM's clock stopped while it was saved. The server calls
 `SetClock`, through `guest.Client.SyncClock`, after every restore. Before a
-save of a running VM it calls `Sync`, which writes every filesystem's dirty data to its
+save it calls `Sync`, which writes every filesystem's dirty data to its
 disk, so the cache disk of a saved VM that is deleted without a restore
 holds what the session wrote. `Sync` then drops the guest's page cache.
 `CacheUse` returns how many blocks and inodes the cache volume has free
@@ -552,11 +600,7 @@ as each pass reports it, before the save ends. A VM frozen because the host
 was running out of memory
 ([failure-handling.md](failure-handling.md#recover-from-memory-pressure))
 is saved with neither `Sync` nor the wait, which would let its guest run:
-its saved state holds its page cache too. An idle VM is paused in memory
-after one `Sync`, so it holds what its processes use and not its page
-cache: a frozen session's guest kernel reports the freed pages after the
-pause, and a VM whose vCPUs stop waits for them first, as a save does. A
-later save of the paused VM writes it as it stands.
+its saved state holds its page cache too.
 
 ## Save and restore
 
@@ -570,22 +614,28 @@ The page cache the snapshot writes is charged to the VM's unit. Held to
 the unit's `MemoryMax`, the save of a VM whose session filled it reached
 the limit, and the kernel could then kill Cloud Hypervisor (`Memory cgroup
 out of memory: Killed process ... (cloud-hyperviso)`), which lost the
-session's memory. So the save writes `max` to the unit's `memory.max` once
-the guest is paused and can take no more memory
-(`TestKVMSaveOfAFullVMNeverReachesTheUnitsMemoryLimit`).
+session's memory. So the save lifts the unit's limit once the guest is
+paused and can take no more memory, with `systemctl set-property --runtime
+<unit> MemoryMax=infinity`
+(`TestKVMSaveOfAFullVMNeverReachesTheUnitsMemoryLimit`). It does not write
+the unit's `memory.max` itself: systemd writes `MemoryMax` back from its
+own record whenever it applies the unit's settings again. `systemctl
+daemon-reload` does that, and so does the start of a unit with a CPU
+setting beside a VM that has no CPU limit, when no other unit in the slice
+has one. With the limit lifted in systemd's record, both leave it lifted
+(`TestKVMASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain`).
 
-A saved VM's unit ends, and its next one starts with `MemoryMax`. A guest
-that stays paused in its unit, after a save that failed or one a stopping
-server cut short, keeps `max` until it is resumed. The resume writes the
-limit from the VM's record once Cloud Hypervisor has answered, which it
+A saved VM's unit ends, and the lifted limit ends with it: systemd keeps
+the setting in `/run/systemd/transient/<unit>.d/` and removes it with the
+unit, so the next unit of that VM, after a wake or a start, has the
+`MemoryMax` it starts with (the same test). A guest that stays paused in
+its unit, after a save that failed or one a stopping server cut short,
+keeps no limit until it is resumed. The resume sets the limit from the
+VM's record the same way, once Cloud Hypervisor has answered, which it
 does only when it is done writing a snapshot, and once the files of a
 snapshot that saved nothing are removed: resumed with the limit under
 their page cache, the monitor was killed the same way
 (`TestKVMAResumeAfterASnapshotGivesTheUnitItsMemoryLimitBack`).
-A snapshot is not covered while systemd applies the unit's settings again,
-which writes `MemoryMax` back from its own state: `systemctl daemon-reload`
-does that, and so does a start or stop of another unit in the slice that
-changes the slice's enabled controllers.
 
 Cloud Hypervisor can load that memory on demand instead
 (`memory_restore_mode=ondemand`): it resumes at once and copies each page in
@@ -783,8 +833,7 @@ what it creates to the checkout's owner, and keeps its staging under
 `/run/aether-guest/data/git/mutagen`. Live sync to a sleeping session wakes
 it and holds it awake while the overlay runs.
 
-While the VM does not run, because the session sleeps saved to disk or
-ended, its Files
+While the VM does not run, because the session sleeps or ended, its Files
 view and diffs come from the last snapshot the server recorded: nothing can
 have changed the checkout since. A Files write or upload to a sleeping
 session wakes it first; one to an ended session, whose VM was removed,
