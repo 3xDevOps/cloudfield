@@ -43,12 +43,18 @@ func TestAMemoryRefusalIsCountedWithWhatIdleSessionsHeld(t *testing.T) {
 	t.Parallel()
 	e, mr := newMemoryEnv(t)
 	old := e.launchVM(t, mr, "say pong", 2<<30)
-	fresh := e.launchVM(t, mr, "say pong", 1<<30)
+	e.launchVM(t, mr, "say pong", 1<<30)
 	e.launchVM(t, mr, acpmock.PromptWait, 4<<30)
-	e.pauseIdle(t, old, fresh)
 	oldRun := e.runOf(t, old)
 	e.sched.mu.Lock()
-	e.sched.runs[oldRun].asleepSince = time.Now().UTC().Add(-2 * idleHour)
+	asleep := e.sched.runs[oldRun]
+	e.sched.mu.Unlock()
+	// Recorded asleep and still running, as a restart takes a VM up.
+	if err := e.sched.markAsleep(asleep); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.mu.Lock()
+	asleep.asleepSince = time.Now().UTC().Add(-2 * idleHour)
 	e.sched.mu.Unlock()
 
 	// Too little for saving every idle VM to admit a start, so none is saved.
@@ -114,5 +120,61 @@ func TestAFreezeIsCountedOncePerShortage(t *testing.T) {
 	e.brake(fr, floor-2)
 	if froze := e.counted(t, domain.CapacityFreeze, "", ""); froze.AvailableBytes != floor-1 || froze.FloorBytes != floor {
 		t.Fatalf("counted freeze = %+v, want one, with the memory that caused it", froze)
+	}
+}
+
+// The session VMs are counted by what they hold of the host, and the count
+// is kept where cloudfield-server status reads it.
+func TestSessionVMsAreCountedByWhatTheyHold(t *testing.T) {
+	t.Parallel()
+	e, fr := newFreezeEnv(t)
+	mr := fr.memoryRuntime
+	paused := e.launchVM(t, mr, "say pong", 1<<30)
+	saved := e.launchVM(t, mr, "say pong", 6<<30)
+	e.launchVM(t, mr, acpmock.PromptWait, 1<<30)
+	e.launchVM(t, mr, acpmock.PromptWait, 1<<30)
+	if got, want := e.sched.VMs(), (domain.VMCounts{Awake: 4}); got != want {
+		t.Fatalf("four running VMs counted as %+v", got)
+	}
+	// The server writes its count where cloudfield-server status reads it.
+	waitFor(t, "the VM count in the store", func() bool {
+		got, at, err := e.db.VMCounts(t.Context())
+		return err == nil && !at.IsZero() && got.Awake == 4
+	})
+	stopped := e.launchVM(t, mr, "say pong", 1<<30)
+	pausedRun, savedRun, stoppedRun := e.runOf(t, paused), e.runOf(t, saved), e.runOf(t, stopped)
+	e.sched.mu.Lock()
+	asleep := []*supervised{e.sched.runs[pausedRun], e.sched.runs[savedRun], e.sched.runs[stoppedRun]}
+	e.sched.mu.Unlock()
+	for _, entry := range asleep {
+		if err := e.sched.markAsleep(entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.sched.mu.Lock()
+	// As a restart leaves a VM it did not save, as one it saved, and as
+	// one whose saved memory was reclaimed: nothing is kept.
+	asleep[0].asleepRunning, asleep[1].asleepSaved = true, true
+	e.sched.mu.Unlock()
+	floor := memoryFloor(32 << 30)
+	e.brake(fr, 4*floor)
+	e.brake(fr, floor-1)
+	if got, want := e.sched.VMs(), (domain.VMCounts{Frozen: 2, Paused: 1, Saved: 1, Stopped: 1}); got != want {
+		t.Fatalf("VMs = %+v, want %+v", got, want)
+	}
+	// A closed session's VM still running is counted as that.
+	e.sched.mu.Lock()
+	since := asleep[2].asleepSince
+	asleep[2].retained, asleep[2].asleepSince = true, time.Time{}
+	e.sched.mu.Unlock()
+	if got, want := e.sched.VMs(), (domain.VMCounts{Frozen: 2, Paused: 1, Saved: 1, Closed: 1}); got != want {
+		t.Fatalf("VMs with a closed session's VM in memory = %+v, want %+v", got, want)
+	}
+	e.sched.mu.Lock()
+	asleep[2].retained, asleep[2].asleepSince = false, since
+	e.sched.mu.Unlock()
+	m := e.sched.Machine(t.Context())
+	if m.MemoryAvailableBytes != floor-1 || m.MemoryFloorBytes != floor || m.MemoryTotalBytes != 32<<30 || m.StartMemoryBytes != startupMemoryBytes {
+		t.Fatalf("machine memory = %+v, want what admission reads", m)
 	}
 }

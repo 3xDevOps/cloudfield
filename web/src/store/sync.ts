@@ -602,7 +602,7 @@ export async function applyEvent(
     case 'run.sleep': {
       // A run this client has not loaded arrives with its sleep in its snapshot.
       const p = ev.payload as RunSleepPayload
-      store.getState().patchRun(ev.run_id, { asleep_since: p.asleep_since, asleep_saved: p.asleep_saved, asleep_in_memory: p.asleep_in_memory, waking: p.waking, wake_error: p.wake_error })
+      store.getState().patchRun(ev.run_id, { asleep_since: p.asleep_since, asleep_saved: p.asleep_saved, waking: p.waking, wake_error: p.wake_error })
       break
     }
     case 'run.protected': {
@@ -642,7 +642,7 @@ export async function applyEvent(
     }
     case 'run.account': {
       const p = ev.payload as RunAccountPayload
-      store.getState().applyRunAccount(ev.run_id, p.account_member_id, p.requested_account_member_id)
+      store.getState().applyRunAccount(ev.run_id, p)
       break
     }
     case 'run.archived': {
