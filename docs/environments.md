@@ -404,7 +404,9 @@ What changes:
   or saved. A VM that holds its session's checkout stays up for up to 10
   minutes after a stop, so its caches go back when it powers off, and a
   reopen before then keeps them on the session. The server writes the
-  member's new caches in the background. A stopped VM keeps no cache disk,
+  member's new caches in the background, one copy at a time on the whole
+  server: until that copy is written, the stopped session's layer stays in
+  `<data dir>/vm/images/tmp`. A stopped VM keeps no cache disk,
   so a session that starts again finds the member's newest caches, not
   always its own: they did not go back if the session added nothing to them
   (the VM counts as many free blocks and inodes on them as when it first
@@ -414,8 +416,27 @@ What changes:
   the data filesystem with less free than its reserve (`--min-free-disk`)
   plus 4 GiB, the level below which the server starts deleting stopped
   sessions' state: the member's newest caches stay as they were, and the
-  server log gives the sizes. The session's tools then download and build
-  again. A sleeping session's VM keeps its cache disk and promotes nothing
+  server log gives the sizes. Nor did they while the server was writing
+  another session's, of any member: nothing waits for that write, so
+  sessions that stop together never copy at once and only the one being
+  copied keeps its layer. The server log says
+  `vmimage: promote cache: skipped: another cache is being copied, and the store copies one at a time`.
+  The server also keeps at most two copies of a member's caches, each at
+  most 20 GiB: the newest, and one older that VMs started before the newest
+  still read, so sessions left open cannot each hold a copy. Nor did a
+  session's caches go back while other VMs read through both, which the
+  server log reports as
+  `vmimage: promote cache: skipped: disks still read through 2 caches of the pool, which holds at most 2`.
+  The session's tools then download and build
+  again. A stop replaces the member's newest copy once no other VM is on
+  it, or once the last VM on the older copy has stopped. The newest copy
+  therefore stays as it is while one VM holds the older copy and some other
+  VM is always on the newest, as when a session stays open for days and
+  launches subsessions that overlap: each new session then builds again
+  what the newest copy lacks, until one of the two copies is free. A member
+  with more than two copies from an older server keeps them until the VMs
+  that read them stop.
+  A sleeping session's VM keeps its cache disk and promotes nothing
   until it is stopped: when the session is closed, or when its saved memory
   is deleted because disk space was low
   ([failure-handling.md](failure-handling.md#recover-from-disk-pressure)).

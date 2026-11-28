@@ -229,7 +229,12 @@ func (f *fakeImages) PromoteCache(pool, snapshot string) error {
 	promoted := f.promoted
 	f.mu.Unlock()
 	if promoted != nil {
-		promoted <- pool + " " + filepath.Base(snapshot)
+		got := pool + " " + filepath.Base(snapshot)
+		// The store counts a disk still there as one reading through its cache.
+		if _, err := os.Stat(strings.TrimSuffix(snapshot, ".snapshot")); err == nil {
+			got += " before the VM's disk was dropped"
+		}
+		promoted <- got
 	}
 	return nil
 }

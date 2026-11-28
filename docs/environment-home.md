@@ -58,12 +58,13 @@ image, workspace or profile sets them:
 | `YARN_CACHE_FOLDER` | `/aether-cache/yarn` |
 | `npm_config_store_dir` (pnpm) | `/aether-cache/pnpm` |
 
-You do not need to clean them. Cloudfield keeps each member's caches under
-20 GiB: every hour it deletes their least recently used Go build cache
-(`go-build`) files until the member is back under. Files used in the last
-hour stay, so running builds keep their files, and a member who builds more
-than 20 GiB in 2 hours stays over until those files age. When disk space runs
-low, every older Go build file goes.
+You do not need to clean them. Every hour, while a member's caches hold more
+than 20 GiB, Cloudfield deletes their least recently used Go build cache
+(`go-build`) files until the member is back under. It deletes no other
+tool's files from a cache in use, so those can keep a member over 20 GiB.
+Files used in the last hour stay, so running builds keep their files, and a
+member who builds more than 20 GiB in 2 hours stays over until those files
+age. When disk space runs low, every older Go build file goes.
 
 A session in a virtual machine
 ([environments.md](environments.md#sessions-in-virtual-machines)) keeps its
@@ -85,10 +86,21 @@ per pool, or once all caches together pass 16 GiB. Other tools' caches break
 when single files disappear, so they shrink only this way. A cache path you
 set yourself is never cleaned. Logins, CLIs and keys stay in the home.
 
-A session in a VM writes its own copy-on-write layer over these caches, which
-is removed when its VM stops: its next start begins from the member's newest
-caches and may download and build again
-([environments.md](environments.md#sessions-in-virtual-machines)).
+A session in a VM writes that disk as its own copy-on-write layer over a
+copy of the member's caches, which the member's VM sessions share. The layer
+is removed when its VM stops. The session's caches can first become the
+member's newest copy, which the server writes in the background, one copy at
+a time on the whole server: only the layer being copied outlasts its VM, in
+`<data dir>/vm/images/tmp` beside the copy, until that copy is written. The
+session's next start begins from the member's newest copy, not always its
+own, and may download and build again. The server keeps at most two copies per member,
+each at most 20 GiB: the newest, until no VM has used it for 7 days, and one
+older while a VM that started from it has not stopped. While other VMs read
+both, a stopping session's caches are dropped and the newest copy stays. A
+member's VM sessions share at most 40 GiB of copies, and each session whose
+VM runs or sleeps holds its own layer besides.
+[environments.md](environments.md#sessions-in-virtual-machines) lists every
+case in which a session's caches do not become the newest copy.
 
 ## Set up an agent
 

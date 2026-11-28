@@ -70,7 +70,10 @@ func (e *engine) retireCache(rec *record) {
 		if err != nil {
 			slog.Warn("vm runtime: link the cache of a stopped VM", "vm", rec.Key, "error", err)
 		} else {
-			e.promotions.Go(func() {
+			// After dropCache: the store refuses a promotion while too
+			// many disks read through the pool's caches, and until then
+			// this VM's is one of them.
+			defer e.promotions.Go(func() {
 				if err := e.cfg.Images.PromoteCache(cachePool(m), snapshot); err != nil {
 					slog.Warn("vm runtime: promote the cache of a stopped VM", "vm", rec.Key, "error", err)
 				}
