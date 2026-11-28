@@ -1,5 +1,5 @@
 /**
- * The first thing in the built page's head (`head-script.ts` puts it there,
+ * The first thing in the head of the built `index.html` (`head-script.ts` puts it there,
  * ahead of the stylesheet and scripts Next writes before a layout's own head).
  * A browser cancels a request in flight when the device changes network, and
  * a script written in the page that does not load leaves the splash up for

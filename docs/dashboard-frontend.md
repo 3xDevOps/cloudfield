@@ -156,7 +156,8 @@ dashboard cannot start:` with the script's path and a **Reload** button. It
 does not reload by itself either. Next writes its stylesheet and scripts
 ahead of anything a layout puts in the head, so `bun run build` runs
 `web/head-script.ts` after `next build` to put the script first in the head
-of every built page; `next dev` does not have it. The framework fetches a
+of `web/dist/index.html`, the one page that starts the dashboard; `next dev`
+does not have it. The framework fetches a
 script it asked for itself a second time, so `App` removes the message when
 it mounts. After that, a view's own script is `lazyChunk`'s to report.
 
