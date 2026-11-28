@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -42,7 +43,8 @@ type LaunchIntentStore interface {
 	// ErrConflict when it is not starting.
 	ReleaseLaunchIntent(ctx context.Context, id domain.RunID, refusal string, failed bool) error
 	// EndLaunchIntent moves an open intent to a final state that is not
-	// started, with why. ErrConflict when it is not open.
+	// started, with why. ErrConflict when it is not open, and for refused
+	// when it is not starting: only the attempt that claimed it refuses it.
 	EndLaunchIntent(ctx context.Context, id domain.RunID, to domain.LaunchIntentState, reason string, at time.Time) error
 	// CreateRunForIntent creates the intent's session and marks the intent
 	// started in one transaction.
@@ -160,7 +162,9 @@ func (d *DB) LaunchIntents(ctx context.Context, member domain.MemberID, endedSin
 	if !endedSince.IsZero() {
 		ended = endedSince.UTC().UnixNano()
 	}
-	rows, err := d.db.QueryContext(ctx, `SELECT `+launchIntentCols+` FROM launch_intents
+	// The stored requests stay on disk: a list of every open launch is read
+	// at each pass, and a try reads its own.
+	rows, err := d.db.QueryContext(ctx, `SELECT `+strings.Replace(launchIntentCols, " params,", " '' AS params,", 1)+` FROM launch_intents
 		WHERE (?1 = '' OR member_id = ?1) AND (state IN ('waiting', 'starting') OR (?2 >= 0 AND state <> 'started' AND ended_at >= ?2))
 		ORDER BY created_at, id`, member, ended)
 	if err != nil {
@@ -207,7 +211,8 @@ func (d *DB) EndLaunchIntent(ctx context.Context, id domain.RunID, to domain.Lau
 		return fmt.Errorf("store: end launch intent: %q is not an ending", to)
 	}
 	return d.moveLaunchIntent(ctx, "end", id,
-		`UPDATE launch_intents SET state = ?, refusal = ?, params = '', ended_at = ? WHERE id = ? AND state IN ('waiting', 'starting')`, to, reason, at.UTC().UnixNano(), id)
+		`UPDATE launch_intents SET state = ?1, refusal = ?2, params = '', ended_at = ?3 WHERE id = ?4 AND (state = 'starting' OR (state = 'waiting' AND ?1 != 'refused'))`,
+		to, reason, at.UTC().UnixNano(), id)
 }
 
 func (d *DB) CreateRunForIntent(ctx context.Context, r *domain.Run) error {
@@ -217,8 +222,10 @@ func (d *DB) CreateRunForIntent(ctx context.Context, r *domain.Run) error {
 	return d.createRun(ctx, r, true, func(tx *sql.Tx) error {
 		// The request is the session's from here: a deleted session must
 		// not leave its task behind.
-		res, err := tx.ExecContext(ctx, `UPDATE launch_intents SET state = 'started', refusal = '', params = '', ended_at = ? WHERE id = ? AND state = 'starting'`,
-			time.Now().UTC().UnixNano(), r.ID)
+		// Only as the member the intent is now: a merge during the try
+		// gave it to another, who is tried next.
+		res, err := tx.ExecContext(ctx, `UPDATE launch_intents SET state = 'started', refusal = '', params = '', task = '', ended_at = ? WHERE id = ? AND state = 'starting' AND member_id = ?`,
+			time.Now().UTC().UnixNano(), r.ID, r.MemberID)
 		if err != nil {
 			return fmt.Errorf("start launch intent: %w", err)
 		}
@@ -230,12 +237,19 @@ func (d *DB) CreateRunForIntent(ctx context.Context, r *domain.Run) error {
 }
 
 func (d *DB) RecoverLaunchIntents(ctx context.Context) error {
-	if _, err := d.db.ExecContext(ctx, `UPDATE launch_intents SET state = 'started', refusal = '', params = '', ended_at = ?
+	if _, err := d.db.ExecContext(ctx, `UPDATE launch_intents SET state = 'started', refusal = '', params = '', task = '', ended_at = ?
 		WHERE state = 'starting' AND id IN (SELECT id FROM runs)`, time.Now().UTC().UnixNano()); err != nil {
 		return fmt.Errorf("store: recover launch intents: %w", err)
 	}
 	if _, err := d.db.ExecContext(ctx, `UPDATE launch_intents SET state = 'waiting' WHERE state = 'starting'`); err != nil {
 		return fmt.Errorf("store: recover launch intents: %w", err)
+	}
+	// A server stopped after a start and before its key's receipt named the
+	// session: the receipt must, before the started intent is deleted.
+	if _, err := d.db.ExecContext(ctx, `UPDATE run_launch_receipts SET run_id = i.id FROM launch_intents i
+		WHERE i.state = 'started' AND i.idempotency_key <> '' AND run_launch_receipts.member_id = i.member_id
+			AND run_launch_receipts.idempotency_key = i.idempotency_key AND run_launch_receipts.run_id = ''`); err != nil {
+		return fmt.Errorf("store: recover launch intents: bind receipts: %w", err)
 	}
 	return nil
 }

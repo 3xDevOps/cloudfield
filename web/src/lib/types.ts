@@ -2177,6 +2177,69 @@ export interface ServerRunLimits {
   effective: RunLimits
 }
 
+/** server.capacity, from internal/protocol/capacity.go: the one machine the
+ * server runs on. A failed measurement leaves its figures zero and sets its
+ * error. */
+export interface ServerCapacity {
+  memory_total_bytes: number
+  memory_available_bytes: number
+  /** Under it a launch is refused and session VMs are frozen and saved; a
+   * launch needs at least `start_memory_bytes` above it. */
+  memory_floor_bytes: number
+  start_memory_bytes: number
+  memory_error?: string
+  /** Percent of the last 60 s the server's cgroup stalled on memory. */
+  server_stall?: number
+  server_stall_limit: number
+  /** Percent of the last 10 s every task on the host stalled on memory. */
+  host_stall?: number
+  host_stall_limit: number
+  stall_error?: string
+  disks: ServerCapacityDisk[]
+  start_disk_bytes: number
+  disk_error?: string
+  /** The disk check is off: `disks` is empty and no launch is refused for disk. `disk_error` can still say the runtime could not be asked. */
+  disk_unchecked?: boolean
+  /** Of open sessions: `awake` includes one a member paused; `stopped` is asleep with nothing kept: stopped, or still being saved. `closed` are VMs of closed sessions that can still hold memory. */
+  vms: { awake: number; frozen: number; paused: number; saved: number; stopped: number; closed: number }
+  last_launch_refusal?: ServerCapacityRefusal
+  last_wake_refusal?: ServerCapacityRefusal
+  day: ServerCapacityCount[]
+  fortnight: ServerCapacityCount[]
+}
+
+export interface ServerCapacityDisk {
+  name: string
+  total_bytes: number
+  free_bytes: number
+  reserve_bytes: number
+}
+
+export interface ServerCapacityRefusal {
+  at: string
+  op: string
+  cause: string
+  text: string
+  /** Present for a super admin only. */
+  run_id?: string
+}
+
+/** One counter, summed over whole UTC hours; the byte and second fields are sums over its `count` events. */
+export interface ServerCapacityCount {
+  kind: 'refusal' | 'wait' | 'wait-end' | 'freeze' | 'save'
+  op?: string
+  cause?: string
+  count: number
+  available_bytes?: number
+  floor_bytes?: number
+  used_bytes?: number
+  idle_hour_bytes?: number
+  vm_bytes?: number
+  waited_seconds?: number
+  max_waited_seconds?: number
+  last_at: string
+}
+
 /** When an update applies: immediately, at the next idle moment, or never
  * (which clears the pending one). */
 export type ServerUpdateWhen = 'now' | 'idle' | 'cancel'
@@ -2341,6 +2404,21 @@ export interface Connector {
   scopes: string[]
   created_at: string
   last_used_at?: string
+  /** Set when the server's edge says the address of `resource` is retiring or retired. */
+  notice?: ConnectorNotice
+}
+
+/**
+ * What the server's edge says about the address a connector was added at:
+ * `retiring` still works, `retired` no longer does. `url` is the
+ * connector's path at the address the edge names instead, absent while
+ * the server does not take connectors there or the notice came with the
+ * edge's pin; `date`, YYYY-MM-DD, is text for people.
+ */
+export interface ConnectorNotice {
+  state: 'retiring' | 'retired'
+  url?: string
+  date?: string
 }
 
 /**
@@ -2349,7 +2427,8 @@ export interface Connector {
  * which differs from `url` until the member links a GitHub account;
  * `universal_urls` that URL at every address of the edge, `universal_url`
  * among them; `sign_in` means the consent page takes the edge sign-in,
- * no code.
+ * no code. `url` and `universal_url` avoid an address the edge names as
+ * retiring or retired when it takes connectors at the replacement.
  */
 export interface ConnectorList {
   connectors: Connector[]
