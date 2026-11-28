@@ -6934,12 +6934,15 @@ share line and the Automatic line each sit under the switch they explain.
 
 **Add login** (`add-login.tsx`) asks for a name (placeholder "e.g.
 team-max", which no login can be named), and a line under the field says
-Automatic and Use for shares both start on: Cloudfield may start or move the
-member's sessions onto it, and the teammates `account.list` names
-("teammates you share your account with" until it answers) can use it, that
-a Console account's organisation is charged per use for those sessions,
-the member's and theirs, and that the next screen can turn either off as
-soon as the login is added. The switches
+three things on a server with the `logins-per-use-unshared` feature (an
+older one adds every login shared, and the line says both switches start on
+and that a Console account's organisation is charged for those sessions, the
+member's and theirs). Automatic starts on, so Cloudfield may start or move
+the member's sessions onto it. Use for shares lets sessions of the teammates
+`account.list` names ("teammates you share your account with" until it
+answers) run on it, and starts on for a subscription and off for a Console
+account, which charges its organisation per use. The next screen changes
+either. The switches
 cannot sit on this step: `agent.login.add` takes only the name, and the
 login does not exist until its sign-in ends. It calls `agent.login.add`,
 and runs the sign-in under the heading "Sign in to <name>" in the
@@ -6957,8 +6960,11 @@ this login: "Sessions can move here when the automatic logins above it run
 out.", adding ", charged per use to <organisation>" for a login billed per
 use, and "Sessions of <teammates> can run here too", with the same addition
 ("No new teammate session starts or moves onto it while Automatic is off;
-one already on it keeps running." once Automatic is off). The
-callout is as wide as the form.
+one already on it keeps running." once Automatic is off). A login billed
+per use arrives with **Use for shares** off, and while it is off its line
+reads "Off, because sessions of <teammates> here would be charged per use
+to <organisation>. Turn it on to let them run here."
+The callout is as wide as the form.
 The switches show the login as the page's read of the list holds it, which
 each change reads again. A refused sign-in shows the refusal with **Start
 again**. The

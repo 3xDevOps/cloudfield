@@ -380,7 +380,7 @@ func TestReconcileRemovesOnlyLoginsWithoutARow(t *testing.T) {
 	if _, err := e.logins.Add(e.member.ID, "claude", kept); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.db.AddAgentLogin(t.Context(), domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: kept, Name: "work", CreatedAt: time.Now()}, ""); err != nil {
+	if _, err := e.db.AddAgentLogin(t.Context(), domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: kept, Name: "work", Shared: true, CreatedAt: time.Now()}, ""); err != nil {
 		t.Fatal(err)
 	}
 	orphan, err := e.logins.Add(e.member.ID, "claude", "lgn-orphan0000")
@@ -595,7 +595,7 @@ func TestReconcileAfterASignInCouldNotEndKeepsOnlyItsDirectory(t *testing.T) {
 	if err = e.logins.Settle(e.member.ID, "claude", "lgn-settled000", memberhome.LoginIdentity{Kind: memberhome.LoginSubscription}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = e.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: "lgn-settled000", Name: "settled", CreatedAt: time.Now()}, ""); err != nil {
+	if _, err = e.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: "lgn-settled000", Name: "settled", Shared: true, CreatedAt: time.Now()}, ""); err != nil {
 		t.Fatal(err)
 	}
 	id, err := e.sched.BeginLoginSignIn(ctx, e.member.ID, "claude", "work")
@@ -687,5 +687,49 @@ func TestASignInThatAddsNothingRemovesItsVolume(t *testing.T) {
 		if _, statErr := os.Lstat(dir); !removed || !errors.Is(statErr, fs.ErrNotExist) {
 			t.Fatalf("volume stays %v: volume removed %v, directory %v; want both gone", volumeStays, removed, statErr)
 		}
+	}
+}
+
+// A login billed per use starts off for shares, so no teammate's session
+// spends its owner's money before the owner turned sharing on. A
+// subscription login starts shared, and both start automatic, as does the
+// default login's row the first added login writes.
+func TestALoginBilledPerUseStartsOffForShares(t *testing.T) {
+	for name, tc := range map[string]struct {
+		save   func(t *testing.T, dir string)
+		shared bool
+	}{
+		"subscription": {func(t *testing.T, dir string) {
+			writeHomeFile(t, dir, memberhome.LoginCredentials, addedLoginFile)
+		}, true},
+		"console": {func(t *testing.T, dir string) {
+			writeHomeFile(t, dir, "anthropic/configs/default.json", `{"authentication":{"type":"user_oauth"}}`)
+			writeHomeFile(t, dir, "anthropic/credentials/default.json", `{"access_token":"test-console-added","refresh_token":"test-console-refresh-added","expires_at":4102444800}`)
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newSignInEnv(t)
+			id, login, err := e.signIn(t, "second", func(spec runtime.Spec) {
+				dir, _ := e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "aether-login-")))
+				tc.save(t, dir)
+				writeHomeFile(t, dir, memberhome.LoginConfig, cachedAccount("ada@second.example.test", "org-second"))
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !login.Automatic || login.Shared != tc.shared {
+				t.Fatalf("the sign-in's result: automatic %v, shared %v; want automatic and shared %v", login.Automatic, login.Shared, tc.shared)
+			}
+			logins, err := e.db.ListAgentLogins(t.Context(), e.member.ID, "claude")
+			if err != nil || len(logins) != 2 {
+				t.Fatalf("logins = %+v, %v; want the default login and the added one", logins, err)
+			}
+			for _, l := range logins {
+				want := tc.shared || l.ID == domain.DefaultLogin
+				if !l.Automatic || l.Shared != want || (l.ID != domain.DefaultLogin && l.ID != id) {
+					t.Errorf("login %s: automatic %v, shared %v; want automatic and shared %v", l.ID, l.Automatic, l.Shared, want)
+				}
+			}
+		})
 	}
 }

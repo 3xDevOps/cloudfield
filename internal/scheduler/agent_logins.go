@@ -463,6 +463,9 @@ func (s *Scheduler) settleLoginSignIn(ctx context.Context, sign *loginSignIn) (d
 	}
 	login, err := s.cfg.Store.AddAgentLogin(ctx, domain.AgentLogin{
 		MemberID: sign.member, Agent: sign.agent, ID: sign.id, Name: sign.name, CreatedAt: time.Now().UTC(),
+		// A teammate's session on a login billed per use spends its owner's
+		// money, so only the owner puts one in a share.
+		Shared: !identity.PerUse(),
 	}, s.addedLoginPlace(sign, identity, logins))
 	switch {
 	case errors.Is(err, store.ErrConflict):

@@ -1510,7 +1510,7 @@ func TestMoveIsNotRecordedOnALoginTurnedOffMeanwhile(t *testing.T) {
 			t.Parallel()
 			e, _, notes := newFallbackEnv(t, enhancedClaude)
 			e.share(t)
-			if _, err := e.db.AddAgentLogin(t.Context(), domain.AgentLogin{MemberID: e.owner.ID, Agent: "claude", ID: "lgn-work000000", Name: "work", CreatedAt: time.Now()}, ""); err != nil {
+			if _, err := e.db.AddAgentLogin(t.Context(), domain.AgentLogin{MemberID: e.owner.ID, Agent: "claude", ID: "lgn-work000000", Name: "work", Shared: true, CreatedAt: time.Now()}, ""); err != nil {
 				t.Fatal(err)
 			}
 			run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "claude", domain.LaunchACP)
@@ -1563,7 +1563,7 @@ func TestAMoveOntoAnUnreadableDefaultLoginIsRecorded(t *testing.T) {
 	e, _, notes := newFallbackEnv(t, enhancedClaude)
 	e.share(t)
 	e.sched.UseUsageFallback(UsageFallback{Usage: claudeUsage{e.owner.ID: 100}, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
-	if _, err := e.db.AddAgentLogin(t.Context(), domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: "lgn-work000000", Name: "work", CreatedAt: time.Now()}, ""); err != nil {
+	if _, err := e.db.AddAgentLogin(t.Context(), domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: "lgn-work000000", Name: "work", Shared: true, CreatedAt: time.Now()}, ""); err != nil {
 		t.Fatal(err)
 	}
 	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.owner.ID, "", "claude", domain.LaunchACP)
