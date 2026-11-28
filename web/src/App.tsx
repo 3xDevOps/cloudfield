@@ -91,6 +91,10 @@ export function App() {
     }
   }, [])
 
+  // The inline script in the document head put it up for a script the
+  // framework then fetched again and got.
+  useEffect(() => document.querySelector('[data-script-error]')?.remove(), [])
+
   useEffect(() => connect(useStore), [attempt, epoch])
   // Edge serves script from a loopback port another app can take over later.
   useEffect(() => {
