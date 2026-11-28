@@ -305,11 +305,14 @@ working below the reserve, and so does reopening a closed session whose containe
 is still there. Waking a sleeping session, or starting a closed one's stopped
 container, creates no session disk, so it needs only 1 GiB free for itself
 and each start in flight, not the reserve. With less it is refused with the
-error above, naming a reserve of 0 bytes. Waking a saved VM deletes its saved
-memory, but not for good: while the disk is this full the session's next
+error above, naming a reserve of 0 bytes. Waking a saved VM writes nothing
+to the data filesystem: the VM's memory is mapped from its saved memory
+file, which stays on disk for as long as the woken session runs and which
+disk reclaim cannot free. While the disk is this full the session's next
 idle sleep saves the VM again at once, and a wake that fails after the VM
 started always does, both with no free-space check
-([Sessions in VMs](#sessions-in-vms)). A start
+([Sessions in VMs](#sessions-in-vms)); such a save writes a clone of that
+file plus the memory that changed. A start
 from a VM's disks, as after disk reclaim deleted its saved memory, still
 writes to the data filesystem with no free-space check: the disk of an agent
 program that changed in the member's home since its last disk was built,
@@ -364,8 +367,8 @@ now.
   host once booted; what it grows to later is memory the next check sees as
   used.
 - The wake of a saved session VM takes the size of its saved memory on
-  disk, which the restore loads back: 918 MiB on disk for a VM that held
-  934 MiB, and 938 MiB held again after the wake. After the wake it keeps
+  disk, the most the woken guest reads back in: a wake maps the saved
+  memory and loads a page when the guest first uses it. After the wake it keeps
   counting what the VM has not loaded yet, until the VM holds all of it,
   stops, or has held no more for a minute, which the server measures every
   5 seconds. While that measurement fails, nothing changes but the minute.
@@ -898,7 +901,7 @@ launch retried on an older image, is on the line twice.
 | `helper_boot_ms` | VM: the helper's `Boot`: the setup script, then the main process. |
 | `agent_ms` | Attaching to the agent. In a Docker container, also creating and starting the container. An Enhanced session's agent starts after the launch returned, on a line of its own. |
 | `wait_for_save_ms` | Wake: waiting for a save still in progress when the wake was asked for. |
-| `restore_ms` | Wake: Cloud Hypervisor loading the saved memory. |
+| `restore_ms` | Wake: Cloud Hypervisor mapping the saved memory. |
 | `resume_ms` | Wake: resuming the guest. |
 | `helper_ms` | Wake: until the guest's helper answers. |
 | `saved_state_ms` | Wake: setting the guest's clock, recording the wake and deleting the saved state. |

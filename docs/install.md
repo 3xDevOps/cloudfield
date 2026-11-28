@@ -92,27 +92,44 @@ exits on a kernel whose KVM lacks `KVM_CAP_USER_MEMORY2`, which 6.8 added.
 `uname -r` prints the version. Ubuntu 24.04 ships 6.8; the 6.1 Debian 12
 ships is too old.
 
-Before installing, put the data directory on a filesystem that can share
-blocks between files: XFS made with `reflink=1`, the `mkfs.xfs` default, or
-Btrfs. The server copies VM disks with `cp --reflink=auto --sparse=always`.
-On such a filesystem Save environment, a stopped session's caches becoming
-the member's newest, and a VM copying its own cache disk
+Before installing, put the data directory on XFS made with `reflink=1`,
+the `mkfs.xfs` default. Session VMs run on no other filesystem. A VM that
+wakes from sleep maps its memory from the file its last save wrote, and the
+next save starts from a clone of that file and writes only the pages that
+changed ([vm-guest.md](vm-guest.md#save-and-restore)); a filesystem that
+cannot clone would have every sleep write all of the VM's memory. The
+server also copies VM disks with `cp --reflink=auto --sparse=always`, so
+Save environment, a stopped session's caches becoming the member's newest,
+and a VM copying its own cache disk
 ([environments.md](environments.md#sessions-in-virtual-machines)) share
-blocks with the disk they are made from, and take new space only for what
-the session wrote. ext4 works, but each of them takes longer and copies in
-full: the first two need free disk for up to all the data of the disk the
-session started from plus twice what the session wrote, the third for all
-the data of the cache disk. VM disks, checkouts and the image store must
-share one filesystem, because they hard-link each other. To check a data
-directory:
+blocks with the disk they are made from and take new space only for what
+the session wrote. VM disks, checkouts and the image store must share one
+filesystem, because they hard-link each other. To check a data directory:
 
 ```sh
-findmnt -no FSTYPE,TARGET -T /var/lib/aether   # filesystem type and mount point
-xfs_info <mount point> | grep -o 'reflink=[01]'   # only when the type is xfs
+findmnt -no FSTYPE,TARGET -T /var/lib/aether      # must print xfs
+xfs_info <mount point> | grep -o 'reflink=[01]'   # must print reflink=1
 ```
 
-`btrfs` always shares blocks, `xfs` does with `reflink=1`, and `ext4` never
-does.
+The server checks the same thing itself: it clones a file in
+`<data dir>/vm`, or in the nearest directory above it that exists, and
+reads the filesystem's type. ext4 fails the clone with the kernel's error,
+and Btrfs, which can clone, is refused by name:
+
+```
+session VMs need the data directory on XFS with reflink: clone a file in /var/lib/aether/vm: operation not supported; move the data directory to XFS made with reflink=1 (docs/install.md#moving-the-data-directory-to-xfs)
+session VMs need the data directory on XFS with reflink: /var/lib/aether/vm is on btrfs, which is not supported; move the data directory to XFS made with reflink=1 (docs/install.md#moving-the-data-directory-to-xfs)
+```
+
+The check runs in `install --session-runtime vm` and `vm install`, which
+stop with the error and write nothing, and at every start of a server
+under its systemd unit. An update whose first start fails it rolls back to
+the release it replaced, and the update fails with that error
+([Update the server](#update-the-server)). On any other start the server
+logs the error and keeps serving: the VMs it has keep running, sleeping and
+waking, and every launch of a new session VM fails with the error.
+[Moving the data directory to XFS](#moving-the-data-directory-to-xfs)
+describes the move for a server installed on another filesystem.
 
 Install a server for it with:
 
@@ -121,8 +138,9 @@ sudo cloudfield-server install --session-runtime vm   # a new server
 sudo cloudfield-server vm install                     # a server already installed
 ```
 
-Both first open `/dev/kvm` and ask it for `KVM_CAP_USER_MEMORY2`, and stop
-with the error when either fails, such as
+Both first open `/dev/kvm` and ask it for `KVM_CAP_USER_MEMORY2`, then check
+the data directory's filesystem, and stop with the error when one of these
+fails, such as
 `session VMs need KVM: open /dev/kvm: no such file or directory` or
 `session VMs need Linux 6.8 or newer: /dev/kvm has no KVM_CAP_USER_MEMORY2, which Cloud Hypervisor v55.0 requires`;
 `install` then writes nothing. They install `qemu-img`, `mkfs.ext4`,
@@ -187,6 +205,70 @@ On AWS:
 do not fit: they cannot snapshot, pause or resume, which saving an idle
 session needs, and a sandbox's memory is fixed for its lifetime, so every
 session would hold the memory of its busiest moment.
+
+### Moving the data directory to XFS
+
+A server whose data directory is on ext4, Btrfs or XFS without reflink
+must move it before it takes a release that needs XFS with reflink: on
+such a host the update rolls back. The move stops the server. A session VM
+that is asleep comes through it; one that still runs is stopped as on a
+host reboot, and its session starts again from its disks without its
+processes.
+
+1. Wait until the sessions are idle and asleep. No command saves every VM
+   at once; `systemctl list-units 'aether-vm-*'` lists the VMs that still
+   run.
+2. Stop the server and what still runs:
+
+   ```sh
+   sudo systemctl stop aether-server
+   sudo systemctl stop 'aether-vm-*'
+   ```
+
+3. Make the new filesystem and mount it beside the old one:
+
+   ```sh
+   sudo mkfs.xfs -m reflink=1 /dev/<device>
+   sudo mkdir /mnt/aether-xfs
+   sudo mount /dev/<device> /mnt/aether-xfs
+   ```
+
+4. Copy the whole data directory in one pass. `-H` keeps the hard links
+   between VM disks, checkouts and the image store, `-S` the holes in disks
+   and saved memory, and `-a` owners, modes and modification times: a wake
+   that was under way when the server stopped restores its saved memory
+   again only while the VM's disks have the modification times its record
+   holds.
+
+   ```sh
+   sudo rsync -aHS /var/lib/aether/ /mnt/aether-xfs/
+   ```
+
+5. Mount the new filesystem at the same absolute path, with the old copy
+   moved out of the way. The path must not change: every saved VM's
+   `config.json` names its disks, its kernel and its sockets by absolute
+   path.
+
+   ```sh
+   sudo umount /mnt/aether-xfs
+   sudo mv /var/lib/aether /var/lib/aether.old
+   sudo mkdir /var/lib/aether
+   sudo mount /dev/<device> /var/lib/aether
+   ```
+
+   Add the mount to `/etc/fstab`, so it is there before the server starts
+   after a reboot.
+6. Check it, and start the server:
+
+   ```sh
+   findmnt -no FSTYPE,TARGET -T /var/lib/aether        # xfs /var/lib/aether
+   xfs_info /var/lib/aether | grep -o 'reflink=[01]'   # reflink=1
+   sudo cloudfield-server vm install
+   sudo systemctl start aether-server
+   ```
+
+7. Wake a session that slept through the move. Once it answers, remove
+   `/var/lib/aether.old`.
 
 ## The install script
 
@@ -843,6 +925,18 @@ when the one there came from another release. That covers an update from a
 client or the dashboard, and a rollback. If it cannot during an update's first
 start, the update rolls back with the old Cloud Hypervisor still in place; on
 any other start the server logs the error and keeps serving. `AETHER_NO_UPDATE_CHECK=1` turns that check off.
+The same start checks that the data directory is on XFS with reflink
+([Hosts for VM sessions](#hosts-for-vm-sessions)), which
+`AETHER_NO_UPDATE_CHECK` does not turn off: an update on any other
+filesystem rolls back with the check's error, so
+[move the data directory](#moving-the-data-directory-to-xfs) first.
+
+A release that wakes VMs by mapping their saved memory keeps one saved
+state per VM, in the same `snapshot` directory older releases read, so a
+rollback from it still finds every sleeping VM's newest state. The older
+release wakes such a VM by loading all of its saved memory, and each later
+sleep of that VM writes all of the guest's memory, not only what it holds,
+until the session next starts from its disks.
 
 Releases from `v0.10.0-nightly.6` on left an idle session VM paused, holding
 its memory, where this release saves it to disk

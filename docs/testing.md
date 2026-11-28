@@ -991,15 +991,21 @@ runs every package that has them:
 | --- | --- | --- |
 | `internal/vmimage` | `TestKVMStandardImageRunsDocker` | The standard image from store disks, with Docker inside ([The guest kernel](#the-guest-kernel)) |
 | `internal/guest/helper` | `TestKVMHelper` | The helper as PID 1, driven through its client ([The VM helper](#the-vm-helper)) |
-| `internal/runtime/vm` | `TestKVM...` in each `kvm_*_test.go` | Sessions through the engine, with real systemd units and the server binary as monitor and helper: lifecycle, a guest reboot, the home, the checkout, the helper keeping the console and outliving connections hung up at birth, a redialing client noticing the helper before one left to its backoff, the network, Save environment, cold memory returning to the host, the memory a wake loads back, a freeze stopping VMs that fill their memory at once, a shutdown letting go of a frozen VM's agent keeper, Docker answering a command run right after a launch that did not wait for dockerd, the steps a launch and a wake log |
-| `internal/runtime/vm` | `TestKVMSleepWakeChain` | One 5 GiB session saved and woken twelve times, every other wake with its memory file out of the host page cache. After every wake the guest must be the one that slept: the same boot and processes, a 1024 MiB pattern whose every page names its index and the generation that last wrote it and most of which lies past 4 GiB of guest memory, where Cloud Hypervisor maps it apart from the first 3 GiB, the sha256 of a file in `/dev/shm`, a loop that takes and frees memory turning again, a kernel log with no trouble, the saved state deleted. On cycles 1, 6 and 12 the saved state is loaded as a wake loads it and saved again while paused; the two memory files may differ only in the 12 bytes at the address in the guest's `MSR_KVM_WALL_CLOCK_NEW`, which KVM rewrites on a restore. Two controls must fail: the generation check after a wake from the save before the last, and a wake from a memory file cut to half its length, which must end in an error or in a guest that fails the checks |
+| `internal/runtime/vm` | `TestKVM...` in each `kvm_*_test.go` | Sessions through the engine, with real systemd units and the server binary as monitor and helper: lifecycle, a guest reboot, the home, the checkout, the helper keeping the console and outliving connections hung up at birth, a redialing client noticing the helper before one left to its backoff, the network, Save environment, cold memory returning to the host, the memory a booted VM holds, a guest with an older helper sleeping unpunched, a VM saved under Cloud Hypervisor v54.1 waking, a freeze stopping VMs that fill their memory at once, a shutdown letting go of a frozen VM's agent keeper, Docker answering a command run right after a launch that did not wait for dockerd, the steps a launch and a wake log |
+| `internal/runtime/vm` | `TestKVMSleepWakeChain` | One 5 GiB session saved and woken twelve times, every wake mapping the saved memory file while another process reads the new monitor's guest memory through `/proc/<pid>/mem`, every other wake with that file out of the host page cache. After every wake the guest must be the one that slept: the same boot and processes, a 1024 MiB pattern whose every page names its index and the generation that last wrote it and most of which lies past 4 GiB of guest memory, where Cloud Hypervisor maps it apart from the first 3 GiB, the sha256 of a file in `/dev/shm`, two loops that take, check and free 64 and 16 MiB through every save and wake, new pages that read as zero, a kernel log with no trouble. Its memory must be a private mapping of the saved file, each save of a woken guest must write under a quarter of the guest's memory to the disk, and the file must stay under half the guest's memory and 100000 extents. On the saves of cycles 2, 7 and 12 the guest lists its free frames and is paused, all of its memory is read through the monitor, the frames are punched, the guest is saved and the new file is read from the disk: a page may differ only if its frame was listed free and it reads as zero. Three controls must fail: the generation check after a wake from the save before the last, a wake from a memory file cut to half its length, and both the page check and the woken guest after a punch from a range table shifted by 256 MiB |
 | `internal/scheduler` | `TestKVM...` in `kvm_test.go` | An Enhanced session of the mock agent, launched by the scheduler on the VM runtime; needs Docker too: the agent killed mid-session restarts with its conversation |
 
 It needs root on a Linux x86-64 host with `/dev/kvm`, `cloud-hypervisor`,
-`qemu-img`, `mkfs.ext4`, `virtiofsd` at `/usr/libexec/virtiofsd`, systemd,
-iptables and network access to pull images. `sudo cloudfield-server vm install
---vm-kernel dist/aether-vmlinux-x86_64` installs them the way a server does,
-as CI's `kvm` job does. `make test-kvm` fails, naming what is missing,
+`qemu-img`, `mkfs.ext4`, `filefrag`, `mkfs.xfs` (the `xfsprogs` package),
+`virtiofsd` at `/usr/libexec/virtiofsd`, systemd, iptables and network
+access to pull images. `sudo cloudfield-server vm install --vm-kernel
+dist/aether-vmlinux-x86_64 --data-dir <a directory on XFS with reflink>`
+installs all but `xfsprogs` the way a server does, as CI's `kvm` job does.
+Session VMs need their data directory on XFS with reflink
+([install.md](install.md#hosts-for-vm-sessions)), so the target makes one:
+a sparse file of `KVM_DISK` under `$TMPDIR`, formatted and mounted over the
+test directory for the run. A host whose own filesystem is ext4 needs
+nothing else. `make test-kvm` fails, naming what is missing,
 rather than skip. It runs only the tests named `TestKVM...`: the
 unit tests already run in `make test`, and the helper's reap every child of
 the test binary, the VM monitor's too. Build the kernel first:
@@ -1016,11 +1022,14 @@ sudo env "PATH=$PATH" "HOME=$HOME" make test-kvm KVM_RUN='^TestKVMHelper$' KVM_S
 | `KVM_IMAGE` | `ghcr.io/3xdevops/aether-standard:latest` | The image the store and helper tests boot; the engine tests boot `ubuntu:24.04` |
 | `KVM_RUN` | `^TestKVM` | Passed to `go test -run` |
 | `KVM_SKIP` | none | Packages to leave out |
+| `KVM_DISK` | `48G` | The size of the XFS the tests run on, a sparse file |
+| `KVM_TIMEOUT` | `40m` | Passed to `go test -timeout` |
 
 The target builds the test binaries and `aether-server` with
 `CGO_ENABLED=0`: the binaries also run inside the VMs, where there are no
 libraries. It builds them, and keeps the disks, in a new private directory
-under `$TMPDIR` (default `/tmp`) that it removes at the end: root runs that
+under `$TMPDIR` (default `/tmp`), the mount point of that XFS, and unmounts
+and removes both at the end: root runs that
 server, so no other user may be able to replace it. A VM in the default run gets at most 5 GiB; on a CI runner the tests take
 about 24 minutes.
 
@@ -1030,8 +1039,25 @@ about 24 minutes.
 applies the settings of every unit on the host again, so leave it unset on
 a host that runs sessions.
 
+Three tests run only when asked:
+
+| Variable | Test |
+| --- | --- |
+| `AETHER_VM_TEST_OLD_HYPERVISOR=<a Cloud Hypervisor v54.1 binary>` | `TestKVMAVMSavedByTheOlderHypervisorWakesLazily` boots and saves a VM under v54.1 and wakes it under the pinned release. It replaces the `cloud-hypervisor` on `PATH` while it boots, so set it only on a host that runs no sessions, as CI's `kvm` job does. |
+| `AETHER_VM_TEST_LONG_CHAIN=<cycles>` and `AETHER_VM_TEST_LONG_CHAIN_MIB=<MiB>` | `TestKVMSleepWakeLongChain` saves and wakes one VM that many times, 110 at least, and fails if the median save or wake of the last 50 cycles is over 1.25 times that of cycles 11 to 60, the memory file after the last cycle over 1.25 times its size after cycle 50, or its extents over 100000. `gh workflow run kvm.yml --ref <branch> -f long_chain=300` runs it on a 2 GiB and an 8 GiB VM; give `make test-kvm` a `KVM_TIMEOUT` to match. |
+| `AETHER_VM_TEST_OLDER_TREE=<a checkout of the release before>` | `TestKVMAnOlderReleaseWakesWhatThisOneSaved` saves two woken VMs, builds the older release's server and runs `testdata/older_release_wake_test.go.txt` in that tree, as a test file, which wakes, checks, saves and wakes them again with the older engine. `gh workflow run kvm.yml --ref <branch> -f older_ref=<commit>` runs it. |
+
 On a KVM host without Go, build on your machine, copy the directory over,
-and run each test binary there with the variables `make test-kvm` sets:
+and run each test binary there with the variables `make test-kvm` sets.
+`AETHER_VM_TEST_DIR` must be on XFS with reflink; on any other filesystem
+make one first:
+
+```sh
+truncate -s 48G kvm.xfs && mkfs.xfs -q -m reflink=1 kvm.xfs
+sudo mkdir /mnt/aether-kvm && sudo mount -o loop kvm.xfs /mnt/aether-kvm
+```
+
+Then, with `AETHER_VM_TEST_DIR=/mnt/aether-kvm/engine`:
 
 ```sh
 CGO_ENABLED=0 go test -c -tags kvm -o kvm/ ./internal/vmimage ./internal/guest/helper ./internal/runtime/vm
@@ -1042,7 +1068,7 @@ scp -r kvm <host>:
 # on the host, in kvm/; then the same for helper.test and vmimage.test
 sudo env AETHER_TEST_KERNEL="$PWD/aether-vmlinux-x86_64" \
   AETHER_TEST_IMAGE=ghcr.io/3xdevops/aether-standard:latest \
-  AETHER_VM_TEST_KERNEL="$PWD/aether-vmlinux-x86_64" AETHER_VM_TEST_DIR="$(sudo mktemp -d)" \
+  AETHER_VM_TEST_KERNEL="$PWD/aether-vmlinux-x86_64" AETHER_VM_TEST_DIR=/mnt/aether-kvm/engine \
   AETHER_VM_TEST_SERVER="$PWD/aether-server" ./vm.test -test.run TestKVM -test.v
 ```
 
