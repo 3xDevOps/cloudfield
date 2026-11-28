@@ -214,7 +214,7 @@ func TestALoginTheSessionUsedIsNotTriedAgain(t *testing.T) {
 		return rowErr == nil && scErr == nil && liveErr == nil && row.Account() == domain.AccountOf(e.member.ID) && sc.AccountSwap == nil
 	})
 	_, _ = e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptUsageLimit}, false, nil)
-	got := e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
+	got := e.waitSpent(t, run.ID)
 	segments, err := e.db.ListRunAccountSegments(t.Context(), run.ID)
 	if err != nil || len(segments) != 2 || got.Account() != domain.AccountOf(e.member.ID) || len(rt.all()) != 2 {
 		t.Fatalf("run on %s (%q), segments %+v, %v; want it kept on the default login, second not tried again", got.Account(), got.Reason, segments, err)
