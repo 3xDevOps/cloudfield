@@ -253,6 +253,18 @@ func TestClaimSpareRunNeedsASpare(t *testing.T) {
 	if err := claim(spare.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("second claim = %v, want ErrNotFound", err)
 	}
+	// A spare whose sandbox ended is not brought back as a queued session.
+	ended := &domain.Run{WorkspaceID: w.ID, MemberID: ada.ID, Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunQueued, Spare: true}
+	if err := db.CreateRun(ctx, ended); err != nil {
+		t.Fatal(err)
+	}
+	finished := time.Now().UTC()
+	if _, err := db.UpdateRunStatus(ctx, ended.ID, domain.RunFailed, "its VM exited", "", nil, &finished); err != nil {
+		t.Fatal(err)
+	}
+	if err := claim(ended.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("claim of an ended spare = %v, want ErrNotFound", err)
+	}
 }
 
 func toRunning(t *testing.T, db *DB, id domain.RunID, activity domain.RunActivity) {

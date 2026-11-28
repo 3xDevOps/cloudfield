@@ -154,7 +154,7 @@ func (d *DB) createRun(ctx context.Context, r *domain.Run, reserved bool, also f
 // becomes r.Branch, the one the claim made for the launch's task. Its state
 // history starts at the claim, and its agent session is forgotten until
 // the launch's task has reached it, so a restart in between still owes the
-// session its first prompt.
+// session its first prompt. A spare that has ended is not found.
 func (d *DB) ClaimSpareRun(ctx context.Context, r *domain.Run) error {
 	if err := validateRun(r, "claim spare"); err != nil {
 		return err
@@ -177,15 +177,16 @@ func (d *DB) ClaimSpareRun(ctx context.Context, r *domain.Run) error {
 		return fmt.Errorf("store: claim spare session: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	live, liveArgs := liveStatusArgs()
 	err = notFoundOnZeroRows(tx.ExecContext(ctx,
 		`UPDATE runs SET task = ?, model = ?, refused_model = '', model_error = '', effort = ?,
 		     fallback_disabled = ?, fallback_order = ?, harness_session_id = '',
 		     base_source = ?, base_checked_at = ?, status = ?, reason = '', activity = '', status_seq = 1,
 		     created_at = ?, status_changed_at = ?, started_at = NULL, finished_at = NULL,
 		     outcome_unseen = 0, finish_unopened = 0, review = '', review_changed_at = NULL, branch = ?, spare = 0
-		 WHERE id = ? AND spare = 1`,
-		r.Task, r.Model, r.Effort, r.Fallback.Disabled, fallbackOrder, r.BaseSource, baseCheckedAt,
-		domain.RunQueued, now, now, r.Branch, r.ID))
+		 WHERE id = ? AND spare = 1 AND status IN (`+live+`)`,
+		append([]any{r.Task, r.Model, r.Effort, r.Fallback.Disabled, fallbackOrder, r.BaseSource, baseCheckedAt,
+			domain.RunQueued, now, now, r.Branch, r.ID}, liveArgs...)...))
 	if err != nil {
 		if !errors.Is(err, ErrNotFound) {
 			err = fmt.Errorf("store: claim spare session: %w", mapConstraint(err, ErrNotFound))
