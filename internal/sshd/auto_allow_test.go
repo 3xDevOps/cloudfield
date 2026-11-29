@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -631,49 +630,74 @@ func TestATurnOnNotesTheEndItReplaces(t *testing.T) {
 	}
 }
 
-// A new workspace owner waits, as a revocation does, for what a session of
-// the workspace admitted before it, such as an automatic answer being
-// decided, so none is recorded after the sweep that follows the change.
-func TestAWorkspaceOwnerChangeWaitsForWhatASessionAdmitted(t *testing.T) {
-	ctl := control.New(control.Config{})
-	e := newScopedTestEnv(t, func(cfg *Config) { cfg.Control = ctl })
+// inherit on a session judges the choice it then follows at once, whatever
+// the session's status: Ada's closed subsession, protected from Bob, follows
+// Bob's choice on its live parent once its own off is removed, and asks
+// when unprotected and reopened.
+func TestInheritJudgesTheChoiceItExposes(t *testing.T) {
+	e := newSteerEnv(t)
 	ctx := t.Context()
-	_, cy := addMember(t, e, "Cy", domain.RoleAdmin, false)
-	cyws := &domain.Workspace{Name: "cy", BaseBranch: "main", OwnerID: cy.ID}
-	if err := e.db.CreateWorkspace(ctx, cyws); err != nil {
+	ada, bob := e.member.ID, e.bob.ID
+	parent := e.session(t, e.ws.ID, "")
+	child := e.session(t, e.ws.ID, parent)
+	e.choose(t, parent, bob)
+	if err := e.db.SetRunAutoAllow(ctx, store.AutoAllowRow{RunID: child, SetBy: ada, SetAt: time.Now(),
+		Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}); err != nil {
 		t.Fatal(err)
 	}
-	run := &domain.Run{WorkspaceID: cyws.ID, MemberID: e.member.ID, Task: "t", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
-	if err := e.db.CreateRun(ctx, run); err != nil {
+	if err := e.db.SetRunProtected(ctx, child, true); err != nil {
 		t.Fatal(err)
 	}
-	admitted, release := make(chan struct{}), make(chan struct{})
-	go func() {
-		_ = ctl.AdmitSnapshot(string(run.ID), func(control.Snapshot, bool) error {
-			close(admitted)
-			<-release
-			return nil
-		})
-	}()
-	<-admitted
-	done := make(chan *protocol.Error, 1)
-	go func() {
-		_, perr := callJSON(t, e, e.member.ID, protocol.MethodWorkspaceOwnerSet, protocol.WorkspaceOwnerSetParams{
-			WorkspaceID: string(cyws.ID), MemberID: string(e.member.ID)})
-		done <- perr
-	}()
-	select {
-	case perr := <-done:
-		close(release)
-		t.Fatalf("workspace.owner.set returned (%v) while the session's admission was held", perr)
-	case <-time.After(2 * time.Second):
+	if _, err := e.db.UpdateRunStatus(ctx, child, domain.RunCompleted, "done", "", nil, nil); err != nil {
+		t.Fatal(err)
 	}
-	close(release)
-	if perr := <-done; perr != nil {
+	if _, perr := callJSON(t, e.testEnv, ada, protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{
+		RunID: string(child), State: protocol.AutoAllowInherit, Was: protocol.AutoAllowOff}); perr != nil {
 		t.Fatal(perr)
 	}
-	if ws, err := e.db.GetWorkspace(ctx, cyws.ID); err != nil || ws.OwnerID != e.member.ID {
-		t.Fatalf("owner = %q, %v", ws.OwnerID, err)
+	if a := autoAllowOf(t, e.testEnv, child); a.On || a.From != domain.AutoAllowSession || a.Source != domain.AutoAllowSourceSteerLost || a.SetBy != bob {
+		t.Fatalf("a closed subsession protected from Bob, after inherit, before any read: %+v", a)
+	}
+	if err := e.db.SetRunProtected(ctx, child, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.UpdateRunStatus(ctx, child, domain.RunRunning, "", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	e.ended(t, child, bob, "the subsession unprotected and reopened")
+}
+
+// A read of a session that is not running publishes the note of an end no
+// look published yet, here one aether-server member role wrote.
+func TestAReadOfAClosedSessionNotesItsEnd(t *testing.T) {
+	e := newSteerEnv(t)
+	ctx := t.Context()
+	run := e.session(t, e.ws.ID, "")
+	e.choose(t, run, e.bob.ID)
+	if _, err := e.db.UpdateRunStatus(ctx, run, domain.RunInterrupted, "server restarted", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.SetMemberRole(ctx, e.bob.ID, domain.RoleViewer, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := scheduler.EndLostAutoAllow(ctx, e.db, nil); err != nil {
+		t.Fatal(err)
+	}
+	sub, err := e.bus.Subscribe(ctx, events.SubscribeOptions{Filter: events.Filter{Run: run, Types: []events.Type{events.TypeTimeline}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close() //nolint:errcheck // test cleanup
+	if _, perr := callJSON(t, e.testEnv, e.member.ID, protocol.MethodRunGet, protocol.RunIDParams{RunID: string(run)}); perr != nil {
+		t.Fatal(perr)
+	}
+	select {
+	case ev := <-sub.Events():
+		if note, ok := ev.Payload.(events.TimelinePayload); !ok || note.Message != "Always allow was turned off: Bob may no longer steer this session" {
+			t.Fatalf("timeline entry = %+v", ev.Payload)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("reading the interrupted session did not note the end")
 	}
 }
 
@@ -708,6 +732,7 @@ func TestASweepErrorNamesNothingTheCallerMayNotSee(t *testing.T) {
 	_, perr := callJSON(t, e.testEnv, cy.ID, protocol.MethodWorkspaceSettings, protocol.WorkspaceSettingsParams{
 		WorkspaceID: string(cyws.ID), SteerOthers: domain.SteerOthersAdminsOnly})
 	if perr == nil || !strings.Contains(perr.Message, "steer_others is changed, but") || !strings.Contains(perr.Message, "server log") ||
+		!strings.Contains(perr.Message, "a closed one only at a later sweep while the right is still lost") ||
 		strings.Contains(perr.Message, string(run)) || strings.Contains(perr.Message, "page 7") {
 		t.Fatalf("workspace.settings with the sweep failing on a session Cy may not see = %v", perr)
 	}

@@ -366,7 +366,17 @@ func (s *Server) runAutoAllowSet(ctx context.Context, member domain.MemberID, ra
 				}
 				return cerr
 			}
-			return s.noteAutoAllow(ctx, r, member, "removed this session's own Always allow choice (from the "+clientWord(client)+")")
+			// The choice it now follows is judged at once, whatever the
+			// session's status, before a right given back could arm it.
+			noteErr := s.noteAutoAllow(ctx, r, member, "removed this session's own Always allow choice (from the "+clientWord(client)+")")
+			below, berr := s.cfg.Store.RunsBelow(ctx, run)
+			if berr == nil {
+				berr = scheduler.EndLostAutoAllowOn(ctx, s.cfg.Store, s.cfg.Bus, append([]domain.RunID{run}, below...))
+			}
+			if jerr := errors.Join(noteErr, berr); jerr != nil {
+				return fmt.Errorf("removed session %s's own Always allow choice, but %w", run, jerr)
+			}
+			return nil
 		})
 	default:
 		return nil, invalidParams(fmt.Sprintf("state must be %q, %q or %q", protocol.AutoAllowOn, protocol.AutoAllowOff, protocol.AutoAllowInherit))
@@ -455,7 +465,7 @@ func (s *Server) lostChoice(ctx context.Context, run domain.RunID) (domain.Membe
 func (s *Server) endLostAutoAllow(ctx context.Context, method string) error {
 	if err := scheduler.EndLostAutoAllow(ctx, s.cfg.Store, s.cfg.Bus); err != nil {
 		slog.Error("sshd: ending Always allow choices whose member may no longer steer the session", "after", method, "error", err)
-		return errors.New("ending the Always allow choices it took away failed on some sessions, which the server log names; each ends at its next request or read")
+		return errors.New("ending the Always allow choices it took away failed on some sessions, which the server log names; a running one ends at its next request or read, a closed one only at a later sweep while the right is still lost")
 	}
 	return nil
 }
@@ -465,9 +475,13 @@ func (s *Server) endLostAutoAllow(ctx context.Context, method string) error {
 // parent's, and lostBy whose choice ended because they may no longer
 // steer the session. Reading a live session ends such a choice, as a
 // request does, in any mode: a Standard session shows none, but can be
-// switched to Enhanced.
+// switched to Enhanced. Reading a session that is not running judges
+// nothing, but publishes the note of an end no look published yet.
 func (s *Server) runAutoAllow(ctx context.Context, run *domain.Run) (on *protocol.AutoAllow, off string, lostBy string) {
 	if !run.Status.Live() {
+		if err := scheduler.PublishLostNote(ctx, s.cfg.Store, s.cfg.Bus, run.ID); err != nil {
+			slog.Warn("sshd: publishing the end of the session's Always allow choice", "run", run.ID, "error", err)
+		}
 		return nil, "", ""
 	}
 	// A failed note comes with the choice it is about, which is shown; the

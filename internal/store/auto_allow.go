@@ -64,6 +64,8 @@ type AutoAllowStore interface {
 	// to Enhanced and a closed one reopened: an on row of their own or in
 	// their tree, or the member setting of the member who launched and
 	// owns them. It may list some it does not cover; RunAutoAllow decides.
+	// It also lists every session whose own row is a steer-lost off, so a
+	// sweep publishes a note no look has published yet.
 	AutoAllowCandidates(ctx context.Context) ([]domain.RunID, error)
 	// RunsBelow lists the sessions attached under run, at any depth.
 	RunsBelow(ctx context.Context, run domain.RunID) ([]domain.RunID, error)
@@ -101,12 +103,18 @@ const autoAllowOffDetached = `INSERT INTO run_auto_allow (run_id, state, set_by,
 	ON CONFLICT (run_id) DO UPDATE SET state = 'off', set_by = '', set_at = excluded.set_at, source = 'handoff', client = ''
 	WHERE run_auto_allow.source <> 'steer-lost'`
 
+// EndsAutoAllow reports whether writing status removes the session's own
+// on choice, after which a choice it hid decides for it.
+func EndsAutoAllow(status domain.RunStatus) bool {
+	return status == domain.RunCompleted || status == domain.RunMerged || status == domain.RunAbandoned
+}
+
 // endAutoAllow runs with every write of a session's status: a person's
 // choice to stop asking lasts until the session ends, and one to keep
 // asking stays for a reopen. A failed or interrupted session is one a
 // restart can leave and reopen.
 func endAutoAllow(ctx context.Context, tx *sql.Tx, run domain.RunID, status domain.RunStatus) error {
-	if status != domain.RunCompleted && status != domain.RunMerged && status != domain.RunAbandoned {
+	if !EndsAutoAllow(status) {
 		return nil
 	}
 	_, err := tx.ExecContext(ctx, `DELETE FROM run_auto_allow WHERE run_id = ? AND state = 'on'`, run)
@@ -226,7 +234,7 @@ func (d *DB) EndRunAutoAllow(ctx context.Context, run domain.RunID, choice AutoA
 func (d *DB) AutoAllowCandidates(ctx context.Context) ([]domain.RunID, error) {
 	ids, err := d.runIDs(ctx,
 		`SELECT r.id FROM visible_runs r WHERE (
-			EXISTS (SELECT 1 FROM run_auto_allow a WHERE a.run_id = r.id AND a.state = 'on')
+			EXISTS (SELECT 1 FROM run_auto_allow a WHERE a.run_id = r.id AND (a.state = 'on' OR a.source = 'steer-lost'))
 			OR EXISTS (SELECT 1 FROM member_auto_allow m WHERE m.member_id = r.member_id AND r.home_member_id = r.member_id)
 			OR EXISTS (SELECT 1 FROM run_children c JOIN run_auto_allow a ON a.state = 'on'
 				AND (a.run_id = c.root_run_id OR a.run_id IN (SELECT t.run_id FROM run_children t WHERE t.root_run_id = c.root_run_id))
