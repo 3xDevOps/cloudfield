@@ -201,6 +201,17 @@ working through a server restart or update, in three sizes:
   `AETHER_RESTART_FULL=1`.
 - `TestIntegrationRestartAcceptance` is the full matrix for a release or an
   owner check; it skips unless `AETHER_RESTART_FULL=1`.
+- `TestIntegrationRestartWork` (`restart_work_integration_test.go`) runs in
+  CI, in about 90 seconds. It stops the server as an update does while a
+  Standard session has a terminal attached, a Background session is 9
+  seconds into a 40-second task, `ssh` is connected into a session and a
+  `run.launch` is on the wire, starts the second build, then repeats the
+  stop onto the first build, as a rollback does. It fails if a sandbox
+  changes, the SSH connection, the attached stream or the member's
+  connection outlives the server, the terminal does not attach again or a
+  typed line is lost or repeated, the Background agent does not finish its
+  task as one process, or the launch asked again with its idempotency key
+  starts a second session. It logs how the launch in flight ended.
 
 The full matrix builds `aether-server` twice (the second reports `v0.0.0-soak-b`), runs one as a
 child process against real Docker with a temporary data directory, and launches
