@@ -971,3 +971,32 @@ func TestATurnOnEndsItAtOnceWhereItsChooserMayNotSteer(t *testing.T) {
 	call(ada, protocol.MethodRunProtect, protocol.RunProtectParams{RunID: string(child)})
 	ended(child, bob, "a child protected from Bob when he turned its parent on, then unprotected")
 }
+
+// An answer with always for all my sessions on the card of a session whose
+// choice ended turns that session on too: its owner chose there, and may
+// answer it.
+func TestAnAlwaysMemberAnswerTurnsOnTheSessionWhoseChoiceEnded(t *testing.T) {
+	e, run := newACPEnv(t)
+	e.runs.acpStream = scheduler.ACPStream{Items: make(chan acphost.Item)}
+	pendingPermission(e, run.ID)
+	ctx := t.Context()
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	if err := e.db.SetRunAutoAllow(ctx, store.AutoAllowRow{RunID: run.ID, On: true, SetBy: bob.ID, SetAt: time.Now(),
+		Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.EndRunAutoAllow(ctx, run.ID, autoAllowOf(t, e, run.ID), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	always, err := json.Marshal(protocol.RunInputRespondParams{RunID: string(run.ID), RequestID: "r1", OptionID: "allow",
+		Always: protocol.AlwaysMember, Client: protocol.ClientDashboard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := e.srv.Local(e.member.ID).Call(ctx, protocol.MethodRunInputRespond, always); perr != nil {
+		t.Fatal(perr)
+	}
+	if a := autoAllowOf(t, e, run.ID); !a.On || a.From != domain.AutoAllowMember || a.SetBy != e.member.ID {
+		t.Fatalf("after the owner answered with always for all their sessions on its card: %+v", a)
+	}
+}

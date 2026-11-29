@@ -142,6 +142,15 @@ func (s *Server) applyAlways(ctx context.Context, member domain.MemberID, run do
 		note.always = true
 	}
 	if a.scope == protocol.AlwaysMember {
+		// Chosen on this session's card by its owner: that turns it on
+		// even where a lost choice ended, which then follows the setting.
+		if lostBy, err := s.lostChoice(ctx, run); err != nil {
+			return err
+		} else if lostBy != "" {
+			if cerr := s.cfg.Store.ClearRunAutoAllow(ctx, run); cerr != nil {
+				return cerr
+			}
+		}
 		return s.setPermissionPrompts(ctx, member, true, domain.AutoAllowSourceCard, a.client)
 	}
 	return s.setRunAutoAllow(ctx, member, run, true, domain.AutoAllowSourceCard, a.client)

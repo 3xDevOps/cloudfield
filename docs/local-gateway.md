@@ -766,7 +766,8 @@ off: <member> may no longer steer this session" on its timeline, at the
 session's next request or read when `aether-server member role` ended it.
 The right coming back does not turn it on again; only `run.auto_allow.set`
 with `was: "off"` or an answer with `always`, from someone who may answer the
-session's requests, does. A right taken and given back by editing the
+session's requests, does; `"always":"member"` on that session's card turns
+it on there too, following the setting. A right taken and given back by editing the
 database directly is not seen: a host operator with shell access is outside
 this rule.
 After a server restart reattaches a session, its agent sends again what it
