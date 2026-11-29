@@ -418,6 +418,26 @@ func TestUpdateNowClosesStartsWithForceAndWaitsForTheStartsUnderWay(t *testing.T
 	}
 }
 
+func TestUpdateNowWaitsForStartsOnlyUntilTwoMinutesAfterAdmissionClosed(t *testing.T) {
+	e := newEnv(t, false)
+	closer := &startsCloser{busy: domain.ServerBusy{Starting: 2}}
+	e.svc.cfg.CloseStarts = closer.closeStarts
+	e.svc.cfg.Busy = func(context.Context) domain.ServerBusy { return domain.ServerBusy{Starting: 1} }
+	_, restart, err := e.svc.Update(t.Context(), "mem_admin", protocol.ServerUpdateParams{Version: "v0.2.0", When: protocol.ServerUpdateNow})
+	if err != nil || restart == nil {
+		t.Fatalf("Update = restart set %v, %v; want a restart", restart != nil, err)
+	}
+	e.svc.mu.Lock()
+	e.svc.closedAt = time.Now().Add(-startsBound - time.Second)
+	e.svc.mu.Unlock()
+	go restart()
+	select {
+	case <-e.execs:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server kept waiting for starts after the bound counted from when admission closed")
+	}
+}
+
 // The pause after an undone attempt belongs to the release it was for: a
 // pending update for another release is not held by it, and starts over at
 // the first pause.
@@ -440,6 +460,13 @@ func TestAvailableRulePauseBelongsToItsRelease(t *testing.T) {
 		e.svc.Tick(t.Context())
 		if got := e.read(t, e.self); got != newServerBinary {
 			t.Fatal("a pause for another release held the update back")
+		}
+	})
+
+	t.Run("status shows no retry time", func(t *testing.T) {
+		e := setup(t)
+		if st := e.status(t); st.Pending == nil || (st.Waiting != nil && st.Waiting.RetryAt != "") {
+			t.Fatalf("status = pending %+v, waiting %+v, want a pending update with no retry time from another release's pause", st.Pending, st.Waiting)
 		}
 	})
 

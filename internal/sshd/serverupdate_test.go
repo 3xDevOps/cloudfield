@@ -394,6 +394,36 @@ func TestServerUpdateRestartsWhenTheResponseIsNeverRead(t *testing.T) {
 	}
 }
 
+func TestServerUpdateDoesNotRestartAStoppingServerWhenTheResponseIsNeverRead(t *testing.T) {
+	wait := 50 * time.Millisecond
+	old := updateResponseWait
+	updateResponseWait = wait
+	t.Cleanup(func() { updateResponseWait = old })
+
+	var restarts atomic.Int32
+	var e *testEnv
+	e = updateEnv(t, &stubUpdates{
+		result:  protocol.ServerUpdateResult{Status: protocol.ServerUpdateApplying},
+		restart: func() { restarts.Add(1) },
+		during:  func() { e.serveCancel() },
+	})
+	asSuperAdmin(t, e)
+
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	line := `{"jsonrpc":"2.0","id":1,"method":"server.update","params":{"when":"now"}}` + "\n"
+	input := &controlFrameReader{
+		server: e.srv, member: e.member.ID, ctx: context.Background(), abort: func() {},
+		capped: capReader{r: strings.NewReader(line)},
+	}
+	go e.srv.serveControlFrame(context.Background(), e.member.ID, writeGate{release: release}, bufio.NewReader(input), input)
+
+	time.Sleep(10 * wait)
+	if got := restarts.Load(); got != 0 {
+		t.Fatalf("restart ran %d times on a stopping server, want none", got)
+	}
+}
+
 // A slot no handler filled is simply not run.
 func TestRespondWithNothingDeferred(t *testing.T) {
 	t.Parallel()
