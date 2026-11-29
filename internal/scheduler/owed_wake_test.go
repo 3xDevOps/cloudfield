@@ -305,6 +305,49 @@ func TestADisconnectedSessionsMailIsOwedFromItsReturn(t *testing.T) {
 	if row := e.row(t); !row.NeedsAttention(false) || e.sched.Stalled(e.run.ID, row.Activity) != domain.StallOwedWake {
 		t.Fatalf("eleven minutes after it reconnected: got %s %q, want stalled", row.Activity, row.Reason)
 	}
+
+	// Stalled, it disconnects and comes back with no sweep in between: the
+	// stall does not return with its first report.
+	sub = e.subscribe(t)
+	for _, reason := range []string{acpEndedReason + "eof", agentstatus.ReasonIdle} {
+		if err := e.sched.ReportAgentState(t.Context(), e.run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: reason}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for drained := false; !drained; {
+		select {
+		case ev := <-sub.Events():
+			if p, ok := ev.Payload.(events.RunStatusPayload); ok && ev.RunID == e.run.ID && p.Stalled != "" {
+				t.Fatalf("its return published %s %q stalled %q", p.Activity, p.Reason, p.Stalled)
+			}
+		case <-time.After(200 * time.Millisecond):
+			drained = true
+		}
+	}
+}
+
+// A wake is owed ten minutes after the latest of the mail's arrival, the
+// session's parking and the typing of a wake notice a member held.
+func TestOwedTextCountsFromTheLatestAnchor(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 29, 4, 0, 0, 0, time.UTC)
+	ago := func(d time.Duration) time.Time { return now.Add(-d) }
+	for _, tc := range []struct {
+		name                   string
+		arrived, parked, typed time.Duration
+		owed                   bool
+	}{
+		{"all long ago", time.Hour, time.Hour, time.Hour, true},
+		{"mail nine minutes old", 9 * time.Minute, time.Hour, time.Hour, false},
+		{"parked nine minutes ago", time.Hour, 9 * time.Minute, time.Hour, false},
+		{"a notice typed nine minutes ago", time.Hour, time.Hour, 9 * time.Minute, false},
+		{"a notice typed eleven minutes ago", time.Hour, time.Hour, 11 * time.Minute, true},
+	} {
+		mail := &store.OwedMail{From: "run-peer", CreatedAt: ago(tc.arrived), NoticeTypedAt: ago(tc.typed)}
+		if got := owedText("run-self", mail, ago(tc.parked), now); (got != "") != tc.owed {
+			t.Errorf("%s: owed %q, want owed %v", tc.name, got, tc.owed)
+		}
+	}
 }
 
 // A notice the server wrote to the session itself, such as a watch's relay,
@@ -375,6 +418,22 @@ func TestMailTheSessionIsNotOwedAWakeForIsQuiet(t *testing.T) {
 		late(t, e)
 		if row := e.row(t); !row.NeedsAttention(false) {
 			t.Fatalf("an answered session with unread mail: got %s %q, want needs-you", row.Activity, row.Reason)
+		}
+		// Nor after a restart, which has only the row and the sidecar.
+		if _, _, _, err := e.db.DeliverRunMessages(t.Context(), e.run.ID, "", 10); err != nil {
+			t.Fatal(err)
+		}
+		e.wantQuiet(t, "its mail read")
+		row, err := e.db.GetRun(t.Context(), e.run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sc, err := e.sched.readSidecar(e.run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if entry := e.sched.entryFromSidecar(row, sc); entry.midTurn {
+			t.Fatalf("recovered from %q as a turn in progress", row.Reason)
 		}
 	})
 	t.Run("its terminal waits for an answer", func(t *testing.T) {
