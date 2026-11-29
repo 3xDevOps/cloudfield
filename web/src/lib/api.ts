@@ -117,6 +117,8 @@ import type {
   CloseOutcome,
   LaunchWaiting,
   Run,
+  RunListParams,
+  RunListResult,
   RunCloseCheck,
   RunPatch,
   Schedule,
@@ -564,8 +566,7 @@ export const api = {
     call<unknown>('account.share', { member_id: memberID }),
   accountRevoke: (memberID: string) =>
     call<unknown>('account.revoke', { member_id: memberID }),
-  runList: (params: { workspace_id?: string; active_only?: boolean } = {}) =>
-    call<{ runs: Run[] }>('run.list', params).then((r) => r.runs),
+  runList: (params: RunListParams = {}) => call<RunListResult>('run.list', params),
   runGet: (runID: string) =>
     call<{ run: Run }>('run.get', { run_id: runID }).then((r) => r.run),
   runWithPullRequests: (runID: string) =>
@@ -822,6 +823,9 @@ export const api = {
     call<TimelinePage>('workspace.timeline', query),
   runOverlaps: () =>
     call<{ overlaps: Overlap[] }>('run.overlaps').then((r) => r.overlaps),
+  /** Every file two sessions share; `run.overlaps` names only the first few. */
+  runOverlapFiles: (runID: string, peerRunID: string) =>
+    call<{ overlaps: Overlap[] }>('run.overlaps', { run_id: runID, peer_run_id: peerRunID }).then((r) => r.overlaps[0]?.with[0]?.files ?? []),
   /** Whether the server can replace its own binaries, and what update is
    * in flight. Any member may read it; only an admin may call server.update. */
   serverUpdateStatus: (refresh?: boolean) =>

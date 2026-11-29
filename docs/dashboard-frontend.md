@@ -546,6 +546,14 @@ with nothing left for a person leaves the list: one that reported success
 `abandoned`, such as one its parent stopped. Its parent's last nested line
 counts them (**3 finished**, outside the chevron's count) and lists them in place until **Hide finished**,
 for this browser session only; the one that is open lists there regardless.
+That count is the server's: it includes the finished subsessions the store
+has not read, whatever their outcome. Opening the list reads 100 of them,
+the failed ones first and then the newest, and **Show older (n)** under it
+reads the next 100; a failed one moves up among the listed subsessions once
+read.
+Under **Finished**, whose badge counts every finished row of the workspace,
+**Show older (n)** reads the next 100 rows. The group stays while rows are
+left to read, even when Mine hides every row held.
 The parent's count and its Details (**Subsessions**) still include them. One that failed, was interrupted or
 needs you stays listed, and a finished one returns while it works again. The
 session stays open either way (`settled` in `src/store/selectors.ts`). **Mine** also filters
@@ -1361,7 +1369,71 @@ What gives way first:
 `connect()` in `src/store/sync.ts` owns the whole lifecycle. One round of HTTP
 fetches hydrates the store (`server.info`, `workspace.list`, `member.list`,
 `run.list`, `run.overlaps`, and `GET /api/v1/capabilities`), then `/ws/events`
-is the only thing that changes it. `setWorkspaces` keeps a valid selection;
+is the only thing that changes it.
+
+The store never holds every session. `run.list` (asked with `top_level` and
+`ancestors`, [Local gateway](local-gateway.md)) answers the current sessions,
+which are every open one, every completed one that awaits its owner's review
+and every finished one the scheduler still owns a sandbox or pending cleanup
+for, then the first 100 finished rows across every workspace, each with at
+most the first 512 bytes of its task. The rows come in the order Finished
+shows them, the failed and interrupted ones first and the last to change
+status first among them and among the rest, so a page is the head of the
+list and no failure waits behind **Show older** while a success is on
+screen. Archived rows come the last archived first. A finished
+subsession is no row: a list shows it under its parent (`listedUnder` in
+`src/store/runs.ts`, which mirrors the server's rule), so the server counts
+it on that parent's row (`subsessions`) and leaves it off the page. The
+answer's `history` counts, per workspace, the finished and archived rows,
+and the sessions of any depth among each that ended failed or interrupted.
+
+The store keeps what is left to read: `runsLeft` per workspace, and
+`subsessionsLeft` on each session with finished subsessions it does not
+hold. Both are the server's count less what the store holds, set again from
+every answer, so a count on screen is exact whatever is loaded: a Finished
+or Archived header, a parent's **N subsessions** and its working, failed and
+done counts, **n finished**, the Map's captions and its **N failed** chip.
+`src/store/run-history.ts` reads further only for these:
+
+- A load, a list re-read or a workspace switch reads the active
+  workspace's own next page when one is left: one page, with Mine on too.
+- **Show older (n)** reads a workspace's next page; opening **Archived
+  (n)** reads the archived rows. A page holds every member's rows, so with
+  Mine on the read continues page by page until one brings a row of the
+  viewer's or none of theirs is left.
+- Opening a parent's **n finished**, the Map, a session's Session tree or
+  its Trace reads 100 finished subsessions (`parents`), the failed ones
+  first and then the newest; **Show older (n)** beside them reads the next
+  100.
+- Lanes and **Archive finished sessions…** need subsessions as sessions of
+  their own, so they read every finished session of a workspace, newest
+  first: Lanes back to its window, the archive confirmation to the end.
+- The activity feed, a subsession's lineage, a session opened by its ID and
+  an event about a session the store does not hold read that session by ID.
+
+Every one of these reads asks for `ancestors`, so a subsession is never
+held without the session it is listed under. The palette's search is no
+such read: its hits are rows of the palette alone, and one joins the store
+when it is opened. A failed read shows its error
+in a toast. A reload re-reads the first page, the archived list a view had
+open, and any session a tab or the address shows; an open list of
+subsessions and the IDs a view names are asked again. Archiving or deleting
+a session the store does not hold, or one with subsessions it has not read,
+moves sessions between lists in ways the store cannot follow, so the event
+marks the lists stale (`runsStale`) and the connection reads them again
+once the burst of events it came in has been applied. That read replaces
+every session with what the server held when it started, so the event queue
+waits for it as it does for a load, and a read that fails falls back to a
+full load. It reads each list's first page only, so rows that **Show older**
+had added are dropped and are read again by the same control. A server from before pages answers every session and no
+`history`, and is asked for nothing more (`runsPaged`).
+
+Two counts stay bounds, and say so: the Map's and All workspaces' session
+totals read **N shown** while the server holds sessions that are not on
+screen, and a Lanes section reads **N+ ended before this window** while
+finished rows are left to read, whose subsessions the server has not
+counted.
+`setWorkspaces` keeps a valid selection;
 an unset selection or a workspace that has been deleted falls back to the
 first by ID, or clears the selection when none remain. An open deleted
 workspace route moves to the replacement workspace or **Manage workspaces**;
@@ -1710,6 +1782,7 @@ where a resend is deduped or refused and the eventual result still shows:
 | --- | --- | --- |
 | Question **Reply** (Details) | Replying… | Yes: a resend of the same text reuses the idempotency key, and the reply arrives as a room event |
 | Teammate message and permission **Approve** / **Deny** (Details) | Approving… / Denying… | No: a second decision would race the first, and its "already decided" refusal would sit beside the first's success |
+| Held typed wake **Type it now** / **Dismiss** (Details and its Chat row) | Typing… / Dismissing… | No, for the same reason |
 | Composer **Send** and the Enhanced pill's Send, Steer and Queue | Sending… | Yes: the draft keeps its idempotency key, so a resend delivers once |
 | Enhanced pill's **Interrupt**, **Stop waiting** and **Resume**, and a session option | None: the pill dims | No: these carry no key, so a late interrupt could stop the turn sent after it |
 | **Create workspace** | Creating… | No: `workspace.add` carries no idempotency key |
@@ -1803,7 +1876,7 @@ both show:
 | Native permission or question on a Standard session; blocked, held, or an Enhanced failure | **Open terminal** |
 | Native permission or question on an Enhanced session, or teammate question | **Answer** |
 | Usage limit with no account to move to | **Open** |
-| Teammate's message waiting for the controller | **Review message** |
+| Teammate's message waiting for the controller | **Review message** (the session's header says **Agent mail** for a held [typed wake](harnesses.md#typed-wake)) |
 | Unreviewed finish | **Review** |
 
 Every action but Approve and the card's Reply goes where the condition's
@@ -1825,7 +1898,10 @@ crossing 60 cards, or a move to another group - keeps them and still reads
 from, never one opened after it. Authenticating as another member or
 server drops the reply.
 
-**Finished footer.** **Archived (n)** swaps Finished for archived sessions in
+**Finished footer.** The Finished heading counts every finished row in
+scope, read or not. **Show older (n)** reads the next 100 of the n rows the
+dashboard has not read, or of the archived ones while they are shown.
+**Archived (n)** swaps Finished for archived sessions in
 scope (Mine applies); **Back to Finished** returns. Archived sessions have no
 automatic deletion countdown. **More finished-run actions** (`…`, in the Finished
 heading, only when it has an item) holds **Archive finished sessions…** and, for
@@ -1834,6 +1910,10 @@ store-hosted confirmations (`src/components/palette/clear-done-dialog.tsx`,
 drawn by `src/routes/board/clear-done-dialog.tsx`) over a plan snapshotted
 when they open: `clearDonePlan()` and `releaseFinishedPlan()` in
 `src/lib/commands.ts`, over the whole active workspace whoever owns the session.
+The archive confirmation first reads every finished session of the
+workspace the store has not read, subsessions included, showing **Checking
+sessions…** meanwhile, so its count is of them all; every session that keeps
+a sandbox is already held.
 `runClearDone()` and `runReleaseFinished()` run at most six calls at once,
 continue past failures and report each session's real error; archive counts
 `CodeNotFound` as done. Archiving hides a session whose status is final or
@@ -1931,17 +2011,29 @@ Cards from another workspace, and all cards in All workspaces, name their
 workspace. **Archived (n)** replaces Finished sessions with individual archived
 sessions while keeping Needs you and Working visible; **Back to Finished**
 returns. Archived sessions obey workspace and Mine, and an all-archived scope
-keeps the toggle available.
+keeps the toggle available. **Show older (n)** reads the next page of the
+list shown, as in Board.
 
-The Sessions strip counts every session in scope, folded subsessions included: **Sessions
-N**, **N working**, and the **N needs you** and **N failed** chips. Each chip
+The Sessions strip counts every card in scope, folded subsessions included: **Sessions
+N**, **N working**, and the **N needs you** and **N failed** chips. While the
+server holds sessions in scope that are no card yet, it reads **Sessions N
+shown**. **N failed** stays exact: it adds the failed sessions the server
+counts that are no card yet. Each chip
 opens a list (oldest wait first; newest failure first) whose rows bring the
 session into view: its family unfolds if folded, the camera centres it at a
-readable zoom, and its title takes focus.
+readable zoom, and its title takes focus. The failed list ends with "n more
+not loaded" while some are no card.
 
 `map-layout.ts` lays out units: a standalone session, or, for a session with subsessions
 , a `family` unit with every descendant hanging under the root, captioned
-"N subsessions", whoever owns them. Relationships come from `parent_run_id`
+"N subsessions", whoever owns them. N is the server's count. Opening the Map
+reads 100 finished subsessions across the families in view, the failed ones
+first and then the newest; a
+family with more shows **Show older (n)** beside its caption, which reads
+its next 100, and its fold button then reads "n shown", the cards it folds.
+A session in Needs you elsewhere counts only the subsessions shown with it
+and reads none: its finished ones are outside the scope too, so no page
+would add a card. Relationships come from `parent_run_id`
 (a detached subsession is its own unit). Up to four subsessions hang in one row from
 a bus; five or more fill four fixed columns row by row, each on a rail, so a
 new subsession is appended without moving the others.
@@ -2034,7 +2126,10 @@ first), Finished: review and Working (newest start first), then Finished
 (failed first, then latest end). Finished starts folded into one summary lane ("37
 finished · 3 failed") whose strip shows each moment's outcome. By owner, there
 is one section per owner, yours first. A section header counts the sessions that
-ended before the window and offers the next wider window. When no session reaches
+ended before the window and offers the next wider window. The count includes
+the finished sessions the store has not read, which are all older than the
+window; it reads "N+" while finished rows are left whose subsessions the
+server has not counted. When no session reaches
 the window, a line above the lanes says so; the axis stays, so panning and
 zooming still reach older sessions. A session with subsessions lists as a header lane
 (the session's title, "N subsessions" and their counts, with the Network glyph)
@@ -2341,6 +2436,7 @@ they come from the room, which the session's `state` does not cover, so push and
 | Pending native permission | owner or terminal controller | Permission: … (enhanced: Permission requested) |
 | Pending native question | owner or terminal controller | Question: answer in the terminal (enhanced: Question from the agent) |
 | Queued message from another member | terminal controller | Bob sent a message, approve to deliver |
+| Held [typed wake](harnesses.md#typed-wake): a queued message whose `via` is `agent mail`, written as the owner | terminal controller, the owner included | The agent has unread mail. Cloudfield will type a line telling it to read its inbox. |
 | Teammate question to the owner | owner | Bob asked you: … |
 | `state` `disconnected` (labelled Disconnected) | owner | the reason: Agent disconnected: … / Enhanced could not start: … |
 | `state` `needs-you` with a `blocked: <summary>` reason | owner | Blocked: … |
@@ -2737,7 +2833,10 @@ verbs' destinations and the gated `src/lib/surfaces.ts` list), **Sessions**,
 **Workspaces**, **Focused session · <title>** on a session page, and **Board
 actions**. Navigation comes first, so opening the palette initially selects
 **Open the board**, not a mutation. With an empty query **Sessions** lists the
-first 50 sessions in group order, Needs you first; a query searches every session. A
+first 50 sessions in group order, Needs you first; a query searches every session:
+the ones the store holds, and after 200 ms the active workspace's sessions the
+server finds by the words typed (`run.list` with `query`), which stay rows of
+the palette until one is opened. A
 session matches on its label, branch, agent, workspace name and session ID, never the
 full task text. Opening a workspace also makes it the active scope.
 
@@ -3512,7 +3611,7 @@ The actions, in order:
    with its composer focused, in whichever tile or tab holds the session's
    Chat, and is absent on Chat while a request card waits there, **Open terminal** switches to Terminal and asks for the
    lease, **Answer** focuses the docked request on Session or reveals the
-   question's card in Details, **Review message** reveals the queued message's
+   question's card in Details, **Review message** (**Agent mail** for a held typed wake) reveals the queued message's
    card in Details, and **Review** opens Changes for a finish. On the Terminal view there is no terminal action in
    the header; the toolbar has **Take control**. Session rows and Details cards
    that send the member elsewhere use secondary buttons.
@@ -5365,6 +5464,9 @@ both what it renders and the overlap set the conflict chips read.
 - **Conflict chips write their list out for a finger.** The overlapping file
   names live in the chip's tooltip, which a touch screen cannot open, so on a
   coarse pointer the same list is rendered as visible text beside the chip.
+  The server names the first three shared files of each pair and counts the
+  rest, so the list ends "and n more"; a Lanes overlap link reads every file
+  of its pair when opened (`run.overlaps` with `run_id` and `peer_run_id`).
 - **Conflict chips are advisory.** `conflict-chips.tsx` registers an overlap
   count into `card:meta`, whose popover lists the chips, and the Changes view
   renders the chips in its strip. It reads the overlap set the conflict radar
@@ -5782,7 +5884,17 @@ and applies again once there is room. Sections (`details.tsx`):
 - **Needs you**: `RequestCard`s for pending native inputs, teammate messages
   awaiting the controller with **Deny** / **Approve** through
   `run.room.decide` and a bar draining toward `deliver_after`, and teammate
-  questions with a reply field. Message bodies clamp to six lines with
+  questions with a reply field. A held [typed wake](harnesses.md#typed-wake)
+  is such a message with `via` `agent mail`: its card is titled **Unread
+  agent mail** behind the agent's glyph, counts down as **Types in Ns**
+  and then reads **Waiting**,
+  and answers `run.room.decide` with **Type it now** (`approve`) and a
+  `secondary` **Dismiss** (`deny`), under the line "Dismiss types nothing.
+  The agent still finds this mail the next time it reads its inbox." It is
+  shown to the controller
+  although the server writes it as the session's owner, it stays out of the
+  composer's history, and Chat draws it as an event row, not a message
+  bubble, with its body only while it waits. Message bodies clamp to six lines with
   **Show more**. A pending
   decision or reply locks only its own card ([Actions](#actions)). With none of
   these, one card with the needs-you reason and the header's action as a
@@ -5895,14 +6007,20 @@ and applies again once there is room. Sections (`details.tsx`):
   admins once measured), Archived, and **Last reason**, the server's `run.reason`, so
   a parked error or stall detail the reason line leaves out is never hidden.
 
-Any other failed room action shows its error above the sections with
-**Dismiss**; the composer's own failures stay above the composer.
+A refused `run.room.decide` shows its error on the message's card and under
+its Chat row (`roomActionError` by message id). Any other failed room action
+shows its error above the sections with **Dismiss**; the composer's own
+failures stay above the composer.
 
 ### Session tree panel
 
 The Session tree panel (`src/routes/run/workflow-panel.tsx`) shows what the session
 and its agents are doing as a tree; the [Trace view](#trace-view) shows when
-they did it. "Workflow" in the dashboard's copy means a Claude Code workflow
+they did it. Both list the subsessions the store holds: opening either reads
+100 finished ones, the failed first and then the newest, and while more are
+left a line under the tree and above the trace reads "Older subsessions not
+loaded" with **Show older (n)**
+(`src/routes/run/subsessions-notice.tsx`). "Workflow" in the dashboard's copy means a Claude Code workflow
 only; the panel's identifiers (`workflowOpen`, `WorkflowTree`) keep the old
 name. Its chip sits after the view switch, on the tile that carries
 the session's controls and in place of the state's dot and label, ends in a tree icon, and
@@ -5994,11 +6112,15 @@ store actually knows. While the server is unreachable it reports that, in
 the same words `run-list.tsx` uses and with the same split - a dead token is
 not a server that is retrying, so that one says what the error recorded -
 rather than a claim about the session. While the store is still hydrating it is
-a skeleton, held behind `useDelayed` so a fast load never flashes one. Only
-once the store has hydrated does it say the session is not on the server, and
+a skeleton, held behind `useDelayed` so a fast load never flashes one. The
+store holds the open sessions and the newest finished ones, so once it has
+hydrated the session is read by its ID, with the sessions it is listed
+under: found, it opens; a failed read shows its error. Only
+when the server answers that it has no such session does it say the session is not on the server, and
 offer **Back to board**. A launch waiting for room is not a session yet, so
 on a server with `launch-wait` its ID shows the launch in place of "Session
-not found" (`src/components/waiting-launch.tsx`): **Waiting for room on the
+not found" (`src/components/waiting-launch.tsx`), without that read when the store
+holds the launch: **Waiting for room on the
 server**, the task, that no session exists yet, when the server gives up,
 how long ago it was asked, how often it was tried and how many launches
 started while it waited, the server's last refusal verbatim, and **Cancel
@@ -6158,7 +6280,9 @@ in **Needs you**.
   a history icon.
 - **Rows share one time column.** Each row is a grid: relative time, a state
   dot only on `run.status` (the session's new state), the actor's avatar or the
-  message kind glyph, the sentence, and the session as a quiet link. On a phone
+  message kind glyph, the sentence, and the session as a quiet link. A held
+  [typed wake](harnesses.md#typed-wake)'s row has the session's agent glyph
+  instead of the avatar of the owner the server wrote it as. On a phone
   the sentence shares the first line with the time and the session link takes
   the full width under it. `coord.message` and `coord.message.acked` rows
   name sender and recipient by their session titles, never

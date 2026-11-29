@@ -101,7 +101,7 @@ var writeOps = []Op{
 		enum("mode", "tui", "headless", "acp").enum("children", "on", "off").
 		enum("permission", string(domain.PermissionRoot), string(domain.PermissionDefault), string(domain.PermissionIsolated)).enum("saved_defaults", savedApply, savedIgnore).hints(false, true).hide(Connector, "reason").
 		waiting().offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodAccountList, protocol.MethodLaunchDefaultsGet, protocol.MethodAgentList, protocol.MethodRunList,
-		protocol.MethodRunLaunch, protocol.MethodTemplateLaunch),
+		protocol.MethodRunGet, protocol.MethodRunLaunch, protocol.MethodTemplateLaunch),
 	opOf("aether_message_session", "Message session", ScopeWrite, false, nextRuns,
 		"Use this when the user wants to tell a session's agent something, which cannot be taken back; it waits up to 45s if another member controls the session."+
 			idempotencyRule+"without one, a repeat within 60s is sent once.", messageRun).hints(true, true).
@@ -329,6 +329,14 @@ func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self 
 			if !repo.Primary {
 				extras = append(extras, repo.WorkspaceID)
 			}
+		}
+		if r.TaskBytes == len(in.Task) && strings.HasPrefix(in.Task, r.Task) {
+			// A listed session carries only the start of a long task.
+			full, err := getRunRecord(ctx, read, r.ID)
+			if err != nil {
+				return protocol.Run{}, false, err
+			}
+			r.Task = full.Task
 		}
 		if r.Harness == in.Harness && r.Task == in.Task && (in.Mode == "" || r.Mode == in.Mode) && (in.Model == "" || r.Model == in.Model || r.RefusedModel == in.Model) &&
 			cmp.Or(in.AccountMemberID, self) == cmp.Or(r.RequestedAccountMemberID, r.AccountMemberID) &&

@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	retainedCloseReason       = "closed; retained container"
+	retainedCloseReason       = "closed" + domain.RetainedReasonSuffix
 	retainedExpiredReason     = "retained container expired"
 	retainedUnavailableReason = "retained container unavailable"
 	retainedReclaimedReason   = "retained container reclaimed for disk space"
@@ -2035,6 +2035,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		appServer:           sc.AppServer,
 		serverTurn:          sc.ServerTurn,
 		idleWake:            sc.IdleWake,
+		harness:             r.Harness,
 		status:              r.Status,
 		reason:              r.Reason,
 		workersReason:       sc.WorkersReason,

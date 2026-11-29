@@ -21,6 +21,9 @@ type MapProps = {
   agentNames: Record<string, string>
   actions?: ReactNode
   empty?: ReactNode
+  /** The server holds sessions in scope that `cards` leave out, `failedLeft` of which ended failed or interrupted. */
+  partial?: boolean
+  failedLeft?: number
 }
 
 export function RunMap({ cards, ...props }: MapProps & { cards: MapCard[] }) {
@@ -38,7 +41,7 @@ export function RunMap({ cards, ...props }: MapProps & { cards: MapCard[] }) {
   return <MapViewport key={props.scope} layout={layout} cards={cards} {...props} />
 }
 
-function MapViewport({ layout, cards, scope, agentNames, actions, empty }: MapProps & { layout: RunMapLayout; cards: MapCard[] }) {
+function MapViewport({ layout, cards, scope, agentNames, actions, empty, partial, failedLeft }: MapProps & { layout: RunMapLayout; cards: MapCard[] }) {
   const setSavedViewport = useStore((s) => s.setBoardMapViewport)
   const setFolded = useStore((s) => s.setBoardMapFolded)
   const [viewport, setViewport] = useState<BoardMapViewport>(() =>
@@ -276,6 +279,8 @@ function MapViewport({ layout, cards, scope, agentNames, actions, empty }: MapPr
     <section aria-label="Workspace session map" className="flex min-h-0 min-w-0 flex-1 flex-col">
       <MapHeader
         cards={cards}
+        partial={partial}
+        failedLeft={failedLeft}
         actions={actions}
         onReveal={reveal}
         camera={

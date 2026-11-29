@@ -495,7 +495,7 @@ more than one workspace exists`. `cloudfield sessions` lists sessions from every
 
 | Command | What it does |
 | --- | --- |
-| `cloudfield sessions` | Every session you can see, colored by owner, with its `MODE`, the `PARENT` of a subsession, the count of agent `MAIL` it has not acknowledged, and an `OVERLAP` column. `--needs-you` lists only sessions that need a member |
+| `cloudfield sessions` | Every open session you can see, every finished one that awaits its owner's review or still keeps its sandbox, and the 100 newest other finished ones, colored by owner, with its `MODE`, the `PARENT` of a subsession, the count of agent `MAIL` it has not acknowledged, and an `OVERLAP` column. `TITLE` and `TASK` are cut to 60 and 80 characters. `--all` lists every finished session, `--archived` the archived ones, `--needs-you` only sessions that need a member |
 | `cloudfield who` | Who is online and which sessions they watch |
 | `cloudfield attach [--read-only] <session>` | Attach to a session's terminal. Several people can attach at once |
 | `cloudfield message [--steer] [--attach <path>]... <session> "..."` | Message a session's agent. It shows as a banner in your color. `--attach` sends a file with it, `--steer` adds it to an Enhanced agent's running turn |
@@ -594,7 +594,10 @@ Anyone who messages a session is added to its co-authors. Cloudfield's commits e
 ### Conflict radar
 
 When two sessions change the same file, `cloudfield sessions` shows it in the `OVERLAP`
-column and the dashboard puts a warning on both cards that opens the shared
+column, as `internal/billing/export.go +11 with Ada; +2 sessions`: the path
+of the first shared file, cut from the left to 48 characters, how many more
+the two share, and how many other sessions overlap. The dashboard
+puts a warning on both cards that opens the shared
 files. It warns and does not block. Changes merged in from `main` do not count,
 and neither do changes in a session's extra `--repo` repositories.
 
@@ -911,16 +914,18 @@ you, though its requests of a person still do
 [coordination.md](coordination.md#subsessions).
 
 Subsessions go one level deep: a subsession cannot start subsessions. A parent must be
-a Standard or Enhanced session that wakes when mail arrives; `subsession start` from a
-Standard session of an agent with no idle wake is refused with
-`<agent> in Standard mode has no idle wake; start it in Enhanced`. A
-Background session cannot start subsessions, so Antigravity, which has no
-Enhanced mode, cannot be a parent: its refusal is `antigravity in Standard
+a Standard or Enhanced session that wakes when mail arrives, and a
+Background session cannot start subsessions. Antigravity has no idle wake and
+no Enhanced mode, so it cannot be a parent: `subsession start` from a
+Standard Antigravity session is refused with `antigravity in Standard
 mode has no idle wake, and it has no Enhanced mode; as a subsession it runs
 only in Background, and a session that waits for mail needs another agent`. A
-subsession must wake on mail too: `--mode standard` for a subsession of an
-agent with no idle wake is refused with the same message as a Standard parent
-of that agent, and it runs Enhanced, or Background for Antigravity.
+subsession must wake on mail too: `--mode standard` for an Antigravity
+subsession is refused with the same message, and it runs Background. A
+Standard Copilot, Gemini or Cursor session is woken by a line typed into its
+terminal. A member in control of a session that is not a subsession is shown
+the line for 45 seconds first; mail to a subsession they control waits until
+they let go ([harnesses.md](harnesses.md#typed-wake)).
 
 ### Turn subsessions off
 
