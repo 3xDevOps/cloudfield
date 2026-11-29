@@ -35,20 +35,21 @@ that measured it. File and line references are to `main` at `f03716870`.
    CPU, and the host could not be read. Two reads on the host and one
    matched run at 1, 2 and 4 CPUs replace every guess below. Then try two
    CPUs on a few sessions beside one-CPU controls, with a stop rule.
-4. **Memory decides, not CPU.** Sessions on this machine are frozen and
-   saved for memory while they work. More CPUs raise what a session
-   touches at once: the dashboard's tests took 2.1 to 2.5 GiB here. The
-   trial ends on freezes and saves, not on speed.
-5. **Build three small things first, each useful alone:** show a session
+4. **Memory decides, not CPU.** The owner's liaison reports that sessions
+   on this machine were frozen or saved for memory while they worked,
+   one for 45 minutes. More CPUs raise what a session touches at once:
+   the dashboard's tests took 2.1 to 2.5 GiB here. The trial ends on
+   freezes and saves, not on speed.
+5. **Build three things first, each useful alone:** show a session
    that is held back, frozen or saved, to the person and to the agent;
    stop a launch from asking for more than the server's limits; and
    count, then stop, VMs saved while a check still runs in them. Do not
    build a CPU chooser, vCPU hotplug, bursts on request, or a build
    service.
 
-The merge queue is the larger measured delay: a merged pull request spent
-a median 117 minutes in it and a third of its runs failed. How much of the
-211 minutes before "ready" is CPU could not be measured.
+More CPU does not touch the merge queue: a merged pull request spent a
+median 117 minutes in it and a third of its runs failed. How much of the
+211 minutes before "ready" is waiting on CPU could not be measured.
 
 ## Terms
 
@@ -114,7 +115,8 @@ Three things in the current code matter as much as the CPU count:
 - **The brake freezes VMs whose agent is mid-turn,** and the guard saves
   working VMs when no idle one is left (`vm_freeze.go:98-140`;
   `vm_memory.go:107`, `327-338`). In this session the VM stopped running
-  five times in the first hour, for 6 to 18 s each (`M/windows.md`); the
+  five times in the first hour, for 6 to 18 s each
+  (`M/session-sampler.csv`, column `not_running`); the
   first session's measurements were interrupted for up to 42 minutes
   (`M/validity.md`). Which protection stopped it each time cannot be
   read from inside a VM. A freeze is shown today only as a count for the
@@ -127,7 +129,7 @@ Three things in the current code matter as much as the CPU count:
 Which path gives one CPU on the owner's server is not established:
 `--run-cpus 1`, saved session limits of 1, a launch's own limit, or a
 server process that itself sees one CPU (E7 §4). A limit of 0.5 would
-also show one vCPU; the one-thread spin below got 82 to 91% of a core, so
+also show one vCPU; the one-thread spin below got 82 to 93% of a core, so
 the quota here is not half a core. The sandbox this was written in reports
 one CPU, 8 GiB, and a six-core desktop processor model in `/proc/cpuinfo`.
 
@@ -145,12 +147,12 @@ over wall time; "disk wait" is what the guest records as waiting for I/O.
 | --- | --- | --- | --- | --- |
 | `go build ./...`, cold cache | 151 s, 185 s | 84%, 70% | 1%, 8% | 2 |
 | `go test -run '^$' ./...` (compile the test binaries) | 182 s | 85% | 1% | 1 valid of 2 |
-| The same with `-race` | 443 s«C» | 68% | 1% | «Cn» |
+| The same with `-race` | 443 s, 421 s | 68%, 70% | 1%, 1% | 2 |
 | `go test ./...`, one package at a time (the default at one CPU) | 1065 s, 869 s, 1144 s | 18%, 19%, 19% | 40%, 25%, 40% | 3 |
 | `go test -p 4 ./...` | 576 s, 668 s | 29%, 27% | 56%, 56% | 2 |
 | `go test -p 8 ./...` | 433 s | 40% | 39% | 1 |
 | `go test -race ./...`, one package at a time | 2414 s | 45% | 20% | 1 |
-| `go test -race -p 4 ./...` | «R» | | | |
+| `go test -race -p 4 ./...` | 1160 s | 92% | 1% | 1 |
 | `go test -race ./internal/scheduler` | 475 s | 36% | 40% | 1 valid of 2 |
 | `tsc --noEmit` in `web/` | 27 s, 27 s | 87%, 88% | 4%, 1% | 2 cold |
 | `bun run test` in `web/` (vitest) | 954 s, 1056 s | 94%, 91% | 0%, 0% | 2 |
@@ -158,14 +160,14 @@ over wall time; "disk wait" is what the guest records as waiting for I/O.
 
 The second point, GitHub's four-vCPU runners with a restored build cache
 (E2, E8): unit tests 341 s without the race detector and a median 555 s
-with it, lint 158 s, the dashboard job (install, type check, tests) 600
-to 672 s, each end-to-end shard 15 and 19 minutes.
+with it, lint 158 s, the dashboard's unit test step 600 to 672 s, each
+end-to-end shard 15 and 19 minutes.
 
 What the numbers show:
 
 - **Two kinds of work.** Compiling, type checking and the dashboard's
   unit tests are CPU-bound: 68 to 94% busy. Running the Go tests is not:
-  19% busy, 25 to 40% disk wait, 6% steal, and the rest idle, in tests
+  19% busy, 25 to 40% disk wait, 3 to 6% steal, and the rest idle, in tests
   that sleep, poll and wait on timers. One package took 298 s with
   `GOMAXPROCS=1` and 74 s with 8 on the same one CPU, using about one
   second of CPU each time (`M/summary.md`, `coordtransport-*`).
@@ -174,15 +176,18 @@ What the numbers show:
   CPUs. Telling it four on the same one CPU took the run from 869 to
   1144 s down to 576 and 668 s (a quarter to a half less), and eight to
   433 s, against the four-vCPU runner's 341 s. The same nine tests failed
-  in every run at one, four and eight (`M/failures.md`), so they fail for
-  the sandbox, not for load; why was not looked into. The cost is not
+  in the four runs of the second session, at one, four and eight
+  (`M/failures.md`), in the same five packages as the first session's
+  two runs (`M/packages.txt`), so they fail for the sandbox, not for
+  load; why was not looked into. The cost is not
   nothing: free memory fell 710 MiB during the run at one package, 738
   and 746 at four, 900 at eight (`M/windows.md`), and the guest's own CPU
   pressure rose from 9% of the run to 20% and 36% (`M/summary.md`). What
   it costs neighbours on the same disk was not measured.
 - **The dashboard's unit tests need a second CPU.** Vitest is capped at
-  two workers (`web/vitest.config.ts:15`). On one vCPU both wanted the
-  CPU for 95% of the run (`M/summary.md`, `web-test-*`, CPU pressure),
+  two workers (`web/vitest.config.ts:15`). On one vCPU something waited
+  for the CPU during 95% of the run (`M/summary.md`, `web-test-*`, CPU
+  pressure),
   one and five tests failed in the two runs, and free memory fell 2.1 to
   2.5 GiB. This is the check where two vCPUs should help most, and four
   should add nothing.
@@ -235,8 +240,9 @@ working time is not.
   each part; they do not add up). A queue run takes 32 minutes; for the
   92 pull requests whose merging run could be matched, the median wait in
   line before it started was 55. Of 143 finished queue runs 52 failed
-  (36%), most in jobs no session can run at any CPU count: integration
-  16, KVM 10, Windows 16; the second end-to-end shard 7. The 33 pull
+  (36%). In 25 of the 52 a KVM or Windows job failed, which no session
+  sandbox can run at any CPU count; the integration job failed in 16,
+  the build and unit test job in 16, the second end-to-end shard in 7. The 33 pull
   requests that left the queue at least once spent a median 521 minutes
   in it.
 - **Measured, here:** «A»
@@ -335,7 +341,8 @@ Cloud Hypervisor can add vCPUs up to a `max` fixed at boot; the guest
 must bring each online
 (<https://github.com/cloud-hypervisor/cloud-hypervisor/blob/main/docs/hotplug.md>).
 Cloudfield sets no `max` (`engine.go:569`); its guest kernel has ACPI,
-which hotplug needs (`images/kernel/config-x86_64:62`). Firecracker
+the firmware interface hotplug uses (`images/kernel/config-x86_64:62`).
+Firecracker
 parked the feature after a prototype cost about 30 ms per vCPU
 (<https://github.com/firecracker-microvm/firecracker/issues/2609>). Fly
 adjusts quotas, not vCPUs. A quota or weight can be changed live with
@@ -396,8 +403,12 @@ The liaison's four ideas, attacked, and the ones they miss.
 
 ## 4. Memory is the binding limit
 
-Sessions on this machine are frozen or saved for memory while they work,
-not for CPU. Any CPU change has to be judged by what it does to memory.
+The owner's liaison reports that on 2026-11-29 the server froze or saved
+lead sessions' VMs for memory while they worked, one for 45 minutes; the
+first session of this research stopped when the server ran short of
+memory, and this one's VM stopped five times. No session reported being
+stopped for CPU. Any CPU change has to be judged by what it does to
+memory.
 
 What more vCPUs do to memory:
 
@@ -427,8 +438,9 @@ What more vCPUs do to memory:
   trial measures.
 
 When CPU, not memory, is short, the memory protections do nothing. The
-guard's stall figure is the host's memory pressure, `full avg10 >= 60`
-for 30 s (`vm_memory.go:20-24`; `internal/sysstats/host.go:322-328`);
+guard's stall figure is the host's memory pressure: every task stalled
+on memory for 60% of the last ten seconds (`full avg10 >= 60`), lasting
+30 s (`vm_memory.go:20-24`; `internal/sysstats/host.go:322-328`);
 admission's is the server's own memory pressure (`capacity.go:431-447`).
 A host out of CPU with memory to spare admits every launch, starts spare
 VMs, and slows everything; tests with timeouts then fail (section 1). The
@@ -494,32 +506,46 @@ first change a Cloudfield user would notice is phase 1.
    Cost: one line in the `Makefile` and a sentence in `docs/testing.md`.
    It helps Cloudfield's own agents, not Cloudfield's users.
 2. **Read the host.** An admin, on the server, at a busy hour:
-   - which path gives one CPU: Settings → Server → Session limits, and
-     the `--run-cpus` flag (`docs/environments.md:291-306`), and why it
-     was set;
-   - `nproc`, `cat /sys/devices/system/cpu/smt/active`, `free -m`,
-     `cat /proc/pressure/cpu /proc/pressure/io`;
-   - how many session VMs are awake:
-     `systemctl list-units 'aether-vm-*' --state=running --no-legend | wc -l`;
-   - for one session that is running a build, twice a minute apart:
-     `cat /sys/fs/cgroup/aether.slice/aether-vm-<key>.service/cpu.stat`
-     and `cpu.pressure` and `io.pressure` in the same directory (the
-     unit name is in `systemctl list-units 'aether-vm-*'`;
-     `internal/runtime/vm/unit.go:30`).
+   - which path gives one CPU, and why it was set: Settings → Server →
+     Session limits; `cloudfield-server config show` for the `run-cpus`
+     flag (`docs/install.md:580`); and the CPUs the server process may
+     use, `systemctl show aether-server -p AllowedCPUs -p CPUQuotaPerSecUSec`
+     (`internal/serverunit/serverunit.go:14`);
+   - the machine: `nproc`, `cat /sys/devices/system/cpu/smt/active`,
+     `free -m`, `cat /proc/pressure/cpu /proc/pressure/io`,
+     `cat /sys/module/kvm/parameters/halt_poll_ns`, and whether the
+     kernel has core scheduling, `grep SCHED_CORE /boot/config-$(uname -r)`
+     where the distribution ships that file;
+   - how many session VMs exist:
+     `systemctl list-units 'aether-vm-*' --state=running --no-legend | wc -l`
+     (this counts VMs the brake has frozen too; the unit name is
+     `internal/runtime/vm/unit.go:30`);
+   - for the busiest session, found with `systemd-cgtop /aether.slice`,
+     twice a minute apart: in
+     `/sys/fs/cgroup/aether.slice/aether-vm-<key>.service/` the files
+     `cpu.stat`, `cpu.pressure` and `io.pressure`, and for each thread
+     id in `cgroup.threads` there, `/proc/<tid>/comm` and
+     `/proc/<tid>/schedstat`, whose second number is the time that
+     thread waited for a CPU.
    The difference in `nr_throttled` says whether the steal measured here
-   is the session's own quota; the pressure files say whether "disk wait"
-   is disk. Cost: ten minutes. Nothing in this research could read the
-   host.
-3. **Take the first numbers above one CPU, with a control.** Launch
-   three sessions at the same time from the launch dialog, with 1, 2 and
-   4 CPUs, on the same commit; check `nproc` in each (a server that sees
-   one CPU gives one vCPU whatever is asked, `engine.go:320-326`); run
-   `research/2026-11-29-session-cpu/scripts/queue5.sh` in all three at
-   once, then once more in a different order. Add to each a fan-out of
-   eight sub-agents, and read the kernel log at two vCPUs for
-   paravirtual spinlocks. Read each session's unit on the host as in
-   step 2 while it runs. Cost: about three hours of three sessions, on a
-   quiet evening.
+   is the session's own quota; the threads' waiting time says whether it
+   is other sessions, and whether "disk wait" is the hypervisor's I/O
+   threads waiting for a CPU. Cost: fifteen minutes. Nothing in this
+   research could read the host.
+3. **Take the first numbers above one CPU, with a control.** An admin
+   launches three sessions at the same time from the launch dialog, with
+   1, 2 and 4 CPUs, on the same commit. In each,
+   `sh research/2026-11-29-session-cpu/scripts/trial.sh /tmp/trial`
+   and, when all three are done, the same with `reverse` added. The
+   script records `nproc` (a server that sees one CPU gives one vCPU
+   whatever is asked, `engine.go:320-326`), starts each session from an
+   empty build cache of its own, and times compiling, the Go tests one
+   and four packages at a time, the scheduler package under the race
+   detector, and the dashboard's checks. Then, in each, a fan-out of
+   eight sub-agents, and at two vCPUs `dmesg | grep -i spinlock` for
+   whether paravirtual spinlocks are on. Read each session's unit on
+   the host as in step 2 while it runs. Cost: about an hour a pass at
+   one CPU, so an evening for three sessions, on a quiet one.
 
 ### Phase 1: see it, and bound it
 
@@ -531,13 +557,17 @@ Three changes; each ships alone.
    command show the lines of section 5, and a freeze or a save for
    memory with its duration. New counters: seconds of VMs frozen, saves
    of working VMs, and saves of VMs with a live background task, each
-   per hour of awake VM. Cost: medium. This is the instrument every
-   later step is judged with, and the only item here a user would have
-   asked for.
+   per hour of awake VM. Before it ships, the table of section 5 is
+   checked against three planted workloads: one held by its quota only,
+   one by a busy machine only, one queueing on its own vCPUs. Cost:
+   medium, the largest of the three. This is the instrument every later
+   step is judged with, and the only item here a user would have asked
+   for.
 2. **Clamp a launch's limits.** A launch may ask for less than the
    server's session limits, never more, unless an admin launches it; the
    launch's receipt says what it was given. It applies to CPU, memory
-   and processes, from the launch dialog and the assistant; an empty
+   and processes, from the launch dialog and the assistant; a
+   fractional CPU limit is compared as the number it is; an empty
    field inherits as today; it is checked when a launch is first
    accepted, not when a queued or retried launch replays
    (`handlers.go:253-257`, `268-300`), and lowering the server's limits
@@ -558,20 +588,24 @@ Three changes; each ships alone.
 ### Phase 2: two vCPUs, on a few sessions first
 
 Not the server's default yet: the launch dialog can give single sessions
-two CPUs today, and a default cannot be taken back from running sessions.
+two CPUs, and a default cannot be taken back from running sessions.
+After phase 1.2 only an admin can launch a session above the server's
+limit, so an admin launches the trial's sessions.
 
 - **Before:** one week of phase 1's counters at one vCPU, as the
   baseline.
-- **Trial:** for three working days, a few lead sessions are launched
-  with two CPUs (checked with `nproc`) beside leads at one. Same people,
-  same days.
+- **Trial:** for three working days, an admin launches a few lead
+  sessions with two CPUs (checked with `nproc`) beside leads at one, on
+  the same days and the same kind of work.
 - **Keep going if:** the two-CPU sessions' check times improve as phase
-  0.3 predicted, and for the one-CPU sessions on the machine the seconds
-  frozen and the saves of working VMs per awake-VM-hour stay inside the
-  baseline week's range.
-- **Stop the same day if:** either figure leaves the baseline's range,
-  or a one-CPU control session's 20 s spin gets under 75% of a core
-  twice in an hour (the lowest of the spins measured here was 82%, `M/spins.md`).
+  0.3 predicted, and for the one-CPU sessions on the machine three
+  figures stay inside the baseline week's range: seconds frozen and
+  saves of working VMs, each per awake-VM-hour, and their units' CPU
+  pressure.
+- **Stop the same day if:** any of the three leaves the baseline's
+  range, or a one-CPU control session's 20 s spin gets under 75% of a
+  core twice in an hour (the lowest of the spins measured here was 82%,
+  `M/spins.md`).
 - **Going back:** close and relaunch the trial sessions. Do not cut a
   running VM's quota: two vCPUs under a one-CPU quota is the stall of
   section 2.
@@ -591,7 +625,11 @@ wanting more at once while the machine has room.
    thaw, memory accounting, save and restore work with old flat units
    and new nested ones side by side across a server restart, because
    the brake writes to the unit's path with no lookup and ignores a
-   failed write (`freeze.go:35-41`; `vm_freeze.go:62-78`). The fairness
+   failed write (`freeze.go:35-41`; `vm_freeze.go:62-78`). It also has
+   to settle how a member's id becomes a slice name (systemd nests
+   slices at each dash, `internal/runtime/docker_cgroup.go:13`) and
+   where containers and the omp auth broker's unit go
+   (`internal/runtime/vm/unit.go:32-33`). The fairness
    test: two members with the same parallel demand get equal totals on a
    saturated machine, and an idle member's share goes to the other.
    Cost: medium to large.
@@ -641,8 +679,8 @@ wanting more at once while the machine has room.
    leads and sub-sessions, would share one share. Recommended: not now;
    revisit if phase 1's figures show one member holding the CPU.
 7. **Is the merge queue the next thing to look at?** Recommended: yes,
-   as its own piece of work. It is the largest measured delay, and most
-   of its failures are jobs a session cannot run.
+   as its own piece of work. No session CPU touches it, and in half of
+   its failed runs a job failed that a session cannot run.
 
 ## Not established
 
@@ -670,6 +708,9 @@ wanting more at once while the machine has room.
 - Whether paravirtual spinlocks are active at two vCPUs; the host CPU
   that idle vCPUs cost at forty VMs.
 - Whether a share per member behaves with frozen VMs in the slice.
+- Whether the host's I/O scheduler enforces the `IOWeight=50` of
+  `aether.slice` (`internal/serversetup/unit.go:103-111`), that is,
+  whether sessions share the disk fairly at all.
 - Why the first session's build cache was empty at start.
 - Why nine Go tests fail in this sandbox at every setting (`M/failures.md`).
 - Everything listed as not established at the end of E3, E4 and E10.
@@ -733,6 +774,19 @@ What review changed:
   queue's delay is measured; the share of local checks is not, and the
   draft's "30 of 387 minutes" did not follow (omp, product).
 
+A fourth, fresh Opus reviewer then checked the revision against the
+three reports and the measurements, and found ten more points. Fixed:
+phase 2's trial could not be launched once phase 1.2 clamps limits (an
+admin launches it now); the queue's failures were said to be mostly jobs
+no session can run, and it is half; the recommendation still ranked the
+queue above the time before "ready"; phase 0.3 pointed at a script that
+took three hours a pass and timed no race detector
+(`scripts/trial.sh` replaces it); the stop rule did not use the
+held-back figure; five figures were misattributed or loose; "sessions
+are stopped for memory" was stated as this research's finding when it is
+the liaison's report; and one evidence file quoted private team notes,
+which are removed.
+
 Rejected, with the reason:
 
 - *Set Go's flags in every session's environment* (product): Cloudfield
@@ -748,5 +802,7 @@ Rejected, with the reason:
   withdrawn instead and the gap is listed.
 - *Measure the host unit's peak memory, disk contention and a
   neighbour's latency* (omp, systems): not possible from a sandbox and
-  barred by this research's rule against loading the shared machine;
-  they are in phases 0.2, 0.3 and 2.
+  barred by this research's rule against loading the shared machine.
+  The host reads are in phases 0.2 and 0.3 and the neighbours' figures
+  in phase 2; what running more test packages at once costs neighbours
+  stays not established.

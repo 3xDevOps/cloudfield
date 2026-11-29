@@ -34,9 +34,9 @@ CPU could not be measured.
 | Phase | What | Cost | Useful alone because |
 | --- | --- | --- | --- |
 | 0 | «RPHASE» Read the server (10 minutes). Three matched sessions at 1, 2, 4 CPUs | an evening, no server change | replaces every guess in the plan |
-| 1 | Show held back, frozen, saved on the session and to the agent. Clamp launch limits to the server's. Count saves under a running check, then hold those VMs for a bounded time | three small changes | a slow session can be told from a slow test; a launch can no longer ask for 64 CPUs or 200 GiB |
-| 2 | Two CPUs for a few lead sessions beside one-CPU ones, three days, stop the same day if freezes or saves leave last week's range | nothing to build | first real answer to "does it help, and what does it cost the others" |
-| 3 | Only if 2 held: two as the server's number; later four; a CPU share per member if several members work at once; no spare VM while CPU is short | medium | each step gated by phase 1's figures |
+| 1 | Show held back, frozen, saved on the session and to the agent. Clamp launch limits to the server's. Count saves under a running check, then hold those VMs for a bounded time | three changes, the first medium, the others small | a slow session can be told from a slow test; a launch can no longer ask for 64 CPUs or 200 GiB |
+| 2 | Two CPUs for a few lead sessions beside one-CPU ones, three days, stop the same day if freezes or saves leave last week's range. If it held: two as the server's number | nothing to build | first real answer to "does it help, and what does it cost the others" |
+| 3 | Only if 2 held and sessions still wait: four; a CPU share per member if several members work at once; no spare VM while CPU is short | medium | each step gated by phase 1's figures |
 
 Not to build: a CPU option on launches, the CLI or sub-sessions; machine
 sizes; adding CPUs to a running VM; bursts on request; a build service.
