@@ -780,7 +780,7 @@ func markReviewed(ctx context.Context, c calls, in reviewInput) (string, any, er
 
 // killLoses is what a kill refuses with until it is acknowledged.
 const killLoses = "killing session %s ends it for good: a live session normally ends abandoned and loses its sandbox, and it cannot be relaunched. " +
-	"A close, with outcome merged or abandoned, can keep its sandbox for a relaunch, and aether_pause_session freezes it and frees no memory"
+	"A close, with outcome merged or abandoned, can keep its sandbox for a relaunch, and aether_pause_session freezes an awake live session and frees no memory"
 
 // closeWarned refuses to end run while it has close warnings the caller
 // did not acknowledge, naming each one. doing and do name the act, such as
@@ -803,7 +803,7 @@ func closeWarned(ctx context.Context, read Call, id, outcome, doing, do string, 
 	warnings := res.Runs[0].Warnings
 	if len(warnings) == 0 && kill {
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-			killLoses+"; tell the user, then retry with acknowledge true to kill it anyway", id)}
+			killLoses+"; tell the user, and retry with acknowledge true only if they want it killed, not parked", id)}
 	}
 	if len(warnings) == 0 {
 		return nil

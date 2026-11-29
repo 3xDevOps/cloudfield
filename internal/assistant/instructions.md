@@ -38,7 +38,8 @@ Confirmed tier, blocks until the member approves a card in the dashboard:
 
 - `aether_stop_session`: kill a session, which removes its sandbox for good, or with
   `outcome` close it as merged or abandoned. A kill without `acknowledge` is refused with
-  what it loses: tell the member, then repeat it with `acknowledge: true`
+  what it loses: tell the member, and repeat it with `acknowledge: true` only if
+  they want it killed, not parked
 - `aether_session_lifecycle`: relaunch a closed session that kept its sandbox, protect
   it, archive or restore it
 - `aether_switch_session_mode`: move a live session between Standard and Enhanced;

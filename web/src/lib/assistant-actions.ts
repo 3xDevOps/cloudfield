@@ -340,9 +340,15 @@ function prKey(pr: string | undefined): string | undefined {
   return match ? `${match[1]}#${match[2]}`.toLowerCase() : undefined
 }
 
-/** A stop or close the tool refused until it is acknowledged never reached its method, so no record is its. */
+/**
+ * A stop or close the tool refused until it is acknowledged never reached its
+ * method, so no record is its. The refusal is its text, or with close
+ * warnings the warnings alone, since a result's first line is dropped.
+ */
 function unacknowledged(d: Draft): boolean {
-  return d.entry.status === 'failed' && d.action.result !== undefined && errorText(d.action.result).includes('retry with acknowledge true')
+  const { tool, input, result } = d.action
+  if (d.entry.status !== 'failed' || input.acknowledge === true || (tool !== 'aether_stop_session' && tool !== 'aether_mark_reviewed')) return false
+  return typeof result === 'string' ? result.includes('retry with acknowledge true') : Array.isArray(record(record(result).untrusted).warnings)
 }
 
 /**
