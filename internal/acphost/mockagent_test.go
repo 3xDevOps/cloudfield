@@ -14,6 +14,7 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
@@ -51,6 +52,7 @@ type mockAgent struct {
 	// Overrides, set before the session starts.
 	onPrompt func(m *mockAgent, call promptCall) (any, *acp.RequestError)
 	onSteer  func(m *mockAgent, params json.RawMessage) (any, *acp.RequestError)
+	onAdopt  func(m *mockAgent) (any, *acp.RequestError)
 	onList   func(cursor string) any
 	resume   func() *acp.RequestError
 	load     func() *acp.RequestError
@@ -166,6 +168,10 @@ func (m *mockAgent) handle(ctx context.Context, method string, params json.RawMe
 	case methodSteering:
 		if m.onSteer != nil {
 			return m.onSteer(m, params)
+		}
+	case acpkeeper.AdoptMethod:
+		if m.onAdopt != nil {
+			return m.onAdopt(m)
 		}
 	case acp.AgentMethodSessionSetConfigOption:
 		return map[string]any{"configOptions": []any{map[string]any{"id": "mode", "currentValue": "plan"}}}, nil

@@ -93,7 +93,7 @@ var readOps = []Op{
 	opOf("aether_session_history", "Read session history", ScopeRead, true, nextRuns,
 		"Use this when the user asks what a session said or did: its conversation or terminal, and reports."+untrustedRule, runHistory).
 		enum("view", viewReports, viewMessages).
-		offer(TierRead).calling(protocol.MethodRunGet, protocol.MethodWorkspaceTimeline, protocol.MethodRunACPHistory, protocol.MethodRunACPItem, protocol.MethodTerminalHistory),
+		offer(TierRead).calling(protocol.MethodRunGet, protocol.MethodWorkspaceTimeline, protocol.MethodRunACPHistory, protocol.MethodRunACPItem, protocol.MethodTerminalHistory, protocol.MethodRunReportGet),
 	opOf("aether_needs_attention", "What needs me", ScopeRead, true, nextWorkspaces,
 		"Use this when the user asks what needs them; each item names the tool that answers it."+untrustedRule, needsAttention).
 		offer(TierRead).calling(protocol.MethodServerInfo, protocol.MethodAttentionList),
@@ -336,7 +336,8 @@ type report struct {
 	NextAction string `json:"next_action,omitempty"`
 	At         string `json:"at"`
 	// Cut says where the whole report is, when summary or next_action is cut.
-	Cut string `json:"cut,omitempty"`
+	Cut  string `json:"cut,omitempty"`
+	Body string `json:"body,omitempty"`
 }
 
 // timelineEvent is events.TypeTimeline, whose report entries every
@@ -454,8 +455,13 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 	if len(reps) > 0 {
 		untrusted["latest_report"] = reps[0]
 	}
+	// The built-in assistant's calls have no deadline to keep.
+	slow := c.read
+	if c.surface.budget() > 0 {
+		slow = limited(c.read, slowLimit)
+	}
 	var pr protocol.RunPRStatusResult
-	if err := c.read(ctx, protocol.MethodRunPRStatus, protocol.RunPRStatusParams{RunID: r.ID}, &pr); err != nil {
+	if err := slow(ctx, protocol.MethodRunPRStatus, protocol.RunPRStatusParams{RunID: r.ID}, &pr); err != nil {
 		pr.Error = err.Error()
 	}
 	if pr.PullRequest != nil {
@@ -468,9 +474,9 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 	if r.ParentRunID != "" {
 		out["parent_run_id"], out["parent_url"] = r.ParentRunID, l.run(r.ParentRunID)
 	}
-	addChildren(ctx, c.read, l, book, r.ID, out, untrusted)
+	addChildren(ctx, slow, l, book, r.ID, out, untrusted)
 	if in.Evidence {
-		unconfirmed := addRunEvidence(ctx, c.read, r, got.PullRequests, reps, &pr, out)
+		unconfirmed := addRunEvidence(ctx, slow, r, got.PullRequests, reps, &pr, out)
 		if cs := out["evidence"].(map[string]any)["conflicts"].([]string); len(cs) > 0 {
 			summary += " Its report conflicts with the evidence: " + strings.Join(cs, ", ") + "."
 		}

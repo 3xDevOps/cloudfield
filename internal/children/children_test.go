@@ -998,6 +998,7 @@ func TestParentIsToldWhenASubsessionStops(t *testing.T) {
 	limited := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "claude", Mode: "standard", Purpose: "docs", Task: "l"})
 	broken := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Purpose: "ci", Task: "b"})
 	prompted := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Task: "a permission prompt"})
+	unqueued := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Purpose: "ship", Task: "u"})
 	delivered := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Task: "d"})
 	h.settle()
 	if err := h.db.AppendCoordReport(h.ctx, &store.CoordReport{WorkspaceID: h.ws.ID, RunID: domain.RunID(delivered.RunID), Outcome: store.CoordOutcomeSuccess, Summary: "done", IdempotencyKey: "done"}); err != nil {
@@ -1019,7 +1020,7 @@ func TestParentIsToldWhenASubsessionStops(t *testing.T) {
 		return bodies
 	}
 	exited := "enhanced session ended: the agent's ACP server exited with code 137"
-	signedOut := `enhanced turn failed: acphost: session/prompt: {"code":-32000,"message":"Authentication required"}`
+	signedOut := `enhanced turn failed: acphost: session/prompt: {"code":-32000,"message":"Authentication required"}` + domain.MergeOrQueueIt
 	park(crashed.RunID, exited, domain.ActivityDisconnected)
 	park(refused.RunID, signedOut, domain.ActivityFailed)
 	park(reported.RunID, domain.ReportedFailureReason, domain.ActivityFailed)
@@ -1032,6 +1033,7 @@ func TestParentIsToldWhenASubsessionStops(t *testing.T) {
 	waitBroken := domain.WaitBrokenReasonPrefix + "pr:acme/app#7:checks resolved, wake undelivered"
 	park(broken.RunID, waitBroken, domain.ActivityNeedsYou)
 	park(prompted.RunID, "", domain.ActivityNeedsYou)
+	park(unqueued.RunID, domain.WaitBrokenReasonPrefix+"a pull request this session waits on can merge and is not queued"+domain.MergeOrQueueIt, domain.ActivityNeedsYou)
 	park(delivered.RunID, exited, domain.ActivityDisconnected)
 
 	h.settle()
@@ -1046,7 +1048,22 @@ func TestParentIsToldWhenASubsessionStops(t *testing.T) {
 			t.Fatalf("notices = %+v, want one for %s (%s)", h.mail.sent, c.RunID, c.Purpose)
 		}
 	}
-	if len(h.mail.sent) != 5 {
+	// A pull request nobody queued is not a stop: the merge wakes it.
+	var merge []string
+	for _, m := range h.mail.sent {
+		if m.from == domain.RunID(unqueued.RunID) {
+			merge = append(merge, m.body)
+		}
+	}
+	// A failed turn whose error ends with the same words did stop.
+	if told := notices(refused.RunID); len(told) != 1 || !strings.Contains(told[0], "does not continue on its own") {
+		t.Fatalf("notices for a failed turn = %q, want the one for a stopped subsession", told)
+	}
+	if len(merge) != 1 || strings.Contains(merge[0], "does not continue on its own") || !strings.Contains(merge[0], "merge or queue it") ||
+		!strings.Contains(merge[0], "ship") || !strings.Contains(merge[0], "subsession cancel --run-id "+unqueued.RunID) {
+		t.Fatalf("notices for a pull request nobody queued = %q, want one that says to merge or queue it", merge)
+	}
+	if len(h.mail.sent) != 6 {
 		t.Fatalf("notices = %+v, want none for a reported failure, a question, a paused, a prompted or a delivered subsession", h.mail.sent)
 	}
 	for id, want := range map[string][]string{

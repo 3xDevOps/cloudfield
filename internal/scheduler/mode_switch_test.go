@@ -290,6 +290,9 @@ func TestSwitchEnhancedRunToStandardAndBack(t *testing.T) {
 	if row, _ := e.db.GetRun(t.Context(), run.ID); row.HarnessSessionID != "tui-session" {
 		t.Fatalf("harness_session_id %q, want the terminal's", row.HarnessSessionID)
 	}
+	if got := e.sched.AgentConversation(run.ID); got != "" {
+		t.Fatalf("a Standard session has the agent conversation %q, want none", got)
+	}
 
 	var idleOffered atomic.Bool
 	e.coord.mu.Lock()

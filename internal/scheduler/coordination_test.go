@@ -40,6 +40,7 @@ type fakeCoordinator struct {
 	idleWakes      []domain.RunID
 	provisional    []provisionalCall
 	opened         []domain.RunID
+	cleared        []domain.RunID
 	coAuthors      map[domain.RunID][]string
 	coAuthorWrites map[domain.RunID]int
 }
@@ -123,6 +124,12 @@ func (f *fakeCoordinator) EnhancedSessionOpened(run domain.RunID) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.opened = append(f.opened, run)
+}
+
+func (f *fakeCoordinator) ConversationCleared(run domain.RunID) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.cleared = append(f.cleared, run)
 }
 
 func (f *fakeCoordinator) RemindReport(ctx context.Context, run domain.RunID, prompt string) error {
