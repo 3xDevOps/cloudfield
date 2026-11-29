@@ -390,7 +390,7 @@ The connector has these tools and no others:
 | `aether_list_workspaces` | Workspaces, and agents (installed, signed in, Enhanced) | `read` |
 | `aether_launch_options` | What you can launch and on which account: workspaces, your accounts with their usage, each account's agents and modes, fallback, a workspace's templates, and an agent's models when asked for ([Launch options](#launch-options)) | `read` |
 | `aether_list_sessions`, `aether_get_session` | Your sessions (or everyone's with `mine: false`) with their last report, filtered by workspace, activity, what needs you, or words in the title, task, workspace name or branch; one session with what it waits on, its `wait_conditions`, its latest report and its pull request; `evidence: true` adds [progress evidence](#progress-evidence); with `idempotency_key`, only what became of your message to that session with that key | `read` |
-| `aether_session_history` | A page of a session's conversation (Enhanced) or terminal, with the session's newest reports, the same on every page; `limit` (default 20, at most 50) caps the page and the reports. `view: "reports"` returns only its reports, each summary whole; `view: "messages"` only its agent's own messages, each put together from its segments | `read` |
+| `aether_session_history` | A page of a session's conversation (Enhanced) or terminal, with the session's newest reports, the same on every page; `limit` (default 20, at most 50) caps the page and the reports. `view: "reports"` returns only its reports, each summary and body whole; `view: "messages"` only its agent's own messages, each put together from its segments | `read` |
 | `aether_needs_attention` | What needs you, the dashboard's **Needs you** list, each item naming the tool that answers it; an item whose reason shows the start of its session's newest report and not all of it (the server cuts a blocked report's reason at 256 characters and the tool any reason at 600) has `cut`, which names the read that returns the report's summary whole, as `aether_get_session`'s `needs_you` does. The mark is a hint: a reason the server shortened to fewer than 120 characters, or whose report lies behind more than 100 newer timeline entries of its session, is cut and not marked | `read` |
 | `aether_activity_summary` | What your sessions did today, yesterday or this week, in your time zone | `read` |
 | `aether_session_changes`, `aether_pr_status` | A session's commits, conflicts, changed files and optionally its diff, for its primary or an extra repo, paged; its pull request's checks, reviews, comments, merge state and head commit | `read` |
@@ -474,9 +474,12 @@ streamed in, between tool calls whose records are cut at 2000 characters each,
 and reports are cut at 600. To read what a session said, ask for a view:
 
 - `view: "reports"` returns the session's reports, newest first, each with its
-  whole summary. A page holds up to `limit` reports and 24000 characters, and
-  `next_before` continues with older ones. A report's body, which a session
-  can send beside the summary, is not returned.
+  whole summary and its `body`, the full result a session can send beside a
+  success, failure or blocked summary. A page holds up to `limit` reports and
+  24000 characters of summaries, next actions and bodies, and `next_before` continues with
+  older ones. The view reads each body with `run.report.get`, one call per
+  success, failure or blocked report it returns, and at most one more for the
+  report that ended the page.
 - `view: "messages"` returns what the session's own agent said, oldest first:
   each message put together from its segments, with `seq`, the stored item it
   starts at. Thoughts, subagents' messages, the user's prompts and tool calls

@@ -685,7 +685,12 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 		OnTitle:    func(title string) { d.s.setRunTitle(runID, title) },
 		Cost:       cost,
 		OnSpend:    func(sp acphost.Spend) { d.charge(entry, sp) },
-		Adopt:      adopt,
+		OnCleared: func() {
+			if c := d.s.coordinationSeam(); c != nil && c.enabled {
+				c.svc.ConversationCleared(runID)
+			}
+		},
+		Adopt: adopt,
 	})
 	if err != nil {
 		close(published)

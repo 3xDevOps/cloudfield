@@ -49,7 +49,8 @@ func TestMergeQueueRemoval(t *testing.T) {
 				}
 				return response, nil
 			})
-			got, err := s.MergeQueueRemoval(context.Background(), testToken, "acme/app", 7)
+			state, err := s.MergeQueueState(context.Background(), testToken, "acme/app", 7)
+			got := state.Removal
 			if sent.Variables["owner"] != "acme" || sent.Variables["name"] != "app" || sent.Variables["number"] != float64(7) ||
 				!strings.Contains(sent.Query, "REMOVED_FROM_MERGE_QUEUE_EVENT") {
 				t.Fatalf("sent = %+v", sent)
@@ -69,6 +70,87 @@ func TestMergeQueueRemoval(t *testing.T) {
 			}
 			if (got == nil) != (tc.want == nil) || got != nil && (!got.At.Equal(tc.want.At) || got.Reason != tc.want.Reason) {
 				t.Fatalf("removal = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+// GitHub's own answer decides whether a pull request can merge: every part
+// of it must say yes, and one it has not finished computing says nothing.
+func TestMergeQueueStateSaysWhetherThePullRequestCanMerge(t *testing.T) {
+	pull := func(state string, draft, queued bool, mergeable, status, review string) string {
+		repository := map[string]any{"defaultBranchRef": map[string]any{"name": "main"}, "viewerPermission": "WRITE"}
+		fields := map[string]any{"baseRefName": "main", "reviewRequests": map[string]any{"totalCount": 0}, "state": state, "isDraft": draft, "isInMergeQueue": queued, "mergeable": mergeable, "mergeStateStatus": status, "headRefOid": "1111111",
+			"reviewDecision": nil, "autoMergeRequest": nil, "timelineItems": map[string]any{"nodes": []any{}}}
+		switch review {
+		case "":
+		case "review asked for":
+			fields["reviewRequests"] = map[string]any{"totalCount": 1}
+		case "read only":
+			repository["viewerPermission"] = "READ"
+		case "stacked":
+			fields["baseRefName"] = "feature"
+		case "auto-merge":
+			fields["autoMergeRequest"] = map[string]any{"enabledAt": "2026-11-29T03:00:00Z"}
+		default:
+			fields["reviewDecision"] = review
+		}
+		repository["pullRequest"] = fields
+		body, err := json.Marshal(map[string]any{"data": map[string]any{"repository": repository}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(body)
+	}
+	for _, tc := range []struct {
+		name, body       string
+		canMerge, queued bool
+	}{
+		{"green and unqueued", pull("OPEN", false, false, "MERGEABLE", "CLEAN", ""), true, false},
+		{"approved", pull("OPEN", false, false, "MERGEABLE", "CLEAN", "APPROVED"), true, false},
+		{"queued", pull("OPEN", false, true, "MERGEABLE", "CLEAN", ""), true, true},
+		// Each guard alone says no, whatever the rest says.
+		{"draft", pull("OPEN", true, false, "MERGEABLE", "CLEAN", ""), false, false},
+		{"review required", pull("OPEN", false, false, "MERGEABLE", "CLEAN", "REVIEW_REQUIRED"), false, false},
+		{"changes requested", pull("OPEN", false, false, "MERGEABLE", "CLEAN", "CHANGES_REQUESTED"), false, false},
+		{"a review asked for that no rule requires", pull("OPEN", false, false, "MERGEABLE", "CLEAN", "review asked for"), false, false},
+		{"in a repository its owner cannot merge in", pull("OPEN", false, false, "MERGEABLE", "CLEAN", "read only"), false, false},
+		{"into another pull request's branch", pull("OPEN", false, false, "MERGEABLE", "CLEAN", "stacked"), false, false},
+		{"set to merge by itself", pull("OPEN", false, false, "MERGEABLE", "CLEAN", "auto-merge"), false, false},
+		{"conflict, status clean", pull("OPEN", false, false, "CONFLICTING", "CLEAN", ""), false, false},
+		{"checks failing or pending", pull("OPEN", false, false, "MERGEABLE", "BLOCKED", ""), false, false},
+		{"unstable", pull("OPEN", false, false, "MERGEABLE", "UNSTABLE", ""), false, false},
+		{"conflict", pull("OPEN", false, false, "CONFLICTING", "DIRTY", ""), false, false},
+		{"behind", pull("OPEN", false, false, "MERGEABLE", "BEHIND", ""), false, false},
+		{"not computed yet", pull("OPEN", false, false, "UNKNOWN", "UNKNOWN", ""), false, false},
+		{"mergeable, status not computed", pull("OPEN", false, false, "MERGEABLE", "UNKNOWN", ""), false, false},
+		// What already says no is an answer while the rest is computed.
+		{"behind, mergeable not computed", pull("OPEN", false, false, "UNKNOWN", "BEHIND", ""), false, false},
+		{"blocked, mergeable not computed", pull("OPEN", false, false, "UNKNOWN", "BLOCKED", ""), false, false},
+		{"a draft, not computed", pull("OPEN", true, false, "UNKNOWN", "UNKNOWN", ""), false, false},
+		{"review required, not computed", pull("OPEN", false, false, "UNKNOWN", "UNKNOWN", "REVIEW_REQUIRED"), false, false},
+		{"set to merge by itself, not computed", pull("OPEN", false, false, "UNKNOWN", "UNKNOWN", "auto-merge"), false, false},
+		{"closed", pull("CLOSED", false, false, "MERGEABLE", "CLEAN", ""), false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var query string
+			s, _ := newTestService(t, nativeCredentials(), func(r *http.Request) (*http.Response, error) {
+				data, _ := io.ReadAll(r.Body)
+				query = string(data)
+				return jsonResponse(http.StatusOK, tc.body), nil
+			})
+			got, err := s.MergeQueueState(context.Background(), testToken, "acme/app", 7)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.CanMerge != tc.canMerge || got.Queued != tc.queued || got.Removal != nil || got.Head != "1111111" ||
+				got.Computing != (tc.name == "not computed yet" || tc.name == "mergeable, status not computed") {
+				t.Fatalf("state = %+v, want can merge %v, queued %v", got, tc.canMerge, tc.queued)
+			}
+			for _, field := range []string{" state ", "baseRefName", "defaultBranchRef", "viewerPermission", "reviewRequests", "isInMergeQueue", "mergeStateStatus", "mergeable", "reviewDecision", "isDraft", "autoMergeRequest", "headRefOid"} {
+				if !strings.Contains(query, field) {
+					t.Fatalf("query %q does not ask for %s", query, field)
+				}
 			}
 		})
 	}
