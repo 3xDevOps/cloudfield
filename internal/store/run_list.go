@@ -319,7 +319,7 @@ func (d *DB) ListEndedUnopened(ctx context.Context, f RunFilter, since time.Time
 	if err != nil {
 		return nil, fmt.Errorf("store: list ended sessions: %w", err)
 	}
-	where += ` AND r.status IN (?, ?) AND r.finish_unopened = 1 AND r.archived_at IS NULL AND ` + endedAt + ` >= ?`
+	where += ` AND r.status IN (?, ?) AND r.finish_unopened = 1 AND r.archived_at IS NULL AND r.finished_at >= ?`
 	args = append(args, domain.RunFailed, domain.RunInterrupted, from)
 	return d.listRuns(ctx, "list ended sessions",
 		runSnapshotQuery("visible_runs", `runs.id IN (SELECT r.id FROM visible_runs r WHERE `+where+`)`)+

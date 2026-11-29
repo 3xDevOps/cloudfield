@@ -60,6 +60,24 @@ func TestAttentionListsASessionTheServerEnded(t *testing.T) {
 	child.ID = reserved.RunID
 	end(child, domain.RunInterrupted, "server restarted")
 
+	// Old history is not listed, and neither is one a member archived,
+	// restored or not: archiving it was dealing with it.
+	old := session("old")
+	if err := e.store.CreateRun(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	longAgo := now.Add(-8 * 24 * time.Hour)
+	if _, err := e.store.UpdateRunStatus(ctx, old.ID, domain.RunInterrupted, "server restarted", "", nil, &longAgo); err != nil {
+		t.Fatal(err)
+	}
+	shelved := session("shelved")
+	end(shelved, domain.RunInterrupted, "server restarted")
+	for _, at := range []*time.Time{&now, nil} {
+		if _, err := e.db.SetRunArchived(ctx, shelved.ID, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	items := attentionItems(t, e, e.member.ID, protocol.AttentionListParams{})
 	for run, want := range map[domain.RunID]string{
 		bare.ID:   "Ended by a server restart before it finished · open it to see where it stopped",
@@ -70,7 +88,8 @@ func TestAttentionListsASessionTheServerEnded(t *testing.T) {
 			t.Errorf("item = %+v, want ended %q with when it ended", it, want)
 		}
 	}
-	for what, run := range map[string]domain.RunID{"a session a member opened": opened.ID, "a subsession whose parent is open": child.ID} {
+	for what, run := range map[string]domain.RunID{"a session a member opened": opened.ID, "a subsession whose parent is open": child.ID,
+		"a session that ended eight days ago": old.ID, "a session a member archived and restored": shelved.ID} {
 		if it, ok := items[run]; ok {
 			t.Errorf("%s is listed: %+v", what, it)
 		}

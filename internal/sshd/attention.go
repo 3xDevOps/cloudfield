@@ -101,6 +101,10 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 			return nil, rpcError(err)
 		}
 		for _, run := range ended {
+			// One a first read listed as live, and ended since, has its row.
+			if !reachesRun(actor, run) || slices.ContainsFunc(items, func(it protocol.AttentionItem) bool { return it.RunID == string(run.ID) }) {
+				continue
+			}
 			item, ok, err := s.endedItem(ctx, run)
 			if err != nil {
 				return nil, rpcError(err)
@@ -149,13 +153,18 @@ func (s *Server) endedItem(ctx context.Context, run *domain.Run) (protocol.Atten
 	if run.Status == domain.RunFailed {
 		lead = "Ended: " + plainReason(run.Reason)
 	}
-	// Only commits the server recorded on the branch are promised there.
-	warnings, _, err := s.workWarnings(ctx, run, run.Status)
+	// Its words claim only what the server recorded: a commit on the branch
+	// that no merged pull request of the session's own repository holds. An
+	// open pull request of another repository says nothing of this branch.
+	prs, err := s.cfg.Store.RunPullRequests(ctx, run.ID)
 	if err != nil {
 		return protocol.AttentionItem{}, false, err
 	}
+	merged := slices.ContainsFunc(prs, func(pr *store.RunPullRequest) bool {
+		return pr.RepoWorkspace == "" && pr.State == "merged"
+	})
 	reason := lead + " before it finished · open it to see where it stopped"
-	if len(warnings) > 0 && run.LastCommit != "" && run.LastCommit != run.BaseCommit {
+	if run.LastCommit != "" && run.LastCommit != run.BaseCommit && !merged {
 		reason = lead + " with unmerged work on " + run.Branch + " · open it to continue from the branch"
 	}
 	return protocol.AttentionItem{

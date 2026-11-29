@@ -821,7 +821,8 @@ func (d *DB) SetRunArchived(ctx context.Context, id domain.RunID, at *time.Time)
 				args = append(args, s)
 			}
 		}
-		query := `UPDATE runs SET archived_at = ? WHERE id = ? AND archived_at IS NULL AND status IN (` +
+		// A member who archives a run has dealt with it.
+		query := `UPDATE runs SET archived_at = ?, finish_unopened = 0 WHERE id = ? AND archived_at IS NULL AND status IN (` +
 			strings.Join(placeholders, ", ") + `)`
 		result, err = d.db.ExecContext(ctx, query, args...)
 	} else {
