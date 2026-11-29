@@ -383,6 +383,15 @@ does not settle it. The server retries an owed wake when mail arrives, a turn
 ends, a paused session resumes, protection or control changes, and at least every
 30 seconds, until a turn starts or the mail is acknowledged.
 
+An Enhanced session is not woken for mail its agent already read: a
+`coord.inbox` read that returned the mail during a turn settles the wake once
+that turn ends with `end_turn`. The mail stays unacknowledged, and the next
+read returns it again. The wake stays owed when the turn was cancelled,
+failed, stopped on a limit or ended with background tasks held, when the read
+happened outside a turn, and when the agent session was opened again after
+the read (a wake from sleep, a restore, a relaunch, an account move) or the
+server restarted.
+
 See [per-agent setup and limits](harnesses.md#incoming-coordination-hooks).
 All integrations add only a trusted instruction to read the inbox. They
 never acknowledge a batch or promote a peer's body into system/developer
