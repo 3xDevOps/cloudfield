@@ -758,8 +758,9 @@ has no answer to: a request waits when its id is one the session's history
 holds from its last turn, or from any earlier request a person answered or
 was shown. Approving a plan or another change of mode always waits.
 
-A session snapshot carries `auto_allow` while a choice covers it and its
-member may still steer the session:
+A session snapshot carries `auto_allow` while a choice covers it, with
+`suspended: true` while the member who made it may not steer the session
+(requests then wait, and are answered again once that member may):
 `{from, set_by, set_at, source, client}`, with `from` `session`, `parent` or
 `member`, `source` `card`, `launch` or `settings`, and `client` `dashboard`,
 `cli` or `connector`. `auto_allow_off` is `session` or `parent` while that
