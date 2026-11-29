@@ -734,6 +734,20 @@ describe('run details', () => {
     expect(within(facts).getByText('aether/run-1-checkout')).toBeDefined()
   })
 
+  it('shows a stalled session in Needs you with its age and a Reply', async () => {
+    vi.mocked(api.runRoomList).mockResolvedValue({ messages: [] })
+    const since = new Date(Date.now() - 12 * 60_000).toISOString()
+    open({
+      mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', cause: 'wait-fault', stalled: 'owed-wake', status_changed_at: since,
+      reason: 'wait broken: mail from run-abc123 has been unread since 2026-11-29 03:12 UTC and started no turn',
+    }, 'changes')
+    const needs = within((await details()).getByRole('region', { name: 'Needs you' }))
+    const card = needs.getByText('Stalled: mail from run-abc123 has been unread since 2026-11-29 03:12 UTC and started no turn · reply to continue')
+      .closest('[data-slot=request-card]') as HTMLElement
+    expect(within(card).getByText('12m').getAttribute('datetime')).toBe(since)
+    expect(within(card).getByRole('button', { name: 'Reply' })).toBeDefined()
+  })
+
   it('shows the size of the run\'s own container and no other', async () => {
     useStore.setState({
       info: {

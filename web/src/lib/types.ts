@@ -112,6 +112,7 @@ export interface AttentionItem {
   harness: string
   reason: string
   since?: string
+  stalled?: string
   request?: AttentionRequest
   message?: { id: string; body: string; from?: string }
 }
@@ -253,6 +254,8 @@ export interface Run {
   state?: RunActivity | ''
   /** What chose `state`; absent on a run that is not live and from older servers. */
   cause?: RunStatusCause
+  /** The rule that holds a stalled run in Needs you, such as `owed-wake`; absent otherwise. */
+  stalled?: string
   /** A live Enhanced run's turn, read from its agent session when the run was fetched; not pushed. */
   liveness?: RunLiveness
   /** Set while `state` is a wait the agent reported. */
@@ -990,6 +993,7 @@ export interface RunStatusPayload {
   reason?: string
   state?: RunActivity | ''
   cause?: RunStatusCause
+  stalled?: string
   /** Only a newer read of the wait's sources; history leaves it out. */
   reread?: boolean
   wait?: RunWait
