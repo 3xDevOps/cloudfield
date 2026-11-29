@@ -38,7 +38,8 @@ type AutoAllow struct {
 // answered without a person.
 type AutoAllowStore interface {
 	// SetRunAutoAllow stores row for its session and removes the rows of
-	// the sessions under it, which then follow it. An on row for a session
+	// the sessions under it, which then follow it, except a steer-lost
+	// off: that session asks until it is turned on itself. An on row for a session
 	// that has ended is ErrConflict. A launch's row never replaces a choice
 	// someone made for the new session before it was written.
 	SetRunAutoAllow(ctx context.Context, row AutoAllowRow) error
@@ -145,7 +146,7 @@ func (d *DB) SetRunAutoAllow(ctx context.Context, row AutoAllowRow) error {
 		}
 		return fmt.Errorf("%w: store: set session auto allow: session %s has ended", ErrConflict, row.RunID)
 	}
-	if _, err := tx.ExecContext(ctx, attachedBelow+` DELETE FROM run_auto_allow WHERE run_id IN (SELECT id FROM below)`, row.RunID); err != nil {
+	if _, err := tx.ExecContext(ctx, attachedBelow+` DELETE FROM run_auto_allow WHERE run_id IN (SELECT id FROM below) AND source <> 'steer-lost'`, row.RunID); err != nil {
 		return fmt.Errorf("store: set session auto allow: %w", err)
 	}
 	if err := tx.Commit(); err != nil {

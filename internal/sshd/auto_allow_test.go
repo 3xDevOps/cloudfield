@@ -846,3 +846,27 @@ func TestAStandardSessionsChoiceEndsWhenItsMemberMayNotSteer(t *testing.T) {
 	mode(own.ID, domain.LaunchACP)
 	lost(own.ID, "Bob's Standard session under his setting, after his role went and came back, switched to Enhanced")
 }
+
+// Turning a session on again does not erase the end of a choice on a
+// session under it: Bob's choice ended on a child protected from him, and
+// his new choice on the parent leaves the child asking once it is
+// unprotected.
+func TestTurningAParentOnKeepsAChildsEndedChoice(t *testing.T) {
+	e := newSteerEnv(t)
+	ada, bob := e.member.ID, e.bob.ID
+	parent := e.session(t, e.ws.ID, "")
+	child := e.session(t, e.ws.ID, parent)
+	call := func(by domain.MemberID, method string, params any) {
+		t.Helper()
+		if _, perr := callJSON(t, e.testEnv, by, method, params); perr != nil {
+			t.Fatalf("%s: %v", method, perr)
+		}
+	}
+	call(bob, protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{RunID: string(parent), State: protocol.AutoAllowOn, Was: protocol.AutoAllowInherit})
+	call(ada, protocol.MethodRunProtect, protocol.RunProtectParams{RunID: string(child), Protected: true})
+	call(bob, protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{RunID: string(parent), State: protocol.AutoAllowOn, Was: protocol.AutoAllowOn})
+	call(ada, protocol.MethodRunProtect, protocol.RunProtectParams{RunID: string(child)})
+	if a := autoAllowOf(t, e.testEnv, child); a.On || a.From != domain.AutoAllowSession || a.Source != domain.AutoAllowSourceSteerLost || a.SetBy != bob {
+		t.Fatalf("the child after Bob turned its parent on again and it was unprotected, before any read: %+v", a)
+	}
+}
