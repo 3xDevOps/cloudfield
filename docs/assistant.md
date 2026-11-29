@@ -186,9 +186,9 @@ you run.
 | Launch a session | Start a session with a workspace, agent and task | Yes |
 | Message a session | Send a message to a session's agent | Yes |
 | Watch | Watch a session or pull request, change or pause a watch | No; Yes, even with auto-approval, when the watch relays notices into sessions (`relay_to`), except to pause it |
-| Stop or close a session | Stop a session, or close it as merged or abandoned | Yes |
+| Kill or close a session | Kill a session, which removes its sandbox for good, or close it as merged or abandoned | Yes |
 | Save your environment | Save it as the image new sessions and terminals start from | Yes |
-| Session lifecycle | Relaunch a stopped session, switch its mode, protect or archive it, hand it to a teammate | Yes |
+| Session lifecycle | Relaunch a closed session that kept its sandbox, switch its mode, protect or archive it, hand it to a teammate | Yes |
 | Open and merge | Open or merge a session's pull request | Yes |
 | Team memory | Add a note, pin or unpin one; it cannot remove notes | Yes |
 

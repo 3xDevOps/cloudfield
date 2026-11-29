@@ -727,7 +727,14 @@ func (a *fakeAttachment) Close() error {
 type fakeGit struct {
 	root string
 
-	mu            sync.Mutex
+	mu sync.Mutex
+	// historyErr fails RemoveRunHistory.
+	historyErr error
+	// released are the spares ReleaseSpareBranch released, after
+	// releaseHook ran, and nameErr fails NameRunBranch.
+	released      []domain.RunID
+	releaseHook   func(run domain.RunID)
+	nameErr       error
 	commits       map[domain.RunID][]string
 	published     map[domain.RunID]int
 	watching      map[domain.RunID]domain.WorkspaceID
@@ -766,6 +773,43 @@ func (g *fakeGit) checkoutPath(run domain.RunID) string {
 
 func (g *fakeGit) CreateRunCheckout(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseBranch, task, origin string) (string, string, error) {
 	return g.CreateRunCheckoutAt(ctx, ws, run, baseBranch, baseBranch, task, origin)
+}
+
+func (g *fakeGit) CreateSpareCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, origin string) (string, string, error) {
+	return g.CreateRunCheckoutAt(ctx, ws, run, baseCommit, baseBranch, "", origin)
+}
+
+func (g *fakeGit) ReleaseSpareBranch(_ context.Context, _ domain.WorkspaceID, run domain.RunID) error {
+	g.mu.Lock()
+	hook := g.releaseHook
+	g.mu.Unlock()
+	if hook != nil {
+		hook(run)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.released = append(g.released, run)
+	return nil
+}
+
+// NameRunBranch names the branch after the task, as no branch
+// CreateRunCheckoutAt makes is.
+func (g *fakeGit) NameRunBranch(_ context.Context, run domain.RunID, task string) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.nameErr != nil {
+		return "", g.nameErr
+	}
+	if task == "" {
+		return "aether/run-" + string(run), nil
+	}
+	return "aether/run-" + strings.ReplaceAll(task, " ", "-") + "-" + string(run), nil
+}
+
+func (g *fakeGit) releasedSpares() []domain.RunID {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.released)
 }
 
 func (g *fakeGit) CreateRunCheckoutAt(_ context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, _, origin string) (string, string, error) {
@@ -850,6 +894,12 @@ func (g *fakeGit) RemoveRunCheckout(_ context.Context, run domain.RunID) error {
 }
 
 func (g *fakeGit) RemoveRunHistory(_ context.Context, run domain.RunID) error {
+	g.mu.Lock()
+	historyErr := g.historyErr
+	g.mu.Unlock()
+	if historyErr != nil {
+		return historyErr
+	}
 	return errors.Join(os.RemoveAll(g.checkoutPath(run)), os.RemoveAll(g.checkoutPath(run)+".diffsnap"))
 }
 

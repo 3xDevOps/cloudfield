@@ -218,8 +218,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "PUBLISHED_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "PUBLISHED_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      # The fake release server is a test fixture, and the only file built
+      # here that Defender does not scan: docs/testing.md says why.
       - name: Enable Defender realtime and cloud protection
-        run: ./scripts/windows-defender.ps1 -Mode Prepare
+        run: ./scripts/windows-defender.ps1 -Mode Prepare -FakeRelease "$env:RUNNER_TEMP/fake-release.exe"
       - name: Update a running aether.exe and desktop app under Defender
         env:
           DESKTOP_ZIP: ${{ steps.desktop.outputs.zip }}
