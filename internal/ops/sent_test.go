@@ -23,6 +23,7 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 		"uncertain": {State: protocol.RoomMessageUncertain},
 		"denied":    {State: protocol.RoomMessageDenied},
 		"a-reply":   {State: protocol.RoomMessageSent, Kind: protocol.RoomMessageReply},
+		"a-notice":  {State: protocol.RoomMessageSent, Via: "agent mail"},
 		"held":      {State: protocol.RoomMessageSent, AgentDelivery: "queued"},
 	}
 	f.answers[protocol.MethodRunRoomList] = func(raw json.RawMessage) (any, error) {
@@ -71,11 +72,14 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 	if text, _, m := status("denied"); m["state"] != "denied" || m["write"] != writeFailed || !strings.Contains(text, "declined it") || !strings.Contains(text, "Ask the user") {
 		t.Fatalf("a denied message = %q %v", text, m)
 	}
-	if text, _, m := status("held"); m["state"] != "sent" || m["agent_delivery"] != "queued" || !strings.Contains(text, "has not taken it yet") {
+	if text, _, m := status("held"); m["state"] != "sent" || m["agent_delivery"] != "queued" || !strings.Contains(text, "has not recorded the agent taking it") {
 		t.Fatalf("a message the agent holds behind its turn = %q %v", text, m)
 	}
-	if text, _, m := status("a-reply"); m["state"] != noMessage || m["kind"] != "reply" || !strings.Contains(text, "not to a message to its agent") {
+	if text, _, m := status("a-reply"); m["state"] != keyTaken || m["kind"] != "reply" || !strings.Contains(text, "A message needs another key") {
 		t.Fatalf("a key used for a reply = %q %v", text, m)
+	}
+	if text, _, m := status("a-notice"); m["state"] != keyTaken || m["kind"] != "notice" || !strings.Contains(text, "a notice the server wrote") {
+		t.Fatalf("the key of a server notice = %q %v", text, m)
 	}
 	if text, _, m := status("never-used"); m["state"] != noMessage || !strings.Contains(text, "No message of yours") || !strings.Contains(text, "is safe") {
 		t.Fatalf("a key with no message = %q %v", text, m)
@@ -83,7 +87,7 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 
 	// Uncertain cannot be settled from what the server stores: the answer
 	// says so and names the read that shows whether the agent acted.
-	if text, _, m := status("uncertain"); m["state"] != "uncertain" || m["write"] != writeUnknown || !strings.Contains(text, "is not known") ||
+	if text, _, m := status("uncertain"); m["state"] != "uncertain" || m["write"] != writeUnknown || !strings.Contains(text, "cannot say whether it was delivered") ||
 		!strings.Contains(text, "could deliver it twice") {
 		t.Fatalf("an uncertain message = %q %v", text, m)
 	}

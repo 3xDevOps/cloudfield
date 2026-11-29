@@ -547,12 +547,17 @@ the reason under `untrusted.failure`, `denied` when the member in control
 declined it, `cancelled`, or `uncertain`; or it is `none` when no message of
 yours with that key is stored, in which case sending it again with the key is
 safe for you, to that session. A `sent` message with `agent_delivery: "queued"`
-is handed over and queued for the agent, which has not taken it yet. `message.write` is `done`,
+is handed over and queued for the agent; the server has not recorded the
+agent taking it. `message.write` is `done`,
 `pending` for a queued message, `failed` for one stored and not delivered, or
-`unknown`. An `uncertain` message cannot be settled from what the server
-stores, which records a prompt before the agent accepts it: the answer says
-so, and that sending it again could deliver it twice. A key you used for a
-reply or a comment in that session answers `none` with its `kind`. The server looks the
+`unknown`. The record of an `uncertain` message cannot say whether it was
+delivered, and a prompt with its text in the session's history does not
+either, since the server records a prompt before the agent accepts it: the
+answer says so, and that sending it again could deliver it twice. A `not_sent`
+reason can also be one where the agent saw the message, so read it before
+sending again. A key you used for a reply or a comment in that session, or
+that the server used for a notice, answers `taken` with its `kind`: a message
+needs another key. The server looks the
 key up under you alone, so another member's key answers `none`, like a key
 nobody used.
 

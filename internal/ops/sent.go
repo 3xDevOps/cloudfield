@@ -4,11 +4,17 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-// noMessage is the state of a key the member has stored no message under.
-const noMessage = "none"
+// noMessage is the state of a key the member has stored no message under,
+// and keyTaken that of one stored with something else of theirs, which a
+// message cannot use.
+const (
+	noMessage = "none"
+	keyTaken  = "taken"
+)
 
 // writeUnknown is the write of a message whose delivery the server could
 // not confirm: neither done nor known to have failed.
@@ -21,6 +27,9 @@ const writeFailed = "failed"
 func writeOf(m protocol.RoomMessage) string {
 	switch m.State {
 	case protocol.RoomMessageUncertain:
+		if m.AgentDelivery == "delivered" {
+			return writeDone
+		}
 		return writeUnknown
 	case protocol.RoomMessageQueued:
 		return writePending
@@ -58,8 +67,13 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 	}
 	if m.Kind != protocol.RoomMessageSteerRequest {
 		// Keys are one space for all a member posts to a session.
-		out["message"] = map[string]any{"state": noMessage, "kind": m.Kind}
-		return fmt.Sprintf("That idempotency_key belongs to a %s you posted in session %s, not to a message to its agent.", m.Kind, r.ID), out, nil
+		out["message"] = map[string]any{"state": keyTaken, "kind": m.Kind}
+		return fmt.Sprintf("That idempotency_key belongs to a %s you posted in session %s, not to a message to its agent. A message needs another key: sent with this one, it returns the %s and delivers nothing.", m.Kind, r.ID, m.Kind), out, nil
+	}
+	if m.Via == domain.ViaAgentMail {
+		// The server files its wake notices under the session's owner.
+		out["message"] = map[string]any{"state": keyTaken, "kind": "notice"}
+		return fmt.Sprintf("That idempotency_key belongs to a notice the server wrote in session %s, not to a message you sent its agent. A message needs another key.", r.ID), out, nil
 	}
 	row := map[string]any{"state": m.State, "write": writeOf(m), "stored_at": m.CreatedAt}
 	if m.DeliverAfter != nil {
@@ -77,27 +91,28 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 	switch m.State {
 	case protocol.RoomMessageSent:
 		if m.AgentDelivery == "queued" {
-			summary += " It is handed over and queued for the agent, which has not taken it yet (agent_delivery queued)."
+			summary += " It is handed over and queued for the agent; the server has not recorded the agent taking it (agent_delivery queued)."
 		}
 	case protocol.RoomMessageDenied:
 		summary += " The member in control of the session declined it; it was not delivered. Ask the user before sending it again, which takes a new idempotency_key."
 	case protocol.RoomMessageCancelled:
-		summary += " It was cancelled before it was delivered. A new idempotency_key sends it again, since this one returns this answer."
+		summary += " It was cancelled before it was delivered. Ask the user before sending it again, which takes a new idempotency_key."
 	case protocol.RoomMessageQueued:
 		summary += " It is stored and not yet delivered."
 		if m.DeliverAfter != nil {
-			summary += fmt.Sprintf(" The member in control can approve or deny it, else it is delivered at %s.", *m.DeliverAfter)
+			summary += fmt.Sprintf(" The member in control can approve or deny it until %s; after that the server delivers it.", *m.DeliverAfter)
 		}
 	case protocol.RoomMessageNotSent:
-		summary += " It was not delivered; the reason is under untrusted.failure. A new idempotency_key sends it again, since this one returns this refusal."
+		summary += " It is stored as not delivered; the reason is under untrusted.failure. Read it before sending again, which takes a new idempotency_key: some reasons, such as a steer the agent received and the server then stopped, do not mean the agent never saw it."
 	case protocol.RoomMessageUncertain:
 		if m.AgentDelivery == "delivered" {
 			summary += " The stored record also says the agent took it (agent_delivery delivered): do not send it again."
 			break
 		}
-		summary += " The server could not confirm that the agent received it, or is delivering it right now: read this again shortly. If it stays uncertain, whether it was delivered is not known and cannot be settled from what the server stores, which records a prompt before the agent accepts it. Sending it again could deliver it twice: tell the user, and send it again only on their word."
+		summary += " The server could not confirm that the agent received it, or is delivering it right now: read this again shortly. If it stays uncertain, this record cannot say whether it was delivered. The session's history may: a notice that a steered message was stopped, or the agent acting on it; a prompt with its text alone does not, since the server records a prompt before the agent accepts it. Sending it again could deliver it twice: tell the user, and send it again only on their word."
 	}
-	if m.Failure != nil {
+	// An uncertain message's stored failure only repeats that it is.
+	if m.Failure != nil && m.State != protocol.RoomMessageUncertain {
 		m.Failure.Message = clip(m.Failure.Message, 1024)
 		untrusted["failure"] = m.Failure
 	}
