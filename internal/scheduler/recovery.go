@@ -474,7 +474,7 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 	entry.retained = false
 	entry.retainedUntil = nil
 	entry.paused = false
-	entry.asleepSince, entry.wakeErr = time.Time{}, nil
+	entry.asleepSince, entry.wakeErr, entry.wakeErrSince = time.Time{}, nil, time.Time{}
 	entry.destroyPending = false
 	entry.cleanupError = ""
 	entry.captureRetry, entry.captureWaived = cleanupRetry{}, false
@@ -2048,7 +2048,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		stalled = sc.Stalled
 	}
 	switch {
-	case stalled != "":
+	case stalled == domain.StallOwedWake:
 		parkedSince, owed = time.Time{}, strings.TrimPrefix(r.Reason, waitBrokenReasonPrefix)
 	case r.StatusChangedAt != nil && r.StatusChangedAt.After(parkedSince):
 		parkedSince = *r.StatusChangedAt

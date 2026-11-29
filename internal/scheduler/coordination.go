@@ -44,6 +44,9 @@ type Coordinator interface {
 	Release(run domain.RunID) error
 	WakeIdle(run domain.RunID)
 	EnhancedSessionOpened(run domain.RunID)
+	// ConversationCleared says run's agent started a new conversation
+	// under the session ID it had.
+	ConversationCleared(run domain.RunID)
 	ProvisionalReport(ctx context.Context, run domain.RunID, since time.Time, message string) error
 	// RemindReport prompts an idle session the server drives as a mail
 	// wake would, under the same admission.
