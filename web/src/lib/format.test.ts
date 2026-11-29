@@ -1,4 +1,4 @@
-import { compactAge, elapsed, errorSentence, formatDuration, timeAgo } from '@/lib/format'
+import { agoClamped, compactAge, elapsed, errorSentence, formatDuration, timeAgo } from '@/lib/format'
 
 describe('errorSentence', () => {
   it('drops the RPC method and Go package names and keeps the sentence', () => {
@@ -55,4 +55,10 @@ describe('elapsed', () => {
     expect(elapsed('2026-08-14T10:00:00Z', '2026-08-14T10:00:30Z')).toBe('<1m')
     expect(elapsed('2026-08-14T10:00:00Z', Date.parse('2026-08-14T10:05:00Z'))).toBe('5m')
   })
+})
+
+it('reads a time ahead of this clock as now where a past is meant', () => {
+  const now = Date.parse('2026-11-29T10:00:00Z')
+  expect(agoClamped('2026-11-29T10:05:00Z', now)).toBe(timeAgo('2026-11-29T10:00:00Z', now))
+  expect(agoClamped('2026-11-29T09:55:00Z', now)).toBe(timeAgo('2026-11-29T09:55:00Z', now))
 })

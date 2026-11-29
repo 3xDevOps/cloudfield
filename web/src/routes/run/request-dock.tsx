@@ -7,6 +7,7 @@ import { type Motion, play, playEntrance } from '@/lib/motion'
 import type { SessionRequest } from '@/lib/session-types'
 import { cn } from '@/lib/utils'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
+import { requestAge } from '@/routes/run/requests'
 import { SessionRequestCard } from '@/routes/run/session-requests'
 import type { RunRecord } from '@/store/runs'
 
@@ -98,6 +99,8 @@ export function RequestDock({ run, requests, caughtUp, agent, className }: {
   const request = live ?? shown.request
   if (!ready || !request) return null
   const position = leaving ? -1 : current
+  const paged = requests.length > 1 && position >= 0
+  const age = requestAge(run, request.id)
   const step = (by: number) => {
     const index = (position + by + requests.length) % requests.length
     setSelected({ id: requests[index]!.id, index })
@@ -111,11 +114,16 @@ export function RequestDock({ run, requests, caughtUp, agent, className }: {
           run={run}
           request={request}
           agent={agent}
-          meta={requests.length > 1 && position >= 0 && (
+          meta={(age || paged) && (
             <>
-              <Button variant="ghost" size="icon-sm" label="Previous request" onClick={() => step(-1)}><ChevronLeft /></Button>
-              <span>{position + 1} of {requests.length}</span>
-              <Button variant="ghost" size="icon-sm" label="Next request" onClick={() => step(1)}><ChevronRight /></Button>
+              {age}
+              {paged && (
+                <>
+                  <Button variant="ghost" size="icon-sm" label="Previous request" onClick={() => step(-1)}><ChevronLeft /></Button>
+                  <span>{position + 1} of {requests.length}</span>
+                  <Button variant="ghost" size="icon-sm" label="Next request" onClick={() => step(1)}><ChevronRight /></Button>
+                </>
+              )}
             </>
           )}
         />

@@ -707,6 +707,19 @@ describe('the Enhanced session view', () => {
     await waitFor(() => expect(document.activeElement?.id).toBe('session-request-docked-run_1'))
   })
 
+  it('dates the docked request from when it opened', async () => {
+    const opened = new Date(Date.now() - 12 * 60_000).toISOString()
+    open({ status: 'running', state: 'needs-you', needs_you_since: opened, pending_inputs: [{ id: 'req_1', session_id: 'session_1', kind: 'permission' }] })
+    acpSocket().open({ has_control: true, control_generation: 4, state: state({ turn_in_flight: true, pending: [permission] }) }, [
+      item('turn_start', 1),
+      tool(1, 'x1', 'execute', 'rm -rf build', 'pending'),
+      item('request', 1, { request: permission }),
+    ])
+    expect(await screen.findByText('Waiting for your approval: rm -rf build')).toBeDefined()
+    const docked = document.getElementById('session-request-docked-run_1') as HTMLElement
+    expect(within(docked).getByText('12m').getAttribute('datetime')).toBe(opened)
+  })
+
   it('sends a form answer with its values', async () => {
     const question = { id: 'req_2', kind: 'question' as const, title: 'Which database?', status: 'pending' as const, schema: { type: 'object', properties: { db: { type: 'string', title: 'Database' } } }, options: [{ id: 'accept', name: 'Accept' }, { id: 'decline', name: 'Decline' }] }
     open()

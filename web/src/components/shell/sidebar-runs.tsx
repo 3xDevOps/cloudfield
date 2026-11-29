@@ -14,7 +14,7 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { Skeleton } from '@/components/ui/skeleton'
 import { StatusDot } from '@/components/ui/status-dot'
 import { useClock } from '@/lib/clock'
-import { timeAgo } from '@/lib/format'
+import { agoClamped } from '@/lib/format'
 import { useIsMobile } from '@/lib/breakpoints'
 import { coarsePointer, useDelayed, useMediaQuery } from '@/lib/hooks'
 import { memberName, resolveMember } from '@/lib/member-name'
@@ -440,7 +440,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
     words.detail,
     counts,
     unopened && 'Not opened yet',
-    since && timeAgo(since),
+    since && agoClamped(since),
     run.member_id === self ? 'your session' : `${name(run.member_id)}'s session`,
     controller
       ? controller === self ? 'you control' : `${name(controller)} controls`

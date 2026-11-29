@@ -41,7 +41,7 @@ import { compareInstants, isDoneNote, isOpenNote } from '@/store/collaboration'
 import { useCapability, useRunPresentation } from '@/store/hooks'
 import { useShallow } from 'zustand/react/shallow'
 import { loadMessagePage, messageScopeKey, useMessageList, type MessageScope } from '@/store/messages'
-import { isTerminal, requestsSince, type RunRecord } from '@/store/runs'
+import { isTerminal, type RunRecord } from '@/store/runs'
 import { stateContextOf } from '@/store/selectors'
 
 const emptyMessages: RoomMessage[] = []
@@ -289,7 +289,7 @@ function ConditionCard({ run, view, agent, nav }: { run: RunRecord; view: RunVie
   const primary = usePrimaryAction(run, view, agent, nav)
   if (!waiting) return <p className="text-ui-sm text-muted">Nothing is waiting on you.</p>
   // A server that sends neither field gave this card no age.
-  const timed = since !== undefined && (run.stalled !== undefined || requestsSince(run) !== undefined)
+  const timed = since !== undefined && (run.stalled !== undefined || run.needs_you_since !== undefined)
   return (
     <RequestCard
       tone={stateTone[presented.state]}

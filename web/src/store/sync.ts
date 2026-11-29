@@ -219,6 +219,19 @@ async function readAutoAllow(store: RootStore, client: Api, runID: string, signa
   return !signal?.aborted
 }
 
+/**
+ * No event carries when a request opened: while the time held does not
+ * cover the requests a live session lists, the server's is read, without
+ * holding the events behind it. Until it lands no age is shown.
+ */
+function readOpening(store: RootStore, client: Api, runID: string, signal: AbortSignal | undefined) {
+  const run = store.getState().runs[runID]
+  const paused = (store.getState().pausedRuns[runID] ?? run?.paused) === true
+  if (!run || paused || isTerminal(run.status) || !run.pending_inputs?.length || requestsSince(run) !== undefined) return
+  store.getState().patchRun(runID, { needsYouReading: true })
+  readRunsByID(store, [runID], client, signal).catch((err: unknown) => noteUnreachable(store, client, err, signal))
+}
+
 /** False means the fetch failed or its owner was disposed. */
 export async function hydrate(
   store: RootStore,
@@ -586,15 +599,10 @@ export async function applyEvent(
       store.getState().applyFinishOpened(ev.run_id)
       break
     case 'run.input': {
+      if (!(await readRun(store, client, ev.run_id, signal, { gone: true }))) return false
       const p = ev.payload as RunInputPayload
-      const held = store.getState().runs[ev.run_id]
-      // The event carries no opening: when the time held does not cover the requests left, the server's is read.
-      // Requests held without one are from a server that sends none.
-      const opening = held !== undefined && !isTerminal(held.status) && p.pending_inputs.length > 0 &&
-        (held.needs_you_since !== undefined || !held.pending_inputs?.length) &&
-        requestsSince({ ...held, pending_inputs: p.pending_inputs }) === undefined
-      if (!(await readRun(store, client, ev.run_id, signal, { gone: true, held: opening }))) return false
       store.getState().applyRunInput(ev.run_id, p.pending_inputs)
+      readOpening(store, client, ev.run_id, signal)
       break
     }
     case 'run.title': {
@@ -719,6 +727,8 @@ export async function applyEvent(
       // from the pause and resume steering entries.
       const paused = pausedFromTimeline(ev.payload)
       if (paused !== null && ev.run_id) store.getState().setPaused(ev.run_id, paused)
+      // A paused session's read has no time for its requests.
+      if (paused === false && ev.run_id) readOpening(store, client, ev.run_id, signal)
       // A handoff publishes no run.status event, so the new owner arrives
       // with nothing else to carry it: re-read the run.
       const { kind, message } = (ev.payload as { kind?: string; message?: string } | null) ?? {}

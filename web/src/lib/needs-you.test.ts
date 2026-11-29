@@ -317,10 +317,83 @@ describe('needs you conditions', () => {
     served = { ...served, status_seq: 2, pending_inputs: [b], needs_you_since: '2026-11-29T10:20:00Z' }
     await applyEvent(store, { id: 'evt_input', seq: 0, time: '2026-11-29T10:25:00Z', workspace_id: served.workspace_id, run_id: 'run_1', actor_id: '', type: 'run.input', payload: { pending_inputs: [b] } }, client)
     expect(store.getState().runs.run_1.pending_inputs).toEqual([b])
-    expect(since()).toBe('2026-11-29T10:20:00Z')
+    await vi.waitFor(() => expect(since()).toBe('2026-11-29T10:20:00Z'))
     // A read from before A was answered, landing late, still lists it with A's time.
     store.getState().upsertRun({ ...late, status_seq: 2 })
     expect(since()).toBe('2026-11-29T10:20:00Z')
+  })
+
+  describe('a request\'s time, keyed as the server keys it', () => {
+    const input = (session: string, id: string, kind: 'permission' | 'question' = 'permission') => ({ id, session_id: session, kind })
+    const inputEvent = (pending: ReturnType<typeof input>[], time = '2026-11-29T10:00:00Z') =>
+      ({ id: 'evt_input', seq: 0, time, workspace_id: workspace.id, run_id: 'run_1', actor_id: '', type: 'run.input', payload: { pending_inputs: pending } })
+    async function served(first: Parameters<typeof run>[0]) {
+      const read = { current: run(first) }
+      const client = fakeApi({ runList: vi.fn(async () => ({ runs: [read.current] })), runGet: vi.fn(async () => read.current) })
+      const store = createRootStore()
+      await hydrate(store, client)
+      const since = () => {
+        const ctx = stateContextOf(store.getState(), Date.now())
+        const current = store.getState().runs.run_1
+        return needsYou(current, ctx)?.since(current, ctx)
+      }
+      return { read, client, store, since }
+    }
+
+    it('tells apart two agent sessions\' requests of one id, and dates a request that opens again anew', async () => {
+      const s1 = input('session_1', 'permission-1')
+      const s2 = input('session_2', 'permission-1')
+      const { read, client, store, since } = await served({ status: 'running', state: 'needs-you', status_seq: 1, pending_inputs: [s1, s2], needs_you_since: '2026-11-29T09:00:00Z' })
+      expect(since()).toBe('2026-11-29T09:00:00Z')
+      read.current = { ...read.current, pending_inputs: [s2], needs_you_since: '2026-11-29T09:50:00Z' }
+      await applyEvent(store, inputEvent([s2]), client)
+      await vi.waitFor(() => expect(since()).toBe('2026-11-29T09:50:00Z'))
+      read.current = { ...read.current, pending_inputs: [], needs_you_since: undefined }
+      await applyEvent(store, inputEvent([]), client)
+      read.current = { ...read.current, pending_inputs: [s2], needs_you_since: '2026-11-29T10:30:00Z' }
+      await applyEvent(store, inputEvent([s2], '2026-11-29T10:30:00Z'), client)
+      await vi.waitFor(() => expect(since()).toBe('2026-11-29T10:30:00Z'))
+    })
+
+    it('keeps a request\'s time over a read from before it opened', async () => {
+      const p = input('session_1', 'permission-1')
+      const { store, since } = await served({ status: 'running', state: 'needs-you', status_seq: 1, pending_inputs: [p], needs_you_since: '2026-11-29T09:50:00Z' })
+      store.getState().upsertRun(run({ status: 'running', state: 'working', status_seq: 1, status_changed_at: '2026-11-29T09:00:00Z' }))
+      expect(since()).toBe('2026-11-29T09:50:00Z')
+    })
+
+    it('applies a request that replaces an undated one at once, and dates it from the read behind it', async () => {
+      const question = input('session_1', 'question-1', 'question')
+      const permission = input('session_1', 'permission-1')
+      const { read, client, store, since } = await served({ status: 'running', state: 'needs-you', status_seq: 1, status_changed_at: '2026-11-29T09:00:00Z', pending_inputs: [question] })
+      let answer: (value: Run) => void = () => {}
+      vi.mocked(client.runGet).mockImplementation(() => new Promise((resolve) => { answer = resolve }))
+      vi.mocked(client.runList).mockImplementation(() => new Promise((resolve) => { answer = (value) => resolve({ runs: [value] }) }))
+      await applyEvent(store, inputEvent([permission]), client)
+      expect(store.getState().runs.run_1.pending_inputs).toEqual([permission])
+      expect(since()).toBeUndefined()
+      answer({ ...read.current, pending_inputs: [permission], needs_you_since: '2026-11-29T09:40:00Z' })
+      await vi.waitFor(() => expect(since()).toBe('2026-11-29T09:40:00Z'))
+    })
+
+    it('reads a session that resumes with a request open, whose paused read had no time', async () => {
+      const p = input('session_1', 'permission-1')
+      const { read, client, store, since } = await served({ status: 'running', state: 'needs-you', status_seq: 1, status_changed_at: '2026-11-29T09:00:00Z', pending_inputs: [p], paused: true })
+      read.current = { ...read.current, paused: false, needs_you_since: '2026-11-29T09:30:00Z' }
+      await applyEvent(store, { id: 'evt_resume', seq: 0, time: '2026-11-29T10:00:00Z', workspace_id: workspace.id, run_id: 'run_1', actor_id: '', type: 'workspace.timeline', payload: { kind: 'resume' } }, client)
+      await vi.waitFor(() => expect(since()).toBe('2026-11-29T09:30:00Z'))
+    })
+
+    it('dates a sudo row only from a time read with its own requests', () => {
+      const question = input('session_1', 'question-1', 'question')
+      const sudo = { id: 'sudo-1', session_id: 'aether-sudo', kind: 'permission' as const, title: 'Run as root in /workspace: id' }
+      const admin = stateContext({ viewerID: alice.id, viewerRole: 'admin', workspaces: { [workspace.id]: { ...workspace, role: 'admin' } } })
+      const both = record({ member_id: bob.id, status: 'running', state: 'needs-you', pending_inputs: [question, sudo], needs_you_since: '2026-11-29T09:00:00Z' })
+      expect(needsYou(both, admin)?.id).toBe('sudo')
+      expect(needsYou(both, admin)?.since(both, admin)).toBeUndefined()
+      const alone = { ...record({ member_id: bob.id, status: 'running', state: 'needs-you', pending_inputs: [sudo], needs_you_since: '2026-11-29T09:55:00Z' }), pending_inputs: [sudo, question] }
+      expect(needsYou(alone, admin)?.since(alone, admin)).toBe('2026-11-29T09:55:00Z')
+    })
   })
 
   it('keeps stalled from an applied status event over an older read', () => {

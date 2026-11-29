@@ -851,6 +851,26 @@ describe('run details', () => {
     expect(document.querySelector('[title^="Needs you since 12 minutes ago"]')).not.toBeNull()
   })
 
+  it('keeps a dated request\'s age in Details when another request opens beside it', async () => {
+    vi.mocked(api.runRoomList).mockResolvedValue({ messages: [] })
+    const opened = new Date(Date.now() - 12 * 60_000).toISOString()
+    const first = { id: 'permission_1', session_id: 'session_1', kind: 'permission' as const }
+    const second = { id: 'question_1', session_id: 'session_1', kind: 'question' as const }
+    open({ status: 'running', state: 'needs-you', cause: 'human', status_changed_at: new Date(Date.now() - 45 * 60_000).toISOString(), needs_you_since: opened, pending_inputs: [first] }, 'changes')
+    act(() => useStore.getState().applyRunInput('run_1', [first, second]))
+    const needs = within((await details()).getByRole('region', { name: 'Needs you' }))
+    const card = (title: string) => needs.getByText(title).closest('[data-slot=request-card]') as HTMLElement
+    expect(within(card('The agent asks for permission')).getByText('12m').getAttribute('datetime')).toBe(opened)
+    expect(within(card('The agent asks a question')).queryByText('12m')).toBeNull()
+  })
+
+  it('keeps the header\'s age of a teammate question on a server without needs_you_since', async () => {
+    const question = roomMessage({ id: 'q_1', kind: 'question', actor_id: bob.id, body: 'keep the prefix?', created_at: new Date(Date.now() - 15 * 60_000).toISOString() })
+    vi.mocked(api.runRoomList).mockResolvedValue({ messages: [question] })
+    open({ status: 'running', state: 'working', unanswered_questions: 1, status_changed_at: new Date(Date.now() - 60 * 60_000).toISOString() }, 'changes')
+    await waitFor(() => expect(document.querySelector('[title^="Needs you since 1 hour ago"]')).not.toBeNull())
+  })
+
   it('gives a broken wait from a server without stalled or needs_you_since no age in Details', async () => {
     vi.mocked(api.runRoomList).mockResolvedValue({ messages: [] })
     open({

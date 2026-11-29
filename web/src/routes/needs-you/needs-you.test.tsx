@@ -78,6 +78,21 @@ describe('Needs you cards', () => {
     expect(within(cards.getByLabelText('read the report')).getByRole('button', { name: 'Reply…' })).toBeDefined()
   })
 
+  it('offers what a needs-input item says, not what an older stall of its session said', async () => {
+    const cards = await showNeedsYou([{
+      ...base, kind: 'needs-input', run_id: 'run_q', title: 'wait for CI', reason: 'Agent asks: which port?',
+    }, {
+      ...base, kind: 'needs-input', run_id: 'run_r', title: 'merge the fix', stalled: 'ready-not-queued',
+      reason: 'Stalled: a pull request this session waits on can merge and is not queued: merge or queue it',
+    }])
+    useStore.getState().upsertRun(run({ id: 'run_q', task: 'wait for CI', mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', reason: 'wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it' }))
+    await waitFor(() => expect(within(cards.getByLabelText('wait for CI')).getByRole('button', { name: 'Reply…' })).toBeDefined())
+    // Its session is not loaded, and the item does not say whether it takes input.
+    const merge = within(cards.getByLabelText('merge the fix'))
+    expect(merge.getByRole('button', { name: 'Open' })).toBeDefined()
+    expect(merge.queryByRole('button', { name: 'Reply…' })).toBeNull()
+  })
+
   it('reviews a permission in Chat and keeps the chosen tab', async () => {
     const cards = await showNeedsYou([{
       ...base, kind: 'permission', run_id: 'run_q', title: 'edit a file', reason: 'Permission requested',

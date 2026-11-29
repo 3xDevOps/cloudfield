@@ -24,7 +24,7 @@ import { useStore } from '@/store'
 import { agentMailVia, heldFor, unansweredQuestions } from '@/store/collaboration'
 import { useSelf, useStale } from '@/store/hooks'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
-import { requestsSince, type RunRecord } from '@/store/runs'
+import { openedAmong, type RunRecord } from '@/store/runs'
 
 export const requestCardID = {
   input: (id: string) => `request-input-${id}`,
@@ -177,6 +177,13 @@ function MemberAvatar({ id, name }: { id: string; name: string }) {
   return <Avatar name={name} color={member?.color} size="header" />
 }
 
+/** A request's age: `needs_you_since` is its own opening when the server read it with no other request open. An id two agent sessions share names neither. */
+export function requestAge(run: RunRecord, id: string): React.ReactNode {
+  const listed = (run.pending_inputs ?? []).filter((request) => request.id === id)
+  const at = listed.length === 1 ? openedAmong(run, listed) : undefined
+  return at ? <RelativeTime at={at} compact /> : undefined
+}
+
 export function NeedsYouCards({ run, agent, room, nav, docked }: {
   run: RunRecord
   agent: AgentTerminal
@@ -188,10 +195,7 @@ export function NeedsYouCards({ run, agent, room, nav, docked }: {
   const mergedInto = useStore((s) => s.mergedInto)
   const { inputs, sudo, sessionRequests, steers, questions } = useRunRequests(run)
   const name = (id: string, snapshot?: string) => memberNameOr({ members, mergedInto }, id, snapshot)
-  // `needs_you_since` is the oldest request's opening, so it dates a request only when it is the one listed.
-  const only = run.pending_inputs?.length === 1 ? run.pending_inputs[0].id : undefined
-  const opened = only && requestsSince(run)
-  const age = (id: string) => (opened && id === only ? <RelativeTime at={opened} compact /> : undefined)
+  const age = (id: string) => requestAge(run, id)
   const openTerminal = () => {
     nav.go('terminal', { remember: false })
     if (!agent.localControl && !agent.controlUnavailable) agent.session.takeControl()

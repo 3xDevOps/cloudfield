@@ -25,7 +25,7 @@ import { message } from '@/lib/format'
 import { useDelayed } from '@/lib/hooks'
 import { redirectRoute } from '@/lib/url-state'
 import { memberName } from '@/lib/member-name'
-import { needsYouConditions, stalledAction } from '@/lib/needs-you'
+import { needsYouConditions, openAction, replyAction, stalledAction, type PrimaryAction } from '@/lib/needs-you'
 import { groupOf, presentRun } from '@/lib/status'
 import type { AttentionItem, RoomPostResult, RunInputRespondResult } from '@/lib/types'
 import { targetRoute } from '@/routes/board/card-action'
@@ -255,16 +255,26 @@ function inline(item: AttentionItem, replies: boolean) {
   return undefined
 }
 
+/**
+ * What a needs-input row offers follows the item, as its reason does, not the
+ * run this page last heard of; only the mode comes from the run. The server
+ * never holds a Background session for owed-wake (failure-handling.md#stalled).
+ */
+function needsInputAction(item: AttentionItem, run: RunRecord | undefined): PrimaryAction | undefined {
+  if (item.stalled) return run ? stalledAction(item.stalled, run.mode) : item.stalled === 'owed-wake' ? replyAction : openAction
+  if (!run) return undefined
+  // Mirrors the needs-input reasons in internal/sshd/attention.go and attention_reasons.go.
+  const asks = item.reason.endsWith(' · reply to continue') || item.reason.startsWith('Agent asks: ')
+  return asks && run.mode !== 'headless' ? replyAction : openAction
+}
+
 function AttentionCard({ item }: { item: AttentionItem }) {
   const navigate = useStore((s) => s.navigate)
   const run = useStore((s) => s.runs[item.run_id])
   const openAction = useOpen(item, run)
   const [error, setError] = useState<string>()
   const condition = needsYouConditions.find((c) => c.id === item.kind)
-  // The item's reason is the server's; its `stalled` picks the action, not the run this page last heard of.
-  const action = item.kind === 'needs-input' && item.stalled
-    ? stalledAction(item.stalled, run?.mode)
-    : run && condition?.action(item.kind === 'needs-input' ? { ...run, stalled: undefined } : run)
+  const action = item.kind === 'needs-input' ? needsInputAction(item, run) : run && condition?.action(run)
   const viewer = useStore((s) => s.info?.member.id)
   // run.input.respond refuses while another member holds control: the request is theirs.
   // A sudo request is answered by the owner or an admin whoever holds control.

@@ -2465,7 +2465,7 @@ they come from the room, which the session's `state` does not cover, so push and
 | `state` `needs-you` with a usage limit Cloudfield will not resume | owner | Usage limit reached on …, with **Open** |
 | `state` `needs-you` after an `account share revoked: ` or `login share revoked: ` stop | owner | the server's reason, with **Open** |
 | `state` `needs-you` with an Enhanced `turn interrupted` or `turn ended: <stop reason>` reason | owner | Turn interrupted · reply to continue / Stopped: the reply reached its token limit · reply to continue, with **Reply** |
-| `state` `needs-you` with `stalled` set ([stalled](failure-handling.md#stalled)) | owner | Stalled: <the reason without `wait broken: `>; the clock time stays the server's UTC text, and the age is beside it. `owed-wake` adds " · reply to continue" and gets **Reply**; `ready-not-queued` ends with what to do and gets **Reply**, a message that can ask the agent to queue the pull request; `message-behind-turn`, a rule only an Enhanced session's quiet turn meets, gets **Open**, because a reply would wait behind the same turn: the session's composer has **Interrupt** while the turn runs, as `cloudfield interrupt <session-id>` does, and its Details card has no button, as for any session-wide row with **Open**. A rule the dashboard does not know, and any stalled Background session, gets **Open** and no instruction of its own. On the Needs you page the action follows the `attention.list` item's `stalled`, as its reason does |
+| `state` `needs-you` with `stalled` set ([stalled](failure-handling.md#stalled)) | owner | Stalled: <the reason without `wait broken: `>; the clock time stays the server's UTC text, and the age is beside it. `owed-wake` adds " · reply to continue" and gets **Reply**; `ready-not-queued` ends with what to do and gets **Reply**, a message that can ask the agent to queue the pull request; `message-behind-turn`, a rule only an Enhanced session's quiet turn meets, gets **Open**, because a reply would wait behind the same turn: the session's composer has **Interrupt** while the turn runs, as `cloudfield interrupt <session-id>` does, and its Details card has no button, as for any session-wide row with **Open**. A rule the dashboard does not know, and any stalled Background session, gets **Open** and no instruction of its own. On the Needs you page a needs-input row's action follows its `attention.list` item, as its reason does: its `stalled`, else whether the reason ends " · reply to continue" or starts "Agent asks: ", with only the mode from the session; an item that arrives before its session offers **Reply** for `owed-wake` alone |
 | `state` `needs-you` with a `wait broken: ` reason and no `stalled` | owner | Wait broken: … · reply to continue, with **Reply** |
 | `state` `needs-you`, any other reason: a permission or question not loaded yet | owner | Open the session to see its request, with **Open** |
 | `state` `failed` with `outcome_unseen` (labelled Failed) | owner | Agent reported failure; review the result / the reason: Turn failed: … |
@@ -2475,12 +2475,18 @@ Needs you row does. A control hold waits since the attempt's
 `takeover_since`, and a queued message or teammate question since it was
 posted. A permission, question or sudo request counts from the record's
 `needs_you_since`, when the oldest request still open opened. The client
-keeps it with the ids of the requests the read listed; once one of them is
-answered, the oldest left may be another, so a `run.input` event that
-leaves requests the time does not cover reads the session again first
-(`requestsSince` in `store/runs.ts`), and the row shows no age until a
-read covers them. A server without the field ages a request from the last
-state change, as does every other row.
+keeps it with the requests the read listed, keyed as the server keys them
+(agent session, kind and id: `requestKey` in `store/runs.ts`). Once one of
+them is answered the oldest left may be another, and a request that closes
+and opens again is a new one, so a `run.input` event that leaves requests
+the time does not cover is applied at once and the session is read again
+behind it, as it is when a paused session resumes (its read had no time);
+the row shows no age until a read covers them. A row gets the time only
+when every request it was read with is the row's own (`openedAmong`), so a
+sudo row is not dated by an older question. A server without the field
+ages a request from the last state change, as does every other row; the
+session header and its tab do the same for any need that is not a
+request.
 
 A device waiting for approval is not a session, so `deviceNeeds` in the same
 file turns it into a card for an admin, and a member's own pending device
@@ -6027,7 +6033,8 @@ sheet. Inline it is drawn no wider than leaves 560px for the view, less the
 and applies again once there is room. Sections (`details.tsx`):
 
 - **Needs you**: `RequestCard`s for pending native inputs (with their age
-  from `needs_you_since` when one request is open), teammate messages
+  from `needs_you_since` when the server read it with no other request
+  open, as on the docked request below Chat), teammate messages
   awaiting the controller with **Deny** / **Approve** through
   `run.room.decide` and a bar draining toward `deliver_after`, and teammate
   questions with a reply field. A held [typed wake](harnesses.md#typed-wake)

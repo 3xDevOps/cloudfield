@@ -9,7 +9,7 @@ import {
   type NeedsYouCondition,
   type StateContext,
 } from '@/lib/needs-you'
-import { clockTime, compactAge, timeAgo } from '@/lib/format'
+import { agoClamped, clockTime, compactAge } from '@/lib/format'
 import { plainReason, possibleStallPrefix } from '@/lib/reasons'
 import type { BackgroundTask } from '@/lib/session-types'
 import type { RunActivity, RunStatus, RunStatusCause, RunWait } from '@/lib/types'
@@ -261,8 +261,7 @@ const causeWords: Record<string, string> = {
  */
 export function stateTitle(shown: Pick<RunPresentation, 'state' | 'reason' | 'next' | 'cause' | 'wait'>, since: string | undefined, now = Date.now()): string {
   const { label, detail } = stateWords(shown, undefined, now)
-  // A server clock ahead of this one must not read "since in 5 minutes".
-  const ago = since === undefined ? '' : timeAgo(Date.parse(since) > now ? new Date(now).toISOString() : since, now)
+  const ago = since === undefined ? '' : agoClamped(since, now)
   const head = ago ? `${label} since ${ago}` : label
   const said = detail ? ` — ${detail.replace(/\.$/, '')}.` : '.'
   const { wait } = shown

@@ -10,11 +10,12 @@ import type {
   RoomMessage,
   RoomStatusResult,
   Run,
+  RunInputRequest,
   ServerEdge,
   Workspace,
 } from '@/lib/types'
 import { agentMailVia, heldFor, unansweredQuestions } from '@/store/collaboration'
-import { isTerminal, requestsSince, type RunRecord } from '@/store/runs'
+import { isTerminal, openedAmong, type RunRecord } from '@/store/runs'
 
 export interface StateContext {
   viewerID: string | null
@@ -147,7 +148,9 @@ export function memberName(memberID: string, ctx: Pick<StateContext, 'members' |
 }
 
 // A server without `needs_you_since` ages a request from the status change, as before it.
-const requestOpened = (run: RunRecord) => requestsSince(run) ?? (run.needs_you_since === undefined ? run.stateChangedAt : undefined)
+const requestOpened = (run: RunRecord, requests: RunInputRequest[]) =>
+  run.needs_you_since === undefined && !run.needsYouReading ? run.stateChangedAt : openedAmong(run, requests)
+const sudoRequests = (run: RunRecord) => (run.pending_inputs ?? []).filter(isSudo)
 
 const nativeRequests = (run: RunRecord, kinds: string[]) =>
   (run.pending_inputs ?? []).filter((request) => !isSudo(request) && kinds.includes(request.kind))
@@ -179,7 +182,7 @@ const waitBrokenPrefix = 'wait broken: '
 const waitBroken = (run: RunRecord) => run.reason?.startsWith(waitBrokenPrefix) === true
 // The stalled rules a message answers (failure-handling.md#stalled); behind a turn with no progress it queues too, and an unknown rule may be another such.
 const replyAnswers = (stalled: string) => stalled === 'owed-wake' || stalled === 'ready-not-queued'
-const replyAction: PrimaryAction = { kind: 'reply', label: 'Reply' }
+export const replyAction: PrimaryAction = { kind: 'reply', label: 'Reply' }
 
 /** What a stalled session's row offers; a Background session takes no input. */
 export function stalledAction(stalled: string, mode: Run['mode'] | undefined): PrimaryAction {
@@ -199,11 +202,11 @@ export const needsYouConditions: NeedsYouCondition[] = [
     target: 'request',
     background: true,
     admins: true,
-    holds: (run) => (run.pending_inputs ?? []).some(isSudo),
+    holds: (run) => sudoRequests(run).length > 0,
     resolvers: (run) => [run.member_id],
     reason: () => 'Permission requested',
     action: () => ({ kind: 'open', label: 'Answer' }),
-    since: requestOpened,
+    since: (run) => requestOpened(run, sudoRequests(run)),
   }),
   condition({
     id: 'permission',
@@ -213,7 +216,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
     resolvers: (run, ctx) => [run.member_id, controller(run, ctx)],
     reason: (run) => (isEnhanced(run) ? 'Permission requested' : 'Permission: answer in the terminal'),
     action: (run) => answerIn(run, 'Answer'),
-    since: requestOpened,
+    since: (run) => requestOpened(run, nativeRequests(run, ['permission'])),
   }),
   condition({
     id: 'question',
@@ -222,7 +225,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
     resolvers: (run, ctx) => [run.member_id, controller(run, ctx)],
     reason: (run) => (isEnhanced(run) ? 'Question from the agent' : 'Question: answer in the terminal'),
     action: (run) => answerIn(run, 'Answer'),
-    since: requestOpened,
+    since: (run) => requestOpened(run, nativeRequests(run, questionKinds)),
   }),
   condition({
     id: 'queued-message',

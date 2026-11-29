@@ -40,6 +40,11 @@ export function timeAgo(iso: string, now = Date.now()): string {
   return step ? relative.format(...step) : ''
 }
 
+/** How long ago `iso` was; a time ahead of this clock, a server's running fast, is now. */
+export function agoClamped(iso: string, now = Date.now()): string {
+  return timeAgo(Date.parse(iso) > now ? new Date(now).toISOString() : iso, now)
+}
+
 export const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 
 /** The local wall-clock time of `iso`, with the date when it is not today. */
