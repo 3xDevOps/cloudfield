@@ -762,6 +762,14 @@ describe('sidebar visibility', () => {
   })
 })
 
+/** The short line shows; a screen reader gets the whole sentence, which hover shows as the tooltip. */
+function expectPromptLine(sentence: string) {
+  const line = nav().getByTitle(sentence)
+  expect(within(line).getByText('Server update available').getAttribute('aria-hidden')).toBe('true')
+  expect(within(line).getByText(sentence).className).toContain('sr-only')
+  expect(within(line).getByRole('button', { name: 'Update' })).toBeDefined()
+}
+
 describe('update notice and footer', () => {
   it('says what is available in one row and opens the updates dialog', async () => {
     useStore.setState({ update: updateStatus() })
@@ -781,7 +789,7 @@ describe('update notice and footer', () => {
 
     useStore.setState({ info: serverInfo, serverUpdate: behind })
     const admin = render(<AppShell />)
-    expect(nav().getByTitle('Server 1.3.0 is available').textContent).toBe('Server update available· Update')
+    expectPromptLine('Server 1.3.0 is available')
     admin.unmount()
 
     useStore.setState({ serverUpdate: { ...behind, prompt: undefined } })
@@ -798,7 +806,8 @@ describe('update notice and footer', () => {
     useStore.setState({ serverUpdate: { ...behind, auto_update_note: 'off' } })
     render(<AppShell />)
     const note = nav().getByRole('status')
-    expect(note.textContent).toBe('Auto-updates are now off· Choose')
+    expect(within(note).getByText('Auto-updates are now off')).toBeDefined()
+    expect(within(note).getByRole('button', { name: 'Choose' })).toBeDefined()
     expect(note.getAttribute('title')).toContain('Automatic server updates are now a choice and start off.')
   })
 
@@ -865,7 +874,7 @@ describe('update notice and footer', () => {
       serverUpdateProgress: null,
       serverUpdate: serverUpdateStatus({ update_available: true, phase: 'failed', to_version: 'v1.2.5', error: 'download: 404', prompt: 'v1.3.0' }),
     }))
-    expect(nav().getByTitle('Server 1.3.0 is available').textContent).toBe('Server update available· Update')
+    expectPromptLine('Server 1.3.0 is available')
   })
 
   it('keeps the line of a server from before the setting for members too', () => {
@@ -926,7 +935,7 @@ describe('phone shell', () => {
     useStore.setState({ info: serverInfo, serverUpdate: serverUpdateStatus({ update_available: true, prompt: 'v1.3.0' }) })
     render(<AppShell />)
     const tabs = within(screen.getByRole('navigation', { name: 'Main navigation' }))
-    expect(tabs.getByRole('button', { name: 'More pages, Server update available' })).toBeDefined()
+    expect(tabs.getByRole('button', { name: 'More pages, Server 1.3.0 is available' })).toBeDefined()
   })
 
   it('opens a run page full screen, over the top bar and the tab bar', async () => {
