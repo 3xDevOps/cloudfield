@@ -998,6 +998,7 @@ func TestParentIsToldWhenASubsessionStops(t *testing.T) {
 	limited := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "claude", Mode: "standard", Purpose: "docs", Task: "l"})
 	broken := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Purpose: "ci", Task: "b"})
 	prompted := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Task: "a permission prompt"})
+	behind := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Purpose: "port2", Task: "m"})
 	delivered := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Task: "d"})
 	h.settle()
 	if err := h.db.AppendCoordReport(h.ctx, &store.CoordReport{WorkspaceID: h.ws.ID, RunID: domain.RunID(delivered.RunID), Outcome: store.CoordOutcomeSuccess, Summary: "done", IdempotencyKey: "done"}); err != nil {
@@ -1032,6 +1033,7 @@ func TestParentIsToldWhenASubsessionStops(t *testing.T) {
 	waitBroken := domain.WaitBrokenReasonPrefix + "pr:acme/app#7:checks resolved, wake undelivered"
 	park(broken.RunID, waitBroken, domain.ActivityNeedsYou)
 	park(prompted.RunID, "", domain.ActivityNeedsYou)
+	park(behind.RunID, domain.WaitBrokenReasonPrefix+"a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress"+domain.InterruptOrWait, domain.ActivityNeedsYou)
 	park(delivered.RunID, exited, domain.ActivityDisconnected)
 
 	h.settle()
@@ -1046,7 +1048,18 @@ func TestParentIsToldWhenASubsessionStops(t *testing.T) {
 			t.Fatalf("notices = %+v, want one for %s (%s)", h.mail.sent, c.RunID, c.Purpose)
 		}
 	}
-	if len(h.mail.sent) != 5 {
+	// A message would wait behind the same turn: the parent is not told to send one.
+	var quiet []string
+	for _, m := range h.mail.sent {
+		if m.from == domain.RunID(behind.RunID) {
+			quiet = append(quiet, m.body)
+		}
+	}
+	if len(quiet) != 1 || strings.Contains(quiet[0], "send --to") || !strings.Contains(quiet[0], "behind a turn that shows no progress") ||
+		!strings.Contains(quiet[0], "port2") || !strings.Contains(quiet[0], "subsession cancel --run-id "+behind.RunID) {
+		t.Fatalf("notices for a message behind a quiet turn = %q, want one that tells the parent no message helps", quiet)
+	}
+	if len(h.mail.sent) != 6 {
 		t.Fatalf("notices = %+v, want none for a reported failure, a question, a paused, a prompted or a delivered subsession", h.mail.sent)
 	}
 	for id, want := range map[string][]string{

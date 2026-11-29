@@ -127,6 +127,8 @@ func needLines(it protocol.AttentionItem) []string {
 		if it.Stalled == string(domain.StallMessageBehindTurn) {
 			// A message would wait behind the same turn.
 			add("aether interrupt %s", run)
+			// A Standard session takes no interrupt from here.
+			add("aether attach %s, then the agent's own interrupt key, where that is refused", run)
 			break
 		}
 		add("aether message %s \"<reply>\"", run)

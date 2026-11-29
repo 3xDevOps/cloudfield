@@ -180,7 +180,8 @@ from that end), or when the message is read. Its cause stays `stall`, so
 Never stalled:
 
 - a session in a turn, including a Standard Codex turn that waits for an
-  answer in its terminal;
+  answer in its terminal, except by `message-behind-turn`, which is about a
+  turn that shows no progress;
 - a session that waits on a pending condition and has no unread mail. Unread
   mail is owed a wake whatever else the session waits on, so a message nobody
   read does stall a session that also waits for CI;
