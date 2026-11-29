@@ -14,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 type fakeWaker struct {
@@ -201,6 +202,19 @@ func TestMailReadInATurnThatEndedNormallyDoesNotWake(t *testing.T) {
 			h.t.Fatalf("the read = %+v, %v, want the one message", got, rpcErr)
 		}
 	}
+	readFull := func(h *coordHarness, _ *fakeWaker, b domain.RunID) {
+		for range protocol.CoordMaxUnread - 1 {
+			if err := h.db.AppendRunMessage(context.Background(), &store.RunMessage{
+				WorkspaceID: h.workspace, FromRun: h.run(0), ToRun: b, Body: "x",
+			}, protocol.CoordMaxUnread); err != nil {
+				h.t.Fatal(err)
+			}
+		}
+		got, rpcErr := h.svc.Inbox(context.Background(), b, protocol.CoordInboxParams{})
+		if rpcErr != nil || len(got.Messages) != protocol.CoordMaxUnread {
+			h.t.Fatalf("the read returned %d messages, %v, want the full inbox", len(got.Messages), rpcErr)
+		}
+	}
 	readAcrossTurns := func(h *coordHarness, w *fakeWaker, b domain.RunID) {
 		lookingUp = func() { w.stopTurn("cancelled"); w.startTurn() }
 		read(h, w, b)
@@ -252,6 +266,7 @@ func TestMailReadInATurnThatEndedNormallyDoesNotWake(t *testing.T) {
 		{name: "conversation cleared after the turn", wakes: 1, steps: []step{start, read, written, stop("end_turn"), offer, cleared}},
 		{name: "read answered after its turn ended", wakes: 1, steps: []step{start, read, stop("end_turn"), start, written, stop("end_turn")}},
 		{name: "agent session reopened during the turn", wakes: 1, steps: []step{start, read, written, reopen("conversation"), stop("end_turn")}},
+		{name: "inbox left full by the read", wakes: 1, steps: []step{start, readFull, written, stop("end_turn")}},
 		{name: "conversation started anew after the turn", wakes: 1, steps: []step{start, read, written, stop("end_turn"), offer, reopen("another")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -390,7 +390,8 @@ stays unacknowledged, and the next read returns it again. The wake stays
 owed when the turn was cancelled, failed or stopped on a limit, when the read
 happened outside a turn or was answered after its turn, when the agent
 session was opened again before the turn ended, when the agent has started a
-new conversation since, and after a server restart. Claude Code's `/clear`,
+new conversation since, while the inbox holds its maximum of 100
+unacknowledged messages, and after a server restart. Claude Code's `/clear`,
 `/reset` and `/new` start a new conversation; a command of another agent that
 does so under the same session ID is not recognised. The server cannot tell
 who made the read: one by a subagent, a command left running in the

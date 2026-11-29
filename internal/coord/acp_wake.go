@@ -154,7 +154,13 @@ func (s *Service) wakeEnhanced(run domain.RunID) (retry bool) {
 		slog.Warn("coord: enhanced wake: list unread mail", "run", run, "error", err)
 		return false
 	}
-	freshMail := s.unwoken(run, ids, s.readInTurn(run))
+	var read map[string]struct{}
+	// A full inbox refuses new mail, child reports included, so only a wake
+	// for the mail already read can get it acknowledged.
+	if len(ids) < protocol.CoordMaxUnread {
+		read = s.readInTurn(run)
+	}
+	freshMail := s.unwoken(run, ids, read)
 	// Like the hooks, tell only a working agent about overlapping edits, once
 	// per set of them.
 	var overlap string
