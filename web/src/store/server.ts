@@ -211,6 +211,8 @@ export interface ServerSlice {
   setServerUpdateFailed: (detail: string) => void
   /** Applies one update phase, from an event or from an RPC result. */
   applyServerUpdate: (payload: ServerUpdatePayload) => void
+  /** An "off" server's prompt: the release it names is out and not applied. */
+  applyServerPrompt: (payload: ServerUpdatePayload) => void
   /** Forgets a settled update before a new attempt is asked for. */
   clearSettledServerUpdate: () => void
   resetConnection: () => void
@@ -333,6 +335,12 @@ export const createServerSlice: SliceCreator<ServerSlice> = (set) => {
               serverUpdateProgressAt:
                 s.serverUpdateProgress?.phase === payload.phase ? s.serverUpdateProgressAt : Date.now(),
             },
+      ),
+    applyServerPrompt: ({ version }) =>
+      set((s) =>
+        s.serverUpdate && version
+          ? { serverUpdate: { ...s.serverUpdate, update_available: true, latest_version: version, prompt: version } }
+          : {},
       ),
     clearSettledServerUpdate: () =>
       set((s) =>

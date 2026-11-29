@@ -8839,7 +8839,10 @@ that runs a newer release than a client refuses that client
   updates: when idle)*, *Server update to X scheduled for as soon as no
   session is starting (automatic updates: as soon as released)*, *Server updated to X (automatic updates: as soon
   as released)*. The `available` phase is a prompt, not an update in
-  progress: it re-reads the status and never becomes the row's phase.
+  progress: it marks the status snapshot as behind, with its version as
+  the latest release and the prompt, so a super admin's sidebar notice
+  appears at once, then re-reads the status, whose answer stands. It never
+  becomes the row's phase.
 - **The client row is for everyone.** It names the new version and the
   running one, says what updating costs, and offers **Update now**, the
   release notes and a dismiss. Updating replaces the `aether` binary on

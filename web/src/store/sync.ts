@@ -654,9 +654,12 @@ export async function applyEvent(
       break
     case 'server.update': {
       const p = ev.payload as ServerUpdatePayload
-      // A prompt is no update in progress: the status carries it.
-      if (p.phase === 'available') void readServerStatus(store, client)
-      else store.getState().applyServerUpdate(p)
+      // A prompt is no update in progress: it shows at once, and the status
+      // read after it is the authority.
+      if (p.phase === 'available') {
+        store.getState().applyServerPrompt(p)
+        void readServerStatus(store, client)
+      } else store.getState().applyServerUpdate(p)
       break
     }
     case 'git.branch': {

@@ -9,7 +9,8 @@ import { api } from '@/lib/api'
 import { useAttention } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
-import { hydrate } from '@/store/sync'
+import { applyEvent, hydrate } from '@/store/sync'
+import type { Event, ServerUpdateStatus } from '@/lib/types'
 import { alice, bob, fakeApi, otherWorkspace, run, runHistory, serverInfo, serverUpdateStatus, updateStatus, vera, workspace } from '@/test/fixtures'
 import { atViewport } from '@/test/viewport'
 
@@ -38,6 +39,7 @@ beforeEach(async () => {
     presence: [],
     route: { name: 'board', params: {} },
     update: null,
+    serverUpdate: null,
     dismissedUpdates: { cli: '', server: '', shell: '' },
     updatesOpen: false,
     shortcutsOpen: false,
@@ -791,6 +793,23 @@ describe('update notice and footer', () => {
     const note = nav().getByRole('status')
     expect(note.textContent).toBe('Auto-updates are now off· Choose')
     expect(note.getAttribute('title')).toContain('Automatic server updates are now a choice and start off.')
+  })
+
+  it('prompts a super admin of an off server when the available event arrives, without a reload', async () => {
+    const current = serverUpdateStatus({ latest: 'v1.2.3' })
+    let answer: (status: ServerUpdateStatus) => void = () => {}
+    const read = vi.fn(() => new Promise<ServerUpdateStatus>((resolve) => { answer = resolve }))
+    useStore.setState({ info: serverInfo, serverUpdate: current })
+    render(<AppShell />)
+    expect(nav().queryByText(/is available/)).toBeNull()
+    const event = { id: 'ev-1', seq: 0, run_id: '', workspace_id: workspace.id, type: 'server.update', actor_id: 'server', time: '2026-11-29T10:00:00Z', payload: { phase: 'available', version: 'v1.3.0', rule: 'off' } } as Event
+    await act(async () => {
+      await applyEvent(useStore, event, fakeApi({ serverUpdateStatus: read }))
+    })
+    expect(read).toHaveBeenCalled()
+    expect(nav().getByText('Server 1.3.0 is available')).toBeDefined()
+    await act(async () => answer(serverUpdateStatus({ update_available: true, latest: 'v1.3.0', prompt: 'v1.3.0' })))
+    expect(nav().getByText('Server 1.3.0 is available')).toBeDefined()
   })
 
   it('leaves a packaged CLI to its app, with no row', () => {
