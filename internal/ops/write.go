@@ -355,7 +355,9 @@ func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self 
 			cmp.Or(in.AccountMemberID, self) == cmp.Or(r.RequestedAccountMemberID, r.AccountMemberID) &&
 			slices.Equal(in.FallbackAccountMemberIDs, r.FallbackAccountMemberIDs) && in.NoFallback == r.NoFallback && in.Children == r.Children && linked == r.LinearIssueURL &&
 			cmp.Or(in.Permission, string(domain.PermissionDefault)) == cmp.Or(r.Permission, string(domain.PermissionDefault)) &&
-			sameRepos(in.ExtraWorkspaceIDs, extras) && !domain.RunStatus(r.Status).Final() && recent(r.CreatedAt, now) {
+			sameRepos(in.ExtraWorkspaceIDs, extras) && !domain.RunStatus(r.Status).Final() && recent(r.CreatedAt, now) &&
+			// One whose own choice shows was launched with it, which this launch does not ask for.
+			(r.AutoAllow == nil || r.AutoAllow.From != domain.AutoAllowSession) && r.AutoAllowOff != domain.AutoAllowSession {
 			return r, true, nil
 		}
 	}
@@ -847,6 +849,10 @@ func decidable(in decideInput, l links, shown ...string) error {
 	return nil
 }
 
+// alwaysKinds are the ACP tool kinds the server answers with always; it
+// refuses a plan or other mode change, and a kind it does not know.
+var alwaysKinds = map[string]bool{"read": true, "edit": true, "delete": true, "move": true, "search": true, "execute": true, "think": true, "fetch": true, "other": true}
+
 // requestPart is how many runes of a long request aether_read_request
 // returns at a time.
 const requestPart = 4000
@@ -887,6 +893,9 @@ func readRequest(ctx context.Context, c calls, in readRequestInput) (string, any
 	}
 	if it.Kind != protocol.AttentionKindPermission || it.Request == nil {
 		return "", nil, invalid("this item is a %s; aether_read_request reads a permission request", it.Kind)
+	}
+	if len(it.Request.Options) == 0 {
+		return "", nil, invalid("this request is shown and answered in %s", answerWith(it))
 	}
 	text := []rune(it.Request.Title)
 	from := 0
@@ -960,11 +969,19 @@ func decideApproval(ctx context.Context, c calls, in decideInput) (string, any, 
 			if strings.HasPrefix(in.AnswerID, domain.SudoRequestPrefix) {
 				return "", nil, invalid("always does not apply to a sudo request, which is asked every time")
 			}
+			if !alwaysKinds[it.Request.ToolKind] {
+				return "", nil, invalid("always goes with a request to use a tool; a plan or other change of mode is asked every time")
+			}
 			params.Always = protocol.AlwaysSession
 		}
 		var res protocol.RunInputRespondResult
 		if err := c.act(ctx, protocol.MethodRunInputRespond, params, &res); err != nil {
 			return "", nil, controlHeld(err)
+		}
+		if res.Status == protocol.RunInputRespondAlreadyAnswered {
+			// Someone else's answer won, and it may have been the other one.
+			return fmt.Sprintf("Session %s's request was already answered; this decision changed nothing.", in.RunID),
+				map[string]any{"run_id": in.RunID, "status": res.Status, "url": l.run(in.RunID)}, nil
 		}
 		said := fmt.Sprintf("%s the request once on session %s: %s.", verb, in.RunID, res.Status)
 		if in.Always && res.Status == protocol.RunInputRespondAnswered {

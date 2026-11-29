@@ -927,11 +927,11 @@ func TestConnectorAnswerAndDecide(t *testing.T) {
 	items := []protocol.AttentionItem{
 		{Kind: protocol.AttentionKindRoomQuestion, RunID: "run-2", WorkspaceID: "ws-1", Message: &protocol.AttentionMessage{ID: "rm-1", Body: "Ready?"}},
 		{Kind: protocol.AttentionKindQuestion, RunID: "run-3", Request: &protocol.AttentionRequest{ID: "req-3", Options: []protocol.AttentionOption{{ID: "accept"}}}},
-		{Kind: protocol.AttentionKindPermission, RunID: "run-4", Request: &protocol.AttentionRequest{ID: "req-4", Title: "Run rm -rf build",
+		{Kind: protocol.AttentionKindPermission, RunID: "run-4", Request: &protocol.AttentionRequest{ID: "req-4", Title: "Run rm -rf build", ToolKind: "execute",
 			Options: []protocol.AttentionOption{{ID: "always", Kind: "allow_always"}, {ID: "once", Kind: "allow_once"}, {ID: "no", Kind: "reject_once"}}}},
 		{Kind: protocol.AttentionKindPermission, RunID: "run-7", Request: &protocol.AttentionRequest{ID: "req-7", Title: strings.Repeat("x", 600) + injection,
 			Options: []protocol.AttentionOption{{ID: "once", Kind: "allow_once"}}}},
-		{Kind: protocol.AttentionKindPermission, RunID: "run-8", Request: &protocol.AttentionRequest{ID: "req-8", Title: long,
+		{Kind: protocol.AttentionKindPermission, RunID: "run-8", Request: &protocol.AttentionRequest{ID: "req-8", Title: long, ToolKind: "execute",
 			Options: []protocol.AttentionOption{{ID: "once", Kind: "allow_once"}}}},
 		{Kind: protocol.AttentionKindPermission, RunID: "run-9", Request: &protocol.AttentionRequest{ID: "req-9", Title: long,
 			Options: []protocol.AttentionOption{{ID: "once", Kind: "allow_once"}}}},
@@ -1027,6 +1027,24 @@ func TestConnectorAnswerAndDecide(t *testing.T) {
 	if text, out := run(t, cs, "aether_decide_approval", map[string]any{"run_id": "run-4", "answer_id": "req-4", "decision": "allow", "action": "Run rm -rf build", "always": true}); out["always"] != true ||
 		!strings.Contains(text, "later permission requests without asking") {
 		t.Fatalf("a decision with always = %q %v", text, out)
+	}
+
+	// A request with no tool kind, as a plan approval's is not one: always is refused before the call.
+	f.calls = nil
+	if text, _, failed := try(t, cs, "aether_decide_approval", map[string]any{"run_id": "run-9", "answer_id": "req-9", "decision": "allow", "digest": requestDigest("run-9", "req-9", []rune(long), len([]rune(long))), "always": true}); !failed ||
+		!strings.Contains(text, "always goes with a request to use a tool") {
+		t.Fatalf("always on a request that is not a tool's = %q", text)
+	}
+	for _, call := range f.calls {
+		if call.scope != ScopeRead {
+			t.Fatalf("a refused always made %+v", call)
+		}
+	}
+	// Someone else's answer won: the connector does not say what it was.
+	f.answers[protocol.MethodRunInputRespond] = returns(protocol.RunInputRespondResult{Status: protocol.RunInputRespondAlreadyAnswered})
+	if text, out := run(t, cs, "aether_decide_approval", map[string]any{"run_id": "run-4", "answer_id": "req-4", "decision": "allow", "action": "Run rm -rf build"}); text !=
+		"Session run-4's request was already answered; this decision changed nothing." || out["option"] != nil {
+		t.Fatalf("a decision that lost to another answer = %q %v", text, out)
 	}
 
 	f.errs[protocol.MethodRunInputRespond] = &protocol.Error{Code: protocol.CodeConflict, Message: "Bo controls this session", Data: json.RawMessage(`{"reason":"control_held"}`)}

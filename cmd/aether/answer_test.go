@@ -133,8 +133,19 @@ func TestNeedLinesNameTheAnswer(t *testing.T) {
 // says how to turn it off.
 func TestAnswerWithAlwaysTurnsAlwaysAllowOnForTheSession(t *testing.T) {
 	respond := &fakeReply{result: protocol.RunInputRespondResult{Status: protocol.RunInputRespondAnswered}}
-	c, _ := answerControl(t, []protocol.AttentionItem{permissionItem()}, respond)
+	plan := permissionItem()
+	plan.Request.ToolKind = "switch_mode"
+	c, _ := answerControl(t, []protocol.AttentionItem{plan}, respond)
 	var out bytes.Buffer
+	if err := answer(c, &out, nil, "r1", "req-1", "allow-1", nil, true); err == nil || !strings.Contains(err.Error(), "--always goes with a request to use a tool") {
+		t.Fatalf("--always with a plan approval = %v", err)
+	}
+	tool := permissionItem()
+	tool.Request.ToolKind = "execute"
+	c, _ = answerControl(t, []protocol.AttentionItem{tool}, respond)
+	if lines := strings.Join(needLines(tool), "\n"); !strings.Contains(lines, "aether answer r1 req-1 allow-1 --always") {
+		t.Fatalf("a tool request's lines do not offer --always: %s", lines)
+	}
 	if err := answer(c, &out, nil, "r1", "req-1", "reject-1", nil, true); err == nil || !strings.Contains(err.Error(), "--always goes with the allow once option") {
 		t.Fatalf("--always with a reject = %v", err)
 	}
