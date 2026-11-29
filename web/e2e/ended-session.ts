@@ -27,7 +27,7 @@ export async function plantEnded(page: Page, aether: Aether, held = true): Promi
   let run: Record<string, unknown> = {
     id: 'run-ended-1', workspace_id: workspace, member_id: owner, account_member_id: owner,
     task: 'Add retry to the nightly export job', title: 'Add retry to the nightly export job', harness: 'claude', mode: 'tui',
-    status: 'interrupted', reason: 'server restarted', status_seq: 5, branch: 'cloudfield/run-ended-1', finish_unopened: true,
+    status: 'interrupted', reason: 'server restarted', status_seq: 5, branch: 'cloudfield/run-ended-1', finish_unopened: true, last_commit: '5f3e2a1c9b',
     created_at: iso(120), started_at: iso(120), finished_at: iso(20), status_changed_at: iso(20),
   }
   const planted: Planted = { readsAfterSeen: 0 }

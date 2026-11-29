@@ -19,6 +19,7 @@ test('a session the server ended asks to be opened, shows its unmerged work, and
   await expect(box.getByRole('link', { name: 'acme/shop#412' })).toBeVisible()
   await expect(box).toContainText('Commits on cloudfield/run-ended-1 may not be merged')
   await expect(box.getByRole('button', { name: 'Archive' })).toBeEnabled()
+  await expect(box.getByRole('button', { name: 'Pull branch' })).toBeEnabled()
   await expect(box).not.toContainText('refuses')
 
   await expect(sidebar).toHaveCount(0)
