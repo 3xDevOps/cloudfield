@@ -43,6 +43,7 @@ export type NeedsYouID =
   | 'blocked'
   | 'needs-input'
   | 'failed'
+  | 'ended'
 
 export interface PrimaryAction {
   kind: 'reply' | 'open'
@@ -52,11 +53,11 @@ export interface PrimaryAction {
 export const openAction: PrimaryAction = { kind: 'open', label: 'Open' }
 
 /** How a row in Needs you is labelled: a request, or a run that needs intervention. */
-export type AttentionState = 'needs-you' | 'failed' | 'disconnected'
+export type AttentionState = 'needs-you' | 'failed' | 'disconnected' | 'interrupted'
 
 export interface NeedsYouCondition {
   id: NeedsYouID
-  state: AttentionState
+  state: (run: RunRecord) => AttentionState
   applies: (run: RunRecord, ctx: StateContext) => boolean
   waitsOn: (run: RunRecord, ctx: StateContext) => string | undefined
   reason: (run: RunRecord, ctx: StateContext) => string
@@ -67,13 +68,15 @@ export interface NeedsYouCondition {
 
 interface Spec {
   id: NeedsYouID
-  state?: AttentionState
+  state?: AttentionState | ((run: RunRecord) => AttentionState)
   holds: (run: RunRecord, ctx: StateContext) => boolean
   resolvers: (run: RunRecord, ctx: StateContext) => (string | undefined)[]
   admins?: boolean
   background?: boolean
   /** Holds for a completed run too. */
   completed?: boolean
+  /** Holds for a failed or interrupted run too. */
+  ended?: boolean
   reason: (run: RunRecord, ctx: StateContext) => string
   since?: (run: RunRecord, ctx: StateContext) => string | undefined
   target: NeedsYouTarget
@@ -81,15 +84,16 @@ interface Spec {
 }
 
 const isLive = (run: Pick<Run, 'status'>) => run.status === 'running' || run.status === 'needs-attention'
+const endedStatus = (run: Pick<Run, 'status'>) => run.status === 'failed' || run.status === 'interrupted'
 
 function condition(spec: Spec): NeedsYouCondition {
   const holds = (run: RunRecord, ctx: StateContext) =>
-    ((isLive(run) && !isPaused(run, ctx)) || (spec.completed && run.status === 'completed')) &&
+    ((isLive(run) && !isPaused(run, ctx)) || (spec.completed && run.status === 'completed') || (spec.ended && endedStatus(run))) &&
     (spec.background || run.mode !== 'headless') &&
     spec.holds(run, ctx)
   return {
     id: spec.id,
-    state: spec.state ?? 'needs-you',
+    state: (run) => (typeof spec.state === 'function' ? spec.state(run) : spec.state ?? 'needs-you'),
     target: spec.target,
     action: spec.action,
     reason: spec.reason,
@@ -172,6 +176,12 @@ const turnCutShort = (run: RunRecord) => run.reason === 'turn interrupted' || ru
 // Mirrors waitBrokenReasonPrefix in internal/scheduler/wait.go.
 const waitBrokenPrefix = 'wait broken: '
 const waitBroken = (run: RunRecord) => run.reason?.startsWith(waitBrokenPrefix) === true
+// Mirrors endedShownFor in internal/sshd/attention.go.
+const endedShownForMs = 7 * 24 * 60 * 60 * 1000
+const parentOpen = (run: RunRecord, ctx: StateContext) => {
+  const parent = ctx.runs[run.parent_run_id!]
+  return parent !== undefined && !isTerminal(parent.status)
+}
 
 // Checked in order; the specific requests precede the agent's own `needs-you`.
 export const needsYouConditions: NeedsYouCondition[] = [
@@ -286,6 +296,26 @@ export const needsYouConditions: NeedsYouCondition[] = [
       run.reason && run.reason !== 'agent reported failure'
         ? plainReason(run.reason)
         : 'Agent reported failure; review the result. Session remains open for follow-up.',
+  }),
+  // Mirrors endedItem in internal/sshd/attention.go, which alone can tell
+  // unmerged work on the branch apart.
+  condition({
+    id: 'ended',
+    state: (run) => (run.status === 'failed' ? 'failed' : 'interrupted'),
+    target: 'run',
+    background: true,
+    ended: true,
+    holds: (run, ctx) =>
+      run.finish_unopened === true &&
+      !run.archived_at &&
+      !(run.status === 'failed' && run.outcome_unseen === true) &&
+      ctx.now - Date.parse(run.stateChangedAt) <= endedShownForMs &&
+      !(outcomeHeld(run) && parentOpen(run, ctx)),
+    resolvers: (run) => [run.member_id],
+    reason: (run) =>
+      `${run.status !== 'failed' ? 'Ended by a server restart' : run.reason ? `Ended: ${plainReason(run.reason)}` : 'Ended'} · open it to see where it stopped`,
+    since: (run) => run.stateChangedAt,
+    action: () => openAction,
   }),
 ]
 

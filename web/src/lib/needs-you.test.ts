@@ -132,7 +132,47 @@ const rows: {
     reason: 'Turn failed: acphost: session/prompt: EOF',
     state: 'failed',
   },
+  {
+    id: 'ended',
+    run: record({ status: 'interrupted', state: '', finish_unopened: true, status_changed_at: '2026-08-14T10:10:00Z' }),
+    ctx: {},
+    reason: 'Ended by a server restart · open it to see where it stopped',
+    state: 'interrupted',
+  },
 ]
+
+describe('a session the server ended', () => {
+  const ended = (over: Partial<Run> = {}) =>
+    record({ status: 'interrupted', state: '', finish_unopened: true, status_changed_at: '2026-08-14T10:10:00Z', ...over })
+
+  it('words a failure with its reason', () => {
+    const failed = ended({ status: 'failed', reason: 'enhanced turn failed: acphost: session/prompt: EOF' })
+    const shown = presentRun(failed, stateContext())
+    expect(shown).toMatchObject({ state: 'failed', reason: 'Ended: Turn failed: acphost: session/prompt: EOF · open it to see where it stopped' })
+    expect(shown.needsYou?.action(failed)).toEqual({ kind: 'open', label: 'Open' })
+    expect(groupOf(shown)).toBe('needs-you')
+  })
+
+  it.each([
+    ['opened', { finish_unopened: false }],
+    ['a failure its agent reported', { status: 'failed', outcome_unseen: true }],
+    ['archived', { archived_at: '2026-08-14T10:15:00Z' }],
+    ['ended over 7 days ago', { status_changed_at: '2026-08-07T10:19:00Z' }],
+    ["someone else's", { member_id: bob.id }],
+    ['completed', { status: 'completed' }],
+  ] satisfies [string, Partial<Run>][])('is not listed when %s', (_, over) => {
+    expect(needsYou(ended(over), stateContext())).toBeUndefined()
+  })
+
+  it("leaves an attached subsession to a parent that is still open, as far as the store knows it", () => {
+    const child = ended({ id: 'run_child', parent_run_id: 'run_parent' })
+    const parent = (status: Run['status']) => ({ run_parent: record({ id: 'run_parent', status }) })
+    expect(needsYou(child, stateContext({ runs: parent('running') }))).toBeUndefined()
+    expect(needsYou(child, stateContext({ runs: parent('interrupted') }))?.id).toBe('ended')
+    expect(needsYou(child, stateContext())?.id).toBe('ended')
+    expect(needsYou({ ...child, detached: true }, stateContext({ runs: parent('running') }))?.id).toBe('ended')
+  })
+})
 
 describe('needs you conditions', () => {
   it('has one test row per condition', () => {

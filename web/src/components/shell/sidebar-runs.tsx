@@ -22,6 +22,7 @@ import { needsYou, type StateContext } from '@/lib/needs-you'
 import { groupLabel, groupOf, runLabel, stateWords, toneOf, type PresentationState, type StateCause } from '@/lib/status'
 import { chevronTurn, cn } from '@/lib/utils'
 import { targetRoute } from '@/routes/board/card-action'
+import { useAttention } from '@/routes/needs-you/attention'
 import { isRunRoute } from '@/routes/run/views'
 import { useStore, type RootState } from '@/store'
 import { useDeviceNeeds, useRun, useRunPeople, useSidebarGroups, useStateContext } from '@/store/hooks'
@@ -354,12 +355,14 @@ function MineToggle() {
 }
 
 function RunRowItem({ tree, subsessions = 0, expanded, onToggle }: { tree: RunTree; subsessions?: number; expanded?: boolean; onToggle?: () => void }) {
+  // Only the server can tell that the branch holds unmerged work.
+  const served = useAttention((s) => (tree.needsYou === 'ended' ? s.items?.find((item) => item.kind === 'ended' && item.run_id === tree.run.id)?.reason : undefined))
   return (
     <RunRow
       runID={tree.run.id}
       state={tree.state}
       waiting={tree.needsYou !== undefined}
-      reason={tree.reason}
+      reason={served ?? tree.reason}
       next={tree.next}
       cause={tree.cause}
       wait={tree.wait}

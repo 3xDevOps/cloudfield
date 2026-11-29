@@ -102,6 +102,7 @@ export type AttentionKind =
   | 'needs-input'
   | 'ready'
   | 'failed'
+  | 'ended'
 
 /** One session that waits on the caller, under the first Needs you row that holds for it. */
 export interface AttentionItem {

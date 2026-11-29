@@ -151,12 +151,12 @@ export function refreshAttention(): Promise<void> {
 
 // Every field the server's Needs you rows read: status_seq moves with status, state and reason;
 // requests, outcome flags, pause, owner, room messages (opened here or not) and their decisions,
-// review and control move apart from it. A reconnect retries a failed read.
+// review, control and whether a finished one was opened move apart from it. A reconnect retries a failed read.
 const changeKey = (s: ReturnType<typeof useStore.getState>) => {
   let key = `${s.identityKey}|${s.connection}|${s.roomEvents}`
   for (const run of Object.values(s.runs)) {
     const messages = s.roomMessages[run.id]
-    key += `|${run.id}:${run.member_id}:${run.status_seq}:${run.state}:${run.review}:${run.outcome_unseen}:${run.unanswered_questions}:${run.controller_member_id}:${run.archived_at}:${s.pausedRuns[run.id] ?? run.paused}`
+    key += `|${run.id}:${run.member_id}:${run.status_seq}:${run.state}:${run.review}:${run.outcome_unseen}:${run.unanswered_questions}:${run.controller_member_id}:${run.archived_at}:${run.finish_unopened}:${s.pausedRuns[run.id] ?? run.paused}`
     key += `:${run.pending_inputs?.map((input) => input.id).join(',')}:${messages && queuedSteers(messages).length}:${messages?.length}:${s.roomStatus[run.id]?.queued_steers}`
   }
   return key
