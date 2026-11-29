@@ -364,7 +364,8 @@ member's role. Reads such as `run.get`, `run.close_check`, `workspace.timeline`,
 `run.mode.switch` (it discards a turn in progress), `run.handoff`,
 `run.pr.create` and `run.pr.merge` need `control`.
 `run.input.respond` needs `control` to decide a permission request and `write`
-to answer a question. `run.review` with `complete` needs `control` for a live
+to answer a question. `run.launch` with `permission_prompts: allow` needs
+`control` ([Always allow](local-gateway.md#always-allow)). `run.review` with `complete` needs `control` for a live
 session unless its agent reported success and the session awaits review, since
 completing any other live session ends it. Every other method, such as
 `member.role`, `connector.revoke` or `launch.defaults.set`, is refused to every

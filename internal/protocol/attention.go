@@ -101,6 +101,8 @@ type RunInputRespondParams struct {
 	RequestID string         `json:"request_id"`
 	OptionID  string         `json:"option_id"`
 	Values    map[string]any `json:"values,omitempty"`
+	Always    string         `json:"always,omitempty"`
+	Client    string         `json:"client,omitempty"`
 }
 
 // RunInputRespondResult.Status is RunInputRespondAnswered, or

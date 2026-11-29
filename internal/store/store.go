@@ -246,6 +246,7 @@ type Store interface {
 	InsightsStore
 	LaunchReceiptStore
 	LaunchDefaultsStore
+	AutoAllowStore
 	RunLimitStore
 	CloseCheckStore
 	CapacityStore

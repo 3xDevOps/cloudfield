@@ -212,6 +212,16 @@ type Request struct {
 	// RPCID is the agent's JSON-RPC id for the request, which the keeper
 	// sends again unchanged.
 	RPCID string `json:"rpc_id,omitempty"`
+	// Auto is set on a permission request answered without a person.
+	Auto *AutoAnswer `json:"auto,omitempty"`
+}
+
+// AutoAnswer is whose choice answered a permission request: the member who
+// turned auto-allow on, and From as domain.AutoAllowSession, AutoAllowParent
+// or AutoAllowMember.
+type AutoAnswer struct {
+	By   string `json:"by"`
+	From string `json:"from"`
 }
 
 // Option is one answer a person can pick. Kind is the ACP permission option

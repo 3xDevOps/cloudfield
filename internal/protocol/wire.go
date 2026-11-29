@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -45,6 +46,11 @@ type Run struct {
 	ModelError   string `json:"model_error,omitempty"`
 	Effort       string `json:"effort,omitempty"`
 	Permission   string `json:"permission"`
+	// AutoAllow is set while the session's agent permission requests are
+	// answered without a person. LaunchedBy is the member who launched the
+	// session, whose own setting can cover it while they still own it.
+	AutoAllow  *AutoAllow `json:"auto_allow,omitempty"`
+	LaunchedBy string     `json:"launched_by,omitempty"`
 	// Via is the connector client, such as ChatGPT, the run was launched
 	// through.
 	Via    string `json:"via,omitempty"`
@@ -265,6 +271,7 @@ func RunFromDomain(r *domain.Run) Run {
 		ID:                  string(r.ID),
 		WorkspaceID:         string(r.WorkspaceID),
 		MemberID:            string(r.MemberID),
+		LaunchedBy:          string(cmp.Or(r.HomeMemberID, r.MemberID)),
 		AccountMemberID:     string(r.AccountMember()),
 		Task:                r.Task,
 		Title:               r.Title,
@@ -534,6 +541,13 @@ type RunLaunchParams struct {
 	Effort string `json:"effort,omitempty"`
 	// Permission is "root", "default" or "isolated"; empty is "default".
 	Permission string `json:"permission,omitempty"`
+	// PermissionPrompts is "ask" or "allow": whether Cloudfield answers
+	// the session's agent permission requests without a person. Empty
+	// follows the caller's own setting. Client is ClientDashboard from a
+	// dashboard and empty otherwise; the server records the kind of client
+	// with the choice.
+	PermissionPrompts string `json:"permission_prompts,omitempty"`
+	Client            string `json:"client,omitempty"`
 	// Empty means the caller's own account.
 	AccountMemberID string `json:"account_member_id,omitempty"`
 	// Login names one of the account's logins, "default" or an added

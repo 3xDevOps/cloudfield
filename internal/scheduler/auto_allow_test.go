@@ -1,0 +1,96 @@
+package scheduler
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// A request is answered without a person only while the member who chose
+// that could answer it themselves: they may still steer the session and
+// nobody else holds its control.
+func TestAutoAnswerOnlyWhileTheChooserCouldAnswer(t *testing.T) {
+	ctl := control.New(control.Config{})
+	e := newTestEnv(t, func(cfg *Config) { cfg.Control = ctl })
+	ctx := t.Context()
+	bob := &domain.Member{DisplayName: "Bob", PublicKey: testPublicKey(t), Color: "#3cb44b", Role: domain.RoleCollaborator}
+	if err := e.db.CreateMember(ctx, bob); err != nil {
+		t.Fatal(err)
+	}
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, HomeMemberID: e.member.ID, Task: "t", Harness: "fake",
+		Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+	if err := e.db.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	req := acphost.Request{Kind: acphost.RequestPermission, Title: "cd /tmp/x && rm -rf *"}
+	answered := func() bool {
+		t.Helper()
+		_, ok := e.sched.autoAnswer(run.ID, req)
+		return ok
+	}
+	set := func(on bool, by domain.MemberID) {
+		t.Helper()
+		if err := e.db.SetRunAutoAllow(ctx, store.AutoAllowRow{RunID: run.ID, On: on, SetBy: by, SetAt: time.Now(),
+			Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if answered() {
+		t.Fatal("answered with nothing chosen")
+	}
+
+	set(true, bob.ID)
+	sub, err := e.bus.Subscribe(ctx, events.SubscribeOptions{Filter: events.Filter{Run: run.ID, Types: []events.Type{events.TypeTimeline}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	auto, ok := e.sched.autoAnswer(run.ID, req)
+	if !ok || auto.By != string(bob.ID) || auto.From != domain.AutoAllowSession {
+		t.Fatalf("with Bob's choice on = %+v, %v", auto, ok)
+	}
+	select {
+	case ev := <-sub.Events():
+		note, isNote := ev.Payload.(events.TimelinePayload)
+		if !isNote || ev.RunID != run.ID || !strings.Contains(note.Message, "allowed automatically") ||
+			!strings.Contains(note.Message, "Bob") || !strings.HasSuffix(note.Message, req.Title) {
+			t.Fatalf("timeline entry = %+v", ev)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the automatic answer left no timeline entry")
+	}
+
+	lease, _, err := ctl.Acquire(string(run.ID), string(e.member.ID), "ada-tab", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answered() {
+		t.Fatal("answered on Bob's choice while Ada holds the session's control")
+	}
+	if err := ctl.Release(string(run.ID), e.member.ID, lease.SessionID, lease.Generation); err != nil {
+		t.Fatal(err)
+	}
+	if !answered() {
+		t.Fatal("not answered once control was released")
+	}
+
+	if err := e.db.SetRunProtected(ctx, run.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if answered() {
+		t.Fatal("answered on Bob's choice after the session was protected from him")
+	}
+	set(true, e.member.ID)
+	if !answered() {
+		t.Fatal("not answered on the owner's own choice")
+	}
+	set(false, e.member.ID)
+	if answered() {
+		t.Fatal("answered after it was turned off")
+	}
+}

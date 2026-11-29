@@ -610,6 +610,7 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 		RequireRestore: how == openSwitch || how == openContinue || how == openWake || how == openSent,
 		Logger:         slog.Default().With("run", runID),
 		AutoAllow:      oneShot,
+		AutoAnswer:     func(req acphost.Request) (acphost.AutoAnswer, bool) { return d.s.autoAnswer(runID, req) },
 		SystemPrompt:   systemPrompt,
 		ClaudeCode:     profile.Capabilities.BackgroundTasks,
 		AgentCommand:   adapter[0],

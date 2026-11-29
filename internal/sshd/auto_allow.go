@@ -1,0 +1,276 @@
+package sshd
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+func init() {
+	registerGuarded(protocol.MethodRunAutoAllowSet, permissions.Steer, runTarget, (*Server).runAutoAllowSet)
+	registerGuarded(protocol.MethodPermissionPromptsSet, permissions.Launch, nil, (*Server).permissionPromptsSet)
+}
+
+// autoAllowClient is the kind of client behind a call that changes
+// auto-allow. The built-in assistant is refused: its calls come from an
+// agent's turn. A connector is known by its grant; the server's own
+// dashboard has no connection identity; a client on an SSH connection is
+// the CLI unless it says it is the dashboard `cloudfield gui` serves, which
+// the server cannot tell apart from the CLI on the same device.
+func autoAllowClient(ctx context.Context, method, declared string) (string, *protocol.Error) {
+	if fromAssistant(ctx) {
+		return "", &protocol.Error{Code: protocol.CodeDenied, Message: method + ": the assistant cannot turn Always allow on; a person does, on the permission card"}
+	}
+	id, ok := ctx.Value(connIdentityKey{}).(connIdentity)
+	switch {
+	case ok && id.connector != "":
+		return domain.AutoAllowClientConnector, nil
+	case !ok || declared == protocol.ClientDashboard:
+		return domain.AutoAllowClientDashboard, nil
+	case declared != "":
+		return "", invalidParams(fmt.Sprintf("client must be %q or empty", protocol.ClientDashboard))
+	}
+	return domain.AutoAllowClientCLI, nil
+}
+
+// always is a checked request to turn auto-allow on along with an answer.
+type always struct {
+	scope  string
+	client string
+}
+
+// checkAlways validates an answer's always before the answer is given, so
+// a refused one answers nothing: option must be the allow_once option of
+// a pending agent permission request, and AlwaysMember needs a dashboard
+// and a session the caller launched and still owns.
+func (s *Server) checkAlways(ctx context.Context, member domain.MemberID, run domain.RunID, method, request, option, scope, declared string) (*always, *protocol.Error) {
+	if scope == "" {
+		return nil, nil
+	}
+	if scope != protocol.AlwaysSession && scope != protocol.AlwaysMember {
+		return nil, invalidParams(fmt.Sprintf("always must be %q or %q", protocol.AlwaysSession, protocol.AlwaysMember))
+	}
+	client, perr := autoAllowClient(ctx, method, declared)
+	if perr != nil {
+		return nil, perr
+	}
+	if strings.HasPrefix(request, domain.SudoRequestPrefix) {
+		return nil, invalidParams("always does not apply to a sudo request, which is asked every time")
+	}
+	i := slices.IndexFunc(s.cfg.Runs.ACPPending(run), func(r acphost.Request) bool { return r.ID == request })
+	if i < 0 {
+		return nil, acpError(acphost.ErrUnknownRequest)
+	}
+	pending := s.cfg.Runs.ACPPending(run)[i]
+	if pending.Kind != acphost.RequestPermission || !slices.ContainsFunc(pending.Options, func(o acphost.Option) bool {
+		return o.ID == option && o.Kind == "allow_once"
+	}) {
+		return nil, invalidParams("always goes only with the allow_once option of a permission request")
+	}
+	if scope == protocol.AlwaysMember {
+		if perr := s.ownSetting(ctx, member, run, method, client); perr != nil {
+			return nil, perr
+		}
+	}
+	return &always{scope: scope, client: client}, nil
+}
+
+// ownSetting refuses a change of the caller's own setting from anything but
+// a dashboard, and one made on a session they did not launch or no longer
+// own: the setting covers only sessions they launched.
+func (s *Server) ownSetting(ctx context.Context, member domain.MemberID, run domain.RunID, method, client string) *protocol.Error {
+	if client != domain.AutoAllowClientDashboard {
+		return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": Always allow for all your sessions is set only in the dashboard, on a permission card or in Settings"}
+	}
+	if run == "" {
+		return nil
+	}
+	r, err := s.cfg.Store.GetRun(ctx, run)
+	if err != nil {
+		return rpcError(err)
+	}
+	if r.MemberID != member || (r.HomeMemberID != "" && r.HomeMemberID != member) {
+		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
+			"%s: session %s is not one you launched and own, so your setting for all your sessions does not cover it; choose Always allow in this session", method, run)}
+	}
+	return nil
+}
+
+// applyAlways records a's choice once the answer is given. It runs under
+// the admission that let the caller answer.
+func (s *Server) applyAlways(ctx context.Context, member domain.MemberID, run domain.RunID, a *always) error {
+	if a == nil {
+		return nil
+	}
+	if a.scope == protocol.AlwaysMember {
+		return s.setPermissionPrompts(ctx, member, true, a.client)
+	}
+	return s.setRunAutoAllow(ctx, member, run, true, domain.AutoAllowSourceCard, a.client)
+}
+
+func (s *Server) setRunAutoAllow(ctx context.Context, member domain.MemberID, run domain.RunID, on bool, source, client string) error {
+	r, err := s.cfg.Store.GetRun(ctx, run)
+	if err != nil {
+		return err
+	}
+	row := store.AutoAllowRow{RunID: run, On: on, SetBy: member, SetAt: time.Now(), Source: source, Client: client}
+	if err := s.cfg.Store.SetRunAutoAllow(ctx, row); err != nil {
+		return err
+	}
+	word := "off: its permission requests wait for a person"
+	if on {
+		word = "on for this session and the sessions under it"
+	}
+	return s.noteAutoAllow(ctx, r, member, "turned Always allow "+word+" (from the "+clientWord(client)+")")
+}
+
+func (s *Server) setPermissionPrompts(ctx context.Context, member domain.MemberID, on bool, client string) error {
+	if err := s.cfg.Store.SetMemberAutoAllow(ctx, member, on, client, time.Now()); err != nil {
+		return err
+	}
+	word := "off for all their sessions"
+	if on {
+		word = "on for all the sessions they launch"
+	}
+	runs, err := s.cfg.Store.ListRunsByMember(ctx, member)
+	if err != nil {
+		return err
+	}
+	for _, r := range runs {
+		if !r.Status.Live() || !r.ACP {
+			continue
+		}
+		if err := s.noteAutoAllow(ctx, r, member, "turned Always allow "+word+" (from the "+clientWord(client)+")"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func clientWord(client string) string {
+	if client == domain.AutoAllowClientCLI {
+		return "CLI"
+	}
+	return client
+}
+
+func (s *Server) noteAutoAllow(ctx context.Context, run *domain.Run, member domain.MemberID, message string) error {
+	if _, err := s.cfg.Bus.Publish(ctx, events.Event{
+		WorkspaceID: run.WorkspaceID, RunID: run.ID, ActorID: member,
+		Payload: events.TimelinePayload{Kind: events.TimelineNote, Message: message},
+	}); err != nil {
+		return fmt.Errorf("record the Always allow change on the timeline: %w", err)
+	}
+	return nil
+}
+
+func (s *Server) runAutoAllowSet(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	p, perr := decodeParams[protocol.RunAutoAllowSetParams](raw)
+	if perr != nil {
+		return nil, perr
+	}
+	client, perr := autoAllowClient(ctx, protocol.MethodRunAutoAllowSet, p.Client)
+	if perr != nil {
+		return nil, perr
+	}
+	run := domain.RunID(p.RunID)
+	var err error
+	switch p.State {
+	case protocol.AutoAllowOff:
+		// Asking again takes nothing from whoever controls the session.
+		err = s.setRunAutoAllow(ctx, member, run, false, domain.AutoAllowSourceSettings, client)
+	case protocol.AutoAllowOn:
+		perr = s.admitWithoutLease(ctx, member, run, protocol.MethodRunAutoAllowSet, "its permission requests are theirs to answer", func() error {
+			return s.setRunAutoAllow(ctx, member, run, true, domain.AutoAllowSourceSettings, client)
+		})
+	case protocol.AutoAllowInherit:
+		perr = s.admitWithoutLease(ctx, member, run, protocol.MethodRunAutoAllowSet, "its permission requests are theirs to answer", func() error {
+			r, err := s.cfg.Store.GetRun(ctx, run)
+			if err != nil {
+				return err
+			}
+			if err := s.cfg.Store.ClearRunAutoAllow(ctx, run); err != nil {
+				if errors.Is(err, store.ErrNotFound) {
+					return nil
+				}
+				return err
+			}
+			return s.noteAutoAllow(ctx, r, member, "removed this session's own Always allow choice (from the "+clientWord(client)+")")
+		})
+	default:
+		return nil, invalidParams(fmt.Sprintf("state must be %q, %q or %q", protocol.AutoAllowOn, protocol.AutoAllowOff, protocol.AutoAllowInherit))
+	}
+	if perr != nil {
+		return nil, perr
+	}
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	r, err := s.cfg.Store.GetRun(ctx, run)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	return protocol.RunResult{Run: s.runSnapshot(r)}, nil
+}
+
+func (s *Server) permissionPromptsSet(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	p, perr := decodeParams[protocol.PermissionPromptsSetParams](raw)
+	if perr != nil {
+		return nil, perr
+	}
+	if p.State != protocol.PermissionPromptsAsk && p.State != protocol.PermissionPromptsAllow {
+		return nil, invalidParams(fmt.Sprintf("state must be %q or %q", protocol.PermissionPromptsAsk, protocol.PermissionPromptsAllow))
+	}
+	client, perr := autoAllowClient(ctx, protocol.MethodPermissionPromptsSet, p.Client)
+	if perr != nil {
+		return nil, perr
+	}
+	if perr := s.ownSetting(ctx, member, "", protocol.MethodPermissionPromptsSet, client); perr != nil {
+		return nil, perr
+	}
+	if err := s.setPermissionPrompts(ctx, member, p.State == protocol.PermissionPromptsAllow, client); err != nil {
+		return nil, rpcError(err)
+	}
+	out, err := s.permissionPrompts(ctx, member)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	return out, nil
+}
+
+func (s *Server) permissionPrompts(ctx context.Context, member domain.MemberID) (protocol.PermissionPromptsResult, error) {
+	out := protocol.PermissionPromptsResult{State: protocol.PermissionPromptsAsk}
+	at, on, err := s.cfg.Store.MemberAutoAllow(ctx, member)
+	if err != nil {
+		return out, err
+	}
+	if on {
+		out.State, out.SetAt = protocol.PermissionPromptsAllow, at.Format(time.RFC3339)
+	}
+	out.Sessions, err = s.cfg.Store.MemberAutoAllowReach(ctx, member)
+	return out, err
+}
+
+// runAutoAllow is the choice that covers run, for its record; nil while it
+// asks. Whether a request is answered is decided when it arrives.
+func (s *Server) runAutoAllow(ctx context.Context, run *domain.Run) *protocol.AutoAllow {
+	if !run.ACP || !run.Status.Live() {
+		return nil
+	}
+	a, err := s.cfg.Store.RunAutoAllow(ctx, run.ID)
+	if err != nil || !a.On {
+		return nil
+	}
+	return &protocol.AutoAllow{From: a.From, SetBy: string(a.SetBy), SetAt: a.SetAt.Format(time.RFC3339), Source: a.Source, Client: a.Client}
+}

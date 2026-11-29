@@ -149,8 +149,9 @@ type Conn struct {
 	lastActivity atomic.Int64
 	// answers counts session/prompt answers read from the agent, in wire
 	// order with requests.
-	answers   atomic.Int64
-	autoAllow bool
+	answers    atomic.Int64
+	autoAllow  bool
+	autoAnswer func(Request) (AutoAnswer, bool)
 	// childSessions declares the ACP subagents client capability.
 	childSessions bool
 	// sessionMeta is the _meta of session/new, session/resume and
@@ -742,11 +743,26 @@ func (c *Conn) permission(ctx context.Context, params json.RawMessage, rpcID str
 		c.events.requestClosed(req)
 		return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": req.Answer}}, nil
 	}
+	if i >= 0 && req.Options[i].Kind == "allow_once" && c.autoAnswer != nil && !c.reused(rpcID) {
+		if auto, ok := c.autoAnswer(req); ok {
+			req.ID, req.Status, req.Answer, req.Auto = rand.Text(), RequestAnswered, req.Options[i].ID, &auto
+			c.events.requestClosed(req)
+			return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": req.Answer}}, nil
+		}
+	}
 	a, ok := c.wait(ctx, req, cancelled)
 	if !ok {
 		return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, nil
 	}
 	return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": a.optionID}}, nil
+}
+
+// reused reports whether the agent sent rpcID before this connection: a
+// request a person was already shown, which stays theirs to answer.
+func (c *Conn) reused(rpcID string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return rpcID != "" && slices.ContainsFunc(c.reuse, func(r Request) bool { return r.RPCID == rpcID })
 }
 
 // toolCallUpdateFrom turns a permission request's tool call into a

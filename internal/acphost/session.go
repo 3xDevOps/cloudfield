@@ -51,6 +51,10 @@ type Config struct {
 	// AutoAllow answers every permission request with allow_once, or else
 	// the first allow_* option.
 	AutoAllow bool
+	// AutoAnswer is asked about each permission request that offers
+	// allow_once: with ok, the request is answered allow_once without a
+	// person and recorded with the answer it returns.
+	AutoAnswer func(Request) (AutoAnswer, bool)
 	// SystemPrompt is sent as _meta.systemPrompt.append when the session is
 	// created or restored, for an agent that reads it.
 	SystemPrompt string
@@ -339,6 +343,7 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 	}
 	s.conn = newConn(r, w, s, cfg.Logger)
 	s.conn.autoAllow = cfg.AutoAllow
+	s.conn.autoAnswer = cfg.AutoAnswer
 	// With subagent sessions, Claude's adapter withholds the Agent and Task
 	// tool calls whose results background task tracking reads.
 	s.conn.childSessions = !cfg.ClaudeCode

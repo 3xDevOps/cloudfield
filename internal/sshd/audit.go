@@ -61,6 +61,8 @@ var auditedMethods = map[string]bool{
 	protocol.MethodWorkspaceAccessGrant:  true,
 	protocol.MethodWorkspaceAccessRevoke: true,
 	protocol.MethodWorkspaceOwnerSet:     true,
+	protocol.MethodRunAutoAllowSet:       true,
+	protocol.MethodPermissionPromptsSet:  true,
 }
 
 // assistantReads are the read-only methods the assistant calls that no

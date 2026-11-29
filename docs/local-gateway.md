@@ -694,6 +694,56 @@ lists the `permission` feature when `run.launch` takes it; an older server
 drops it and runs the agent as root. Session snapshots carry `permission`, and
 `launch.defaults` keeps the `permission` the launch form preselects.
 
+#### Always allow
+
+Auto-allow makes the server answer an Enhanced session's agent permission
+requests `allow_once` without a person. `server.info` lists the `auto-allow`
+feature; an older server drops the fields below and asks.
+
+| Call | Effect |
+| --- | --- |
+| `run.input.respond` or `run.input.answer` with `"always":"session"` | Answers the request, then turns auto-allow on for the session and the sessions under it |
+| The same with `"always":"member"` | Answers, then turns the caller's own setting on: every session they launched and own, and every one they launch later |
+| `run.auto_allow.set` `{"run_id":"...","state":"on"\|"off"\|"inherit"}`; Steer | Sets the session's own choice, or with `inherit` removes it so the session follows its parent or its owner's setting. Returns `{"run": Run}` |
+| `member.permission_prompts.set` `{"state":"ask"\|"allow","client":"dashboard"}`; Launch | Sets the caller's own setting. Returns `{"state","set_at","sessions"}`; `sessions` counts the caller's running Enhanced sessions it covers |
+| `run.launch` with `"permission_prompts":"allow"\|"ask"` | Records the choice on the new session. Omitted, the session follows the launcher's setting |
+
+- `always` goes only with the `allow_once` option of a pending agent
+  permission request. With a sudo request, a question, a link request, or any
+  other option it is `-32602` and nothing is answered.
+- Turning it on needs what answering needs: Steer, and nobody else in control
+  of the session (`-32003`, `control_held`). `"state":"off"` needs only Steer.
+- The member setting is written only by a dashboard: a dashboard passes
+  `"client":"dashboard"` in these calls, and a call without it, a connector's
+  or the assistant's is `-32001`. `always: "member"` is also `-32001` on a
+  session the caller did not launch or no longer owns. `cloudfield gui` and
+  the CLI share one connection kind, so the server takes `client` as the
+  client states it and records it.
+- The assistant may set none of this. A connector may answer with
+  `"always":"session"` and launch with `permission_prompts`, `allow` needing
+  its `control` scope; it cannot call `run.auto_allow.set` or
+  `member.permission_prompts.set`.
+- A session's own tools cannot reach any of these methods, and `child.start`
+  refuses `permission_prompts`: a subsession follows its parent.
+
+Which choice covers a session is resolved when a request arrives: the
+nearest choice from the session up its attached parents, else the setting of
+the member who launched and owns it. `run.auto_allow.set` on a session
+removes the choices of the sessions under it. A handoff sets the session to
+`off`, and closing a session removes its choice, so a reopened one asks unless
+its owner's setting covers it. The request is answered only while the member who made the choice may
+still steer the session and nobody else holds its control; otherwise it waits
+as before. A request the agent sent before a server restart also waits.
+
+A session snapshot carries `auto_allow` while a choice covers it:
+`{from, set_by, set_at, source, client}`, with `from` `session`, `parent` or
+`member`, `source` `card`, `launch` or `settings`, and `client` `dashboard`,
+`cli` or `connector`. `launched_by` is the member who launched it.
+`launch.defaults.get` returns the caller's setting as `permission_prompts`.
+Each change is a `note` on the session's timeline, and so is each automatic
+answer, with the request's full text. The answered request item in the
+session's history carries `auto: {by, from}`.
+
 `run.launch` takes an optional `extra_workspace_ids`:
 other workspaces checked out at `/repos/<name>` in the session. An empty id, the primary workspace or a repeated
 id is `-32602`. `server.info` lists the `multi-repo` feature when `run.launch`

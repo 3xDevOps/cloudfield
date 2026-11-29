@@ -436,6 +436,15 @@ func (s *Scheduler) LaunchWithOptions(ctx context.Context, workspace domain.Work
 	if !opts.Intent {
 		s.passWaitingLaunches(ctx, run.ID)
 	}
+	if opts.PermissionPrompts != "" {
+		row := store.AutoAllowRow{RunID: run.ID, On: opts.PermissionPrompts == domain.PermissionPromptsAllow, SetBy: member,
+			SetAt: time.Now(), Source: domain.AutoAllowSourceLaunch, Client: opts.PermissionPromptsClient}
+		if err := s.cfg.Store.SetRunAutoAllow(ctx, row); err != nil {
+			err = fmt.Errorf("record the launch's permission prompts choice: %w", err)
+			s.failProvisioning(run, actor.ID, err)
+			return nil, fmt.Errorf("session %s failed: %w", run.ID, err)
+		}
+	}
 	if err := s.provision(ctx, run, ws, actor, argv, profile); err != nil {
 		return nil, err
 	}

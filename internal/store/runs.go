@@ -633,6 +633,13 @@ func (d *DB) updateRunStatus(ctx context.Context, id domain.RunID, status domain
 	case err != nil:
 		return RunStatusStamp{}, fmt.Errorf("store: update session status: %w", err)
 	}
+	// A person's auto-allow choice lasts until the session ends. A failed
+	// or interrupted session is one a restart can leave and reopen.
+	if status == domain.RunCompleted || status == domain.RunMerged || status == domain.RunAbandoned {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM run_auto_allow WHERE run_id = ? AND source <> 'handoff'`, id); err != nil {
+			return RunStatusStamp{}, fmt.Errorf("store: update session status: %w", err)
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return RunStatusStamp{}, fmt.Errorf("store: update session status: commit: %w", err)
 	}
@@ -700,6 +707,14 @@ func (d *DB) TransferRun(ctx context.Context, id domain.RunID, to domain.MemberI
 		return fmt.Errorf("store: transfer session: %w", mapConstraint(err, ErrNotFound))
 	}
 	if _, err = tx.ExecContext(ctx, detachTransferred, id, to); err != nil {
+		return fmt.Errorf("store: transfer session: %w", err)
+	}
+	// The new owner did not choose it, and their own setting covers only
+	// sessions they launched.
+	if _, err = tx.ExecContext(ctx,
+		`INSERT INTO run_auto_allow (run_id, state, set_by, set_at, source, client) VALUES (?, 'off', '', ?, 'handoff', '')
+		 ON CONFLICT (run_id) DO UPDATE SET state = 'off', set_by = '', set_at = excluded.set_at, source = 'handoff', client = ''`,
+		id, time.Now().UnixNano()); err != nil {
 		return fmt.Errorf("store: transfer session: %w", err)
 	}
 	if err = tx.Commit(); err != nil {
