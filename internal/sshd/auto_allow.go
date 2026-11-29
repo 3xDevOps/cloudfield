@@ -85,7 +85,7 @@ func (s *Server) checkAlways(ctx context.Context, member domain.MemberID, run do
 		return nil, nil
 	}
 	pending := requests[i]
-	if !pending.AutoAnswerable() || !slices.ContainsFunc(pending.Options, func(o acphost.Option) bool {
+	if !pending.AutoAnswerable() || !pending.OneOption(option) || !slices.ContainsFunc(pending.Options, func(o acphost.Option) bool {
 		return o.ID == option && o.Kind == "allow_once"
 	}) {
 		return nil, invalidParams("always goes only with the allow_once option of a permission request to use a tool; a plan or a mode change is asked every time")
@@ -119,6 +119,18 @@ func (s *Server) ownSetting(ctx context.Context, member domain.MemberID, run dom
 	return nil
 }
 
+// admitAlways rechecks, under the admission and before the answer is
+// given, what a handoff could have changed since checkAlways.
+func (s *Server) admitAlways(ctx context.Context, member domain.MemberID, run domain.RunID, method string, a *always) error {
+	if a == nil || a.scope != protocol.AlwaysMember {
+		return nil
+	}
+	if perr := s.ownSetting(ctx, member, run, method, a.client); perr != nil {
+		return perr
+	}
+	return nil
+}
+
 // applyAlways records a's choice once the answer is given. It runs under
 // the admission that let the caller answer.
 func (s *Server) applyAlways(ctx context.Context, member domain.MemberID, run domain.RunID, a *always) error {
@@ -129,10 +141,6 @@ func (s *Server) applyAlways(ctx context.Context, member domain.MemberID, run do
 		note.always = true
 	}
 	if a.scope == protocol.AlwaysMember {
-		// Again, now that no handoff can come between the check and this.
-		if perr := s.ownSetting(ctx, member, run, protocol.MethodRunInputRespond, a.client); perr != nil {
-			return perr
-		}
 		return s.setPermissionPrompts(ctx, member, true, domain.AutoAllowSourceCard, a.client)
 	}
 	return s.setRunAutoAllow(ctx, member, run, true, domain.AutoAllowSourceCard, a.client)

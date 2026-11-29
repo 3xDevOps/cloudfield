@@ -80,8 +80,8 @@ type auditNoteKey struct{}
 type auditNote struct {
 	changed   bool
 	workspace domain.WorkspaceID
-	// always marks an answer that also turned auto-allow on, which is
-	// audited whoever gave it.
+	// always marks an answer that also turned auto-allow on, or a launch
+	// that chose it, which is audited whoever made it.
 	always bool
 }
 

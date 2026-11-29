@@ -755,8 +755,10 @@ session from before launchers were recorded, which no member setting covers.
 `launch.defaults.get` returns the caller's setting as `permission_prompts`.
 Each change is a `note` on the session's timeline, and so is each automatic
 answer, which is not given when its note cannot be written, with the request's title: the command or the tool call as the card
-shows it. An answer with `always` and the two set methods are in the audit
-history. The answered request item in the
+shows it. A handoff's own timeline entry stands for the `off` it sets, and
+a change on a session for the choices it removes below it. An answer with
+`always`, a launch with `permission_prompts` and the two set methods are in
+the audit history. The answered request item in the
 session's history carries `auto: {by, from}`.
 
 `run.launch` takes an optional `extra_workspace_ids`:

@@ -232,6 +232,18 @@ func (r Request) AutoAnswerable() bool {
 	return false
 }
 
+// OneOption reports whether exactly one of r's options has id: an answer
+// by an id two options share could be taken for the other one.
+func (r Request) OneOption(id string) bool {
+	n := 0
+	for _, o := range r.Options {
+		if o.ID == id {
+			n++
+		}
+	}
+	return n == 1
+}
+
 // AutoAnswer is whose choice answered a permission request: the member who
 // turned auto-allow on, and From as domain.AutoAllowSession, AutoAllowParent
 // or AutoAllowMember.

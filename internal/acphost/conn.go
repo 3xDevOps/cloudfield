@@ -749,8 +749,14 @@ func (c *Conn) permission(ctx context.Context, params json.RawMessage, rpcID str
 		c.events.requestClosed(req)
 		return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": req.Answer}}, nil
 	}
-	if i >= 0 && req.Options[i].Kind == "allow_once" && req.AutoAnswerable() && c.autoAnswer != nil && !c.fromBeforeRestart(rpcID) {
+	if i >= 0 && req.Options[i].Kind == "allow_once" && req.AutoAnswerable() && req.OneOption(req.Options[i].ID) &&
+		c.autoAnswer != nil && !c.fromBeforeRestart(rpcID) {
 		if auto, ok := c.autoAnswer(req, cancelled); ok {
+			select {
+			case <-cancelled:
+				return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, nil
+			default:
+			}
 			req.ID, req.Status, req.Answer, req.Auto = rand.Text(), RequestAnswered, req.Options[i].ID, &auto
 			c.events.requestClosed(req)
 			return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": req.Answer}}, nil
@@ -770,7 +776,7 @@ func (c *Conn) permission(ctx context.Context, params json.RawMessage, rpcID str
 func (c *Conn) fromBeforeRestart(rpcID string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.allLogged || c.logged[rpcID]
+	return c.allLogged || c.logged[rpcID] || c.logged != nil && rpcID == ""
 }
 
 // loggedRequests records what fromBeforeRestart answers for an adopted

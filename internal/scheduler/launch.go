@@ -425,19 +425,20 @@ func (s *Scheduler) LaunchWithOptions(ctx context.Context, workspace domain.Work
 	for i := range run.Extras {
 		run.Extras[i].Key = domain.RepoKey(run.ID, i+1)
 	}
+	// Written before Created names the session to anyone and before
+	// Admitted lets a handoff of it in: either could set a choice this
+	// would then overwrite.
+	var choiceErr error
+	if opts.PermissionPrompts != "" {
+		choiceErr = s.cfg.Store.SetRunAutoAllow(ctx, store.AutoAllowRow{RunID: run.ID, On: opts.PermissionPrompts == domain.PermissionPromptsAllow,
+			SetBy: member, SetAt: time.Now(), Source: domain.AutoAllowSourceLaunch, Client: opts.PermissionPromptsClient})
+	}
 	if opts.Created != nil {
 		opts.Created(run.ID)
 	}
 	launched = run.ID
 	pending := s.beginPending(run.ID)
 	defer s.finishPending(run.ID, pending)
-	// Written before Admitted lets a handoff of the new session in, which
-	// would otherwise be overwritten.
-	var choiceErr error
-	if opts.PermissionPrompts != "" {
-		choiceErr = s.cfg.Store.SetRunAutoAllow(ctx, store.AutoAllowRow{RunID: run.ID, On: opts.PermissionPrompts == domain.PermissionPromptsAllow,
-			SetBy: member, SetAt: time.Now(), Source: domain.AutoAllowSourceLaunch, Client: opts.PermissionPromptsClient})
-	}
 	if opts.Admitted != nil {
 		opts.Admitted()
 	}

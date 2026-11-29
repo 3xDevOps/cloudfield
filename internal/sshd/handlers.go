@@ -222,6 +222,9 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	if !prompts.Valid() {
 		return nil, invalidParams(fmt.Sprintf("permission_prompts must be %q, %q or empty", domain.PermissionPromptsAsk, domain.PermissionPromptsAllow))
 	}
+	if note, ok := ctx.Value(auditNoteKey{}).(*auditNote); ok && prompts != "" {
+		note.always = true
+	}
 	if prompts != "" && mode == domain.LaunchHeadless {
 		return nil, invalidParams("permission_prompts does not apply to a background session, which never asks a person")
 	}

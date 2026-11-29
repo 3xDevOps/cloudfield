@@ -109,6 +109,15 @@ func TestAutoAnswerLeavesLoggedRequestsToAPerson(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// An earlier agent process's requests: its ids started over too.
+	for _, it := range []Item{
+		{Kind: KindRequest, Request: &Request{ID: "old", Kind: RequestPermission, RPCID: "9", Status: RequestAnswered, Answer: "allow"}},
+		{Kind: KindTurnStart},
+	} {
+		if err := log.Append(&it); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, r := range []Request{
 		{ID: "a", Kind: RequestPermission, RPCID: "7", Status: RequestPending},
 		{ID: "b", Kind: RequestPermission, RPCID: "8", Status: RequestPending},
