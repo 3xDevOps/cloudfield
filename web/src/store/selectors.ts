@@ -1,4 +1,3 @@
-import { capability } from '@/lib/capability'
 import { resolveMember } from '@/lib/member-name'
 import type { NeedsYouID, StateContext } from '@/lib/needs-you'
 import {
@@ -41,8 +40,10 @@ export interface RunRow {
   group: RunGroup
   /** When the row began what it shows: its wait when it needs the viewer, else its last status change; absent while the server's time for its request is not known. */
   since?: string
-  /** The Needs you sort key: `since`. */
+  /** The Needs you sort key: `since`, else the last status change. Never shown. */
   waitingSince: string
+  /** A family whose root does not need the viewer: the oldest age of the subsessions that do, when each has one. */
+  familySince?: string
   owner?: Member
   workspaceName?: string
 }
@@ -101,7 +102,7 @@ export function stateContextOf(s: RootState, now: number): StateContext {
     pausedRuns: s.pausedRuns,
     startingRuns: s.startingRuns,
     requestOpened: s.requestOpened,
-    attentionServed: capability(s.capabilities).hasMethod('attention.list') && !s.attentionUnsupported,
+    requestTimesSent: s.requestTimesSent,
     now,
   }
 }
@@ -145,6 +146,7 @@ function childRunTree(root: RunRow, members: RunRow[]): RunTree {
     ...root,
     group: children.length > 0 ? 'needs-you' : root.group,
     waitingSince: waits.map((row) => row.waitingSince).sort()[0] ?? root.waitingSince,
+    ...(waits.every((row) => row.since !== undefined) && { familySince: waits.map((row) => row.since!).sort()[0] }),
     children,
     childRuns: { counts, members, unread: left.finished },
   }

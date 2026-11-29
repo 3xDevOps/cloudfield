@@ -285,11 +285,12 @@ function ConditionCard({ run, view, agent, nav }: { run: RunRecord; view: RunVie
     const ctx = stateContextOf(s, now)
     return needsYou(run, ctx)?.since(run, ctx)
   })
+  const dated = useStore((s) => s.requestTimesSent)
   const presented = useRunPresentation(run)
   const primary = usePrimaryAction(run, view, agent, nav)
   if (!waiting) return <p className="text-ui-sm text-muted">Nothing is waiting on you.</p>
-  // A server that sends neither field gave this card no age.
-  const timed = since !== undefined && (run.stalled !== undefined || run.needs_you_since !== undefined)
+  // A server that may predate both fields gave this card no age.
+  const timed = since !== undefined && (run.stalled !== undefined || dated)
   return (
     <RequestCard
       tone={stateTone[presented.state]}

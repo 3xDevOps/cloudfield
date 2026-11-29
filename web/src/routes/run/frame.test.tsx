@@ -860,7 +860,7 @@ describe('run details', () => {
     // The new request leaves the snapshot's time behind; the attention item dates the one it shows.
     act(() => {
       useStore.getState().applyRunInput('run_1', [first, second])
-      useStore.getState().setAttention([{ kind: 'permission', run_id: 'run_1', workspace_id: workspace.id, title: 't', harness: 'claude', reason: 'Permission: answer in the terminal', since: opened, request: { id: first.id, kind: first.kind } }], false)
+      useStore.getState().setAttention([{ kind: 'permission', run_id: 'run_1', workspace_id: workspace.id, title: 't', harness: 'claude', reason: 'Permission: answer in the terminal', since: opened, request: { id: first.id, kind: first.kind } }])
     })
     const needs = within((await details()).getByRole('region', { name: 'Needs you' }))
     const card = (title: string) => needs.getByText(title).closest('[data-slot=request-card]') as HTMLElement
@@ -872,7 +872,35 @@ describe('run details', () => {
     const question = roomMessage({ id: 'q_1', kind: 'question', actor_id: bob.id, body: 'keep the prefix?', created_at: new Date(Date.now() - 15 * 60_000).toISOString() })
     vi.mocked(api.runRoomList).mockResolvedValue({ messages: [question] })
     open({ status: 'running', state: 'working', unanswered_questions: 1, status_changed_at: new Date(Date.now() - 60 * 60_000).toISOString() }, 'changes')
+    act(() => useStore.setState({ requestTimesSent: false }))
     await waitFor(() => expect(document.querySelector('[title^="Needs you since 1 hour ago"]')).not.toBeNull())
+  })
+
+  it('gives a request no age in Details on a server that may predate request times, whatever its attention item says', async () => {
+    vi.mocked(api.runRoomList).mockResolvedValue({ messages: [] })
+    const permission = { id: 'permission_1', session_id: 'session_1', kind: 'permission' as const }
+    open({ status: 'running', state: 'needs-you', cause: 'human', status_changed_at: new Date(Date.now() - 60 * 60_000).toISOString(), pending_inputs: [permission] }, 'changes')
+    act(() => {
+      useStore.setState({ requestTimesSent: false })
+      useStore.getState().setAttention([{ kind: 'permission', run_id: 'run_1', workspace_id: workspace.id, title: 't', harness: 'claude', reason: 'Permission: answer in the terminal', since: new Date(Date.now() - 60 * 60_000).toISOString(), request: { id: permission.id, kind: permission.kind } }])
+    })
+    const needs = within((await details()).getByRole('region', { name: 'Needs you' }))
+    const card = needs.getByText('The agent asks for permission').closest('[data-slot=request-card]') as HTMLElement
+    expect(within(card).queryByText('1h')).toBeNull()
+  })
+
+  it('shows the age it knows on the Details card of an Enhanced request Chat has not delivered', async () => {
+    vi.mocked(api.runRoomList).mockResolvedValue({ messages: [] })
+    const permission = { id: 'permission_1', session_id: 'session_1', kind: 'permission' as const }
+    const opened = new Date(Date.now() - 12 * 60_000).toISOString()
+    open({ mode: 'acp', acp: true, status: 'running', state: 'needs-you', cause: 'human', status_changed_at: new Date(Date.now() - 45 * 60_000).toISOString(), pending_inputs: [permission] }, 'changes')
+    act(() => {
+      useStore.setState({ requestTimesSent: true })
+      useStore.getState().setAttention([{ kind: 'permission', run_id: 'run_1', workspace_id: workspace.id, title: 't', harness: 'claude', reason: 'Permission requested', since: opened, request: { id: permission.id, kind: permission.kind } }])
+    })
+    const needs = within((await details()).getByRole('region', { name: 'Needs you' }))
+    const card = needs.getByText('Permission requested').closest('[data-slot=request-card]') as HTMLElement
+    expect(within(card).getByText('12m').getAttribute('datetime')).toBe(opened)
   })
 
   it('gives a broken wait from a server without stalled or needs_you_since no age in Details', async () => {
@@ -881,6 +909,7 @@ describe('run details', () => {
       mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', cause: 'wait-fault', status_changed_at: new Date(Date.now() - 12 * 60_000).toISOString(),
       reason: 'wait broken: pr:o/r#12:checks resolved, but the agent was not woken',
     }, 'changes')
+    act(() => useStore.setState({ requestTimesSent: false }))
     const needs = within((await details()).getByRole('region', { name: 'Needs you' }))
     const card = needs.getByText('Wait broken: pr:o/r#12:checks resolved, but the agent was not woken · reply to continue').closest('[data-slot=request-card]') as HTMLElement
     expect(within(card).queryByText('12m')).toBeNull()

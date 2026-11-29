@@ -70,7 +70,7 @@ function Chip({ kind, cards, unread = 0, onReveal }: { kind: keyof typeof chips;
         <ul className="flex flex-col">
           {cards.map((card) => {
             const detail = [stateDetail(card), card.workspaceName].filter(Boolean).join(' · ')
-            const at = kind === 'failed' ? card.run.stateChangedAt : card.needsYou ? card.since : card.waitingSince
+            const at = kind === 'failed' ? card.run.stateChangedAt : card.needsYou ? card.since : card.familySince
             return (
               <li key={runKey(card)}>
                 <ListRow

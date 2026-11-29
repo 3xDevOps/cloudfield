@@ -11,6 +11,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { api } from '@/lib/api'
 import { message } from '@/lib/format'
 import { useSecondsUntil } from '@/lib/hooks'
+import { attentionOpened } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
 import { memberNameOr, resolveMember } from '@/lib/member-name'
 import { inputHint, inputTitle, isSudo, sudoOption } from '@/lib/run-requests'
@@ -178,13 +179,14 @@ function MemberAvatar({ id, name }: { id: string; name: string }) {
 }
 
 /**
- * A request's age: its attention.list item's time when the item shows it, else the snapshot's when it dated
- * this request alone. Chat's requests and the record's come on two streams, so a request is matched by kind
- * and id, and an id two agent sessions share names neither.
+ * A request's age, on a server that dates requests: its attention.list item's time when the item shows it,
+ * else the snapshot's when it dated this request alone. Chat's requests and the record's come on two streams,
+ * so a request is matched by kind and id, and an id and kind two listed requests share date neither.
  */
-export function requestAge(run: RunRecord, request: { id: string; kind: string }, opened: RequestOpened | undefined): React.ReactNode {
+export function requestAge(run: RunRecord, request: { id: string; kind: string }, opened: RequestOpened | undefined, dated: boolean): React.ReactNode {
+  if (!dated) return undefined
   const listed = (run.pending_inputs ?? []).filter((input) => input.id === request.id && input.kind === request.kind)
-  const at = opened?.id === request.id && opened.kind === request.kind ? opened.since : listed.length === 1 ? openedAmong(run, listed) : undefined
+  const at = attentionOpened(run, opened, [request]) ?? (listed.length === 1 ? openedAmong(run, listed) : undefined)
   return at ? <RelativeTime at={at} compact /> : undefined
 }
 
@@ -200,7 +202,8 @@ export function NeedsYouCards({ run, agent, room, nav, docked }: {
   const { inputs, sudo, sessionRequests, steers, questions } = useRunRequests(run)
   const name = (id: string, snapshot?: string) => memberNameOr({ members, mergedInto }, id, snapshot)
   const opened = useStore((s) => s.requestOpened[run.id])
-  const age = (request: { id: string; kind: string }) => requestAge(run, request, opened)
+  const dated = useStore((s) => s.requestTimesSent)
+  const age = (request: { id: string; kind: string }) => requestAge(run, request, opened, dated)
   const openTerminal = () => {
     nav.go('terminal', { remember: false })
     if (!agent.localControl && !agent.controlUnavailable) agent.session.takeControl()

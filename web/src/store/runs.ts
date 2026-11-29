@@ -221,6 +221,8 @@ export function requestsSince(run: Pick<RunRecord, 'mode' | 'needs_you_since' | 
     : undefined
 }
 
+const datesRequests = (run: Run) => run.needs_you_since !== undefined || run.stalled !== undefined
+
 /** When the oldest of `requests` opened, from the snapshot: known when every request it dated is one of them. */
 export function openedAmong(run: RunRecord, requests: RunInputRequest[]): string | undefined {
   const keys = new Set(requests.map(requestKey))
@@ -331,9 +333,9 @@ export interface RunsSlice {
   applyRunInput: (runID: string, requests: RunInputRequest[]) => void
   /** By session, the request its `attention.list` item shows and when that request opened, per viewer. */
   requestOpened: Record<string, RequestOpened>
-  /** The gateway does not serve `attention.list`. */
-  attentionUnsupported: boolean
-  setAttention: (items: AttentionItem[] | null, unsupported: boolean) => void
+  /** A session record has carried `needs_you_since` or `stalled`: this server dates requests. Until then it may be one older than both, and every surface keeps the ages it had before. */
+  requestTimesSent: boolean
+  setAttention: (items: AttentionItem[] | null) => void
   /** Ignores an event whose `status_seq` is not past the held one. */
   applyRunStatus: (runID: string, payload: RunStatusPayload, time: string) => void
   /** Ignores an event whose `status_seq` is not past the held one, as `applyRunStatus` does. */
@@ -358,12 +360,12 @@ export interface RunsSlice {
 
 export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
   requestOpened: {},
-  attentionUnsupported: false,
-  setAttention: (items, unsupported) => set({
-    attentionUnsupported: unsupported,
+  requestTimesSent: false,
+  setAttention: (items) => set((s) => ({
+    requestTimesSent: s.requestTimesSent || (items ?? []).some((item) => item.stalled !== undefined),
     requestOpened: Object.fromEntries((items ?? []).flatMap((item) =>
       item.request && item.since ? [[item.run_id, { id: item.request.id, kind: item.request.kind, since: item.since }]] : [])),
-  }),
+  })),
   runs: {},
   runSnapshots: 0,
   runsLeft: {},
@@ -385,6 +387,7 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
       }
       return {
         runs: records,
+        requestTimesSent: s.requestTimesSent || runs.some(datesRequests),
         runsLeft: left,
         runsPaged: history !== undefined,
         runsStale: false,
@@ -409,7 +412,7 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
           archivedRead: archived || previous?.archivedRead === true,
         }
       }
-      return { runs: records, runsLeft: left }
+      return { runs: records, runsLeft: left, requestTimesSent: s.requestTimesSent || runs.some(datesRequests) }
     }),
   addRuns: (runs, asked = []) =>
     set((s) => {
@@ -423,7 +426,7 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
         // A finished session read outside its page was one the server counted and the store did not hold.
         if (counted && !s.runs[id] && isTerminal(run.status)) left[run.workspace_id] = { ...counted, ...fewer(counted, run, records, s.info?.member.id) }
       }
-      return { runs: records, runsLeft: left }
+      return { runs: records, runsLeft: left, requestTimesSent: s.requestTimesSent || runs.some(datesRequests) }
     }),
   upsertRun: (run) =>
     set((s) => {
@@ -431,9 +434,10 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
       const current = s.runs[run.id]
       const next = merged(run, current)
       const runs = { ...s.runs, [run.id]: next }
+      const requestTimesSent = s.requestTimesSent || datesRequests(run)
       const left = s.runsLeft[next.workspace_id]
-      if (current || !left || !isTerminal(next.status)) return { runs }
-      return { runs, runsLeft: { ...s.runsLeft, [next.workspace_id]: { ...left, ...fewer(left, next, runs, s.info?.member.id) } } }
+      if (current || !left || !isTerminal(next.status)) return { runs, requestTimesSent }
+      return { runs, requestTimesSent, runsLeft: { ...s.runsLeft, [next.workspace_id]: { ...left, ...fewer(left, next, runs, s.info?.member.id) } } }
     }),
   removeRun: (runID) =>
     set((s) => {
@@ -538,11 +542,12 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
       const current = s.runs[runID]
       if (!current || isTerminal(current.status)) return {}
       const next: RunRecord = { ...current, pending_inputs: requests }
-      if (requestsSince(next) === undefined) {
-        delete next.needs_you_since
-        delete next.needsYouFor
-      }
-      return { runs: { ...s.runs, [runID]: next } }
+      const keys = (list: RunInputRequest[] | undefined) => (list ?? []).map(requestKey).sort().join('\n')
+      if (keys(requests) === keys(current.pending_inputs)) return { runs: { ...s.runs, [runID]: next } }
+      // A request that closed may open again: neither time held is its own until the server says so again.
+      delete next.needs_you_since
+      delete next.needsYouFor
+      return { runs: { ...s.runs, [runID]: next }, requestOpened: pruneRuns(s.requestOpened, (id) => id !== runID) }
     }),
 
   applyLastCommit: (runID, commit, time) =>

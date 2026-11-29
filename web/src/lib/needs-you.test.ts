@@ -305,7 +305,7 @@ describe('needs you conditions', () => {
       const client = fakeApi({ runList: vi.fn(async () => ({ runs: [run(first)] })), runGet: vi.fn(async () => run(first)) })
       const store = createRootStore()
       await hydrate(store, client)
-      store.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: ['events'], local: [] } })
+      store.setState({ requestTimesSent: true })
       const since = () => {
         const ctx = stateContextOf(store.getState(), Date.now())
         const current = store.getState().runs.run_1
@@ -324,20 +324,36 @@ describe('needs you conditions', () => {
       expect(store.getState().runs.run_1.pending_inputs).toEqual([p])
       expect(vi.mocked(client.runGet).mock.calls.length + vi.mocked(client.runList).mock.calls.length).toBe(reads)
       expect(since()).toBeUndefined()
-      store.getState().setAttention([item(p, '2026-11-29T09:50:00Z')], false)
+      store.getState().setAttention([item(p, '2026-11-29T09:50:00Z')])
       expect(since()).toBe('2026-11-29T09:50:00Z')
     })
 
-    it('keeps the state-change age on a gateway without attention.list, whatever the requests do', async () => {
+    it('keeps the state-change age on a server that may predate request times, whatever the requests and its attention item say', async () => {
       const p = input('session_1', 'permission-1')
       const { client, store, since } = await served({ status: 'running', state: 'working', status_seq: 1, status_changed_at: '2026-11-29T09:00:00Z' })
-      store.setState({ capabilities: { gateway: 'local', methods: ['run.list', 'run.get'], ws: ['events'], local: [] } })
+      store.setState({ requestTimesSent: false })
       // A read made then would fail while the event stream stays live.
       vi.mocked(client.runGet).mockRejectedValue(new Error('read failed'))
       vi.mocked(client.runList).mockRejectedValue(new Error('read failed'))
       await applyEvent(store, inputEvent([p]), client)
       await new Promise((resolve) => setTimeout(resolve, 0))
       expect(since()).toBe('2026-11-29T09:00:00Z')
+      store.getState().setAttention([item(p, '2026-11-29T09:30:00Z')])
+      expect(since()).toBe('2026-11-29T09:00:00Z')
+    })
+
+    it('dates a request only from an attention item that names it alone, and not again once it closes', async () => {
+      const root = input('root', 'P')
+      const child = input('child', 'P')
+      const { store, since } = await served({ status: 'running', state: 'needs-you', status_seq: 1, pending_inputs: [root, child] })
+      store.getState().setAttention([item(root, '2026-11-29T09:00:00Z')])
+      expect(since()).toBeUndefined()
+      store.getState().applyRunInput('run_1', [root])
+      store.getState().setAttention([item(root, '2026-11-29T09:00:00Z')])
+      expect(since()).toBe('2026-11-29T09:00:00Z')
+      store.getState().applyRunInput('run_1', [])
+      store.getState().applyRunInput('run_1', [root])
+      expect(since()).toBeUndefined()
     })
 
     it('lets no read made at another moment date the requests the events show', async () => {
@@ -349,7 +365,7 @@ describe('needs you conditions', () => {
       // A read from before the request closed, landing after it opened again.
       store.getState().upsertRun(run({ status: 'running', state: 'needs-you', status_seq: 1, pending_inputs: [a], needs_you_since: '2026-11-29T09:00:00Z' }))
       expect(since()).toBeUndefined()
-      store.getState().setAttention([item(a, '2026-11-29T10:30:00Z')], false)
+      store.getState().setAttention([item(a, '2026-11-29T10:30:00Z')])
       expect(since()).toBe('2026-11-29T10:30:00Z')
     })
 
@@ -358,18 +374,18 @@ describe('needs you conditions', () => {
       const q = input('session_1', 'question-1', 'question')
       const { store, since } = await served({ status: 'running', state: 'needs-you', status_seq: 1, pending_inputs: [p], needs_you_since: '2026-11-29T09:00:00Z' })
       store.getState().applyRunInput('run_1', [p, q])
-      store.getState().setAttention([item(p, '2026-11-29T09:00:00Z')], false)
+      store.getState().setAttention([item(p, '2026-11-29T09:00:00Z')])
       store.getState().upsertRun(run({ status: 'running', state: 'needs-you', status_seq: 1, pending_inputs: [p, q], needs_you_since: '2026-11-29T09:00:00Z' }))
       expect(since()).toBe('2026-11-29T09:00:00Z')
       const background = record({ mode: 'headless', status: 'running', state: 'needs-you', pending_inputs: [q, p], needs_you_since: '2026-11-29T09:40:00Z' })
-      const ctx = stateContext({ attentionServed: true })
+      const ctx = stateContext({ requestTimesSent: true })
       expect(needsYou(background, ctx)?.since(background, ctx)).toBe('2026-11-29T09:40:00Z')
     })
 
     it('dates a sudo row only from a time for its own requests', () => {
       const question = input('session_1', 'question-1', 'question')
       const sudo = { id: 'sudo-1', session_id: 'aether-sudo', kind: 'permission' as const, title: 'Run as root in /workspace: id' }
-      const admin = stateContext({ attentionServed: true, viewerID: alice.id, viewerRole: 'admin', workspaces: { [workspace.id]: { ...workspace, role: 'admin' } } })
+      const admin = stateContext({ requestTimesSent: true, viewerID: alice.id, viewerRole: 'admin', workspaces: { [workspace.id]: { ...workspace, role: 'admin' } } })
       const both = record({ member_id: bob.id, status: 'running', state: 'needs-you', pending_inputs: [question, sudo], needs_you_since: '2026-11-29T09:00:00Z' })
       expect(needsYou(both, admin)?.id).toBe('sudo')
       expect(needsYou(both, admin)?.since(both, admin)).toBeUndefined()

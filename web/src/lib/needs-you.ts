@@ -31,8 +31,8 @@ export interface StateContext {
   startingRuns: Record<string, true>
   /** By session, the request its attention.list item shows and when it opened. */
   requestOpened: Record<string, RequestOpened>
-  /** The gateway serves attention.list. */
-  attentionServed: boolean
+  /** This server dates requests (`requestTimesSent` in store/runs.ts). */
+  requestTimesSent: boolean
   now: number
 }
 
@@ -151,13 +151,20 @@ export function memberName(memberID: string, ctx: Pick<StateContext, 'members' |
   return storeMemberName(ctx, memberID)
 }
 
-// The server's own time for what a row shows: its attention.list item's for the request it shows (an older
-// server's is the status change, as this row's was), else the snapshot's while its requests are the ones shown.
-// A gateway without attention.list is older still and ages a request from the status change; any other row has no age.
+// A server that may predate request times ages a request from the status change, as before them. Otherwise
+// the server's own time for what the row shows: its attention.list item's for the request it shows, which names
+// no agent session, so a kind and id two listed requests share dates neither; else the snapshot's while its
+// requests are the ones shown; else none.
 function requestOpened(run: RunRecord, ctx: StateContext, requests: RunInputRequest[]): string | undefined {
-  const item = ctx.requestOpened[run.id]
-  if (item && requests.some((request) => request.id === item.id && request.kind === item.kind)) return item.since
-  return openedAmong(run, requests) ?? (ctx.attentionServed ? undefined : run.stateChangedAt)
+  if (!ctx.requestTimesSent) return run.stateChangedAt
+  return attentionOpened(run, ctx.requestOpened[run.id], requests) ?? openedAmong(run, requests)
+}
+
+/** The attention item's time when the one request it shows, by kind and id, is among `requests`. */
+export function attentionOpened(run: RunRecord, opened: RequestOpened | undefined, requests: { id: string; kind: string }[]): string | undefined {
+  if (!opened) return undefined
+  const listed = (run.pending_inputs ?? []).filter((request) => request.id === opened.id && request.kind === opened.kind)
+  return listed.length === 1 && requests.some((request) => request.id === opened.id && request.kind === opened.kind) ? opened.since : undefined
 }
 const sudoRequests = (run: RunRecord) => (run.pending_inputs ?? []).filter(isSudo)
 
@@ -196,8 +203,10 @@ export const replyAction: PrimaryAction = { kind: 'reply', label: 'Reply' }
 
 // Mirrors domain.InterruptOrWait and stallReadyNotQueued: a reason that ends so names its rule even on a record read without `stalled`.
 const stallSuffixes: [string, string][] = [[': interrupt the turn, or wait for it', 'message-behind-turn'], [': merge or queue it', 'ready-not-queued']]
-const stallOf = (run: RunRecord) =>
-  run.stalled || (waitBroken(run) ? stallSuffixes.find(([suffix]) => run.reason!.endsWith(suffix))?.[1] : undefined)
+/** The stalled rule a broken wait's reason ends with what to do for, as the server or attention.list words it. */
+export const stallInReason = (reason: string) =>
+  stallSuffixes.find(([suffix]) => reason.replace(/ · reply to continue$/, '').endsWith(suffix))?.[1]
+const stallOf = (run: RunRecord) => run.stalled || (waitBroken(run) ? stallInReason(run.reason!) : undefined)
 const withoutWaitBroken = (reason = '') => (reason.startsWith(waitBrokenPrefix) ? reason.slice(waitBrokenPrefix.length) : reason)
 
 // Checked in order; the specific requests precede the agent's own `needs-you`.

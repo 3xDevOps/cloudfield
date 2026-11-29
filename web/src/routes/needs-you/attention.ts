@@ -21,7 +21,7 @@ export const useAttention = create<Attention>(() => ({ items: null }))
 
 // Request rows age from each item's own opening (needs-you.ts).
 useAttention.subscribe((state, previous) => {
-  if (state.items !== previous.items || state.unsupported !== previous.unsupported) useStore.getState().setAttention(state.items, state.unsupported === true)
+  if (state.items !== previous.items) useStore.getState().setAttention(state.items)
 })
 
 useStore.subscribe((state, previous) => {
@@ -162,7 +162,7 @@ const changeKey = (s: ReturnType<typeof useStore.getState>) => {
   for (const run of Object.values(s.runs)) {
     const messages = s.roomMessages[run.id]
     key += `|${run.id}:${run.member_id}:${run.status_seq}:${run.state}:${run.review}:${run.outcome_unseen}:${run.unanswered_questions}:${run.controller_member_id}:${run.archived_at}:${s.pausedRuns[run.id] ?? run.paused}`
-    key += `:${run.pending_inputs?.map((input) => input.id).join(',')}:${messages && queuedSteers(messages).length}:${messages?.length}:${s.roomStatus[run.id]?.queued_steers}`
+    key += `:${run.pending_inputs?.map((input) => `${input.session_id}/${input.kind}/${input.id}`).join(',')}:${messages && queuedSteers(messages).length}:${messages?.length}:${s.roomStatus[run.id]?.queued_steers}`
   }
   return key
 }

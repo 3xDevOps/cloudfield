@@ -2465,7 +2465,7 @@ they come from the room, which the session's `state` does not cover, so push and
 | `state` `needs-you` with a usage limit Cloudfield will not resume | owner | Usage limit reached on …, with **Open** |
 | `state` `needs-you` after an `account share revoked: ` or `login share revoked: ` stop | owner | the server's reason, with **Open** |
 | `state` `needs-you` with an Enhanced `turn interrupted` or `turn ended: <stop reason>` reason | owner | Turn interrupted · reply to continue / Stopped: the reply reached its token limit · reply to continue, with **Reply** |
-| `state` `needs-you` with `stalled` set ([stalled](failure-handling.md#stalled)) | owner | Stalled: <the reason without `wait broken: `>; the clock time stays the server's UTC text, and the age is beside it. `owed-wake` adds " · reply to continue" and gets **Reply**; `ready-not-queued` ends with what to do and gets **Reply**, a message that can ask the agent to queue the pull request; `message-behind-turn`, a rule only an Enhanced session's quiet turn meets, gets **Open**, because a reply would wait behind the same turn: the session's composer has **Interrupt** while the turn runs, as `cloudfield interrupt <session-id>` does, and its Details card has no button, as for any session-wide row with **Open**. A rule the dashboard does not know, and any stalled Background session, gets **Open** and no instruction of its own. On the Needs you page a needs-input row's action follows its `attention.list` item, as its reason does: **Open** for `message-behind-turn`, **Reply** for `ready-not-queued`, else **Reply** where the reason ends " · reply to continue" or starts "Agent asks: "; only the mode comes from the session, and an item that arrives before its session offers **Reply** for `owed-wake` alone |
+| `state` `needs-you` with `stalled` set ([stalled](failure-handling.md#stalled)) | owner | Stalled: <the reason without `wait broken: `>; the clock time stays the server's UTC text, and the age is beside it. `owed-wake` adds " · reply to continue" and gets **Reply**; `ready-not-queued` ends with what to do and gets **Reply**, a message that can ask the agent to queue the pull request; `message-behind-turn`, a rule only an Enhanced session's quiet turn meets, gets **Open**, because a reply would wait behind the same turn: the session's composer has **Interrupt** while the turn runs, as `cloudfield interrupt <session-id>` does, and its Details card has no button, as for any session-wide row with **Open**. A rule the dashboard does not know, and any stalled Background session, gets **Open** and no instruction of its own. On the Needs you page a needs-input row's action follows its `attention.list` item, as its reason does: its `stalled`, else the rule its reason names by what to do (`stallInReason`), else **Reply** where the reason ends " · reply to continue" or starts "Agent asks: "; **Open** for `message-behind-turn` and any rule the dashboard does not know, **Reply** for `owed-wake` and `ready-not-queued`; only the mode comes from the session, and an item that arrives before its session offers **Reply** for `owed-wake` alone |
 | `state` `needs-you` with a `wait broken: ` reason and no `stalled` | owner | Wait broken: … · reply to continue, with **Reply** |
 | `state` `needs-you`, any other reason: a permission or question not loaded yet | owner | Open the session to see its request, with **Open** |
 | `state` `failed` with `outcome_unseen` (labelled Failed) | owner | Agent reported failure; review the result / the reason: Turn failed: … |
@@ -2476,19 +2476,23 @@ Needs you row does. A control hold waits since the attempt's
 posted. A permission, question or sudo request counts from the server's
 own time for the request the row shows: its `attention.list` item's `since`
 when the item shows one of the row's requests (matched by kind and id; the
-item is per viewer, and the shell reads the list again whenever requests
-change), else the session snapshot's `needs_you_since` while the requests
-that snapshot dated (keyed as the server keys them, agent session, kind
-and id, without a Background session's questions: `requestsSince` in
-`store/runs.ts`) are the ones shown and all of them are the row's. A
-`run.input` event that changes the requests drops the snapshot's time, and
-a read of the session never dates requests the events show. With no such
-time the row, the board card and the map card show no age. An older server
-cannot be told from the record: its `attention.list` gives a request item
-the session's `status_changed_at`, the age these rows had before, and a
-gateway without `attention.list` ages a request from the last state
-change, as does every other row; the session header and its tab do the
-same for any need that is not a request.
+item names no agent session, so a kind and id two listed requests share
+dates neither; the item is per viewer, and the shell reads the list again
+whenever the requests change, by agent session, kind and id), else the
+session snapshot's `needs_you_since` while the requests that snapshot
+dated (keyed as the server keys them, without a Background session's
+questions: `requestsSince` in `store/runs.ts`) are the ones shown and all
+of them are the row's. A `run.input` event that changes the requests drops
+both times, and a read of the session never dates requests the events
+show. With no such time the row, the board card and the map card show no
+age; a family card whose root does not need you shows its subsessions'
+oldest age only when each has one. An older server cannot be told from one
+record, so the dashboard counts the server as dating requests once any
+session record has carried `needs_you_since` or `stalled`
+(`requestTimesSent`); until then request rows age from the last state
+change, Details and the docked request show no age, and the session header
+and its tab keep the state-change age, as before both fields. Every other
+row ages from the last state change.
 
 A device waiting for approval is not a session, so `deviceNeeds` in the same
 file turns it into a card for an admin, and a member's own pending device
@@ -6036,7 +6040,8 @@ and applies again once there is room. Sections (`details.tsx`):
 
 - **Needs you**: `RequestCard`s for pending native inputs (with their age
   from its `attention.list` item, or from the snapshot's `needs_you_since`
-  when that dated it alone; the same on the docked request below Chat),
+  when that dated it alone, on a server that dates requests; the same on
+  the docked request below Chat),
   teammate messages
   awaiting the controller with **Deny** / **Approve** through
   `run.room.decide` and a bar draining toward `deliver_after`, and teammate
@@ -6054,9 +6059,9 @@ and applies again once there is room. Sections (`details.tsx`):
   **Show more**. A pending
   decision or reply locks only its own card ([Actions](#actions)). With none of
   these, one card with the needs-you reason, the header's action as a
-  secondary button and, for a stalled session or a request dated by
-  `needs_you_since`, its compact age in the header; or "Nothing is waiting
-  on you."
+  secondary button and, for a stalled session or on a server that dates
+  requests, its compact age in the header; or "Nothing is waiting on
+  you."
 - **Waiting until**, when the session carries `wait_conditions`: what its
   agent reported waiting `--until` ([session waits](watches.md#session-waits)),
   pending first, then the last resolved list. Each row has the pull request

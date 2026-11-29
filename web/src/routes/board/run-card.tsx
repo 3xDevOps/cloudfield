@@ -42,8 +42,7 @@ export const RunCard = memo(function RunCard({ card, agentName }: {
   const detail = needsYou ? reason : words.detail
   const description = detail && detail !== label ? detail : undefined
   const owner = card.owner?.display_name ?? run.member_id
-  // A row's own need shows its own time or none; a family's, its oldest.
-  const since = !needsYou ? run.stateChangedAt : card.needsYou ? card.since : card.waitingSince
+  const since = !needsYou ? run.stateChangedAt : card.needsYou ? card.since : card.familySince
 
   return (
     <Popover open={replying} onOpenChange={(open) => setReplying(run.id, open)}>

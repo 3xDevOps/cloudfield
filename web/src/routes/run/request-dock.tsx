@@ -36,6 +36,7 @@ export function RequestDock({ run, requests, caughtUp, agent, className }: {
   className?: string
 }) {
   const opened = useStore((s) => s.requestOpened[run.id])
+  const dated = useStore((s) => s.requestTimesSent)
   const [selected, setSelected] = useState<{ id?: string; index: number }>({ index: 0 })
   const found = requests.findIndex((request) => request.id === selected.id)
   const current = found >= 0 ? found : Math.min(selected.index, requests.length - 1)
@@ -102,7 +103,7 @@ export function RequestDock({ run, requests, caughtUp, agent, className }: {
   if (!ready || !request) return null
   const position = leaving ? -1 : current
   const paged = requests.length > 1 && position >= 0
-  const age = requestAge(run, request, opened)
+  const age = requestAge(run, request, opened, dated)
   const step = (by: number) => {
     const index = (position + by + requests.length) % requests.length
     setSelected({ id: requests[index]!.id, index })
