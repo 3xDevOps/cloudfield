@@ -419,7 +419,10 @@ function ownerOf(drafts: Draft[], note: Note, words: string): Draft | undefined 
       whole ? value === recorded[key] : !value || !recorded[key] || value === recorded[key])
   })
   const newest = fits.at(-1)?.block
-  return fits.find((d) => d.block === newest)
+  const inBlock = fits.filter((d) => d.block === newest)
+  // A call that names the record's session is its owner before one whose input was dropped and names none.
+  const names = (d: Draft) => text(d.action.input.run_id)?.replace(/^run:/, '') === recorded.run_id
+  return (recorded.run_id ? inBlock.find(names) : undefined) ?? inBlock[0]
 }
 
 const recordTone: Partial<Record<AssistantActionRecord['outcome'], Tone>> = {

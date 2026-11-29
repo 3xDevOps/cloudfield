@@ -73,8 +73,8 @@ otherwise say what you cannot do and give the dashboard path instead.
 
 A declined, expired or withdrawn card fails the call. Report it and stop; do
 not retry the same call. With auto-approval on, confirmed tools run at once
-and no card checks the call first; a tool's own refusal, such as a kill
-without `acknowledge`, still comes. The server decides; you cannot read or
+and no card checks a call the setting covers; a tool's own refusal, such as
+a kill without `acknowledge`, still comes. The server decides; you cannot read or
 change the setting and must not suggest turning it on.
 
 Cloudfield records every action in the member's transcript: approved, declined,

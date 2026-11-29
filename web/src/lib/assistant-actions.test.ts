@@ -87,6 +87,8 @@ describe('assistantView', () => {
     const blank = { id: '1:t0', name: 'aether_stop_session', status: 'failed' as const, input: {} }
     const failedKill = new Map([['ev:9', record({ outcome: 'failed', error: 'refused' })]])
     expect(assistantView([block(blank), notice(9, failedKill.get('ev:9')!)], [], { records: failedKill, calls: new Map() }).actions.map((a) => [a.state, a.approval])).toEqual([['failed', 'approved']])
+    // Before an acknowledged retry in the same block, that call names no session and the retry does: the record is the retry's.
+    expect(assistantView([block(blank, retry), ...[...records].map(([id, r]) => notice(Number(id.slice(3)), r))], [], { records, calls: new Map() }).actions.map((a) => [a.state, a.approval])).toEqual([['failed', undefined], ['done', 'approved']])
     // A close with an outcome can run unacknowledged, so one declined with no result keeps its record.
     const closed = { ...dropped, input: { run_id: 'r1', outcome: 'merged' } }
     const declinedClose = new Map([['ev:9', record({ method: 'run.close', outcome: 'declined', approval: undefined })]])
