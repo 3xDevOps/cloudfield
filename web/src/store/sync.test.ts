@@ -1638,6 +1638,19 @@ describe('applyEvent', () => {
     await applyEvent(store, statusEvent({ id: 'evt_8', seq: 8, run_id: '', type: 'workspace.access', payload: { workspace_id: workspace.id, member_id: alice.id, action: 'granted' } }), client)
     expect(vi.mocked(client.runGet).mock.calls.map(([id]) => id).sort()).toEqual(['run_extra', 'run_here'])
   })
+  it('drops the workspace read a steer-others note started when the signed-in member changed meanwhile', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    const before = store.getState().workspaces
+    const client = fakeApi({
+      workspaceListFull: vi.fn(async () => {
+        store.setState({ identityKey: 'someone-else' })
+        return [{ ...workspace, steer_others: 'admins_only' }]
+      }),
+    })
+    await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, run_id: '', type: 'workspace.timeline', payload: { kind: 'note', message: 'workspace settings: steer_others set to admins_only' } }), client)
+    expect(store.getState().workspaces).toBe(before)
+  })
   it('keeps the Always allow state read at a status change when an older snapshot lands after it', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())

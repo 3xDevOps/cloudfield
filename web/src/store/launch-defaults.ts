@@ -25,19 +25,27 @@ let changes = 0
 // an older answer never replaces a newer one.
 let saving: Promise<unknown> = Promise.resolve()
 
-function read(client: Api): Promise<void> {
+/** The result this read installed; undefined when it failed or a newer read or change superseded it. */
+function read(client: Api): Promise<LaunchDefaultsResult | undefined> {
   const same = sameIdentity()
   const mine = ++changes
   return client.launchDefaultsGet().then(
-    (result) => { if (same() && changes === mine) useLaunchDefaults.setState({ result, error: null }) },
-    (err: unknown) => { if (same() && changes === mine) useLaunchDefaults.setState({ error: errorSentence(err) }) },
+    (result) => {
+      if (!same() || changes !== mine) return undefined
+      useLaunchDefaults.setState({ result, error: null })
+      return result
+    },
+    (err: unknown) => {
+      if (same() && changes === mine) useLaunchDefaults.setState({ error: errorSentence(err) })
+      return undefined
+    },
   )
 }
 
-let mounting: { client: Api; identity: string | null; read: Promise<void> } | undefined
+let mounting: { client: Api; identity: string | null; read: Promise<unknown> } | undefined
 
 /** Mounts that start together, such as several Needs you cards, share one read; a refresh after a change never does. */
-function mountRead(client: Api): Promise<void> {
+function mountRead(client: Api): Promise<unknown> {
   const identity = useStore.getState().identityKey
   if (mounting?.client === client && mounting.identity === identity) return mounting.read
   const pending = read(client).finally(() => {
@@ -48,7 +56,7 @@ function mountRead(client: Api): Promise<void> {
 }
 
 /** Reads the saved choices again, for a change made elsewhere such as the member's Always allow setting. */
-export function refreshLaunchDefaults(client: Api = api): Promise<void> {
+export function refreshLaunchDefaults(client: Api = api): Promise<LaunchDefaultsResult | undefined> {
   return read(client)
 }
 

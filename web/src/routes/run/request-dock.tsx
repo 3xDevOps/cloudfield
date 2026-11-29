@@ -41,8 +41,8 @@ export function RequestDock({ run, requests, caughtUp, agent, className }: {
   const found = requests.findIndex((request) => request.id === selected.id)
   const current = found >= 0 ? found : Math.min(selected.index, requests.length - 1)
   const target = requests[current]
-  // The named request is kept until the stream brings the requests.
-  const waiting = requests.length === 0 && selected.id !== undefined && selected.id === asked
+  // The named request is kept until the stream has caught up: a cached list from before may not hold it yet.
+  const waiting = !caughtUp && selected.id !== undefined && selected.id === asked
   if (!waiting && (target?.id !== selected.id || (target && current !== selected.index))) {
     setSelected(target ? { id: target.id, index: current } : { index: 0 })
   }

@@ -5,7 +5,7 @@ import { api } from '@/lib/api'
 import type { Run } from '@/lib/types'
 import { AutoAllowBadge, AutoAllowStatus, readAfterAlways } from '@/routes/run/auto-allow-status'
 import { useStore } from '@/store'
-import { useLaunchDefaults } from '@/store/launch-defaults'
+import { refreshLaunchDefaults, useLaunchDefaults } from '@/store/launch-defaults'
 import { alice, bob, run, serverInfo, vera, workspace } from '@/test/fixtures'
 
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -145,6 +145,19 @@ describe('a session Always allow covers', () => {
     render(<AutoAllowStatus run={run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session' })} />)
     await waitFor(() => expect(useLaunchDefaults.getState().result?.permission_prompts?.state).toBe('allow'))
     expect(screen.queryByRole('button', { name: 'Follow my setting' })).toBeNull()
+  })
+
+  it("reports the member setting only from the read the answer started, not a newer one's", async () => {
+    vi.mocked(api.runGet).mockResolvedValue(on())
+    let reply: (value: Awaited<ReturnType<typeof api.launchDefaultsGet>>) => void = () => {}
+    vi.mocked(api.launchDefaultsGet)
+      .mockImplementationOnce(() => new Promise((resolve) => { reply = resolve }))
+      .mockResolvedValueOnce({ revision: 0, defaults: {}, permission_prompts: { state: 'allow', set_at: '2026-11-29T10:00:00Z', sessions: 1 } })
+    const read = readAfterAlways('run_1', 'member')
+    await waitFor(() => expect(api.launchDefaultsGet).toHaveBeenCalledOnce())
+    await refreshLaunchDefaults()
+    reply({ revision: 0, defaults: {}, permission_prompts: { state: 'ask', set_at: '2026-11-29T10:00:00Z', sessions: 1 } })
+    expect((await read).setting).toBeUndefined()
   })
 
   it('drops the read after an answer when the signed-in member changed meanwhile', async () => {

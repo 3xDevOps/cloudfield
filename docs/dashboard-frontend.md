@@ -692,7 +692,8 @@ more**. Then comes its inline answer:
   another change of mode, and a request from a server that sends no
   `tool_kind`: they keep **Deny** and **Review**. Both Review buttons open
   the session's view with the request's id in the route's `request`
-  param, and its dock starts on that request, or says "The request you
+  param, and its dock starts on that request once the stream has caught
+  up, or says "The request you
   opened from Needs you is no longer waiting." When `alwaysOffer` finds the
   session's record in the store a running Enhanced one on a server with
   `auto-allow`, Cloudfield's [Always allow](local-gateway.md#always-allow)
@@ -4599,12 +4600,13 @@ question, a link, a plan approval or a request without a kind. **Always allow in
 option and `always: "session"`; **Always allow in all my sessions**, shown
 only when the viewer is both the session's `member_id` and its
 `launched_by`, answers with `always: "member"`. Each button has its own line
-under it: the first says it covers the session and its subsessions until
-turned off in Details, the second counts the running sessions it covers from
-`launch.defaults.get`'s `permission_prompts.sessions`, and on a session
-whose own choice the server ended (`auto_allow_lost_by`), where that answer
-also turns this session on with its own choice, adds that it is turned off
-in its Details; one line under both names what still asks. The group sits below the card's sticky answers,
+under it: the first says it covers the session and its subsessions, except
+any whose Always allow was ended, until turned off in Details, the second counts the running sessions it covers from
+`launch.defaults.get`'s `permission_prompts.sessions`, and where something
+other than the member's setting decides for the session (its own or a
+parent's `off`, someone else's choice, or `auto_allow_lost_by`), so that
+answer also turns this session on with its own choice
+(`AlwaysOffer.ownChoice`), adds that it is turned off in its Details; one line under both names what still asks. The group sits below the card's sticky answers,
 not in them, so on a phone the answers never grow over the command or diff,
 and the session view lets the docked card take 70% of a phone's height, up from 40%, so the choices and their lines show without scrolling. The Needs you page's card offers the same group
 (see [Phone layout](#phone-layout)). Both pass `client: "dashboard"`, have no digit

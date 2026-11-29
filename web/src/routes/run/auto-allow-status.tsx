@@ -25,10 +25,10 @@ function SessionAlwaysNote() {
 }
 
 /** The line under "Always allow in all my sessions", with the real count of running sessions it covers. */
-function MemberAlwaysNote({ ended }: { ended: boolean }) {
+function MemberAlwaysNote({ ownChoice }: { ownChoice: boolean }) {
   useLaunchDefaultsRead()
   const sessions = useLaunchDefaults((s) => s.result?.permission_prompts?.sessions)
-  return <p className="text-ui-xs text-muted">{memberAlwaysNote(sessions, ended)}</p>
+  return <p className="text-ui-xs text-muted">{memberAlwaysNote(sessions, ownChoice)}</p>
 }
 
 /** What a read after an always answer verified: whether the session's record landed, and the member setting as read (undefined when not read). */
@@ -51,9 +51,9 @@ export async function readAfterAlways(runID: string, always: Always, err?: unkno
     return true
   }, () => false)
   if (always !== 'member') return { run }
-  await refreshLaunchDefaults()
-  const { result, error } = useLaunchDefaults.getState()
-  return { run, setting: same() && error === null ? result?.permission_prompts?.state : undefined }
+  // Only the read this call started counts: one superseded by a newer read says nothing about this answer.
+  const read = await refreshLaunchDefaults()
+  return { run, setting: read?.permission_prompts?.state }
 }
 
 /**
@@ -82,7 +82,7 @@ export function AlwaysAllowChoices({ offer, label, disabled, onAnswer, stacked =
         {offer.member && (
           <div className="flex min-w-0 flex-col items-stretch gap-1.5 @min-[36rem]:items-start">
             {choice('member', 'Always allow in all my sessions')}
-            <MemberAlwaysNote ended={offer.ended} />
+            <MemberAlwaysNote ownChoice={offer.ownChoice} />
           </div>
         )}
       </div>

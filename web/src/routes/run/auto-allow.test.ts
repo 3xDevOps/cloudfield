@@ -1,6 +1,6 @@
 import type { SessionRequest } from '@/lib/session-types'
 import type { AutoAllow, Run } from '@/lib/types'
-import { alwaysOffer, autoAllowSource, followTarget, memberAlwaysNote, toolRequest } from '@/routes/run/auto-allow'
+import { alwaysOffer, autoAllowSource, followTarget, memberAlwaysNote, sessionAlwaysNote, toolRequest } from '@/routes/run/auto-allow'
 
 const options = [
   { id: 'always', name: 'Always Allow', kind: 'allow_always' },
@@ -13,8 +13,13 @@ const byMember: AutoAllow = { from: 'member', set_by: 'alice', set_at: '', sourc
 
 describe('alwaysOffer', () => {
   it('answers with allow_once, and offers all my sessions to the member who launched and owns the session', () => {
-    expect(alwaysOffer(request(), live, 'alice', true)).toEqual({ optionID: 'allow', member: true, ended: false })
-    expect(alwaysOffer(request(), { ...live, auto_allow_lost_by: 'bob' }, 'alice', true)?.ended).toBe(true)
+    expect(alwaysOffer(request(), live, 'alice', true)).toEqual({ optionID: 'allow', member: true, ownChoice: false })
+    // Where something other than the member's setting decides for the session, "all my sessions" gives it its own choice.
+    expect(alwaysOffer(request(), { ...live, auto_allow_lost_by: 'bob' }, 'alice', true)?.ownChoice).toBe(true)
+    expect(alwaysOffer(request(), { ...live, auto_allow_off: 'session' }, 'alice', true)?.ownChoice).toBe(true)
+    expect(alwaysOffer(request(), { ...live, auto_allow_off: 'parent' }, 'alice', true)?.ownChoice).toBe(true)
+    expect(alwaysOffer(request(), { ...live, auto_allow: { from: 'parent', set_by: 'bob', set_at: '', source: 'card', client: 'dashboard' } }, 'alice', true)?.ownChoice).toBe(true)
+    expect(alwaysOffer(request(), { ...live, auto_allow: { from: 'parent', set_by: 'alice', set_at: '', source: 'card', client: 'dashboard' } }, 'alice', true)?.ownChoice).toBe(false)
     expect(alwaysOffer(request(), { ...live, status: 'needs-attention' }, 'alice', true)?.member).toBe(true)
     expect(alwaysOffer(request(), { ...live, launched_by: '' }, 'alice', true)?.member).toBe(false)
     expect(alwaysOffer(request(), { ...live, launched_by: 'bob' }, 'alice', true)?.member).toBe(false)
@@ -50,6 +55,10 @@ describe('alwaysOffer', () => {
 })
 
 describe('Always allow wording', () => {
+  it('says a subsession whose choice was ended is not turned on by this session', () => {
+    expect(sessionAlwaysNote).toBe("Allows this and every later tool request in this session and its subsessions, except any whose Always allow was ended, until you turn it off in the session's Details.")
+  })
+
   it('counts the running sessions all my sessions covers', () => {
     expect(memberAlwaysNote(4)).toBe('Allows this and every later tool request in your 4 running Enhanced sessions, and in Enhanced sessions you launch from now on. Turn it off in Settings > Launch.')
     expect(memberAlwaysNote(1)).toContain('your 1 running Enhanced session,')

@@ -744,7 +744,10 @@ export async function applyEvent(
       // The workspace's steer-others rule decides who may steer, and so whether a teammate's Always allow answers; its change
       // is only this note. The workspace is read again too, for the controls that follow the rule.
       if (kind === 'note' && !ev.run_id && ev.workspace_id && message?.startsWith('workspace settings: steer_others set to')) {
-        await client.workspaceListFull().then(store.getState().setWorkspaces).catch(ignore)
+        const { identityKey } = store.getState()
+        const list = await client.workspaceListFull().catch(() => undefined)
+        if (signal?.aborted || store.getState().identityKey !== identityKey) return false
+        if (list) store.getState().setWorkspaces(list)
         if (!(await readAutoAllowIn(store, client, ev.workspace_id, signal))) return false
       }
       const changed = kind === 'handoff' || (kind === 'note' && !!message?.includes('Always allow') && !automatic)
