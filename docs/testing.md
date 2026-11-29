@@ -13,7 +13,7 @@ pull request sessions are in
 | Any Go code | `make test` | Go |
 | The client (`cmd/aether`) or a package it is built from, tests included | `make vet-client`: `go vet` for Windows and macOS (amd64, no cgo), which code or a test built for those systems fails when it uses something only Linux has | Go |
 | Server code that touches containers, git, SSH or storage | `make test-integration` | Docker, git; root to match CI |
-| Dashboard components in `web/src` | `cd web && bun run typecheck && bun run test`, then `make public-audit` | Bun, Node 22.22.2+ |
+| Dashboard components in `web/src` | `cd web && bun run typecheck && bun run test`, then `make public-audit` | Bun, Node 22.22.2+, 24.15+ or 26+ |
 | Something a person clicks through in the dashboard | `make test-e2e` | Docker, git, Bun, Node 22+, Playwright's Chromium |
 | `scripts/`, the installers, `desktop/` | `make test-scripts` | sh, Node, OpenSSL 3, jq, Go |
 | `.github/workflows/` | `make lint-workflows` | ShellCheck |
@@ -849,6 +849,15 @@ significant digits, a bold computed `font-weight` is `700`, and
 the style setter when a value needs every digit, as
 `web/src/routes/terminal/history.test.tsx` does for a row two million pixels
 down.
+
+jsdom matches `:focus-visible` on every focused element, so a focus in a test
+always takes a component's keyboard-focus path, as the map's reveal of a card
+does in `web/src/routes/board/run-map.test.tsx`. What a pointer focus does
+belongs to the end-to-end suite.
+
+`web/src/test/jsdom.test.ts` fails if jsdom again keeps the stylesheet of a
+`<style>` whose parent was removed. xterm leaves one behind on every unmount,
+and kept sheets slow each later style read in the file.
 
 ## The dashboard end-to-end suite
 
