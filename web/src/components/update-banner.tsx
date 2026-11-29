@@ -561,7 +561,7 @@ function ServerRow({ client, target }: { client: Api; target: UpdateTarget }) {
         <div className={bannerActions}>
           {canUpdate && capable && target.state === 'scheduled' && (
             <Button size="sm" variant="secondary" disabled={busy} onClick={() => void act('cancel')}>
-              Cancel
+              Cancel update
             </Button>
           )}
           {canUpdate && capable && offer && (

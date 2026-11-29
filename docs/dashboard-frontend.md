@@ -8781,7 +8781,7 @@ that runs a newer release than a client refuses that client
       confirm calls `server.update` with `when: "now"`. Update when idle
       sends `when: "idle"`, and the row becomes *Server X is scheduled.
       Scheduled by <member>, applies when no session is active.*, with a
-      **Cancel** that sends `when: "cancel"`. A scheduled row also names
+      **Cancel update** that sends `when: "cancel"`. A scheduled row also names
       what the update is still waiting for (`status.waiting`), because a
       live terminal attach holds it back the same way a working session does.
       An update the server scheduled under As soon as released reads
@@ -8826,7 +8826,7 @@ that runs a newer release than a client refuses that client
   back: <detail>*, and the 10-minute timeout no longer runs. A *scheduled*
   frame without one never moves an update backwards.
   **Update now** and **Update when idle** clear the settled phase
-  before they ask. A **Cancel** result ends a schedule at once, ahead of
+  before they ask. A **Cancel update** result ends a schedule at once, ahead of
   the status read before it that still lists `pending`.
 
   `server.update_status` carries the same `phase`, `error`, `from_version`

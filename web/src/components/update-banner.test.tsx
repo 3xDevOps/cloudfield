@@ -331,7 +331,7 @@ describe('the server update banner', () => {
     })
     client.serverUpdate = vi.fn(async () => ({ status: 'cancelled' as const, not_declined: 'store: database is locked' }))
     render(<UpdateHost client={client} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel update' }))
     expect(await screen.findByText('The update was cancelled. The server could not record the cancelled build as declined, so it may schedule it again:')).toBeTruthy()
     expect(screen.getByText('store: database is locked')).toBeTruthy()
   })
@@ -345,7 +345,7 @@ describe('the server update banner', () => {
       throw new Error(refusal)
     })
     render(<UpdateHost client={client} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel update' }))
     expect(await screen.findByText(refusal)).toBeTruthy()
   })
 
@@ -360,7 +360,7 @@ describe('the server update banner', () => {
     expect(screen.getByText('Scheduled by Alice, applies when no session is active.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel update' }))
     await waitFor(() => expect(client.serverUpdate).toHaveBeenCalledWith('cancel'))
   })
 
@@ -386,7 +386,7 @@ describe('the server update banner', () => {
     expect(await screen.findByText('Server v1.3.0 is scheduled.')).toBeTruthy()
     expect(screen.getByText('Scheduled by Alice, applies when no session is active.')).toBeTruthy()
     expect(screen.getByText('Waiting for 2 sessions and 1 open shell.')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Cancel update' })).toBeTruthy()
   })
 
   // A server back on the new release publishes applied while this tab may
@@ -432,7 +432,7 @@ describe('the server update banner', () => {
     phase({ phase: 'applying', version: 'v1.3.0' })
     expect(screen.getByText('Updating the server to v1.3.0…')).toBeTruthy()
     expect(screen.getByText(/Downloading and verifying the release/)).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Cancel update' })).toBeNull()
 
     phase({ phase: 'restarting', version: 'v1.3.0' })
     expect(screen.getByText('Restarting the server on v1.3.0…')).toBeTruthy()
@@ -628,7 +628,7 @@ describe('the server update banner', () => {
       }),
     )
     expect(screen.getByText('Server v1.3.0 is scheduled.')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Cancel update' })).toBeTruthy()
   })
 
   // The server's refusal carries what to do about it - an incapable server
