@@ -279,6 +279,34 @@ func TestSessionHistoryMessagesMarkParts(t *testing.T) {
 		t.Fatalf("a message a restart cut off, on a page of its own = %v, want it marked as never finished", rows)
 	}
 
+	// A newer message that fills the page leaves the cut one for the next
+	// page, which must not call it the start of that newer message.
+	storedLog(f, stored(one(textItem("message", "assistant", "cut", "", "The fix is to", false)),
+		one(map[string]any{"kind": "turn_end", "turn": 1}), one(map[string]any{"kind": "turn_start", "turn": 2}), said("next", strings.Repeat("n", historyText-10))))
+	if rows := allMessages(t, f, 20); len(rows) != 2 || rows[0]["partial"] != interrupted || rows[1]["partial"] != nil {
+		t.Fatalf("a cut message left for the next page = %v, want it marked as never finished", rows[0]["partial"])
+	}
+	// The same below 1999 tool records: the scan ends on the newer message,
+	// whose start it has in fact read, and the cut one is not its start.
+	items = stored(one(textItem("message", "assistant", "cut", "", "The fix is to", false)),
+		one(map[string]any{"kind": "turn_end", "turn": 1}), one(map[string]any{"kind": "turn_start", "turn": 2}), said("next", "Done."))
+	for range scanPage*scanPages - 1 {
+		items = append(items, toolCall("bg", "in_progress", "."))
+	}
+	storedLog(f, items)
+	if rows := allMessages(t, f, 20); len(rows) != 2 || rows[0]["partial"] != interrupted || rows[1]["text"] != "Done." {
+		t.Fatalf("a cut message below a message the scan ended on = %v, %v", rows[0], rows[1]["partial"])
+	}
+	// Text still open when a prompt arrives is ended in the next turn: one
+	// message, finished.
+	late := textItem("message", "assistant", "late", "", "", true)
+	late["turn"] = 2
+	storedLog(f, stored(one(textItem("message", "assistant", "late", "", "Late words.", false)), one(map[string]any{"kind": "turn_start", "turn": 2}),
+		one(late), one(textItem("message", "user", "u2", "", "next task", true))))
+	if rows := allMessages(t, f, 20); len(rows) != 1 || rows[0]["text"] != "Late words." || rows[0]["partial"] != nil {
+		t.Fatalf("a message ended in the turn after it began = %v, want it whole and unmarked", rows)
+	}
+
 	// A switch to the agent's terminal and back: what the agent said there
 	// is not stored, and the notices that say so are counted.
 	notice := func(title string) map[string]any {

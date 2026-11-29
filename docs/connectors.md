@@ -485,7 +485,8 @@ and reports are cut at 600. To read what a session said, ask for a view:
   them. A terminal (Standard) session stores no messages and is refused.
 
 One call scans at most 2000 stored items. A page can therefore come back with
-no message and a `next_before`: keep following it until an answer has none. A message with more stored items inside it
+no message and a `next_before`: keep following it until an answer has none.
+Pass a `next_before` back as it is; it is not always a number. A message with more stored items inside it
 than that, such as the output of a background command, comes back in parts,
 each marked `partial`: the end first, then the rest on the pages `next_before`
 leads to. The read cannot tell an end from a whole message it stopped just
@@ -517,8 +518,8 @@ In these reads a text returned short is marked:
   that is not the start of the stored one, and `more` returns the stored one
   from its beginning. `of` is the whole length, left out when it is not
   known. The messages view cuts a message longer than a page, and one with
-  more parts the server sent shortened than a call reads whole, which is 8;
-  an answer to `more` then has `attachments` when it read some.
+  more parts the server sent shortened than a call reads whole; an answer
+  to `more` then has `attachments` when it read some.
 - A terminal line cut at 600 characters is listed by its index in `cut_lines`.
   The connector has no read for the rest of it.
 
