@@ -350,8 +350,24 @@ func (s *Service) commitWait(ctx context.Context, w *store.RunWait, inline bool)
 func waitMoved(before, after *store.RunWait) bool {
 	return before.WaitState != after.WaitState || before.Summary != after.Summary || before.Detail != after.Detail ||
 		before.Error != after.Error || before.Failures != after.Failures || before.HeadSHA != after.HeadSHA ||
-		string(before.Observed) != string(after.Observed) || (before.DeliveryNextAt == nil) != (after.DeliveryNextAt == nil) ||
+		observedShown(before.Observed) != observedShown(after.Observed) || (before.DeliveryNextAt == nil) != (after.DeliveryNextAt == nil) ||
 		(before.DeliveredAt == nil) != (after.DeliveredAt == nil)
+}
+
+// observedShown is an observation without when its merge queue was last
+// read, which is a check time like the others. One that does not decode is
+// compared as it is.
+func observedShown(observed json.RawMessage) string {
+	var o protocol.WaitObserved
+	if json.Unmarshal(observed, &o) != nil {
+		return string(observed)
+	}
+	o.QueueCheckedAt = ""
+	shown, err := json.Marshal(o)
+	if err != nil {
+		return string(observed)
+	}
+	return string(shown)
 }
 
 func minTime(a, b time.Time) time.Time {

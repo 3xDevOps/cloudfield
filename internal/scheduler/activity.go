@@ -297,7 +297,7 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 		}
 	}
 	if entry != nil && (!entry.paused || !entry.asleepSince.IsZero()) && waiting != domain.ActivityAnswered && waiting == d.activity {
-		wait, stranded := s.runWaitLocked(ctx, entry)
+		wait, stranded, stall := s.runWaitLocked(ctx, entry, d.activity == domain.ActivityWaitingTools)
 		d.wait = &wait
 		// A live child run or background task can still wake the agent, so a
 		// stranded wait stays quiet until it ends.
@@ -308,13 +308,21 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 			}
 			if !waiting.live() {
 				d.activity, d.cause, d.reason = domain.ActivityNeedsYou, events.CauseWaitFault, waitBrokenReasonPrefix+stranded
+				d.stalled, d.under = stall, reason
+				// Its source is still read every few minutes: the wait's
+				// evidence would be published again at each read.
+				if stall != "" {
+					d.wait = nil
+				}
 			}
 		}
 	}
 	// A session already stalled keeps that reason when one of its conditions
-	// breaks too, so one stuck session is announced once.
+	// breaks too, so one stuck session is announced once. Unread mail comes
+	// before a pull request nobody queued: the agent itself could queue it.
 	if entry != nil && parked && !turnShown(written) && (!entry.paused || !entry.asleepSince.IsZero()) &&
-		s.mailWakesLocked(entry) && (owedWakeShows(d.activity) || entry.stalled == domain.StallOwedWake && d.cause == events.CauseWaitFault) {
+		s.mailWakesLocked(entry) && (owedWakeShows(d.activity) || d.stalled == domain.StallReadyNotQueued ||
+		entry.stalled == domain.StallOwedWake && d.cause == events.CauseWaitFault) {
 		if owed := entry.owedWake; owed != "" {
 			switch {
 			case d.workers:
@@ -400,7 +408,7 @@ func (s *Scheduler) expireWaitLocked(ctx context.Context, entry *supervised, qui
 	if heldByTasks(entry.agentReport) {
 		return nil
 	}
-	if wait, _ := s.runWaitLocked(ctx, entry); wait.Kind != domain.WaitUnverified {
+	if wait, _, _ := s.runWaitLocked(ctx, entry, false); wait.Kind != domain.WaitUnverified {
 		return nil
 	}
 	waiting, err := s.childWait(ctx, entry.runID, entry.turnStartedAt)
