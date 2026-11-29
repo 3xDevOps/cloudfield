@@ -91,12 +91,14 @@ type Run struct {
 	Paused bool `json:"paused"`
 	// AsleepSince is when idleness stopped the live session's container, or
 	// saved its VM, set while it sleeps; AsleepSaved while the saved VM
-	// keeps every process, Waking while a wake starts it, and WakeError is
-	// the last wake's failure.
-	AsleepSince *string `json:"asleep_since,omitempty"`
-	AsleepSaved bool    `json:"asleep_saved,omitempty"`
-	Waking      bool    `json:"waking,omitempty"`
-	WakeError   string  `json:"wake_error,omitempty"`
+	// keeps every process, Waking while a wake starts it, WakeError is the
+	// last wake's failure and WakeErrorSince when the wakes that failed
+	// without a break began.
+	AsleepSince    *string `json:"asleep_since,omitempty"`
+	AsleepSaved    bool    `json:"asleep_saved,omitempty"`
+	Waking         bool    `json:"waking,omitempty"`
+	WakeError      string  `json:"wake_error,omitempty"`
+	WakeErrorSince *string `json:"wake_error_since,omitempty"`
 	// Runtime retention is enriched from scheduler ownership, not run-row age.
 	ContainerRetainedUntil *string `json:"container_retained_until,omitempty"`
 	CleanupPending         bool    `json:"cleanup_pending,omitempty"`
@@ -121,14 +123,18 @@ type Run struct {
 	ArchivedAt     *string         `json:"archived_at,omitempty"`
 	// run.seen clears OutcomeUnseen for the owner and FinishUnopened for
 	// any member.
-	OutcomeUnseen     bool    `json:"outcome_unseen,omitempty"`
-	FinishUnopened    bool    `json:"finish_unopened,omitempty"`
-	Review            string  `json:"review,omitempty"`
-	ReviewChangedAt   *string `json:"review_changed_at,omitempty"`
-	CreatedAt         string  `json:"created_at"`
-	StartedAt         *string `json:"started_at"`
-	FinishedAt        *string `json:"finished_at"`
-	StatusChangedAt   *string `json:"status_changed_at,omitempty"`
+	OutcomeUnseen   bool    `json:"outcome_unseen,omitempty"`
+	FinishUnopened  bool    `json:"finish_unopened,omitempty"`
+	Review          string  `json:"review,omitempty"`
+	ReviewChangedAt *string `json:"review_changed_at,omitempty"`
+	CreatedAt       string  `json:"created_at"`
+	StartedAt       *string `json:"started_at"`
+	FinishedAt      *string `json:"finished_at"`
+	StatusChangedAt *string `json:"status_changed_at,omitempty"`
+	// NeedsYouSince is when the oldest request the run still waits on a
+	// person for opened. A request that opens during a running turn does
+	// not move status_changed_at.
+	NeedsYouSince     *string `json:"needs_you_since,omitempty"`
 	ProfileSnapshotID string  `json:"profile_snapshot_id,omitempty"`
 	// Always present, including zero; web clients keep it optional for older
 	// gateways.

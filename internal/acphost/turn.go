@@ -79,7 +79,7 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 	s.mu.Lock()
 	if s.closingLocked() {
 		s.mu.Unlock()
-		return Receipt{}, ErrClosed
+		return Receipt{}, ErrPromptUnsent
 	}
 	tag := tagOf(ctx)
 	if !s.turnActive && !s.autonomous {
@@ -91,6 +91,10 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 		s.queue = append(s.queue, queuedPrompt{blocks, report(delivered, true), tag})
 		s.mu.Unlock()
 		return Receipt{Outcome: OutcomeQueued}, nil
+	}
+	if s.resets(blocks) {
+		s.clearedLocked()
+		s.steeredReset = true
 	}
 	starting := s.starting
 	s.mu.Unlock()
@@ -139,7 +143,7 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 	}
 	if s.closingLocked() {
 		s.mu.Unlock()
-		return Receipt{}, ErrClosed
+		return Receipt{}, ErrPromptUnsent
 	}
 	if !s.turnActive && !s.autonomous {
 		ack := s.startTurnLocked(blocks, report(delivered, false), tag)
@@ -226,6 +230,9 @@ func (s *Session) startTurnLocked(blocks []acp.ContentBlock, delivered func(erro
 	s.emitLocked(Item{Kind: KindTurnStart})
 	s.relogTasksLocked()
 	s.userMessageLocked(blocks)
+	if s.resets(blocks) {
+		s.clearedLocked()
+	}
 	s.stateLocked(TurnState{Working: true, Reason: "prompt"})
 	if s.cfg.TitleLookup > 0 && s.proj.title == "" && s.conn.Info().List {
 		time.AfterFunc(s.cfg.TitleLookup, s.lookupTitle)
@@ -392,11 +399,14 @@ func (s *Session) runTurn(blocks []acp.ContentBlock, ack *turnAck, sent func()) 
 	}
 	s.spend.InputTokens += spent.InputTokens
 	s.spend.OutputTokens += spent.OutputTokens
-	if err == nil && s.cfg.ClaudeCode && len(blocks) > 0 && blocks[0].Text != nil {
-		if words := strings.Fields(blocks[0].Text.Text); len(words) > 0 && slices.Contains(claudeCostResets, words[0]) {
-			s.reportSpendLocked()
-			s.spend, s.spendDue = Spend{FromZero: true}, true
-		}
+	if err == nil && s.resets(blocks) {
+		s.reportSpendLocked()
+		s.spend, s.spendDue = Spend{FromZero: true}, true
+	}
+	// Only an adopted turn has no blocks: a reset steered into it before the
+	// adoption is not known.
+	if s.steeredReset || blocks == nil {
+		s.clearedLocked()
 	}
 	s.emitLocked(Item{Kind: KindTurnEnd, StopReason: reason})
 	s.turnActive = false

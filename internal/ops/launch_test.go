@@ -243,6 +243,7 @@ func TestConnectorLaunchTemplate(t *testing.T) {
 	}{
 		{map[string]any{"workspace_id": "ws-1", "template": "triage", "account_member_id": "mem-ada", "model": "opus"}, "account_member_id, model cannot be given"},
 		{map[string]any{"workspace_id": "ws-1", "template": "triage", "permission": "root"}, "so permission cannot be given"},
+		{map[string]any{"workspace_id": "ws-1", "template": "triage", "permission_prompts": "ask"}, "so permission_prompts cannot be given"},
 		{map[string]any{"workspace_id": "ws-1", "params": map[string]string{"issue": "42"}, "task": "t", "harness": "claude"}, "pass template too"},
 		{map[string]any{"workspace_id": "ws-1", "template_version": "v1", "task": "t", "harness": "claude"}, "pass template too"},
 		{map[string]any{"workspace_id": "ws-1", "task": "t"}, "harness is required: you have no saved agent"},
@@ -348,6 +349,54 @@ func TestKeylessLaunchInFlightTreatsOmittedTierAsDefault(t *testing.T) {
 	first := <-firstDone
 	if second["duplicate"] != true || second["run_id"] != first["run_id"] {
 		t.Fatalf("a Default launch while the same launch without a tier is in flight = %v, first %v", second, first)
+	}
+}
+
+// On a server with Always allow, an Enhanced session's record shows its own
+// choice only once it runs, so a keyless launch that does not choose is not
+// taken for one still starting. Nor is it taken for a subsession, which
+// follows the session above it.
+func TestKeylessLaunchSkipsAnEnhancedSessionNotYetRunning(t *testing.T) {
+	always := protocol.ServerInfoResult{DashboardURL: "https://aether.example", Features: []string{protocol.FeatureAutoAllow}}
+	for name, c := range map[string]struct {
+		status    string
+		enhanced  bool
+		info      protocol.ServerInfoResult
+		parent    string
+		duplicate bool
+	}{
+		"enhanced queued":                    {"queued", true, always, "", false},
+		"enhanced provisioning":              {"provisioning", true, always, "", false},
+		"enhanced running":                   {"running", true, always, "", true},
+		"enhanced running subsession":        {"running", true, always, "run-0", false},
+		"terminal queued":                    {"queued", false, always, "", true},
+		"terminal queued subsession":         {"queued", false, always, "run-0", false},
+		"enhanced queued on an older server": {"queued", true, protocol.ServerInfoResult{DashboardURL: "https://aether.example"}, "", true},
+	} {
+		recentRun := testRun
+		recentRun.CreatedAt, recentRun.Status, recentRun.ParentRunID = time.Now().UTC().Format(time.RFC3339), c.status, c.parent
+		if !c.enhanced {
+			recentRun.ACP, recentRun.Mode = false, "tui"
+		}
+		f := newFake(t)
+		f.answers[protocol.MethodServerInfo] = returns(c.info)
+		f.answers[protocol.MethodRunList] = returns(protocol.RunListResult{Runs: []protocol.Run{recentRun}})
+		f.answers[protocol.MethodRunLaunch] = returns(protocol.RunLaunchResult{Run: protocol.Run{ID: "run-9", Status: "queued"}})
+		_, out := run(t, connectorSession(t, f, ScopeWrite), "aether_launch_session", map[string]any{"workspace_id": "ws-1", "harness": "claude", "task": testRun.Task})
+		if dup := out["duplicate"] == true; dup != c.duplicate || dup == (len(called(f, protocol.MethodRunLaunch)) == 1) {
+			t.Errorf("%s: duplicate %v after %d launches, want %v", name, out["duplicate"], len(called(f, protocol.MethodRunLaunch)), c.duplicate)
+		}
+	}
+}
+
+// permission_prompts is refused on a server that would drop it and ask.
+func TestLaunchPermissionPromptsNeedsAlwaysAllow(t *testing.T) {
+	f := newFake(t)
+	f.answers[protocol.MethodRunLaunch] = returns(protocol.RunLaunchResult{Run: protocol.Run{ID: "run-9", Status: "queued"}})
+	text, _, failed := try(t, connectorSession(t, f, ScopeWrite), "aether_launch_session",
+		map[string]any{"workspace_id": "ws-1", "harness": "claude", "task": "t", "permission_prompts": "allow"})
+	if !failed || !strings.Contains(text, "has no Always allow") || len(called(f, protocol.MethodRunLaunch)) != 0 {
+		t.Fatalf("permission_prompts on a server without Always allow = %q, run.launch %v", text, called(f, protocol.MethodRunLaunch))
 	}
 }
 

@@ -315,7 +315,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if err = os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return nil, fmt.Errorf("server: create data dir: %w", err)
 	}
-	if s.db, err = store.Open(StorePath(cfg.DataDir)); err != nil {
+	if s.db, err = openStore(StorePath(cfg.DataDir)); err != nil {
 		return nil, err
 	}
 	preferences := preference.New(s.db, filepath.Join(cfg.DataDir, "preference-tombstones"))
@@ -729,6 +729,10 @@ func (s *Server) serveWeb(ctx context.Context) {
 
 // StorePath is the server's database under dataDir.
 func StorePath(dataDir string) string { return filepath.Join(dataDir, "aether.db") }
+
+// openStore is a variable so the package's tests start a server on a copy of
+// a migrated database (docs/testing.md).
+var openStore = store.Open
 
 // HostKeyPath is where the server keeps its SSH host key under dataDir.
 // The key derives the server's id at an edge.

@@ -133,6 +133,15 @@ const (
 	ActivityIdle RunActivity = "idle"
 )
 
+// MergeOrQueueIt ends the reason of a run stalled on a pull request that can
+// merge and is not queued: what unsticks it is not a message to the agent.
+const MergeOrQueueIt = ": merge or queue it"
+
+// InterruptOrWait ends the reason of a run with a message behind a turn that
+// shows no progress: what unsticks it is not a message, which would wait
+// behind the same turn.
+const InterruptOrWait = ": interrupt the turn, or wait for it"
+
 // WaitNoticeLead starts the mail that tells a run its wait resolved.
 const WaitNoticeLead = "Cloudfield: your wait "
 
@@ -172,6 +181,12 @@ const (
 	// StallOwedWake: mail the run was to be woken by sat unread and no turn
 	// started.
 	StallOwedWake Stall = "owed-wake"
+	// StallReadyNotQueued: the run waits for a pull request to merge that
+	// GitHub says can merge and that nobody queued or merged.
+	StallReadyNotQueued Stall = "ready-not-queued"
+	// StallMessageBehindTurn: a message for the run has waited behind a
+	// turn that shows no progress.
+	StallMessageBehindTurn Stall = "message-behind-turn"
 )
 
 // RunReview is whether the run's owner has dealt with the success its agent

@@ -62,13 +62,19 @@ type runView struct {
 	Wait          *domain.RunWait `json:"wait,omitempty"`
 	WaitText      string          `json:"wait_text,omitempty"`
 	PendingInputs []pendingInput  `json:"pending_inputs"`
-	Branch        string          `json:"branch"`
-	Report        *runReport      `json:"report,omitempty"`
+	// PermissionPrompts says how the agent's permission requests are
+	// answered when a choice covers the session; empty while it asks by
+	// default.
+	PermissionPrompts string     `json:"permission_prompts,omitempty"`
+	Branch            string     `json:"branch"`
+	Report            *runReport `json:"report,omitempty"`
 	// AsleepSince is when idleness stopped the session's container or
 	// saved its VM; AsleepSaved while the saved VM keeps every process.
 	AsleepSince *string `json:"asleep_since,omitempty"`
 	AsleepSaved bool    `json:"asleep_saved,omitempty"`
 	WakeError   string  `json:"wake_error,omitempty"`
+	// WakeErrorSince is when the wakes that failed without a break began.
+	WakeErrorSince *string `json:"wake_error_since,omitempty"`
 	// Agent and Mode are the values --agent and --mode take, not the wire's
 	// harness and mode.
 	Agent              string                   `json:"agent"`
@@ -108,7 +114,8 @@ func viewOf(r protocol.Run, workspace string, items []protocol.AttentionItem, re
 	v := runView{
 		ID: r.ID, WorkspaceID: r.WorkspaceID, Workspace: workspace, Status: displayStatus(r), State: r.Status,
 		Reason: r.Reason, Wait: r.Wait, WaitText: r.Wait.Text(time.Now()), Branch: r.Branch, PendingInputs: []pendingInput{},
-		AsleepSince: r.AsleepSince, AsleepSaved: r.AsleepSaved, WakeError: r.WakeError,
+		PermissionPrompts: promptsLine(r),
+		AsleepSince:       r.AsleepSince, AsleepSaved: r.AsleepSaved, WakeError: r.WakeError, WakeErrorSince: r.WakeErrorSince,
 		Agent: r.Harness, Mode: modeName(r.Mode), Model: r.Model, Effort: r.Effort,
 		ParentRunID: r.ParentRunID, RootRunID: r.RootRunID, ChildPurpose: r.ChildPurpose, Detached: r.Detached, Children: r.Children,
 		UnackedMessages: r.UnackedMessages, OldestUnackedAt: r.OldestUnackedAt,
@@ -257,6 +264,9 @@ func printRunView(w io.Writer, v runView, items []protocol.AttentionItem, contro
 	}
 	if v.WakeError != "" {
 		_, _ = fmt.Fprintf(tw, "wake failed\t%s\n", printable(v.WakeError))
+		if v.WakeErrorSince != nil {
+			_, _ = fmt.Fprintf(tw, "wakes failing\tsince %s\n", *v.WakeErrorSince)
+		}
 	}
 	_, _ = fmt.Fprintf(tw, "workspace\t%s (%s)\n", v.Workspace, v.WorkspaceID)
 	_, _ = fmt.Fprintf(tw, "branch\t%s\n", v.Branch)
@@ -287,6 +297,9 @@ func printRunView(w io.Writer, v runView, items []protocol.AttentionItem, contro
 	}
 	if v.Report != nil {
 		_, _ = fmt.Fprintf(tw, "report\t%s: %s\n", v.Report.Outcome, printable(v.Report.Summary))
+	}
+	if v.PermissionPrompts != "" {
+		_, _ = fmt.Fprintf(tw, "permission prompts\t%s\n", v.PermissionPrompts)
 	}
 	for _, in := range v.PendingInputs {
 		_, _ = fmt.Fprintf(tw, "pending\t%s %s\n", in.Kind, in.RequestID)

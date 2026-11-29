@@ -430,6 +430,7 @@ func (s *Scheduler) saveCandidate(ctx context.Context, c memoryCandidate, workin
 	}
 	c.e.sleeping = true
 	c.e.sleepDone = make(chan struct{})
+	since := time.Now().UTC()
 	s.mu.Unlock()
 	defer s.endFrozenSave(c.e, cid)
 	frozen := s.vmFrozen(cid) && s.freezeToSave(c.e, cid)
@@ -448,7 +449,7 @@ func (s *Scheduler) saveCandidate(ctx context.Context, c memoryCandidate, workin
 	if frozen {
 		wake, working = true, true
 	}
-	if err := s.markAsleep(c.e); err != nil {
+	if err := s.markAsleep(c.e, since); err != nil {
 		s.endSleep(c.e, false)
 		slog.Warn("scheduler: memory guard: save a session VM", "run", c.e.runID, "error", err)
 		return false

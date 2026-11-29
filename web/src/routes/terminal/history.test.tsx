@@ -425,6 +425,15 @@ test('rebases million-row scroll ranges without changing the visible row or exha
       return { index, line: historyLine(String(index), `recorded row ${index}`) }
     }),
   }
+  // A style reads back six significant digits, too few this far down, so the tops are taken as the page sets them.
+  const tops = new Map<CSSStyleDeclaration, string>()
+  const styles = Object.getPrototypeOf(document.body.style) as CSSStyleDeclaration
+  const setTop = Object.getOwnPropertyDescriptor(styles, 'top')!.set!
+  vi.spyOn(styles, 'top', 'set').mockImplementation(function (this: CSSStyleDeclaration, value: string) {
+    tops.set(this, value)
+    setTop.call(this, value)
+  })
+  const top = (row: HTMLElement) => Number.parseFloat(tops.get(row.style)!)
   const view = mountHistory(cache)
   const output = await screen.findByRole('region', { name: 'Terminal scrollback' })
   Object.defineProperties(output, {
@@ -437,13 +446,13 @@ test('rebases million-row scroll ranges without changing the visible row or exha
   expect(output.scrollHeight).toBeLessThan(5_000_000)
   expect(output.scrollLeft).toBe(57)
   const first = output.querySelector<HTMLElement>('[data-history-row=\"-3000000\"]')!
-  expect(Number.parseFloat(first.style.top) - output.scrollTop).toBe(-3)
+  expect(top(first) - output.scrollTop).toBe(-3)
 
   fireEvent.scroll(output, { target: { scrollTop: 31 } })
   await waitFor(() => expect(output.scrollTop).toBe(2_000_011))
   expect(await screen.findByText('recorded row -3199998')).toBeDefined()
   const rebased = output.querySelector<HTMLElement>('[data-history-row=\"-3199998\"]')!
-  expect(Number.parseFloat(rebased.style.top) - output.scrollTop).toBe(-3)
+  expect(top(rebased) - output.scrollTop).toBe(-3)
   expect(output.scrollLeft).toBe(57)
   expect(output.querySelectorAll('[data-history-row]').length).toBeLessThan(50)
 

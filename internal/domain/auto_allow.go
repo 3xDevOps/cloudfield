@@ -22,6 +22,17 @@ const (
 	AutoAllowClientConnector = "connector"
 )
 
+// AutoAllowToolKind reports whether kind is an ACP tool kind Always allow
+// answers for: never a plan or other change of mode (switch_mode), no kind,
+// or one ACP does not name.
+func AutoAllowToolKind(kind string) bool {
+	switch kind {
+	case "read", "edit", "delete", "move", "search", "execute", "think", "fetch", "other":
+		return true
+	}
+	return false
+}
+
 // PermissionPrompts is a launch's choice for its agent's permission
 // requests; empty follows the launching member's setting.
 type PermissionPrompts string

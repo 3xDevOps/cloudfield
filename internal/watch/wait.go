@@ -350,8 +350,24 @@ func (s *Service) commitWait(ctx context.Context, w *store.RunWait, inline bool)
 func waitMoved(before, after *store.RunWait) bool {
 	return before.WaitState != after.WaitState || before.Summary != after.Summary || before.Detail != after.Detail ||
 		before.Error != after.Error || before.Failures != after.Failures || before.HeadSHA != after.HeadSHA ||
-		string(before.Observed) != string(after.Observed) || (before.DeliveryNextAt == nil) != (after.DeliveryNextAt == nil) ||
+		observedShown(before.Observed) != observedShown(after.Observed) || (before.DeliveryNextAt == nil) != (after.DeliveryNextAt == nil) ||
 		(before.DeliveredAt == nil) != (after.DeliveredAt == nil)
+}
+
+// observedShown is an observation without when its merge queue was last
+// read, which is a check time like the others. One that does not decode is
+// compared as it is.
+func observedShown(observed json.RawMessage) string {
+	var o protocol.WaitObserved
+	if json.Unmarshal(observed, &o) != nil {
+		return string(observed)
+	}
+	o.QueueCheckedAt = ""
+	shown, err := json.Marshal(o)
+	if err != nil {
+		return string(observed)
+	}
+	return string(shown)
 }
 
 func minTime(a, b time.Time) time.Time {
@@ -388,6 +404,22 @@ func (s *Service) readWaitRun(ctx context.Context, w *store.RunWait, now time.Ti
 	}
 	r.done, r.state, r.outcome = true, protocol.WaitResolved, outcome
 	r.summary = "run " + string(run.ID) + " ended " + outcome
+	if run.Status == domain.RunMerged {
+		r.summary = "run " + string(run.ID) + " was closed as " + outcome
+		var m *domain.Member
+		actor, err := s.store.RunStatusActor(ctx, run.ID, run.Status)
+		if err == nil && actor != "" {
+			m, err = s.store.GetMember(ctx, actor)
+		}
+		switch {
+		case err == nil && m != nil && permissions.ActorOf(m).Reaches(run.WorkspaceID):
+			r.summary += " by " + quoteUntrusted(m.DisplayName)
+		case err == nil && m != nil, actor != "" && errors.Is(err, store.ErrNotFound):
+			r.summary += " by a former member"
+		case err != nil && !errors.Is(err, store.ErrNotFound):
+			slog.Warn("watch: read who closed a run; its wait resolves without the name", "run", run.ID, "error", err)
+		}
+	}
 	r.detail = run.Reason
 	r.observation = outcome
 	if run.StatusChangedAt != nil {
