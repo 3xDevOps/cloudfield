@@ -3,9 +3,11 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -372,5 +374,104 @@ func TestASuspendedChoiceIsShownNotHidden(t *testing.T) {
 	}
 	if a := shown(); a != nil {
 		t.Fatalf("after the owner turned it off = %+v", a)
+	}
+}
+
+// Every way the member who chose loses the right to steer the session
+// shows the choice suspended, in run.get and run.list alike, and giving
+// that right back shows it answering again. The automatic answer reads the
+// same check, scheduler.ChooserMaySteer, so it answers nothing exactly
+// while the record says suspended. A handoff, even one that gives the
+// right back, and a removal leave nothing that answers again.
+func TestEveryLostRightToSteerSuspendsTheChoice(t *testing.T) {
+	e := newScopedTestEnv(t, nil)
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	lib := &domain.Workspace{Name: "lib", BaseBranch: "main"}
+	must(e.db.CreateWorkspace(ctx, lib))
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	grant := func(ws domain.WorkspaceID) func() error {
+		return func() error { return e.db.GrantWorkspace(ctx, ws, bob.ID, e.member.ID) }
+	}
+	revoke := func(ws domain.WorkspaceID) func() error {
+		return func() error { return e.db.RevokeWorkspaceGrant(ctx, ws, bob.ID, e.member.ID) }
+	}
+	role := func(r domain.Role) func() error {
+		return func() error { _, err := e.db.SetMemberRole(ctx, bob.ID, r, e.member.ID); return err }
+	}
+	must(grant(e.ws.ID)())
+	must(grant(lib.ID)())
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "t", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning,
+		Extras: []domain.RunRepo{{WorkspaceID: lib.ID, Name: "lib", Path: "/repos/lib", BaseBranch: "main"}}}
+	must(e.db.CreateRun(ctx, run))
+	choose := func() {
+		t.Helper()
+		must(e.db.SetRunAutoAllow(ctx, store.AutoAllowRow{RunID: run.ID, On: true, SetBy: bob.ID, SetAt: time.Now(),
+			Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}))
+	}
+	shown := func() (*protocol.AutoAllow, string) {
+		t.Helper()
+		raw, perr := callJSON(t, e, e.member.ID, protocol.MethodRunGet, protocol.RunIDParams{RunID: string(run.ID)})
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		var got protocol.RunResult
+		must(json.Unmarshal(raw, &got))
+		if raw, perr = callJSON(t, e, e.member.ID, protocol.MethodRunList, protocol.RunListParams{WorkspaceID: string(e.ws.ID)}); perr != nil {
+			t.Fatal(perr)
+		}
+		var list protocol.RunListResult
+		must(json.Unmarshal(raw, &list))
+		i := slices.IndexFunc(list.Runs, func(r protocol.Run) bool { return r.ID == string(run.ID) })
+		if i < 0 || !reflect.DeepEqual(list.Runs[i].AutoAllow, got.Run.AutoAllow) || list.Runs[i].AutoAllowOff != got.Run.AutoAllowOff {
+			t.Fatalf("run.list does not show what run.get shows: %+v", got.Run.AutoAllow)
+		}
+		return got.Run.AutoAllow, got.Run.AutoAllowOff
+	}
+	choose()
+	for _, c := range []struct {
+		lost          string
+		lose, restore func() error
+	}{
+		{"the session is protected", func() error { return e.db.SetRunProtected(ctx, run.ID, true) }, func() error { return e.db.SetRunProtected(ctx, run.ID, false) }},
+		{"the workspace keeps steering to admins", func() error { return e.db.SetWorkspaceSteerOthers(ctx, e.ws.ID, domain.SteerOthersAdminsOnly) },
+			func() error { return e.db.SetWorkspaceSteerOthers(ctx, e.ws.ID, "") }},
+		{"Bob is a viewer", role(domain.RoleViewer), role(domain.RoleCollaborator)},
+		{"Bob's access to the workspace is revoked", revoke(e.ws.ID), grant(e.ws.ID)},
+		{"Bob's access to an extra repository's workspace is revoked", revoke(lib.ID), grant(lib.ID)},
+	} {
+		if a, _ := shown(); a == nil || a.Suspended || a.SetBy != string(bob.ID) {
+			t.Fatalf("before %s = %+v, want Bob's choice answering", c.lost, a)
+		}
+		must(c.lose())
+		if a, _ := shown(); a == nil || !a.Suspended || a.SetBy != string(bob.ID) || a.From != domain.AutoAllowSession {
+			t.Errorf("while %s = %+v, want Bob's choice suspended", c.lost, a)
+		}
+		must(c.restore())
+	}
+	if a, _ := shown(); a == nil || a.Suspended {
+		t.Fatalf("with every right given back = %+v, want Bob's choice answering", a)
+	}
+
+	must(e.db.SetRunProtected(ctx, run.ID, true))
+	must(e.db.TransferRun(ctx, run.ID, bob.ID))
+	if a, off := shown(); a != nil || off != domain.AutoAllowSession {
+		t.Fatalf("after a handoff to Bob = %+v, %q; want the handoff's off", a, off)
+	}
+	must(e.db.TransferRun(ctx, run.ID, e.member.ID))
+	if a, off := shown(); a != nil || off != domain.AutoAllowSession {
+		t.Fatalf("after a handoff back = %+v, %q; want the handoff's off", a, off)
+	}
+
+	must(e.db.SetRunProtected(ctx, run.ID, false))
+	choose()
+	must(e.db.DeleteMember(ctx, bob.ID, e.member.ID))
+	if a, _ := shown(); a == nil || !a.Suspended || a.SetBy != string(bob.ID) {
+		t.Fatalf("after Bob was removed = %+v, want his choice suspended", a)
 	}
 }
