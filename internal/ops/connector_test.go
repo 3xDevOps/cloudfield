@@ -75,6 +75,10 @@ func (f *fakeServer) acted() fakeCall {
 	return got[0]
 }
 
+func failsWith(err error) func(json.RawMessage) (any, error) {
+	return func(json.RawMessage) (any, error) { return nil, err }
+}
+
 func returns(v any) func(json.RawMessage) (any, error) {
 	return func(json.RawMessage) (any, error) { return v, nil }
 }
@@ -1054,7 +1058,7 @@ func TestConnectorRunActions(t *testing.T) {
 		{"aether_pause_session", map[string]any{"run_id": "run-1"}, protocol.MethodRunPause, ScopeWrite},
 		{"aether_resume_session", map[string]any{"run_id": "run-1"}, protocol.MethodRunResume, ScopeWrite},
 		{"aether_mark_reviewed", map[string]any{"run_id": "run-1", "action": "complete"}, protocol.MethodRunReview, ScopeWrite},
-		{"aether_stop_session", map[string]any{"run_id": "run-1"}, protocol.MethodRunKill, ScopeControl},
+		{"aether_stop_session", map[string]any{"run_id": "run-1", "acknowledge": true}, protocol.MethodRunKill, ScopeControl},
 		{"aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "merged"}, protocol.MethodRunClose, ScopeControl},
 	} {
 		f.calls = nil
@@ -1105,7 +1109,7 @@ func TestConnectorCloseNeedsAcknowledgment(t *testing.T) {
 		text, _, failed := try(t, cs, c.name, c.args)
 		doing, do := "closing", "close"
 		if c.method == protocol.MethodRunKill {
-			doing, do = "killing", "kill it"
+			doing, do = fmt.Sprintf(killLoses, "run-1")+"; killing", "kill it"
 		}
 		want := doing + " session run-1 has warnings (pull_request), listed under untrusted.warnings; show them to the user, then retry with acknowledge true to " + do + " anyway\n" +
 			`{"untrusted":{"warnings":[{"kind":"pull_request","detail":"Pull request acme/api#7 is open, not merged","url":"https://github.com/acme/api/pull/7"}]}}`
@@ -1122,6 +1126,59 @@ func TestConnectorCloseNeedsAcknowledgment(t *testing.T) {
 		if got := f.acted(); got.method != c.method {
 			t.Errorf("%s with acknowledge called %+v, want %s", c.name, got, c.method)
 		}
+	}
+}
+
+// An assistant meant to park a session and called a plain stop, which kills
+// it. A plain stop is refused first, also for a session with no close
+// warning, with what it loses; nothing is called until it is acknowledged.
+func TestPlainStopSaysWhatItLosesFirst(t *testing.T) {
+	f := newFake(t)
+	f.answers[protocol.MethodRunKill] = returns(struct{}{})
+	f.answers[protocol.MethodRunClose] = returns(struct{}{})
+	cs := connectorSession(t, f, ScopeControl)
+	text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1"})
+	if want := fmt.Sprintf(killLoses, "run-1") + "; tell the user, and retry with acknowledge true only if they want it killed, not parked"; !failed || text != want {
+		t.Fatalf("a plain stop of a session with no warnings = %q, want the refusal %q", text, want)
+	}
+	for _, fact := range []string{"ends abandoned", "loses its sandbox", "neither can be relaunched", "a finished one loses the sandbox it kept", "A close of a live Standard or Enhanced session, with outcome merged or abandoned, can keep its sandbox", "aether_pause_session freezes an awake live session and frees no memory"} {
+		if !strings.Contains(text, fact) {
+			t.Fatalf("the refusal %q does not say %q", text, fact)
+		}
+	}
+	for _, call := range f.calls {
+		if call.scope != ScopeRead {
+			t.Fatalf("a plain stop without acknowledge made %+v", call)
+		}
+	}
+	// A failed read of the warnings is no reason to leave the loss unsaid.
+	check := f.answers[protocol.MethodRunCloseCheck]
+	f.answers[protocol.MethodRunCloseCheck] = failsWith(&protocol.Error{Code: protocol.CodeUnavailable, Message: "store busy"})
+	if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1"}); !failed || !strings.HasPrefix(text, fmt.Sprintf(killLoses, "run-1")) || !strings.Contains(text, "nothing was ended: store busy") {
+		t.Fatalf("a plain stop whose warnings cannot be read = %q, want what it loses and the real error", text)
+	}
+	if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "abandoned"}); !failed || strings.Contains(text, "ends it for good") {
+		t.Fatalf("a close whose warnings cannot be read = %q, want the error alone", text)
+	}
+	// A server that answers for no session leaves the loss unsaid no more than a busy one; a session that is not there fails as it is.
+	f.answers[protocol.MethodRunCloseCheck] = returns(protocol.RunCloseCheckResult{})
+	if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1"}); !failed || !strings.HasPrefix(text, fmt.Sprintf(killLoses, "run-1")) {
+		t.Fatalf("a plain stop whose warnings read answered for no session = %q, want what it loses first", text)
+	}
+	f.answers[protocol.MethodRunCloseCheck] = failsWith(&protocol.Error{Code: protocol.CodeNotFound, Message: "no such session"})
+	if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1"}); !failed || strings.Contains(text, "ends it for good") {
+		t.Fatalf("a plain stop of a session that is not there = %q, want the error alone", text)
+	}
+	f.answers[protocol.MethodRunCloseCheck] = check
+	f.calls = nil
+	run(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "acknowledge": true})
+	if got := f.acted(); got.method != protocol.MethodRunKill {
+		t.Fatalf("a plain stop with acknowledge called %+v, want run.kill", got)
+	}
+	f.calls = nil
+	run(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "abandoned"})
+	if got := f.acted(); got.method != protocol.MethodRunClose {
+		t.Fatalf("a close of a session with no warnings called %+v, want run.close with no question", got)
 	}
 }
 
