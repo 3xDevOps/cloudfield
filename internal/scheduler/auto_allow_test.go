@@ -2,6 +2,8 @@ package scheduler
 
 import (
 	"context"
+	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -431,5 +433,96 @@ func TestARequestEndsAnInheritedChoiceOnTheSessionItReached(t *testing.T) {
 	e.choose(t, own.ID, ada)
 	if !e.answered(own.ID) {
 		t.Fatal("Ada's new choice on the session does not answer")
+	}
+}
+
+// failOnce is a bus whose first publish fails.
+type failOnce struct {
+	events.Bus
+	failed bool
+}
+
+func (b *failOnce) Publish(ctx context.Context, e events.Event) (events.Event, error) {
+	if !b.failed {
+		b.failed = true
+		return events.Event{}, errors.New("event log unavailable")
+	}
+	return b.Bus.Publish(ctx, e)
+}
+
+// The note of a choice that ended is not lost to a failed publish: the next
+// look publishes it, and later looks add no second one.
+func TestTheEndOfAChoiceIsNotedOnceAfterAFailedPublish(t *testing.T) {
+	e := newLostEnv(t)
+	ctx := t.Context()
+	log, err := events.OpenSQLiteLog(filepath.Join(t.TempDir(), "events.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	bus, err := events.NewInProc(ctx, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = bus.Close() })
+	run := e.run(t, "").ID
+	e.choose(t, run, e.bob.ID)
+	if _, err = e.db.SetMemberRole(ctx, e.bob.ID, domain.RoleViewer, e.root.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = AutoAllowNow(ctx, e.db, &failOnce{Bus: bus}, run); err == nil {
+		t.Fatal("a failed note was not reported")
+	}
+	if !e.ended(t, run, e.bob.ID) {
+		t.Fatal("the choice did not end")
+	}
+	for range 2 {
+		if _, err = AutoAllowNow(ctx, e.db, bus, run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	evs, err := log.Read(ctx, events.Filter{Run: run}, 0, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notes := 0
+	for _, ev := range evs {
+		if note, ok := ev.Payload.(events.TimelinePayload); ok && note.Message == "Always allow was turned off: Bob may no longer steer this session" {
+			notes++
+		}
+	}
+	if notes != 1 {
+		t.Fatalf("notes of the end = %d, want 1: %+v", notes, evs)
+	}
+}
+
+// unreadableRun is a store that cannot read one session.
+type unreadableRun struct {
+	store.Store
+	run domain.RunID
+}
+
+func (u unreadableRun) GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error) {
+	if id == u.run {
+		return nil, errors.New("unreadable row")
+	}
+	return u.Store.GetRun(ctx, id)
+}
+
+// A session the sweep cannot judge does not keep it from the ones after it.
+func TestASweepGoesOnPastASessionItCannotJudge(t *testing.T) {
+	e := newLostEnv(t)
+	ctx := t.Context()
+	bad, good := e.run(t, "").ID, e.run(t, "").ID
+	e.choose(t, bad, e.bob.ID)
+	e.choose(t, good, e.bob.ID)
+	if _, err := e.db.SetMemberRole(ctx, e.bob.ID, domain.RoleViewer, e.root.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := EndLostAutoAllow(ctx, unreadableRun{Store: e.db, run: bad}, e.bus); err == nil || !strings.Contains(err.Error(), string(bad)) {
+		t.Fatalf("sweep = %v, want the session it could not judge named", err)
+	}
+	if !e.ended(t, good, e.bob.ID) {
+		t.Fatal("the sweep stopped before the session after the one it could not judge")
 	}
 }

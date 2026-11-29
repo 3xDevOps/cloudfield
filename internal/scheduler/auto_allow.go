@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
@@ -91,16 +92,28 @@ func (s *Scheduler) autoAllowedFor(ctx context.Context, run domain.RunID, contro
 	return choice, nil
 }
 
-// AutoAllowNow is the choice that covers run now. An on choice whose
-// chooser may not steer run is ended first, for good: run's own row turns
-// off naming the chooser, with a note on its timeline, and only a person
-// choosing again turns it back on. A request, a read of the session's
-// record and every change that can take the right away all end it here.
+// AutoAllowNow is the choice that covers run now, whatever its mode or
+// status. An on choice whose chooser may not steer run is ended first, for
+// good: run's own row turns off with source steer-lost, naming the chooser,
+// and only a person choosing again turns it back on. A request, a read of
+// the session's record and every change that can take the right away all
+// end it here. The timeline note of such an off is published at each look
+// until it is in the log, under an id the row fixes, so a failed publish
+// is not lost and a repeated one is no second note. With bus nil, as in
+// aether-server member role, the server's next look publishes it.
 func AutoAllowNow(ctx context.Context, st store.Store, bus events.Bus, run domain.RunID) (store.AutoAllow, error) {
 	for {
 		choice, err := st.RunAutoAllow(ctx, run)
-		if err != nil || !choice.On {
-			return choice, err
+		if err != nil {
+			return store.AutoAllow{}, err
+		}
+		if !choice.On {
+			if choice.From == domain.AutoAllowSession && choice.Source == domain.AutoAllowSourceSteerLost && bus != nil {
+				if err = noteLost(ctx, st, bus, run, choice.AutoAllowRow); err != nil {
+					return store.AutoAllow{}, err
+				}
+			}
+			return choice, nil
 		}
 		err = ChooserMaySteer(ctx, st, choice.SetBy, run)
 		if err == nil {
@@ -109,44 +122,60 @@ func AutoAllowNow(ctx context.Context, st store.Store, bus events.Bus, run domai
 		if !errors.Is(err, store.ErrNotFound) && !errors.Is(err, permissions.ErrDenied) && !errors.Is(err, permissions.ErrNoAccess) {
 			return store.AutoAllow{}, err
 		}
-		at := time.Now()
-		if err = st.EndRunAutoAllow(ctx, run, choice, at); errors.Is(err, store.ErrConflict) {
-			// Someone chose anew since the read: judge that choice.
-			continue
-		} else if err != nil {
+		// Read again: the off just written, or a choice someone made since.
+		if err = st.EndRunAutoAllow(ctx, run, choice, time.Now()); err != nil && !errors.Is(err, store.ErrConflict) {
 			return store.AutoAllow{}, err
 		}
-		r, err := st.GetRun(ctx, run)
-		if err != nil {
-			return store.AutoAllow{}, err
-		}
-		name := string(choice.SetBy)
-		if m, gerr := st.GetMember(ctx, choice.SetBy); gerr == nil {
-			name = m.DisplayName
-		}
-		if _, err := bus.Publish(ctx, events.Event{WorkspaceID: r.WorkspaceID, RunID: run, Payload: events.TimelinePayload{
-			Kind: events.TimelineNote, Message: "Always allow was turned off: " + name + " may no longer steer this session",
-		}}); err != nil {
-			return store.AutoAllow{}, fmt.Errorf("record the end of Always allow on the timeline: %w", err)
-		}
-		return store.AutoAllow{From: domain.AutoAllowSession, AutoAllowRow: store.AutoAllowRow{
-			RunID: run, SetBy: choice.SetBy, SetAt: at, Source: domain.AutoAllowSourceSteerLost}}, nil
 	}
 }
 
-// EndLostAutoAllow ends, on every session an on choice may cover, closed
-// ones included because they can be reopened, a choice whose chooser may no
-// longer steer that session. The server runs it once at start, and each
-// change that can take that right away runs it before it returns.
+// noteLost publishes the timeline note of row, run's off that ended the
+// choice of a member who may no longer steer it.
+func noteLost(ctx context.Context, st store.Store, bus events.Bus, run domain.RunID, row store.AutoAllowRow) error {
+	r, err := st.GetRun(ctx, run)
+	if err != nil {
+		return err
+	}
+	name := string(row.SetBy)
+	if m, gerr := st.GetMember(ctx, row.SetBy); gerr == nil {
+		name = m.DisplayName
+	}
+	_, err = bus.Publish(ctx, events.Event{ID: "auto-allow-lost-" + string(run) + "-" + strconv.FormatInt(row.SetAt.UnixNano(), 10),
+		Time: row.SetAt.UTC(), WorkspaceID: r.WorkspaceID, RunID: run, Payload: events.TimelinePayload{
+			Kind: events.TimelineNote, Message: "Always allow was turned off: " + name + " may no longer steer this session",
+		}})
+	// A conflict is that note already in the log, worded when the member
+	// had another name.
+	if err != nil && !errors.Is(err, events.ErrEventIDConflict) {
+		return fmt.Errorf("record the end of Always allow on the timeline: %w", err)
+	}
+	return nil
+}
+
+// EndLostAutoAllow ends, on every session an on choice may cover, whatever
+// its mode or status, a choice whose chooser may no longer steer that
+// session: a closed session can be reopened and a Standard one switched to
+// Enhanced. A failure on one session does not stop the others.
 func EndLostAutoAllow(ctx context.Context, st store.Store, bus events.Bus) error {
 	runs, err := st.AutoAllowCandidates(ctx)
 	if err != nil {
 		return fmt.Errorf("end the Always allow choices of members who may no longer steer: %w", err)
 	}
+	return EndLostAutoAllowOn(ctx, st, bus, runs)
+}
+
+// EndLostAutoAllowOn is EndLostAutoAllow on runs alone. A turn-on judges
+// the sessions it covers with it at once, so one its chooser may not steer
+// is not left to be armed by a right given back later.
+func EndLostAutoAllowOn(ctx context.Context, st store.Store, bus events.Bus, runs []domain.RunID) error {
+	var errs []error
 	for _, run := range runs {
 		if _, err := AutoAllowNow(ctx, st, bus, run); err != nil && !errors.Is(err, store.ErrNotFound) {
-			return fmt.Errorf("end Always allow on session %s if its member may no longer steer it: %w", run, err)
+			errs = append(errs, fmt.Errorf("session %s: %w", run, err))
 		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("end Always allow where its member may no longer steer the session: %w", err)
 	}
 	return nil
 }

@@ -797,3 +797,206 @@ func TestLosingTheRightToSteerOneSessionEndsTheSettingThereAlone(t *testing.T) {
 		t.Fatalf("Alice's new choice does not answer: %+v", a)
 	}
 }
+
+// A session switched to Standard is judged like any other: a choice whose
+// member lost the right to steer it while it was Standard, by a protection
+// its owner lifted again or a role given back, is ended, and the session
+// switched back to Enhanced asks.
+func TestAStandardSessionsChoiceEndsWhenItsMemberMayNotSteer(t *testing.T) {
+	e := newSteerEnv(t)
+	ctx := t.Context()
+	ada, bob := e.member.ID, e.bob.ID
+	mode := func(run domain.RunID, m domain.LaunchMode) {
+		t.Helper()
+		if err := e.db.SetRunMode(ctx, run, m, m == domain.LaunchACP); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call := func(by domain.MemberID, method string, params any) {
+		t.Helper()
+		if _, perr := callJSON(t, e.testEnv, by, method, params); perr != nil {
+			t.Fatalf("%s: %v", method, perr)
+		}
+	}
+	lost := func(run domain.RunID, when string) {
+		t.Helper()
+		if a := autoAllowOf(t, e.testEnv, run); a.On || a.Source != domain.AutoAllowSourceSteerLost || a.SetBy != bob {
+			t.Fatalf("%s, before any read: %+v", when, a)
+		}
+		e.ended(t, run, bob, when)
+	}
+
+	run := e.session(t, e.ws.ID, "")
+	call(bob, protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{RunID: string(run), State: protocol.AutoAllowOn, Was: protocol.AutoAllowInherit})
+	mode(run, domain.LaunchTUI)
+	call(ada, protocol.MethodRunProtect, protocol.RunProtectParams{RunID: string(run), Protected: true})
+	call(ada, protocol.MethodRunProtect, protocol.RunProtectParams{RunID: string(run)})
+	mode(run, domain.LaunchACP)
+	lost(run, "protected and unprotected while Standard, then switched back")
+
+	call(bob, protocol.MethodPermissionPromptsSet, protocol.PermissionPromptsSetParams{
+		State: protocol.PermissionPromptsAllow, Was: protocol.PermissionPromptsAsk, Client: protocol.ClientDashboard})
+	own := &domain.Run{WorkspaceID: e.ws.ID, MemberID: bob, HomeMemberID: bob, Task: "t", Harness: "codex", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	if err := e.db.CreateRun(ctx, own); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []domain.Role{domain.RoleViewer, domain.RoleCollaborator} {
+		call(ada, protocol.MethodMemberRole, protocol.MemberRoleParams{MemberID: string(bob), Role: string(r)})
+	}
+	mode(own.ID, domain.LaunchACP)
+	lost(own.ID, "Bob's Standard session under his setting, after his role went and came back, switched to Enhanced")
+}
+
+// Turning a session on again does not erase the end of a choice on a
+// session under it: Bob's choice ended on a child protected from him, and
+// his new choice on the parent leaves the child asking once it is
+// unprotected.
+func TestTurningAParentOnKeepsAChildsEndedChoice(t *testing.T) {
+	e := newSteerEnv(t)
+	ada, bob := e.member.ID, e.bob.ID
+	parent := e.session(t, e.ws.ID, "")
+	child := e.session(t, e.ws.ID, parent)
+	call := func(by domain.MemberID, method string, params any) {
+		t.Helper()
+		if _, perr := callJSON(t, e.testEnv, by, method, params); perr != nil {
+			t.Fatalf("%s: %v", method, perr)
+		}
+	}
+	call(bob, protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{RunID: string(parent), State: protocol.AutoAllowOn, Was: protocol.AutoAllowInherit})
+	call(ada, protocol.MethodRunProtect, protocol.RunProtectParams{RunID: string(child), Protected: true})
+	call(bob, protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{RunID: string(parent), State: protocol.AutoAllowOn, Was: protocol.AutoAllowOn})
+	call(ada, protocol.MethodRunProtect, protocol.RunProtectParams{RunID: string(child)})
+	if a := autoAllowOf(t, e.testEnv, child); a.On || a.From != domain.AutoAllowSession || a.Source != domain.AutoAllowSourceSteerLost || a.SetBy != bob {
+		t.Fatalf("the child after Bob turned its parent on again and it was unprotected, before any read: %+v", a)
+	}
+}
+
+// Only a turn-on of the session removes the off that ended a lost choice:
+// an off sent on it changes nothing, inherit is refused, and so the owner
+// turning their own setting on later does not cover it.
+func TestOnlyATurnOnRemovesAnEndedChoice(t *testing.T) {
+	e := newSteerEnv(t)
+	ctx := t.Context()
+	bob := e.bob.ID
+	_, alice := addMember(t, e.testEnv, "Alice", domain.RoleCollaborator, false)
+	for _, ws := range []domain.WorkspaceID{e.ws.ID, e.lib.ID} {
+		if err := e.db.GrantWorkspace(ctx, ws, alice.ID, e.member.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call := func(by domain.MemberID, method string, params any) *protocol.Error {
+		t.Helper()
+		_, perr := callJSON(t, e.testEnv, by, method, params)
+		return perr
+	}
+	must := func(perr *protocol.Error) {
+		t.Helper()
+		if perr != nil {
+			t.Fatal(perr)
+		}
+	}
+	session := func() domain.RunID {
+		r := &domain.Run{WorkspaceID: e.ws.ID, MemberID: alice.ID, HomeMemberID: alice.ID, Task: "t", Harness: "codex",
+			Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+		if err := e.db.CreateRun(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		must(call(bob, protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{RunID: string(r.ID), State: protocol.AutoAllowOn, Was: protocol.AutoAllowInherit}))
+		must(call(alice.ID, protocol.MethodRunProtect, protocol.RunProtectParams{RunID: string(r.ID), Protected: true}))
+		must(call(alice.ID, protocol.MethodRunProtect, protocol.RunProtectParams{RunID: string(r.ID)}))
+		return r.ID
+	}
+	offed, inherited := session(), session()
+	must(call(alice.ID, protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{RunID: string(offed), State: protocol.AutoAllowOff, Was: protocol.AutoAllowOff}))
+	perr := call(alice.ID, protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{RunID: string(inherited), State: protocol.AutoAllowInherit, Was: protocol.AutoAllowOff})
+	if perr == nil || perr.Code != protocol.CodeInvalidState || !strings.Contains(perr.Message, "turn Always allow on for it, or leave it asking") {
+		t.Fatalf("inherit on a session whose choice ended = %v", perr)
+	}
+	must(call(alice.ID, protocol.MethodPermissionPromptsSet, protocol.PermissionPromptsSetParams{
+		State: protocol.PermissionPromptsAllow, Was: protocol.PermissionPromptsAsk, Client: protocol.ClientDashboard}))
+	for _, run := range []domain.RunID{offed, inherited} {
+		if a := autoAllowOf(t, e.testEnv, run); a.On || a.Source != domain.AutoAllowSourceSteerLost || a.SetBy != bob {
+			t.Fatalf("after Alice turned her setting on: %+v", a)
+		}
+	}
+}
+
+// A turn-on judges at once every session it covers: one its chooser may
+// not steer then ends there, so a right given back later arms nothing.
+// Alice turns her setting on while she cannot reach lib, which her closed
+// session checks out; Bob turns a parent on while its child is protected
+// from him.
+func TestATurnOnEndsItAtOnceWhereItsChooserMayNotSteer(t *testing.T) {
+	e := newSteerEnv(t)
+	ctx := t.Context()
+	ada, bob := e.member.ID, e.bob.ID
+	_, alice := addMember(t, e.testEnv, "Alice", domain.RoleCollaborator, false)
+	for _, ws := range []domain.WorkspaceID{e.ws.ID, e.lib.ID} {
+		if err := e.db.GrantWorkspace(ctx, ws, alice.ID, ada); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call := func(by domain.MemberID, method string, params any) {
+		t.Helper()
+		if _, perr := callJSON(t, e.testEnv, by, method, params); perr != nil {
+			t.Fatalf("%s: %v", method, perr)
+		}
+	}
+	ended := func(run domain.RunID, by domain.MemberID, when string) {
+		t.Helper()
+		if a := autoAllowOf(t, e.testEnv, run); a.On || a.From != domain.AutoAllowSession || a.Source != domain.AutoAllowSourceSteerLost || a.SetBy != by {
+			t.Fatalf("%s, before any read: %+v", when, a)
+		}
+	}
+
+	closed := &domain.Run{WorkspaceID: e.ws.ID, MemberID: alice.ID, HomeMemberID: alice.ID, Task: "t", Harness: "codex",
+		Mode: domain.LaunchACP, ACP: true, Status: domain.RunInterrupted,
+		Extras: []domain.RunRepo{{WorkspaceID: e.lib.ID, Name: "lib", Path: "/repos/lib", BaseBranch: "main"}}}
+	if err := e.db.CreateRun(ctx, closed); err != nil {
+		t.Fatal(err)
+	}
+	call(ada, protocol.MethodWorkspaceAccessRevoke, protocol.WorkspaceAccessRevokeParams{WorkspaceID: string(e.lib.ID), MemberID: string(alice.ID)})
+	call(alice.ID, protocol.MethodPermissionPromptsSet, protocol.PermissionPromptsSetParams{
+		State: protocol.PermissionPromptsAllow, Was: protocol.PermissionPromptsAsk, Client: protocol.ClientDashboard})
+	call(ada, protocol.MethodWorkspaceAccessGrant, protocol.WorkspaceAccessGrantParams{WorkspaceID: string(e.lib.ID), MemberIDs: []string{string(alice.ID)}})
+	if _, err := e.db.UpdateRunStatus(ctx, closed.ID, domain.RunRunning, "", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	ended(closed.ID, alice.ID, "Alice's closed session, regranted and reopened after she turned her setting on without lib")
+
+	parent := e.session(t, e.ws.ID, "")
+	child := e.session(t, e.ws.ID, parent)
+	call(ada, protocol.MethodRunProtect, protocol.RunProtectParams{RunID: string(child), Protected: true})
+	call(bob, protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{RunID: string(parent), State: protocol.AutoAllowOn, Was: protocol.AutoAllowInherit})
+	call(ada, protocol.MethodRunProtect, protocol.RunProtectParams{RunID: string(child)})
+	ended(child, bob, "a child protected from Bob when he turned its parent on, then unprotected")
+}
+
+// An answer with always for all my sessions on the card of a session whose
+// choice ended turns that session on too: its owner chose there, and may
+// answer it.
+func TestAnAlwaysMemberAnswerTurnsOnTheSessionWhoseChoiceEnded(t *testing.T) {
+	e, run := newACPEnv(t)
+	e.runs.acpStream = scheduler.ACPStream{Items: make(chan acphost.Item)}
+	pendingPermission(e, run.ID)
+	ctx := t.Context()
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	if err := e.db.SetRunAutoAllow(ctx, store.AutoAllowRow{RunID: run.ID, On: true, SetBy: bob.ID, SetAt: time.Now(),
+		Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.EndRunAutoAllow(ctx, run.ID, autoAllowOf(t, e, run.ID), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	always, err := json.Marshal(protocol.RunInputRespondParams{RunID: string(run.ID), RequestID: "r1", OptionID: "allow",
+		Always: protocol.AlwaysMember, Client: protocol.ClientDashboard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := e.srv.Local(e.member.ID).Call(ctx, protocol.MethodRunInputRespond, always); perr != nil {
+		t.Fatal(perr)
+	}
+	if a := autoAllowOf(t, e, run.ID); !a.On || a.From != domain.AutoAllowMember || a.SetBy != e.member.ID {
+		t.Fatalf("after the owner answered with always for all their sessions on its card: %+v", a)
+	}
+}

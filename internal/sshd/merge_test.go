@@ -386,7 +386,9 @@ func TestMergeRefusals(t *testing.T) {
 }
 
 // A merge ends the Always allow choices of the member it absorbs, who may
-// steer nothing after it, before member.merge.accept returns.
+// steer nothing after it, before member.merge.accept returns. The absorbed
+// member's own setting ends on the sessions it covered too, so they do not
+// answer under the survivor's setting once they are the survivor's.
 func TestMergeEndsTheAbsorbedMembersAlwaysAllowChoices(t *testing.T) {
 	t.Parallel()
 	e, whois := mergeEnv(t, nil)
@@ -404,12 +406,25 @@ func TestMergeEndsTheAbsorbedMembersAlwaysAllowChoices(t *testing.T) {
 		Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}); err != nil {
 		t.Fatal(err)
 	}
+	own := &domain.Run{WorkspaceID: e.ws.ID, MemberID: tina.ID, HomeMemberID: tina.ID, Task: "t", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunInterrupted}
+	if err := e.store.CreateRun(ctx, own); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []domain.MemberID{tina.ID, e.member.ID} {
+		if err := e.store.SetMemberAutoAllow(ctx, store.AutoAllowRow{SetBy: m, On: true, SetAt: time.Now(),
+			Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientDashboard}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	proposal := mustPropose(t, tc, mergeStart(t, admin), string(e.member.ID))
 	if _, err := mergeAccept(admin, proposal, true); err != nil {
 		t.Fatalf("member.merge.accept: %v", err)
 	}
 	if a, err := e.store.RunAutoAllow(ctx, run.ID); err != nil || a.On || a.From != domain.AutoAllowSession || a.SetBy != tina.ID || a.Source != domain.AutoAllowSourceSteerLost {
 		t.Fatalf("after Tina was merged into %s, before any read: %+v, %v", e.member.ID, a, err)
+	}
+	if a, err := e.store.RunAutoAllow(ctx, own.ID); err != nil || a.On || a.From != domain.AutoAllowSession || a.SetBy != tina.ID || a.Source != domain.AutoAllowSourceSteerLost {
+		t.Fatalf("Tina's own session her setting covered, now %s's whose setting is on: %+v, %v", e.member.ID, a, err)
 	}
 }
 

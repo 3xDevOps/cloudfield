@@ -760,7 +760,8 @@ checks the feature before it sends either.
 Which choice covers a session is resolved when a request arrives: the
 nearest choice from the session up its attached parents, else the setting of
 the member who launched and owns it. `run.auto_allow.set` on a session
-removes the choices of the sessions under it. A handoff sets the session to
+removes the choices of the sessions under it, except the `off` that ended a
+choice there because its member may no longer steer it (below). A handoff sets the session to
 `off`, and the subsessions it leaves with the old owner too. Closing a
 session removes an `on` choice, so a reopened one asks unless a parent's
 choice or its owner's setting covers it; an `off` stays. The request is answered only while the member who made the choice may
@@ -769,15 +770,18 @@ as before, and so does one decided while its choice or that right changed.
 Another member holding control only makes requests wait. A member who may no
 longer steer the session (a lower role, a revoked grant, a new workspace
 owner, `steer_others`, protection, removal or a merge) loses the choice
-there for good: at the next request, at the next read of the session,
-before the call that took the right returns, and when the server starts, on
-closed sessions too, the server sets the session's own `off` and notes
-"Always allow was turned off: <member> may no longer steer this session" on
-its timeline. The right coming back does not turn it on again; only
-`run.auto_allow.set` with `was: "off"` or an answer with `always`, from
-someone who may answer the session's requests, does. A right taken and given
-back while the server is down, such as with `aether-server member role`, is
-not seen: a host operator with shell access is outside this rule.
+there for good, in any mode and on closed sessions too: at the next request,
+at the next read of the session while it runs, before the call that took the
+right returns (`aether-server member role` included), right after a turn-on
+for every session it covers, and when the server starts. The server sets the
+session's own `off` and notes "Always allow was turned off: <member> may no
+longer steer this session" on its timeline, at the session's next request or
+read when `aether-server member role` ended it. The right coming back does
+not turn it on again; only `run.auto_allow.set` with `was: "off"` or an
+answer with `always`, from someone who may answer the session's requests,
+does; `"always":"member"` on that session's card turns it on there too,
+following the setting. A right taken and given back by editing the database
+directly is not seen: a host operator with shell access is outside this rule.
 After a server restart reattaches a session, its agent sends again what it
 has no answer to: a request waits when its id is one the session's history
 holds from its last turn, or from any earlier request a person answered or
@@ -790,8 +794,9 @@ member may still steer the session:
 `cli` or `connector`. `auto_allow_off` is `session` or `parent` while that
 session's own `off` keeps this one asking. `auto_allow_lost_by` is the
 member whose choice ended because they may no longer steer the session,
-while that `off` is the session's own; a new choice or `inherit` removes
-it. `launched_by` is the member who
+while that `off` is the session's own. Only turning the session on removes
+it: an `off` sent on it changes nothing, and `inherit` is `-32002`.
+`launched_by` is the member who
 launched it, empty on a
 session from before launchers were recorded, which no member setting covers.
 `launch.defaults.get` returns the caller's setting as `permission_prompts`.
