@@ -387,17 +387,22 @@ must carry the turn from before the sleep. An agent gets
 Three more tests hold the wake and message promises on real Claude Code
 (`internal/server/wake_promises_integration_test.go`,
 `claude_background_integration_test.go`). In
-`TestIntegrationWaitWakesASleeper` two sessions report `waiting --until` a
-pull request's checks and its merge, read from a stand-in pull request
-source, and fall asleep; when each condition resolves its session must be
-started and prompted once, with one inbox message naming the outcome.
+`TestIntegrationWaitWakesASleeper` two sessions report `waiting --until`, one
+a pull request's checks and one another's merge, read from a stand-in pull
+request source, and fall asleep. When the first condition resolves its
+session must be started and the model must receive the inbox prompt, once,
+with one inbox message naming the outcome, while the other session stays
+asleep until its own resolves. The count is taken after the server's next
+30 second wake retry has passed.
 `TestIntegrationRefusedWakeIsKept` resolves the condition while the runtime
 reports no available memory: the wake is refused with `scheduler:
 insufficient host memory headroom`, the session stays asleep, and once
 memory is back the server wakes it once without being asked.
 `TestIntegrationClaudeQueuedMessage` ends a turn with a shell command, then
-a subagent, running in the background, and requires a plain message to reach
-the model while that work runs and after it ended.
+a subagent, running in the background until a file exists. Only the turn of
+a plain message sent then creates the file, so the model must take that
+message while the work runs; a second message must reach it after Claude
+Code's own turn reporting back on the work.
 
 Sessions reach the mock the way they reach a [model
 gateway](harnesses.md#per-agent-setup): `ANTHROPIC_BASE_URL` for Claude Code,

@@ -5,15 +5,13 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"net/http"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/github"
@@ -27,37 +25,46 @@ import (
 // inboxPrompt is in every prompt that tells an agent it has mail.
 const inboxPrompt = "unacknowledged inbox item"
 
-// stagedPR is a pull request source whose pull requests have one running
-// check until pass, and are open until merge.
+// wakeSweep is longer than the 30 seconds between the server's own retries
+// of a wake a session is owed.
+const wakeSweep = 40 * time.Second
+
+// wakeLimit covers a pull request read a minute away, the retry of a wake
+// 30 seconds away and the three minutes a wake may take.
+const wakeLimit = 6 * time.Minute
+
+// stagedPR is a pull request source whose pull requests, named
+// "<owner>/<repo>#<n>", have one running check until pass, and are open
+// until merge.
 type stagedPR struct {
 	pullRequest
 	mu             sync.Mutex
-	passed, merged map[int]bool
+	passed, merged map[string]bool
 }
 
-func (p *stagedPR) pass(n int)  { p.set(&p.passed, n) }
-func (p *stagedPR) merge(n int) { p.set(&p.merged, n) }
+func (p *stagedPR) pass(pr string)  { p.set(&p.passed, pr) }
+func (p *stagedPR) merge(pr string) { p.set(&p.merged, pr) }
 
-func (p *stagedPR) set(m *map[int]bool, n int) {
+func (p *stagedPR) set(m *map[string]bool, pr string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if *m == nil {
-		*m = map[int]bool{}
+		*m = map[string]bool{}
 	}
-	(*m)[n] = true
+	(*m)[pr] = true
 }
 
 func (p *stagedPR) Snapshot(_ context.Context, _ domain.MemberID, repo string, number int, _, _ bool) (github.Snapshot, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	at := time.Now()
+	pr, at := fmt.Sprintf("%s#%d", repo, number), time.Now()
 	run := github.CheckRun{ID: 1, Name: "test", Status: "in_progress", SuiteID: 9, App: "GitHub Actions"}
-	if p.passed[number] {
+	if p.passed[pr] {
 		run.Status, run.Conclusion, run.CompletedAt = "completed", "success", &at
 	}
 	snap := github.Snapshot{Repo: repo, Number: number, State: "open", HeadSHA: "1111111111111111111111111111111111111111",
-		URL: "https://github.com/acme/app/pull/7", CheckRuns: []github.CheckRun{run}}
-	if p.merged[number] {
+		URL: fmt.Sprintf("https://github.com/%s/pull/%d", repo, number), CheckRuns: []github.CheckRun{run}}
+	if p.merged[pr] {
 		snap.State, snap.MergedAt, snap.ClosedAt = "closed", &at, &at
 	}
 	return snap, nil
@@ -100,10 +107,12 @@ func (r *realAgents) sleeper(ctx context.Context, t *testing.T, marker, spec str
 	r.model.script(marker, step{command: coordtransport.CLIPath + " report --outcome waiting --for ci --until '" + spec + "' --summary '" + marker + "'"})
 	r.launch(t, a, tagged(marker)+" do the scripted step.")
 	s := &sleeper{realAgentRun: a, t: t, spec: spec}
-	s.until(ctx, 3*time.Minute, "the session asleep with its condition pending", func(run protocol.Run) bool {
-		return run.AsleepSince != nil && len(run.WaitConditions) == 1 && run.WaitConditions[0].State == protocol.WaitPending
-	})
+	s.until(ctx, 3*time.Minute, "the session asleep with its condition pending", s.asleepPending)
 	return s
+}
+
+func (s *sleeper) asleepPending(run protocol.Run) bool {
+	return run.AsleepSince != nil && len(run.WaitConditions) == 1 && run.WaitConditions[0].State == protocol.WaitPending
 }
 
 func (s *sleeper) until(ctx context.Context, limit time.Duration, what string, ok func(protocol.Run) bool) protocol.Run {
@@ -126,16 +135,23 @@ func (s *sleeper) prompts() int {
 	return countPrompts(s.t, s.srv.srv, domain.RunID(s.run.ID), inboxPrompt)
 }
 
-// woken checks the session after its wake: prompted once, with the one
-// inbox message saying what resolved.
+// woken waits for the wake to reach the model in the session's own
+// conversation, lets the server's next retry pass with the wake's mail still
+// unread, and then requires one prompt, an awake session and the one inbox
+// message saying what resolved.
 func (s *sleeper) woken(ctx context.Context, outcome string) {
 	s.t.Helper()
+	s.waitFor(ctx, s.t, "the model's request carrying the wake", func() bool { return s.model.saw(tagged(s.marker), inboxPrompt) })
 	run := domain.RunID(s.run.ID)
+	time.Sleep(wakeSweep)
 	quiesce(ctx, s.t, s.srv.srv, run)
 	if n := s.prompts(); n != 1 {
 		s.t.Errorf("%s was prompted for its inbox %d times, want once\nsession items:\n%s", s.marker, n, s.items(s.t, 30))
 	}
 	r := s.get(s.t)
+	if r.WakeError != "" {
+		s.t.Errorf("%s after its wake: wake_error %q", s.marker, r.WakeError)
+	}
 	if w := r.WaitConditions; len(w) != 1 || w[0].State != protocol.WaitResolved || w[0].DeliveredAt == "" {
 		s.t.Errorf("%s wait_conditions = %+v, want resolved and delivered", s.marker, w)
 	}
@@ -160,11 +176,12 @@ func seen(r protocol.Run) string {
 func sleepy(cfg *Config) { cfg.PollInterval, cfg.RunSleepAfter = time.Second, 5*time.Second }
 
 // A Claude Code session reports waiting --until a pull request's checks,
-// another until a pull request merges, and both fall asleep. When each
-// condition resolves the server starts the session's container again and
-// prompts it once, and its inbox says what resolved.
+// another until another pull request merges, and both fall asleep. When the
+// first condition resolves the server starts that session's container again
+// and prompts it once, with an inbox message saying what resolved, and
+// leaves the other asleep; the second follows when its own resolves.
 func TestIntegrationWaitWakesASleeper(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 14*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 	defer cancel()
 	pr := &stagedPR{}
 	r := startRealAgentsWith(ctx, t, sleepy, pr.use)
@@ -172,20 +189,26 @@ func TestIntegrationWaitWakesASleeper(t *testing.T) {
 	onMerge := r.sleeper(ctx, t, "sleeper-merged", "pr:acme/app#8:merged")
 
 	resolved := time.Now()
-	pr.pass(7)
-	pr.merge(8)
-	for s, outcome := range map[*sleeper]string{onChecks: "passed", onMerge: "merged"} {
-		s.until(ctx, 4*time.Minute, "the wake's prompt", func(protocol.Run) bool { return s.prompts() > 0 })
-		t.Logf("%s was prompted within %s of its condition resolving", s.marker, time.Since(resolved).Round(time.Second))
-		s.woken(ctx, outcome)
+	pr.pass("acme/app#7")
+	onChecks.until(ctx, wakeLimit, "the wake's prompt", func(protocol.Run) bool { return onChecks.prompts() > 0 })
+	t.Logf("%s was prompted within %s of its condition resolving", onChecks.marker, time.Since(resolved).Round(time.Second))
+	onChecks.woken(ctx, "passed")
+	if other := onMerge.get(t); !onMerge.asleepPending(other) || onMerge.prompts() != 0 {
+		t.Fatalf("the other session was prompted %d times, want it asleep and waiting; a person sees: %s", onMerge.prompts(), seen(other))
 	}
+
+	resolved = time.Now()
+	pr.merge("acme/app#8")
+	onMerge.until(ctx, wakeLimit, "the wake's prompt", func(protocol.Run) bool { return onMerge.prompts() > 0 })
+	t.Logf("%s was prompted within %s of its condition resolving", onMerge.marker, time.Since(resolved).Round(time.Second))
+	onMerge.woken(ctx, "merged")
 }
 
 // The same wait resolves while the host has no memory to start the sleeping
 // session's container, so the wake is refused. Once memory is back the
 // session is woken, once, without anyone asking.
 func TestIntegrationRefusedWakeIsKept(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 14*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
 	pr, rt := &stagedPR{}, &pressedDocker{}
 	r := startRealAgentsWith(ctx, t, func(cfg *Config) {
@@ -196,100 +219,22 @@ func TestIntegrationRefusedWakeIsKept(t *testing.T) {
 	s := r.sleeper(ctx, t, "sleeper-refused", "pr:acme/app#7:checks")
 
 	rt.short.Store(true)
-	pr.pass(7)
-	refused := s.until(ctx, 4*time.Minute, "the refused wake", func(run protocol.Run) bool { return run.WakeError != "" })
+	pr.pass("acme/app#7")
+	refused := s.until(ctx, wakeLimit, "the refused wake", func(run protocol.Run) bool { return run.WakeError != "" })
 	if !strings.Contains(refused.WakeError, scheduler.ErrMemoryPressure.Error()) || refused.AsleepSince == nil {
 		t.Fatalf("want the session asleep and its wake refused for memory; a person sees: %s", seen(refused))
 	}
 	t.Logf("when the wake is first refused a person sees: %s", seen(refused))
 
-	// Longer than the 30 seconds between the server's own retries.
-	time.Sleep(45 * time.Second)
+	time.Sleep(wakeSweep)
 	still := s.get(t)
-	if still.AsleepSince == nil || s.prompts() != 0 {
+	if still.AsleepSince == nil || *still.AsleepSince != *refused.AsleepSince || s.prompts() != 0 {
 		t.Fatalf("with no memory the session was prompted %d times, want it asleep and unprompted; a person sees: %s", s.prompts(), seen(still))
 	}
-	t.Logf("45s into the refusal a person sees: %s", seen(still))
 
 	room := time.Now()
 	rt.short.Store(false)
-	s.until(ctx, 3*time.Minute, "the wake's prompt once memory is back", func(protocol.Run) bool { return s.prompts() > 0 })
+	s.until(ctx, wakeLimit, "the wake's prompt once memory is back", func(protocol.Run) bool { return s.prompts() > 0 })
 	t.Logf("the session was prompted %s after memory came back", time.Since(room).Round(time.Second))
 	s.woken(ctx, "passed")
-}
-
-// A plain message to a session whose turn ended with background work still
-// running starts a turn: nothing the stand-in agent left running holds it
-// back.
-func TestIntegrationMessageAfterTurnEnd(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	defer cancel()
-	s := startEnhancedServerWith(ctx, t, func(cfg *Config) {
-		// Claude Code's profile, for its background tasks.
-		cfg.Harnesses["claude"] = cfg.Harnesses["fake"]
-	}, nil)
-	defer s.stop(t)
-	ada, err := s.srv.Store().GetMemberByTailnetLogin(ctx, "ada@example.com")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	for _, leftRunning := range []string{acpmock.PromptHold, acpmock.PromptDevServer, acpmock.PromptBackgroundAgents} {
-		run := launchEnhanced(t, s, "claude", leftRunning)
-		waitTurns(ctx, t, s.srv, run, 1)
-		inject, _ := json.Marshal(protocol.RunInjectParams{RunID: string(run), Message: "say pong", IdempotencyKey: "pong-1"})
-		var posted protocol.RunRoomPostResult
-		if status := postJSON(t, s.web+"/api/v1/run.inject", string(inject), &posted); status != http.StatusOK {
-			t.Fatalf("%q: run.inject status %d %+v", leftRunning, status, posted)
-		}
-		t.Logf("%q: the message's receipt is %q, outcome %q", leftRunning, posted.Receipt, posted.Outcome)
-		deadline := time.Now().Add(time.Minute)
-		for !strings.Contains(assistantText(history(t, s.srv, run)), "pong") {
-			if time.Now().After(deadline) {
-				t.Errorf("%q: the message was not answered within a minute; the session's last items: %s", leftRunning, lastItems(t, s.srv, run, 6))
-				break
-			}
-			time.Sleep(250 * time.Millisecond)
-		}
-		if err := s.srv.sched.Kill(ctx, run, ada.ID); err != nil {
-			t.Fatalf("kill %s: %v", run, err)
-		}
-		waitDestroyed(ctx, t, s.srv, run)
-	}
-}
-
-func launchEnhanced(t *testing.T, s *enhancedServer, harness, task string) domain.RunID {
-	t.Helper()
-	var raw json.RawMessage
-	params, _ := json.Marshal(protocol.RunLaunchParams{WorkspaceID: string(s.ws.ID), Task: task, Harness: harness, Mode: string(domain.LaunchACP)})
-	if status := postJSON(t, s.web+"/api/v1/run.launch", string(params), &raw); status != http.StatusOK {
-		t.Fatalf("run.launch status %d: %s", status, raw)
-	}
-	var launched protocol.RunResult
-	if err := json.Unmarshal(raw, &launched); err != nil {
-		t.Fatal(err)
-	}
-	return domain.RunID(launched.Run.ID)
-}
-
-func history(t *testing.T, srv *Server, run domain.RunID) []acphost.Item {
-	t.Helper()
-	page, err := srv.sched.ACPHistory(run, 0, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return page.Items
-}
-
-func lastItems(t *testing.T, srv *Server, run domain.RunID, n int) string {
-	t.Helper()
-	items := history(t, srv, run)
-	if len(items) > n {
-		items = items[len(items)-n:]
-	}
-	raw, err := json.Marshal(items)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(raw)
 }

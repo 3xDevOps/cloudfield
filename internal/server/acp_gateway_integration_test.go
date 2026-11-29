@@ -40,13 +40,6 @@ type enhancedServer struct {
 
 func startEnhancedServer(ctx context.Context, t *testing.T) *enhancedServer {
 	t.Helper()
-	return startEnhancedServerWith(ctx, t, nil, nil)
-}
-
-// startEnhancedServerWith lets configure change the server's config, whose
-// Runtime is the real Docker runtime, and prepare the server before it runs.
-func startEnhancedServerWith(ctx context.Context, t *testing.T, configure func(*Config), prepare func(*Server)) *enhancedServer {
-	t.Helper()
 	requireBinary(t, "git")
 	rt, verifyNoLeaks, ok := dockerRuntime(t)
 	if !ok {
@@ -63,7 +56,7 @@ func startEnhancedServerWith(ctx context.Context, t *testing.T, configure func(*
 	whois := &stubWhoIs{}
 	whois.set(sshd.WhoIsIdentity{Login: "ada@example.com", NodeID: "node-ada"}, nil)
 	data := filepath.Join(t.TempDir(), "data")
-	cfg := Config{
+	srv, err := New(ctx, Config{
 		DataDir: data, Addr: "127.0.0.1:0", Runtime: rt,
 		StandardImage: "busybox", RunContainerTTL: -time.Second, WhoIs: whois,
 		ServerBinary: buildServerBinary(t),
@@ -73,16 +66,9 @@ func startEnhancedServerWith(ctx context.Context, t *testing.T, configure func(*
 				ACPArgs: []string{"sh", "-c", "exec /workspace/acp-mock"},
 			},
 		},
-	}
-	if configure != nil {
-		configure(&cfg)
-	}
-	srv, err := New(ctx, cfg)
+	})
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
-	}
-	if prepare != nil {
-		prepare(srv)
 	}
 	runCtx, stopServer := context.WithCancel(ctx)
 	go func() { _ = srv.Run(runCtx) }()
