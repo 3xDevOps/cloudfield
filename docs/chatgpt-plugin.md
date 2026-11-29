@@ -127,11 +127,11 @@ can push branches and open pull requests.
 | `aether_pr_status` | yes | no | no | Reads a session's pull request checks and reviews, which the server fetches from GitHub; open world `yes` is proposed |
 | `aether_launch_session` | no | no | yes | Adds a session, which can be stopped; its agents can push branches and open pull requests |
 | `aether_message_session`, `aether_answer` | no | yes | yes | A sent message or answer cannot be taken back, and the agent acts on it |
-| `aether_pause_session` | no | no | no | Freezes the session's container, which keeps its memory; resume continues it |
+| `aether_pause_session` | no | no | no | Freezes the session, which keeps its memory; resume continues it |
 | `aether_resume_session` | no | no | yes | The agent goes on working and can push |
 | `aether_mark_reviewed` | no | yes | no | `complete` closes the session, which cannot be reopened; `later` puts the review off; `not-yet` withdraws it until the agent reports success again; records state on the server only |
 | `aether_decide_approval` | no | yes | yes | An allowed action, such as a push, cannot be taken back |
-| `aether_stop_session` | no | yes | no | Kills a session (abandoned, sandbox removed) or, with an outcome, closes it and keeps its sandbox; a kill cannot be undone |
+| `aether_stop_session` | no | yes | no | Kills a session, which removes its sandbox, or with an outcome closes it; a kill cannot be undone |
 | `aether_session_lifecycle` | no | no | yes | Every action has an inverse; a relaunched agent goes on working |
 | `aether_switch_session_mode` | no | yes | yes | Discards the turn in progress; the switched agent goes on working |
 | `aether_handoff_session` | no | yes | no | Only the teammate can hand the session back |
@@ -162,8 +162,8 @@ search](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-searc
 
 `TestConnectorToolList` checks the list with every scope granted: at most 40
 tools, and each tool's name, description and compact input schema at most 3500
-bytes, 15000 for all of them together. Today that is 34 tools and 13424 bytes, the largest tool
-`aether_launch_session` at 1780 bytes; the whole `tools/list` JSON is 19385 bytes.
+bytes, 15000 for all of them together. Today that is 34 tools and 13567 bytes, the largest tool
+`aether_launch_session` at 1780 bytes; the whole `tools/list` JSON is 19528 bytes.
 Measure tokens offline with the `o200k_base` tokenizer and update these numbers
 when tools change. Give each
 tool one "Use this when" sentence, describe a property only when its name does

@@ -243,8 +243,8 @@ func TestStopAndPauseSayWhatTheyDo(t *testing.T) {
 		t.Fatal(err)
 	}
 	says := map[string][]string{
-		"aether_stop_session":  {"never to park", "Without outcome it is killed", "abandoned", "sandbox removed", "never reopened", "keeps its sandbox for a relaunch", "aether_pause_session"},
-		"aether_pause_session": {"keeping its memory", "aether_resume_session"},
+		"aether_stop_session":  {"never to park", "Without outcome it is killed", "ends abandoned", "sandbox is removed", "cannot be relaunched", "only a live interactive session then keeps its sandbox"},
+		"aether_pause_session": {"keeps its memory", "after 7 days without activity it is closed", "aether_resume_session"},
 	}
 	for _, tool := range res.Tools {
 		for _, want := range says[tool.Name] {
@@ -1075,7 +1075,11 @@ func TestConnectorCloseNeedsAcknowledgment(t *testing.T) {
 	} {
 		f.calls = nil
 		text, _, failed := try(t, cs, c.name, c.args)
-		want := "closing session run-1 has warnings (pull_request), listed under untrusted.warnings; show them to the user, then retry with acknowledge true to close anyway\n" +
+		doing, do := "closing", "close"
+		if c.method == protocol.MethodRunKill {
+			doing, do = "killing", "kill it"
+		}
+		want := doing + " session run-1 has warnings (pull_request), listed under untrusted.warnings; show them to the user, then retry with acknowledge true to " + do + " anyway\n" +
 			`{"untrusted":{"warnings":[{"kind":"pull_request","detail":"Pull request acme/api#7 is open, not merged","url":"https://github.com/acme/api/pull/7"}]}}`
 		if !failed || text != want {
 			t.Fatalf("%s without acknowledge = %q, want %q", c.name, text, want)
