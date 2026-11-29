@@ -45,15 +45,16 @@ type AutoAllowStore interface {
 	// parents, else the setting of the member who launched and owns every
 	// session from it to the top of its tree.
 	RunAutoAllow(ctx context.Context, run domain.RunID) (AutoAllow, error)
-	// MemberAutoAllow is when member chose it for all their sessions, and
-	// false when they have not.
-	MemberAutoAllow(ctx context.Context, member domain.MemberID) (time.Time, bool, error)
-	// SetMemberAutoAllow turns the member's setting on or off. Turning it
-	// on keeps the time of an earlier choice and removes the off rows of
-	// the sessions the member owns, except a handoff's.
-	SetMemberAutoAllow(ctx context.Context, member domain.MemberID, on bool, client string, at time.Time) error
-	// MemberAutoAllowReach counts the running Enhanced sessions the
-	// member's setting covers, or would if it were on.
+	// MemberAutoAllow is member's own setting, with RunID empty and On
+	// false when they have not chosen it for all their sessions.
+	MemberAutoAllow(ctx context.Context, member domain.MemberID) (AutoAllowRow, error)
+	// SetMemberAutoAllow turns row.SetBy's setting on or off. Turning it on
+	// keeps an earlier choice as it was and removes the off rows that
+	// member set on sessions they own.
+	SetMemberAutoAllow(ctx context.Context, row AutoAllowRow) error
+	// MemberAutoAllowReach counts the running Enhanced sessions turning
+	// the member's setting on covers: the ones they launched and own, less
+	// those a handoff or another member's choice keeps asking.
 	MemberAutoAllowReach(ctx context.Context, member domain.MemberID) (int, error)
 }
 
@@ -156,34 +157,36 @@ func (d *DB) RunAutoAllow(ctx context.Context, run domain.RunID) (AutoAllow, err
 	if !oneOwner {
 		return AutoAllow{}, nil
 	}
-	at, on, err := d.MemberAutoAllow(ctx, owner)
-	if err != nil || !on {
+	setting, err := d.MemberAutoAllow(ctx, owner)
+	if err != nil || !setting.On {
 		return AutoAllow{}, err
 	}
-	return AutoAllow{From: domain.AutoAllowMember, AutoAllowRow: AutoAllowRow{On: true, SetBy: owner, SetAt: at,
-		Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientDashboard}}, nil
+	return AutoAllow{From: domain.AutoAllowMember, AutoAllowRow: setting}, nil
 }
 
-func (d *DB) MemberAutoAllow(ctx context.Context, member domain.MemberID) (time.Time, bool, error) {
+func (d *DB) MemberAutoAllow(ctx context.Context, member domain.MemberID) (AutoAllowRow, error) {
 	var at int64
-	err := d.db.QueryRowContext(ctx, `SELECT set_at FROM member_auto_allow WHERE member_id = ?`, member).Scan(&at)
+	row := AutoAllowRow{SetBy: member, On: true}
+	err := d.db.QueryRowContext(ctx, `SELECT set_at, source, client FROM member_auto_allow WHERE member_id = ?`, member).
+		Scan(&at, &row.Source, &row.Client)
 	if errors.Is(err, sql.ErrNoRows) {
-		return time.Time{}, false, nil
+		return AutoAllowRow{}, nil
 	}
 	if err != nil {
-		return time.Time{}, false, fmt.Errorf("store: member auto allow: %w", err)
+		return AutoAllowRow{}, fmt.Errorf("store: member auto allow: %w", err)
 	}
-	return decodeTime(at), true, nil
+	row.SetAt = decodeTime(at)
+	return row, nil
 }
 
-func (d *DB) SetMemberAutoAllow(ctx context.Context, member domain.MemberID, on bool, client string, at time.Time) error {
-	if !on {
-		if _, err := d.db.ExecContext(ctx, `DELETE FROM member_auto_allow WHERE member_id = ?`, member); err != nil {
+func (d *DB) SetMemberAutoAllow(ctx context.Context, row AutoAllowRow) error {
+	if !row.On {
+		if _, err := d.db.ExecContext(ctx, `DELETE FROM member_auto_allow WHERE member_id = ?`, row.SetBy); err != nil {
 			return fmt.Errorf("store: set member auto allow: %w", err)
 		}
 		return nil
 	}
-	n, err := encodeTime(at)
+	n, err := encodeTime(row.SetAt)
 	if err != nil {
 		return fmt.Errorf("store: set member auto allow: %w", err)
 	}
@@ -193,13 +196,13 @@ func (d *DB) SetMemberAutoAllow(ctx context.Context, member domain.MemberID, on 
 	}
 	defer tx.Rollback() //nolint:errcheck // committed below
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO member_auto_allow (member_id, set_at, client) VALUES (?, ?, ?) ON CONFLICT (member_id) DO NOTHING`,
-		member, n, client); err != nil {
+		`INSERT INTO member_auto_allow (member_id, set_at, source, client) VALUES (?, ?, ?, ?) ON CONFLICT (member_id) DO NOTHING`,
+		row.SetBy, n, row.Source, row.Client); err != nil {
 		return fmt.Errorf("store: set member auto allow: %w", mapConstraint(err, ErrNotFound))
 	}
 	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM run_auto_allow WHERE state = 'off' AND source <> 'handoff'
-		 AND run_id IN (SELECT id FROM runs WHERE member_id = ?)`, member); err != nil {
+		`DELETE FROM run_auto_allow WHERE state = 'off' AND source <> 'handoff' AND set_by = ?1
+		 AND run_id IN (SELECT id FROM runs WHERE member_id = ?1)`, row.SetBy); err != nil {
 		return fmt.Errorf("store: set member auto allow: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -214,8 +217,9 @@ func (d *DB) MemberAutoAllowReach(ctx context.Context, member domain.MemberID) (
 		`SELECT COUNT(*) FROM runs r
 		 WHERE r.member_id = ?1 AND r.home_member_id = ?1 AND r.acp = 1
 			AND r.status IN ('`+string(domain.RunRunning)+`', '`+string(domain.RunNeedsAttention)+`')
-			AND NOT EXISTS (SELECT 1 FROM run_auto_allow a WHERE a.source = 'handoff' AND (a.run_id = r.id OR a.run_id IN (
-				SELECT c.parent_run_id FROM run_children c WHERE c.run_id = r.id AND c.detached = 0)))`, member).Scan(&n)
+			AND NOT EXISTS (SELECT 1 FROM run_auto_allow a WHERE a.state = 'off' AND (a.source = 'handoff' OR a.set_by <> ?1)
+				AND (a.run_id = r.id OR a.run_id IN (
+					SELECT c.parent_run_id FROM run_children c WHERE c.run_id = r.id AND c.detached = 0)))`, member).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("store: member auto allow reach: %w", err)
 	}

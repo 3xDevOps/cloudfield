@@ -74,11 +74,11 @@ func TestRunAutoAllowFollowsTheNearestChoiceThenTheLaunchersSetting(t *testing.T
 		t.Fatalf("turning the parent off left its child on: %+v", a)
 	}
 
-	if err := db.SetMemberAutoAllow(ctx, ada.ID, true, domain.AutoAllowClientDashboard, time.Now()); err != nil {
+	if err := db.SetMemberAutoAllow(ctx, AutoAllowRow{SetBy: ada.ID, On: true, SetAt: time.Now(), Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}); err != nil {
 		t.Fatal(err)
 	}
 	for _, r := range []*domain.Run{parent, child, other} {
-		if a := resolve(r); !a.On || a.From != domain.AutoAllowMember || a.SetBy != ada.ID {
+		if a := resolve(r); !a.On || a.From != domain.AutoAllowMember || a.SetBy != ada.ID || a.Source != domain.AutoAllowSourceCard {
 			t.Fatalf("with the launcher's setting on, %s = %+v", r.ID, a)
 		}
 	}
@@ -101,7 +101,7 @@ func TestRunAutoAllowFollowsTheNearestChoiceThenTheLaunchersSetting(t *testing.T
 	if a := resolve(other); a.On || a.Source != domain.AutoAllowSourceHandoff {
 		t.Fatalf("a session handed to Bob keeps Ada's choice: %+v", a)
 	}
-	if err := db.SetMemberAutoAllow(ctx, bob.ID, true, domain.AutoAllowClientDashboard, time.Now()); err != nil {
+	if err := db.SetMemberAutoAllow(ctx, AutoAllowRow{SetBy: bob.ID, On: true, SetAt: time.Now(), Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientDashboard}); err != nil {
 		t.Fatal(err)
 	}
 	if a := resolve(other); a.On {
@@ -117,7 +117,7 @@ func TestRunAutoAllowFollowsTheNearestChoiceThenTheLaunchersSetting(t *testing.T
 		t.Fatalf("Bob's reach = %d, %v, want 0", n, err)
 	}
 
-	if err := db.SetMemberAutoAllow(ctx, ada.ID, false, "", time.Now()); err != nil {
+	if err := db.SetMemberAutoAllow(ctx, AutoAllowRow{SetBy: ada.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if a := resolve(parent); a.On {

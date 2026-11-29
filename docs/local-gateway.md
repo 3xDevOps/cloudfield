@@ -707,7 +707,7 @@ checks the feature before it sends either.
 | `run.input.respond` or `run.input.answer` with `"always":"session"` | Answers the request, then turns auto-allow on for the session and the sessions under it |
 | The same with `"always":"member"` | Answers, then turns the caller's own setting on: every session they launched and own, and every one they launch later |
 | `run.auto_allow.set` `{"run_id":"...","state":"on"\|"off"\|"inherit"}`; Steer | Sets the session's own choice, or with `inherit`, which only the session's owner may send, removes it so the session follows its parent or its owner's setting. Returns `{"run": Run}` |
-| `member.permission_prompts.set` `{"state":"ask"\|"allow","client":"dashboard"}`; Launch | Sets the caller's own setting. Returns `{"state","set_at","sessions"}`; `sessions` counts the caller's running Enhanced sessions it covers |
+| `member.permission_prompts.set` `{"state":"ask"\|"allow","client":"dashboard"}`; Launch | Sets the caller's own setting. Turning it on removes the `off` the caller set on sessions they own. Returns `{"state","set_at","sessions"}`; `sessions` counts the caller's running Enhanced sessions turning it on covers |
 | `run.launch` with `"permission_prompts":"allow"\|"ask"` | Records the choice on the new session. Omitted, the session follows the launcher's setting |
 
 - `always` goes only with the `allow_once` option of a pending agent
@@ -724,9 +724,12 @@ checks the feature before it sends either.
   the CLI share one connection kind, so the server takes `client` as the
   client states it and records it.
 - The assistant may set none of this. A connector may answer with
-  `"always":"session"` and launch with `permission_prompts`, `allow` needing
-  its `control` scope; it cannot call `run.auto_allow.set` or
+  `"always":"session"` and launch with `permission_prompts: allow`, each
+  needing its `control` scope; it cannot call `run.auto_allow.set` or
   `member.permission_prompts.set`.
+- `"state":"on"` and `always` need a running Enhanced session (`-32002`
+  otherwise), and `permission_prompts` is `-32602` on a Background launch,
+  which never asks a person.
 - A session's own tools cannot reach any of these methods, and `child.start`
   refuses `permission_prompts`: a subsession follows its parent.
 
@@ -748,7 +751,7 @@ member may still steer the session:
 session from before launchers were recorded, which no member setting covers.
 `launch.defaults.get` returns the caller's setting as `permission_prompts`.
 Each change is a `note` on the session's timeline, and so is each automatic
-answer, with the request's title: the command or the tool call as the card
+answer, which is not given when its note cannot be written, with the request's title: the command or the tool call as the card
 shows it. An answer with `always` and the two set methods are in the audit
 history. The answered request item in the
 session's history carries `auto: {by, from}`.

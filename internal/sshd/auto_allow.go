@@ -68,6 +68,11 @@ func (s *Server) checkAlways(ctx context.Context, member domain.MemberID, run do
 	if strings.HasPrefix(request, domain.SudoRequestPrefix) {
 		return nil, invalidParams("always does not apply to a sudo request, which is asked every time")
 	}
+	if id, ok := ctx.Value(connIdentityKey{}).(connIdentity); ok && id.connector != "" {
+		if perr := scopeRefusal(id, method+" with always", scopeControl); perr != nil {
+			return nil, perr
+		}
+	}
 	requests := s.cfg.Runs.ACPPending(run)
 	i := slices.IndexFunc(requests, func(r acphost.Request) bool { return r.ID == request })
 	if i < 0 {
@@ -118,7 +123,7 @@ func (s *Server) applyAlways(ctx context.Context, member domain.MemberID, run do
 		note.always = true
 	}
 	if a.scope == protocol.AlwaysMember {
-		return s.setPermissionPrompts(ctx, member, true, a.client)
+		return s.setPermissionPrompts(ctx, member, true, domain.AutoAllowSourceCard, a.client)
 	}
 	return s.setRunAutoAllow(ctx, member, run, true, domain.AutoAllowSourceCard, a.client)
 }
@@ -127,6 +132,10 @@ func (s *Server) setRunAutoAllow(ctx context.Context, member domain.MemberID, ru
 	r, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
 		return err
+	}
+	if on && (!r.ACP || !r.Status.Live()) {
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
+			"session %s is not a running Enhanced session (%s, %s), so it has no permission requests Cloudfield answers", run, r.Mode, r.Status)}
 	}
 	row := store.AutoAllowRow{RunID: run, On: on, SetBy: member, SetAt: time.Now(), Source: source, Client: client}
 	if err := s.cfg.Store.SetRunAutoAllow(ctx, row); err != nil {
@@ -139,22 +148,43 @@ func (s *Server) setRunAutoAllow(ctx context.Context, member domain.MemberID, ru
 	return s.noteAutoAllow(ctx, r, member, "turned Always allow "+word+" (from the "+clientWord(client)+")")
 }
 
-func (s *Server) setPermissionPrompts(ctx context.Context, member domain.MemberID, on bool, client string) error {
-	if err := s.cfg.Store.SetMemberAutoAllow(ctx, member, on, client, time.Now()); err != nil {
+// setPermissionPrompts changes member's own setting and notes it on each
+// running session the setting decides for: after turning it on, before
+// turning it off.
+func (s *Server) setPermissionPrompts(ctx context.Context, member domain.MemberID, on bool, source, client string) error {
+	covered := func() ([]*domain.Run, error) {
+		runs, err := s.cfg.Store.ListCurrentRuns(ctx, store.RunFilter{Member: member}, true, nil)
+		if err != nil {
+			return nil, err
+		}
+		var out []*domain.Run
+		for _, r := range runs {
+			if a, err := s.cfg.Store.RunAutoAllow(ctx, r.ID); err != nil {
+				return nil, err
+			} else if r.ACP && a.On && a.From == domain.AutoAllowMember {
+				out = append(out, r)
+			}
+		}
+		return out, nil
+	}
+	var runs []*domain.Run
+	var err error
+	if !on {
+		if runs, err = covered(); err != nil {
+			return err
+		}
+	}
+	if err := s.cfg.Store.SetMemberAutoAllow(ctx, store.AutoAllowRow{SetBy: member, On: on, SetAt: time.Now(), Source: source, Client: client}); err != nil {
 		return err
 	}
 	word := "off for all their sessions"
 	if on {
 		word = "on for all the sessions they launch"
-	}
-	runs, err := s.cfg.Store.ListRunsByMember(ctx, member)
-	if err != nil {
-		return err
+		if runs, err = covered(); err != nil {
+			return err
+		}
 	}
 	for _, r := range runs {
-		if !r.Status.Live() || !r.ACP {
-			continue
-		}
 		if err := s.noteAutoAllow(ctx, r, member, "turned Always allow "+word+" (from the "+clientWord(client)+")"); err != nil {
 			return err
 		}
@@ -251,7 +281,7 @@ func (s *Server) permissionPromptsSet(ctx context.Context, member domain.MemberI
 	if perr := s.ownSetting(ctx, member, "", protocol.MethodPermissionPromptsSet, client); perr != nil {
 		return nil, perr
 	}
-	if err := s.setPermissionPrompts(ctx, member, p.State == protocol.PermissionPromptsAllow, client); err != nil {
+	if err := s.setPermissionPrompts(ctx, member, p.State == protocol.PermissionPromptsAllow, domain.AutoAllowSourceSettings, client); err != nil {
 		return nil, rpcError(err)
 	}
 	out, err := s.permissionPrompts(ctx, member)
@@ -263,12 +293,12 @@ func (s *Server) permissionPromptsSet(ctx context.Context, member domain.MemberI
 
 func (s *Server) permissionPrompts(ctx context.Context, member domain.MemberID) (protocol.PermissionPromptsResult, error) {
 	out := protocol.PermissionPromptsResult{State: protocol.PermissionPromptsAsk}
-	at, on, err := s.cfg.Store.MemberAutoAllow(ctx, member)
+	setting, err := s.cfg.Store.MemberAutoAllow(ctx, member)
 	if err != nil {
 		return out, err
 	}
-	if on {
-		out.State, out.SetAt = protocol.PermissionPromptsAllow, at.Format(time.RFC3339)
+	if setting.On {
+		out.State, out.SetAt = protocol.PermissionPromptsAllow, setting.SetAt.Format(time.RFC3339)
 	}
 	out.Sessions, err = s.cfg.Store.MemberAutoAllowReach(ctx, member)
 	return out, err

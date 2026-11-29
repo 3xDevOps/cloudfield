@@ -222,6 +222,9 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	if !prompts.Valid() {
 		return nil, invalidParams(fmt.Sprintf("permission_prompts must be %q, %q or empty", domain.PermissionPromptsAsk, domain.PermissionPromptsAllow))
 	}
+	if prompts != "" && mode == domain.LaunchHeadless {
+		return nil, invalidParams("permission_prompts does not apply to a background session, which never asks a person")
+	}
 	// A launch that waited for room is tried again with the client its
 	// first try recorded here.
 	switch {

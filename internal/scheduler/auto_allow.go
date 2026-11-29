@@ -35,8 +35,13 @@ func (s *Scheduler) autoAnswer(run domain.RunID, req acphost.Request) (acphost.A
 	if m, err := s.cfg.Store.GetMember(ctx, choice.SetBy); err == nil {
 		name = m.DisplayName
 	}
-	s.publishTimeline(ctx, r.WorkspaceID, run, "", events.TimelineNote,
-		"allowed automatically (Always allow, turned on by "+name+"): "+req.Title)
+	// No record, no automatic answer.
+	if _, err := s.cfg.Bus.Publish(ctx, events.Event{WorkspaceID: r.WorkspaceID, RunID: run, Payload: events.TimelinePayload{
+		Kind: events.TimelineNote, Message: "allowed automatically (Always allow, turned on by " + name + "): " + req.Title,
+	}}); err != nil {
+		slog.Warn("scheduler: auto allow not applied: its timeline record failed; the request waits for a person", "run", run, "error", err)
+		return acphost.AutoAnswer{}, false
+	}
 	return acphost.AutoAnswer{By: string(choice.SetBy), From: choice.From}, true
 }
 

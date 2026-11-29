@@ -2789,6 +2789,7 @@ CREATE TABLE run_auto_allow (
 CREATE TABLE member_auto_allow (
 	member_id TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
 	set_at    INTEGER NOT NULL,
+	source    TEXT NOT NULL CHECK (source IN ('card', 'settings')),
 	client    TEXT NOT NULL CHECK (client = 'dashboard')
 );
 `,

@@ -160,6 +160,24 @@ func TestAutoAllowNeedsTheAuthorityToAnswer(t *testing.T) {
 	if perr := set(e.member.ID, "sometimes"); perr == nil || perr.Code != protocol.CodeInvalidParams {
 		t.Fatalf("an unknown state = %v", perr)
 	}
+
+	standard := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	closed := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "t", Harness: "claude", Mode: domain.LaunchACP, ACP: true, Status: domain.RunCompleted}
+	for _, r := range []*domain.Run{standard, closed} {
+		if err := e.store.CreateRun(t.Context(), r); err != nil {
+			t.Fatal(err)
+		}
+		if _, perr := callJSON(t, e, e.member.ID, protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{RunID: string(r.ID), State: protocol.AutoAllowOn}); perr == nil || perr.Code != protocol.CodeInvalidState {
+			t.Fatalf("turning it on for a %s %s session = %v, want CodeInvalidState", r.Status, r.Mode, perr)
+		}
+		if a := autoAllowOf(t, e, r.ID); a.On {
+			t.Fatalf("a %s %s session was turned on: %+v", r.Status, r.Mode, a)
+		}
+	}
+	background, _ := json.Marshal(protocol.RunLaunchParams{WorkspaceID: string(e.ws.ID), Harness: "claude", Task: "t", Mode: string(domain.LaunchHeadless), PermissionPrompts: protocol.PermissionPromptsAsk})
+	if _, perr := e.srv.Local(e.member.ID).Call(t.Context(), protocol.MethodRunLaunch, background); perr == nil || perr.Code != protocol.CodeInvalidParams {
+		t.Fatalf("a background launch with permission_prompts = %v, want CodeInvalidParams", perr)
+	}
 }
 
 func TestOnlyADashboardSetsAutoAllowForAllSessions(t *testing.T) {
@@ -209,6 +227,11 @@ func TestOnlyADashboardSetsAutoAllowForAllSessions(t *testing.T) {
 				[]string{ConnectorScopeRead, ConnectorScopeWrite}).Call(t.Context(), protocol.MethodRunLaunch, launch)
 			return perr
 		},
+		"a connector without the control scope answers with always": func() *protocol.Error {
+			_, perr := e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-w", "ChatGPT",
+				[]string{ConnectorScopeRead, ConnectorScopeWrite}).Call(t.Context(), protocol.MethodRunInputRespond, sessionAlways)
+			return perr
+		},
 		"the CLI sets the member's setting": func() *protocol.Error {
 			_, perr := cliCall(t, e, e.member.ID, protocol.MethodPermissionPromptsSet, protocol.PermissionPromptsSetParams{State: protocol.PermissionPromptsAllow})
 			return perr
@@ -222,11 +245,11 @@ func TestOnlyADashboardSetsAutoAllowForAllSessions(t *testing.T) {
 			t.Errorf("%s = %v, want CodeDenied", name, perr)
 		}
 	}
-	if _, on, err := e.store.MemberAutoAllow(t.Context(), e.member.ID); err != nil || on {
-		t.Fatalf("a refused caller turned the member's setting on (%v, %v)", on, err)
+	if setting, err := e.store.MemberAutoAllow(t.Context(), e.member.ID); err != nil || setting.On {
+		t.Fatalf("a refused caller turned the member's setting on (%+v, %v)", setting, err)
 	}
-	if _, on, err := e.store.MemberAutoAllow(t.Context(), bob.ID); err != nil || on {
-		t.Fatalf("Bob's setting was turned on from a session he did not launch (%v, %v)", on, err)
+	if setting, err := e.store.MemberAutoAllow(t.Context(), bob.ID); err != nil || setting.On {
+		t.Fatalf("Bob's setting was turned on from a session he did not launch (%+v, %v)", setting, err)
 	}
 	if a := autoAllowOf(t, e, run.ID); a.On {
 		t.Fatalf("a refused caller turned the session on: %+v", a)
@@ -239,7 +262,7 @@ func TestOnlyADashboardSetsAutoAllowForAllSessions(t *testing.T) {
 		t.Fatal(perr)
 	}
 	a := autoAllowOf(t, e, run.ID)
-	if !a.On || a.From != domain.AutoAllowMember || a.SetBy != e.member.ID {
+	if !a.On || a.From != domain.AutoAllowMember || a.SetBy != e.member.ID || a.Source != domain.AutoAllowSourceCard {
 		t.Fatalf("after the owner chose all sessions = %+v", a)
 	}
 	got, perr := callJSON(t, e, e.member.ID, protocol.MethodLaunchDefaultsGet, struct{}{})
