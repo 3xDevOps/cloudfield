@@ -2043,6 +2043,12 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	case r.StatusChangedAt != nil && r.StatusChangedAt.After(parkedSince):
 		parkedSince = *r.StatusChangedAt
 	}
+	// An adopted Enhanced session replays the start notice of the turn a
+	// stall parked: it is that turn still, and says nothing new.
+	var stallTurn time.Time
+	if r.Status == domain.RunNeedsAttention && (stalled == domain.StallMessageBehindTurn || strings.HasPrefix(r.Reason, stalledReasonPrefix)) {
+		stallTurn = turnStarted
+	}
 	return &supervised{
 		runID: r.ID,
 		// Older sidecars have no workspace scope; the row is the source of truth.
@@ -2087,6 +2093,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		stalled:             stalled,
 		// A shown wait's reason is the agent's summary, whatever it reads.
 		midTurn:          r.Status == domain.RunNeedsAttention && (stalled == domain.StallMessageBehindTurn || turnShown(r.Reason) && (!sc.IdleShown || shownWait == "")),
+		stallTurnAt:      stallTurn,
 		behindTurn:       behind,
 		stalledOver:      sc.StalledOver,
 		betweenTurns:     sc.BetweenTurns,

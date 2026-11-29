@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -48,7 +49,9 @@ func turnShown(reason string) bool {
 func (s *Scheduler) MailHoldChanged(run domain.RunID) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if entry := s.runs[run]; entry != nil && entry.owedWake == "" {
+	// A quiet turn's parking is when its turn went quiet, which no hold
+	// moves.
+	if entry := s.runs[run]; entry != nil && entry.owedWake == "" && !entry.quietTurn() {
 		entry.parkedSince = time.Now().UTC()
 	}
 }
@@ -83,8 +86,8 @@ func (s *Scheduler) readOwedWakes(ctx context.Context) {
 	s.mu.Lock()
 	owed := map[domain.RunID]owedWake{}
 	type quietTurn struct {
-		parked    time.Time
-		mailWakes bool
+		parked         time.Time
+		mailWakes, acp bool
 	}
 	quiet := map[domain.RunID]quietTurn{}
 	for id, entry := range s.runs {
@@ -93,12 +96,15 @@ func (s *Scheduler) readOwedWakes(ctx context.Context) {
 			owed[id] = owedWake{turn: entry.turnStartedAt, parked: entry.parkedSince}
 		}
 		if entry.quietTurn() {
-			quiet[id] = quietTurn{parked: entry.parkedSince, mailWakes: s.mailWakesLocked(entry)}
+			quiet[id] = quietTurn{parked: entry.parkedSince, mailWakes: s.mailWakesLocked(entry), acp: entry.acp}
 		}
 	}
 	s.mu.Unlock()
 	for id, q := range quiet {
-		text, err := s.behindTurn(ctx, id, q.parked, q.mailWakes, time.Now().UTC())
+		text, err := s.behindTurn(ctx, id, q.parked, q.mailWakes, q.acp, time.Now().UTC())
+		if errors.Is(err, errTurnUnread) {
+			continue
+		}
 		if err != nil {
 			slog.Warn("scheduler: read what waits behind a session's turn", "run", id, "error", err)
 			continue
@@ -147,17 +153,44 @@ func (s *Scheduler) readOwedWakes(ctx context.Context) {
 // not released: a turn in progress that shows no progress. Caller holds
 // s.mu.
 func (e *supervised) quietTurn() bool {
-	return e.status == domain.RunNeedsAttention && e.midTurn && !(e.paused && e.asleepSince.IsZero()) &&
+	return e.status == domain.RunNeedsAttention && e.midTurn && !e.paused &&
 		(strings.HasPrefix(e.reason, stalledReasonPrefix) || e.stalled == domain.StallMessageBehindTurn)
 }
+
+// errTurnUnread says what waits behind a run's turn could not be read this
+// time: its control is busy, or its agent session is not open. What was
+// read before stands.
+var errTurnUnread = errors.New("scheduler: the session's turn could not be read")
 
 // behindTurn names what has waited behind run's quiet turn for
 // behindTurnAfter, counted from the later of its arrival and the turn's
 // parking at parked: mail no inbox read has returned, when mail is to reach
 // the agent and is not held (heldMail), or a prompt queued for the turn's
 // end. It is empty when nothing has. The text holds the time, never an age.
-func (s *Scheduler) behindTurn(ctx context.Context, run domain.RunID, parked time.Time, mailWakes bool, now time.Time) (string, error) {
+// An Enhanced session's own state decides whether a turn is running and
+// whether a prompt is still queued: the stored mark outlives the queue by
+// the time the next turn takes to show its first update, and that turn's
+// prompt is not behind it.
+func (s *Scheduler) behindTurn(ctx context.Context, run domain.RunID, parked time.Time, mailWakes, acp bool, now time.Time) (string, error) {
+	queued := true
+	if acp {
+		s.acp.mu.Lock()
+		var sess *acphost.Session
+		if r := s.acp.runs[run]; r != nil {
+			sess = r.session
+		}
+		s.acp.mu.Unlock()
+		if sess == nil {
+			return "", errTurnUnread
+		}
+		st := sess.State()
+		if !st.TurnInFlight {
+			return "", nil
+		}
+		queued = st.Queued > 0
+	}
 	var oldest time.Time
+	unread := false
 	if mailWakes {
 		mail, err := s.cfg.Store.OldestOwedMail(ctx, run, time.Time{})
 		if err != nil {
@@ -165,26 +198,29 @@ func (s *Scheduler) behindTurn(ctx context.Context, run domain.RunID, parked tim
 		}
 		if mail != nil {
 			held, known := s.heldMail(run, mail)
-			if !known {
-				return "", errors.New("the session's control is busy")
-			}
-			if !held {
+			unread = !known
+			if known && !held {
 				oldest = mail.CreatedAt
 			}
 		}
 	}
-	prompt, err := s.cfg.Store.OldestQueuedPrompt(ctx, run)
-	if err != nil {
-		return "", err
-	}
-	if !prompt.IsZero() && (oldest.IsZero() || prompt.Before(oldest)) {
-		oldest = prompt
+	if queued {
+		prompt, err := s.cfg.Store.OldestQueuedPrompt(ctx, run)
+		if err != nil {
+			return "", err
+		}
+		if !prompt.IsZero() && (oldest.IsZero() || prompt.Before(oldest)) {
+			oldest = prompt
+		}
 	}
 	since := oldest
 	if parked.After(since) {
 		since = parked
 	}
 	if oldest.IsZero() || now.Sub(since) < behindTurnAfter {
+		if unread {
+			return "", errTurnUnread
+		}
 		return "", nil
 	}
 	return "a message has waited since " + oldest.UTC().Format("2006-01-02 15:04 UTC") + " behind a turn that shows no progress" + domain.InterruptOrWait, nil
