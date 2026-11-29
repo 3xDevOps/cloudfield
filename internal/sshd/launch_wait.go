@@ -43,10 +43,10 @@ const (
 	// maxWaitingParams bounds the request a waiting launch stores, so that
 	// every launch the dashboard's gateway or a connector's edge accepts,
 	// a body of 1 MiB (webgate.MaxRequestBody), can wait: stored as
-	// launchRequest writes it, such a body is at most twice its size. A
-	// larger one, which only the control channel carries, is refused as a
-	// launch always was.
-	maxWaitingParams = 2 << 20
+	// launchRequest writes it, such a body is at most three times its
+	// size, when every byte of it is one that is not UTF-8 and is kept as
+	// U+FFFD. A larger one is refused as a launch always was.
+	maxWaitingParams = 3 << 20
 	// maxDailyWaiting bounds the waiting launches one member may make in
 	// a day, cancelled and ended ones included: they are kept a while.
 	maxDailyWaiting = 200

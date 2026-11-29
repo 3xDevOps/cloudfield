@@ -309,9 +309,14 @@ func TestWaitingLaunchesAreCappedPerMember(t *testing.T) {
 	if again, perr := e.launch(member.ID, protocol.RunLaunchParams{Task: markup, IdempotencyKey: "k-markup", Wait: true}); perr != nil || again.Waiting == nil || again.Waiting.ID != kept.Waiting.ID {
 		t.Fatalf("the same request again = %+v, %v; want the same waiting launch", again.Waiting, perr)
 	}
+	// So can one of bytes that are not UTF-8, which the server keeps as
+	// three bytes each.
+	if w, perr := e.launch(member.ID, protocol.RunLaunchParams{Task: strings.Repeat("\uFFFD", (1<<20)-200), Wait: true}); perr != nil || w.Waiting == nil {
+		t.Fatalf("a launch stored at three times 1 MiB = %+v, %v; want it waiting", w.Waiting, perr)
+	}
 	// A request too large to keep gets the refusal with its size and the limit.
 	if _, perr := e.launch(member.ID, protocol.RunLaunchParams{Task: strings.Repeat("a", maxWaitingParams), Wait: true}); perr == nil || perr.Code != protocol.CodeUnavailable ||
-		!strings.Contains(perr.Message, "insufficient host memory headroom") || !strings.Contains(perr.Message, "at most 2097152 bytes") || !strings.Contains(perr.Message, "its request is 2097") {
+		!strings.Contains(perr.Message, "insufficient host memory headroom") || !strings.Contains(perr.Message, "at most 3145728 bytes") || !strings.Contains(perr.Message, "its request is 3145") {
 		t.Fatalf("a launch too large to keep = %v, want the refusal with its size and the limit", perr)
 	}
 }
