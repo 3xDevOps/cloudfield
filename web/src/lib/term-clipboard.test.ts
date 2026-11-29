@@ -225,6 +225,8 @@ describe('terminal clipboard keys', () => {
     const selection = document.getSelection()!
     const range = document.createRange()
     range.selectNodeContents(text)
+    // addRange is ignored while the selection holds a range, such as a caret an earlier case left.
+    selection.removeAllRanges()
     selection.addRange(range)
     expect(copyFrom(document.body).text).toBeNull()
     selection.removeAllRanges()
