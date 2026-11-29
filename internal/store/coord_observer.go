@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -114,8 +115,8 @@ var _ UnackedWaitNoticesStore = (*DB)(nil)
 
 func (d *DB) ListUnackedWaitNotices(ctx context.Context, to domain.RunID, limit int) ([]WaitNotice, error) {
 	rows, err := d.db.QueryContext(ctx, `SELECT body, created_at FROM run_messages
-		WHERE to_run = ?1 AND from_run = ?1 AND idempotency_key LIKE 'wait:%' AND `+unreadMessage+`
-		ORDER BY created_at, rowid LIMIT ?2`, to, limit)
+		WHERE to_run = ?1 AND from_run = ?1 AND idempotency_key LIKE 'wait:%' AND body LIKE ?3 AND `+unreadMessage+`
+		ORDER BY created_at DESC, rowid DESC LIMIT ?2`, to, limit, domain.WaitNoticeLead+"%")
 	if err != nil {
 		return nil, fmt.Errorf("store: unacknowledged wait notices of %s: %w", to, err)
 	}
@@ -139,5 +140,6 @@ func (d *DB) ListUnackedWaitNotices(ctx context.Context, to domain.RunID, limit 
 		}
 		out = append(out, n)
 	}
+	slices.Reverse(out)
 	return out, rows.Err()
 }

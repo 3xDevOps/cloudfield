@@ -316,6 +316,34 @@ func TestAPendingWakeSurvivesARestartAndIsSentOnce(t *testing.T) {
 	}
 }
 
+// A wake an older server wrote, worded differently, before it stopped
+// short of recording the delivery is delivered, not retried forever.
+func TestAWakeWrittenBeforeAnUpgradeIsDelivered(t *testing.T) {
+	t.Parallel()
+	h := newWaitHarness(t)
+	owner, target := h.run(h.ada, "Integrate"), h.run(h.ada, "Build")
+	h.inbox.fail.Store(true)
+	h.mustReport(owner, finished(target.ID))
+	h.status(target, domain.RunCompleted, "", "")
+	h.eventually("a failed attempt", func() bool { return h.only(owner.ID).DeliveryAttempts >= 1 })
+	w := h.only(owner.ID)
+	if _, err := h.db.AppendRunMessageCreated(h.ctx, &store.RunMessage{
+		WorkspaceID: h.ws.ID, FromRun: owner.ID, ToRun: owner.ID, Kind: store.RunMessageKindMessage,
+		Body: domain.WaitNoticeLead + w.Spec + " resolved: " + w.Outcome + ".", CorrelationID: w.ID, IdempotencyKey: "wait:" + w.ID + ":" + w.Outcome,
+	}, protocol.CoordMaxUnread); err != nil {
+		t.Fatal(err)
+	}
+	h.inbox.fail.Store(false)
+	h.clock.advance(maxBackoff)
+	h.eventually("the next attempt", func() bool {
+		w := h.only(owner.ID)
+		return w.DeliveredAt != "" || w.DeliveryAttempts >= 2 && w.LastDeliveryError != "inbox unavailable"
+	})
+	if w := h.only(owner.ID); w.DeliveredAt == "" || w.LastDeliveryError != "" {
+		t.Fatalf("wait = %+v, want delivered by the message already written", w)
+	}
+}
+
 // A server that stops between applying the report and the first read
 // reads the wait when it starts, and wakes the run, once per report even
 // when two see the same end.

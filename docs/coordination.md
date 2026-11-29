@@ -363,7 +363,7 @@ it types one line that points at the inbox, never a message:
    turn ends with mail unread, and the agent is idle with nothing
    queued, the server sends one `session/prompt` carrying the inbox
    instruction, under the same admission as a native wake. For each of the
-   session's own unacknowledged [wait](watches.md) wakes, up to 4, the prompt
+   session's own unacknowledged [wait](watches.md) wakes, the newest 4, the prompt
    adds `Your wait pr:acme/app#7:checks resolved. Read at 17:43Z on
    2026-11-29.`, and once that wake's message is more than 5 minutes old,
    `Its wake was written 62 min ago; read the target again before acting.`

@@ -73,6 +73,9 @@ func TestUnackedWaitNoticesAreARunsOwnUnacknowledgedWaitWakes(t *testing.T) {
 		got[1].Wait != "run:run-x:finished resolved" || got[1].Read != "" {
 		t.Fatalf("wait notices = %+v, %v, want the run's own two without their outcomes, the second with no reading line", got, err)
 	}
+	if got, err := db.ListUnackedWaitNotices(ctx, run.ID, 1); err != nil || len(got) != 1 || got[0].Wait != "run:run-x:finished resolved" {
+		t.Fatalf("one wait notice = %+v, %v, want the newest of the run's own", got, err)
+	}
 	_, token, _, err := db.DeliverRunMessages(ctx, run.ID, "", 100)
 	if err != nil {
 		t.Fatal(err)

@@ -559,6 +559,11 @@ func (s *Service) deliverWait(ctx context.Context, w *store.RunWait, now time.Ti
 	if err != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}
+	// The key was written by an attempt that stopped before it settled,
+	// under a server that worded the message differently.
+	if errors.Is(err, store.ErrIdempotencyConflict) {
+		written, err = true, nil
+	}
 	return s.settleWait(context.WithoutCancel(ctx), w, store.WatchDelivery{Channel: protocol.WatchChannelRunInbox, At: s.now()}, written, err)
 }
 

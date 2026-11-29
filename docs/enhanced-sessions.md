@@ -476,7 +476,10 @@ between turns.
 Messages from other sessions and people ([coordination.md](coordination.md)) reach an
 Enhanced session without hooks. When mail arrives and the session has no turn running,
 the server sends the agent one prompt telling it to run
-`cloudfield-internal inbox` and acknowledge the batch, ending with
+`cloudfield-internal inbox` and acknowledge the batch, then one line for each of
+the session's own unacknowledged wait wakes, the newest 4, saying when the
+server read the target and, once the wake is more than 5 minutes old, to read
+it again ([coordination.md](coordination.md#calls-across-a-server-restart)), ending with
 `Report when this turn's work is done, then reply as text: aether_report, or /usr/local/bin/aether-internal report where you have no aether_report tool.`
 Mail that arrives during a turn waits until the turn ends; the agent is not
 told mid-turn. Messages that arrive together
