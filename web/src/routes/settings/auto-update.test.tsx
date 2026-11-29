@@ -38,9 +38,9 @@ describe('automatic updates setting', () => {
     for (const line of [
       'One the server cannot reattach to is interrupted: an Enhanced turn stops, and a Background task can be sent again to a new session.',
       'tries again later if one starts during the download',
-      'what sessions reported in those minutes is lost',
+      'the rollback restores the copy taken as the update began: everything stored since, including what sessions reported, is lost, and the rollback\'s error says how long that was.',
       'SSH connections into sessions and cloudfield sync are cut.',
-      'A session launched in that moment can fail',
+      'Once an update commits, a launch, wake or reopen that arrives is refused until the server is back. A launch that waits for room is kept and starts on the updated server.',
       'must update before it connects again',
       'This server follows nightly, which publishes on schedule at most every 4 hours: up to 6 restarts a day, more when an admin cuts builds by hand.',
     ]) {
@@ -48,6 +48,7 @@ describe('automatic updates setting', () => {
     }
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
     expect(client.serverAutoUpdateSet).not.toHaveBeenCalled()
+    expect(dialog.textContent).not.toMatch(/launched again|in those minutes|5 minutes/)
 
     fireEvent.click(screen.getByRole('radio', { name: 'As soon as released' }))
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Update as soon as released' }))

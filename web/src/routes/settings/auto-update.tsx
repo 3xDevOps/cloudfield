@@ -39,9 +39,9 @@ export const duringUpdate = [
   'Agents keep working in their sessions. One the server cannot reattach to is interrupted: an Enhanced turn stops, and a Background task can be sent again to a new session.',
   'The server waits for sessions that are starting or waking, and tries again later if one starts during the download.',
   'Attached terminals disconnect; the dashboard reconnects its own. SSH connections into sessions and cloudfield sync are cut.',
-  'A session launched in that moment can fail and has to be launched again.',
+  'Once an update commits, a launch, wake or reopen that arrives is refused until the server is back. A launch that waits for room is kept and starts on the updated server.',
   'Every app and CLI older than the new server must update before it connects again.',
-  'If a release fails to start it is rolled back; when it changed the database, what sessions reported in those minutes is lost.',
+  'If a release fails to start it is rolled back. When it changed the database, the rollback restores the copy taken as the update began: everything stored since, including what sessions reported, is lost, and the rollback\'s error says how long that was.',
 ]
 
 /** A scheduled nightly is cut at most every 4 hours; an admin can cut more by hand. */

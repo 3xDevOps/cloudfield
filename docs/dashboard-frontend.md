@@ -8665,11 +8665,14 @@ from a nightly is not older than that nightly.
   can be sent again to a new session); the server waits for sessions that
   are starting;
   attached terminals disconnect and the dashboard reconnects its own; SSH
-  connections into sessions and `cloudfield sync` are cut; a session
-  launched in that moment can fail; every older app and CLI must update
-  before it connects again; a release that fails to start is rolled back,
-  and when it changed the database, what sessions reported in those minutes
-  is lost; and how often: *up to 6 times a day* on nightly, more when an
+  connections into sessions and `cloudfield sync` are cut; once an update
+  commits, a launch, wake or reopen that arrives is refused until the
+  server is back, and a launch that waits for room is kept and starts on
+  the updated server; every older app and CLI must update before it
+  connects again; a release that fails to start is rolled back, and when it
+  changed the database the rollback restores the copy taken as the update
+  began, so everything stored since, including what sessions reported, is
+  lost, and the rollback's error says how long that was; and how often: *up to 6 times a day* on nightly, more when an
   admin cuts builds by hand. Once saved,
   the row keeps the same list under **What an update interrupts**. When
   turning it off cancels the update the server had scheduled itself, the
