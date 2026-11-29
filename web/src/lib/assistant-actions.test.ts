@@ -89,6 +89,11 @@ describe('assistantView', () => {
     expect(assistantView([block(blank), notice(9, failedKill.get('ev:9')!)], [], { records: failedKill, calls: new Map() }).actions.map((a) => [a.state, a.approval])).toEqual([['failed', 'approved']])
     // Before an acknowledged retry in the same block, that call names no session and the retry does: the record is the retry's.
     expect(assistantView([block(blank, retry), ...[...records].map(([id, r]) => notice(Number(id.slice(3)), r))], [], { records, calls: new Map() }).actions.map((a) => [a.state, a.approval])).toEqual([['failed', undefined], ['done', 'approved']])
+    // Any other tool keeps the old order: the oldest open call of the block takes the record, whatever its input names.
+    const cutMessage = { id: '1:t0', name: 'aether_message_session', status: 'failed' as const, input: {} }
+    const namedMessage = { id: '1:t1', name: 'aether_message_session', status: 'failed' as const, input: { run_id: 'r1' } }
+    const firstDeclined = new Map([['ev:9', record({ method: 'run.inject', outcome: 'declined', approval: undefined })]])
+    expect(assistantView([block(cutMessage, namedMessage), notice(9, firstDeclined.get('ev:9')!)], [], { records: firstDeclined, calls: new Map() }).actions.map((a) => a.state)).toEqual(['declined', 'failed'])
     // A close with an outcome can run unacknowledged, so one declined with no result keeps its record.
     const closed = { ...dropped, input: { run_id: 'r1', outcome: 'merged' } }
     const declinedClose = new Map([['ev:9', record({ method: 'run.close', outcome: 'declined', approval: undefined })]])

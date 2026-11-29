@@ -420,9 +420,11 @@ function ownerOf(drafts: Draft[], note: Note, words: string): Draft | undefined 
   })
   const newest = fits.at(-1)?.block
   const inBlock = fits.filter((d) => d.block === newest)
-  // A call that names the record's session is its owner before one whose input was dropped and names none.
+  // A failed stop whose input was dropped names no session: the call after it that names the record's session is the owner.
+  const first = inBlock[0]
+  const blank = first?.action.tool === 'aether_stop_session' && first.entry.status === 'failed' && !text(first.action.input.run_id)
   const names = (d: Draft) => text(d.action.input.run_id)?.replace(/^run:/, '') === recorded.run_id
-  return (recorded.run_id ? inBlock.find(names) : undefined) ?? inBlock[0]
+  return (blank && recorded.run_id ? inBlock.find(names) : undefined) ?? first
 }
 
 const recordTone: Partial<Record<AssistantActionRecord['outcome'], Tone>> = {
