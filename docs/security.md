@@ -24,7 +24,7 @@ credentials out of the report.
 | --- | --- | --- |
 | [Session sandbox](#the-agent-container) | Keeps agents off the host, out of the host Docker daemon and out of other members' homes. Sessions and environments cannot connect to each other. Agents run unprivileged. | A container shares the host's kernel. A session can read and change everything mounted into it: your home, the checkout and the workspace secrets. |
 | [Permission tiers](#permission-tiers) | A Default session's `sudo` waits for its owner or an admin of its workspace. Isolated keeps every change outside the checkout inside the session. | Root access runs sudo without asking. Docker inside a Default session gives root in the container without asking. |
-| [Always allow](#always-allow) | Only a member who may answer a session's permission requests turns it on, never an agent, and every automatic answer is recorded. | With it on, nobody reads a tool call before it runs. A session that holds its owner's CLI login or connector token can turn it on as them. |
+| [Always allow](#always-allow) | Only a member who may answer a session's permission requests turns it on, never an agent; it ends for good when that member can no longer steer the session, and every automatic answer is recorded. | With it on, nobody reads a tool call before it runs. A session that holds its owner's CLI login or connector token can turn it on as them. |
 | [Egress control](environments.md#egress-control) | Off by default. When on, a workspace's sessions reach only its listed hosts, through the server's proxy, and never a private, loopback or metadata address. | An allowed host receives whatever the agent sends: with `github.com` allowed, the launcher's gh token can push anywhere it can write. Sessions still reach the server host. |
 | [Member home and environment](#the-agent-container) | Your home is mounted only into your own environment and your own sessions. | Every session you launch can read and replace your agent logins and gh token, and sign with your commit signing key. |
 | [Who can act on a session](#who-can-see-and-act-on-a-session) | Viewers can only watch. Every action is attributed on the workspace timeline. | By default every collaborator can type into, message and kill your sessions, which hold your home. |
@@ -298,22 +298,28 @@ is the agent's: read it before you allow it.
 purpose: Cloudfield answers an Enhanced session's agent requests to use a tool
 without a person. What keeps it a person's choice:
 
-- **Who.** The server checks, on every call, that the caller may steer the
-  session and that nobody else holds its control. The setting for all of a
-  member's sessions is theirs alone and covers only sessions they launched
-  and still own.
+- **Who.** The server checks, on every call that turns it on, that the
+  caller may steer the session and that nobody else holds its control. The
+  setting for all of a member's sessions is theirs alone and covers only
+  sessions they launched and still own.
 - **Not an agent.** A session's own tools, MCP tools, hooks and
   `cloudfield-internal` reach the server through the session's coordination
   socket, which serves none of these calls. `child.start` refuses
-  `permission_prompts`, and the assistant is refused. A connector needs its
-  `control` scope and cannot change the member setting
+  `permission_prompts`, and the assistant is refused. A connector turns it
+  on only with an answer or a launch, each needing its `control` scope, and
+  cannot change the member setting
   ([Always allow](local-gateway.md#always-allow)).
 - **When it answers.** Each request is decided as it arrives, from what is
   stored then, and answered only while the member who chose may still steer
   the session and nobody else holds its control.
+- **When the chooser loses the right to steer.** The server ends that
+  member's choice on the session for good and notes it on the session's
+  timeline. Giving the right back does not turn it on again; only a person
+  who may answer the session's requests turning it on does
+  ([When the chooser can no longer steer](enhanced-sessions.md#when-the-chooser-can-no-longer-steer)).
 - **The record.** Every change and every automatic answer is a note on the
-  session's timeline; no note, no answer. Changes are also in the
-  [audit history](connectors.md#audit-history).
+  session's timeline; no note, no answer. Calls that change it are also in
+  the [audit history](connectors.md#audit-history).
 
 What it does not protect:
 
@@ -329,6 +335,9 @@ What it does not protect:
 - With it on, nobody reads a tool call before it runs. The session sandbox
   and the permission tier are what bound it
   ([The agent container](#the-agent-container)).
+- A right to steer taken and given back by editing the server's database
+  directly is not seen, so the choice is not ended: a host operator with
+  shell access is outside this rule.
 
 ## Who can see and act on a session
 
