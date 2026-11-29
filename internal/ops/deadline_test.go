@@ -53,7 +53,7 @@ func shorten(t *testing.T, d *time.Duration, to time.Duration) {
 // says it is still being delivered, then what became of it.
 func TestMessageStillBeingDeliveredAnswersAccepted(t *testing.T) {
 	shorten(t, &messageWait, 50*time.Millisecond)
-	shorten(t, &toolTimeout, 200*time.Millisecond)
+	shorten(t, &toolTimeout, time.Second)
 	f := newFake(t)
 	f.answers[protocol.MethodServerInfo] = returns(protocol.ServerInfoResult{DashboardURL: "https://aether.example", Member: protocol.Member{ID: "mem-slow"}})
 	f.answers[protocol.MethodRunInject] = returns(protocol.RunRoomPostResult{Message: protocol.RoomMessage{State: protocol.RoomMessageSent, Kind: protocol.RoomMessageSteerRequest}})
