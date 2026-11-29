@@ -110,7 +110,7 @@ func AutoAllowNow(ctx context.Context, st store.Store, bus events.Bus, run domai
 			return store.AutoAllow{}, err
 		}
 		at := time.Now()
-		if err := st.EndRunAutoAllow(ctx, run, choice, at); errors.Is(err, store.ErrConflict) {
+		if err = st.EndRunAutoAllow(ctx, run, choice, at); errors.Is(err, store.ErrConflict) {
 			// Someone chose anew since the read: judge that choice.
 			continue
 		} else if err != nil {
