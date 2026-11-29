@@ -14,7 +14,7 @@ import {
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import { api, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
-import type { AutoUpdate, ServerUpdateStatus } from '@/lib/types'
+import type { AutoUpdate, ServerAutoUpdateSet, ServerUpdateStatus } from '@/lib/types'
 import { SettingRow } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 import { useCapability, useIsSuperAdmin } from '@/store/hooks'
@@ -46,6 +46,18 @@ export const duringUpdate = [
   'If a release fails to start it is rolled back. When it changed the database, the rollback restores the copy taken as the update began: everything stored since, including what sessions reported, is lost, and the rollback\'s error says how long that was.',
 ]
 
+/** What a save is known to change before the status is read again. */
+function applySaved(saved: ServerAutoUpdateSet) {
+  useStore.setState((s) => {
+    const status = s.serverUpdate
+    if (!status) return {}
+    // Only Off prompts; turning it off retires the update the server had scheduled itself.
+    const prompt = saved.auto_update === 'off' ? status.prompt : undefined
+    const pending = saved.retired && status.pending?.version === saved.retired ? undefined : status.pending
+    return { serverUpdate: { ...status, auto_update: saved.auto_update, auto_update_note: undefined, prompt, pending } }
+  })
+}
+
 /** A scheduled nightly is cut at most every 4 hours; an admin can cut more by hand. */
 export const nightlyRate = 'The nightly channel publishes on schedule at most every 4 hours: up to 6 scheduled releases a day, each a restart, and more if one is rolled back or an admin cuts builds by hand.'
 
@@ -68,7 +80,7 @@ export function AutoUpdateChoice({ status, client = api }: { status: ServerUpdat
     try {
       const saved = await client.serverAutoUpdateSet(mode)
       setRetired(saved.retired ?? '')
-      useStore.setState((s) => (s.serverUpdate ? { serverUpdate: { ...s.serverUpdate, auto_update: saved.auto_update, auto_update_note: undefined } } : {}))
+      applySaved(saved)
     } catch (err) {
       setError(message(err))
       setBusy(false)

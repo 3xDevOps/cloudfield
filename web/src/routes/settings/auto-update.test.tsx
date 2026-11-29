@@ -117,6 +117,24 @@ describe('automatic updates setting', () => {
     expect(client.serverAutoUpdateSet).toHaveBeenCalledTimes(1)
   })
 
+  it('applies what a save is known to change before the status is read again', async () => {
+    const pending = { version: 'v1.3.0', requested_by: 'server', requested_at: '2026-11-29T10:00:00Z', by_server: true, rule: 'idle' as const }
+    seed({ auto_update: 'idle', update_available: true, pending })
+    const never = vi.fn(() => new Promise<ServerUpdateStatus>(() => {}))
+    const retiring = fakeApi({ serverUpdateStatus: never, serverAutoUpdateSet: vi.fn(async () => ({ auto_update: 'off' as const, previous: 'idle' as const, retired: 'v1.3.0' })) })
+    const view = render(<AutoUpdateRow client={retiring} />)
+    fireEvent.click(screen.getByRole('radio', { name: 'Off' }))
+    await waitFor(() => expect(useStore.getState().serverUpdate?.auto_update).toBe('off'))
+    expect(useStore.getState().serverUpdate?.pending).toBeUndefined()
+    view.unmount()
+
+    seed({ auto_update: 'off', update_available: true, prompt: 'v1.3.0' })
+    render(<AutoUpdateRow client={fakeApi({ serverUpdateStatus: never })} />)
+    fireEvent.click(screen.getByRole('radio', { name: 'When idle' }))
+    await waitFor(() => expect(useStore.getState().serverUpdate?.auto_update).toBe('idle'))
+    expect(useStore.getState().serverUpdate?.prompt).toBeUndefined()
+  })
+
   it("shows no other read's error as this save's", async () => {
     seed({})
     let answer: (status: ServerUpdateStatus) => void = () => {}
