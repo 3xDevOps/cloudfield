@@ -373,8 +373,8 @@ func (s *Server) runAutoAllowSet(ctx context.Context, member domain.MemberID, ra
 			if berr == nil {
 				berr = scheduler.EndLostAutoAllowOn(ctx, s.cfg.Store, s.cfg.Bus, append([]domain.RunID{run}, below...))
 			}
-			if err := errors.Join(noteErr, berr); err != nil {
-				return fmt.Errorf("removed session %s's own Always allow choice, but %w", run, err)
+			if jerr := errors.Join(noteErr, berr); jerr != nil {
+				return fmt.Errorf("removed session %s's own Always allow choice, but %w", run, jerr)
 			}
 			return nil
 		})
