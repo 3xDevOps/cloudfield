@@ -80,6 +80,9 @@ describe('assistantView', () => {
     expect(withWarnings.actions.map((a) => [a.state, a.approval])).toEqual([['failed', undefined], ['done', 'approved']])
     // The refused card keeps the refusal's own words, which come before the warnings.
     expect(withWarnings.actions[0]!.error).toBe(warned.result)
+    // A refusal whose warnings were too many for its frame arrives with no result at all.
+    const dropped = { id: '1:t0', name: 'aether_stop_session', status: 'failed' as const, input: { run_id: 'r1' } }
+    expect(assistantView([block(dropped, retry), ...[...records].map(([id, r]) => notice(Number(id.slice(3)), r))], [], { records, calls: new Map() }).actions.map((a) => [a.state, a.approval])).toEqual([['failed', undefined], ['done', 'approved']])
     // A refusal for warnings that could not be read is one too.
     const unread = { ...refused, result: 'killing session r1 ends it for good: a live session normally ends abandoned; its close warnings could not be read, so nothing was ended: store busy' }
     expect(assistantView([block(unread, retry), ...[...records].map(([id, r]) => notice(Number(id.slice(3)), r))], [], { records, calls: new Map() }).actions.map((a) => [a.state, a.approval])).toEqual([['failed', undefined], ['done', 'approved']])

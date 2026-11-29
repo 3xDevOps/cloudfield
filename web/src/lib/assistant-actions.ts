@@ -360,7 +360,8 @@ function prKey(pr: string | undefined): string | undefined {
 function unacknowledged(d: Draft): boolean {
   const { tool, input, result } = d.action
   if (d.entry.status !== 'failed' || input.acknowledge === true || (tool !== 'aether_stop_session' && tool !== 'aether_mark_reviewed')) return false
-  if (Array.isArray(record(record(result).untrusted).warnings) || result === undefined) return result !== undefined
+  // A result too large for its frame is dropped whole; only a refusal with many warnings is that large.
+  if (Array.isArray(record(record(result).untrusted).warnings) || result === undefined) return true
   const said = errorText(result)
   return said.includes('retry with acknowledge true') || said.includes('its close warnings could not be read, so nothing was ended')
 }
