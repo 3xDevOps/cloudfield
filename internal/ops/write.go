@@ -790,14 +790,14 @@ func closeWarned(ctx context.Context, read Call, id, outcome, doing, do string, 
 	if acknowledged {
 		return nil
 	}
-	// A kill says what it loses also when its warnings cannot be read, since
-	// the caller may answer the error by acknowledging.
+	// A kill says what it loses also when the server could not answer for
+	// its warnings, since the caller may answer that error by acknowledging.
+	// A session that is not there or not the caller's fails as it is.
 	unread := func(err error) error {
-		if !kill {
+		var perr *protocol.Error
+		if !kill || !errors.As(err, &perr) || !uncertain(err) {
 			return err
 		}
-		perr := &protocol.Error{Code: protocol.CodeUnavailable, Message: err.Error()}
-		errors.As(err, &perr)
 		return &protocol.Error{Code: perr.Code, Data: perr.Data, Message: fmt.Sprintf(killLoses+"; its close warnings could not be read, so nothing was ended: ", id) + perr.Message}
 	}
 	var res protocol.RunCloseCheckResult

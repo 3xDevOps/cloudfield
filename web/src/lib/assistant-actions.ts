@@ -360,7 +360,9 @@ function prKey(pr: string | undefined): string | undefined {
 function unacknowledged(d: Draft): boolean {
   const { tool, input, result } = d.action
   if (d.entry.status !== 'failed' || input.acknowledge === true || (tool !== 'aether_stop_session' && tool !== 'aether_mark_reviewed')) return false
-  return Array.isArray(record(record(result).untrusted).warnings) || (result !== undefined && errorText(result).includes('retry with acknowledge true'))
+  if (Array.isArray(record(record(result).untrusted).warnings) || result === undefined) return result !== undefined
+  const said = errorText(result)
+  return said.includes('retry with acknowledge true') || said.includes('its close warnings could not be read, so nothing was ended')
 }
 
 /**

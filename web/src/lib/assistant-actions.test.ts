@@ -75,11 +75,14 @@ describe('assistantView', () => {
     expect(view.actions[0]!.error).toContain('retry with acknowledge true')
 
     // With close warnings the result is the refusal, then the warnings as JSON.
-    const warned = { ...refused, result: 'killing session r1 has warnings (pull_request), listed under untrusted.warnings; show them to the user, then retry with acknowledge true to kill it anyway\n{"untrusted":{"warnings":[{"kind":"pull_request","detail":"open"}]}}' }
+    const warned = { ...refused, result: 'killing session r1 ends it for good: a live session normally ends abandoned; killing session r1 has warnings (pull_request), listed under untrusted.warnings; show them to the user, then retry with acknowledge true to kill it anyway\n{"untrusted":{"warnings":[{"kind":"pull_request","detail":"open"}]}}' }
     const withWarnings = assistantView([block(warned, retry), ...[...records].map(([id, r]) => notice(Number(id.slice(3)), r))], [], { records, calls: new Map() })
     expect(withWarnings.actions.map((a) => [a.state, a.approval])).toEqual([['failed', undefined], ['done', 'approved']])
     // The refused card keeps the refusal's own words, which come before the warnings.
-    expect(withWarnings.actions[0]!.error).toBe('killing session r1 has warnings (pull_request), listed under untrusted.warnings; show them to the user, then retry with acknowledge true to kill it anyway\n{"untrusted":{"warnings":[{"kind":"pull_request","detail":"open"}]}}')
+    expect(withWarnings.actions[0]!.error).toBe(warned.result)
+    // A refusal for warnings that could not be read is one too.
+    const unread = { ...refused, result: 'killing session r1 ends it for good: a live session normally ends abandoned; its close warnings could not be read, so nothing was ended: store busy' }
+    expect(assistantView([block(unread, retry), ...[...records].map(([id, r]) => notice(Number(id.slice(3)), r))], [], { records, calls: new Map() }).actions.map((a) => [a.state, a.approval])).toEqual([['failed', undefined], ['done', 'approved']])
 
     // Codex wraps the same text in its MCP result, and a failure of two lines that are not a line and JSON stays as it is.
     const codex: SessionToolCall = { id: '1:t0', title: 'mcp.aether.aether_stop_session', status: 'failed', raw_input: { server: 'aether', tool: 'aether_stop_session', arguments: { run_id: 'r1' } }, raw_output: { result: { content: [{ type: 'text', text: warned.result }] } } }
