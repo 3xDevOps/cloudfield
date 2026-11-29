@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -57,8 +56,6 @@ type spare struct {
 	ready bool
 	// spec digests the sandbox the spare started in.
 	spec string
-	// sandbox is set once the spare's start creates its VM.
-	sandbox atomic.Bool
 }
 
 // memberSpare is what the spares follow of one member.
@@ -306,24 +303,58 @@ func (s *Scheduler) removeSpareRun(run domain.RunID) {
 	s.cfg.Bus.(runHider).Show(run)
 }
 
-// dropSpares removes the spares match selects, every one with a nil match.
-// With wait it returns once they are gone. A nil match is a caller short of
-// memory or disk: it is told whether a sandbox still holds what it is short
-// of, a spare's or that of one whose removal has not ended, and waits for
-// those alone. A spare that still starts has no VM, frees nothing, and
-// unwinds only once it has its member's cache lock. Spares go before
-// anything is taken from a member's session.
-func (s *Scheduler) dropSpares(ctx context.Context, wait bool, match func(*spare) bool) bool {
-	counts := func(sp *spare) bool {
-		if match == nil {
-			return sp.sandbox.Load()
-		}
-		return match(sp)
+// spareVMBegins records that entry's spare may hold a VM from here on. It
+// refuses a spare already cancelled, which then creates none: whoever
+// cancelled it and found no VM recorded stays right.
+func (s *Scheduler) spareVMBegins(ctx context.Context, entry *supervised) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sp := entry.spare
+	if sp == nil {
+		return nil
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s.spareVMs == nil {
+		s.spareVMs = make(map[*spare]chan struct{})
+	}
+	s.spareVMs[sp] = make(chan struct{})
+	return nil
+}
+
+// spareVMEnded records that the VM of run, if run is a spare, was never
+// created or that a destroy of it has returned. A destroy that failed ends
+// it too: the VM may still be there, its caller logs that and keeps the run
+// destroy-pending, and nobody short of memory stands behind a VM that does
+// not go.
+func (s *Scheduler) spareVMEnded(run domain.RunID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if entry := s.runs[run]; entry != nil {
+		s.endSpareVMLocked(entry.spare)
+	}
+}
+
+func (s *Scheduler) endSpareVMLocked(sp *spare) {
+	if held := s.spareVMs[sp]; held != nil {
+		close(held)
+		delete(s.spareVMs, sp)
+	}
+}
+
+// dropSpares removes the spares match selects, every one with a nil match.
+// With wait and a match it returns once they are gone. A nil match is a
+// caller short of memory or disk: it is told whether a spare's VM still
+// holds what it is short of, and waits until the destroy of each has
+// returned, not for the rest of the removal, which can wait on a member's
+// cache lock. A spare that still starts has no VM and frees nothing. Spares
+// go before anything is taken from a member's session.
+func (s *Scheduler) dropSpares(ctx context.Context, wait bool, match func(*spare) bool) bool {
 	var removed []<-chan struct{}
 	s.mu.Lock()
 	for sp, done := range s.sparesGoing {
-		if counts(sp) {
+		if match != nil && match(sp) {
 			removed = append(removed, done)
 		}
 	}
@@ -338,9 +369,18 @@ func (s *Scheduler) dropSpares(ctx context.Context, wait bool, match func(*spare
 	s.mu.Unlock()
 	for _, sp := range dropped {
 		slog.Info("scheduler: removed a spare session", "member", sp.member)
-		if done := s.goRemoveSpare(sp); counts(sp) {
+		if done := s.goRemoveSpare(sp); match != nil {
 			removed = append(removed, done)
 		}
+	}
+	if match == nil {
+		// Read once every spare is cancelled: one with no VM recorded by
+		// now creates none.
+		s.mu.Lock()
+		for _, held := range s.spareVMs {
+			removed = append(removed, held)
+		}
+		s.mu.Unlock()
 	}
 	for _, done := range removed {
 		if !wait {

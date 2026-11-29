@@ -33,10 +33,11 @@ type spareRuntime struct {
 	order []string
 	// startHeld is closed when the next spare's Start begins, which then
 	// waits for its launch to be cancelled; heldVM is that spare's VM,
-	// whose Destroy waits for destroyGate.
+	// whose Destroy closes destroyHeld and waits for destroyGate.
 	startHeld   chan struct{}
 	heldVM      runtime.ID
 	destroyGate chan struct{}
+	destroyHeld chan struct{}
 }
 
 func (r *spareRuntime) PublishCache(_ context.Context, id runtime.ID) error {
@@ -63,11 +64,16 @@ func (r *spareRuntime) did() []string {
 
 func (r *spareRuntime) Destroy(ctx context.Context, id runtime.ID) error {
 	r.cacheMu.Lock()
-	gate := r.destroyGate
+	gate, held := r.destroyGate, r.destroyHeld
 	if id != r.heldVM {
-		gate = nil
+		gate, held = nil, nil
+	} else {
+		r.destroyHeld = nil
 	}
 	r.cacheMu.Unlock()
+	if held != nil {
+		close(held)
+	}
 	if gate != nil {
 		<-gate
 	}

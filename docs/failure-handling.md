@@ -472,8 +472,12 @@ removes every spare and measures again before it saves an idle VM. The
 guard removes them whenever less than twice the floor is free, a memory
 stall has lasted, or a session it saved waits for memory to wake, and saves
 nothing on that check. As after a save, only a stall that then lasts 30
-seconds again has it save a session. A spare whose removal has not ended
-counts as one still there, so nothing is saved until its VM is gone. The
+seconds again has it save a session. A spare counts as still there from
+the creation of its VM until the destroy of that VM has returned, so
+nothing is saved while a spare's VM holds memory; the rest of its removal
+is not waited for. A destroy that fails counts as returned: the VM may
+still be there, the log has `scheduler: destroy container` with the error,
+and the server retries the destroy. The
 brake cannot wait for a removal: on a check that finds memory below the
 floor it freezes as described below, which takes nothing from a session,
 and starts the spares' removal. A spare's VM is never frozen

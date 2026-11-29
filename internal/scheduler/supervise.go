@@ -300,6 +300,9 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 	if cid != "" {
 		destroyErr = s.cfg.Runtime.Destroy(ctx, cid)
 	}
+	// Before the cache lock below, which another start of the member's may
+	// hold through a VM boot.
+	s.spareVMEnded(entry.runID)
 	if destroyErr != nil && !errors.Is(destroyErr, runtime.ErrNotFound) {
 		// Keep every ownership reference when destruction is uncertain. The
 		// expiry sweep will retry without allowing checkout/home/coordination

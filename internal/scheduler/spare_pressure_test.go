@@ -70,8 +70,8 @@ func TestAStoppingServerDoesNotWaitForASparesRemoval(t *testing.T) {
 	}
 }
 
-// A spare whose removal has not ended still holds its memory, so the guard
-// saves no session of a member's until it is gone.
+// A spare whose removal has not reached its VM still holds its memory, so
+// the guard saves no session of a member's until that VM is destroyed.
 func TestTheGuardSavesNothingWhileASpareIsBeingRemoved(t *testing.T) {
 	t.Parallel()
 	e, rt := newSpareEnv(t)
@@ -217,5 +217,104 @@ func TestTheGuardDoesNotWaitForASpareWithNoVMYet(t *testing.T) {
 	}
 	if got := rt.did(); !slices.Contains(got, "save "+string(session)) {
 		t.Fatalf("the guard did %q while a spare with no VM waited on the cache lock, want the idle session saved", got)
+	}
+}
+
+// guardUntilSaved runs the memory guard's check until it has saved session.
+func (e *testEnv) guardUntilSaved(t *testing.T, rt *spareRuntime, session runtime.ID) {
+	t.Helper()
+	waitFor(t, "the guard to save the idle session", func() bool {
+		e.sched.guardVMMemory(t.Context())
+		return slices.Contains(rt.did(), "save "+string(session))
+	})
+}
+
+// A spare whose VM is destroyed holds no memory, though the rest of its
+// removal waits on its member's cache lock for as long as another holder
+// keeps it. The guard does not wait for that: it saves the idle session.
+func TestTheGuardDoesNotWaitForASpareWhoseVMIsGone(t *testing.T) {
+	t.Parallel()
+	e, rt := newSpareEnv(t)
+	session, spare := spareAndSession(t, e, rt)
+	unlock := e.sched.cfg.Homes.LockCaches(e.member.ID)
+	defer unlock()
+	rt.setAvailable(testFloor - 2<<30)
+	e.guardUntilSaved(t, rt, session)
+	if got := rt.did(); got[0] != "destroy "+string(spare) {
+		t.Fatalf("the guard did %q, want the spare's VM destroyed before the idle session was saved", got)
+	}
+	if spares, err := e.sched.cfg.Store.ListSpareRuns(t.Context()); err != nil || len(spares) != 1 {
+		t.Fatalf("spare sessions = %v, %v; want the spare's removal still waiting on the cache lock", runIDsOf(spares), err)
+	}
+}
+
+// While the destroy of a spare's VM runs, the VM still holds its memory: the
+// guard saves nothing and a caller that waits is held, until the destroy
+// returns and no longer, whatever the rest of the removal waits on.
+func TestPressureWaitsForASparesVMUntilItsDestroyReturns(t *testing.T) {
+	t.Parallel()
+	e, rt := newSpareEnv(t)
+	session, spare := spareAndSession(t, e, rt)
+	unlock := e.sched.cfg.Homes.LockCaches(e.member.ID)
+	defer unlock()
+	entered, gate := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	defer release()
+	rt.cacheMu.Lock()
+	rt.heldVM, rt.destroyGate, rt.destroyHeld = spare, gate, entered
+	rt.cacheMu.Unlock()
+	rt.setAvailable(testFloor - 2<<30)
+	e.sched.guardVMMemory(t.Context())
+	<-entered
+	waited := make(chan bool, 1)
+	go func() { waited <- e.sched.dropSpares(t.Context(), true, nil) }()
+	for range 6 {
+		e.sched.guardVMMemory(t.Context())
+	}
+	select {
+	case <-waited:
+		t.Fatal("a caller short of memory did not wait for a spare's VM while its destroy ran")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if got := rt.did(); len(got) != 0 {
+		t.Fatalf("the guard did %q while the destroy of the spare's VM ran, want nothing", got)
+	}
+	release()
+	select {
+	case held := <-waited:
+		if !held {
+			t.Fatal("the caller that waited was told no spare held a VM")
+		}
+	case <-time.After(waitTimeout):
+		t.Fatal("the caller still waited after the destroy of the spare's VM returned")
+	}
+	e.guardUntilSaved(t, rt, session)
+}
+
+// A destroy that fails has returned too. The spare's VM may still be there,
+// which the log says, and the guard goes on to the idle session instead of
+// standing behind a VM it cannot remove.
+func TestTheGuardDoesNotWaitForASpareWhoseDestroyFailed(t *testing.T) {
+	t.Parallel()
+	e, rt := newSpareEnv(t)
+	session, spare := spareAndSession(t, e, rt)
+	e.rt.mu.Lock()
+	e.rt.destroyErr = errors.New("test: destroy unavailable")
+	e.rt.mu.Unlock()
+	rt.setAvailable(testFloor - 2<<30)
+	e.guardUntilSaved(t, rt, session)
+	if _, err := rt.get(spare); err != nil {
+		t.Fatalf("the spare's VM after its destroy failed: %v, want it kept", err)
+	}
+	e.rt.mu.Lock()
+	e.rt.destroyErr = nil
+	e.rt.mu.Unlock()
+	waitFor(t, "the spare to go once its VM can be destroyed", func() bool {
+		e.sched.sweepRetained(t.Context())
+		spares, err := e.sched.cfg.Store.ListSpareRuns(t.Context())
+		return err == nil && len(spares) == 0
+	})
+	if _, err := rt.get(spare); !errors.Is(err, runtime.ErrNotFound) {
+		t.Fatalf("the spare's VM after the retry: %v, want it gone", err)
 	}
 }

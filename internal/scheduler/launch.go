@@ -712,11 +712,12 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		return nil, err
 	}
 	runtime.Step(ctx, "plan")
-	if entry.spare != nil {
-		entry.spare.sandbox.Store(true)
+	if err = s.spareVMBegins(ctx, entry); err != nil {
+		return nil, fmt.Errorf("create container: %w", err)
 	}
 	cid, err := s.createContainer(ctx, s.containerSpec(run, actor, argv, plan, limits))
 	if err != nil {
+		s.spareVMEnded(run.ID)
 		return nil, fmt.Errorf("create container: %w", err)
 	}
 	s.mu.Lock()
@@ -764,8 +765,9 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 // failContainer keeps a container whose destroy is uncertain as the run's
 // destroy-pending one.
 func (s *Scheduler) failContainer(ctx context.Context, entry *supervised, cid runtime.ID, step string, cause error) error {
-	if derr := s.cfg.Runtime.Destroy(context.WithoutCancel(ctx), cid); derr != nil &&
-		!errors.Is(derr, runtime.ErrNotFound) {
+	derr := s.cfg.Runtime.Destroy(context.WithoutCancel(ctx), cid)
+	s.spareVMEnded(entry.runID)
+	if derr != nil && !errors.Is(derr, runtime.ErrNotFound) {
 		s.mu.Lock()
 		entry.destroyPending = true
 		entry.cleanupError = cleanupRuntimeError

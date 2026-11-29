@@ -262,6 +262,9 @@ type Scheduler struct {
 	// sparesGoing is the spares being removed, each with the channel that
 	// closes once it is gone, guarded by mu.
 	sparesGoing map[*spare]<-chan struct{}
+	// spareVMs is the spares that may hold a VM, each with the channel that
+	// closes once it holds none, guarded by mu.
+	spareVMs map[*spare]chan struct{}
 	// sparesKept counts the spares members holds, for the memory brake,
 	// which reads it before it may take a lock.
 	sparesKept atomic.Int32

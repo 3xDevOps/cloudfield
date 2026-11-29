@@ -86,6 +86,8 @@ func (s *Scheduler) claimSpare(ctx context.Context, launch *domain.Run, ws *doma
 		opts.Admitted()
 	}
 	s.mu.Lock()
+	// The VM is the member's now.
+	s.endSpareVMLocked(sp)
 	entry.spare, entry.task, entry.status, entry.startedAt = nil, run.Task, domain.RunQueued, time.Now().UTC()
 	err = s.transitionLocked(ctx, run.ID, run.WorkspaceID, domain.RunQueued, domain.RunProvisioning, "", actor.ID)
 	if err == nil {
