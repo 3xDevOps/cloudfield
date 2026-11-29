@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
@@ -15,8 +16,25 @@ import (
 // account links of either member are revoked, and when demoted, so are
 // the open invitations either created, as member.role does; otherwise
 // the survivor becomes their creator, so a later demotion revokes them.
-func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member, role domain.Role, demoted bool) error {
+func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member, role domain.Role, demoted bool, now time.Time) error {
 	sur, abs := survivor.ID, absorbed.ID
+	// The absorbed member's own setting covered the sessions it launched
+	// and owns that follow no row; moved to the survivor, they would be
+	// covered by the survivor's setting with nobody choosing there. Each
+	// ends as a choice whose member may no longer steer it does. The
+	// absorbed member's setting row stays on its tombstone and covers
+	// nothing: no session is the tombstone's after the move.
+	at, terr := encodeTime(now)
+	if terr != nil {
+		return fmt.Errorf("store: merge: %w", terr)
+	}
+	if _, ierr := tx.ExecContext(ctx, `INSERT INTO run_auto_allow (run_id, state, set_by, set_at, source, client)
+		SELECT r.id, 'off', ?1, ?2, 'steer-lost', '' FROM runs r
+		WHERE r.member_id = ?1 AND r.home_member_id = ?1 AND EXISTS (SELECT 1 FROM member_auto_allow WHERE member_id = ?1)
+			AND r.id NOT IN (SELECT run_id FROM run_children WHERE detached = 0 AND parent_run_id <> '')
+		ON CONFLICT (run_id) DO NOTHING`, abs, at); ierr != nil {
+		return fmt.Errorf("store: merge: end the absorbed member's Always allow setting on its sessions: %w", ierr)
+	}
 	steps := []struct{ what, query string }{
 		{"account shares", `DELETE FROM account_shares WHERE owner_member_id = ?1 OR (owner_member_id = ?2 AND grantee_member_id = ?1)`},
 		{"account shares", `UPDATE OR IGNORE account_shares SET grantee_member_id = ?2 WHERE grantee_member_id = ?1`},
