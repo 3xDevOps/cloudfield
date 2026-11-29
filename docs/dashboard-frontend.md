@@ -1890,7 +1890,7 @@ both show:
 
 | Condition | Action |
 | --- | --- |
-| Enhanced turn interrupted or stopped short, or a `needs input:` question | **Reply**: on the card a popover composer whose message goes through `run.inject` (`Mod+Enter` sends), and which keeps its draft with "Message not sent: <the server's reason>" when the server does not send it; in the sidebar it opens the session's Chat view with the composer focused |
+| Enhanced turn interrupted or stopped short, a broken or stalled wait, or a `needs input:` question | **Reply**: on the card a popover composer whose message goes through `run.inject` (`Mod+Enter` sends), and which keeps its draft with "Message not sent: <the server's reason>" when the server does not send it; in the sidebar it opens the session's Chat view with the composer focused |
 | Native permission or question on a Standard session; blocked, held, or an Enhanced failure | **Open terminal** |
 | Native permission or question on an Enhanced session, or teammate question | **Answer** |
 | Usage limit with no account to move to | **Open** |
@@ -2462,6 +2462,8 @@ they come from the room, which the session's `state` does not cover, so push and
 | `state` `needs-you` with a usage limit Cloudfield will not resume | owner | Usage limit reached on …, with **Open** |
 | `state` `needs-you` after an `account share revoked: ` or `login share revoked: ` stop | owner | the server's reason, with **Open** |
 | `state` `needs-you` with an Enhanced `turn interrupted` or `turn ended: <stop reason>` reason | owner | Turn interrupted · reply to continue / Stopped: the reply reached its token limit · reply to continue, with **Reply** |
+| `state` `needs-you` with `stalled` set ([stalled](failure-handling.md#stalled)) | owner | Stalled: <the reason without `wait broken: `> · reply to continue, with **Reply**; the clock time stays the server's UTC text, and the age is beside it |
+| `state` `needs-you` with a `wait broken: ` reason and no `stalled` | owner | Wait broken: … · reply to continue, with **Reply** |
 | `state` `needs-you`, any other reason: a permission or question not loaded yet | owner | Open the session to see its request, with **Open** |
 | `state` `failed` with `outcome_unseen` (labelled Failed) | owner | Agent reported failure; review the result / the reason: Turn failed: … |
 
@@ -6029,8 +6031,9 @@ and applies again once there is room. Sections (`details.tsx`):
   bubble, with its body only while it waits. Message bodies clamp to six lines with
   **Show more**. A pending
   decision or reply locks only its own card ([Actions](#actions)). With none of
-  these, one card with the needs-you reason and the header's action as a
-  secondary button, or "Nothing is waiting on you."
+  these, one card with the needs-you reason, its compact age from the
+  condition's `since` in the header, and the header's action as a secondary
+  button, or "Nothing is waiting on you."
 - **Waiting until**, when the session carries `wait_conditions`: what its
   agent reported waiting `--until` ([session waits](watches.md#session-waits)),
   pending first, then the last resolved list. Each row has the pull request

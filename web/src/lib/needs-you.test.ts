@@ -1,6 +1,7 @@
 import { bareOrigin, deviceNeeds, edgeNotice, needsYou, needsYouConditions, waitingOn, type AttentionState, type NeedsYouID } from '@/lib/needs-you'
 import { groupOf, presentRun } from '@/lib/status'
 import type { Run, ServerEdge } from '@/lib/types'
+import { createRootStore } from '@/store'
 import { toRecord, type RunRecord } from '@/store/runs'
 import {
   alice,
@@ -232,6 +233,52 @@ describe('needs you conditions', () => {
     const presented = presentRun(parked, stateContext())
     expect(presented).toMatchObject({ state: 'needs-you', reason: shown })
     expect(presented.needsYou?.action(parked)).toEqual({ kind: 'reply', label: 'Reply' })
+  })
+
+  it.each([
+    [
+      'wait broken: pr:acme/api#12:checks resolved: passed; the agent was told at 2026-11-29 03:12 UTC and started no turn',
+      'Stalled: pr:acme/api#12:checks resolved: passed; the agent was told at 2026-11-29 03:12 UTC and started no turn · reply to continue',
+    ],
+    [
+      'wait broken: mail from run-abc123 has been unread since 2026-11-29 03:12 UTC and started no turn',
+      'Stalled: mail from run-abc123 has been unread since 2026-11-29 03:12 UTC and started no turn · reply to continue',
+    ],
+  ])('asks for a reply to a stalled session parked with %j', (reason, shown) => {
+    for (const stalled of ['owed-wake', 'some-later-rule']) {
+      const parked = record({ status: 'needs-attention', state: 'needs-you', cause: 'wait-fault', stalled, reason })
+      const presented = presentRun(parked, stateContext())
+      expect(presented).toMatchObject({ state: 'needs-you', reason: shown })
+      expect(presented.needsYou?.id).toBe('needs-input')
+      expect(presented.needsYou?.action(parked)).toEqual({ kind: 'reply', label: 'Reply' })
+    }
+  })
+
+  it('takes stalled from a run.status event and drops it with the next one', () => {
+    const store = createRootStore()
+    store.setState({ runs: { run_1: record({ status: 'needs-attention', state: 'waiting-agents', status_seq: 1 }) } })
+    const reason = 'wait broken: mail from run-abc123 has been unread since 2026-11-29 03:12 UTC and started no turn'
+    store.getState().applyRunStatus('run_1', { to: 'needs-attention', state: 'needs-you', cause: 'wait-fault', stalled: 'owed-wake', reason, status_seq: 2 }, '2026-11-29T03:22:00Z')
+    expect(store.getState().runs.run_1.stalled).toBe('owed-wake')
+    expect(store.getState().runs.run_1.stateChangedAt).toBe('2026-11-29T03:22:00Z')
+    store.getState().applyRunStatus('run_1', { to: 'running', state: 'working', cause: 'turn', status_seq: 3 }, '2026-11-29T03:30:00Z')
+    expect(store.getState().runs.run_1.stalled).toBeUndefined()
+  })
+
+  it('reads a broken wait the server does not call stalled as before', () => {
+    const reason = 'wait broken: pr:o/r#12:checks resolved, but the agent was not woken'
+    const old = record({ status: 'needs-attention', state: 'needs-you', cause: 'wait-fault', reason })
+    expect(old).not.toHaveProperty('stalled')
+    expect(presentRun(old, stateContext()).reason).toBe('Wait broken: pr:o/r#12:checks resolved, but the agent was not woken · reply to continue')
+    expect(needsYou(old, stateContext())?.action(old)).toEqual({ kind: 'reply', label: 'Reply' })
+  })
+
+  it.each([
+    ['running', 'working'],
+    ['needs-attention', 'answered'],
+    ['needs-attention', 'waiting-ci'],
+  ] as const)('never needs anyone for a %s %s session', (status, state) => {
+    expect(needsYou(record({ status, state, reason: 'explained the retry policy' }), stateContext())).toBeUndefined()
   })
 
   it.each([

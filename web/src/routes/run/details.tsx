@@ -280,14 +280,18 @@ function Facts({ run, agent, agentName, inset }: { run: RunRecord; agent: AgentT
 
 function ConditionCard({ run, view, agent, nav }: { run: RunRecord; view: RunView; agent: AgentTerminal; nav: RunNavigation }) {
   const now = useClock()
-  const waiting = useStore((s) => needsYou(run, stateContextOf(s, now)) !== undefined)
+  const since = useStore((s) => {
+    const ctx = stateContextOf(s, now)
+    return needsYou(run, ctx)?.since(run, ctx)
+  })
   const presented = useRunPresentation(run)
   const primary = usePrimaryAction(run, view, agent, nav)
-  if (!waiting) return <p className="text-ui-sm text-muted">Nothing is waiting on you.</p>
+  if (since === undefined) return <p className="text-ui-sm text-muted">Nothing is waiting on you.</p>
   return (
     <RequestCard
       tone={stateTone[presented.state]}
       title={presented.reason}
+      meta={<RelativeTime at={since} compact />}
       footer={primary && (
         <RequestFooter>
           <RequestActions><RequestAction label={primary.label} onClick={primary.act} /></RequestActions>
