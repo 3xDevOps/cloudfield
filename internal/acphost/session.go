@@ -167,6 +167,9 @@ type State struct {
 	Compacting bool `json:"compacting,omitempty"`
 	// Closed is true once the agent connection ended or its input broke.
 	Closed bool `json:"-"`
+	// SubagentStreaming is true while a subagent's latest output is younger
+	// than the quiet time that ends an autonomous turn.
+	SubagentStreaming bool `json:"-"`
 	// WakeupPending is true while a wakeup the agent set with ScheduleWakeup
 	// or CronCreate has yet to fire.
 	WakeupPending bool `json:"-"`
@@ -240,6 +243,7 @@ type Session struct {
 	endedOrder []string
 	lastUpdate time.Time
 	progressAt time.Time
+	subagentAt time.Time
 	openedAt   time.Time
 	turnAt     time.Time
 	compacting bool
@@ -545,6 +549,7 @@ func (s *Session) State() State {
 	st.LastProgress, st.OpenedAt, st.TurnStartedAt = s.progressAt, s.openedAt, s.turnAt
 	st.ToolsOpen, st.Compacting = s.proj.toolsOpen(), s.compacting
 	st.Closed = s.closingLocked()
+	st.SubagentStreaming = time.Since(s.subagentAt) < autonomousQuiet
 	st.WakeupPending = s.wakeups.pending(time.Now())
 	info := s.conn.Info()
 	st.Steering, st.AuthMethods = info.Steering, info.AuthMethods
@@ -734,6 +739,9 @@ func (s *Session) update(parent string, raw json.RawMessage) {
 	if !s.conn.replaying.Load() {
 		if head.progress() {
 			s.progressAt = time.Now()
+			if !main {
+				s.subagentAt = s.progressAt
+			}
 		}
 		if head.Kind == "compaction_update" {
 			s.compacting = head.Status == "in_progress"

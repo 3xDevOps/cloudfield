@@ -446,6 +446,8 @@ between turns.
   waits on still open. Output of a subagent it waits on counts as the main
   agent's; a background subagent's does not, so a message queued behind the
   turn is delivered while that subagent still runs.
+  The delivery cancels nothing, and a session whose subagent sent output
+  in the last two minutes is not put to sleep or saved as idle.
 - Stop cancels an autonomous turn and parks the session with `turn cancelled`. The
   tasks keep running in Claude Code.
 - A task that never ends keeps the session working until you press Stop, as long as
