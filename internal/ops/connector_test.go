@@ -570,6 +570,7 @@ func TestConnectorReadTools(t *testing.T) {
 	}})
 	_, out = run(t, cs, "aether_needs_attention", nil)
 	if rows := out["items"].([]any); rows[0].(map[string]any)["reason"] != "Stalled: a message waits behind a turn that shows no progress" ||
+		!strings.Contains(rows[0].(map[string]any)["answer_with"].(string), "interrupt its turn") ||
 		rows[0].(map[string]any)["stalled"] != "message-behind-turn" || rows[1].(map[string]any)["reason"] != "Stalled: a-rule-this-build-does-not-know" {
 		t.Fatalf("stalled rows = %v, want each rule's own label and the name of one this build does not know", rows)
 	}

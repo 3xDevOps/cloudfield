@@ -10,6 +10,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -39,6 +40,8 @@ func quietTurnEnv(t *testing.T) (*owedEnv, *queuedPrompts) {
 	if row := e.waitStoreStatus(t, e.run.ID, domain.RunNeedsAttention); !strings.HasPrefix(row.Reason, stalledReasonPrefix) || row.Activity != domain.ActivityWaiting {
 		t.Fatalf("got %s %q, want the quiet turn parked", row.Activity, row.Reason)
 	}
+	// Parked an hour ago, unless a test says otherwise.
+	e.parked(time.Hour)
 	return e, prompts
 }
 
@@ -84,6 +87,94 @@ func TestMailBehindAQuietTurnNeedsYou(t *testing.T) {
 	if row := e.wantQuiet(t, "its mail read"); row.Activity != quiet.Activity || row.Reason != quiet.Reason || e.sched.Cause(e.run.ID, row.Activity) != events.CauseStall {
 		t.Fatalf("after the read: %s %q, want %s %q again", row.Activity, row.Reason, quiet.Activity, quiet.Reason)
 	}
+}
+
+// Both facts hold for thirty minutes: a turn parked as quiet a moment ago,
+// for example the one a wake just started for mail that waited out the turn
+// before, is not yet this rule's.
+func TestAMessageWaitsBehindTheQuietTurnNotBeforeIt(t *testing.T) {
+	t.Parallel()
+	e, _ := quietTurnEnv(t)
+	e.parked(29 * time.Minute)
+	oldest := e.mail(t, e.peer.ID, "", "from before the turn went quiet", 3*time.Hour)
+	e.wantQuiet(t, "old mail behind a turn quiet for 29 minutes")
+	e.parked(31 * time.Minute)
+	e.wantBehindTurn(t, "old mail behind a turn quiet for 31 minutes", oldest.CreatedAt)
+}
+
+// A turn that reported a wait on its way and then went quiet is still a
+// turn in progress: the stall stays this rule's, and does not turn into the
+// wait it reported.
+func TestAMessageBehindATurnThatReportedAWait(t *testing.T) {
+	t.Parallel()
+	e := newOwedEnv(t, nil)
+	if err := e.sched.ReportWaiting(t.Context(), e.run.ID, "wait-ci", protocol.CoordWaitingForCI, "CI on #582", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	quietFor(t, e.testEnv)
+	if row := e.waitStoreStatus(t, e.run.ID, domain.RunNeedsAttention); !strings.HasPrefix(row.Reason, stalledReasonPrefix) {
+		t.Fatalf("got %q, want the quiet turn parked", row.Reason)
+	}
+	e.parked(time.Hour)
+	oldest := e.mail(t, e.peer.ID, "", "waiting", time.Hour)
+	stalled := e.wantBehindTurn(t, "mail behind a quiet turn that reported a wait", oldest.CreatedAt)
+	for range 3 {
+		if row := e.row(t); row.Reason != stalled.Reason || row.StatusSeq != stalled.StatusSeq {
+			t.Fatalf("a later sweep: %s %q seq %d, want %q seq %d still", row.Activity, row.Reason, row.StatusSeq, stalled.Reason, stalled.StatusSeq)
+		}
+	}
+	// The turn ends: its reported wait shows, and the mail is owed a wake
+	// from then.
+	if err := e.sched.ReportAgentState(t.Context(), e.run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle}); err != nil {
+		t.Fatal(err)
+	}
+	if row := e.wantQuiet(t, "the turn ended"); row.Activity != domain.ActivityWaitingCI {
+		t.Fatalf("the turn ended: %s %q, want waiting for CI", row.Activity, row.Reason)
+	}
+	e.parked(11 * time.Minute)
+	if row := e.row(t); e.sched.Stalled(e.run.ID, row.Activity) != domain.StallOwedWake {
+		t.Fatalf("eleven minutes after its end: %s %q, want an owed wake", row.Activity, row.Reason)
+	}
+}
+
+// Mail that was not to reach the agent is not waiting behind its turn: a
+// protected session's, and that of an agent mail does not wake. A prompt
+// queued for the turn's end still is.
+func TestMailNotMeantForTheAgentIsNotBehindItsTurn(t *testing.T) {
+	t.Parallel()
+	t.Run("protected", func(t *testing.T) {
+		t.Parallel()
+		e, _ := quietTurnEnv(t)
+		if err := e.db.SetRunProtected(t.Context(), e.run.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		e.mail(t, e.peer.ID, "", "to a protected session", time.Hour)
+		e.wantQuiet(t, "a protected session's mail")
+	})
+	t.Run("mail does not wake its agent", func(t *testing.T) {
+		t.Parallel()
+		e, prompts := quietTurnEnv(t)
+		e.sched.mu.Lock()
+		e.sched.runs[e.run.ID].idleWake = false
+		e.sched.mu.Unlock()
+		e.mail(t, e.peer.ID, "", "to a session mail cannot wake", time.Hour)
+		e.wantQuiet(t, "mail to an agent it does not wake")
+		queued := time.Now().UTC().Add(-time.Hour)
+		prompts.since.Store(queued.UnixNano())
+		e.wantBehindTurn(t, "a prompt queued an hour ago", queued)
+	})
+	t.Run("paused", func(t *testing.T) {
+		t.Parallel()
+		e, _ := quietTurnEnv(t)
+		oldest := e.mail(t, e.peer.ID, "", "waiting", time.Hour)
+		e.wantBehindTurn(t, "mail behind a quiet turn", oldest.CreatedAt)
+		e.sched.mu.Lock()
+		e.sched.runs[e.run.ID].paused = true
+		e.sched.mu.Unlock()
+		if row := e.row(t); row.Activity == domain.ActivityNeedsYou {
+			t.Fatalf("paused: %s %q, want no need", row.Activity, row.Reason)
+		}
+	})
 }
 
 // A prompt queued for the end of the turn counts as mail does.
@@ -171,6 +262,8 @@ func TestARestartKeepsAMessageBehindATurn(t *testing.T) {
 	e, _ := quietTurnEnv(t)
 	oldest := e.mail(t, e.peer.ID, "", "waiting", time.Hour)
 	before := e.wantBehindTurn(t, "mail behind a quiet turn", oldest.CreatedAt)
+	// The restarted process cannot know how long the turn has been quiet;
+	// it keeps the stall it finds.
 	next := e.restarted(t)
 	for range 2 {
 		next.refreshActivities(t.Context())

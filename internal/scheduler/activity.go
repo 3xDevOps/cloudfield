@@ -335,7 +335,8 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 	// A quiet turn is a guess, and stays one; a message that has waited
 	// behind it is a fact, and with it the run needs a member. What chose
 	// the state is still the stall, which a late start notice is told by.
-	if entry != nil && parked && stalled && entry.behindTurn != "" && d.activity == domain.ActivityWaiting {
+	if entry != nil && parked && stalled && entry.behindTurn != "" && d.activity == domain.ActivityWaiting &&
+		!(entry.paused && entry.asleepSince.IsZero()) {
 		d.activity, d.reason = domain.ActivityNeedsYou, publicRunStatusReason(waitBrokenReasonPrefix+entry.behindTurn)
 		d.stalled, d.under = domain.StallMessageBehindTurn, reason
 	}
@@ -352,6 +353,9 @@ func (s *Scheduler) refreshActivityLocked(ctx context.Context, entry *supervised
 	// from it would read the summary as a reason.
 	reason := entry.reason
 	switch {
+	case entry.stalled == domain.StallMessageBehindTurn:
+		// The turn is still in progress, whatever it reported on the way.
+		reason = entry.stalledOver
 	case entry.waits() && (publicRunStatusReason(entry.idleReason) == reason || strings.HasPrefix(reason, waitBrokenReasonPrefix)):
 		reason = entry.idleReason
 	case entry.stalled != "":

@@ -114,6 +114,10 @@ func answerWith(it protocol.AttentionItem) string {
 		}
 		return dashboard
 	case protocol.AttentionKindNeedsInput, protocol.AttentionKindBlocked:
+		if it.Stalled == string(domain.StallMessageBehindTurn) {
+			// A message would wait behind the same turn.
+			return dashboard + " (interrupt its turn)"
+		}
 		return "aether_message_session"
 	case protocol.AttentionKindReady:
 		return "aether_pr_status, then aether_mark_reviewed or aether_stop_session with outcome"

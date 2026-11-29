@@ -2037,7 +2037,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	}
 	switch {
 	case stalled == domain.StallMessageBehindTurn:
-		behind = strings.TrimPrefix(r.Reason, waitBrokenReasonPrefix)
+		parkedSince, behind = time.Time{}, strings.TrimPrefix(r.Reason, waitBrokenReasonPrefix)
 	case stalled != "":
 		parkedSince, owed = time.Time{}, strings.TrimPrefix(r.Reason, waitBrokenReasonPrefix)
 	case r.StatusChangedAt != nil && r.StatusChangedAt.After(parkedSince):

@@ -133,6 +133,11 @@ const (
 	ActivityIdle RunActivity = "idle"
 )
 
+// InterruptOrWait ends the reason of a run with a message behind a turn that
+// shows no progress: what unsticks it is not a message, which would wait
+// behind the same turn.
+const InterruptOrWait = ": interrupt the turn, or wait for it"
+
 // WaitNoticeLead starts the mail that tells a run its wait resolved.
 const WaitNoticeLead = "Cloudfield: your wait "
 
