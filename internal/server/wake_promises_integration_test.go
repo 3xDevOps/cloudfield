@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/github"
@@ -139,12 +140,22 @@ func (s *sleeper) prompted() bool {
 	return false
 }
 
-// once requires one inbox prompt, with the wake's message still unread:
-// nothing took it from the agent.
+// once requires one start of the session's container and one inbox prompt,
+// with the wake's message still unread: nothing took it from the agent.
 func (s *sleeper) once(ctx context.Context) {
 	s.t.Helper()
-	if n := s.prompts(); n != 1 {
-		s.t.Errorf("%s was prompted for its inbox %d times, want once\nsession items:\n%s", s.marker, n, s.items(s.t, 30))
+	page, err := s.srv.srv.sched.ACPHistory(domain.RunID(s.run.ID), 0, 0)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	wakes := 0
+	for _, it := range page.Items {
+		if it.Kind == acphost.KindNotice && it.Notice.Title == "Woke from sleep" {
+			wakes++
+		}
+	}
+	if n := s.prompts(); n != 1 || wakes != 1 {
+		s.t.Errorf("%s was woken %d times and prompted for its inbox %d times, want once each\nsession items:\n%s", s.marker, wakes, n, s.items(s.t, 30))
 	}
 	unread, err := s.srv.srv.Store().(store.UnackedRunMessageIDsStore).ListUnackedRunMessageIDs(ctx, domain.RunID(s.run.ID), 10)
 	if err != nil {
