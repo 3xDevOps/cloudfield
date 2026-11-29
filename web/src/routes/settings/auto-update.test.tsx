@@ -91,7 +91,7 @@ describe('timeline words for a server update', () => {
     const line = (payload: Record<string, unknown>) => describeEvent({ type: 'server.update', payload } as Event)
     expect(line({ phase: 'available', version: 'v0.9.0', rule: 'off' })).toBe('Server update to v0.9.0 is available (automatic updates are off)')
     expect(line({ phase: 'scheduled', version: 'v0.9.0', rule: 'idle' })).toBe('Server update to v0.9.0 scheduled for when no session is active (automatic updates: when idle)')
-    expect(line({ phase: 'scheduled', version: 'v0.9.0', rule: 'available' })).toBe('Server update to v0.9.0 scheduled (automatic updates: as soon as released)')
+    expect(line({ phase: 'scheduled', version: 'v0.9.0', rule: 'available' })).toBe('Server update to v0.9.0 scheduled for as soon as no session is starting (automatic updates: as soon as released)')
     expect(line({ phase: 'applied', version: 'v0.9.0', rule: 'available' })).toBe('Server updated to v0.9.0 (automatic updates: as soon as released)')
     expect(line({ phase: 'scheduled', version: 'v0.9.0' })).toBe('Server update to v0.9.0 scheduled for when no session is active')
   })

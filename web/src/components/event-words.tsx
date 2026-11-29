@@ -192,7 +192,7 @@ const updateRule: Record<string, string> = {
 function updateLine(p: Payload): string {
   const version = text(p.version) ? ` to ${text(p.version)}` : ''
   const immediate = text(p.phase) === 'scheduled' && text(p.rule) === 'available'
-  const words = immediate ? (v: string) => `Server update${v} scheduled` : updateWords[text(p.phase)]
+  const words = immediate ? (v: string) => `Server update${v} scheduled for as soon as no session is starting` : updateWords[text(p.phase)]
   const rule = updateRule[text(p.rule)]
   const line = `${(words ?? ((v: string) => `Server update${v}`))(version)}${rule ? ` (${rule})` : ''}`
   return text(p.detail) ? `${line}: ${text(p.detail)}` : line
