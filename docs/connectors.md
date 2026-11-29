@@ -477,7 +477,8 @@ and reports are cut at 600. To read what a session said, ask for a view:
   each message put together from its segments, with `seq`, the stored item it
   starts at. Thoughts, subagents' messages, the user's prompts and tool calls
   are left out. A message ends where the agent stopped writing text, so a
-  reply the agent interrupted with a tool call or a thought is two messages.
+  reply interrupted by a tool call, a thought or a subagent's text is two
+  messages.
   A page holds the newest `limit` messages up to 24000 characters and ends
   between two messages; `next_before` continues with older ones. A message
   with files or links has `attachments`, their count; the default read shows
@@ -497,7 +498,7 @@ on an answer to `more`, says the server stored that text cut and never kept
 the rest. A message the server sent shortened is read whole only when it is
 returned, so it has a page to itself.
 
-A text returned short is marked:
+In these reads a text returned short is marked:
 
 - A report cut at 600 characters has `cut`, which names the reports view. In
   `aether_list_sessions`, where `last_report` is 200 characters,
