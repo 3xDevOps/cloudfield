@@ -318,14 +318,15 @@ func TestAPendingWakeSurvivesARestartAndIsSentOnce(t *testing.T) {
 
 // A wake an older server wrote, worded differently, before it stopped
 // short of recording the delivery is delivered, not retried forever; a
-// message the run sent a peer under the same key is not that wake.
+// message under the same key that went to a peer, or is correlated to
+// something else, is not that wake.
 func TestAWakeWrittenBeforeAnUpgradeIsDelivered(t *testing.T) {
 	t.Parallel()
-	for _, peer := range []bool{false, true} {
+	for _, prior := range []string{"own", "peer", "other correlation"} {
 		h := newWaitHarness(t)
 		owner, target := h.run(h.ada, "Integrate"), h.run(h.ada, "Build")
 		to := owner.ID
-		if peer {
+		if prior == "peer" {
 			to = h.run(h.ada, "Review").ID
 		}
 		h.inbox.fail.Store(true)
@@ -333,9 +334,13 @@ func TestAWakeWrittenBeforeAnUpgradeIsDelivered(t *testing.T) {
 		h.status(target, domain.RunCompleted, "", "")
 		h.eventually("a failed attempt", func() bool { return h.only(owner.ID).LastDeliveryError == "inbox unavailable" })
 		w := h.only(owner.ID)
+		correlation := w.ID
+		if prior == "other correlation" {
+			correlation = "other"
+		}
 		if _, err := h.db.AppendRunMessageCreated(h.ctx, &store.RunMessage{
 			WorkspaceID: h.ws.ID, FromRun: owner.ID, ToRun: to, Kind: store.RunMessageKindMessage,
-			Body: domain.WaitNoticeLead + w.Spec + " resolved: " + w.Outcome + ".", CorrelationID: w.ID, IdempotencyKey: "wait:" + w.ID + ":" + w.Outcome,
+			Body: domain.WaitNoticeLead + w.Spec + " resolved: " + w.Outcome + ".", CorrelationID: correlation, IdempotencyKey: "wait:" + w.ID + ":" + w.Outcome,
 		}, protocol.CoordMaxUnread); err != nil {
 			t.Fatal(err)
 		}
@@ -346,11 +351,18 @@ func TestAWakeWrittenBeforeAnUpgradeIsDelivered(t *testing.T) {
 			return w.DeliveredAt != "" || w.DeliveryAttempts >= 2 && w.LastDeliveryError != "inbox unavailable"
 		})
 		w = h.only(owner.ID)
-		if !peer && (w.DeliveredAt == "" || w.LastDeliveryError != "") {
-			t.Fatalf("wait = %+v, want delivered by the message already written", w)
+		if prior == "own" {
+			if w.DeliveredAt == "" || w.LastDeliveryError != "" {
+				t.Fatalf("wait = %+v, want delivered by the message already written", w)
+			}
+			continue
 		}
-		if peer && (w.DeliveredAt != "" || !strings.Contains(w.LastDeliveryError, "different message inputs")) {
-			t.Fatalf("wait = %+v, want the conflict with the message to a peer retried", w)
+		stored, err := h.db.GetRunWait(h.ctx, w.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w.DeliveredAt != "" || !strings.Contains(w.LastDeliveryError, "different message inputs") || stored.DeliveryNextAt == nil {
+			t.Fatalf("%s: wait = %+v, next attempt %v, want the conflict retried", prior, w, stored.DeliveryNextAt)
 		}
 	}
 }
