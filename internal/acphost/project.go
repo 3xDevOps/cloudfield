@@ -599,6 +599,15 @@ func (p *projector) toolsAwaited() bool {
 	return false
 }
 
+// parentOf is the tool call that launched the subagent tool call id belongs
+// to, empty for the main agent's own call or one not known.
+func (p *projector) parentOf(id string) string {
+	if st := p.tools[id]; st != nil {
+		return st.call.ParentID
+	}
+	return ""
+}
+
 // subagentToolOpen reports whether a tool call of a subagent is pending or
 // running, in whichever turn it started.
 func (p *projector) subagentToolOpen() bool {

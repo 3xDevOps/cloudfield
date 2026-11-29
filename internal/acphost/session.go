@@ -3,6 +3,7 @@
 package acphost
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -734,7 +735,9 @@ func (s *Session) update(parent string, raw json.RawMessage) {
 	defer s.mu.Unlock()
 	// A background subagent streams while the main agent has not yet taken
 	// the prompt.
-	main := parent == "" && head.Meta.ClaudeCode.ParentToolUseID == ""
+	// A later update of a subagent's tool call can omit the link.
+	launch := cmp.Or(head.Meta.ClaudeCode.ParentToolUseID, s.proj.parentOf(head.ToolCallID))
+	main := parent == "" && launch == ""
 	if main {
 		s.acceptedLocked()
 	}
@@ -755,7 +758,7 @@ func (s *Session) update(parent string, raw json.RawMessage) {
 	s.proj.update(parent, raw)
 	// A background subagent's output is not the main agent working: it does
 	// not keep an autonomous turn open.
-	if main || s.adoptedTurn || s.proj.awaited(head.Meta.ClaudeCode.ParentToolUseID) {
+	if main || s.adoptedTurn || s.proj.awaited(launch) {
 		s.trackLocked(head)
 	}
 	s.settleLocked()

@@ -91,9 +91,10 @@ type sdkMessage struct {
 }
 
 type updateHead struct {
-	Kind   string `json:"sessionUpdate"`
-	Status string `json:"status"`
-	Meta   struct {
+	Kind       string `json:"sessionUpdate"`
+	Status     string `json:"status"`
+	ToolCallID string `json:"toolCallId"`
+	Meta       struct {
 		Origin *struct {
 			Kind string `json:"kind"`
 		} `json:"_claude/origin"`

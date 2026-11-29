@@ -23,8 +23,8 @@ func streamingSubagent(t *testing.T, launch func(*mockAgent)) (*Session, *mockAg
 	}
 	rec.waitStates(t, "working:prompt", "idle:end_turn")
 	m.chunk("one more thing")
-	launch(m)
 	rec.waitStates(t, "working:prompt", "idle:end_turn", "working:autonomous")
+	launch(m)
 
 	stop, stopped := make(chan struct{}), make(chan struct{})
 	t.Cleanup(func() {
@@ -48,11 +48,32 @@ func streamingSubagent(t *testing.T, launch func(*mockAgent)) (*Session, *mockAg
 
 // A background subagent's output is not the main agent working: the
 // autonomous turn ends once the main agent has been quiet, and a message
-// queued behind it is delivered without cancelling anything. The session
-// still says its subagent streams.
+// queued behind it is delivered without cancelling anything, also while
+// the subagent's own tool call is open and reports without its parent link.
+// The session still says its subagent works.
 func TestBackgroundSubagentOutputDoesNotHoldAnAutonomousTurnOpen(t *testing.T) {
 	shortenWaits(t, 100*time.Millisecond, 15*time.Minute)
-	s, m := streamingSubagent(t, func(m *mockAgent) { m.launchTool("toolu_1", "agent-1") })
+	s, m := streamingSubagent(t, func(m *mockAgent) {
+		m.launchTool("toolu_1", "agent-1")
+		m.update(subagentUpdate("tool_call", map[string]any{"toolCallId": "sub-1", "title": "Bash", "kind": "execute", "status": "in_progress"}))
+	})
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	defer func() {
+		close(stop)
+		<-stopped
+	}()
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(autonomousQuiet / 4):
+				// Claude's adapter omits the parent link on later updates of a call.
+				m.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "sub-1", "status": "in_progress"})
+			}
+		}
+	}()
 	receipt, err := s.Prompt(context.Background(), textPrompt("are you there"), false, nil)
 	if err != nil || receipt.Outcome != OutcomeQueued {
 		t.Fatalf("the message sent during the autonomous turn = %+v, %v, want it queued", receipt, err)
@@ -69,7 +90,7 @@ func TestBackgroundSubagentOutputDoesNotHoldAnAutonomousTurnOpen(t *testing.T) {
 		t.Fatalf("the agent got %d prompts and cancel = %t, want the queued message as its second prompt and no cancel", m.prompts(), m.called(acp.AgentMethodSessionCancel))
 	}
 	if !s.State().SubagentWorking {
-		t.Fatal("the session does not say its subagent streams")
+		t.Fatal("the session does not say its subagent works")
 	}
 }
 
@@ -85,7 +106,8 @@ func TestAnEndedAutonomousTurnLeavesItsSubagentsTaskHeld(t *testing.T) {
 }
 
 // A subagent the main agent waits on keeps the turn open while it streams,
-// past the time a silent open tool call is given.
+// past the time a silent open tool call is given. This guards the change
+// and passes without it.
 func TestAwaitedSubagentOutputHoldsTheAutonomousTurnOpen(t *testing.T) {
 	shortenWaits(t, 100*time.Millisecond, 300*time.Millisecond)
 	s, _ := streamingSubagent(t, func(m *mockAgent) { m.openTool("toolu_1") })
