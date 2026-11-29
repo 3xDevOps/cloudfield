@@ -16,7 +16,7 @@ Everything ran from `/tmp/ev9` (scripts there; none run a build or test).
 | One-CPU and not-run lines | `awk` over the hit lines for `one CPU\|1 CPU\|one-CPU\|1-CPU\|nproc\|vCPU`, then for `not run\|left to CI\|CI runs\|CI decides\|too slow\|could not run\|off limits`, then `shared machine\|under load\|load average`; `extra.py` for phrasings the first pass missed |
 | Named reads | `gh pr view 1309`, `gh api repos/3xDevOps/cloudfield/issues/comments/7255867017`, the description of #1253 from the list above, `gh pr view 1130` and `gh api -H "Accept: application/vnd.github.raw" "repos/3xDevOps/cloudfield/contents/research/2026-11-26-agent-orchestration/<file>?ref=pull/1130/head"` for `REPORT.md`, `PROPOSALS.md`, `README.md`, `evidence/2a-subsession-cost-limits.md`, `evidence/2b-comms-waits-durability.md`, `evidence/3b-merge-queue-ci.md`, `evidence/3c-team-memory-sessions.md` |
 | Main branch rule check | `gh api -H "Accept: application/vnd.github.raw" "repos/3xDevOps/cloudfield/contents/<file>?ref=main"` for `docs/testing.md`, `CONTRIBUTING.md`, `CLAUDE.md`, then `grep` for `one CPU`, `affected spec`, `whole suite`, `shard`, `nproc` |
-| Team memory | `cloudfield-internal memory search <words>` for: `one CPU`, `nproc`, `race`, `e2e`, `playwright`, `frozen`, `freeze`, `memory guard`, `sleep mid-test`, `slow tests`, `merge queue wait`, and extra `1-CPU`, `timeouts pass alone`, `make lint`, `VM sleep`, `paused sandbox`, `load average`, `CPU pressure`, `vitest timeout`; then `cloudfield-internal memory show <id>` for the notes below |
+| Team memory | `cloudfield-internal memory search <words>` for the same words; the notes are private and are not quoted in this file |
 
 ## Statements
 
@@ -73,8 +73,6 @@ All are 5 s vitest timeouts in files the change did not touch; each says the fil
 | #1291 | 2026-11-29 | "`bun run test` 5118 passed, 6 failed, all in a run that shared the CPU with other work (five 5 s timeouts, four of them in tests this change does not touch ...)" |
 | #1306 | 2026-11-29 | "4 failures in files this branch does not touch (`memory`, `frame`, `shells` tests), passing when rerun alone on the one-CPU sandbox." |
 | #1278 (open) | 2026-11-29 | "A full dashboard `bun run test` showed timeouts in two files this change does not touch (`action-cards.test.tsx`, `memory.test.tsx`), with a different failing set on each run under load; not compared against `main`." |
-| Team memory note-wy3v4szkmb (created 2026-11-26T18:05Z) | 2026-11-26 | "Draft PR #1143 ... tests pass (2 unrelated 1-CPU timeouts pass alone)" |
-| Team memory note-vy029epwbe (created 2026-11-07, outside the window, same file as #1276) | 2026-11-07 | "times out at 5s when run together with other suites ... on a loaded shared host; it fails the same way on main d6d006f54 and passes when the file runs alone. Not a regression signal; rerun it alone." |
 
 ### Go tests and `-race` under one CPU or load
 
@@ -105,20 +103,15 @@ All are 5 s vitest timeouts in files the change did not touch; each says the fil
 | #1298 | 2026-11-29 | "Four timings spanned a pause of the VM and are marked invalid (`measurements/validity.md`)."; "the server the research ran on ran out of memory on 2026-11-29, so the measurements were stopped part-way." | the research's own timings; not a developer's report |
 | #1289, comment https://github.com/3xDevOps/cloudfield/pull/1289#issuecomment-7259494567 | 2026-11-29 | "the session had shown as "Agent disconnected" since 12:45:01Z and refused every message, so it was closed and reopened at about 17:14Z; closing it ended its sub-sessions too." The comment attributes the disconnect to a mistake made inside the sandbox, not to CPU or a freeze | a wait of about 4.5 hours; cause is not CPU |
 | #1155, #1184, #1202, #1213 | 2026-11-26 to 11-28 | "the machine is nearly out of disk" / "The machine was short of disk" as the reason for not running the whole Go, dashboard and e2e suites | disk, not CPU |
-| Team memory note-tk9a3av96z (2026-11-29T17:18Z) | 2026-11-29 | "assistant-* specs 10/10 pass on 86c6fac18+main; 23 of 24 session-menu specs pass on 232c95d66+main, session-menu.spec.ts:14 failed once, passed alone; whole suite never completed" | e2e "whole suite never completed"; CPU count and duration not stated |
 
 No pull request text in the window says a developer's sandbox slept or was saved to disk in the middle of a local check. The words "slept" and "saved to disk" occur only in product text about session sleep (#1155, #1159, #1200 and others).
 
 ## Team memory
 
-| Search | Result |
-| --- | --- |
-| `nproc` | "No team memory notes match." |
-| `one CPU`, `1-CPU` | Only note-wy3v4szkmb (above) is a 1-CPU timing statement from the window. note-5hnncjpmn3 (created 2026-11-04) is a speech-model benchmark |
-| `race` | Mostly review reports. note-5s09hfq242 (2026-11-16, outside the window): "internal/store -race cost cannot be fixed in test code alone: 338s baseline, about 240s of it is migration tails" (machine and CPU count not stated) |
-| `e2e`, `playwright` | note-tk9a3av96z (above); older gotchas on running e2e without root or Docker (2026-10 and earlier) |
-| `frozen`, `freeze`, `memory guard`, `sleep mid-test` | Review reports and product notes. None report a sandbox frozen while working. "Sandbox sleep" appears only in the personal index in this session's context (not searched, not team memory) |
-| `slow tests`, `merge queue wait` | note-8de7zcx06p (2026-11-03, owner rule): "GitHub CI is slow and runners are shared by every session ... run targeted checks yourself in your container before pushing ... `make lint`". note-fffp6sakn5 (2026-11-29): "at 00:40Z 20 jobs ran and 39 waited ... The plan, not job length, is the largest lever on time-to-main" (GitHub runners, not sandboxes). note-keq4sr4kyy (2026-11-29): "Do not raise vitest workers in CI: --maxWorkers=100% (4 on the hosted ubuntu-latest) gave 597 s vs 578 s ... Per-test CPU time doubled" (GitHub runner, not a sandbox; PR #1271) |
+Team memory was searched for the same words. Its notes are private to the
+team and are not quoted here. They added no local check timing that the
+pull requests above do not already carry, and none reports a sandbox
+frozen while it worked.
 
 ## Count (step 4)
 
