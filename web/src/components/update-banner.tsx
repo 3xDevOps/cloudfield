@@ -222,6 +222,12 @@ export function useUpdateNotice(settings = false): UpdateNoticeLine | null {
   if (superAdmin && server.state === 'rolled_back') {
     return { text: 'The server update was rolled back', action: true }
   }
+  // A release prompt outranks the upgrade note, which the Updates dialog it opens also shows.
+  if (server.state === 'available' && prompt && dismissed.server !== server.latest) {
+    const sentence = `Server ${bareVersion(server.latest)} is available`
+    if (superAdmin) return settings ? { text: sentence, action: true } : { text: 'Server update available', action: true, title: sentence }
+    if (prompt === 'everyone') return { text: `${sentence}, ask an admin`, action: true }
+  }
   if (superAdmin && autoUpdateNote) {
     return {
       text: 'Auto-updates are now off',
@@ -229,11 +235,6 @@ export function useUpdateNotice(settings = false): UpdateNoticeLine | null {
       label: 'Choose',
       title: 'Automatic server updates are now a choice and start off. Choose off, when idle or as soon as released.',
     }
-  }
-  if (server.state === 'available' && prompt && dismissed.server !== server.latest) {
-    const sentence = `Server ${bareVersion(server.latest)} is available`
-    if (superAdmin) return settings ? { text: sentence, action: true } : { text: 'Server update available', action: true, title: sentence }
-    if (prompt === 'everyone') return { text: `${sentence}, ask an admin`, action: true }
   }
   // A packaged CLI's notice is its app's own, outside the dashboard.
   if (serves && !update?.cli.packaged && client.state === 'failed') {

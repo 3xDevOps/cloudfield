@@ -803,12 +803,21 @@ describe('update notice and footer', () => {
     expect(nav().queryByText(/available/)).toBeNull()
     idle.unmount()
 
-    useStore.setState({ serverUpdate: { ...behind, auto_update_note: 'off' } })
+    useStore.setState({ serverUpdate: { ...behind, prompt: undefined, auto_update_note: 'off' } })
     render(<AppShell />)
     const note = nav().getByRole('status')
     expect(within(note).getByText('Auto-updates are now off')).toBeDefined()
     expect(within(note).getByRole('button', { name: 'Choose' })).toBeDefined()
     expect(note.getAttribute('title')).toContain('Automatic server updates are now a choice and start off.')
+  })
+
+  it('names each release an upgraded server prompts for over its upgrade note, which the dialog it opens still shows', async () => {
+    useStore.setState({ info: serverInfo, serverUpdate: serverUpdateStatus({ update_available: true, prompt: 'v1.3.0', auto_update_note: 'off' }) })
+    render(<AppShell />)
+    expectPromptLine('Server 1.3.0 is available')
+    expect(nav().queryByText('Auto-updates are now off')).toBeNull()
+    fireEvent.click(nav().getByRole('button', { name: 'Update' }))
+    expect(await screen.findByText('Automatic server updates are now a choice')).toBeDefined()
   })
 
   it('names a scheduled server update as scheduled, not in progress', () => {
