@@ -389,7 +389,7 @@ The connector has these tools and no others:
 | `aether_list_workspaces` | Workspaces, and agents (installed, signed in, Enhanced) | `read` |
 | `aether_launch_options` | What you can launch and on which account: workspaces, your accounts with their usage, each account's agents and modes, fallback, a workspace's templates, and an agent's models when asked for ([Launch options](#launch-options)) | `read` |
 | `aether_list_sessions`, `aether_get_session` | Your sessions (or everyone's with `mine: false`) with their last report, filtered by workspace, activity, what needs you, or words in the title, task, workspace name or branch; one session with what it waits on, its `wait_conditions`, its latest report and its pull request; `evidence: true` adds [progress evidence](#progress-evidence) | `read` |
-| `aether_session_history` | A page of a session's conversation (Enhanced) or terminal, with the session's newest reports, the same on every page; `limit` (default 20, at most 50) caps the page and the reports. `view: "reports"` returns only its reports, each whole; `view: "messages"` only its agent's own messages, each whole, with `tools: true` adding one line per tool call | `read` |
+| `aether_session_history` | A page of a session's conversation (Enhanced) or terminal, with the session's newest reports, the same on every page; `limit` (default 20, at most 50) caps the page and the reports. `view: "reports"` returns only its reports, each whole; `view: "messages"` only its agent's own messages, each whole | `read` |
 | `aether_needs_attention` | What needs you, the dashboard's **Needs you** list, each item naming the tool that answers it | `read` |
 | `aether_activity_summary` | What your sessions did today, yesterday or this week, in your time zone | `read` |
 | `aether_session_changes`, `aether_pr_status` | A session's commits, conflicts, changed files and optionally its diff, for its primary or an extra repo, paged; its pull request's checks, reviews, comments, merge state and head commit | `read` |
@@ -465,28 +465,44 @@ server no longer keeps the start of a session's conversation or terminal,
 `aether_session_history` returns `truncated_before: true` and a `note` saying so.
 
 Without `view`, `aether_session_history` returns a session's stored items as
-they are: an Enhanced session's messages arrive as the fragments they were
+they are: an Enhanced session's messages arrive as the segments they were
 streamed in, between tool calls whose records are cut at 2000 characters each,
 and reports are cut at 600. To read what a session said, ask for a view:
 
 - `view: "reports"` returns the session's reports, newest first, each with its
   whole summary. A page holds up to `limit` reports and 24000 characters, and
   `next_before` continues with older ones.
-- `view: "messages"` returns the messages of the session's own agent, oldest
-  first, each put together from its fragments. Thoughts, subagents' messages
-  and the user's prompts are left out, and so are tool calls unless `tools` is
-  true, which adds each as one line: its title, status and exit code. A page
-  holds the newest `limit` messages up to 24000 characters and ends at a
-  message boundary; `next_before` continues with older ones. One call reads at
-  most 2000 stored items, so a page can come back with no message and a
-  `next_before`. A terminal (Standard) session stores no messages and is
-  refused.
+- `view: "messages"` returns what the session's own agent said, oldest first:
+  each message put together from its segments, with `seq`, the stored item it
+  starts at. Thoughts, subagents' messages, the user's prompts and tool calls
+  are left out. A message ends where the agent stopped writing text, so a
+  reply the agent interrupted with a tool call or a thought is two messages.
+  A page holds the newest `limit` messages up to 24000 characters and ends
+  between two messages; `next_before` continues with older ones. A message
+  with files or links has `attachments`, their count; the default read shows
+  them. A terminal (Standard) session stores no messages and is refused.
 
-A text returned short carries a `cut` beside it. On a report it names the
-reports view. On a stored item or a message it is `{chars, of, more}`: pass
-`more` back, with the same `run_id`, for the next 24000 characters, until an
-answer has no `cut`. A message longer than a page is the one case where the
-messages view cuts.
+One call reads at most 2000 stored items. A page can therefore come back with
+no message and a `next_before`. A message with more stored items inside it
+than that, such as the output of a background command, comes back in parts,
+each marked `partial` with which part it is: the end first, then its start on
+the page `next_before` leads to. The newest message is `partial` while the
+agent is still writing it. `lost` marks a message the server stored cut, whose
+rest was never kept.
+
+A text returned short is marked:
+
+- A report cut at 600 characters has `cut`, which names the reports view. In
+  `aether_list_sessions`, where `last_report` is 200 characters,
+  `last_report_cut` is true.
+- A stored item or a message has `cut: {chars, of, more}`. Pass `more` back
+  with the same `run_id` for the next 24000 characters, until an answer has no
+  `cut`. With `whole: true`, the server sent the item in a shortened form
+  that is not the start of the stored one, and `more` returns the stored one
+  from its beginning. `of` is left out when the whole length is not known. A
+  message longer than a page is the one case where the messages view cuts.
+- A terminal line cut at 600 characters is listed by its index in `cut_lines`.
+  The connector has no read for the rest of it.
 
 A launch, message or answer takes an optional `idempotency_key`; a
 retry with the same key returns the first result. A write's result has

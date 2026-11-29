@@ -9,6 +9,10 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
+// wireItem is the size past which storedLog sends an item in a shortened
+// form, as the server does past its wire limit.
+const wireItem = 32 << 10
+
 // storedLog answers run.acp.history and run.acp.item from items, whose
 // seqs are their positions from 1.
 func storedLog(f *fakeServer, items []map[string]any) {
@@ -29,7 +33,18 @@ func storedLog(f *fakeServer, items []map[string]any) {
 		start := max(0, end-p.Limit)
 		frames := []protocol.ACPFrame{}
 		for i := start; i < end; i++ {
-			frames = append(frames, protocol.ACPFrame{Seq: int64(i + 1), Item: raw[i]})
+			frame := protocol.ACPFrame{Seq: int64(i + 1), Item: raw[i]}
+			if len(raw[i]) > wireItem {
+				var short map[string]any
+				_ = json.Unmarshal(raw[i], &short)
+				short["truncated"] = true
+				if m, ok := short["message"].(map[string]any); ok {
+					m["text"] = m["text"].(string)[:4096]
+				}
+				frame.Item, _ = json.Marshal(short)
+				frame.Truncated = true
+			}
+			frames = append(frames, frame)
 		}
 		return protocol.RunACPHistoryResult{Frames: frames, OldestSeq: 1}, nil
 	}
@@ -38,76 +53,120 @@ func storedLog(f *fakeServer, items []map[string]any) {
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, err
 		}
+		if p.Seq < 1 || int(p.Seq) > len(raw) {
+			return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: "no such item"}
+		}
 		return protocol.RunACPItemResult{Item: raw[p.Seq-1]}, nil
 	}
 }
 
-func segment(id, parent, text string) map[string]any {
-	return map[string]any{"kind": "message", "time": "2026-11-29T10:00:00Z",
-		"message": map[string]any{"role": "assistant", "message_id": id, "parent_id": parent, "text": text}}
+func textItem(kind, role, id, parent, body string, complete bool) map[string]any {
+	return map[string]any{"kind": kind, "turn": 1, "time": "2026-11-29T10:00:00Z",
+		"message": map[string]any{"role": role, "message_id": id, "parent_id": parent, "text": body, "complete": complete}}
 }
 
-func toolCall(id, title, output string) map[string]any {
-	return map[string]any{"kind": "tool_call", "time": "2026-11-29T10:00:00Z",
-		"tool_call": map[string]any{"id": id, "title": title, "status": "completed", "exit_code": 0, "output": output}}
+// said is a message of the session's agent as the server stores it: its
+// segments, the last marked complete.
+func said(id string, segments ...string) []map[string]any {
+	var items []map[string]any
+	for i, s := range segments {
+		items = append(items, textItem("message", "assistant", id, "", s, i == len(segments)-1))
+	}
+	return items
 }
 
-func messagesOf(out map[string]any) (texts, tools []string) {
+func toolCall(id, status, output string) map[string]any {
+	return map[string]any{"kind": "tool_call", "turn": 1, "time": "2026-11-29T10:00:00Z",
+		"tool_call": map[string]any{"id": id, "title": "go test ./...", "status": status, "output": output}}
+}
+
+func stored(groups ...[]map[string]any) []map[string]any {
+	var items []map[string]any
+	for _, g := range groups {
+		items = append(items, g...)
+	}
+	return items
+}
+
+func one(item map[string]any) []map[string]any { return []map[string]any{item} }
+
+func messageRows(out map[string]any) []map[string]any {
+	rows := []map[string]any{}
 	for _, m := range out["untrusted"].(map[string]any)["messages"].([]any) {
-		row := m.(map[string]any)
-		if tool, ok := row["tool"].(string); ok {
-			tools = append(tools, tool)
-			continue
-		}
+		rows = append(rows, m.(map[string]any))
+	}
+	return rows
+}
+
+func messageTexts(out map[string]any) []string {
+	texts := []string{}
+	for _, row := range messageRows(out) {
 		texts = append(texts, row["text"].(string))
 	}
-	return texts, tools
+	return texts
+}
+
+// allMessages follows next_before from the newest page and returns every
+// row oldest first.
+func allMessages(t *testing.T, f *fakeServer, limit int) []map[string]any {
+	t.Helper()
+	cs := connectorSession(t, f)
+	var rows []map[string]any
+	args := map[string]any{"run_id": "run-1", "view": "messages", "limit": limit}
+	for page := 0; ; page++ {
+		if page == 100 {
+			t.Fatal("next_before never ended")
+		}
+		_, out := run(t, cs, "aether_session_history", args)
+		rows = append(messageRows(out), rows...)
+		next, more := out["next_before"]
+		if !more {
+			return rows
+		}
+		if args["before"] == next {
+			t.Fatalf("next_before %v repeats", next)
+		}
+		args["before"] = next
+	}
 }
 
 // A busy session's newest stored items are tool calls with long output and
 // the fragments of its messages. The messages view returns the agent's own
-// messages whole and leaves the tool calls out, or reduces each to a line.
+// messages whole, newest page first, and nothing else.
 func TestSessionHistoryMessages(t *testing.T) {
 	f := newFake(t)
 	cs := connectorSession(t, f)
 	wall := strings.Repeat("make: *** error\n", 400)
-	storedLog(f, []map[string]any{
-		{"kind": "message", "message": map[string]any{"role": "user", "message_id": "u1", "text": "fix it"}},
-		segment("m1", "", "I will "),
-		segment("m1", "", "look."),
-		toolCall("t1", "go test ./...", wall),
-		segment("s1", "t9", "a subagent's words"),
-		{"kind": "thought", "message": map[string]any{"role": "assistant", "message_id": "m2", "text": "thinking"}},
-		segment("m2", "", "The test "),
-		toolCall("t2", "make\nlint", wall),
-		toolCall("t2", "make\nlint", wall),
-		segment("m2", "", "fails."),
-		toolCall("t3", "git push", wall),
-		segment("m3", "", "Pushed."),
-	})
+	storedLog(f, stored(
+		one(map[string]any{"kind": "turn_start", "turn": 1}),
+		one(textItem("message", "user", "u1", "", "fix it", true)),
+		said("m1", "I will ", "look.", ""),
+		one(toolCall("t1", "completed", wall)),
+		one(textItem("message", "assistant", "s1", "t9", "a subagent's words", true)),
+		one(textItem("thought", "assistant", "m2", "", "thinking", true)),
+		said("m2", "The test ", "fails."),
+		one(toolCall("t2", "in_progress", wall)), one(toolCall("t2", "completed", wall)),
+		said("m3", "Pushed."),
+		one(toolCall("t3", "completed", wall)),
+	))
 
 	text, out := run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "limit": 2})
-	texts, tools := messagesOf(out)
-	if want := []string{"The test fails.", "Pushed."}; fmt.Sprint(texts) != fmt.Sprint(want) || len(tools) != 0 ||
-		out["next_before"] != "4" || text != "2 whole messages of session run-1's agent, oldest first. Older ones: before 4." {
-		t.Fatalf("messages = %q %v, tools %v, next_before %v", text, texts, tools, out["next_before"])
+	if want := []string{"The test fails.", "Pushed."}; fmt.Sprint(messageTexts(out)) != fmt.Sprint(want) ||
+		out["next_before"] != "9" || text != "2 messages of session run-1's agent, oldest first. Older ones: before 9." {
+		t.Fatalf("messages = %q %v, next_before %v", text, messageTexts(out), out["next_before"])
+	}
+	if row := messageRows(out)[0]; row["seq"] != float64(9) || row["at"] != "2026-11-29T10:00:00Z" || row["cut"] != nil || row["partial"] != nil {
+		t.Fatalf("row = %v", row)
 	}
 	if len(jsonOf(t, out)) > 400 {
 		t.Fatalf("the messages view carries %d bytes of a session whose tool output is a wall", len(jsonOf(t, out)))
 	}
-	text, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "limit": 2, "before": out["next_before"]})
-	if texts, _ = messagesOf(out); fmt.Sprint(texts) != "[I will look.]" || out["next_before"] != nil || text != "1 whole messages of session run-1's agent, oldest first." {
-		t.Fatalf("older page = %q %v, next_before %v", text, texts, out["next_before"])
-	}
-
-	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "tools": true})
-	texts, tools = messagesOf(out)
-	if want := []string{"go test ./... (completed, exit 0)", "make lint (completed, exit 0)", "git push (completed, exit 0)"}; fmt.Sprint(tools) != fmt.Sprint(want) ||
-		fmt.Sprint(texts) != "[I will look. The test fails. Pushed.]" {
-		t.Fatalf("with tools: messages %v, tools %v", texts, tools)
-	}
 	if strings.Contains(trusted(t, out), "Pushed") {
 		t.Fatalf("an agent's message is outside untrusted: %v", out)
+	}
+	text, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "limit": 2, "before": out["next_before"]})
+	if fmt.Sprint(messageTexts(out)) != "[I will look.]" || out["next_before"] != nil || text != "1 messages of session run-1's agent, oldest first." {
+		t.Fatalf("older page = %q %v, next_before %v", text, messageTexts(out), out["next_before"])
 	}
 
 	terminal := testRun
@@ -118,78 +177,102 @@ func TestSessionHistoryMessages(t *testing.T) {
 	}
 }
 
-// A message is whole even when its segments span more stored items than
-// one read of the server returns, and a page that would pass the text
-// budget ends at a message boundary.
-func TestSessionHistoryMessagesAcrossPages(t *testing.T) {
+// Whatever the page size, following next_before returns every message once
+// and whole: message ids repeat across turns, a thought or a tool call can
+// sit between two messages of one id, and a message can span more stored
+// items than one read of the server returns.
+func TestSessionHistoryMessagesPageWithoutSplitsOrRepeats(t *testing.T) {
 	f := newFake(t)
-	cs := connectorSession(t, f)
-	var items []map[string]any
-	var long strings.Builder
+	var long []string
 	for i := range scanPage + 50 {
-		part := fmt.Sprintf("part %d. ", i)
-		long.WriteString(part)
-		items = append(items, segment("long", "", part), toolCall(fmt.Sprint("t", i), "ls", ""))
+		long = append(long, fmt.Sprintf("part %d. ", i))
 	}
+	second := said("answer", "failed")
+	second[0]["turn"] = 2
 	half := strings.Repeat("x", historyText/2+1)
-	items = append(items, segment("a", "", half), segment("b", "", half))
-	storedLog(f, items)
-
-	_, out := run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
-	texts, _ := messagesOf(out)
-	if len(texts) != 1 || texts[0] != half || out["next_before"] == nil {
-		t.Fatalf("first page holds %d messages, next_before %v; want the newest alone under the budget", len(texts), out["next_before"])
+	storedLog(f, stored(
+		one(map[string]any{"kind": "turn_start", "turn": 1}),
+		said("long", long...),
+		one(toolCall("bg", "in_progress", "")),
+		said("x", "X first half, "),
+		one(textItem("thought", "assistant", "x", "", "hm", true)),
+		said("x", "X second half."),
+		one(toolCall("bg", "completed", "")),
+		said("answer", "passed"),
+		one(map[string]any{"kind": "turn_start", "turn": 2}),
+		second,
+		said("a", half), said("b", half),
+		said("empty", ""),
+	))
+	want := []string{strings.Join(long, ""), "X first half, ", "X second half.", "passed", "failed", half, half}
+	for _, limit := range []int{1, 2, 3, 50} {
+		var got []string
+		for _, row := range allMessages(t, f, limit) {
+			if row["partial"] != nil || row["cut"] != nil {
+				t.Fatalf("limit %d: a whole message is marked %v", limit, row)
+			}
+			got = append(got, row["text"].(string))
+		}
+		if fmt.Sprint(got) != fmt.Sprint(want) {
+			lens := []int{}
+			for _, text := range got {
+				lens = append(lens, len(text))
+			}
+			t.Fatalf("limit %d: paging returned %d messages of %v characters, want the %d stored, each once and whole", limit, len(got), lens, len(want))
+		}
 	}
-	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "limit": 1, "before": out["next_before"]})
-	if texts, _ = messagesOf(out); len(texts) != 1 || texts[0] != half {
-		t.Fatalf("second page = %d messages", len(texts))
-	}
-	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "before": out["next_before"]})
-	if texts, _ = messagesOf(out); len(texts) != 1 || texts[0] != long.String() || out["next_before"] != nil {
-		t.Fatalf("a message of %d segments came back as %d messages, %d of %d characters", scanPage+50, len(texts), len(strings.Join(texts, "")), long.Len())
+	cs := connectorSession(t, f)
+	if _, out := run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"}); len(messageRows(out)) != 1 {
+		t.Fatalf("the newest page holds %d messages, want the one that fits %d characters", len(messageRows(out)), historyText)
 	}
 }
 
-// A tool call can sit inside a message. A page that would end on it ends
-// before the message instead, so no page returns half of one.
-func TestSessionHistoryMessagesToolInside(t *testing.T) {
+// A scan reads a bounded number of stored items. A message it cannot read
+// to its start is returned as a part and marked, and so is the rest on the
+// older page; a message the agent is still writing is marked too.
+func TestSessionHistoryMessagesMarkParts(t *testing.T) {
 	f := newFake(t)
 	cs := connectorSession(t, f)
-	first, second := strings.Repeat("a", historyText/2), strings.Repeat("b", historyText/2-10)
-	storedLog(f, []map[string]any{segment("old", "", "Starting."), segment("k", "", first), toolCall("t1", "go build ./...", ""),
-		segment("k", "", second), segment("new", "", "0123456789")})
-	var texts []string
-	args := map[string]any{"run_id": "run-1", "view": "messages", "tools": true}
-	for page := 0; page < 4; page++ {
-		_, out := run(t, cs, "aether_session_history", args)
-		got, _ := messagesOf(out)
-		texts = append(got, texts...)
-		next, more := out["next_before"]
-		if !more {
-			break
-		}
-		args["before"] = next
+	items := stored(said("old", "Earlier."), one(textItem("message", "assistant", "m", "", "start ", false)))
+	for range scanPage * scanPages {
+		items = append(items, toolCall("bg", "in_progress", "."))
 	}
-	if want := []string{"Starting.", first + second, "0123456789"}; fmt.Sprint(texts) != fmt.Sprint(want) {
-		lens := []int{}
-		for _, text := range texts {
-			lens = append(lens, len(text))
-		}
-		t.Fatalf("paging returned messages of %v characters, want %d, %d and %d, each once", lens, len(want[0]), len(want[1]), len(want[2]))
+	items = append(items, textItem("message", "assistant", "m", "", "end.", true), textItem("message", "assistant", "live", "", "Writing", false))
+	storedLog(f, items)
+
+	_, out := run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "limit": 1})
+	if rows := messageRows(out); len(rows) != 1 || rows[0]["text"] != "Writing" || rows[0]["partial"] != stillWritten {
+		t.Fatalf("a message still being written = %v", rows)
+	}
+	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "before": out["next_before"]})
+	if rows := messageRows(out); len(rows) != 1 || rows[0]["text"] != "end." || rows[0]["partial"] != startMissing || out["next_before"] == nil {
+		t.Fatalf("a message past the scan's bound = %v, next_before %v", rows, out["next_before"])
+	}
+	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "before": out["next_before"]})
+	if rows := messageRows(out); len(rows) != 2 || rows[0]["text"] != "Earlier." || rows[0]["partial"] != nil ||
+		rows[1]["text"] != "start " || rows[1]["partial"] != endMissing || out["next_before"] != nil {
+		t.Fatalf("the page with its start = %v, next_before %v", rows, out["next_before"])
+	}
+
+	storedLog(f, []map[string]any{toolCall("t", "completed", "")})
+	text, out := run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	if rows, ok := out["untrusted"].(map[string]any)["messages"].([]any); !ok || len(rows) != 0 || text != "0 messages of session run-1's agent, oldest first." {
+		t.Fatalf("a session that said nothing = %q %v, want an empty list", text, out)
 	}
 }
 
 // A text returned short says so, with the cursor that returns the rest: a
 // message past the page's budget, and a stored item past its 2000
-// characters.
+// characters. Reading a long message costs what is returned, not what is
+// stored.
 func TestSessionHistoryCuts(t *testing.T) {
 	f := newFake(t)
 	cs := connectorSession(t, f)
 	whole := strings.Repeat("0123456789", historyText/4)
-	storedLog(f, []map[string]any{segment("m1", "", whole[:10000]), toolCall("t1", "ls", ""), segment("m1", "", whole[10000:])})
+	storedLog(f, stored(said("m1", whole[:10000], whole[10000:30000], whole[30000:]), one(toolCall("t1", "completed", ""))))
 
 	_, out := run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
-	row := out["untrusted"].(map[string]any)["messages"].([]any)[0].(map[string]any)
+	row := messageRows(out)[0]
 	mark, _ := row["cut"].(map[string]any)
 	if mark == nil || mark["of"] != float64(len(whole)) || mark["chars"] != float64(historyText) || row["text"] != whole[:historyText] {
 		t.Fatalf("a %d-character message came back as %d characters with cut %v", len(whole), len(row["text"].(string)), mark)
@@ -204,10 +287,33 @@ func TestSessionHistoryCuts(t *testing.T) {
 		t.Fatalf("following more returned %d characters, want the message's %d", len(got), len(whole))
 	}
 
-	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "limit": 1})
+	// A message far past what a scan keeps of one, in 2000-character segments.
+	huge := strings.Repeat("abcdefghij", 30000)
+	var parts []string
+	for i := 0; i < len(huge); i += 2000 {
+		parts = append(parts, huge[i:i+2000])
+	}
+	storedLog(f, said("huge", parts...))
+	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	row = messageRows(out)[0]
+	if mark, _ = row["cut"].(map[string]any); mark == nil || mark["of"] != float64(len(huge)) || row["text"] != huge[:historyText] || out["next_before"] != nil {
+		t.Fatalf("a %d-character message came back as %d characters with cut %v, next_before %v", len(huge), len(row["text"].(string)), mark, out["next_before"])
+	}
+	got = row["text"].(string)
+	for mark != nil {
+		_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "more": mark["more"]})
+		got += out["untrusted"].(map[string]any)["text"].(string)
+		mark, _ = out["cut"].(map[string]any)
+	}
+	if got != huge {
+		t.Fatalf("following more returned %d characters, want the message's %d", len(got), len(huge))
+	}
+	storedLog(f, stored(said("m1", whole[:10000], whole[10000:30000], whole[30000:]), one(toolCall("t1", "completed", ""))))
+
+	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "limit": 2})
 	frame := out["untrusted"].(map[string]any)["conversation"].([]any)[0].(map[string]any)
-	if mark, _ = frame["cut"].(map[string]any); mark == nil {
-		t.Fatalf("a stored item cut at 2000 characters carries no cut: %v", frame)
+	if mark, _ = frame["cut"].(map[string]any); mark == nil || mark["whole"] != nil {
+		t.Fatalf("a stored item cut at 2000 characters carries cut %v", mark)
 	}
 	item := strings.TrimSuffix(frame["item"].(string), "…")
 	for mark != nil {
@@ -215,14 +321,75 @@ func TestSessionHistoryCuts(t *testing.T) {
 		item += out["untrusted"].(map[string]any)["text"].(string)
 		mark, _ = out["cut"].(map[string]any)
 	}
-	var stored storedItem
-	if err := json.Unmarshal([]byte(item), &stored); err != nil || stored.Message.Text != whole[10000:] {
+	var back storedItem
+	if err := json.Unmarshal([]byte(item), &back); err != nil || back.Message.Text != whole[30000:] {
 		t.Fatalf("following more on a stored item returned %d characters that do not decode to it: %v", len(item), err)
 	}
-	for _, bad := range []string{"x", "i3", "m1.3", "i9.-1", "m3.1.0", "i3.999999"} {
+	for _, bad := range []string{"x", "i3", "m1.3", "i9.-1", "m3.1.2", "i3.999999", "m4.0.4", "m9223372036854775807.0.9223372036854775807"} {
 		if text, _, failed := try(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "more": bad}); !failed {
 			t.Fatalf("more %q = %q, want a refusal", bad, text)
 		}
+	}
+	if _, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "before": "0", "limit": 1}); len(out["untrusted"].(map[string]any)["conversation"].([]any)) != 1 {
+		t.Fatalf("before 0 = %v, want the newest item as before", out)
+	}
+
+	// 300 messages of one 40 KiB segment each, which the server sends
+	// shortened: a page of one reads one of them whole, and its text is the
+	// stored one, not the shortened form.
+	big := strings.Repeat("y", 40<<10)
+	var many [][]map[string]any
+	for i := range 300 {
+		many = append(many, said(fmt.Sprint("big", i), big))
+	}
+	storedLog(f, stored(many...))
+	f.calls = nil
+	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "limit": 1})
+	row = messageRows(out)[0]
+	if mark, _ = row["cut"].(map[string]any); row["text"] != big[:historyText] || mark == nil || mark["of"] != nil {
+		t.Fatalf("a message of one shortened segment = %d characters, cut %v", len(row["text"].(string)), mark)
+	}
+	if n := len(called(f, protocol.MethodRunACPItem)); n != 1 {
+		t.Fatalf("a page of one message read %d stored items whole, want 1", n)
+	}
+	if n := len(called(f, protocol.MethodRunACPHistory)); n != 1 {
+		t.Fatalf("a page of one message read %d pages of stored items, want 1", n)
+	}
+	rest := row["text"].(string)
+	for mark != nil {
+		_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "more": mark["more"]})
+		rest += out["untrusted"].(map[string]any)["text"].(string)
+		mark, _ = out["cut"].(map[string]any)
+	}
+	if rest != big {
+		t.Fatalf("following more over a shortened segment returned %d characters, want %d", len(rest), len(big))
+	}
+	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "limit": 1})
+	frame = out["untrusted"].(map[string]any)["conversation"].([]any)[0].(map[string]any)
+	if mark, _ = frame["cut"].(map[string]any); mark == nil || mark["whole"] != true || mark["more"] != "i300.0" {
+		t.Fatalf("a stored item the server sent shortened carries cut %v, want one whose more returns it whole", mark)
+	}
+
+	terminal := testRun
+	terminal.ACP, terminal.Mode = false, "tui"
+	f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: terminal})
+	f.answers[protocol.MethodTerminalHistory] = returns(protocol.TerminalHistoryResult{Lines: []protocol.TerminalHistoryLine{{Text: "$ make"}, {Text: strings.Repeat("z", maxText+1)}}})
+	if _, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1"}); fmt.Sprint(out["cut_lines"]) != "[1]" {
+		t.Fatalf("a terminal line cut at %d characters: cut_lines = %v", maxText, out["cut_lines"])
+	}
+}
+
+// A message that is only a file or a link has no text; the row says how
+// many such parts it left out.
+func TestSessionHistoryMessagesCountAttachments(t *testing.T) {
+	f := newFake(t)
+	cs := connectorSession(t, f)
+	link := textItem("message", "assistant", "m1", "", "", false)
+	link["message"].(map[string]any)["attachments"] = []map[string]any{{"type": "resource_link", "uri": "file:///report.pdf"}}
+	storedLog(f, stored(one(link), said("m1", "")))
+	_, out := run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	if rows := messageRows(out); len(rows) != 1 || rows[0]["attachments"] != float64(1) || rows[0]["text"] != "" {
+		t.Fatalf("a message of one attachment = %v", rows)
 	}
 }
 
@@ -262,6 +429,10 @@ func TestSessionHistoryReports(t *testing.T) {
 	newest := out["untrusted"].(map[string]any)["reports"].([]any)[0].(map[string]any)
 	if len([]rune(newest["summary"].(string))) != maxText+1 || newest["cut"] != wholeIn {
 		t.Fatalf("the default read's report = %d characters, cut %v", len([]rune(newest["summary"].(string))), newest["cut"])
+	}
+	_, out = run(t, cs, "aether_list_sessions", nil)
+	if row := out["runs"].([]any)[0].(map[string]any)["untrusted"].(map[string]any); row["last_report_cut"] != true {
+		t.Fatalf("a list row's report cut at %d characters is not marked: %v", maxReport, row)
 	}
 
 	var ends []string

@@ -221,9 +221,13 @@ func TestIntegrationConnectorFlows(t *testing.T) {
 		t.Fatalf("aether_get_session after resume = %v, want not paused", got)
 	}
 	tool("aether_session_history", map[string]any{"run_id": ids[1]})
-	said := tool("aether_session_history", map[string]any{"run_id": ids[2], "view": "messages", "tools": true})
-	if rows := said["untrusted"].(map[string]any)["messages"].([]any); len(rows) == 0 || rows[len(rows)-1].(map[string]any)["text"] == "" {
+	said := tool("aether_session_history", map[string]any{"run_id": ids[2], "view": "messages"})
+	rows := said["untrusted"].(map[string]any)["messages"].([]any)
+	if len(rows) == 0 {
 		t.Fatalf("aether_session_history view messages = %v, want the agent's messages", said)
+	}
+	if text, _ := rows[len(rows)-1].(map[string]any)["text"].(string); text == "" {
+		t.Fatalf("aether_session_history view messages = %v, want the text of the agent's last message", said)
 	}
 	tool("aether_session_history", map[string]any{"run_id": ids[2], "view": "reports"})
 
