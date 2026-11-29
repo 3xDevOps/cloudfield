@@ -30,6 +30,7 @@ const (
 	// server sent them shortened.
 	wholeReads = 8
 	maxItem    = 2000
+	maxBody    = protocol.CoordMaxReportBodyBytes
 	// carried starts the next_before of a messages page whose scan ended
 	// on its bound with something learned that the next page needs.
 	carried = "p"
@@ -56,11 +57,12 @@ type historyInput struct {
 // cut marks a text returned short. Chars is how much of it was returned
 // and Of its whole length, when known. More, passed back, returns the
 // rest; with Whole it returns the whole text from its start, since what
-// was returned is a shortened form and not a prefix.
+// was returned is a shortened form and not a prefix. A report body's cut
+// has no More: no read returns more of it.
 type cut struct {
 	Chars int    `json:"chars"`
 	Of    int    `json:"of,omitempty"`
-	More  string `json:"more"`
+	More  string `json:"more,omitempty"`
 	Whole bool   `json:"whole,omitempty"`
 }
 
@@ -158,12 +160,14 @@ func runHistory(ctx context.Context, c calls, in historyInput) (string, any, err
 	return fmt.Sprintf("%d terminal lines of session %s.", len(lines), r.ID), out, nil
 }
 
-// reportHistory is the run's newest reports before the cursor, each whole,
-// newest first.
+// reportHistory is the run's newest reports before the cursor, each whole
+// with its body, newest first.
 func reportHistory(ctx context.Context, read Call, r protocol.Run, cursor int64, limit int) (string, any, error) {
 	type wholeReport struct {
 		report
 		seq uint64
+		// id is set for a report that may carry a body.
+		id string
 	}
 	var found []wholeReport
 	more := false
@@ -176,13 +180,20 @@ func reportHistory(ctx context.Context, read Call, r protocol.Run, cursor int64,
 		for _, ev := range slices.Backward(res.Events) {
 			var p struct {
 				Kind       string `json:"kind"`
+				ReportID   string `json:"report_id"`
 				Outcome    string `json:"outcome"`
 				Summary    string `json:"summary"`
 				NextAction string `json:"next_action"`
 			}
-			if json.Unmarshal(ev.Payload, &p) == nil && p.Kind == "report" {
-				found = append(found, wholeReport{report{Outcome: p.Outcome, Summary: p.Summary, NextAction: p.NextAction, At: ev.Time}, ev.Seq})
+			if json.Unmarshal(ev.Payload, &p) != nil || p.Kind != "report" {
+				continue
 			}
+			rep := wholeReport{report: report{Outcome: p.Outcome, Summary: p.Summary, NextAction: p.NextAction, At: ev.Time}, seq: ev.Seq}
+			switch p.Outcome {
+			case protocol.CoordOutcomeSuccess, protocol.CoordOutcomeFailure, protocol.CoordOutcomeBlocked:
+				rep.id = p.ReportID
+			}
+			found = append(found, rep)
 		}
 		if more = res.More && res.OlderSeq > 0; !more {
 			break
@@ -193,7 +204,23 @@ func reportHistory(ctx context.Context, read Call, r protocol.Run, cursor int64,
 	reps, size := []report{}, 0
 	for i, rep := range found {
 		n := utf8.RuneCountInString(rep.Summary) + utf8.RuneCountInString(rep.NextAction)
-		if i == limit || (i > 0 && size+n > historyText) {
+		fits := i < limit && (i == 0 || size+n <= historyText)
+		if fits && rep.id != "" {
+			var res protocol.RunReportGetResult
+			// A report the server no longer keeps is returned without a body.
+			var gone *protocol.Error
+			if getErr := read(ctx, protocol.MethodRunReportGet, protocol.RunReportGetParams{RunID: r.ID, ReportID: rep.id}, &res); getErr != nil &&
+				(!errors.As(getErr, &gone) || gone.Code != protocol.CodeNotFound) {
+				return "", nil, getErr
+			}
+			rep.Body = clip(res.Report.Body, maxBody)
+			if whole := utf8.RuneCountInString(res.Report.Body); whole > maxBody {
+				rep.BodyCut = &cut{Chars: maxBody, Of: whole}
+			}
+			n += utf8.RuneCountInString(rep.Body)
+			fits = i == 0 || size+n <= historyText
+		}
+		if !fits {
 			out["next_before"] = strconv.FormatUint(found[i-1].seq, 10)
 			break
 		}
@@ -204,7 +231,7 @@ func reportHistory(ctx context.Context, read Call, r protocol.Run, cursor int64,
 		out["next_before"] = strconv.FormatInt(cursor, 10)
 	}
 	out["untrusted"] = map[string]any{"reports": reps}
-	summary := fmt.Sprintf("%d reports of session %s, each summary whole, newest first.", len(reps), r.ID)
+	summary := fmt.Sprintf("%d reports of session %s, each with its whole summary and any body, newest first.", len(reps), r.ID)
 	if next, ok := out["next_before"]; ok {
 		summary += fmt.Sprintf(" Older ones: before %s.", next)
 	}

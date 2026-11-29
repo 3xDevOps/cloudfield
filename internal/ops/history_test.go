@@ -724,3 +724,104 @@ func TestSessionHistoryReports(t *testing.T) {
 		t.Fatalf("limit 2 = %v", out)
 	}
 }
+
+// The reports view returns each report's body under untrusted, cut past
+// 12 KiB, pages by summaries and bodies together, and reads no body of a
+// report whose outcome cannot carry one.
+func TestSessionHistoryReportBodies(t *testing.T) {
+	f := newFake(t)
+	cs := connectorSession(t, f)
+	bodies := map[string]string{"rep-1": strings.Repeat("a", 10000), "rep-3": "",
+		"rep-4": injection + strings.Repeat("b", 10000), "rep-5": strings.Repeat("c", 13000)}
+	var events []protocol.Event
+	for i, r := range []struct{ outcome, id string }{
+		{"success", "rep-1"}, {"waiting", "waiting:run-1:k2"}, {"success", "rep-3"},
+		{"blocked", "rep-4"}, {"failure", "rep-5"}, {"answered", "answered:run-1:k6"},
+	} {
+		payload, _ := json.Marshal(map[string]any{"kind": "report", "report_id": r.id, "outcome": r.outcome, "summary": fmt.Sprintf("r%d", i+1)})
+		events = append(events, protocol.Event{RunID: "run-1", WorkspaceID: "ws-1", Type: "workspace.timeline",
+			Time: "2026-10-22T10:05:00Z", Seq: uint64(10 * (i + 1)), Payload: payload})
+	}
+	f.answers[protocol.MethodWorkspaceTimeline] = func(raw json.RawMessage) (any, error) {
+		var p protocol.WorkspaceTimelineParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		var page []protocol.Event
+		for _, ev := range events {
+			if p.BeforeSeq == 0 || ev.Seq < p.BeforeSeq {
+				page = append(page, ev)
+			}
+		}
+		return protocol.WorkspaceTimelineResult{Events: page}, nil
+	}
+	f.answers[protocol.MethodRunReportGet] = func(raw json.RawMessage) (any, error) {
+		var p protocol.RunReportGetParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		body, ok := bodies[p.ReportID]
+		if !ok || p.RunID != "run-1" {
+			return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: "session " + p.RunID + " has no report " + p.ReportID}
+		}
+		return protocol.RunReportGetResult{Report: protocol.StoredReport{ID: p.ReportID, RunID: p.RunID, Body: body}}, nil
+	}
+	reads := func() []string {
+		var ids []string
+		for _, c := range called(f, protocol.MethodRunReportGet) {
+			var p protocol.RunReportGetParams
+			if err := json.Unmarshal([]byte(c.params), &p); err != nil {
+				t.Fatal(err)
+			}
+			ids = append(ids, p.ReportID)
+		}
+		return ids
+	}
+	page := func(args map[string]any) (string, map[string]any, []map[string]any) {
+		text, out := run(t, cs, "aether_session_history", args)
+		var reps []map[string]any
+		size := 0
+		for _, rep := range out["untrusted"].(map[string]any)["reports"].([]any) {
+			m := rep.(map[string]any)
+			body, _ := m["body"].(string)
+			size += len([]rune(m["summary"].(string))) + len([]rune(body))
+			reps = append(reps, m)
+		}
+		if size > historyText {
+			t.Fatalf("a reports page holds %d characters, over %d", size, historyText)
+		}
+		return text, out, reps
+	}
+
+	text, out, reps := page(map[string]any{"run_id": "run-1", "view": "reports"})
+	var summaries []string
+	for _, rep := range reps {
+		summaries = append(summaries, rep["summary"].(string))
+	}
+	if strings.Join(summaries, " ") != "r6 r5 r4 r3 r2" || out["next_before"] != "20" {
+		t.Fatalf("first page = %v next_before %v, want r6 to r2 and 20", summaries, out["next_before"])
+	}
+	if got := reps[2]["body"]; got != bodies["rep-4"] {
+		t.Fatalf("blocked report's body = %.40q, want it whole under untrusted", got)
+	}
+	if strings.Contains(text, injection) || strings.Contains(trusted(t, out), injection) {
+		t.Fatalf("a report body reached trusted text: %q", text)
+	}
+	cutBody := reps[1]["body"].(string)
+	if want := strings.Repeat("c", maxBody) + "…"; cutBody != want || fmt.Sprint(reps[1]["body_cut"]) != fmt.Sprint(map[string]any{"chars": float64(maxBody), "of": float64(13000)}) {
+		t.Fatalf("a 13000 character body = %d characters, body_cut %v; want %d and its cut marked", len([]rune(cutBody)), reps[1]["body_cut"], maxBody)
+	}
+	for _, i := range []int{0, 3, 4} {
+		if _, has := reps[i]["body"]; has {
+			t.Fatalf("report %v has a body it was sent without", reps[i])
+		}
+	}
+	if got := strings.Join(reads(), " "); got != "rep-5 rep-4 rep-3 rep-1" {
+		t.Fatalf("body reads = %q, want one per report that can carry a body, up to the one that ended the page", got)
+	}
+
+	_, out, reps = page(map[string]any{"run_id": "run-1", "view": "reports", "before": out["next_before"]})
+	if len(reps) != 1 || reps[0]["summary"] != "r1" || reps[0]["body"] != bodies["rep-1"] || out["next_before"] != nil {
+		t.Fatalf("second page = %v, want r1 with its body and nothing older", out)
+	}
+}
