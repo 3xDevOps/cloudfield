@@ -750,7 +750,9 @@ A session snapshot carries `auto_allow` while a choice covers it and its
 member may still steer the session:
 `{from, set_by, set_at, source, client}`, with `from` `session`, `parent` or
 `member`, `source` `card`, `launch` or `settings`, and `client` `dashboard`,
-`cli` or `connector`. `launched_by` is the member who launched it, empty on a
+`cli` or `connector`. `auto_allow_off` is `session` or `parent` while that
+session's own `off` keeps this one asking. `launched_by` is the member who
+launched it, empty on a
 session from before launchers were recorded, which no member setting covers.
 `launch.defaults.get` returns the caller's setting as `permission_prompts`.
 Each change is a `note` on the session's timeline, and so is each automatic

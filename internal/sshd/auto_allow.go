@@ -244,6 +244,10 @@ func (s *Server) runAutoAllowSet(ctx context.Context, member domain.MemberID, ra
 		// it is not refused while they do. It waits for an automatic
 		// answer being decided, so none is recorded after it.
 		off := func() error {
+			// Again: a handoff may have come while this waited.
+			if err := checkSteer(ctx, s.cfg.Store, member, run); err != nil {
+				return err
+			}
 			return s.setRunAutoAllow(ctx, member, run, false, domain.AutoAllowSourceSettings, client)
 		}
 		if s.cfg.Control == nil {
@@ -329,16 +333,23 @@ func (s *Server) permissionPrompts(ctx context.Context, member domain.MemberID) 
 	return out, err
 }
 
-// runAutoAllow is the choice that covers run, for its record; nil while it
-// asks, which includes a choice whose member may no longer steer the run.
+// runAutoAllow is the choice that covers run, for its record: nil while it
+// asks, which includes a choice whose member may no longer steer the run,
+// and then off says whose "off" it is, the session's own or a parent's.
 // Whether a request is answered is decided when it arrives.
-func (s *Server) runAutoAllow(ctx context.Context, run *domain.Run) *protocol.AutoAllow {
+func (s *Server) runAutoAllow(ctx context.Context, run *domain.Run) (on *protocol.AutoAllow, off string) {
 	if !run.ACP || run.Mode == domain.LaunchHeadless || !run.Status.Live() {
-		return nil
+		return nil, ""
 	}
 	a, err := s.cfg.Store.RunAutoAllow(ctx, run.ID)
-	if err != nil || !a.On || checkSteer(ctx, s.cfg.Store, a.SetBy, run.ID) != nil {
-		return nil
+	if err != nil {
+		return nil, ""
 	}
-	return &protocol.AutoAllow{From: a.From, SetBy: string(a.SetBy), SetAt: a.SetAt.Format(time.RFC3339), Source: a.Source, Client: a.Client}
+	if !a.On {
+		return nil, a.From
+	}
+	if checkSteer(ctx, s.cfg.Store, a.SetBy, run.ID) != nil {
+		return nil, ""
+	}
+	return &protocol.AutoAllow{From: a.From, SetBy: string(a.SetBy), SetAt: a.SetAt.Format(time.RFC3339), Source: a.Source, Client: a.Client}, ""
 }

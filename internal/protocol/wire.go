@@ -48,8 +48,11 @@ type Run struct {
 	// AutoAllow is set while the session's agent permission requests are
 	// answered without a person. LaunchedBy is the member who launched the
 	// session, whose own setting can cover it while they still own it.
-	AutoAllow  *AutoAllow `json:"auto_allow,omitempty"`
-	LaunchedBy string     `json:"launched_by,omitempty"`
+	// AutoAllowOff is "session" or "parent" while that session's own "off"
+	// keeps this one asking whatever its owner's setting is.
+	AutoAllow    *AutoAllow `json:"auto_allow,omitempty"`
+	AutoAllowOff string     `json:"auto_allow_off,omitempty"`
+	LaunchedBy   string     `json:"launched_by,omitempty"`
 	// Via is the connector client, such as ChatGPT, the run was launched
 	// through.
 	Via    string `json:"via,omitempty"`

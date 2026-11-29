@@ -57,6 +57,17 @@ func TestRunAutoAllowFollowsTheNearestChoiceThenTheLaunchersSetting(t *testing.T
 			t.Fatalf("with nothing chosen, %s = %+v", r.ID, a)
 		}
 	}
+	set(other, false, bob.ID)
+	if err := db.SetRunAutoAllow(ctx, AutoAllowRow{RunID: other.ID, On: true, SetBy: ada.ID, SetAt: time.Now(),
+		Source: domain.AutoAllowSourceLaunch, Client: domain.AutoAllowClientCLI}); err != nil {
+		t.Fatal(err)
+	}
+	if a := resolve(other); a.On || a.SetBy != bob.ID {
+		t.Fatalf("a launch's choice replaced one made for the session since: %+v", a)
+	}
+	if err := db.ClearRunAutoAllow(ctx, other.ID); err != nil {
+		t.Fatal(err)
+	}
 
 	set(parent, true, bob.ID)
 	if a := resolve(child); !a.On || a.From != domain.AutoAllowParent || a.RunID != parent.ID || a.SetBy != bob.ID {

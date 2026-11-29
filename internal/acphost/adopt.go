@@ -53,8 +53,15 @@ func (s *Session) adopt(openTurn bool) error {
 			s.replayedSubagent(child)
 		}
 	}
-	s.conn.loggedRequests(LoggedRequestRPCs(s.log))
-	s.conn.reuseRequests(PendingRequests(s.log), a.ReplayWait)
+	pending := PendingRequests(s.log)
+	logged, ok := LoggedRequestRPCs(s.log)
+	// A request can stay pending across a turn's start.
+	for _, r := range pending {
+		ok = ok && r.RPCID != ""
+		logged[r.RPCID] = true
+	}
+	s.conn.loggedRequests(logged, ok)
+	s.conn.reuseRequests(pending, a.ReplayWait)
 	started := LastItem(s.log, KindTurnStart)
 	s.mu.Lock()
 	defer s.mu.Unlock()

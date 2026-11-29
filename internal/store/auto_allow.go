@@ -37,7 +37,8 @@ type AutoAllow struct {
 type AutoAllowStore interface {
 	// SetRunAutoAllow stores row for its session and removes the rows of
 	// the sessions under it, which then follow it. An on row for a session
-	// that has ended is ErrConflict.
+	// that has ended is ErrConflict. A launch's row never replaces a choice
+	// someone made for the new session before it was written.
 	SetRunAutoAllow(ctx context.Context, row AutoAllowRow) error
 	// ClearRunAutoAllow removes the session's own row; ErrNotFound when it
 	// has none.
@@ -100,7 +101,8 @@ func (d *DB) SetRunAutoAllow(ctx context.Context, row AutoAllowRow) error {
 		 SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE ?2 = 'off' OR NOT EXISTS (
 			SELECT 1 FROM runs WHERE id = ?1 AND status IN (`+terminalStatuses+`))
 		 ON CONFLICT (run_id) DO UPDATE SET state = excluded.state, set_by = excluded.set_by,
-			set_at = excluded.set_at, source = excluded.source, client = excluded.client`,
+			set_at = excluded.set_at, source = excluded.source, client = excluded.client
+			WHERE excluded.source <> 'launch'`,
 		row.RunID, state, row.SetBy, at, row.Source, row.Client)
 	if err != nil {
 		return fmt.Errorf("store: set session auto allow: %w", mapConstraint(err, ErrNotFound))
@@ -108,6 +110,9 @@ func (d *DB) SetRunAutoAllow(ctx context.Context, row AutoAllowRow) error {
 	if n, err := res.RowsAffected(); err != nil {
 		return fmt.Errorf("store: set session auto allow: %w", err)
 	} else if n == 0 {
+		if row.Source == domain.AutoAllowSourceLaunch {
+			return tx.Commit()
+		}
 		return fmt.Errorf("%w: store: set session auto allow: session %s has ended", ErrConflict, row.RunID)
 	}
 	if _, err := tx.ExecContext(ctx, attachedBelow+` DELETE FROM run_auto_allow WHERE run_id IN (SELECT id FROM below)`, row.RunID); err != nil {

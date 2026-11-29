@@ -232,9 +232,13 @@ func (r Request) AutoAnswerable() bool {
 	return false
 }
 
-// OneOption reports whether exactly one of r's options has id: an answer
-// by an id two options share could be taken for the other one.
+// OneOption reports whether exactly one of r's options has id, which is not
+// empty: an answer by an id two options share could be taken for the other
+// one.
 func (r Request) OneOption(id string) bool {
+	if id == "" {
+		return false
+	}
 	n := 0
 	for _, o := range r.Options {
 		if o.ID == id {
