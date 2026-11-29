@@ -128,10 +128,19 @@ export function messageListViewed(key: string): boolean {
   return viewers.has(key)
 }
 
+let reads = 0
+/** Per list, the newest-page read that answered last. */
+const answered = new Map<string, number>()
+
 export async function loadMessagePage(store: RootStore, client: Api, scope: MessageScope, older = false): Promise<void> {
   const key = messageScopeKey(scope)
   const before = store.getState().messageLists[key]?.nextBefore
   if (older && !before) return
+  const read = ++reads
+  // An older page continues a cursor the list may have replaced meanwhile;
+  // a newest page may answer after one that was read later. Neither its rows
+  // nor its failure say anything about the list as it is now.
+  const outdated = () => (older ? store.getState().messageLists[key]?.nextBefore !== before : (answered.get(key) ?? 0) > read)
   try {
     const page = await client.coordMessagesList({
       workspace_id: scope.workspaceID,
@@ -139,11 +148,12 @@ export async function loadMessagePage(store: RootStore, client: Api, scope: Mess
       correlation_id: scope.kind === 'thread' ? scope.correlationID : undefined,
       before: older ? (before ?? undefined) : undefined,
     })
-    // The list was replaced while this page was read: its cursor continues rows no longer held.
-    if (older && store.getState().messageLists[key]?.nextBefore !== before) return
+    if (outdated()) return
+    if (!older) answered.set(key, read)
     store.getState().setMessagePage(scope, page.messages ?? [], page.next_before, older)
     store.getState().setMessageError(scope)
   } catch (err) {
+    if (outdated()) return
     // A kept list re-read with no viewer would show a stale error to its next one.
     if (viewers.has(key)) store.getState().setMessageError(scope, message(err))
     // An empty list still hears coord.message events, which re-read it.

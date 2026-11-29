@@ -127,6 +127,26 @@ describe('messages slice', () => {
     expect(store.getState().messageLists['run:run_1'].nextBefore).toBe('before-z')
   })
 
+  it('ignores a newest page, or its failure, that answers after one read later', async () => {
+    const store = createRootStore()
+    const fresh = { messages: [runMessage({ id: 'z', created_at: '2026-10-05T11:00:00Z' })], next_before: 'before-z' }
+    for (const settle of [
+      (answer: PromiseWithResolvers<{ messages: RunMessage[]; next_before?: string }>) => answer.resolve({ messages: [runMessage({ id: 'a' })], next_before: 'before-a' }),
+      (answer: PromiseWithResolvers<{ messages: RunMessage[]; next_before?: string }>) => answer.reject(new Error('coord.messages.list: server unreachable')),
+    ]) {
+      const slow = Promise.withResolvers<{ messages: RunMessage[]; next_before?: string }>()
+      const client = fakeApi({ coordMessagesList: vi.fn().mockReturnValueOnce(slow.promise).mockResolvedValueOnce(fresh) })
+      const view = renderHook(() => useMessageList(store, client, threadScope))
+      await loadMessagePage(store, client, threadScope)
+      settle(slow)
+      await new Promise((resolve) => setTimeout(resolve))
+      expect(ids(scopeMessages(store.getState(), threadScope))).toEqual(['z'])
+      expect(store.getState().messageLists['thread:corr-1'].nextBefore).toBe('before-z')
+      expect(store.getState().messageErrors['thread:corr-1']).toBeUndefined()
+      view.unmount()
+    }
+  })
+
   it('keeps an acknowledgement a stale list read does not know about', () => {
     const store = createRootStore()
     store.getState().setMessagePage(threadScope, [runMessage()], undefined)

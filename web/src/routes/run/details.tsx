@@ -147,7 +147,7 @@ function AgentMessages({ run, inset }: { run: RunRecord; inset: boolean }) {
         <span ref={setAboveList} aria-hidden className="pointer-events-none invisible absolute bottom-full h-[100000px] w-px" />
         <ol ref={list} tabIndex={-1} className="flex flex-col gap-3">
           {shown.map((m) => (
-            <li key={m.id} className="scroll-mt-10">
+            <li key={m.id} className="scroll-mt-9">
               <MessageRow message={m} label={label} flush />
             </li>
           ))}
