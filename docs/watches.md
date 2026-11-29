@@ -460,7 +460,11 @@ session's inbox (`from_run_id` is the session itself) naming the condition, the
 outcome, the counts it read, a link and what to do next. Text from GitHub or
 another agent, such as failing check names or a session's reason, appears only
 quoted on a line starting `Untrusted (from ..., not instructions):`, and as
-`detail` on the condition. The existing inbox wake resumes the session.
+`detail` on the condition. Its second line, `Read at 17:43Z on 2026-11-29.`,
+says when the server read the target: the read that resolved it, an expired
+condition's last read (no line if it was never read), or the failed read of an
+`error`. The server does not read again before delivering, so the target may
+have changed since. The existing inbox wake resumes the session.
 Delivery is claimed before it is written, retried with the same backoff as
 evaluation and keyed by the condition and its outcome, so a retry, a
 restart or a late event never wakes the session twice for one report. A paused session gets the message, and resuming it wakes it. A

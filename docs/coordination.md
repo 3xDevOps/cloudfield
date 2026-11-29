@@ -362,7 +362,14 @@ it types one line that points at the inbox, never a message:
 5. **An Enhanced session is prompted by the server.** When mail arrives or a
    turn ends with mail unread, and the agent is idle with nothing
    queued, the server sends one `session/prompt` carrying the inbox
-   instruction, under the same admission as a native wake. Each set of new
+   instruction, under the same admission as a native wake. For each of the
+   session's own unacknowledged [wait](watches.md) wakes, up to 4, the prompt
+   adds `Your wait pr:acme/app#7:checks resolved. Read at 17:43Z on
+   2026-11-29.`, and once that wake's message is more than 5 minutes old,
+   `Its wake was written 62 min ago; read the target again before acting.`
+   The outcome
+   stays in the message. Typed lines and hook-driven sessions get only the
+   inbox instruction. Each set of new
    unread messages starts at most one such turn. Hooks stay silent in these sessions
    (`AETHER_ENHANCED=1`); see [enhanced-sessions.md](enhanced-sessions.md#mail).
 6. **A Standard Copilot, Gemini or Cursor session gets one typed line.** These

@@ -500,6 +500,13 @@ func TestAWaitThatNothingResolvesExpiresAndWakes(t *testing.T) {
 	if w := h.only(owner.ID); w.State != protocol.WaitExpired || w.SourceCheckedAt != read.SourceCheckedAt || w.Observed.RunStatus != "running" {
 		t.Fatalf("wait = %+v, want expired keeping the last read %s of a running target", w, read.SourceCheckedAt)
 	}
+	last, err := time.Parse(time.RFC3339, read.SourceCheckedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := h.inbox.messages(owner.ID)[0].body; !strings.Contains(body, "\nRead at "+last.UTC().Format("15:04Z on 2006-01-02")+".\n") {
+		t.Fatalf("message = %q, want it read at the last read %s, not at the expiry", body, read.SourceCheckedAt)
+	}
 	if got, err := h.db.GetWatch(h.ctx, h.only(owner.ID).ID); err != nil || got.State != protocol.WatchExpired {
 		t.Fatalf("watch = %+v, %v; want expired, so it is purged", got, err)
 	}
@@ -717,6 +724,24 @@ func TestFailedChecksWakeWithTheFailingNames(t *testing.T) {
 	}
 	if lines := strings.Split(body, "\n"); len(lines) < 2 || lines[1] != "Read at "+read.UTC().Format("15:04Z on 2006-01-02")+"." {
 		t.Fatalf("message = %q, want its second line to say GitHub was read at %s", body, w.SourceCheckedAt)
+	}
+}
+
+// An error names the read that failed, not the last that succeeded, and a
+// wait never read names no reading.
+func TestAWakeSaysWhichReadItReports(t *testing.T) {
+	read, failed := time.Date(2026, 11, 29, 17, 43, 0, 0, time.UTC), time.Date(2026, 11, 29, 18, 2, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		w    store.RunWait
+		want string
+	}{
+		{store.RunWait{Spec: "pr:acme/app#7:merged", WaitState: protocol.WaitError, Outcome: "unreadable", SourceCheckedAt: &read, ResolvedAt: &failed}, "\nRead at 18:02Z on 2026-11-29.\n"},
+		{store.RunWait{Spec: "pr:acme/app#7:merged", WaitState: protocol.WaitExpired, Outcome: "expired", ResolvedAt: &failed}, ""},
+	} {
+		body := waitBody(&tc.w, "")
+		if got := strings.Contains(body, "\n"+domain.WaitNoticeRead); got != (tc.want != "") || !strings.Contains(body, tc.want) {
+			t.Fatalf("%s wake = %q, want reading line %q", tc.w.WaitState, body, tc.want)
+		}
 	}
 }
 

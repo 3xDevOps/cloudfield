@@ -96,10 +96,11 @@ func (d *DB) OldestOwedMail(ctx context.Context, run domain.RunID, since time.Ti
 	return &m, nil
 }
 
-// WaitNotice is an unacknowledged wake of one of a run's own waits: the
-// first two lines of its message and when it was written.
+// WaitNotice is an unacknowledged wake of one of a run's own waits: its
+// spec and state, without the outcome, which can carry a member's name,
+// its "Read at" line and when it was written.
 type WaitNotice struct {
-	Lead, Read string
+	Wait, Read string
 	CreatedAt  time.Time
 }
 
@@ -126,9 +127,14 @@ func (d *DB) ListUnackedWaitNotices(ctx context.Context, to domain.RunID, limit 
 		if err := rows.Scan(&body, &created); err != nil {
 			return nil, fmt.Errorf("store: unacknowledged wait notices of %s: %w", to, err)
 		}
+		first, rest, _ := strings.Cut(body, "\n")
+		wait, ok := strings.CutPrefix(first, domain.WaitNoticeLead)
+		if !ok {
+			continue
+		}
 		n := WaitNotice{CreatedAt: decodeTime(created)}
-		n.Lead, body, _ = strings.Cut(body, "\n")
-		if read, _, _ := strings.Cut(body, "\n"); strings.HasPrefix(read, domain.WaitNoticeRead) {
+		n.Wait, _, _ = strings.Cut(strings.TrimSuffix(wait, "."), ": ")
+		if read, _, _ := strings.Cut(rest, "\n"); strings.HasPrefix(read, domain.WaitNoticeRead) {
 			n.Read = read
 		}
 		out = append(out, n)

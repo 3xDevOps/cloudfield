@@ -261,7 +261,7 @@ func TestEnhancedWakeForAWaitSaysWhenItWasReadAndHowOldItIs(t *testing.T) {
 		stale string
 	}{
 		{name: "delivered at once"},
-		{name: "delivered late", late: 62 * time.Minute, stale: " It resolved 62 min ago; read it again before acting."},
+		{name: "delivered late", late: 62 * time.Minute, stale: " Its wake was written 62 min ago; read the target again before acting."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			waker := newFakeWaker()
@@ -280,7 +280,7 @@ func TestEnhancedWakeForAWaitSaysWhenItWasReadAndHowOldItIs(t *testing.T) {
 			late.Store(int64(tc.late))
 			waker.endTurn(b)
 			h.svc.wakeEnhanced(b)
-			want := protocol.CoordInboxContext(1) + lead + " " + read + tc.stale + "\n" + protocol.CoordReportReminder
+			want := protocol.CoordInboxContext(1) + "Your wait pr:acme/app#7:checks resolved. " + read + tc.stale + "\n" + protocol.CoordReportReminder
 			if got := waker.next(t); got != want {
 				t.Fatalf("wake prompt %q, want %q", got, want)
 			}

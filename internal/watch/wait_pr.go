@@ -204,8 +204,13 @@ func waitBody(w *store.RunWait, link string) string {
 		fmt.Fprintf(&b, ": %s", w.Outcome)
 	}
 	b.WriteString(".\n")
-	// What it reports is a reading, which may have changed since.
-	if at := cmp.Or(w.SourceCheckedAt, w.ResolvedAt); at != nil {
+	// SourceCheckedAt is the last read that succeeded: an expired wait's
+	// last look, never the failed read an error state reports.
+	at := w.SourceCheckedAt
+	if w.WaitState == protocol.WaitError {
+		at = w.ResolvedAt
+	}
+	if at != nil {
 		fmt.Fprintf(&b, "%s%s.\n", domain.WaitNoticeRead, at.UTC().Format("15:04Z on 2006-01-02"))
 	}
 	if w.Summary != "" {

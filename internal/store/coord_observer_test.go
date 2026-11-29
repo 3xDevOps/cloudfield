@@ -58,8 +58,9 @@ func TestUnackedWaitNoticesAreARunsOwnUnacknowledgedWaitWakes(t *testing.T) {
 	read := domain.WaitNoticeRead + "17:43Z on 2026-11-29."
 	for _, m := range []*RunMessage{
 		{FromRun: run.ID, ToRun: run.ID, Body: lead + "\n" + read + "\nNext: the checks passed; continue", IdempotencyKey: "wait:wait_1:passed"},
-		{FromRun: run.ID, ToRun: run.ID, Body: lead + "\nNext: the checks passed; continue", IdempotencyKey: "wait:wait_2:passed"},
+		{FromRun: run.ID, ToRun: run.ID, Body: domain.WaitNoticeLead + "run:run-x:finished resolved: closed as merged by Bob.\nNext: continue", IdempotencyKey: "wait:wait_2:merged"},
 		{FromRun: peer.ID, ToRun: run.ID, Body: lead + "\n" + read, IdempotencyKey: "wait:forged"},
+		{FromRun: run.ID, ToRun: run.ID, Body: "Aether: your wait pr:acme/app#7:merged resolved: merged.", IdempotencyKey: "wait:wait_0:merged"},
 		{FromRun: run.ID, ToRun: run.ID, Body: "a relayed watch notice", IdempotencyKey: "watch:1"},
 	} {
 		m.WorkspaceID = workspace.ID
@@ -68,8 +69,9 @@ func TestUnackedWaitNoticesAreARunsOwnUnacknowledgedWaitWakes(t *testing.T) {
 		}
 	}
 	got, err := db.ListUnackedWaitNotices(ctx, run.ID, 4)
-	if err != nil || len(got) != 2 || got[0].Lead != lead || got[0].Read != read || got[1].Lead != lead || got[1].Read != "" || got[0].CreatedAt.IsZero() {
-		t.Fatalf("wait notices = %+v, %v, want the run's own two, the second with no reading line", got, err)
+	if err != nil || len(got) != 2 || got[0].Wait != "pr:acme/app#7:checks resolved" || got[0].Read != read || got[0].CreatedAt.IsZero() ||
+		got[1].Wait != "run:run-x:finished resolved" || got[1].Read != "" {
+		t.Fatalf("wait notices = %+v, %v, want the run's own two without their outcomes, the second with no reading line", got, err)
 	}
 	_, token, _, err := db.DeliverRunMessages(ctx, run.ID, "", 100)
 	if err != nil {
