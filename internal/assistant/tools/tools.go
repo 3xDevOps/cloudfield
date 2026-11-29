@@ -46,6 +46,7 @@ var tiers = map[string]string{
 	protocol.MethodRunGet:               tierRead,
 	protocol.MethodRunCloseCheck:        tierRead,
 	protocol.MethodRunACPHistory:        tierRead,
+	protocol.MethodRunACPItem:           tierRead,
 	protocol.MethodTerminalHistory:      tierRead,
 	protocol.MethodWorkspaceList:        tierRead,
 	protocol.MethodWorkspaceGet:         tierRead,

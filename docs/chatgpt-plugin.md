@@ -163,8 +163,13 @@ search](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-searc
 
 `TestConnectorToolList` checks the list with every scope granted: at most 40
 tools, and each tool's name, description and compact input schema at most 3500
+<<<<<<< HEAD
 bytes, 15000 for all of them together. Today that is 35 tools and 13913 bytes, the largest tool
 `aether_launch_session` at 1990 bytes; the whole `tools/list` JSON is 20052 bytes.
+=======
+bytes, 15000 for all of them together. Today that is 34 tools and 13239 bytes, the largest tool
+`aether_launch_session` at 1780 bytes; the whole `tools/list` JSON is 19200 bytes.
+>>>>>>> origin/main
 Measure tokens offline with the `o200k_base` tokenizer and update these numbers
 when tools change. Give each
 tool one "Use this when" sentence, describe a property only when its name does

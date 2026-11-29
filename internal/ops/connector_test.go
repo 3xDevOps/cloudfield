@@ -297,7 +297,7 @@ func TestConnectorToolList(t *testing.T) {
 		"aether_decide_approval.decision": "allow,deny", "aether_stop_session.outcome": ",merged,abandoned",
 		"aether_mark_reviewed.action": "complete,later,not-yet", "aether_memory_search.kind": ",decision,convention,gotcha,preference,outcome",
 		"aether_memory_add.kind": "decision,convention,gotcha,preference", "aether_pr_merge.method": ",squash,merge,rebase",
-		"aether_session_lifecycle.action": "relaunch,protect,unprotect,archive,restore",
+		"aether_session_lifecycle.action": "relaunch,protect,unprotect,archive,restore", "aether_session_history.view": ",reports,messages",
 		"aether_switch_session_mode.mode": "standard,enhanced", "aether_decide_assistant_card.decision": "approve,decline"}; !maps.Equal(enums, want) {
 		t.Errorf("enums = %v, want %v", enums, want)
 	}
