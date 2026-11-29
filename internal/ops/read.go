@@ -41,8 +41,9 @@ type runIDInput struct {
 }
 
 type getRunInput struct {
-	RunID    string `json:"run_id"`
-	Evidence bool   `json:"evidence,omitempty" jsonschema:"add PR, CI, review and report evidence"`
+	RunID          string `json:"run_id"`
+	Evidence       bool   `json:"evidence,omitempty" jsonschema:"add PR, CI, review and report evidence"`
+	IdempotencyKey string `json:"idempotency_key,omitempty" jsonschema:"answer only what became of your message with this key"`
 }
 
 type workspaceFilterInput struct {
@@ -88,7 +89,7 @@ var readOps = []Op{
 	opOf("aether_get_session", "Get session", ScopeRead, true, nextRuns,
 		"Use this when the user asks about one session."+untrustedRule, getRun).
 		offer(TierRead).calling(protocol.MethodRunGet, protocol.MethodServerInfo, protocol.MethodAccountList, protocol.MethodAttentionList, protocol.MethodWorkspaceTimeline,
-		protocol.MethodRunPRStatus, protocol.MethodRunChildren, protocol.MethodRunPRFeedback),
+		protocol.MethodRunPRStatus, protocol.MethodRunChildren, protocol.MethodRunPRFeedback, protocol.MethodRunRoomList),
 	opOf("aether_session_history", "Read session history", ScopeRead, true, nextRuns,
 		"Use this when the user asks what a session said or did: its conversation or terminal, and reports."+untrustedRule, runHistory).
 		enum("view", viewReports, viewMessages).
@@ -394,6 +395,9 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 		return "", nil, err
 	}
 	r := got.Run
+	if in.IdempotencyKey != "" {
+		return messageStatus(ctx, c, r, in.IdempotencyKey)
+	}
 	l, err := dashboardLinks(ctx, c.read)
 	if err != nil {
 		return "", nil, err
@@ -450,8 +454,13 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 	if len(reps) > 0 {
 		untrusted["latest_report"] = reps[0]
 	}
+	// The built-in assistant's calls have no deadline to keep.
+	slow := c.read
+	if c.surface.budget() > 0 {
+		slow = limited(c.read, slowLimit)
+	}
 	var pr protocol.RunPRStatusResult
-	if err := c.read(ctx, protocol.MethodRunPRStatus, protocol.RunPRStatusParams{RunID: r.ID}, &pr); err != nil {
+	if err := slow(ctx, protocol.MethodRunPRStatus, protocol.RunPRStatusParams{RunID: r.ID}, &pr); err != nil {
 		pr.Error = err.Error()
 	}
 	if pr.PullRequest != nil {
@@ -464,9 +473,9 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 	if r.ParentRunID != "" {
 		out["parent_run_id"], out["parent_url"] = r.ParentRunID, l.run(r.ParentRunID)
 	}
-	addChildren(ctx, c.read, l, book, r.ID, out, untrusted)
+	addChildren(ctx, slow, l, book, r.ID, out, untrusted)
 	if in.Evidence {
-		unconfirmed := addRunEvidence(ctx, c.read, r, got.PullRequests, reps, &pr, out)
+		unconfirmed := addRunEvidence(ctx, slow, r, got.PullRequests, reps, &pr, out)
 		if cs := out["evidence"].(map[string]any)["conflicts"].([]string); len(cs) > 0 {
 			summary += " Its report conflicts with the evidence: " + strings.Join(cs, ", ") + "."
 		}
