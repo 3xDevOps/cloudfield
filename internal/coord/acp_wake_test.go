@@ -190,11 +190,16 @@ func TestEnhancedWakeOncePerUnreadSet(t *testing.T) {
 // again. The wake survives whenever the read may not have reached the agent.
 func TestMailReadInATurnThatEndedNormallyDoesNotWake(t *testing.T) {
 	type step func(h *coordHarness, w *fakeWaker, b domain.RunID)
+	var lookingUp func()
 	read := func(h *coordHarness, _ *fakeWaker, b domain.RunID) {
 		got, rpcErr := h.svc.Inbox(context.Background(), b, protocol.CoordInboxParams{})
 		if rpcErr != nil || len(got.Messages) != 1 {
 			h.t.Fatalf("the read = %+v, %v, want the one message", got, rpcErr)
 		}
+	}
+	readAcrossTurns := func(h *coordHarness, w *fakeWaker, b domain.RunID) {
+		lookingUp = func() { w.stopTurn("cancelled"); w.startTurn() }
+		read(h, w, b)
 	}
 	written := func(h *coordHarness, _ *fakeWaker, b domain.RunID) {
 		h.svc.mu.Lock()
@@ -212,7 +217,10 @@ func TestMailReadInATurnThatEndedNormallyDoesNotWake(t *testing.T) {
 		h.svc.wakeEnhanced(b)
 	}
 	reopen := func(conversation string) step {
-		return func(_ *coordHarness, w *fakeWaker, _ domain.RunID) { w.reopen(conversation) }
+		return func(h *coordHarness, w *fakeWaker, b domain.RunID) {
+			w.reopen(conversation)
+			h.svc.EnhancedSessionOpened(b)
+		}
 	}
 	for _, tc := range []struct {
 		name  string
@@ -224,6 +232,7 @@ func TestMailReadInATurnThatEndedNormallyDoesNotWake(t *testing.T) {
 		{name: "turn cancelled", wakes: 1, steps: []step{start, read, written, stop("cancelled")}},
 		{name: "turn stopped on a limit", wakes: 1, steps: []step{start, read, written, stop("max_tokens")}},
 		{name: "cancelled turn followed at once by a queued one", wakes: 1, steps: []step{start, read, written, stop("cancelled"), start, stop("end_turn")}},
+		{name: "queued turn started while the read looked up its run", wakes: 1, steps: []step{start, readAcrossTurns, written, stop("end_turn")}},
 		{name: "response never written", wakes: 1, steps: []step{start, read, stop("end_turn")}},
 		{name: "read after a turn ended", wakes: 1, steps: []step{start, stop("end_turn"), read, written}},
 		{name: "turn whose end is not known", wakes: 1, steps: []step{start, read, written, stop("")}},
@@ -238,6 +247,14 @@ func TestMailReadInATurnThatEndedNormallyDoesNotWake(t *testing.T) {
 			h := newHarness(t, 2, func(c *Config) {
 				c.WakeAdmission = allowHookWake
 				c.Waker = waker
+				get := c.Store.GetRun
+				c.Self = func(ctx context.Context, run domain.RunID) (*domain.Run, error) {
+					if f := lookingUp; f != nil {
+						lookingUp = nil
+						f()
+					}
+					return get(ctx, run)
+				}
 			})
 			a, b := h.run(0), h.run(1)
 			h.peers.pair(a, b, "shared.go")

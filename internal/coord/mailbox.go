@@ -392,6 +392,7 @@ func (s *Service) Inbox(ctx context.Context, run domain.RunID, p protocol.CoordI
 	if s.cfg.Disabled {
 		return protocol.CoordInboxResult{}, unavailable(method)
 	}
+	begun := s.turnBegun(run)
 	if !s.enterRun(run) {
 		return protocol.CoordInboxResult{}, runClosing(method)
 	}
@@ -435,7 +436,6 @@ func (s *Service) Inbox(ctx context.Context, run domain.RunID, p protocol.CoordI
 		}
 		return protocol.CoordInboxResult{AckToken: token, Acked: acked, More: more}, nil
 	}
-	begun := s.turnBegun(run)
 	var waiter chan struct{}
 	if p.WaitSeconds > 0 {
 		// Register before the first read so Release cannot race with a
