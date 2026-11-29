@@ -207,6 +207,39 @@ prints the retry with `--idempotency-key`; that retry returns the same session
 instead of starting another. `cloudfield session - < task.md` reads the task from
 stdin.
 
+When the server has no memory or disk for the session, the command waits:
+the server keeps the launch and starts it when there is room
+([A launch that waits for room](failure-handling.md#a-launch-that-waits-for-room)).
+It prints the server's refusal on stderr, again when the kind of refusal
+changes, and then the same `session <session-id> running` line on stdout
+once the session runs. The output and exit status of a launch that succeeds
+are unchanged; a script that relied on a full server failing at once now
+blocks for up to a day, and passes `--no-wait` to keep the old behaviour.
+
+Ctrl-C once it has printed that it waits cancels the launch on the server
+and exits 130: nothing starts later. So do SIGTERM and, unless the command
+was started under `nohup`, a closed terminal (SIGHUP); on Windows, Ctrl-C,
+Ctrl-Break and closing the console window. Before that line the interrupt
+ends the command at once, as it always did, because the server may be
+provisioning the session. When the server refuses or does not confirm the
+cancel within 10 seconds, or the connection is lost while waiting, the
+launch may still be kept. In each of these cases the command says so and
+prints the command that follows the same launch, where Ctrl-C cancels it
+while it waits. Once the session exists, an interrupt leaves it running
+and prints the command that stops it. A second Ctrl-C gives up on a cancel
+the server has not answered. A session that started after the wait
+and ended `failed`, `interrupted` or `abandoned` before it ran exits 1 with
+its reason.
+
+A command that is killed cancels nothing: SIGKILL, or on Windows `taskkill
+/F`, Task Manager's End task, or a console window that Windows closes before
+the server answered the cancel. The launch stays waiting and starts when
+there is room; the dashboard lists it with **Cancel launch**.
+
+`--no-wait` fails at once with the refusal instead, as the command did
+before, and so do a server that does not keep launches and
+`cloudfield session --template`.
+
 `--linear-issue <url>` links the session to a Linear issue, for example
 `--linear-issue https://linear.app/acme/issue/ENG-123`. Without it, the first
 Linear issue link in the task is used. The link is fixed at launch. A

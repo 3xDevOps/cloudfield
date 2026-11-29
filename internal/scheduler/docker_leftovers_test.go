@@ -139,8 +139,8 @@ func TestSweepLeavesImagesAReplacedContainerHolds(t *testing.T) {
 
 func TestReclaimDiskRemovesReplacedTerminalsLastOneAtATime(t *testing.T) {
 	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
-	run := closeRetained(t, e, "closed session")
 	era := newDockerEra(t, e)
+	run := closeRetained(t, e, "closed session")
 	var free atomic.Uint64
 	// enough frees the disk once reclaim has brought it about.
 	reclaim := func(enough func() bool) {
