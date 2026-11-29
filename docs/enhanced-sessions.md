@@ -158,6 +158,79 @@ retention, Pause and Close. The agent's ACP server runs beside a login shell,
 and the **Terminal** tab is that shell: use it to log the agent in or inspect
 the checkout ([terminal.md](terminal.md)).
 
+## Spare sessions
+
+A launch waits for a session VM to boot and for the agent to start. With
+`session-runtime vm`, the server skips that wait by keeping one **spare
+session** for each member who launched recently: a session VM with its
+checkout and a started agent, and no task. No member can see a spare. It is
+in no session list, count, notification or event, and
+`cloudfield kill <session-id>` of one answers that the session is not found.
+On **Insights → System** it is in nobody's list of sandboxes or container
+layers. A super admin sees it only in the count of **Other sandboxes** and,
+by its member, among the largest storage owners.
+
+- **Who gets one.** When a launch of yours that a spare can stand in for
+  succeeds, the server makes you a spare. The spare copies that launch's
+  workspace, agent, permission tier and limits. Its start begins once the
+  launch's own agent has started.
+- **Which launches.** An Enhanced Claude Code session on your own default
+  login, in one repository, from the workspace's base. A launch on an added,
+  per-use or shared login, with extra repositories, from another session's
+  commit, with a Linear issue, from a connector, or of a subsession leaves
+  no spare and claims none. A launch a template's schedule fired does not
+  count as you being at work, but claims your spare when it matches.
+- **Claim.** Your next such launch becomes the spare when the spare is the
+  session that launch would start now: the same workspace, agent, permission
+  tier and limits, base commit, profile snapshot and sandbox (image, user,
+  mounts, environment, secrets, installed agent programs and agent command).
+  The launch returns the spare's session, makes its branch, named after the
+  task, sets its `--model` and `--effort` on the running agent and sends the
+  task as the agent's first prompt. The agent is not started again.
+- **Miss.** When anything differs, the spare is removed and the launch runs
+  as it does without one. A launch while your spare is still starting
+  cancels that spare and does the same. Only a launch a spare can stand in
+  for starts the next one, so a subsession's launch cancels a starting spare
+  and leaves none.
+- **Removal.** A spare is removed 15 minutes after your last launch, when
+  memory or disk runs short
+  ([failure-handling.md](failure-handling.md#recover-from-memory-pressure)),
+  when the server starts, when its workspace is deleted, and when you are
+  removed, merged into another member, change role or lose your grant of the
+  workspace.
+
+What follows from an agent that started before the launch:
+
+- The [team memory brief](memory.md#what-sessions-see-automatically) and the
+  date in the agent's instructions are from the spare's start, up to 15
+  minutes before your launch.
+- Your own Claude Code `SessionStart` hooks run when a spare starts, and
+  your `SessionEnd` hooks when a spare nobody claimed is removed. Such a
+  spare is removed as it is: the server commits nothing in its checkout and
+  publishes nothing of it, so what its hooks or agent committed goes with
+  it.
+- What Claude Code reads from your home when it starts, such as
+  `~/.claude/settings.json` (hooks), `~/.claude.json` (MCP servers) and
+  `~/.claude/CLAUDE.md`, is as it was at the spare's start. The claim does
+  not compare these files, so a change made after the spare started first
+  applies to the session after the claimed one.
+- A spare has no branch in the workspace's repository, so no `git fetch`
+  and no `cloudfield sync` sees one. Until the claim the server keeps its
+  checkout under `refs/aether/spare/<session-id>`, a ref it offers to no
+  fetch. The claim creates `cloudfield/run-<task>-<id>` there, the name
+  every session branch has, at what the spare's hooks committed, if
+  anything. The agent started on the local branch `cloudfield/run-<id>`,
+  which the claim renames in the checkout before the task reaches the
+  agent.
+- The server makes a spare only while 1 GiB is available for it above its
+  other memory reserves. What a spare then holds is not measured
+  ([install.md](install.md#server-prerequisites)). The tool caches a spare
+  writes are kept out of your cache pool until a launch claims it
+  ([vm-guest.md](vm-guest.md#kernel-command-line)).
+
+The server log has one line for each claim and each miss
+([failure-handling.md](failure-handling.md#where-a-launch-or-a-wake-spends-its-time)).
+
 ## The Chat view
 
 An Enhanced session opens on **Chat**: one timeline, newest at the bottom.
@@ -293,11 +366,27 @@ refuses `bypassPermissions` when its settings or managed policy set
 - The card names what the agent wants ("Claude Code wants to run a command")
   and shows the command, or the files it changes with their diffs.
 - When the agent offers allow once and allow always, **How long** chooses
-  between **Just once** (the default) and **Always**, and **Allow** answers
-  with that option; **Reject** sits beside it. Other option sets keep the
-  agent's own buttons, allow once filled.
+  between **Just once** (the default) and **Agent's own rule**, the agent's
+  rule for requests like this one, and **Allow** answers with that option;
+  **Reject** sits beside it. Other option sets keep the agent's own buttons,
+  allow once filled.
+- Cloudfield's own **Always allow in this session** answers with allow once
+  and stops the session and its subsessions asking; **Always allow in all my
+  sessions**, on a session you launched and own, does the same for every
+  running session you launched and every one you launch later, and the card
+  counts them before you click. Neither shows on a sudo request, a question, a
+  link request or a plan approval or other mode change
+  ([Always allow](local-gateway.md#always-allow)).
+- While Always allow covers a session, its header shows **Always allow on**
+  and its details say who turned it on, when, and whether it comes from the
+  session, its parent session or a member's setting, with **Turn off in this
+  session**. The
+  launch dialog's **Permission prompts** (**Ask me** or **Always allow**)
+  and **Settings → Launch** set it before a session asks. An answered request
+  reads "Allowed automatically".
 - Keys `1` to `4` pick an option while the card has focus, shown on each
-  button, and `1` never picks an allow-always option.
+  button, and `1` never picks an allow-always option. The Always allow
+  buttons have no key.
 - A form question shows its fields. A link request shows the URL with **Copy
   link** and **Open**.
 - An answered request stays in the timeline as one line, such as "Allowed once

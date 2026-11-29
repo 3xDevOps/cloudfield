@@ -684,7 +684,9 @@ more**. Then comes its inline answer:
   its second half is **Review**, which opens the session where the change is
   shown and approved. Deny and Approve send `run.input.respond` with the
   request's id and that option, so a tap that lands after the request changed
-  decides nothing else. **Always** is not offered. A Standard session's
+  decides nothing else. The agent's own allow always is not offered, nor is
+  Cloudfield's Always allow: the card shows no preview to approve against,
+  and Review opens the session's card, which has both. A Standard session's
   permission has no options and opens the terminal instead.
 - An Enhanced session's question shows its form and its options, answered the
   same way. A link question opens the session.
@@ -1362,7 +1364,10 @@ What gives way first:
   ([Session tiles](#session-tiles)).
 - **The session header** is one row sized from its own width: under 800px the
   view switch is icons, under 560px the reason and what follows it leave.
-  Above that the mode, the permission badge, the fallback account and
+  Above that the mode, the permission badge, the **Always allow on** badge
+  (while `auto_allow` is set; its title says who turned it on and when; a
+  phone's subtitle puts "· Always allow on" after the state instead),
+  the fallback account and
   "Launched via" drop whole, last first, and the reason truncates last, never
   below 96px. A tile's strip never scrolls: tabs that do not fit fold into a
   menu ([Session tiles](#session-tiles)).
@@ -1650,6 +1655,14 @@ Removal also repairs the selection and open route before any refresh awaits.
   hydration would otherwise render as a raw ID forever. A
   `workspace.timeline` entry of kind `handoff` re-reads its session the same way,
   because a handoff publishes no `run.status` event to carry the new owner.
+  So does a `note` on a session it holds whose message names Always allow,
+  except an automatic answer's ("allowed automatically …"), because an
+  Always allow change publishes only that note. An automatic answer's note on
+  a session shown as asking reads its Always allow state once. The running sessions held
+  under it, at every level, are re-read with it, since they follow the change and get no note; a finished one's record
+  never carries the state.
+  A `run.status` that takes a held session into or out of running reads its
+  `auto_allow` and `auto_allow_off` again, which that event does not carry.
   `run.title`, `run.model`, `run.effort`, `run.protected` and `run.archived` follow the
   same fetch-first rule on a session the client has never seen; `run.controller`
   skips an unknown session, whose snapshot carries the holder. `run.account`
@@ -2423,8 +2436,8 @@ success or failure is for its parent agent only (`outcomeHeld` in
 `src/lib/needs-you.ts`, [failure-handling.md](failure-handling.md#needs-you)),
 so it never counts either: the family stays in its parent's group and counts
 the subsession as done or failed. Its run commands offer no **Mark
-complete**, **Not yet** or **Review later**, and its session view shows no
-completion prompt. The sidebar's Needs you count, the workspace badges and the
+complete**, **Not yet** or **Review later**, and its finish box is one line
+that says it closes with its parent. The sidebar's Needs you count, the workspace badges and the
 list's Needs you rows come from the same `runRows`, so they always agree. The request rows below need a live, unpaused session
 too.
 Needs you means the viewer can resolve it.
@@ -2550,38 +2563,110 @@ opens the session, the next turn or Close. A session that has ended is never in
 Needs you; it keeps its unopened marker in Finished: review or
 Finished.
 
-**Completion review** is the owner's answer to a reported success, held by
+**Completion review** is the answer to a reported success, held by
 the server as the session's `review` (`""`, `ready`, `later`, `accepted`) and
 `review_changed_at`. A success report sets `ready`; opening the session does not
-change it, so the session stays in Finished: review. While the open session is `ready`,
-`CompletionPrompt` (`src/routes/run/completion-prompt.tsx`) shows an inline
-callout above the Chat composer, or at the foot of any other session view:
-"Your agent reports this task is
-finished. Mark complete?", the summary of the session's latest success
-report (three lines, with **Show more** when it overflows them as laid out;
-opened, it scrolls within 30% of the viewport), **Mark complete**,
-**Not yet** and **Review later** (Not yet only on a live session), and "Closes
-the session.", which also describes **Mark complete** to assistive technology.
-**Mark complete** is a secondary button, and no button takes focus on its own. Each is a run command
-(`src/lib/commands.ts`) that follows [Actions](#actions): **Mark complete**
-(`complete`) sends `run.review {action: "complete"}` and predicts `review`
-`accepted` and, for a live session, status `completed`; **Not yet**
-(`not-yet`) sends `action: "not-yet"` and predicts `""`; once the server
-accepts it, the command opens the Chat view with the composer focused, from
-the callout, the actions menu or the palette alike, and the composer's
-placeholder reads "Say what is left to do". **Review later**
-(`review-later`) sends `action: "later"` and predicts `later`. A refusal puts
-the callout back and toasts the server's error. While `review` is `later` the
-callout folds to one line, "Finished, kept for later ·" and **Review now**,
-which unfolds it. After Not yet the session reads Answered, "Not finished
-yet" (`notFinishedYet` in `src/lib/status.ts`), its Chat view records
-"*name* said the task is not finished yet" from the `run.review` event, and the callout
-stays hidden until a new success report sets `ready` again. The session's
-actions menu and the palette offer the same commands, except that until
-someone opens the result (`finish_unopened`, which any member opening the
-session clears) they offer **Review the result**, which opens its Chat view,
-in place of **Mark complete**. All need the gateway's `run.review`
-method and the kill permission.
+change it, so the session stays in Finished: review.
+
+**The finish box** (`FinishBox`, `src/routes/run/finish-box.tsx`) is where a
+finished session is ended from its own page. It sits directly above the Chat
+composer, under the Asleep and files-changed rows, and at the foot of every
+other session view. A live session shows it only once its agent has reported
+success; an ended session shows its strip to a member who may archive it. It
+has three forms.
+
+*Awaiting review* (a live session in `state` `finished`, whatever its `review`,
+or a `completed` one whose `review` is `ready` or `later`). The box reads
+`run.close_check` when it shows, again whenever the session's `status_seq`
+changes, when a `run.pr` event arrives for it, when one of its direct
+subsessions ends or its cleanup state changes, and when the tab returns to the foreground. Its title is what
+that check says, most pressing first:
+
+| Check | Title | Lead button |
+| --- | --- | --- |
+| not answered yet | Finished · checking what closing affects… | **Checking…**, disabled |
+| `error` | Finished · could not check what closing affects, then the server's error and **Check again** | **Close anyway** |
+| an open pull request | Finished · pull request #412 open (with the checks summary the header already holds) | **Close anyway** |
+| `merged_pull_request` | Finished · pull request merged | **Close as merged**, or **Close anyway** when another warning remains |
+| `unmerged_work` | Finished · commits not in a merged pull request | **Close anyway** |
+| only `subsessions` | Finished · unfinished subsessions | **Close anyway** |
+| no warning | Finished · no open pull request or unmerged commits | **Mark complete** |
+
+Under the title come the summary of the session's latest success report (one
+line, with **Show more** when it overflows; opened, it scrolls within 30% of
+the viewport), every warning of the check as `CloseWarningLines` writes it
+(scrolling within 10rem), "Asleep: closing tries to wake it to commit its
+files; its processes end either way." for a session saved to disk, and the
+line that describes the lead button to assistive technology: "Mark complete
+commits any uncommitted files to *branch* and closes the session. The branch
+stays; Relaunch can reopen it while its sandbox is kept." The warnings are
+in the box, so the click is the acknowledgement and no `CloseConfirmation`
+opens. The close is a merged one (`run.close` with outcome `merged`) when the
+check reports `merged_pull_request` and no pull request of the session is
+still open; the session's own `unmerged_work` is then no warning, a
+subsession's still is. Otherwise it is the `complete` command
+(`run.review {action: "complete"}`). **Close anyway** is whichever of the two
+applies, with warnings listed. A lead button with nothing to warn of carries
+the suggested-button accent ([styles.md](styles.md#primitives)). On a
+`completed` session the button is always **Mark complete** and the line reads
+"The session has already ended; Mark complete records that its result is
+accepted."
+Every button is `secondary`: the header's **Review** stays the one filled
+action. No button takes focus on its own.
+
+A click first reads the check again. If the signed-in identity changed
+meanwhile nothing happens; if the session changed (`closeState`) or another
+verb on it is pending, nothing is sent and a toast says so; if the check now says
+something else the box shows the new facts with "This changed since it was
+shown. Read it again, then close." and waits for another click. A refusal puts
+the box back and toasts the server's error.
+
+**Not yet** (`not-yet`, a live session only) sends `action: "not-yet"` and
+predicts `""`; once the server accepts it, the command opens the Chat view
+with the composer focused, from the box, the actions menu or the palette
+alike, and the composer's placeholder reads "Say what is left to do". After
+Not yet the session reads Answered, "Not finished yet" (`notFinishedYet` in
+`src/lib/status.ts`), its Chat view records "*name* said the task is not
+finished yet" from the `run.review` event, and the box stays hidden until a
+new success report sets `ready` again. **Review later** (`review-later`)
+sends `action: "later"` and predicts `later`; the box then keeps one row,
+"Kept for later · Finished · pull request merged" with **Review now**, which
+opens it again. A session with no recorded `review` has no **Review later**.
+
+The box shows to whoever may close the session: the `complete` command of
+`runCommands` exists, which needs the gateway's `run.review` method and the
+kill permission (an admin, the owner, or a collaborator on an unprotected
+session where `steer_others` allows it). When the viewer is not the owner the
+title names the owner in place of "Finished" ("Bob's session · pull request
+merged") and the line ends "The close is recorded in your name." A viewer who
+may not close it sees one line and no button: "The agent reports this task is
+finished. Bob owns this session and is asked to mark it complete." An
+attached subsession, which closes with its parent, shows "This subsession
+reported to its parent and closes with it:" and a link to the parent.
+
+*Ended* (any ended session that is not awaiting review, for a member who may
+archive it). One strip: what it ended as and when ("Marked complete 2 minutes
+ago", "Failed 14 minutes ago · agent exited with status 1"), then **Archive**
+(the `archive` command). For a `completed` session the strip reads
+`run.close_check` with outcome `completed` first and keeps **Archive** disabled
+until it answers; when the server would refuse the archive (`archiveHolds` in
+`internal/sshd/close_check.go`: an open pull request, live subsessions,
+sessions waiting on it, pending cleanup) the strip says "The server refuses
+to archive it while:" with those warnings, the pull request linked, and
+**Check again**, in place of the button. A check that failed shows its error
+with **Check again** and leaves **Archive** for the server to answer. After **Archive** succeeds the view
+opens the viewer's oldest session awaiting review at that moment, or the
+board when there is none; a refusal toasts the server's error and stays. While another of the
+viewer's sessions awaits review the strip also offers **Next to review:
+*title***.
+
+*Archived*. The same strip reads "Archived *when* · hidden from the sidebar
+and lists" with **Restore** (the `restore` command).
+
+The session's actions menu and the palette offer the same commands, except
+that until someone opens the result (`finish_unopened`, which any member
+opening the session clears) they offer **Review the result**, which opens its
+Chat view, in place of **Mark complete**.
 An interactive session still accepts messages and terminal input; the reason
 line says it remains open for follow-up. Its next working turn returns it
 to Working. Archive eligibility and input gates use the wire status, not
@@ -2818,7 +2903,9 @@ protection). The buttons read **Close as abandoned** and **Close as
 merged**; with any warning abandoning is `danger` and merging `secondary`,
 without one merging is the primary. On a phone they stack in reading order,
 Cancel first. Cancel holds the focus with the ring drawn (`focusRingShown`); closing as merged ignores
-`unmerged_work`. A command with `closes` (Mark complete, outcome `completed`)
+`unmerged_work`. A command with `closes` (Mark complete from the
+actions menu or the palette, outcome `completed`; the finish box lists the
+warnings itself and runs the command without `closes`)
 is checked by the runner itself before it runs, once at a time per session
 (`closeChecking`): with warnings, or a check that failed, the runner opens
 `CloseConfirmation` instead, and **Close anyway** runs the command. More locks
@@ -3049,6 +3136,21 @@ the needs-you color when chosen, and a line under the segments says what the
 chosen tier allows. It starts on the saved `permission`, else Default, saves
 each change through `launch.defaults.set` at once, and goes on the wire as
 `permission`. A server without the feature gets no field and no `permission`.
+
+**Permission prompts** (`PermissionPromptsControl` in
+`src/components/launch/permission-prompts-control.tsx`) follows it when
+`server.info` lists `auto-allow` and `launch.defaults.get` returned
+`permission_prompts`: **Ask me** or **Always allow**, starting on the member's
+setting, which is marked **Your setting**. A line under it says Always allow
+makes Cloudfield allow the agent's tool requests in an Enhanced session, and
+what still asks (`stillAsked` in `routes/run/auto-allow.ts`, the one sentence
+the card and Settings also use). The launch sends `permission_prompts` with
+`client: "dashboard"` whenever the person picked one, the setting's own value
+included, so the pick holds if the setting changes elsewhere; untouched, it
+sends neither and the session follows the setting. A
+launch that is not Enhanced hides the field and sends neither: the server
+refuses it for Background, and `allow` for Standard. It is not saved in the
+draft.
 
 Where the gateway offers `launch.defaults.get`, the form starts from the
 member's [saved launch choices](teams.md#saved-launch-choices) on the
@@ -4432,11 +4534,36 @@ URL with **Copy link** and
 **Open**. Options with exactly one `allow_once` and one `allow_always`, all
 kinds distinct and set, once the tool call is known and is not a mode switch,
 become **How long** pills,
-**Just once** (the default, never remembered) and **Always**, beside the
+**Just once** (the default, never remembered) and **Agent's own rule**, with a
+line that the agent saves its own rule for requests like this one, beside the
 `reject_once` option as Deny, `reject_always` as a quiet extra, and Allow
 named after the chosen option. Anything else keeps one button per option in
 the agent's words, rejects first and the primary (allow once, or accept) last.
-A `delete` call's Allow is `danger`. `1`-`4` pick options in allow-once-first,
+A `delete` call's Allow is `danger`.
+
+On a server whose `server.info` lists `auto-allow`, a session's own card
+(not the assistant's) adds Cloudfield's
+[Always allow](local-gateway.md#always-allow) as a group of visible buttons
+under the answers, when `alwaysOffer` in `routes/run/auto-allow.ts` finds a
+pending agent permission request with one `allow_once` option on a running
+Enhanced session that is not Background, and the request's own `tool_kind`
+is one ACP names other than `switch_mode`: never a `sudo-` request, a
+question, a link, a plan approval or a request without a kind. **Always allow in this session** answers with that
+option and `always: "session"`; **Always allow in all my sessions**, shown
+only when the viewer is both the session's `member_id` and its
+`launched_by`, answers with `always: "member"`. Each button has its own line
+under it: the first says it covers the session and its subsessions until
+turned off in Details, the second counts the running sessions it covers from
+`launch.defaults.get`'s `permission_prompts.sessions`, and one line under
+both names what still asks. The group sits below the card's sticky answers,
+not in them, so on a phone the answers never grow over the command or diff,
+and the session view lets the docked card take 70% of a phone's height, up from 40%, so the choices and their lines show without scrolling. The Needs you page's card keeps **Deny** and **Review**: it shows no
+preview, so the choices wait on the session's card that Review opens. Both pass `client: "dashboard"`, have no digit
+and no confirm dialog, read **Sending…** while sent, and show the server's
+refusal under the footer, and as a toast, since the answer may already have
+taken the card away. After either the dashboard reads the run again, and after "all my
+sessions" the launch defaults. In the option-button layout,
+an `allow_always` option reads "*name* (agent's rule)" beside them. `1`-`4` pick options in allow-once-first,
 allow-always-last order while a card has focus, `1` never an allow-always one;
 each button shows its digit as a `Kbd` on a fine pointer. A pressed answer
 reads **Sending…**, then "Still waiting for the server…", and errors show
@@ -6015,7 +6142,17 @@ and applies again once there is room. Sections (`details.tsx`):
 - **Details**: the task, Owner, Agent account (when it is someone else's),
   Login (an added one, or "default" for a default login billed per use, with the **Billed per use** badge whose tooltip names
   the account and login that pay, since a session does not know the
-  login's organisation), Agent and mode, Branch, Created, Changed, Last commit, In control,
+  login's organisation), Agent and mode, **Permission prompts** (on a server
+  with `auto-allow`, while `auto_allow` is set or the session is a running
+  Enhanced one: "Always allow on · set on this session", "inherited from its
+  parent session", "from your setting" or "from *name*'s setting", "· turned
+  on by *name*" and when, with **Turn off in this session**, which sends
+  `run.auto_allow.set` `off`, and a line that the setting or the parent
+  stays on for other sessions; otherwise "Asks you", and when the session's
+  own `off` (`auto_allow_off: "session"`) hides the setting of the viewer who
+  launched and owns it, **Follow my setting**, which sends `inherit`. Each
+  call carries `was`, the session's own choice as last read (`ownChoice`); a
+  refusal reads the session and the launch defaults again), Branch, Created, Changed, Last commit, In control,
   Watching, Sandbox ("Starting", "Running", "Stopped, kept for reopening"
   or "Removed"), Sandbox size (what a Docker session wrote inside its container
   outside the mounted home, checkout and cache; shown to the session's owner and
@@ -7802,7 +7939,7 @@ while one of its entries is visible, so the nav and search never disagree.
 | Group | Category (`id`) | Sections and rows (anchor ids) |
 |---|---|---|
 | You | General (`general`) | Appearance: Theme (`theme`), Text size (`text-size`); Keyboard (`keyboard`); Profile (`profile`); Setup guide (`setup-guide`) |
-| You | Launch (`launch`) | Saved defaults (`saved-launch-defaults`) |
+| You | Launch (`launch`) | Saved defaults (`saved-launch-defaults`): Always allow in all my sessions, on a server with `auto-allow`, a switch that sends `member.permission_prompts.set` `allow` or `ask` with `client: "dashboard"` and says since when it is on and how many running sessions it covers |
 | You | Connections (`connections`) | ChatGPT and Claude (`connectors`); GitHub (`github`) |
 | You | Notifications (`notifications`) | Push notifications (`push`); Watch notifications: push devices (`watch-push`), Quiet hours (`quiet-hours`); Slack (`slack`) |
 | You | Watches (`watches`) | Watches (`watch-list`) |

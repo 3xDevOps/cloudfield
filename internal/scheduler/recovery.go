@@ -697,6 +697,14 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("scheduler: recovery: %w", err)
 	}
+	// Before anything is published about a spare the last server left.
+	if hider, hides := s.cfg.Bus.(runHider); hides {
+		for _, r := range active {
+			if r.Spare {
+				hider.Hide(r.ID)
+			}
+		}
+	}
 	if len(active) > 0 {
 		slog.Info("scheduler: recovery: reconnecting sessions", "sessions", len(active), "at_once", runRecoveryConcurrency)
 	}
@@ -1292,7 +1300,7 @@ func (s *Scheduler) preserveRecoveryWork(ctx context.Context, run domain.RunID, 
 		return s.preserveRecoveryEvidence(ctx, r)
 	}
 	var committed, published string
-	if r.Worktree != "" {
+	if r.Worktree != "" && !r.Spare {
 		var commitErr error
 		committed, commitErr = s.commitAll(ctx, run, "wip: "+taskLine(task))
 		if commitErr != nil {

@@ -72,7 +72,7 @@ const autoAllowOffAtHandoff = `INSERT INTO run_auto_allow (run_id, state, set_by
 // stay with the old owner: they followed the session, so they keep asking
 // or not as it did, and no member setting takes over unasked.
 const autoAllowOffDetached = `INSERT INTO run_auto_allow (run_id, state, set_by, set_at, source, client)
-	SELECT c.run_id, 'off', '', ?3, 'handoff', '' FROM run_children c JOIN runs r ON r.id = c.run_id
+	SELECT c.run_id, 'off', '', ?3, 'handoff', '' FROM run_children c JOIN visible_runs r ON r.id = c.run_id
 	WHERE c.parent_run_id = ?1 AND c.detached = 0 AND c.owner_member_id <> ?2
 	ON CONFLICT (run_id) DO UPDATE SET state = 'off', set_by = '', set_at = excluded.set_at, source = 'handoff', client = ''`
 
@@ -112,7 +112,7 @@ func (d *DB) SetRunAutoAllow(ctx context.Context, row AutoAllowRow) error {
 	res, err := tx.ExecContext(ctx,
 		`INSERT INTO run_auto_allow (run_id, state, set_by, set_at, source, client)
 		 SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE ?2 = 'off' OR NOT EXISTS (
-			SELECT 1 FROM runs WHERE id = ?1 AND status IN (`+terminalStatuses+`))
+			SELECT 1 FROM visible_runs WHERE id = ?1 AND status IN (`+terminalStatuses+`))
 		 ON CONFLICT (run_id) DO UPDATE SET state = excluded.state, set_by = excluded.set_by,
 			set_at = excluded.set_at, source = excluded.source, client = excluded.client
 			WHERE excluded.source <> 'launch'`,
@@ -160,7 +160,7 @@ func (d *DB) RunAutoAllow(ctx context.Context, run domain.RunID) (AutoAllow, err
 			SELECT c.parent_run_id, chain.depth + 1 FROM chain JOIN run_children c ON c.run_id = chain.id
 			WHERE c.parent_run_id <> '' AND c.detached = 0 AND chain.depth < 64)
 		 SELECT chain.id, chain.depth, runs.member_id, COALESCE(runs.home_member_id, ''), a.state, a.set_by, a.set_at, a.source, a.client
-		 FROM chain JOIN runs ON runs.id = chain.id LEFT JOIN run_auto_allow a ON a.run_id = chain.id
+		 FROM chain JOIN visible_runs AS runs ON runs.id = chain.id LEFT JOIN run_auto_allow a ON a.run_id = chain.id
 		 ORDER BY chain.depth`, run)
 	if err != nil {
 		return AutoAllow{}, fmt.Errorf("store: session auto allow: %w", err)
@@ -256,7 +256,7 @@ func (d *DB) SetMemberAutoAllow(ctx context.Context, row AutoAllowRow) error {
 	}
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM run_auto_allow WHERE state = 'off' AND source <> 'handoff' AND set_by = ?1
-		 AND run_id IN (SELECT id FROM runs WHERE member_id = ?1 AND status IN ('`+string(domain.RunRunning)+`', '`+string(domain.RunNeedsAttention)+`'))
+		 AND run_id IN (SELECT id FROM visible_runs WHERE member_id = ?1 AND status IN ('`+string(domain.RunRunning)+`', '`+string(domain.RunNeedsAttention)+`'))
 		 AND run_id NOT IN (SELECT run_id FROM run_children WHERE detached = 0 AND parent_run_id <> '')`, row.SetBy); err != nil {
 		return fmt.Errorf("store: set member auto allow: %w", err)
 	}
@@ -269,11 +269,11 @@ func (d *DB) SetMemberAutoAllow(ctx context.Context, row AutoAllowRow) error {
 func (d *DB) MemberAutoAllowReach(ctx context.Context, member domain.MemberID) (int, error) {
 	var n int
 	err := d.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM runs r
+		`SELECT COUNT(*) FROM visible_runs r
 		 WHERE r.member_id = ?1 AND r.home_member_id = ?1 AND r.acp = 1 AND r.mode <> 'headless'
 			AND r.status IN ('`+string(domain.RunRunning)+`', '`+string(domain.RunNeedsAttention)+`')
 			AND NOT EXISTS (
-				SELECT 1 FROM run_children c JOIN runs p ON p.id = c.parent_run_id
+				SELECT 1 FROM run_children c JOIN visible_runs p ON p.id = c.parent_run_id
 				LEFT JOIN run_auto_allow own ON own.run_id = r.id LEFT JOIN run_auto_allow up ON up.run_id = p.id
 				WHERE c.run_id = r.id AND c.detached = 0 AND (p.member_id <> ?1 OR p.home_member_id IS NOT ?1
 					OR own.state = 'off' OR own.state IS NULL AND up.state = 'off' AND (up.source = 'handoff' OR up.set_by <> ?1)))

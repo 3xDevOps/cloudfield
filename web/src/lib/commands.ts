@@ -668,7 +668,7 @@ export function closeCommand(runID: string, outcome: 'merged' | 'abandoned'): Co
 }
 
 /** A run whose agent reported success and that its owner has not marked complete. A subsession finishes by reporting to its parent agent, so it has none of this. */
-function completable(run: RunRecord): boolean {
+export function completable(run: RunRecord): boolean {
   if (outcomeHeld(run)) return false
   return awaitsCompletion(run) || ((run.status === 'running' || run.status === 'needs-attention') && run.state === 'finished' && run.review === undefined && !run.review_changed_at)
 }
