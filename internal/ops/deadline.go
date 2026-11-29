@@ -49,7 +49,7 @@ func inTime(ctx context.Context, o Op, in any, run func() (string, any, error)) 
 	case key.IsValid() && key.String() != "":
 		said += "; whether it took effect is unknown; repeat the call with idempotency_key " + key.String() + ", which does it at most once"
 	default:
-		said += "; whether it took effect is unknown, so read the session's state with aether_get_session before calling it again"
+		said += "; whether it took effect is unknown, so check before calling it again: aether_get_session shows a session's state"
 	}
 	return "", nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: said}
 }
@@ -61,8 +61,8 @@ var slowLimit = 8 * time.Second
 // limited is call under a limit of its own, answered for when it ignores
 // that limit too; its late result is dropped.
 func limited(call Call, limit time.Duration) Call {
-	return func(ctx context.Context, method string, params, out any) error {
-		ctx, cancel := context.WithTimeout(ctx, limit)
+	return func(parent context.Context, method string, params, out any) error {
+		ctx, cancel := context.WithTimeout(parent, limit)
 		into := reflect.New(reflect.TypeOf(out).Elem())
 		done := make(chan error, 1)
 		go func() {
@@ -76,6 +76,9 @@ func limited(call Call, limit time.Duration) Call {
 			}
 			return err
 		case <-ctx.Done():
+			if err := parent.Err(); err != nil {
+				return err
+			}
 			return fmt.Errorf("%s was not answered in %s", method, limit)
 		}
 	}

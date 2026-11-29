@@ -454,7 +454,11 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 	if len(reps) > 0 {
 		untrusted["latest_report"] = reps[0]
 	}
-	slow := limited(c.read, slowLimit)
+	// The built-in assistant's calls have no deadline to keep.
+	slow := c.read
+	if c.surface.budget() > 0 {
+		slow = limited(c.read, slowLimit)
+	}
 	var pr protocol.RunPRStatusResult
 	if err := slow(ctx, protocol.MethodRunPRStatus, protocol.RunPRStatusParams{RunID: r.ID}, &pr); err != nil {
 		pr.Error = err.Error()

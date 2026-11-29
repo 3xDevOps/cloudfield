@@ -79,6 +79,9 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 	if err != nil {
 		return "", nil, err
 	}
+	// Asked before the lookup: a delivery that ends between the two has
+	// stored its message, and one seen running is not answered as none.
+	running, failed := delivering(deliveryID(info.Member.ID, r.ID, key))
 	var res protocol.RoomMessageListResult
 	if err := c.read(ctx, protocol.MethodRunRoomList, protocol.RunRoomListParams{WorkspaceID: r.WorkspaceID, RunID: r.ID, IdempotencyKey: key}, &res); err != nil {
 		return "", nil, err
@@ -89,7 +92,6 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 	}
 	out := map[string]any{"run_id": r.ID, "idempotency_key": key, "member_id": info.Member.ID, "url": links(info.DashboardURL).run(r.ID)}
 	if len(res.Messages) == 0 {
-		running, failed := delivering(deliveryID(info.Member.ID, r.ID, key))
 		if running {
 			out["message"] = map[string]any{"state": "accepted", "write": writePending}
 			return fmt.Sprintf("Your message to session %s with that idempotency_key is accepted and still being delivered: the call that sent it is still running and has stored nothing yet. Read this again shortly; do not send it again.", r.ID), out, nil

@@ -88,6 +88,7 @@ func TestMessageStillBeingDeliveredAnswersAccepted(t *testing.T) {
 		t.Fatal("the delivery ran on a cancelled context or one with no bound")
 	}
 	waitUntil(t, func() bool { running, _ := delivering(deliveryID("mem-slow", "run-1", "k-slow")); return !running })
+	messageWait = 10 * time.Second
 	if _, out := run(t, cs, "aether_message_session", args); out["state"] != "sent" || out["write"] != writeDone {
 		t.Fatalf("the same call after the delivery ended = %v, want the stored message", out)
 	}
@@ -129,7 +130,7 @@ func TestToolAnswersByItsDeadline(t *testing.T) {
 		want          string
 	}{
 		{"aether_list_workspaces", protocol.MethodWorkspaceList, nil, "it changed nothing, so call it again shortly"},
-		{"aether_pause_session", protocol.MethodRunPause, map[string]any{"run_id": "run-1"}, "read the session's state with aether_get_session before calling it again"},
+		{"aether_pause_session", protocol.MethodRunPause, map[string]any{"run_id": "run-1"}, "check before calling it again: aether_get_session shows a session's state"},
 		{"aether_message_session", protocol.MethodServerInfo, map[string]any{"run_id": "run-1", "message": "hi", "idempotency_key": "k-late"}, "repeat the call with idempotency_key k-late, which does it at most once"},
 	} {
 		f := newFake(t)

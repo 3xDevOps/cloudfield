@@ -609,7 +609,7 @@ takes longer, such as one that has to wake a sleeping session, goes on after
 the call: the tool answers `state: "accepted"`, `write: "pending"` and the
 `idempotency_key`, and `aether_get_session` with `run_id` and that key says
 what became of it. The delivery does not stop at the tool's deadline or when
-the client disconnects; it has 6 minutes of its own, is made once for a key,
+the client disconnects; its own context ends after 6 minutes, it is made once for a key,
 and a call with the same key while it runs joins it. It ends in a stored
 state the read returns: `sent`, `queued`, or `not_sent` with the reason; a
 delivery that failed before the write to the agent began is `not_sent`
@@ -873,8 +873,8 @@ after 40 seconds, inside ChatGPT's wait, and answers within 2 seconds of that
 even when the server is still working on it: a read says
 `<tool> was not answered in time ...; it changed nothing, so call it again
 shortly`, a write with an `idempotency_key` says to repeat the call with that
-key, and any other write says to read the session's state with
-`aether_get_session` before calling it again. `aether_get_session` gives its
+key, and any other write says to check whether it took effect before calling it
+again. For a connector, `aether_get_session` gives its
 pull request lookup, its subsessions and its `evidence` reads 8 seconds each
 and answers without the ones that take longer: `pr_error` or
 `children_error` then reads `<method> was not answered in 8s`. A server runs at most 4 tool calls

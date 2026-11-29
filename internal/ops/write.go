@@ -560,6 +560,12 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 		err = c.act(ctx, protocol.MethodRunInject, params, &res)
 		ended(res, err)
 	} else {
+		// A call the tool has already answered for must not start a
+		// delivery its caller no longer expects.
+		if err := ctx.Err(); err != nil {
+			done(false, false)
+			return "", nil, retryable(err, params.IdempotencyKey)
+		}
 		d, started := deliver(ctx, c.act, deliveryID(info.Member.ID, in.RunID, params.IdempotencyKey), params, ended)
 		if !started {
 			done(false, false)
