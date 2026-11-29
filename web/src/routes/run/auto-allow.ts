@@ -82,7 +82,7 @@ export function ownChoice(run: ChoiceRun): 'on' | 'off' | 'inherit' {
   return run.auto_allow_off === 'session' ? 'off' : 'inherit'
 }
 
-type FollowRun = AutoAllowRun & ChoiceRun & Pick<Run, 'parent_run_id' | 'detached'>
+type FollowRun = AutoAllowRun & ChoiceRun & Pick<Run, 'parent_run_id' | 'detached' | 'auto_allow_lost_by'>
 
 /** What removing a session's own `off` makes it follow: its parent session's choice, or the owner's setting. */
 export type Follow = { to: 'parent'; auto: AutoAllow } | { to: 'setting' }
@@ -96,6 +96,8 @@ export type Follow = { to: 'parent'; auto: AutoAllow } | { to: 'setting' }
  */
 export function followTarget(run: FollowRun, parent: FollowRun | undefined, viewer: string | undefined, setting: 'ask' | 'allow' | undefined): Follow | undefined {
   if (run.auto_allow_off !== 'session' || !autoAllowLive(run) || !viewer || run.member_id !== viewer) return undefined
+  // The server refuses `inherit` on a session whose choice it ended; only a fresh turn-on brings it back.
+  if (run.auto_allow_lost_by) return undefined
   const covered = setting === 'allow' && run.launched_by === viewer
   if (!run.parent_run_id || run.detached) return covered ? { to: 'setting' } : undefined
   if (!parent || !autoAllowLive(parent)) return undefined

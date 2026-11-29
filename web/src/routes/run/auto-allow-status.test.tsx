@@ -95,12 +95,16 @@ describe('a session Always allow covers', () => {
   })
 
   it('says the server turned Always allow off when its member could no longer steer, and turns it on again', async () => {
+    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'allow', set_at: '2026-11-28T10:00:00Z', sessions: 2 } })
     vi.mocked(api.runAutoAllowSet).mockResolvedValue(on())
     const lost = run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session', auto_allow_lost_by: bob.id })
     render(<AutoAllowStatus run={lost} />)
+    await waitFor(() => expect(useLaunchDefaults.getState().result?.permission_prompts?.state).toBe('allow'))
     expect(screen.getByText('Always allow was turned off: Bob could no longer steer this session.')).toBeDefined()
     expect(screen.queryByText('Asks you')).toBeNull()
     expect(screen.queryByText(/resume/i)).toBeNull()
+    // The owner's setting is on, yet the server refuses to let an ended choice follow it.
+    expect(screen.queryByRole('button', { name: /Follow/ })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Turn Always allow on in this session' }))
     expect(api.runAutoAllowSet).toHaveBeenCalledWith('run_1', 'on', 'off')
     await waitFor(() => expect(useStore.getState().runs.run_1?.auto_allow?.from).toBe('session'))

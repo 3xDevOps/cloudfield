@@ -81,6 +81,7 @@ test("a teammate's Always allow ends when the owner protects the session, and th
   await page.goto(`${alice.url}&run=${run.id}&view=session`)
   await expect(page.getByText('Always allow was turned off: bob could no longer steer this session.')).toBeVisible()
   await expect(page.getByText('Asks you')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^Follow/ })).toHaveCount(0)
   await expect(page.getByRole('main').getByText('Always allow on', { exact: true })).toHaveCount(0)
   // Unprotecting gives Bob the right back, but not his choice.
   await alice.api.rpc('run.protect', { run_id: run.id, protected: false })

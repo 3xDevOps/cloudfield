@@ -67,6 +67,8 @@ describe('Always allow wording', () => {
   it('offers Follow my setting only to the owner who launched a session that asks while their setting is on', () => {
     const asks = { ...live, auto_allow_off: 'session' as const }
     expect(followTarget(asks, undefined, 'alice', 'allow')).toEqual({ to: 'setting' })
+    // A choice the server ended comes back only by a fresh turn-on: it refuses inherit there.
+    expect(followTarget({ ...asks, auto_allow_lost_by: 'bob' }, undefined, 'alice', 'allow')).toBeUndefined()
     expect(followTarget(live, undefined, 'alice', 'allow')).toBeUndefined()
     expect(followTarget({ ...live, auto_allow_off: 'parent' }, undefined, 'alice', 'allow')).toBeUndefined()
     expect(followTarget(asks, undefined, 'alice', 'ask')).toBeUndefined()

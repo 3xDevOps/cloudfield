@@ -6176,7 +6176,8 @@ and applies again once there is room. Sections (`details.tsx`):
   member could no longer steer the session (`auto_allow_lost_by`), "Always
   allow was turned off: *name* could no longer steer this session." stands
   in for "Asks you", with **Turn on** (`run.auto_allow.set` `on`) for a
-  viewer who may steer a running Enhanced session; no header badge shows.
+  viewer who may steer a running Enhanced session, and no follow control,
+  since the server refuses `inherit` there; no header badge shows.
   Otherwise "Asks you". When the session's own
   `off` (`auto_allow_off: "session"`) is all that keeps it asking, its owner
   gets a control that sends `inherit` (`followTarget`): on a subsession whose

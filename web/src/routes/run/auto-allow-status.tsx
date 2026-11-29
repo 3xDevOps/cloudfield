@@ -133,10 +133,7 @@ export function AutoAllowStatus({ run }: { run: Run }) {
           <span className="text-muted"> · {source} · turned on by {who} <RelativeTime at={auto.set_at} /></span>
         </p>
       ) : lostBy !== undefined ? (
-        <>
-          <p>Always allow was turned off: {lostBy} could no longer steer this session.</p>
-          {follow && <p className="text-muted first-letter:uppercase">{followText}.</p>}
-        </>
+        <p>Always allow was turned off: {lostBy} could no longer steer this session.</p>
       ) : (
         <p>Asks you{follow && <span className="text-muted"> · {followText}</span>}</p>
       )}
@@ -153,7 +150,7 @@ export function AutoAllowStatus({ run }: { run: Run }) {
       )}
       {(turnOn || follow) && (
         <p className="text-ui-xs text-muted">
-          {turnOn && follow ? 'Either one stops this session asking you for tool requests.' : turnOn ? 'Turning it on stops this session asking you for tool requests.' : 'Following it, this session stops asking you for tool requests.'}
+          {turnOn ? 'Turning it on stops this session asking you for tool requests.' : 'Following it, this session stops asking you for tool requests.'}
         </p>
       )}
       {auto?.from === 'member' && auto.set_by === viewer && <p className="text-ui-xs text-muted">Your setting stays on for your other sessions; turn it off for all of them in Settings &gt; Launch.</p>}
