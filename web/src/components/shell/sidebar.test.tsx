@@ -41,6 +41,7 @@ beforeEach(async () => {
     update: null,
     serverUpdate: null,
     serverUpdateProgress: null,
+    serverUpdateUnsupported: false,
     dismissedUpdates: { cli: '', server: '', shell: '' },
     updatesOpen: false,
     shortcutsOpen: false,
@@ -883,6 +884,18 @@ describe('update notice and footer', () => {
       serverUpdateProgress: null,
       serverUpdate: serverUpdateStatus({ update_available: true, phase: 'failed', to_version: 'v1.2.5', error: 'download: 404', prompt: 'v1.3.0' }),
     }))
+    expectPromptLine('Server 1.3.0 is available')
+  })
+
+  it('keeps the line of a server from before the setting for its super admins, and of one too old to serve the status', () => {
+    useStore.setState({ info: serverInfo, serverUpdate: serverUpdateStatus({ update_available: true, auto_update: undefined }) })
+    const admin = render(<AppShell />)
+    expectPromptLine('Server 1.3.0 is available')
+    admin.unmount()
+
+    // Its status read was refused as an unknown method; update.check says it is behind.
+    useStore.setState({ serverUpdate: null, serverUpdateUnsupported: true, update: updateStatus({ server_behind: true, cli: { ...updateStatus().cli, update_available: false } }) })
+    render(<AppShell />)
     expectPromptLine('Server 1.3.0 is available')
   })
 

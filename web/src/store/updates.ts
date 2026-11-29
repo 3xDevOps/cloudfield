@@ -1,4 +1,4 @@
-import { ApiError, type Api, type UpgradeRequired } from '@/lib/api'
+import { ApiError, codeMethodNotFound, type Api, type UpgradeRequired } from '@/lib/api'
 import { capability } from '@/lib/capability'
 import { message } from '@/lib/format'
 import type {
@@ -166,7 +166,7 @@ export async function readServerStatus(store: Store, client: Api, refresh = fals
     store.getState().setServerUpdate(status)
     return null
   } catch (err) {
-    if (id === c.issued) store.getState().setServerUpdateFailed(message(err))
+    if (id === c.issued) store.getState().setServerUpdateFailed(message(err), err instanceof ApiError && err.code === codeMethodNotFound)
     return message(err)
   } finally {
     c.pending -= 1
@@ -300,14 +300,15 @@ export function clientTarget(s: RootState): UpdateTarget {
 
 /**
  * Who the sidebar and the desktop prompt for the server's newest release:
- * nobody before its status is read; on a server from before the
- * automatic-updates setting, everyone while it is behind; on one with it,
- * super admins for the release in `prompt` only, until a cancel declines it.
+ * nobody while its status is unread; on a server from before the
+ * automatic-updates setting, or one too old to serve the status, everyone
+ * while it is behind; on one with it, super admins for the release in
+ * `prompt` only, until a cancel declines it.
  */
 export function serverPrompt(s: RootState, server: UpdateTarget): 'everyone' | 'super_admins' | null {
   if (server.state !== 'available') return null
   const status = s.serverUpdate
-  if (!status) return capability(s.capabilities).hasMethod('server.update_status') ? null : 'everyone'
+  if (!status) return s.serverUpdateUnsupported || !capability(s.capabilities).hasMethod('server.update_status') ? 'everyone' : null
   if (!status.auto_update) return 'everyone'
   const progress = s.serverUpdateProgress
   const declined = progress?.phase === 'cancelled' && progress.version === status.prompt

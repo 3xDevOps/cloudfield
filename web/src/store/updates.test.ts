@@ -452,6 +452,14 @@ describe('readServerStatus', () => {
     expect(serverStatusPending(s)).toBe(false)
   })
 
+  it('tells a server too old to serve the status from a read that failed', async () => {
+    const s = store()
+    await readServerStatus(s, fakeApi({ serverUpdateStatus: vi.fn(async () => { throw new ApiError(404, 'server.update_status: method not found', -32601) }) }))
+    expect(s.getState().serverUpdateUnsupported).toBe(true)
+    expect(await readServerStatus(s, fakeApi({ serverUpdateStatus: vi.fn(async () => { throw new Error('server unreachable') }) }))).toBe('server unreachable')
+    expect(s.getState().serverUpdateUnsupported).toBe(false)
+  })
+
   it('asks again when a frame lands while it is out, so an older answer cannot undo the frame', async () => {
     const s = store()
     const pending = { version: 'v1.3.0', requested_by: 'server', requested_at: '2026-08-14T10:06:00Z', by_server: true, rule: 'available' as const }

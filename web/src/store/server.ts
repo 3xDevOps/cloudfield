@@ -192,6 +192,8 @@ export interface ServerSlice {
    * never reached, which are two different things to tell an admin.
    */
   serverUpdateError: string | null
+  /** The last status read was refused as an unknown method: a server from before server.update_status. */
+  serverUpdateUnsupported: boolean
   /** How far the running self-update has got, from the server.update feed
    * and the RPC results. Session-scoped: a reload re-reads the status. */
   serverUpdateProgress: ServerUpdatePayload | null
@@ -214,7 +216,7 @@ export interface ServerSlice {
   setUnreachable: (kind: UnreachableKind | null, approvalCode?: string, at?: Partial<EdgePath>, retiredText?: string) => void
   setServerUpdate: (status: ServerUpdateStatus) => void
   /** Records a failed status read, keeping the last good answer. */
-  setServerUpdateFailed: (detail: string) => void
+  setServerUpdateFailed: (detail: string, unsupported?: boolean) => void
   /** Applies one update phase, from an event or from an RPC result. An "off" server's `available` prompt is no phase: only the status carries it. */
   applyServerUpdate: (payload: ServerUpdatePayload) => void
   /** Forgets a settled update before a new attempt is asked for. */
@@ -255,6 +257,7 @@ export const createServerSlice: SliceCreator<ServerSlice> = (set) => {
     retiredText: null,
     serverUpdate: null,
     serverUpdateError: null,
+    serverUpdateUnsupported: false,
     serverUpdateProgress: null,
     serverUpdateProgressAt: 0,
     serverUpdateFrames: 0,
@@ -328,9 +331,10 @@ export const createServerSlice: SliceCreator<ServerSlice> = (set) => {
       set((s) => ({
         serverUpdate,
         serverUpdateError: null,
+        serverUpdateUnsupported: false,
         ...progressAfterStatus(s.serverUpdateProgress, s.serverUpdateProgressAt, serverUpdate),
       })),
-    setServerUpdateFailed: (serverUpdateError) => set({ serverUpdateError }),
+    setServerUpdateFailed: (serverUpdateError, unsupported = false) => set({ serverUpdateError, serverUpdateUnsupported: unsupported }),
     applyServerUpdate: (payload) =>
       set((s) =>
         payload.phase === 'available' || stalePhase(s.serverUpdateProgress, payload) || settledAlready(s.serverUpdateProgress, payload)
