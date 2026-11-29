@@ -79,7 +79,7 @@ describe('a session Always allow covers', () => {
     const child = run({ id: 'run_2', mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session', parent_run_id: 'run_1' })
     vi.mocked(api.runAutoAllowSet).mockResolvedValue({ ...child, auto_allow_off: undefined, auto_allow: { ...parent.auto_allow!, from: 'parent' } })
     render(<AutoAllowStatus run={child} />)
-    expect(await screen.findByText(/this session does not follow its parent session, which has Always allow on, turned on by Bob/)).toBeDefined()
+    expect(await screen.findByText(/its parent session has Always allow on, turned on by Bob .*; this session does not follow it/)).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Follow my setting' })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Follow its parent session' }))
     expect(api.runAutoAllowSet).toHaveBeenCalledWith('run_2', 'inherit', 'off')

@@ -125,7 +125,7 @@ export function AutoAllowStatus({ run }: { run: Run }) {
           {follow?.to === 'setting' && <span className="text-muted"> · this session does not follow your Always allow setting</span>}
           {follow?.to === 'parent' && (
             <span className="text-muted">
-              {' '}· this session does not follow its parent session, which has Always allow on, turned on by {follow.auto.set_by === viewer ? 'you' : parentSetBy} <RelativeTime at={follow.auto.set_at} />
+              {' '}· its parent session has Always allow on, turned on by {follow.auto.set_by === viewer ? 'you' : parentSetBy} <RelativeTime at={follow.auto.set_at} />; this session does not follow it
             </span>
           )}
         </p>
@@ -140,6 +140,7 @@ export function AutoAllowStatus({ run }: { run: Run }) {
           )}
         </div>
       )}
+      {follow && <p className="text-ui-xs text-muted">Following it, this session stops asking you for tool requests.</p>}
       {auto?.from === 'member' && auto.set_by === viewer && <p className="text-ui-xs text-muted">Your setting stays on for your other sessions; turn it off for all of them in Settings &gt; Launch.</p>}
       {auto?.from === 'parent' && <p className="text-ui-xs text-muted">Its parent session stays on; turn it off there to stop it for every session under it.</p>}
       {error && <p role="alert" className="text-ui-sm break-words text-state-failed">{error}</p>}

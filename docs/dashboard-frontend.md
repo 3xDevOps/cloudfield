@@ -6173,9 +6173,11 @@ and applies again once there is room. Sections (`details.tsx`):
   `off` (`auto_allow_off: "session"`) is all that keeps it asking, its owner
   gets a control that sends `inherit` (`followTarget`): on a subsession whose
   running Enhanced parent shows a choice of its own or inherited, **Follow
-  its parent session**, beside "this session does not follow its parent
-  session, which has Always allow on, turned on by *name*"; else, when the
-  viewer launched it and their setting covers it, **Follow my setting**.
+  its parent session**, beside "its parent session has Always allow on,
+  turned on by *name* *when*; this session does not follow it"; else, when
+  the viewer launched it and their setting covers it, **Follow my setting**.
+  A line under either says following stops the session asking for tool
+  requests.
   Nothing is offered when what it would follow also asks, or when the
   parent's record carries no state (not loaded, not running, or not
   Enhanced), since the result is unknown. Each
