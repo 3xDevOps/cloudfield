@@ -546,7 +546,9 @@ func TestEveryLostRightToSteerEndsTheChoice(t *testing.T) {
 		}
 	}
 	protect := func(on bool) func(domain.RunID) error {
-		return func(run domain.RunID) error { return call(protocol.MethodRunProtect, protocol.RunProtectParams{RunID: string(run), Protected: on})(run) }
+		return func(run domain.RunID) error {
+			return call(protocol.MethodRunProtect, protocol.RunProtectParams{RunID: string(run), Protected: on})(run)
+		}
 	}
 	viaConnector := func(run domain.RunID) error {
 		raw, err := json.Marshal(protocol.RunProtectParams{RunID: string(run)})
