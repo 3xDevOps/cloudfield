@@ -189,8 +189,9 @@ func restoreSnapshot(rec *swapRecord) (string, error) {
 	if err := restoreDatabase(rec.Database, rec.Snapshot); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("database restored to its snapshot of %s; changes made after it are lost",
-		info.ModTime().UTC().Format(time.RFC3339)), nil
+	taken := info.ModTime().UTC()
+	return fmt.Sprintf("database restored to the copy taken at %s; everything the server stored in the %s since is lost, including what sessions reported",
+		taken.Format(time.RFC3339), time.Since(taken).Round(time.Second)), nil
 }
 
 // restoreDatabase puts the snapshot back. The WAL and shared-memory files
@@ -399,6 +400,7 @@ func (t *Trial) Commit(ctx context.Context, st store.Store, bus events.Bus) erro
 		return nil
 	}
 	rec := *t.rec
+	swapped := rec.At
 	rec.At = time.Now().UTC()
 	outcome, phase := store.ServerUpdateRolledBack, events.ServerUpdateRolledBack
 	if rec.Phase != recordRolledBack {
@@ -420,7 +422,7 @@ func (t *Trial) Commit(ctx context.Context, st store.Store, bus events.Bus) erro
 	attempt := store.ServerUpdateAttempt{Version: rec.ToVersion, Outcome: outcome, Detail: rec.Error, Rule: rec.Rule, At: rec.At}
 	var err error
 	for i := range storeAttempts {
-		if err = st.RecordServerUpdateOutcome(ctx, attempt); err == nil {
+		if err = st.RecordServerUpdateOutcome(ctx, attempt, swapped); err == nil {
 			break
 		}
 		if i < storeAttempts-1 {

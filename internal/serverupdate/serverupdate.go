@@ -119,6 +119,11 @@ type Config struct {
 	// for. Nil reports an idle server: a deployment with no run engine has
 	// nothing to wait for.
 	Busy func(context.Context) domain.ServerBusy
+	// CloseStarts stops the server admitting launches and wakes as an
+	// update commits, so the restart cuts none, and returns Busy as it was
+	// then and what admits them again. Without force it closes nothing and
+	// returns no reopen while something is starting. Nil closes nothing.
+	CloseStarts func(ctx context.Context, force bool) (domain.ServerBusy, func())
 	// Hold returns why an update must not be applied right now, or "".
 	// Nil never holds.
 	Hold func() string
@@ -149,6 +154,9 @@ type Service struct {
 	committed bool
 	// unlock frees the update lock taken with applying.
 	unlock func()
+	// reopen admits starts again after an update that closed them and
+	// did not restart the server.
+	reopen func()
 	// phase and target are the update in progress in this process, and
 	// applyRule the automatic-updates setting it was decided under, "" for
 	// a member's.

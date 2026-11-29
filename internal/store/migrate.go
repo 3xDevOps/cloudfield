@@ -2793,7 +2793,16 @@ CREATE TABLE member_auto_allow (
 	client    TEXT NOT NULL CHECK (client = 'dashboard')
 );
 `,
-	// v122: when the server applies a release by itself (store/serverupdate.go).
+	// v122: a spare session, made ahead of a launch and hidden from every
+	// member until a launch claims it. Reads of runs go through
+	// visible_runs, which names rowid because a view has none. A migration
+	// that rebuilds runs drops the view first and creates it again after:
+	// renaming a table checks every view.
+	`
+ALTER TABLE runs ADD COLUMN spare INTEGER NOT NULL DEFAULT 0;
+CREATE VIEW visible_runs AS SELECT rowid, * FROM runs WHERE spare = 0;
+`,
+	// v123: when the server applies a release by itself (store/serverupdate.go).
 	`
 ALTER TABLE server_update_state ADD COLUMN auto_update TEXT NOT NULL DEFAULT '';
 ALTER TABLE server_update_state ADD COLUMN auto_update_note INTEGER NOT NULL DEFAULT 0;

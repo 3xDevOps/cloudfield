@@ -85,8 +85,17 @@ func (s *Service) Tick(ctx context.Context) {
 func (s *Service) retire(ctx context.Context, pending store.PendingServerUpdate, reason string) {
 	detail := "this server can no longer update itself: " + reason
 	slog.Error("serverupdate: retiring a pending update", "version", pending.Version, "reason", reason)
-	s.record(ctx, pending.Version, store.ServerUpdateFailed, detail, s.rule(ctx, pending.RequestedBy))
-	s.publish(ctx, pending.RequestedBy, events.ServerUpdateFailed, pending.Version, detail)
+	s.decideMu.Lock()
+	retired, err := s.cfg.Store.RetirePendingServerUpdate(ctx, pending, store.ServerUpdateAttempt{
+		Version: pending.Version, Outcome: store.ServerUpdateFailed, Detail: detail, Rule: s.rule(ctx, pending.RequestedBy), At: s.cfg.Now().UTC(),
+	})
+	s.decideMu.Unlock()
+	if err != nil {
+		slog.Error("serverupdate: record update outcome", "outcome", store.ServerUpdateFailed, "error", err)
+	}
+	if retired {
+		s.publish(ctx, pending.RequestedBy, events.ServerUpdateFailed, pending.Version, detail)
+	}
 }
 
 // holds reports whether busy keeps back a scheduled update applying under
@@ -203,7 +212,16 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 		}
 		return nil, fmt.Errorf("%w: %s", ErrHeld, held)
 	}
-	if scheduled && holds(s.busyNow(ctx), rule) {
+	// From here no launch or wake is admitted: the restart would cut it. A
+	// scheduled update that a first look already holds back closes nothing.
+	var busy domain.ServerBusy
+	if scheduled {
+		busy = s.busyNow(ctx)
+	}
+	if !holds(busy, rule) {
+		busy = s.closeStarts(context.WithoutCancel(ctx), !scheduled)
+	}
+	if scheduled && holds(busy, rule) {
 		if err := unswap(s.cfg.StateDir, rec); err != nil {
 			return nil, s.undoFailed(ctx, pending, fmt.Errorf("a session started during the download, and undoing the swap failed: %w", err))
 		}
@@ -211,7 +229,7 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 		became := errBecameBusy
 		if rule == store.AutoUpdateAvailable {
 			s.mu.Lock()
-			pause := min(startingPause<<s.startingUndone, startingPauseMax)
+			pause := min(startingPause<<min(s.startingUndone, 4), startingPauseMax)
 			s.startingUndone++
 			s.startingUntil = s.cfg.Now().Add(pause)
 			s.mu.Unlock()
@@ -244,7 +262,12 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 	// point the request context may be on its way out; the restarting
 	// phase still has to reach the feed, so it is detached from it.
 	restartCtx := context.WithoutCancel(ctx)
-	return func() { s.restart(restartCtx, pending, rec) }, nil
+	return func() {
+		if !scheduled {
+			s.awaitStarts(restartCtx)
+		}
+		s.restart(restartCtx, pending, rec)
+	}, nil
 }
 
 // errNoLongerPending is a scheduled update cancelled or replaced during
@@ -421,7 +444,9 @@ func fileExists(path string) bool {
 func (s *Service) fail(ctx context.Context, pending store.PendingServerUpdate, scheduled bool, err error) error {
 	msg := err.Error()
 	rule := s.rule(ctx, pending.RequestedBy)
-	s.release()
+	// Released after the record: until then nothing can be scheduled, so
+	// the record clears no member's update.
+	defer s.release()
 	if scheduled {
 		s.mu.Lock()
 		s.retries = 0
@@ -484,6 +509,42 @@ func (s *Service) release() {
 		s.unlock()
 		s.unlock = nil
 	}
+	if s.reopen != nil {
+		s.reopen()
+		s.reopen = nil
+	}
+}
+
+// startsBound is how long an update a member applies now waits for the
+// launches and wakes that were under way when it committed. One that takes
+// longer is cut by the restart.
+const startsBound = 2 * time.Minute
+
+// closeStarts stops launches and wakes being admitted and returns what the
+// server is doing. A scheduled update closes them only while nothing is
+// starting; one applied now closes them whatever is.
+func (s *Service) closeStarts(ctx context.Context, force bool) domain.ServerBusy {
+	if s.cfg.CloseStarts == nil {
+		return s.busyNow(ctx)
+	}
+	busy, reopen := s.cfg.CloseStarts(ctx, force)
+	s.mu.Lock()
+	s.reopen = reopen
+	s.mu.Unlock()
+	return busy
+}
+
+// awaitStarts waits, up to startsBound, until no launch or wake admitted
+// before the update committed is still starting.
+func (s *Service) awaitStarts(ctx context.Context) {
+	deadline := time.Now().Add(startsBound)
+	for busy := s.busyNow(ctx); busy.Starting > 0 || busy.Unknown; busy = s.busyNow(ctx) {
+		if time.Now().After(deadline) {
+			slog.Warn("serverupdate: restarting with a session still starting", "starting", busy.Starting, "waited", startsBound)
+			return
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
 }
 
 // restart re-executes the new binary in place. syscall.Exec keeps the PID
@@ -541,13 +602,13 @@ func (s *Service) undo(ctx context.Context, pending store.PendingServerUpdate, r
 	if err := saveRecord(s.cfg.StateDir, rec); err != nil {
 		slog.Error("serverupdate: write the swap record", "error", err)
 	}
-	s.release()
 	if pending.RequestedBy == ServerActor {
 		if err := s.decline(ctx, selfupdate.Release{Version: rec.ToVersion, Build: rec.ToBuild, Hotfix: rec.ToHotfix}); err != nil {
 			slog.Error("serverupdate: a rolled-back update stays eligible", "version", rec.ToVersion, "error", err)
 		}
 	}
 	s.record(ctx, pending.Version, store.ServerUpdateRolledBack, detail, rec.Rule)
+	s.release()
 	s.publishRule(ctx, pending.RequestedBy, events.ServerUpdateRolledBack, pending.Version, detail, rec.Rule)
 }
 

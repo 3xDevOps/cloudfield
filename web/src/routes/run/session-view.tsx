@@ -19,7 +19,7 @@ import { FrameFocusContext } from '@/routes/run/agent-context'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { AgentsBar } from '@/routes/run/agents-bar'
 import { ChangesBar } from '@/routes/run/changes-bar'
-import { CompletionPrompt } from '@/routes/run/completion-prompt'
+import { FinishBox } from '@/routes/run/finish-box'
 import { Composer } from '@/routes/run/composer'
 import { DropOverlay } from '@/routes/run/composer-dropzone'
 import type { RunNavigation } from '@/routes/run/header'
@@ -549,7 +549,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
       {!notesWide && <NotesStrip run={run} room={room} className={cn(sessionColumn, 'pb-2')} />}
       <ChangesBar run={run} />
       <AgentsBar runID={run.id} />
-      <CompletionPrompt run={run} className={cn(sessionColumn, 'pb-2')} />
+      <FinishBox run={run} className={cn(sessionColumn, 'pb-2')} />
       <Composer run={run} agent={agent} room={room} textarea={textarea} autoFocus={focusComposer} onFocusChange={onComposing} dock={dock || undefined} onEscape={() => viewport.current?.focus()} onDropStatus={reportDropStatus} />
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">{announcement}</span>
       {drop.count !== null && <DropOverlay count={drop.count} refused={drop.refused} blocked={dropStatus.blocked} limit={dropStatus.limit} />}

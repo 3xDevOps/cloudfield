@@ -116,7 +116,7 @@ func TestConfirmServerUpdateNowAcceptsY(t *testing.T) {
 		t.Fatal("\"y\" was not accepted")
 	}
 	got := out.String()
-	for _, want := range []string{"v0.2.0", "2 sessions are active", "reattaches", "ssh connections into sessions", "launched while the server restarts can fail"} {
+	for _, want := range []string{"v0.2.0", "2 sessions are active", "reattaches", "ssh connections into sessions", "is refused until it is back; one already starting gets up to 2 minutes"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("prompt %q is missing %q", got, want)
 		}
@@ -392,7 +392,7 @@ func TestParseServerUpdateAuto(t *testing.T) {
 	if ok, err := confirmAutoUpdateAvailable(strings.NewReader("\n"), &out); err != nil || ok {
 		t.Fatalf("an empty answer confirmed: %v, %v", ok, err)
 	}
-	for _, want := range []string{"ssh connections into sessions are cut", "a session launched in that moment can fail", "6 times a day, more when an admin cuts builds by hand", "continue? [y/N]"} {
+	for _, want := range []string{"ssh connections into sessions are cut", "a launch or wake that arrives while the server restarts is refused until it is back", "6 times a day, more when an admin cuts builds by hand", "continue? [y/N]"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the confirmation lacks %q:\n%s", want, out.String())
 		}

@@ -238,7 +238,7 @@ func TestRollbackRestoresTheDatabaseOnlyWhenTheSchemaMoved(t *testing.T) {
 		if _, err := os.Stat(snap); migrated == (err == nil) {
 			t.Fatalf("migrated=%v: snapshot present = %v", migrated, err == nil)
 		}
-		if restored := strings.Contains(e.record(t).Error, "database restored to its snapshot of"); restored != migrated {
+		if restored := strings.Contains(e.record(t).Error, "database restored to the copy taken at"); restored != migrated {
 			t.Fatalf("migrated=%v: error %q, want the restore named only when it happened", migrated, e.record(t).Error)
 		}
 	}
@@ -282,7 +282,7 @@ func TestThePreviousBinaryRestoresAMigratedDatabase(t *testing.T) {
 	if got := schemaOf(t, dbPath); got != before {
 		t.Fatalf("schema = %d, want %d", got, before)
 	}
-	if rec := e.record(t); rec.Phase != recordRolledBack || !strings.Contains(rec.Error, "database restored to its snapshot of") {
+	if rec := e.record(t); rec.Phase != recordRolledBack || !strings.Contains(rec.Error, "database restored to the copy taken at") {
 		t.Fatalf("record = %+v", rec)
 	}
 }
@@ -394,7 +394,7 @@ type refusingStore struct {
 	calls int
 }
 
-func (r *refusingStore) RecordServerUpdateOutcome(context.Context, store.ServerUpdateAttempt) error {
+func (r *refusingStore) RecordServerUpdateOutcome(context.Context, store.ServerUpdateAttempt, time.Time) error {
 	r.calls++
 	return errors.New("database is locked")
 }
@@ -572,9 +572,9 @@ type stagingStore struct {
 	stage func()
 }
 
-func (s stagingStore) RecordServerUpdateOutcome(ctx context.Context, a store.ServerUpdateAttempt) error {
+func (s stagingStore) RecordServerUpdateOutcome(ctx context.Context, a store.ServerUpdateAttempt, swapped time.Time) error {
 	s.stage()
-	return s.Store.RecordServerUpdateOutcome(ctx, a)
+	return s.Store.RecordServerUpdateOutcome(ctx, a, swapped)
 }
 
 func TestCommitKeepsTheRecordOfAnUpdateStagedMeanwhile(t *testing.T) {
