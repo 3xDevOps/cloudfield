@@ -1202,3 +1202,26 @@ func TestConnectorLaunchWaitsForRoom(t *testing.T) {
 		t.Fatalf("the call after an ended launch sent %s, want a new key, not %s", got.params, key)
 	}
 }
+
+// The server cuts the reason a report puts on its session at 256 characters
+// and marks nothing. An item whose reason is such a report says where the
+// whole report is; a short reason and a reason no report wrote do not.
+func TestNeedsAttentionMarksACutReportReason(t *testing.T) {
+	f := newFake(t)
+	long := strings.Repeat("r", reportReasonLimit)
+	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{
+		{Kind: protocol.AttentionKindBlocked, RunID: "run-1", WorkspaceID: "ws-1", Reason: long},
+		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-2", WorkspaceID: "ws-1", Reason: "which region?"},
+		{Kind: protocol.AttentionKindDisconnected, RunID: "run-3", WorkspaceID: "ws-1", Reason: long},
+	}})
+	cs := connectorSession(t, f)
+	_, out := run(t, cs, "aether_needs_attention", nil)
+	cuts := map[string]any{}
+	for _, it := range out["items"].([]any) {
+		row := it.(map[string]any)
+		cuts[row["run_id"].(string)] = row["cut"]
+	}
+	if cuts["run-1"] != wholeIn || cuts["run-2"] != nil || cuts["run-3"] != nil {
+		t.Fatalf("cut marks = %v, want only the cut report reason of run-1 marked with %q", cuts, wholeIn)
+	}
+}

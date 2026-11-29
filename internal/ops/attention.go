@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -24,18 +25,25 @@ func attention(ctx context.Context, read Call, workspaceID string) ([]protocol.A
 // fixed label for the kind; what the agent or teammate wrote, the server's
 // reason included, is under untrusted.
 type attentionRow struct {
-	Kind        string         `json:"kind"`
-	Reason      string         `json:"reason"`
-	RunID       string         `json:"run_id"`
-	WorkspaceID string         `json:"workspace_id"`
-	Harness     string         `json:"harness"`
-	Since       string         `json:"since,omitempty"`
-	Stalled     string         `json:"stalled,omitempty"`
-	AnswerWith  string         `json:"answer_with"`
-	AnswerID    string         `json:"answer_id,omitempty"`
-	URL         string         `json:"url,omitempty"`
-	Untrusted   *attentionText `json:"untrusted"`
+	Kind        string `json:"kind"`
+	Reason      string `json:"reason"`
+	RunID       string `json:"run_id"`
+	WorkspaceID string `json:"workspace_id"`
+	Harness     string `json:"harness"`
+	Since       string `json:"since,omitempty"`
+	Stalled     string `json:"stalled,omitempty"`
+	AnswerWith  string `json:"answer_with"`
+	AnswerID    string `json:"answer_id,omitempty"`
+	URL         string `json:"url,omitempty"`
+	// Cut says where the whole report is, when untrusted.reason is a report
+	// the server cut.
+	Cut       string         `json:"cut,omitempty"`
+	Untrusted *attentionText `json:"untrusted"`
 }
+
+// reportReasonLimit is where the server cuts the reason a report puts on its
+// session, with nothing to mark the cut.
+const reportReasonLimit = 256
 
 type attentionText struct {
 	Title   string                     `json:"title,omitempty"`
@@ -86,6 +94,13 @@ func attentionRowOf(it protocol.AttentionItem, l links) attentionRow {
 		}
 	}
 	row.AnswerWith = answerWith(it)
+	switch it.Kind {
+	case protocol.AttentionKindBlocked, protocol.AttentionKindNeedsInput, protocol.AttentionKindReady, protocol.AttentionKindFailed:
+		// A reason of exactly the limit may be whole; the mark is on it too.
+		if utf8.RuneCountInString(it.Reason) >= reportReasonLimit {
+			row.Cut = wholeIn
+		}
+	}
 	return row
 }
 
