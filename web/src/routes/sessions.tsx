@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect } from 'react'
 import { ChartGantt, List } from '@/components/icons'
 import { SidebarRuns } from '@/components/shell/sidebar-runs'
 import { WaitingLaunches } from '@/components/waiting-launch'
@@ -11,7 +11,6 @@ import { BoardLanes } from '@/routes/board/lanes/board-lanes'
 import { byAttention, useAccountNeeds, useAttention } from '@/routes/needs-you/attention'
 import { registerRoute } from '@/routes/registry'
 import { useStore } from '@/store'
-import { useHeldRuns } from '@/store/run-history'
 
 /** The phone's session list or lanes; a wider window has the same list in its sidebar. */
 function Sessions() {
@@ -19,8 +18,6 @@ function Sessions() {
   const items = useAttention((s) => s.items)
   const { devices, merges } = useAccountNeeds()
   const lanes = useStore((s) => s.sessionsLanes)
-  // A session the server ended may be older than the finished sessions a load reads.
-  useHeldRuns(useMemo(() => (items ?? []).filter((item) => item.kind === 'ended').map((item) => item.run_id), [items]))
   useEffect(() => {
     if (!mobile) redirectRoute(useStore, { name: 'board', params: {} })
   }, [mobile])

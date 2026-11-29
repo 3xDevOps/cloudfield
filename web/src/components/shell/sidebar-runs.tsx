@@ -22,7 +22,7 @@ import { needsYou, type StateContext } from '@/lib/needs-you'
 import { groupLabel, groupOf, runLabel, stateWords, toneOf, type PresentationState, type StateCause } from '@/lib/status'
 import { chevronTurn, cn } from '@/lib/utils'
 import { targetRoute } from '@/routes/board/card-action'
-import { useAttention } from '@/routes/needs-you/attention'
+import { useAttention, useEndedRuns } from '@/routes/needs-you/attention'
 import { isRunRoute } from '@/routes/run/views'
 import { useStore, type RootState } from '@/store'
 import { useDeviceNeeds, useRun, useRunPeople, useSidebarGroups, useStateContext } from '@/store/hooks'
@@ -89,6 +89,7 @@ function useRovingRows(region: React.RefObject<HTMLElement | null>) {
 }
 
 export function SidebarRuns({ regroup }: { regroup?: (groups: SidebarGroup[]) => SidebarGroup[] } = {}) {
+  useEndedRuns()
   const listed = useSidebarGroups()
   const mineOnly = useStore((s) => s.mineOnly)
   const workspace = useStore((s) => s.activeWorkspace)

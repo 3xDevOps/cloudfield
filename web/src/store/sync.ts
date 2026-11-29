@@ -580,9 +580,11 @@ export async function applyEvent(
     case 'run.outcome_seen':
       store.getState().applyOutcomeSeen(ev.run_id)
       store.getState().applyFinishOpened(ev.run_id)
+      store.getState().bumpWorkflowSignal('openedSeq', ev.run_id)
       break
     case 'run.finish_opened':
       store.getState().applyFinishOpened(ev.run_id)
+      store.getState().bumpWorkflowSignal('openedSeq', ev.run_id)
       break
     case 'run.input': {
       if (!(await readRun(store, client, ev.run_id, signal, { gone: true }))) return false
