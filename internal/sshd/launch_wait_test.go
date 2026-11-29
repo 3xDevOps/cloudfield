@@ -730,3 +730,19 @@ func TestSameRequestComparesAcrossEncodings(t *testing.T) {
 		t.Fatal("another request is seen as the same")
 	}
 }
+
+// A launch refused because the server is restarting for an update waits for
+// the updated server when it may wait, and says so when it may not.
+func TestALaunchRefusedForAServerUpdateWaitsOrSaysSo(t *testing.T) {
+	e := newWaitEnv(t)
+	e.runs.mu.Lock()
+	e.runs.noRoom = scheduler.ErrServerUpdating
+	e.runs.mu.Unlock()
+	waiting, perr := e.launch(e.member.ID, protocol.RunLaunchParams{Task: "wait", IdempotencyKey: "k-update", Wait: true})
+	if perr != nil || waiting.Waiting == nil || waiting.Run.ID != "" || waiting.Waiting.State != "waiting" || waiting.Waiting.Refusal != scheduler.ErrServerUpdating.Error() {
+		t.Fatalf("a launch that asks to wait = %+v, %v; want it waiting with the update refusal and no session", waiting, perr)
+	}
+	if _, perr = e.launch(e.member.ID, protocol.RunLaunchParams{Task: "no wait"}); perr == nil || perr.Code != protocol.CodeUnavailable || !strings.Contains(perr.Message, "restarting for an update") {
+		t.Fatalf("a launch that does not ask to wait = %v, want unavailable and the restart for an update", perr)
+	}
+}

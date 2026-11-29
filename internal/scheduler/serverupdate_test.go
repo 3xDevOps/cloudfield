@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -180,5 +181,150 @@ func TestBusyCountsAnAdmittedLaunchWithNoSessionYet(t *testing.T) {
 	<-e.sched.capacityGate
 	if got := e.sched.Busy(t.Context()); got.Starting != 0 {
 		t.Fatalf("busy once the launch has started = %+v, want none starting", got)
+	}
+}
+
+func (e *testEnv) closeStarts(t *testing.T, force bool) (domain.ServerBusy, func()) {
+	t.Helper()
+	busy, reopen := e.sched.CloseStarts(t.Context(), force)
+	if reopen != nil {
+		t.Cleanup(reopen)
+	}
+	return busy, reopen
+}
+
+func requireUpdating(t *testing.T, what string, err error) {
+	t.Helper()
+	if !errors.Is(err, ErrServerUpdating) || !IsCapacityRefusal(err) {
+		t.Fatalf("%s = %v, want ErrServerUpdating and a capacity refusal", what, err)
+	}
+}
+
+// A scheduled update closes nothing while a start holds its admission.
+func TestCloseStartsWithoutForceLeavesAdmissionOpenWhileAStartIsAdmitted(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	release, err := e.sched.admitStart(t.Context())
+	if err != nil {
+		t.Fatalf("admitStart: %v", err)
+	}
+	busy, reopen := e.closeStarts(t, false)
+	if busy.Starting < 1 || reopen != nil {
+		t.Fatalf("CloseStarts = %+v, reopen set %v; want a start reported and nothing closed", busy, reopen != nil)
+	}
+	again, err := e.sched.admitStart(t.Context())
+	if err != nil {
+		t.Fatalf("admitStart after a refused close: %v", err)
+	}
+	again()
+	release()
+}
+
+// Once nothing is starting the update closes admission for every kind of
+// start; a refusal for it is no capacity event, and reopening admits again.
+func TestCloseStartsRefusesEveryStartUntilReopened(t *testing.T) {
+	t.Parallel()
+	e, _ := newMemoryEnv(t)
+	ctx := t.Context()
+	busy, reopen := e.closeStarts(t, false)
+	if reopen == nil || busy.Starting != 0 {
+		t.Fatalf("CloseStarts on an idle server = %+v, reopen set %v; want it closed", busy, reopen != nil)
+	}
+	starts := map[string]func() (func(), error){
+		"reserveLaunch": func() (func(), error) { return e.sched.reserveLaunch(ctx, "run-reserved", false, nil) },
+		"reserveWake":   func() (func(), error) { return e.sched.reserveWake(ctx, "run-reserved", "cid") },
+		"reserveBoot":   func() (func(), error) { return e.sched.reserveBoot(ctx, "run-reserved", "cid") },
+		"admitStart":    func() (func(), error) { return e.sched.admitStart(ctx) },
+	}
+	for name, start := range starts {
+		_, err := start()
+		requireUpdating(t, name+" while closed", err)
+	}
+
+	e.sched.countRefusal(ctx, &memoryClaim{op: opLaunch}, ErrCapacityUnknown)
+	e.counted(t, domain.CapacityRefusal, opLaunch, "unknown")
+	counts, err := e.db.CapacityCounts(ctx, time.Now().Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(counts) != 1 {
+		t.Fatalf("counted events = %+v, want only the later unknown refusal and none for the closed server", counts)
+	}
+
+	reopen()
+	for name, start := range starts {
+		release, err := start()
+		if err != nil {
+			t.Fatalf("%s after reopen: %v", name, err)
+		}
+		release()
+	}
+}
+
+// An update a member applies now closes admission whatever is starting, and
+// the start under way still counts for the wait on it.
+func TestCloseStartsWithForceClosesWhileAStartIsAdmitted(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	release, err := e.sched.admitStart(t.Context())
+	if err != nil {
+		t.Fatalf("admitStart: %v", err)
+	}
+	busy, reopen := e.closeStarts(t, true)
+	if reopen == nil || busy.Starting < 1 {
+		t.Fatalf("forced CloseStarts = %+v, reopen set %v; want it closed and the start reported", busy, reopen != nil)
+	}
+	_, err = e.sched.admitStart(t.Context())
+	requireUpdating(t, "admitStart while closed", err)
+	if got := e.sched.Busy(t.Context()); got.Starting != 1 {
+		t.Fatalf("busy while closed with a start admitted = %+v, want it still starting", got)
+	}
+	release()
+	if got := e.sched.Busy(t.Context()); got.Starting != 0 {
+		t.Fatalf("busy once the start is released = %+v, want none starting", got)
+	}
+}
+
+// A woken VM's claim that only waits for its memory to load back is no
+// start the restart could cut.
+func TestBusyDoesNotCountAReleasedClaim(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	e.sched.capacityGate <- struct{}{}
+	e.sched.memoryClaims = append(e.sched.memoryClaims, &memoryClaim{op: opWake, released: true})
+	<-e.sched.capacityGate
+	if got := e.sched.Busy(t.Context()); got.Starting != 0 {
+		t.Fatalf("busy with a released wake claim = %+v, want none starting", got)
+	}
+}
+
+// A launch or a relaunch that arrives once starts are closed is refused and
+// leaves no session behind.
+func TestLaunchAndRelaunchAreRefusedWhileStartsAreClosed(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
+	ctx := t.Context()
+	closed, _ := e.launchFake(t, "retain")
+	if err := e.sched.CloseRun(ctx, closed.ID, e.member.ID, domain.RunMerged); err != nil {
+		t.Fatalf("CloseRun: %v", err)
+	}
+	e.waitStoreStatus(t, closed.ID, domain.RunMerged)
+
+	_, reopen := e.closeStarts(t, false)
+	if reopen == nil {
+		t.Fatal("CloseStarts left admission open on an idle server")
+	}
+	_, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, "refused", "fake", domain.LaunchTUI)
+	requireUpdating(t, "Launch while closed", err)
+	_, err = e.sched.Relaunch(ctx, closed.ID, e.member.ID)
+	requireUpdating(t, "Relaunch while closed", err)
+	if active, err := e.db.ListActiveRuns(ctx); err != nil || len(active) != 0 {
+		t.Fatalf("active sessions after the refusals = %v, %v; want none", active, err)
+	}
+
+	reopen()
+	reopened, err := e.sched.Relaunch(ctx, closed.ID, e.member.ID)
+	if err != nil || reopened.Status != domain.RunRunning {
+		t.Fatalf("Relaunch after reopen = %+v, %v; want it running", reopened, err)
 	}
 }

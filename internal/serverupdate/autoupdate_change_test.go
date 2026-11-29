@@ -3,6 +3,7 @@ package serverupdate
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -260,5 +261,106 @@ func TestChannelChangedDuringTheDownloadIsNotInstalled(t *testing.T) {
 	}
 	if got := e.read(t, e.self); got != "the old binary" {
 		t.Fatal("a nightly release was installed on a server set to stable during the download")
+	}
+}
+
+// startsCloser stands in for the scheduler's CloseStarts: it reports busy
+// and counts the calls and the reopens.
+type startsCloser struct {
+	busy    domain.ServerBusy
+	forces  []bool
+	reopens int
+	onClose func()
+}
+
+func (c *startsCloser) closeStarts(_ context.Context, force bool) (domain.ServerBusy, func()) {
+	c.forces = append(c.forces, force)
+	if c.onClose != nil {
+		c.onClose()
+	}
+	return c.busy, func() { c.reopens++ }
+}
+
+// A scheduled update closes starts without force as it commits and leaves
+// them closed for the restart; one that finds a start under way is undone
+// and admits starts again.
+func TestScheduledUpdateClosesStartsWithoutForceAndKeepsThemClosed(t *testing.T) {
+	e := autoEnv(t, selfupdate.ChannelNightly)
+	e.setAutoUpdate(t, store.AutoUpdateAvailable)
+	e.underSystemd = true
+	closer := &startsCloser{busy: domain.ServerBusy{Runs: 1, Starting: 1}}
+	e.svc.cfg.CloseStarts = closer.closeStarts
+	e.svc.checkAndSchedule(t.Context())
+	e.svc.Tick(t.Context())
+	if got := e.read(t, e.self); got != "the old binary" {
+		t.Fatal("the update applied with a session starting")
+	}
+	if len(closer.forces) != 1 || closer.forces[0] || closer.reopens != 1 {
+		t.Fatalf("CloseStarts forces %v, reopens %d; want one call without force and the starts reopened by the undo", closer.forces, closer.reopens)
+	}
+
+	closer.busy, closer.forces, closer.reopens = domain.ServerBusy{Runs: 1}, nil, 0
+	e.now = e.now.Add(2*startingPause + time.Second)
+	e.svc.Tick(t.Context())
+	if got := e.read(t, e.self); got != newServerBinary {
+		t.Fatal("the update did not apply once nothing was starting")
+	}
+	if len(closer.forces) != 1 || closer.forces[0] || closer.reopens != 0 {
+		t.Fatalf("CloseStarts forces %v, reopens %d; want one call without force and the starts left closed", closer.forces, closer.reopens)
+	}
+}
+
+// An update that closed starts and then finds it was cancelled or replaced
+// during the download admits starts again, once.
+func TestUpdateThatClosedStartsAndDoesNotRestartReopensThem(t *testing.T) {
+	e := autoEnv(t, selfupdate.ChannelNightly)
+	e.svc.checkAndSchedule(t.Context())
+	e.phase(t)
+	closer := &startsCloser{onClose: func() {
+		if err := e.db.SetReleaseChannel(t.Context(), selfupdate.ChannelStable); err != nil {
+			t.Error(err)
+		}
+	}}
+	e.svc.cfg.CloseStarts = closer.closeStarts
+	e.svc.Tick(t.Context())
+	if got := e.read(t, e.self); got != "the old binary" {
+		t.Fatal("a nightly release was installed on a server set to stable during the download")
+	}
+	if len(closer.forces) != 1 || closer.reopens != 1 {
+		t.Fatalf("CloseStarts calls %v, reopens %d; want one call and one reopen", closer.forces, closer.reopens)
+	}
+}
+
+// An update a member applies now closes starts whatever is starting, and
+// restarts only once the launches and wakes under way have started.
+func TestUpdateNowClosesStartsWithForceAndWaitsForTheStartsUnderWay(t *testing.T) {
+	e := newEnv(t, false)
+	closer := &startsCloser{busy: domain.ServerBusy{Starting: 2}}
+	e.svc.cfg.CloseStarts = closer.closeStarts
+	var reads atomic.Int32
+	e.svc.cfg.Busy = func(context.Context) domain.ServerBusy {
+		if reads.Add(1) <= 3 {
+			return domain.ServerBusy{Starting: 1}
+		}
+		return domain.ServerBusy{}
+	}
+	_, restart, err := e.svc.Update(t.Context(), "mem_admin", protocol.ServerUpdateParams{Version: "v0.2.0", When: protocol.ServerUpdateNow})
+	if err != nil || restart == nil {
+		t.Fatalf("Update = restart set %v, %v; want a restart", restart != nil, err)
+	}
+	if len(closer.forces) != 1 || !closer.forces[0] {
+		t.Fatalf("CloseStarts forces %v, want one call with force", closer.forces)
+	}
+	if got := reads.Load(); got != 0 {
+		t.Fatalf("busy read %d times before the restart ran, want none", got)
+	}
+	go restart()
+	select {
+	case <-e.execs:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the server never restarted once nothing was starting")
+	}
+	if got := reads.Load(); got < 4 {
+		t.Fatalf("restarted after %d busy reads, want it to wait until a read showed nothing starting", got)
 	}
 }
