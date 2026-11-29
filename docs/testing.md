@@ -918,6 +918,18 @@ sudo env "PATH=$PATH" "HOME=$HOME" \
   `playwright-results-<shard>` for seven days, on success and failure:
   `gh run download <session-id> -n playwright-report-1`.
 
+In CI (`CI` set) a failed test is retried once, on a new server and new
+gateways like any other test; locally nothing is retried. A test that failed
+and then passed is flaky, and the job stays green. The job's annotations
+carry the failed attempt's error and a `Playwright Run Summary` notice that
+lists every flaky test; the report keeps both attempts. To read them without
+opening the run:
+
+```sh
+gh run view <run-id> --json jobs -q '.jobs[] | select(.name | test("dashboard-e2e")) | .databaseId'
+gh api repos/3xDevOps/cloudfield/check-runs/<job-id>/annotations -q '.[] | select(.message | test("flaky")) | .message'
+```
+
 A new onboarding wizard step is one class in `web/e2e/pages/wizard.ts`: give
 it the `aria-label` of the step's `<section>`, add its label to `stepNames`
 in header order, and hang it off `OnboardingWizard`.
