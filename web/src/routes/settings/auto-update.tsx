@@ -22,6 +22,8 @@ import { readServerStatus } from '@/store/updates'
 
 const modes: AutoUpdate[] = ['off', 'idle', 'available']
 
+const failure = 'max-h-28 min-w-0 overflow-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-control border border-state-failed/30 bg-state-failed/5 px-2 py-1.5 font-code text-ui-sm leading-5 text-state-failed select-text'
+
 export const autoUpdateLabel: Record<AutoUpdate, string> = {
   off: 'Off',
   idle: 'When idle',
@@ -53,21 +55,26 @@ export function AutoUpdateChoice({ status, client = api }: { status: ServerUpdat
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [retired, setRetired] = useState('')
+  const [unread, setUnread] = useState<string | null>(null)
   const current = status.auto_update ?? 'off'
 
   const save = async (mode: AutoUpdate) => {
     setBusy(true)
     setError(null)
+    setUnread(null)
     setRetired('')
     try {
       const saved = await client.serverAutoUpdateSet(mode)
       setRetired(saved.retired ?? '')
-      await readServerStatus(useStore, client)
+      useStore.setState((s) => (s.serverUpdate ? { serverUpdate: { ...s.serverUpdate, auto_update: saved.auto_update, auto_update_note: undefined } } : {}))
     } catch (err) {
       setError(message(err))
-    } finally {
       setBusy(false)
+      return
     }
+    await readServerStatus(useStore, client)
+    setUnread(useStore.getState().serverUpdateError)
+    setBusy(false)
   }
 
   const choose = (mode: AutoUpdate) => {
@@ -86,7 +93,13 @@ export function AutoUpdateChoice({ status, client = api }: { status: ServerUpdat
         ))}
       </RadioPills>
       {retired && <p role="status" className="text-ui-sm text-muted">The update to {retired} the server had scheduled itself was cancelled.</p>}
-      {error && <p role="alert" className="max-h-28 min-w-0 overflow-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-control border border-state-failed/30 bg-state-failed/5 px-2 py-1.5 font-code text-ui-sm leading-5 text-state-failed select-text">{error}</p>}
+      {error && <p role="alert" className={failure}>{error}</p>}
+      {unread && (
+        <>
+          <p className="text-ui-sm text-muted">Saved. Reading the server&apos;s update status again failed:</p>
+          <p role="alert" className={failure}>{unread}</p>
+        </>
+      )}
       <Dialog open={asking} onOpenChange={setAsking}>
         <DialogContent className="grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
           <DialogHeader>

@@ -79,6 +79,18 @@ describe('automatic updates setting', () => {
     expect(screen.getByText('On the nightly channel that is up to 6 scheduled releases a day, each a restart, and more if one is rolled back or an admin cuts builds by hand.')).toBeDefined()
   })
 
+  it('shows a saved setting from the answer, and a failed status read after it as that', async () => {
+    seed({})
+    const refusal = 'server.update_status: server unreachable: connection refused'
+    const client = fakeApi({ serverUpdateStatus: vi.fn(async () => { throw new Error(refusal) }) })
+    render(<AutoUpdateRow client={client} />)
+    fireEvent.click(screen.getByRole('radio', { name: 'As soon as released' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Update as soon as released' }))
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'As soon as released' }).getAttribute('aria-checked')).toBe('true'))
+    expect(await screen.findByText("Saved. Reading the server's update status again failed:")).toBeDefined()
+    expect(screen.getByRole('alert').textContent).toBe(refusal)
+  })
+
   it('is absent on a server from before the setting', () => {
     seed({ auto_update: undefined })
     const { container } = render(<AutoUpdateRow client={fakeApi()} />)
