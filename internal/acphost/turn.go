@@ -92,6 +92,10 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 		s.mu.Unlock()
 		return Receipt{Outcome: OutcomeQueued}, nil
 	}
+	if s.resets(blocks) {
+		s.clearedLocked()
+		s.clearAtTurnEnd = true
+	}
 	starting := s.starting
 	s.mu.Unlock()
 
@@ -116,10 +120,6 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 			s.acceptedLocked()
 		}
 		s.userMessageLocked(blocks)
-		if s.resets(blocks) {
-			s.clearedLocked()
-			s.clearSteered = true
-		}
 		if delivered != nil {
 			s.callback(func() { delivered(false, nil) })
 		}
@@ -403,10 +403,7 @@ func (s *Session) runTurn(blocks []acp.ContentBlock, ack *turnAck, sent func()) 
 		s.reportSpendLocked()
 		s.spend, s.spendDue = Spend{FromZero: true}, true
 	}
-	if s.clearSteered {
-		s.clearSteered = false
-		s.clearedLocked()
-	}
+	s.turnEndClearedLocked()
 	s.emitLocked(Item{Kind: KindTurnEnd, StopReason: reason})
 	s.turnActive = false
 	if len(s.queue) > 0 && !s.closingLocked() {

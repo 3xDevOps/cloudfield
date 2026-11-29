@@ -227,10 +227,10 @@ type Session struct {
 	spendDue bool
 	// openSeq is the log's last item when the session opened.
 	openSeq int64
-	// clearSteered says a prompt steered into the running turn started a
-	// new conversation: the agent may apply it only once the turn's running
-	// tool calls return.
-	clearSteered bool
+	// clearAtTurnEnd reports a new conversation again at the running turn's
+	// end: a reset steered into it may apply only once its running tool
+	// calls return, and an adopted turn's steered resets are not known.
+	clearAtTurnEnd bool
 
 	// autonomous is a turn the agent runs with no prompt from the host;
 	// resulted says the agent reported its result, origin what started it.
