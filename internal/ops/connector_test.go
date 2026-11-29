@@ -1260,19 +1260,14 @@ func TestNeedsAttentionMarksACutReportReason(t *testing.T) {
 		t.Fatalf("cut marks = %v after reading the reports of %v, want only run-1's blocked item marked, after one read for each long reason of a session's own", cuts, asked)
 	}
 
-	// A reason that may be cut and whose reports cannot be read says so.
+	// Not knowing is not a cut: with the reports unreadable nothing is marked.
 	f.answers[protocol.MethodWorkspaceTimeline] = func(json.RawMessage) (any, error) {
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "store busy"}
 	}
 	_, out = run(t, cs, "aether_needs_attention", nil)
 	for _, it := range out["items"].([]any) {
-		row := it.(map[string]any)
-		cut, _ := row["cut"].(string)
-		if row["kind"] == protocol.AttentionKindDisconnected && cut != "" {
-			t.Fatalf("a reason no report writes is marked %q when the reports cannot be read", cut)
-		}
-		if row["kind"] == protocol.AttentionKindBlocked && (!strings.Contains(cut, "could not be read (") || !strings.Contains(cut, "store busy") || !strings.HasSuffix(cut, wholeIn)) {
-			t.Fatalf("the mark of a long reason whose reports cannot be read = %q, want it to say so", cut)
+		if row := it.(map[string]any); row["cut"] != nil {
+			t.Fatalf("%v is marked %v when the reports cannot be read", row["kind"], row["cut"])
 		}
 	}
 }

@@ -68,24 +68,18 @@ func reportCut(reason, summary string) bool {
 // cutOf is the cut mark of an item whose reason is its session's own, not a
 // request's or a teammate's message: where the whole report is when the
 // reason is the cut start of the session's newest report. The reports are
-// read only for a reason long enough to be one, and a failed read is said
-// in the mark, since the reason may then be cut.
+// read only for a reason long enough to be one. The mark is a hint beside
+// an unchanged reason: when the reports cannot be read there is none, since
+// not knowing is not a cut.
 func cutOf(ctx context.Context, read Call, it protocol.AttentionItem, row attentionRow) string {
 	if it.Request != nil || it.Message != nil || utf8.RuneCountInString(row.Untrusted.Reason) < reportStart {
 		return ""
 	}
 	reps, err := reports(ctx, read, it.WorkspaceID, it.RunID)
-	switch {
-	case err != nil:
-		// Only a report writes these two kinds' reasons at such a length.
-		if it.Kind != protocol.AttentionKindBlocked && it.Kind != protocol.AttentionKindNeedsInput {
-			return ""
-		}
-		return "this reason may be cut: the session's reports could not be read (" + err.Error() + "); " + wholeIn
-	case len(reps) > 0 && reportCut(row.Untrusted.Reason, reps[0].Summary):
-		return wholeIn
+	if err != nil || len(reps) == 0 || !reportCut(row.Untrusted.Reason, reps[0].Summary) {
+		return ""
 	}
-	return ""
+	return wholeIn
 }
 
 type attentionText struct {
