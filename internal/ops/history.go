@@ -72,6 +72,9 @@ func runHistory(ctx context.Context, c calls, in historyInput) (string, any, err
 	if err != nil {
 		return "", nil, err
 	}
+	if in.More != "" {
+		return historyMore(ctx, c.read, r, in.More)
+	}
 	limit := min(rowLimit(in.Limit), 50)
 	var before int64
 	var above byte
@@ -85,8 +88,6 @@ func runHistory(ctx context.Context, c calls, in historyInput) (string, any, err
 		}
 	}
 	switch {
-	case in.More != "":
-		return historyMore(ctx, c.read, r, in.More)
 	case in.View == viewReports:
 		return reportHistory(ctx, c.read, r, before, limit)
 	case in.View == viewMessages:
@@ -295,8 +296,11 @@ type message struct {
 	Text        string `json:"text"`
 	Attachments int    `json:"attachments,omitempty"`
 	Cut         *cut   `json:"cut,omitempty"`
-	Partial     string `json:"partial,omitempty"`
-	Lost        string `json:"lost,omitempty"`
+	// Partial says which part of a message a row is, when not all of it,
+	// and Unfinished that its end is not known to be the agent's.
+	Partial    string `json:"partial,omitempty"`
+	Unfinished string `json:"unfinished,omitempty"`
+	Lost       string `json:"lost,omitempty"`
 	// NoticesAfter counts the server's notices between this message and
 	// the next, and Notice is the more that reads the newest of them.
 	NoticesAfter int    `json:"notices_after,omitempty"`
@@ -530,16 +534,16 @@ scan:
 					cur.newer, pending = pending, notices{}
 					switch {
 					case it.Message.Complete && ended != "":
-						cur.Partial = fmt.Sprintf(turnStopped, clip(ended, 40))
+						cur.Unfinished = fmt.Sprintf(turnStopped, clip(ended, 40))
 					case it.Message.Complete:
 					case top && above == insideCursor:
 						cur.noEnd, cur.exact = true, false
 					case top && above == topCursor:
-						cur.Partial = stillWritten
+						cur.Unfinished = stillWritten
 					default:
 						// Other text or a turn's end follows it, so it was
 						// never ended.
-						cur.Partial = interrupted
+						cur.Unfinished = interrupted
 					}
 					ended = ""
 					cur.add(it)

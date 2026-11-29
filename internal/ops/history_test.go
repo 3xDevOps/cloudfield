@@ -246,7 +246,7 @@ func TestSessionHistoryMessagesMarkParts(t *testing.T) {
 	storedLog(f, items)
 
 	_, out := run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "limit": 1})
-	if rows := messageRows(out); len(rows) != 1 || rows[0]["text"] != "Writing" || rows[0]["partial"] != stillWritten {
+	if rows := messageRows(out); len(rows) != 1 || rows[0]["text"] != "Writing" || rows[0]["unfinished"] != stillWritten {
 		t.Fatalf("a message still being written = %v", rows)
 	}
 	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "before": out["next_before"]})
@@ -268,14 +268,14 @@ func TestSessionHistoryMessagesMarkParts(t *testing.T) {
 	storedLog(f, stored(one(textItem("message", "assistant", "cut", "", "The fix is to", false)),
 		one(map[string]any{"kind": "turn_end", "turn": 1}), one(map[string]any{"kind": "turn_start", "turn": 2}), said("next", "Done.")))
 	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
-	if rows := messageRows(out); len(rows) != 2 || rows[0]["text"] != "The fix is to" || rows[0]["partial"] != interrupted || rows[1]["partial"] != nil {
+	if rows := messageRows(out); len(rows) != 2 || rows[0]["text"] != "The fix is to" || rows[0]["unfinished"] != interrupted || rows[1]["partial"] != nil {
 		t.Fatalf("a message a restart cut off, with a later turn = %v, want it marked", rows)
 	}
 
 	// The same, read from a page that begins below the later turn: the cut
 	// message continues nothing on the newer page.
 	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "before": "4"})
-	if rows := messageRows(out); len(rows) != 1 || rows[0]["partial"] != interrupted {
+	if rows := messageRows(out); len(rows) != 1 || rows[0]["unfinished"] != interrupted {
 		t.Fatalf("a message a restart cut off, on a page of its own = %v, want it marked as never finished", rows)
 	}
 
@@ -283,7 +283,7 @@ func TestSessionHistoryMessagesMarkParts(t *testing.T) {
 	// page, which must not call it the start of that newer message.
 	storedLog(f, stored(one(textItem("message", "assistant", "cut", "", "The fix is to", false)),
 		one(map[string]any{"kind": "turn_end", "turn": 1}), one(map[string]any{"kind": "turn_start", "turn": 2}), said("next", strings.Repeat("n", historyText-10))))
-	if rows := allMessages(t, f, 20); len(rows) != 2 || rows[0]["partial"] != interrupted || rows[1]["partial"] != nil {
+	if rows := allMessages(t, f, 20); len(rows) != 2 || rows[0]["unfinished"] != interrupted || rows[1]["partial"] != nil {
 		t.Fatalf("a cut message left for the next page = %v, want it marked as never finished", rows[0]["partial"])
 	}
 	// The same below 1999 tool records: the scan ends on the newer message,
@@ -294,7 +294,7 @@ func TestSessionHistoryMessagesMarkParts(t *testing.T) {
 		items = append(items, toolCall("bg", "in_progress", "."))
 	}
 	storedLog(f, items)
-	if rows := allMessages(t, f, 20); len(rows) != 2 || rows[0]["partial"] != interrupted || rows[1]["text"] != "Done." {
+	if rows := allMessages(t, f, 20); len(rows) != 2 || rows[0]["unfinished"] != interrupted || rows[1]["text"] != "Done." {
 		t.Fatalf("a cut message below a message the scan ended on = %v, %v", rows[0], rows[1]["partial"])
 	}
 	// Text still open when a prompt arrives is ended in the next turn: one
@@ -320,7 +320,7 @@ func TestSessionHistoryMessagesMarkParts(t *testing.T) {
 		t.Fatalf("a page of tool records over a live message = %v, next_before %v", rows, out["next_before"])
 	}
 	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "before": out["next_before"]})
-	if rows := messageRows(out); len(rows) != 1 || rows[0]["partial"] != stillWritten {
+	if rows := messageRows(out); len(rows) != 1 || rows[0]["unfinished"] != stillWritten {
 		t.Fatalf("a live message below a page of tool records = %v, want it marked as still being written", rows)
 	}
 
@@ -328,8 +328,21 @@ func TestSessionHistoryMessagesMarkParts(t *testing.T) {
 	storedLog(f, stored(said("c", "The cause is"), one(map[string]any{"kind": "turn_end", "turn": 1, "stop_reason": "cancelled"}),
 		one(map[string]any{"kind": "turn_start", "turn": 2}), said("d", "Done."), one(map[string]any{"kind": "turn_end", "turn": 2, "stop_reason": "end_turn"})))
 	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
-	if rows := messageRows(out); len(rows) != 2 || rows[0]["partial"] != fmt.Sprintf(turnStopped, "cancelled") || rows[1]["partial"] != nil {
+	if rows := messageRows(out); len(rows) != 2 || rows[0]["unfinished"] != fmt.Sprintf(turnStopped, "cancelled") || rows[1]["partial"] != nil {
 		t.Fatalf("the last message of a cancelled turn = %v, want it marked as possibly unfinished", rows)
+	}
+
+	// A cancelled reply longer than one scan: the page with its end says the
+	// turn was cancelled as well as that the start is on the older page.
+	items = one(textItem("message", "assistant", "long", "", "It begins. ", false))
+	for range scanPage * scanPages {
+		items = append(items, textItem("message", "assistant", "long", "", "more ", false))
+	}
+	items = append(items, textItem("message", "assistant", "long", "", "and stops", true), map[string]any{"kind": "turn_end", "turn": 1, "stop_reason": "cancelled"})
+	storedLog(f, items)
+	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	if rows := messageRows(out); len(rows) != 1 || rows[0]["partial"] != startMissing || rows[0]["unfinished"] != fmt.Sprintf(turnStopped, "cancelled") {
+		t.Fatalf("the end of a long cancelled reply: partial %v, unfinished %v, want both", rows[0]["partial"], rows[0]["unfinished"])
 	}
 
 	// A notice between two messages a page boundary separates stays with
