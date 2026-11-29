@@ -97,7 +97,7 @@ describe('automatic updates setting', () => {
     expect(screen.getByRole('alert').textContent).toBe(refusal)
   })
 
-  it('moves between the pills with the arrows without saving, and chooses with Space', async () => {
+  it('moves between the pills with the arrows, Home and End without saving, and chooses with Space', async () => {
     seed({ auto_update: 'off' })
     const client = fakeApi()
     render(<AutoUpdateRow client={client} />)
@@ -111,6 +111,8 @@ describe('automatic updates setting', () => {
     radio('Off').focus()
     await arrow('ArrowRight', 'Off', 'When idle')
     await arrow('ArrowRight', 'When idle', 'As soon as released')
+    await arrow('Home', 'As soon as released', 'Off')
+    await arrow('End', 'Off', 'As soon as released')
     expect(client.serverAutoUpdateSet).not.toHaveBeenCalled()
     expect(screen.queryByRole('dialog')).toBeNull()
     await arrow('ArrowLeft', 'As soon as released', 'When idle')

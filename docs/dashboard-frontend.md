@@ -8749,8 +8749,8 @@ from a nightly is not older than that nightly.
   the retired update, and no prompt unless the setting is Off. When the
   status read after it fails, the row says the setting was saved and shows
   that read's error. From the save until that read answers the pills are
-  marked busy (`aria-busy`, `aria-disabled`) and keep focus. The arrow keys
-  move between the pills without choosing; Space or a click chooses, so
+  marked busy (`aria-busy`, `aria-disabled`) and keep focus. The arrow keys,
+  Home and End move between the pills without choosing; Space or a click chooses, so
   passing a choice saves nothing. Cancelling
   or closing the question returns focus to **As soon as released**.
   Settings search offers the row under the same condition. A server that

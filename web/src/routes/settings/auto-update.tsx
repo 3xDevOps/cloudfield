@@ -105,7 +105,7 @@ export function AutoUpdateChoice({ status, client = api }: { status: ServerUpdat
   }
 
   const choose = (mode: AutoUpdate) => {
-    // Arrows only move focus here: Space chooses, so passing a choice saves nothing.
+    // Arrows, Home and End only move focus here: Space chooses, so passing a choice saves nothing.
     if (busy || arrowing.current) return
     // The upgrade note stays until a super admin chooses, so choosing the
     // current value is still a save.
@@ -123,7 +123,7 @@ export function AutoUpdateChoice({ status, client = api }: { status: ServerUpdat
         aria-busy={busy}
         className="max-w-full flex-wrap"
         onKeyDownCapture={(e) => {
-          if (e.key.startsWith('Arrow')) arrowing.current = true
+          if (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End') arrowing.current = true
         }}
         onValueChange={(v) => choose(v as AutoUpdate)}
       >
