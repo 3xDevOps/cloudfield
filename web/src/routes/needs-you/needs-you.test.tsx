@@ -385,6 +385,9 @@ describe('an agent permission request on Needs you', () => {
     // The card shows the title only; the diff is in the session's card.
     ['an edit', { tool_kind: 'edit' }],
     ['a delete', { tool_kind: 'delete' }],
+    ['a move', { tool_kind: 'move' }],
+    ['a think call', { tool_kind: 'think' }],
+    ['an other call', { tool_kind: 'other' }],
     ['a title the reason already holds', { title: 'requested' }],
   ])('keeps Deny and Review on %s', async (_, request) => {
     spies()
