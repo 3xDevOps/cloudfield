@@ -108,7 +108,7 @@ test('the kill confirmation says the sandbox is removed, that the session cannot
   render(<RunActions run={seed({ paused: false })} />)
   await selectMore('Kill session')
   const dialog = await screen.findByRole('alertdialog')
-  for (const said of ['normally ends as abandoned', 'Its sandbox is removed', 'cannot be reopened', 'committed to the session branch stays', 'Use Close session instead if you may want to reopen it: that is possible while the server keeps its sandbox.']) {
+  for (const said of ['normally ends as abandoned', 'Its sandbox is removed', 'cannot be reopened', 'committed to the session branch stays', 'Close session ends it too and can keep the sandbox for a later relaunch.']) {
     expect(dialog.textContent).toContain(said)
   }
   expect(api.runKill).not.toHaveBeenCalled()
