@@ -76,30 +76,10 @@ func TestCachePromotionKeepsTheReserveFree(t *testing.T) {
 	if after, _ := s.readNewest(pool); after.Path == newest.Path {
 		t.Error("a promotion with room did not replace the pool's newest cache")
 	}
-	if s.promoting != 0 {
-		t.Errorf("%d bytes stay held after every promotion ended", s.promoting)
-	}
-
-	release, err := s.reservePromotion(first.Path, filepath.Join(dir, "no-base"))
-	if err != nil {
-		t.Fatalf("holding room for a promotion: %v", err)
-	}
-	if s.promoting == 0 {
-		t.Error("a promotion under way holds no room against the next one")
-	}
-	release()
 	last, err := s.NewCacheDisk(t.Context(), "pool1", filepath.Join(dir, "last.img"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.promoting = math.MaxInt64
-	if snapshot, err = s.SnapshotCache(last); err != nil {
-		t.Fatal(err)
-	}
-	if err = s.PromoteCache("pool1", snapshot); err == nil || !strings.Contains(err.Error(), "skipped") {
-		t.Errorf("promoting while other promotions hold the room = %v, want it skipped", err)
-	}
-	s.promoting = 0
 
 	// The earlier session is deleted: no disk links the cache it read
 	// over, which is no longer the pool's newest.

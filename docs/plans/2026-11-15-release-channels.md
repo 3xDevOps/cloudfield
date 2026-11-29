@@ -598,11 +598,11 @@ callers use it:
 `nightly.yml` computes `N` and the build number and passes them to
 `release-build.yml`. The sign-and-publish job creates the annotated tag
 through the API once every asset is built, because `publish-release.sh`
-creates the draft with `--verify-tag` (`:165-166`). A build that fails
-earlier leaves no tag, and the next run reuses both numbers. A later run
-that finds a nightly tag without a published release re-runs that
-release instead of taking new numbers. The concurrency group makes them
-race-free. `release.yml` refuses a pushed `-nightly.N` tag.
+creates the draft only for a tag that names the built commit. A build
+that fails earlier leaves no tag, and the next run reuses both numbers.
+A later run that finds a nightly tag without a published release re-runs
+that release instead of taking new numbers. The concurrency group makes
+them race-free. `release.yml` refuses a pushed `-nightly.N` tag.
 
 ### Pruning
 
