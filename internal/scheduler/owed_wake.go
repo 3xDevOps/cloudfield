@@ -8,7 +8,6 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -36,21 +35,6 @@ func (s *Scheduler) mailWakesLocked(e *supervised) bool {
 // one: its raw reason starts with the kind of wait.
 func turnShown(reason string) bool {
 	return strings.HasPrefix(reason, stalledReasonPrefix) || reason == appServerAskingReason
-}
-
-// showsTurn reports a parked run whose turn is still in progress, from what
-// chose its state: the reason alone could be an agent's waiting summary,
-// and a turn that reported a wait before it ended is still a turn. Recovery
-// restores no cause, so until the first refresh the reason decides. Caller
-// holds s.mu.
-func (e *supervised) showsTurn() bool {
-	switch e.cause {
-	case "":
-		return turnShown(e.reason)
-	case events.CauseStall:
-		return true
-	}
-	return e.reason == appServerAskingReason && e.cause == events.CauseTurnEnd
 }
 
 // MailHoldChanged starts over the wait for a wake of a run not yet stalled:
@@ -94,7 +78,8 @@ func (s *Scheduler) readOwedWakes(ctx context.Context) {
 	s.mu.Lock()
 	owed := map[domain.RunID]owedWake{}
 	for id, entry := range s.runs {
-		if entry.status == domain.RunNeedsAttention && !entry.showsTurn() && s.mailWakesLocked(entry) {
+		if entry.status == domain.RunNeedsAttention && !entry.midTurn && s.mailWakesLocked(entry) &&
+			(entry.stalled != "" || owedWakeShows(entry.activity)) {
 			owed[id] = owedWake{turn: entry.turnStartedAt, parked: entry.parkedSince}
 		}
 	}
@@ -177,7 +162,10 @@ func owedText(run domain.RunID, mail *store.OwedMail, parked, now time.Time) str
 // item stays true. Caller holds s.mu.
 func (e *supervised) applyOwedWake(o owedWake, read bool, now time.Time) {
 	switch {
-	case e.paused && e.asleepSince.IsZero(), read && o.held && o.turn.Equal(e.turnStartedAt) && o.parked.Equal(e.parkedSince):
+	case e.paused && e.asleepSince.IsZero(), read && o.held && o.turn.Equal(e.turnStartedAt) && o.parked.Equal(e.parkedSince),
+		// A state the rule does not replace, such as a disconnected agent,
+		// is one no wake reaches: leaving it is when a wake is tried.
+		e.stalled == "" && !owedWakeShows(e.activity):
 		e.parkedSince, e.owedWake = now, ""
 	case read && o.turn.Equal(e.turnStartedAt) && o.parked.Equal(e.parkedSince) && (o.text == "" || e.owedWake == ""):
 		e.owedWake = o.text

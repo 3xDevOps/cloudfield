@@ -323,7 +323,7 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 	// Mail read as owed during the turn is not owed at its end.
 	// A transition that fails leaves both as they were.
 	unsettle := func() {}
-	if e != nil && (from != to || e.showsTurn() && !turnShown(reason)) {
+	if e != nil && (from != to || e.midTurn && !turnShown(reason)) {
 		oldParked, oldOwed := e.parkedSince, e.owedWake
 		e.parkedSince, e.owedWake = now, ""
 		unsettle = func() { e.parkedSince, e.owedWake = oldParked, oldOwed }
@@ -354,6 +354,9 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 		if to.Live() && (workersReason != e.workersReason || stalled != e.stalled || under != e.stalledOver) {
 			next := e.sidecar()
 			next.WorkersReason, next.Stalled, next.StalledOver = workersReason, stalled, under
+			if d.stalled != "" {
+				next.StalledReason = public
+			}
 			if writeErr := s.writeSidecar(next); writeErr != nil {
 				unsettle()
 				return fmt.Errorf("scheduler: persist the subsessions reason: %w", writeErr)
@@ -381,6 +384,9 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 		payload.Reread = from == to && e.activity == activity && e.reason == public && e.cause == d.cause &&
 			d.wait != nil && sameWait(d.wait, e.wait)
 		e.status, e.reason, e.activity, e.cause, e.wait = to, public, activity, d.cause, d.wait
+		// The raw reason says so whatever the run shows: a parent's reads
+		// "waiting for 1 subsession", and an agent's summary is never raw.
+		e.midTurn = to == domain.RunNeedsAttention && turnShown(reason)
 		ended := e.stalled != "" && d.stalled == ""
 		e.stalled, e.stalledOver = d.stalled, d.under
 		e.workersReason = workersReason
@@ -495,16 +501,19 @@ type sidecar struct {
 	WorkersReason       string                   `json:"workers_reason,omitempty"`
 	// Stalled names the fact that made the run need a member, and
 	// StalledOver is the raw reason its reason replaced.
-	Stalled          domain.Stall `json:"stalled,omitempty"`
-	StalledOver      string       `json:"stalled_over,omitempty"`
-	RelaunchedAt     *time.Time   `json:"relaunched_at,omitempty"`
-	ExitObserved     bool         `json:"exit_observed"`
-	ExitCode         int          `json:"exit_code"`
-	EvidenceIdentity string       `json:"evidence_identity,omitempty"`
-	BridgeDigest     string       `json:"bridge_digest,omitempty"`
-	BridgePath       string       `json:"bridge_path,omitempty"`
-	CoordDir         string       `json:"coord_dir,omitempty"`
-	GitAuthorEmail   string       `json:"git_author_email,omitempty"`
+	Stalled domain.Stall `json:"stalled,omitempty"`
+	// StalledReason is the public reason the stall shows: the marker
+	// stands for a row with that reason and no other.
+	StalledReason    string     `json:"stalled_reason,omitempty"`
+	StalledOver      string     `json:"stalled_over,omitempty"`
+	RelaunchedAt     *time.Time `json:"relaunched_at,omitempty"`
+	ExitObserved     bool       `json:"exit_observed"`
+	ExitCode         int        `json:"exit_code"`
+	EvidenceIdentity string     `json:"evidence_identity,omitempty"`
+	BridgeDigest     string     `json:"bridge_digest,omitempty"`
+	BridgePath       string     `json:"bridge_path,omitempty"`
+	CoordDir         string     `json:"coord_dir,omitempty"`
+	GitAuthorEmail   string     `json:"git_author_email,omitempty"`
 	// AgentSessionID is the agent's own session, from the session host or
 	// the agent's status reports, and AgentCost that session's running cost
 	// as of the latest spend the run was charged. AgentExec is the managed
@@ -528,6 +537,10 @@ type sidecar struct {
 
 // sidecar snapshots the entry's durable state. Caller must hold s.mu.
 func (e *supervised) sidecar() sidecar {
+	var stalledReason string
+	if e.stalled != "" {
+		stalledReason = e.reason
+	}
 	var inputStartedAt *time.Time
 	pendingInputs := e.pendingInputs
 	inputPublishPending := e.inputPublishPending
@@ -604,6 +617,7 @@ func (e *supervised) sidecar() sidecar {
 		IdleReportAt:        idleReportAt,
 		WorkersReason:       e.workersReason,
 		Stalled:             e.stalled,
+		StalledReason:       stalledReason,
 		StalledOver:         e.stalledOver,
 		RelaunchedAt:        relaunchedAt,
 		ExitObserved:        e.exitObserved,

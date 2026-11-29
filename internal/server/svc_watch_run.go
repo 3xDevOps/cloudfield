@@ -36,7 +36,7 @@ func init() {
 			}
 		}
 		d.Runs.UseRunWaits(watches)
-		return &waitRefresher{bus: d.Bus, runs: d.Runs}, nil
+		return &waitRefresher{bus: d.Bus, runs: d.Runs, db: d.Store}, nil
 	})
 }
 
@@ -77,6 +77,7 @@ func timeOf(t *time.Time) time.Time {
 type waitRefresher struct {
 	bus  events.Bus
 	runs *scheduler.Scheduler
+	db   store.Store
 	stop context.CancelFunc
 	done chan struct{}
 }
@@ -103,6 +104,14 @@ func (r *waitRefresher) Start(ctx context.Context) error {
 				}
 				p, changed := e.Payload.(events.RunWaitChangedPayload)
 				if !changed {
+					// A member's control holds the mail of an attached
+					// subsession only.
+					if e.Type == events.TypeRunController {
+						run, err := r.db.GetRun(loop, e.RunID)
+						if err != nil || run.ParentRunID == "" || run.Detached {
+							continue
+						}
+					}
 					r.runs.MailHoldChanged(e.RunID)
 					continue
 				}
