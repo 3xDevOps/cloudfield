@@ -334,3 +334,43 @@ func TestOnlyADashboardSetsAutoAllowForAllSessions(t *testing.T) {
 		t.Fatalf("after the setting was turned off = %+v", a)
 	}
 }
+
+// A choice whose member may not steer the session now is shown, marked
+// suspended, with who made it: a session that answers again the moment
+// they may must not read as one that asks.
+func TestASuspendedChoiceIsShownNotHidden(t *testing.T) {
+	e, run := newACPEnv(t)
+	e.runs.acpStream = scheduler.ACPStream{Items: make(chan acphost.Item)}
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	if _, perr := callJSON(t, e, bob.ID, protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{RunID: string(run.ID), State: protocol.AutoAllowOn, Was: protocol.AutoAllowInherit}); perr != nil {
+		t.Fatal(perr)
+	}
+	shown := func() *protocol.AutoAllow {
+		t.Helper()
+		raw, perr := callJSON(t, e, e.member.ID, protocol.MethodRunGet, protocol.RunIDParams{RunID: string(run.ID)})
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		var got protocol.RunResult
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		return got.Run.AutoAllow
+	}
+	if a := shown(); a == nil || a.Suspended || a.SetBy != string(bob.ID) {
+		t.Fatalf("while Bob may steer = %+v", a)
+	}
+	if err := e.store.SetRunProtected(t.Context(), run.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if a := shown(); a == nil || !a.Suspended || a.SetBy != string(bob.ID) || a.From != domain.AutoAllowSession {
+		t.Fatalf("while the session is protected from Bob = %+v, want his choice shown as suspended", a)
+	}
+	// The owner turns it off against what the record shows.
+	if _, perr := callJSON(t, e, e.member.ID, protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{RunID: string(run.ID), State: protocol.AutoAllowOff, Was: protocol.AutoAllowOn}); perr != nil {
+		t.Fatal(perr)
+	}
+	if a := shown(); a != nil {
+		t.Fatalf("after the owner turned it off = %+v", a)
+	}
+}
