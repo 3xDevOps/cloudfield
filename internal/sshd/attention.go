@@ -96,9 +96,9 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 				items = append(items, item)
 			}
 		}
-		ended, err := s.cfg.Store.ListEndedUnopened(ctx, store.RunFilter{Workspace: ws.ID, Member: member}, time.Now().Add(-endedShownFor))
-		if err != nil {
-			return nil, rpcError(err)
+		ended, listErr := s.cfg.Store.ListEndedUnopened(ctx, store.RunFilter{Workspace: ws.ID, Member: member}, time.Now().Add(-endedShownFor))
+		if listErr != nil {
+			return nil, rpcError(listErr)
 		}
 		for _, run := range ended {
 			// One a first read listed as live, and ended since, has its row.
