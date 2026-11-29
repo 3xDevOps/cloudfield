@@ -816,6 +816,9 @@ func TestAMergedWaitRecordsAPullRequestReadyAndNotQueued(t *testing.T) {
 	h.clock.advance(2 * PRPollIdle)
 	h.settle()
 	computing := h.only(owner.ID)
+	if strings.Contains(computing.Summary, "can merge and is not queued") {
+		t.Fatalf("GitHub computing: summary %q repeats an answer this read did not get", computing.Summary)
+	}
 	// GitHub computing is no definite answer: it admits no new stall.
 	if computing.Observed.ReadySince != again || computing.Observed.InMergeQueue == nil || *computing.Observed.InMergeQueue || computing.Observed.QueueCheckedAt != definite {
 		t.Fatalf("GitHub computing: observed %+v, want ready since %s and not queued still", computing.Observed, again)

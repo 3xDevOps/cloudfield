@@ -134,7 +134,8 @@ func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.
 			default:
 				r.observed.InMergeQueue, r.observed.QueueCheckedAt = &queue.Queued, definite
 			}
-			if r.observed.ReadySince != "" && r.observed.InMergeQueue != nil && !*r.observed.InMergeQueue {
+			// Said only on this read's own answer: a kept one is not news.
+			if r.observed.ReadySince != "" && r.observed.QueueCheckedAt == definite && r.observed.InMergeQueue != nil && !*r.observed.InMergeQueue {
 				r.summary += "; can merge and is not queued since " + r.observed.ReadySince
 			}
 			switch {
