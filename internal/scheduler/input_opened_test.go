@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"maps"
 	"testing"
 	"time"
 
@@ -73,14 +74,37 @@ func TestARequestKeepsWhenItOpened(t *testing.T) {
 		t.Fatal("recovery did not finish")
 	}
 	same("a restart", next)
-	// An adopted Enhanced session first reports no request, then the same
-	// ones again: they are the ones the restart restored.
-	for _, requests := range [][]domain.RunInputRequest{{}, {request, other}} {
-		if err := next.ReportAgentState(ctx, run.ID, agentstatus.Report{InputUpdates: []domain.RunInputUpdate{{Operation: "replace", Requests: requests}}}); err != nil {
-			t.Fatal(err)
+	// A Standard session is not adopted: a dialog it dismisses and opens
+	// again under the same id is a new one, restart or not.
+	replay := func(turnStart bool) {
+		t.Helper()
+		for _, report := range []agentstatus.Report{
+			{InputUpdates: []domain.RunInputUpdate{{Operation: "replace", Requests: []domain.RunInputRequest{}}}},
+			{State: agentstatus.Working, TurnStart: turnStart},
+			{InputUpdates: []domain.RunInputUpdate{{Operation: "replace", Requests: []domain.RunInputRequest{request, other}}}},
+		} {
+			if err := next.ReportAgentState(ctx, run.ID, report); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
+	// An adopted Enhanced session reports no request, the turn it was in,
+	// then the same requests again: they are the ones the restart restored.
+	next.mu.Lock()
+	entry := next.runs[run.ID]
+	entry.inputRestored, entry.inputRestoredUntil = maps.Clone(entry.inputOpened), time.Now().Add(inputReplayWindow)
+	next.mu.Unlock()
+	replay(true)
 	same("the adopted session's replay", next)
+	// Once replayed, or once the window has passed, the same sequence is a
+	// dialog closed and opened again.
+	time.Sleep(20 * time.Millisecond)
+	replay(false)
+	if again := next.InputOpened(run.ID)[request]; !again.After(opened) {
+		t.Fatalf("closed and opened again at %v, want later than %v", again, opened)
+	}
+	opened = next.InputOpened(run.ID)[request]
+	second = next.InputOpened(run.ID)[other]
 	if got := next.InputOpened(run.ID)[other]; !got.Equal(second) {
 		t.Fatalf("a restart: the other request opened at %v, want %v still", got, second)
 	}

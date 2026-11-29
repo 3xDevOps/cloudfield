@@ -117,7 +117,15 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 	}
 	inputsChanged := len(report.InputUpdates) != 0 && !slices.Equal(pending, entry.pendingInputs)
 	if inputsChanged {
-		entry.inputOpened = stampInputs(entry.inputOpened, entry.inputRestored, time.Now().UTC(), entry.pendingInputs, pending)
+		now := time.Now().UTC()
+		if !now.Before(entry.inputRestoredUntil) {
+			entry.inputRestored = nil
+		}
+		entry.inputOpened = stampInputs(entry.inputOpened, entry.inputRestored, now, entry.pendingInputs, pending)
+		// A restored time serves its request's replay once.
+		for _, request := range pending {
+			delete(entry.inputRestored, request)
+		}
 	}
 	execution := entry.agentReport
 	if report.State != "" {
@@ -198,7 +206,6 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 	entry.agentReport, entry.pendingInputs = execution, pending
 	if turnStarts {
 		entry.turnStartedAt = turnAt
-		entry.inputRestored = nil
 	}
 	switch {
 	case showsIdle:
@@ -363,6 +370,11 @@ func (e *supervised) inputs() []domain.RunInputRequest {
 	}
 	return append(out, e.pendingInputs...)
 }
+
+// inputReplayWindow is how long after a restart an adopted Enhanced
+// session's replay of its open requests is taken for the requests the
+// restart restored.
+const inputReplayWindow = 2 * time.Minute
 
 // stampInputs is when each request of current and next opened: one of
 // current keeps the time it has, and one new in next opened now, or when

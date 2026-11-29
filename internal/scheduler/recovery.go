@@ -2045,6 +2045,11 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	case r.StatusChangedAt != nil && r.StatusChangedAt.After(parkedSince):
 		parkedSince = *r.StatusChangedAt
 	}
+	// Only an Enhanced session is adopted, and replays its requests.
+	var inputRestored map[domain.RunInputRequest]time.Time
+	if acp {
+		inputRestored = maps.Clone(inputOpened)
+	}
 	return &supervised{
 		runID: r.ID,
 		// Older sidecars have no workspace scope; the row is the source of truth.
@@ -2063,7 +2068,8 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		agentReport:         sc.agentReport(),
 		pendingInputs:       pendingInputs,
 		inputOpened:         inputOpened,
-		inputRestored:       maps.Clone(inputOpened),
+		inputRestored:       inputRestored,
+		inputRestoredUntil:  time.Now().UTC().Add(inputReplayWindow),
 		inputPublishPending: inputPublishPending,
 		parkedAt:            parked,
 		reported:            sc.ReportedOutcome,
