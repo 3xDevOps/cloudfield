@@ -921,6 +921,14 @@ describe('phone shell', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Settings' })))
   })
 
+  it('names the update line inside More on its tab, as the dot shows it', () => {
+    atViewport(390, { pointer: 'coarse' })
+    useStore.setState({ info: serverInfo, serverUpdate: serverUpdateStatus({ update_available: true, prompt: 'v1.3.0' }) })
+    render(<AppShell />)
+    const tabs = within(screen.getByRole('navigation', { name: 'Main navigation' }))
+    expect(tabs.getByRole('button', { name: 'More pages, Server update available' })).toBeDefined()
+  })
+
   it('opens a run page full screen, over the top bar and the tab bar', async () => {
     atViewport(390, { pointer: 'coarse' })
     useStore.setState({ route: { name: 'run', params: { runId: 'run_2' } } })

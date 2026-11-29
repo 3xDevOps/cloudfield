@@ -141,7 +141,7 @@ export function PhoneTabBar() {
         <Tab
           id="sidebar-drawer-trigger"
           label="More"
-          aria-label="More pages"
+          aria-label={update ? `More pages, ${update.text}` : 'More pages'}
           dot={update !== null}
           icon={<Ellipsis />}
           active={moreOpen || (!assistantOpen && !sessionRoutes.has(route) && route !== 'needs-you')}
