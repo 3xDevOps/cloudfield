@@ -22,6 +22,10 @@ const owedWakeAfter = 10 * time.Minute
 // before the restart is not recorded.
 const restartWakeGrace = 2 * time.Minute
 
+// behindTurnAfter is how long a message may wait behind a turn the stall
+// check parked as quiet before the run needs a member.
+const behindTurnAfter = 30 * time.Minute
+
 // mailWakesLocked reports a run whose idle agent mail starts a turn in:
 // coordination is on and its agent takes a wake. Caller holds s.mu.
 func (s *Scheduler) mailWakesLocked(e *supervised) bool {
@@ -77,13 +81,33 @@ type owedWake struct {
 func (s *Scheduler) readOwedWakes(ctx context.Context) {
 	s.mu.Lock()
 	owed := map[domain.RunID]owedWake{}
+	var quiet []domain.RunID
 	for id, entry := range s.runs {
 		if entry.status == domain.RunNeedsAttention && !entry.midTurn && s.mailWakesLocked(entry) &&
 			(entry.stalled != "" || owedWakeShows(entry.activity)) {
 			owed[id] = owedWake{turn: entry.turnStartedAt, parked: entry.parkedSince}
 		}
+		if entry.quietTurn() {
+			quiet = append(quiet, id)
+		}
 	}
 	s.mu.Unlock()
+	for _, id := range quiet {
+		text, err := s.behindTurn(ctx, id, time.Now().UTC())
+		if err != nil {
+			slog.Warn("scheduler: read what waits behind a session's turn", "run", id, "error", err)
+			continue
+		}
+		s.mu.Lock()
+		// While something still waits the reason keeps what it named.
+		if entry := s.runs[id]; entry != nil && entry.quietTurn() && (text == "") != (entry.behindTurn == "") {
+			entry.behindTurn = text
+			if err := s.refreshActivityLocked(ctx, entry); err != nil {
+				slog.Warn("scheduler: refresh run activity", "run", id, "error", err)
+			}
+		}
+		s.mu.Unlock()
+	}
 	for id, o := range owed {
 		mail, err := s.cfg.Store.OldestOwedMail(ctx, id, o.turn)
 		if err != nil {
@@ -117,6 +141,39 @@ func (s *Scheduler) readOwedWakes(ctx context.Context) {
 		}
 		s.mu.Unlock()
 	}
+}
+
+// quietTurn reports a run whose turn the stall check parked as quiet and has
+// not released: a turn in progress that shows no progress. Caller holds
+// s.mu.
+func (e *supervised) quietTurn() bool {
+	return e.status == domain.RunNeedsAttention && e.midTurn && !(e.paused && e.asleepSince.IsZero()) &&
+		(strings.HasPrefix(e.reason, stalledReasonPrefix) || e.stalled == domain.StallMessageBehindTurn)
+}
+
+// behindTurn names what has waited behindTurnAfter behind run's quiet turn:
+// mail no inbox read has returned, or a prompt queued for the turn's end.
+// It is empty when nothing has. The text holds the time, never an age.
+func (s *Scheduler) behindTurn(ctx context.Context, run domain.RunID, now time.Time) (string, error) {
+	var oldest time.Time
+	mail, err := s.cfg.Store.OldestOwedMail(ctx, run, time.Time{})
+	if err != nil {
+		return "", err
+	}
+	if mail != nil {
+		oldest = mail.CreatedAt
+	}
+	prompt, err := s.cfg.Store.OldestQueuedPrompt(ctx, run)
+	if err != nil {
+		return "", err
+	}
+	if !prompt.IsZero() && (oldest.IsZero() || prompt.Before(oldest)) {
+		oldest = prompt
+	}
+	if oldest.IsZero() || now.Sub(oldest) < behindTurnAfter {
+		return "", nil
+	}
+	return "a message has waited since " + oldest.UTC().Format("2006-01-02 15:04 UTC") + " behind a turn that shows no progress: interrupt the turn, or wait for it", nil
 }
 
 // owedText names mail, the oldest a parked run was to be woken by, once

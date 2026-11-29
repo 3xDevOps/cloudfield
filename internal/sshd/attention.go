@@ -392,6 +392,11 @@ var attentionRows = []attentionRow{
 			switch {
 			case turnCutShort(reason):
 				item.Reason = plainReason(reason) + " · reply to continue"
+			case r.stalled == domain.StallMessageBehindTurn && strings.HasPrefix(reason, waitBrokenPrefix):
+				// A reply would wait behind the same turn; the reason
+				// says what to do.
+				item.Stalled = string(r.stalled)
+				item.Reason = "Stalled: " + strings.TrimPrefix(reason, waitBrokenPrefix)
 			case r.stalled != "" && strings.HasPrefix(reason, waitBrokenPrefix):
 				item.Stalled = string(r.stalled)
 				item.Reason = "Stalled: " + strings.TrimPrefix(reason, waitBrokenPrefix) + " · reply to continue"

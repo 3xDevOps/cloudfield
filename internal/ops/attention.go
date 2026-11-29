@@ -58,9 +58,12 @@ var attentionLabels = map[string]string{
 	protocol.AttentionKindFailed:        "The agent reported failure",
 }
 
-// stalledLabel replaces the kind's label on a stalled session's row: the
-// agent asked nothing.
-const stalledLabel = "Stalled: unread mail started no turn"
+// stalledLabels replace the kind's label on a stalled session's row, by the
+// rule that holds: the agent asked nothing.
+var stalledLabels = map[string]string{
+	string(domain.StallOwedWake):          "Stalled: unread mail started no turn",
+	string(domain.StallMessageBehindTurn): "Stalled: a message waits behind a turn that shows no progress",
+}
 
 func attentionLabel(kind string) string {
 	return cmp.Or(attentionLabels[kind], kind)
@@ -71,7 +74,7 @@ func attentionRowOf(it protocol.AttentionItem, l links) attentionRow {
 	row := attentionRow{Kind: it.Kind, Reason: attentionLabel(it.Kind), RunID: it.RunID, WorkspaceID: it.WorkspaceID,
 		Harness: it.Harness, Since: it.Since, Stalled: it.Stalled, URL: l.run(it.RunID), Untrusted: text}
 	if it.Stalled != "" {
-		row.Reason = stalledLabel
+		row.Reason = cmp.Or(stalledLabels[it.Stalled], "Stalled: "+it.Stalled)
 	}
 	switch {
 	case it.Request != nil:

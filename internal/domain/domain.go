@@ -172,6 +172,9 @@ const (
 	// StallOwedWake: mail the run was to be woken by sat unread and no turn
 	// started.
 	StallOwedWake Stall = "owed-wake"
+	// StallMessageBehindTurn: a message for the run has waited behind a
+	// turn that shows no progress.
+	StallMessageBehindTurn Stall = "message-behind-turn"
 )
 
 // RunReview is whether the run's owner has dealt with the success its agent

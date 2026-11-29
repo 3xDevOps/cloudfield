@@ -564,6 +564,16 @@ func TestConnectorReadTools(t *testing.T) {
 		t.Fatalf("a stalled session's row = %v, want its rule, since when, and the tool that prompts it", late)
 	}
 
+	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{
+		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-behind", Stalled: string(domain.StallMessageBehindTurn), Reason: "Stalled: a message has waited"},
+		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-newer", Stalled: "a-rule-this-build-does-not-know", Reason: "Stalled: something"},
+	}})
+	_, out = run(t, cs, "aether_needs_attention", nil)
+	if rows := out["items"].([]any); rows[0].(map[string]any)["reason"] != "Stalled: a message waits behind a turn that shows no progress" ||
+		rows[0].(map[string]any)["stalled"] != "message-behind-turn" || rows[1].(map[string]any)["reason"] != "Stalled: a-rule-this-build-does-not-know" {
+		t.Fatalf("stalled rows = %v, want each rule's own label and the name of one this build does not know", rows)
+	}
+
 	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: many[:2]})
 	if text, _ = run(t, cs, "aether_needs_attention", nil); text != "Nothing needs you. 2 finished sessions await review last; they are not blocking." {
 		t.Fatalf("aether_needs_attention with only finished sessions = %q", text)

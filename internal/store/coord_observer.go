@@ -94,3 +94,19 @@ func (d *DB) OldestOwedMail(ctx context.Context, run domain.RunID, since time.Ti
 	}
 	return &m, nil
 }
+
+// OldestQueuedPrompt is when the oldest prompt still queued behind run's
+// turn was queued, zero when none is.
+func (d *DB) OldestQueuedPrompt(ctx context.Context, run domain.RunID) (time.Time, error) {
+	var queued sql.NullInt64
+	err := d.db.QueryRowContext(ctx,
+		`SELECT MIN(updated_at) FROM room_messages WHERE run_id = ? AND state = ? AND agent_delivery = ?`,
+		run, RoomMessageSent, AgentQueued).Scan(&queued)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("store: queued prompts: %w", err)
+	}
+	if !queued.Valid {
+		return time.Time{}, nil
+	}
+	return decodeTime(queued.Int64), nil
+}

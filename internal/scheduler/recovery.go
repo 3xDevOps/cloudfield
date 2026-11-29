@@ -2030,12 +2030,14 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	// restart, and the restart's own retry of a wake gets restartWakeGrace.
 	// A run already stalled keeps its stall and the item its reason names.
 	parkedSince := time.Now().UTC().Add(restartWakeGrace - owedWakeAfter)
-	var owed string
+	var owed, behind string
 	var stalled domain.Stall
 	if sc.StalledReason == r.Reason {
 		stalled = sc.Stalled
 	}
 	switch {
+	case stalled == domain.StallMessageBehindTurn:
+		behind = strings.TrimPrefix(r.Reason, waitBrokenReasonPrefix)
 	case stalled != "":
 		parkedSince, owed = time.Time{}, strings.TrimPrefix(r.Reason, waitBrokenReasonPrefix)
 	case r.StatusChangedAt != nil && r.StatusChangedAt.After(parkedSince):
@@ -2084,7 +2086,8 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		owedWake:            owed,
 		stalled:             stalled,
 		// A shown wait's reason is the agent's summary, whatever it reads.
-		midTurn:          r.Status == domain.RunNeedsAttention && turnShown(r.Reason) && (!sc.IdleShown || shownWait == ""),
+		midTurn:          r.Status == domain.RunNeedsAttention && (stalled == domain.StallMessageBehindTurn || turnShown(r.Reason) && (!sc.IdleShown || shownWait == "")),
+		behindTurn:       behind,
 		stalledOver:      sc.StalledOver,
 		betweenTurns:     sc.BetweenTurns,
 		paused:           sc.Paused,

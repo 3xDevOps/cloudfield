@@ -332,6 +332,13 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 			d.wait = nil
 		}
 	}
+	// A quiet turn is a guess, and stays one; a message that has waited
+	// behind it is a fact, and with it the run needs a member. What chose
+	// the state is still the stall, which a late start notice is told by.
+	if entry != nil && parked && stalled && entry.behindTurn != "" && d.activity == domain.ActivityWaiting {
+		d.activity, d.reason = domain.ActivityNeedsYou, publicRunStatusReason(waitBrokenReasonPrefix+entry.behindTurn)
+		d.stalled, d.under = domain.StallMessageBehindTurn, reason
+	}
 	return d, nil
 }
 
