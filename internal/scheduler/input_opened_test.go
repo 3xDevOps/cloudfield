@@ -97,6 +97,7 @@ func TestARequestKeepsWhenItOpened(t *testing.T) {
 	next.mu.Lock()
 	entry := next.runs[run.ID]
 	if entry.inputRestored != nil || !entry.inputRestoredUntil.IsZero() {
+		next.mu.Unlock()
 		t.Fatalf("restored %v until %v, want nothing for a Standard session and no window before a replay begins", entry.inputRestored, entry.inputRestoredUntil)
 	}
 	entry.inputRestored = maps.Clone(entry.inputOpened)
