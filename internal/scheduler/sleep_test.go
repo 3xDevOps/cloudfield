@@ -272,6 +272,7 @@ func TestAWakeFailingSinceBeforeARestartClaimsNoTime(t *testing.T) {
 	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil); err == nil {
 		t.Fatal("the wake did not fail")
 	}
+	failed := e.sched.Sleep(run.ID).WakeError
 	e.sched.mu.Lock()
 	e.sched.superCancel()
 	e.sched.mu.Unlock()
@@ -280,8 +281,8 @@ func TestAWakeFailingSinceBeforeARestartClaimsNoTime(t *testing.T) {
 	}
 	s2 := e.restartACP(t)
 	for _, when := range []string{"after the restart", "after the next failed wake"} {
-		if state := s2.Sleep(run.ID); state.WakeError == "" || state.WakeErrorSince != nil {
-			t.Fatalf("sleep state %s = %+v, want the wake's error and no time", when, state)
+		if state := s2.Sleep(run.ID); state.WakeError != failed || state.WakeErrorSince != nil {
+			t.Fatalf("sleep state %s = %+v, want the failed wake's error %q and no time", when, state, failed)
 		}
 		if _, err := s2.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil); err == nil || !strings.Contains(err.Error(), "no space left on device") {
 			t.Fatalf("the wake after the restart = %v, want the start's error", err)
@@ -316,6 +317,9 @@ func TestASleepDatesFromBeforeItsProbe(t *testing.T) {
 // began, not since the wake.
 func TestAWakeThatCannotBeRecordedKeepsWhenTheSleepBegan(t *testing.T) {
 	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root writes to a directory whatever its mode")
+	}
 	e, _ := newSleepEnv(t)
 	run := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
