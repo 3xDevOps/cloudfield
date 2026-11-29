@@ -213,6 +213,15 @@ function errorText(result: unknown): string {
   return text(body.error) ?? text(record(body.error).message) ?? text(body.message) ?? JSON.stringify(result)
 }
 
+/** The summary line of a result written as a line then JSON, which `parsed` drops: a refusal's own words. */
+function summaryLine(call: SessionToolCall | undefined, entry: WorkItem): string | undefined {
+  const raw = call ? contentText(call) ?? call.raw_output : entry.result
+  if (typeof raw !== 'string') return undefined
+  const said = raw.trim()
+  const end = said.indexOf('\n')
+  return end > 0 && !/^[[{]/.test(said) && /^[[{]/.test(said.slice(end + 1).trimStart()) ? said.slice(0, end) : undefined
+}
+
 function contentText(call: SessionToolCall): string | undefined {
   return (call.content ?? []).filter((c) => c.type === 'text' && c.text).map((c) => c.text).join('\n\n') || undefined
 }
@@ -532,7 +541,8 @@ export function assistantView(rows: SessionRow[], confirmations: AssistantConfir
     if (!working && row.live) out.push({ kind: 'live', id: 'live', at: row.at, ...row.live })
   }
   for (const { action, entry, methods, noted, saved } of drafts) {
-    const error = entry.status === 'failed' ? errorText(action.result) : undefined
+    const said = entry.status === 'failed' ? summaryLine(calls.get(entry.id), entry) : undefined
+    const error = entry.status === 'failed' ? (said ? `${said}\n${errorText(action.result)}` : errorText(action.result)) : undefined
     // A turn that ends shows its open calls as finished; the call's own status says whether it ever did.
     const status = calls.get(entry.id)?.status
     const cut = entry.status === 'done' && status !== undefined && status !== 'completed'

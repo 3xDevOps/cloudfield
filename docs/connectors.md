@@ -792,7 +792,8 @@ good: ...` says what a kill loses and names the close and the pause.
 `acknowledge` is the caller's word that it showed them; the server keeps no
 record of a refusal and does not tie `acknowledge` to the warnings it
 returned, so a first call with `acknowledge: true` kills or closes at once. When the
-warnings cannot be read, the call fails with that error and ends nothing. The warnings sit under
+warnings cannot be read, a call without `acknowledge` fails with that error
+and ends nothing. The warnings sit under
 `untrusted` because they quote session titles agents wrote. The dashboard
 assistant's close card lists the same warnings
 ([failure-handling.md](failure-handling.md#before-a-close)). A message to your own session that no one

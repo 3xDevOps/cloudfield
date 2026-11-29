@@ -779,8 +779,8 @@ func markReviewed(ctx context.Context, c calls, in reviewInput) (string, any, er
 }
 
 // killLoses is what a kill refuses with until it is acknowledged.
-const killLoses = "killing session %s ends it for good: a live session normally ends abandoned and loses its sandbox, and it cannot be relaunched. " +
-	"A close, with outcome merged or abandoned, can keep its sandbox for a relaunch, and aether_pause_session freezes an awake live session and frees no memory"
+const killLoses = "killing session %s ends it for good: a live session normally ends abandoned and loses its sandbox, a finished one loses the sandbox it kept, and it cannot be relaunched. " +
+	"A close of a live session, with outcome merged or abandoned, can keep its sandbox for a relaunch, and aether_pause_session freezes an awake live session and frees no memory"
 
 // closeWarned refuses to end run while it has close warnings the caller
 // did not acknowledge, naming each one. doing and do name the act, such as

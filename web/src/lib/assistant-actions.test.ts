@@ -77,6 +77,8 @@ describe('assistantView', () => {
     const warned = { ...refused, result: 'killing session r1 has warnings (pull_request), listed under untrusted.warnings; show them to the user, then retry with acknowledge true to kill it anyway\n{"untrusted":{"warnings":[{"kind":"pull_request","detail":"open"}]}}' }
     const withWarnings = assistantView([block(warned, retry), ...[...records].map(([id, r]) => notice(Number(id.slice(3)), r))], [], { records, calls: new Map() })
     expect(withWarnings.actions.map((a) => [a.state, a.approval])).toEqual([['failed', undefined], ['done', 'approved']])
+    // The refused card keeps the refusal's own words, which come before the warnings.
+    expect(withWarnings.actions[0]!.error).toBe('killing session r1 has warnings (pull_request), listed under untrusted.warnings; show them to the user, then retry with acknowledge true to kill it anyway\n{"untrusted":{"warnings":[{"kind":"pull_request","detail":"open"}]}}')
 
     // A kill an older server ran with no refusal and the member declined keeps its record, and so does another tool's failure.
     const declined = { ...refused, result: 'run.kill was not approved: the member declined this action' }

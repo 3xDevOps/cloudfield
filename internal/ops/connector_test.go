@@ -1119,7 +1119,7 @@ func TestPlainStopSaysWhatItLosesFirst(t *testing.T) {
 	if want := fmt.Sprintf(killLoses, "run-1") + "; tell the user, and retry with acknowledge true only if they want it killed, not parked"; !failed || text != want {
 		t.Fatalf("a plain stop of a session with no warnings = %q, want the refusal %q", text, want)
 	}
-	for _, fact := range []string{"ends abandoned", "loses its sandbox", "cannot be relaunched", "A close, with outcome merged or abandoned, can keep its sandbox", "aether_pause_session freezes an awake live session and frees no memory"} {
+	for _, fact := range []string{"ends abandoned", "loses its sandbox", "cannot be relaunched", "a finished one loses the sandbox it kept", "A close of a live session, with outcome merged or abandoned, can keep its sandbox", "aether_pause_session freezes an awake live session and frees no memory"} {
 		if !strings.Contains(text, fact) {
 			t.Fatalf("the refusal %q does not say %q", text, fact)
 		}
