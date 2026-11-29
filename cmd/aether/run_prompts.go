@@ -1,0 +1,66 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"slices"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+)
+
+var promptStates = map[string]string{"allow": protocol.AutoAllowOn, "ask": protocol.AutoAllowOff, "follow": protocol.AutoAllowInherit}
+
+// ownPrompts is the session's own Always allow choice, which
+// run.auto_allow.set must be told it replaces.
+func ownPrompts(r protocol.Run) string {
+	switch {
+	case r.AutoAllow != nil && r.AutoAllow.From == domain.AutoAllowSession:
+		return protocol.AutoAllowOn
+	case r.AutoAllowOff == domain.AutoAllowSession:
+		return protocol.AutoAllowOff
+	}
+	return protocol.AutoAllowInherit
+}
+
+// promptsLine is how a session's permission requests are answered, for a
+// running Enhanced session on a server with Always allow; empty otherwise.
+func promptsLine(r protocol.Run) string {
+	switch a := r.AutoAllow; {
+	case a != nil && a.From == domain.AutoAllowMember:
+		return fmt.Sprintf("always allow, from %s's setting since %s; a person changes that setting in the dashboard under Settings > Launch, and aether session set %s --permission-prompts ask turns it off for this session", a.SetBy, a.SetAt, r.ID)
+	case a != nil && a.From == domain.AutoAllowParent:
+		return fmt.Sprintf("always allow, inherited from its parent session, turned on by %s at %s; aether session set %s --permission-prompts ask turns it off for this session", a.SetBy, a.SetAt, r.ID)
+	case a != nil:
+		return fmt.Sprintf("always allow, turned on by %s at %s from the %s; aether session set %s --permission-prompts ask turns it off", a.SetBy, a.SetAt, a.Client, r.ID)
+	case r.AutoAllowOff == domain.AutoAllowSession:
+		return "ask, set on this session"
+	case r.AutoAllowOff == domain.AutoAllowParent:
+		return "ask, set on its parent session"
+	}
+	return ""
+}
+
+func setPermissionPrompts(c *protocol.Client, w io.Writer, runID, state string) error {
+	var info protocol.ServerInfoResult
+	if err := c.Call(protocol.MethodServerInfo, struct{}{}, &info); err != nil {
+		return err
+	}
+	if !slices.Contains(info.Features, protocol.FeatureAutoAllow) {
+		return fmt.Errorf("--permission-prompts: server %s has no Always allow and asks every time; update the server with aether server update", info.ServerVersion)
+	}
+	r, err := getRun(c, runID)
+	if err != nil {
+		return err
+	}
+	var res protocol.RunResult
+	if err := c.Call(protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{RunID: r.ID, State: state, Was: ownPrompts(r)}, &res); err != nil {
+		return controlHeld(r.ID, err)
+	}
+	line := promptsLine(res.Run)
+	if line == "" {
+		line = "ask"
+	}
+	_, err = fmt.Fprintf(w, "session %s permission prompts: %s\n", r.ID, line)
+	return err
+}

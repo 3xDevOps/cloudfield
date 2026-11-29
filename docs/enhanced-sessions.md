@@ -305,7 +305,14 @@ refuses `bypassPermissions` when its settings or managed policy set
 - A subagent's request is the session's request, answered the same way.
 - From the CLI, `cloudfield sessions <session-id>` lists pending requests and `aether
   answer <session-id> <request-id> <option-id>` answers one: allow once or reject once,
-  never always.
+  never the agent's own always. `--always` with the allow once option also
+  turns on Cloudfield's Always allow for the session and its subsessions;
+  `cloudfield session set <session-id> --permission-prompts allow|ask|follow`
+  sets it without a request, `follow` dropping the session's own choice, and
+  `cloudfield session --permission-prompts ask|allow` chooses at launch.
+  `cloudfield sessions <session-id>` shows the choice under `permission
+  prompts`. Your setting for all your sessions is changed only in the
+  dashboard, under **Settings → Launch**.
 - Answering needs permission to steer the session and control of it. The first
   answer wins. Cancelling the turn answers every pending request `cancelled`.
 - A Default session's `sudo` command is a request too, in Standard sessions as well. It

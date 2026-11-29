@@ -102,6 +102,9 @@ var readOps = []Op{
 	opOf("aether_needs_attention", "What needs me", ScopeRead, true, nextWorkspaces,
 		"Use this when the user asks what needs them; each item names the tool that answers it."+untrustedRule, needsAttention).
 		offer(TierRead).calling(protocol.MethodServerInfo, protocol.MethodAttentionList),
+	opOf("aether_read_request", "Read a long request", ScopeRead, true, nextAttention,
+		"Use this when aether_decide_approval says a permission request is longer than shown: read every part to the user."+untrustedRule, readRequest).
+		calling(protocol.MethodAttentionList),
 	opOf("aether_activity_summary", "Activity summary", ScopeRead, true, "",
 		"Use this when the user asks what their agents did in a period."+untrustedRule, activitySummary).
 		enum("period", "today", "yesterday", "week").

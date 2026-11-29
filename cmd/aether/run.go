@@ -28,13 +28,15 @@ func init() {
 			"cloudfield session - [flags]\n" +
 			"cloudfield session --template <name> [--param <name=value>]... [--workspace <name>]\n" +
 			"cloudfield session switch <session-id> --mode standard|enhanced\n" +
-			"cloudfield session set <session-id> [--model <model>] [--effort <level>]",
+			"cloudfield session set <session-id> [--model <model>] [--effort <level>] [--permission-prompts allow|ask|follow]",
 		example: "cloudfield session \"fix the flaky login test\" --agent claude\n" +
 			"cloudfield session \"review this dependency upgrade\" --agent claude --permission isolated\n" +
 			"cloudfield session - --agent codex --idempotency-key fix-login-1 < task.md\n" +
 			"cloudfield session --template nightly-audit\n" +
 			"cloudfield session switch run-d6ay38tj8j --mode enhanced\n" +
-			"cloudfield session set run-d6ay38tj8j --model opus --effort high",
+			"cloudfield session set run-d6ay38tj8j --model opus --effort high\n" +
+			"cloudfield session \"fix the flaky login test\" --agent claude --permission-prompts allow\n" +
+			"cloudfield session set run-d6ay38tj8j --permission-prompts ask",
 		flags: true,
 		run:   runRun,
 	})
@@ -54,6 +56,7 @@ func runRun(args []string) error {
 	mode := fs.String("mode", "", launchModeHelp+" (default: "+defaultModeHelp+")")
 	model := fs.String("model", "", modelHelp)
 	effort := fs.String("effort", "", effortHelp)
+	prompts := fs.String("permission-prompts", "", "ask or allow: allow makes Cloudfield answer the agent's own permission requests in this Enhanced session and its subsessions without you; sudo requests, plan approvals and questions still ask (default: your setting, changed in the dashboard under Settings > Launch)")
 	permission := fs.String("permission", "", "root, default or isolated: root lets sudo run without asking, default asks you before each sudo, isolated keeps every change outside the checkout to the session (default: default)")
 	workspace := fs.String("workspace", "", "workspace ID or name (default: the only workspace)")
 	account := fs.String("account", "", "member ID whose shared agent account to use")
@@ -103,8 +106,8 @@ func runRun(args []string) error {
 		task = fs.Arg(0)
 	}
 	if *template != "" {
-		if task != "" || *agent != "" || *model != "" || *effort != "" || *permission != "" || *account != "" || *login != "" || *cachedBase != "" || *fallbackOrder != "" || *noFallback || len(repos) > 0 || *idempotencyKey != "" || *children != "" || *linearIssue != "" {
-			return fmt.Errorf("--template launches a saved definition: drop the task prompt, --agent, --model, --effort, --permission, --account, --login, --cached-base, --fallback, --no-fallback, --repo, --children, --linear-issue, and --idempotency-key")
+		if task != "" || *agent != "" || *model != "" || *effort != "" || *permission != "" || *prompts != "" || *account != "" || *login != "" || *cachedBase != "" || *fallbackOrder != "" || *noFallback || len(repos) > 0 || *idempotencyKey != "" || *children != "" || *linearIssue != "" {
+			return fmt.Errorf("--template launches a saved definition: drop the task prompt, --agent, --model, --effort, --permission, --permission-prompts, --account, --login, --cached-base, --fallback, --no-fallback, --repo, --children, --linear-issue, and --idempotency-key")
 		}
 		return launchTemplate(*workspace, *template, params)
 	}
@@ -119,11 +122,14 @@ func runRun(args []string) error {
 	if err != nil {
 		return err
 	}
+	if *prompts != "" && *prompts != protocol.PermissionPromptsAsk && *prompts != protocol.PermissionPromptsAllow {
+		return fmt.Errorf("--permission-prompts must be %s or %s", protocol.PermissionPromptsAsk, protocol.PermissionPromptsAllow)
+	}
 	if *children != "" && *children != "on" && *children != "off" {
 		return fmt.Errorf("invalid --children %q: want on or off", *children)
 	}
 	if *agent == "" || fs.NArg() > 1 || (task == "" && *mode == "headless") {
-		return fmt.Errorf("usage: cloudfield session [\"task\"|-] --agent <name> [--mode standard|enhanced|background] [--model <model>] [--effort <level>] [--permission root|default|isolated] [--workspace] [--account <member-id>] [--login <name>] [--fallback <member-id>,... | --no-fallback] [--cached-base <full-sha>] [--repo <workspace> ...] [--children on|off] [--linear-issue <url>] [--no-wait] [--idempotency-key <key>]\n   (a task is required with --mode background; - reads it from stdin)\n   or: cloudfield session --template <name> [--param k=v] [--workspace]\n   or: cloudfield session switch <session-id> --mode standard|enhanced\n   or: cloudfield session set <session-id> [--model <model>] [--effort <level>]")
+		return fmt.Errorf("usage: cloudfield session [\"task\"|-] --agent <name> [--mode standard|enhanced|background] [--model <model>] [--effort <level>] [--permission root|default|isolated] [--permission-prompts ask|allow] [--workspace] [--account <member-id>] [--login <name>] [--fallback <member-id>,... | --no-fallback] [--cached-base <full-sha>] [--repo <workspace> ...] [--children on|off] [--linear-issue <url>] [--no-wait] [--idempotency-key <key>]\n   (a task is required with --mode background; - reads it from stdin)\n   or: cloudfield session --template <name> [--param k=v] [--workspace]\n   or: cloudfield session switch <session-id> --mode standard|enhanced\n   or: cloudfield session set <session-id> [--model <model>] [--effort <level>] [--permission-prompts allow|ask|follow]")
 	}
 	fromStdin := task == "-"
 	task, err = stdinText(task, "task", os.Stdin)
@@ -142,7 +148,7 @@ func runRun(args []string) error {
 		// Only an option that needs a feature needs the answer: a plain
 		// launch goes ahead, without waiting, when it cannot be read.
 		var info protocol.ServerInfoResult
-		if err := c.Call(protocol.MethodServerInfo, struct{}{}, &info); err != nil && (len(repos) > 0 || *permission != "" || *login != "") {
+		if err := c.Call(protocol.MethodServerInfo, struct{}{}, &info); err != nil && (len(repos) > 0 || *permission != "" || *prompts != "" || *login != "") {
 			return err
 		}
 		if len(repos) > 0 && !slices.Contains(info.Features, protocol.FeatureMultiRepo) {
@@ -150,6 +156,9 @@ func runRun(args []string) error {
 		}
 		if *permission != "" && !slices.Contains(info.Features, protocol.FeaturePermission) {
 			return fmt.Errorf("--permission: server %s runs every agent as root and has no permission tiers; update the server with aether server update", info.ServerVersion)
+		}
+		if *prompts != "" && !slices.Contains(info.Features, protocol.FeatureAutoAllow) {
+			return fmt.Errorf("--permission-prompts: server %s has no Always allow and asks every time; update the server with aether server update", info.ServerVersion)
 		}
 		if *login != "" {
 			if err := requireLogins(info, "--login"); err != nil {
@@ -167,6 +176,7 @@ func runRun(args []string) error {
 		}
 		params.Children = *children
 		params.Permission = *permission
+		params.PermissionPrompts = *prompts
 		params.LinearIssueURL = *linearIssue
 		params.IdempotencyKey = cmp.Or(*idempotencyKey, cli.NewControlSessionID())
 		for _, repo := range repos {
@@ -409,6 +419,9 @@ func launchCommand(params protocol.RunLaunchParams, fromStdin bool) string {
 	}
 	if params.Permission != "" {
 		args = append(args, "--permission", shellquote.Quote(params.Permission))
+	}
+	if params.PermissionPrompts != "" {
+		args = append(args, "--permission-prompts", shellquote.Quote(params.PermissionPrompts))
 	}
 	args = append(args, "--workspace", shellquote.Quote(params.WorkspaceID))
 	if params.AccountMemberID != "" {

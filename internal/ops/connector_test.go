@@ -293,7 +293,7 @@ func TestConnectorToolList(t *testing.T) {
 		}
 	}
 	// An optional value may be sent empty for its default.
-	if want := map[string]string{"aether_launch_session.mode": ",tui,headless,acp", "aether_launch_session.children": ",on,off", "aether_launch_session.permission": ",root,default,isolated", "aether_launch_session.saved_defaults": ",apply,ignore", "aether_activity_summary.period": ",today,yesterday,week",
+	if want := map[string]string{"aether_launch_session.mode": ",tui,headless,acp", "aether_launch_session.children": ",on,off", "aether_launch_session.permission": ",root,default,isolated", "aether_launch_session.saved_defaults": ",apply,ignore", "aether_launch_session.permission_prompts": ",ask,allow", "aether_activity_summary.period": ",today,yesterday,week",
 		"aether_decide_approval.decision": "allow,deny", "aether_stop_session.outcome": ",merged,abandoned",
 		"aether_mark_reviewed.action": "complete,later,not-yet", "aether_memory_search.kind": ",decision,convention,gotcha,preference,outcome",
 		"aether_memory_add.kind": "decision,convention,gotcha,preference", "aether_pr_merge.method": ",squash,merge,rebase",
@@ -922,12 +922,18 @@ func TestConnectorMessageNotSentFailsWithTheReason(t *testing.T) {
 }
 
 func TestConnectorAnswerAndDecide(t *testing.T) {
+	// A heredoc the item shows cut: three parts for aether_read_request.
+	long := "cd /tmp/wt9 && python3 -I - <<'EOF'\n" + strings.Repeat("print('é')\n", 800) + "EOF"
 	items := []protocol.AttentionItem{
 		{Kind: protocol.AttentionKindRoomQuestion, RunID: "run-2", WorkspaceID: "ws-1", Message: &protocol.AttentionMessage{ID: "rm-1", Body: "Ready?"}},
 		{Kind: protocol.AttentionKindQuestion, RunID: "run-3", Request: &protocol.AttentionRequest{ID: "req-3", Options: []protocol.AttentionOption{{ID: "accept"}}}},
 		{Kind: protocol.AttentionKindPermission, RunID: "run-4", Request: &protocol.AttentionRequest{ID: "req-4", Title: "Run rm -rf build",
 			Options: []protocol.AttentionOption{{ID: "always", Kind: "allow_always"}, {ID: "once", Kind: "allow_once"}, {ID: "no", Kind: "reject_once"}}}},
 		{Kind: protocol.AttentionKindPermission, RunID: "run-7", Request: &protocol.AttentionRequest{ID: "req-7", Title: strings.Repeat("x", 600) + injection,
+			Options: []protocol.AttentionOption{{ID: "once", Kind: "allow_once"}}}},
+		{Kind: protocol.AttentionKindPermission, RunID: "run-8", Request: &protocol.AttentionRequest{ID: "req-8", Title: long,
+			Options: []protocol.AttentionOption{{ID: "once", Kind: "allow_once"}}}},
+		{Kind: protocol.AttentionKindPermission, RunID: "run-9", Request: &protocol.AttentionRequest{ID: "req-9", Title: long,
 			Options: []protocol.AttentionOption{{ID: "once", Kind: "allow_once"}}}},
 	}
 	f := newFake(t)
@@ -963,7 +969,12 @@ func TestConnectorAnswerAndDecide(t *testing.T) {
 		{"aether_answer", map[string]any{"run_id": "run-2", "answer_id": "gone", "answer": "x"}, "session run-2 has nothing pending for you with that answer_id; it may be answered already; call aether_needs_attention"},
 		{"aether_decide_approval", map[string]any{"run_id": "run-4", "answer_id": "req-4", "decision": "allow", "action": "Session rm"}, "action is not the pending request's untrusted.text word for word; call aether_needs_attention"},
 		{"aether_decide_approval", map[string]any{"run_id": "run-7", "answer_id": "req-7", "decision": "allow", "action": strings.Repeat("x", 600) + "…"},
-			"session run-7's request is longer than the connector shows; decide it in the Cloudfield dashboard at https://aether.example/?run=run-7"},
+			"session run-7's request is longer than aether_needs_attention shows; read all of it to the user with aether_read_request, then decide with the digest its last part gives"},
+		{"aether_decide_approval", map[string]any{"run_id": "run-7", "answer_id": "req-7", "decision": "allow", "digest": "0123456789abcdef0123456789abcdef"},
+			"digest is not the one aether_read_request gave with the last part of this request"},
+		{"aether_decide_approval", map[string]any{"run_id": "run-4", "answer_id": "req-4", "decision": "deny", "action": "Run rm -rf build", "always": true}, "always goes with allow"},
+		{"aether_read_request", map[string]any{"run_id": "run-8", "answer_id": "req-8", "after": "0123456789abcdef0123456789abcdef"}, "after is not the digest of an earlier part of this request"},
+		{"aether_read_request", map[string]any{"run_id": "run-3", "answer_id": "req-3"}, "this item is a question; aether_read_request reads a permission request"},
 		{"aether_decide_approval", map[string]any{"run_id": "run-3", "answer_id": "req-3", "decision": "allow", "action": ""}, "this item is a question, which is answered with aether_answer"},
 	} {
 		f.calls = nil
@@ -975,6 +986,47 @@ func TestConnectorAnswerAndDecide(t *testing.T) {
 				t.Errorf("%s %v made %+v", c.name, c.args, call)
 			}
 		}
+	}
+
+	// A request longer than the item shows is read to its end, a part at a
+	// time, and the digest of the last part decides it: that one request,
+	// whole, and no other.
+	var read, digest string
+	for part := 0; ; part++ {
+		args := map[string]any{"run_id": "run-8", "answer_id": "req-8"}
+		if digest != "" {
+			args["after"] = digest
+		}
+		_, out := run(t, cs, "aether_read_request", args)
+		read += out["untrusted"].(map[string]any)["text"].(string)
+		digest = out["digest"].(string)
+		if out["last"] == true {
+			if part != 2 {
+				t.Fatalf("the request ended after %d parts, want 3", part+1)
+			}
+			break
+		}
+		if part > 5 {
+			t.Fatal("aether_read_request never reached the end")
+		}
+	}
+	if read != long {
+		t.Fatalf("aether_read_request returned %d bytes of a %d byte request", len(read), len(long))
+	}
+	if text, _, failed := try(t, cs, "aether_decide_approval", map[string]any{"run_id": "run-9", "answer_id": "req-9", "decision": "allow", "digest": digest}); !failed ||
+		!strings.Contains(text, "digest is not the one") {
+		t.Fatalf("another request with the same text took the digest: %q", text)
+	}
+	_, first := run(t, cs, "aether_read_request", map[string]any{"run_id": "run-8", "answer_id": "req-8"})
+	if text, _, failed := try(t, cs, "aether_decide_approval", map[string]any{"run_id": "run-8", "answer_id": "req-8", "decision": "allow", "digest": first["digest"]}); !failed ||
+		!strings.Contains(text, "digest is not the one") {
+		t.Fatalf("the first part's digest decided a request nobody read to its end: %q", text)
+	}
+	acted("aether_decide_approval", map[string]any{"run_id": "run-8", "answer_id": "req-8", "decision": "allow", "digest": digest, "always": true},
+		protocol.MethodRunInputRespond, `{"run_id":"run-8","request_id":"req-8","option_id":"once","always":"session"}`)
+	if text, out := run(t, cs, "aether_decide_approval", map[string]any{"run_id": "run-4", "answer_id": "req-4", "decision": "allow", "action": "Run rm -rf build", "always": true}); out["always"] != true ||
+		!strings.Contains(text, "later permission requests without asking") {
+		t.Fatalf("a decision with always = %q %v", text, out)
 	}
 
 	f.errs[protocol.MethodRunInputRespond] = &protocol.Error{Code: protocol.CodeConflict, Message: "Bo controls this session", Data: json.RawMessage(`{"reason":"control_held"}`)}

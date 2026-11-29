@@ -392,6 +392,7 @@ The connector has these tools and no others:
 | `aether_list_sessions`, `aether_get_session` | Your sessions (or everyone's with `mine: false`) with their last report, filtered by workspace, activity, what needs you, or words in the title, task, workspace name or branch; one session with what it waits on, its `wait_conditions`, its latest report and its pull request; `evidence: true` adds [progress evidence](#progress-evidence) | `read` |
 | `aether_session_history` | A page of a session's conversation (Enhanced) or terminal, with the session's newest reports, the same on every page; `limit` (default 20, at most 50) caps the page and the reports | `read` |
 | `aether_needs_attention` | What needs you, the dashboard's **Needs you** list, each item naming the tool that answers it | `read` |
+| `aether_read_request` | A permission request too long for the list, a part at a time | `read` |
 | `aether_activity_summary` | What your sessions did today, yesterday or this week, in your time zone | `read` |
 | `aether_session_changes`, `aether_pr_status` | A session's commits, conflicts, changed files and optionally its diff, for its primary or an extra repo, paged; its pull request's checks, reviews, comments, merge state and head commit | `read` |
 | `aether_overlaps`, `aether_memory_search` | Pairs of active sessions touching the same files, each with its first three shared files and their count; the workspace's [team memory](memory.md), or with `id` one note with the notes that replaced it or that it replaced | `read` |
@@ -405,7 +406,7 @@ The connector has these tools and no others:
 | `aether_memory_add`, `aether_memory_pin` | Add a team memory note; pin or unpin one | `write` |
 | `aether_ask_assistant`, `aether_decide_assistant_card` | Send a prompt to your [assistant](assistant.md) and read its reply; approve or decline a card its turn raised ([Ask your assistant](#ask-your-assistant)) | `write` |
 | `aether_watch`, `aether_unwatch` | Watch a session (`run_id`) or pull request (`pr`: `owner/name#7` or its GitHub URL) for `conditions`, optionally relaying each notice into up to 4 sessions (`relay_to`), or with `watch_id` change its conditions, `relay_to` or `expires_at`, or pause or resume it; delete a watch and its notices | `write` |
-| `aether_decide_approval` | Allow or deny a permission request, once | `control` |
+| `aether_decide_approval` | Allow or deny a permission request, once, or with `always` allow it and the session's later ones | `control` |
 | `aether_stop_session` | Stop a session, or with `outcome` close it as merged or abandoned | `control` |
 | `aether_switch_session_mode` | Switch a live session to Standard or Enhanced, discarding the turn in progress | `control` |
 | `aether_handoff_session` | Give a session to a teammate, who then owns and controls it | `control` |
@@ -692,8 +693,17 @@ assistant's close card lists the same warnings
 ([failure-handling.md](failure-handling.md#before-a-close)). A message to your own session that no one
 controls in the dashboard, or to a session you control, reaches the agent at once. Any other message waits
 about 45 seconds for the member in control to approve it. `aether_decide_approval` allows
-or denies a permission request once; it never picks an "always" option, so it
-cannot change what the agent may do next time. Any other tool call is cut off
+or denies a permission request once; it never picks the agent's own "always"
+option. It takes the request's text word for word as `action`, so nobody
+decides text they were not shown. A request longer than 600 characters is cut
+in the list: `aether_read_request` returns it 4000 characters at a time, each
+part after the first only for the digest of the parts before it, and the
+last part's `digest` goes to `aether_decide_approval` in place of `action`.
+That digest fits only that request and only its whole text. With `always`,
+an allow also turns on [Always allow](local-gateway.md#always-allow) for
+that session and its subsessions; the member-wide setting is not offered to
+a connector. `aether_launch_session` takes `permission_prompts`, and `allow`
+needs the `control` scope. Any other tool call is cut off
 after 40 seconds, inside ChatGPT's wait. A server runs at most 4 tool calls
 longer than 5 seconds at once, across all its connectors, so calls that wait
 cannot hold all 8 requests the edge forwards to it

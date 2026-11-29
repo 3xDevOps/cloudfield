@@ -19,7 +19,7 @@ func init() {
 	register(command{
 		name:  "answer",
 		short: "answer a session's question or permission request (cloudfield sessions <session-id> lists them)",
-		usage: "cloudfield answer <session-id> <request-id> <option-id> [--values <json>]\n" +
+		usage: "cloudfield answer <session-id> <request-id> <option-id> [--values <json>] [--always]\n" +
 			"cloudfield answer <session-id> <question-id> <answer|->",
 		example: "cloudfield answer run-d6ay38tj8j req-7 allow-1\n" +
 			"cloudfield answer run-d6ay38tj8j q-1 \"use the staging database\"",
@@ -27,7 +27,7 @@ func init() {
 	})
 }
 
-const answerUsage = "usage: cloudfield answer <session-id> <request-id> <option-id> [--values '<json object>']\n" +
+const answerUsage = "usage: cloudfield answer <session-id> <request-id> <option-id> [--values '<json object>'] [--always]\n" +
 	"   or: cloudfield answer <session-id> <question-id> \"<answer>\"|-   (a teammate's question)"
 
 func runAnswer(args []string) error {
@@ -36,6 +36,7 @@ func runAnswer(args []string) error {
 	}
 	fs := newFlagSet("answer")
 	values := fs.String("values", "", "form values for an agent's question that has a form, as a JSON object")
+	always := fs.Bool("always", false, "with a permission request's allow once option: also make Cloudfield answer every later permission request of this session and its subsessions, until aether session set <session-id> --permission-prompts ask")
 	if err := fs.Parse(args[3:]); err != nil {
 		return err
 	}
@@ -49,7 +50,7 @@ func runAnswer(args []string) error {
 		}
 	}
 	return withControl(func(c *protocol.Client) error {
-		return answer(c, os.Stdout, os.Stdin, args[0], args[1], args[2], form)
+		return answer(c, os.Stdout, os.Stdin, args[0], args[1], args[2], form, *always)
 	})
 }
 
@@ -112,6 +113,10 @@ func needLines(it protocol.AttentionItem) []string {
 			}
 			for _, o := range options {
 				add("aether answer %s %s %s    # %s", run, quoted, shellquote.Quote(printable(o.ID)), printable(o.Label))
+				// Only a server with Always allow says what kind of tool a request is for.
+				if o.Kind == "allow_once" && it.Kind == protocol.AttentionKindPermission && it.Request.ToolKind != "" && it.Request.ToolKind != "switch_mode" {
+					add("aether answer %s %s %s --always    # %s, and every later permission request of this session", run, quoted, shellquote.Quote(printable(o.ID)), printable(o.Label))
+				}
 			}
 			if len(it.Request.Schema) > 0 {
 				add("an option that accepts takes --values '<json object>' for the form %s", printable(string(it.Request.Schema)))
@@ -164,10 +169,13 @@ func controlHeld(runID string, err error) error {
 	return fmt.Errorf("%s; ask the member in control to answer, or send your answer to the agent with aether message %s -", perr.Message, runID)
 }
 
-func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply string, values map[string]any) error {
+func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply string, values map[string]any, always bool) error {
 	r, err := getRun(c, runID)
 	if err != nil {
 		return err
+	}
+	if always && strings.HasPrefix(id, domain.SudoRequestPrefix) {
+		return fmt.Errorf("--always is for an agent's permission request; %s is a sudo request, which is asked every time", id)
 	}
 	// attention.list shows a sudo request only to those who may allow it,
 	// while anyone who can steer may deny it; the server says which.
@@ -199,6 +207,9 @@ func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply s
 	}
 	if values != nil && it.Kind != protocol.AttentionKindQuestion {
 		return fmt.Errorf("--values is for an agent's question; %s is a %s", id, it.Kind)
+	}
+	if always && it.Kind != protocol.AttentionKindPermission {
+		return fmt.Errorf("--always is for an agent's permission request; %s is a %s", id, it.Kind)
 	}
 	key := "cli-answer-" + id
 	switch it.Kind {
@@ -244,16 +255,28 @@ func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply s
 			}
 			return fmt.Errorf("session %s's %s %s has no option %s: %s", r.ID, it.Kind, id, reply, instead)
 		}
+		params := protocol.RunInputRespondParams{RunID: r.ID, RequestID: id, OptionID: picked.ID, Values: values}
+		if always {
+			if picked.Kind != "allow_once" {
+				return fmt.Errorf("--always goes with the allow once option; %s is %s", picked.ID, printable(picked.Label))
+			}
+			params.Always = protocol.AlwaysSession
+		}
 		var res protocol.RunInputRespondResult
-		if err = c.Call(protocol.MethodRunInputRespond, protocol.RunInputRespondParams{RunID: r.ID, RequestID: id,
-			OptionID: picked.ID, Values: values}, &res); err != nil {
+		if err = c.Call(protocol.MethodRunInputRespond, params, &res); err != nil {
 			return controlHeld(r.ID, err)
 		}
 		if res.Status == protocol.RunInputRespondAlreadyAnswered {
 			_, err = fmt.Fprintf(w, "session %s %s %s: already answered\n", r.ID, it.Kind, id)
+			if err == nil && always {
+				_, err = fmt.Fprintf(w, "Always allow was not turned on: it goes with an answer you gave. aether session set %s --permission-prompts allow turns it on\n", r.ID)
+			}
 			return err
 		}
-		_, err = fmt.Fprintf(w, "session %s %s %s: answered %s (%s)\n", r.ID, it.Kind, id, picked.ID, printable(picked.Label))
+		if _, err = fmt.Fprintf(w, "session %s %s %s: answered %s (%s)\n", r.ID, it.Kind, id, picked.ID, printable(picked.Label)); err != nil || !always {
+			return err
+		}
+		_, err = fmt.Fprintf(w, "Cloudfield now answers this session's and its subsessions' permission requests for you; aether session set %s --permission-prompts ask turns it off\n", r.ID)
 		return err
 	}
 	return fmt.Errorf("session %s's %s is not answered with aether answer:\n%s", r.ID, it.Kind, strings.Join(needLines(*it), "\n"))
