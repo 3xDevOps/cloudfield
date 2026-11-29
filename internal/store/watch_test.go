@@ -86,12 +86,13 @@ func TestWatchWritesCompareVersionsAndNoticesRecordOnce(t *testing.T) {
 	}
 }
 
-func TestRunStatusActorIsTheLatestMemberToMoveTheRunThere(t *testing.T) {
+func TestRunStatusActorIsWhoMadeTheLatestChangeOfStatus(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
 	ws := mustCreateWorkspace(t, db)
 	ada, bob := mustCreateMember(t, db), mustCreateTeammate(t, db)
 	run, other := mustCreateRun(t, db, ws.ID, ada.ID, domain.RunMerged), mustCreateRun(t, db, ws.ID, ada.ID, domain.RunMerged)
+	reopened, unnamed := mustCreateRun(t, db, ws.ID, ada.ID, domain.RunMerged), mustCreateRun(t, db, ws.ID, ada.ID, domain.RunMerged)
 	for i, e := range []struct {
 		run         domain.RunID
 		actor, kind string
@@ -101,8 +102,11 @@ func TestRunStatusActorIsTheLatestMemberToMoveTheRunThere(t *testing.T) {
 		{run.ID, string(ada.ID), "run.status", `{"from":"running","to":"merged"}`},
 		{run.ID, string(bob.ID), "run.status", `{"from":"merged","to":"merged"}`},
 		{run.ID, "", "run.status", `{"from":"merged","to":"merged","reason":"closed"}`},
-		{run.ID, string(ada.ID), "run.diff", `{"to":"merged"}`},
+		{run.ID, string(bob.ID), "run.diff", `{"to":"merged"}`},
 		{other.ID, string(ada.ID), "run.status", `{"to":"abandoned"}`},
+		{reopened.ID, string(ada.ID), "run.status", `{"from":"running","to":"merged"}`},
+		{reopened.ID, string(bob.ID), "run.status", `{"from":"merged","to":"running"}`},
+		{unnamed.ID, "", "run.status", `{"from":"running","to":"merged"}`},
 	} {
 		if _, err := db.db.Exec(`INSERT INTO events (seq, id, ts, workspace_id, run_id, actor_id, type, payload) VALUES (?, ?, 1, ?, ?, ?, ?, ?)`,
 			i+1, fmt.Sprintf("evt-%d", i+1), ws.ID, e.run, e.actor, e.kind, e.payload); err != nil {
@@ -110,11 +114,18 @@ func TestRunStatusActorIsTheLatestMemberToMoveTheRunThere(t *testing.T) {
 		}
 	}
 	for _, c := range []struct {
+		run    domain.RunID
 		status domain.RunStatus
 		want   domain.MemberID
-	}{{domain.RunMerged, bob.ID}, {domain.RunRunning, ada.ID}, {domain.RunAbandoned, ""}} {
-		if got, err := db.RunStatusActor(ctx, run.ID, c.status); err != nil || got != c.want {
-			t.Fatalf("RunStatusActor(%s) = %q, %v; want %q", c.status, got, err, c.want)
+	}{
+		{run.ID, domain.RunMerged, ada.ID},
+		{run.ID, domain.RunRunning, ""},
+		{other.ID, domain.RunAbandoned, ada.ID},
+		{reopened.ID, domain.RunMerged, ""},
+		{unnamed.ID, domain.RunMerged, ""},
+	} {
+		if got, err := db.RunStatusActor(ctx, c.run, c.status); err != nil || got != c.want {
+			t.Fatalf("RunStatusActor(%s, %s) = %q, %v; want %q", c.run, c.status, got, err, c.want)
 		}
 	}
 }

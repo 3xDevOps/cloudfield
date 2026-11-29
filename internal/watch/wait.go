@@ -390,18 +390,16 @@ func (s *Service) readWaitRun(ctx context.Context, w *store.RunWait, now time.Ti
 	r.summary = "run " + string(run.ID) + " ended " + outcome
 	if run.Status == domain.RunMerged {
 		r.summary = "run " + string(run.ID) + " was closed as " + outcome
+		var m *domain.Member
 		actor, err := s.store.RunStatusActor(ctx, run.ID, run.Status)
-		if err != nil {
-			return r, err
+		if err == nil && actor != "" {
+			m, err = s.store.GetMember(ctx, actor)
 		}
-		if actor != "" {
-			m, err := s.store.GetMember(ctx, actor)
-			switch {
-			case err == nil:
-				r.summary += " by " + m.DisplayName
-			case !errors.Is(err, store.ErrNotFound):
-				return r, fmt.Errorf("read the member who closed run %s: %w", run.ID, err)
-			}
+		switch {
+		case err == nil && m != nil:
+			r.summary += " by " + quoteUntrusted(m.DisplayName)
+		case err != nil && !errors.Is(err, store.ErrNotFound):
+			slog.Warn("watch: read who closed a run; its wait resolves without the name", "run", run.ID, "error", err)
 		}
 	}
 	r.detail = run.Reason

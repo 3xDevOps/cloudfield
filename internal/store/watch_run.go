@@ -482,18 +482,24 @@ func (d *DB) SetRunWaitDelivery(ctx context.Context, w *RunWait, del WatchDelive
 	return nil
 }
 
-// RunStatusActor is the member on run's latest run.status event to status,
-// or empty when no such event names one.
+// RunStatusActor is the member on run's latest run.status event that
+// changed its status, when that change was to status; empty otherwise. A
+// relabel, such as a retained container's cleanup, keeps the status and is
+// not that change, and an earlier stay in status is not this one.
 func (d *DB) RunStatusActor(ctx context.Context, run domain.RunID, status domain.RunStatus) (domain.MemberID, error) {
 	var actor domain.MemberID
-	err := d.db.QueryRowContext(ctx, `SELECT actor_id FROM events INDEXED BY idx_events_run_type
-		WHERE run_id = ? AND type = 'run.status' AND json_extract(payload, '$.to') = ? AND actor_id <> ''
-		ORDER BY seq DESC LIMIT 1`, run, status).Scan(&actor)
+	var to domain.RunStatus
+	err := d.db.QueryRowContext(ctx, `SELECT actor_id, json_extract(payload, '$.to') FROM events INDEXED BY idx_events_run_type
+		WHERE run_id = ? AND type = 'run.status' AND json_extract(payload, '$.from') IS NOT json_extract(payload, '$.to')
+		ORDER BY seq DESC LIMIT 1`, run).Scan(&actor, &to)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
 	if err != nil {
 		return "", fmt.Errorf("store: read who moved session %s to %s: %w", run, status, err)
+	}
+	if to != status {
+		return "", nil
 	}
 	return actor, nil
 }
