@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -332,6 +333,30 @@ func TestADisconnectedSessionsMailIsOwedFromItsReturn(t *testing.T) {
 			drained = true
 		}
 	}
+	if row := e.wantQuiet(t, "back again"); row.Activity == domain.ActivityDisconnected {
+		t.Fatalf("back again: got %s %q, want it returned", row.Activity, row.Reason)
+	}
+}
+
+// A session saved to disk while idle is woken for its mail. When that wake
+// is refused, for want of memory for example, no turn starts and the mail
+// stays unread: the session is stalled like any other, asleep or not.
+func TestASleepingSessionWhoseWakeWasRefusedNeedsYou(t *testing.T) {
+	t.Parallel()
+	e := newOwedEnv(t, nil)
+	e.park(t)
+	e.parkedFor(time.Hour, 2*time.Hour)
+	e.sched.mu.Lock()
+	entry := e.sched.runs[e.run.ID]
+	entry.paused, entry.asleepSince = true, time.Now().UTC().Add(-50*time.Minute)
+	e.sched.mu.Unlock()
+	e.wantQuiet(t, "asleep with no mail")
+	late := e.mail(t, e.peer.ID, "", "to a sleeping session", 20*time.Minute)
+	e.sched.mu.Lock()
+	entry.wakeErr = errors.New("scheduler: wake the session: the server has 2 GiB free and the session needs 12 GiB")
+	e.sched.mu.Unlock()
+	e.wantStalled(t, "asleep, its wake refused",
+		waitBrokenReasonPrefix+"mail from another session arrived at "+clock(late)+" and started no turn")
 }
 
 // A wake is owed ten minutes after the latest of the mail's arrival, the
