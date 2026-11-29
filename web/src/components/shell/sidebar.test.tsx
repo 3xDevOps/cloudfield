@@ -775,23 +775,23 @@ describe('update notice and footer', () => {
     const behind = serverUpdateStatus({ update_available: true, prompt: 'v1.3.0' })
     useStore.setState({ info: { ...serverInfo, member: bob }, serverUpdate: behind })
     const member = render(<AppShell />)
-    expect(nav().queryByText(/is available/)).toBeNull()
+    expect(nav().queryByText(/available/)).toBeNull()
     member.unmount()
 
     useStore.setState({ info: serverInfo, serverUpdate: behind })
     const admin = render(<AppShell />)
-    expect(nav().getByText('Server 1.3.0 is available')).toBeDefined()
+    expect(nav().getByTitle('Server 1.3.0 is available').textContent).toBe('Server update available· Update')
     admin.unmount()
 
     useStore.setState({ serverUpdate: { ...behind, prompt: undefined } })
     const declined = render(<AppShell />)
-    expect(nav().queryByText(/is available/)).toBeNull()
+    expect(nav().queryByText(/available/)).toBeNull()
     declined.unmount()
 
     // Only an off server prompts; one that updates itself schedules what it takes.
     useStore.setState({ serverUpdate: { ...behind, auto_update: 'idle', prompt: undefined } })
     const idle = render(<AppShell />)
-    expect(nav().queryByText(/is available/)).toBeNull()
+    expect(nav().queryByText(/available/)).toBeNull()
     idle.unmount()
 
     useStore.setState({ serverUpdate: { ...behind, auto_update_note: 'off' } })
@@ -815,15 +815,15 @@ describe('update notice and footer', () => {
     const read = vi.fn(() => new Promise<ServerUpdateStatus>((resolve) => { answer = resolve }))
     useStore.setState({ info: serverInfo, serverUpdate: current })
     render(<AppShell />)
-    expect(nav().queryByText(/is available/)).toBeNull()
+    expect(nav().queryByText(/available/)).toBeNull()
     const event = { id: 'ev-1', seq: 0, run_id: '', workspace_id: workspace.id, type: 'server.update', actor_id: 'server', time: '2026-11-29T10:00:00Z', payload: { phase: 'available', version: 'v1.3.0', rule: 'off' } } as Event
     await act(async () => {
       await applyEvent(useStore, event, fakeApi({ serverUpdateStatus: read }))
     })
     expect(read).toHaveBeenCalled()
-    expect(nav().getByText('Server 1.3.0 is available')).toBeDefined()
+    expect(nav().getByTitle('Server 1.3.0 is available')).toBeDefined()
     await act(async () => answer(serverUpdateStatus({ update_available: true, latest: 'v1.3.0', prompt: 'v1.3.0' })))
-    expect(nav().getByText('Server 1.3.0 is available')).toBeDefined()
+    expect(nav().getByTitle('Server 1.3.0 is available')).toBeDefined()
   })
 
   it('leaves a packaged CLI to its app, with no row', () => {

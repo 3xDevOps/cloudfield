@@ -226,7 +226,7 @@ export function useUpdateNotice(includeDismissed = false): UpdateNoticeLine | nu
   }
   // Only who can update the server is prompted to.
   if (superAdmin && prompted && server.state === 'available' && dismissed.server !== server.latest) {
-    return { text: `Server ${bareVersion(server.latest)} is available`, action: true }
+    return { text: 'Server update available', action: true, title: `Server ${bareVersion(server.latest)} is available` }
   }
   // A packaged CLI's notice is its app's own, outside the dashboard.
   if (serves && !update?.cli.packaged && client.state === 'failed') {

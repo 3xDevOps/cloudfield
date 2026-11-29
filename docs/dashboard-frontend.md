@@ -8755,7 +8755,8 @@ that runs a newer release than a client refuses that client
   3. for super admins, *Auto-updates are now off*, linked by **Choose**, on
      a server that updated itself before the setting existed, until one
      chooses;
-  4. for super admins, *Server X is available*. This is the prompt of a
+  4. for super admins, *Server update available*, with *Server X is
+     available* as its tooltip. This is the prompt of a
      server whose automatic updates are off: one line per release
      (`status.prompt`), on every page, until that release is applied,
      declined or replaced by a newer one, or the super admin dismisses it
