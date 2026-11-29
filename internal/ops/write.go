@@ -562,9 +562,9 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 	} else {
 		// A call the tool has already answered for must not start a
 		// delivery its caller no longer expects.
-		if err := ctx.Err(); err != nil {
+		if gone := ctx.Err(); gone != nil {
 			done(false, false)
-			return "", nil, retryable(err, params.IdempotencyKey)
+			return "", nil, retryable(gone, params.IdempotencyKey)
 		}
 		d, started := deliver(ctx, c.act, deliveryID(info.Member.ID, in.RunID, params.IdempotencyKey), params, ended)
 		if !started {
@@ -581,9 +581,11 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 		case <-d.done:
 			res, err = d.res, d.err
 		case <-ctx.Done():
-			return acceptedMessage(l, in.RunID, params.IdempotencyKey)
+			summary, out := acceptedMessage(l, in.RunID, params.IdempotencyKey)
+			return summary, out, nil
 		case <-wait.C:
-			return acceptedMessage(l, in.RunID, params.IdempotencyKey)
+			summary, out := acceptedMessage(l, in.RunID, params.IdempotencyKey)
+			return summary, out, nil
 		}
 	}
 	m := res.Message
@@ -659,10 +661,10 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 
 // acceptedMessage answers a message whose delivery the tool no longer waits
 // for: it goes on, at most once, and the read by key says what became of it.
-func acceptedMessage(l links, runID, key string) (string, any, error) {
+func acceptedMessage(l links, runID, key string) (string, any) {
 	next := "aether_get_session with run_id and idempotency_key"
 	return fmt.Sprintf("Message to session %s is accepted and still being delivered; the session may be waking. It is delivered at most once. %s %s says what became of it; do not send it again.", runID, next, key),
-		map[string]any{"run_id": runID, "state": "accepted", "write": writePending, "idempotency_key": key, "url": l.run(runID), "next": next}, nil
+		map[string]any{"run_id": runID, "state": "accepted", "write": writePending, "idempotency_key": key, "url": l.run(runID), "next": next}
 }
 
 func pendingItem(ctx context.Context, read Call, runID, id string) (protocol.AttentionItem, error) {

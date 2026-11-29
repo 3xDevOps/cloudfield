@@ -129,19 +129,19 @@ func deliveryID(member, run, key string) string { return member + "\x00" + run +
 func deliver(ctx context.Context, act Call, id string, params protocol.RunInjectParams, ended func(protocol.RunRoomPostResult, error)) (d *delivery, started bool) {
 	deliveries.Lock()
 	defer deliveries.Unlock()
-	if d := deliveries.m[id]; d != nil {
+	if running := deliveries.m[id]; running != nil {
 		select {
-		case <-d.done:
+		case <-running.done:
 		default:
-			return d, false
+			return running, false
 		}
 	}
 	d = &delivery{done: make(chan struct{})}
 	deliveries.m[id] = d
 	go func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deliveryBound)
+		detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), deliveryBound)
 		defer cancel()
-		d.err = act(ctx, protocol.MethodRunInject, params, &d.res)
+		d.err = act(detached, protocol.MethodRunInject, params, &d.res)
 		ended(d.res, d.err)
 		close(d.done)
 		forget := func() {
