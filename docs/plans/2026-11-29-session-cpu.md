@@ -145,7 +145,7 @@ over wall time; "disk wait" is what the guest records as waiting for I/O.
 
 | Check, on one vCPU | Wall | Busy | Disk wait | Runs |
 | --- | --- | --- | --- | --- |
-| `go build ./...`, cold cache | 151 s, 185 s | 84%, 70% | 1%, 8% | 2 |
+| `go build ./...`, cold cache | 151 s, 185 s, 134 s | 84%, 70%, 89% | 1%, 8%, 1% | 3 |
 | `go test -run '^$' ./...` (compile the test binaries) | 182 s | 85% | 1% | 1 valid of 2 |
 | The same with `-race` | 443 s, 421 s | 68%, 70% | 1%, 1% | 2 |
 | `go test ./...`, one package at a time (the default at one CPU) | 1065 s, 869 s, 1144 s | 18%, 19%, 19% | 40%, 25%, 40% | 3 |
@@ -156,7 +156,8 @@ over wall time; "disk wait" is what the guest records as waiting for I/O.
 | `go test -race ./internal/scheduler` | 475 s | 36% | 40% | 1 valid of 2 |
 | `tsc --noEmit` in `web/` | 27 s, 27 s | 87%, 88% | 4%, 1% | 2 cold |
 | `bun run test` in `web/` (vitest) | 954 s, 1056 s | 94%, 91% | 0%, 0% | 2 |
-| `make lint` | «L» | | | |
+| `bun run build` in `web/` | 50 s | 91% | 3% | 1 |
+| `make lint`, Go build cache warm | 450 s | 80% | 3% | 1 |
 
 The second point, GitHub's four-vCPU runners with a restored build cache
 (E2, E8): unit tests 341 s without the race detector and a median 555 s
@@ -332,9 +333,10 @@ the two threads of one core
 `core_scheduling=vm`; Cloudfield passes no other value, `engine.go:569`).
 If that is in effect, many one-vCPU VMs can use about half the threads,
 and the time a vCPU sits beside a forced-idle sibling reaches the guest as
-steal. That would fit the steal measured at half load (12 s of steal
-against 22 s busy, `duty-50-*`); it is an inference, to be read on the
-host.
+steal. That would fit the steal measured at half load, where no quota can
+be the cause (12 s of steal against 22 s busy in the morning, 5 s
+against 28 s at night, `duty-50-*`); it is an inference, to be read on
+the host.
 
 **Changing vCPUs on a running VM is possible and nobody relies on it.**
 Cloud Hypervisor can add vCPUs up to a `max` fixed at boot; the guest
@@ -419,7 +421,11 @@ What more vCPUs do to memory:
   the fall in the guest's free memory, sampled every 10 s
   (`M/windows.md`): Go unit tests one package at a time 710 MiB, eight at
   a time 900 MiB; the dashboard type check 1.3 GiB in one process; the
-  dashboard's unit tests, two workers, 2.1 and 2.5 GiB.«M» With more
+  dashboard's unit tests, two workers, 2.1 and 2.5 GiB; lint 1.6 GiB;
+  the Go tests under the race detector, four packages at a time,
+  2.8 GiB. Building everything from an empty cache took 644 MiB with one
+  compile step at a time and 826 MiB with eight (`coldbuild-*-retake`),
+  so compiling in parallel costs little; tests in parallel cost more. With more
   vCPUs the Go compiler runs that many compile steps at once. The
   guest's memory limit does not change, so the worst case per session is
   the same 8 GiB; what rises is how often several sessions peak together.
@@ -690,8 +696,8 @@ wanting more at once while the machine has room.
   threads and memory, whether simultaneous multithreading and core
   scheduling are in effect, how many sessions are awake, and its CPU and
   disk pressure.
-- Whether the steal measured (7 to 18% under a one-thread spin, 21% of
-  wall time at half load) is other sessions, core scheduling, or the
+- Whether the steal measured (7 to 18% under a one-thread spin, 9 to 21%
+  of wall time at half load) is other sessions, core scheduling, or the
   session's own quota.
 - Whether the "disk wait" of the Go tests is the disk or the
   hypervisor's I/O threads waiting for CPU.

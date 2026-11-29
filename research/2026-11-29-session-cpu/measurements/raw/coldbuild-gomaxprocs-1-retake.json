@@ -1,0 +1,42 @@
+{
+ "label": "coldbuild-gomaxprocs-1-retake",
+ "started_utc": "2026-11-29T23:31:48Z",
+ "command": [
+  "go",
+  "build",
+  "./..."
+ ],
+ "exit": 0,
+ "nproc": 1,
+ "env": {
+  "GOMAXPROCS": "1",
+  "GOCACHE": "/tmp/gocache-cold-1"
+ },
+ "wall_s": 133.7,
+ "user_s": 110.3,
+ "sys_s": 10.2,
+ "cpu_over_wall": 0.9,
+ "max_rss_mib": 854,
+ "machine_stat_delta_s": {
+  "user": 105.37,
+  "nice": 0.0,
+  "system": 13.55,
+  "idle": 0.45,
+  "iowait": 1.58,
+  "irq": 0.0,
+  "softirq": 0.01,
+  "steal": 12.98
+ },
+ "psi_cpu_delta_s": {
+  "some": 21.16,
+  "full": 0.0
+ },
+ "psi_io_delta_s": {
+  "some": 3.33,
+  "full": 1.63
+ },
+ "psi_memory_delta_s": {
+  "some": 0.27,
+  "full": 0.16
+ }
+}
