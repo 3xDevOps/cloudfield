@@ -546,11 +546,13 @@ session: `message.state` is the stored one, `sent`, `queued`, `not_sent` with
 the reason under `untrusted.failure`, `denied` when the member in control
 declined it, `cancelled`, or `uncertain`; or it is `none` when no message of
 yours with that key is stored, in which case sending it again with the key is
-safe. A `sent` message with `agent_delivery: "queued"` is held by the agent
-behind the turn it is running and not read yet. An `uncertain` message cannot
-be settled from what the server stores, which records a prompt before the
-agent accepts it: the answer says so, and `aether_session_history` with
-`view: "messages"` shows whether the agent acted on it. The server looks the
+safe for you, to that session. A `sent` message with `agent_delivery: "queued"`
+is handed over and queued for the agent, which has not taken it yet. `message.write` is `done`,
+`pending` for a queued message, `failed` for one stored and not delivered, or
+`unknown`. An `uncertain` message cannot be settled from what the server
+stores, which records a prompt before the agent accepts it: the answer says
+so, and that sending it again could deliver it twice. A key you used for a
+reply or a comment in that session answers `none` with its `kind`. The server looks the
 key up under you alone, so another member's key answers `none`, like a key
 nobody used.
 

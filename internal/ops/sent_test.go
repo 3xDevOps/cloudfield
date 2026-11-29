@@ -22,6 +22,7 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 		"refused":   {State: protocol.RoomMessageNotSent, Failure: &protocol.RoomMessageFailure{Code: "session_protected", Message: injection}},
 		"uncertain": {State: protocol.RoomMessageUncertain},
 		"denied":    {State: protocol.RoomMessageDenied},
+		"a-reply":   {State: protocol.RoomMessageSent, Kind: protocol.RoomMessageReply},
 		"held":      {State: protocol.RoomMessageSent, AgentDelivery: "queued"},
 	}
 	f.answers[protocol.MethodRunRoomList] = func(raw json.RawMessage) (any, error) {
@@ -31,10 +32,13 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 		}
 		m, ok := kept[p.IdempotencyKey]
 		if !ok || p.RunID != "run-1" || p.WorkspaceID != "ws-1" {
-			return protocol.RoomMessageListResult{Messages: []protocol.RoomMessage{}}, nil
+			return protocol.RoomMessageListResult{Messages: []protocol.RoomMessage{}, ByKey: true}, nil
 		}
 		m.ActorID, m.IdempotencyKey, m.CreatedAt = "mem-me", p.IdempotencyKey, "2026-11-29T10:00:00Z"
-		return protocol.RoomMessageListResult{Messages: []protocol.RoomMessage{m}}, nil
+		if m.Kind == "" {
+			m.Kind = protocol.RoomMessageSteerRequest
+		}
+		return protocol.RoomMessageListResult{Messages: []protocol.RoomMessage{m}, ByKey: true}, nil
 	}
 	status := func(key string) (string, map[string]any, map[string]any) {
 		t.Helper()
@@ -64,11 +68,14 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 		strings.Contains(text, injection) || strings.Contains(trusted(t, out), injection) {
 		t.Fatalf("a refused message = %q %v", text, out)
 	}
-	if text, _, m := status("denied"); m["state"] != "denied" || !strings.Contains(text, "declined it") || !strings.Contains(text, "A new idempotency_key") {
+	if text, _, m := status("denied"); m["state"] != "denied" || m["write"] != writeFailed || !strings.Contains(text, "declined it") || !strings.Contains(text, "Ask the user") {
 		t.Fatalf("a denied message = %q %v", text, m)
 	}
-	if text, _, m := status("held"); m["state"] != "sent" || m["agent_delivery"] != "queued" || !strings.Contains(text, "has not read it yet") {
+	if text, _, m := status("held"); m["state"] != "sent" || m["agent_delivery"] != "queued" || !strings.Contains(text, "has not taken it yet") {
 		t.Fatalf("a message the agent holds behind its turn = %q %v", text, m)
+	}
+	if text, _, m := status("a-reply"); m["state"] != noMessage || m["kind"] != "reply" || !strings.Contains(text, "not to a message to its agent") {
+		t.Fatalf("a key used for a reply = %q %v", text, m)
 	}
 	if text, _, m := status("never-used"); m["state"] != noMessage || !strings.Contains(text, "No message of yours") || !strings.Contains(text, "is safe") {
 		t.Fatalf("a key with no message = %q %v", text, m)
@@ -77,14 +84,17 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 	// Uncertain cannot be settled from what the server stores: the answer
 	// says so and names the read that shows whether the agent acted.
 	if text, _, m := status("uncertain"); m["state"] != "uncertain" || m["write"] != writeUnknown || !strings.Contains(text, "is not known") ||
-		!strings.Contains(text, "aether_session_history with view messages") {
+		!strings.Contains(text, "could deliver it twice") {
 		t.Fatalf("an uncertain message = %q %v", text, m)
 	}
 
-	// A server from before the lookup answers with the room's page.
-	f.answers[protocol.MethodRunRoomList] = returns(protocol.RoomMessageListResult{Messages: []protocol.RoomMessage{{ActorID: "mem-ada", IdempotencyKey: "other", State: protocol.RoomMessageSent}}})
-	if text, _, failed := try(t, cs, "aether_get_session", map[string]any{"run_id": "run-1", "idempotency_key": "sent"}); !failed || strings.Contains(text, "is sent") {
-		t.Fatalf("a server that ignores the key = %q, want a refusal, never another member's message", text)
+	// A server from before the lookup answers with the room's page, which
+	// can be empty: neither is taken for an answer about the key.
+	for _, page := range [][]protocol.RoomMessage{{{ActorID: "mem-ada", IdempotencyKey: "other", State: protocol.RoomMessageSent}}, {}} {
+		f.answers[protocol.MethodRunRoomList] = returns(protocol.RoomMessageListResult{Messages: page})
+		if text, _, failed := try(t, cs, "aether_get_session", map[string]any{"run_id": "run-1", "idempotency_key": "sent"}); !failed || !strings.Contains(text, "cannot look a message up") {
+			t.Fatalf("a server that ignores the key, answering %d messages = %q, want a refusal", len(page), text)
+		}
 	}
 }
 

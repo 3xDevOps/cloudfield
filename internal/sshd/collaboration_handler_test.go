@@ -498,7 +498,7 @@ func TestRoomListByIdempotencyKeyFindsOnlyTheCallersMessage(t *testing.T) {
 		return res, err
 	}
 	got, err := lookup(e.member.ID, e.run.ID, "key-1")
-	if err != nil || len(got.Messages) != 1 || got.Messages[0].ID != mine.ID || got.Messages[0].ActorID != string(e.member.ID) || got.Messages[0].State != protocol.RoomMessageQueued {
+	if err != nil || !got.ByKey || len(got.Messages) != 1 || got.Messages[0].ID != mine.ID || got.Messages[0].ActorID != string(e.member.ID) || got.Messages[0].State != protocol.RoomMessageQueued {
 		t.Fatalf("the sender's lookup = %+v, %v, want their message", got, err)
 	}
 	theirs, err := lookup(vera.ID, e.run.ID, "key-1")
@@ -516,5 +516,47 @@ func TestRoomListByIdempotencyKeyFindsOnlyTheCallersMessage(t *testing.T) {
 	}
 	if _, err := lookup(e.member.ID, "run-nope", "key-1"); err == nil {
 		t.Fatal("a lookup in a session that does not exist succeeded")
+	}
+	// The same key in another session of the caller's is another message.
+	other := createRunWithStatus(t, e, domain.RunRunning)
+	if got, err := lookup(e.member.ID, other.ID, "key-1"); err != nil || len(got.Messages) != 0 {
+		t.Fatalf("the key in another session = %+v, %v, want none", got, err)
+	}
+}
+
+// A member who lost access to the workspace can no longer read what became
+// of a message they sent a session in it: the lookup is refused like one in
+// a session that does not exist.
+func TestRoomListByIdempotencyKeyNeedsViewOfTheSession(t *testing.T) {
+	e := newAccessEnv(t, nil)
+	e.srv.cfg.Services.Rooms = &handlerRoomService{}
+	ctx := context.Background()
+	if err := e.db.GrantWorkspace(ctx, e.wsA.ID, e.u.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	run := &domain.Run{WorkspaceID: e.wsA.ID, MemberID: e.u.ID, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/run-t"}
+	if err := e.db.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	mine := handlerRoomMessage("room-u", e.wsA.ID, run.ID, e.u.ID)
+	mine.IdempotencyKey = "key-u"
+	if err := e.db.CreateRoomMessage(ctx, mine); err != nil {
+		t.Fatal(err)
+	}
+	params := protocol.RunRoomListParams{WorkspaceID: string(e.wsA.ID), RunID: string(run.ID), IdempotencyKey: "key-u"}
+	var res protocol.RoomMessageListResult
+	if err := handlerCallJSON(t, e.testEnv, e.u.ID, protocol.MethodRunRoomList, params, &res); err != nil || len(res.Messages) != 1 {
+		t.Fatalf("the sender's lookup while they have access = %+v, %v", res, err)
+	}
+	if err := handlerCallJSON(t, e.testEnv, e.v.ID, protocol.MethodRunRoomList, params, nil); err == nil {
+		t.Fatal("a member never granted the workspace looked a key up in its session")
+	}
+	if err := e.db.RevokeWorkspaceGrant(ctx, e.wsA.ID, e.u.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	err := handlerCallJSON(t, e.testEnv, e.u.ID, protocol.MethodRunRoomList, params, nil)
+	missing := handlerCallJSON(t, e.testEnv, e.u.ID, protocol.MethodRunRoomList, protocol.RunRoomListParams{WorkspaceID: string(e.wsA.ID), RunID: "run-nope", IdempotencyKey: "key-u"}, nil)
+	if err == nil || missing == nil || err.Error() != strings.ReplaceAll(missing.Error(), "run-nope", string(run.ID)) {
+		t.Fatalf("after access was revoked the lookup answered %v; of a session that does not exist %v; want the same refusal", err, missing)
 	}
 }

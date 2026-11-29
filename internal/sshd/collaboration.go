@@ -193,7 +193,7 @@ func (s *Server) runRoomList(ctx context.Context, member domain.MemberID, raw js
 		}
 		msg, err := lookup.GetRoomMessageByIdempotency(ctx, member, domain.RunID(p.RunID), p.IdempotencyKey)
 		if errors.Is(err, store.ErrNotFound) {
-			return protocol.RoomMessageListResult{Messages: []protocol.RoomMessage{}}, nil
+			return protocol.RoomMessageListResult{Messages: []protocol.RoomMessage{}, ByKey: true}, nil
 		}
 		if err != nil {
 			return nil, rpcError(err)
@@ -203,7 +203,7 @@ func (s *Server) runRoomList(ctx context.Context, member domain.MemberID, raw js
 			// with what remains of it.
 			msg.Body, msg.Attachments = "", nil
 		}
-		return protocol.RoomMessageListResult{Messages: []protocol.RoomMessage{protocol.RoomMessageFromStore(msg)}}, nil
+		return protocol.RoomMessageListResult{Messages: []protocol.RoomMessage{protocol.RoomMessageFromStore(msg)}, ByKey: true}, nil
 	}
 	page, err := rooms.List(ctx, domain.WorkspaceID(p.WorkspaceID), domain.RunID(p.RunID), p.Before, p.Limit)
 	if err != nil {
