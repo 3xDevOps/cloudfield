@@ -900,6 +900,9 @@ func readRequest(ctx context.Context, c calls, in readRequestInput) (string, any
 	to := min(from+requestPart, len(text))
 	out := map[string]any{"run_id": in.RunID, "answer_id": in.AnswerID, "digest": requestDigest(in.RunID, in.AnswerID, text, to),
 		"last": to == len(text), "untrusted": map[string]any{"text": string(text[from:to])}}
+	if len(text) <= maxText {
+		return fmt.Sprintf("All of session %s's request. aether_decide_approval takes its text as action.", in.RunID), out, nil
+	}
 	if to == len(text) {
 		return fmt.Sprintf("The end of session %s's request. Show the user all of it; aether_decide_approval takes this digest.", in.RunID), out, nil
 	}
@@ -949,6 +952,9 @@ func decideApproval(ctx context.Context, c calls, in decideInput) (string, any, 
 			if !allow {
 				return "", nil, invalid("always goes with allow")
 			}
+			if strings.HasPrefix(in.AnswerID, domain.SudoRequestPrefix) {
+				return "", nil, invalid("always does not apply to a sudo request, which is asked every time")
+			}
 			params.Always = protocol.AlwaysSession
 		}
 		var res protocol.RunInputRespondResult
@@ -960,7 +966,7 @@ func decideApproval(ctx context.Context, c calls, in decideInput) (string, any, 
 			said += " Cloudfield now allows this session's and its subsessions' later permission requests without asking; the user turns that off in the session's Details in the dashboard."
 		}
 		return said, map[string]any{"run_id": in.RunID, "option": want, "status": res.Status, "always": params.Always != "" && res.Status == protocol.RunInputRespondAnswered,
-			"url": l.run(in.RunID), "untrusted": map[string]any{"action": in.Action}}, nil
+			"url": l.run(in.RunID), "untrusted": map[string]any{"action": clip(it.Request.Title, maxText)}}, nil
 	}
 	return "", nil, invalid("this item is a %s, which is answered with %s", it.Kind, answerWith(it))
 }

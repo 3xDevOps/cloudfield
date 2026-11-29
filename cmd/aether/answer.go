@@ -82,6 +82,10 @@ func answerOptions(it protocol.AttentionItem) []protocol.AttentionOption {
 	return once
 }
 
+// alwaysKinds are the ACP tool kinds the server answers with always; it
+// refuses a plan or other mode change, and a kind it does not know.
+var alwaysKinds = map[string]bool{"read": true, "edit": true, "delete": true, "move": true, "search": true, "execute": true, "think": true, "fetch": true, "other": true}
+
 // needLines is the CLI's form of the MCP connector's answer_with.
 func needLines(it protocol.AttentionItem) []string {
 	run, id := it.RunID, answerID(it)
@@ -114,7 +118,7 @@ func needLines(it protocol.AttentionItem) []string {
 			for _, o := range options {
 				add("aether answer %s %s %s    # %s", run, quoted, shellquote.Quote(printable(o.ID)), printable(o.Label))
 				// Only a server with Always allow says what kind of tool a request is for.
-				if o.Kind == "allow_once" && it.Kind == protocol.AttentionKindPermission && it.Request.ToolKind != "" && it.Request.ToolKind != "switch_mode" {
+				if o.Kind == "allow_once" && it.Kind == protocol.AttentionKindPermission && alwaysKinds[it.Request.ToolKind] {
 					add("aether answer %s %s %s --always    # %s, and every later permission request of this session", run, quoted, shellquote.Quote(printable(o.ID)), printable(o.Label))
 				}
 			}
