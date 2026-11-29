@@ -292,36 +292,8 @@ func (s *Server) workspaceOwnerSet(ctx context.Context, member domain.MemberID, 
 	case owner.ID == w.OwnerID:
 		return s.workspaceAccess(ctx, ws)
 	}
-	var previous domain.MemberID
-	set := false
-	apply := func() error {
-		if set {
-			return nil
-		}
-		var serr error
-		if previous, serr = s.cfg.Store.SetWorkspaceOwner(ctx, ws, owner.ID, member); serr != nil {
-			return serr
-		}
-		set = true
-		return nil
-	}
-	// The previous owner may lose the right to steer the workspace's
-	// sessions: as a revocation, the change waits for what each admitted.
-	if s.cfg.Control != nil {
-		active, lerr := s.cfg.Store.ListActiveRuns(ctx)
-		if lerr != nil {
-			return nil, rpcError(lerr)
-		}
-		for _, r := range active {
-			if _, extra := r.ExtraRepo(ws); r.WorkspaceID != ws && !extra {
-				continue
-			}
-			if _, aerr := s.cfg.Control.AdmitRevoke(string(r.ID), control.RevocationPermission, apply); aerr != nil {
-				return nil, rpcError(aerr)
-			}
-		}
-	}
-	if err := apply(); err != nil {
+	previous, err := s.cfg.Store.SetWorkspaceOwner(ctx, ws, owner.ID, member)
+	if err != nil {
 		return nil, rpcError(err)
 	}
 	noteChange(ctx)
