@@ -35,9 +35,11 @@ type MergeQueue struct {
 
 const lastQueueEventQuery = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
+    defaultBranchRef { name }
     pullRequest(number: $number) {
-      state isDraft isInMergeQueue mergeable mergeStateStatus reviewDecision headRefOid
+      state isDraft isInMergeQueue mergeable mergeStateStatus reviewDecision headRefOid baseRefName
       autoMergeRequest { enabledAt }
+      reviewRequests { totalCount }
       timelineItems(itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT], last: 1) {
         nodes { __typename ... on RemovedFromMergeQueueEvent { createdAt reason } }
       }
@@ -72,6 +74,9 @@ func (s *Service) mergeQueueState(ctx context.Context, token, repo string, numbe
 	var answer struct {
 		Data struct {
 			Repository *struct {
+				DefaultBranchRef *struct {
+					Name string `json:"name"`
+				} `json:"defaultBranchRef"`
 				PullRequest *struct {
 					State            string `json:"state"`
 					IsDraft          bool   `json:"isDraft"`
@@ -80,6 +85,10 @@ func (s *Service) mergeQueueState(ctx context.Context, token, repo string, numbe
 					MergeStateStatus string `json:"mergeStateStatus"`
 					ReviewDecision   string `json:"reviewDecision"`
 					HeadRefOid       string `json:"headRefOid"`
+					BaseRefName      string `json:"baseRefName"`
+					ReviewRequests   struct {
+						TotalCount int `json:"totalCount"`
+					} `json:"reviewRequests"`
 					AutoMergeRequest *struct {
 						EnabledAt time.Time `json:"enabledAt"`
 					} `json:"autoMergeRequest"`
@@ -119,7 +128,11 @@ func (s *Service) mergeQueueState(ctx context.Context, token, repo string, numbe
 	// computing (UNKNOWN) is never read as yes.
 	// What already says no is an answer, whatever GitHub is still computing.
 	// A status GitHub has computed and that is not CLEAN is one of them.
-	eligible := pr.State == "OPEN" && !pr.IsDraft && pr.AutoMergeRequest == nil &&
+	// A review somebody asked for is waited on though no rule requires it,
+	// and a pull request into another one's branch is merged by retargeting
+	// it once that one has merged.
+	stacked := answer.Data.Repository.DefaultBranchRef != nil && pr.BaseRefName != answer.Data.Repository.DefaultBranchRef.Name
+	eligible := pr.State == "OPEN" && !pr.IsDraft && pr.AutoMergeRequest == nil && pr.ReviewRequests.TotalCount == 0 && !stacked &&
 		pr.ReviewDecision != "REVIEW_REQUIRED" && pr.ReviewDecision != "CHANGES_REQUESTED" &&
 		(pr.Mergeable == "MERGEABLE" || pr.Mergeable == "UNKNOWN") && (pr.MergeStateStatus == "CLEAN" || pr.MergeStateStatus == "UNKNOWN")
 	state := &MergeQueue{

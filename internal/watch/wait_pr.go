@@ -101,9 +101,9 @@ func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.
 				last.ReadySince = ""
 			}
 			kept := last.ReadySince
-			// A suite GitHub Actions left queued with no run is no pending
-			// check to GitHub, which said it can merge beside it.
-			if snap.Draft || checks.WithoutSuites(true).Pending > 0 || checks.Failed > 0 || checks.Cancelled > 0 || len(checks.Missing) > 0 {
+			// A suite still waiting is no pending check to GitHub, which said
+			// it can merge beside it.
+			if snap.Draft || checks.WithoutSuites(false).Pending > 0 || checks.Failed > 0 || checks.Cancelled > 0 {
 				kept = ""
 			}
 			// A draft it was a moment ago starts the wait for a queue over,

@@ -79,16 +79,22 @@ func TestMergeQueueRemoval(t *testing.T) {
 // of it must say yes, and one it has not finished computing says nothing.
 func TestMergeQueueStateSaysWhetherThePullRequestCanMerge(t *testing.T) {
 	pull := func(state string, draft, queued bool, mergeable, status, review string) string {
-		fields := map[string]any{"state": state, "isDraft": draft, "isInMergeQueue": queued, "mergeable": mergeable, "mergeStateStatus": status, "headRefOid": "1111111",
+		repository := map[string]any{"defaultBranchRef": map[string]any{"name": "main"}}
+		fields := map[string]any{"baseRefName": "main", "reviewRequests": map[string]any{"totalCount": 0}, "state": state, "isDraft": draft, "isInMergeQueue": queued, "mergeable": mergeable, "mergeStateStatus": status, "headRefOid": "1111111",
 			"reviewDecision": nil, "autoMergeRequest": nil, "timelineItems": map[string]any{"nodes": []any{}}}
 		switch review {
 		case "":
+		case "review asked for":
+			fields["reviewRequests"] = map[string]any{"totalCount": 1}
+		case "stacked":
+			fields["baseRefName"] = "feature"
 		case "auto-merge":
 			fields["autoMergeRequest"] = map[string]any{"enabledAt": "2026-11-29T03:00:00Z"}
 		default:
 			fields["reviewDecision"] = review
 		}
-		body, err := json.Marshal(map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": fields}}})
+		repository["pullRequest"] = fields
+		body, err := json.Marshal(map[string]any{"data": map[string]any{"repository": repository}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -105,6 +111,8 @@ func TestMergeQueueStateSaysWhetherThePullRequestCanMerge(t *testing.T) {
 		{"draft", pull("OPEN", true, false, "MERGEABLE", "CLEAN", ""), false, false},
 		{"review required", pull("OPEN", false, false, "MERGEABLE", "CLEAN", "REVIEW_REQUIRED"), false, false},
 		{"changes requested", pull("OPEN", false, false, "MERGEABLE", "CLEAN", "CHANGES_REQUESTED"), false, false},
+		{"a review asked for that no rule requires", pull("OPEN", false, false, "MERGEABLE", "CLEAN", "review asked for"), false, false},
+		{"into another pull request's branch", pull("OPEN", false, false, "MERGEABLE", "CLEAN", "stacked"), false, false},
 		{"set to merge by itself", pull("OPEN", false, false, "MERGEABLE", "CLEAN", "auto-merge"), false, false},
 		{"conflict, status clean", pull("OPEN", false, false, "CONFLICTING", "CLEAN", ""), false, false},
 		{"checks failing or pending", pull("OPEN", false, false, "MERGEABLE", "BLOCKED", ""), false, false},
@@ -136,7 +144,7 @@ func TestMergeQueueStateSaysWhetherThePullRequestCanMerge(t *testing.T) {
 				got.Computing != (tc.name == "not computed yet" || tc.name == "mergeable, status not computed") {
 				t.Fatalf("state = %+v, want can merge %v, queued %v", got, tc.canMerge, tc.queued)
 			}
-			for _, field := range []string{" state ", "isInMergeQueue", "mergeStateStatus", "mergeable", "reviewDecision", "isDraft", "autoMergeRequest", "headRefOid"} {
+			for _, field := range []string{" state ", "baseRefName", "defaultBranchRef", "reviewRequests", "isInMergeQueue", "mergeStateStatus", "mergeable", "reviewDecision", "isDraft", "autoMergeRequest", "headRefOid"} {
 				if !strings.Contains(query, field) {
 					t.Fatalf("query %q does not ask for %s", query, field)
 				}

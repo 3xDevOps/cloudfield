@@ -163,13 +163,14 @@ pull request can merge is GitHub's own answer (`mergeStateStatus: CLEAN`,
 `mergeable: MERGEABLE`), read with the session owner's GitHub login; an
 answer GitHub has not finished computing, and a read of the merge queue
 that fails, keep what the last read said, unless the pull request's own
-read shows a new head commit, a draft, a check failing, cancelled or
-pending, or a required check nothing has reported. A
+read shows a new head commit, a draft, or a check failing, cancelled or
+pending. A
 stall begins only on fresh evidence, the pull request read and its queue
 giving a definite answer within twice the poll interval; once it stands,
 the last answers hold it through reads that fail, for at most an hour
-without a definite answer from the queue. A pull request that waits on a person's review
-is not stalled, nor is one with an optional check failing or pending
+without a definite answer from the queue. A pull request that waits on a review, one a rule requires or one
+somebody asked for, is not stalled, nor is one whose base is not the
+repository's default branch (a pull request stacked on another), nor is one with an optional check failing or pending
 (`UNSTABLE`). A read of the pull request that fails keeps the stall, until
 the source has gone unread for an hour and the wait is broken by that rule.
 The push for this stall reads `Stalled: <reason>`. When mail to the session
