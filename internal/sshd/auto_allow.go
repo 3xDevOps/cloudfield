@@ -166,14 +166,14 @@ func (s *Server) setRunAutoAllow(ctx context.Context, member domain.MemberID, ru
 			"session %s is not a running Enhanced session (%s, %s), so it has no permission requests Cloudfield answers", run, r.Mode, r.Status)}
 	}
 	row := store.AutoAllowRow{RunID: run, On: on, SetBy: member, SetAt: time.Now(), Source: source, Client: client}
-	if err := s.cfg.Store.SetRunAutoAllow(ctx, row); err != nil {
+	if err = s.cfg.Store.SetRunAutoAllow(ctx, row); err != nil {
 		return err
 	}
 	word := "off: its permission requests wait for a person"
 	if on {
 		word = "on for this session and the sessions under it"
 	}
-	if err := s.noteAutoAllow(ctx, r, member, "turned Always allow "+word+" (from the "+clientWord(client)+")"); err != nil || !on {
+	if err = s.noteAutoAllow(ctx, r, member, "turned Always allow "+word+" (from the "+clientWord(client)+")"); err != nil || !on {
 		return err
 	}
 	below, err := s.cfg.Store.RunsBelow(ctx, run)
@@ -220,7 +220,7 @@ func (s *Server) setPermissionPrompts(ctx context.Context, member domain.MemberI
 		}
 	}
 	for _, r := range runs {
-		if err := s.noteAutoAllow(ctx, r, member, "turned Always allow "+word+" (from the "+clientWord(client)+")"); err != nil {
+		if err = s.noteAutoAllow(ctx, r, member, "turned Always allow "+word+" (from the "+clientWord(client)+")"); err != nil {
 			return err
 		}
 	}

@@ -288,8 +288,8 @@ func TestEndRunAutoAllowEndsOnlyTheChoiceItRead(t *testing.T) {
 	if !lost(solo, ada.ID) {
 		t.Fatalf("turning Ada's setting on again removed the off her lost right wrote: %+v", resolve(solo))
 	}
-	if n, err := db.MemberAutoAllowReach(ctx, ada.ID); err != nil || n != 4 {
-		t.Fatalf("Ada's reach = %d, %v; want 4, the tree her choice on the parent covers, not the session her lost right ended", n, err)
+	if n, err := db.MemberAutoAllowReach(ctx, ada.ID); err != nil || n != 1 {
+		t.Fatalf("Ada's reach = %d, %v; want 1, the parent: the child keeps its end, the sessions under it follow that, and so does the session her lost right ended", n, err)
 	}
 	if err := db.EndRunAutoAllow(ctx, solo.ID, resolve(solo), time.Now()); !errors.Is(err, ErrConflict) {
 		t.Fatalf("ending a session that asks = %v, want ErrConflict", err)
