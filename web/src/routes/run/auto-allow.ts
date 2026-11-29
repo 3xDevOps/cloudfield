@@ -82,7 +82,23 @@ export function ownChoice(run: ChoiceRun): 'on' | 'off' | 'inherit' {
   return run.auto_allow_off === 'session' ? 'off' : 'inherit'
 }
 
-/** The run's own `off` hides a member setting that would cover it: only its owner, who launched it, can make it follow that setting again. */
-export function offersFollow(run: AutoAllowRun & ChoiceRun, viewer: string | undefined, setting: 'ask' | 'allow' | undefined): boolean {
-  return run.auto_allow_off === 'session' && autoAllowLive(run) && setting === 'allow' && !!viewer && run.member_id === viewer && run.launched_by === viewer
+type FollowRun = AutoAllowRun & ChoiceRun & Pick<Run, 'parent_run_id' | 'detached'>
+
+/** What removing a session's own `off` makes it follow: its parent session's choice, or the owner's setting. */
+export type Follow = { to: 'parent'; auto: AutoAllow } | { to: 'setting' }
+
+/**
+ * Only the session's owner may remove its own `off`, and it is offered only when that would make the session stop
+ * asking. Without its own choice a session follows the nearest choice up its attached parents, else its owner's setting
+ * when the owner launched it and owns every session above it. A running Enhanced parent's record resolves its own chain,
+ * so it says which; any other parent's record carries no state, so what the session would follow is unknown and nothing
+ * is offered.
+ */
+export function followTarget(run: FollowRun, parent: FollowRun | undefined, viewer: string | undefined, setting: 'ask' | 'allow' | undefined): Follow | undefined {
+  if (run.auto_allow_off !== 'session' || !autoAllowLive(run) || !viewer || run.member_id !== viewer) return undefined
+  const covered = setting === 'allow' && run.launched_by === viewer
+  if (!run.parent_run_id || run.detached) return covered ? { to: 'setting' } : undefined
+  if (!parent || !autoAllowLive(parent)) return undefined
+  if (parent.auto_allow && parent.auto_allow.from !== 'member') return { to: 'parent', auto: parent.auto_allow }
+  return covered && parent.auto_allow?.from === 'member' && parent.member_id === viewer ? { to: 'setting' } : undefined
 }

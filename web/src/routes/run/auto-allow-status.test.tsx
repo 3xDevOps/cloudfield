@@ -72,6 +72,28 @@ describe('a session Always allow covers', () => {
     expect(api.runAutoAllowSet).toHaveBeenCalledWith('run_1', 'inherit', 'off')
   })
 
+  it("says a subsession follows its parent session's choice, not the owner's setting", async () => {
+    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'allow', set_at: '2026-11-28T10:00:00Z', sessions: 2 } })
+    const parent = on({ from: 'session', set_by: bob.id })
+    useStore.setState({ runs: { run_1: parent } })
+    const child = run({ id: 'run_2', mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session', parent_run_id: 'run_1' })
+    vi.mocked(api.runAutoAllowSet).mockResolvedValue({ ...child, auto_allow_off: undefined, auto_allow: { ...parent.auto_allow!, from: 'parent' } })
+    render(<AutoAllowStatus run={child} />)
+    expect(await screen.findByText(/this session does not follow its parent session, which has Always allow on, turned on by Bob/)).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Follow my setting' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Follow its parent session' }))
+    expect(api.runAutoAllowSet).toHaveBeenCalledWith('run_2', 'inherit', 'off')
+  })
+
+  it('offers no follow on a subsession whose parent asks too', async () => {
+    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'allow', set_at: '2026-11-28T10:00:00Z', sessions: 2 } })
+    useStore.setState({ runs: { run_1: run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session' }) } })
+    render(<AutoAllowStatus run={run({ id: 'run_2', mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session', parent_run_id: 'run_1' })} />)
+    await waitFor(() => expect(useLaunchDefaults.getState().result).not.toBeNull())
+    expect(screen.getByText('Asks you')).toBeDefined()
+    expect(screen.queryByRole('button', { name: /Follow/ })).toBeNull()
+  })
+
   it('puts a badge in the header only while it is on and the server has the feature', () => {
     const { rerender } = render(<AutoAllowBadge run={on()} />)
     expect(screen.getByText('Always allow on')).toBeDefined()

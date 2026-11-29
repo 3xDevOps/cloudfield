@@ -9,7 +9,7 @@ import { message } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
 import type { Run } from '@/lib/types'
 import { cn } from '@/lib/utils'
-import { type AlwaysOffer, autoAllowFeature, autoAllowLive, autoAllowSource, memberAlwaysNote, offersFollow, ownChoice, sessionAlwaysNote, stillAsked } from '@/routes/run/auto-allow'
+import { type AlwaysOffer, autoAllowFeature, autoAllowLive, autoAllowSource, followTarget, memberAlwaysNote, ownChoice, sessionAlwaysNote, stillAsked } from '@/routes/run/auto-allow'
 import { useStore } from '@/store'
 import { refreshLaunchDefaults, useLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
 
@@ -109,7 +109,9 @@ export function AutoAllowStatus({ run }: { run: Run }) {
       setBusy(false)
     }
   }
-  const follow = offersFollow(run, viewer, setting)
+  const parent = useStore((s) => (run.parent_run_id ? s.runs[run.parent_run_id] : undefined))
+  const follow = followTarget(run, parent, viewer, setting)
+  const parentSetBy = useStore((s) => (follow?.to === 'parent' ? memberName(s, follow.auto.set_by) : ''))
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       {auto ? (
@@ -120,13 +122,22 @@ export function AutoAllowStatus({ run }: { run: Run }) {
       ) : (
         <p>
           Asks you
-          {follow && <span className="text-muted"> · this session does not follow your Always allow setting</span>}
+          {follow?.to === 'setting' && <span className="text-muted"> · this session does not follow your Always allow setting</span>}
+          {follow?.to === 'parent' && (
+            <span className="text-muted">
+              {' '}· this session does not follow its parent session, which has Always allow on, turned on by {follow.auto.set_by === viewer ? 'you' : parentSetBy} <RelativeTime at={follow.auto.set_at} />
+            </span>
+          )}
         </p>
       )}
       {(auto || follow) && (
         <div className="flex flex-wrap gap-2">
           {auto && <Button size="sm" variant="secondary" disabled={busy || stale} onClick={() => void set('off')}>{busy ? 'Turning off…' : 'Turn off in this session'}</Button>}
-          {follow && <Button size="sm" variant="secondary" disabled={busy || stale} onClick={() => void set('inherit')}>{busy ? 'Sending…' : 'Follow my setting'}</Button>}
+          {follow && (
+            <Button size="sm" variant="secondary" disabled={busy || stale} onClick={() => void set('inherit')}>
+              {busy ? 'Sending…' : follow.to === 'parent' ? 'Follow its parent session' : 'Follow my setting'}
+            </Button>
+          )}
         </div>
       )}
       {auto?.from === 'member' && auto.set_by === viewer && <p className="text-ui-xs text-muted">Your setting stays on for your other sessions; turn it off for all of them in Settings &gt; Launch.</p>}
