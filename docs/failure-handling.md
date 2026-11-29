@@ -155,6 +155,7 @@ quiet-turn timer keeps its own label, **Possibly stalled**, under Working
 | --- | --- | --- | --- |
 | `owed-wake` | No turn is running. Mail arrived after the session's last turn started (a wait's result, a subsession's report, another session's message or question), no inbox read has returned it, and 10 minutes have passed since the latest of its arrival, the end of that turn, the end of a hold (below) and the session's return from a state the rule does not replace (disconnected, needs you, finished, failed). A session asleep counts: if waking it for the mail is refused, for want of memory for example, no turn starts and it stalls like any other. | `wait broken: <condition> resolved; the agent was told at <time> and started no turn` (how it ended is in the session's `wait_conditions`, for its owner and admins), or `wait broken: mail from subsession <session-id> arrived at <time> and started no turn`, `wait broken: mail from another session arrived at <time> and started no turn` or `wait broken: a Cloudfield notice arrived at <time> and started no turn`. A sender outside the session's own subsessions is not named: the reason reaches every member of the workspace, who may not reach that session. It names the first item that went unanswered. | Send the session a message: any prompt starts a turn, and the agent reads its inbox in it. |
 | `ready-not-queued` | The session waits on `pr:<owner>/<repo>#<n>:merged`, the condition is being read, and for 30 minutes every read has said the same: GitHub reports the pull request open, not a draft, mergeable with no conflict, no review still required or changes requested, every check it counts passed, not set to merge by itself (auto-merge), and not in the merge queue. Nothing else can wake the session (no live subsession, no background task). | `wait broken: a pull request this session waits on can merge and is not queued: merge or queue it` | Merge the pull request, or queue it where the repository has a merge queue; or send the session a message to have it do so. The stall ends at the next read that finds it queued, merged or no longer mergeable. |
+| `message-behind-turn` | An Enhanced session only, whose turn the stall check has parked as **Possibly stalled**, and then by what its agent session reports, all of: a turn is in flight with no tool call open, no subagent or background task at work and no compaction under way (a long tool call is work, however quiet); the turn has been silent for 30 minutes in the server's current connection to the agent (its last message, thought, tool call or request, its start, or the connection's opening, whichever is latest); and the agent's own queue holds a prompt that has waited 30 minutes. | `wait broken: a message has waited since <time> behind a turn that shows no progress: interrupt the turn, or wait for it` | Open the session and interrupt the turn (the composer's **Interrupt**, or `cloudfield interrupt <session-id>`), which lets the queued prompt through; a reply would wait behind the same turn. |
 
 For `ready-not-queued` the 30 minutes run from the first read that found the
 pull request so, and start over when a read finds otherwise. The stall
@@ -206,10 +207,35 @@ notice for a stopped subsession ([teams.md](teams.md#subsessions)), with the
 reason in it. For `ready-not-queued` that notice says to merge or queue the pull
 request, and that the subsession goes on when it merges.
 
+`message-behind-turn` claims only its facts: a prompt has waited in the
+agent's queue, and the agent session reports a turn with no progress. It is
+shown in Needs you and sends no push and no desktop or watch notification:
+it can end and form again with nothing new to say. It ends when the turn
+ends, works or makes progress, or the queue empties. After a server restart
+the 30 minutes of silence start again for a turn not yet flagged; a stall
+already shown is kept. Its cause stays `stall`, so `cloudfield wait` exits 3
+for it, as for any other need, and names `cloudfield interrupt <session-id>`.
+
+It does not cover:
+
+- a Standard session, which has no agent session to ask: its quiet turn
+  stays **Possibly stalled** under Working, whatever waits behind it;
+- a message waiting on a session the server holds for memory (its VM frozen
+  or saved): the server's own memory notice says why it is paused;
+- unread mail behind a turn: it is owed a wake once the turn ends
+  (`owed-wake`, 10 minutes from that end);
+- a turn with a tool call, a subagent or a compaction open, however long it
+  runs.
+
+After a server restart the server no longer knows that a tool call or a
+compaction was open in a turn it adopted, so such a turn, still silent 30
+minutes later with a prompt queued, is shown.
+
 Never stalled:
 
 - a session in a turn, including a Standard Codex turn that waits for an
-  answer in its terminal;
+  answer in its terminal, except by `message-behind-turn`, which is about a
+  turn that shows no progress;
 - a session that waits on a pending condition, has no unread mail and whose
   pull request does not stand ready and unqueued (`ready-not-queued`). Unread
   mail is owed a wake whatever else the session waits on, so a message nobody
