@@ -1113,7 +1113,7 @@ time the new server takes to reconnect its sessions. During it:
   it again.
   A session that reaches its usage limit in that window is not moved to
   another account: it stops at the limit with that refusal as the reason,
-  and continues when a member moves or resumes it.
+  and nothing moves it afterwards by itself.
 - Every app and CLI older than the new server is refused until it updates
   ([Update a client](#update-a-client)).
 - A release that does not start is rolled back, which is up to three
