@@ -25,10 +25,10 @@ import { message } from '@/lib/format'
 import { useDelayed } from '@/lib/hooks'
 import { redirectRoute } from '@/lib/url-state'
 import { memberName } from '@/lib/member-name'
-import { needsYouConditions } from '@/lib/needs-you'
+import { needsYouConditions, openAction, plainNeedsInputAction, replyAnswers, replyRefused, stallInReason, type PrimaryAction } from '@/lib/needs-you'
 import { groupOf, presentRun } from '@/lib/status'
 import type { AttentionItem, RoomPostResult, RunInputRespondResult } from '@/lib/types'
-import { targetRoute } from '@/routes/board/card-action'
+import { noLongerAnswers, targetRoute } from '@/routes/board/card-action'
 import { runRoute } from '@/routes/run/views'
 import { ProposalsReadError } from '@/routes/members/sign-ins'
 import { asking, finished, freshAttention, refreshAttention, useAccountNeeds, useAttention, useAttentionFeed, useAttentionSupported, useEdgeNeed } from '@/routes/needs-you/attention'
@@ -90,9 +90,9 @@ const decisionOptions = (item: AttentionItem) => {
 }
 
 /** The request's own text the card shows under its reason; none when the reason already says it. */
-function shownDetail(item: AttentionItem): string | undefined {
+function shownDetail(item: AttentionItem, reason = item.reason): string | undefined {
   const raw = item.kind === 'permission' ? item.request?.title : item.message?.body ?? item.request?.title
-  return raw?.trim() && !item.reason.includes(raw) ? raw : undefined
+  return raw?.trim() && !reason.includes(raw) ? raw : undefined
 }
 
 /** The title the server gives a permission request whose tool call has none (internal/acphost/conn.go). */
@@ -292,7 +292,8 @@ function keepInView(element: HTMLElement | null) {
   requestAnimationFrame(() => element?.scrollIntoView({ block: 'nearest' }))
 }
 
-function Reply({ item, onError }: { item: AttentionItem; onError: (error?: string) => void }) {
+/** `refused`: the row's need turned to one a message does not answer; a typed draft stays in sight, unsendable. */
+function Reply({ item, onError, refused = false, onOpen }: { item: AttentionItem; onError: (error?: string) => void; refused?: boolean; onOpen?: () => void }) {
   const [open, setOpen] = useState(false)
   const [body, setBody] = useState('')
   const [sent, setSent] = useState<{ text: string; key: string } | null>(null)
@@ -310,7 +311,7 @@ function Reply({ item, onError }: { item: AttentionItem; onError: (error?: strin
   }, [open])
   const send = async () => {
     const text = body.trim()
-    if (!text || sending) return
+    if (!text || sending || refused) return
     // A retry of the same text reuses its key, so the server sends it once.
     const key = sent?.text === text ? sent.key : crypto.randomUUID()
     setSent({ text, key })
@@ -333,7 +334,7 @@ function Reply({ item, onError }: { item: AttentionItem; onError: (error?: strin
   if (!open) {
     return (
       <RequestActions>
-        <RequestAction label="Reply…" onClick={() => setOpen(true)} />
+        {refused ? <RequestAction label="Open" onClick={onOpen} /> : <RequestAction label="Reply…" onClick={() => setOpen(true)} />}
       </RequestActions>
     )
   }
@@ -361,9 +362,10 @@ function Reply({ item, onError }: { item: AttentionItem; onError: (error?: strin
           }
         }}
       />
+      {refused && <p role="status" className="text-ui-sm text-muted">{noLongerAnswers}</p>}
       <div className="grid grid-cols-2 gap-2">
         <RequestAction type="button" label="Cancel" disabled={sending} onClick={() => setOpen(false)} />
-        <RequestAction type="submit" label={sending ? (late ? stillWaiting : 'Sending…') : 'Send'} variant="primary" disabled={sending || !body.trim()} />
+        <RequestAction type="submit" label={sending ? (late ? stillWaiting : 'Sending…') : 'Send'} variant="primary" disabled={refused || sending || !body.trim()} />
       </div>
     </form>
   )
@@ -377,17 +379,26 @@ function inline(item: AttentionItem, replies: boolean) {
   return undefined
 }
 
-type InlineProps = { item: AttentionItem; onError: (error?: string) => void }
-
 /** One request's answer and its refusal, keyed by the request: a late failure of one never shows on, or clears, the next. */
-function InlineAnswer({ item, Inline }: { item: AttentionItem; Inline: (props: InlineProps) => React.ReactNode }) {
+function InlineAnswer({ children }: { children: (onError: (error?: string) => void) => React.ReactNode }) {
   const [error, setError] = useState<string>()
   return (
     <>
-      <Inline item={item} onError={setError} />
+      {children(setError)}
       {error && <p role="alert" className="text-ui-sm break-words text-state-failed">{error}</p>}
     </>
   )
+}
+
+/**
+ * A stalled row's action follows its item, as its words do: its `stalled`, else the rule its reason names
+ * by what to do. An item read before the session was known to be held where a message does not help
+ * offers no reply either. The mode comes from the session; the server never holds a Background session
+ * for owed-wake (failure-handling.md#stalled).
+ */
+function stalledAction(rule: string, run: RunRecord | undefined): PrimaryAction {
+  if (run?.mode === 'headless' || !replyAnswers(rule) || (run && replyRefused(run))) return openAction
+  return run || rule === 'owed-wake' ? { kind: 'reply', label: 'Reply' } : openAction
 }
 
 function AttentionCard({ item }: { item: AttentionItem }) {
@@ -396,7 +407,12 @@ function AttentionCard({ item }: { item: AttentionItem }) {
   const openAction = useOpen(item, run)
   const ask = item.request?.id ?? item.message?.id ?? item.kind
   const condition = needsYouConditions.find((c) => c.id === item.kind)
-  const action = run && condition?.action(run)
+  const rule = item.kind === 'needs-input' ? item.stalled ?? stallInReason(item.reason) : undefined
+  // An item that names no stall is newer than the session's last status for its own words: they choose, as before stalls.
+  const action = rule ? stalledAction(rule, run) : item.kind === 'needs-input' ? run && plainNeedsInputAction(run) : run && condition?.action(run)
+  // A stalled row that offers Open neither says to reply nor sends one.
+  const refused = rule !== undefined && action?.kind === 'open'
+  const reason = refused ? item.reason.replace(/ · reply to continue$/, '') : item.reason
   const viewer = useStore((s) => s.info?.member.id)
   // run.input.respond refuses while another member holds control: the request is theirs.
   // A sudo request is answered by the owner or an admin whoever holds control.
@@ -404,8 +420,8 @@ function AttentionCard({ item }: { item: AttentionItem }) {
   const holder = !sudo && run?.controller_member_id && run.controller_member_id !== viewer ? run.controller_member_id : undefined
   const holderName = useStore((s) => (holder ? memberName(s, holder) : undefined))
   const answers = item.kind === 'permission' || item.kind === 'question'
-  const Inline = holder && answers ? undefined : inline(item, action?.kind === 'reply')
-  const detail = shownDetail(item)
+  const Inline = holder && answers ? undefined : refused ? undefined : inline(item, action?.kind === 'reply')
+  const detail = shownDetail(item, reason)
   return (
     <li>
       <RequestCard
@@ -420,7 +436,7 @@ function AttentionCard({ item }: { item: AttentionItem }) {
         meta={item.since && <RelativeTime at={item.since} compact />}
         description={(
           <>
-            <span className="text-text">{item.reason}</span>
+            <span className="text-text">{reason}</span>
             {detail && (
               <Clamped className="mt-1.5 max-h-[5lh]"><CodeBlock className="whitespace-pre-wrap">{detail}</CodeBlock></Clamped>
             )}
@@ -429,7 +445,8 @@ function AttentionCard({ item }: { item: AttentionItem }) {
         footer={(
           <RequestFooter className="static">
             {holder && answers && <p className="text-ui-sm text-muted">{holderName} controls this session, so the request is theirs to answer.</p>}
-            {Inline ? <InlineAnswer key={ask} item={item} Inline={Inline} /> : (
+            {refused ? <InlineAnswer key={item.kind}>{(onError) => <Reply item={item} onError={onError} refused onOpen={openAction} />}</InlineAnswer>
+              : Inline ? <InlineAnswer key={ask}>{(onError) => <Inline item={item} onError={onError} />}</InlineAnswer> : (
               <RequestActions>
                 <RequestAction label={action && action.kind === 'open' ? action.label : 'Open'} onClick={openAction} />
               </RequestActions>

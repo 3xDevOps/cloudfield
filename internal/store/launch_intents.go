@@ -165,7 +165,7 @@ func (d *DB) launchIntent(ctx context.Context, id domain.RunID, cols string) (*d
 
 func (d *DB) LaunchIntentByKey(ctx context.Context, member domain.MemberID, key string) (*domain.LaunchIntent, error) {
 	in, err := scanLaunchIntent(d.db.QueryRowContext(ctx, `SELECT `+launchIntentCols+` FROM launch_intents
-		WHERE member_id = ? AND idempotency_key = ? ORDER BY created_at DESC, id DESC LIMIT 1`, member, key))
+		WHERE member_id = ? AND idempotency_key = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`, member, key))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: launch under idempotency key %q", ErrNotFound, key)
 	}
@@ -184,7 +184,7 @@ func (d *DB) LaunchIntents(ctx context.Context, member domain.MemberID, endedSin
 	// at each pass, and a try reads its own.
 	rows, err := d.db.QueryContext(ctx, `SELECT `+launchIntentMetaCols+` FROM launch_intents
 		WHERE (?1 = '' OR member_id = ?1) AND (state IN ('waiting', 'starting') OR (?2 >= 0 AND state <> 'started' AND ended_at >= ?2))
-		ORDER BY created_at, id`, member, ended)
+		ORDER BY created_at, rowid`, member, ended)
 	if err != nil {
 		return nil, fmt.Errorf("store: launch intents: %w", err)
 	}
