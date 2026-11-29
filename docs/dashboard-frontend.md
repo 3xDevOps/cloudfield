@@ -6172,7 +6172,7 @@ and applies again once there is room. Sections (`details.tsx`):
   `run.auto_allow.set` `off`, and a line that the setting or the parent
   stays on for other sessions. When the server ended a choice because its
   member could no longer steer the session (`auto_allow_lost_by`), "Always
-  allow was turned off: *name* could no longer steer this session" stands
+  allow was turned off: *name* could no longer steer this session." stands
   in for "Asks you", with **Turn on** (`run.auto_allow.set` `on`) for a
   viewer who may steer a running Enhanced session; no header badge shows.
   Otherwise "Asks you". When the session's own

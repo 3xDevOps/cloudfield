@@ -98,10 +98,10 @@ describe('a session Always allow covers', () => {
     vi.mocked(api.runAutoAllowSet).mockResolvedValue(on())
     const lost = run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session', auto_allow_lost_by: bob.id })
     render(<AutoAllowStatus run={lost} />)
-    expect(screen.getByText('Always allow was turned off: Bob could no longer steer this session')).toBeDefined()
+    expect(screen.getByText('Always allow was turned off: Bob could no longer steer this session.')).toBeDefined()
     expect(screen.queryByText('Asks you')).toBeNull()
     expect(screen.queryByText(/resume/i)).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: 'Turn on' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Turn Always allow on in this session' }))
     expect(api.runAutoAllowSet).toHaveBeenCalledWith('run_1', 'on', 'off')
     await waitFor(() => expect(useStore.getState().runs.run_1?.auto_allow?.from).toBe('session'))
   })
@@ -109,8 +109,8 @@ describe('a session Always allow covers', () => {
   it('offers no Turn on once the session stops running, and puts no badge in the header', () => {
     const lost = run({ mode: 'acp', acp: true, status: 'completed', launched_by: alice.id, auto_allow_off: 'session', auto_allow_lost_by: alice.id })
     render(<><AutoAllowStatus run={lost} /><AutoAllowBadge run={lost} /></>)
-    expect(screen.getByText('Always allow was turned off: you could no longer steer this session')).toBeDefined()
-    expect(screen.queryByRole('button', { name: 'Turn on' })).toBeNull()
+    expect(screen.getByText('Always allow was turned off: you could no longer steer this session.')).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Turn Always allow on in this session' })).toBeNull()
     expect(screen.queryByText(/Always allow on/)).toBeNull()
   })
 

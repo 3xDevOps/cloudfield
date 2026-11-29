@@ -120,16 +120,11 @@ export function AutoAllowStatus({ run }: { run: Run }) {
   const self = useSelf(run.workspace_id)
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
   const turnOn = lostBy !== undefined && autoAllowLive(run) && allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
-  const followLine = (
-    <>
-      {follow?.to === 'setting' && <span className="text-muted"> · this session does not follow your Always allow setting</span>}
-      {follow?.to === 'parent' && (
-        <span className="text-muted">
-          {' '}· its parent session has Always allow on, turned on by {follow.auto.set_by === viewer ? 'you' : parentSetBy} <RelativeTime at={follow.auto.set_at} />; this session does not follow it
-        </span>
-      )}
-    </>
-  )
+  const followText = follow?.to === 'setting'
+    ? 'this session does not follow your Always allow setting'
+    : follow?.to === 'parent' && (
+      <>its parent session has Always allow on, turned on by {follow.auto.set_by === viewer ? 'you' : parentSetBy} <RelativeTime at={follow.auto.set_at} />; this session does not follow it</>
+    )
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       {auto ? (
@@ -138,14 +133,17 @@ export function AutoAllowStatus({ run }: { run: Run }) {
           <span className="text-muted"> · {source} · turned on by {who} <RelativeTime at={auto.set_at} /></span>
         </p>
       ) : lostBy !== undefined ? (
-        <p>Always allow was turned off: {lostBy} could no longer steer this session{followLine}</p>
+        <>
+          <p>Always allow was turned off: {lostBy} could no longer steer this session.</p>
+          {follow && <p className="text-muted first-letter:uppercase">{followText}.</p>}
+        </>
       ) : (
-        <p>Asks you{followLine}</p>
+        <p>Asks you{follow && <span className="text-muted"> · {followText}</span>}</p>
       )}
       {(auto || follow || turnOn) && (
         <div className="flex flex-wrap gap-2">
           {auto && <Button size="sm" variant="secondary" disabled={busy || stale} onClick={() => void set('off')}>{busy ? 'Turning off…' : 'Turn off in this session'}</Button>}
-          {turnOn && <Button size="sm" variant="secondary" disabled={busy || stale} onClick={() => void set('on')}>{busy ? 'Turning on…' : 'Turn on'}</Button>}
+          {turnOn && <Button size="sm" variant="secondary" aria-label="Turn Always allow on in this session" title="Turn Always allow on in this session" disabled={busy || stale} onClick={() => void set('on')}>{busy ? 'Turning on…' : 'Turn on'}</Button>}
           {follow && (
             <Button size="sm" variant="secondary" disabled={busy || stale} onClick={() => void set('inherit')}>
               {busy ? 'Sending…' : follow.to === 'parent' ? 'Follow its parent session' : 'Follow my setting'}
@@ -153,7 +151,11 @@ export function AutoAllowStatus({ run }: { run: Run }) {
           )}
         </div>
       )}
-      {follow && <p className="text-ui-xs text-muted">Following it, this session stops asking you for tool requests.</p>}
+      {(turnOn || follow) && (
+        <p className="text-ui-xs text-muted">
+          {turnOn && follow ? 'Either one stops this session asking you for tool requests.' : turnOn ? 'Turning it on stops this session asking you for tool requests.' : 'Following it, this session stops asking you for tool requests.'}
+        </p>
+      )}
       {auto?.from === 'member' && auto.set_by === viewer && <p className="text-ui-xs text-muted">Your setting stays on for your other sessions; turn it off for all of them in Settings &gt; Launch.</p>}
       {auto?.from === 'parent' && <p className="text-ui-xs text-muted">Its parent session stays on; turn it off there to stop it for every session under it.</p>}
       {error && <p role="alert" className="text-ui-sm break-words text-state-failed">{error}</p>}
