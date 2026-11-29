@@ -50,9 +50,13 @@ type Run struct {
 	// session, whose own setting can cover it while they still own it.
 	// AutoAllowOff is "session" or "parent" while that session's own "off"
 	// keeps this one asking whatever its owner's setting is.
-	AutoAllow    *AutoAllow `json:"auto_allow,omitempty"`
-	AutoAllowOff string     `json:"auto_allow_off,omitempty"`
-	LaunchedBy   string     `json:"launched_by,omitempty"`
+	// AutoAllowLostBy is the member whose choice the server turned off
+	// because they may no longer steer the session, while that off is
+	// the session's own.
+	AutoAllow       *AutoAllow `json:"auto_allow,omitempty"`
+	AutoAllowOff    string     `json:"auto_allow_off,omitempty"`
+	AutoAllowLostBy string     `json:"auto_allow_lost_by,omitempty"`
+	LaunchedBy      string     `json:"launched_by,omitempty"`
 	// Via is the connector client, such as ChatGPT, the run was launched
 	// through.
 	Via    string `json:"via,omitempty"`

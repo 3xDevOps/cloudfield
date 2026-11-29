@@ -162,6 +162,11 @@ func TestAutoAnswerNeedsTheChoiceAndTheRightToSteerAtOnce(t *testing.T) {
 	if _, ok := e.sched.autoAnswer(run.ID, req, nil); ok {
 		t.Fatal("answered on the choice of a member who may not steer")
 	}
+	// That request ended Bob's choice; he makes it again, still unable to
+	// steer the session.
+	if err := e.db.SetRunAutoAllow(ctx, on); err != nil {
+		t.Fatal(err)
+	}
 
 	plain := e.sched.cfg.Store
 	crossed := false
@@ -188,5 +193,239 @@ func TestAutoAnswerNeedsTheChoiceAndTheRightToSteerAtOnce(t *testing.T) {
 	}
 	if _, ok := e.sched.autoAnswer(run.ID, req, nil); !ok {
 		t.Fatal("not answered once the choice and the right to steer both stand")
+	}
+}
+
+// lostEnv is a scheduler that reads workspace access as the server does,
+// Ada's and Bob's grants on its workspace and on lib, and a super admin who
+// changes roles and grants.
+type lostEnv struct {
+	*testEnv
+	root, bob *domain.Member
+	lib       *domain.Workspace
+}
+
+func newLostEnv(t *testing.T) *lostEnv {
+	t.Helper()
+	e := &lostEnv{testEnv: newTestEnv(t, nil), lib: &domain.Workspace{Name: "lib", BaseBranch: "main"}}
+	e.sched.cfg.Store = e.db
+	ctx := t.Context()
+	e.root = &domain.Member{DisplayName: "Root", PublicKey: testPublicKey(t), Color: "#4363d8", Role: domain.RoleSuperAdmin}
+	e.bob = &domain.Member{DisplayName: "Bob", PublicKey: testPublicKey(t), Color: "#3cb44b", Role: domain.RoleCollaborator}
+	for _, m := range []*domain.Member{e.root, e.bob} {
+		if err := e.db.CreateMember(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.db.CreateWorkspace(ctx, e.lib); err != nil {
+		t.Fatal(err)
+	}
+	for _, ws := range []domain.WorkspaceID{e.ws.ID, e.lib.ID} {
+		for _, m := range []domain.MemberID{e.member.ID, e.bob.ID} {
+			if err := e.db.GrantWorkspace(ctx, ws, m, e.root.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return e
+}
+
+// run is a running Enhanced session of Ada's with lib as an extra
+// repository, under parent when it is not empty.
+func (e *lostEnv) run(t *testing.T, parent domain.RunID) *domain.Run {
+	t.Helper()
+	ctx := t.Context()
+	r := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, HomeMemberID: e.member.ID, Task: "t", Harness: "fake",
+		Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning,
+		Extras: []domain.RunRepo{{WorkspaceID: e.lib.ID, Name: "lib", Path: "/repos/lib", BaseBranch: "main"}}}
+	if parent == "" {
+		if err := e.db.CreateRun(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	c, _, err := e.db.ReserveChild(ctx, &domain.ChildReservation{ParentRunID: parent, RootRunID: parent, TreeKey: string(parent),
+		WorkspaceID: e.ws.ID, OwnerID: e.member.ID, AccountID: e.member.ID, Harness: "fake", Mode: domain.LaunchACP,
+		Purpose: "help", Task: "help", IdempotencyKey: string(parent), RequestHash: "h"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.ID = c.RunID
+	if err := e.db.CreateRunWithID(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func (e *lostEnv) choose(t *testing.T, run domain.RunID, by domain.MemberID) {
+	t.Helper()
+	if err := e.db.SetRunAutoAllow(t.Context(), store.AutoAllowRow{RunID: run, On: true, SetBy: by, SetAt: time.Now(),
+		Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (e *lostEnv) answered(run domain.RunID) bool {
+	_, ok := e.sched.autoAnswer(run, acphost.Request{Kind: acphost.RequestPermission, Title: "rm -rf *"}, nil)
+	return ok
+}
+
+// ended reports whether run's own choice is the off that ended by's
+// choice.
+func (e *lostEnv) ended(t *testing.T, run domain.RunID, by domain.MemberID) bool {
+	t.Helper()
+	a, err := e.db.RunAutoAllow(t.Context(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return !a.On && a.From == domain.AutoAllowSession && a.Source == domain.AutoAllowSourceHandoff && a.SetBy == by
+}
+
+// A request that arrives while the member who turned Always allow on may
+// not steer the session ends that choice for good: given the right back,
+// the session still asks, until a person who may steer it turns it on
+// again. A handoff's own off stands in for it, and a removed member's
+// choice ends the same way.
+func TestARequestWhileTheChooserMayNotSteerEndsTheChoice(t *testing.T) {
+	e := newLostEnv(t)
+	ctx := t.Context()
+	bob, ada := e.bob.ID, e.member.ID
+	role := func(r domain.Role) func() error {
+		return func() error { _, err := e.db.SetMemberRole(ctx, bob, r, e.root.ID); return err }
+	}
+	grant := func(ws domain.WorkspaceID) func() error {
+		return func() error { return e.db.GrantWorkspace(ctx, ws, bob, e.root.ID) }
+	}
+	revoke := func(ws domain.WorkspaceID) func() error {
+		return func() error { return e.db.RevokeWorkspaceGrant(ctx, ws, bob, e.root.ID) }
+	}
+	steerOthers := func(v string) func() error {
+		return func() error { return e.db.SetWorkspaceSteerOthers(ctx, e.ws.ID, v) }
+	}
+	for _, c := range []struct {
+		lost          string
+		lose, restore func(run domain.RunID) error
+		// endedBy is who the session's off names: Bob, or nobody after a
+		// handoff, whose off it is.
+		endedBy domain.MemberID
+	}{
+		{"Bob is a viewer", func(domain.RunID) error { return role(domain.RoleViewer)() }, func(domain.RunID) error { return role(domain.RoleCollaborator)() }, bob},
+		{"the session is protected", func(r domain.RunID) error { return e.db.SetRunProtected(ctx, r, true) },
+			func(r domain.RunID) error { return e.db.SetRunProtected(ctx, r, false) }, bob},
+		{"the workspace keeps steering to admins", func(domain.RunID) error { return steerOthers(domain.SteerOthersAdminsOnly)() },
+			func(domain.RunID) error { return steerOthers("")() }, bob},
+		{"Bob's access to the workspace is revoked", func(domain.RunID) error { return revoke(e.ws.ID)() }, func(domain.RunID) error { return grant(e.ws.ID)() }, bob},
+		{"Bob's access to an extra repository's workspace is revoked", func(domain.RunID) error { return revoke(e.lib.ID)() },
+			func(domain.RunID) error { return grant(e.lib.ID)() }, bob},
+		{"the session is handed to Bob", func(r domain.RunID) error { return e.db.TransferRun(ctx, r, bob) },
+			func(r domain.RunID) error { return e.db.TransferRun(ctx, r, ada) }, ""},
+		{"Bob is removed", func(domain.RunID) error { return e.db.DeleteMember(ctx, bob, e.root.ID) }, nil, bob},
+	} {
+		run := e.run(t, "").ID
+		e.choose(t, run, bob)
+		if !e.answered(run) {
+			t.Fatalf("before %s: Bob's choice does not answer", c.lost)
+		}
+		sub, err := e.bus.Subscribe(ctx, events.SubscribeOptions{Filter: events.Filter{Run: run, Types: []events.Type{events.TypeTimeline}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.lose(run); err != nil {
+			t.Fatal(err)
+		}
+		if e.answered(run) {
+			t.Fatalf("while %s: answered on Bob's choice", c.lost)
+		}
+		if c.endedBy != "" {
+			select {
+			case ev := <-sub.Events():
+				if note, ok := ev.Payload.(events.TimelinePayload); !ok || !strings.HasPrefix(note.Message, "Always allow was turned off: ") ||
+					!strings.HasSuffix(note.Message, " may no longer steer this session") {
+					t.Fatalf("while %s: timeline entry = %+v", c.lost, ev)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatalf("while %s: the end of Bob's choice left no timeline entry", c.lost)
+			}
+		}
+		if err := sub.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if c.restore != nil {
+			if err := c.restore(run); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if e.answered(run) {
+			t.Fatalf("after %s and the right came back: Bob's choice answers again", c.lost)
+		}
+		if !e.ended(t, run, c.endedBy) {
+			t.Fatalf("after %s: the session's own choice is not an off naming %q", c.lost, c.endedBy)
+		}
+		e.choose(t, run, ada)
+		if !e.answered(run) || e.ended(t, run, c.endedBy) {
+			t.Fatalf("after %s: Ada's new choice does not answer", c.lost)
+		}
+	}
+}
+
+// A choice a session follows, its parent's or its owner's setting, ends
+// on that session alone when its chooser may not steer it, and turning the
+// setting on again does not bring it back.
+func TestARequestEndsAnInheritedChoiceOnTheSessionItReached(t *testing.T) {
+	e := newLostEnv(t)
+	ctx := t.Context()
+	bob, ada := e.bob.ID, e.member.ID
+	parent := e.run(t, "")
+	child := e.run(t, parent.ID)
+	e.choose(t, parent.ID, bob)
+	if err := e.db.SetRunProtected(ctx, child.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if e.answered(child.ID) {
+		t.Fatal("answered on the parent's choice in a child protected from Bob")
+	}
+	if !e.ended(t, child.ID, bob) || !e.answered(parent.ID) {
+		t.Fatal("the parent's choice did not end on the child alone")
+	}
+	if err := e.db.SetRunProtected(ctx, child.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if e.answered(child.ID) {
+		t.Fatal("the parent's choice answers in the child again once it was unprotected")
+	}
+	e.choose(t, child.ID, ada)
+	if !e.answered(child.ID) {
+		t.Fatal("Ada's new choice on the child does not answer")
+	}
+
+	setting := store.AutoAllowRow{SetBy: ada, On: true, SetAt: time.Now(), Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientDashboard}
+	if err := e.db.SetMemberAutoAllow(ctx, setting); err != nil {
+		t.Fatal(err)
+	}
+	own := e.run(t, "")
+	if !e.answered(own.ID) {
+		t.Fatal("Ada's setting does not answer in her session")
+	}
+	if _, err := e.db.SetMemberRole(ctx, ada, domain.RoleViewer, e.root.ID); err != nil {
+		t.Fatal(err)
+	}
+	if e.answered(own.ID) {
+		t.Fatal("answered on the setting of Ada, a viewer")
+	}
+	if _, err := e.db.SetMemberRole(ctx, ada, domain.RoleCollaborator, e.root.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.SetMemberAutoAllow(ctx, store.AutoAllowRow{SetBy: ada}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.SetMemberAutoAllow(ctx, setting); err != nil {
+		t.Fatal(err)
+	}
+	if e.answered(own.ID) || !e.ended(t, own.ID, ada) {
+		t.Fatal("turning the setting on again brought back the choice Ada's lost role ended")
+	}
+	e.choose(t, own.ID, ada)
+	if !e.answered(own.ID) {
+		t.Fatal("Ada's new choice on the session does not answer")
 	}
 }
