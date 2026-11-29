@@ -73,9 +73,10 @@ func TestIntegrationRestartWork(t *testing.T) {
 		return out, err
 	}
 	status := func(id string) string {
+		t.Helper()
 		var out protocol.RunResult
 		if err := e.call(protocol.MethodRunGet, protocol.RunIDParams{RunID: id}, &out); err != nil {
-			return "error: " + err.Error()
+			t.Fatalf("run.get %s: %v", id, err)
 		}
 		return out.Run.Status + " " + out.Run.Reason
 	}
@@ -115,11 +116,16 @@ func TestIntegrationRestartWork(t *testing.T) {
 	}
 	standard := started.Run
 	runs = append(runs, standard.ID)
-	member, err := e.dial()
-	if err != nil {
-		t.Fatal(err)
+	dialMember := func() *ssh.Client {
+		t.Helper()
+		c, derr := e.dial()
+		if derr != nil {
+			t.Fatal(derr)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		return c
 	}
-	t.Cleanup(func() { _ = member.Close() })
+	member := dialMember()
 	att := openAttach(t, member, standard.ID)
 	// Not a line the agent prints: the attached stream can lack what it
 	// printed as it started.
@@ -144,7 +150,7 @@ func TestIntegrationRestartWork(t *testing.T) {
 		}
 		n := len(strings.Fields(out))
 		if !waitUntil(10*time.Second, func() bool { return len(fileLines(background.ID, "/workspace/bg.log")) > n }) {
-			t.Fatalf("the Background session stopped writing %s: %d lines, %s", when, n, status(background.ID))
+			t.Fatalf("the Background session stopped writing %s: %d lines", when, n)
 		}
 	}
 	identity := map[string]soakContainer{
@@ -287,6 +293,9 @@ func TestIntegrationRestartWork(t *testing.T) {
 	copyExecutable(t, e.binB, e.installed)
 	e.start(t)
 	requireSameSandboxes("across the update")
+	waitFor(t, time.Minute, "the held launch's session to fail", func() bool {
+		return strings.HasPrefix(status(held), string(domain.RunFailed))
+	}, func() string { return "the held launch's session is " + status(held) })
 
 	// The same launch asked again with its key, as a client that lost the
 	// answer would. With the hold gone, a retry the key did not replay
@@ -316,11 +325,7 @@ func TestIntegrationRestartWork(t *testing.T) {
 		t.Errorf("the held launch's sessions after its retry are %q, want only %q", sessions, want)
 	}
 
-	member, err = e.dial()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = member.Close() })
+	member = dialMember()
 	att = waitAttach(t, member, standard.ID)
 	requireSameSandboxes("once the updated server has recovered its sessions")
 	if s := status(standard.ID); !strings.HasPrefix(s, string(domain.RunRunning)) {
@@ -339,11 +344,7 @@ func TestIntegrationRestartWork(t *testing.T) {
 	copyExecutable(t, e.binA, e.installed)
 	e.start(t)
 	requireSameSandboxes("across the rollback")
-	member, err = e.dial()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = member.Close() })
+	member = dialMember()
 	att = waitAttach(t, member, standard.ID)
 	requireSameSandboxes("once the rolled-back server has recovered its sessions")
 	if _, err = att.stdin.Write([]byte("rolled-back\n")); err != nil {
@@ -387,7 +388,7 @@ func TestIntegrationRestartWork(t *testing.T) {
 	var ended string
 	waitFor(t, time.Minute, "the Background session to end", func() bool {
 		ended = status(background.ID)
-		return !strings.HasPrefix(ended, string(domain.RunRunning)) && !strings.HasPrefix(ended, "error: ")
+		return !strings.HasPrefix(ended, string(domain.RunRunning))
 	})
 	if !strings.HasPrefix(ended, string(domain.RunCompleted)) {
 		t.Errorf("the Background session ended %q, want completed", ended)

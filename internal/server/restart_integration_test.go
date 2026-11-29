@@ -21,6 +21,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
@@ -177,8 +178,16 @@ func newSoakEnv(ctx context.Context, t *testing.T) *soakEnv {
 
 func (e *soakEnv) start(t *testing.T) {
 	t.Helper()
-	cmd := exec.Command(e.installed, "serve", "--data-dir", e.dataDir, "--addr", e.addr,
+	// An empty options file keeps a host's /etc/aether/server.conf out.
+	conf := filepath.Join(filepath.Dir(e.dataDir), "server.conf")
+	if err := os.WriteFile(conf, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(e.installed, "serve", "--config", conf, "--data-dir", e.dataDir, "--addr", e.addr,
 		"--standard-image", soakImage)
+	// Without the opt-out a build with a release version installs its
+	// channel's newest build by itself at an idle moment.
+	cmd.Env = append(os.Environ(), selfupdate.OptOutEnv+"=1")
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start aether-server: %v", err)

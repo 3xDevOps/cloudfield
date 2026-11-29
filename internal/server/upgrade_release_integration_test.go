@@ -17,7 +17,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 )
 
 // upgradeFromEnv names a published aether-server binary older than this
@@ -27,23 +26,20 @@ const upgradeFromEnv = "AETHER_UPGRADE_FROM"
 // TestIntegrationUpgradeFromReleaseMidTurn updates a published release to
 // this build while an Enhanced turn streams. The release creates and
 // migrates its own database, and its first SSH key becomes the super admin,
-// as on a fresh install.
+// as on a fresh install. The agent holds the turn partway until this build
+// answers, so the rest of the turn streams through it. The update is a
+// SIGTERM of the release and a start of this build on the same files; the
+// release's own update path, its systemd stop and the staged trial and
+// commit, is not exercised.
 func TestIntegrationUpgradeFromReleaseMidTurn(t *testing.T) {
 	oldBin := os.Getenv(upgradeFromEnv)
 	if oldBin == "" {
 		t.Skipf("set %s to the path of an older released aether-server binary", upgradeFromEnv)
 	}
-	// Without it a release installs its channel's newest build by itself at
-	// an idle moment, which can come before the turn starts.
-	t.Setenv(selfupdate.OptOutEnv, "1")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	requireBinary(t, "git")
 	requireDockerDaemon(t)
-	oldVersion, err := exec.Command(oldBin, "version").Output()
-	if err != nil {
-		t.Fatalf("%s version: %v", oldBin, err)
-	}
 	root := shortTempDir(t)
 	e := &soakEnv{
 		ctx:       ctx,
@@ -53,6 +49,10 @@ func TestIntegrationUpgradeFromReleaseMidTurn(t *testing.T) {
 		binB:      filepath.Join(root, "build"),
 	}
 	buildSoakBinary(t, "./cmd/aether-server", e.binB, "")
+	oldVersion, newVersion := binaryVersion(t, oldBin), binaryVersion(t, e.binB)
+	if oldVersion == newVersion {
+		t.Fatalf("%s is this build's version, %s", oldBin, newVersion)
+	}
 	copyExecutable(t, oldBin, e.installed)
 	e.keyPath, e.signer = writeClientKey(t)
 	t.Cleanup(e.kill)
@@ -70,94 +70,163 @@ func TestIntegrationUpgradeFromReleaseMidTurn(t *testing.T) {
 		t.Fatalf("the first key on the release is %+v, want its super admin", info.Member)
 	}
 	var added protocol.WorkspaceAddResult
-	if err = e.call(protocol.MethodWorkspaceAdd, protocol.WorkspaceAddParams{Name: "upgrade"}, &added); err != nil {
+	if err := e.call(protocol.MethodWorkspaceAdd, protocol.WorkspaceAddParams{Name: "upgrade"}, &added); err != nil {
 		t.Fatalf("workspace.add: %v", err)
 	}
 	e.ws = &domain.Workspace{ID: domain.WorkspaceID(added.Workspace.ID)}
 	e.seedRepo(t)
 	e.register(t)
 
-	const ticks = 400
-	run := e.launch(t, fmt.Sprintf("%s/workspace/soakagent -name ticker -ticks %d", acpmock.PromptRunPrefix, ticks))
-	t.Cleanup(func() { _, _ = dockerOut("rm", "-f", containerName(run.ID)) })
+	const ticks, gateAt = 200, 100
+	var run protocol.Run
+	// Registered before the launch, whose answer can be lost after the
+	// container exists.
+	t.Cleanup(func() {
+		var listed protocol.RunListResult
+		_ = e.call(protocol.MethodRunList, protocol.RunListParams{WorkspaceID: string(e.ws.ID)}, &listed)
+		for _, r := range append(listed.Runs, run) {
+			if r.ID != "" {
+				_, _ = dockerOut("rm", "-f", containerName(r.ID))
+			}
+		}
+	})
+	run = e.launch(t, fmt.Sprintf("%s/workspace/soakagent -name ticker -ticks %d -gate %d",
+		acpmock.PromptRunPrefix, ticks, gateAt))
 	status := func() string {
+		t.Helper()
 		var out protocol.RunResult
 		if err := e.call(protocol.MethodRunGet, protocol.RunIDParams{RunID: run.ID}, &out); err != nil {
-			return "error: " + err.Error()
+			t.Fatalf("run.get: %v", err)
 		}
 		return out.Run.Status + " " + out.Run.Reason
 	}
-	waitFor(t, 3*time.Minute, "the turn streaming on the release", func() bool {
-		return len(readEvents(run.ID, "ticker")) > 20 && !soakTurnEnded(e, run.ID)
+	readLog := func() []acphost.Item {
+		t.Helper()
+		items, err := e.history(run.ID)
+		if err != nil {
+			t.Fatalf("read the session's log: %v", err)
+		}
+		return items
+	}
+	waitFor(t, 3*time.Minute, "the release to stream the turn to its gate", func() bool {
+		items, err := e.history(run.ID)
+		lines, _, _, _ := releaseTurn(items)
+		return err == nil && len(lines) >= gateAt
 	})
+	if s := status(); !strings.HasPrefix(s, string(domain.RunRunning)) {
+		t.Fatalf("the session on the release is %q, want running", s)
+	}
 	before := serverInfo()
-	if !strings.Contains(string(oldVersion), before.ServerVersion) {
-		t.Fatalf("the turn started on server %q, want the release %q", before.ServerVersion, strings.TrimSpace(string(oldVersion)))
+	if before.ServerVersion != oldVersion {
+		t.Fatalf("the turn started on server %q, want the release %q", before.ServerVersion, oldVersion)
 	}
 	identity := containerIdentity(t, run.ID)
-	t.Logf("on %s: session %s is %q, container %.12s started %s", before.ServerVersion, run.ID, status(), identity.id, identity.started)
+	t.Logf("on %s: session %s, container %.12s started %s", before.ServerVersion, run.ID, identity.id, identity.started)
 
-	e.term(t)
+	e.termCleanly(t)
 	copyExecutable(t, e.binB, e.installed)
 	e.start(t)
-	after := serverInfo()
-	if after.ServerVersion == before.ServerVersion {
-		t.Fatalf("the server still runs %s after the update", after.ServerVersion)
+	if after := serverInfo(); after.ServerVersion != newVersion {
+		t.Fatalf("the server runs %q after the update, want %q", after.ServerVersion, newVersion)
+	}
+	if lines, _, ends, _ := releaseTurn(readLog()); len(lines) != gateAt || len(ends) != 0 {
+		t.Fatalf("before the agent went on, the turn held %d lines and %d ends, want %d and none", len(lines), len(ends), gateAt)
+	}
+	if out, err := dockerOut("exec", containerName(run.ID), "touch", "/workspace/soak/gate"); err != nil {
+		t.Errorf("let the agent go on: %v (%s)", err, out)
 	}
 
 	seen := map[string]bool{}
-	ended := false
 	waitUntil(3*time.Minute, func() bool {
 		s := status()
 		seen[s] = true
-		ended = soakTurnEnded(e, run.ID)
+		_, _, ends, _ := releaseTurn(readLog())
 		state, _, _ := strings.Cut(s, " ")
-		return ended || domain.RunStatus(state).Terminal()
+		return len(ends) > 0 || domain.RunStatus(state).Terminal()
 	})
-	final := status()
-	seen[final] = true
-	t.Logf("on %s: session statuses %v", after.ServerVersion, seen)
+	seen[status()] = true
+	t.Logf("on %s: session statuses %v", newVersion, seen)
 	for s := range seen {
 		if strings.HasPrefix(s, string(domain.RunInterrupted)) || strings.HasPrefix(s, string(domain.RunFailed)) {
 			t.Errorf("the session was %q after the update", s)
 		}
 	}
-	if !ended {
-		t.Fatalf("the turn never ended after the update; the session is %q", final)
-	}
 	if now := containerIdentity(t, run.ID); now != identity {
 		t.Errorf("the session's container changed across the update: %+v, was %+v", now, identity)
 	}
 
-	items, err := e.history(run.ID)
-	if err != nil {
-		t.Fatalf("read the session's log: %v", err)
-	}
-	var text strings.Builder
+	items := readLog()
 	for _, it := range items {
-		switch {
-		case it.Kind == acphost.KindNotice && it.Notice != nil:
+		if it.Kind == acphost.KindNotice && it.Notice != nil {
 			t.Errorf("the session's log holds a notice: %s: %s", it.Notice.Title, firstLine(it.Notice.Description))
-		case it.Kind == acphost.KindTurnEnd && it.StopReason != "end_turn":
-			t.Errorf("the turn ended with %q, want end_turn", it.StopReason)
-		case it.Kind == acphost.KindMessage && it.Message != nil && it.Message.Role == "assistant":
-			text.WriteString(it.Message.Text)
 		}
 	}
-	count := map[int]int{}
-	for _, line := range strings.Split(text.String(), "\n") {
-		if v, ok := strings.CutPrefix(line, "tick "); ok {
-			if n, convErr := strconv.Atoi(v); convErr == nil {
-				count[n]++
-			}
+	lines, last, ends, stray := releaseTurn(items)
+	for i, n := range lines {
+		if n != i+1 {
+			t.Errorf("line %d of the turn is tick %d: %v", i+1, n, lines)
+			break
 		}
 	}
-	for n := 1; n <= ticks; n++ {
-		if count[n] != 1 {
-			t.Errorf("the turn's output holds tick %d %d times, want once", n, count[n])
-		}
+	if len(lines) != ticks {
+		t.Errorf("the turn holds %d of %d lines", len(lines), ticks)
+	}
+	if len(stray) > 0 {
+		t.Errorf("lines %v are outside the turn that streamed the first", stray)
+	}
+	if len(ends) != 1 {
+		t.Errorf("the turn ended %d times, want once", len(ends))
+	} else if ends[0].StopReason != "end_turn" || ends[0].Seq < last {
+		t.Errorf("the turn ended with %q at seq %d, want end_turn after its last line at seq %d", ends[0].StopReason, ends[0].Seq, last)
 	}
 	if wrote := countKind(readEvents(run.ID, "ticker"), "tick"); wrote != ticks {
 		t.Errorf("the agent wrote %d of %d ticks", wrote, ticks)
 	}
+}
+
+// releaseTurn finds the turn that streamed the first numbered line and
+// returns its numbered lines in log order, the seq of its last one, its
+// ends, and the numbered lines in any other turn.
+func releaseTurn(items []acphost.Item) (lines []int, last int64, ends []acphost.Item, stray []int) {
+	turn := int64(-1)
+	for _, it := range items {
+		if it.Kind != acphost.KindMessage || it.Message == nil || it.Message.Role != "assistant" {
+			continue
+		}
+		for _, l := range strings.Split(it.Message.Text, "\n") {
+			v, ok := strings.CutPrefix(l, "tick ")
+			n, err := strconv.Atoi(v)
+			if !ok || err != nil {
+				continue
+			}
+			if turn == -1 {
+				turn = it.Turn
+			}
+			if it.Turn != turn {
+				stray = append(stray, n)
+				continue
+			}
+			lines, last = append(lines, n), it.Seq
+		}
+	}
+	for _, it := range items {
+		if it.Kind == acphost.KindTurnEnd && it.Turn == turn {
+			ends = append(ends, it)
+		}
+	}
+	return lines, last, ends, stray
+}
+
+// binaryVersion is the version an aether-server binary prints.
+func binaryVersion(t *testing.T, bin string) string {
+	t.Helper()
+	out, err := exec.Command(bin, "version").Output()
+	if err != nil {
+		t.Fatalf("%s version: %v", bin, err)
+	}
+	f := strings.Fields(string(out))
+	if len(f) < 2 {
+		t.Fatalf("%s version printed %q", bin, out)
+	}
+	return f[1]
 }
