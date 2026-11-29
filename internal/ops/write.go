@@ -957,6 +957,11 @@ func decideApproval(ctx context.Context, c calls, in decideInput) (string, any, 
 				option = o.ID
 			}
 		}
+		// The answer is an option's id: one that two options share could be taken for the other.
+		if n := len(slices.DeleteFunc(slices.Clone(it.Request.Options), func(o protocol.AttentionOption) bool { return o.ID != option })); option != "" && n != 1 {
+			return "", nil, &protocol.Error{Code: protocol.CodeInvalidState,
+				Message: fmt.Sprintf("session %s's request has %d options with the id of its %s option; decide it in the Cloudfield dashboard%s", in.RunID, n, want, at(l.run(in.RunID)))}
+		}
 		if option == "" {
 			return "", nil, &protocol.Error{Code: protocol.CodeInvalidState,
 				Message: fmt.Sprintf("session %s's request offers no %s option, and the connector never answers for always; decide it in the Cloudfield dashboard%s", in.RunID, want, at(l.run(in.RunID)))}

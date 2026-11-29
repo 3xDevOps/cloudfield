@@ -259,6 +259,10 @@ func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply s
 			}
 			return fmt.Errorf("session %s's %s %s has no option %s: %s", r.ID, it.Kind, id, reply, instead)
 		}
+		// The answer is an option's id: one that two options share could be taken for the other.
+		if n := len(slices.DeleteFunc(slices.Clone(it.Request.Options), func(o protocol.AttentionOption) bool { return o.ID != picked.ID })); n != 1 {
+			return fmt.Errorf("session %s's %s %s has %d options with the id %s; decide it in the Cloudfield dashboard", r.ID, it.Kind, id, n, picked.ID)
+		}
 		params := protocol.RunInputRespondParams{RunID: r.ID, RequestID: id, OptionID: picked.ID, Values: values}
 		if always {
 			if picked.Kind != "allow_once" {

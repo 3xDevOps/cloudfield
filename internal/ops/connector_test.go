@@ -933,6 +933,8 @@ func TestConnectorAnswerAndDecide(t *testing.T) {
 			Options: []protocol.AttentionOption{{ID: "once", Kind: "allow_once"}}}},
 		{Kind: protocol.AttentionKindPermission, RunID: "run-8", Request: &protocol.AttentionRequest{ID: "req-8", Title: long, ToolKind: "execute",
 			Options: []protocol.AttentionOption{{ID: "once", Kind: "allow_once"}}}},
+		{Kind: protocol.AttentionKindPermission, RunID: "run-10", Request: &protocol.AttentionRequest{ID: "req-10", Title: "Run make", ToolKind: "execute",
+			Options: []protocol.AttentionOption{{ID: "same", Kind: "allow_once"}, {ID: "same", Kind: "reject_once"}}}},
 		{Kind: protocol.AttentionKindPermission, RunID: "run-9", Request: &protocol.AttentionRequest{ID: "req-9", Title: long,
 			Options: []protocol.AttentionOption{{ID: "once", Kind: "allow_once"}}}},
 	}
@@ -975,6 +977,7 @@ func TestConnectorAnswerAndDecide(t *testing.T) {
 		{"aether_decide_approval", map[string]any{"run_id": "run-4", "answer_id": "req-4", "decision": "deny", "action": "Run rm -rf build", "always": true}, "always goes with allow"},
 		{"aether_read_request", map[string]any{"run_id": "run-8", "answer_id": "req-8", "after": "4000-0123456789abcdef0123456789abcdef"}, "after is not the digest of an earlier part of this request"},
 		{"aether_read_request", map[string]any{"run_id": "run-3", "answer_id": "req-3"}, "this item is a question; aether_read_request reads a permission request"},
+		{"aether_decide_approval", map[string]any{"run_id": "run-10", "answer_id": "req-10", "decision": "deny", "action": "Run make"}, "has 2 options with the id of its reject_once option"},
 		{"aether_decide_approval", map[string]any{"run_id": "run-3", "answer_id": "req-3", "decision": "allow", "action": ""}, "this item is a question, which is answered with aether_answer"},
 	} {
 		f.calls = nil
