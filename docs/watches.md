@@ -498,7 +498,15 @@ woken condition whose wake is still due is never purged.
 `run.get` and `run.list` return the session's latest report's conditions as
 `wait_conditions`, with `delivered_at`, `delivery_attempts` and
 `last_delivery_error`; other session responses leave them out. A failure to
-read them fails the request. What was read
+read them fails the request. `delivered_at` is when the message was written
+to the session's inbox, or when the report that registered the condition
+returned it, not when the agent was told: a sleeping session whose
+wake fails stays asleep with the message unread. `run.get` then carries
+`asleep_since`, the failure as `wake_error` and, from the first failed wake
+until one succeeds, `wake_error_since` (absent when the failures began
+before the server last started; a failure the earlier server could not
+write to disk is dated from the new server's first failure). The server keeps retrying the wake
+every 30 seconds and logs the first failure and the recovery. What was read
 with the owner's GitHub login (`observed`, `summary`, `detail`, a read
 `head_sha`, `last_error`) and the free text of `ended_cause` and
 `last_delivery_error` are returned only to the session's owner and admins;

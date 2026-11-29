@@ -391,6 +391,23 @@ does not settle it. The server retries an owed wake when mail arrives, a turn
 ends, a paused session resumes, protection or control changes, and at least every
 30 seconds, until a turn starts or the mail is acknowledged.
 
+An Enhanced session is not woken for mail its agent already read: a
+`coord.inbox` read that began and was answered during one turn settles the
+wake for the batch it returned once that turn ends with `end_turn`. The mail
+stays unacknowledged until the agent's next read, which acknowledges it with
+the saved token. The wake stays
+owed when the turn was cancelled, failed or stopped on a limit, when the read
+happened outside a turn or was answered after its turn, when the agent
+session was opened again before the turn ended, when the agent has started a
+new conversation since, for the rest of an agent session's opening once a
+reset was steered into a running turn, while the inbox holds its maximum of 100
+unacknowledged messages, and after a server restart. Claude Code's `/clear`,
+`/reset` and `/new` start a new conversation; a command of another agent that
+does so under the same session ID is not recognised. The server cannot tell
+who made the read: one by a subagent, a command left running in the
+background or a person in the session's terminal during the turn counts as
+the agent's.
+
 See [per-agent setup and limits](harnesses.md#incoming-coordination-hooks).
 All integrations add only a trusted instruction to read the inbox. They
 never acknowledge a batch or promote a peer's body into system/developer
@@ -1504,7 +1521,11 @@ outcome`. The body is stored with the report and read through the parent's inbox
 dashboard a report with a body has a **Full report** button on its row under
 Agent messages, which opens the body in place; whoever may see that message may
 open it. `coord.messages.list` gives each report's `report_body_bytes`, and the
-body itself as `report_body` when called with `report_bodies`. Nothing is
+body itself as `report_body` when called with `report_bodies`. Whoever may view
+the reporting session also reads it with `run.report.get` and, through a
+[connector](connectors.md), `aether_session_history` with `view: "reports"`;
+that rule looks at the reporting session alone, where the message list also
+needs the session the report went to. Nothing is
 redacted from a summary or a body: write no secret into either. A report's body counts toward the 16 KiB of an inbox batch, so a report
 with a long body is read in a batch of its own. A parent whose command or bridge predates report bodies gets the body after
 the summary in `body`, which it shows. A server older than report bodies stores the report without the
