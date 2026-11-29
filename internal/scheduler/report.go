@@ -116,6 +116,9 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 		return nil, err
 	}
 	inputsChanged := len(report.InputUpdates) != 0 && !slices.Equal(pending, entry.pendingInputs)
+	if inputsChanged {
+		entry.inputOpened = stampInputs(entry.inputOpened, entry.inputRestored, time.Now().UTC(), entry.pendingInputs, pending)
+	}
 	execution := entry.agentReport
 	if report.State != "" {
 		execution = agentstatus.Report{State: report.State, Reason: report.Reason, Tools: report.Tools, UsageLimit: report.UsageLimit}
@@ -165,6 +168,10 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 			next.TurnStartedAt = &turnAt
 		}
 		next.PendingInputs = pending
+		next.InputOpenedAt = nil
+		for _, request := range pending {
+			next.InputOpenedAt = append(next.InputOpenedAt, entry.inputOpened[request])
+		}
 		next.InputPublishPending = entry.inputPublishPending || inputsChanged
 		next.InputStartedAt = nil
 		if len(pending) != 0 || next.InputPublishPending {
@@ -191,6 +198,7 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 	entry.agentReport, entry.pendingInputs = execution, pending
 	if turnStarts {
 		entry.turnStartedAt = turnAt
+		entry.inputRestored = nil
 	}
 	switch {
 	case showsIdle:
@@ -354,6 +362,52 @@ func (e *supervised) inputs() []domain.RunInputRequest {
 		out = append(out, request.input)
 	}
 	return append(out, e.pendingInputs...)
+}
+
+// stampInputs is when each request of current and next opened: one of
+// current keeps the time it has, and one new in next opened now, or when
+// restored says. It keeps both sets, since the report that brings next can
+// still be rolled back to current; a request in neither is forgotten, so
+// one that closes and opens again is a new one, as is one a rolled-back
+// report brought and a retry brings again.
+func stampInputs(opened, restored map[domain.RunInputRequest]time.Time, now time.Time, current, next []domain.RunInputRequest) map[domain.RunInputRequest]time.Time {
+	out := make(map[domain.RunInputRequest]time.Time, len(current)+len(next))
+	for _, request := range current {
+		if at, ok := opened[request]; ok {
+			out[request] = at
+		}
+	}
+	for _, request := range next {
+		if _, ok := out[request]; ok {
+			continue
+		}
+		out[request] = now
+		if at, ok := restored[request]; ok {
+			out[request] = at
+		}
+	}
+	return out
+}
+
+// InputOpened is when each request PendingInputs returns for run opened.
+func (s *Scheduler) InputOpened(run domain.RunID) map[domain.RunInputRequest]time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.runs[run]
+	if entry == nil || entry.status.Terminal() || entry.exitObserved || entry.retained || entry.destroyPending ||
+		len(entry.sudo)+len(entry.pendingInputs) == 0 {
+		return nil
+	}
+	out := make(map[domain.RunInputRequest]time.Time, len(entry.sudo)+len(entry.pendingInputs))
+	for _, request := range entry.sudo {
+		out[request.input] = request.opened
+	}
+	for _, request := range entry.pendingInputs {
+		if at, ok := entry.inputOpened[request]; ok {
+			out[request] = at
+		}
+	}
+	return out
 }
 
 // reduceRunInputs never mutates the stored set. Small bounded sets keep exact

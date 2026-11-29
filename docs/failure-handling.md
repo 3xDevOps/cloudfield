@@ -154,6 +154,12 @@ quiet-turn timer keeps its own label, **Possibly stalled**, under Working
 | --- | --- | --- | --- |
 | `owed-wake` | No turn is running. Mail arrived after the session's last turn started (a wait's result, a subsession's report, another session's message or question), no inbox read has returned it, and 10 minutes have passed since the latest of its arrival, the end of that turn, the end of a hold (below) and the session's return from a state the rule does not replace (disconnected, needs you, finished, failed). A session asleep counts: if waking it for the mail is refused, for want of memory for example, no turn starts and it stalls like any other. | `wait broken: <condition> resolved; the agent was told at <time> and started no turn` (how it ended is in the session's `wait_conditions`, for its owner and admins), or `wait broken: mail from subsession <session-id> arrived at <time> and started no turn`, `wait broken: mail from another session arrived at <time> and started no turn` or `wait broken: a Cloudfield notice arrived at <time> and started no turn`. A sender outside the session's own subsessions is not named: the reason reaches every member of the workspace, who may not reach that session. It names the first item that went unanswered. | Send the session a message: any prompt starts a turn, and the agent reads its inbox in it. |
 
+An answer a person owes is not a stall: the session is already in Needs you
+with the request. Its age counts from when the request opened: `since` on
+its `attention.list` item and on the connector's `aether_needs_attention`
+row, `needs_you_since` on the session's record. The time is when the server
+first heard of the request. Nothing announces it a second time.
+
 The reason carries the arrival time, not an age, so it does not change while
 the session is stalled and the need is announced once. It keeps naming the
 item that first went unanswered, for as long as any mail stays overdue.
