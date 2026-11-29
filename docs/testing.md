@@ -1236,6 +1236,12 @@ collaborators are not asked). A fork can edit the workflows, so read its
 standard images without a build cache, so no cache another workflow wrote
 reaches a published image.
 
+The two `integration` jobs, `arm64` and `dashboard-e2e` delete about 22 GB of
+toolchains preinstalled on the runner (`.github/actions/free-disk`). The
+deletion runs as the systemd unit `free-disk` while the job restores its
+caches and builds its images. The step before the job's first test step waits
+for it, prints `df -h /` and fails the job if `rm` failed.
+
 | Job | Sessions | Locally |
 | --- | --- | --- |
 | `audit` | `scripts/public-audit.sh` | `make public-audit` |

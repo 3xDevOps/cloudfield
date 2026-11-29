@@ -34,6 +34,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/free-disk
+        with:
+          mode: start
       - uses: ./.github/actions/docker-mirror
       - uses: actions/setup-go@v6
         with:
@@ -56,6 +58,10 @@ jobs:
           tags: aether/browser:test
           cache-from: type=gha,scope=browser-amd64-main
           cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=browser-amd64-main' || '' }}
+      - uses: ./.github/actions/free-disk
+        if: ${{ !cancelled() }}
+        with:
+          mode: finish
       - name: Prove headless Chromium sandbox and companion behavior
         run: make browser-smoke
       # The installed server owns UID-1000 control directories as root.
@@ -93,6 +99,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/free-disk
+        with:
+          mode: start
       - uses: ./.github/actions/docker-mirror
       - uses: actions/setup-go@v6
         with:
@@ -115,6 +123,10 @@ jobs:
           tags: aether-standard:ci
           cache-from: type=gha,scope=standard-amd64-main
           cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=standard-amd64-main' || '' }}
+      - uses: ./.github/actions/free-disk
+        if: ${{ !cancelled() }}
+        with:
+          mode: finish
       - name: Server flow integration tests (real Docker, real git)
         env:
           GOFLAGS: -v
@@ -182,6 +194,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/free-disk
+        with:
+          mode: start
       - uses: ./.github/actions/docker-mirror
       - uses: actions/setup-go@v6
         with:
@@ -204,6 +218,9 @@ jobs:
           tags: aether-standard:ci
           cache-from: type=gha,scope=standard-arm64-main
           cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=standard-arm64-main' || '' }}
+      - uses: ./.github/actions/free-disk
+        with:
+          mode: finish
       - name: Prove standard environment tools and native Git
         run: sh scripts/standard-image-smoke.sh aether-standard:ci
       - name: Build the agent smoke image
@@ -273,6 +290,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/free-disk
+        with:
+          mode: start
       - uses: ./.github/actions/docker-mirror
       - uses: actions/setup-go@v6
         with:
@@ -349,6 +368,9 @@ jobs:
           load: true
           tags: aether-standard:ci
           cache-from: type=gha,scope=standard-amd64-main
+      - uses: ./.github/actions/free-disk
+        with:
+          mode: finish
       - name: Dashboard end-to-end suite
         env:
           AETHER_BROWSER_TEST_IMAGE: aether/browser:test
