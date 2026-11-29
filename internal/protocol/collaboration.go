@@ -161,6 +161,9 @@ type EvidencePacket struct {
 type RoomMessageListResult struct {
 	Messages   []RoomMessage `json:"messages"`
 	NextBefore string        `json:"next_before,omitempty"`
+	// ByKey is set on the answer to a lookup by idempotency key, so that a
+	// caller can tell it from the page a server without the lookup returns.
+	ByKey bool `json:"by_key,omitempty"`
 }
 
 type EvidencePacketListResult struct {
@@ -194,6 +197,9 @@ type RunRoomListParams struct {
 	RunID       string `json:"run_id"`
 	Before      string `json:"before,omitempty"`
 	Limit       int    `json:"limit,omitempty"`
+	// IdempotencyKey asks for the one message the caller posted to the run
+	// under that key, or none; never another member's.
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
 }
 
 type RunRoomStatusParams struct {

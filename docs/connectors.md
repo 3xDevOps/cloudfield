@@ -389,7 +389,7 @@ The connector has these tools and no others:
 | --- | --- | --- |
 | `aether_list_workspaces` | Workspaces, and agents (installed, signed in, Enhanced) | `read` |
 | `aether_launch_options` | What you can launch and on which account: workspaces, your accounts with their usage, each account's agents and modes, fallback, a workspace's templates, and an agent's models when asked for ([Launch options](#launch-options)) | `read` |
-| `aether_list_sessions`, `aether_get_session` | Your sessions (or everyone's with `mine: false`) with their last report, filtered by workspace, activity, what needs you, or words in the title, task, workspace name or branch; one session with what it waits on, its `wait_conditions`, its latest report and its pull request; `evidence: true` adds [progress evidence](#progress-evidence) | `read` |
+| `aether_list_sessions`, `aether_get_session` | Your sessions (or everyone's with `mine: false`) with their last report, filtered by workspace, activity, what needs you, or words in the title, task, workspace name or branch; one session with what it waits on, its `wait_conditions`, its latest report and its pull request; `evidence: true` adds [progress evidence](#progress-evidence); with `idempotency_key`, only what became of your message to that session with that key | `read` |
 | `aether_session_history` | A page of a session's conversation (Enhanced) or terminal, with the session's newest reports, the same on every page; `limit` (default 20, at most 50) caps the page and the reports. `view: "reports"` returns only its reports, each summary whole; `view: "messages"` only its agent's own messages, each put together from its segments | `read` |
 | `aether_needs_attention` | What needs you, the dashboard's **Needs you** list, each item naming the tool that answers it; an item whose reason is a report the server cut at 256 characters has `cut`, which names the read that returns the report whole | `read` |
 | `aether_activity_summary` | What your sessions did today, yesterday or this week, in your time zone | `read` |
@@ -539,13 +539,69 @@ In these reads a text returned short is marked:
 A launch, message or answer takes an optional `idempotency_key`; a
 retry with the same key returns the first result. A write's result has
 `write: "done"`, or `"pending"` while a launch is starting or a message waits
-for approval, and the key it used. `write` says only that the call finished;
-a message's `state` says whether it reached the agent. A message the session
-did not take fails the call with the failure code and the way forward, for
+for approval, and the key it used. For a message, `state` says whether the server handed it to the agent, which
+is not the agent's word that it read it, and `write` follows that stored
+state: `done` for `sent`, `pending` for `queued`, `failed` for `denied`,
+`cancelled` and a `not_sent` whose reason the server records only before
+anything is written to the agent (`session_protected`, `unsupported_image`,
+`steer_denied`, `access_revoked`, `control_changed`, `prompt_not_sent`), and
+`unknown` where the record cannot say whether the agent has the message: an
+`uncertain` one, and a `not_sent` with any other reason (`agent_refused` and
+`agent_disconnected`, recorded after the handover, and `session_unavailable`,
+recorded for a session with no agent to take it and also when the agent's
+connection closes during the write). `aether_message_session` and the read below map a
+stored state the same way; a `not_sent` message fails the send, which then
+has no `write`.
+
+Pass your own `idempotency_key` with a message you may need to find again. A
+message sent without one gets a key from the tool, returned in the result and
+named in a refusal the server stored. The tool keeps that key in memory, in
+the server's process for a connector and in the assistant's own for the
+built-in assistant, for 60 seconds after the call ends: a call whose answer
+never reaches you leaves you without the key, and the same text sent again
+after those 60 seconds, after a refusal, or after that process restarted, is
+a new message.
+
+`aether_get_session` with `run_id` and `idempotency_key` answers what became
+of the message you sent that session under that key, and nothing else of the
+session: `message.state` is the stored one, `sent`, `queued`, `not_sent` with
+the reason under `untrusted.failure`, `denied` when the member in control
+declined it, `cancelled`, or `uncertain`; or it is `none` when no message
+with that key is stored under your member ID, which the answer names as
+`member_id`. `none` is not proof that nothing was sent: the call may still be
+running, be held by the edge, or wait for an approval card. Only a call made
+as that member, to that session, with that key is the same message, and
+repeating that call delivers it at most once; a message you sent as another
+member, such as one since merged into yours, is not found. A
+`sent` message with `agent_delivery: "queued"` is handed over and queued for
+the agent; the server has not recorded the agent taking it. `deliver_after`
+is given for a `queued` message, `delivered_at` for a `sent` one, and
+`agent_delivery` for a `sent` one or an `uncertain` one the agent took. The
+record of an `uncertain` message cannot say whether it was delivered, unless
+it has `agent_delivery: "delivered"`, whose answer says not to send it again
+while its `write` stays `unknown`, and a prompt with its text in the session's
+history does not either, since the server records a prompt before the agent
+accepts it: the answer says so, and that sending it again could deliver it
+twice. The same holds for a `not_sent` message whose `write` is `unknown`. A
+key you used for a reply or a comment in that session, or that the server
+used for a notice, answers `taken` with its `kind`: a message needs another
+key, and `aether_message_session` with such a key fails and sends the agent
+nothing.
+The server looks the key up under you alone, so another member's key answers
+`none`, like a key nobody used.
+
+`aether_message_session` fails the call for a message the session
+did not take, with the failure code and the way forward, for
 example `message to session run-… was not sent (session_protected; …);
 unprotect it with aether_session_lifecycle`, and the real error under
-`untrusted.failure`, since an agent's refusal is the agent's text. Send it
-again, with a new `idempotency_key` if you passed one. A failure that leaves it unknown whether the
+`untrusted.failure`, since an agent's refusal is the agent's text. For a
+reason recorded only before anything is written to the agent it says to send
+it again, with a new `idempotency_key` if you passed one. For any other
+reason it says that whether the message reached the agent is unknown and to
+send it again only on your word. The same text sent again without a key
+after a refusal is a new message, as before. A repeat within 60 seconds of
+one still `queued`, or `denied` or `cancelled`, returns that message and
+says to ask you before the text is sent again. A failure that leaves it unknown whether the
 write happened, such as a timeout, ends with the key to retry with. A
 teammate answer retried with its key after the question stopped
 waiting returns the saved answer; an `answer_id` that is not a teammate
@@ -577,8 +633,9 @@ of starting another; so does an
 identical launch still starting, or one that failed in the last 60 seconds
 without saying whether it started. A message without a key reuses the key of the
 same message to the same session still being sent or sent within 60 seconds, so a
-retry is delivered once and its result has `duplicate: true`. To send the same
-text again on purpose, pass a new `idempotency_key`.
+retry is delivered once and its result has `duplicate: true`; one the session
+refused is a new message when sent again. To send a delivered text a second
+time on purpose, pass a new `idempotency_key`.
 
 ### Launch options
 
