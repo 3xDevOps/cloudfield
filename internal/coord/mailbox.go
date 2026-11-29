@@ -511,6 +511,7 @@ func (s *Service) Inbox(ctx context.Context, run domain.RunID, p protocol.CoordI
 	if err != nil {
 		return protocol.CoordInboxResult{}, internalError(method, err)
 	}
+	s.noteRead(run, out)
 	return protocol.CoordInboxResult{Messages: out, AckToken: token, Acked: acked, More: more}, nil
 }
 

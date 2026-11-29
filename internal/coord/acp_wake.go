@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -321,21 +322,87 @@ func (s *Service) EnhancedSessionOpened(run domain.RunID) {
 	defer s.leaveRun(run)
 	s.mu.Lock()
 	s.enhancedOpens[run]++
+	// An agent restarted or restored may not have what it read before.
+	delete(s.enhancedReads, run)
 	s.mu.Unlock()
+}
+
+// turnReads are the unacknowledged messages inbox reads returned to a
+// session the server drives. A read counts as the agent having its mail
+// only once the turn it happened in ended normally: until then, and for a
+// read outside a turn, the mail still wakes the session.
+type turnReads struct {
+	turn    bool
+	pending map[string]struct{}
+	taken   map[string]struct{}
+}
+
+// EnhancedTurnStarted records that a turn of run's agent began.
+func (s *Service) EnhancedTurnStarted(run domain.RunID) {
+	if s.cfg.Disabled || !s.enterRun(run) {
+		return
+	}
+	defer s.leaveRun(run)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	reads := s.enhancedReads[run]
+	if reads == nil {
+		reads = &turnReads{pending: map[string]struct{}{}, taken: map[string]struct{}{}}
+		s.enhancedReads[run] = reads
+	}
+	reads.turn = true
+}
+
+// EnhancedTurnEnded records the end of a turn of run's agent; normal says
+// it ended on its own, not in an error, a cancel or a limit.
+func (s *Service) EnhancedTurnEnded(run domain.RunID, normal bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	reads := s.enhancedReads[run]
+	if reads == nil {
+		return
+	}
+	if normal && reads.turn {
+		maps.Copy(reads.taken, reads.pending)
+	}
+	reads.turn = false
+	clear(reads.pending)
+}
+
+// noteRead records the messages an inbox read returned during a turn.
+func (s *Service) noteRead(run domain.RunID, msgs []protocol.CoordMessage) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	reads := s.enhancedReads[run]
+	if reads == nil || !reads.turn {
+		return
+	}
+	for _, m := range msgs {
+		reads.pending[m.ID] = struct{}{}
+	}
 }
 
 func (s *Service) unwoken(run domain.RunID, ids []string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	woken := s.enhancedWoken[run]
+	var taken map[string]struct{}
+	if reads := s.enhancedReads[run]; reads != nil {
+		taken = reads.taken
+	}
 	current := make(map[string]struct{}, len(ids))
 	fresh := false
 	for _, id := range ids {
 		current[id] = struct{}{}
-		if _, ok := woken[id]; !ok {
+		_, prompted := woken[id]
+		if _, read := taken[id]; !prompted && !read {
 			fresh = true
 		}
 	}
+	maps.DeleteFunc(taken, func(id string, _ struct{}) bool {
+		_, unread := current[id]
+		return !unread
+	})
 	for id := range woken {
 		if _, ok := current[id]; !ok {
 			delete(woken, id)

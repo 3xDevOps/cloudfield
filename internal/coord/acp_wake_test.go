@@ -130,6 +130,66 @@ func TestEnhancedWakeOncePerUnreadSet(t *testing.T) {
 	}
 }
 
+// Mail an agent read inside a turn that ended normally does not wake it
+// again. The wake survives whenever the read may not have reached the agent:
+// its turn was cancelled or failed, it read outside a turn, or the agent was
+// restarted or restored after the read.
+func TestMailReadInATurnThatEndedNormallyDoesNotWake(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// between runs after the read and before the wake is offered.
+		between func(h *harness, b domain.RunID)
+		inTurn  bool
+		wakes   int
+	}{
+		{name: "turn ended normally", inTurn: true, between: func(h *harness, b domain.RunID) { h.svc.EnhancedTurnEnded(b, true) }},
+		{name: "turn cancelled or failed", inTurn: true, wakes: 1, between: func(h *harness, b domain.RunID) { h.svc.EnhancedTurnEnded(b, false) }},
+		{name: "read outside a turn", wakes: 1, between: func(h *harness, b domain.RunID) { h.svc.EnhancedTurnEnded(b, true) }},
+		{name: "agent restarted after the turn", inTurn: true, wakes: 1, between: func(h *harness, b domain.RunID) {
+			h.svc.EnhancedTurnEnded(b, true)
+			h.svc.EnhancedSessionOpened(b)
+		}},
+		{name: "agent restored during the turn", inTurn: true, wakes: 1, between: func(h *harness, b domain.RunID) {
+			h.svc.EnhancedSessionOpened(b)
+			h.svc.EnhancedTurnEnded(b, true)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			waker := newFakeWaker()
+			h := newHarness(t, 2, func(c *Config) {
+				c.WakeAdmission = allowHookWake
+				c.Waker = waker
+			})
+			a, b := h.run(0), h.run(1)
+			h.peers.pair(a, b, "shared.go")
+			ctx := context.Background()
+			h.svc.EnhancedSessionOpened(b)
+			if tc.inTurn {
+				h.svc.EnhancedTurnStarted(b)
+			}
+			if _, err := h.svc.Send(ctx, a, sendParams(b, "first")); err != nil {
+				t.Fatal(err)
+			}
+			got, rpcErr := h.svc.Inbox(ctx, b, protocol.CoordInboxParams{})
+			if rpcErr != nil || len(got.Messages) != 1 {
+				t.Fatalf("the read in the turn = %+v, %v, want the one message", got, rpcErr)
+			}
+			tc.between(h, b)
+			waker.endTurn(b)
+			h.svc.wakeEnhanced(b)
+			if n := waker.count(); n != tc.wakes {
+				t.Fatalf("%d wakes for mail read once and not acknowledged, want %d", n, tc.wakes)
+			}
+			if _, err := h.svc.Send(ctx, a, sendParams(b, "second")); err != nil {
+				t.Fatal(err)
+			}
+			if got, want := waker.next(t), protocol.CoordInboxContext(2)+protocol.CoordReportReminder; got != want {
+				t.Fatalf("new mail must wake: prompt %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 // An agent that refuses its wake, as one that lost its session does at once,
 // is not woken again for the same mail until a new session opens.
 func TestEnhancedWakeRefusedOncePerSession(t *testing.T) {

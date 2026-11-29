@@ -125,6 +125,10 @@ func (f *fakeCoordinator) EnhancedSessionOpened(run domain.RunID) {
 	f.opened = append(f.opened, run)
 }
 
+func (*fakeCoordinator) EnhancedTurnStarted(domain.RunID) {}
+
+func (*fakeCoordinator) EnhancedTurnEnded(domain.RunID, bool) {}
+
 func (f *fakeCoordinator) RemindReport(ctx context.Context, run domain.RunID, prompt string) error {
 	if f.remind == nil {
 		return errors.New("fakeCoordinator: no waker")

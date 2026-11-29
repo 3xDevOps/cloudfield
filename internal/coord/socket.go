@@ -240,6 +240,7 @@ func (s *Service) Release(run domain.RunID) error {
 	delete(s.enhancedWoken, run)
 	delete(s.enhancedOpens, run)
 	delete(s.enhancedRefusals, run)
+	delete(s.enhancedReads, run)
 	delete(s.enhancedOverlaps, run)
 	delete(s.enhancedWakeLocks, run)
 	delete(s.runs, run)

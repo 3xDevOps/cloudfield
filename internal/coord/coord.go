@@ -228,6 +228,7 @@ type Service struct {
 	enhancedWoken     map[domain.RunID]map[string]struct{}
 	enhancedOpens     map[domain.RunID]uint64
 	enhancedRefusals  map[domain.RunID]wakeRefusal
+	enhancedReads     map[domain.RunID]*turnReads
 	enhancedOverlaps  map[domain.RunID]string
 	enhancedWakeLocks map[domain.RunID]*sync.Mutex
 	enhancedSweeps    map[domain.RunID]struct{}
@@ -307,6 +308,7 @@ func New(cfg Config) (*Service, error) {
 		enhancedWoken:     make(map[domain.RunID]map[string]struct{}),
 		enhancedOpens:     make(map[domain.RunID]uint64),
 		enhancedRefusals:  make(map[domain.RunID]wakeRefusal),
+		enhancedReads:     make(map[domain.RunID]*turnReads),
 		enhancedOverlaps:  make(map[domain.RunID]string),
 		enhancedWakeLocks: make(map[domain.RunID]*sync.Mutex),
 		enhancedSweeps:    make(map[domain.RunID]struct{}),

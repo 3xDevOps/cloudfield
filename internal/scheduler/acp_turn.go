@@ -57,6 +57,14 @@ func (d *acpDriver) turnState(entry *supervised, oneShot bool, st acphost.TurnSt
 		d.s.turnWorked(ctx, entry.runID)
 		cancel()
 	}
+	if c := d.s.coordinationSeam(); c != nil && c.enabled && !oneShot {
+		// A turn that ended with tasks held gives no stop reason here.
+		if st.Working && (st.Reason != "background" || st.Autonomous) {
+			c.svc.EnhancedTurnStarted(entry.runID)
+		} else {
+			c.svc.EnhancedTurnEnded(entry.runID, !st.Working && st.Failed == nil && acp.StopReason(st.Reason) == acp.StopReasonEndTurn)
+		}
+	}
 	// A child run's ended turn hands its last message to its parent.
 	forward, message := false, ""
 	switch acp.StopReason(st.Reason) {
