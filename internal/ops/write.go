@@ -112,7 +112,7 @@ var writeOps = []Op{
 		protocol.MethodRunGet, protocol.MethodRunLaunch, protocol.MethodTemplateLaunch),
 	opOf("aether_message_session", "Message session", ScopeWrite, false, nextRuns,
 		"Use this when the user wants to tell a session's agent something, which cannot be taken back; it waits up to 45s if another member controls the session."+
-			idempotencyRule+"without one, a repeat within 60s is sent once.", messageRun).hints(true, true).
+			idempotencyRule+"aether_get_session with it reads the message's state later. Without one, a repeat within 60s of a message not refused is sent once.", messageRun).hints(true, true).
 		offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodRunInject),
 	opOf("aether_answer", "Answer question", ScopeWrite, true, nextAttention,
 		"Use this when an aether_needs_attention item's answer_with is aether_answer: option_id (and values) for an agent's question, else answer.", answer).hints(true, true).
@@ -574,12 +574,16 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 	}
 	var res protocol.RunRoomPostResult
 	err = c.act(ctx, protocol.MethodRunInject, params, &res)
-	refused := err == nil && res.Message.State == protocol.RoomMessageNotSent
+	m := res.Message
+	refused := err == nil && m.State == protocol.RoomMessageNotSent
 	done(err == nil && !refused, refused)
 	if err != nil {
 		return "", nil, retryable(err, params.IdempotencyKey)
 	}
-	m := res.Message
+	if kind, taken := keyHolder(m); taken {
+		return "", nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
+			"idempotency_key %s belongs to a %s in session %s, so nothing was sent to its agent; send the message with another key", params.IdempotencyKey, kind, in.RunID)}
+	}
 	if m.State == protocol.RoomMessageNotSent {
 		code, next := "no reason recorded", "aether_get_session shows the session's state; "
 		if f := m.Failure; f != nil {
@@ -602,18 +606,40 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 		if in.IdempotencyKey != "" {
 			again += " with a new idempotency_key, since " + in.IdempotencyKey + " returns this refusal"
 		}
-		return "", nil, &untrustedError{untrusted: map[string]any{"failure": m.Failure}, err: &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-			"message to session %s was not sent (%s; the error is under untrusted.failure); %s%s", in.RunID, code, next, again)}}
+		said := fmt.Sprintf("message to session %s was not sent (%s; the error is under untrusted.failure); %s%s", in.RunID, code, next, again)
+		if !neverReached(m.Failure) {
+			said = fmt.Sprintf("whether the message reached session %s is unknown: the server stored it not_sent (%s; the error is under untrusted.failure), a reason "+
+				"that does not prove the agent never received it. Sending it again could deliver it twice: tell the user, and send it again only on their word, with a new idempotency_key", in.RunID, code)
+		}
+		if in.IdempotencyKey == "" {
+			said += "; this refusal is stored under idempotency_key " + params.IdempotencyKey + ", which only reads it back"
+		}
+		return "", nil, &untrustedError{untrusted: map[string]any{"failure": m.Failure}, err: &protocol.Error{Code: protocol.CodeInvalidState, Message: said}}
 	}
-	out := map[string]any{"run_id": in.RunID, "state": m.State, "outcome": res.Outcome, "url": l.run(in.RunID), "idempotency_key": params.IdempotencyKey}
+	out := map[string]any{"run_id": in.RunID, "state": m.State, "outcome": res.Outcome, "url": l.run(in.RunID), "idempotency_key": params.IdempotencyKey, "write": writeOf(m)}
+	if m.AgentDelivery != "" {
+		out["agent_delivery"] = m.AgentDelivery
+	}
 	summary := fmt.Sprintf("Message to session %s is %s.", in.RunID, m.State)
 	if m.State == protocol.RoomMessageQueued && m.DeliverAfter != nil {
-		out["deliver_after"], out["write"] = *m.DeliverAfter, writePending
+		out["deliver_after"] = *m.DeliverAfter
 		summary = fmt.Sprintf("Message to session %s is queued: the member in control can approve or deny it, else it is delivered at %s.", in.RunID, *m.DeliverAfter)
 	}
 	if dup {
 		out["duplicate"] = true
-		summary = fmt.Sprintf("You sent this message to session %s within the last 60s; returning it (%s) instead of sending it again. Pass a new idempotency_key to send the same text again.", in.RunID, m.State)
+	}
+	switch {
+	case m.State == protocol.RoomMessageSent && m.AgentDelivery == "queued":
+		summary = fmt.Sprintf("Message to session %s is sent: handed over and queued for the agent, which the server has not recorded taking it (agent_delivery queued).", in.RunID)
+	case m.State == protocol.RoomMessageUncertain && m.AgentDelivery == "delivered":
+		summary = fmt.Sprintf("Message to session %s is stored uncertain, but the server recorded its handover to the agent (agent_delivery delivered): do not send it again.", in.RunID)
+	case m.State == protocol.RoomMessageUncertain:
+		summary = fmt.Sprintf("Message to session %s is uncertain: the server could not confirm that the agent received it. aether_get_session with run_id and this result's idempotency_key says what is known; do not send it again under a new key before reading that.", in.RunID)
+	case dup && m.State == protocol.RoomMessageSent:
+		summary = fmt.Sprintf("You sent this message to session %s within the last 60s; returning it (%s) instead of sending it again. Send the same text a second time only if the user asks for that, with a new idempotency_key.", in.RunID, m.State)
+	case dup:
+		// One still queued, or denied or cancelled, is not offered a second time.
+		summary = fmt.Sprintf("You sent this message to session %s within the last 60s; returning it (%s) instead of sending it again. aether_get_session with run_id and this result's idempotency_key says what became of it; ask the user before sending the same text again.", in.RunID, m.State)
 	}
 	return summary, out, nil
 }

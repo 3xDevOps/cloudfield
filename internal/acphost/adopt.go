@@ -73,7 +73,7 @@ func (s *Session) adopt(openTurn bool) error {
 	s.turnAt = started.Time
 	switch {
 	case openTurn && started.Autonomous:
-		s.autonomous, s.lastUpdate = true, time.Now()
+		s.autonomous, s.adoptedTurn, s.lastUpdate = true, true, time.Now()
 		s.settleLocked()
 	case openTurn && a.PromptTurn == started.Turn:
 		s.turnActive = true

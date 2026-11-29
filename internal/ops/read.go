@@ -41,8 +41,9 @@ type runIDInput struct {
 }
 
 type getRunInput struct {
-	RunID    string `json:"run_id"`
-	Evidence bool   `json:"evidence,omitempty" jsonschema:"add PR, CI, review and report evidence"`
+	RunID          string `json:"run_id"`
+	Evidence       bool   `json:"evidence,omitempty" jsonschema:"add PR, CI, review and report evidence"`
+	IdempotencyKey string `json:"idempotency_key,omitempty" jsonschema:"answer only what became of your message with this key"`
 }
 
 type workspaceFilterInput struct {
@@ -88,7 +89,7 @@ var readOps = []Op{
 	opOf("aether_get_session", "Get session", ScopeRead, true, nextRuns,
 		"Use this when the user asks about one session."+untrustedRule, getRun).
 		offer(TierRead).calling(protocol.MethodRunGet, protocol.MethodServerInfo, protocol.MethodAccountList, protocol.MethodAttentionList, protocol.MethodWorkspaceTimeline,
-		protocol.MethodRunPRStatus, protocol.MethodRunChildren, protocol.MethodRunPRFeedback),
+		protocol.MethodRunPRStatus, protocol.MethodRunChildren, protocol.MethodRunPRFeedback, protocol.MethodRunRoomList),
 	opOf("aether_session_history", "Read session history", ScopeRead, true, nextRuns,
 		"Use this when the user asks what a session said or did: its conversation or terminal, and reports."+untrustedRule, runHistory).
 		enum("view", viewReports, viewMessages).
@@ -397,6 +398,9 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 		return "", nil, err
 	}
 	r := got.Run
+	if in.IdempotencyKey != "" {
+		return messageStatus(ctx, c, r, in.IdempotencyKey)
+	}
 	l, err := dashboardLinks(ctx, c.read)
 	if err != nil {
 		return "", nil, err
