@@ -707,7 +707,7 @@ checks the feature before it sends either.
 | Call | Effect |
 | --- | --- |
 | `run.input.respond` or `run.input.answer` with `"always":"session"` | Answers the request, then turns auto-allow on for the session and the sessions under it |
-| The same with `"always":"member"` | Answers, then turns the caller's own setting on: every session they launched and own, and every one they launch later. When something else still decides for that session (its own `off`, a parent's, or another member's choice), also turns the session itself on |
+| The same with `"always":"member"` | Answers, then turns the caller's own setting on: every session they launched and own, and every one they launch later. When something else still decides for that session (its own `off`, a parent's, or another member's choice), also turns the session itself on, as `"always":"session"` does: it covers the sessions under it and replaces their own choices, and turning the setting off later does not turn it off |
 | `run.auto_allow.set` `{"run_id":"...","state":"on"\|"off"\|"inherit","was":"on"\|"off"\|"inherit"}`; Steer | Sets the session's own choice, or with `inherit`, which only the session's owner may send, removes it so the session follows its parent or its owner's setting. Returns `{"run": Run}` |
 | `member.permission_prompts.set` `{"state":"ask"\|"allow","was":"ask"\|"allow","client":"dashboard"}`; Launch | Sets the caller's own setting. Turning it on removes the `off` the caller set on their running sessions, each of which gets a note; an `off` on a session that is not running stays, and so does one that ended a choice of theirs when they could no longer steer the session. Returns `{"state","set_at","sessions"}`; `sessions` counts the caller's running Enhanced sessions turning it on covers |
 | `run.launch` with `"permission_prompts":"allow"\|"ask"` | Records the choice on the new session. Omitted, the session follows the launcher's setting |
@@ -762,7 +762,11 @@ owner, `steer_others`, protection, removal or a merge) loses the choice
 there for good, in any mode and on closed sessions too: at the next request,
 at the next read of the session while it runs, before the call that took the
 right returns (`aether-server member role` included), right after a turn-on
-for every session it covers, and when the server starts. The server sets the
+for every session it covers, and when the server starts. A choice that did
+not decide for a session while its member could not steer it there, because
+a choice of the session's own decided, is judged when it becomes the
+deciding one (closing the session or `inherit` removes that own choice),
+not before. The server sets the
 session's own `off` and notes "Always allow was turned off: <member> may no
 longer steer this session" on its timeline; when `aether-server member role`
 or a merge ended it, at the session's next request, read (in any status),
