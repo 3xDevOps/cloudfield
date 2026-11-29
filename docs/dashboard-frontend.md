@@ -2469,7 +2469,10 @@ they come from the room, which the session's `state` does not cover, so push and
 
 Failed and Disconnected rows show their reason in full-contrast text, as a
 Needs you row does. A control hold waits since the attempt's
-`takeover_since`.
+`takeover_since`, and a queued message or teammate question since it was
+posted. Any other row's age counts from the record's `needs_you_since`,
+set when its `state` became `needs-you`, or from its last state change on a
+record without it.
 
 A device waiting for approval is not a session, so `deviceNeeds` in the same
 file turns it into a card for an admin, and a member's own pending device
