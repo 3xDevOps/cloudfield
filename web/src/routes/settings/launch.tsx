@@ -13,7 +13,8 @@ import { autoAllowFeature } from '@/routes/run/auto-allow'
 import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
-import { saveLaunchDefaults, useLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
+import { refreshLaunchDefaults, saveLaunchDefaults, useLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
+import { stillAsked } from '@/routes/run/auto-allow'
 
 const fallbackWords: Record<FallbackPolicy, string> = {
   automatic: 'Any account you may launch on',
@@ -39,7 +40,8 @@ function AlwaysAllowRow({ client, result }: { client: Api; result: LaunchDefault
         const current = useLaunchDefaults.getState().result
         if (current) useLaunchDefaults.setState({ result: { ...current, permission_prompts: next } })
       },
-      (err: unknown) => setError(errorSentence(err)),
+      // A refusal can mean this page is behind: read the setting again, so the switch shows it and the next click replaces it.
+      (err: unknown) => { setError(errorSentence(err)); void refreshLaunchDefaults(client) },
     ).finally(() => setBusy(false))
   }
   return (
@@ -47,8 +49,8 @@ function AlwaysAllowRow({ client, result }: { client: Api; result: LaunchDefault
       label="Always allow in all my sessions"
       labelFor="settings-always-allow"
       help={on
-        ? <>On since {prompts.set_at ? new Date(prompts.set_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'an unknown time'}. Cloudfield answers the agent&apos;s permission requests in your {sessions} and in every Enhanced session you launch. Sudo requests, plan approvals, the assistant&apos;s approvals, questions and link requests still ask you.</>
-        : `Off: agents ask before each tool use that needs permission. Turning it on answers them in your ${sessions} and in every Enhanced session you launch.`}
+        ? <>On since {prompts.set_at ? new Date(prompts.set_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'an unknown time'}. Cloudfield allows the agent&apos;s tool requests in your {sessions} and in every Enhanced session you launch. {stillAsked}</>
+        : `Off: agents ask before each tool use that needs permission. Turning it on allows them in your ${sessions} and in every Enhanced session you launch. ${stillAsked}`}
       control={<Switch id="settings-always-allow" checked={on} disabled={busy} onCheckedChange={set} />}
     >
       {error && <Callout tone="failed" role="alert">{error}</Callout>}

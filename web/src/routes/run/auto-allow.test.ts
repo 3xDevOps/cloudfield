@@ -42,7 +42,7 @@ describe('alwaysOffer', () => {
 
 describe('Always allow wording', () => {
   it('counts the running sessions all my sessions covers', () => {
-    expect(memberAlwaysNote(4)).toBe('Answers this and every later tool request in your 4 running sessions, and in sessions you launch from now on. Sudo requests, plan approvals, questions and link requests still ask. Turn it off in Settings.')
+    expect(memberAlwaysNote(4)).toBe('Allows this and every later tool request in your 4 running sessions, and in sessions you launch from now on. Sudo requests, plan approvals, questions and link requests still ask you. Turn it off in Settings > Launch.')
     expect(memberAlwaysNote(1)).toContain('your 1 running session,')
     expect(memberAlwaysNote(undefined)).toContain('in all your running sessions,')
   })
@@ -50,10 +50,10 @@ describe('Always allow wording', () => {
   it('names where the choice comes from', () => {
     const auto = (from: AutoAllow['from'], setBy = 'alice'): AutoAllow => ({ from, set_by: setBy, set_at: '2026-11-29T10:00:00Z', source: 'card', client: 'dashboard' })
     const name = (id: string) => (id === 'bob' ? 'Bob' : id)
-    expect(autoAllowSource(auto('session'), 'alice', name)).toBe('this session')
-    expect(autoAllowSource(auto('parent'), 'alice', name)).toBe('its parent session')
-    expect(autoAllowSource(auto('member'), 'alice', name)).toBe('your setting')
-    expect(autoAllowSource(auto('member', 'bob'), 'alice', name)).toBe("Bob's setting")
+    expect(autoAllowSource(auto('session'), 'alice', name)).toBe('set on this session')
+    expect(autoAllowSource(auto('parent'), 'alice', name)).toBe('inherited from its parent session')
+    expect(autoAllowSource(auto('member'), 'alice', name)).toBe('from your setting')
+    expect(autoAllowSource(auto('member', 'bob'), 'alice', name)).toBe("from Bob's setting")
   })
 
   it('offers Follow my setting only to the owner who launched a session that asks while their setting is on', () => {

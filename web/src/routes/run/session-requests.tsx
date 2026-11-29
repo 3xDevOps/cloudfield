@@ -9,6 +9,7 @@ import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter, RequestPills } from '@/components/ui/request-choice'
 import { RequestSection } from '@/components/ui/request-section'
 import { toolIcon } from '@/components/ui/timeline'
+import { toast } from 'sonner'
 import { api, type Always } from '@/lib/api'
 import { useHeightGlide } from '@/lib/flip'
 import { message } from '@/lib/format'
@@ -22,7 +23,7 @@ import { useImplicitControl, type AgentTerminal } from '@/routes/run/agent-termi
 import { FormFields, missingRequired } from '@/routes/run/session-form'
 import { answerWord, type Choice, choicePlan, type Headline, plainHeadline, requestHeadline } from '@/routes/run/request-options'
 import { alwaysOffer, type AlwaysOffer } from '@/routes/run/auto-allow'
-import { MemberAlwaysNote, useAutoAllowSupported } from '@/routes/run/auto-allow-status'
+import { MemberAlwaysNote, SessionAlwaysNote, useAutoAllowSupported } from '@/routes/run/auto-allow-status'
 import { LinkSection, PermissionSections, requestDescription, useWholeItem } from '@/routes/run/request-preview'
 import { useStore } from '@/store'
 import type { RunRecord } from '@/store/runs'
@@ -151,7 +152,7 @@ function Choices({ request, call, who, answering, canAnswer, incomplete, values,
             disabled={!canAnswer || answering.busy !== null}
             items={[{ value: 'once', label: 'Just once' }, { value: 'always', label: "Agent's own rule" }]}
           />
-          {lasting === 'always' && <p className="text-ui-xs text-muted">{who} saves its own rule for requests like this one and stops asking for them.</p>}
+          {(lasting === 'always' || always) && <p className="text-ui-xs text-muted">Agent&apos;s own rule: {who} saves a rule for requests like this one and stops asking for them.</p>}
         </>
       )}
       <RequestActions
@@ -171,12 +172,17 @@ function Choices({ request, call, who, answering, canAnswer, incomplete, values,
         ) : plan.choices.map((choice) => action(choice, choice.primary ? (call?.tool_kind === 'delete' ? 'danger' : 'primary') : 'secondary'))}
       </RequestActions>
       {always && (
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <div role="group" aria-label="Always allow" className="flex min-w-0 flex-wrap gap-2 [&>*]:flex-auto @min-[36rem]:[&>*]:flex-none">
+        <div role="group" aria-label="Always allow" className="mt-2 grid min-w-0 gap-3 @min-[36rem]:grid-cols-2">
+          <div className="flex min-w-0 flex-col items-stretch gap-1.5 @min-[36rem]:items-start">
             {alwaysAction('session', 'Always allow in this session')}
-            {always.member && alwaysAction('member', 'Always allow in all my sessions')}
+            <SessionAlwaysNote />
           </div>
-          {always.member && <MemberAlwaysNote />}
+          {always.member && (
+            <div className="flex min-w-0 flex-col items-stretch gap-1.5 @min-[36rem]:items-start">
+              {alwaysAction('member', 'Always allow in all my sessions')}
+              <MemberAlwaysNote />
+            </div>
+          )}
         </div>
       )}
       {answering.error && <p role="alert" className="text-ui-sm text-state-failed">{answering.error}</p>}
@@ -257,6 +263,8 @@ function useRunAnswer(runID: string, request: SessionRequest): Answering {
       await api.runInputAnswer(runID, request.id, optionID, lease, values, always)
     } catch (err) {
       setError(message(err))
+      // The answer may have reached the agent, and taken this card away, before the choice was refused.
+      if (always) toast.error(`Always allow was not turned on: ${message(err)}`)
       return
     } finally {
       setBusy(null)

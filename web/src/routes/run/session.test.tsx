@@ -534,7 +534,7 @@ describe('the Enhanced session view', () => {
     await userEvent.click(within(card).getByRole('button', { name: 'Reject' }))
     expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'reject', expect.anything(), undefined, undefined)
     await userEvent.click(within(card).getByRole('radio', { name: "Agent's own rule" }))
-    expect(within(card).getByText(/saves its own rule for requests like this one/)).toBeDefined()
+    expect(within(card).getByText(/saves a rule for requests like this one/)).toBeDefined()
     await userEvent.click(await within(card).findByRole('button', { name: 'Always Allow' }))
     expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'always', expect.anything(), undefined, undefined)
   })
@@ -561,7 +561,8 @@ describe('the Enhanced session view', () => {
         ['Always allow in this session', null],
         ['Always allow in all my sessions', null],
       ])
-      expect(await within(card).findByText('Answers this and every later tool request in your 4 running sessions, and in sessions you launch from now on. Sudo requests, plan approvals, questions and link requests still ask. Turn it off in Settings.')).toBeDefined()
+      expect(await within(card).findByText('Allows this and every later tool request in your 4 running sessions, and in sessions you launch from now on. Sudo requests, plan approvals, questions and link requests still ask you. Turn it off in Settings > Launch.')).toBeDefined()
+      expect(within(card).getByText(/^Allows this and every later tool request in this session and its sub-sessions/)).toBeDefined()
       act(() => card.focus())
       await userEvent.keyboard('1')
       await waitFor(() => expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'allow', expect.anything(), undefined, undefined))

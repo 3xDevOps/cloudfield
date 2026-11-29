@@ -324,7 +324,8 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       ...(chosenModel ? { model: chosenModel } : {}),
       ...(effort ? { effort } : {}),
       ...(permissionOffered ? { permission } : {}),
-      ...(promptsOffered && prompts && prompts !== promptSetting ? { permission_prompts: prompts, client: 'dashboard' as const } : {}),
+      // Sent whenever the person picked one, their setting's value included, so it holds if the setting changes; untouched, the session follows the setting.
+      ...(promptsOffered && prompts ? { permission_prompts: prompts, client: 'dashboard' as const } : {}),
       ...(link ? { linear_issue_url: link.url } : {}),
       ...(sharedAccount ? { account_member_id: account } : {}),
       ...(pickedLogin ? { login: pickedLogin } : {}),

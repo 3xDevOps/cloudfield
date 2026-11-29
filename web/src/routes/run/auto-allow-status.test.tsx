@@ -38,8 +38,8 @@ describe('a session Always allow covers', () => {
     vi.mocked(api.runAutoAllowSet).mockResolvedValue(off)
     render(<AutoAllowStatus run={on()} />)
     expect(screen.getByText('Always allow on')).toBeDefined()
-    expect(screen.getByText(/from this session · turned on by Bob/)).toBeDefined()
-    await userEvent.click(screen.getByRole('button', { name: 'Turn off' }))
+    expect(screen.getByText(/set on this session · turned on by Bob/)).toBeDefined()
+    await userEvent.click(screen.getByRole('button', { name: 'Turn off in this session' }))
     expect(api.runAutoAllowSet).toHaveBeenCalledWith('run_1', 'off', 'on')
     await waitFor(() => expect(useStore.getState().runs.run_1?.auto_allow).toBeUndefined())
   })
@@ -47,15 +47,21 @@ describe('a session Always allow covers', () => {
   it('names the owner\'s setting and its parent session', () => {
     const { rerender } = render(<AutoAllowStatus run={on({ from: 'member', set_by: alice.id })} />)
     expect(screen.getByText(/from your setting · turned on by you/)).toBeDefined()
+    expect(screen.getByText(/Your setting stays on for your other sessions/)).toBeDefined()
     rerender(<AutoAllowStatus run={on({ from: 'parent' })} />)
-    expect(screen.getByText(/from its parent session/)).toBeDefined()
+    expect(screen.getByText(/inherited from its parent session/)).toBeDefined()
+    expect(screen.getByText(/Its parent session stays on/)).toBeDefined()
   })
 
   it('shows the refusal as the server words it', async () => {
     vi.mocked(api.runAutoAllowSet).mockRejectedValue(new Error('run.auto_allow.set: member bob may not steer session run_1'))
-    render(<AutoAllowStatus run={on()} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Turn off' }))
+    const behind = on()
+    vi.mocked(api.runGet).mockResolvedValue(run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session' }))
+    render(<AutoAllowStatus run={behind} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Turn off in this session' }))
     expect((await screen.findByRole('alert')).textContent).toBe('run.auto_allow.set: member bob may not steer session run_1')
+    // A refusal reads the session again, so a page that was behind catches up.
+    await waitFor(() => expect(useStore.getState().runs.run_1?.auto_allow_off).toBe('session'))
   })
 
   it('offers its owner Follow my setting while the session asks and their setting is on', async () => {

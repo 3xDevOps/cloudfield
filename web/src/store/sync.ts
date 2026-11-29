@@ -536,7 +536,16 @@ export async function applyEvent(
     case 'run.status': {
       const p = ev.payload as RunStatusPayload
       if (!(await readRun(store, client, ev.run_id, signal, { gone: true }))) return false
+      const was = store.getState().runs[ev.run_id]?.status
       store.getState().applyRunStatus(ev.run_id, p, ev.time)
+      // A session's record carries its Always allow state only while it runs, and this event does not:
+      // read it again when the session starts or stops running, or the page would say "Asks you" while requests are answered.
+      const live = (status?: string) => status === 'running' || status === 'needs-attention'
+      if (live(was) !== live(p.to) && store.getState().info?.features?.includes('auto-allow')) {
+        const fresh = await client.runGet(ev.run_id).catch(() => null)
+        const current = store.getState().runs[ev.run_id]
+        if (fresh && current && !signal?.aborted) store.getState().upsertRun({ ...current, auto_allow: fresh.auto_allow, auto_allow_off: fresh.auto_allow_off })
+      }
       break
     }
     case 'run.retention': {
@@ -692,8 +701,13 @@ export async function applyEvent(
       const { kind, message } = (ev.payload as { kind?: string; message?: string } | null) ?? {}
       if (kind === 'handoff' && ev.run_id && !(await readRun(store, client, ev.run_id, signal, { held: true }))) return false
       // Nor does an Always allow change: its note is the only signal. An automatic answer's note changes nothing on the run.
-      if (kind === 'note' && ev.run_id && store.getState().runs[ev.run_id] && message?.includes('Always allow') && !message.startsWith('allowed automatically')
-        && !(await readRun(store, client, ev.run_id, signal, { held: true }))) return false
+      // The sessions under it follow the change and get no note of their own.
+      if (kind === 'note' && ev.run_id && store.getState().runs[ev.run_id] && message?.includes('Always allow') && !message.startsWith('allowed automatically')) {
+        const under = Object.values(store.getState().runs).filter((r) => r.parent_run_id === ev.run_id).map((r) => r.id)
+        for (const id of [ev.run_id, ...under]) {
+          if (!(await readRun(store, client, id, signal, { gone: true, held: true }))) return false
+        }
+      }
       break
     }
     case 'workspace.room_message': {

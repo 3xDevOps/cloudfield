@@ -3,6 +3,7 @@ import { useId } from 'react'
 import { Label } from '@/components/ui/label'
 import type { PermissionPrompts } from '@/lib/types'
 import { cn, focusRingInset } from '@/lib/utils'
+import { stillAsked } from '@/routes/run/auto-allow'
 
 type State = PermissionPrompts['state']
 
@@ -48,7 +49,7 @@ export function PermissionPromptsControl({ value, setting, onChange, disabled = 
         ))}
       </RadioGroupPrimitive.Root>
       <p id={`${id}-detail`} className="text-ui-sm text-muted">
-        Always allow answers the agent&apos;s own permission requests in Enhanced sessions. A Default session&apos;s sudo request, the assistant&apos;s approvals, question forms and link requests still ask you.
+        Always allow makes Cloudfield allow the agent&apos;s tool requests in an Enhanced session. {stillAsked}
       </p>
     </div>
   )

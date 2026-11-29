@@ -306,7 +306,8 @@ refuses `bypassPermissions` when its settings or managed policy set
   ([Always allow](local-gateway.md#always-allow)).
 - While Always allow covers a session, its header shows **Always allow on**
   and its details say who turned it on, when, and whether it comes from the
-  session, its parent session or a member's setting, with **Turn off**. The
+  session, its parent session or a member's setting, with **Turn off in this
+  session**. The
   launch dialog's **Permission prompts** (**Ask me** or **Always allow**)
   and **Settings → Launch** set it before a session asks. An answered request
   reads "Allowed automatically".

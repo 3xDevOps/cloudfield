@@ -6,12 +6,17 @@ import { api } from '@/lib/api'
 import { message } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
 import type { Run } from '@/lib/types'
-import { autoAllowFeature, autoAllowLive, autoAllowSource, memberAlwaysNote, offersFollow, ownChoice } from '@/routes/run/auto-allow'
+import { autoAllowFeature, autoAllowLive, autoAllowSource, memberAlwaysNote, offersFollow, ownChoice, sessionAlwaysNote } from '@/routes/run/auto-allow'
 import { useStore } from '@/store'
-import { useLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
+import { refreshLaunchDefaults, useLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
 
 export function useAutoAllowSupported(): boolean {
   return useStore((s) => !!s.info?.features?.includes(autoAllowFeature))
+}
+
+/** The line under "Always allow in this session". */
+export function SessionAlwaysNote() {
+  return <p className="text-ui-xs text-muted">{sessionAlwaysNote}</p>
 }
 
 /** The line under "Always allow in all my sessions", with the real count of running sessions it covers. */
@@ -48,6 +53,9 @@ export function AutoAllowStatus({ run }: { run: Run }) {
       upsertRun(await api.runAutoAllowSet(run.id, state, ownChoice(run)))
     } catch (err) {
       setError(message(err))
+      // A refusal can mean this page is behind: read the session and the setting again, so the next try replaces what is there.
+      await api.runGet(run.id).then(upsertRun, () => {})
+      await refreshLaunchDefaults()
     } finally {
       setBusy(false)
     }
@@ -58,7 +66,7 @@ export function AutoAllowStatus({ run }: { run: Run }) {
       {auto ? (
         <p>
           <span className="font-medium">Always allow on</span>
-          <span className="text-muted"> · from {source} · turned on by {auto.set_by === viewer ? 'you' : setBy} <RelativeTime at={auto.set_at} /></span>
+          <span className="text-muted"> · {source} · turned on by {auto.set_by === viewer ? 'you' : setBy} <RelativeTime at={auto.set_at} /></span>
         </p>
       ) : (
         <p>
@@ -68,10 +76,12 @@ export function AutoAllowStatus({ run }: { run: Run }) {
       )}
       {(auto || follow) && (
         <div className="flex flex-wrap gap-2">
-          {auto && <Button size="sm" variant="secondary" disabled={busy} onClick={() => void set('off')}>{busy ? 'Turning off…' : 'Turn off'}</Button>}
+          {auto && <Button size="sm" variant="secondary" disabled={busy} onClick={() => void set('off')}>{busy ? 'Turning off…' : 'Turn off in this session'}</Button>}
           {follow && <Button size="sm" variant="secondary" disabled={busy} onClick={() => void set('inherit')}>{busy ? 'Sending…' : 'Follow my setting'}</Button>}
         </div>
       )}
+      {auto?.from === 'member' && auto.set_by === viewer && <p className="text-ui-xs text-muted">Your setting stays on for your other sessions; turn it off for all of them in Settings &gt; Launch.</p>}
+      {auto?.from === 'parent' && <p className="text-ui-xs text-muted">Its parent session stays on; turn it off there to stop it for every session under it.</p>}
       {error && <p role="alert" className="text-ui-sm break-words text-state-failed">{error}</p>}
     </div>
   )

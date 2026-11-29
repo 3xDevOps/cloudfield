@@ -41,24 +41,29 @@ export function alwaysOffer(request: AlwaysRequest, run: AutoAllowRun, viewer: s
   if (!answerableKinds.has(request.tool_kind ?? '')) return undefined
   const options = request.options ?? []
   const option = options.find((o) => o.kind === 'allow_once')
-  if (!option || options.filter((o) => o.id === option.id).length !== 1) return undefined
+  if (!option?.id || options.filter((o) => o.id === option.id).length !== 1) return undefined
   return { optionID: option.id, member: !!viewer && run.member_id === viewer && run.launched_by === viewer }
 }
 
+/** What Always allow never answers, said the same way on the card, at launch and in Settings. */
+export const stillAsked = 'Sudo requests, plan approvals, questions and link requests still ask you.'
+
+export const sessionAlwaysNote = 'Allows this and every later tool request in this session and its sub-sessions, until you turn it off in the session\'s Details.'
+
 export function memberAlwaysNote(sessions: number | undefined): string {
   const where = sessions === undefined ? 'all your running sessions' : `your ${sessions} running session${sessions === 1 ? '' : 's'}`
-  return `Answers this and every later tool request in ${where}, and in sessions you launch from now on. Sudo requests, plan approvals, questions and link requests still ask. Turn it off in Settings.`
+  return `Allows this and every later tool request in ${where}, and in sessions you launch from now on. ${stillAsked} Turn it off in Settings > Launch.`
 }
 
 /** Where the choice that covers a session comes from, for "Always allow on · from …". */
 export function autoAllowSource(auto: AutoAllow, viewer: string | undefined, name: (id: string) => string): string {
   switch (auto.from) {
     case 'session':
-      return 'this session'
+      return 'set on this session'
     case 'parent':
-      return 'its parent session'
+      return 'inherited from its parent session'
     case 'member':
-      return auto.set_by === viewer ? 'your setting' : `${name(auto.set_by)}'s setting`
+      return auto.set_by === viewer ? 'from your setting' : `from ${name(auto.set_by)}'s setting`
   }
 }
 

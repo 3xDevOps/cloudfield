@@ -109,9 +109,12 @@ describe('saved launch defaults settings', () => {
     await userEvent.click(toggle)
     expect(client.permissionPromptsSet).toHaveBeenCalledWith('ask', 'allow')
     await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'))
-    vi.mocked(client.permissionPromptsSet).mockRejectedValue(new Error('member.permission_prompts.set: only a dashboard changes this setting'))
+    vi.mocked(client.permissionPromptsSet).mockRejectedValue(new Error('member.permission_prompts.set: your setting is "allow" now, not "ask"; read it again'))
+    vi.mocked(client.launchDefaultsGet).mockResolvedValue({ ...saved, permission_prompts: { state: 'allow', set_at: '2026-11-28T10:00:00Z', sessions: 3 } })
     await userEvent.click(toggle)
-    expect((await screen.findByRole('alert')).textContent).toBe('only a dashboard changes this setting')
+    expect((await screen.findByRole('alert')).textContent).toBe('your setting is "allow" now, not "ask"; read it again')
+    // A refusal reads the setting again, so the switch shows what another tab chose.
+    await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'))
   })
 
   it('shows no Always allow setting on a server without auto-allow', async () => {

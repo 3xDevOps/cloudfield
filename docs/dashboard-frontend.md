@@ -1654,7 +1654,10 @@ Removal also repairs the selection and open route before any refresh awaits.
   because a handoff publishes no `run.status` event to carry the new owner.
   So does a `note` on a session it holds whose message names Always allow,
   except an automatic answer's ("allowed automatically …"), because an
-  Always allow change publishes only that note.
+  Always allow change publishes only that note. The sessions listed
+  under it are re-read with it, since they follow the change and get no note.
+  A `run.status` that takes a held session into or out of running reads its
+  `auto_allow` and `auto_allow_off` again, which that event does not carry.
   `run.title`, `run.model`, `run.effort`, `run.protected` and `run.archived` follow the
   same fetch-first rule on a session the client has never seen; `run.controller`
   skips an unknown session, whose snapshot carries the holder. `run.account`
@@ -3060,10 +3063,12 @@ each change through `launch.defaults.set` at once, and goes on the wire as
 `server.info` lists `auto-allow` and `launch.defaults.get` returned
 `permission_prompts`: **Ask me** or **Always allow**, starting on the member's
 setting, which is marked **Your setting**. A line under it says Always allow
-answers the agent's own permission requests in Enhanced sessions, and that a
-Default session's sudo request, the assistant's approvals, question forms and
-link requests still ask. The launch sends `permission_prompts` with
-`client: "dashboard"` only when the choice differs from the setting. A
+makes Cloudfield allow the agent's tool requests in an Enhanced session, and
+what still asks (`stillAsked` in `routes/run/auto-allow.ts`, the one sentence
+the card and Settings also use). The launch sends `permission_prompts` with
+`client: "dashboard"` whenever the person picked one, the setting's own value
+included, so the pick holds if the setting changes elsewhere; untouched, it
+sends neither and the session follows the setting. A
 Background launch hides the field and sends neither, since the server refuses
 it there; it is not saved in the draft.
 
@@ -4466,13 +4471,17 @@ is one ACP names other than `switch_mode`: never a `sudo-` request, a
 question, a link, a plan approval or a request without a kind. **Always allow in this session** answers with that
 option and `always: "session"`; **Always allow in all my sessions**, shown
 only when the viewer is both the session's `member_id` and its
-`launched_by`, answers with `always: "member"` under a line that counts the
-running sessions it covers from `launch.defaults.get`'s
-`permission_prompts.sessions` and names what still asks. The group sits
-under the answers, so the most common answer stays first. Both pass `client: "dashboard"`, have no digit
+`launched_by`, answers with `always: "member"`. Each button has its own line
+under it: the first says it covers the session and its sub-sessions until
+turned off in Details, the second counts the running sessions it covers from
+`launch.defaults.get`'s `permission_prompts.sessions` and names what still
+asks. The group sits under the answers, so the most common answer stays
+first. The Needs you page's card keeps **Deny** and **Review**: it shows no
+preview, so the choices wait on the session's card that Review opens. Both pass `client: "dashboard"`, have no digit
 and no confirm dialog, read **Sending…** while sent, and show the server's
-refusal under the footer. After either the dashboard reads the run again,
-and after "all my sessions" the launch defaults. In the option-button layout,
+refusal under the footer, and as a toast when the answer already took the
+card away. After either the dashboard reads the run again, and after "all my
+sessions" the launch defaults. In the option-button layout,
 an `allow_always` option reads "*name* (agent's rule)" beside them. `1`-`4` pick options in allow-once-first,
 allow-always-last order while a card has focus, `1` never an allow-always one;
 each button shows its digit as a `Kbd` on a fine pointer. A pressed answer
@@ -6044,11 +6053,15 @@ and applies again once there is room. Sections (`details.tsx`):
   the account and login that pay, since a session does not know the
   login's organisation), Agent and mode, **Permission prompts** (on a server
   with `auto-allow`, while `auto_allow` is set or the session is a running
-  Enhanced one: "Always allow on · from this session", "its parent session",
-  "your setting" or "*name*'s setting", "· turned on by *name*" and when, with
-  **Turn off**, which sends `run.auto_allow.set` `off`; otherwise "Asks you",
-  and when the viewer launched and owns the session and their own setting is
-  on, **Follow my setting**, which sends `inherit`), Branch, Created, Changed, Last commit, In control,
+  Enhanced one: "Always allow on · set on this session", "inherited from its
+  parent session", "from your setting" or "from *name*'s setting", "· turned
+  on by *name*" and when, with **Turn off in this session**, which sends
+  `run.auto_allow.set` `off`, and a line that the setting or the parent
+  stays on for other sessions; otherwise "Asks you", and when the session's
+  own `off` (`auto_allow_off: "session"`) hides the setting of the viewer who
+  launched and owns it, **Follow my setting**, which sends `inherit`. Each
+  call carries `was`, the session's own choice as last read (`ownChoice`); a
+  refusal reads the session and the launch defaults again), Branch, Created, Changed, Last commit, In control,
   Watching, Sandbox ("Starting", "Running", "Stopped, kept for reopening"
   or "Removed"), Sandbox size (what a Docker session wrote inside its container
   outside the mounted home, checkout and cache; shown to the session's owner and

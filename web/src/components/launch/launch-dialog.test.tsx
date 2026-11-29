@@ -846,24 +846,35 @@ describe('new run', () => {
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'claude', mode: 'acp', permission: 'root' }))
   })
 
-  it('starts permission prompts on the member\'s setting and sends a change only', async () => {
+  it('starts permission prompts on the member\'s setting and sends nothing the person did not pick', async () => {
     useStore.setState({ info: { ...serverInfo, features: ['auto-allow'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'ask', sessions: 0 } })
     await open()
     const choice = (name: RegExp) => within(screen.getByRole('radiogroup', { name: 'Permission prompts' })).getByRole('radio', { name })
     await waitFor(() => expect(choice(/^Ask me/).getAttribute('aria-checked')).toBe('true'))
-    expect(screen.getByText(/A Default session's sudo request, the assistant's approvals, question forms and link requests still ask you/)).toBeDefined()
+    expect(screen.getByText(/Sudo requests, plan approvals, questions and link requests still ask you/)).toBeDefined()
     fireEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'claude', mode: 'acp' }))
   })
 
-  it('sends permission prompts changed from the member\'s setting', async () => {
+  it('sends the permission prompts the person picked, their own setting\'s value included', async () => {
     useStore.setState({ info: { ...serverInfo, features: ['auto-allow'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'ask', sessions: 0 } })
     await open()
     await userEvent.click(await within(await screen.findByRole('radiogroup', { name: 'Permission prompts' })).findByRole('radio', { name: /^Always allow/ }))
     fireEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'claude', mode: 'acp', permission_prompts: 'allow', client: 'dashboard' }))
+  })
+
+  it('sends permission prompts picked back to the setting\'s value, so it holds if the setting changes in another tab', async () => {
+    useStore.setState({ info: { ...serverInfo, features: ['auto-allow'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
+    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'ask', sessions: 0 } })
+    await open()
+    const group = await screen.findByRole('radiogroup', { name: 'Permission prompts' })
+    await userEvent.click(await within(group).findByRole('radio', { name: /^Always allow/ }))
+    await userEvent.click(within(group).getByRole('radio', { name: /^Ask me/ }))
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'claude', mode: 'acp', permission_prompts: 'ask', client: 'dashboard' }))
   })
 
   it('offers no permission prompts on a server without auto-allow', async () => {

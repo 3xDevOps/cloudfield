@@ -1580,6 +1580,30 @@ describe('applyEvent', () => {
     expect(client.runGet).toHaveBeenCalledWith('run_1')
     expect(store.getState().runs.run_1.auto_allow).toEqual(auto)
   })
+  it('re-reads the sessions under one whose Always allow changed: they follow it and get no note', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    store.getState().upsertRun(run({ id: 'run_child', parent_run_id: 'run_1' }))
+    const auto = { from: 'parent' as const, set_by: alice.id, set_at: '2026-11-29T10:00:00Z', source: 'card' as const, client: 'dashboard' as const }
+    const client = fakeApi({ runGet: vi.fn(async (id: string) => run({ id, ...(id === 'run_child' ? { parent_run_id: 'run_1', auto_allow: auto } : {}) })) })
+    await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, type: 'workspace.timeline', payload: { kind: 'note', message: 'turned Always allow on for this session and the sessions under it (from the dashboard)' } }), client)
+    expect(client.runGet).toHaveBeenCalledWith('run_child')
+    expect(store.getState().runs.run_child.auto_allow).toEqual(auto)
+  })
+  it('reads a session\'s Always allow again when it starts or stops running, which run.status does not carry', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    store.getState().setInfo({ ...store.getState().info!, features: ['auto-allow'] })
+    store.getState().upsertRun(run({ status: 'provisioning' }))
+    const auto = { from: 'member' as const, set_by: alice.id, set_at: '2026-11-29T10:00:00Z', source: 'settings' as const, client: 'dashboard' as const }
+    const client = fakeApi({ runGet: vi.fn(async () => run({ status: 'provisioning', auto_allow: auto })) })
+    await applyEvent(store, statusEvent({ id: 'evt_8', seq: 8, payload: { from: 'provisioning', to: 'running' } }), client)
+    expect(store.getState().runs.run_1.status).toBe('running')
+    expect(store.getState().runs.run_1.auto_allow).toEqual(auto)
+    client.runGet = vi.fn(async () => run({ status: 'completed' }))
+    await applyEvent(store, statusEvent({ id: 'evt_9', seq: 9, payload: { from: 'running', to: 'completed' } }), client)
+    expect(store.getState().runs.run_1.auto_allow).toBeUndefined()
+  })
   it('refreshes an unopened run count for question and reply events', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())
