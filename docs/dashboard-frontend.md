@@ -8813,7 +8813,13 @@ that runs a newer release than a client refuses that client
 
   Once one update is `applied`, `failed` or `rolled_back`, a late
   `applying`, `restarting` or `verifying` frame for the same version is
-  ignored; **Update now** and **Update when idle** clear the settled phase
+  ignored. A *scheduled* frame with a  is the server taking an
+  attempt back (a session was starting, the server became busy, or the
+  setting or channel changed during the download): it replaces any phase,
+  the row reads *scheduled* again with *The server took the last attempt
+  back: <detail>*, and the 10-minute timeout no longer runs. A *scheduled*
+  frame without one never moves an update backwards.
+  **Update now** and **Update when idle** clear the settled phase
   before they ask. A **Cancel** result ends a schedule at once, ahead of
   the status read before it that still lists `pending`.
 
@@ -8830,8 +8836,8 @@ that runs a newer release than a client refuses that client
   filterable as *Server updates*. A row the server caused itself ends with
   its rule: *Server update to X is available (automatic updates are off)*,
   *Server update to X scheduled for when no session is active (automatic
-  updates: when idle)*, *Server update to X scheduled (automatic updates:
-  as soon as released)*, *Server updated to X (automatic updates: as soon
+  updates: when idle)*, *Server update to X scheduled for as soon as no
+  session is starting (automatic updates: as soon as released)*, *Server updated to X (automatic updates: as soon
   as released)*. The `available` phase is a prompt, not an update in
   progress: it re-reads the status and never becomes the row's phase.
 - **The client row is for everyone.** It names the new version and the

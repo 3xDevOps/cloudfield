@@ -95,6 +95,8 @@ function stalePhase(
   next: ServerUpdatePayload,
 ): boolean {
   if (!current) return false
+  // The server takes an attempt back with a scheduled frame that says why.
+  if (next.phase === 'scheduled' && next.detail) return false
   if (phaseOrder[next.phase] === 0 || phaseOrder[current.phase] === 0) return false
   if (current.version !== next.version) return false
   return phaseOrder[next.phase] < phaseOrder[current.phase]

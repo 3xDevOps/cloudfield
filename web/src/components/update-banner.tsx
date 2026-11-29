@@ -311,13 +311,14 @@ function noButtonsLine(
 }
 
 /** An open workspace shell holds an update back too: it has no container to reattach to. */
-function waitingLine(waiting: ServerUpdateWaiting | undefined, rule?: AutoUpdate): string {
+function waitingLine(waiting: ServerUpdateWaiting | undefined, rule?: AutoUpdate, explained = false): string {
   if (!waiting) return ''
   const starting = waiting.starting ?? 0
   if (rule === 'available') {
     if (starting > 0) return `Waiting for ${starting} ${starting === 1 ? 'session' : 'sessions'} to finish starting.`
     const retry = waiting.retry_at ? checkedTime(waiting.retry_at) : ''
-    return retry ? `A session was starting when the release had downloaded. The next attempt is at ${retry}.` : ''
+    if (!retry) return ''
+    return explained ? `The next attempt is at ${retry}.` : `A session was starting when the release had downloaded. The next attempt is at ${retry}.`
   }
   const parts: string[] = []
   if (starting > 0 && waiting.runs === 0) {
@@ -484,8 +485,9 @@ function ServerRow({ client, target }: { client: Api; target: UpdateTarget }) {
 
   const capable = status?.capable ?? false
   const active = activeRunCount(runs, pausedRuns)
-  const rule = target.state === 'scheduled' && target.byServer ? status?.pending?.rule : undefined
-  const waiting = waitingLine(status?.waiting, rule)
+  const rule = target.state === 'scheduled' && target.byServer ? target.rule : undefined
+  const undone = target.state === 'scheduled' ? target.detail : undefined
+  const waiting = waitingLine(status?.waiting, rule, !!undone)
   const scheduledBy =
     target.state === 'scheduled' ? (target.byServer ? 'the server' : memberName({ members, mergedInto }, target.by)) : ''
   const offer = target.state === 'available' || target.state === 'failed' || target.state === 'rolled_back'
@@ -520,6 +522,7 @@ function ServerRow({ client, target }: { client: Api; target: UpdateTarget }) {
             <p className="text-muted">
               Scheduled by {scheduledBy}, applies {rule === 'available' ? 'as soon as no session is starting' : 'when no session is active'}.
             </p>
+            {undone && <p className="break-words text-muted [overflow-wrap:anywhere]">The server took the last attempt back: {undone}</p>}
             {waiting && <p className="text-muted">{waiting}</p>}
           </>
         )}

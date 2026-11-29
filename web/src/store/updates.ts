@@ -1,6 +1,7 @@
 import { ApiError, type Api, type UpgradeRequired } from '@/lib/api'
 import { message } from '@/lib/format'
 import type {
+  AutoUpdate,
   ServerUpdatePayload,
   UpdateApplyResult,
   UpdateBuildStatus,
@@ -19,7 +20,8 @@ export type UpdateTarget =
   | { state: 'check_failed'; error: string; checkedAt?: string; version?: string; unread?: boolean }
   | { state: 'available'; version: string; latest: string; notesUrl?: string }
   | ({ state: 'required' } & UpgradeRequired)
-  | { state: 'scheduled'; latest: string; by: string; byServer?: boolean }
+  // `detail`: why the server took an attempt back and waits again.
+  | { state: 'scheduled'; latest: string; by: string; byServer?: boolean; rule?: AutoUpdate; detail?: string }
   // The server runs a build above its channel's newest and stays on it
   // until the channel reaches it.
   | { state: 'channel_wait'; version: string; build?: number; hotfix?: number; channel: string; latest: string; latestBuild?: number; latestHotfix?: number }
@@ -301,7 +303,14 @@ export function serverTarget(s: RootState, now: number): UpdateTarget {
   const isBehind = status ? status.update_available : (s.update?.server_behind ?? false)
   switch (progress?.phase) {
     case 'scheduled':
-      return { state: 'scheduled', latest: target, by: progress.actor_id ?? '', byServer: progress.actor_id === serverActor }
+      return {
+        state: 'scheduled',
+        latest: target,
+        by: progress.actor_id ?? '',
+        byServer: progress.actor_id === serverActor,
+        rule: progress.rule ?? status?.pending?.rule,
+        detail: progress.detail,
+      }
     case 'preflight':
     case 'applying':
     case 'restarting':
@@ -324,7 +333,7 @@ export function serverTarget(s: RootState, now: number): UpdateTarget {
   }
   // A cancel's own answer outranks the snapshot read before it.
   if (status?.pending && progress?.phase !== 'cancelled') {
-    return { state: 'scheduled', latest: status.pending.version, by: status.pending.requested_by, byServer: status.pending.by_server }
+    return { state: 'scheduled', latest: status.pending.version, by: status.pending.requested_by, byServer: status.pending.by_server, rule: status.pending.rule }
   }
   if (isBehind && status?.phase === 'failed') return { state: 'failed', latest: target, error: lastError(s) }
   if (isBehind && status?.phase === 'rolled_back') return { state: 'rolled_back', latest: target, error: lastError(s) }

@@ -12,6 +12,7 @@ import type {
 } from '@/lib/types'
 import { useStore } from '@/store'
 import { connect } from '@/store/sync'
+import { SERVER_UPDATE_TIMEOUT_MS } from '@/store/updates'
 import {
   alice,
   bob,
@@ -554,6 +555,40 @@ describe('the server update banner', () => {
       await screen.findByText('The dashboard cannot update the server. Run these on the server host:'),
     ).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  })
+
+  test('an attempt the server takes back returns to scheduled with its reason, and does not time out', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const pending = { version: 'v1.3.0', requested_by: 'server', requested_at: '2026-08-14T10:06:00Z', by_server: true, rule: 'available' as const }
+      render(<UpdateHost client={seedServer({ status: serverUpdateStatus({ update_available: true, auto_update: 'available', pending, waiting: { runs: 3, paused: 0, shells: 0, starting: 0, retry_at: '2026-08-14T10:20:00Z' } }) })} />)
+      await screen.findByText('Server v1.3.0 is scheduled.')
+      const phase = (payload: ServerUpdatePayload) => act(() => useStore.getState().applyServerUpdate(payload))
+      phase({ phase: 'preflight', version: 'v1.3.0', actor_id: 'server', rule: 'available' })
+      phase({ phase: 'applying', version: 'v1.3.0', actor_id: 'server', rule: 'available' })
+      expect(screen.getByText('Updating the server to v1.3.0…')).toBeTruthy()
+      const reason = 'a session was starting when the release had downloaded; the update is tried again in 5m0s'
+      phase({ phase: 'scheduled', version: 'v1.3.0', actor_id: 'server', rule: 'available', detail: reason })
+      expect(screen.getByText('Server v1.3.0 is scheduled.')).toBeTruthy()
+      expect(screen.getByText('Scheduled by the server, applies as soon as no session is starting.')).toBeTruthy()
+      expect(screen.getByText(`The server took the last attempt back: ${reason}`)).toBeTruthy()
+      expect(screen.getByText(/^The next attempt is at /)).toBeTruthy()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(SERVER_UPDATE_TIMEOUT_MS + 1000)
+      })
+      expect(screen.queryByText(/did not finish updating/)).toBeNull()
+      expect(screen.getByText('Server v1.3.0 is scheduled.')).toBeTruthy()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('a late scheduled frame without a reason still cannot move an update backwards', async () => {
+    render(<UpdateHost client={seedServer()} />)
+    await screen.findByRole('button', { name: 'Update now' })
+    act(() => useStore.getState().applyServerUpdate({ phase: 'applying', version: 'v1.3.0' }))
+    act(() => useStore.getState().applyServerUpdate({ phase: 'scheduled', version: 'v1.3.0', actor_id: alice.id }))
+    expect(screen.getByText('Updating the server to v1.3.0…')).toBeTruthy()
   })
 
   // Dismissing silences the offer. An update already moving is why the
