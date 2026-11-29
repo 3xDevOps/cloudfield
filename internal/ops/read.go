@@ -93,7 +93,7 @@ var readOps = []Op{
 	opOf("aether_session_history", "Read session history", ScopeRead, true, nextRuns,
 		"Use this when the user asks what a session said or did: its conversation or terminal, and reports."+untrustedRule, runHistory).
 		enum("view", viewReports, viewMessages).
-		offer(TierRead).calling(protocol.MethodRunGet, protocol.MethodWorkspaceTimeline, protocol.MethodRunACPHistory, protocol.MethodRunACPItem, protocol.MethodTerminalHistory),
+		offer(TierRead).calling(protocol.MethodRunGet, protocol.MethodWorkspaceTimeline, protocol.MethodRunACPHistory, protocol.MethodRunACPItem, protocol.MethodTerminalHistory, protocol.MethodRunReportGet),
 	opOf("aether_needs_attention", "What needs me", ScopeRead, true, nextWorkspaces,
 		"Use this when the user asks what needs them; each item names the tool that answers it."+untrustedRule, needsAttention).
 		offer(TierRead).calling(protocol.MethodServerInfo, protocol.MethodAttentionList),
@@ -339,7 +339,8 @@ type report struct {
 	NextAction string `json:"next_action,omitempty"`
 	At         string `json:"at"`
 	// Cut says where the whole report is, when summary or next_action is cut.
-	Cut string `json:"cut,omitempty"`
+	Cut  string `json:"cut,omitempty"`
+	Body string `json:"body,omitempty"`
 }
 
 // timelineEvent is events.TypeTimeline, whose report entries every

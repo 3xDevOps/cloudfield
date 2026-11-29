@@ -209,7 +209,7 @@ func TestConnectorScopes(t *testing.T) {
 	for name, args := range map[string]map[string]any{
 		"aether_launch_session":  {"workspace_id": e.ws.ID, "harness": "claude", "task": "t"},
 		"aether_message_session": {"run_id": "run-1", "message": "m"},
-		"aether_stop_session":    {"run_id": "run-1"},
+		"aether_stop_session":    {"run_id": "run-1", "acknowledge": true},
 		"aether_answer":          {"run_id": "run-1", "answer_id": "q-1", "answer": "a"},
 	} {
 		res, err := reader.session.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})

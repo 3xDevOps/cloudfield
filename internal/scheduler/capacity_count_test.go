@@ -50,7 +50,7 @@ func TestAMemoryRefusalIsCountedWithWhatIdleSessionsHeld(t *testing.T) {
 	asleep := e.sched.runs[oldRun]
 	e.sched.mu.Unlock()
 	// Recorded asleep and still running, as a restart takes a VM up.
-	if err := e.sched.markAsleep(asleep); err != nil {
+	if err := e.sched.markAsleep(asleep, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	e.sched.mu.Lock()
@@ -149,7 +149,7 @@ func TestSessionVMsAreCountedByWhatTheyHold(t *testing.T) {
 	asleep := []*supervised{e.sched.runs[pausedRun], e.sched.runs[savedRun], e.sched.runs[stoppedRun]}
 	e.sched.mu.Unlock()
 	for _, entry := range asleep {
-		if err := e.sched.markAsleep(entry); err != nil {
+		if err := e.sched.markAsleep(entry, time.Now().UTC()); err != nil {
 			t.Fatal(err)
 		}
 	}

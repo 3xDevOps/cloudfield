@@ -139,7 +139,7 @@ func TestConnectorIsolationThroughTheEdge(t *testing.T) {
 	}
 	for name, args := range map[string]map[string]any{
 		"aether_message_session": {"run_id": run, "message": "use mysql", "idempotency_key": "m-2"},
-		"aether_stop_session":    {"run_id": run},
+		"aether_stop_session":    {"run_id": run, "acknowledge": true},
 		"aether_pause_session":   {"run_id": run},
 	} {
 		if failed, text := toolText(t, session, name, args); !failed || !strings.Contains(text, "permission denied") {

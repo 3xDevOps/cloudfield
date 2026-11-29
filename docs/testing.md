@@ -1224,7 +1224,14 @@ only when that run's `CI gate` passes. Each queue run's `changes` job first
 cancels the runs of groups the queue has discarded, so they stop holding
 runners. In the Docker-heavy jobs, the runner's Docker daemon and
 the buildx builders pull Docker Hub images through `mirror.gcr.io` and fall
-back to Docker Hub, so a Docker Hub outage alone does not fail them.
+back to Docker Hub, so a Docker Hub outage alone does not fail them. The
+merge queue jobs that install Ubuntu packages (`dashboard-e2e` and
+`release-build`) first run `.github/actions/apt-mirrors`. It asks
+`archive.ubuntu.com`, `azure.archive.ubuntu.com` and
+`mirrors.edge.kernel.org` for the release's `InRelease` file, 5 s each, and
+writes `/etc/apt/apt-mirrors.txt` with the ones that answered first, in that
+order. It also sets apt's timeout to 5 s with no retry of the same mirror, so
+a mirror that goes silent later costs 5 s a file before apt uses the next.
 
 Every job runs on a GitHub-hosted runner: `ubuntu-latest` and
 `ubuntu-24.04-arm` for the Linux jobs, `windows-latest` and `windows-11-arm`
@@ -1235,6 +1242,12 @@ collaborators are not asked). A fork can edit the workflows, so read its
 `.github/` changes before approving. The release workflow builds the browser and
 standard images without a build cache, so no cache another workflow wrote
 reaches a published image.
+
+The two `integration` jobs, `arm64` and `dashboard-e2e` delete about 22 GB of
+toolchains preinstalled on the runner (`.github/actions/free-disk`). The
+deletion runs as the systemd unit `free-disk` while the job restores its
+caches and builds its images. The step before the job's first test step waits
+for it, prints `df -h /` and fails the job if `rm` failed.
 
 | Job | Sessions | Locally |
 | --- | --- | --- |
