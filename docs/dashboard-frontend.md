@@ -8813,7 +8813,7 @@ that runs a newer release than a client refuses that client
 
   Once one update is `applied`, `failed` or `rolled_back`, a late
   `applying`, `restarting` or `verifying` frame for the same version is
-  ignored. A *scheduled* frame with a  is the server taking an
+  ignored. A *scheduled* frame with a `detail` is the server taking an
   attempt back (a session was starting, the server became busy, or the
   setting or channel changed during the download): it replaces any phase,
   the row reads *scheduled* again with *The server took the last attempt
