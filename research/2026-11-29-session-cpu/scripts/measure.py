@@ -66,6 +66,7 @@ def main():
                 f.flush()
                 prev = cur
 
+    started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     before = snapshot()
     r0 = resource.getrusage(resource.RUSAGE_CHILDREN)
     t0 = time.monotonic()
@@ -80,6 +81,7 @@ def main():
     user, system = r1.ru_utime - r0.ru_utime, r1.ru_stime - r0.ru_stime
     summary = {
         "label": label,
+        "started_utc": started,
         "command": cmd,
         "exit": code,
         "nproc": os.cpu_count(),

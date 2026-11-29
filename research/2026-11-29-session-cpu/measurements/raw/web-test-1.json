@@ -1,0 +1,40 @@
+{
+ "label": "web-test-1",
+ "command": [
+  "bun",
+  "run",
+  "test"
+ ],
+ "exit": 1,
+ "nproc": 1,
+ "env": {
+  "GOCACHE": "/aether-cache/go-build"
+ },
+ "wall_s": 953.7,
+ "user_s": 847.2,
+ "sys_s": 40.1,
+ "cpu_over_wall": 0.93,
+ "max_rss_mib": 1411,
+ "machine_stat_delta_s": {
+  "user": 837.13,
+  "nice": 0.0,
+  "system": 57.66,
+  "idle": 3.49,
+  "iowait": 0.14,
+  "irq": 0.0,
+  "softirq": 0.15,
+  "steal": 55.15
+ },
+ "psi_cpu_delta_s": {
+  "some": 905.75,
+  "full": 0.0
+ },
+ "psi_io_delta_s": {
+  "some": 4.47,
+  "full": 0.15
+ },
+ "psi_memory_delta_s": {
+  "some": 1.72,
+  "full": 0.07
+ }
+}
