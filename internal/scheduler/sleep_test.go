@@ -257,6 +257,29 @@ func TestFailedWakeReturnsItsErrorAndKeepsTheRunAsleep(t *testing.T) {
 	}
 }
 
+// When wakes began to fail is not kept across a server restart, and a later
+// failure does not date them from the restart.
+func TestAWakeFailingSinceBeforeARestartClaimsNoTime(t *testing.T) {
+	t.Parallel()
+	e, _ := newSleepEnv(t)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	e.rt.startErr = errors.New("no space left on device")
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil); err == nil {
+		t.Fatal("the wake did not fail")
+	}
+	s2 := e.restartACP(t)
+	for _, when := range []string{"after the restart", "after the next failed wake"} {
+		if state := s2.Sleep(run.ID); state.WakeError == "" || state.WakeErrorSince != nil {
+			t.Fatalf("sleep state %s = %+v, want the wake's error and no time", when, state)
+		}
+		if _, err := s2.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil); err == nil {
+			t.Fatal("the wake after the restart did not fail")
+		}
+	}
+}
+
 // A wake waits for the session's other operation only as long as the wake
 // itself may take, which a shutdown ends at once.
 func TestAWakeGivesUpWaitingForTheSessionsOtherOperation(t *testing.T) {

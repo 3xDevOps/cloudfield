@@ -498,7 +498,8 @@ read them fails the request. `delivered_at` is when the message was written
 to the session's inbox, not when the agent was told: a sleeping session whose
 wake fails stays asleep with the message unread. `run.get` then carries
 `asleep_since`, the failure as `wake_error` and, from the first failed wake
-until one succeeds, `wake_error_since`. The server keeps retrying the wake
+until one succeeds, `wake_error_since` (absent when the failures began
+before the server last started). The server keeps retrying the wake
 every 30 seconds and logs the first failure and the recovery. What was read
 with the owner's GitHub login (`observed`, `summary`, `detail`, a read
 `head_sha`, `last_error`) and the free text of `ended_cause` and

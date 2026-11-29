@@ -77,7 +77,7 @@ function WaitRow({ wait, runID, mayCancel, client }: { wait: WaitCondition; runI
   const now = useClock()
   const self = useSelf()
   const cancelledBy = useStore((s) => (wait.ended_by_member_id ? memberName(s, wait.ended_by_member_id) : undefined))
-  const asleep = useStore((s) => Boolean(s.runs[runID]?.asleep_since))
+  const asleepSince = useStore((s) => s.runs[runID]?.asleep_since)
   const wakeError = useStore((s) => s.runs[runID]?.wake_error)
   const wakeErrorSince = useStore((s) => s.runs[runID]?.wake_error_since)
   const [cancelling, setCancelling] = useState(false)
@@ -91,9 +91,10 @@ function WaitRow({ wait, runID, mayCancel, client }: { wait: WaitCondition; runI
   const attempts = `${wait.delivery_attempts} ${wait.delivery_attempts === 1 ? 'attempt' : 'attempts'}`
   const woke = wait.state === 'resolved' || wait.state === 'expired' || wait.state === 'error'
   // delivered_at is when the message was written to the inbox; a session
-  // still asleep has not been told.
+  // asleep since before that has not been told.
+  const untold = Boolean(wait.delivered_at && asleepSince && Date.parse(wait.delivered_at) >= Date.parse(asleepSince))
   const delivery = wait.delivered_at
-    ? asleep
+    ? untold
       ? <>Written to the inbox <RelativeTime at={wait.delivered_at} />; the session has not started yet{wakeError && <>: {wakeError}{wakeErrorSince && <> (failing since <RelativeTime at={wakeErrorSince} />)</>}</>}</>
       : <>Delivered to the agent <RelativeTime at={wait.delivered_at} /></>
     : woke && (wait.last_delivery_error

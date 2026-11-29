@@ -49,7 +49,8 @@ type SleepState struct {
 	Saved       bool
 	Waking      bool
 	WakeError   string
-	// WakeErrorSince is when the wakes that failed without a break began.
+	// WakeErrorSince is when the wakes that failed without a break began,
+	// nil when they began before this server started.
 	WakeErrorSince *time.Time
 }
 
@@ -256,17 +257,19 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 			err = fmt.Errorf("wake the session: %w", err)
 		}
 		s.mu.Lock()
+		failedBefore, failing := entry.wakeErr != nil, entry.wakeErrSince
 		entry.waking = nil
 		entry.wakeErr = err
 		// A wake a shutdown cut short has not failed: the next server wakes it.
 		if s.superCtx.Err() != nil {
 			entry.wakeErr = nil
 		}
-		failing := entry.wakeErrSince
+		// A failure recovered from before this server started keeps no time:
+		// when its wakes began to fail is not known.
 		switch {
 		case entry.wakeErr == nil:
 			entry.wakeErrSince = time.Time{}
-		case failing.IsZero():
+		case !failedBefore:
 			entry.wakeErrSince = time.Now().UTC()
 		}
 		if err != nil && s.runs[entry.runID] == entry && !entry.finalizing {
@@ -280,15 +283,15 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 		if err != nil {
 			// The coordination service retries an owed wake every 30 seconds
 			// without a bound.
-			if failing.IsZero() {
+			if !failedBefore {
 				slog.Info("scheduler: a wake of a sleeping session failed; a wake it is owed is retried", "run", entry.runID, "error", err)
 			} else {
-				slog.Debug("scheduler: wake a sleeping session", "run", entry.runID, "failing_since", failing, "error", err)
+				slog.Debug("scheduler: wake a sleeping session", "run", entry.runID, "error", err)
 			}
 			return err
 		}
-		if !failing.IsZero() {
-			slog.Info("scheduler: a sleeping session woke after its wakes failed", "run", entry.runID, "failed_for", time.Since(failing).Round(time.Second))
+		if failedBefore {
+			slog.Info("scheduler: a sleeping session woke after its wakes failed", "run", entry.runID, "failing_since", failing)
 		}
 		runtime.LogSteps(wakeCtx, "scheduler: wake steps", "run", entry.runID)
 		s.noteWake(ctx, entry.runID, how)
