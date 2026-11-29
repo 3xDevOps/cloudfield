@@ -308,7 +308,7 @@ describe('the server update banner', () => {
     const client = seedServer({ status })
     render(<UpdateHost client={client} />)
     expect(await screen.findByText('Automatic server updates are now a choice')).toBeTruthy()
-    expect(screen.getByText(/a server that updated itself when idle no longer does\. The update this server had scheduled was cancelled\./)).toBeTruthy()
+    expect(screen.getByText(/this server no longer updates itself when idle\. The update this server had scheduled was cancelled\./)).toBeTruthy()
     fireEvent.click(screen.getByRole('radio', { name: 'When idle' }))
     await waitFor(() => expect(client.serverAutoUpdateSet).toHaveBeenCalledWith('idle'))
   })

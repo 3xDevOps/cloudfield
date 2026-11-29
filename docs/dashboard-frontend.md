@@ -8677,8 +8677,8 @@ from a nightly is not older than that nightly.
   the row keeps the same list under **What an update interrupts**. When
   turning it off cancels the update the server had scheduled itself, the
   row says so. A server that updated itself before the setting existed
-  shows a super admin a note there, *Automatic updates start off: a server
-  that updated itself when idle no longer does.*, with no pill selected
+  shows a super admin a note there, *Automatic updates are now off: this
+  server no longer updates itself when idle.*, with no pill selected
   until one is chosen; choosing any, Off included, ends the note. To turn
   automatic updates off, pick **Off**.
 - **Channel wait.** While `server.update_status` reports `channel_wait`, the
@@ -8747,7 +8747,9 @@ that runs a newer release than a client refuses that client
   reads **Check now**.
 - **The notice row.** The sidebar shows one line, linked to the dialog by
   **Update**. In priority order:
-  1. *Server update in progress, terminals reconnect briefly*;
+  1. *Server X update scheduled* while an update waits, then *Server
+     update in progress, terminals reconnect briefly* while it downloads
+     and restarts;
   2. for super admins, *Server update to X failed* or *The server update
      was rolled back*;
   3. for super admins, *Auto-updates are now off*, linked by **Choose**, on

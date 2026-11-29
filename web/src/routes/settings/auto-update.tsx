@@ -88,12 +88,12 @@ export function AutoUpdateChoice({ status, client = api }: { status: ServerUpdat
       {retired && <p role="status" className="text-ui-sm text-muted">The update to {retired} the server had scheduled itself was cancelled.</p>}
       {error && <p role="alert" className="max-h-28 min-w-0 overflow-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-control border border-state-failed/30 bg-state-failed/5 px-2 py-1.5 font-code text-ui-sm leading-5 text-state-failed select-text">{error}</p>}
       <Dialog open={asking} onOpenChange={setAsking}>
-        <DialogContent className="grid-cols-[minmax(0,1fr)]">
+        <DialogContent className="grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
           <DialogHeader>
             <DialogTitle>Update as soon as a release is out?</DialogTitle>
             <DialogDescription>Each update stops the server and starts the new version while people and agents work.</DialogDescription>
           </DialogHeader>
-          <ul className="list-disc space-y-1.5 pl-5 text-ui text-muted">
+          <ul className="min-h-0 list-disc space-y-1.5 overflow-y-auto pl-5 text-ui text-muted">
             {duringUpdate.map((line) => (
               <li key={line}>{line}</li>
             ))}
@@ -154,7 +154,7 @@ export function AutoUpdateRow({ client = api }: { client?: Api } = {}) {
 export function AutoUpdateNoteText({ dropped }: { dropped: boolean }) {
   return (
     <p role="status" className="border-l-2 border-action pl-3 text-ui-sm text-muted">
-      Automatic updates start off: a server that updated itself when idle no longer does.
+      Automatic updates are now off: this server no longer updates itself when idle.
       {dropped && ' The update this server had scheduled was cancelled.'} Pick one to dismiss this note. From a shell:{' '}
       <Code className="whitespace-nowrap">cloudfield server update --auto idle</Code>, or <Code>off</Code>, or{' '}
       <Code>available</Code> for As soon as released.

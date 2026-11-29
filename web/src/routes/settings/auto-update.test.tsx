@@ -59,7 +59,7 @@ describe('automatic updates setting', () => {
     seed({ auto_update_note: 'dropped' })
     const client = fakeApi()
     render(<AutoUpdateRow client={client} />)
-    expect(screen.getByRole('status').textContent).toContain('Automatic updates start off: a server that updated itself when idle no longer does. The update this server had scheduled was cancelled. Pick one to dismiss this note.')
+    expect(screen.getByRole('status').textContent).toContain('Automatic updates are now off: this server no longer updates itself when idle. The update this server had scheduled was cancelled. Pick one to dismiss this note.')
     expect(screen.getByText('cloudfield server update --auto idle')).toBeDefined()
     // No pill is selected yet, so no pill's description is shown as the current one.
     expect(screen.queryByText(/The server never updates itself/)).toBeNull()
