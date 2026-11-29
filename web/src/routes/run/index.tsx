@@ -509,7 +509,8 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
             }}
             style={mobile ? undefined : { width: detailsWidth }}
           >
-            <div className="flex min-h-0 flex-col gap-1 overflow-y-auto px-4 pt-4 max-md:p-0">
+            {/* The phone sheet scrolls itself; a second scroller here would hold what sticks inside Details. */}
+            <div className={cn('flex min-h-0 flex-col gap-1 px-4 pt-4 max-md:p-0', !mobile && 'overflow-y-auto')}>
               <DialogTitle>Session details</DialogTitle>
               {details(false)}
             </div>

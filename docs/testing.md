@@ -1090,16 +1090,6 @@ Start Menu and the registry, so they refuse to run unless
 fails, `scripts/defender-diagnostics.ps1` prints Defender's detections in the
 job log. The screenshots are uploaded as `windows-desktop-*` artifacts.
 
-`update-smoke.ps1` fails on any Defender detection made while it runs, with
-one exception: a detection whose every resource is the fake release server
-the job builds (`-FakeRelease`), a fixture that is never shipped and that
-Defender's machine-learning signature sometimes names. It prints
-`note: Defender detection ... of the test fixture alone, not counted:` with
-the threat and the path, and goes on. A detection that names any other file,
-alone or beside the fixture, fails the job. `scripts/defender-fixture.ps1`
-holds the rule and `pwsh scripts/defender-fixture-test.ps1` checks it on any
-system; the smoke test runs that check before it starts.
-
 When `update-smoke.ps1` cannot move `aether.exe` because another process
 holds it open, it prints the processes Windows Restart Manager names and
 waits up to 30 s for them to close it. It fails if Restart Manager names no
@@ -1110,7 +1100,20 @@ runner image's Defender exclusions and adds one for GitHub's own agent,
 `provjobd.exe*` in the runner user's Temp. On `windows-11-arm`, Defender
 flags that agent as `Trojan:Win32/Gracing.I` and removes it; the job then
 hangs until GitHub fails it with "The hosted runner lost communication with
-the server". Nothing Cloudfield builds or installs is excluded.
+the server".
+
+The update job passes `-FakeRelease` to `Prepare`, which adds a second
+exclusion: the path of `fake-release.exe`, the stand-in for GitHub's release
+host that the job builds from `internal/selfupdate/releasetest/cmd/fake-release`
+and `update-smoke.ps1` runs. It is a test fixture that is never shipped.
+Without the exclusion, Defender's cloud protection can name a new build of it
+`Trojan:Win32/Bearfoos` about 45 s after it starts, then quarantine the file
+and end its processes within 90 s; every update from then on fails with
+`proxyconnect tcp ... actively refused`. A path exclusion covers that one
+file only: the files it serves and the `aether.exe` that downloads them are
+scanned as before. `update-smoke.ps1` refuses to run unless these two
+exclusions are the only ones, and fails on any Defender detection made while
+it runs. Nothing Cloudfield ships is excluded.
 
 ## How CI runs the suites
 
