@@ -1310,6 +1310,13 @@ change. The event's `actor_id` is the member who resolved the comment; the
 payload's `actor_id` stays its author. Activity reads "Alice completed a
 note" or "Alice deleted a note".
 
+`run.room.list` with `idempotency_key` returns the one message stored under the caller
+for that session under that key, or an empty list: the key is looked up
+under the caller alone, so a key another member used answers like one nobody
+did. The answer has `by_key: true`. `before` and `limit` are checked as always
+and then not used. A comment
+that was deleted answers without its text and attachments.
+
 ### Methods for an external assistant
 
 These serve a client with no dashboard and no stream, such as the
