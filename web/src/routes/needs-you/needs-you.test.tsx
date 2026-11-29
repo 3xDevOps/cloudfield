@@ -264,6 +264,13 @@ describe('an agent permission request on Needs you', () => {
     expect(cards.queryByRole('button', { name: 'Deny' })).toBeNull()
   })
 
+  it("says where to turn it off on a session whose own choice ended, which all my sessions turns on by itself", async () => {
+    spies()
+    const cards = await show(permission())
+    useStore.getState().upsertRun(run({ ...enhanced, auto_allow_off: 'session', auto_allow_lost_by: bob.id }))
+    expect(await cards.findByText(/This session gets its own, which you turn off in its Details\./)).toBeDefined()
+  })
+
   it('offers this session only to a viewer who did not launch it', async () => {
     spies()
     const cards = await show(permission())

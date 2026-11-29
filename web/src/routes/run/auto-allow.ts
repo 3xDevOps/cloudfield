@@ -2,13 +2,18 @@ import type { AutoAllow, Run } from '@/lib/types'
 
 export const autoAllowFeature = 'auto-allow'
 
-/** Cloudfield's Always allow choices a permission card offers: the request's allow_once option, and whether "all my sessions" applies. */
+/**
+ * Cloudfield's Always allow choices a permission card offers: the request's allow_once option, whether "all my sessions"
+ * applies, and whether the session's own choice ended, in which case "all my sessions" also turns this session on with
+ * a choice of its own that only its Details turn off.
+ */
 export interface AlwaysOffer {
   optionID: string
   member: boolean
+  ended: boolean
 }
 
-type AutoAllowRun = Pick<Run, 'acp' | 'mode' | 'status' | 'member_id' | 'launched_by'>
+type AutoAllowRun = Pick<Run, 'acp' | 'mode' | 'status' | 'member_id' | 'launched_by' | 'auto_allow_lost_by'>
 
 /** A session's request as the session stream carries it. */
 interface AlwaysRequest {
@@ -41,7 +46,7 @@ export function alwaysOffer(request: AlwaysRequest, run: AutoAllowRun, viewer: s
   if (!supported || !autoAllowLive(run)) return undefined
   const optionID = toolRequest(request)
   if (!optionID) return undefined
-  return { optionID, member: !!viewer && run.member_id === viewer && run.launched_by === viewer }
+  return { optionID, member: !!viewer && run.member_id === viewer && run.launched_by === viewer, ended: !!run.auto_allow_lost_by }
 }
 
 /** The allow_once option id of a pending agent request to use a tool, which Always allow can answer; undefined for anything else. */
@@ -59,9 +64,10 @@ export const stillAsked = 'Sudo requests, plan approvals, questions and link req
 
 export const sessionAlwaysNote = 'Allows this and every later tool request in this session and its subsessions, until you turn it off in the session\'s Details.'
 
-export function memberAlwaysNote(sessions: number | undefined): string {
+export function memberAlwaysNote(sessions: number | undefined, ended = false): string {
   const where = sessions === undefined ? 'all your running Enhanced sessions' : `your ${sessions} running Enhanced session${sessions === 1 ? '' : 's'}`
-  return `Allows this and every later tool request in ${where}, and in Enhanced sessions you launch from now on. Turn it off in Settings > Launch.`
+  const off = ended ? ' This session gets its own, which you turn off in its Details.' : ''
+  return `Allows this and every later tool request in ${where}, and in Enhanced sessions you launch from now on. Turn it off in Settings > Launch.${off}`
 }
 
 /** Where the choice that covers a session comes from, for "Always allow on · from …". */

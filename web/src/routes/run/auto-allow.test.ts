@@ -13,7 +13,8 @@ const byMember: AutoAllow = { from: 'member', set_by: 'alice', set_at: '', sourc
 
 describe('alwaysOffer', () => {
   it('answers with allow_once, and offers all my sessions to the member who launched and owns the session', () => {
-    expect(alwaysOffer(request(), live, 'alice', true)).toEqual({ optionID: 'allow', member: true })
+    expect(alwaysOffer(request(), live, 'alice', true)).toEqual({ optionID: 'allow', member: true, ended: false })
+    expect(alwaysOffer(request(), { ...live, auto_allow_lost_by: 'bob' }, 'alice', true)?.ended).toBe(true)
     expect(alwaysOffer(request(), { ...live, status: 'needs-attention' }, 'alice', true)?.member).toBe(true)
     expect(alwaysOffer(request(), { ...live, launched_by: '' }, 'alice', true)?.member).toBe(false)
     expect(alwaysOffer(request(), { ...live, launched_by: 'bob' }, 'alice', true)?.member).toBe(false)
@@ -53,6 +54,9 @@ describe('Always allow wording', () => {
     expect(memberAlwaysNote(4)).toBe('Allows this and every later tool request in your 4 running Enhanced sessions, and in Enhanced sessions you launch from now on. Turn it off in Settings > Launch.')
     expect(memberAlwaysNote(1)).toContain('your 1 running Enhanced session,')
     expect(memberAlwaysNote(undefined)).toContain('in all your running Enhanced sessions,')
+    // A session whose own choice ended gets one of its own, which Settings does not turn off.
+    expect(memberAlwaysNote(4, true)).toBe('Allows this and every later tool request in your 4 running Enhanced sessions, and in Enhanced sessions you launch from now on. Turn it off in Settings > Launch. This session gets its own, which you turn off in its Details.')
+    expect(memberAlwaysNote(4)).not.toContain('its Details')
   })
 
   it('names where the choice comes from', () => {

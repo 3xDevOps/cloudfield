@@ -25,10 +25,10 @@ function SessionAlwaysNote() {
 }
 
 /** The line under "Always allow in all my sessions", with the real count of running sessions it covers. */
-function MemberAlwaysNote() {
+function MemberAlwaysNote({ ended }: { ended: boolean }) {
   useLaunchDefaultsRead()
   const sessions = useLaunchDefaults((s) => s.result?.permission_prompts?.sessions)
-  return <p className="text-ui-xs text-muted">{memberAlwaysNote(sessions)}</p>
+  return <p className="text-ui-xs text-muted">{memberAlwaysNote(sessions, ended)}</p>
 }
 
 /**
@@ -67,7 +67,7 @@ export function AlwaysAllowChoices({ offer, label, disabled, onAnswer, className
         {offer.member && (
           <div className="flex min-w-0 flex-col items-stretch gap-1.5 @min-[36rem]:items-start">
             {choice('member', 'Always allow in all my sessions')}
-            <MemberAlwaysNote />
+            <MemberAlwaysNote ended={offer.ended} />
           </div>
         )}
       </div>
