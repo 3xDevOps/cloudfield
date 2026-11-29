@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ThemeEffect } from '@/components/theme'
 import type { GatewayCapabilities } from '@/lib/types'
 import { SettingsRoute } from '@/routes/settings'
@@ -231,6 +231,29 @@ describe('settings view', () => {
     })
     render(<ServerSection client={fakeApi()} />)
     expect(screen.getByText(/Stays on build 412 until beta reaches it\./)).toBeDefined()
+    expect(screen.queryByText(/Up to date/)).toBeNull()
+  })
+
+  it('never calls the server up to date on the Version row while it waits for or lacks a release', () => {
+    const current = updateStatus({ cli: { ...updateStatus().cli, latest: 'v1.2.3', update_available: false } })
+    const pending = { version: 'v1.3.0', requested_by: 'server', requested_at: '2026-11-29T10:00:00Z', by_server: true, rule: 'idle' as const }
+    seed({ update: current, serverUpdate: serverUpdateStatus({ update_available: true, auto_update: 'idle', pending, checked_at: '2026-11-29T10:00:00Z' }) })
+    const scheduled = render(<ServerSection client={fakeApi()} />)
+    expect(screen.getByText(/Server update scheduled\./)).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Details…' })).toBeDefined()
+    expect(screen.queryByText(/Up to date/)).toBeNull()
+    scheduled.unmount()
+
+    // No prompt reaches a member, but the row still names the release.
+    seed({ info: { ...serverInfo, member: bob }, update: current, serverUpdate: serverUpdateStatus({ update_available: true, checked_at: '2026-11-29T10:00:00Z' }) })
+    render(<ServerSection client={fakeApi()} />)
+    expect(screen.getByText(/Server 1\.3\.0 is available, ask an admin\./)).toBeDefined()
+    expect(screen.queryByText(/Up to date/)).toBeNull()
+    cleanup()
+
+    // A member gets no line for a failed update; a current client still does not make the server current.
+    seed({ info: { ...serverInfo, member: bob }, update: current, serverUpdate: serverUpdateStatus({ update_available: true, phase: 'failed', to_version: 'v1.3.0', error: 'download: 404', checked_at: '2026-11-29T10:00:00Z' }) })
+    render(<ServerSection client={fakeApi()} />)
     expect(screen.queryByText(/Up to date/)).toBeNull()
   })
 

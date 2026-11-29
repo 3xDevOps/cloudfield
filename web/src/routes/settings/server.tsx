@@ -27,9 +27,7 @@ export function ServerSection({ client = api }: { client?: Api } = {}) {
   const admin = useIsAdmin()
   const superAdmin = useIsSuperAdmin()
   const caps = useCapability()
-  // The automatic-updates note has its own row and pills further down.
-  const notice = useUpdateNotice(true)
-  const update = notice?.label ? null : notice
+  const update = useUpdateNotice(true)
   const { server, client: cli } = useUpdateTargets()
   const packaged = useStore((s) => s.update?.cli.packaged)
   const openUpdates = useStore((s) => s.setUpdatesOpen)
@@ -54,7 +52,8 @@ export function ServerSection({ client = api }: { client?: Api } = {}) {
   }, [client])
   if (!info) return null
   const failed = [server, cli].find((t) => t.state === 'check_failed')
-  const current = server.state === 'up_to_date' ? server : cli.state === 'up_to_date' ? cli : null
+  // A current client says nothing about a server that is behind or about to update.
+  const current = server.state === 'up_to_date' ? server : cli.state === 'up_to_date' && server.state === 'unknown' ? cli : null
   const checking = server.state === 'checking' || cli.state === 'checking'
   const waiting = server.state === 'channel_wait' ? server : null
   const checkedLine = waiting
@@ -84,7 +83,7 @@ export function ServerSection({ client = api }: { client?: Api } = {}) {
                     openUpdates(true)
                   }}
                 >
-                  Update…
+                  {update.label ?? 'Update'}…
                 </Button>
               )}
               <Button size="sm" variant="secondary" disabled={checking} onClick={checkForUpdates}>
