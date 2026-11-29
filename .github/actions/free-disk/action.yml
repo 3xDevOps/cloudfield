@@ -12,7 +12,7 @@ runs:
     - shell: bash
       run: |
         df -h /
-        if [ "$(df --output=avail -BG / | tail -1 | tr -dc 0-9)" -lt 40 ]; then
+        if [ "$(df -k --output=avail / | awk 'NR == 2 { print $1 }')" -lt $((40 * 1024 * 1024)) ]; then
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
         fi
