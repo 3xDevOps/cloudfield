@@ -166,6 +166,13 @@ func (s *Server) setRunAutoAllow(ctx context.Context, member domain.MemberID, ru
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
 			"session %s is not a running Enhanced session (%s, %s), so it has no permission requests Cloudfield answers", run, r.Mode, r.Status)}
 	}
+	// The end this turn-on replaces is on the timeline first: one that
+	// aether-server member role wrote has no note until a look publishes it.
+	if on {
+		if _, err = scheduler.AutoAllowNow(ctx, s.cfg.Store, s.cfg.Bus, run); err != nil {
+			return err
+		}
+	}
 	row := store.AutoAllowRow{RunID: run, On: on, SetBy: member, SetAt: time.Now(), Source: source, Client: client}
 	if err = s.cfg.Store.SetRunAutoAllow(ctx, row); err != nil {
 		return err

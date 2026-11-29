@@ -596,6 +596,40 @@ func TestATurnOnWhoseNoteFailedStillJudgesWhatItCovers(t *testing.T) {
 	}
 }
 
+// A choice `aether-server member role` ended, with no server to note it,
+// is on the timeline before the turn-on that replaces it, though no read or
+// request came between.
+func TestATurnOnNotesTheEndItReplaces(t *testing.T) {
+	e := newSteerEnv(t)
+	ctx := t.Context()
+	run := e.session(t, e.ws.ID, "")
+	e.choose(t, run, e.bob.ID)
+	for _, r := range []domain.Role{domain.RoleViewer, domain.RoleCollaborator} {
+		if _, err := e.db.SetMemberRole(ctx, e.bob.ID, r, e.member.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := scheduler.EndLostAutoAllow(ctx, e.db, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sub, err := e.bus.Subscribe(ctx, events.SubscribeOptions{Filter: events.Filter{Run: run, Types: []events.Type{events.TypeTimeline}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close() //nolint:errcheck // test cleanup
+	e.chooseAgain(t, run, "after Bob's role went and came back through aether-server")
+	for _, want := range []string{"Always allow was turned off: Bob may no longer steer this session", "turned Always allow on"} {
+		select {
+		case ev := <-sub.Events():
+			if note, ok := ev.Payload.(events.TimelinePayload); !ok || !strings.HasPrefix(note.Message, want) {
+				t.Fatalf("timeline entry = %+v, want %q", ev.Payload, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no timeline entry %q", want)
+		}
+	}
+}
+
 // unreadableRun is a store that cannot read one session.
 type unreadableRun struct {
 	store.Store
