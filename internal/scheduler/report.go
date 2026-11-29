@@ -118,7 +118,12 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 	inputsChanged := len(report.InputUpdates) != 0 && !slices.Equal(pending, entry.pendingInputs)
 	if inputsChanged {
 		now := time.Now().UTC()
-		if !now.Before(entry.inputRestoredUntil) {
+		switch {
+		case entry.inputRestored == nil:
+		case entry.inputRestoredUntil.IsZero():
+			// The replay begins whenever the adopted session connects.
+			entry.inputRestoredUntil = now.Add(inputReplayWindow)
+		case !now.Before(entry.inputRestoredUntil):
 			entry.inputRestored = nil
 		}
 		entry.inputOpened = stampInputs(entry.inputOpened, entry.inputRestored, now, entry.pendingInputs, pending)

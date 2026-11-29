@@ -74,6 +74,9 @@ func TestARequestKeepsWhenItOpened(t *testing.T) {
 		t.Fatal("recovery did not finish")
 	}
 	same("a restart", next)
+	if got := next.InputOpened(run.ID)[other]; !got.Equal(second) {
+		t.Fatalf("a restart: the other request opened at %v, want %v still", got, second)
+	}
 	// A Standard session is not adopted: a dialog it dismisses and opens
 	// again under the same id is a new one, restart or not.
 	replay := func(turnStart bool) {
@@ -92,7 +95,10 @@ func TestARequestKeepsWhenItOpened(t *testing.T) {
 	// then the same requests again: they are the ones the restart restored.
 	next.mu.Lock()
 	entry := next.runs[run.ID]
-	entry.inputRestored, entry.inputRestoredUntil = maps.Clone(entry.inputOpened), time.Now().Add(inputReplayWindow)
+	if entry.inputRestored != nil || !entry.inputRestoredUntil.IsZero() {
+		t.Fatalf("restored %v until %v, want nothing for a Standard session and no window before a replay begins", entry.inputRestored, entry.inputRestoredUntil)
+	}
+	entry.inputRestored = maps.Clone(entry.inputOpened)
 	next.mu.Unlock()
 	replay(true)
 	same("the adopted session's replay", next)
@@ -104,10 +110,6 @@ func TestARequestKeepsWhenItOpened(t *testing.T) {
 		t.Fatalf("closed and opened again at %v, want later than %v", again, opened)
 	}
 	opened = next.InputOpened(run.ID)[request]
-	second = next.InputOpened(run.ID)[other]
-	if got := next.InputOpened(run.ID)[other]; !got.Equal(second) {
-		t.Fatalf("a restart: the other request opened at %v, want %v still", got, second)
-	}
 	if err := next.ReportAgentState(ctx, run.ID, agentstatus.Report{InputUpdates: []domain.RunInputUpdate{{
 		Operation: "close", SessionID: other.SessionID, Kind: other.Kind, ID: other.ID}}}); err != nil {
 		t.Fatal(err)

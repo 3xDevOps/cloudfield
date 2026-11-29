@@ -2069,7 +2069,6 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		pendingInputs:       pendingInputs,
 		inputOpened:         inputOpened,
 		inputRestored:       inputRestored,
-		inputRestoredUntil:  time.Now().UTC().Add(inputReplayWindow),
 		inputPublishPending: inputPublishPending,
 		parkedAt:            parked,
 		reported:            sc.ReportedOutcome,
