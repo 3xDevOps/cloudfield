@@ -75,26 +75,30 @@ func TestOldestQueuedPromptIsTheRunsOwn(t *testing.T) {
 		}
 		return m
 	}
-	if at, err := db.OldestQueuedPrompt(ctx, run.ID); err != nil || !at.IsZero() {
+	if at, err := db.OldestQueuedPrompt(ctx, run.ID, 0); err != nil || !at.IsZero() {
 		t.Fatalf("no prompt: %v, %v", at, err)
 	}
 	post(run.ID, "delivered", false)
 	post(other.ID, "another run's", true)
-	if at, err := db.OldestQueuedPrompt(ctx, run.ID); err != nil || !at.IsZero() {
+	if at, err := db.OldestQueuedPrompt(ctx, run.ID, 0); err != nil || !at.IsZero() {
 		t.Fatalf("a delivered prompt and another run's: %v, %v", at, err)
 	}
 	before := time.Now().UTC()
 	first := post(run.ID, "first", true)
 	time.Sleep(5 * time.Millisecond)
 	post(run.ID, "second", true)
-	at, err := db.OldestQueuedPrompt(ctx, run.ID)
+	at, err := db.OldestQueuedPrompt(ctx, run.ID, 0)
 	if err != nil || at.Before(before.Add(-time.Second)) || at.After(time.Now().UTC()) {
 		t.Fatalf("two queued prompts: %v, %v", at, err)
+	}
+	// The newest alone is the one an agent that holds one prompt still has.
+	if newest, err := db.OldestQueuedPrompt(ctx, run.ID, 1); err != nil || !newest.After(at) {
+		t.Fatalf("the newest of two queued prompts: %v, %v; want the second's time, after %v", newest, err, at)
 	}
 	if _, err := db.SettleRoomMessageAgentDelivery(ctx, first.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	if later, err := db.OldestQueuedPrompt(ctx, run.ID); err != nil || !later.After(at) {
+	if later, err := db.OldestQueuedPrompt(ctx, run.ID, 0); err != nil || !later.After(at) {
 		t.Fatalf("the first delivered: %v, %v; want the second's time, after %v", later, err, at)
 	}
 }

@@ -172,7 +172,7 @@ var errTurnUnread = errors.New("scheduler: the session's turn could not be read"
 // the time the next turn takes to show its first update, and that turn's
 // prompt is not behind it.
 func (s *Scheduler) behindTurn(ctx context.Context, run domain.RunID, parked time.Time, mailWakes, acp bool, now time.Time) (string, error) {
-	queued := true
+	queued, held := true, 0
 	if acp {
 		s.acp.mu.Lock()
 		var sess *acphost.Session
@@ -187,7 +187,9 @@ func (s *Scheduler) behindTurn(ctx context.Context, run domain.RunID, parked tim
 		if !st.TurnInFlight {
 			return "", nil
 		}
-		queued = st.Queued > 0
+		// Only the prompts it still holds are behind the turn: the store's
+		// mark outlives the queue for the one the turn took.
+		queued, held = st.Queued > 0, st.Queued
 	}
 	var oldest time.Time
 	unread := false
@@ -205,7 +207,7 @@ func (s *Scheduler) behindTurn(ctx context.Context, run domain.RunID, parked tim
 		}
 	}
 	if queued {
-		prompt, err := s.cfg.Store.OldestQueuedPrompt(ctx, run)
+		prompt, err := s.cfg.Store.OldestQueuedPrompt(ctx, run, held)
 		if err != nil {
 			return "", err
 		}

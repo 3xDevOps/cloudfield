@@ -174,7 +174,7 @@ type Store interface {
 	OldestOwedMail(ctx context.Context, run domain.RunID, since time.Time) (*OwedMail, error)
 	// OldestQueuedPrompt is when the oldest prompt still queued behind
 	// run's turn was queued, zero when none is.
-	OldestQueuedPrompt(ctx context.Context, run domain.RunID) (time.Time, error)
+	OldestQueuedPrompt(ctx context.Context, run domain.RunID, newest int) (time.Time, error)
 	// ChildSettings is member's subsession setting, which a subsession's
 	// usage move reads for the accounts its owner turned off.
 	ChildSettings(ctx context.Context, member domain.MemberID) (ChildSettings, error)

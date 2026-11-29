@@ -95,13 +95,21 @@ func (d *DB) OldestOwedMail(ctx context.Context, run domain.RunID, since time.Ti
 	return &m, nil
 }
 
-// OldestQueuedPrompt is when the oldest prompt still queued behind run's
-// turn was queued, zero when none is.
-func (d *DB) OldestQueuedPrompt(ctx context.Context, run domain.RunID) (time.Time, error) {
+// OldestQueuedPrompt is when the oldest of the newest prompts still marked
+// queued behind run's turn was queued, all of them when newest is zero, and
+// zero when none is. A prompt the agent has taken keeps its mark until its
+// turn's first update, so a caller that knows how many the agent holds asks
+// for that many.
+func (d *DB) OldestQueuedPrompt(ctx context.Context, run domain.RunID, newest int) (time.Time, error) {
+	limit := -1
+	if newest > 0 {
+		limit = newest
+	}
 	var queued sql.NullInt64
 	err := d.db.QueryRowContext(ctx,
-		`SELECT MIN(updated_at) FROM room_messages WHERE run_id = ? AND state = ? AND agent_delivery = ?`,
-		run, RoomMessageSent, AgentQueued).Scan(&queued)
+		`SELECT MIN(at) FROM (SELECT updated_at AS at FROM room_messages WHERE run_id = ? AND state = ? AND agent_delivery = ?
+		  ORDER BY updated_at DESC LIMIT ?)`,
+		run, RoomMessageSent, AgentQueued, limit).Scan(&queued)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("store: queued prompts: %w", err)
 	}

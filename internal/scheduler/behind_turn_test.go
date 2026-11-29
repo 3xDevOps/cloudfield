@@ -15,15 +15,19 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// queuedPrompts stands in for prompts queued behind a run's turn: since,
-// in nanoseconds, zero for none.
+// queuedPrompts stands in for prompts marked queued behind a run's turn:
+// since, in nanoseconds, zero for none, and later for one queued after it.
 type queuedPrompts struct {
 	store.Store
-	since atomic.Int64
+	since, later atomic.Int64
 }
 
-func (q *queuedPrompts) OldestQueuedPrompt(context.Context, domain.RunID) (time.Time, error) {
-	if at := q.since.Load(); at != 0 {
+func (q *queuedPrompts) OldestQueuedPrompt(_ context.Context, _ domain.RunID, newest int) (time.Time, error) {
+	at := q.since.Load()
+	if later := q.later.Load(); later != 0 && (newest == 1 || at == 0) {
+		at = later
+	}
+	if at != 0 {
 		return time.Unix(0, at).UTC(), nil
 	}
 	return time.Time{}, nil
@@ -353,13 +357,23 @@ func TestAnEnhancedTurnIsNotBehindItsOwnPrompt(t *testing.T) {
 	if r := row(); r.NeedsAttention(false) || e.sched.Stalled(run.ID, r.Activity) != "" {
 		t.Fatalf("the turn's own prompt, still marked queued: %s %q, want the quiet turn and no need", r.Activity, r.Reason)
 	}
-	// A second prompt does queue behind the turn.
+	// A second prompt does queue behind the turn, and is what the 30
+	// minutes count from: the first one's mark says nothing of it.
 	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptWait}, false, nil); err != nil {
 		t.Fatal(err)
 	}
-	e.sched.mu.Lock()
-	e.sched.runs[run.ID].parkedSince = time.Now().UTC().Add(-time.Hour)
-	e.sched.mu.Unlock()
+	park := func() {
+		e.sched.mu.Lock()
+		e.sched.runs[run.ID].parkedSince = time.Now().UTC().Add(-time.Hour)
+		e.sched.mu.Unlock()
+	}
+	park()
+	prompts.later.Store(time.Now().UTC().Add(-time.Minute).UnixNano())
+	if r := row(); r.NeedsAttention(false) {
+		t.Fatalf("a prompt queued a minute ago behind the quiet turn: %s %q, want no need yet", r.Activity, r.Reason)
+	}
+	park()
+	prompts.later.Store(time.Now().UTC().Add(-31 * time.Minute).UnixNano())
 	if r := row(); r.Activity != domain.ActivityNeedsYou || e.sched.Stalled(run.ID, r.Activity) != domain.StallMessageBehindTurn {
 		t.Fatalf("a prompt queued behind the quiet turn: %s %q stalled %q, want needs-you by %q", r.Activity, r.Reason,
 			e.sched.Stalled(run.ID, r.Activity), domain.StallMessageBehindTurn)
