@@ -495,7 +495,8 @@ woken condition whose wake is still due is never purged.
 `wait_conditions`, with `delivered_at`, `delivery_attempts` and
 `last_delivery_error`; other session responses leave them out. A failure to
 read them fails the request. `delivered_at` is when the message was written
-to the session's inbox, not when the agent was told: a sleeping session whose
+to the session's inbox, or when the report that registered the condition
+returned it, not when the agent was told: a sleeping session whose
 wake fails stays asleep with the message unread. `run.get` then carries
 `asleep_since`, the failure as `wake_error` and, from the first failed wake
 until one succeeds, `wake_error_since` (absent when the failures began
