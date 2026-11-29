@@ -27,6 +27,10 @@ const wakeSweepInterval = 30 * time.Second
 // such as for busy run control, which announces no release.
 var enhancedWakeRetries = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}
 
+// maxWaitNotices bounds the waits a wake prompt names; a report registers
+// at most four conditions and the first to resolve cancels the rest.
+const maxWaitNotices = 4
+
 // SessionWaker prompts the agent sessions the server drives itself.
 type SessionWaker interface {
 	// Wakeable reports whether run's session takes a prompt now: an
@@ -143,6 +147,12 @@ func (s *Service) wakeEnhanced(run domain.RunID) (retry bool) {
 		slog.Warn("coord: enhanced wake: list unread mail", "run", run, "error", err)
 		return false
 	}
+	var notices []store.WaitNotice
+	if waits, ok := s.cfg.Mail.(store.UnackedWaitNoticesStore); ok && len(ids) > 0 {
+		if notices, err = waits.ListUnackedWaitNotices(ctx, run, maxWaitNotices); err != nil {
+			slog.Warn("coord: enhanced wake: list wait notices", "run", run, "error", err)
+		}
+	}
 	freshMail := s.unwoken(run, ids)
 	// Like the hooks, tell only a working agent about overlapping edits, once
 	// per set of them.
@@ -208,6 +218,13 @@ func (s *Service) wakeEnhanced(run domain.RunID) (retry bool) {
 		var prompt strings.Builder
 		if len(ids) > 0 && !reading {
 			prompt.WriteString(protocol.CoordInboxContext(len(ids)))
+			// A typed wake is one line.
+			for _, n := range notices {
+				if typed {
+					break
+				}
+				prompt.WriteString(protocol.CoordWaitContext(n.Lead, n.Read, s.now().Sub(n.CreatedAt)))
+			}
 		}
 		// The turn may have ended while admission waited.
 		steers := s.cfg.Waker.InTurn(run)

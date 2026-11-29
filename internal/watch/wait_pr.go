@@ -204,6 +204,10 @@ func waitBody(w *store.RunWait, link string) string {
 		fmt.Fprintf(&b, ": %s", w.Outcome)
 	}
 	b.WriteString(".\n")
+	// What it reports is a reading, which may have changed since.
+	if at := cmp.Or(w.SourceCheckedAt, w.ResolvedAt); at != nil {
+		fmt.Fprintf(&b, "%s%s.\n", domain.WaitNoticeRead, at.UTC().Format("15:04Z on 2006-01-02"))
+	}
 	if w.Summary != "" {
 		fmt.Fprintf(&b, "Observed: %s.\n", w.Summary)
 	}

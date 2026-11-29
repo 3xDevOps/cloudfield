@@ -252,6 +252,42 @@ func TestEnhancedWakeSkipsBusySessionUntilIdle(t *testing.T) {
 	}
 }
 
+// A wake for a wait says what resolved and when it was read, and once the
+// wake is older than five minutes that the reading is old.
+func TestEnhancedWakeForAWaitSaysWhenItWasReadAndHowOldItIs(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		late  time.Duration
+		stale string
+	}{
+		{name: "delivered at once"},
+		{name: "delivered late", late: 62 * time.Minute, stale: " It resolved 62 min ago; read it again before acting."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			waker := newFakeWaker()
+			var late atomic.Int64
+			h := newHarness(t, 1, func(c *Config) {
+				c.WakeAdmission = allowHookWake
+				c.Waker = waker
+				c.now = func() time.Time { return time.Now().UTC().Add(time.Duration(late.Load())) }
+			})
+			b := h.run(0)
+			lead := domain.WaitNoticeLead + "pr:acme/app#7:checks resolved: passed."
+			read := domain.WaitNoticeRead + "17:43Z on 2026-11-29."
+			if _, err := h.svc.NotifyRun(context.Background(), b, b, lead+"\n"+read+"\nNext: the checks passed; continue", "wait_1", "wait:wait_1:passed"); err != nil {
+				t.Fatal(err)
+			}
+			late.Store(int64(tc.late))
+			waker.endTurn(b)
+			h.svc.wakeEnhanced(b)
+			want := protocol.CoordInboxContext(1) + lead + " " + read + tc.stale + "\n" + protocol.CoordReportReminder
+			if got := waker.next(t); got != want {
+				t.Fatalf("wake prompt %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestEnhancedWakeRetriesARefusedAdmission(t *testing.T) {
 	waker := newFakeWaker()
 	var mu sync.Mutex

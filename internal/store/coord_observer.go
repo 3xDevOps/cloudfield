@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -93,4 +94,44 @@ func (d *DB) OldestOwedMail(ctx context.Context, run domain.RunID, since time.Ti
 		m.NoticeTypedAt = decodeTime(typed)
 	}
 	return &m, nil
+}
+
+// WaitNotice is an unacknowledged wake of one of a run's own waits: the
+// first two lines of its message and when it was written.
+type WaitNotice struct {
+	Lead, Read string
+	CreatedAt  time.Time
+}
+
+// UnackedWaitNoticesStore is an optional, read-only mailbox observation
+// seam, as UnackedRunMessageIDsStore is.
+type UnackedWaitNoticesStore interface {
+	ListUnackedWaitNotices(context.Context, domain.RunID, int) ([]WaitNotice, error)
+}
+
+var _ UnackedWaitNoticesStore = (*DB)(nil)
+
+func (d *DB) ListUnackedWaitNotices(ctx context.Context, to domain.RunID, limit int) ([]WaitNotice, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT body, created_at FROM run_messages
+		WHERE to_run = ?1 AND from_run = ?1 AND idempotency_key LIKE 'wait:%' AND `+unreadMessage+`
+		ORDER BY created_at, rowid LIMIT ?2`, to, limit)
+	if err != nil {
+		return nil, fmt.Errorf("store: unacknowledged wait notices of %s: %w", to, err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only rows
+	var out []WaitNotice
+	for rows.Next() {
+		var body string
+		var created int64
+		if err := rows.Scan(&body, &created); err != nil {
+			return nil, fmt.Errorf("store: unacknowledged wait notices of %s: %w", to, err)
+		}
+		n := WaitNotice{CreatedAt: decodeTime(created)}
+		n.Lead, body, _ = strings.Cut(body, "\n")
+		if read, _, _ := strings.Cut(body, "\n"); strings.HasPrefix(read, domain.WaitNoticeRead) {
+			n.Read = read
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
 }
