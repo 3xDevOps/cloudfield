@@ -285,7 +285,7 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 			// The coordination service retries an owed wake every 30 seconds
 			// without a bound.
 			if firstFailure {
-				slog.Info("scheduler: a wake of a sleeping session failed; a wake it is owed is retried", "run", entry.runID, "error", err)
+				slog.Info("scheduler: a wake of a sleeping session failed; later failures log at debug until one succeeds", "run", entry.runID, "error", err)
 			} else {
 				slog.Debug("scheduler: wake a sleeping session", "run", entry.runID, "error", err)
 			}
