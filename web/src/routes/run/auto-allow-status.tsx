@@ -111,13 +111,14 @@ export function AutoAllowStatus({ run }: { run: Run }) {
   }
   const parent = useStore((s) => (run.parent_run_id ? s.runs[run.parent_run_id] : undefined))
   const follow = followTarget(run, parent, viewer, setting)
+  const who = auto?.set_by === viewer ? 'you' : setBy
   const parentSetBy = useStore((s) => (follow?.to === 'parent' ? memberName(s, follow.auto.set_by) : ''))
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       {auto ? (
         <p>
-          <span className="font-medium">Always allow on</span>
-          <span className="text-muted"> · {source} · turned on by {auto.set_by === viewer ? 'you' : setBy} <RelativeTime at={auto.set_at} /></span>
+          <span className="font-medium">{auto.suspended ? `Always allow is paused because ${who} may no longer steer this session` : 'Always allow on'}</span>
+          <span className="text-muted"> · {source} · turned on by {who} <RelativeTime at={auto.set_at} /></span>
         </p>
       ) : (
         <p>
@@ -140,6 +141,7 @@ export function AutoAllowStatus({ run }: { run: Run }) {
           )}
         </div>
       )}
+      {auto?.suspended && <p className="text-ui-xs text-muted">It answers again by itself, without a new click, once {who} may steer this session again.</p>}
       {follow && <p className="text-ui-xs text-muted">Following it, this session stops asking you for tool requests.</p>}
       {auto?.from === 'member' && auto.set_by === viewer && <p className="text-ui-xs text-muted">Your setting stays on for your other sessions; turn it off for all of them in Settings &gt; Launch.</p>}
       {auto?.from === 'parent' && <p className="text-ui-xs text-muted">Its parent session stays on; turn it off there to stop it for every session under it.</p>}
@@ -156,8 +158,16 @@ export function AutoAllowBadge({ run }: { run: Run }) {
   const auto = run.auto_allow
   if (!supported || !auto) return null
   const who = auto.set_by === viewer ? 'you' : setBy
+  const when = `Turned on by ${who} on ${new Date(auto.set_at).toLocaleString()}; turn it off in Details.`
+  if (auto.suspended) {
+    return (
+      <Badge tone="neutral" className="shrink-0" title={`Always allow is paused because ${who} may no longer steer this session; requests ask you until they may again. ${when}`}>
+        Always allow paused
+      </Badge>
+    )
+  }
   return (
-    <Badge tone="needs-you" className="shrink-0" title={`Cloudfield answers this session's permission requests. Turned on by ${who} on ${new Date(auto.set_at).toLocaleString()}; turn it off in Details.`}>
+    <Badge tone="needs-you" className="shrink-0" title={`Cloudfield answers this session's permission requests. ${when}`}>
       Always allow on
     </Badge>
   )

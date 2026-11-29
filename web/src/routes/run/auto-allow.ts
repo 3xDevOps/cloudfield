@@ -91,14 +91,14 @@ export type Follow = { to: 'parent'; auto: AutoAllow } | { to: 'setting' }
  * Only the session's owner may remove its own `off`, and it is offered only when that would make the session stop
  * asking. Without its own choice a session follows the nearest choice up its attached parents, else its owner's setting
  * when the owner launched it and owns every session above it. A running Enhanced parent's record resolves its own chain,
- * so it says which; any other parent's record carries no state, so what the session would follow is unknown and nothing
- * is offered.
+ * so it says which, and a paused choice would still ask; any other parent's record carries no state, so what the
+ * session would follow is unknown and nothing is offered.
  */
 export function followTarget(run: FollowRun, parent: FollowRun | undefined, viewer: string | undefined, setting: 'ask' | 'allow' | undefined): Follow | undefined {
   if (run.auto_allow_off !== 'session' || !autoAllowLive(run) || !viewer || run.member_id !== viewer) return undefined
   const covered = setting === 'allow' && run.launched_by === viewer
   if (!run.parent_run_id || run.detached) return covered ? { to: 'setting' } : undefined
   if (!parent || !autoAllowLive(parent)) return undefined
-  if (parent.auto_allow && parent.auto_allow.from !== 'member') return { to: 'parent', auto: parent.auto_allow }
+  if (parent.auto_allow && parent.auto_allow.from !== 'member') return parent.auto_allow.suspended ? undefined : { to: 'parent', auto: parent.auto_allow }
   return covered && parent.auto_allow?.from === 'member' && parent.member_id === viewer ? { to: 'setting' } : undefined
 }

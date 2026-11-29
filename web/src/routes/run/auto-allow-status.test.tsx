@@ -94,6 +94,26 @@ describe('a session Always allow covers', () => {
     expect(screen.queryByRole('button', { name: /Follow/ })).toBeNull()
   })
 
+  it('says a paused choice is paused and why, never "Asks you" or plain "Always allow on", and still turns it off', async () => {
+    vi.mocked(api.runAutoAllowSet).mockResolvedValue(run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session' }))
+    render(<AutoAllowStatus run={on({ suspended: true })} />)
+    expect(screen.getByText('Always allow is paused because Bob may no longer steer this session')).toBeDefined()
+    expect(screen.getByText(/set on this session · turned on by Bob/)).toBeDefined()
+    expect(screen.getByText('It answers again by itself, without a new click, once Bob may steer this session again.')).toBeDefined()
+    expect(screen.queryByText('Asks you')).toBeNull()
+    expect(screen.queryByText('Always allow on')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Turn off in this session' }))
+    // A paused choice of the session's own is still its own choice.
+    expect(api.runAutoAllowSet).toHaveBeenCalledWith('run_1', 'off', 'on')
+  })
+
+  it('reads "Always allow paused" in the header while the choice is paused', () => {
+    render(<AutoAllowBadge run={on({ suspended: true })} />)
+    expect(screen.queryByText('Always allow on')).toBeNull()
+    const badge = screen.getByText('Always allow paused')
+    expect(badge.getAttribute('title')).toMatch(/^Always allow is paused because Bob may no longer steer this session/)
+  })
+
   it('puts a badge in the header only while it is on and the server has the feature', () => {
     const { rerender } = render(<AutoAllowBadge run={on()} />)
     expect(screen.getByText('Always allow on')).toBeDefined()

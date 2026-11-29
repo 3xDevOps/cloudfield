@@ -212,6 +212,8 @@ export interface AutoAllow {
   set_at: string
   source: 'card' | 'launch' | 'settings'
   client: 'dashboard' | 'cli' | 'connector'
+  /** Set while `set_by` may not steer the session: requests wait for a person, and are answered again once they may. */
+  suspended?: boolean
 }
 
 export interface Run {

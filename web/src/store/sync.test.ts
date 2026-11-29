@@ -1592,6 +1592,11 @@ describe('applyEvent', () => {
     vi.mocked(client.runGet).mockClear()
     await applyEvent(store, answered(6), client)
     expect(client.runGet).not.toHaveBeenCalled()
+    // Shown as paused, an automatic answer means its member may steer again.
+    store.getState().upsertRun({ ...store.getState().runs.run_1, auto_allow: { ...auto, suspended: true } })
+    await applyEvent(store, answered(7), client)
+    expect(client.runGet).toHaveBeenCalledWith('run_1')
+    expect(store.getState().runs.run_1.auto_allow?.suspended).toBeUndefined()
   })
   it('re-reads the sessions under one whose Always allow changed: they follow it and get no note', async () => {
     const store = createRootStore()

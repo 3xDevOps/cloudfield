@@ -737,9 +737,10 @@ export async function applyEvent(
       // The sessions under it follow either change and get no entry of their own.
       if (kind === 'handoff' && ev.run_id && !(await readRun(store, client, ev.run_id, signal, { held: true }))) return false
       const automatic = kind === 'note' && !!message?.startsWith('allowed automatically')
-      // An automatic answer on a session this page shows as asking means the page is behind: the right to steer of whoever
+      // An automatic answer on a session this page shows as asking or paused means the page is behind: the right to steer of whoever
       // chose it came back, which no event says.
-      if (automatic && ev.run_id && store.getState().runs[ev.run_id] && !store.getState().runs[ev.run_id].auto_allow
+      const shown = ev.run_id ? store.getState().runs[ev.run_id] : undefined
+      if (automatic && shown && (!shown.auto_allow || shown.auto_allow.suspended)
         && !(await readAutoAllow(store, client, ev.run_id, signal))) return false
       // The workspace's steer-others rule decides whether a teammate's Always allow answers; its change is only this note.
       if (kind === 'note' && !ev.run_id && ev.workspace_id && message?.startsWith('workspace settings: steer_others set to')

@@ -87,6 +87,8 @@ describe('Always allow wording', () => {
 
   it('offers nothing when what the subsession would follow also asks, or is unknown', () => {
     const child = { ...live, auto_allow_off: 'session' as const, parent_run_id: 'run_parent' }
+    // A paused choice asks until its member may steer again.
+    expect(followTarget(child, { ...live, auto_allow: { ...byMember, from: 'session', set_by: 'bob', suspended: true } }, 'alice', 'allow')).toBeUndefined()
     expect(followTarget(child, { ...live, auto_allow_off: 'session' }, 'alice', 'allow')).toBeUndefined()
     expect(followTarget(child, { ...live, auto_allow_off: 'parent' }, 'alice', 'allow')).toBeUndefined()
     // Nothing above it chose and the owner's setting does not cover the parent: it would still ask.
