@@ -729,7 +729,9 @@ export async function applyEvent(
         const ids = [ev.run_id]
         // Every level under it: the ids list grows as it is walked.
         for (const id of ids) ids.push(...all.filter((r) => r.parent_run_id === id && !ids.includes(r.id)).map((r) => r.id))
-        for (const id of ids) {
+        // A finished session's record never carries the state: only the running ones are read again.
+        const running = new Set(all.filter((r) => r.status === 'running' || r.status === 'needs-attention').map((r) => r.id))
+        for (const id of ids.filter((id) => id === ev.run_id || running.has(id))) {
           if (!(await readRun(store, client, id, signal, { gone: true, held: true }))) return false
         }
       }
