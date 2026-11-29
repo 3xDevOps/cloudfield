@@ -238,9 +238,9 @@ jobs:
       - uses: ./.github/actions/bun-cache
         with:
           mode: restore
-      # internal/vmimage's store tests make qcow2 disks. apt-get update fails
-      # on any one bad source, such as a 403 from packages.microsoft.com, so
-      # only the install decides.
+      # internal/vmimage's store tests make qcow2 disks. apt-get update exits
+      # 100 when any source answers with an error, such as a 403 from
+      # packages.microsoft.com, so only the install decides.
       - name: Install qemu-img
         run: |
           command -v qemu-img && exit 0
