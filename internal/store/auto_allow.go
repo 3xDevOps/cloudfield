@@ -11,8 +11,10 @@ import (
 )
 
 // AutoAllowRow is a person's choice for one session: answer its agent's
-// permission requests without a person, or ask. SetBy and Client are empty
-// on the off row a handoff writes.
+// permission requests without a person, or ask. On the off row a handoff
+// writes Source is handoff and Client empty, and so is SetBy, unless the
+// row ended a choice whose chooser lost the right to steer the session
+// (EndRunAutoAllow): SetBy is then that chooser.
 type AutoAllowRow struct {
 	RunID  domain.RunID
 	On     bool
@@ -47,13 +49,21 @@ type AutoAllowStore interface {
 	// parents, else the setting of the member who launched and owns every
 	// session from it to the top of its tree.
 	RunAutoAllow(ctx context.Context, run domain.RunID) (AutoAllow, error)
+	// EndRunAutoAllow ends choice, an on choice that covered run and whose
+	// chooser may no longer steer it: in one transaction, while what
+	// covers run is still choice, run's own row becomes off and names the
+	// chooser. ErrConflict when anything else covers run by then. The rows
+	// of the sessions under run stay: those that followed run now ask, and
+	// a choice of their own is judged on its own.
+	EndRunAutoAllow(ctx context.Context, run domain.RunID, choice AutoAllow, at time.Time) error
 	// MemberAutoAllow is member's own setting, with RunID empty and On
 	// false when they have not chosen it for all their sessions.
 	MemberAutoAllow(ctx context.Context, member domain.MemberID) (AutoAllowRow, error)
 	// SetMemberAutoAllow turns row.SetBy's setting on or off. Turning it on
 	// keeps an earlier choice as it was and removes the off rows that
 	// member set on running sessions they own, except on a subsession,
-	// which follows its parent. An off on a session that is not running
+	// which follows its parent, and except a handoff's off, which includes
+	// one EndRunAutoAllow wrote. An off on a session that is not running
 	// stays: nobody is there to be told it went.
 	SetMemberAutoAllow(ctx context.Context, row AutoAllowRow) error
 	// MemberAutoAllowReach counts the running Enhanced sessions turning
@@ -153,6 +163,42 @@ func (d *DB) RunAutoAllow(ctx context.Context, run domain.RunID) (AutoAllow, err
 		return AutoAllow{}, fmt.Errorf("store: session auto allow: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // read only
+	return runAutoAllow(ctx, tx, run)
+}
+
+func (d *DB) EndRunAutoAllow(ctx context.Context, run domain.RunID, choice AutoAllow, at time.Time) error {
+	n, err := encodeTime(at)
+	if err != nil {
+		return fmt.Errorf("store: end session auto allow: %w", err)
+	}
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: end session auto allow: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // committed below
+	now, err := runAutoAllow(ctx, tx, run)
+	if err != nil {
+		return err
+	}
+	if !choice.On || now != choice {
+		return fmt.Errorf("%w: store: end session auto allow: session %s's choice changed since it was read", ErrConflict, run)
+	}
+	// A session passing out of its chooser's reach is recorded like a
+	// handoff, with whose reach: set_by is the chooser, where a handoff's
+	// is empty. Turning the member setting on never removes a handoff row.
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO run_auto_allow (run_id, state, set_by, set_at, source, client) VALUES (?1, 'off', ?2, ?3, 'handoff', '')
+		 ON CONFLICT (run_id) DO UPDATE SET state = 'off', set_by = ?2, set_at = ?3, source = 'handoff', client = ''`,
+		run, choice.SetBy, n); err != nil {
+		return fmt.Errorf("store: end session auto allow: %w", mapConstraint(err, ErrNotFound))
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: end session auto allow: %w", err)
+	}
+	return nil
+}
+
+func runAutoAllow(ctx context.Context, tx *sql.Tx, run domain.RunID) (AutoAllow, error) {
 	rows, err := tx.QueryContext(ctx,
 		`WITH RECURSIVE chain(id, depth) AS (
 			SELECT ?1, 0

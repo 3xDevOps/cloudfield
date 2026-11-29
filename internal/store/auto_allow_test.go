@@ -210,3 +210,88 @@ func TestRunAutoAllowFollowsTheNearestChoiceThenTheLaunchersSetting(t *testing.T
 		t.Fatalf("closing a session erased the choice to keep asking: %+v", a)
 	}
 }
+
+// Ending a choice whose chooser lost the right to steer writes the
+// session's own off naming that chooser, only while that very choice still
+// covers it, and nothing but a person's new choice there removes it: not
+// the member setting.
+func TestEndRunAutoAllowEndsOnlyTheChoiceItRead(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	w := mustCreateWorkspace(t, db)
+	ada, bob := mustCreateMember(t, db), mustCreateMember(t, db)
+	parent, child, own, follows := liveACP(t, db, w.ID, ada.ID), liveACP(t, db, w.ID, ada.ID), liveACP(t, db, w.ID, ada.ID), liveACP(t, db, w.ID, ada.ID)
+	attachChild(t, db, parent, child)
+	attachChild(t, db, child, own)
+	attachChild(t, db, child, follows)
+	resolve := func(r *domain.Run) AutoAllow {
+		t.Helper()
+		a, err := db.RunAutoAllow(ctx, r.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	set := func(r *domain.Run, by domain.MemberID) {
+		t.Helper()
+		if err := db.SetRunAutoAllow(ctx, AutoAllowRow{RunID: r.ID, On: true, SetBy: by, SetAt: time.Now(),
+			Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lost := func(r *domain.Run, by domain.MemberID) bool {
+		a := resolve(r)
+		return !a.On && a.From == domain.AutoAllowSession && a.SetBy == by && a.Source == domain.AutoAllowSourceHandoff && a.Client == ""
+	}
+	set(parent, bob.ID)
+	set(own, ada.ID)
+	if err := db.EndRunAutoAllow(ctx, child.ID, resolve(child), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if !lost(child, bob.ID) {
+		t.Fatalf("the child Bob's choice reached from its parent = %+v", resolve(child))
+	}
+	if a := resolve(parent); !a.On || a.SetBy != bob.ID {
+		t.Fatalf("ending it on the child ended it on the parent: %+v", a)
+	}
+	if a := resolve(follows); a.On || a.From != domain.AutoAllowParent || a.RunID != child.ID {
+		t.Fatalf("a session under the child that followed it = %+v", a)
+	}
+	if a := resolve(own); !a.On || a.SetBy != ada.ID {
+		t.Fatalf("a session under the child with its own choice = %+v", a)
+	}
+
+	read := resolve(parent)
+	set(parent, ada.ID)
+	if err := db.EndRunAutoAllow(ctx, parent.ID, read, time.Now()); !errors.Is(err, ErrConflict) {
+		t.Fatalf("ending a choice a person replaced since = %v, want ErrConflict", err)
+	}
+	if a := resolve(parent); !a.On || a.SetBy != ada.ID {
+		t.Fatalf("a late end overwrote Ada's new choice: %+v", a)
+	}
+
+	solo := liveACP(t, db, w.ID, ada.ID)
+	setting := AutoAllowRow{SetBy: ada.ID, On: true, SetAt: time.Now(), Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientDashboard}
+	if err := db.SetMemberAutoAllow(ctx, setting); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.EndRunAutoAllow(ctx, solo.ID, resolve(solo), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetMemberAutoAllow(ctx, AutoAllowRow{SetBy: ada.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetMemberAutoAllow(ctx, setting); err != nil {
+		t.Fatal(err)
+	}
+	if !lost(solo, ada.ID) {
+		t.Fatalf("turning Ada's setting on again removed the off her lost right wrote: %+v", resolve(solo))
+	}
+	if n, err := db.MemberAutoAllowReach(ctx, ada.ID); err != nil || n != 4 {
+		t.Fatalf("Ada's reach = %d, %v; want 4, the tree her choice on the parent covers, not the session her lost right ended", n, err)
+	}
+	if err := db.EndRunAutoAllow(ctx, solo.ID, resolve(solo), time.Now()); !errors.Is(err, ErrConflict) {
+		t.Fatalf("ending a session that asks = %v, want ErrConflict", err)
+	}
+}
