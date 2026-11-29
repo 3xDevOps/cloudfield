@@ -677,41 +677,40 @@ a `RequestCard`. Its title, at most two lines, opens the session's view the
 condition names; the request's detail is clamped to five lines with **Show
 more**. Then comes its inline answer:
 
-- A permission with `allow_once` and `reject_once` options is answered on
-  the card. An agent's request to use a tool (`toolRequest` in
-  `routes/run/auto-allow.ts`: a `tool_kind` ACP names other than
-  `switch_mode`, exactly one `allow_once` option id, not `sudo-`) whose
-  title the card shows shows **Review in session**, which opens the
-  session's own card with the whole preview, then **No** and **Yes**. This
-  includes edit, delete, move and other tool calls whose diff or arguments
-  only the session's card shows: the card shows only the request's title,
-  and Yes answers without the preview. That reverses the earlier rule that
-  such a call was approved only where its preview is; the owner chose it so
-  a session does not stall on every request. A request whose title the
+- A permission with `allow_once` and `reject_once` options, each id held
+  by that option alone, is answered on the card; one whose id another
+  option shares shows only the condition's button, which opens the
+  session. Commands and reads are answered on the page, and edits are
+  reviewed where their preview is: an agent's request to use a tool
+  (`toolRequest` in `routes/run/auto-allow.ts`) of a kind in
+  `pageAnswerableKinds` (`execute`, `read`, `search` or `fetch`), whose
+  title the card shows, shows **Review in session**, which opens the
+  session's own card, then **No** and **Yes**. A request whose title the
   card does not show (the server's "Permission requested" for a tool call
-  without one, or a title the reason already holds) keeps **Deny** and
-  **Review**. When `alwaysOffer` finds the session's record in the store a
+  without one, or a title the reason already holds), an edit, delete,
+  move, think or other call, a plan approval or another change of mode,
+  and a request from a server that sends no `tool_kind` keep **Deny** and
+  **Review**, which opens the session where the change is shown and
+  approved. When `alwaysOffer` finds the session's record in the store a
   running Enhanced one on a server with `auto-allow`, Cloudfield's
-  [Always allow](local-gateway.md#always-allow) choices follow, the same
-  `AlwaysAllowChoices` group the session's card shows: **Always allow in
-  this session**, and for the member who launched and owns it **Always
-  allow in all my sessions**, each with its scope under it and one line on
-  what still asks. An always answer sends `run.input.respond` with
+  [Always allow](local-gateway.md#always-allow) choices follow No and Yes,
+  the same `AlwaysAllowChoices` group the session's card shows: **Always
+  allow in this session**, and for the member who launched and owns it
+  **Always allow in all my sessions**, each with its scope under it and one
+  line on what still asks. An always answer sends `run.input.respond` with
   `always` and `client: "dashboard"`, then reads the run, and after "all my
   sessions" the launch defaults. The toast then says what the session's
   record says: on, or answered but still asking (an `off` on it or above it
   keeps it asking); when an earlier answer won, that it was not turned on.
   A failed one says the state is unknown, reads the run and the list, and
-  sends no further answer from the card until the list is read. A sudo
-  request's title is the whole command, so it shows **Deny** and
-  **Approve** (the session's own `DecisionButtons`). Any other permission,
-  such as a plan approval or a request from a server that sends no
-  `tool_kind`, shows **Deny** and **Review**, which opens the session where
-  the change is shown and approved. Every answer sends the request's id and
-  that option, so a tap that lands after the request changed decides
-  nothing else, and none is sent from a painted snapshot. The agent's own
-  allow always is not offered. A Standard session's permission has no
-  options and opens the terminal instead.
+  sends no further answer from the card until the list is read. An error
+  stays with the request it answered. A sudo request's title is the whole
+  command, so it shows **Deny** and **Approve** (the session's own
+  `DecisionButtons`). Every answer sends the request's id and that option,
+  so a tap that lands after the request changed decides nothing else, and
+  none is sent from a painted snapshot. The agent's own allow always is not
+  offered. A Standard session's permission has no options and opens the
+  terminal instead.
 - An Enhanced session's question shows its form and its options, answered the
   same way. A link question opens the session.
 - A turn that ended asking (`needs input`, the condition's **Reply**) shows
@@ -6203,7 +6202,11 @@ and applies again once there is room. Sections (`details.tsx`):
   the session asking; following the parent takes the parent's choice,
   which ends at once if its chooser may not steer this session, so it
   promises no end to asking.
-  Nothing is offered when what it would follow also asks, or when the
+  While another member holds the session's control, Turn on and the
+  follow controls give way to "*name* controls this session, so Always
+  allow can be turned on only once they release it."; Turn off stays. The
+  follow controls also need a viewer who may steer the session. Nothing is
+  offered when what it would follow also asks, or when the
   parent's record carries no state (not loaded, not running, or not
   Enhanced), since the result is unknown. Each
   call carries `was`, the session's own choice as last read (`ownChoice`); a

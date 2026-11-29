@@ -34,6 +34,19 @@ function read(client: Api): Promise<void> {
   )
 }
 
+let mounting: { client: Api; identity: string | null; read: Promise<void> } | undefined
+
+/** Mounts that start together, such as several Needs you cards, share one read; a refresh after a change never does. */
+function mountRead(client: Api): Promise<void> {
+  const identity = useStore.getState().identityKey
+  if (mounting?.client === client && mounting.identity === identity) return mounting.read
+  const pending = read(client).finally(() => {
+    if (mounting?.read === pending) mounting = undefined
+  })
+  mounting = { client, identity, read: pending }
+  return pending
+}
+
 /** Reads the saved choices again, for a change made elsewhere such as the member's Always allow setting. */
 export function refreshLaunchDefaults(client: Api = api): Promise<void> {
   return read(client)
@@ -65,7 +78,7 @@ export function useLaunchDefaultsRead(client: Api = api, attempt = 0): LaunchDef
     let live = true
     setFresh(false)
     void saving.then(() => {
-      if (live) return read(client)
+      if (live) return mountRead(client)
     }).finally(() => { if (live) setFresh(true) })
     return () => { live = false }
   }, [client, readable, identity, attempt])

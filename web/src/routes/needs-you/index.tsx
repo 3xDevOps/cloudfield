@@ -36,7 +36,7 @@ import { DeviceCard } from '@/routes/board/device-card'
 import { MergeProposalCard } from '@/routes/board/merge-card'
 import { registerRoute } from '@/routes/registry'
 import { EdgeNoticeCard } from '@/routes/settings/remote-access-notice'
-import { alwaysOffer, toolRequest } from '@/routes/run/auto-allow'
+import { alwaysOffer, pageAnswerableKinds, toolRequest } from '@/routes/run/auto-allow'
 import { AlwaysAllowChoices, readAfterAlways, useAutoAllowSupported } from '@/routes/run/auto-allow-status'
 import { choicePlan } from '@/routes/run/request-options'
 import { FormFields, missingRequired } from '@/routes/run/session-form'
@@ -79,8 +79,13 @@ function settleMessage(result: RoomPostResult): { outcome: 'taken' | 'refused' |
 /** Approve and Deny answer this request by id, so a tap that lands after it changed decides nothing else. */
 const decisionOptions = (item: AttentionItem) => {
   const options = item.request?.options ?? []
-  const allow = options.find((o) => o.kind === 'allow_once')
-  const deny = options.find((o) => o.kind === 'reject_once')
+  // An id another option shares would answer with that option too: such a request is answered in the session.
+  const only = (kind: string) => {
+    const option = options.find((o) => o.kind === kind)
+    return option && options.filter((o) => o.id === option.id).length === 1 ? option : undefined
+  }
+  const allow = only('allow_once')
+  const deny = only('reject_once')
   return allow && deny ? { allow, deny } : undefined
 }
 
@@ -155,7 +160,7 @@ function ToolDecision({ item, allow, deny, onReview, onError, onAnswered }: {
     <>
       <RequestActions extras={<Button size="sm" variant="link" onClick={onReview}>Review in session</Button>}>
         <RequestAction label={label(deny, 'No')} disabled={busy !== null} onClick={() => void answer(deny)} />
-        <RequestAction label={label(allow, 'Yes')} variant={request.tool_kind === 'delete' ? 'danger' : 'primary'} disabled={busy !== null} onClick={() => void answer(allow)} />
+        <RequestAction label={label(allow, 'Yes')} variant="primary" disabled={busy !== null} onClick={() => void answer(allow)} />
       </RequestActions>
       {offer && (
         <AlwaysAllowChoices
@@ -190,8 +195,8 @@ function Decision({ item, onError }: { item: AttentionItem; onError: (error?: st
     }
   }
   if (answered) return <Answered />
-  // Yes is offered only for a request whose text the card shows: never allow a call the person cannot see.
-  if (toolRequest(request) === allow.id && shownDetail(item) && request.title !== untitled) return <ToolDecision item={item} allow={allow.id} deny={deny.id} onReview={review} onError={onError} onAnswered={() => setAnswered(true)} />
+  // Yes is offered only where the card shows the whole action: never allow a call the person cannot see.
+  if (toolRequest(request) === allow.id && pageAnswerableKinds.has(request.tool_kind ?? '') && shownDetail(item) && request.title !== untitled) return <ToolDecision item={item} allow={allow.id} deny={deny.id} onReview={review} onError={onError} onAnswered={() => setAnswered(true)} />
   // The card carries only a sudo command in full; a plan or other change of mode is reviewed where its preview is.
   if (!request.id.startsWith('sudo-')) {
     return (
@@ -344,7 +349,11 @@ function AttentionCard({ item }: { item: AttentionItem }) {
   const navigate = useStore((s) => s.navigate)
   const run = useStore((s) => s.runs[item.run_id])
   const openAction = useOpen(item, run)
-  const [error, setError] = useState<string>()
+  // An error belongs to the request it answered: the next request on the same card does not show it.
+  const ask = item.request?.id ?? item.message?.id ?? item.kind
+  const [failure, setFailure] = useState<{ ask: string; text: string }>()
+  const error = failure?.ask === ask ? failure.text : undefined
+  const setError = (text?: string) => setFailure(text === undefined ? undefined : { ask, text })
   const condition = needsYouConditions.find((c) => c.id === item.kind)
   const action = run && condition?.action(run)
   const viewer = useStore((s) => s.info?.member.id)
@@ -379,7 +388,7 @@ function AttentionCard({ item }: { item: AttentionItem }) {
         footer={(
           <RequestFooter className="static">
             {holder && answers && <p className="text-ui-sm text-muted">{holderName} controls this session, so the request is theirs to answer.</p>}
-            {Inline ? <Inline key={item.request?.id ?? item.message?.id ?? item.kind} item={item} onError={setError} /> : (
+            {Inline ? <Inline key={ask} item={item} onError={setError} /> : (
               <RequestActions>
                 <RequestAction label={action && action.kind === 'open' ? action.label : 'Open'} onClick={openAction} />
               </RequestActions>

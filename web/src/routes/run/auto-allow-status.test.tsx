@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import type * as apiModule from '@/lib/api'
 import { api } from '@/lib/api'
 import type { Run } from '@/lib/types'
-import { AutoAllowBadge, AutoAllowStatus } from '@/routes/run/auto-allow-status'
+import { AutoAllowBadge, AutoAllowStatus, readAfterAlways } from '@/routes/run/auto-allow-status'
 import { useStore } from '@/store'
 import { useLaunchDefaults } from '@/store/launch-defaults'
 import { alice, bob, run, serverInfo, vera, workspace } from '@/test/fixtures'
@@ -122,6 +122,49 @@ describe('a session Always allow covers', () => {
     render(<AutoAllowStatus run={run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session', auto_allow_lost_by: vera.id })} />)
     await userEvent.click(screen.getByRole('button', { name: 'Turn Always allow on in this session' }))
     expect((await screen.findByRole('alert')).textContent).toMatch(/workspace restricts steer/)
+  })
+
+  it('turns it on where the store last read a steer-others rule that no longer holds', async () => {
+    useStore.setState({
+      info: { ...serverInfo, member: bob, features: ['auto-allow'] },
+      workspaces: { [workspace.id]: { ...workspace, role: 'collaborator', steer_others: 'admins_only' } },
+    })
+    vi.mocked(api.runAutoAllowSet).mockResolvedValue(on({ set_by: bob.id }))
+    render(<AutoAllowStatus run={run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session', auto_allow_lost_by: vera.id })} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Turn Always allow on in this session' }))
+    expect(api.runAutoAllowSet).toHaveBeenCalledWith('run_1', 'on', 'off')
+  })
+
+  it('says who controls the session instead of offering Turn on or Follow, and keeps Turn off', async () => {
+    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'allow', set_at: '2026-11-28T10:00:00Z', sessions: 2 } })
+    const { rerender } = render(<AutoAllowStatus run={run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session', auto_allow_lost_by: vera.id, controller_member_id: bob.id })} />)
+    expect(screen.getByText('Bob controls this session, so Always allow can be turned on only once they release it.')).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Turn Always allow on in this session' })).toBeNull()
+    rerender(<AutoAllowStatus run={run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session', controller_member_id: bob.id })} />)
+    await waitFor(() => expect(useLaunchDefaults.getState().result?.permission_prompts?.state).toBe('allow'))
+    expect(screen.queryByRole('button', { name: 'Follow my setting' })).toBeNull()
+    expect(screen.getByText(/Bob controls this session/)).toBeDefined()
+    rerender(<AutoAllowStatus run={{ ...on(), controller_member_id: bob.id }} />)
+    expect(screen.getByRole('button', { name: 'Turn off in this session' })).toBeDefined()
+  })
+
+  it('offers Follow my setting only to a viewer who may steer the session', async () => {
+    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'allow', set_at: '2026-11-28T10:00:00Z', sessions: 2 } })
+    useStore.setState({ info: { ...serverInfo, member: { ...alice, role: 'viewer' }, features: ['auto-allow'] } })
+    render(<AutoAllowStatus run={run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session' })} />)
+    await waitFor(() => expect(useLaunchDefaults.getState().result?.permission_prompts?.state).toBe('allow'))
+    expect(screen.queryByRole('button', { name: 'Follow my setting' })).toBeNull()
+  })
+
+  it('drops the read after an answer when the signed-in member changed meanwhile', async () => {
+    let reply: (value: Run) => void = () => {}
+    vi.mocked(api.runGet).mockImplementation(() => new Promise((resolve) => { reply = resolve }))
+    useStore.setState({ identityKey: 'alice' })
+    const read = readAfterAlways('run_1', 'session')
+    useStore.setState({ identityKey: 'bob', runs: {} })
+    reply(on())
+    await read
+    expect(useStore.getState().runs.run_1).toBeUndefined()
   })
 
   it('offers no Turn on once the session stops running, and puts no badge in the header', () => {

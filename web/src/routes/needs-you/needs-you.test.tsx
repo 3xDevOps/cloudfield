@@ -382,6 +382,9 @@ describe('an agent permission request on Needs you', () => {
     ['a request from an older server, without a tool kind', { tool_kind: undefined }],
     // The card would show nothing to approve: the title is the reason, or part of it.
     ['a tool call without a title', { title: 'Permission requested' }],
+    // The card shows the title only; the diff is in the session's card.
+    ['an edit', { tool_kind: 'edit' }],
+    ['a delete', { tool_kind: 'delete' }],
     ['a title the reason already holds', { title: 'requested' }],
   ])('keeps Deny and Review on %s', async (_, request) => {
     spies()
@@ -390,6 +393,28 @@ describe('an agent permission request on Needs you', () => {
     expect(cards.getByRole('button', { name: 'Review' })).toBeDefined()
     expect(cards.queryByRole('button', { name: 'Yes' })).toBeNull()
     expect(cards.queryByRole('group', { name: 'Always allow' })).toBeNull()
+  })
+
+  it('sends no No or Yes when another option shares the reject_once id, and opens the session instead', async () => {
+    const { respond } = spies()
+    const cards = await show(permission({ options: [{ id: 'allow', label: 'Yes', kind: 'allow_once' }, { id: 'deny', label: 'Always', kind: 'allow_always' }, { id: 'deny', label: 'No', kind: 'reject_once' }] }))
+    expect(cards.queryByRole('button', { name: 'No' })).toBeNull()
+    expect(cards.queryByRole('button', { name: 'Deny' })).toBeNull()
+    expect(cards.queryByRole('button', { name: 'Yes' })).toBeNull()
+    fireEvent.click(cards.getByRole('button', { name: 'Answer' }))
+    expect(useStore.getState().route).toMatchObject({ name: 'run', params: { runId: 'run_q' } })
+    expect(respond).not.toHaveBeenCalled()
+  })
+
+  it("keeps a refusal with its request: the session's next request on the card does not show it", async () => {
+    const { respond } = spies()
+    respond.mockRejectedValue(new Error('run.input.respond: request req_q is not pending'))
+    const cards = await show(permission())
+    fireEvent.click(cards.getByRole('button', { name: 'No' }))
+    expect((await cards.findByRole('alert')).textContent).toBe('run.input.respond: request req_q is not pending')
+    act(() => useAttention.setState({ items: [permission({ id: 'req_r', title: 'go vet ./...' })] }))
+    expect(await cards.findByText('go vet ./...')).toBeDefined()
+    expect(cards.queryByRole('alert')).toBeNull()
   })
 
   it('keeps Approve and Deny on a sudo request', async () => {

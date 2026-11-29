@@ -11,7 +11,7 @@ import { allowed } from '@/lib/permissions'
 import type { Run } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { type AlwaysOffer, autoAllowFeature, autoAllowLive, autoAllowSource, followTarget, memberAlwaysNote, ownChoice, sessionAlwaysNote, stillAsked } from '@/routes/run/auto-allow'
-import { useStore } from '@/store'
+import { sameIdentity, useStore } from '@/store'
 import { useSelf } from '@/store/hooks'
 import { refreshLaunchDefaults, useLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
 
@@ -38,7 +38,8 @@ function MemberAlwaysNote() {
  */
 export async function readAfterAlways(runID: string, always: Always, err?: unknown) {
   if (err !== undefined) toast.error(`Always allow may not be on, check the session's Details: ${message(err)}`)
-  await api.runGet(runID).then(useStore.getState().upsertRun, () => {})
+  const same = sameIdentity()
+  await api.runGet(runID).then((run) => { if (same()) useStore.getState().upsertRun(run) }, () => {})
   if (always === 'member') await refreshLaunchDefaults()
 }
 
@@ -111,15 +112,19 @@ export function AutoAllowStatus({ run }: { run: Run }) {
       setBusy(false)
     }
   }
+  const self = useSelf(run.workspace_id)
+  // The workspace's steer-others rule is left out: no event refreshes it, and the server's refusal shows under the control.
+  const steers = allowed('steer', self, { owner: run.member_id, protected: run.protected })
   const parent = useStore((s) => (run.parent_run_id ? s.runs[run.parent_run_id] : undefined))
-  const follow = followTarget(run, parent, viewer, setting)
+  const follow = steers ? followTarget(run, parent, viewer, setting) : undefined
   const who = auto?.set_by === viewer ? 'you' : setBy
   const parentSetBy = useStore((s) => (follow?.to === 'parent' ? memberName(s, follow.auto.set_by) : ''))
   // The server ended a choice whose member could no longer steer the session; only a fresh turn-on brings it back.
   const lostBy = useStore((s) => (run.auto_allow_lost_by && !auto ? (run.auto_allow_lost_by === viewer ? 'you' : memberName(s, run.auto_allow_lost_by)) : undefined))
-  const self = useSelf(run.workspace_id)
-  // The workspace's steer-others rule is left out: no event refreshes it, and the server's refusal shows under the control.
-  const turnOn = lostBy !== undefined && autoAllowLive(run) && allowed('steer', self, { owner: run.member_id, protected: run.protected })
+  const turnOn = lostBy !== undefined && autoAllowLive(run) && steers
+  // The server refuses turning it on or following while another member holds the session's control.
+  const holder = useStore((s) => (run.controller_member_id && run.controller_member_id !== viewer ? memberName(s, run.controller_member_id) : undefined))
+  const offers = (turnOn || !!follow) && holder === undefined
   const followText = follow?.to === 'setting'
     ? 'this session does not follow your Always allow setting'
     : follow?.to === 'parent' && (
@@ -137,18 +142,19 @@ export function AutoAllowStatus({ run }: { run: Run }) {
       ) : (
         <p>Asks you{follow && <span className="text-muted"> · {followText}</span>}</p>
       )}
-      {(auto || follow || turnOn) && (
+      {(auto || offers) && (
         <div className="flex flex-wrap gap-2">
           {auto && <Button size="sm" variant="secondary" disabled={busy || stale} onClick={() => void set('off')}>{busy ? 'Turning off…' : 'Turn off in this session'}</Button>}
-          {turnOn && <Button size="sm" variant="secondary" aria-label="Turn Always allow on in this session" title="Turn Always allow on in this session" disabled={busy || stale} onClick={() => void set('on')}>{busy ? 'Turning on…' : 'Turn on'}</Button>}
-          {follow && (
+          {offers && turnOn && <Button size="sm" variant="secondary" aria-label="Turn Always allow on in this session" title="Turn Always allow on in this session" disabled={busy || stale} onClick={() => void set('on')}>{busy ? 'Turning on…' : 'Turn on'}</Button>}
+          {offers && follow && (
             <Button size="sm" variant="secondary" disabled={busy || stale} onClick={() => void set('inherit')}>
               {busy ? 'Sending…' : follow.to === 'parent' ? 'Follow its parent session' : 'Follow my setting'}
             </Button>
           )}
         </div>
       )}
-      {(turnOn || follow) && (
+      {(turnOn || follow) && holder !== undefined && <p className="text-ui-sm text-muted">{holder} controls this session, so Always allow can be turned on only once they release it.</p>}
+      {offers && (
         <p className="text-ui-xs text-muted">
           {turnOn
             ? 'Turning it on stops this session asking you for tool requests.'
