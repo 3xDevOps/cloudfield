@@ -71,3 +71,35 @@ test('a member who is not a super admin sees the channel and no way to change it
   await expect(section.getByText('Beta', { exact: true })).toBeVisible()
   await expect(section.getByRole('radio')).toHaveCount(0)
 })
+
+test('a super admin sets automatic updates on the real server, and is asked before "as soon as released"', async ({ page, aether }) => {
+  const alice = await aether.member('alice')
+  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+
+  await page.goto(`${alice.url}&page=settings&id=server`)
+  const section = page.getByRole('region', { name: 'Release channel' })
+  const pills = section.getByRole('radiogroup', { name: 'Automatic updates' })
+  // A new server never updates itself.
+  await expect(pills.getByRole('radio', { name: 'Off' })).toBeChecked()
+
+  await pills.getByRole('radio', { name: 'When idle' }).click()
+  await expect(pills.getByRole('radio', { name: 'When idle' })).toBeChecked()
+  await expect(section).toContainText('once no session is working, no terminal is attached and no SSH connection into a session is open')
+
+  await pills.getByRole('radio', { name: 'As soon as released' }).click()
+  const ask = page.getByRole('dialog', { name: 'Update as soon as a release is out?' })
+  await expect(ask).toContainText('SSH connections into sessions and cloudfield sync are cut.')
+  await expect(ask).toContainText('On the nightly channel that can be 6 times a day.')
+  await ask.getByRole('button', { name: 'Cancel' }).click()
+  await expect(pills.getByRole('radio', { name: 'When idle' })).toBeChecked()
+
+  await pills.getByRole('radio', { name: 'As soon as released' }).click()
+  await ask.getByRole('button', { name: 'Update as soon as released' }).click()
+  await expect(pills.getByRole('radio', { name: 'As soon as released' })).toBeChecked()
+
+  // The server stored it: a fresh page reads it back.
+  await page.reload()
+  await expect(pills.getByRole('radio', { name: 'As soon as released' })).toBeChecked()
+  const status = await alice.api.rpc<{ auto_update: string }>('server.update_status')
+  expect(status.auto_update).toBe('available')
+})
