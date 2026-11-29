@@ -177,7 +177,7 @@ seconds, while pages in use stay. It samples memory by region, so a cold
 page that shares a region with pages in use leaves only once DAMON splits
 them apart. Alone, it returned a third of a file read once that filled the
 guest in about 4 minutes, and the rest more slowly; with the trim a third is
-back in 20 seconds (`TestKVMColdMemoryReturnsToTheHost`). Clean file pages
+back in 25 seconds (`TestKVMColdMemoryReturnsToTheHost`). Clean file pages
 are dropped. A dirty one leaves on a later pass, once the kernel's flusher
 has written it.
 With swap, cold anonymous, tmpfs and shared memory pages, such as
