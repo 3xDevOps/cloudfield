@@ -733,8 +733,9 @@ checks the feature before it sends either.
   needing its `control` scope; it cannot call `run.auto_allow.set` or
   `member.permission_prompts.set`.
 - `"state":"on"` and `always` need a running Enhanced session (`-32002`
-  otherwise), and `permission_prompts` is `-32602` on a Background launch,
-  which never asks a person.
+  otherwise). `permission_prompts` is `-32602` on a Background launch, which
+  never asks a person, and `allow` is `-32602` on a Standard one, which asks
+  in its own terminal.
 - A session's own tools cannot reach any of these methods, and `child.start`
   refuses `permission_prompts`: an Enhanced subsession follows its parent. A
   Background subsession, like every Background session, never asks a person
