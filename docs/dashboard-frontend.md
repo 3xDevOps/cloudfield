@@ -2418,8 +2418,8 @@ success or failure is for its parent agent only (`outcomeHeld` in
 `src/lib/needs-you.ts`, [failure-handling.md](failure-handling.md#needs-you)),
 so it never counts either: the family stays in its parent's group and counts
 the subsession as done or failed. Its run commands offer no **Mark
-complete**, **Not yet** or **Review later**, and its session view shows no
-completion prompt. The sidebar's Needs you count, the workspace badges and the
+complete**, **Not yet** or **Review later**, and its finish box is one line
+that says it closes with its parent. The sidebar's Needs you count, the workspace badges and the
 list's Needs you rows come from the same `runRows`, so they always agree. The request rows below need a live, unpaused session
 too.
 Needs you means the viewer can resolve it.
@@ -2545,38 +2545,100 @@ opens the session, the next turn or Close. A session that has ended is never in
 Needs you; it keeps its unopened marker in Finished: review or
 Finished.
 
-**Completion review** is the owner's answer to a reported success, held by
+**Completion review** is the answer to a reported success, held by
 the server as the session's `review` (`""`, `ready`, `later`, `accepted`) and
 `review_changed_at`. A success report sets `ready`; opening the session does not
-change it, so the session stays in Finished: review. While the open session is `ready`,
-`CompletionPrompt` (`src/routes/run/completion-prompt.tsx`) shows an inline
-callout above the Chat composer, or at the foot of any other session view:
-"Your agent reports this task is
-finished. Mark complete?", the summary of the session's latest success
-report (three lines, with **Show more** when it overflows them as laid out;
-opened, it scrolls within 30% of the viewport), **Mark complete**,
-**Not yet** and **Review later** (Not yet only on a live session), and "Closes
-the session.", which also describes **Mark complete** to assistive technology.
-**Mark complete** is a secondary button, and no button takes focus on its own. Each is a run command
-(`src/lib/commands.ts`) that follows [Actions](#actions): **Mark complete**
-(`complete`) sends `run.review {action: "complete"}` and predicts `review`
-`accepted` and, for a live session, status `completed`; **Not yet**
-(`not-yet`) sends `action: "not-yet"` and predicts `""`; once the server
-accepts it, the command opens the Chat view with the composer focused, from
-the callout, the actions menu or the palette alike, and the composer's
-placeholder reads "Say what is left to do". **Review later**
-(`review-later`) sends `action: "later"` and predicts `later`. A refusal puts
-the callout back and toasts the server's error. While `review` is `later` the
-callout folds to one line, "Finished, kept for later ·" and **Review now**,
-which unfolds it. After Not yet the session reads Answered, "Not finished
-yet" (`notFinishedYet` in `src/lib/status.ts`), its Chat view records
-"*name* said the task is not finished yet" from the `run.review` event, and the callout
-stays hidden until a new success report sets `ready` again. The session's
-actions menu and the palette offer the same commands, except that until
-someone opens the result (`finish_unopened`, which any member opening the
-session clears) they offer **Review the result**, which opens its Chat view,
-in place of **Mark complete**. All need the gateway's `run.review`
-method and the kill permission.
+change it, so the session stays in Finished: review.
+
+**The finish box** (`FinishBox`, `src/routes/run/finish-box.tsx`) is where a
+finished session is ended from its own page. It sits directly above the Chat
+composer, under the Asleep and files-changed rows, and at the foot of every
+other session view. It never shows on a session whose agent has not reported
+success. It has three forms.
+
+*Awaiting review* (a live session in `state` `finished`, whatever its `review`,
+or a `completed` one whose `review` is `ready` or `later`). The box reads
+`run.close_check` when it shows, again whenever the session's `status_seq`
+changes, and again when the tab returns to the foreground. Its title is what
+that check says, most pressing first:
+
+| Check | Title | Lead button |
+| --- | --- | --- |
+| not answered yet | Finished · checking what closing affects… | **Checking…**, disabled |
+| `error` | Finished · could not check what closing affects, then the server's error and **Check again** | **Close anyway** |
+| an open pull request | Finished · pull request #412 is open, not merged (with the checks summary the header already holds) | **Close anyway** |
+| `merged_pull_request` | Finished · pull request merged | **Close as merged** |
+| `unmerged_work` | Finished · commits not in a merged pull request | **Close anyway** |
+| only `subsessions` | Finished · subsessions still running | **Close anyway** |
+| no warning | Finished · no open pull request or unmerged commits | **Mark complete** |
+
+Under the title come the summary of the session's latest success report (one
+line, with **Show more** when it overflows; opened, it scrolls within 30% of
+the viewport), every warning of the check as `CloseWarningLines` writes it,
+"Asleep: closing wakes it to commit its files, then ends its processes." for a
+session saved to disk, and the line that describes the lead button to
+assistive technology: "Commits its files to *branch*, which stays, and closes
+the session. Relaunch reopens it while its sandbox is kept." The warnings are
+in the box, so the click is the acknowledgement and no `CloseConfirmation`
+opens. **Close as merged** is the `run.close` command with outcome `merged`,
+which makes `unmerged_work` no warning; **Mark complete** and **Close anyway**
+are the `complete` command (`run.review {action: "complete"}`). On a
+`completed` session the button is always **Mark complete** and the line reads
+"The session has already ended; this records that its result is accepted."
+Every button is `secondary`: the header's **Review** stays the one filled
+action. No button takes focus on its own.
+
+A click first reads the check again. If the session changed meanwhile
+(`closeState`) nothing is sent and a toast says so; if the check now says
+something else the box shows the new facts with "This changed since it was
+shown. Read it again, then close." and waits for another click. A refusal puts
+the box back and toasts the server's error.
+
+**Not yet** (`not-yet`, a live session only) sends `action: "not-yet"` and
+predicts `""`; once the server accepts it, the command opens the Chat view
+with the composer focused, from the box, the actions menu or the palette
+alike, and the composer's placeholder reads "Say what is left to do". After
+Not yet the session reads Answered, "Not finished yet" (`notFinishedYet` in
+`src/lib/status.ts`), its Chat view records "*name* said the task is not
+finished yet" from the `run.review` event, and the box stays hidden until a
+new success report sets `ready` again. **Review later** (`review-later`)
+sends `action: "later"` and predicts `later`; the box then keeps one row,
+"Kept for later · Finished · pull request merged" with **Review now**, which
+opens it again.
+
+The box shows to whoever may close the session: the `complete` command of
+`runCommands` exists, which needs the gateway's `run.review` method and the
+kill permission (an admin, the owner, or a collaborator on an unprotected
+session where `steer_others` allows it). When the viewer is not the owner the
+title names the owner in place of "Finished" ("Bob's session · pull request
+merged") and the line ends "The close is recorded in your name." A viewer who
+may not close it sees one line and no button: "The agent reports this task is
+finished. Bob owns this session and is asked to mark it complete." An
+attached subsession, which closes with its parent, shows "This subsession
+reported to its parent and closes with it:" and a link to the parent.
+
+*Ended* (any ended session that is not awaiting review, for a member who may
+archive it). One strip: what it ended as and when ("Marked complete 2 minutes
+ago", "Failed 14 minutes ago · agent exited with status 1"), then **Archive**
+(the `archive` command). For a `completed` session the strip reads
+`run.close_check` with outcome `completed` first and keeps **Archive** disabled
+until it answers; when the server would refuse the archive (`archiveHolds` in
+`internal/sshd/close_check.go`: an open pull request, live subsessions,
+sessions waiting on it, pending cleanup, or a check that failed) the strip
+says "The server refuses to archive it while:" with those warnings, the pull
+request linked, in place of the button. After **Archive** succeeds the view
+opens the viewer's oldest session awaiting review, or the board when there is
+none; a refusal toasts the server's error and stays. While another of the
+viewer's sessions awaits review the strip also offers **Next to review:
+*title***.
+
+*Archived*. The same strip reads "Archived *when* · hidden from the sidebar
+and lists" with **Restore** (the `restore` command).
+
+The session's actions menu and the palette offer the same commands, except
+that until someone opens the result (`finish_unopened`, which any member
+opening the session clears) they offer **Review the result**, which opens its
+Chat view, in place of **Mark complete**.
 An interactive session still accepts messages and terminal input; the reason
 line says it remains open for follow-up. Its next working turn returns it
 to Working. Archive eligibility and input gates use the wire status, not
@@ -2813,7 +2875,9 @@ protection). The buttons read **Close as abandoned** and **Close as
 merged**; with any warning abandoning is `danger` and merging `secondary`,
 without one merging is the primary. On a phone they stack in reading order,
 Cancel first. Cancel holds the focus with the ring drawn (`focusRingShown`); closing as merged ignores
-`unmerged_work`. A command with `closes` (Mark complete, outcome `completed`)
+`unmerged_work`. A command with `closes` (Mark complete from the
+actions menu or the palette, outcome `completed`; the finish box lists the
+warnings itself and runs the command without `closes`)
 is checked by the runner itself before it runs, once at a time per session
 (`closeChecking`): with warnings, or a check that failed, the runner opens
 `CloseConfirmation` instead, and **Close anyway** runs the command. More locks

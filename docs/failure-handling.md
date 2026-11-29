@@ -143,18 +143,33 @@ An agent's `blocked` report reads `blocked: <summary>`, and its question reads
 
 ### Review
 
-A reported success puts the session up for review. The session page asks **Your agent
-reports this task is finished. Mark complete?**
+A reported success puts the session up for review. A box above the message
+box on the session page says what is true of its work, such as **Finished ·
+pull request merged** or **Finished · commits not in a merged pull request**,
+lists what closing affects, and offers the close that fits:
 
 - **Mark complete** closes a live session as `completed`: it commits, publishes
-  the branch and keeps the container like **Close**.
+  the branch and keeps the container like **Close**. The box offers it when
+  nothing is unmerged.
+- **Close as merged** is offered instead when a merged pull request holds the
+  session's last commit; it records the session as `merged`.
+- **Close anyway** is the same close as Mark complete, offered when the box
+  lists something the close affects. The list is in the box, so no second
+  question follows.
 - **Not yet** says the work is not finished: the session leaves review and
   reads **Answered**, "Not finished yet". Once the server
   accepts it, the session's Chat view opens with the composer focused so you
   can say what is left.
 - **Review later** keeps the session open and in review without a new
-  notification; the prompt folds to one line, "Finished, kept for later",
-  with **Review now** to open it again.
+  notification; the box keeps one row, "Kept for later" with the same fact,
+  and **Review now** to open it again.
+
+Anyone who may close the session sees the box: an admin, the owner, or a
+collaborator where the workspace lets members steer each other's unprotected
+sessions. On a teammate's session it names the owner and says the close is
+recorded in your name. After the close the box becomes a strip with
+**Archive**, which hides the session from the sidebar and lists until
+**Restore**, or with the reason the server would refuse to archive it.
 
 Any new turn clears the review, and a later success report asks again.
 
@@ -167,8 +182,9 @@ and list what the close affects: protection, an open pull request, commits that
 may not be merged, mail from other sessions, sessions waiting for this one to
 finish, subsessions that close with it and what closing each of those affects,
 and pending cleanup. With any of these closing turns into a danger button
-(**Close as abandoned**, or **Close anyway** for Mark complete) and Cancel
-holds the focus. A check that fails shows its error and
+(**Close as abandoned**, or **Close anyway** for Mark complete from the
+actions menu) and Cancel holds the focus. The box on the session page lists
+the same warnings itself. A check that fails shows its error and
 still lets you close. Closing as merged skips the unmerged-commits warning:
 you are saying the work is merged.
 
