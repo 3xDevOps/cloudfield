@@ -183,14 +183,18 @@ func (s *Scheduler) behindTurn(ctx context.Context, run domain.RunID, mailWakes,
 	// Silence is counted in this connection only: an adopted session does
 	// not say when its turn last made progress before the restart.
 	var quietSince time.Time
+	var turn time.Time
 	prompts, known := 0, false
 	sess := s.acp.session(run)
 	switch {
 	case sess != nil:
 		st := sess.State()
-		if !st.TurnInFlight && !held {
+		// A turn with a tool call open, a subagent at work or a compaction
+		// under way is working, however long it says nothing.
+		if !held && (!st.TurnInFlight || st.ToolsOpen || st.Compacting || st.Background || st.SubagentWorking) {
 			return "", nil
 		}
+		turn = st.TurnStartedAt
 		prompts, known = st.Queued, true
 		for _, at := range []time.Time{st.TurnStartedAt, st.OpenedAt, st.LastProgress} {
 			if at.After(quietSince) {
@@ -207,14 +211,16 @@ func (s *Scheduler) behindTurn(ctx context.Context, run domain.RunID, mailWakes,
 	var oldest time.Time
 	unread := false
 	if mailWakes {
-		mail, err := s.cfg.Store.OldestOwedMail(ctx, run, time.Time{})
+		// Mail from before the turn started is what the turn was started
+		// for, not something behind it.
+		mail, err := s.cfg.Store.OldestOwedMail(ctx, run, turn)
 		if err != nil {
 			return "", err
 		}
 		if mail != nil {
-			byDesign, known := s.heldMail(run, mail)
-			unread = !known
-			if known && !byDesign {
+			byDesign, sure := s.heldMail(run, mail)
+			unread = !sure
+			if sure && !byDesign {
 				oldest = mail.CreatedAt
 			}
 		}
