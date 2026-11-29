@@ -29,6 +29,7 @@ import { cn } from '@/lib/utils'
 import { watchHint, watchRoute } from '@/lib/watches'
 import { FrameFocusContext } from '@/routes/run/agent-context'
 import { modeLabel } from '@/routes/run/agent-name'
+import { AutoAllowBadge } from '@/routes/run/auto-allow-status'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { RunLineage, useChildRunsItems } from '@/routes/run/child-runs'
 import { useModeSwitch } from '@/routes/run/mode-switch'
@@ -254,6 +255,7 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, controls, 
       {!narrow && run.permission && run.permission !== 'default' && (
         <Badge tone={run.permission === 'root' ? 'needs-you' : 'neutral'} className="shrink-0" title={permissions.find((p) => p.value === run.permission)?.detail}>{permissionLabel(run.permission)}</Badge>
       )}
+      {!narrow && <AutoAllowBadge run={run} />}
       {!narrow && controls && watch && (
         <Button
           variant="quiet"
