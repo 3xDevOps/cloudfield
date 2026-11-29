@@ -24,8 +24,8 @@ import (
 // minutes, while a file Main reads every 2 seconds stays cached and kdamond
 // stays under 2% of a vCPU. The helper's page cache trim frees most of it
 // first: a third was back in 20 seconds, and in 3 minutes 55 seconds with
-// DAMON_RECLAIM alone. At a 2 GiB limit the session holds enough of the
-// guest's memory to leave under 20% free.
+// DAMON_RECLAIM alone. At a 2 GiB limit a read alone leaves about an eighth
+// of the guest free, under that 20%.
 func TestKVMColdMemoryReturnsToTheHost(t *testing.T) {
 	e := kvmEngine(t)
 	key := "run-cold-memory"
