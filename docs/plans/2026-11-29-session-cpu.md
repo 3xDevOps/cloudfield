@@ -96,14 +96,14 @@ Three things in the current code decide more than the CPU count does:
   `742-743`). The unit tests measured below kept the CPU 18 to 19% busy,
   so a test run left in the background reads as idle and is saved with
   its VM. An agent's background tasks that it is not waiting for do not
-  keep the VM awake either (`sleep.go:596`). A project memory note of
-  2026-11-29 records exactly this: a test run showing durations of
-  millions of milliseconds after the VM slept (E9).
+  keep the VM awake either (`sleep.go:596`).
 - **The brake freezes VMs whose agent is mid-turn,** and the guard saves
   working VMs when no idle one is left (`vm_freeze.go:98-140`;
-  `vm_memory.go:107`, `327-338`). Tonight's measurements were interrupted
-  that way five times, for 10 to 34 s (`M/windows.md`); the first
-  session's were interrupted for up to 42 minutes (`M/validity.md`).
+  `vm_memory.go:107`, `327-338`). In this session the VM stopped running
+  five times in the first hour, for 6 to 18 s each (`M/windows.md`); the
+  first session's measurements were interrupted for up to 42 minutes
+  (`M/validity.md`). Which protection stopped it each time cannot be
+  read from inside a VM.
 - **A spare VM** is kept for 15 minutes for a member who launched
   recently, with the launch's limits, started right after the member's own
   agent opens (#1234; E7 §2). Its boot competes for CPU with that session.
@@ -156,8 +156,8 @@ What the numbers show:
   four-vCPU runner's 341 s. Memory did not move: the lowest free memory
   during the run was 710 MiB under its start at one package, 738 and 746
   at four, 900 at eight (`M/windows.md`). The same five packages failed
-  at one and four at a time; at eight a different package failed
-  (`M/packages.txt`), so eight is past what the tests' own timeouts allow.
+  at one, four and eight at a time (`M/packages.txt`), so running more
+  at once did not add failures in these runs.
 - **The floor is one package.** `internal/scheduler` alone runs 300 to
   400 s; no `-p` goes below it. Splitting that package, or the waits in
   it, is worth more than a core.
@@ -398,7 +398,8 @@ before the next.
    the machine has fewer than four CPUs (`Makefile:228-229`). Cost: one
    line and a sentence in `docs/testing.md`. Measure: unit test wall time
    and the count of failing packages in a session, before and after;
-   stop at four, where the failures did not change.
+   four was measured twice and eight once, with the same failures; move
+   to eight if a second run agrees.
 2. **Read four numbers on the host.** Which setting gives one CPU; the
    host's CPU threads and memory; `/proc/pressure/cpu` at a busy hour;
    and for one busy session's unit `aether-vm-<key>.service`, `nr_throttled`
