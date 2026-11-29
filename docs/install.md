@@ -814,7 +814,9 @@ Both check the signature, replace `aether-server` and the `aether` beside
 it, and restart the service. The old binaries stay as `aether-server.prev` and
 `aether.prev`, and the database is copied first when its schema changes. If
 the new server does not finish starting, it restores both and records why.
-Sessions keep going; `cloudfield attach` and `cloudfield sync --live` reconnect.
+Sessions keep going. An attached terminal's stream ends: the dashboard's
+terminals reconnect and `cloudfield attach` exits. `cloudfield sync --live`
+stops with `aether: event stream lost; stopping sync`.
 
 An update from a client or the dashboard admits no launch, wake or reopen
 from the moment it commits until the new server is up
@@ -1111,9 +1113,11 @@ time the new server takes to reconnect its sessions. During it:
   ([Update a client](#update-a-client)).
 - A release that does not start is rolled back, which is up to three
   stops, and is not tried again. When that release changed the database,
-  the rollback puts back the copy taken as the update began: what sessions
-  reported to the new server while it tried to start, at most 5 minutes,
-  is lost.
+  the rollback puts back the copy taken as the update began: everything
+  the server stored since, including what sessions reported while the
+  release tried to start, is lost. Each start has 5 minutes from its
+  migration; the rollback's error gives the copy's time and how long ago
+  that was.
 
 On the nightly channel a scheduled release is cut at most every 4 hours,
 so this setting can restart the server 6 times a day, and once more for

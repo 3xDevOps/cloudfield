@@ -34,9 +34,10 @@ type ServerUpdateStore interface {
 	SetLastServerUpdate(ctx context.Context, last ServerUpdateAttempt) error
 	// RecordServerUpdateOutcome records the outcome of an attempt the next
 	// start of the server found, clearing the pending row only when it is
-	// for that same release: an update scheduled since, or kept across a
-	// host upgrade, stays.
-	RecordServerUpdateOutcome(ctx context.Context, last ServerUpdateAttempt) error
+	// for that same release and was requested no later than swapped, when
+	// the attempt replaced the binaries: an update scheduled since, or kept
+	// across a host upgrade, stays.
+	RecordServerUpdateOutcome(ctx context.Context, last ServerUpdateAttempt, swapped time.Time) error
 	// SchemaVersion is the highest migration applied to this database.
 	SchemaVersion(ctx context.Context) (int, error)
 	// RaiseDeclinedServerUpdate records declined as the build the server
@@ -339,11 +340,19 @@ func (d *DB) SetLastServerUpdate(ctx context.Context, last ServerUpdateAttempt) 
 	return nil
 }
 
-func (d *DB) RecordServerUpdateOutcome(ctx context.Context, last ServerUpdateAttempt) error {
+func (d *DB) RecordServerUpdateOutcome(ctx context.Context, last ServerUpdateAttempt, swapped time.Time) error {
 	if last.Outcome == "" {
 		return errors.New("store: server update attempt requires an outcome")
 	}
 	stamp, err := encodeTime(last.At)
+	if err != nil {
+		return fmt.Errorf("store: server update attempt: %w", err)
+	}
+	// A swap record from before records carried a time clears as it did.
+	if swapped.IsZero() {
+		swapped = last.At
+	}
+	before, err := encodeTime(swapped)
 	if err != nil {
 		return fmt.Errorf("store: server update attempt: %w", err)
 	}
@@ -356,10 +365,10 @@ func (d *DB) RecordServerUpdateOutcome(ctx context.Context, last ServerUpdateAtt
 		   last_detail = excluded.last_detail,
 		   last_at = excluded.last_at,
 		   last_rule = excluded.last_rule,
-		   pending_requested_by = CASE WHEN pending_version = excluded.last_version THEN '' ELSE pending_requested_by END,
-		   pending_requested_at = CASE WHEN pending_version = excluded.last_version THEN 0 ELSE pending_requested_at END,
-		   pending_version = CASE WHEN pending_version = excluded.last_version THEN '' ELSE pending_version END`,
-		last.Version, last.Outcome, last.Detail, stamp, last.Rule)
+		   pending_requested_by = CASE WHEN pending_version = excluded.last_version AND pending_requested_at <= ?6 THEN '' ELSE pending_requested_by END,
+		   pending_version = CASE WHEN pending_version = excluded.last_version AND pending_requested_at <= ?6 THEN '' ELSE pending_version END,
+		   pending_requested_at = CASE WHEN pending_version = excluded.last_version AND pending_requested_at <= ?6 THEN 0 ELSE pending_requested_at END`,
+		last.Version, last.Outcome, last.Detail, stamp, last.Rule, before)
 	if err != nil {
 		return fmt.Errorf("store: write server update attempt: %w", err)
 	}

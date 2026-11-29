@@ -85,8 +85,17 @@ func (s *Service) Tick(ctx context.Context) {
 func (s *Service) retire(ctx context.Context, pending store.PendingServerUpdate, reason string) {
 	detail := "this server can no longer update itself: " + reason
 	slog.Error("serverupdate: retiring a pending update", "version", pending.Version, "reason", reason)
-	s.record(ctx, pending.Version, store.ServerUpdateFailed, detail, s.rule(ctx, pending.RequestedBy))
-	s.publish(ctx, pending.RequestedBy, events.ServerUpdateFailed, pending.Version, detail)
+	s.decideMu.Lock()
+	retired, err := s.cfg.Store.RetirePendingServerUpdate(ctx, pending, store.ServerUpdateAttempt{
+		Version: pending.Version, Outcome: store.ServerUpdateFailed, Detail: detail, Rule: s.rule(ctx, pending.RequestedBy), At: s.cfg.Now().UTC(),
+	})
+	s.decideMu.Unlock()
+	if err != nil {
+		slog.Error("serverupdate: record update outcome", "outcome", store.ServerUpdateFailed, "error", err)
+	}
+	if retired {
+		s.publish(ctx, pending.RequestedBy, events.ServerUpdateFailed, pending.Version, detail)
+	}
 }
 
 // holds reports whether busy keeps back a scheduled update applying under
@@ -435,7 +444,9 @@ func fileExists(path string) bool {
 func (s *Service) fail(ctx context.Context, pending store.PendingServerUpdate, scheduled bool, err error) error {
 	msg := err.Error()
 	rule := s.rule(ctx, pending.RequestedBy)
-	s.release()
+	// Released after the record: until then nothing can be scheduled, so
+	// the record clears no member's update.
+	defer s.release()
 	if scheduled {
 		s.mu.Lock()
 		s.retries = 0
@@ -591,13 +602,13 @@ func (s *Service) undo(ctx context.Context, pending store.PendingServerUpdate, r
 	if err := saveRecord(s.cfg.StateDir, rec); err != nil {
 		slog.Error("serverupdate: write the swap record", "error", err)
 	}
-	s.release()
 	if pending.RequestedBy == ServerActor {
 		if err := s.decline(ctx, selfupdate.Release{Version: rec.ToVersion, Build: rec.ToBuild, Hotfix: rec.ToHotfix}); err != nil {
 			slog.Error("serverupdate: a rolled-back update stays eligible", "version", rec.ToVersion, "error", err)
 		}
 	}
 	s.record(ctx, pending.Version, store.ServerUpdateRolledBack, detail, rec.Rule)
+	s.release()
 	s.publishRule(ctx, pending.RequestedBy, events.ServerUpdateRolledBack, pending.Version, detail, rec.Rule)
 }
 
