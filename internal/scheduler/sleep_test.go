@@ -230,12 +230,30 @@ func TestFailedWakeReturnsItsErrorAndKeepsTheRunAsleep(t *testing.T) {
 	if state.AsleepSince == nil || !strings.Contains(state.WakeError, "no space left on device") {
 		t.Fatalf("sleep state after a failed wake = %+v", state)
 	}
+	first := state.WakeErrorSince
+	if first == nil {
+		t.Fatal("a failed wake does not say since when wakes fail")
+	}
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil); err == nil {
+		t.Fatal("the second wake did not fail")
+	}
+	if since := e.sched.Sleep(run.ID).WakeErrorSince; since == nil || !since.Equal(*first) {
+		t.Fatalf("wakes fail since %v after a second failure, want the first failure's %v", since, first)
+	}
 	e.rt.startErr = nil
 	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil); err != nil {
 		t.Fatalf("the next prompt: %v", err)
 	}
 	if state := e.sched.Sleep(run.ID); state.AsleepSince != nil || state.WakeError != "" {
 		t.Fatalf("sleep state after a wake = %+v", state)
+	}
+	e.sleepRun(t, run.ID)
+	e.rt.startErr = errors.New("no space left on device")
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil); err == nil {
+		t.Fatal("the wake of the second sleep did not fail")
+	}
+	if since := e.sched.Sleep(run.ID).WakeErrorSince; since == nil || !since.After(*first) {
+		t.Fatalf("wakes fail since %v after a wake succeeded in between, want later than %v", since, first)
 	}
 }
 

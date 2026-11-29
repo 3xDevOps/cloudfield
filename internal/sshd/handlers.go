@@ -562,6 +562,10 @@ func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
 		if sleep := s.cfg.Runs.Sleep(run.ID); sleep.AsleepSince != nil {
 			since := sleep.AsleepSince.UTC().Format(time.RFC3339Nano)
 			out.AsleepSince, out.AsleepSaved, out.Waking, out.WakeError = &since, sleep.Saved, sleep.Waking, sleep.WakeError
+			if sleep.WakeErrorSince != nil {
+				failing := sleep.WakeErrorSince.UTC().Format(time.RFC3339Nano)
+				out.WakeErrorSince = &failing
+			}
 		}
 		out.Cause = string(s.cfg.Runs.Cause(run.ID, run.Activity))
 		// The row may be older than the scheduler's answer.

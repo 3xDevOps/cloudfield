@@ -289,6 +289,8 @@ export interface Run {
   waking?: boolean
   /** The last wake's failure while the session stays asleep. */
   wake_error?: string
+  /** When the wakes that failed without a break began. */
+  wake_error_since?: string
   /** Exact runtime grace deadline; files and results have separate lifetimes. */
   container_retained_until?: string
   cleanup_pending?: boolean
@@ -1047,6 +1049,7 @@ export interface RunSleepPayload {
   asleep_saved?: boolean
   waking?: boolean
   wake_error?: string
+  wake_error_since?: string
 }
 export interface RunProtectedPayload {
   protected: boolean

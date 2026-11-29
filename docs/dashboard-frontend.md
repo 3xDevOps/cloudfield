@@ -5992,7 +5992,9 @@ and applies again once there is room. Sections (`details.tsx`):
   reported yet"); **Last verified**; **Next check** while it is still
   ahead; **Failures** ("3 in a row: <error>") with the source's own error;
   **Resolved**; **Delivery** ("Delivered to the agent", "Waiting to be
-  delivered", or "Not delivered after N attempts: <error>"); why it ended,
+  delivered", or "Not delivered after N attempts: <error>"; while the
+  session is still asleep, "Written to the inbox; the session has not
+  started yet" with the wake's own error and since when wakes fail); why it ended,
   "Cancelled by <name>" or "Cancelled by you" when a person cancelled it;
   and when a pending one gives up. Only the session's owner and admins get
   what the server read and the errors. The server publishes

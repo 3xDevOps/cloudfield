@@ -49,6 +49,8 @@ type SleepState struct {
 	Saved       bool
 	Waking      bool
 	WakeError   string
+	// WakeErrorSince is when the wakes that failed without a break began.
+	WakeErrorSince *time.Time
 }
 
 // Sleep reports run's sleep state; a run that is awake, or still falling
@@ -64,6 +66,9 @@ func (s *Scheduler) Sleep(run domain.RunID) SleepState {
 	state := SleepState{AsleepSince: &since, Saved: entry.asleepSaved || entry.asleepRunning, Waking: entry.waking != nil}
 	if entry.wakeErr != nil {
 		state.WakeError = entry.wakeErr.Error()
+		if since := entry.wakeErrSince; !since.IsZero() {
+			state.WakeErrorSince = &since
+		}
 	}
 	return state
 }
@@ -257,6 +262,13 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 		if s.superCtx.Err() != nil {
 			entry.wakeErr = nil
 		}
+		failing := entry.wakeErrSince
+		switch {
+		case entry.wakeErr == nil:
+			entry.wakeErrSince = time.Time{}
+		case failing.IsZero():
+			entry.wakeErrSince = time.Now().UTC()
+		}
 		if err != nil && s.runs[entry.runID] == entry && !entry.finalizing {
 			if werr := s.writeSidecar(entry.sidecar()); werr != nil {
 				err = errors.Join(err, fmt.Errorf("record the failed wake: %w", werr))
@@ -266,8 +278,17 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 		s.mu.Unlock()
 		s.publishSleep(entry)
 		if err != nil {
-			slog.Warn("scheduler: wake a sleeping session", "run", entry.runID, "error", err)
+			// The coordination service retries an owed wake every 30 seconds
+			// without a bound.
+			if failing.IsZero() {
+				slog.Info("scheduler: a wake of a sleeping session failed; a wake it is owed is retried", "run", entry.runID, "error", err)
+			} else {
+				slog.Debug("scheduler: wake a sleeping session", "run", entry.runID, "failing_since", failing, "error", err)
+			}
 			return err
+		}
+		if !failing.IsZero() {
+			slog.Info("scheduler: a sleeping session woke after its wakes failed", "run", entry.runID, "failed_for", time.Since(failing).Round(time.Second))
 		}
 		runtime.LogSteps(wakeCtx, "scheduler: wake steps", "run", entry.runID)
 		s.noteWake(ctx, entry.runID, how)
@@ -473,7 +494,7 @@ func (s *Scheduler) publishSleep(entry *supervised) {
 	s.publish(context.Background(), events.Event{
 		WorkspaceID: entry.workspaceID,
 		RunID:       entry.runID,
-		Payload:     events.RunSleepPayload{AsleepSince: state.AsleepSince, AsleepSaved: state.Saved, Waking: state.Waking, WakeError: state.WakeError},
+		Payload:     events.RunSleepPayload{AsleepSince: state.AsleepSince, AsleepSaved: state.Saved, Waking: state.Waking, WakeError: state.WakeError, WakeErrorSince: state.WakeErrorSince},
 	})
 }
 
@@ -890,7 +911,7 @@ func (s *Scheduler) markAsleep(entry *supervised) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry.asleepSince = time.Now().UTC()
-	entry.wakeErr = nil
+	entry.wakeErr, entry.wakeErrSince = nil, time.Time{}
 	entry.asleepSaved = false
 	entry.memorySaved = 0
 	if err := s.writeSidecar(entry.sidecar()); err != nil {
