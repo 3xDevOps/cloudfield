@@ -18,6 +18,9 @@ export default defineConfig({
   fullyParallel: true,
   workers: 1,
   forbidOnly: !!process.env.CI,
+  // One retry in CI only, so one unlucky test does not fail a merge queue
+  // run. A test that passed on its retry is reported as flaky, not passed.
+  retries: process.env.CI ? 1 : 0,
   // A scenario that starts a container and waits for a run to finish is
   // minutes of real work, not milliseconds of rendering.
   timeout: 5 * 60 * 1000,
