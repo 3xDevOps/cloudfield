@@ -362,3 +362,51 @@ func TestAutoUpdateOffClearsTheServersPendingUpdate(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordServerUpdateOutcomeClearsOnlyARequestNoLaterThanTheSwap(t *testing.T) {
+	t.Parallel()
+	swapped := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name      string
+		version   string
+		requested time.Time
+		swapped   time.Time
+		cleared   bool
+	}{
+		{"requested before the swap", "v0.2.0", swapped.Add(-time.Minute), swapped, true},
+		{"requested at the swap", "v0.2.0", swapped, swapped, true},
+		{"requested after the swap", "v0.2.0", swapped.Add(time.Minute), swapped, false},
+		{"another version", "v0.3.0", swapped.Add(-time.Minute), swapped, false},
+		{"no swap time", "v0.2.0", swapped, time.Time{}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			db := openTestDB(t)
+			ctx := t.Context()
+			pending := PendingServerUpdate{Version: tc.version, RequestedBy: "mem_1", RequestedAt: tc.requested}
+			if err := db.SetPendingServerUpdate(ctx, &pending); err != nil {
+				t.Fatal(err)
+			}
+			last := ServerUpdateAttempt{Version: "v0.2.0", Outcome: ServerUpdateRolledBack, Detail: "x", At: swapped.Add(time.Second)}
+			if err := db.RecordServerUpdateOutcome(ctx, last, tc.swapped); err != nil {
+				t.Fatal(err)
+			}
+			got, err := db.GetServerUpdate(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Last == nil || got.Last.Outcome != ServerUpdateRolledBack {
+				t.Fatalf("last = %+v, want the rolled-back outcome", got.Last)
+			}
+			if tc.cleared {
+				if got.Pending != nil {
+					t.Fatalf("pending = %+v, want it cleared", got.Pending)
+				}
+				return
+			}
+			if got.Pending == nil || got.Pending.Version != pending.Version || got.Pending.RequestedBy != "mem_1" || !got.Pending.RequestedAt.Equal(tc.requested) {
+				t.Fatalf("pending = %+v, want %+v kept", got.Pending, pending)
+			}
+		})
+	}
+}
