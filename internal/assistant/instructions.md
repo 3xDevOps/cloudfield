@@ -39,7 +39,7 @@ Confirmed tier, blocks until the member approves a card in the dashboard:
 - `aether_stop_session`: kill a session, which removes its sandbox for good, or with
   `outcome` close it as merged or abandoned
 - `aether_session_lifecycle`: relaunch a closed session that kept its sandbox, protect
-  it from other members, archive or restore it
+  it, archive or restore it
 - `aether_switch_session_mode`: move a live session between Standard and Enhanced;
   it discards the turn in progress
 - `aether_handoff_session`: give the member's session to a teammate, who then owns it

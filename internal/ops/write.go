@@ -92,7 +92,7 @@ type stopInput struct {
 
 const idempotencyRule = " Reuse idempotency_key on a retry; "
 
-const closeRule = " A kill or close with warnings is refused with them; show them to the user, then retry with acknowledge true."
+const closeRule = " With close warnings it is refused with them; show them to the user, then retry with acknowledge true."
 
 var writeOps = []Op{
 	opOf("aether_launch_session", "Launch session", ScopeWrite, false, nextWorkspaces,
@@ -111,7 +111,7 @@ var writeOps = []Op{
 		offer(TierConfirmed).calling(protocol.MethodAttentionList, protocol.MethodRunRoomPost, protocol.MethodRunInputRespond, protocol.MethodRunGet,
 		protocol.MethodRunRoomList),
 	opOf("aether_pause_session", "Pause session", ScopeWrite, true, nextRuns,
-		"Use this when the user wants an awake live session frozen until aether_resume_session. It keeps its memory; a Standard or Enhanced one is still closed after 7 days without activity.", pauseRun(protocol.MethodRunPause, "Paused")).
+		"Use this when the user wants an awake live session frozen until aether_resume_session. It keeps its memory, and a pause does not stop the server closing a Standard or Enhanced session idle for 7 days.", pauseRun(protocol.MethodRunPause, "Paused")).
 		offer(TierReversible).calling(protocol.MethodServerInfo, protocol.MethodRunPause, protocol.MethodRunGet),
 	opOf("aether_resume_session", "Resume session", ScopeWrite, true, nextRuns,
 		"Use this when the user wants a paused session to continue.", pauseRun(protocol.MethodRunResume, "Resumed")).hints(false, true).
@@ -128,7 +128,7 @@ var controlOps = []Op{
 		enum("decision", "allow", "deny").hints(true, true).
 		offer(TierConfirmed).calling(protocol.MethodAttentionList, protocol.MethodServerInfo, protocol.MethodRunInputRespond),
 	opOf("aether_stop_session", "Kill or close session", ScopeControl, true, nextRuns,
-		"Use this when the user wants a session ended. Without outcome it is killed, never a way to park one: a live session ends abandoned, and its sandbox is removed and cannot be relaunched. With outcome it is closed as merged or abandoned; a live Standard or Enhanced session can then keep its sandbox for a relaunch, for a time."+closeRule, stopRun).
+		"Use this when the user wants a session ended. Without outcome it is killed, never a way to park one: a live session normally ends abandoned and loses its sandbox, and it cannot be relaunched. With outcome it is closed as merged or abandoned; a live Standard or Enhanced session can then keep its sandbox for a relaunch, for a time."+closeRule, stopRun).
 		enum("outcome", "merged", "abandoned").hints(true, false).
 		offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodRunKill, protocol.MethodRunCloseCheck, protocol.MethodRunClose, protocol.MethodRunGet),
 }

@@ -405,7 +405,7 @@ The connector has these tools and no others:
 | `aether_ask_assistant`, `aether_decide_assistant_card` | Send a prompt to your [assistant](assistant.md) and read its reply; approve or decline a card its turn raised ([Ask your assistant](#ask-your-assistant)) | `write` |
 | `aether_watch`, `aether_unwatch` | Watch a session (`run_id`) or pull request (`pr`: `owner/name#7` or its GitHub URL) for `conditions`, optionally relaying each notice into up to 4 sessions (`relay_to`), or with `watch_id` change its conditions, `relay_to` or `expires_at`, or pause or resume it; delete a watch and its notices | `write` |
 | `aether_decide_approval` | Allow or deny a permission request, once | `control` |
-| `aether_stop_session` | End a session. Without `outcome` it is killed: a live session ends abandoned, and its sandbox is removed and cannot be relaunched. With `outcome` it is closed as merged or abandoned; a live Standard or Enhanced session can then keep its sandbox for a relaunch, for a time | `control` |
+| `aether_stop_session` | End a session. Without `outcome` it is killed: a live session normally ends abandoned and loses its sandbox, and it cannot be relaunched. With `outcome` it is closed as merged or abandoned; a live Standard or Enhanced session can then keep its sandbox for a relaunch, for a time | `control` |
 | `aether_switch_session_mode` | Switch a live session to Standard or Enhanced, discarding the turn in progress | `control` |
 | `aether_handoff_session` | Give a session to a teammate, who then owns and controls it | `control` |
 | `aether_pr_create`, `aether_pr_merge` | Open a pull request from a session's pushed branch; merge it on GitHub | `control` |
@@ -750,22 +750,25 @@ Two tools take a session out of work, in three ways that are not alike:
 - `aether_pause_session` freezes the processes of an awake live session. It
   keeps its memory and disk, and it is never put to sleep while paused.
   `aether_resume_session` continues it. It is not a way to park a session for
-  long: a pause is not activity, and after 7 days without activity the server
-  closes a Standard or Enhanced session. A paused Background session stays
-  frozen, holding its memory, until someone resumes or ends it.
+  long: a pause is not activity, so it does not keep the server from closing
+  a Standard or Enhanced session that has been idle for 7 days. A paused
+  Background session stays frozen, holding its memory, until someone resumes
+  or ends it.
 - `aether_stop_session` with `outcome` closes a session as merged or abandoned
   and lists it as finished. A live Standard or Enhanced session normally keeps
   its sandbox, so that `aether_session_lifecycle` can relaunch it; the
   server's settings and a full disk can remove it sooner. A Background
-  session keeps none, and a close of a session that had already ended
-  changes only its outcome. This is the nearest thing to parking: an Enhanced
-  session, and any session in a VM, is stopped by the close, which frees its
-  memory.
-- `aether_stop_session` without `outcome` kills a session. A live one ends as
-  abandoned. Its sandbox is removed, also one a finished session had kept,
-  and it cannot be relaunched. The tool answers once the server has taken the
-  kill, so the state it returns can still be the old one. This is never a way
-  to park a session.
+  session keeps none, and closing a session that had already ended gives it
+  no new sandbox and no more time. This is the nearest thing to parking: the
+  close normally stops a session in a VM, and one launched as Enhanced, which
+  frees its memory. A session in a container that was launched as Standard
+  stays frozen with its memory.
+- `aether_stop_session` without `outcome` kills a session. A live one normally
+  ends as abandoned. Its sandbox is removed, also one a finished session had
+  kept, unless the server could not save the session's final state, and it
+  cannot be relaunched. The tool answers once the server has taken the kill,
+  so the state it returns can still be the old one. This is never a way to
+  park a session.
 
 [What stays after a session ends](failure-handling.md#what-stays-after-a-session-ends)
 has what a close and a kill keep, and for how long.
