@@ -45,6 +45,8 @@ export function AutoAllowStatus({ run }: { run: Run }) {
   const source = useStore((s) => (run.auto_allow ? autoAllowSource(run.auto_allow, viewer, (id) => memberName(s, id)) : ''))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
+  // A painted snapshot is not what the server holds now: its controls wait for the live read.
+  const stale = useStore((s) => s.staleSince !== null)
   const auto = run.auto_allow
   const set = async (state: 'off' | 'inherit') => {
     setBusy(true)
@@ -76,8 +78,8 @@ export function AutoAllowStatus({ run }: { run: Run }) {
       )}
       {(auto || follow) && (
         <div className="flex flex-wrap gap-2">
-          {auto && <Button size="sm" variant="secondary" disabled={busy} onClick={() => void set('off')}>{busy ? 'Turning off…' : 'Turn off in this session'}</Button>}
-          {follow && <Button size="sm" variant="secondary" disabled={busy} onClick={() => void set('inherit')}>{busy ? 'Sending…' : 'Follow my setting'}</Button>}
+          {auto && <Button size="sm" variant="secondary" disabled={busy || stale} onClick={() => void set('off')}>{busy ? 'Turning off…' : 'Turn off in this session'}</Button>}
+          {follow && <Button size="sm" variant="secondary" disabled={busy || stale} onClick={() => void set('inherit')}>{busy ? 'Sending…' : 'Follow my setting'}</Button>}
         </div>
       )}
       {auto?.from === 'member' && auto.set_by === viewer && <p className="text-ui-xs text-muted">Your setting stays on for your other sessions; turn it off for all of them in Settings &gt; Launch.</p>}

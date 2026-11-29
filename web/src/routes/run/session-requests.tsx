@@ -269,8 +269,13 @@ function useRunAnswer(runID: string, request: SessionRequest): Answering {
       await api.runInputAnswer(runID, request.id, optionID, lease, values, always)
     } catch (err) {
       setError(message(err))
-      // The answer may have reached the agent, and taken this card away, before the choice was refused.
-      if (always) toast.error(`Always allow was not turned on: ${message(err)}`)
+      if (always) {
+        // The answer may have reached the agent, and taken this card away, before the choice failed; and a lost reply
+        // does not say whether it was saved. Say so, and read what the server holds.
+        toast.error(`Always allow may not be on, check the session's Details: ${message(err)}`)
+        await api.runGet(runID).then(useStore.getState().upsertRun, () => {})
+        if (always === 'member') await refreshLaunchDefaults()
+      }
       return
     } finally {
       setBusy(null)

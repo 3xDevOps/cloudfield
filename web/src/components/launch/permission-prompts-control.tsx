@@ -36,6 +36,8 @@ export function PermissionPromptsControl({ value, setting, onChange, disabled = 
           <RadioGroupPrimitive.Item
             key={choice.value}
             value={choice.value}
+            // A click on the choice already shown is a pick too, which the group's change event does not report.
+            onClick={() => onChange(choice.value)}
             className={cn(
               focusRingInset,
               'flex min-h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded-control px-2 py-1 text-left text-ui font-medium text-muted transition-colors duration-100 motion-reduce:transition-none coarse:min-h-11',
