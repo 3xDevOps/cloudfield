@@ -307,6 +307,39 @@ func TestSessionHistoryMessagesMarkParts(t *testing.T) {
 		t.Fatalf("a message ended in the turn after it began = %v, want it whole and unmarked", rows)
 	}
 
+	// A message the agent is still writing, under a page's worth of records
+	// of a background command: the first page is empty, and the next still
+	// says the message may be being written.
+	items = one(textItem("message", "assistant", "live", "", "Working on", false))
+	for range scanPage * scanPages {
+		items = append(items, toolCall("bg", "in_progress", "."))
+	}
+	storedLog(f, items)
+	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	if rows := messageRows(out); len(rows) != 0 || out["next_before"] != "t2" {
+		t.Fatalf("a page of tool records over a live message = %v, next_before %v", rows, out["next_before"])
+	}
+	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "before": out["next_before"]})
+	if rows := messageRows(out); len(rows) != 1 || rows[0]["partial"] != stillWritten {
+		t.Fatalf("a live message below a page of tool records = %v, want it marked as still being written", rows)
+	}
+
+	// A turn the user cancelled: the server ends the open message itself.
+	storedLog(f, stored(said("c", "The cause is"), one(map[string]any{"kind": "turn_end", "turn": 1, "stop_reason": "cancelled"}),
+		one(map[string]any{"kind": "turn_start", "turn": 2}), said("d", "Done."), one(map[string]any{"kind": "turn_end", "turn": 2, "stop_reason": "end_turn"})))
+	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	if rows := messageRows(out); len(rows) != 2 || rows[0]["partial"] != fmt.Sprintf(turnStopped, "cancelled") || rows[1]["partial"] != nil {
+		t.Fatalf("the last message of a cancelled turn = %v, want it marked as possibly unfinished", rows)
+	}
+
+	// A notice between two messages a page boundary separates stays with
+	// the older one.
+	big := strings.Repeat("n", historyText/2+1000)
+	storedLog(f, stored(said("a", big), one(map[string]any{"kind": "notice", "turn": 1, "notice": map[string]any{"severity": "info", "title": "Switched to Standard"}}), said("b", big)))
+	if rows := allMessages(t, f, 20); len(rows) != 2 || rows[0]["notices_after"] != float64(1) || rows[0]["notice"] != "i2.0" || rows[1]["notices_after"] != nil {
+		t.Fatalf("a notice between two pages' messages: %v then %v, want it after the older one", rows[0]["notices_after"], rows[1]["notices_after"])
+	}
+
 	// A switch to the agent's terminal and back: what the agent said there
 	// is not stored, and the notices that say so are counted.
 	notice := func(title string) map[string]any {

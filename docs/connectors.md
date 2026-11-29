@@ -493,8 +493,9 @@ leads to. The read cannot tell an end from a whole message it stopped just
 before the start of, so `partial` on an end says the start may be on the older
 page; it is there when that page's last message is marked as a start. The newest message is
 `partial` while the agent is still writing it, and so are a message the agent
-never finished, as when the server restarted, and one at the start of a
-history the server no longer keeps whole. `lost`, on a message or
+never finished, as when the server restarted, the last message of a turn that
+was cancelled or cut off, and one at the start of a history the server no
+longer keeps whole. `lost`, on a message or
 on an answer to `more`, says the server stored that text cut and never kept
 the rest. A message the server sent shortened is read whole only when it is
 returned, so it has a page to itself.
@@ -503,7 +504,8 @@ The server also writes notices into a session's history, such as a switch to
 the agent's terminal, where what the agent says is not stored. The messages
 view does not return them. A message followed by notices has `notices_after`,
 their count, and `notice`, a `more` that reads the newest one; `notices_older`
-counts those older than every message of the page. A newest message with
+and `notice_older` are the same for those older than every message of the
+page. A newest message with
 `notices_after` may not be the last thing the agent said.
 
 In these reads a text returned short is marked:

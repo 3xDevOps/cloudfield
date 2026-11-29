@@ -28,9 +28,12 @@ const (
 	// server sent them shortened.
 	wholeReads = 8
 	maxItem    = 2000
-	// insideCursor starts the next_before of a messages page whose scan
-	// ended inside a message.
-	insideCursor = "c"
+	// A messages page whose scan ended on its bound marks its next_before
+	// with what lies above it: insideCursor when the scan ended inside a
+	// message, topCursor when it met no text and no turn's end, so that an
+	// unfinished message below may be the one the agent is writing.
+	insideCursor = 'c'
+	topCursor    = 't'
 	wholeIn      = "aether_session_history with view reports returns its summary whole"
 
 	startMissing = "this may be only the end of a message: the read stopped before it found the start. If there is more, it is the last message of the older page, at next_before, marked as a start"
@@ -39,6 +42,7 @@ const (
 	startExpired = "the start of this message may be missing: the server no longer keeps older history"
 	stillWritten = "the agent is still writing this message, or stopped before finishing it"
 	interrupted  = "the agent stopped before finishing this message"
+	turnStopped  = "the turn ended as %s, so this message may be unfinished"
 	storedShort  = "the server stored this message cut; the rest was never kept"
 )
 
@@ -70,11 +74,11 @@ func runHistory(ctx context.Context, c calls, in historyInput) (string, any, err
 	}
 	limit := min(rowLimit(in.Limit), 50)
 	var before int64
-	// A messages page that ended inside a message marks its next_before.
-	number, inside := strings.CutPrefix(in.Before, insideCursor)
+	var above byte
 	if in.Before != "" && (r.ACP || in.View != "") {
-		if inside = inside && in.View == viewMessages; !inside {
-			number = in.Before
+		number := in.Before
+		if in.View == viewMessages && (number[0] == insideCursor || number[0] == topCursor) {
+			above, number = number[0], number[1:]
 		}
 		if before, err = strconv.ParseInt(number, 10, 64); err != nil {
 			return "", nil, invalid("before %q is not a next_before this session returned", in.Before)
@@ -86,7 +90,7 @@ func runHistory(ctx context.Context, c calls, in historyInput) (string, any, err
 	case in.View == viewReports:
 		return reportHistory(ctx, c.read, r, before, limit)
 	case in.View == viewMessages:
-		return messageHistory(ctx, c.read, r, before, inside, limit)
+		return messageHistory(ctx, c.read, r, before, above, limit)
 	}
 	reps, err := reports(ctx, c.read, r.WorkspaceID, r.ID)
 	if err != nil {
@@ -208,12 +212,13 @@ func reportHistory(ctx context.Context, read Call, r protocol.Run, cursor int64,
 // storedItem is the part of a stored conversation item the messages view
 // reads. short is set when the server sent it in its shortened wire form.
 type storedItem struct {
-	Seq       int64  `json:"seq"`
-	Time      string `json:"time"`
-	Turn      int64  `json:"turn"`
-	Kind      string `json:"kind"`
-	Truncated bool   `json:"truncated"`
-	Message   *struct {
+	Seq        int64  `json:"seq"`
+	Time       string `json:"time"`
+	Turn       int64  `json:"turn"`
+	Kind       string `json:"kind"`
+	Truncated  bool   `json:"truncated"`
+	StopReason string `json:"stop_reason"`
+	Message    *struct {
 		Role        string            `json:"role"`
 		MessageID   string            `json:"message_id"`
 		ParentID    string            `json:"parent_id"`
@@ -439,25 +444,33 @@ func runePrefix(s string, n int) (string, int) {
 // was streamed in. A page ends between two messages, so each is returned
 // once and whole, but for one a bounded scan cannot read to its start,
 // which is marked partial.
-func messageHistory(ctx context.Context, read Call, r protocol.Run, before int64, inside bool, limit int) (string, any, error) {
+func messageHistory(ctx context.Context, read Call, r protocol.Run, before int64, above byte, limit int) (string, any, error) {
 	if !r.ACP {
 		return "", nil, invalid("session %s runs in a terminal now, where the agent's messages are not stored and stored ones cannot be read; read its terminal without view, or its reports with view reports", r.ID)
+	}
+	if before <= 0 {
+		above = topCursor
 	}
 	// rows are newest first, as a backward scan meets them; cur is the one
 	// whose start the scan has not passed yet.
 	rows := []*message{}
 	var cur *message
 	// low is the oldest item scanned and next the cursor of the page after
-	// this one, zero for none.
-	low, next := max(before, 0), int64(0)
-	// top is set until the scan meets text or a turn's end: an unfinished
-	// message met there continues the part the newer page ended inside of,
-	// or is the one the agent is writing.
+	// this one, zero for none, marked with carry.
+	low, next, carry := max(before, 0), int64(0), byte(0)
+	// top is set until the scan meets text or a turn's end: what above says
+	// lies over the page holds for an unfinished message met there.
 	scanned, size, expired, top, done := 0, 0, false, true, false
-	// pending are the notices met since the last message began.
+	// pending are the notices met since the last message began, and ended
+	// how the turn whose end the scan last passed stopped, when not by the
+	// agent ending it.
 	var pending notices
-	// deferred is set when the oldest message met goes to the next page.
+	var ended string
+	// deferred is set when the oldest message met goes to the next page,
+	// which starts below the last one kept so that it meets the notices
+	// between the two again.
 	deferred := false
+	deferTo := func() int64 { return rows[len(rows)-2].Seq }
 	// closed ends the open message: the scan has seen what precedes it.
 	closed := func() {
 		switch {
@@ -469,8 +482,8 @@ func messageHistory(ctx context.Context, read Call, r protocol.Run, before int64
 			pending = cur.newer.and(cur.inside).and(cur.older)
 		case len(rows) > 1 && size+cur.chars > historyText:
 			// It does not fit: the next page starts with it.
-			next, rows, done, deferred = cur.last+1, rows[:len(rows)-1], true, true
-			pending = cur.newer
+			next, done, deferred, pending = deferTo(), true, true, notices{}
+			rows = rows[:len(rows)-1]
 		default:
 			size, next = size+cur.chars, cur.Seq
 			done = len(rows) == limit || size >= historyText
@@ -484,11 +497,14 @@ scan:
 			// The scan ended on its bound. A message it is inside of goes
 			// to the next page when others are on this one; alone, it is
 			// returned as a part.
-			next, inside = low, inside && top
-			if cur != nil && len(rows) > 1 {
-				next, rows, pending = cur.last+1, rows[:len(rows)-1], cur.newer
-			} else if cur != nil {
-				cur.noStart, cur.exact, pending, inside = true, false, cur.older, true
+			switch next = low; {
+			case cur != nil && len(rows) > 1:
+				next, pending = deferTo(), notices{}
+				rows = rows[:len(rows)-1]
+			case cur != nil:
+				cur.noStart, cur.exact, pending, carry = true, false, cur.older, insideCursor
+			case top:
+				carry = above
 			}
 			break
 		}
@@ -513,16 +529,19 @@ scan:
 					cur = &message{At: it.Time, stream: it.stream(), last: it.Seq, exact: true}
 					cur.newer, pending = pending, notices{}
 					switch {
+					case it.Message.Complete && ended != "":
+						cur.Partial = fmt.Sprintf(turnStopped, clip(ended, 40))
 					case it.Message.Complete:
-					case top && inside:
+					case top && above == insideCursor:
 						cur.noEnd, cur.exact = true, false
-					case top && before <= 0:
+					case top && above == topCursor:
 						cur.Partial = stillWritten
 					default:
 						// Other text or a turn's end follows it, so it was
 						// never ended.
 						cur.Partial = interrupted
 					}
+					ended = ""
 					cur.add(it)
 					rows = append(rows, cur)
 				}
@@ -531,7 +550,12 @@ scan:
 				if closed(); done {
 					break scan
 				}
-				top = false
+				top, ended = false, ""
+				if it.StopReason != "end_turn" {
+					ended = it.StopReason
+				}
+			case it.Kind == "turn_start":
+				ended = ""
 			case it.Kind == "notice" && cur != nil:
 				cur.older.met(it.Seq)
 			case it.Kind == "notice":
@@ -547,11 +571,7 @@ scan:
 			if closed(); !deferred {
 				next = 0
 			}
-			inside = false
 			break
-		}
-		if done {
-			inside = false
 		}
 	}
 	out := map[string]any{"run_id": r.ID, "view": viewMessages}
@@ -567,8 +587,8 @@ scan:
 	summary := fmt.Sprintf("%d messages of session %s's agent, oldest first.", len(rows), r.ID)
 	if next > 0 {
 		cursor := strconv.FormatInt(next, 10)
-		if inside {
-			cursor = insideCursor + cursor
+		if carry != 0 {
+			cursor = string(carry) + cursor
 		}
 		out["next_before"] = cursor
 		summary += fmt.Sprintf(" Older ones: before %s.", cursor)
@@ -578,7 +598,7 @@ scan:
 	}
 	if pending.count > 0 {
 		// Notices older than every message of the page.
-		out["notices_older"] = pending.count
+		out["notices_older"], out["notice_older"] = pending.count, fmt.Sprintf("i%d.0", pending.newest)
 	}
 	if expired {
 		out["truncated_before"], out["note"] = true, historyExpired
