@@ -335,19 +335,42 @@ scan:
 			out["note"] = fmt.Sprintf("the message at seq %d may lack its start: it began more than %d stored items back", entries[oldest].Seq, scanPage*scanPages)
 		}
 	}
-	kept, size := []*entry{}, 0
+	fits, size := len(entries), 0
 	for i, e := range entries {
-		n := len([]rune(e.Text)) + len([]rune(e.Tool))
-		if i > 0 && size+n > historyText {
-			next = e.last + 1
+		if size += len([]rune(e.Text)) + len([]rune(e.Tool)); i > 0 && size > historyText {
+			fits = i
 			break
 		}
-		if n > historyText {
+	}
+	// The page ends before entries[end], where no message it holds has a
+	// segment older than the cut: a tool call can sit inside a message.
+	// With no such place under the budget, the nearest one over it.
+	whole := func(end int) bool {
+		for _, e := range entries[:end] {
+			if e.Tool == "" && e.Seq <= entries[end].last {
+				return false
+			}
+		}
+		return true
+	}
+	end := fits
+	for end > 0 && end < len(entries) && !whole(end) {
+		end--
+	}
+	for end == 0 && fits < len(entries) {
+		if fits++; fits == len(entries) || whole(fits) {
+			end = fits
+		}
+	}
+	if end < len(entries) {
+		next = entries[end].last + 1
+	}
+	kept := entries[:end]
+	for _, e := range kept {
+		if n := len([]rune(e.Text)); n > historyText {
 			e.Cut = &cut{Chars: historyText, Of: n, More: fmt.Sprintf("m%d.%d.%d", e.Seq, e.last, historyText)}
 			e.Text = string([]rune(e.Text)[:historyText])
-			n = historyText
 		}
-		kept, size = append(kept, e), size+n
 	}
 	slices.Reverse(kept)
 	said := 0

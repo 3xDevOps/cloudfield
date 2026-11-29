@@ -150,6 +150,35 @@ func TestSessionHistoryMessagesAcrossPages(t *testing.T) {
 	}
 }
 
+// A tool call can sit inside a message. A page that would end on it ends
+// before the message instead, so no page returns half of one.
+func TestSessionHistoryMessagesToolInside(t *testing.T) {
+	f := newFake(t)
+	cs := connectorSession(t, f)
+	first, second := strings.Repeat("a", historyText/2), strings.Repeat("b", historyText/2-10)
+	storedLog(f, []map[string]any{segment("old", "", "Starting."), segment("k", "", first), toolCall("t1", "go build ./...", ""),
+		segment("k", "", second), segment("new", "", "0123456789")})
+	var texts []string
+	args := map[string]any{"run_id": "run-1", "view": "messages", "tools": true}
+	for page := 0; page < 4; page++ {
+		_, out := run(t, cs, "aether_session_history", args)
+		got, _ := messagesOf(out)
+		texts = append(got, texts...)
+		next, more := out["next_before"]
+		if !more {
+			break
+		}
+		args["before"] = next
+	}
+	if want := []string{"Starting.", first + second, "0123456789"}; fmt.Sprint(texts) != fmt.Sprint(want) {
+		lens := []int{}
+		for _, text := range texts {
+			lens = append(lens, len(text))
+		}
+		t.Fatalf("paging returned messages of %v characters, want %d, %d and %d, each once", lens, len(want[0]), len(want[1]), len(want[2]))
+	}
+}
+
 // A text returned short says so, with the cursor that returns the rest: a
 // message past the page's budget, and a stored item past its 2000
 // characters.
