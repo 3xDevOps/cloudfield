@@ -130,8 +130,8 @@ func TestUncertainMessageIsNotDone(t *testing.T) {
 }
 
 // A message stored as not sent for a reason recorded after its handover may
-// have reached the agent. The send does not say to send it again, names the
-// key of a keyless one, and a keyless repeat is not a new message.
+// have reached the agent. The send does not say to send it again and names
+// the key of a keyless one.
 func TestNotSentMessageTheAgentMayHaveIsNotOfferedAgain(t *testing.T) {
 	f := newFake(t)
 	f.answers[protocol.MethodServerInfo] = returns(protocol.ServerInfoResult{DashboardURL: "https://aether.example", Member: protocol.Member{ID: "mem-may"}})
@@ -151,15 +151,6 @@ func TestNotSentMessageTheAgentMayHaveIsNotOfferedAgain(t *testing.T) {
 	}
 	if !failed || !strings.Contains(text, "it is stored under idempotency_key "+first.IdempotencyKey) {
 		t.Fatalf("a keyless message the agent may have = %q, want the key %q the tool sent it under", text, first.IdempotencyKey)
-	}
-	f.calls = nil
-	try(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "may have it"})
-	var second protocol.RunInjectParams
-	if err := json.Unmarshal([]byte(f.acted().params), &second); err != nil {
-		t.Fatal(err)
-	}
-	if second.IdempotencyKey != first.IdempotencyKey {
-		t.Fatalf("a keyless repeat went out under %q, want the first key %q so that the server delivers nothing new", second.IdempotencyKey, first.IdempotencyKey)
 	}
 }
 
@@ -191,27 +182,6 @@ func TestMessageWriteMatchesTheReadByKey(t *testing.T) {
 	}
 }
 
-// A session with no agent to take a message, such as one switching modes,
-// refuses it before any write. The same keyless text sent again is then a
-// new message, not the stored refusal.
-func TestKeylessMessageAnUnavailableSessionRefusedIsSentAgain(t *testing.T) {
-	f := newFake(t)
-	f.answers[protocol.MethodServerInfo] = returns(protocol.ServerInfoResult{DashboardURL: "https://aether.example", Member: protocol.Member{ID: "mem-switch"}})
-	f.answers[protocol.MethodRunInject] = returns(protocol.RunRoomPostResult{Message: protocol.RoomMessage{State: protocol.RoomMessageNotSent, Kind: protocol.RoomMessageSteerRequest,
-		Failure: &protocol.RoomMessageFailure{Code: "session_unavailable", Message: "the session is switching"}}})
-	cs := connectorSession(t, f, ScopeWrite)
-	text, _, failed := try(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "after the switch"})
-	refused := f.acted().params
-	if !failed || !strings.Contains(text, "was not sent (session_unavailable") || !strings.Contains(text, "send it again") {
-		t.Fatalf("a keyless message to a switching session = %q (failed %v)", text, failed)
-	}
-	f.calls = nil
-	f.answers[protocol.MethodRunInject] = returns(protocol.RunRoomPostResult{Message: protocol.RoomMessage{State: protocol.RoomMessageSent, Kind: protocol.RoomMessageSteerRequest}})
-	if text, _, failed := try(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "after the switch"}); failed || f.acted().params == refused {
-		t.Fatalf("the same text after the switch = %q (failed %v) under the refused key, want a new send", text, failed)
-	}
-}
-
 // A message handed over while the agent's turn runs is sent, and the send
 // says, as the read does, that the agent is not recorded to have taken it.
 func TestMessageQueuedForTheAgentSaysSo(t *testing.T) {
@@ -221,5 +191,20 @@ func TestMessageQueuedForTheAgentSaysSo(t *testing.T) {
 	text, out := run(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "hi", "idempotency_key": "k-held"})
 	if out["state"] != "sent" || out["agent_delivery"] != "queued" || !strings.Contains(text, "has not recorded taking it") {
 		t.Fatalf("a message the agent holds behind its turn = %q %v", text, out)
+	}
+}
+
+// A repeat of a message still waiting for approval, or denied, is not told
+// to send the text again under a new key: both could then be delivered.
+func TestRepeatOfAQueuedMessageIsNotOfferedANewKey(t *testing.T) {
+	f := newFake(t)
+	f.answers[protocol.MethodServerInfo] = returns(protocol.ServerInfoResult{DashboardURL: "https://aether.example", Member: protocol.Member{ID: "mem-queued"}})
+	due := "2026-11-29T10:00:45Z"
+	f.answers[protocol.MethodRunInject] = returns(protocol.RunRoomPostResult{Message: protocol.RoomMessage{State: protocol.RoomMessageQueued, Kind: protocol.RoomMessageSteerRequest, DeliverAfter: &due}})
+	cs := connectorSession(t, f, ScopeWrite)
+	run(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "please rebase"})
+	text, out := run(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "please rebase"})
+	if out["duplicate"] != true || out["write"] != writePending || strings.Contains(text, "Pass a new idempotency_key") || !strings.Contains(text, "ask the user before sending the same text again") {
+		t.Fatalf("a repeat of a queued message = %q %v, want no offer of a new key", text, out)
 	}
 }

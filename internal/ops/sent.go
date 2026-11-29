@@ -24,14 +24,16 @@ const writeUnknown = "unknown"
 const writeFailed = "failed"
 
 // neverReached reports whether a not_sent message's failure is one the
-// server records for a message it did not hand to the agent. The others
-// are recorded after the handover and do not prove the agent never had it.
+// server records only before anything is written to the agent. The others
+// do not prove the agent never had the message: agent_refused and
+// agent_disconnected follow a handover, and session_unavailable is also
+// stored when the agent's connection closes during the write.
 func neverReached(f *protocol.RoomMessageFailure) bool {
 	if f == nil {
 		return false
 	}
 	switch f.Code {
-	case "session_unavailable", "session_protected", "unsupported_image", "steer_denied", "access_revoked", "control_changed", "prompt_not_sent":
+	case "session_protected", "unsupported_image", "steer_denied", "access_revoked", "control_changed", "prompt_not_sent":
 		return true
 	}
 	return false
@@ -137,7 +139,7 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 			summary += " The server did not deliver it; the reason is under untrusted.failure. Sending it again takes a new idempotency_key."
 			break
 		}
-		summary += " The server stored it as not sent, for a reason (under untrusted.failure) that does not prove the agent never received it: it can be recorded after the message was handed over. " +
+		summary += " The server stored it as not sent, for a reason (under untrusted.failure) that does not prove the agent never received it: it can be recorded after the message was handed over or while it was. " +
 			"Sending it again, which takes a new idempotency_key, could deliver it twice: tell the user, and send it again only on their word."
 	case protocol.RoomMessageUncertain:
 		if took {
