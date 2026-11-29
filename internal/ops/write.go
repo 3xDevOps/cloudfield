@@ -104,7 +104,7 @@ var writeOps = []Op{
 		protocol.MethodRunGet, protocol.MethodRunLaunch, protocol.MethodTemplateLaunch),
 	opOf("aether_message_session", "Message session", ScopeWrite, false, nextRuns,
 		"Use this when the user wants to tell a session's agent something, which cannot be taken back; it waits up to 45s if another member controls the session."+
-			idempotencyRule+"aether_get_session with it reads the message's state later. Without one, a repeat within 60s of a message not refused is sent once.", messageRun).hints(true, true).
+			idempotencyRule+"aether_get_session with it reads the message's state later, as for state accepted, a delivery still running. Without one, a repeat within 60s of a message not refused is sent once.", messageRun).hints(true, true).
 		offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodRunInject),
 	opOf("aether_answer", "Answer question", ScopeWrite, true, nextAttention,
 		"Use this when an aether_needs_attention item's answer_with is aether_answer: option_id (and values) for an agent's question, else answer.", answer).hints(true, true).
@@ -550,11 +550,45 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 	if params.IdempotencyKey == "" {
 		params.IdempotencyKey, dup, done = messageKey(info.Member.ID, params, time.Now())
 	}
+	// A refusal lets a keyless repeat through as a new message.
+	ended := func(res protocol.RunRoomPostResult, err error) {
+		refused := err == nil && res.Message.State == protocol.RoomMessageNotSent
+		done(err == nil && !refused, refused)
+	}
 	var res protocol.RunRoomPostResult
-	err = c.act(ctx, protocol.MethodRunInject, params, &res)
+	if c.surface.budget() == 0 {
+		err = c.act(ctx, protocol.MethodRunInject, params, &res)
+		ended(res, err)
+	} else {
+		// A call the tool has already answered for must not start a
+		// delivery its caller no longer expects.
+		if gone := ctx.Err(); gone != nil {
+			done(false, false)
+			return "", nil, retryable(gone, params.IdempotencyKey)
+		}
+		d, started := deliver(ctx, c.act, deliveryID(info.Member.ID, in.RunID, params.IdempotencyKey), params, ended)
+		if !started {
+			// The keyless key stays in use until the delivery it joined ends,
+			// and then follows that delivery's outcome.
+			go func() {
+				<-d.done
+				ended(d.res, d.err)
+			}()
+		}
+		wait := time.NewTimer(messageWait)
+		defer wait.Stop()
+		select {
+		case <-d.done:
+			res, err = d.res, d.err
+		case <-ctx.Done():
+			summary, out := acceptedMessage(l, in.RunID, params.IdempotencyKey)
+			return summary, out, nil
+		case <-wait.C:
+			summary, out := acceptedMessage(l, in.RunID, params.IdempotencyKey)
+			return summary, out, nil
+		}
+	}
 	m := res.Message
-	refused := err == nil && m.State == protocol.RoomMessageNotSent
-	done(err == nil && !refused, refused)
 	if err != nil {
 		return "", nil, retryable(err, params.IdempotencyKey)
 	}
@@ -564,9 +598,12 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 	}
 	if m.State == protocol.RoomMessageNotSent {
 		code, next := "no reason recorded", "aether_get_session shows the session's state; "
-		if f := m.Failure; f != nil {
-			code = f.Code
+		if m.Failure != nil {
+			// The result is shared with the calls that joined this delivery.
+			f := *m.Failure
 			f.Message = clip(f.Message, 1024)
+			m.Failure = &f
+			code = f.Code
 			switch f.Code {
 			case "session_protected":
 				next = "unprotect it with aether_session_lifecycle; "
@@ -620,6 +657,14 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 		summary = fmt.Sprintf("You sent this message to session %s within the last 60s; returning it (%s) instead of sending it again. aether_get_session with run_id and this result's idempotency_key says what became of it; ask the user before sending the same text again.", in.RunID, m.State)
 	}
 	return summary, out, nil
+}
+
+// acceptedMessage answers a message whose delivery the tool no longer waits
+// for: it goes on, at most once, and the read by key says what became of it.
+func acceptedMessage(l links, runID, key string) (string, any) {
+	next := "aether_get_session with run_id and idempotency_key"
+	return fmt.Sprintf("Message to session %s is accepted and still being delivered; the session may be waking. It is delivered at most once. %s %s says what became of it; do not send it again.", runID, next, key),
+		map[string]any{"run_id": runID, "state": "accepted", "write": writePending, "idempotency_key": key, "url": l.run(runID), "next": next}
 }
 
 func pendingItem(ctx context.Context, read Call, runID, id string) (protocol.AttentionItem, error) {

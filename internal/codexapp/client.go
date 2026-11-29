@@ -14,6 +14,7 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
@@ -195,7 +196,7 @@ func (c *Client) send(ctx context.Context, text string, steer bool) error {
 	}
 	turn, _ := c.runningTurn(ctx, thread)
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
 	if turn != "" && !steer {
 		return errors.New("codex app-server: a turn is running")
