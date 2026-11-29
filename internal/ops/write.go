@@ -88,7 +88,7 @@ type decideInput struct {
 	Decision string `json:"decision"`
 	Action   string `json:"action,omitempty" jsonschema:"the item's untrusted.text, word for word"`
 	Digest   string `json:"digest,omitempty" jsonschema:"for a long item, instead of action: from aether_read_request"`
-	Always   bool   `json:"always,omitempty" jsonschema:"with allow: also allow this session's later permission requests without asking"`
+	Always   bool   `json:"always,omitempty" jsonschema:"with allow: also allow later requests to use a tool, in this session and every subsession under it, without asking"`
 }
 
 type stopInput struct {
@@ -356,6 +356,8 @@ func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self 
 			slices.Equal(in.FallbackAccountMemberIDs, r.FallbackAccountMemberIDs) && in.NoFallback == r.NoFallback && in.Children == r.Children && linked == r.LinearIssueURL &&
 			cmp.Or(in.Permission, string(domain.PermissionDefault)) == cmp.Or(r.Permission, string(domain.PermissionDefault)) &&
 			sameRepos(in.ExtraWorkspaceIDs, extras) && !domain.RunStatus(r.Status).Final() && recent(r.CreatedAt, now) &&
+			// A subsession follows the session above it, which a launch from here never does.
+			r.ParentRunID == "" &&
 			// One whose own choice shows was launched with it, which this launch does not ask for;
 			// an Enhanced session's record shows no choice until it runs, so one not yet running may hide one.
 			(r.AutoAllow == nil || r.AutoAllow.From != domain.AutoAllowSession) && r.AutoAllowOff != domain.AutoAllowSession &&
@@ -998,12 +1000,16 @@ func decideApproval(ctx context.Context, c calls, in decideInput) (string, any, 
 		}
 		if res.Status == protocol.RunInputRespondAlreadyAnswered {
 			// Someone else's answer won, and it may have been the other one.
-			return fmt.Sprintf("Session %s's request was already answered; this decision changed nothing.", in.RunID),
+			said := fmt.Sprintf("Session %s's request was already answered; this decision changed nothing.", in.RunID)
+			if in.Always {
+				said += " Whether Always allow is on is in the session's Details in the dashboard: this call did not turn it on, an earlier one may have."
+			}
+			return said,
 				map[string]any{"run_id": in.RunID, "status": res.Status, "url": l.run(in.RunID)}, nil
 		}
 		said := fmt.Sprintf("%s the request once on session %s: %s.", verb, in.RunID, res.Status)
 		if in.Always && res.Status == protocol.RunInputRespondAnswered {
-			said += " Cloudfield now allows this session's later requests to use a tool without asking, and those of its subsessions that have no choice of their own; sudo requests, plan approvals and questions still ask. The user turns that off in the session's Details in the dashboard, or with aether session set " + in.RunID + " --permission-prompts ask."
+			said += " Cloudfield now allows later requests to use a tool without asking in this session and every subsession under it, replacing a subsession's own choice; sudo requests, plan approvals and questions still ask. The user turns that off in the session's Details in the dashboard, or with aether session set " + in.RunID + " --permission-prompts ask."
 		}
 		return said, map[string]any{"run_id": in.RunID, "option": want, "status": res.Status, "always": params.Always != "" && res.Status == protocol.RunInputRespondAnswered,
 			"url": l.run(in.RunID), "untrusted": map[string]any{"action": clip(it.Request.Title, maxText)}}, nil

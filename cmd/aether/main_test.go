@@ -207,6 +207,7 @@ func TestAbsolutePath(t *testing.T) {
 }
 
 func TestSteerUsage(t *testing.T) {
+	unlinked(t)
 	cases := []struct {
 		args []string
 		want string
@@ -222,6 +223,8 @@ func TestSteerUsage(t *testing.T) {
 		{[]string{"interrupt"}, "usage: cloudfield interrupt <session-id>"},
 		{[]string{"session", "set", "run-1"}, "usage: cloudfield session set <session-id> [--model <model>] [--effort <level>] [--permission-prompts allow|ask|follow]\n   (give at least one)"},
 		{[]string{"session", "set", "run-1", "--model", "opus", "high"}, "usage: cloudfield session set <session-id> [--model <model>] [--effort <level>]"},
+		{[]string{"session", "set", "run-1", "--model", "opus", "--permission-prompts="}, "--permission-prompts must be allow, ask or follow\nusage: cloudfield session set"},
+		{[]string{"session", "set", "run-1", "--permission-prompts="}, "--permission-prompts must be allow, ask or follow\nusage: cloudfield session set"},
 		{[]string{"message"}, "usage: cloudfield message [--steer] [--attach <path>]... <session-id> <message...>|-"},
 		{[]string{"message", "--steer", "run-1"}, "usage: cloudfield message [--steer] [--attach <path>]... <session-id> <message...>|-"},
 		{[]string{"close"}, "usage: cloudfield close <session-id> --outcome merged|abandoned"},

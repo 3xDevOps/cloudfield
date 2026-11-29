@@ -125,7 +125,7 @@ func needLines(it protocol.AttentionItem) []string {
 						add("the request has line breaks or control characters shown here as spaces; read it in the Cloudfield dashboard before allowing with --always")
 						continue
 					}
-					add("aether answer %s %s %s --always    # %s, and every later permission request of this session", run, quoted, shellquote.Quote(printable(o.ID)), printable(o.Label))
+					add("aether answer %s %s %s --always    # %s, and every later request to use a tool in this session and every subsession under it", run, quoted, shellquote.Quote(printable(o.ID)), printable(o.Label))
 				}
 			}
 			if len(it.Request.Schema) > 0 {
@@ -267,12 +267,12 @@ func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply s
 		}
 		// The answer is an option's id: one that two options share could be taken for the other.
 		if n := len(slices.DeleteFunc(slices.Clone(it.Request.Options), func(o protocol.AttentionOption) bool { return o.ID != picked.ID })); n != 1 {
-			return fmt.Errorf("session %s's %s %s has %d options with the id %s, so no answer can tell them apart; interrupt the turn and have the agent ask again", r.ID, it.Kind, id, n, picked.ID)
+			return fmt.Errorf("session %s's %s %s has %d options with the id %s, so no answer can tell them apart; interrupt the turn and have the agent ask again", r.ID, it.Kind, id, n, printable(picked.ID))
 		}
 		params := protocol.RunInputRespondParams{RunID: r.ID, RequestID: id, OptionID: picked.ID, Values: values}
 		if always {
 			if picked.Kind != "allow_once" {
-				return fmt.Errorf("--always goes with the allow once option; %s is %s", picked.ID, printable(picked.Label))
+				return fmt.Errorf("--always goes with the allow once option; %s is %s", printable(picked.ID), printable(picked.Label))
 			}
 			if err = needAutoAllow(c, "--always"); err != nil {
 				return err
@@ -296,7 +296,7 @@ func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply s
 		if _, err = fmt.Fprintf(w, "session %s %s %s: answered %s (%s)\n", r.ID, it.Kind, id, picked.ID, printable(picked.Label)); err != nil || !always {
 			return err
 		}
-		_, err = fmt.Fprintf(w, "Cloudfield now allows this session's requests to use a tool for you, and those of its subsessions that have no choice of their own; sudo requests, plan approvals and questions still ask. aether session set %s --permission-prompts ask turns it off\n", r.ID)
+		_, err = fmt.Fprintf(w, "Cloudfield now allows requests to use a tool for you in this session and every subsession under it, replacing a subsession's own choice; sudo requests, plan approvals and questions still ask. aether session set %s --permission-prompts ask turns it off\n", r.ID)
 		return err
 	}
 	return fmt.Errorf("session %s's %s is not answered with aether answer:\n%s", r.ID, it.Kind, strings.Join(needLines(*it), "\n"))

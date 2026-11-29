@@ -1086,7 +1086,7 @@ func TestConnectorAnswerAndDecide(t *testing.T) {
 	acted("aether_decide_approval", map[string]any{"run_id": "run-8", "answer_id": "req-8", "decision": "allow", "digest": digest, "always": true},
 		protocol.MethodRunInputRespond, `{"run_id":"run-8","request_id":"req-8","option_id":"once","always":"session"}`)
 	if text, out := run(t, cs, "aether_decide_approval", map[string]any{"run_id": "run-4", "answer_id": "req-4", "decision": "allow", "action": "Run rm -rf build", "always": true}); out["always"] != true ||
-		!strings.Contains(text, " Cloudfield now allows this session's later requests to use a tool without asking, and those of its subsessions that have no choice of their own; sudo requests, plan approvals and questions still ask.") ||
+		!strings.Contains(text, " Cloudfield now allows later requests to use a tool without asking in this session and every subsession under it, replacing a subsession's own choice; sudo requests, plan approvals and questions still ask.") ||
 		!strings.Contains(text, "or with aether session set run-4 --permission-prompts ask.") {
 		t.Fatalf("a decision with always = %q %v", text, out)
 	}
@@ -1107,6 +1107,10 @@ func TestConnectorAnswerAndDecide(t *testing.T) {
 	if text, out := run(t, cs, "aether_decide_approval", map[string]any{"run_id": "run-4", "answer_id": "req-4", "decision": "allow", "action": "Run rm -rf build"}); text !=
 		"Session run-4's request was already answered; this decision changed nothing." || out["option"] != nil {
 		t.Fatalf("a decision that lost to another answer = %q %v", text, out)
+	}
+	if text, _ := run(t, cs, "aether_decide_approval", map[string]any{"run_id": "run-4", "answer_id": "req-4", "decision": "allow", "action": "Run rm -rf build", "always": true}); text !=
+		"Session run-4's request was already answered; this decision changed nothing. Whether Always allow is on is in the session's Details in the dashboard: this call did not turn it on, an earlier one may have." {
+		t.Fatalf("a decision with always that lost to another answer = %q", text)
 	}
 
 	f.errs[protocol.MethodRunInputRespond] = &protocol.Error{Code: protocol.CodeConflict, Message: "Bo controls this session", Data: json.RawMessage(`{"reason":"control_held"}`)}

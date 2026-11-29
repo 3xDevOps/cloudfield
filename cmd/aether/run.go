@@ -110,7 +110,7 @@ func runRun(args []string) error {
 		task = fs.Arg(0)
 	}
 	if *template != "" {
-		if task != "" || *agent != "" || *model != "" || *effort != "" || *permission != "" || *prompts != "" || *account != "" || *login != "" || *cachedBase != "" || *fallbackOrder != "" || *noFallback || len(repos) > 0 || *idempotencyKey != "" || *children != "" || *linearIssue != "" {
+		if task != "" || fs.NArg() > 0 || *agent != "" || *model != "" || *effort != "" || *permission != "" || promptsGiven || *account != "" || *login != "" || *cachedBase != "" || *fallbackOrder != "" || *noFallback || len(repos) > 0 || *idempotencyKey != "" || *children != "" || *linearIssue != "" {
 			return fmt.Errorf("--template launches a saved definition: drop the task prompt, --agent, --model, --effort, --permission, --permission-prompts, --account, --login, --cached-base, --fallback, --no-fallback, --repo, --children, --linear-issue, and --idempotency-key")
 		}
 		return launchTemplate(*workspace, *template, params)

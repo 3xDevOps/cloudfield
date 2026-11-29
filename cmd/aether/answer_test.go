@@ -144,7 +144,7 @@ func TestAnswerWithAlwaysTurnsAlwaysAllowOnForTheSession(t *testing.T) {
 	tool := permissionItem()
 	tool.Request.ToolKind = "execute"
 	c, _ = answerControl(t, []protocol.AttentionItem{tool}, respond)
-	if lines := strings.Join(needLines(tool), "\n"); !strings.Contains(lines, "aether answer r1 req-1 allow-1 --always") {
+	if lines := strings.Join(needLines(tool), "\n"); !strings.Contains(lines, "aether answer r1 req-1 allow-1 --always    # Allow once, and every later request to use a tool in this session and every subsession under it") {
 		t.Fatalf("a tool request's lines do not offer --always: %s", lines)
 	}
 	multiline := permissionItem()
@@ -160,6 +160,13 @@ func TestAnswerWithAlwaysTurnsAlwaysAllowOnForTheSession(t *testing.T) {
 	if err := answer(c, &out, nil, "r1", "req-1", "reject-1", nil, true); err == nil || !strings.Contains(err.Error(), "--always goes with the allow once option") {
 		t.Fatalf("--always with a reject = %v", err)
 	}
+	bell := permissionItem()
+	bell.Request.ToolKind = "execute"
+	bell.Request.Options[2].ID = "reject\a1"
+	bc, _ := answerControl(t, []protocol.AttentionItem{bell}, respond)
+	if err := answer(bc, &out, nil, "r1", "req-1", "reject\a1", nil, true); err == nil || !strings.Contains(err.Error(), "--always goes with the allow once option; reject 1 is Reject") {
+		t.Fatalf("--always with a reject whose id has a control character = %q", err)
+	}
 	if err := answer(c, &out, nil, "r1", "sudo-abc", domain.SudoAllow, nil, true); err == nil || !strings.Contains(err.Error(), "sudo request, which is asked every time") {
 		t.Fatalf("--always with a sudo request = %v", err)
 	}
@@ -172,7 +179,7 @@ func TestAnswerWithAlwaysTurnsAlwaysAllowOnForTheSession(t *testing.T) {
 	if got, want := string(respond.params()), `{"run_id":"r1","request_id":"req-1","option_id":"allow-1","always":"session"}`; got != want {
 		t.Fatalf("run.input.respond params = %s, want %s", got, want)
 	}
-	if got := out.String(); !strings.Contains(got, "answered allow-1") || !strings.Contains(got, "Cloudfield now allows this session's requests to use a tool for you, and those of its subsessions that have no choice of their own; sudo requests, plan approvals and questions still ask. aether session set r1 --permission-prompts ask turns it off") {
+	if got := out.String(); !strings.Contains(got, "answered allow-1") || !strings.Contains(got, "Cloudfield now allows requests to use a tool for you in this session and every subsession under it, replacing a subsession's own choice; sudo requests, plan approvals and questions still ask. aether session set r1 --permission-prompts ask turns it off") {
 		t.Fatalf("answer printed %q", got)
 	}
 }
@@ -217,6 +224,11 @@ func TestAnswerRefusesASharedOptionIDAndNamesAnOlderServer(t *testing.T) {
 	c, _ := answerControl(t, []protocol.AttentionItem{shared}, respond)
 	if err := answer(c, &bytes.Buffer{}, nil, "r1", "req-1", "same", nil, false); err == nil || !strings.Contains(err.Error(), "has 2 options with the id same, so no answer can tell them apart") || strings.Contains(err.Error(), "dashboard") {
 		t.Fatalf("an answer by an id two options share = %v", err)
+	}
+	shared.Request.Options[0].ID, shared.Request.Options[1].ID = "sa\ame", "sa\ame"
+	c, _ = answerControl(t, []protocol.AttentionItem{shared}, respond)
+	if err := answer(c, &bytes.Buffer{}, nil, "r1", "req-1", "sa\ame", nil, false); err == nil || !strings.Contains(err.Error(), "options with the id sa me, so") {
+		t.Fatalf("an answer by a control-character id two options share = %q", err)
 	}
 	if respond.params() != nil {
 		t.Fatalf("an ambiguous answer reached run.input.respond: %s", respond.params())

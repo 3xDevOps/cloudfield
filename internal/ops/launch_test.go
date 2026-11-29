@@ -354,23 +354,27 @@ func TestKeylessLaunchInFlightTreatsOmittedTierAsDefault(t *testing.T) {
 
 // On a server with Always allow, an Enhanced session's record shows its own
 // choice only once it runs, so a keyless launch that does not choose is not
-// taken for one still starting.
+// taken for one still starting. Nor is it taken for a subsession, which
+// follows the session above it.
 func TestKeylessLaunchSkipsAnEnhancedSessionNotYetRunning(t *testing.T) {
 	always := protocol.ServerInfoResult{DashboardURL: "https://aether.example", Features: []string{protocol.FeatureAutoAllow}}
 	for name, c := range map[string]struct {
 		status    string
 		enhanced  bool
 		info      protocol.ServerInfoResult
+		parent    string
 		duplicate bool
 	}{
-		"enhanced queued":                    {"queued", true, always, false},
-		"enhanced provisioning":              {"provisioning", true, always, false},
-		"enhanced running":                   {"running", true, always, true},
-		"terminal queued":                    {"queued", false, always, true},
-		"enhanced queued on an older server": {"queued", true, protocol.ServerInfoResult{DashboardURL: "https://aether.example"}, true},
+		"enhanced queued":                    {"queued", true, always, "", false},
+		"enhanced provisioning":              {"provisioning", true, always, "", false},
+		"enhanced running":                   {"running", true, always, "", true},
+		"enhanced running subsession":        {"running", true, always, "run-0", false},
+		"terminal queued":                    {"queued", false, always, "", true},
+		"terminal queued subsession":         {"queued", false, always, "run-0", false},
+		"enhanced queued on an older server": {"queued", true, protocol.ServerInfoResult{DashboardURL: "https://aether.example"}, "", true},
 	} {
 		recentRun := testRun
-		recentRun.CreatedAt, recentRun.Status = time.Now().UTC().Format(time.RFC3339), c.status
+		recentRun.CreatedAt, recentRun.Status, recentRun.ParentRunID = time.Now().UTC().Format(time.RFC3339), c.status, c.parent
 		if !c.enhanced {
 			recentRun.ACP, recentRun.Mode = false, "tui"
 		}

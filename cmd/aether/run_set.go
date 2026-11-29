@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -17,15 +18,17 @@ func runSet(args []string) error {
 	fs := newFlagSet("session set")
 	model := fs.String("model", "", "model to change to, one the session's agent offers")
 	effort := fs.String("effort", "", "effort or thinking level to change to, one the session's agent offers")
-	prompts := fs.String("permission-prompts", "", "allow: Cloudfield answers the agent's own permission requests in this session and its subsessions without you; ask: they wait for a person; follow: drop the session's own choice so it follows its parent session or your setting")
+	prompts := fs.String("permission-prompts", "", "allow: Cloudfield answers the agent's own permission requests in this session and every subsession under it without you, replacing a subsession's own choice; ask: they wait for a person; follow: drop the session's own choice so it follows its parent session or your setting")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
-	if (*model == "" && *effort == "" && *prompts == "") || fs.NArg() != 0 {
+	promptsGiven := false
+	fs.Visit(func(f *flag.Flag) { promptsGiven = promptsGiven || f.Name == "permission-prompts" })
+	if (*model == "" && *effort == "" && !promptsGiven) || fs.NArg() != 0 {
 		return errors.New(runSetUsage)
 	}
 	state, ok := promptStates[*prompts]
-	if *prompts != "" && !ok {
+	if promptsGiven && !ok {
 		return errors.New("--permission-prompts must be allow, ask or follow\n" + runSetUsage)
 	}
 	return withControl(func(c *protocol.Client) error {
