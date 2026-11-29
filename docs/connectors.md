@@ -389,7 +389,7 @@ The connector has these tools and no others:
 | `aether_list_workspaces` | Workspaces, and agents (installed, signed in, Enhanced) | `read` |
 | `aether_launch_options` | What you can launch and on which account: workspaces, your accounts with their usage, each account's agents and modes, fallback, a workspace's templates, and an agent's models when asked for ([Launch options](#launch-options)) | `read` |
 | `aether_list_sessions`, `aether_get_session` | Your sessions (or everyone's with `mine: false`) with their last report, filtered by workspace, activity, what needs you, or words in the title, task, workspace name or branch; one session with what it waits on, its `wait_conditions`, its latest report and its pull request; `evidence: true` adds [progress evidence](#progress-evidence) | `read` |
-| `aether_session_history` | A page of a session's conversation (Enhanced) or terminal, with the session's newest reports, the same on every page; `limit` (default 20, at most 50) caps the page and the reports | `read` |
+| `aether_session_history` | A page of a session's conversation (Enhanced) or terminal, with the session's newest reports, the same on every page; `limit` (default 20, at most 50) caps the page and the reports. `view: "reports"` returns only its reports, each whole; `view: "messages"` only its agent's own messages, each whole, with `tools: true` adding one line per tool call | `read` |
 | `aether_needs_attention` | What needs you, the dashboard's **Needs you** list, each item naming the tool that answers it | `read` |
 | `aether_activity_summary` | What your sessions did today, yesterday or this week, in your time zone | `read` |
 | `aether_session_changes`, `aether_pr_status` | A session's commits, conflicts, changed files and optionally its diff, for its primary or an extra repo, paged; its pull request's checks, reviews, comments, merge state and head commit | `read` |
@@ -463,6 +463,30 @@ multi-repo
 session's extra repos, which `repo` selects. Tools that take a `run_id` also accept the `run:` ids `search` returns. When the
 server no longer keeps the start of a session's conversation or terminal,
 `aether_session_history` returns `truncated_before: true` and a `note` saying so.
+
+Without `view`, `aether_session_history` returns a session's stored items as
+they are: an Enhanced session's messages arrive as the fragments they were
+streamed in, between tool calls whose records are cut at 2000 characters each,
+and reports are cut at 600. To read what a session said, ask for a view:
+
+- `view: "reports"` returns the session's reports, newest first, each with its
+  whole summary. A page holds up to `limit` reports and 24000 characters, and
+  `next_before` continues with older ones.
+- `view: "messages"` returns the messages of the session's own agent, oldest
+  first, each put together from its fragments. Thoughts, subagents' messages
+  and the user's prompts are left out, and so are tool calls unless `tools` is
+  true, which adds each as one line: its title, status and exit code. A page
+  holds the newest `limit` messages up to 24000 characters and ends at a
+  message boundary; `next_before` continues with older ones. One call reads at
+  most 2000 stored items, so a page can come back with no message and a
+  `next_before`. A terminal (Standard) session stores no messages and is
+  refused.
+
+A text returned short carries a `cut` beside it. On a report it names the
+reports view. On a stored item or a message it is `{chars, of, more}`: pass
+`more` back, with the same `run_id`, for the next 24000 characters, until an
+answer has no `cut`. A message longer than a page is the one case where the
+messages view cuts.
 
 A launch, message or answer takes an optional `idempotency_key`; a
 retry with the same key returns the first result. A write's result has
