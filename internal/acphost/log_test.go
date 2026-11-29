@@ -300,7 +300,7 @@ func TestLastMessageIsTheMainAgentsLastMessageOfTheNewestTurn(t *testing.T) {
 	}
 }
 
-func TestTurnStopIsTheNewestTurnOfThatNumber(t *testing.T) {
+func TestTurnStopIsOfThisOpeningOfTheSession(t *testing.T) {
 	l, err := OpenLog(filepath.Join(t.TempDir(), "run.items.jsonl"))
 	if err != nil {
 		t.Fatal(err)
@@ -310,19 +310,25 @@ func TestTurnStopIsTheNewestTurnOfThatNumber(t *testing.T) {
 		{Kind: KindTurnStart, Turn: 1},
 		{Kind: KindTurnEnd, Turn: 1, StopReason: "end_turn"},
 		{Kind: KindNotice, Notice: &Notice{Title: "Switched from Standard"}},
-		{Kind: KindTurnStart, Turn: 1},
 	} {
 		if err := l.Append(&it); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if reason, ok := TurnStop(l, 1); ok {
+	opened := l.LastSeq()
+	if reason, ok := turnStop(l, opened, 1); ok {
+		t.Fatalf("turn 1 of the second opening, whose start could not be appended, stopped with %q", reason)
+	}
+	if err := l.Append(&Item{Kind: KindTurnStart, Turn: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if reason, ok := turnStop(l, opened, 1); ok {
 		t.Fatalf("turn 1 of the second opening, still running, stopped with %q", reason)
 	}
 	if err := l.Append(&Item{Kind: KindTurnEnd, Turn: 1, StopReason: "cancelled"}); err != nil {
 		t.Fatal(err)
 	}
-	if reason, ok := TurnStop(l, 1); !ok || reason != "cancelled" {
+	if reason, ok := turnStop(l, opened, 1); !ok || reason != "cancelled" {
 		t.Fatalf("turn 1 stopped with %q, %t, want cancelled", reason, ok)
 	}
 }

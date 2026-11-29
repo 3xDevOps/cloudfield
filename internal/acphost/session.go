@@ -78,8 +78,8 @@ type Config struct {
 	// OnSpend reports the agent's running cost at each turn's end, and at
 	// once for a report with no turn open or a new session.
 	OnSpend func(Spend)
-	// OnCleared reports a prompt that made the agent start a new
-	// conversation under the same session ID.
+	// OnCleared reports a prompt that asks the agent to start a new
+	// conversation under the same session ID, once it is sent.
 	OnCleared func()
 	// Cost is the running cost of session SessionID that the run was last
 	// charged up to. A restored total below it counts from zero.
@@ -225,6 +225,12 @@ type Session struct {
 	message  UserMessage
 	spend    Spend
 	spendDue bool
+	// openSeq is the log's last item when the session opened.
+	openSeq int64
+	// clearSteered says a prompt steered into the running turn started a
+	// new conversation: the agent may apply it only once the turn's running
+	// tool calls return.
+	clearSteered bool
 
 	// autonomous is a turn the agent runs with no prompt from the host;
 	// resulted says the agent reported its result, origin what started it.
@@ -301,7 +307,7 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 	go s.notify.run()
 
 	last, _, openTurn := log.state()
-	s.turn = last.Turn
+	s.turn, s.openSeq = last.Turn, last.Seq
 	adopt := cfg.Adopt
 	if openTurn && adopt == nil {
 		s.mu.Lock()
@@ -467,6 +473,12 @@ func (s *Session) SessionID() string { return s.conn.SessionID() }
 func (s *Session) Info() AgentInfo { return s.conn.Info() }
 
 func (s *Session) Log() *Log { return s.log }
+
+// TurnStop is the stop reason the prompt turn numbered turn of this opening
+// of the session ended with; see turnStop.
+func (s *Session) TurnStop(turn int64) (reason string, ok bool) {
+	return turnStop(s.log, s.openSeq, turn)
+}
 
 // Done is closed once the agent connection ended, everything the agent sent
 // and the interruption (if any) are recorded, and every callback has run.

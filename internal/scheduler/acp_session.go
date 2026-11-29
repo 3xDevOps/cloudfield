@@ -579,7 +579,7 @@ func (s *Scheduler) AgentTurnStop(run domain.RunID, opened time.Time, turn int64
 	if sess == nil || !sess.State().OpenedAt.Equal(opened) {
 		return "", false
 	}
-	return acphost.TurnStop(sess.Log(), turn)
+	return sess.TurnStop(turn)
 }
 
 // AgentConversation is the agent's own session ID run last recorded, which

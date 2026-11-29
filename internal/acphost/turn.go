@@ -116,6 +116,10 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 			s.acceptedLocked()
 		}
 		s.userMessageLocked(blocks)
+		if s.resets(blocks) {
+			s.clearedLocked()
+			s.clearSteered = true
+		}
 		if delivered != nil {
 			s.callback(func() { delivered(false, nil) })
 		}
@@ -226,6 +230,9 @@ func (s *Session) startTurnLocked(blocks []acp.ContentBlock, delivered func(erro
 	s.emitLocked(Item{Kind: KindTurnStart})
 	s.relogTasksLocked()
 	s.userMessageLocked(blocks)
+	if s.resets(blocks) {
+		s.clearedLocked()
+	}
 	s.stateLocked(TurnState{Working: true, Reason: "prompt"})
 	if s.cfg.TitleLookup > 0 && s.proj.title == "" && s.conn.Info().List {
 		time.AfterFunc(s.cfg.TitleLookup, s.lookupTitle)
@@ -392,14 +399,13 @@ func (s *Session) runTurn(blocks []acp.ContentBlock, ack *turnAck, sent func()) 
 	}
 	s.spend.InputTokens += spent.InputTokens
 	s.spend.OutputTokens += spent.OutputTokens
-	if err == nil && s.cfg.ClaudeCode && len(blocks) > 0 && blocks[0].Text != nil {
-		if words := strings.Fields(blocks[0].Text.Text); len(words) > 0 && slices.Contains(claudeCostResets, words[0]) {
-			s.reportSpendLocked()
-			s.spend, s.spendDue = Spend{FromZero: true}, true
-			if s.cfg.OnCleared != nil {
-				s.callback(s.cfg.OnCleared)
-			}
-		}
+	if err == nil && s.resets(blocks) {
+		s.reportSpendLocked()
+		s.spend, s.spendDue = Spend{FromZero: true}, true
+	}
+	if s.clearSteered {
+		s.clearSteered = false
+		s.clearedLocked()
 	}
 	s.emitLocked(Item{Kind: KindTurnEnd, StopReason: reason})
 	s.turnActive = false

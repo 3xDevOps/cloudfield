@@ -1,9 +1,11 @@
 package coord
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -61,6 +63,10 @@ func (w *fakeWaker) AgentTurnStop(_ domain.RunID, opened time.Time, turn int64) 
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	reason, ok := w.stops[turn]
+	if ok && reason == "" {
+		// As the host logs an autonomous turn's guessed end.
+		return "end_turn", false
+	}
 	return reason, ok && opened.Equal(w.opened)
 }
 
@@ -87,9 +93,7 @@ func (w *fakeWaker) stopTurn(reason string) {
 		w.stops = map[int64]string{}
 	}
 	w.inFlight = false
-	if reason != "" {
-		w.stops[w.turn] = reason
-	}
+	w.stops[w.turn] = reason
 }
 
 // reopen opens the agent session again, in conversation.
@@ -328,6 +332,72 @@ func TestAReadOverTheSocketInATurnThatEndedNormallyDoesNotWake(t *testing.T) {
 	h.svc.wakeEnhanced(b)
 	if n := waker.count(); n != 0 {
 		t.Fatalf("%d wakes for mail the agent read over its socket in a turn that ended normally, want none", n)
+	}
+}
+
+// The response to an earlier read, written after a later read replaced it,
+// does not mark the later read as having reached the agent.
+func TestAnEarlierReadsResponseMarksOnlyItsOwnRead(t *testing.T) {
+	waker := newFakeWaker()
+	waker.opened, waker.conversation = time.Now(), "conversation"
+	h := newHarness(t, 2, func(c *Config) {
+		c.WakeAdmission = allowHookWake
+		c.Waker = waker
+	})
+	a, b := h.run(0), h.run(1)
+	h.peers.pair(a, b, "shared.go")
+	if _, err := h.svc.Send(context.Background(), a, sendParams(b, "first")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.Provision(context.Background(), b, nil); err != nil {
+		t.Fatal(err)
+	}
+	waker.startTurn()
+	recorded := func(other *turnRead) *turnRead {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			h.svc.mu.Lock()
+			read := h.svc.enhancedReads[b]
+			h.svc.mu.Unlock()
+			if read != nil && read != other {
+				return read
+			}
+		}
+		t.Fatal("the read was not recorded")
+		return nil
+	}
+	inbox := []byte(`{"jsonrpc":"2.0","id":1,"method":"` + protocol.MethodCoordInbox + `"}` + "\n")
+	// A pipe has no buffer, so each response's write waits for its reader.
+	server1, client1 := net.Pipe()
+	t.Cleanup(func() { _ = client1.Close() })
+	go h.svc.serve(server1, b)
+	if _, err := client1.Write(inbox); err != nil {
+		t.Fatal(err)
+	}
+	first := recorded(nil)
+	server2, client2 := net.Pipe()
+	go h.svc.serve(server2, b)
+	if _, err := client2.Write(inbox); err != nil {
+		t.Fatal(err)
+	}
+	recorded(first)
+	_ = client2.Close()
+	responses := bufio.NewReader(client1)
+	if _, err := responses.ReadBytes('\n'); err != nil {
+		t.Fatal(err)
+	}
+	// Answered only after the first response's write was handled.
+	if _, err := client1.Write([]byte(`{"jsonrpc":"2.0","id":2,"method":"none"}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := responses.ReadBytes('\n'); err != nil {
+		t.Fatal(err)
+	}
+	waker.stopTurn("end_turn")
+	waker.endTurn(b)
+	h.svc.wakeEnhanced(b)
+	if n := waker.count(); n != 1 {
+		t.Fatalf("%d wakes for mail whose latest read never reached the agent, want 1", n)
 	}
 }
 

@@ -1179,11 +1179,12 @@ func TestACPSubscribeWithoutSessionWaitsForTheNext(t *testing.T) {
 }
 
 // The coordination service asks which turn of the agent a read happened in
-// and how that turn ended.
+// and how that turn ended, and hears of a conversation cleared.
 func TestAgentTurnAndHowItEnded(t *testing.T) {
 	t.Parallel()
 	e, _ := newACPEnv(t)
-	run := e.launchACP(t, "say pong")
+	run := e.launchClaudeACP(t, "say pong")
+	e.opened(t, run.ID)
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	if _, _, _, ok := e.sched.AgentTurn(run.ID); ok {
 		t.Fatal("a turn is in flight after the task's turn ended")
@@ -1214,6 +1215,16 @@ func TestAgentTurnAndHowItEnded(t *testing.T) {
 	if reason, ok := e.sched.AgentTurnStop(run.ID, opened, turn); !ok || reason != "cancelled" {
 		t.Fatalf("the cancelled turn stopped with %q, %t, want cancelled", reason, ok)
 	}
+	coord := &fakeCoordinator{root: t.TempDir()}
+	e.sched.UseCoordination(coord, t.TempDir(), true)
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "/clear"}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the clear told to the coordination service", func() bool {
+		coord.mu.Lock()
+		defer coord.mu.Unlock()
+		return slices.Equal(coord.cleared, []domain.RunID{run.ID})
+	})
 }
 
 func TestEnhancedRunIdleWakesMailAndBusyRefuses(t *testing.T) {
