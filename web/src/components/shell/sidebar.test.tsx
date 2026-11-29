@@ -805,7 +805,7 @@ describe('update notice and footer', () => {
     const pending = { version: 'v1.3.0', requested_by: 'server', requested_at: '2026-11-29T10:00:00Z', by_server: true, rule: 'available' as const }
     useStore.setState({ info: serverInfo, serverUpdate: serverUpdateStatus({ update_available: true, auto_update: 'available', pending }) })
     render(<AppShell />)
-    expect(nav().getByText('Server 1.3.0 update scheduled')).toBeDefined()
+    expect(nav().getByRole('status').textContent).toBe('Server update scheduled· Details')
     expect(nav().queryByText(/in progress/)).toBeNull()
   })
 

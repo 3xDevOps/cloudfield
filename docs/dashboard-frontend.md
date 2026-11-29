@@ -8747,9 +8747,9 @@ that runs a newer release than a client refuses that client
   reads **Check now**.
 - **The notice row.** The sidebar shows one line, linked to the dialog by
   **Update**. In priority order:
-  1. *Server X update scheduled* while an update waits, then *Server
-     update in progress, terminals reconnect briefly* while it downloads
-     and restarts;
+  1. *Server update scheduled*, linked by **Details**, while an update
+     waits, then *Server update in progress, terminals reconnect briefly*
+     while it downloads and restarts;
   2. for super admins, *Server update to X failed* or *The server update
      was rolled back*;
   3. for super admins, *Auto-updates are now off*, linked by **Choose**, on
