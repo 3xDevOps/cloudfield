@@ -24,9 +24,10 @@ func init() {
 	register(command{
 		name:  "server",
 		short: "server administration: update",
-		usage: "cloudfield server update [--status] [--version <tag>] [--when now|idle] [--allow-downgrade] [--cancel] [--yes]",
+		usage: "cloudfield server update [--status] [--version <tag>] [--when now|idle] [--allow-downgrade] [--cancel] [--yes] [--auto off|idle|available]",
 		example: "cloudfield server update --status\n" +
-			"cloudfield server update --when idle --yes",
+			"cloudfield server update --when idle --yes\n" +
+			"cloudfield server update --auto idle",
 		run: runServer,
 	})
 }
@@ -44,9 +45,23 @@ type serverUpdateOptions struct {
 	when           string
 	yes            bool
 	allowDowngrade bool
+	// auto, when set, is the automatic-updates setting to save.
+	auto string
 }
 
-const serverUpdateUsage = "usage: cloudfield server update [--status] [--version <tag>] [--when now|idle] [--allow-downgrade] [--cancel] [--yes]"
+const serverUpdateUsage = "usage: cloudfield server update [--status] [--version <tag>] [--when now|idle] [--allow-downgrade] [--cancel] [--yes] [--auto off|idle|available]"
+
+// autoUpdateMeaning says what each automatic-updates setting does, in the
+// words the dashboard's Settings uses. Nightly cuts a release at most every
+// 4 hours (scripts/nightly-plan.sh), so "available" can restart a nightly
+// server 6 times a day.
+var autoUpdateMeaning = map[string]string{
+	protocol.AutoUpdateOff:  "off: the server never updates itself; it tells its super admins when a release is out",
+	protocol.AutoUpdateIdle: "when idle: the server applies a release once no session is working, no terminal is attached and no ssh connection into a session is open",
+	protocol.AutoUpdateAvailable: "as soon as a release is out: the server applies it whatever is running, waiting only for sessions that are starting. " +
+		"Agents keep working; attached terminals and ssh connections into sessions are cut, a session launched in that moment can fail, " +
+		"and every older app and CLI must update before it connects again. On nightly that can be 6 times a day",
+}
 
 // parseServerUpdate parses the flags of "aether server update". --status
 // and --cancel each stand alone: --status reports state rather than
@@ -61,6 +76,7 @@ func parseServerUpdate(args []string) (serverUpdateOptions, error) {
 	cancel := fs.Bool("cancel", false, "cancel a pending update")
 	yes := fs.Bool("yes", false, "skip the confirmation")
 	allowDowngrade := fs.Bool("allow-downgrade", false, "install a release older than the server's")
+	auto := fs.String("auto", "", `when the server updates itself: "off", "idle" or "available"`)
 	if err := fs.Parse(args); err != nil {
 		return serverUpdateOptions{}, fmt.Errorf("%w\n%s", err, serverUpdateUsage)
 	}
@@ -70,6 +86,15 @@ func parseServerUpdate(args []string) (serverUpdateOptions, error) {
 	seen := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { seen[f.Name] = true })
 
+	if seen["auto"] {
+		if len(seen) > 1 {
+			return serverUpdateOptions{}, errors.New("aether server update: --auto cannot be combined with other flags")
+		}
+		if _, ok := autoUpdateMeaning[*auto]; !ok {
+			return serverUpdateOptions{}, errors.New(`aether server update: --auto must be "off", "idle" or "available"`)
+		}
+		return serverUpdateOptions{auto: *auto}, nil
+	}
 	if *status {
 		if seen["version"] || seen["when"] || seen["cancel"] || seen["yes"] || seen["allow-downgrade"] {
 			return serverUpdateOptions{}, errors.New("aether server update: --status cannot be combined with other flags")
@@ -103,6 +128,8 @@ func serverUpdate(args []string) error {
 		return err
 	}
 	switch {
+	case opts.auto != "":
+		return serverUpdateAuto(opts.auto)
 	case opts.status:
 		return serverUpdateStatus()
 	case opts.when == protocol.ServerUpdateCancel:
@@ -112,6 +139,20 @@ func serverUpdate(args []string) error {
 	default:
 		return serverUpdateNow(opts)
 	}
+}
+
+func serverUpdateAuto(mode string) error {
+	return withControl(func(c *protocol.Client) error {
+		var res protocol.ServerAutoUpdateSetResult
+		if err := c.Call(protocol.MethodServerAutoUpdateSet, protocol.ServerAutoUpdateSetParams{AutoUpdate: mode}, &res); err != nil {
+			return err
+		}
+		fmt.Printf("automatic updates %s\n", autoUpdateMeaning[res.AutoUpdate])
+		if res.Retired != "" {
+			fmt.Printf("cancelled the update to %s the server had scheduled itself\n", res.Retired)
+		}
+		return nil
+	})
 }
 
 func serverUpdateStatus() error {
@@ -140,6 +181,9 @@ func printServerUpdateStatus(w io.Writer, res protocol.ServerUpdateStatusResult)
 		available = "yes"
 	}
 	_, _ = fmt.Fprintf(tw, "update available\t%s\n", available)
+	if res.AutoUpdate != "" {
+		_, _ = fmt.Fprintf(tw, "automatic updates\t%s\n", res.AutoUpdate)
+	}
 	if res.CheckedAt != "" {
 		_, _ = fmt.Fprintf(tw, "checked\t%s\n", shortTime(res.CheckedAt))
 	}
@@ -170,18 +214,41 @@ func printServerUpdateStatus(w io.Writer, res protocol.ServerUpdateStatusResult)
 			}
 		}
 	}
-	if res.Pending != nil {
-		if _, err := fmt.Fprintf(w, "\npending update: %s, requested by %s at %s\n",
-			res.Pending.Version, res.Pending.RequestedBy, shortTime(res.Pending.RequestedAt)); err != nil {
+	if res.AutoUpdateNote != "" {
+		note := "\nautomatic updates are now a choice and are off: this server no longer updates itself when idle.\n"
+		if res.AutoUpdateNote == protocol.AutoUpdateNoteDropped {
+			note += "the update it had scheduled itself was cancelled.\n"
+		}
+		if _, err := fmt.Fprint(w, note+"a super admin chooses with: cloudfield server update --auto off|idle|available\n"); err != nil {
 			return err
 		}
-		if _, err := fmt.Fprintf(w, "  %s\n", waitingLine(res.Waiting)); err != nil {
+	}
+	if res.Prompt != "" {
+		if _, err := fmt.Fprintf(w, "\n%s is out and automatic updates are off. a super admin applies it with:\n  cloudfield server update\n  cloudfield server update --when idle\n",
+			res.Prompt); err != nil {
+			return err
+		}
+	}
+	if res.Pending != nil {
+		rule := ""
+		if res.Pending.Rule != "" {
+			rule = " (automatic updates: " + res.Pending.Rule + ")"
+		}
+		if _, err := fmt.Fprintf(w, "\npending update: %s, requested by %s at %s%s\n",
+			res.Pending.Version, res.Pending.RequestedBy, shortTime(res.Pending.RequestedAt), rule); err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(w, "  %s\n", waitingLine(res.Waiting, res.Pending.Rule)); err != nil {
 			return err
 		}
 	}
 	if res.Last != nil {
-		if _, err := fmt.Fprintf(w, "\nlast attempt: %s %s at %s\n",
-			res.Last.Version, res.Last.Outcome, shortTime(res.Last.At)); err != nil {
+		rule := ""
+		if res.Last.Rule != "" {
+			rule = " (automatic updates: " + res.Last.Rule + ")"
+		}
+		if _, err := fmt.Fprintf(w, "\nlast attempt: %s %s at %s%s\n",
+			res.Last.Version, res.Last.Outcome, shortTime(res.Last.At), rule); err != nil {
 			return err
 		}
 		if res.Last.Detail != "" {
@@ -196,9 +263,15 @@ func printServerUpdateStatus(w io.Writer, res protocol.ServerUpdateStatusResult)
 // waitingLine says what a pending update has not applied for. Paused runs
 // are named because they look active in `aether sessions` but are not holding
 // anything back; leaving them out would make the count look wrong.
-func waitingLine(w *protocol.ServerUpdateWaiting) string {
+//
+// An update under the "available" rule waits only for sessions that are
+// starting.
+func waitingLine(w *protocol.ServerUpdateWaiting, rule string) string {
 	if w == nil {
 		return "nothing is holding it back; it applies on the next poll"
+	}
+	if rule == protocol.AutoUpdateAvailable {
+		return "waiting: " + plural(w.Starting, "session") + " still starting"
 	}
 	parts := make([]string, 0, 3)
 	if w.Runs > 0 {
@@ -387,7 +460,8 @@ func confirmServerUpdateNow(r io.Reader, w io.Writer, version string, activeRuns
 	} else {
 		_, _ = fmt.Fprintln(w, "no sessions are active.")
 	}
-	_, _ = fmt.Fprintln(w, "attached terminals and live syncs drop and reconnect.")
+	_, _ = fmt.Fprintln(w, "attached terminals, ssh connections into sessions and `cloudfield sync` are cut; the dashboard reconnects its own.")
+	_, _ = fmt.Fprintln(w, "a session launched while the server restarts can fail.")
 	_, _ = fmt.Fprint(w, "continue? [y/N]: ")
 	line, err := bufio.NewReader(r).ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {

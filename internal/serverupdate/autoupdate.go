@@ -18,11 +18,15 @@ import (
 // member ID has this form.
 const ServerActor domain.MemberID = "server"
 
-// selfApplies reports whether a server following channel schedules the
-// newer builds its release check finds by itself. Every channel does;
-// for nightly only it would return channel == selfupdate.ChannelNightly.
-// A server on a fixed feed (Config.Releases, channel "") never does.
+// selfApplies reports whether a server following channel takes the newer
+// builds its release check finds: it schedules them, or with automatic
+// updates off prompts its admins. Every channel does; for nightly only it
+// would return channel == selfupdate.ChannelNightly. A server on a fixed
+// feed (Config.Releases, channel "") never does.
 func selfApplies(channel string) bool { return channel != "" }
+
+// ErrBadAutoUpdate is returned for an unknown automatic-updates setting.
+var ErrBadAutoUpdate = errors.New(`auto_update must be "off", "idle", or "available"`)
 
 // errNotTaken refuses an update at its idle moment that the server's
 // channel no longer takes, or that the server scheduled itself and has
@@ -127,8 +131,9 @@ func (s *Service) showPointers(ctx context.Context, st checkState, atStart bool)
 // has a build, Offers it, is not declined, its last attempt did not fail,
 // the preflight passes, and nothing is pending. The preflight runs first;
 // the decision is then taken again under decideMu from the store, so a
-// cancel, rollback or channel change since cannot be undone. Tick applies
-// it at the first idle moment.
+// cancel, rollback, channel or setting change since cannot be undone.
+// Tick applies it when its rule allows. With automatic updates off the
+// same release is recorded as prompted instead, once.
 func (s *Service) schedule(ctx context.Context) {
 	if !published() || selfupdate.Running().Build == 0 || s.incapableReason() != "" {
 		return
@@ -147,29 +152,89 @@ func (s *Service) schedule(ctx context.Context) {
 		s.scheduled(ctx, latest, fmt.Errorf("not scheduling %s by itself: %w", latest.Version, err), errors.As(err, new(retryable)))
 		return
 	}
-	scheduled, err := s.insert(ctx, st, latest, pending)
+	rule, err := s.insert(ctx, st, latest, pending)
 	if err != nil {
 		slog.Warn("serverupdate: schedule the newest release", "version", latest.Version, "error", err)
 		s.scheduled(ctx, latest, fmt.Errorf("not scheduling %s by itself: %w", latest.Version, err), true)
 		return
 	}
 	s.scheduled(ctx, latest, nil, false)
-	if scheduled {
-		slog.Info("serverupdate: scheduled the newest release on the channel for the next idle moment", "version", latest.Version, "channel", st.Channel)
+	switch rule {
+	case "":
+	case store.AutoUpdateOff:
+		slog.Info("serverupdate: automatic updates are off; prompting the admins for the newest release on the channel", "version", latest.Version, "channel", st.Channel)
+		s.publish(ctx, ServerActor, events.ServerUpdateAvailable, latest.Version, "")
+	default:
+		slog.Info("serverupdate: scheduled the newest release on the channel", "version", latest.Version, "channel", st.Channel, "rule", rule)
 		s.publish(ctx, ServerActor, events.ServerUpdateScheduled, latest.Version, "")
 	}
 }
 
-// insert decides again under decideMu and records pending when the server
-// still takes latest. The lock is released before the caller records the
-// outcome, which may decline the release under the same lock.
-func (s *Service) insert(ctx context.Context, st checkState, latest selfupdate.Release, pending store.PendingServerUpdate) (bool, error) {
+// insert decides again under decideMu and, when the server still takes
+// latest, records pending, or with automatic updates off records latest
+// as prompted. It returns the setting it acted under, "" when it recorded
+// nothing new. The lock is released before the caller records the outcome,
+// which may decline the release under the same lock.
+func (s *Service) insert(ctx context.Context, st checkState, latest selfupdate.Release, pending store.PendingServerUpdate) (string, error) {
 	s.decideMu.Lock()
 	defer s.decideMu.Unlock()
 	if !s.takes(ctx, st, latest) {
-		return false, nil
+		return "", nil
 	}
-	return s.cfg.Store.SchedulePendingServerUpdate(ctx, pending)
+	state, err := s.cfg.Store.GetServerUpdate(ctx)
+	if err != nil {
+		return "", err
+	}
+	if state.AutoUpdate == store.AutoUpdateOff {
+		if state.PromptedVersion == latest.Version {
+			return "", nil
+		}
+		return store.AutoUpdateOff, s.cfg.Store.SetPromptedServerUpdate(ctx, latest.Version)
+	}
+	scheduled, err := s.cfg.Store.SchedulePendingServerUpdate(ctx, pending)
+	if err != nil || !scheduled {
+		return "", err
+	}
+	return state.AutoUpdate, nil
+}
+
+// SetAutoUpdate handles server.auto_update_set. Turning automatic updates
+// off clears an update the server scheduled itself and has not started
+// applying; it is not declined, so the server prompts for it. The check
+// loop then takes the release its last check found under the new setting,
+// without checking again.
+func (s *Service) SetAutoUpdate(ctx context.Context, actor domain.MemberID, p protocol.ServerAutoUpdateSetParams) (protocol.ServerAutoUpdateSetResult, error) {
+	switch p.AutoUpdate {
+	case store.AutoUpdateOff, store.AutoUpdateIdle, store.AutoUpdateAvailable:
+	default:
+		return protocol.ServerAutoUpdateSetResult{}, fmt.Errorf("%w (got %q)", ErrBadAutoUpdate, p.AutoUpdate)
+	}
+	out := protocol.ServerAutoUpdateSetResult{AutoUpdate: p.AutoUpdate}
+	s.decideMu.Lock()
+	state, err := s.cfg.Store.GetServerUpdate(ctx)
+	if err == nil {
+		out.Previous = state.AutoUpdate
+		err = s.cfg.Store.SetAutoUpdate(ctx, p.AutoUpdate)
+	}
+	if pending := state.Pending; err == nil && p.AutoUpdate == store.AutoUpdateOff &&
+		pending != nil && pending.RequestedBy == ServerActor && s.refuseWhileCommitted() == nil {
+		if err = s.cfg.Store.SetPendingServerUpdate(ctx, nil); err == nil {
+			out.Retired = pending.Version
+		}
+	}
+	s.decideMu.Unlock()
+	if err != nil {
+		return protocol.ServerAutoUpdateSetResult{}, err
+	}
+	if out.Retired != "" {
+		s.publish(ctx, actor, events.ServerUpdateCancelled, out.Retired, "automatic updates were turned off")
+	}
+	s.reschedule.Store(true)
+	select {
+	case s.kick <- struct{}{}:
+	default:
+	}
+	return out, nil
 }
 
 // scheduled records why the last self-schedule of latest failed, ""

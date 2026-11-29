@@ -116,7 +116,7 @@ func TestConfirmServerUpdateNowAcceptsY(t *testing.T) {
 		t.Fatal("\"y\" was not accepted")
 	}
 	got := out.String()
-	for _, want := range []string{"v0.2.0", "2 sessions are active", "reattaches", "drop and reconnect"} {
+	for _, want := range []string{"v0.2.0", "2 sessions are active", "reattaches", "ssh connections into sessions", "launched while the server restarts can fail"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("prompt %q is missing %q", got, want)
 		}
@@ -325,7 +325,7 @@ func TestWaitingLine(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := waitingLine(tc.in); got != tc.want {
+			if got := waitingLine(tc.in, ""); got != tc.want {
 				t.Fatalf("waitingLine = %q, want %q", got, tc.want)
 			}
 		})
@@ -375,5 +375,67 @@ func TestPrintServerUpdateStatusPendingSaysWhatItWaitsFor(t *testing.T) {
 	}
 	if !strings.Contains(got, "1 session is still working") || !strings.Contains(got, "1 paused session is not holding it back") {
 		t.Fatalf("status %q does not say what it is waiting for", got)
+	}
+}
+
+func TestParseServerUpdateAuto(t *testing.T) {
+	for _, mode := range []string{"off", "idle", "available"} {
+		opts, err := parseServerUpdate([]string{"--auto", mode})
+		if err != nil || opts.auto != mode {
+			t.Fatalf("parse --auto %s = %+v, %v", mode, opts, err)
+		}
+	}
+	for _, args := range [][]string{{"--auto", "nightly"}, {"--auto", ""}, {"--auto", "idle", "--yes"}, {"--auto", "idle", "--status"}} {
+		if _, err := parseServerUpdate(args); err == nil {
+			t.Errorf("parse %v succeeded, want it refused", args)
+		}
+	}
+}
+
+// The status names the setting, the note an upgraded server keeps, the
+// release an off server prompts for, and the rule a pending or applied
+// update of the server's own ran under.
+func TestServerUpdateStatusSaysWhichRuleApplies(t *testing.T) {
+	var out bytes.Buffer
+	if err := printServerUpdateStatus(&out, protocol.ServerUpdateStatusResult{
+		ServerVersion: "v0.9.0-nightly.12", Latest: "v0.9.0-nightly.13", UpdateAvailable: true, Capable: true,
+		AutoUpdate: protocol.AutoUpdateOff, AutoUpdateNote: protocol.AutoUpdateNoteDropped, Prompt: "v0.9.0-nightly.13",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"automatic updates  off",
+		"automatic updates are now a choice and are off",
+		"the update it had scheduled itself was cancelled",
+		"cloudfield server update --auto off|idle|available",
+		"v0.9.0-nightly.13 is out and automatic updates are off",
+		"cloudfield server update --when idle",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("status lacks %q:\n%s", want, out.String())
+		}
+	}
+
+	out.Reset()
+	if err := printServerUpdateStatus(&out, protocol.ServerUpdateStatusResult{
+		ServerVersion: "v0.9.0-nightly.12", Latest: "v0.9.0-nightly.13", UpdateAvailable: true, Capable: true,
+		AutoUpdate: protocol.AutoUpdateAvailable,
+		Pending:    &protocol.PendingServerUpdate{Version: "v0.9.0-nightly.13", RequestedBy: "server", RequestedAt: "2026-11-29T03:00:00Z", ByServer: true, Rule: protocol.AutoUpdateAvailable},
+		Waiting:    &protocol.ServerUpdateWaiting{Runs: 4, Shells: 2, Starting: 1},
+		Last:       &protocol.ServerUpdateAttempt{Version: "v0.9.0-nightly.12", Outcome: "applied", Rule: protocol.AutoUpdateIdle, At: "2026-11-28T03:00:00Z"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"requested by server at", "(automatic updates: available)",
+		"waiting: 1 session is still starting",
+		"v0.9.0-nightly.12 applied at", "(automatic updates: idle)",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("status lacks %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "still working") {
+		t.Errorf("an update under the available rule says it waits for working sessions:\n%s", out.String())
 	}
 }

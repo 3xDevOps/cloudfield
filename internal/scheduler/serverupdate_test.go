@@ -130,3 +130,35 @@ func TestPollLoopWithoutTheUpdateService(t *testing.T) {
 	e := newTestEnv(t, nil)
 	e.sched.tickUpdates(t.Context())
 }
+
+// A session that has not finished launching is counted as starting until it
+// runs: a restart fails it, which is all an update applied whatever is
+// running waits for.
+func TestBusyCountsAStartingRunUntilItRuns(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	r := &domain.Run{
+		WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "still launching",
+		Harness: "fake", Mode: domain.LaunchTUI, Status: domain.RunQueued,
+	}
+	if err := e.db.CreateRun(ctx, r); err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+	for _, status := range []domain.RunStatus{domain.RunQueued, domain.RunProvisioning} {
+		if status != domain.RunQueued {
+			if _, err := e.db.UpdateRunStatus(ctx, r.ID, status, "", "", nil, nil); err != nil {
+				t.Fatalf("UpdateRunStatus: %v", err)
+			}
+		}
+		if got := e.sched.Busy(ctx); got.Runs != 1 || got.Starting != 1 {
+			t.Fatalf("busy with a %s session = %+v, want 1 run that is starting", status, got)
+		}
+	}
+	if _, err := e.db.UpdateRunStatus(ctx, r.ID, domain.RunRunning, "", "", nil, nil); err != nil {
+		t.Fatalf("UpdateRunStatus: %v", err)
+	}
+	if got := e.sched.Busy(ctx); got.Runs != 1 || got.Starting != 0 {
+		t.Fatalf("busy with a running session = %+v, want 1 run and none starting", got)
+	}
+}

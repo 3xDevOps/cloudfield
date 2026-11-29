@@ -52,6 +52,9 @@ type swapRecord struct {
 	ToBuild     int    `json:"to_build,omitempty"`
 	ToHotfix    int    `json:"to_hotfix,omitempty"`
 	RequestedBy string `json:"requested_by,omitempty"`
+	// Rule is the automatic-updates setting that applied an update the
+	// server scheduled itself.
+	Rule string `json:"rule,omitempty"`
 	// Binaries are the replaced files, the server first; each previous
 	// file sits beside it as <path>.prev.
 	Binaries []string `json:"binaries"`
@@ -414,7 +417,7 @@ func (t *Trial) Commit(ctx context.Context, st store.Store, bus events.Bus) erro
 			}
 		}
 	}
-	attempt := store.ServerUpdateAttempt{Version: rec.ToVersion, Outcome: outcome, Detail: rec.Error, At: rec.At}
+	attempt := store.ServerUpdateAttempt{Version: rec.ToVersion, Outcome: outcome, Detail: rec.Error, Rule: rec.Rule, At: rec.At}
 	var err error
 	for i := range storeAttempts {
 		if err = st.SetLastServerUpdate(ctx, attempt); err == nil {
@@ -440,7 +443,7 @@ func (t *Trial) Commit(ctx context.Context, st store.Store, bus events.Bus) erro
 	}
 	publish(ctx, st, bus, events.ServerUpdatePayload{
 		Phase: phase, Version: rec.ToVersion, FromVersion: rec.FromVersion,
-		ActorID: domain.MemberID(rec.RequestedBy), Detail: rec.Error,
+		ActorID: domain.MemberID(rec.RequestedBy), Detail: rec.Error, Rule: rec.Rule,
 	})
 	rec.Recorded = true
 	t.rec = &rec

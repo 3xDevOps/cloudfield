@@ -50,6 +50,10 @@ func (s *stubUpdates) SetChannel(_ context.Context, _ domain.MemberID, p protoco
 	return protocol.ServerReleaseChannelSetResult{Channel: p.Channel, Saved: !p.DryRun}, nil
 }
 
+func (s *stubUpdates) SetAutoUpdate(_ context.Context, _ domain.MemberID, p protocol.ServerAutoUpdateSetParams) (protocol.ServerAutoUpdateSetResult, error) {
+	return protocol.ServerAutoUpdateSetResult{AutoUpdate: p.AutoUpdate}, nil
+}
+
 func updateEnv(t *testing.T, svc *stubUpdates) *testEnv {
 	t.Helper()
 	return newTestEnv(t, func(c *Config) { c.Services.ServerUpdate = svc })

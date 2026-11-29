@@ -186,9 +186,12 @@ type Service struct {
 	// while the server has not chosen a channel. Guarded by run.
 	stableMissing int
 	checkRuns     atomic.Uint64
-	kick          chan struct{}
-	stop          context.CancelFunc
-	loop          sync.WaitGroup
+	// reschedule asks the check loop, with a kick, to take the release the
+	// last check found again: the automatic-updates setting changed.
+	reschedule atomic.Bool
+	kick       chan struct{}
+	stop       context.CancelFunc
+	loop       sync.WaitGroup
 }
 
 // New builds the service. It never fails on a deployment fact: self-update
@@ -329,16 +332,32 @@ func (s *Service) Status(ctx context.Context, p protocol.ServerUpdateStatusParam
 			RequestedAt: p.RequestedAt.UTC().Format(time.RFC3339),
 			ByServer:    p.RequestedBy == ServerActor,
 		}
+		rule := ""
+		if p.RequestedBy == ServerActor {
+			rule = state.AutoUpdate
+			out.Pending.Rule = rule
+		}
 		// Asked live rather than cached from the last poll: a status call
 		// an admin makes after killing the last run should say the update
 		// is about to land, not what was true 30 seconds ago. Nothing
 		// pending means this is never reached, so an idle deployment
 		// never pays for the run-table scan.
-		if busy := s.busyNow(ctx); !busy.Idle() {
+		if busy := s.busyNow(ctx); holds(busy, rule) {
 			out.Waiting = &protocol.ServerUpdateWaiting{
-				Runs: busy.Runs, Paused: busy.Paused, Shells: busy.Shells,
+				Runs: busy.Runs, Paused: busy.Paused, Shells: busy.Shells, Starting: busy.Starting,
 			}
 		}
+	}
+	out.AutoUpdate = state.AutoUpdate
+	switch state.AutoUpdateNote {
+	case store.AutoUpdateNoteOff:
+		out.AutoUpdateNote = protocol.AutoUpdateNoteOff
+	case store.AutoUpdateNoteDropped:
+		out.AutoUpdateNote = protocol.AutoUpdateNoteDropped
+	}
+	if state.AutoUpdate == store.AutoUpdateOff && state.Pending == nil && out.UpdateAvailable &&
+		state.PromptedVersion == out.LatestVersion && !refuses(state.Declined, check.latest()) {
+		out.Prompt = state.PromptedVersion
 	}
 	out.Declined = wireDeclined(state.Declined)
 	s.checkMu.Lock()
@@ -349,6 +368,7 @@ func (s *Service) Status(ctx context.Context, p protocol.ServerUpdateStatusParam
 			Version: l.Version,
 			Outcome: l.Outcome,
 			Detail:  l.Detail,
+			Rule:    l.Rule,
 			At:      l.At.UTC().Format(time.RFC3339),
 		}
 	}
@@ -459,7 +479,7 @@ func (s *Service) Update(ctx context.Context, actor domain.MemberID, p protocol.
 			return protocol.ServerUpdateResult{}, nil, err
 		}
 	}
-	restart, err := s.apply(ctx, pending, p.AllowDowngrade, false)
+	restart, err := s.apply(ctx, pending, p.AllowDowngrade, false, "")
 	if err != nil {
 		return protocol.ServerUpdateResult{}, nil, err
 	}

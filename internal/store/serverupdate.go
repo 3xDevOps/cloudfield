@@ -49,7 +49,35 @@ type ServerUpdateStore interface {
 	// ChooseReleaseChannel saves channel only while none is chosen, and
 	// returns the channel in effect, so a choice made meanwhile stands.
 	ChooseReleaseChannel(ctx context.Context, channel string) (string, error)
+	// SetAutoUpdate saves when the server applies updates by itself, one of
+	// the AutoUpdate values, and clears the note a server from before the
+	// setting keeps for its admins.
+	SetAutoUpdate(ctx context.Context, mode string) error
+	// SetPromptedServerUpdate records the release the server last prompted
+	// its admins about, so each release prompts once.
+	SetPromptedServerUpdate(ctx context.Context, version string) error
 }
+
+// When the server applies a release its check finds by itself.
+const (
+	// AutoUpdateOff: never; it prompts its admins.
+	AutoUpdateOff = "off"
+	// AutoUpdateIdle: once no session is working, no terminal is attached
+	// and no SSH connection into a session is open.
+	AutoUpdateIdle = "idle"
+	// AutoUpdateAvailable: as soon as it finds the release.
+	AutoUpdateAvailable = "available"
+)
+
+// Values of ServerUpdate.AutoUpdateNote.
+const (
+	// AutoUpdateNoteOff: this server updated itself when idle before the
+	// setting existed, and no admin has chosen since.
+	AutoUpdateNoteOff = 1
+	// AutoUpdateNoteDropped: as AutoUpdateNoteOff, and the update it had
+	// scheduled itself was dropped by the upgrade.
+	AutoUpdateNoteDropped = 2
+)
 
 // Outcome values of ServerUpdateAttempt.
 const (
@@ -62,11 +90,15 @@ const (
 	ServerUpdateRolledBack = "rolled_back"
 )
 
-// ServerUpdate is the whole state. Each field is nil when unset.
+// ServerUpdate is the whole state. Each pointer is nil when unset.
+// AutoUpdate is never empty: a server that has not chosen reads off.
 type ServerUpdate struct {
-	Pending  *PendingServerUpdate
-	Last     *ServerUpdateAttempt
-	Declined *DeclinedServerUpdate
+	Pending         *PendingServerUpdate
+	Last            *ServerUpdateAttempt
+	Declined        *DeclinedServerUpdate
+	AutoUpdate      string
+	AutoUpdateNote  int
+	PromptedVersion string
 }
 
 // DeclinedServerUpdate is the build the server no longer schedules by
@@ -85,11 +117,14 @@ type PendingServerUpdate struct {
 	RequestedAt time.Time
 }
 
-// ServerUpdateAttempt is the outcome of one update attempt.
+// ServerUpdateAttempt is the outcome of one update attempt. Rule is the
+// AutoUpdate value that applied an update the server scheduled itself, ""
+// for a member's.
 type ServerUpdateAttempt struct {
 	Version string
 	Outcome string
 	Detail  string
+	Rule    string
 	At      time.Time
 }
 
@@ -103,19 +138,25 @@ func (d *DB) GetServerUpdate(ctx context.Context) (ServerUpdate, error) {
 		detail               string
 		lastAt               int64
 		declined             DeclinedServerUpdate
+		rule                 string
 	)
 	err := d.db.QueryRowContext(ctx,
 		`SELECT pending_version, pending_requested_by, pending_requested_at,
 		        last_version, last_outcome, last_detail, last_at,
-		        declined_version, declined_build, declined_hotfix
+		        declined_version, declined_build, declined_hotfix,
+		        auto_update, auto_update_note, prompted_version, last_rule
 		 FROM server_update_state WHERE id = 1`,
 	).Scan(&pendingVersion, &pendingBy, &pendingAt, &lastVersion, &outcome, &detail, &lastAt,
-		&declined.Version, &declined.Build, &declined.Hotfix)
+		&declined.Version, &declined.Build, &declined.Hotfix,
+		&out.AutoUpdate, &out.AutoUpdateNote, &out.PromptedVersion, &rule)
 	if errors.Is(err, sql.ErrNoRows) {
-		return ServerUpdate{}, nil
+		return ServerUpdate{AutoUpdate: AutoUpdateOff}, nil
 	}
 	if err != nil {
 		return ServerUpdate{}, fmt.Errorf("store: read server update state: %w", err)
+	}
+	if out.AutoUpdate == "" {
+		out.AutoUpdate = AutoUpdateOff
 	}
 	if pendingVersion != "" {
 		out.Pending = &PendingServerUpdate{
@@ -132,10 +173,32 @@ func (d *DB) GetServerUpdate(ctx context.Context) (ServerUpdate, error) {
 			Version: lastVersion,
 			Outcome: outcome,
 			Detail:  detail,
+			Rule:    rule,
 			At:      decodeTime(lastAt),
 		}
 	}
 	return out, nil
+}
+
+func (d *DB) SetAutoUpdate(ctx context.Context, mode string) error {
+	if mode != AutoUpdateOff && mode != AutoUpdateIdle && mode != AutoUpdateAvailable {
+		return fmt.Errorf("store: automatic updates are %q, %q or %q, not %q", AutoUpdateOff, AutoUpdateIdle, AutoUpdateAvailable, mode)
+	}
+	if _, err := d.db.ExecContext(ctx,
+		`INSERT INTO server_update_state (id, auto_update) VALUES (1, ?)
+		 ON CONFLICT (id) DO UPDATE SET auto_update = excluded.auto_update, auto_update_note = 0`, mode); err != nil {
+		return fmt.Errorf("store: write automatic updates: %w", err)
+	}
+	return nil
+}
+
+func (d *DB) SetPromptedServerUpdate(ctx context.Context, version string) error {
+	if _, err := d.db.ExecContext(ctx,
+		`INSERT INTO server_update_state (id, prompted_version) VALUES (1, ?)
+		 ON CONFLICT (id) DO UPDATE SET prompted_version = excluded.prompted_version`, version); err != nil {
+		return fmt.Errorf("store: write prompted server update: %w", err)
+	}
+	return nil
 }
 
 func (d *DB) SetPendingServerUpdate(ctx context.Context, pending *PendingServerUpdate) error {
@@ -199,10 +262,10 @@ func (d *DB) RetirePendingServerUpdate(ctx context.Context, pending PendingServe
 	}
 	res, err := d.db.ExecContext(ctx,
 		`UPDATE server_update_state SET
-		   last_version = ?, last_outcome = ?, last_detail = ?, last_at = ?,
+		   last_version = ?, last_outcome = ?, last_detail = ?, last_at = ?, last_rule = ?,
 		   pending_version = '', pending_requested_by = '', pending_requested_at = 0
 		 WHERE id = 1 AND pending_version = ? AND pending_requested_by = ? AND pending_requested_at = ?`,
-		last.Version, last.Outcome, last.Detail, stamp, pending.Version, string(pending.RequestedBy), at)
+		last.Version, last.Outcome, last.Detail, stamp, last.Rule, pending.Version, string(pending.RequestedBy), at)
 	if err != nil {
 		return false, fmt.Errorf("store: retire server update: %w", err)
 	}
@@ -249,17 +312,18 @@ func (d *DB) SetLastServerUpdate(ctx context.Context, last ServerUpdateAttempt) 
 		return fmt.Errorf("store: server update attempt: %w", err)
 	}
 	_, err = d.db.ExecContext(ctx,
-		`INSERT INTO server_update_state (id, last_version, last_outcome, last_detail, last_at)
-		 VALUES (1, ?, ?, ?, ?)
+		`INSERT INTO server_update_state (id, last_version, last_outcome, last_detail, last_at, last_rule)
+		 VALUES (1, ?, ?, ?, ?, ?)
 		 ON CONFLICT (id) DO UPDATE SET
 		   last_version = excluded.last_version,
 		   last_outcome = excluded.last_outcome,
 		   last_detail = excluded.last_detail,
 		   last_at = excluded.last_at,
+		   last_rule = excluded.last_rule,
 		   pending_version = '',
 		   pending_requested_by = '',
 		   pending_requested_at = 0`,
-		last.Version, last.Outcome, last.Detail, stamp)
+		last.Version, last.Outcome, last.Detail, stamp, last.Rule)
 	if err != nil {
 		return fmt.Errorf("store: write server update attempt: %w", err)
 	}

@@ -215,7 +215,7 @@ func TestApplyRefusesOnAnIncapableServer(t *testing.T) {
 	}
 	restart, err := svc.apply(t.Context(), store.PendingServerUpdate{
 		Version: "v0.2.0", RequestedBy: "mem_a", RequestedAt: svc.cfg.Now(),
-	}, false, false)
+	}, false, false, "")
 	if !errors.Is(err, ErrIncapable) {
 		t.Fatalf("apply error = %v, want ErrIncapable", err)
 	}

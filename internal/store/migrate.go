@@ -2773,6 +2773,12 @@ CREATE INDEX launch_intents_state ON launch_intents (state, created_at);
 CREATE INDEX launch_intents_ended ON launch_intents (ended_at);
 CREATE INDEX launch_intents_made ON launch_intents (member_id, created_at);
 `,
+	`
+ALTER TABLE server_update_state ADD COLUMN auto_update TEXT NOT NULL DEFAULT '';
+ALTER TABLE server_update_state ADD COLUMN auto_update_note INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE server_update_state ADD COLUMN prompted_version TEXT NOT NULL DEFAULT '';
+ALTER TABLE server_update_state ADD COLUMN last_rule TEXT NOT NULL DEFAULT '';
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
@@ -2782,6 +2788,15 @@ CREATE INDEX launch_intents_made ON launch_intents (member_id, created_at);
 var existingDatabaseMigrations = map[int]string{
 	113: `INSERT INTO server_update_state (id, release_channel) VALUES (1, 'beta')
 	ON CONFLICT (id) DO UPDATE SET release_channel = 'beta';`,
+	// A server from before automatic updates were a choice updated itself
+	// when idle. It now does not, so it keeps a note for its admins, 2 when
+	// the update it had scheduled itself is dropped with the change.
+	121: `INSERT INTO server_update_state (id, auto_update_note) VALUES (1, 1)
+	ON CONFLICT (id) DO UPDATE SET
+	  auto_update_note = CASE WHEN pending_requested_by = 'server' THEN 2 ELSE 1 END;
+	UPDATE server_update_state SET
+	  pending_version = '', pending_requested_by = '', pending_requested_at = 0
+	WHERE pending_requested_by = 'server';`,
 }
 
 // newDatabaseMarker is set in the transaction of migration 1, so a database

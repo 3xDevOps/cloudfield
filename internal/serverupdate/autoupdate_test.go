@@ -21,7 +21,8 @@ import (
 // autoEnv is a capable server running nightly build 412 on channel (""
 // leaves it unchosen), with
 // nightly.12 to nightly.14 and beta.1 and beta.2 published and nightly.json
-// naming nightly.13 (build 413).
+// naming nightly.13 (build 413). A server on a channel applies updates when
+// idle.
 func autoEnv(t *testing.T, channel string) *env {
 	t.Helper()
 	setRunning(t, "v0.9.0-nightly.12", 412, 0)
@@ -39,7 +40,15 @@ func autoEnv(t *testing.T, channel string) *env {
 	if err := e.db.SetReleaseChannel(t.Context(), channel); err != nil {
 		t.Fatal(err)
 	}
+	e.setAutoUpdate(t, store.AutoUpdateIdle)
 	return e
+}
+
+func (e *env) setAutoUpdate(t *testing.T, mode string) {
+	t.Helper()
+	if err := e.db.SetAutoUpdate(t.Context(), mode); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (e *env) pending(t *testing.T) *store.PendingServerUpdate {
@@ -604,7 +613,7 @@ func TestCancelRefusesAnUpdateAlreadyCommitted(t *testing.T) {
 	sched.svc.checkAndSchedule(t.Context())
 	pending := sched.pending(t)
 	sched.busy = domain.ServerBusy{}
-	restart, err := sched.svc.apply(t.Context(), *pending, false, true)
+	restart, err := sched.svc.apply(t.Context(), *pending, false, true, store.AutoUpdateIdle)
 	if err != nil || restart == nil {
 		t.Fatalf("apply = %v", err)
 	}

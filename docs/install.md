@@ -1022,15 +1022,73 @@ CLI follows its own `config.json`, and `stable` when it has none
 
 ### Automatic updates
 
-On every channel, a server applies updates by itself when idle. Its check
-runs every 6 hours. When it finds a release on the server's channel above
-the running build, the server schedules it as `cloudfield server update --when
-idle` would, and applies it once no session is working, no terminal is
-attached and no SSH connection into a session is open. `server.update_status`
-marks that pending update `by_server`, and the timeline names `server` as
-its actor, not a member.
+A super admin chooses when the server applies a release by itself:
 
-The server schedules nothing when:
+| Setting | `--auto` | What the server does with a release on its channel above the running build |
+| --- | --- | --- |
+| Off (default) | `off` | Never applies it. It prompts its super admins, once per release. |
+| When the server is idle | `idle` | Schedules it as `cloudfield server update --when idle` would, and applies it once no session is working, no terminal is attached and no SSH connection into a session is open. |
+| As soon as a release is out | `available` | Schedules it and applies it whatever is running, waiting only for sessions that are still starting. |
+
+```sh
+cloudfield server update --auto idle
+```
+
+`server.update_status` carries it as `auto_update`, and `cloudfield server
+update --status` prints `automatic updates  off`.
+
+The server's check runs every 6 hours on every setting.
+
+**Off.** The check's result is a prompt: a `server.update` event with the
+phase `available` in every workspace's timeline, `prompt` in
+`server.update_status`, and in `--status`:
+
+```
+v0.10.0-nightly.12 is out and automatic updates are off. a super admin applies it with:
+  cloudfield server update
+  cloudfield server update --when idle
+```
+
+A release prompts once. The prompt stays until that release is applied,
+declined (below) or a newer one replaces it.
+
+**As soon as a release is out.** An update stops the server process and
+starts the new one; the previous version does not stay up meanwhile. Under
+the shipped unit that is the stop, systemd's 5-second `RestartSec`, and the
+time the new server takes to reconnect its sessions. During it:
+
+- Enhanced and Background agents keep working in their sandboxes; an
+  Enhanced turn keeps streaming once the server is back.
+- An attached terminal's stream ends. The dashboard's terminals reconnect;
+  `cloudfield attach` exits. The agent in it keeps running.
+- An SSH connection into a session is cut with `client_loop: send
+  disconnect: Broken pipe`, and what ran in it is gone. `cloudfield sync`
+  stops with `aether: event stream lost; stopping sync`.
+- The server waits for sessions that are starting, since a restart fails
+  them. A launch the restart still catches ends `failed`, `provisioning:
+  ... context canceled`: launch it again.
+- Every app and CLI older than the new server is refused until it updates
+  ([Update a client](#update-a-client)).
+- A release that does not start is rolled back, which is up to three
+  stops, and is not tried again.
+
+On the nightly channel a release is cut at most every 4 hours, so this
+setting can restart the server 6 times a day.
+
+`server.update_status` marks a pending update the server scheduled
+`by_server` with the `rule` it applies under, `idle` or `available`; `last`
+carries the `rule` of the previous one, and the timeline names `server` as
+the actor and the same `rule`. A member's own `--when idle` update always
+waits for an idle server.
+
+**Upgrading from a release where every server updated itself when idle.**
+The setting starts at Off. Until a super admin chooses, `--status` prints
+`automatic updates are now a choice and are off: this server no longer
+updates itself when idle.` with the command that chooses. An update the server had scheduled itself is
+cancelled by the upgrade, the note says so, and the next check prompts for
+that release. A member's scheduled update is kept.
+
+The server schedules nothing, and prompts for nothing, when:
 
 - It has not chosen its channel yet, it runs a build from source (a version
   past a tag, or dirty), or it runs a release from before channels, which has
@@ -1049,16 +1107,18 @@ See it with any member's `cloudfield server update --status`. It prints the
 server's version, the latest release on its channel, `update available`,
 when the check ran and why it failed, and the phase of the current update.
 A server-scheduled update shows as `pending update: <tag>, requested by
-server at <time>`, and `waiting: 1 session is still working` says what holds
-it. `last attempt:` gives the outcome and error of the previous update. The
+server at <time> (automatic updates: idle)`, and `waiting: 1 session is
+still working`, or `waiting: 1 session is still starting` under
+`available`, says what holds it. `last attempt:` gives the outcome and error of the previous update. The
 channel, `channel_wait`, `declined`, `decline_note` and `schedule_error` are
 in `server.update_status` ([local-gateway.md](local-gateway.md)), which the
 dashboard's Settings reads; `--status` does not print them.
 
 Turn it off with `AETHER_NO_UPDATE_CHECK=1` (any non-empty value) in
 `/etc/aether/aether-server.env`, then restart the server. That stops the
-release check and so these updates, including one the server scheduled
-earlier. A member's scheduled update still applies.
+release check on every setting: the server finds no release, so it prompts
+for none and schedules none, and one it scheduled earlier does not apply.
+A member's scheduled update still applies.
 
 A server never schedules again a build a super admin turned down. Each of
 these records that build as declined in the database: `--cancel`, an update

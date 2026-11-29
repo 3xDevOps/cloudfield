@@ -250,3 +250,59 @@ func TestReleaseChannelOfADatabaseWhoseFirstRunWasInterrupted(t *testing.T) {
 		})
 	}
 }
+
+// A server from before automatic updates were a choice updated itself when
+// idle. The upgrade turns that off, keeps a note for its admins until one
+// chooses, and drops the update the server had scheduled itself, never a
+// member's. A new server has no note.
+func TestAutoUpdateMigration(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fresh := openTestDB(t)
+	got, err := fresh.GetServerUpdate(ctx)
+	if err != nil || got.AutoUpdate != AutoUpdateOff || got.AutoUpdateNote != 0 {
+		t.Fatalf("new database = %+v, %v; want automatic updates off and no note", got, err)
+	}
+
+	for by, want := range map[string]int{"server": AutoUpdateNoteDropped, "mem_a": AutoUpdateNoteOff, "": AutoUpdateNoteOff} {
+		path := filepath.Join(t.TempDir(), "aether.db")
+		raw := openLegacy(t, path, 120)
+		if by != "" {
+			if _, err = raw.ExecContext(ctx, `INSERT INTO server_update_state (id, pending_version, pending_requested_by, pending_requested_at)
+				VALUES (1, 'v0.9.0-nightly.13', ?, 1) ON CONFLICT (id) DO UPDATE SET
+				pending_version = excluded.pending_version, pending_requested_by = excluded.pending_requested_by,
+				pending_requested_at = excluded.pending_requested_at`, by); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_ = raw.Close()
+		db, oerr := Open(path)
+		if oerr != nil {
+			t.Fatal(oerr)
+		}
+		got, err = db.GetServerUpdate(ctx)
+		if err != nil || got.AutoUpdate != AutoUpdateOff || got.AutoUpdateNote != want {
+			t.Fatalf("existing database with a pending update by %q = %+v, %v; want off with note %d", by, got, err, want)
+		}
+		if kept := got.Pending != nil; kept != (by == "mem_a") {
+			t.Fatalf("existing database with a pending update by %q: pending = %+v", by, got.Pending)
+		}
+		if err = db.SetAutoUpdate(ctx, "nightly"); err == nil {
+			t.Fatal("an unknown automatic-updates value was stored")
+		}
+		if err = db.SetAutoUpdate(ctx, AutoUpdateAvailable); err != nil {
+			t.Fatal(err)
+		}
+		if err = db.SetPromptedServerUpdate(ctx, "v0.9.0-nightly.14"); err != nil {
+			t.Fatal(err)
+		}
+		if err = db.SetLastServerUpdate(ctx, ServerUpdateAttempt{Version: "v0.9.0-nightly.13", Outcome: ServerUpdateApplied, Rule: AutoUpdateAvailable, At: time.Unix(5, 0)}); err != nil {
+			t.Fatal(err)
+		}
+		got, err = db.GetServerUpdate(ctx)
+		if err != nil || got.AutoUpdate != AutoUpdateAvailable || got.AutoUpdateNote != 0 || got.PromptedVersion != "v0.9.0-nightly.14" || got.Last == nil || got.Last.Rule != AutoUpdateAvailable {
+			t.Fatalf("after choosing = %+v, %v; want available, no note, the prompted release and the last rule", got, err)
+		}
+		_ = db.Close()
+	}
+}

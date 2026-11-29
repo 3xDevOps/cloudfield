@@ -68,6 +68,9 @@ func (s *Scheduler) Busy(ctx context.Context) domain.ServerBusy {
 			out.Paused++
 		default:
 			out.Runs++
+			if r.Status == domain.RunQueued || r.Status == domain.RunProvisioning {
+				out.Starting++
+			}
 		}
 	}
 	s.mu.Unlock()

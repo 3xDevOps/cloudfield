@@ -15,6 +15,7 @@ func init() {
 	registerMethod(protocol.MethodServerUpdate, (*Server).serverUpdate)
 	registerMethod(protocol.MethodServerUpdateStatus, (*Server).serverUpdateStatus)
 	registerMethod(protocol.MethodServerReleaseChannelSet, (*Server).serverReleaseChannelSet)
+	registerMethod(protocol.MethodServerAutoUpdateSet, (*Server).serverAutoUpdateSet)
 }
 
 // ServerUpdateService is the control channel's view of the server
@@ -31,6 +32,8 @@ type ServerUpdateService interface {
 	// SetChannel saves the release channel, or with DryRun only reports
 	// what saving it would do.
 	SetChannel(ctx context.Context, actor domain.MemberID, p protocol.ServerReleaseChannelSetParams) (protocol.ServerReleaseChannelSetResult, error)
+	// SetAutoUpdate saves when the server applies updates by itself.
+	SetAutoUpdate(ctx context.Context, actor domain.MemberID, p protocol.ServerAutoUpdateSetParams) (protocol.ServerAutoUpdateSetResult, error)
 }
 
 func (s *Server) updates() (ServerUpdateService, *protocol.Error) {
@@ -107,6 +110,30 @@ func (s *Server) serverReleaseChannelSet(ctx context.Context, member domain.Memb
 	}
 	out, err := svc.SetChannel(ctx, member, p)
 	if errors.Is(err, serverupdate.ErrBadChannel) {
+		return nil, invalidParams(err.Error())
+	}
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	return out, nil
+}
+
+// serverAutoUpdateSet decides whether the server restarts itself for an
+// update, so it is super admin only like the release channel.
+func (s *Server) serverAutoUpdateSet(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
+	if err := s.requireSuperAdmin(ctx, member, protocol.MethodServerAutoUpdateSet); err != nil {
+		return nil, err
+	}
+	svc, perr := s.updates()
+	if perr != nil {
+		return nil, perr
+	}
+	p, perr := decodeParams[protocol.ServerAutoUpdateSetParams](params)
+	if perr != nil {
+		return nil, perr
+	}
+	out, err := svc.SetAutoUpdate(ctx, member, p)
+	if errors.Is(err, serverupdate.ErrBadAutoUpdate) {
 		return nil, invalidParams(err.Error())
 	}
 	if err != nil {

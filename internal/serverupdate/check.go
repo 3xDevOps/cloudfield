@@ -132,6 +132,11 @@ func (s *Service) Start(ctx context.Context) error {
 				return
 			case <-s.kick:
 				timer.Stop()
+				if s.reschedule.Swap(false) {
+					scheduleCtx, cancel := context.WithTimeout(ctx, checkTimeout)
+					s.schedule(scheduleCtx)
+					cancel()
+				}
 				continue
 			case <-timer.C:
 			}
