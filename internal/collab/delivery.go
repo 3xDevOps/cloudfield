@@ -136,7 +136,8 @@ func (s *Service) deliver(ctx context.Context, msg *store.RoomMessage, actor *do
 			return ReceiptNotSent, "", &store.RoomMessageFailure{Code: "control_changed", Message: "control of the session changed before delivery: " + err.Error()}, nil
 		}
 		if !attempted {
-			return "", "", nil, err
+			// The message is claimed and nothing reached the agent.
+			return ReceiptNotSent, "", &store.RoomMessageFailure{Code: "prompt_not_sent", Message: "the server did not get to deliver it: " + err.Error()}, nil
 		}
 		if ClassifyReceipt(err) != ReceiptNotSent {
 			return ReceiptUncertain, "", nil, nil

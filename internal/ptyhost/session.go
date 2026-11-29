@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/attribution"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -1017,7 +1018,7 @@ func (s *session) inject(ctx context.Context, actorName, actorColor, message, su
 		}
 		paste = append(paste, pasteEnd...)
 		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("ptyhost: inject: %w", err)
+			return fmt.Errorf("ptyhost: inject: %w: %w", domain.ErrPromptNotSent, err)
 		}
 		// Once a paste starts, the caller can no longer cut it short: a
 		// paste missing its end marker swallows later input, and one left

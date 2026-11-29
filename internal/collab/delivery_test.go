@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -198,6 +200,64 @@ func TestDelayedSteerRecordsWhyItWasNotSent(t *testing.T) {
 		}
 		if got.State != store.RoomMessageNotSent || got.Failure == nil || got.Failure.Code != tc.code || got.Failure.Message == "" || pty.Calls() != 0 {
 			t.Fatalf("%s: state %s failure %+v, %d injects; want not_sent with the reason and nothing sent", tc.code, got.State, got.Failure, pty.Calls())
+		}
+	}
+}
+
+// lostAfterClaim fails every read of the run once a message is claimed, as
+// a deadline does that passes between the claim and the delivery.
+type lostAfterClaim struct {
+	*collabStore
+	lost atomic.Bool
+}
+
+func (s *lostAfterClaim) ClaimRoomMessage(ctx context.Context, id string, now time.Time, force bool, by string) (bool, error) {
+	claimed, err := s.collabStore.ClaimRoomMessage(ctx, id, now, force, by)
+	s.lost.Store(true)
+	return claimed, err
+}
+
+func (s *lostAfterClaim) GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error) {
+	if s.lost.Load() {
+		return nil, context.DeadlineExceeded
+	}
+	return s.collabStore.GetRun(ctx, id)
+}
+
+// A message is claimed, which stores it uncertain, before the server checks
+// once more that it may be delivered. A failure there reached no agent, and
+// nothing settles an uncertain message later, so it is stored not sent with
+// the reason: for one sent at once and for one delivered after its delay.
+func TestClaimedMessageTheServerNeverDeliveredIsNotSent(t *testing.T) {
+	for _, delayed := range []bool{false, true} {
+		st, clock, ws, owner, other, run := setupCollab(t)
+		lost := &lostAfterClaim{collabStore: st}
+		pty := &collabPTY{}
+		service, err := New(Config{Store: lost, Runs: lost, Workspaces: st, Inject: pty.Inject, Control: control.New(control.Config{Now: clock.Now}), Now: clock.Now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		actor := owner
+		if delayed {
+			actor = other
+		}
+		posted, err := service.Post(context.Background(), MessageInput{WorkspaceID: ws.ID, RunID: run.ID, ActorID: actor.ID, Kind: store.RoomMessageSteerRequest, Body: "hello", IdempotencyKey: "k"})
+		if err != nil {
+			t.Fatalf("delayed %t: post: %v", delayed, err)
+		}
+		if delayed {
+			clock.Add(SteeringDelay + time.Second)
+			if _, err := service.DeliverDue(context.Background(), 0); err != nil {
+				t.Fatalf("deliver due: %v", err)
+			}
+		}
+		got, err := st.GetRoomMessage(context.Background(), posted.Message.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.State != store.RoomMessageNotSent || got.Failure == nil || got.Failure.Code != "prompt_not_sent" ||
+			!strings.Contains(got.Failure.Message, context.DeadlineExceeded.Error()) || pty.Calls() != 0 {
+			t.Fatalf("delayed %t: state %s failure %+v, %d injects; want not_sent with the error and nothing sent", delayed, got.State, got.Failure, pty.Calls())
 		}
 	}
 }

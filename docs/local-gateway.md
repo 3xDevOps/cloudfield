@@ -1264,11 +1264,20 @@ or `unsupported_image`; each change publishes `workspace.room_message`
 A message the server could not hand to the agent at all is `not_sent` with
 `failure.message` the real error and `failure.code`: `session_unavailable`
 (no running agent, or a mode switch in flight), `prompt_not_sent` (such as a
-sleeping session that failed to wake, or a Standard session with a request its
-agent reported still in `pending_inputs`), `unsupported_image`,
+sleeping session that failed to wake, a Standard session with a request its
+agent reported still in `pending_inputs`, or a caller that left or whose
+deadline passed before the write began), `unsupported_image`,
 `session_protected`, `steer_denied` or `access_revoked` (the sender lost
 **Steer** or membership before delivery), or `control_changed` (the session's
 control lease changed before delivery).
+A message is `uncertain` only when the write to the agent began and the
+server cannot say that the agent has it: an Enhanced agent that did not
+accept the prompt within the server's 15 seconds, a terminal write that
+failed part-way, or a server restart during the write. Nothing settles an
+`uncertain` message later, so a failure before the write never leaves one:
+it is stored `not_sent` with the error. A caller that leaves once the write
+to an Enhanced agent has begun does not cut it short; the write ends on the
+server's own limit.
 
 `run.inject` also accepts `attachments`, an ordered array of at most eight
 references returned by `terminal.image` or `terminal.file`. Text may be empty
