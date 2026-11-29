@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1961,6 +1962,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		started = *r.StartedAt
 	}
 	var pendingInputs []domain.RunInputRequest
+	var inputOpened map[domain.RunInputRequest]time.Time
 	var inputPublishPending bool
 	if !r.Status.Terminal() && !sc.ExitObserved && !sc.DestroyPending &&
 		r.StartedAt != nil && sc.InputStartedAt != nil && sc.InputStartedAt.Equal(*r.StartedAt) {
@@ -1968,6 +1970,16 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		if err := domain.ValidateRunInputUpdates(updates); err == nil {
 			pendingInputs, _ = reduceRunInputs(nil, updates)
 			inputPublishPending = sc.InputPublishPending
+			// An older sidecar has no times: its requests opened, as far
+			// as this process knows, now.
+			inputOpened = stampInputs(nil, nil, time.Now().UTC(), nil, pendingInputs)
+			if len(sc.InputOpenedAt) == len(sc.PendingInputs) {
+				for i, request := range sc.PendingInputs {
+					if _, ok := inputOpened[request]; ok {
+						inputOpened[request] = sc.InputOpenedAt[i]
+					}
+				}
+			}
 		} else {
 			slog.Warn("scheduler: discard invalid input sidecar", "run", r.ID, "error", err)
 		}
@@ -2046,6 +2058,11 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	case r.StatusChangedAt != nil && r.StatusChangedAt.After(parkedSince):
 		parkedSince = *r.StatusChangedAt
 	}
+	// Only an Enhanced session is adopted, and replays its requests.
+	var inputRestored map[domain.RunInputRequest]time.Time
+	if acp {
+		inputRestored = maps.Clone(inputOpened)
+	}
 	return &supervised{
 		runID: r.ID,
 		// Older sidecars have no workspace scope; the row is the source of truth.
@@ -2063,6 +2080,8 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		reporter:            sc.Reporter,
 		agentReport:         sc.agentReport(),
 		pendingInputs:       pendingInputs,
+		inputOpened:         inputOpened,
+		inputRestored:       inputRestored,
 		inputPublishPending: inputPublishPending,
 		parkedAt:            parked,
 		reported:            sc.ReportedOutcome,
