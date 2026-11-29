@@ -183,6 +183,9 @@ func TestIntegrationServerAppliesANewerBuildByItself(t *testing.T) {
 	h := newUpdateHarness(t, release)
 	srv := h.start(t, ctx, "v0.9.0-nightly.12")
 
+	if err := srv.srv.Store().SetAutoUpdate(ctx, store.AutoUpdateIdle); err != nil {
+		t.Fatal(err)
+	}
 	srv.setChannel(t, protocol.ServerReleaseChannelSetParams{Channel: selfupdate.ChannelNightly})
 	select {
 	case <-h.drained:
