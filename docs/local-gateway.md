@@ -646,6 +646,19 @@ finished session, leaves it alone. It is absent on a session whose status last
 changed before the server recorded it; a client then estimates from
 `finished_at`, `started_at` or `created_at`.
 
+A session with a request of a person open (a permission request, a question,
+a form or an extension's dialog; not a Background session's question, which
+nobody can answer)
+carries `needs_you_since` (RFC 3339): when the oldest of them opened. A request that
+opens during a running turn does not move `status_changed_at`, and a quiet
+turn parked while it waits moves it later, so show a request's age from
+`needs_you_since`. `attention.list` gives a request item the opening of the
+request it shows as `since`; with several open that can be later than
+`needs_you_since`. It is absent while the session is paused. A session that needs a person with no request open (a question the agent reported, a terminal that waits for an answer) has none either: age that need from `status_changed_at`. A request keeps its time through a server restart; an Enhanced session's loses it, and counts from when the session reports the request again, only if the server stops again before the session has reported its open requests back, or the session takes more than two minutes to report them once it has begun. The field follows the requests the record lists, not `state`: a session shown `disconnected` carries it for as long as its request is still listed. `run.status` events do
+not carry the field: a client that follows events takes the time of the
+event that brought `state` to `needs-you`, and reads the session again on
+`run.input` when it needs the age of the request that is left.
+
 A live session (`running` or `needs-attention`) carries `state`: `working`,
 `waiting-agents`, `waiting-ci`, `waiting-tools`, `waiting`, `answered`,
 `needs-you`, `finished`, `failed` or `disconnected`
