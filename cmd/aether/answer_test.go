@@ -195,3 +195,29 @@ func TestSessionSetPermissionPrompts(t *testing.T) {
 		t.Fatalf("the member setting's line does not say where it is changed: %q", line)
 	}
 }
+
+// An answer is an option's id, so one two options share is not sent; and a
+// server from before Always allow is named as the reason --always fails,
+// whatever kind of request it is.
+func TestAnswerRefusesASharedOptionIDAndNamesAnOlderServer(t *testing.T) {
+	respond := &fakeReply{result: protocol.RunInputRespondResult{Status: protocol.RunInputRespondAnswered}}
+	shared := permissionItem()
+	shared.Request.Options = []protocol.AttentionOption{{ID: "same", Label: "Allow once", Kind: "allow_once"}, {ID: "same", Label: "Reject", Kind: "reject_once"}}
+	c, _ := answerControl(t, []protocol.AttentionItem{shared}, respond)
+	if err := answer(c, &bytes.Buffer{}, nil, "r1", "req-1", "same", nil, false); err == nil || !strings.Contains(err.Error(), "has 2 options with the id same") {
+		t.Fatalf("an answer by an id two options share = %v", err)
+	}
+	if respond.params() != nil {
+		t.Fatalf("an ambiguous answer reached run.input.respond: %s", respond.params())
+	}
+
+	old := fakeControlMethods(t, map[string]*fakeReply{
+		protocol.MethodRunGet:          {result: protocol.RunResult{Run: protocol.Run{ID: "r1", WorkspaceID: "ws1", Status: "needs-attention"}}},
+		protocol.MethodAttentionList:   {result: protocol.AttentionListResult{Items: []protocol.AttentionItem{permissionItem()}}},
+		protocol.MethodServerInfo:      {result: protocol.ServerInfoResult{ServerVersion: "v0.9.0"}},
+		protocol.MethodRunInputRespond: respond,
+	})
+	if err := answer(old, &bytes.Buffer{}, nil, "r1", "req-1", "allow-1", nil, true); err == nil || !strings.Contains(err.Error(), "server v0.9.0 has no Always allow") {
+		t.Fatalf("--always on a server without it = %v", err)
+	}
+}
