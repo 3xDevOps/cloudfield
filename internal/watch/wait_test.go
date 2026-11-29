@@ -820,16 +820,18 @@ func TestAMergedWaitRecordsAPullRequestReadyAndNotQueued(t *testing.T) {
 	if computing.Observed.ReadySince != again || computing.Observed.InMergeQueue == nil || *computing.Observed.InMergeQueue || computing.Observed.QueueCheckedAt != definite {
 		t.Fatalf("GitHub computing: observed %+v, want ready since %s and not queued still", computing.Observed, again)
 	}
-	// A suite GitHub Actions left queued with no run does not end that:
+	// A suite still waiting, with a run or without, does not end that:
 	// GitHub said it can merge beside it.
 	gh.set(func(f *fakeGitHub) {
 		f.suites = []map[string]any{{"id": 9, "status": "queued", "conclusion": nil, "latest_check_runs_count": 0, "updated_at": h.clock.now().UTC().Format(time.RFC3339),
-			"app": map[string]string{"name": "GitHub Actions", "slug": "github-actions"}}}
+			"app": map[string]string{"name": "GitHub Actions", "slug": "github-actions"}},
+			{"id": 10, "status": "queued", "conclusion": nil, "latest_check_runs_count": 1, "updated_at": h.clock.now().UTC().Format(time.RFC3339),
+				"app": map[string]string{"name": "Other CI", "slug": "other-ci"}}}
 	})
 	h.clock.advance(2 * PRPollIdle)
 	h.settle()
 	if w := h.only(owner.ID); w.Observed.ReadySince != again {
-		t.Fatalf("GitHub computing beside an empty suite: ready since %q, want %s still", w.Observed.ReadySince, again)
+		t.Fatalf("GitHub computing beside waiting suites: ready since %q, want %s still", w.Observed.ReadySince, again)
 	}
 	gh.set(func(f *fakeGitHub) { f.suites = nil })
 	gh.set(func(f *fakeGitHub) { f.computing, f.queueErr = false, "Resource not accessible by integration" })

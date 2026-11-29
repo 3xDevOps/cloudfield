@@ -170,7 +170,8 @@ giving a definite answer within twice the poll interval; once it stands,
 the last answers hold it through reads that fail, for at most an hour
 without a definite answer from the queue. A pull request that waits on a review, one a rule requires or one
 somebody asked for, is not stalled, nor is one whose base is not the
-repository's default branch (a pull request stacked on another), nor is one with an optional check failing or pending
+repository's default branch (it may be stacked on another pull request, and
+is never flagged), nor is one with an optional check failing or pending
 (`UNSTABLE`). A read of the pull request that fails keeps the stall, until
 the source has gone unread for an hour and the wait is broken by that rule.
 The push for this stall reads `Stalled: <reason>`. When mail to the session
