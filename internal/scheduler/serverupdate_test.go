@@ -273,14 +273,25 @@ func TestCloseStartsRefusesEveryStartUntilReopened(t *testing.T) {
 		t.Fatalf("CloseStarts on an idle server = %+v, reopen set %v; want it closed", busy, reopen != nil)
 	}
 	starts := map[string]func() (func(), error){
-		"reserveLaunch": func() (func(), error) { return e.sched.reserveLaunch(ctx, "run-reserved", false, nil) },
-		"reserveWake":   func() (func(), error) { return e.sched.reserveWake(ctx, "run-reserved", "cid") },
-		"reserveBoot":   func() (func(), error) { return e.sched.reserveBoot(ctx, "run-reserved", "cid") },
-		"admitStart":    func() (func(), error) { return e.sched.admitStart(ctx) },
+		"reserveCapacity": func() (func(), error) { return e.sched.reserveCapacity(ctx) },
+		"reserveWake":     func() (func(), error) { return e.sched.reserveWake(ctx, "run-reserved", "cid", false) },
+		"reserveBoot":     func() (func(), error) { return e.sched.reserveBoot(ctx, "run-reserved", "cid") },
+		"admitStart":      func() (func(), error) { return e.sched.admitStart(ctx) },
 	}
 	for name, start := range starts {
 		_, err := start()
 		requireUpdating(t, name+" while closed", err)
+	}
+	// A launch or reopen that held its admission before the close keeps it.
+	for name, start := range map[string]func() (func(), error){
+		"reserveLaunch":           func() (func(), error) { return e.sched.reserveLaunch(ctx, "run-reserved", false, nil) },
+		"an admitted reserveWake": func() (func(), error) { return e.sched.reserveWake(ctx, "run-reserved", "cid", true) },
+	} {
+		release, err := start()
+		if err != nil {
+			t.Fatalf("%s while closed: %v", name, err)
+		}
+		release()
 	}
 
 	e.sched.countRefusal(ctx, &memoryClaim{op: opLaunch}, ErrCapacityUnknown)

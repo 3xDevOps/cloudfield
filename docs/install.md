@@ -1117,8 +1117,8 @@ time the new server takes to reconnect its sessions. During it:
   stops, and is not tried again. When that release changed the database,
   the rollback puts back the copy taken as the update began: everything
   the server stored since, including what sessions reported while the
-  release tried to start, is lost. Each start has 5 minutes from its
-  migration; the rollback's error gives the copy's time and how long ago
+  release tried to start, is lost. The release has 5 minutes from its first
+  migration to finish starting; the rollback's error gives the copy's time and how long ago
   that was.
 
 On the nightly channel a scheduled release is cut at most every 4 hours,

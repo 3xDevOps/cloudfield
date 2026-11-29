@@ -274,11 +274,11 @@ func (s *Scheduler) LaunchWithOptions(ctx context.Context, workspace domain.Work
 func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode, opts domain.LaunchOptions, sp *spare) (made *domain.Run, err error) {
 	ctx = runtime.WithSteps(ctx)
 	var target *spareTarget
+	admitted := func() {}
 	if sp == nil {
 		// Held from before the base is captured, so a server update waits
 		// for this launch or refuses it, and never cuts it.
-		admitted, err := s.admitStart(ctx)
-		if err != nil {
+		if admitted, err = s.admitStart(ctx); err != nil {
 			return nil, err
 		}
 		defer admitted()
@@ -384,6 +384,8 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	if err != nil {
 		return nil, err
 	}
+	// The reservation holds the admission from here.
+	admitted()
 	// An Enhanced launch returns before its agent has started, and the claim
 	// covers that start too.
 	var launched domain.RunID

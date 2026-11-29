@@ -172,6 +172,8 @@ type Service struct {
 	// those since this process started.
 	startingUntil  time.Time
 	startingUndone int
+	// startingFor is the release those belong to: the next one starts over.
+	startingFor string
 
 	// run is held by the one check that may write check; a channel
 	// server.update waits on it with its own context.
@@ -381,7 +383,7 @@ func (s *Service) Status(ctx context.Context, p protocol.ServerUpdateStatusParam
 		out.AutoUpdateNote = protocol.AutoUpdateNoteDropped
 	}
 	failed := state.Last != nil && state.Last.Version == state.PromptedVersion && state.Last.Outcome != store.ServerUpdateApplied
-	if state.AutoUpdate == store.AutoUpdateOff && state.Pending == nil && out.UpdateAvailable && s.checks() && !failed &&
+	if state.AutoUpdate == store.AutoUpdateOff && state.Pending == nil && out.UpdateAvailable && s.checks() && !failed && s.incapableReason() == "" &&
 		state.PromptedVersion == out.LatestVersion && !refuses(state.Declined, check.latest()) {
 		out.Prompt = state.PromptedVersion
 	}

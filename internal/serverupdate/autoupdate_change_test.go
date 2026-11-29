@@ -208,8 +208,9 @@ func TestAvailableRulePauseStaysAtTheCapAfterManyUndoneAttempts(t *testing.T) {
 		}
 		return domain.ServerBusy{}
 	}
+	version := e.pending(t).Version
 	e.svc.mu.Lock()
-	e.svc.startingUndone = 25
+	e.svc.startingUndone, e.svc.startingFor = 25, version
 	e.svc.mu.Unlock()
 	e.svc.Tick(t.Context())
 	e.svc.mu.Lock()

@@ -64,7 +64,7 @@ func (s *Service) Tick(ctx context.Context) {
 		return
 	}
 	s.mu.Lock()
-	paused := rule == store.AutoUpdateAvailable && s.cfg.Now().Before(s.startingUntil)
+	paused := rule == store.AutoUpdateAvailable && s.startingFor == state.Pending.Version && s.cfg.Now().Before(s.startingUntil)
 	s.mu.Unlock()
 	if paused || holds(s.busyNow(ctx), rule) {
 		return
@@ -229,6 +229,9 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 		became := errBecameBusy
 		if rule == store.AutoUpdateAvailable {
 			s.mu.Lock()
+			if s.startingFor != pending.Version {
+				s.startingFor, s.startingUndone = pending.Version, 0
+			}
 			pause := min(startingPause<<min(s.startingUndone, 4), startingPauseMax)
 			s.startingUndone++
 			s.startingUntil = s.cfg.Now().Add(pause)
@@ -305,10 +308,17 @@ func (s *Service) failOrRetry(ctx context.Context, pending store.PendingServerUp
 			return err
 		}
 	}
-	if scheduled && !errors.Is(err, errNotTaken) && s.stillPending(ctx, pending) {
-		if derr := s.decline(ctx, s.resolve(ctx, pending.Version)); derr != nil {
-			slog.Error("serverupdate: a failed scheduled update stays eligible", "version", pending.Version, "error", derr)
+	if scheduled && !errors.Is(err, errNotTaken) {
+		// Declined only while the row is still this update's, as one
+		// decision: a setting change that retired it declines nothing.
+		r := s.resolve(ctx, pending.Version)
+		s.decideMu.Lock()
+		if s.stillPendingLocked(ctx, pending) {
+			if _, derr := raiseDeclined(ctx, s.cfg.Store, r); derr != nil {
+				slog.Error("serverupdate: a failed scheduled update stays eligible", "version", pending.Version, "error", derr)
+			}
 		}
+		s.decideMu.Unlock()
 	}
 	return s.fail(ctx, pending, scheduled, err)
 }
