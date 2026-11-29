@@ -49,6 +49,7 @@ var connectorMethodScopes = map[string][]string{
 	protocol.MethodRunGet:              scopeRead,
 	protocol.MethodRunCloseCheck:       scopeRead,
 	protocol.MethodRunACPHistory:       scopeRead,
+	protocol.MethodRunACPItem:          scopeRead,
 	protocol.MethodTerminalHistory:     scopeRead,
 	protocol.MethodRunGitLog:           scopeRead,
 	protocol.MethodRunGitDiff:          scopeRead,

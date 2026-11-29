@@ -52,7 +52,7 @@ import { laneEventTypes } from '@/store/lanes'
 import { scheduleBudgetRead, type BudgetPayload } from '@/store/cost'
 import { touchChildren } from '@/store/child-touches'
 import { readRunList, readRunsByID, rereadRuns, watchActiveHistory } from '@/store/run-history'
-import { inMessageScope, loadMessagePage } from '@/store/messages'
+import { inMessageScope, loadMessagePage, unreadMessageScopes } from '@/store/messages'
 import { watchOutcomeSeen } from '@/store/outcome-seen'
 import { serverUpdateApplying, type UnreachableKind } from '@/store/server'
 import { historyBudget } from '@/store/lanes'
@@ -728,11 +728,11 @@ export async function applyEvent(
       break
     }
     case 'coord.message': {
-      // The event carries no body: every loaded list the message belongs to
-      // re-reads its newest page.
+      // The event carries no body: every list the message belongs to, loaded
+      // or still on its first read, re-reads its newest page.
       const p = ev.payload as CoordMessagePayload
-      const scopes = Object.values(store.getState().messageLists)
-        .map((list) => list.scope)
+      const state = store.getState()
+      const scopes = [...Object.values(state.messageLists).map((list) => list.scope), ...unreadMessageScopes(state)]
         .filter((scope) => inMessageScope(scope, p))
       await Promise.all(scopes.map((scope) => loadMessagePage(store, client, scope)))
       break
