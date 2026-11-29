@@ -314,11 +314,17 @@ jobs:
       # Runs on a cache hit too: it skips a browser that is already present
       # and installs the system libraries, which the cache never holds. A
       # cache that restored nothing usable then costs a download, never the
-      # suite.
+      # suite. Playwright's apt-get update fails while the mirror is mid-sync,
+      # so a failed install is tried twice more.
       - name: Install the browser
         run: |
-          printf 'https://archive.ubuntu.com/ubuntu/\nhttps://azure.archive.ubuntu.com/ubuntu/\nhttps://mirrors.edge.kernel.org/ubuntu/\n' | sudo tee /etc/apt/apt-mirrors.txt
-          bunx playwright install --with-deps chromium
+          printf 'https://archive.ubuntu.com/ubuntu/\tpriority:1\nhttps://azure.archive.ubuntu.com/ubuntu/\tpriority:2\nhttps://mirrors.edge.kernel.org/ubuntu/\tpriority:3\n' | sudo tee /etc/apt/apt-mirrors.txt
+          for attempt in 1 2 3; do
+            bunx playwright install --with-deps chromium && exit 0
+            [ "$attempt" -lt 3 ] || exit 1
+            echo "::warning::playwright install failed on attempt $attempt; retrying in 60 s"
+            sleep 60
+          done
         working-directory: web
       # Built from the caches the browser and smoke jobs write on main, never
       # written here, so this job does not wait for them.
@@ -517,8 +523,8 @@ jobs:
       - name: Install desktop validation tools
         if: ${{ !cancelled() }}
         run: |
-          printf 'https://archive.ubuntu.com/ubuntu/\nhttps://azure.archive.ubuntu.com/ubuntu/\nhttps://mirrors.edge.kernel.org/ubuntu/\n' | sudo tee /etc/apt/apt-mirrors.txt
-          sudo apt-get update
+          printf 'https://archive.ubuntu.com/ubuntu/\tpriority:1\nhttps://azure.archive.ubuntu.com/ubuntu/\tpriority:2\nhttps://mirrors.edge.kernel.org/ubuntu/\tpriority:3\n' | sudo tee /etc/apt/apt-mirrors.txt
+          sudo apt-get update || echo "::warning::apt-get update failed; installing with the package lists it has"
           sudo apt-get install --no-install-recommends -y desktop-file-utils
       # The release-binaries flags, so it compiles nothing that step did not.
       - name: Build the CLI

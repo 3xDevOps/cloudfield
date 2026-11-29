@@ -40,7 +40,7 @@ shown beside the status says why it is there.
 | A session in a virtual machine fills its `/tmp` | The tool that wrote fails with `No space left on device`. A switch between Standard and Enhanced is refused with `the session supervisor cannot record the switch in /tmp/aether-supervisor: ... No space left on device`. | Nothing automatic. The session keeps running and takes no more of the server's disk: `/tmp` is on the session's own 32 GiB disk ([vm-guest.md](vm-guest.md#kernel-command-line)). | Delete files under `/tmp` in the session. |
 | The kernel's file-watch limits are spent | Server log `gitengine: cannot watch checkout for file changes; polling for diff snapshots instead`. | Launches the session anyway and checks its files every 60 seconds. | [Raise file-watch limits](#raise-file-watch-limits). |
 | Another process holds the database at startup | `store: begin migration <n>: database is locked (5) (SQLITE_BUSY)` | The server exits. | Find and stop the other writer, then start again. Never delete the database. |
-| The first start after an upgrade takes minutes | Clients cannot connect and the server logs nothing yet. `sudo cloudfield-server update` prints `aether-server is migrating the database at schema <n> to <m>; waiting for it`. | Migrates the database before it serves. Migration 109 reads every stored event to build three indexes: on a 9 GB event log that took 1-2 minutes in testing, longer on a busy disk. | Wait. A restart starts the migration over, and an update rolls back a release that starts twice without finishing. Before the update, free the database's size again plus a tenth of it: the update copies the database into `server-update/`, and the migration adds indexes of about 4% of the event log's size (400 MB on 9 GB in testing), as much again in `aether.db-wal`, and sort files in `/var/tmp`. |
+| The first start after an upgrade takes minutes | Clients cannot connect and the server logs nothing yet. `sudo cloudfield-server update` prints `aether-server is migrating the database at schema <n> to <m>; waiting for it`. | Migrates the database before it serves. Migration 109 reads every stored event to build three indexes: on a 9 GB event log that took 1-2 minutes in testing, longer on a busy disk. | Wait. A restart starts the migration over, and an update rolls back a release that starts twice without finishing. Before the update, free the database's size again plus a tenth of it: the update copies the database, without its free pages ([The database file](#the-database-file)), into `server-update/`, and the migration adds indexes of about 4% of the event log's size (400 MB on 9 GB in testing), as much again in `aether.db-wal`, and sort files in `/var/tmp`. |
 | `sudo cloudfield-server update` takes minutes while many sessions are open | The update waits after the new server starts. The server log shows `scheduler: recovery: reconnecting sessions sessions=<n> at_once=4`, then `scheduler: recovery: session started run=<id>` and `scheduler: recovery: session done run=<id> took=<duration>` for each session, then `scheduler: recovery: sessions done`. | Reconnects every open session before it counts as started, 4 at a time, so one slow session does not hold up the rest. A sandbox that does not answer is waited for within fixed bounds, and its session is kept. A session whose VM is stopped, as the disk guard leaves it, is paused, so only its terminal's 5 seconds and its browser's 30 apply. One whose sandbox runs and stays silent gets 5 seconds for the agent's terminal, which carries on once the sandbox answers; 1 minute for an Enhanced agent, which then waits for **Retry Enhanced** ([Enhanced sessions](#enhanced-sessions)); 30 seconds for its other terminals and shell tabs, which the next request for them takes up and the log names with `scheduler: recovery: session terminals not taken up in time run=<id> waited=30s`; and 30 seconds each for its browser and for a switch between Standard and Enhanced the restart interrupted. The bounds apply to each session: with 9 or more Enhanced sessions whose sandboxes do not answer, an update can take longer than its 5 minutes. Terminals and browsers are taken up after `sessions done`, 8 sessions at a time, so silent sandboxes hold the update there too. An update still rolls back if a session has not finished 5 minutes after the database migration. | Wait. `sudo journalctl -u aether-server -f` shows each session; a session with `session started` and no `session done` is the one still reconnecting, and a long `took` names a slow one. |
 | The server is down when a schedule is due | Nothing. | Skips the missed occurrence and waits for the next one. | Launch the session by hand if it matters. |
 
@@ -392,7 +392,7 @@ free space yourself:
 | --- | --- |
 | `checkouts/` | The checkout cleanup after `--checkout-ttl`, or deleting the session. |
 | `transcripts/` | Deleting the session. |
-| `aether.db` | Deleting runs or the workspace. |
+| `aether.db` | Deleting runs or the workspace frees pages inside the file for new rows. The file shrinks only when you rebuild it ([The database file](#the-database-file)). |
 | `repos/` | Nothing. Every push and session branch is kept. |
 
 Archiving a session (**Archive finished sessions…** or `cloudfield archive <session-id>`) only
@@ -407,6 +407,73 @@ on a different machine does not count. When Docker does not answer, the error
 ends with `the server's operator can check Docker with: sudo systemctl status
 docker`. If a filesystem cannot be read at all, the disk check lets the launch
 through.
+
+### The database file
+
+`aether.db` does not shrink when rows are deleted or rewritten. SQLite
+overwrites what they held with zeros (`secure_delete`), keeps their pages in
+the file as free pages and fills them before it grows the file. The copy an
+update takes of the database leaves them out; a copy of the file itself
+does not.
+
+A `run.overlap` event records the files a session shares with other open
+sessions, each time they change
+([Conflict radar](teams.md#conflict-radar)). Older servers stored every
+shared path in each event, hundreds of kilobytes when many sessions shared
+many files. The server now stores the first three paths and a count for
+each of those sessions, and rewrites the events stored the old way as that
+summary, which is what every read of them already answers. It does so by
+itself after each start, once the open sessions are reconnected: oldest
+first, 250 ms apart, 8 events in a transaction or fewer, because the event
+that brings a transaction to 2.5 MiB ends it. A restart resumes where it
+stopped, and a start with nothing left to rewrite reads only the events
+stored since the one before. A transaction that fails, as when another
+writer holds the database for more than 5 seconds or the disk is full, is
+tried again: after 500 ms, then twice as long after each failure in a row,
+an hour at most.
+
+The server logs `events: rewriting stored overlap events as summaries` once
+a pass has rewritten its first events, and `events: rewrote stored overlap
+events as summaries events=<n> freed_in_file_bytes=<bytes>` when it ends. A
+failed transaction is logged as `events: rewrite stored overlap events as
+summaries; trying again in=<wait> error=<error>`. An event whose stored
+payload cannot be decoded is passed over and logged, each time the pass reads it, as `events: leave a
+stored overlap event as it is seq=<n> error=<error>`. In testing, 2,000
+events of 310 KB took 90 to 102 seconds, and a transaction of 8 of them
+held the database's write lock for about 25 ms at the median and 750 ms at
+the longest, most of it overwriting the old lists. A transaction of one
+3 MB event held it about as long. An event published meanwhile waits for
+the transaction to end, so a live update reaches the dashboard that much
+later.
+
+The rewrite frees pages and so stops the file growing; it does not shrink
+it. To see how many bytes of `aether.db` are free pages, with the server
+running (`sqlite3` is SQLite's command-line shell, from the package of that
+name):
+
+```sh
+sudo sqlite3 -readonly /var/lib/aether/aether.db \
+  'SELECT freelist_count * page_size FROM pragma_freelist_count(), pragma_page_size();'
+```
+
+To return them to the filesystem, rebuild the file with the server stopped:
+
+```sh
+sudo systemctl stop aether-server
+sudo sqlite3 /var/lib/aether/aether.db 'VACUUM;'
+sudo systemctl start aether-server
+```
+
+The server never runs `VACUUM` itself, because of what it costs:
+
+- The server is down until it ends. Sessions keep running and are
+  reconnected at the start ([What happens when](#what-happens-when)).
+- It needs free disk for the data that remains, twice: a copy in `/var/tmp`
+  (`sudo SQLITE_TMPDIR=<directory> sqlite3 ...` puts it elsewhere) and as
+  much again in `aether.db-wal` beside the database. The data that remains
+  is the file's size less the free bytes above. In testing, a 559 MB file
+  with 240 MB of free pages needed 316 MB in `/var/tmp` and a 320 MB
+  `aether.db-wal`, took 11 seconds and left a 318 MB file.
 
 ## Recover from memory pressure
 
@@ -967,8 +1034,13 @@ the assistant's turn, could not be checked again when it started.
   that ended keeps its agent and the first 200 bytes of its task, not its
   request, and answers its idempotency key for 7 days.
 - **Limits.** One member may have 8 launches waiting, and 200 that waited
-  in the last 24 hours; `run.launch` has no size limit of its own, and a
-  request over 64 KiB is not kept. A launch past a limit is still a
+  in the last 24 hours. Every launch the dashboard's gateway or a
+  connector's edge accepts, a request of up to 1 MiB, can wait. The server
+  stores a waiting request in at most 3 MiB, which covers any such body,
+  and does not keep one that would take more: `cloudfield session` can
+  send a request of more than 1 MiB over the control channel, and such a
+  launch starts when there is room and is refused when it would have to
+  wait. A launch past a limit is still a
   launch, tried at once as one that did not ask to wait is, ahead of the
   waiting ones: it starts when there is room, and with none it is refused
   as it was before launches could wait, with `-32004` and the server's refusal,

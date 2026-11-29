@@ -368,7 +368,9 @@ let an agent hand parts of a task to other agents, see [subsessions](teams.md#su
 
 Every launch carries an idempotency key. If the call fails or you press
 Ctrl-C, the CLI prints the exact retry with `--idempotency-key`; running it
-returns the same session instead of starting another.
+returns the same session instead of starting another. Ctrl-C while the
+command waits for room on a full server cancels the launch instead
+([Launch the first session](agents.md#6-launch-the-first-session)).
 
 It worked if the session is under **Working** on the **Board**, the dashboard's
 page of sessions, and `cloudfield sessions` lists it.
