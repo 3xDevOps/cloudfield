@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
@@ -44,5 +45,60 @@ func TestUnackedMessageIDsRespectRecipientLimitAndAcknowledgement(t *testing.T) 
 	}
 	if _, err := db.ListUnackedRunMessageIDs(ctx, to.ID, 0); err == nil {
 		t.Fatal("unbounded observer limit accepted")
+	}
+}
+
+func TestOldestQueuedPromptIsTheRunsOwn(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	workspace := mustCreateWorkspace(t, db)
+	member := mustCreateMember(t, db)
+	run := mustCreateRun(t, db, workspace.ID, member.ID, domain.RunRunning)
+	other := mustCreateRun(t, db, workspace.ID, member.ID, domain.RunRunning)
+	post := func(to domain.RunID, key string, queue bool) *RoomMessage {
+		t.Helper()
+		m := &RoomMessage{WorkspaceID: workspace.ID, RunID: to, ActorID: member.ID, Kind: RoomMessageSteerRequest, Body: "do this", IdempotencyKey: key}
+		if err := db.CreateRoomMessage(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ClaimRoomMessage(ctx, m.ID, time.Now().UTC(), true, string(member.ID)); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		if err := db.TransitionRoomMessage(ctx, m.ID, RoomMessageSent, &now, nil); err != nil {
+			t.Fatal(err)
+		}
+		if queue {
+			if queued, err := db.MarkRoomMessageAgentQueued(ctx, m.ID); err != nil || !queued {
+				t.Fatalf("queue behind the turn: %v, %v", queued, err)
+			}
+		}
+		return m
+	}
+	if at, err := db.OldestQueuedPrompt(ctx, run.ID, 2); err != nil || !at.IsZero() {
+		t.Fatalf("no prompt: %v, %v", at, err)
+	}
+	post(run.ID, "delivered", false)
+	post(other.ID, "another run's", true)
+	if at, err := db.OldestQueuedPrompt(ctx, run.ID, 2); err != nil || !at.IsZero() {
+		t.Fatalf("a delivered prompt and another run's: %v, %v", at, err)
+	}
+	before := time.Now().UTC()
+	first := post(run.ID, "first", true)
+	time.Sleep(5 * time.Millisecond)
+	post(run.ID, "second", true)
+	at, err := db.OldestQueuedPrompt(ctx, run.ID, 2)
+	if err != nil || at.Before(before.Add(-time.Second)) || at.After(time.Now().UTC()) {
+		t.Fatalf("two queued prompts: %v, %v", at, err)
+	}
+	// The newest alone is the one an agent that holds one prompt still has.
+	if newest, err := db.OldestQueuedPrompt(ctx, run.ID, 1); err != nil || !newest.After(at) {
+		t.Fatalf("the newest of two queued prompts: %v, %v; want the second's time, after %v", newest, err, at)
+	}
+	if _, err := db.SettleRoomMessageAgentDelivery(ctx, first.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if later, err := db.OldestQueuedPrompt(ctx, run.ID, 2); err != nil || !later.After(at) {
+		t.Fatalf("the first delivered: %v, %v; want the second's time, after %v", later, err, at)
 	}
 }

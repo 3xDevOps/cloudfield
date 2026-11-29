@@ -1350,9 +1350,9 @@ These serve a client with no dashboard and no stream, such as the
 An `AttentionItem` is `{kind, run_id, workspace_id, title,
 harness, reason, since}` plus what answering it needs. A
 [stalled](failure-handling.md#stalled) session's item is a `needs-input` one
-that also carries `stalled`, the rule's name (`owed-wake` or
-`ready-not-queued`); its reason starts `Stalled: ` and its `since` is when
-the rule began to hold. `kind` is one of
+that also carries `stalled`, the rule's name (`owed-wake`,
+`ready-not-queued` or `message-behind-turn`); its reason starts `Stalled: `
+and its `since` is when the rule began to hold. `kind` is one of
 `permission`, `question`, `queued-message`, `room-question`,
 `disconnected`,
 `blocked`, `needs-input`, `ready` or `failed`. `ready` is a finished session
