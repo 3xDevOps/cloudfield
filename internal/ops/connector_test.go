@@ -1140,6 +1140,17 @@ func TestPlainStopSaysWhatItLosesFirst(t *testing.T) {
 	if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "abandoned"}); !failed || strings.Contains(text, "ends it for good") {
 		t.Fatalf("a close whose warnings cannot be read = %q, want the error alone", text)
 	}
+	// A server that answers for no session leaves the loss unsaid no more than a busy one; a session that is not there fails as it is.
+	f.answers[protocol.MethodRunCloseCheck] = returns(protocol.RunCloseCheckResult{})
+	if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1"}); !failed || !strings.HasPrefix(text, fmt.Sprintf(killLoses, "run-1")) {
+		t.Fatalf("a plain stop whose warnings read answered for no session = %q, want what it loses first", text)
+	}
+	f.answers[protocol.MethodRunCloseCheck] = func(json.RawMessage) (any, error) {
+		return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: "no such session"}
+	}
+	if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1"}); !failed || strings.Contains(text, "ends it for good") {
+		t.Fatalf("a plain stop of a session that is not there = %q, want the error alone", text)
+	}
 	f.answers[protocol.MethodRunCloseCheck] = check
 	f.calls = nil
 	run(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "acknowledge": true})

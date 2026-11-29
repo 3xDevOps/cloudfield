@@ -360,8 +360,9 @@ function prKey(pr: string | undefined): string | undefined {
 function unacknowledged(d: Draft): boolean {
   const { tool, input, result } = d.action
   if (d.entry.status !== 'failed' || input.acknowledge === true || (tool !== 'aether_stop_session' && tool !== 'aether_mark_reviewed')) return false
-  // A result too large for its frame is dropped whole; only a refusal with many warnings is that large.
-  if (Array.isArray(record(record(result).untrusted).warnings) || result === undefined) return true
+  if (Array.isArray(record(record(result).untrusted).warnings)) return true
+  // A result too large for its frame is dropped whole. Of a plain stop that is the refusal, since it never runs unacknowledged; a close can have run.
+  if (result === undefined) return tool === 'aether_stop_session' && !text(input.outcome)
   const said = errorText(result)
   return said.includes('retry with acknowledge true') || said.includes('its close warnings could not be read, so nothing was ended')
 }

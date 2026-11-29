@@ -83,6 +83,10 @@ describe('assistantView', () => {
     // A refusal whose warnings were too many for its frame arrives with no result at all.
     const dropped = { id: '1:t0', name: 'aether_stop_session', status: 'failed' as const, input: { run_id: 'r1' } }
     expect(assistantView([block(dropped, retry), ...[...records].map(([id, r]) => notice(Number(id.slice(3)), r))], [], { records, calls: new Map() }).actions.map((a) => [a.state, a.approval])).toEqual([['failed', undefined], ['done', 'approved']])
+    // A close with an outcome can run unacknowledged, so one declined with no result keeps its record.
+    const closed = { ...dropped, input: { run_id: 'r1', outcome: 'merged' } }
+    const declinedClose = new Map([['ev:9', record({ method: 'run.close', outcome: 'declined', approval: undefined })]])
+    expect(assistantView([block(closed), notice(9, declinedClose.get('ev:9')!)], [], { records: declinedClose, calls: new Map() }).actions.map((a) => a.state)).toEqual(['declined'])
     // A refusal for warnings that could not be read is one too.
     const unread = { ...refused, result: 'killing session r1 ends it for good: a live session normally ends abandoned; its close warnings could not be read, so nothing was ended: store busy' }
     expect(assistantView([block(unread, retry), ...[...records].map(([id, r]) => notice(Number(id.slice(3)), r))], [], { records, calls: new Map() }).actions.map((a) => [a.state, a.approval])).toEqual([['failed', undefined], ['done', 'approved']])
