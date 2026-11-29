@@ -1580,6 +1580,19 @@ describe('applyEvent', () => {
     expect(client.runGet).toHaveBeenCalledWith('run_1')
     expect(store.getState().runs.run_1.auto_allow).toEqual(auto)
   })
+  it('reads Always allow once when an automatic answer lands on a session shown as asking', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    store.getState().setInfo({ ...store.getState().info!, features: ['auto-allow'] })
+    const auto = { from: 'session' as const, set_by: alice.id, set_at: '2026-11-29T10:00:00Z', source: 'card' as const, client: 'dashboard' as const }
+    const client = fakeApi({ runGet: vi.fn(async () => run({ auto_allow: auto })) })
+    const answered = (seq: number) => statusEvent({ id: `evt_${seq}`, seq, type: 'workspace.timeline', payload: { kind: 'note', message: 'allowed automatically (Always allow, turned on by Alice): ls' } })
+    await applyEvent(store, answered(5), client)
+    expect(store.getState().runs.run_1.auto_allow).toEqual(auto)
+    vi.mocked(client.runGet).mockClear()
+    await applyEvent(store, answered(6), client)
+    expect(client.runGet).not.toHaveBeenCalled()
+  })
   it('re-reads the sessions under one whose Always allow changed: they follow it and get no note', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())

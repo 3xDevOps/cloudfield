@@ -717,7 +717,13 @@ export async function applyEvent(
       const { kind, message } = (ev.payload as { kind?: string; message?: string } | null) ?? {}
       // Nor does an Always allow change: its note is the only signal. An automatic answer's note changes nothing on the run.
       // The sessions under it follow either change and get no entry of their own.
-      const changed = kind === 'handoff' || (kind === 'note' && !!message?.includes('Always allow') && !message.startsWith('allowed automatically'))
+      if (kind === 'handoff' && ev.run_id && !(await readRun(store, client, ev.run_id, signal, { held: true }))) return false
+      const automatic = kind === 'note' && !!message?.startsWith('allowed automatically')
+      // An automatic answer on a session this page shows as asking means the page is behind: the right to steer of whoever
+      // chose it came back, which no event says.
+      if (automatic && ev.run_id && store.getState().runs[ev.run_id] && !store.getState().runs[ev.run_id].auto_allow
+        && !(await readAutoAllow(store, client, ev.run_id, signal))) return false
+      const changed = kind === 'handoff' || (kind === 'note' && !!message?.includes('Always allow') && !automatic)
       if (changed && ev.run_id && store.getState().runs[ev.run_id]) {
         const all = Object.values(store.getState().runs)
         const ids = [ev.run_id]

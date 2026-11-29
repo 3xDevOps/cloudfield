@@ -1657,7 +1657,8 @@ Removal also repairs the selection and open route before any refresh awaits.
   because a handoff publishes no `run.status` event to carry the new owner.
   So does a `note` on a session it holds whose message names Always allow,
   except an automatic answer's ("allowed automatically …"), because an
-  Always allow change publishes only that note. The sessions held
+  Always allow change publishes only that note. An automatic answer's note on
+  a session shown as asking reads its Always allow state once. The sessions held
   under it, at every level, are re-read with it, since they follow the change and get no note.
   A `run.status` that takes a held session into or out of running reads its
   `auto_allow` and `auto_allow_off` again, which that event does not carry.
@@ -4484,8 +4485,8 @@ not in them, so on a phone the answers never grow over the command or diff,
 and the session view lets the docked card take 70% of a phone's height, up from 40%, so the choices and their lines show without scrolling. The Needs you page's card keeps **Deny** and **Review**: it shows no
 preview, so the choices wait on the session's card that Review opens. Both pass `client: "dashboard"`, have no digit
 and no confirm dialog, read **Sending…** while sent, and show the server's
-refusal under the footer, and as a toast when the answer already took the
-card away. After either the dashboard reads the run again, and after "all my
+refusal under the footer, and as a toast, since the answer may already have
+taken the card away. After either the dashboard reads the run again, and after "all my
 sessions" the launch defaults. In the option-button layout,
 an `allow_always` option reads "*name* (agent's rule)" beside them. `1`-`4` pick options in allow-once-first,
 allow-always-last order while a card has focus, `1` never an allow-always one;
