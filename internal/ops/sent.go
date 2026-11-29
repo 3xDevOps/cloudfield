@@ -79,6 +79,9 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 	if err != nil {
 		return "", nil, err
 	}
+	// Asked before the lookup, so that a delivery that stores its message
+	// between the two is found and not answered as none.
+	running, failed := delivering(deliveryID(info.Member.ID, r.ID, key))
 	var res protocol.RoomMessageListResult
 	if err := c.read(ctx, protocol.MethodRunRoomList, protocol.RunRoomListParams{WorkspaceID: r.WorkspaceID, RunID: r.ID, IdempotencyKey: key}, &res); err != nil {
 		return "", nil, err
@@ -89,7 +92,16 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 	}
 	out := map[string]any{"run_id": r.ID, "idempotency_key": key, "member_id": info.Member.ID, "url": links(info.DashboardURL).run(r.ID)}
 	if len(res.Messages) == 0 {
+		if running {
+			out["message"] = map[string]any{"state": "accepted", "write": writePending}
+			return fmt.Sprintf("Your message to session %s with that idempotency_key is accepted and still being delivered: the call that sent it is still running and has stored nothing yet. Read this again shortly; do not send it again.", r.ID), out, nil
+		}
 		out["message"] = map[string]any{"state": noMessage}
+		if failed != nil {
+			out["untrusted"] = map[string]any{"failure": map[string]any{"message": clip(failed.Error(), 1024)}}
+			return fmt.Sprintf("The call that sent your message to session %s with that idempotency_key ended with an error before the server stored the message, so that call sent nothing. The error is under untrusted.failure. "+
+				"If another call with this key is under way it may still deliver; sending it again with the same key delivers it at most once.", r.ID), out, nil
+		}
 		return fmt.Sprintf("No message with that idempotency_key is stored for session %s under your member ID %s, so far. That is not proof it was not sent: the call that sent it may still be running, be held by a gateway, or wait for an approval card. "+
 			"Repeating that same call, as that member, with that key, delivers it at most once. A message sent as another member, such as one since merged into yours, is not found here: do not send it again under a new key on the strength of this.", r.ID, info.Member.ID), out, nil
 	}

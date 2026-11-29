@@ -58,10 +58,13 @@ var attentionLabels = map[string]string{
 	protocol.AttentionKindFailed:        "The agent reported failure",
 }
 
-// stalledLabels replace the kind's label on a stalled session's row: the
-// agent asked nothing. A rule with no label here is named by its value,
-// never by another rule's words.
-var stalledLabels = map[string]string{string(domain.StallOwedWake): "Stalled: unread mail started no turn"}
+// stalledLabels replace the kind's label on a stalled session's row, by the
+// rule that holds: the agent asked nothing. A rule with no label here is
+// named by its value, never by another rule's words.
+var stalledLabels = map[string]string{
+	string(domain.StallOwedWake):       "Stalled: unread mail started no turn",
+	string(domain.StallReadyNotQueued): "Stalled: a pull request it waits on can merge and nobody queued or merged it",
+}
 
 func attentionLabel(kind string) string {
 	return cmp.Or(attentionLabels[kind], kind)
