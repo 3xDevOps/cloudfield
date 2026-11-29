@@ -278,7 +278,16 @@ after you switch to a mode that asks, from an agent whose own configuration
 still asks, or for a check the agent never skips. Claude Code in
 `bypassPermissions` still asks for an explicit `ask` rule in its settings, a
 tool that needs a person, and its own safety checks, at every
-[permission tier](security.md#permission-tiers). Answer here, with `cloudfield
+[permission tier](security.md#permission-tiers). The check met most often is
+the one on `rm`: Claude Code 2.1.332 asks before
+`mkdir -p /tmp/x && cd /tmp/x && rm -rf *`, with the options **Yes** and
+**No** only, because it "can't follow the directory changes in this command".
+`rm -rf /tmp/x/*` with a literal path does not ask. Claude Code's
+`CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1` does not turn the
+check off in an Enhanced session, where Cloudfield receives the request
+([Critical paths](https://code.claude.com/docs/en/permission-modes#critical-paths)).
+A Standard session asks in the terminal and denies the command after two
+minutes; a Background session denies it at once. Answer here, with `cloudfield
 answer`, or with a connector's `aether_decide_approval`. Each request marks the session **Needs you** and docks above the
 composer, one at a time (`1 of N`). The composer stays shut until you answer.
 **Interrupt** stops the turn and cancels the request instead.
