@@ -8583,8 +8583,10 @@ from a nightly is not older than that nightly.
   ([install.md](install.md#automatic-updates)). Off and When idle save at
   once with `server.auto_update_set`. As soon as released first asks
   **Update as soon as a release is out?**, which lists what a person with a
-  running session meets during an update: agents keep working, except an
-  Enhanced agent the server cannot reattach to, whose turn is interrupted;
+  running session meets during an update: agents keep working, except one
+  the server cannot reattach to (an Enhanced turn stops, a Background task
+  can be sent again to a new session); the server waits for sessions that
+  are starting;
   attached terminals disconnect and the dashboard reconnects its own; SSH
   connections into sessions and `cloudfield sync` are cut; a session
   launched in that moment can fail; every older app and CLI must update

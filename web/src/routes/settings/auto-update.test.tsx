@@ -36,7 +36,8 @@ describe('automatic updates setting', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'As soon as released' }))
     const dialog = await screen.findByRole('dialog', { name: 'Update as soon as a release is out?' })
     for (const line of [
-      'An Enhanced agent the server cannot reattach to has its turn interrupted.',
+      'One the server cannot reattach to is interrupted: an Enhanced turn stops, and a Background task can be sent again to a new session.',
+      'tries again 5 minutes later if one starts during the download',
       'what sessions reported in those minutes is lost',
       'SSH connections into sessions and cloudfield sync are cut.',
       'A session launched in that moment can fail',

@@ -36,7 +36,8 @@ const meaning: Record<AutoUpdate, string> = {
 
 /** What a person with a running session meets during an update under "available". */
 export const duringUpdate = [
-  'Agents keep working in their sessions. An Enhanced agent the server cannot reattach to has its turn interrupted.',
+  'Agents keep working in their sessions. One the server cannot reattach to is interrupted: an Enhanced turn stops, and a Background task can be sent again to a new session.',
+  'The server waits for sessions that are starting, and tries again 5 minutes later if one starts during the download.',
   'Attached terminals disconnect; the dashboard reconnects its own. SSH connections into sessions and cloudfield sync are cut.',
   'A session launched in that moment can fail and has to be launched again.',
   'Every app and CLI older than the new server must update before it connects again.',
