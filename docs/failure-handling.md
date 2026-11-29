@@ -60,7 +60,7 @@ A live session carries a state that says what it is doing. The dashboard and
 | `waiting-agents` | Waiting for agents | No turn runs, but the session waits on its own subagents, subsessions (`waiting for <n> subsessions`), or a `waiting --for agents` report. |
 | `waiting-ci` | Waiting for CI | The agent reported `waiting --for ci`. |
 | `waiting-tools` | Waiting for process | The agent waits on a background task it holds, or reported `waiting --for process`. |
-| `answered` | Answered | The agent reported `answered`: it replied or discussed, with nothing pending. Never needs you and sends no notification. |
+| `answered` | Answered | The agent reported `answered`: it replied or discussed, with nothing pending. Never needs you and sends no notification, unless mail to it then goes unread ([stalled](#stalled)). |
 | `waiting` | Turn ended, or Stale wait for a stale wait (`cloudfield sessions`: Waiting) | The turn ended with no report (`turn ended without a report`), the session stalled, a turn was cancelled, or a wait on agents went stale (`no update for <duration>`). Nothing is asked of you. |
 | `needs-you` | Needs you | A person is needed: a `needs-input` or `blocked` report, an open permission request or question, a usage limit Cloudfield cannot continue from, an Enhanced turn that waits for a reply, a [broken wait](#waits-cloudfield-can-check), or a [stalled session](#stalled). |
 | `finished` | Finished: review | An interactive session reported `success`. Asks nothing of you. |
@@ -143,8 +143,8 @@ An agent's `blocked` report reads `blocked: <summary>`, and its question reads
 
 ### Stalled
 
-A session is **stalled** when the server holds a fact that says nothing but a
-person will move it. It is in **Needs you** with that fact as its reason, and
+A session is **stalled** when the server holds a fact that says it was to
+move and did not. It is in **Needs you** with that fact as its reason, and
 its record, its `run.status` events and its `attention.list` item carry
 `stalled`, the name of the rule. A stalled session is never a guess: the
 quiet-turn timer keeps its own label, **Possibly stalled**, under Working
@@ -152,7 +152,7 @@ quiet-turn timer keeps its own label, **Possibly stalled**, under Working
 
 | `stalled` | The fact | Reason | What to do |
 | --- | --- | --- | --- |
-| `owed-wake` | No turn is running. Mail arrived after the session's last turn started (a wait's result, a subsession's report, another session's message or question), no inbox read has returned it, and 10 minutes have passed since the latest of its arrival, the end of that turn and the end of a hold (below). | `wait broken: <condition> resolved; the agent was told at <time> and started no turn` (how it ended is in the session's `wait_conditions`, for its owner and admins), or `wait broken: mail from <session-id> arrived at <time> and started no turn`. It names the oldest unread item. | Send the session a message: any prompt starts a turn, and the agent reads its inbox in it. |
+| `owed-wake` | No turn is running. Mail arrived after the session's last turn started (a wait's result, a subsession's report, another session's message or question), no inbox read has returned it, and 10 minutes have passed since the latest of its arrival, the end of that turn and the end of a hold (below). | `wait broken: <condition> resolved; the agent was told at <time> and started no turn` (how it ended is in the session's `wait_conditions`, for its owner and admins), or `wait broken: mail from subsession <session-id> arrived at <time> and started no turn`, `wait broken: mail from another session arrived at <time> and started no turn` or `wait broken: a Cloudfield notice arrived at <time> and started no turn`. A sender outside the session's own subsessions is not named: the reason reaches every member of the workspace, who may not reach that session. It names the oldest unread item. | Send the session a message: any prompt starts a turn, and the agent reads its inbox in it. |
 
 An answer a person owes is not a stall: the session is already in Needs you
 with the request. Its age counts from when the request opened
@@ -180,7 +180,8 @@ Never stalled:
   read does stall a session that also waits for CI;
 - a session that reported success or failure. It keeps **Finished: review**
   or **Failed**, and the review that goes with it;
-- a session whose mail is held by design: a paused session, a
+- a session whose mail is held by design, or was until less than 10 minutes
+  ago: a paused session, a
   [protected](teams.md) session, an attached subsession while a member
   controls it, and a session whose member holds the notice of the wake
   ([typed wake](harnesses.md#typed-wake)). The 10 minutes start over when the
@@ -199,7 +200,8 @@ Also never stalled:
 
 A server restart keeps a stall as it is. For a session not yet stalled the
 10 minutes run on from when it last changed state, but never end sooner than
-2 minutes after the restart: the new process tries every wake again first.
+2 minutes after the restart has every session back: the new process tries
+every wake again first.
 
 Still invisible:
 
@@ -207,7 +209,8 @@ Still invisible:
   was not asked to watch anything, so it holds no fact about what that
   session waits for. It goes stale as described under
   [session activity](#session-activity) and asks nobody.
-- Mail to a session that reported success or failure. The sender's
+- Mail to a session that reported success or failure, or whose turn failed.
+  The sender's
   `cloudfield-internal status` shows it as `sent` with its time.
 - Mail to a Standard Copilot, Gemini or Cursor session whose turn ended with
   no report: those agents report no turn end, so the session reads

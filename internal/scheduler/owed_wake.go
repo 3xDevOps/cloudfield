@@ -8,6 +8,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -37,10 +38,30 @@ func turnShown(reason string) bool {
 	return strings.HasPrefix(reason, stalledReasonPrefix) || reason == appServerAskingReason
 }
 
-// showsTurn reports a parked run whose turn is still in progress. Caller
+// showsTurn reports a parked run whose turn is still in progress, from what
+// chose its state: the reason alone could be an agent's waiting summary,
+// and a turn that reported a wait before it ended is still a turn. Recovery
+// restores no cause, so until the first refresh the reason decides. Caller
 // holds s.mu.
 func (e *supervised) showsTurn() bool {
-	return !e.waits() && turnShown(e.reason)
+	switch e.cause {
+	case "":
+		return turnShown(e.reason)
+	case events.CauseStall:
+		return true
+	}
+	return e.reason == appServerAskingReason && e.cause == events.CauseTurnEnd
+}
+
+// MailHoldChanged starts over the wait for a wake of a run not yet stalled:
+// its protection or its controller changed, which is when a held wake is
+// tried again.
+func (s *Scheduler) MailHoldChanged(run domain.RunID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if entry := s.runs[run]; entry != nil && entry.owedWake == "" {
+		entry.parkedSince = time.Now().UTC()
+	}
 }
 
 // owedWakeShows reports an activity an owed wake replaces: a wait or a turn
@@ -101,9 +122,12 @@ func (s *Scheduler) readOwedWakes(ctx context.Context) {
 		}
 		s.mu.Lock()
 		if entry := s.runs[id]; entry != nil {
+			was := entry.owedWake
 			entry.applyOwedWake(o, true, now)
-			if err := s.refreshActivityLocked(ctx, entry); err != nil {
-				slog.Warn("scheduler: refresh run activity", "run", id, "error", err)
+			if entry.owedWake != was {
+				if err := s.refreshActivityLocked(ctx, entry); err != nil {
+					slog.Warn("scheduler: refresh run activity", "run", id, "error", err)
+				}
 			}
 		}
 		s.mu.Unlock()
@@ -111,14 +135,17 @@ func (s *Scheduler) readOwedWakes(ctx context.Context) {
 }
 
 // owedText names mail, the oldest a parked run was to be woken by, once
-// owedWakeAfter has passed since the later of its arrival and the run's
-// parking: the wake was owed and no turn started. The text holds the mail's
+// owedWakeAfter has passed since the latest of its arrival, the run's
+// parking and the typing of a wake notice a member held: the wake was owed
+// and no turn started. The text holds the mail's
 // arrival, never its age, so the reason stays put while the run needs a
 // member.
 func owedText(run domain.RunID, mail *store.OwedMail, parked, now time.Time) string {
 	owedSince := mail.CreatedAt
-	if parked.After(owedSince) {
-		owedSince = parked
+	for _, at := range []time.Time{parked, mail.NoticeTypedAt} {
+		if at.After(owedSince) {
+			owedSince = at
+		}
 	}
 	if now.Sub(owedSince) < owedWakeAfter {
 		return ""
@@ -131,7 +158,15 @@ func owedText(run domain.RunID, mail *store.OwedMail, parked, now time.Time) str
 		ended, _, _ := strings.Cut(strings.TrimSuffix(wait, "."), ": ")
 		return ended + "; the agent was told at " + at + " and started no turn"
 	}
-	return "mail from " + string(mail.From) + " arrived at " + at + " and started no turn"
+	// The reason reaches every member of the workspace, who may not reach
+	// a sender in another one; a subsession is the run's own.
+	switch {
+	case mail.From == run:
+		return "a Cloudfield notice arrived at " + at + " and started no turn"
+	case mail.FromChild:
+		return "mail from subsession " + string(mail.From) + " arrived at " + at + " and started no turn"
+	}
+	return "mail from another session arrived at " + at + " and started no turn"
 }
 
 // applyOwedWake records what owedWakes read for entry, unless a turn or a

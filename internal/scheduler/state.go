@@ -344,9 +344,16 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 			workersReason = e.workersReason
 		}
 		// A stale marker is harmless: it only claims the reason it names.
-		if to.Live() && (workersReason != e.workersReason || d.stalled != e.stalled || d.under != e.stalledOver) {
+		// A stall's marker is written before the row that shows it and
+		// cleared after the row that ends it, so a crash between the two
+		// leaves a row recovery can read.
+		stalled, under := d.stalled, d.under
+		if d.stalled == "" {
+			stalled, under = e.stalled, e.stalledOver
+		}
+		if to.Live() && (workersReason != e.workersReason || stalled != e.stalled || under != e.stalledOver) {
 			next := e.sidecar()
-			next.WorkersReason, next.Stalled, next.StalledOver = workersReason, d.stalled, d.under
+			next.WorkersReason, next.Stalled, next.StalledOver = workersReason, stalled, under
 			if writeErr := s.writeSidecar(next); writeErr != nil {
 				unsettle()
 				return fmt.Errorf("scheduler: persist the subsessions reason: %w", writeErr)
@@ -374,8 +381,14 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 		payload.Reread = from == to && e.activity == activity && e.reason == public && e.cause == d.cause &&
 			d.wait != nil && sameWait(d.wait, e.wait)
 		e.status, e.reason, e.activity, e.cause, e.wait = to, public, activity, d.cause, d.wait
+		ended := e.stalled != "" && d.stalled == ""
 		e.stalled, e.stalledOver = d.stalled, d.under
 		e.workersReason = workersReason
+		if ended && to.Live() {
+			if err := s.writeSidecar(e.sidecar()); err != nil {
+				slog.Warn("scheduler: clear a stall's marker", "run", run, "error", err)
+			}
+		}
 		if startedAt != nil {
 			e.startedAt = now
 		}

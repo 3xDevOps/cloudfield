@@ -738,6 +738,15 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 	if len(active) > 0 {
 		slog.Info("scheduler: recovery: sessions done", "sessions", recovered.Load(), "took", time.Since(began).Round(time.Millisecond))
 	}
+	// The new process can try a wake again only now.
+	s.mu.Lock()
+	grace := time.Now().UTC().Add(restartWakeGrace - owedWakeAfter)
+	for _, entry := range s.runs {
+		if !entry.parkedSince.IsZero() && entry.parkedSince.Before(grace) {
+			entry.parkedSince = grace
+		}
+	}
+	s.mu.Unlock()
 	s.refreshActivities(ctx)
 	s.cleanupTerminalSidecars(ctx)
 	s.cleanupTerminalCreationKeyContainers(ctx)
