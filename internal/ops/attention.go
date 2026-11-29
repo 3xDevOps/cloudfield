@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -43,15 +44,20 @@ type attentionRow struct {
 }
 
 // reportStart is how much of a report's summary a reason must show to be
-// taken for that report. The server cuts the reason a report puts on its
-// session at 256 characters, label included, with nothing to mark the cut.
+// taken for that report. The server cuts the reason a blocked report puts
+// on its session at 256 characters, label included, and this tool cuts any
+// reason at 600; neither is marked in the reason itself.
 const reportStart = 120
 
 // reportCut reports whether reason shows the start of a report's summary
 // and not all of it. A reason the server wrote itself, or rewrote, shows
 // neither and is not marked.
 func reportCut(reason, summary string) bool {
-	shown, whole := strings.Join(strings.Fields(reason), " "), strings.Join(strings.Fields(summary), " ")
+	// The server turns a report's control characters into spaces.
+	flat := func(s string) string {
+		return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
+	}
+	shown, whole := flat(reason), flat(summary)
 	start := []rune(whole)
 	if len(start) <= reportStart {
 		return false
@@ -59,36 +65,23 @@ func reportCut(reason, summary string) bool {
 	return strings.Contains(shown, string(start[:reportStart])) && !strings.Contains(shown, whole)
 }
 
-// markCutReports sets cut on the rows whose reason is the cut start of
-// their session's newest report, reading each workspace's reports once and
-// only when a row's reason is long enough to be one. A failed read marks
-// nothing and is returned.
-func markCutReports(ctx context.Context, read Call, rows []attentionRow) error {
-	newest := map[string]map[string]string{}
-	for i := range rows {
-		row := &rows[i]
-		if utf8.RuneCountInString(row.Untrusted.Reason) < reportStart {
-			continue
-		}
-		byRun, read1 := newest[row.WorkspaceID]
-		if !read1 {
-			reps, err := reports(ctx, read, row.WorkspaceID, "")
-			if err != nil {
-				return err
-			}
-			byRun = map[string]string{}
-			for _, rep := range reps {
-				if _, seen := byRun[rep.RunID]; !seen {
-					byRun[rep.RunID] = rep.Summary
-				}
-			}
-			newest[row.WorkspaceID] = byRun
-		}
-		if reportCut(row.Untrusted.Reason, byRun[row.RunID]) {
-			row.Cut = wholeIn
-		}
+// cutOf is the cut mark of an item whose reason is its session's own, not a
+// request's or a teammate's message: where the whole report is when the
+// reason is the cut start of the session's newest report. The reports are
+// read only for a reason long enough to be one, and a failed read is said
+// in the mark, since the reason may then be cut.
+func cutOf(ctx context.Context, read Call, it protocol.AttentionItem, row attentionRow) string {
+	if it.Request != nil || it.Message != nil || utf8.RuneCountInString(row.Untrusted.Reason) < reportStart {
+		return ""
 	}
-	return nil
+	reps, err := reports(ctx, read, it.WorkspaceID, it.RunID)
+	switch {
+	case err != nil:
+		return "this reason may be cut: the session's reports could not be read (" + err.Error() + "); " + wholeIn
+	case len(reps) > 0 && reportCut(row.Untrusted.Reason, reps[0].Summary):
+		return wholeIn
+	}
+	return ""
 }
 
 type attentionText struct {
@@ -202,12 +195,11 @@ func needsAttention(ctx context.Context, c calls, in workspaceFilterInput) (stri
 	})
 	rows := make([]attentionRow, 0, min(len(items), maxAttention))
 	for _, it := range items[:min(len(items), maxAttention)] {
-		rows = append(rows, attentionRowOf(it, l))
+		row := attentionRowOf(it, l)
+		row.Cut = cutOf(ctx, c.read, it, row)
+		rows = append(rows, row)
 	}
 	out := map[string]any{"items": rows}
-	if err := markCutReports(ctx, c.read, rows); err != nil {
-		out["cut_error"] = "the reports that say whether a reason is cut could not be read: " + err.Error()
-	}
 	finished := 0
 	for _, it := range items {
 		if it.Kind == protocol.AttentionKindReady {

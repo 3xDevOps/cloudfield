@@ -446,7 +446,11 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 	for _, it := range items {
 		if it.RunID == r.ID {
 			if it.Kind != protocol.AttentionKindReady {
-				out["needs_you"] = attentionRowOf(it, l)
+				row := attentionRowOf(it, l)
+				if it.Request == nil && it.Message == nil && len(reps) > 0 && reportCut(row.Untrusted.Reason, reps[0].Summary) {
+					row.Cut = wholeIn
+				}
+				out["needs_you"] = row
 			}
 			summary += " " + attentionLabel(it.Kind) + "."
 		}
