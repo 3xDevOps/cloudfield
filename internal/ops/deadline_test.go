@@ -112,7 +112,7 @@ func TestAcceptedMessageThatFailedUnstoredIsNotSent(t *testing.T) {
 	waitUntil(t, func() bool { running, _ := delivering(deliveryID("mem-fail", "run-1", "k-fail")); return !running })
 	text, out := run(t, cs, "aether_get_session", map[string]any{"run_id": "run-1", "idempotency_key": "k-fail"})
 	failure, _ := out["untrusted"].(map[string]any)["failure"].(map[string]any)
-	if m := out["message"].(map[string]any); m["state"] != noMessage || !strings.Contains(text, "was not sent") || strings.Contains(text, injection) ||
+	if m := out["message"].(map[string]any); m["state"] != noMessage || !strings.Contains(text, "so that call sent nothing") || strings.Contains(text, injection) ||
 		!strings.Contains(failure["message"].(string), injection) {
 		t.Fatalf("the read by key after a delivery that stored nothing = %q %v, want not sent with the error under untrusted", text, out)
 	}

@@ -568,7 +568,11 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 		}
 		d, started := deliver(ctx, c.act, deliveryID(info.Member.ID, in.RunID, params.IdempotencyKey), params, ended)
 		if !started {
-			done(false, false)
+			// The keyless key stays in use until the delivery it joined ends.
+			go func() {
+				<-d.done
+				done(false, false)
+			}()
 		}
 		wait := time.NewTimer(messageWait)
 		defer wait.Stop()

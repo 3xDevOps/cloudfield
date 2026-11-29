@@ -251,7 +251,8 @@ func opOf[In any](name, title string, scope Scope, idempotent bool, next, does s
 			call := func() (string, any, error) { return run(ctx, c, in) }
 			var summary string
 			var out any
-			if c.surface.budget() > 0 {
+			// An op that waits ends early by its own rules and is called again.
+			if c.surface.budget() > 0 && !o.waits {
 				summary, out, err = inTime(ctx, o, in, call)
 			} else {
 				summary, out, err = call()

@@ -34,12 +34,7 @@ func inTime(ctx context.Context, o Op, in any, run func() (string, any, error)) 
 		return a.summary, a.out, a.err
 	case <-ctx.Done():
 	}
-	wait := answerGrace
-	if o.waits {
-		// A launch ended early still looks up what it started.
-		wait += replayWait
-	}
-	grace := time.NewTimer(wait)
+	grace := time.NewTimer(answerGrace)
 	defer grace.Stop()
 	select {
 	case a := <-done:
@@ -102,6 +97,9 @@ const deliveryBound = 6 * time.Minute
 // kept for the read by key.
 const deliveryKept = 10 * time.Minute
 
+// deliveriesMax caps the deliveries remembered, in flight and failed.
+const deliveriesMax = 1024
+
 // delivery is one run.inject call that outlives the tool call that made it.
 type delivery struct {
 	done chan struct{}
@@ -149,6 +147,15 @@ func deliver(ctx context.Context, act Call, id string, params protocol.RunInject
 			}
 		}
 		if d.err == nil {
+			forget()
+			return
+		}
+		// Refused calls must not fill the memory: past the cap a failure is
+		// not kept, and the read answers none for it.
+		deliveries.Lock()
+		full := len(deliveries.m) > deliveriesMax
+		deliveries.Unlock()
+		if full {
 			forget()
 			return
 		}

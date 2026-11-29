@@ -618,8 +618,9 @@ write that began and was not confirmed. While it runs and has stored
 nothing, the read answers `accepted`. If it ends with an error before the
 server stored the message, as when the session could not be woken, the read
 answers `none` with that error under `untrusted.failure` for 10 minutes; the
-server keeps this in memory, so after a restart it answers `none` alone. In
-both cases nothing was sent, and the same call with the same key is safe. A
+server keeps this in memory, for at most 1024 deliveries, so after a restart
+it answers `none` alone. That call sent nothing, and the same call with the
+same key is safe. A
 teammate answer retried with its key after the question stopped
 waiting returns the saved answer; an `answer_id` that is not a teammate
 question on the session fails and writes nothing. A launch still starting after
@@ -869,15 +870,18 @@ controls in the dashboard, or to a session you control, reaches the agent at onc
 about 45 seconds for the member in control to approve it. `aether_decide_approval` allows
 or denies a permission request once; it never picks an "always" option, so it
 cannot change what the agent may do next time. Any other tool call is cut off
-after 40 seconds, inside ChatGPT's wait, and answers within 2 seconds of that
-even when the server is still working on it: a read says
+after 40 seconds, inside ChatGPT's wait, and, except for
+`aether_launch_session` and `aether_ask_assistant`, which end early by the
+rules below, answers within 2 seconds of that even when the server is still
+working on it: a read says
 `<tool> was not answered in time ...; it changed nothing, so call it again
 shortly`, a write with an `idempotency_key` says to repeat the call with that
 key, and any other write says to check whether it took effect before calling it
 again. For a connector, `aether_get_session` gives its
 pull request lookup, its subsessions and its `evidence` reads 8 seconds each
-and answers without the ones that take longer: `pr_error` or
-`children_error` then reads `<method> was not answered in 8s`. A server runs at most 4 tool calls
+and answers without the ones that take longer: `pr_error`,
+`children_error` or the evidence's own error then reads
+`<method> was not answered in 8s`. A server runs at most 4 tool calls
 longer than 5 seconds at once, across all its connectors, so calls that wait
 cannot hold all 8 requests the edge forwards to it
 ([edge.md](edge.md#limits)). Past that, the server ends an
