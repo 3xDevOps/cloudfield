@@ -477,3 +477,44 @@ func TestAMailWakeRefusedOverADraftTellsTheMemberWhatToDo(t *testing.T) {
 		t.Fatalf("another refusal = %+v, want the server's error %q", got, held)
 	}
 }
+
+// run.room.list with an idempotency key answers what became of the caller's
+// own message under that key. Another member's key, a key of another
+// session and a key nobody used all answer alike, with no message, and a
+// member who may not view the session is refused.
+func TestRoomListByIdempotencyKeyFindsOnlyTheCallersMessage(t *testing.T) {
+	e := newTestEnv(t, nil)
+	e.srv.cfg.Services.Rooms = &handlerRoomService{}
+	_, vera := addMember(t, e, "Vera", domain.RoleViewer, false)
+	mine := handlerRoomMessage("room-mine", e.ws.ID, e.run.ID, e.member.ID)
+	mine.IdempotencyKey = "key-1"
+	if err := e.store.CreateRoomMessage(t.Context(), mine); err != nil {
+		t.Fatal(err)
+	}
+	lookup := func(member domain.MemberID, run domain.RunID, key string) (protocol.RoomMessageListResult, error) {
+		var res protocol.RoomMessageListResult
+		err := handlerCallJSON(t, e, member, protocol.MethodRunRoomList, protocol.RunRoomListParams{
+			WorkspaceID: string(e.ws.ID), RunID: string(run), IdempotencyKey: key}, &res)
+		return res, err
+	}
+	got, err := lookup(e.member.ID, e.run.ID, "key-1")
+	if err != nil || len(got.Messages) != 1 || got.Messages[0].ID != mine.ID || got.Messages[0].ActorID != string(e.member.ID) || got.Messages[0].State != protocol.RoomMessageQueued {
+		t.Fatalf("the sender's lookup = %+v, %v, want their message", got, err)
+	}
+	theirs, err := lookup(vera.ID, e.run.ID, "key-1")
+	unused, unusedErr := lookup(vera.ID, e.run.ID, "never-used")
+	if err != nil || unusedErr != nil || theirs.Messages == nil || len(theirs.Messages) != 0 || len(unused.Messages) != 0 {
+		t.Fatalf("another member's lookup of the key = %+v, %v; of an unused key = %+v, %v; want both empty", theirs, err, unused, unusedErr)
+	}
+	a, _ := json.Marshal(theirs)
+	b, _ := json.Marshal(unused)
+	if string(a) != string(b) {
+		t.Fatalf("another member's key answers %s, an unused key %s: they must not differ", a, b)
+	}
+	if _, err := lookup(e.member.ID, e.run.ID, strings.Repeat("k", protocol.CollaborationMaxIdempotencyKeyBytes+1)); err == nil {
+		t.Fatal("an over-long key was looked up")
+	}
+	if _, err := lookup(e.member.ID, "run-nope", "key-1"); err == nil {
+		t.Fatal("a lookup in a session that does not exist succeeded")
+	}
+}

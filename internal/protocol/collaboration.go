@@ -194,6 +194,9 @@ type RunRoomListParams struct {
 	RunID       string `json:"run_id"`
 	Before      string `json:"before,omitempty"`
 	Limit       int    `json:"limit,omitempty"`
+	// IdempotencyKey asks for the one message the caller posted to the run
+	// under that key, or none; never another member's.
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
 }
 
 type RunRoomStatusParams struct {

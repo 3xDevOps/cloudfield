@@ -163,7 +163,7 @@ func roomMessageTarget(s *Server, ctx context.Context, raw json.RawMessage) (per
 	return target, nil
 }
 
-func (s *Server) runRoomList(ctx context.Context, _ domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+func (s *Server) runRoomList(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	rooms, perr := s.rooms()
 	if perr != nil {
 		return nil, perr
@@ -177,6 +177,28 @@ func (s *Server) runRoomList(ctx context.Context, _ domain.MemberID, raw json.Ra
 	}
 	if err := validateCollaborationPage(p.Before, p.Limit); err != nil {
 		return nil, err
+	}
+	if p.IdempotencyKey != "" {
+		// The key is looked up under the caller, so it finds no one else's
+		// message and cannot tell a key another member used from one nobody
+		// did.
+		lookup, ok := s.cfg.Store.(interface {
+			GetRoomMessageByIdempotency(context.Context, domain.MemberID, domain.RunID, string) (*store.RoomMessage, error)
+		})
+		if !ok {
+			return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "run.room.list: this server's store cannot look a message up by idempotency_key"}
+		}
+		if len(p.IdempotencyKey) > protocol.CollaborationMaxIdempotencyKeyBytes {
+			return nil, invalidParams("idempotency_key is too long")
+		}
+		msg, err := lookup.GetRoomMessageByIdempotency(ctx, member, domain.RunID(p.RunID), p.IdempotencyKey)
+		if errors.Is(err, store.ErrNotFound) {
+			return protocol.RoomMessageListResult{Messages: []protocol.RoomMessage{}}, nil
+		}
+		if err != nil {
+			return nil, rpcError(err)
+		}
+		return protocol.RoomMessageListResult{Messages: []protocol.RoomMessage{protocol.RoomMessageFromStore(msg)}}, nil
 	}
 	page, err := rooms.List(ctx, domain.WorkspaceID(p.WorkspaceID), domain.RunID(p.RunID), p.Before, p.Limit)
 	if err != nil {

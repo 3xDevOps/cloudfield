@@ -589,6 +589,10 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 		out["deliver_after"], out["write"] = *m.DeliverAfter, writePending
 		summary = fmt.Sprintf("Message to session %s is queued: the member in control can approve or deny it, else it is delivered at %s.", in.RunID, *m.DeliverAfter)
 	}
+	if m.State == protocol.RoomMessageUncertain {
+		out["write"] = writeUnknown
+		summary = fmt.Sprintf("Message to session %s is uncertain: the server could not confirm that the agent received it. aether_get_session with run_id and idempotency_key %s says what is known; do not send it again under a new key before reading that.", in.RunID, params.IdempotencyKey)
+	}
 	if dup {
 		out["duplicate"] = true
 		summary = fmt.Sprintf("You sent this message to session %s within the last 60s; returning it (%s) instead of sending it again. Pass a new idempotency_key to send the same text again.", in.RunID, m.State)
