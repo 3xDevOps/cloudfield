@@ -15,6 +15,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
+	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
@@ -154,17 +155,30 @@ func TestAcceptedLabelIsNotRelabelled(t *testing.T) {
 	}
 }
 
+// endsOnceSaved is a store whose caller's request ends once it has saved
+// the release channel.
+type endsOnceSaved struct {
+	store.Store
+	end context.CancelFunc
+}
+
+func (s endsOnceSaved) SetReleaseChannel(ctx context.Context, channel string) error {
+	defer s.end()
+	return s.Store.SetReleaseChannel(ctx, channel)
+}
+
 // A channel change whose request ends while a check holds the slot saves
 // the channel, reports the wait, and records no failed check.
 func TestChannelChangeDoesNotRecordACancelledCheck(t *testing.T) {
 	e := autoEnv(t, selfupdate.ChannelNightly)
 	e.svc.run <- struct{}{}
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	e.svc.cfg.Store = endsOnceSaved{e.db, cancel}
 	set, err := e.svc.SetChannel(ctx, "mem_a", protocol.ServerReleaseChannelSetParams{Channel: selfupdate.ChannelBeta})
 	<-e.svc.run
-	if err != nil || !set.Saved || !strings.Contains(set.TargetError, context.DeadlineExceeded.Error()) {
-		t.Fatalf("switch = %+v, %v; want saved with the deadline", set, err)
+	if err != nil || !set.Saved || !strings.Contains(set.TargetError, context.Canceled.Error()) {
+		t.Fatalf("switch = %+v, %v; want saved with the request's end", set, err)
 	}
 	if e.svc.check.Failures != 0 || e.svc.check.Error != "" {
 		t.Fatalf("check = %+v, want no failure recorded", e.svc.check)
