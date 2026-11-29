@@ -13,7 +13,7 @@ pull request sessions are in
 | Any Go code | `make test` | Go |
 | The client (`cmd/aether`) or a package it is built from, tests included | `make vet-client`: `go vet` for Windows and macOS (amd64, no cgo), which code or a test built for those systems fails when it uses something only Linux has | Go |
 | Server code that touches containers, git, SSH or storage | `make test-integration` | Docker, git; root to match CI |
-| Dashboard components in `web/src` | `cd web && bun run typecheck && bun run test`, then `make public-audit` | Bun, Node 22+ |
+| Dashboard components in `web/src` | `cd web && bun run typecheck && bun run test`, then `make public-audit` | Bun, Node 22.22.2+ |
 | Something a person clicks through in the dashboard | `make test-e2e` | Docker, git, Bun, Node 22+, Playwright's Chromium |
 | `scripts/`, the installers, `desktop/` | `make test-scripts` | sh, Node, OpenSSL 3, jq, Go |
 | `.github/workflows/` | `make lint-workflows` | ShellCheck |
@@ -828,12 +828,15 @@ with `false` and a component renders its widest layout. `atViewport`
 hit testing and focus outlines belong to the
 [dashboard end-to-end suite](#the-dashboard-end-to-end-suite).
 
-A real xterm takes most of a run page's jsdom time: its DOM renderer adds a
-stylesheet of several hundred rules, and every `getComputedStyle` call, which
-testing-library makes for each role query and user-event for each pointer
-event, has to cascade it. A case that never reads the terminal passes `enabled: false` through a mock of `useXterm`, as
-`web/src/components/assistant/context.test.tsx` does for the whole file and
-`web/src/routes/run/frame.test.tsx` does per case.
+testing-library reads computed styles for each role query and user-event for
+each pointer event. A real xterm adds a stylesheet of several hundred rules
+for those reads to match, so a case that never reads the terminal may pass `enabled: false` through a mock of
+`useXterm`, as `web/src/components/assistant/context.test.tsx` does for the
+whole file and `web/src/routes/run/frame.test.tsx` does per case.
+
+A test must not count on how long a step takes. Wait with `waitFor` for what
+the page does next, such as the composer taking focus a frame after a draft
+arrives, or a view that React shows up to 300 ms after its placeholder.
 
 ## The dashboard end-to-end suite
 
