@@ -837,6 +837,10 @@ func TestASessionWaitingOnAReadyPullRequestNeedsYou(t *testing.T) {
 	for what, stale := range map[string]func(*WaitCondition){
 		"a failing read":  func(c *WaitCondition) { c.LastError, c.ConsecutiveFailures = "gh: 502 Bad Gateway", 1 },
 		"an unread queue": func(c *WaitCondition) { c.QueueCheckedAt = c.QueueCheckedAt.Add(-time.Hour) },
+		"no read since the 30 minutes passed": func(c *WaitCondition) {
+			*c = checking(time.Now().Add(-90 * time.Second))
+			c.Spec, c.QueueCheckedAt, c.ReadySince = "pr:acme/app#7:merged", c.SourceCheckedAt, c.SourceCheckedAt.Add(-29*time.Minute)
+		},
 	} {
 		c := pending(time.Hour)
 		stale(&c)

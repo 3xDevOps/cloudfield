@@ -156,7 +156,9 @@ quiet-turn timer keeps its own label, **Possibly stalled**, under Working
 | `ready-not-queued` | The session waits on `pr:<owner>/<repo>#<n>:merged`, the condition is being read, and for 30 minutes every read has said the same: GitHub reports the pull request open, not a draft, mergeable with no conflict, no review still required or changes requested, every check it counts passed, not set to merge by itself (auto-merge), and not in the merge queue. Nothing else can wake the session (no live subsession, no background task). | `wait broken: a pull request this session waits on can merge and is not queued: merge or queue it` | Merge the pull request, or queue it where the repository has a merge queue; or send the session a message to have it do so. The stall ends at the next read that finds it queued, merged or no longer mergeable. |
 
 For `ready-not-queued` the 30 minutes run from the first read that found the
-pull request so, and start over when a read finds otherwise. Whether the
+pull request so, and start over when a read finds otherwise. The stall
+begins at the first read that finds it so 30 minutes or more after that
+first one, so a pull request queued in the last minutes is not flagged. Whether the
 pull request can merge is GitHub's own answer (`mergeStateStatus: CLEAN`,
 `mergeable: MERGEABLE`), read with the session owner's GitHub login; an
 answer GitHub has not finished computing, and a read of the merge queue

@@ -234,7 +234,8 @@ func (s *Scheduler) runWaitLocked(ctx context.Context, entry *supervised) (domai
 	}
 	// A stall begins on evidence as fresh as a healthy wait's: the pull
 	// request read, and its queue giving a definite answer, within twice
-	// the poll interval. Once it stands, the last observation holds it
+	// the poll interval and no sooner than readyNotQueuedAfter after the
+	// first: it may have been queued since an earlier one. Once it stands, the last observation holds it
 	// through reads that fail, until the queue has given no definite answer
 	// for unreadBound.
 	for i, c := range conditions {
@@ -244,7 +245,7 @@ func (s *Scheduler) runWaitLocked(ctx context.Context, entry *supervised) (domai
 		} else if !fresh(c, now) {
 			conditions[i].ReadySince = time.Time{}
 		}
-		if now.Sub(c.QueueCheckedAt) > old {
+		if now.Sub(c.QueueCheckedAt) > old || entry.stalled != domain.StallReadyNotQueued && c.QueueCheckedAt.Sub(c.ReadySince) < readyNotQueuedAfter {
 			conditions[i].ReadySince = time.Time{}
 		}
 	}
