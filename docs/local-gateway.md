@@ -1012,7 +1012,7 @@ that the caller opened the session, which clears up to two flags on it:
   when it changes nothing else, the server publishes `run.finish_opened`.
   `run.release` frees a container without dismissing the session and leaves the
   flag as it was. A `run.seen` call from any member who may view the session
-  clears it. Sessions that finished before the server had this flag never carry
+  clears it, and with it the owner's `ended` item in `attention.list`. Sessions that finished before the server had this flag never carry
   it.
 
 One call publishes at most one event, with an empty payload:
@@ -1304,7 +1304,7 @@ These serve a client with no dashboard and no stream, such as the
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `attention.list` | `{"workspace_id":"..."}` (optional; omitted lists every workspace). View | `{"items":[AttentionItem]}`, oldest `since` first, `ready` items last: each session that waits on the caller, once, under the first **Needs you** row that holds, worded as the dashboard words it, then each reported success awaiting the caller's review |
+| `attention.list` | `{"workspace_id":"..."}` (optional; omitted lists every workspace). View | `{"items":[AttentionItem]}`, oldest `since` first, `ready` items last: each session that waits on the caller, once, under the first **Needs you** row that holds, worded as the dashboard words it, and each of the caller's sessions the server ended that nobody has opened (`ended`), then each reported success awaiting the caller's review |
 | `run.input.respond` | `{"run_id":"...","request_id":"...","option_id":"...","values":{...}}`; Steer | `{"status":"answered"}`, or `{"status":"already_answered"}` when an earlier answer won |
 
 An `AttentionItem` is `{kind, run_id, workspace_id, title,
@@ -1314,9 +1314,20 @@ that also carries `stalled`, the rule's name (`owed-wake`); its reason starts
 `Stalled: ` and its `since` is when the rule began to hold. `kind` is one of
 `permission`, `question`, `queued-message`, `room-question`,
 `disconnected`,
-`blocked`, `needs-input`, `ready` or `failed`. `ready` is a finished session
+`blocked`, `needs-input`, `ready`, `failed` or `ended`. `ready` is a finished session
 whose success awaits review (reason `Finished: review the result`); it blocks
-nothing and is not Needs you. `permission` and
+nothing and is not Needs you. `ended` is a session of the caller's, ended in
+the last 7 days, that a server restart interrupted or that failed with no
+report from its agent, and that no member has opened, closed or archived
+since. Its reason is `Ended by a server restart with unmerged work on
+<branch> · open it to continue from the branch` when the server recorded
+commits on the branch and a pull request of the session is open or none
+merged, and `Ended by a
+server restart before it finished · open it to see where it stopped`
+otherwise; a failure leads with `Ended: <reason>` in place of `Ended by a
+server restart`. An attached subsession is listed only once its parent has
+ended too. It has no `request` or `message`: opening the session is the
+answer. `permission` and
 `question` carry `request: {id, kind, title, options, schema}`; an enhanced
 session's `options` are `{id, label, kind}`, `kind` being `allow_once`,
 `allow_always`, `reject_once` or `reject_always` for a permission, and a

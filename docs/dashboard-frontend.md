@@ -541,6 +541,9 @@ since it finished (`finish_unopened`, see [Session state](#session-state)): its 
 keeps the text colour and its accessible name says "Not opened yet" before
 the age. A finished subsession listed under its parent follows the same rule. Once
 any member opens the session, the row recedes in every member's dashboard.
+An interrupted session, or a failed one with no report from its agent, is
+listed in Needs you instead while it is unopened, as the server's `ended`
+item is ([Session state](#session-state)).
 
 Every subsession in the list is indented beneath its parent and joined to it
 by tree connectors: a vertical trunk under the parent's status dot and a
@@ -628,7 +631,10 @@ On a phone the Sessions list is regrouped by `attention.list` (`byAttention`
 in `src/routes/needs-you/attention.ts`): its Needs you group has the badge's
 count and order, and a session the server lists as finished moves to the
 review group, newest change first. A session only the dashboard's copy of the
-rule puts in Needs you stays listed, last, and is not counted.
+rule puts in Needs you stays listed, last, and is not counted. The list reads
+the session of each `ended` item that the store does not hold (`useHeldRuns`),
+since a session the server ended may be older than the first page of finished
+sessions a load reads.
 
 A phone that opens the dashboard with no `run` or `page` in the address lands
 on Needs you (`initialRoute` in `src/lib/url-state.ts`; Back to such an
@@ -659,8 +665,8 @@ and closes it; every other shell key stands down while it is open.
 **Needs you** (`src/routes/needs-you/`) reads the server's `attention.list`
 ([local-gateway.md](local-gateway.md#methods-for-an-external-assistant)), not
 the dashboard's copy of the rule. It reads it again within 250ms of any change
-to a session's status, state, review, outcome flag, pause, requests, room
-messages and their decisions, or controller, after a reconnect, and each time
+to a session's status, state, review, outcome flag, `finish_unopened`, pause,
+requests, room messages and their decisions, or controller, after a reconnect, and each time
 the page opens. One read runs at a time; a change during it asks for one more.
 A different member or server clears the list. While the page shows a saved
 snapshot and the list has not been read, Needs you lists the saved sessions the
@@ -671,8 +677,13 @@ viewer, as the sidebar's Needs you does; their board cards (`DeviceCard`,
 `MergeProposalCard`) sit above the session cards. Cards are ranked by kind in
 the order the server checks them (`needsYouConditions` in
 `src/lib/needs-you.ts`): permission, question, queued message, room question,
-disconnected, blocked, needs input, failed, and a kind this dashboard does not
-know last. Within a kind the server's order holds, oldest first. Each card is
+disconnected, blocked, needs input, failed, ended, and a kind this dashboard
+does not know last. An `ended` card has the Interrupted tone, the server's
+reason and **Open**. A dashboard older than the `ended` kind shows the card
+in the Needs you tone after every other card and counts it in the badge, but
+its desktop sidebar does not list the session, its phone list counts it with
+no row when the session is not loaded, and opening the session does not read
+the list again, so a phone's count can stay until the next change. Within a kind the server's order holds, oldest first. Each card is
 a `RequestCard`. Its title, at most two lines, opens the session's view the
 condition names; the request's detail is clamped to five lines with **Show
 more**. Then comes its inline answer:
@@ -2418,7 +2429,14 @@ share ([failure-handling.md](failure-handling.md)): a live session (`running` or
 `needs-attention`) that is not paused, with `state` `needs-you`,
 `disconnected`, or `failed` while `outcome_unseen`. Waiting, every Waiting
 for state, Working, a reported success awaiting review (`review` `ready` or
-`later`) and a finished session never count. An attached subsession's
+`later`) and a finished session never count, but for one the server ended:
+the `ended` condition holds for the owner's `interrupted` session, or
+`failed` one without `outcome_unseen`, that is `finish_unopened`, not
+archived, and ended within 7 days of `status_changed_at`, unless it is an
+attached subsession whose parent the store holds and has not ended. It
+mirrors `endedItem` in `internal/sshd/attention.go`, which alone can tell
+unmerged work on the branch apart, so a row whose `ended` item the
+dashboard holds shows the item's reason. An attached subsession's
 success or failure is for its parent agent only (`outcomeHeld` in
 `src/lib/needs-you.ts`, [failure-handling.md](failure-handling.md#needs-you)),
 so it never counts either: the family stays in its parent's group and counts
@@ -2451,6 +2469,7 @@ they come from the room, which the session's `state` does not cover, so push and
 | `state` `needs-you` with an Enhanced `turn interrupted` or `turn ended: <stop reason>` reason | owner | Turn interrupted · reply to continue / Stopped: the reply reached its token limit · reply to continue, with **Reply** |
 | `state` `needs-you`, any other reason: a permission or question not loaded yet | owner | Open the session to see its request, with **Open** |
 | `state` `failed` with `outcome_unseen` (labelled Failed) | owner | Agent reported failure; review the result / the reason: Turn failed: … |
+| `interrupted`, or `failed` without `outcome_unseen`, unopened (labelled Interrupted or Failed) | owner | Ended by a server restart · open it to see where it stopped / Ended: … · open it to see where it stopped, with **Open** |
 
 Failed and Disconnected rows show their reason in full-contrast text, as a
 Needs you row does. A control hold waits since the attempt's
@@ -2641,7 +2660,11 @@ until it answers; when the server would refuse the archive (`archiveHolds` in
 sessions waiting on it, pending cleanup) the strip says "The server refuses
 to archive it while:" with those warnings, the pull request linked, and
 **Check again**, in place of the button. A check that failed shows its error
-with **Check again** and leaves **Archive** for the server to answer. After **Archive** succeeds the view
+with **Check again** and leaves **Archive** for the server to answer. For an
+`interrupted` or `failed` session the strip reads `run.close_check` with no
+outcome and lists the session's open pull requests and commits in no merged
+pull request below the line, as information: the server refuses only a
+completed session's archive, so **Archive** stays. After **Archive** succeeds the view
 opens the viewer's oldest session awaiting review at that moment, or the
 board when there is none; a refusal toasts the server's error and stays. While another of the
 viewer's sessions awaits review the strip also offers **Next to review:
