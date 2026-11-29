@@ -591,6 +591,7 @@ describe('the server update banner', () => {
       expect(screen.getByText('Scheduled by the server, applies as soon as no session is starting.')).toBeTruthy()
       expect(screen.getByText(`The server took the last attempt back: ${reason}`)).toBeTruthy()
       expect(screen.getByText(/^The next attempt is at /)).toBeTruthy()
+      expect(screen.queryByText(/3 sessions/)).toBeNull()
       await act(async () => {
         await vi.advanceTimersByTimeAsync(SERVER_UPDATE_TIMEOUT_MS + 1000)
       })
