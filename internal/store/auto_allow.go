@@ -84,9 +84,11 @@ type AutoAllowStore interface {
 
 // autoAllowOffAtHandoff runs with every transfer of a session: the new
 // owner did not choose it, and their own setting covers only sessions they
-// launched.
+// launched. A steer-lost off stays: it names whose choice ended, and only a
+// turn-on of the session replaces it.
 const autoAllowOffAtHandoff = `INSERT INTO run_auto_allow (run_id, state, set_by, set_at, source, client) VALUES (?, 'off', '', ?, 'handoff', '')
-	ON CONFLICT (run_id) DO UPDATE SET state = 'off', set_by = '', set_at = excluded.set_at, source = 'handoff', client = ''`
+	ON CONFLICT (run_id) DO UPDATE SET state = 'off', set_by = '', set_at = excluded.set_at, source = 'handoff', client = ''
+	WHERE run_auto_allow.source <> 'steer-lost'`
 
 // autoAllowOffDetached runs before a transfer detaches the subsessions that
 // stay with the old owner: they followed the session, so they keep asking
@@ -94,7 +96,8 @@ const autoAllowOffAtHandoff = `INSERT INTO run_auto_allow (run_id, state, set_by
 const autoAllowOffDetached = `INSERT INTO run_auto_allow (run_id, state, set_by, set_at, source, client)
 	SELECT c.run_id, 'off', '', ?3, 'handoff', '' FROM run_children c JOIN visible_runs r ON r.id = c.run_id
 	WHERE c.parent_run_id = ?1 AND c.detached = 0 AND c.owner_member_id <> ?2
-	ON CONFLICT (run_id) DO UPDATE SET state = 'off', set_by = '', set_at = excluded.set_at, source = 'handoff', client = ''`
+	ON CONFLICT (run_id) DO UPDATE SET state = 'off', set_by = '', set_at = excluded.set_at, source = 'handoff', client = ''
+	WHERE run_auto_allow.source <> 'steer-lost'`
 
 // endAutoAllow runs with every write of a session's status: a person's
 // choice to stop asking lasts until the session ends, and one to keep

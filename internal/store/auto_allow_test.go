@@ -295,3 +295,57 @@ func TestEndRunAutoAllowEndsOnlyTheChoiceItRead(t *testing.T) {
 		t.Fatalf("ending a session that asks = %v, want ErrConflict", err)
 	}
 }
+
+// The off that ended a lost choice is replaced by nothing but a turn-on of
+// its session: not a handoff away and back, not the handoff that detaches a
+// subsession.
+func TestOnlyATurnOnReplacesASteerLostOff(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	w := mustCreateWorkspace(t, db)
+	ada, bob := mustCreateMember(t, db), mustCreateMember(t, db)
+	parent, child := liveACP(t, db, w.ID, ada.ID), liveACP(t, db, w.ID, ada.ID)
+	attachChild(t, db, parent, child)
+	lose := func(r *domain.Run) {
+		t.Helper()
+		if err := db.SetRunAutoAllow(ctx, AutoAllowRow{RunID: r.ID, On: true, SetBy: bob.ID, SetAt: time.Now(),
+			Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}); err != nil {
+			t.Fatal(err)
+		}
+		a, err := db.RunAutoAllow(ctx, r.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.EndRunAutoAllow(ctx, r.ID, a, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lost := func(r *domain.Run, when string) {
+		t.Helper()
+		a, err := db.RunAutoAllow(ctx, r.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a.On || a.From != domain.AutoAllowSession || a.Source != domain.AutoAllowSourceSteerLost || a.SetBy != bob.ID {
+			t.Fatalf("%s: %+v, want the off that ended Bob's choice", when, a)
+		}
+	}
+	lose(parent)
+	lose(child)
+	for _, to := range []domain.MemberID{bob.ID, ada.ID} {
+		if err := db.TransferRun(ctx, parent.ID, to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lost(parent, "handed to Bob and back")
+	lost(child, "a subsession the handoff detached")
+
+	on := AutoAllowRow{RunID: parent.ID, On: true, SetBy: ada.ID, SetAt: time.Now(), Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientCLI}
+	if err := db.SetRunAutoAllow(ctx, on); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := db.RunAutoAllow(ctx, parent.ID); err != nil || !a.On || a.SetBy != ada.ID {
+		t.Fatalf("Ada's turn-on = %+v, %v", a, err)
+	}
+}
