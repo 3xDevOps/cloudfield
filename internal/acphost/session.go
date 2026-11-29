@@ -173,6 +173,10 @@ type State struct {
 	Closed bool `json:"-"`
 	// Turn is the number of the last turn started.
 	Turn int64 `json:"-"`
+	// SubagentWorking is true while a subagent's latest output is younger
+	// than the quiet time that ends an autonomous turn, or than the time a
+	// silent open tool call is given while one of a subagent's is open.
+	SubagentWorking bool `json:"-"`
 	// WakeupPending is true while a wakeup the agent set with ScheduleWakeup
 	// or CronCreate has yet to fire.
 	WakeupPending bool `json:"-"`
@@ -252,9 +256,13 @@ type Session struct {
 	endedOrder []string
 	lastUpdate time.Time
 	progressAt time.Time
-	openedAt   time.Time
-	turnAt     time.Time
-	compacting bool
+	subagentAt time.Time
+	// adoptedTurn marks an autonomous turn adopted while open: the tool
+	// calls it waits on are not known, so every update counts as its own.
+	adoptedTurn bool
+	openedAt    time.Time
+	turnAt      time.Time
+	compacting  bool
 	// quietAt is when the armed check of the autonomous turn's quiet fires.
 	quietAt time.Time
 	// owedUntil bounds the wait for the turn reporting back on a task the
@@ -564,6 +572,8 @@ func (s *Session) State() State {
 	st.ToolsOpen, st.Compacting = s.proj.toolsOpen(), s.compacting
 	st.Closed = s.closingLocked()
 	st.Turn = s.turn
+	quiet := time.Since(s.subagentAt)
+	st.SubagentWorking = quiet < autonomousQuiet || quiet < autonomousStale && s.proj.subagentToolOpen()
 	st.WakeupPending = s.wakeups.pending(time.Now())
 	info := s.conn.Info()
 	st.Steering, st.AuthMethods = info.Steering, info.AuthMethods
@@ -743,7 +753,13 @@ func (s *Session) update(parent string, raw json.RawMessage) {
 	defer s.mu.Unlock()
 	// A background subagent streams while the main agent has not yet taken
 	// the prompt.
-	main := parent == "" && head.Meta.ClaudeCode.ParentToolUseID == ""
+	launch := head.Meta.ClaudeCode.ParentToolUseID
+	// A later update of a subagent's tool call can omit the link. A new
+	// call that reuses the ID is the main agent's.
+	if launch == "" && head.Kind == "tool_call_update" {
+		launch = s.proj.parentOf(head.ToolCallID)
+	}
+	main := parent == "" && launch == ""
 	if main {
 		s.acceptedLocked()
 	}
@@ -753,13 +769,20 @@ func (s *Session) update(parent string, raw json.RawMessage) {
 	if !s.conn.replaying.Load() {
 		if head.progress() {
 			s.progressAt = time.Now()
+			if !main {
+				s.subagentAt = s.progressAt
+			}
 		}
 		if head.Kind == "compaction_update" {
 			s.compacting = head.Status == "in_progress"
 		}
 	}
 	s.proj.update(parent, raw)
-	s.trackLocked(head)
+	// A background subagent's output is not the main agent working: it does
+	// not keep an autonomous turn open.
+	if main || s.adoptedTurn || s.proj.awaited(launch) {
+		s.trackLocked(head)
+	}
 	s.settleLocked()
 }
 

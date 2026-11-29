@@ -107,6 +107,7 @@ export function choicePlan(request: SessionRequest, call: SessionToolCall | unde
 export function answerWord(request: SessionRequest): string {
   if (request.status === 'cancelled') return 'Cancelled'
   if (request.kind !== 'permission') return request.answer === 'accept' ? 'Answered' : 'Declined'
+  if (request.auto) return 'Allowed automatically'
   const option = request.options?.find((o) => o.id === request.answer)
   switch (option?.kind) {
     case 'allow_once':
