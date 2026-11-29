@@ -117,6 +117,19 @@ describe('automatic updates setting', () => {
     expect(client.serverAutoUpdateSet).toHaveBeenCalledTimes(1)
   })
 
+  it('marks the pills busy from the save until its status read answers', async () => {
+    seed({ auto_update: 'off' })
+    let answer: (status: ServerUpdateStatus) => void = () => {}
+    const client = fakeApi({ serverUpdateStatus: vi.fn(() => new Promise<ServerUpdateStatus>((resolve) => { answer = resolve })) })
+    render(<AutoUpdateRow client={client} />)
+    fireEvent.click(screen.getByRole('radio', { name: 'When idle' }))
+    await waitFor(() => expect(client.serverUpdateStatus).toHaveBeenCalled())
+    expect(screen.getByRole('radiogroup', { name: 'Automatic updates' }).getAttribute('aria-busy')).toBe('true')
+    expect(screen.getByRole('radio', { name: 'Off' }).getAttribute('aria-disabled')).toBe('true')
+    await act(async () => answer(serverUpdateStatus({ channel: 'nightly', auto_update: 'idle' })))
+    expect(screen.getByRole('radio', { name: 'Off' }).getAttribute('aria-disabled')).not.toBe('true')
+  })
+
   it('applies what a save is known to change before the status is read again', async () => {
     const pending = { version: 'v1.3.0', requested_by: 'server', requested_at: '2026-11-29T10:00:00Z', by_server: true, rule: 'idle' as const }
     seed({ auto_update: 'idle', update_available: true, pending })
