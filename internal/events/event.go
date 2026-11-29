@@ -143,6 +143,8 @@ type RunStatusPayload struct {
 	// Wait is the evidence behind the reported wait the run shows, nil when
 	// it shows none.
 	Wait *domain.RunWait `json:"wait,omitempty"`
+	// Stalled names the fact behind a stalled run's need; empty otherwise.
+	Stalled domain.Stall `json:"stalled,omitempty"`
 	// Reread marks a same-status event whose only news is a newer read of
 	// the wait's sources; history leaves it out unless asked for by type.
 	Reread bool `json:"reread,omitempty"`
@@ -161,7 +163,8 @@ const (
 	CauseStall       RunStatusCause = "stall"
 	CauseWaitExpired RunStatusCause = "wait-expired"
 	// CauseWaitFault: a condition the agent waits on left pending and its
-	// wake was not delivered.
+	// wake was not delivered, or mail the agent was to be woken by started
+	// no turn (domain.Stall).
 	CauseWaitFault  RunStatusCause = "wait-fault"
 	CauseWorkers    RunStatusCause = "workers"
 	CauseTasksHeld  RunStatusCause = "tasks-held"

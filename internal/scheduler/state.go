@@ -317,12 +317,23 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 	if to.Terminal() && !from.Terminal() {
 		finishedAt = &now
 	}
-	d, err := s.activityLocked(ctx, run, s.runs[run], to, reason)
+	e := s.runs[run]
+	// A turn ends when the run parks, or when a turn shown on a parked run
+	// (turnShown) gives way to another reason, which keeps the status.
+	// Mail read as owed during the turn is not owed at its end.
+	// A transition that fails leaves both as they were.
+	unsettle := func() {}
+	if e != nil && (from != to || e.midTurn && !turnShown(reason)) {
+		oldParked, oldOwed := e.parkedSince, e.owedWake
+		e.parkedSince, e.owedWake = now, ""
+		unsettle = func() { e.parkedSince, e.owedWake = oldParked, oldOwed }
+	}
+	d, err := s.activityLocked(ctx, run, e, to, reason)
 	if err != nil {
+		unsettle()
 		return err
 	}
 	public, activity := d.reason, d.activity
-	e := s.runs[run]
 	// The child-runs reason Aether wrote stays its own while the run shows it.
 	var workersReason string
 	if e != nil {
@@ -333,10 +344,21 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 			workersReason = e.workersReason
 		}
 		// A stale marker is harmless: it only claims the reason it names.
-		if to.Live() && workersReason != e.workersReason {
+		// A stall's marker is written before the row that shows it and
+		// cleared after the row that ends it, so a crash between the two
+		// leaves a row recovery can read.
+		stalled, under := d.stalled, d.under
+		if d.stalled == "" {
+			stalled, under = e.stalled, e.stalledOver
+		}
+		if to.Live() && (workersReason != e.workersReason || stalled != e.stalled || under != e.stalledOver) {
 			next := e.sidecar()
-			next.WorkersReason = workersReason
+			next.WorkersReason, next.Stalled, next.StalledOver = workersReason, stalled, under
+			if d.stalled != "" {
+				next.StalledReason = public
+			}
 			if writeErr := s.writeSidecar(next); writeErr != nil {
+				unsettle()
 				return fmt.Errorf("scheduler: persist the subsessions reason: %w", writeErr)
 			}
 		}
@@ -350,18 +372,35 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 	}
 	stamp, err := write(ctx, run, to, public, activity, startedAt, finishedAt)
 	if err != nil {
+		unsettle()
 		return err
 	}
 	payload := events.RunStatusPayload{
-		From: from, To: to, Reason: public, Activity: activity, Cause: d.cause, Wait: d.wait, StatusSeq: stamp.StatusSeq,
+		From: from, To: to, Reason: public, Activity: activity, Cause: d.cause, Wait: d.wait, Stalled: d.stalled, StatusSeq: stamp.StatusSeq,
 		OutcomeUnseen: stamp.OutcomeUnseen, FinishUnopened: stamp.FinishUnopened,
 		Review: stamp.Review, ReviewChangedAt: stamp.ReviewChangedAt,
 	}
 	if e != nil {
 		payload.Reread = from == to && e.activity == activity && e.reason == public && e.cause == d.cause &&
 			d.wait != nil && sameWait(d.wait, e.wait)
+		// A state the rule does not replace, such as a disconnected agent,
+		// is one no wake reaches: what was read as owed before it is not
+		// owed the moment it ends, and the ten minutes run from its end.
+		if d.stalled == "" && (!owedWakeShows(activity) || e.stalled == "" && !owedWakeShows(e.activity)) {
+			e.parkedSince, e.owedWake = now, ""
+		}
 		e.status, e.reason, e.activity, e.cause, e.wait = to, public, activity, d.cause, d.wait
+		// The raw reason says so whatever the run shows: a parent's reads
+		// "waiting for 1 subsession", and an agent's summary is never raw.
+		e.midTurn = to == domain.RunNeedsAttention && turnShown(reason)
+		ended := e.stalled != "" && d.stalled == ""
+		e.stalled, e.stalledOver = d.stalled, d.under
 		e.workersReason = workersReason
+		if ended && to.Live() {
+			if err := s.writeSidecar(e.sidecar()); err != nil {
+				slog.Warn("scheduler: clear a stall's marker", "run", run, "error", err)
+			}
+		}
 		if startedAt != nil {
 			e.startedAt = now
 		}
@@ -466,14 +505,21 @@ type sidecar struct {
 	IdleReportID        string                   `json:"blocked_report_id,omitempty"`
 	IdleReportAt        *time.Time               `json:"blocked_report_at,omitempty"`
 	WorkersReason       string                   `json:"workers_reason,omitempty"`
-	RelaunchedAt        *time.Time               `json:"relaunched_at,omitempty"`
-	ExitObserved        bool                     `json:"exit_observed"`
-	ExitCode            int                      `json:"exit_code"`
-	EvidenceIdentity    string                   `json:"evidence_identity,omitempty"`
-	BridgeDigest        string                   `json:"bridge_digest,omitempty"`
-	BridgePath          string                   `json:"bridge_path,omitempty"`
-	CoordDir            string                   `json:"coord_dir,omitempty"`
-	GitAuthorEmail      string                   `json:"git_author_email,omitempty"`
+	// Stalled names the fact that made the run need a member, and
+	// StalledOver is the raw reason its reason replaced.
+	Stalled domain.Stall `json:"stalled,omitempty"`
+	// StalledReason is the public reason the stall shows: the marker
+	// stands for a row with that reason and no other.
+	StalledReason    string     `json:"stalled_reason,omitempty"`
+	StalledOver      string     `json:"stalled_over,omitempty"`
+	RelaunchedAt     *time.Time `json:"relaunched_at,omitempty"`
+	ExitObserved     bool       `json:"exit_observed"`
+	ExitCode         int        `json:"exit_code"`
+	EvidenceIdentity string     `json:"evidence_identity,omitempty"`
+	BridgeDigest     string     `json:"bridge_digest,omitempty"`
+	BridgePath       string     `json:"bridge_path,omitempty"`
+	CoordDir         string     `json:"coord_dir,omitempty"`
+	GitAuthorEmail   string     `json:"git_author_email,omitempty"`
 	// AgentSessionID is the agent's own session, from the session host or
 	// the agent's status reports, and AgentCost that session's running cost
 	// as of the latest spend the run was charged. AgentExec is the managed
@@ -497,6 +543,10 @@ type sidecar struct {
 
 // sidecar snapshots the entry's durable state. Caller must hold s.mu.
 func (e *supervised) sidecar() sidecar {
+	var stalledReason string
+	if e.stalled != "" {
+		stalledReason = e.reason
+	}
 	var inputStartedAt *time.Time
 	pendingInputs := e.pendingInputs
 	inputPublishPending := e.inputPublishPending
@@ -572,6 +622,9 @@ func (e *supervised) sidecar() sidecar {
 		IdleReportID:        e.idleReportID,
 		IdleReportAt:        idleReportAt,
 		WorkersReason:       e.workersReason,
+		Stalled:             e.stalled,
+		StalledReason:       stalledReason,
+		StalledOver:         e.stalledOver,
 		RelaunchedAt:        relaunchedAt,
 		ExitObserved:        e.exitObserved,
 		ExitCode:            e.exitCode,

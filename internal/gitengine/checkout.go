@@ -47,6 +47,12 @@ type runMeta struct {
 	// the tree its last commit recorded since the VM last started.
 	Target    string `json:"target,omitempty"`
 	FinalTree string `json:"final_tree,omitempty"`
+	// Spare marks the checkout of a spare session no launch has claimed:
+	// it is published to spareRef, and Branch is only its name in the
+	// checkout. Claim is the branch NameRunBranch makes for it, recorded
+	// before it is made.
+	Spare bool   `json:"spare,omitempty"`
+	Claim string `json:"claim,omitempty"`
 }
 
 func (e *Engine) runMetaPath(run domain.RunID) (string, error) {
@@ -136,6 +142,10 @@ func (e *Engine) CreateRunCheckout(ctx context.Context, ws domain.WorkspaceID, r
 // not exist inside the run container; an empty origin leaves that as git made
 // it.
 func (e *Engine) CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, task, origin string) (checkoutPath, branch string, err error) {
+	return e.createRunCheckout(ctx, ws, run, baseCommit, baseBranch, task, origin, false)
+}
+
+func (e *Engine) createRunCheckout(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, task, origin string, spare bool) (checkoutPath, branch string, err error) {
 	repo, err := e.existingRepoPath(ws)
 	if err != nil {
 		return "", "", err
@@ -158,7 +168,7 @@ func (e *Engine) CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID,
 		return "", "", fmt.Errorf("gitengine: base commit %q for branch %q is not a commit", baseCommit, baseBranch)
 	}
 	if e.cfg.VM != nil {
-		return e.createVMCheckout(ctx, repo, ws, run, checkoutPath, baseCommit, baseBranch, task, origin)
+		return e.createVMCheckout(ctx, repo, ws, run, checkoutPath, baseCommit, baseBranch, task, origin, spare)
 	}
 
 	if _, cloneErr := e.git(ctx, "", "clone", "--local", "--no-checkout", repo, checkoutPath); cloneErr != nil {
@@ -166,7 +176,7 @@ func (e *Engine) CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID,
 	}
 	cleanup := func() { _ = os.RemoveAll(checkoutPath) }
 
-	branch, err = e.uniqueRunBranch(ctx, repo, baseCommit, run, task)
+	branch, ref, err := e.reserveRunRef(ctx, repo, baseCommit, run, task, spare)
 	if err != nil {
 		cleanup()
 		return "", "", err
@@ -176,7 +186,7 @@ func (e *Engine) CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID,
 	// run of the same task onto the full-ID form forever.
 	cleanup = func() {
 		_ = os.RemoveAll(checkoutPath)
-		if _, delErr := e.git(ctx, repo, "update-ref", "-d", "refs/heads/"+branch, baseCommit); delErr != nil {
+		if _, delErr := e.git(ctx, repo, "update-ref", "-d", ref, baseCommit); delErr != nil {
 			slog.Warn("gitengine: release reserved run branch",
 				"run", run, "branch", branch, "error", delErr)
 		}
@@ -203,7 +213,7 @@ func (e *Engine) CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID,
 			return "", "", fmt.Errorf("gitengine: point session %s at its workspace's origin: %s", run, strings.ReplaceAll(err.Error(), origin, "<origin>"))
 		}
 	}
-	if err := e.writeRunMeta(run, runMeta{Base: baseCommit, Branch: branch, BaseBranch: baseBranch, Workspace: ws}); err != nil {
+	if err := e.writeRunMeta(run, runMeta{Base: baseCommit, Branch: branch, BaseBranch: baseBranch, Workspace: ws, Spare: spare}); err != nil {
 		cleanup()
 		return "", "", err
 	}
@@ -228,13 +238,9 @@ func (e *Engine) CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID,
 // because git stores refs/heads/cloudfield as a file where the directory
 // would go, so such a workspace keeps the aether/run- prefix.
 func (e *Engine) uniqueRunBranch(ctx context.Context, repo, base string, run domain.RunID, task string) (string, error) {
-	prefix := runBranchPrefix
-	blocked, err := e.branchExists(ctx, repo, "cloudfield")
+	prefix, err := e.runPrefix(ctx, repo)
 	if err != nil {
 		return "", err
-	}
-	if blocked {
-		prefix = legacyRunBranchPrefix
 	}
 	short := runBranch(prefix, task, shortID(run))
 	claimed, err := e.claimBranch(ctx, repo, short, base)
@@ -253,6 +259,15 @@ func (e *Engine) uniqueRunBranch(ctx context.Context, repo, base string, run dom
 		return "", fmt.Errorf("gitengine: branch %s already exists for session %s", full, run)
 	}
 	return full, nil
+}
+
+// runPrefix is the prefix of the session branches repo can hold.
+func (e *Engine) runPrefix(ctx context.Context, repo string) (string, error) {
+	blocked, err := e.branchExists(ctx, repo, "cloudfield")
+	if err != nil || !blocked {
+		return runBranchPrefix, err
+	}
+	return legacyRunBranchPrefix, nil
 }
 
 // claimBranch creates refs/heads/<branch> at base, reporting false when
@@ -277,7 +292,11 @@ func (e *Engine) claimBranch(ctx context.Context, repo, branch, base string) (bo
 // branchExists reports whether repo holds the exact branch ref. git
 // rev-parse exits 1 for an unknown ref, which is an answer, not a failure.
 func (e *Engine) branchExists(ctx context.Context, repo, branch string) (bool, error) {
-	_, err := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	return e.refExists(ctx, repo, "refs/heads/"+branch)
+}
+
+func (e *Engine) refExists(ctx context.Context, repo, ref string) (bool, error) {
+	_, err := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", ref)
 	if err == nil {
 		return true, nil
 	}
@@ -425,13 +444,16 @@ func (e *Engine) publishRunBranch(ctx context.Context, run domain.RunID) (commit
 		return "", err
 	}
 
-	ref := "refs/heads/" + meta.Branch
-	before, _ := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", ref)
-	head, scratch, err := e.checkoutHeadSource(ctx, run, checkout, ref)
+	staged, ref, err := publishRefs(run, meta)
 	if err != nil {
 		return "", err
 	}
-	if _, fetchErr := e.git(ctx, repo, "fetch", "--quiet", scratch, "+"+ref+":"+ref); fetchErr != nil {
+	before, _ := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", ref)
+	head, scratch, err := e.checkoutHeadSource(ctx, run, checkout, staged)
+	if err != nil {
+		return "", err
+	}
+	if _, fetchErr := e.git(ctx, repo, "fetch", "--quiet", scratch, "+"+staged+":"+ref); fetchErr != nil {
 		return "", fmt.Errorf("gitengine: publish session branch %s: %w", run, fetchErr)
 	}
 	after, err := e.git(ctx, repo, "rev-parse", "--verify", ref)

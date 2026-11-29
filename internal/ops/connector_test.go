@@ -235,6 +235,30 @@ func jsonOf(t *testing.T, v any) string {
 	return string(b)
 }
 
+// An assistant parked a session with a plain stop and lost it: the tools that
+// take a session out of work say what each choice does to it.
+func TestStopAndPauseSayWhatTheyDo(t *testing.T) {
+	res, err := connectorSession(t, newFake(t), ScopeWrite, ScopeControl).ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	says := map[string][]string{
+		"aether_stop_session":  {"Without outcome it is killed, never a way to park one", "ends abandoned", "loses its sandbox", "cannot be relaunched", "can then keep its sandbox for a relaunch, for a time"},
+		"aether_pause_session": {"keeps its memory", "does not stop the server closing", "aether_resume_session"},
+	}
+	for _, tool := range res.Tools {
+		for _, want := range says[tool.Name] {
+			if !strings.Contains(tool.Description, want) {
+				t.Errorf("%s does not say %q: %s", tool.Name, want, tool.Description)
+			}
+		}
+		delete(says, tool.Name)
+	}
+	if len(says) != 0 {
+		t.Fatalf("tools not listed: %v", says)
+	}
+}
+
 // Every scope lists its own tools and the ones below it; every tool has a
 // title, hints and a "Use this when" description; fixed values are
 // enumerated; and the list stays inside the budget for the model's context
@@ -528,6 +552,16 @@ func TestConnectorReadTools(t *testing.T) {
 	}
 	if wake := items[2].(map[string]any); wake["answer_id"] != "room-1" || wake["reason"] != domain.AgentMailReason {
 		t.Fatalf("the held mail wake = %v, want it named as agent mail, not a member's message", wake)
+	}
+
+	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{{
+		Kind: protocol.AttentionKindNeedsInput, RunID: "run-late", Since: "2026-11-29T03:22:00Z", Stalled: string(domain.StallOwedWake),
+		Reason: "Stalled: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn · reply to continue"}}})
+	_, out = run(t, cs, "aether_needs_attention", nil)
+	if late := out["items"].([]any)[0].(map[string]any); late["stalled"] != "owed-wake" || late["since"] != "2026-11-29T03:22:00Z" ||
+		late["answer_with"] != "aether_message_session" || late["reason"] != "Stalled: unread mail started no turn" ||
+		!strings.Contains(late["untrusted"].(map[string]any)["reason"].(string), "mail from another session") {
+		t.Fatalf("a stalled session's row = %v, want its rule, since when, and the tool that prompts it", late)
 	}
 
 	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: many[:2]})
@@ -1144,7 +1178,11 @@ func TestConnectorCloseNeedsAcknowledgment(t *testing.T) {
 	} {
 		f.calls = nil
 		text, _, failed := try(t, cs, c.name, c.args)
-		want := "closing session run-1 has warnings (pull_request), listed under untrusted.warnings; show them to the user, then retry with acknowledge true to close anyway\n" +
+		doing, do := "closing", "close"
+		if c.method == protocol.MethodRunKill {
+			doing, do = "killing", "kill it"
+		}
+		want := doing + " session run-1 has warnings (pull_request), listed under untrusted.warnings; show them to the user, then retry with acknowledge true to " + do + " anyway\n" +
 			`{"untrusted":{"warnings":[{"kind":"pull_request","detail":"Pull request acme/api#7 is open, not merged","url":"https://github.com/acme/api/pull/7"}]}}`
 		if !failed || text != want {
 			t.Fatalf("%s without acknowledge = %q, want %q", c.name, text, want)

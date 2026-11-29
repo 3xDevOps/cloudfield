@@ -48,7 +48,8 @@ type AttentionListResult struct {
 // dashboard's Needs you row. Since is RFC 3339, empty when unknown. The
 // field matching Kind carries what answering needs: Request for permission
 // and question, Message for room-question and
-// queued-message.
+// queued-message. Stalled names the fact behind a stalled session's item
+// (domain.Stall).
 type AttentionItem struct {
 	Kind        string            `json:"kind"`
 	RunID       string            `json:"run_id"`
@@ -57,6 +58,7 @@ type AttentionItem struct {
 	Harness     string            `json:"harness"`
 	Reason      string            `json:"reason"`
 	Since       string            `json:"since,omitempty"`
+	Stalled     string            `json:"stalled,omitempty"`
 	Request     *AttentionRequest `json:"request,omitempty"`
 	Message     *AttentionMessage `json:"message,omitempty"`
 }

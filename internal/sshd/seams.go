@@ -141,6 +141,9 @@ type RunController interface {
 	// Cause is what chose activity for the live run; empty when unknown or
 	// when the run's activity has since changed.
 	Cause(run domain.RunID, activity domain.RunActivity) events.RunStatusCause
+	// Stalled names the fact that makes the live run stalled while it shows
+	// activity; empty when it is not.
+	Stalled(run domain.RunID, activity domain.RunActivity) domain.Stall
 	// Wait is the evidence behind the reported wait the live, unpaused run
 	// shows with activity; nil when it shows none.
 	Wait(run domain.RunID, activity domain.RunActivity) *domain.RunWait
@@ -225,6 +228,10 @@ type RunController interface {
 	ForgetOMPAccount(ctx context.Context, member domain.MemberID)
 	TerminalStatus(ctx context.Context, member domain.MemberID) (domain.TerminalStatus, error)
 	ExecTerminal(ctx context.Context, member domain.MemberID, command string) (int, string, string, error)
+	// DropSpares removes the spare session kept ready for member's next
+	// launch, which no member can see or stop; with wait it returns once
+	// the spare's sandbox is gone.
+	DropSpares(ctx context.Context, member domain.MemberID, wait bool)
 	SaveEnvironment(ctx context.Context, member domain.MemberID) (string, error)
 	ResetEnvironment(ctx context.Context, member domain.MemberID) error
 	// InstallAgent returns the end of the install command's output and its
