@@ -252,10 +252,11 @@ function Ended({ run, archive, restore, stale, className }: { run: RunRecord; ar
   const next = useNextToReview(run)
   // Only a completed session's archive is refused over the work it still holds.
   const completed = run.status === 'completed' && !run.archived_at
-  const { check, again } = useFinishCheck(run, 'completed', completed)
+  const failed = (run.status === 'failed' || run.status === 'interrupted') && !run.archived_at
+  const { check, again } = useFinishCheck(run, completed ? 'completed' : undefined, completed || failed)
   const holds = completed && check ? { ...check, warnings: check.warnings.filter((w) => archiveHolding.has(w.kind)) } : undefined
   const held = holds !== undefined && !holds.error && holds.warnings.some((w) => !w.subsession)
-  const failed = (run.status === 'failed' || run.status === 'interrupted') && !run.archived_at
+  const work = failed && check && !check.error ? { ...check, warnings: check.warnings.filter((w) => !w.subsession && (w.kind === 'pull_request' || w.kind === 'unmerged_work')) } : undefined
   const what = run.archived_at ? 'Archived' : failed ? (run.status === 'failed' ? 'Failed' : 'Interrupted') : finishedReason(run)
   const open = (id: string) => navigate('run', { runId: id })
   const shelve = async (command: Command) => {
@@ -296,6 +297,11 @@ function Ended({ run, archive, restore, stale, className }: { run: RunRecord; ar
             <div className="max-h-40 overflow-y-auto">
               <CloseWarningLines check={holds} run={run} onLeave={() => {}} subsessionsLead="Unfinished subsessions:" />
             </div>
+          </div>
+        )}
+        {work && work.warnings.length > 0 && (
+          <div className="max-h-40 overflow-y-auto text-ui-sm text-muted">
+            <CloseWarningLines check={work} run={run} onLeave={() => {}} />
           </div>
         )}
         {next && (

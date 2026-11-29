@@ -370,6 +370,18 @@ describe('FinishBox', () => {
       expect(button('Archive')).toBeDefined()
     })
 
+    it.each(['interrupted', 'failed'] as const)('shows an %s session’s open pull request and unmerged commits, and still archives it', async (status) => {
+      checks({ warnings: [openPR, unmerged, { kind: 'messages', count: 2, detail: '2 messages are queued' }] })
+      seed({ status, state: '', review: undefined, finished_at: '2026-08-14T10:20:00Z' })
+      render(<Box />)
+      expect(await screen.findByRole('link', { name: 'acme/shop#412' })).toBeDefined()
+      expect(box()?.textContent).toContain('may not be merged')
+      expect(box()?.textContent).not.toContain('messages are queued')
+      expect(box()?.textContent).not.toContain('refuses')
+      expect(api.runCloseCheck).toHaveBeenCalledWith(['run_1'], undefined)
+      expect(button('Archive')).toHaveProperty('disabled', false)
+    })
+
     it('restores an archived session from its own page', async () => {
       seed({ ...ended, status: 'merged', review: undefined, archived_at: '2026-08-14T10:30:00Z' })
       render(<Box />)
