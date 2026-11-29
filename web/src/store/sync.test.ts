@@ -1269,6 +1269,16 @@ describe('applyEvent', () => {
     expect(store.getState().runs.run_1?.wait_conditions).toEqual(waits)
   })
 
+  it('takes the sleep, the wake error and since when wakes fail from run.sleep, and clears them on the wake', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    const asleep = { asleep_since: '2026-08-14T10:00:00Z', wake_error: 'wake the session: no space left on device', wake_error_since: '2026-08-14T10:30:00Z' }
+    await applyEvent(store, statusEvent({ seq: 6, type: 'run.sleep', payload: asleep }), fakeApi())
+    expect(store.getState().runs.run_1).toMatchObject(asleep)
+    await applyEvent(store, statusEvent({ seq: 7, type: 'run.sleep', payload: {} }), fakeApi())
+    expect(store.getState().runs.run_1).toMatchObject({ asleep_since: undefined, wake_error: undefined, wake_error_since: undefined })
+  })
+
   it('drops a run.wait.changed reread answered after its connection was replaced', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())
