@@ -68,8 +68,10 @@ type fakeGitHub struct {
 	gone     bool
 	// queued is the last merge queue event GraphQL answers, if any;
 	// queueErr, when set, is the GraphQL error it answers instead.
-	queued   map[string]any
-	queueErr string
+	queued map[string]any
+	// canMerge and inQueue are GitHub's own answers about the pull request.
+	canMerge, inQueue, computing bool
+	queueErr                     string
 	// refuse answers paths with these prefixes with the status, and with
 	// X-GitHub-SSO when sso is set.
 	refuse      map[string]int
@@ -186,8 +188,15 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		if f.queued != nil {
 			nodes = append(nodes, f.queued)
 		}
-		body = map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": map[string]any{
-			"timelineItems": map[string]any{"nodes": nodes}}}}}
+		pull := map[string]any{"state": "OPEN", "isDraft": false, "isInMergeQueue": f.inQueue, "mergeable": "MERGEABLE",
+			"mergeStateStatus": "BLOCKED", "reviewDecision": nil, "timelineItems": map[string]any{"nodes": nodes}}
+		if f.canMerge {
+			pull["mergeStateStatus"] = "CLEAN"
+		}
+		if f.computing {
+			pull["mergeable"], pull["mergeStateStatus"] = "UNKNOWN", "UNKNOWN"
+		}
+		body = map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": pull}}}
 		if f.queueErr != "" {
 			body = map[string]any{"data": nil, "errors": []any{map[string]any{"type": "FORBIDDEN", "message": f.queueErr}}}
 		}

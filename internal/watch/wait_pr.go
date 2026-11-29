@@ -3,6 +3,7 @@ package watch
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -18,7 +19,7 @@ import (
 // prSnapshots reads one pull request as it stands. Satisfied by *PRs.
 type prSnapshots interface {
 	Snapshot(ctx context.Context, member domain.MemberID, repo string, number int, ci, fresh bool) (github.Snapshot, error)
-	QueueRemoval(ctx context.Context, member domain.MemberID, repo string, number int) (*github.QueueRemoval, error)
+	MergeQueue(ctx context.Context, member domain.MemberID, repo string, number int) (github.MergeQueue, error)
 }
 
 // Snapshot reads repo#number with member's GitHub credentials, as
@@ -84,7 +85,42 @@ func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.
 			r.done, r.outcome, r.summary, r.observation = true, "closed", ref+" closed without merging", "closed"
 		default:
 			r.summary = ref + " is open, " + counts
-			removal, err := src.QueueRemoval(ctx, home, w.Repo, w.Number)
+			queue, err := src.MergeQueue(ctx, home, w.Repo, w.Number)
+			removal := queue.Removal
+			// It can merge and nobody queued it: since the first read that
+			// said so, unbroken. A read that learned nothing, because the
+			// queue could not be read or GitHub is still computing whether
+			// it can merge, keeps what the last one said, and when the
+			// queue last answered.
+			// What it kept is dropped when this read's own snapshot says
+			// otherwise: a new head commit, or a check failing or pending.
+			last := lastObserved(w)
+			if last.HeadSHA != snap.HeadSHA || checks.Pending > 0 || checks.Failed > 0 {
+				last.ReadySince = ""
+			}
+			if err == nil {
+				r.observed.QueueCheckedAt = now.UTC().Format(time.RFC3339)
+			}
+			switch {
+			case err != nil:
+				r.observed.InMergeQueue, r.observed.ReadySince, r.observed.QueueCheckedAt = last.InMergeQueue, last.ReadySince, last.QueueCheckedAt
+			case removal != nil && after(removal.At, w.CreatedAt):
+				// It was queued and removed since the wait began: that
+				// resolves the wait below, once the removal has stood.
+				r.observed.InMergeQueue = &queue.Queued
+			case queue.Queued:
+				r.observed.InMergeQueue = &queue.Queued
+			case queue.Computing:
+				r.observed.InMergeQueue, r.observed.ReadySince = &queue.Queued, last.ReadySince
+			case queue.CanMerge:
+				r.observed.InMergeQueue = &queue.Queued
+				r.observed.ReadySince = cmp.Or(last.ReadySince, now.UTC().Format(time.RFC3339))
+			default:
+				r.observed.InMergeQueue = &queue.Queued
+			}
+			if r.observed.ReadySince != "" && r.observed.InMergeQueue != nil && !*r.observed.InMergeQueue {
+				r.summary += "; can merge and is not queued since " + r.observed.ReadySince
+			}
 			switch {
 			case err != nil && ctx.Err() != nil:
 				return r, err
@@ -153,6 +189,16 @@ func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.
 		r.state = protocol.WaitResolved
 	}
 	return r, nil
+}
+
+// lastObserved is the wait's last stored observation, empty when it has
+// none that decodes.
+func lastObserved(w *store.RunWait) protocol.WaitObserved {
+	var last protocol.WaitObserved
+	if json.Unmarshal(w.Observed, &last) != nil {
+		return protocol.WaitObserved{}
+	}
+	return last
 }
 
 func short(sha string) string {

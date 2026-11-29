@@ -153,8 +153,30 @@ quiet-turn timer keeps its own label, **Possibly stalled**, under Working
 | `stalled` | The fact | Reason | What to do |
 | --- | --- | --- | --- |
 | `owed-wake` | No turn is running. Mail arrived after the session's last turn started (a wait's result, a subsession's report, another session's message or question), no inbox read has returned it, and 10 minutes have passed since the latest of its arrival, the end of that turn, the end of a hold (below) and the session's return from a state the rule does not replace (disconnected, needs you, finished, failed). A session asleep counts: if waking it for the mail is refused, for want of memory for example, no turn starts and it stalls like any other. | `wait broken: <condition> resolved; the agent was told at <time> and started no turn` (how it ended is in the session's `wait_conditions`, for its owner and admins), or `wait broken: mail from subsession <session-id> arrived at <time> and started no turn`, `wait broken: mail from another session arrived at <time> and started no turn` or `wait broken: a Cloudfield notice arrived at <time> and started no turn`. A sender outside the session's own subsessions is not named: the reason reaches every member of the workspace, who may not reach that session. It names the first item that went unanswered. | Send the session a message: any prompt starts a turn, and the agent reads its inbox in it. |
+| `ready-not-queued` | The session waits on `pr:<owner>/<repo>#<n>:merged`, the condition is being read, and for 30 minutes every read has said the same: GitHub reports the pull request open, not a draft, mergeable with no conflict, no review still required or changes requested, every check it counts passed, not set to merge by itself (auto-merge), and not in the merge queue. Nothing else can wake the session (no live subsession, no background task). | `wait broken: a pull request this session waits on can merge and is not queued: merge or queue it` | Merge the pull request, or queue it where the repository has a merge queue; or send the session a message to have it do so. The stall ends at the next read that finds it queued, merged or no longer mergeable. |
 
-The reason carries the arrival time, not an age, so it does not change while
+For `ready-not-queued` the 30 minutes run from the first read that found the
+pull request so, and start over when a read finds otherwise. Whether the
+pull request can merge is GitHub's own answer (`mergeStateStatus: CLEAN`,
+`mergeable: MERGEABLE`), read with the session owner's GitHub login; an
+answer GitHub has not finished computing, and a read of the merge queue
+that fails, keep what the last read said. A stall begins only on fresh
+evidence, the pull request and its queue both read within twice the poll
+interval; once it stands, the last answers hold it through reads that fail. A pull request that waits on a person's review
+is not stalled, nor is one with an optional check failing or pending
+(`UNSTABLE`). A read of the pull request that fails keeps the stall, until
+the source has gone unread for an hour and the wait is broken by that rule.
+The push for this stall reads `Stalled: <reason>`. When mail to the session
+also sits unread, `owed-wake` shows instead: the agent, once it has a turn,
+can queue the pull request itself. A repository that queues through a bot
+(Mergify, bors, Kodiak) and not GitHub's merge queue reads as not queued,
+so a pull request the bot holds is flagged after 30 minutes. The session's `wait_conditions`
+carry `observed.in_merge_queue`, `observed.ready_since` and
+`observed.queue_checked_at` for its owner and
+admins, who read there which pull request it is; the reason reaches every
+member of the workspace and names none.
+
+For `owed-wake`, the reason carries the arrival time, not an age, so it does not change while
 the session is stalled and the need is announced once. It keeps naming the
 item that first went unanswered, for as long as any mail stays overdue.
 `since` is when the server found the rule to hold, which is up to one
@@ -170,13 +192,14 @@ Never stalled:
 
 - a session in a turn, including a Standard Codex turn that waits for an
   answer in its terminal;
-- a session that waits on a pending condition and has no unread mail. Unread
+- a session that waits on a pending condition, has no unread mail and whose
+  pull request does not stand ready and unqueued (`ready-not-queued`). Unread
   mail is owed a wake whatever else the session waits on, so a message nobody
   read does stall a session that also waits for CI;
 - a session that reported success or failure. It keeps **Finished: review**
   or **Failed**, and the review that goes with it;
-- a session whose mail is held by design, or was until less than 10 minutes
-  ago: a paused session, a
+- for `owed-wake`, a session whose mail is held by design, or was until less
+  than 10 minutes ago: a paused session, a
   [protected](teams.md) session, an attached subsession while a member
   controls it, and a session whose member holds the notice of the wake
   ([typed wake](harnesses.md#typed-wake)). The 10 minutes start over when the

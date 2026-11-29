@@ -16,9 +16,26 @@ type QueueRemoval struct {
 	Reason string
 }
 
+// MergeQueue is where a pull request stands with merging. Removal is the
+// queue's last removal of it without merging, nil while it is queued, was
+// never queued, or the queue merged it. CanMerge is GitHub's own answer that
+// it can merge now: open, not a draft, no conflict, no review still required
+// or changes requested, every check it counts passed, and not already set to
+// merge by itself. Computing says
+// GitHub has not worked that answer out yet, which it does on being asked:
+// CanMerge is then false and means nothing.
+type MergeQueue struct {
+	Removal   *QueueRemoval
+	Queued    bool
+	CanMerge  bool
+	Computing bool
+}
+
 const lastQueueEventQuery = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
+      state isDraft isInMergeQueue mergeable mergeStateStatus reviewDecision
+      autoMergeRequest { enabledAt }
       timelineItems(itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT], last: 1) {
         nodes { __typename ... on RemovedFromMergeQueueEvent { createdAt reason } }
       }
@@ -26,12 +43,19 @@ const lastQueueEventQuery = `query($owner: String!, $name: String!, $number: Int
   }
 }`
 
-// MergeQueueRemoval reads repo#number's latest merge queue event. It is
-// nil while the pull request is queued, was never queued, or the queue
-// last removed it by merging it. Only GraphQL says why the queue removed
-// a pull request; the REST timeline records a removal before the merge
-// that caused it.
-func (s *Service) MergeQueueRemoval(ctx context.Context, token, repo string, number int) (*QueueRemoval, error) {
+// MergeQueueState reads repo#number's latest merge queue event and whether
+// GitHub says it is queued and can merge. Only GraphQL says why the queue
+// removed a pull request; the REST timeline records a removal before the
+// merge that caused it.
+func (s *Service) MergeQueueState(ctx context.Context, token, repo string, number int) (MergeQueue, error) {
+	state, err := s.mergeQueueState(ctx, token, repo, number)
+	if err != nil {
+		return MergeQueue{}, err
+	}
+	return *state, nil
+}
+
+func (s *Service) mergeQueueState(ctx context.Context, token, repo string, number int) (*MergeQueue, error) {
 	owner, name, ok := strings.Cut(repo, "/")
 	if !ok || !validFullName(repo) || number <= 0 {
 		return nil, errors.New("github: pull request must be an owner/name on github.com and a positive number")
@@ -47,6 +71,15 @@ func (s *Service) MergeQueueRemoval(ctx context.Context, token, repo string, num
 		Data struct {
 			Repository *struct {
 				PullRequest *struct {
+					State            string `json:"state"`
+					IsDraft          bool   `json:"isDraft"`
+					IsInMergeQueue   bool   `json:"isInMergeQueue"`
+					Mergeable        string `json:"mergeable"`
+					MergeStateStatus string `json:"mergeStateStatus"`
+					ReviewDecision   string `json:"reviewDecision"`
+					AutoMergeRequest *struct {
+						EnabledAt time.Time `json:"enabledAt"`
+					} `json:"autoMergeRequest"`
 					TimelineItems struct {
 						Nodes []struct {
 							Type      string    `json:"__typename"`
@@ -77,9 +110,20 @@ func (s *Service) MergeQueueRemoval(ctx context.Context, token, repo string, num
 	if answer.Data.Repository == nil || answer.Data.Repository.PullRequest == nil {
 		return nil, errors.New("github: GraphQL returned no pull request")
 	}
-	nodes := answer.Data.Repository.PullRequest.TimelineItems.Nodes
-	if len(nodes) != 1 || nodes[0].Type != "RemovedFromMergeQueueEvent" || nodes[0].Reason == "merged" {
-		return nil, nil
+	pr := answer.Data.Repository.PullRequest
+	// CLEAN is GitHub's "mergeable and passing commit status"; the other
+	// fields are checked too so that an answer GitHub has not finished
+	// computing (UNKNOWN) is never read as yes.
+	// What already says no is an answer, whatever GitHub is still computing.
+	eligible := pr.State == "OPEN" && !pr.IsDraft && pr.Mergeable != "CONFLICTING" &&
+		pr.ReviewDecision != "REVIEW_REQUIRED" && pr.ReviewDecision != "CHANGES_REQUESTED" && pr.AutoMergeRequest == nil
+	state := &MergeQueue{
+		Queued:    pr.IsInMergeQueue,
+		Computing: eligible && (pr.Mergeable == "UNKNOWN" || pr.MergeStateStatus == "UNKNOWN"),
+		CanMerge:  eligible && pr.Mergeable == "MERGEABLE" && pr.MergeStateStatus == "CLEAN",
 	}
-	return &QueueRemoval{At: nodes[0].CreatedAt, Reason: truncate(nodes[0].Reason, errorMessageMax)}, nil
+	if nodes := pr.TimelineItems.Nodes; len(nodes) == 1 && nodes[0].Type == "RemovedFromMergeQueueEvent" && nodes[0].Reason != "merged" {
+		state.Removal = &QueueRemoval{At: nodes[0].CreatedAt, Reason: truncate(nodes[0].Reason, errorMessageMax)}
+	}
+	return state, nil
 }
