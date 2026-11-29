@@ -404,8 +404,8 @@ type turnRead struct {
 	settled, normal bool
 }
 
-// noteRead records the batch an inbox read returns when a turn of run's
-// agent was in flight from before the read began; begun names that turn.
+// noteRead records the batch an inbox read returns with begun, the turn of
+// run's agent in flight when the read began, the zero turn when none was.
 // Every read acknowledges the batch before it, so only the latest matters.
 func (s *Service) noteRead(run domain.RunID, begun turnRead, msgs []protocol.CoordMessage) {
 	s.mu.Lock()
