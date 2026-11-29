@@ -50,7 +50,8 @@ func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.
 	readErr := func(err error) error {
 		var pe *prError
 		// A refusal GitHub may take back is asked once more, as a watch's
-		// is, unless the wait was never read: a name that never existed is
+		// is, unless the read is fresh: a report's own read, or one before
+		// any read of the wait succeeded, so a name that never existed is
 		// answered at once.
 		if errors.As(err, &pe) && (pe.gone || pe.noLogin || !pe.transient && fresh) {
 			return fmt.Errorf("%w: %s", errWaitUnreadable, pe.msg)
