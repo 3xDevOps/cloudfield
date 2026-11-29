@@ -151,7 +151,7 @@ func (s *Server) endedItem(ctx context.Context, run *domain.Run) (protocol.Atten
 	}
 	lead := "Ended by a server restart"
 	if run.Status == domain.RunFailed {
-		lead = "Ended: " + plainReason(run.Reason)
+		lead = "Ended: " + cmp.Or(plainReason(run.Reason), "failed")
 	}
 	// Its words claim only what the server recorded: a commit on the branch
 	// that no merged pull request of the session's own repository holds. An
