@@ -25,6 +25,7 @@ func init() {
 type attentionRun struct {
 	run        *domain.Run
 	paused     bool
+	stalled    domain.Stall
 	controller domain.MemberID
 	inputs     []domain.RunInputRequest
 	pending    []acphost.Request
@@ -123,6 +124,7 @@ func (s *Server) attentionRun(ctx context.Context, run *domain.Run) (*attentionR
 	r := &attentionRun{run: run}
 	if !run.Status.Terminal() {
 		r.paused = s.cfg.Runs.Paused(run.ID)
+		r.stalled = s.cfg.Runs.Stalled(run.ID, run.Activity)
 		r.inputs = s.cfg.Runs.PendingInputs(run.ID)
 		if run.ACP && len(r.inputs) > 0 {
 			r.pending = s.cfg.Runs.ACPPending(run.ID)
@@ -390,6 +392,9 @@ var attentionRows = []attentionRow{
 			switch {
 			case turnCutShort(reason):
 				item.Reason = plainReason(reason) + " · reply to continue"
+			case r.stalled != "" && strings.HasPrefix(reason, waitBrokenPrefix):
+				item.Stalled = string(r.stalled)
+				item.Reason = "Stalled: " + strings.TrimPrefix(reason, waitBrokenPrefix) + " · reply to continue"
 			case strings.HasPrefix(reason, waitBrokenPrefix):
 				item.Reason = "Wait broken: " + strings.TrimPrefix(reason, waitBrokenPrefix) + " · reply to continue"
 			case strings.HasPrefix(reason, needsInputPrefix), strings.HasPrefix(reason, usageLimitPrefix):

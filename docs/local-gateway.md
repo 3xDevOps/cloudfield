@@ -654,7 +654,9 @@ other status. Rows and events written before `waiting` existed carry `idle`,
 which means `waiting`. A live session also carries `cause`, what chose its
 `state`, as in the `run.status` event
 ([session activity](failure-handling.md#session-activity)); it is absent on any other
-status and from older servers. `status_seq` is always present, starts at 1 and
+status and from older servers. A [stalled](failure-handling.md#stalled)
+session carries `stalled`, the name of the rule that holds, as does its
+`run.status` event. `status_seq` is always present, starts at 1 and
 increases on every published change of status, reason, state,
 `outcome_unseen`, `finish_unopened` or `review`. Every session carries `review`
 (`""`, `ready`, `later` or `accepted`) and, once it has changed,
@@ -1306,7 +1308,10 @@ These serve a client with no dashboard and no stream, such as the
 | `run.input.respond` | `{"run_id":"...","request_id":"...","option_id":"...","values":{...}}`; Steer | `{"status":"answered"}`, or `{"status":"already_answered"}` when an earlier answer won |
 
 An `AttentionItem` is `{kind, run_id, workspace_id, title,
-harness, reason, since}` plus what answering it needs. `kind` is one of
+harness, reason, since}` plus what answering it needs. A
+[stalled](failure-handling.md#stalled) session's item is a `needs-input` one
+that also carries `stalled`, the rule's name (`owed-wake`); its reason starts
+`Stalled: ` and its `since` is when the rule began to hold. `kind` is one of
 `permission`, `question`, `queued-message`, `room-question`,
 `disconnected`,
 `blocked`, `needs-input`, `ready` or `failed`. `ready` is a finished session

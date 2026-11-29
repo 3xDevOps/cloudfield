@@ -400,13 +400,13 @@ The connector has these tools and no others:
 | `aether_watches` | Your [watches](watches.md), each with its state, conditions and last notice; with `watch_id`, one watch with its 10 newest notices and where each was delivered | `read` |
 | `aether_launch_session` | Start a session, from a task or a saved [template](teams.md#task-templates-and-schedules), on any account you may use, with a fallback policy and extra repositories | `write` |
 | `aether_message_session`, `aether_answer` | Message a session; answer an agent's or a teammate's question | `write` |
-| `aether_pause_session`, `aether_resume_session`, `aether_mark_reviewed` | Pause or resume a session; accept a reported success, which closes the session, put it off, or say the work is not finished | `write` |
-| `aether_session_lifecycle` | Relaunch a stopped session, protect or unprotect it, archive or restore it | `write` |
+| `aether_pause_session`, `aether_resume_session`, `aether_mark_reviewed` | Freeze an awake live session, which keeps its memory, or resume it; accept a reported success, which closes the session, put it off, or say the work is not finished | `write` |
+| `aether_session_lifecycle` | Relaunch a closed session that kept its sandbox, protect or unprotect it, archive or restore it | `write` |
 | `aether_memory_add`, `aether_memory_pin` | Add a team memory note; pin or unpin one | `write` |
 | `aether_ask_assistant`, `aether_decide_assistant_card` | Send a prompt to your [assistant](assistant.md) and read its reply; approve or decline a card its turn raised ([Ask your assistant](#ask-your-assistant)) | `write` |
 | `aether_watch`, `aether_unwatch` | Watch a session (`run_id`) or pull request (`pr`: `owner/name#7` or its GitHub URL) for `conditions`, optionally relaying each notice into up to 4 sessions (`relay_to`), or with `watch_id` change its conditions, `relay_to` or `expires_at`, or pause or resume it; delete a watch and its notices | `write` |
 | `aether_decide_approval` | Allow or deny a permission request, once | `control` |
-| `aether_stop_session` | Stop a session, or with `outcome` close it as merged or abandoned | `control` |
+| `aether_stop_session` | End a session. Without `outcome` it is killed: a live session normally ends abandoned and loses its sandbox, and it cannot be relaunched. With `outcome` it is closed as merged or abandoned; a live Standard or Enhanced session can then keep its sandbox for a relaunch, for a time | `control` |
 | `aether_switch_session_mode` | Switch a live session to Standard or Enhanced, discarding the turn in progress | `control` |
 | `aether_handoff_session` | Give a session to a teammate, who then owns and controls it | `control` |
 | `aether_pr_create`, `aether_pr_merge` | Open a pull request from a session's pushed branch; merge it on GitHub | `control` |
@@ -452,7 +452,10 @@ request longer than 600 characters is decided only in the dashboard, never by
 `aether_decide_approval`. Lists return 20 rows by default, at most 100, and say
 how many matched when they cut rows; `aether_needs_attention` returns at most 30
 items, pending permission requests and questions first, since a sudo request
-expires after 10 minutes, then the rest oldest first. `aether_session_changes` lists 20 commits and up to 10 diff
+expires after 10 minutes, then the rest oldest first. A
+[stalled](failure-handling.md#stalled) session's item carries `stalled`, the
+rule's name, with `since`, when the rule began to hold, and is answered with
+`aether_message_session`. `aether_session_changes` lists 20 commits and up to 10 diff
 files of 6000 bytes, 12000 in all, per page, and returns `next_commits_offset`
 and `next_diff_file` for the next page, `diff_clipped_files` with the numbers of
 files cut at 6000 bytes, and `diff_truncated: true` when the server cut the diff
@@ -746,12 +749,42 @@ says to call again without `cursor`.
 
 ### Writes
 
+Two tools take a session out of work, in three ways that are not alike:
+
+- `aether_pause_session` freezes the processes of an awake live session. It
+  keeps its memory and disk, and it is never put to sleep while paused.
+  `aether_resume_session` continues it. It is not a way to park a session for
+  long: a pause is not activity, so it does not keep the server from closing
+  a Standard or Enhanced session that has been idle for 7 days. That close
+  does not apply to a Background session, which stays frozen, holding its
+  memory; a pause does not keep the server from finishing one that has
+  already reported its outcome.
+- `aether_stop_session` with `outcome` closes a session as merged or abandoned
+  and lists it as finished. A live Standard or Enhanced session normally keeps
+  its sandbox, so that `aether_session_lifecycle` can relaunch it; the
+  server's settings and a full disk can remove it sooner. A Background
+  session keeps none, and closing a session that had already ended gives it
+  no new sandbox and no more time. This is the nearest thing to parking: the
+  close normally stops a session in a VM, and one launched as Enhanced, which
+  frees its memory. A session in a container that was launched as Standard
+  stays frozen with its memory.
+- `aether_stop_session` without `outcome` kills a session. A live one normally
+  ends as abandoned. Its sandbox is removed, also one a finished session had
+  kept, unless the server could not save the session's final state, and it
+  cannot be relaunched. The tool answers once the server has taken the kill,
+  so the state it returns can still be the old one. This is never a way to
+  park a session.
+
+[What stays after a session ends](failure-handling.md#what-stays-after-a-session-ends)
+has what a close and a kill keep, and for how long.
+
 `aether_mark_reviewed` completes only a session whose agent reported success and
 awaits your review; to end any other session, use `aether_stop_session` under
 `control`. Both read `run.close_check` before they act, and so does a stop
 without `outcome`, since a stop also ends the session and settles its
 subsessions: one with warnings fails with `closing session <id> has warnings
-(<kinds>), listed under untrusted.warnings; ...` until the call repeats with
+(<kinds>), listed under untrusted.warnings; ...`, or `killing session <id> ...`
+for a stop without `outcome`, until the call repeats with
 `acknowledge: true`, so the assistant shows you what each stop or close
 affects first. `acknowledge` is the caller's word that it showed them; the
 server does not tie it to the warnings it returned. The warnings sit under
