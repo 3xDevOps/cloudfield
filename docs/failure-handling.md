@@ -427,7 +427,7 @@ a pass has rewritten its first events, and `events: rewrote stored overlap
 events as summaries events=<n> freed_in_file_bytes=<bytes>` when it ends. A
 failed transaction is logged as `events: rewrite stored overlap events as
 summaries; trying again in=<wait> error=<error>`. An event whose stored
-payload cannot be decoded is passed over and logged once as `events: leave a
+payload cannot be decoded is passed over and logged, each time the pass reads it, as `events: leave a
 stored overlap event as it is seq=<n> error=<error>`. In testing, 2,000
 events of 310 KB took 90 to 102 seconds, and a transaction of 8 of them
 held the database's write lock for about 25 ms at the median and 750 ms at
