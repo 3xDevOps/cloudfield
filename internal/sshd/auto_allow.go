@@ -475,9 +475,13 @@ func (s *Server) endLostAutoAllow(ctx context.Context, method string) error {
 // parent's, and lostBy whose choice ended because they may no longer
 // steer the session. Reading a live session ends such a choice, as a
 // request does, in any mode: a Standard session shows none, but can be
-// switched to Enhanced.
+// switched to Enhanced. Reading a session that is not running judges
+// nothing, but publishes the note of an end no look published yet.
 func (s *Server) runAutoAllow(ctx context.Context, run *domain.Run) (on *protocol.AutoAllow, off string, lostBy string) {
 	if !run.Status.Live() {
+		if err := scheduler.PublishLostNote(ctx, s.cfg.Store, s.cfg.Bus, run.ID); err != nil {
+			slog.Warn("sshd: publishing the end of the session's Always allow choice", "run", run.ID, "error", err)
+		}
 		return nil, "", ""
 	}
 	// A failed note comes with the choice it is about, which is shown; the

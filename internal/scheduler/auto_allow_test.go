@@ -611,6 +611,44 @@ func TestClosingASessionJudgesTheChoiceItsOwnHid(t *testing.T) {
 	}
 }
 
+// An end written with no bus to note it, as aether-server member role
+// writes, on a session no look reaches since it is not running, is noted by
+// the next sweep.
+func TestASweepNotesAnEndNoLookNoted(t *testing.T) {
+	e := newLostEnv(t)
+	ctx := t.Context()
+	run := e.run(t, "")
+	e.choose(t, run.ID, e.bob.ID)
+	if _, err := e.db.UpdateRunStatus(ctx, run.ID, domain.RunInterrupted, "server restarted", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.SetMemberRole(ctx, e.bob.ID, domain.RoleViewer, e.root.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := EndLostAutoAllow(ctx, e.db, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !e.ended(t, run.ID, e.bob.ID) {
+		t.Fatal("the sweep with no bus did not end Bob's choice")
+	}
+	sub, err := e.bus.Subscribe(ctx, events.SubscribeOptions{Filter: events.Filter{Run: run.ID, Types: []events.Type{events.TypeTimeline}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close() //nolint:errcheck // test cleanup
+	if err := EndLostAutoAllow(ctx, e.db, e.bus); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ev := <-sub.Events():
+		if note, ok := ev.Payload.(events.TimelinePayload); !ok || note.Message != "Always allow was turned off: Bob may no longer steer this session" {
+			t.Fatalf("timeline entry = %+v", ev.Payload)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the sweep did not note the end")
+	}
+}
+
 // unreadableRun is a store that cannot read one session.
 type unreadableRun struct {
 	store.Store

@@ -64,6 +64,8 @@ type AutoAllowStore interface {
 	// to Enhanced and a closed one reopened: an on row of their own or in
 	// their tree, or the member setting of the member who launched and
 	// owns them. It may list some it does not cover; RunAutoAllow decides.
+	// It also lists every session whose own row is a steer-lost off, so a
+	// sweep publishes a note no look has published yet.
 	AutoAllowCandidates(ctx context.Context) ([]domain.RunID, error)
 	// RunsBelow lists the sessions attached under run, at any depth.
 	RunsBelow(ctx context.Context, run domain.RunID) ([]domain.RunID, error)
@@ -232,7 +234,7 @@ func (d *DB) EndRunAutoAllow(ctx context.Context, run domain.RunID, choice AutoA
 func (d *DB) AutoAllowCandidates(ctx context.Context) ([]domain.RunID, error) {
 	ids, err := d.runIDs(ctx,
 		`SELECT r.id FROM visible_runs r WHERE (
-			EXISTS (SELECT 1 FROM run_auto_allow a WHERE a.run_id = r.id AND a.state = 'on')
+			EXISTS (SELECT 1 FROM run_auto_allow a WHERE a.run_id = r.id AND (a.state = 'on' OR a.source = 'steer-lost'))
 			OR EXISTS (SELECT 1 FROM member_auto_allow m WHERE m.member_id = r.member_id AND r.home_member_id = r.member_id)
 			OR EXISTS (SELECT 1 FROM run_children c JOIN run_auto_allow a ON a.state = 'on'
 				AND (a.run_id = c.root_run_id OR a.run_id IN (SELECT t.run_id FROM run_children t WHERE t.root_run_id = c.root_run_id))

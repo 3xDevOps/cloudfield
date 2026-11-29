@@ -142,6 +142,16 @@ func judgeAutoAllow(ctx context.Context, st store.Store, bus events.Bus, run dom
 	return choice, false, nil
 }
 
+// PublishLostNote publishes the timeline note of run's own steer-lost off,
+// if it has one, whatever run's status, and judges nothing.
+func PublishLostNote(ctx context.Context, st store.Store, bus events.Bus, run domain.RunID) error {
+	choice, err := st.RunAutoAllow(ctx, run)
+	if err != nil || choice.From != domain.AutoAllowSession || choice.Source != domain.AutoAllowSourceSteerLost {
+		return err
+	}
+	return noteLost(ctx, st, bus, run, choice.AutoAllowRow)
+}
+
 // noteLost publishes the timeline note of row, run's off that ended the
 // choice of a member who may no longer steer it.
 func noteLost(ctx context.Context, st store.Store, bus events.Bus, run domain.RunID, row store.AutoAllowRow) error {

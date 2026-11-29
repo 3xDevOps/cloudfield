@@ -667,6 +667,40 @@ func TestInheritJudgesTheChoiceItExposes(t *testing.T) {
 	e.ended(t, child, bob, "the subsession unprotected and reopened")
 }
 
+// A read of a session that is not running publishes the note of an end no
+// look published yet, here one aether-server member role wrote.
+func TestAReadOfAClosedSessionNotesItsEnd(t *testing.T) {
+	e := newSteerEnv(t)
+	ctx := t.Context()
+	run := e.session(t, e.ws.ID, "")
+	e.choose(t, run, e.bob.ID)
+	if _, err := e.db.UpdateRunStatus(ctx, run, domain.RunInterrupted, "server restarted", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.SetMemberRole(ctx, e.bob.ID, domain.RoleViewer, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := scheduler.EndLostAutoAllow(ctx, e.db, nil); err != nil {
+		t.Fatal(err)
+	}
+	sub, err := e.bus.Subscribe(ctx, events.SubscribeOptions{Filter: events.Filter{Run: run, Types: []events.Type{events.TypeTimeline}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close() //nolint:errcheck // test cleanup
+	if _, perr := callJSON(t, e.testEnv, e.member.ID, protocol.MethodRunGet, protocol.RunIDParams{RunID: string(run)}); perr != nil {
+		t.Fatal(perr)
+	}
+	select {
+	case ev := <-sub.Events():
+		if note, ok := ev.Payload.(events.TimelinePayload); !ok || note.Message != "Always allow was turned off: Bob may no longer steer this session" {
+			t.Fatalf("timeline entry = %+v", ev.Payload)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("reading the interrupted session did not note the end")
+	}
+}
+
 // unreadableRun is a store that cannot read one session.
 type unreadableRun struct {
 	store.Store

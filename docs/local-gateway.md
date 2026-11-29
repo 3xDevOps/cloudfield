@@ -764,8 +764,9 @@ at the next read of the session while it runs, before the call that took the
 right returns (`aether-server member role` included), right after a turn-on
 for every session it covers, and when the server starts. The server sets the
 session's own `off` and notes "Always allow was turned off: <member> may no
-longer steer this session" on its timeline, at the session's next request,
-read or turn-on when `aether-server member role` ended it. The right coming back does
+longer steer this session" on its timeline; when `aether-server member role`
+or a merge ended it, at the session's next request, read (in any status),
+turn-on, or server sweep. The right coming back does
 not turn it on again; only `run.auto_allow.set` with `was: "off"` or an
 answer with `always`, from someone who may answer the session's requests,
 does; `"always":"member"` on that session's card turns the session itself on
