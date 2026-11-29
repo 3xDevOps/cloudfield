@@ -47,7 +47,7 @@ import { useStore } from '@/store'
 import { useCapability, useIsSuperAdmin } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 import type { UpdateKind } from '@/store/ui'
-import { checkForUpdates, clientTarget, serverTarget, type UpdateTarget } from '@/store/updates'
+import { checkForUpdates, clientTarget, serverPrompts, serverTarget, type UpdateTarget } from '@/store/updates'
 
 /** A shell built by another release than the CLI serving it, in either
  * direction; a dev shell's "0.1.0" counts, two builds of one tag do not. */
@@ -201,9 +201,7 @@ export function useUpdateNotice(includeDismissed = false): UpdateNoticeLine | nu
   const dismissed = includeDismissed ? noneDismissed : stored
   const cliVersion = useStore((s) => s.capabilities?.version)
   const autoUpdateNote = useStore((s) => s.serverUpdate?.auto_update_note)
-  // An "off" server that can update itself prompts for the release its
-  // check recorded, which a declined one never is.
-  const prompted = useStore((s) => s.serverUpdate?.auto_update !== 'off' || !!s.serverUpdate.prompt || !s.serverUpdate.capable)
+  const prompted = useStore((s) => serverPrompts(s.serverUpdate))
   const { server, client } = useUpdateTargets()
   const serves = caps.hasLocal('update.check')
   if (server.state === 'scheduled' || server.state === 'applying' || server.state === 'restarting') {

@@ -1,3 +1,4 @@
+import { onTestFinished } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { UpdateHost } from '@/test/update-host'
 import { FOCUS_READ_MS, IN_FLIGHT_REREAD_MS } from '@/components/update-checks'
@@ -555,6 +556,23 @@ describe('the server update banner', () => {
       await screen.findByText('The dashboard cannot update the server. Run these on the server host:'),
     ).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  })
+
+  test('the desktop notification follows the server\'s prompt, not update_available', async () => {
+    const notifyUpdate = vi.fn()
+    shellWindow.aetherDesktop = { platform: 'linux', shellVersion: '1.2.0', notifyUpdate }
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+    onTestFinished(() => focus.mockRestore())
+    // Checks off, or the release declined: behind, but no prompt.
+    const client = seedServer({ status: serverUpdateStatus({ update_available: true, auto_update: 'off' }) })
+    const view = render(<UpdateHost client={client} />)
+    await waitFor(() => expect(useStore.getState().serverUpdate).not.toBeNull())
+    expect(notifyUpdate).not.toHaveBeenCalledWith(expect.objectContaining({ key: 'server:v1.3.0' }))
+    view.unmount()
+
+    const prompted = seedServer({ status: serverUpdateStatus({ update_available: true, auto_update: 'off', prompt: 'v1.3.0' }) })
+    render(<UpdateHost client={prompted} />)
+    await waitFor(() => expect(notifyUpdate).toHaveBeenCalledWith(expect.objectContaining({ key: 'server:v1.3.0' })))
   })
 
   test('an attempt the server takes back returns to scheduled with its reason, and does not time out', async () => {

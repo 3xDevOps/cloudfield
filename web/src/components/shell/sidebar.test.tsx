@@ -788,6 +788,12 @@ describe('update notice and footer', () => {
     expect(nav().queryByText(/is available/)).toBeNull()
     declined.unmount()
 
+    // Only an off server prompts; one that updates itself schedules what it takes.
+    useStore.setState({ serverUpdate: { ...behind, auto_update: 'idle', prompt: undefined } })
+    const idle = render(<AppShell />)
+    expect(nav().queryByText(/is available/)).toBeNull()
+    idle.unmount()
+
     useStore.setState({ serverUpdate: { ...behind, auto_update_note: 'off' } })
     render(<AppShell />)
     const note = nav().getByRole('status')

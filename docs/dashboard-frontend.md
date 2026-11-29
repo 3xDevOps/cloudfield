@@ -8757,7 +8757,10 @@ that runs a newer release than a client refuses that client
      server whose automatic updates are off: one line per release
      (`status.prompt`), on every page, until that release is applied,
      declined or replaced by a newer one, or the super admin dismisses it
-     in the dialog on this browser.
+     in the dialog on this browser. A server that updates itself, or has
+     its checks off (`AETHER_NO_UPDATE_CHECK`), sets no `prompt` and gets
+     no line; one that cannot update itself still gets it, and a server
+     from before the setting gets it whenever it is behind.
      Members who cannot update the server get no line. On a phone the
      line is in **More**, whose tab carries a dot while there is one;
   5. *Update to Cloudfield X failed* or *Cloudfield X is available*;
@@ -8974,8 +8977,10 @@ that runs a newer release than a client refuses that client
   scheduled, applying, failed or rolled-back server update still shows.
 - **Desktop notifications.** In the desktop shell, a newly available
   release raises one OS notification per target and version, through
-  `desktop/notify.js`. It names the server release for an admin whose
-  server is behind, and the client release otherwise. It fires only while
+  `desktop/notify.js`. It names the server release for an admin whom the
+  server prompts, as the notice row's line 4 decides (a server from before
+  the automatic-updates setting: whenever it is behind), and the client
+  release otherwise. It fires only while
   no app window is focused; in front, the notice row is the notice. The
   shell owns the record of what it announced, keyed `server:<tag>` or
   `cli:<tag>`, in `announced-updates.json` under Electron's `userData`

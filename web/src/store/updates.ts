@@ -3,6 +3,7 @@ import { message } from '@/lib/format'
 import type {
   AutoUpdate,
   ServerUpdatePayload,
+  ServerUpdateStatus,
   UpdateApplyResult,
   UpdateBuildStatus,
   UpdateStatus,
@@ -284,6 +285,16 @@ export function clientTarget(s: RootState): UpdateTarget {
   }
   if (update) return { state: 'up_to_date', version: update.cli.version, checkedAt: update.cli.checked_at }
   return { state: 'unknown' }
+}
+
+/**
+ * Whether the server asks its super admins to apply its newest release. A
+ * server with the automatic-updates setting says so in `prompt`, which it
+ * never sets for a declined release or with its checks off; one that cannot
+ * update itself sets none and still shows the release with the commands.
+ */
+export function serverPrompts(status: ServerUpdateStatus | null): boolean {
+  return !status?.auto_update || !!status.prompt || !status.capable
 }
 
 /** The actor of an update the server scheduled itself (internal/serverupdate). */
