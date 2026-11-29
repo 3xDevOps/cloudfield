@@ -567,9 +567,9 @@ func TestConnectorReadTools(t *testing.T) {
 	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{{
 		Kind: protocol.AttentionKindNeedsInput, RunID: "run-later", Stalled: "some-later-rule", Reason: "Stalled: something this build has no words for"}}})
 	_, out = run(t, cs, "aether_needs_attention", nil)
-	if later := out["items"].([]any)[0].(map[string]any); later["stalled"] != "some-later-rule" || strings.Contains(later["reason"].(string), "mail") ||
+	if later := out["items"].([]any)[0].(map[string]any); later["stalled"] != "some-later-rule" || later["reason"] != "Stalled: some-later-rule" ||
 		!strings.Contains(later["untrusted"].(map[string]any)["reason"].(string), "no words for") {
-		t.Fatalf("a row stalled by a later rule = %v, want no other rule's words and the reason under untrusted", later)
+		t.Fatalf("a row stalled by a later rule = %v, want its own rule named and the reason under untrusted", later)
 	}
 
 	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: many[:2]})
