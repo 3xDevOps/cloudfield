@@ -19,7 +19,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { StatusDot, type Tone } from '@/components/ui/status-dot'
 import { Textarea } from '@/components/ui/textarea'
 import { ViewHeader } from '@/components/view-header'
-import { api } from '@/lib/api'
+import { api, type Always } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
 import { message } from '@/lib/format'
 import { useDelayed } from '@/lib/hooks'
@@ -36,11 +36,14 @@ import { DeviceCard } from '@/routes/board/device-card'
 import { MergeProposalCard } from '@/routes/board/merge-card'
 import { registerRoute } from '@/routes/registry'
 import { EdgeNoticeCard } from '@/routes/settings/remote-access-notice'
+import { alwaysOffer } from '@/routes/run/auto-allow'
+import { MemberAlwaysNote, useAutoAllowSupported } from '@/routes/run/auto-allow-status'
 import { choicePlan } from '@/routes/run/request-options'
 import { FormFields, missingRequired } from '@/routes/run/session-form'
 import { useStore } from '@/store'
 import { loadEdge } from '@/store/edge'
 import { useIsSuperAdmin } from '@/store/hooks'
+import { refreshLaunchDefaults } from '@/store/launch-defaults'
 import type { RunRecord } from '@/store/runs'
 import { stateContextOf } from '@/store/selectors'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
@@ -89,9 +92,14 @@ function Answered() {
 
 function Decision({ item, onError }: { item: AttentionItem; onError: (error?: string) => void }) {
   const [answered, setAnswered] = useState(false)
+  const [busy, setBusy] = useState<Always | null>(null)
   const { allow, deny } = decisionOptions(item)!
   const request = item.request!
   const navigate = useStore((s) => s.navigate)
+  const run = useStore((s) => s.runs[item.run_id])
+  const viewer = useStore((s) => s.info?.member.id)
+  const supported = useAutoAllowSupported()
+  const always = run && alwaysOffer(request, run, viewer, supported)
   // The permission's preview is in the session view, whatever tab the session last showed.
   const review = () => {
     const route = runRoute(item.run_id, 'session')
@@ -106,13 +114,40 @@ function Decision({ item, onError }: { item: AttentionItem; onError: (error?: st
       onError(message(err))
     }
   }
+  const allowAlways = async (scope: Always) => {
+    onError(undefined)
+    setBusy(scope)
+    try {
+      settle(await api.runInputRespond(item.run_id, request.id, always!.optionID, undefined, scope))
+      setAnswered(true)
+    } catch (err) {
+      onError(message(err))
+      return
+    } finally {
+      setBusy(null)
+    }
+    // The session's record carries auto_allow; read it now rather than wait for the timeline note.
+    await api.runGet(item.run_id).then(useStore.getState().upsertRun, () => {})
+    if (scope === 'member') await refreshLaunchDefaults()
+  }
   if (answered) return <Answered />
   // The card carries only a sudo command in full; an agent's edit or plan is reviewed where its preview is.
   if (!request.id.startsWith('sudo-')) {
     return (
-      <div className="grid grid-cols-2 gap-2">
-        <RequestAction label="Deny" onClick={() => void decide(false)} />
-        <RequestAction label="Review" variant="primary" onClick={review} />
+      <div className="flex flex-col gap-2">
+        <div className="grid grid-cols-2 gap-2">
+          <RequestAction label="Deny" disabled={busy !== null} onClick={() => void decide(false)} />
+          <RequestAction label="Review" variant="primary" onClick={review} />
+        </div>
+        {always && (
+          <>
+            <div role="group" aria-label="Always allow" className="grid gap-2 md:grid-cols-2">
+              <RequestAction label={busy === 'session' ? 'Sending…' : 'Always allow in this session'} disabled={busy !== null} onClick={() => void allowAlways('session')} />
+              {always.member && <RequestAction label={busy === 'member' ? 'Sending…' : 'Always allow in all my sessions'} disabled={busy !== null} onClick={() => void allowAlways('member')} />}
+            </div>
+            {always.member && <MemberAlwaysNote />}
+          </>
+        )}
       </div>
     )
   }

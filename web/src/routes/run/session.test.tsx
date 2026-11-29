@@ -541,7 +541,7 @@ describe('the Enhanced session view', () => {
 
   describe('Always allow', () => {
     const autoInfo = { ...serverInfo, features: [...(serverInfo.features ?? []), 'auto-allow'] }
-    function openRequest(over: Partial<Run> = {}, request: typeof permission = permission, kind = 'execute') {
+    function openRequest(over: Partial<Run> = {}, request: typeof permission & { tool_kind?: string } = { ...permission, tool_kind: 'execute' }, kind = 'execute') {
       useStore.setState({ info: autoInfo })
       open({ launched_by: alice.id, ...over })
       acpSocket().open({ has_control: true, control_generation: 4, state: state({ turn_in_flight: true, pending: [request] }) }, [
@@ -587,8 +587,14 @@ describe('the Enhanced session view', () => {
       expect(within(card).queryByRole('button', { name: 'Always allow in all my sessions' })).toBeNull()
     })
 
+    it('offers neither on a request whose tool kind the server does not name', async () => {
+      openRequest({}, permission)
+      const card = await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })
+      expect(within(card).queryByRole('group', { name: 'Always allow' })).toBeNull()
+    })
+
     it('offers neither on a change of mode', async () => {
-      openRequest({}, { ...permission, tool_kind: 'switch_mode' } as typeof permission, 'switch_mode')
+      openRequest({}, { ...permission, tool_kind: 'switch_mode' }, 'switch_mode')
       const card = await screen.findByRole('group', { name: /wants to change how it works/ })
       expect(within(card).queryByRole('group', { name: 'Always allow' })).toBeNull()
     })
