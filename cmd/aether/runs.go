@@ -115,7 +115,7 @@ func viewOf(r protocol.Run, workspace string, items []protocol.AttentionItem, re
 		ID: r.ID, WorkspaceID: r.WorkspaceID, Workspace: workspace, Status: displayStatus(r), State: r.Status,
 		Reason: r.Reason, Wait: r.Wait, WaitText: r.Wait.Text(time.Now()), Branch: r.Branch, PendingInputs: []pendingInput{},
 		PermissionPrompts: promptsLine(r),
-		AsleepSince: r.AsleepSince, AsleepSaved: r.AsleepSaved, WakeError: r.WakeError, WakeErrorSince: r.WakeErrorSince,
+		AsleepSince:       r.AsleepSince, AsleepSaved: r.AsleepSaved, WakeError: r.WakeError, WakeErrorSince: r.WakeErrorSince,
 		Agent: r.Harness, Mode: modeName(r.Mode), Model: r.Model, Effort: r.Effort,
 		ParentRunID: r.ParentRunID, RootRunID: r.RootRunID, ChildPurpose: r.ChildPurpose, Detached: r.Detached, Children: r.Children,
 		UnackedMessages: r.UnackedMessages, OldestUnackedAt: r.OldestUnackedAt,
