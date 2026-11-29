@@ -488,61 +488,6 @@ func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, 
 	return run, nil
 }
 
-func (s *Server) runList(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
-	p, perr := decodeParams[protocol.RunListParams](params)
-	if perr != nil {
-		return nil, perr
-	}
-	actor, err := resolveActor(ctx, s.cfg.Store, member)
-	if err != nil {
-		return nil, rpcError(err)
-	}
-	var runs []*domain.Run
-	switch {
-	case p.WorkspaceID != "":
-		if actor.Reaches(domain.WorkspaceID(p.WorkspaceID)) {
-			runs, err = s.cfg.Store.ListRunsByWorkspace(ctx, domain.WorkspaceID(p.WorkspaceID))
-		}
-	case p.MemberID != "":
-		runs, err = s.cfg.Store.ListRunsByMember(ctx, domain.MemberID(p.MemberID))
-	case p.ActiveOnly:
-		runs, err = s.cfg.Store.ListActiveRuns(ctx)
-	default:
-		var workspaces []*domain.Workspace
-		workspaces, err = s.reachableWorkspaces(ctx, actor)
-		for _, ws := range workspaces {
-			if err != nil {
-				break
-			}
-			var wr []*domain.Run
-			wr, err = s.cfg.Store.ListRunsByWorkspace(ctx, ws.ID)
-			runs = append(runs, wr...)
-		}
-	}
-	if err != nil {
-		return nil, rpcError(err)
-	}
-	out := make([]protocol.Run, 0, len(runs))
-	listed := make([]*domain.Run, 0, len(runs))
-	for _, r := range runs {
-		if p.MemberID != "" && r.MemberID != domain.MemberID(p.MemberID) {
-			continue
-		}
-		if p.ActiveOnly && r.Status.Terminal() {
-			continue
-		}
-		if !reachesRun(actor, r) {
-			continue
-		}
-		out = append(out, s.runSnapshot(r))
-		listed = append(listed, r)
-	}
-	if err := s.fillWaitConditions(ctx, member, listed, out); err != nil {
-		return nil, rpcError(err)
-	}
-	return protocol.RunListResult{Runs: out}, nil
-}
-
 func (s *Server) runGet(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
 	p, perr := runIDParams(params)
 	if perr != nil {

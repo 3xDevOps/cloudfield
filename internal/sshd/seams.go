@@ -147,6 +147,9 @@ type RunController interface {
 	// Liveness is the live or provisioning Enhanced run's turn phase, last
 	// agent progress and connection state; ok is false for any other run.
 	Liveness(run domain.RunID) (domain.RunLiveness, bool)
+	// Owned lists the runs the scheduler holds runtime state for, finished
+	// ones included: Retention says what each still keeps.
+	Owned() ([]domain.RunID, error)
 	// Retention reads current runtime ownership without probing or mutating it.
 	Retention(run *domain.Run) (scheduler.RetentionInfo, error)
 	// PendingInputs returns an independent snapshot of unresolved requests;

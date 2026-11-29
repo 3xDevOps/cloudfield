@@ -243,7 +243,7 @@ export const LaneRow = memo(function LaneRow({ lane, top, height, g, now, tree, 
     case 'section': {
       const before = lane.before > 0 && (
         <>
-          <span className="min-w-0 truncate">{g.compact && '· '}{lane.before} ended before this window</span>
+          <span className="min-w-0 truncate">{g.compact && '· '}{lane.before}{lane.beforeAtLeast && '+'} ended before this window</span>
           {widen && <Button variant="link" size="sm" tabIndex={-1} className="min-h-6 shrink-0" onClick={(event) => { event.stopPropagation(); onWiden() }}>Show {widen}</Button>}
         </>
       )

@@ -232,6 +232,10 @@ export interface Run {
   /** The run's own child-run setting; absent follows the owner's. */
   children?: RunChildrenSetting
   task: string
+  /** Set on a `run.list` row whose `task` is only the task's start: its whole length in bytes. `run.get` has the whole task. */
+  task_bytes?: number
+  /** Set on a `run.list` row with finished subsessions; see `RunSubsessions`. */
+  subsessions?: RunSubsessions
   /** Latest terminal title, omitted by older servers and for empty titles. */
   title?: string
   harness: string
@@ -1204,23 +1208,86 @@ export interface RunDiffPayload {
   snapshot_error?: string
 }
 
-/** One other active run touching files a run also touches. */
+/**
+ * One other active run touching files a run also touches. `files` are the
+ * first shared paths and `file_count` counts them all; a server from before
+ * the count sends every path and no count.
+ */
 export interface OverlapPeer {
   run_id: string
   member_id: string
   files: string[]
+  file_count?: number
 }
 
-/** One run's whole overlap set, as `run.overlaps` reports it. */
+/** One run's whole overlap set, as `run.overlaps` reports it; `file_count` is the distinct files it shares. */
 export interface Overlap {
   run_id: string
+  file_count?: number
   with: OverlapPeer[]
 }
 
 /** The `run.overlap` event: the envelope run's overlaps at the moment they
  * changed, without the member ids the RPC result carries. */
 export interface OverlapPayload {
-  with?: { run_id: string; files: string[] }[]
+  with?: { run_id: string; files: string[]; file_count?: number }[]
+  file_count?: number
+}
+
+/** The files two runs share: the count when the server sends one, else the paths it sent. */
+export function overlapFileCount(peer: Pick<OverlapPeer, 'files' | 'file_count'>): number {
+  return peer.file_count ?? peer.files.length
+}
+
+/**
+ * The finished subsessions a list shows under a session, at any depth, as
+ * the server counts them; `failed` are those that ended failed or
+ * interrupted. `next_before` continues them past the page a `parents` read
+ * answered.
+ */
+export interface RunSubsessions {
+  finished: number
+  failed: number
+  next_before?: string
+}
+
+/** The params of `run.list`; see `RunListParams` in internal/protocol/wire.go. */
+export interface RunListParams {
+  workspace_id?: string
+  active_only?: boolean
+  archived?: boolean
+  query?: string
+  before?: string
+  ids?: string[]
+  top_level?: boolean
+  parents?: string[]
+  ancestors?: boolean
+}
+
+/**
+ * One workspace's finished sessions as a `run.list` answer left them:
+ * `finished` and `archived` count the rows of each list, and `failed` and
+ * `archived_failed` the sessions of each that ended failed or interrupted,
+ * subsessions included even when `top_level` leaves them out of the rows.
+ */
+export interface RunHistory {
+  workspace_id: string
+  /** Continues past the page answered; absent when nothing older is left. */
+  next_before?: string
+  finished: number
+  finished_mine: number
+  archived: number
+  archived_mine: number
+  failed: number
+  failed_mine: number
+  archived_failed: number
+  archived_failed_mine: number
+}
+
+/** `history` is absent from a server that answers every session. */
+export interface RunListResult {
+  runs: Run[]
+  history?: RunHistory[]
 }
 
 /** GET /api/v1/run/<id>/patch - the run's diff against its fork point. */

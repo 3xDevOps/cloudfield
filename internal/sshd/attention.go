@@ -72,7 +72,9 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 	for _, ws := range workspaces {
 		role, _ := actor.RoleIn(ws.ID)
 		viewer := attentionViewer{id: member, admin: role == domain.RoleAdmin, name: names}
-		runs, err := s.cfg.Store.ListRunsByWorkspace(ctx, ws.ID)
+		// Only an open session, or a success its owner has still to
+		// review, can hold a row.
+		runs, err := s.cfg.Store.ListCurrentRuns(ctx, store.RunFilter{Workspace: ws.ID}, false, nil)
 		if err != nil {
 			return nil, rpcError(err)
 		}

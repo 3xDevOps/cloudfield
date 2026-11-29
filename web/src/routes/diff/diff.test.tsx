@@ -559,11 +559,13 @@ test('a conflict chip writes its file list out on a coarse pointer', () => {
   expect(screen.getByText('cmd/main.go go.mod - also being changed by Bob')).toBeTruthy()
 })
 
-it('sends an unknown run to the shared missing-run view', () => {
+it('sends an unknown run to the shared missing-run view', async () => {
   seed()
   useStore.setState({ hydrationError: null, streamDead: false })
+  vi.mocked(api.runGet).mockRejectedValueOnce(Object.assign(new Error('session not found'), { status: 404 }))
   render(<ChangesView runID="run_missing" agent={agent()} agentName="Claude Code" />, { wrapper: RouteParams })
-  expect(screen.getByRole('button', { name: 'Back to board' })).toBeDefined()
+  expect(await screen.findByRole('button', { name: 'Back to board' })).toBeDefined()
+  expect(api.runGet).toHaveBeenCalledWith('run_missing')
 })
 
 test('a coarse pointer wraps long lines until the toggle says otherwise, and the choice persists', async () => {

@@ -3,6 +3,8 @@ package sshd
 import (
 	"regexp"
 	"strings"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // These mirror web/src/lib/reasons.ts, which words the reasons
@@ -71,7 +73,7 @@ var plainReasons = []struct {
 
 // plainReason is plainReason in web/src/lib/reasons.ts.
 func plainReason(reason string) string {
-	if rest, ok := strings.CutSuffix(reason, "; retained container"); ok {
+	if rest, ok := strings.CutSuffix(reason, domain.RetainedReasonSuffix); ok {
 		return plainReason(rest)
 	}
 	for _, r := range plainReasons {

@@ -842,6 +842,55 @@ for retry but do not restore already removed data. Success publishes
 the payload, and a `member.access` notice with action `revoked` to the owner
 and each granted member, whose streams may no longer carry `workspace.deleted`.
 
+`run.list` answers `{"runs":[...],"history":[...]}`. With no params `runs`
+holds the current sessions the caller reaches, oldest first: every open one,
+every `completed` one whose review is `ready` or `later` (a subsession's
+excepted, which its parent reads), and every finished one the scheduler
+still owns a sandbox or pending cleanup for. After them come the 100
+finished, unarchived sessions that changed status last, across every
+workspace, newest first. A row's `task` is at most the first 512 bytes of
+the task, and `task_bytes` is then its whole length; `run.get` returns the
+whole task. `history` has one entry per workspace with finished sessions:
+`{"workspace_id":"...","next_before":"...","finished":412,"finished_mine":80,"archived":1023,"archived_mine":310,"failed":37,"failed_mine":9,"archived_failed":51,"archived_failed_mine":12}`.
+The counts are of every finished session the params keep, the `_mine` ones
+the caller's own: `finished` and `archived` count the rows of each list,
+`failed` and `archived_failed` the sessions of each that ended `failed` or
+`interrupted`, subsessions included even when `top_level` leaves them out of
+the rows. `next_before` names the last session on the page, absent when that
+workspace has nothing past it; pass it back unchanged as `before` with
+`workspace_id` for the workspace's next page. An answer that pages always
+has `history`, `[]` when no session has finished.
+
+A session is listed under another when it is that session's subsession, not
+detached, both are archived or both are not, and the caller reaches the
+other. A row with finished
+sessions listed under it, at any depth, carries
+`"subsessions":{"finished":296,"failed":6}`: how many there are, and how
+many of them ended `failed` or `interrupted`.
+
+| Param | Effect |
+| --- | --- |
+| `workspace_id`, `member_id` | Only that workspace's sessions, only that member's |
+| `active_only` | Only open sessions, and no `history` |
+| `archived` | A page of the archived sessions, and no current ones |
+| `query` | Only sessions holding every word in their title, task, branch, ID, agent or workspace name |
+| `any` | With `query`, a search: the 100 sessions holding the most of its words, at least one, best first, and no `history` |
+| `before` | The workspace's next page of finished sessions, and no current ones |
+| `ids` | Exactly these sessions, at most 100, whatever their status, and no `history` |
+| `top_level` | The rows of a list that draws subsessions under their parent, in its order. The page and the `finished` and `archived` counts leave out the finished sessions listed under another: each is counted on that session's row and read with `parents`. The sessions that ended `failed` or `interrupted` come first, the last to change status first among them and among the rest; `archived` rows come the last archived first |
+| `parents` | These sessions, at most 100, and one page, across them, of the finished sessions listed under them: the ones that ended `failed` or `interrupted` first, the newest first among them and among the rest. A parent with more left has `next_before` in its `subsessions`; pass it as `before` with that parent alone |
+| `ancestors` | Also every session an answered one is listed under, at any depth |
+
+`run.overlaps` answers, for each session that shares changed files with
+another, `{"run_id":"...","file_count":12,"with":[{"run_id":"...","member_id":"...","files":["a.go","b.go","c.go"],"file_count":9}]}`:
+per peer the first three shared paths and their count, and the distinct files
+the session shares in all. `{"run_id":"...","peer_run_id":"..."}` answers that
+one pair with every shared path. A `run.overlap` event carries the same
+summary without `member_id`; one stored by an older server, which listed
+every path, is read as the summary. A reader who cannot reach one of the
+peers gets the event without that peer and without the session's
+`file_count`, which covered that peer's files.
+
 `run.archive` also uses the `Kill` capability and accepts
 `{"run_id":"...","archived":true}`. It hides a finished session from the board
 and keeps its data, restorable any time: only a `completed` session or one in a

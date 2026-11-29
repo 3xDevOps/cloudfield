@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -23,6 +26,29 @@ type RetentionInfo struct {
 func (s *Scheduler) Retention(run *domain.Run) (RetentionInfo, error) {
 	info, _, err := s.retention(run)
 	return info, err
+}
+
+// Owned lists the runs the scheduler holds runtime state for: the ones it
+// supervises and the ones whose sidecar it has yet to remove. A finished
+// run among them still has a container, or cleanup that waits, and
+// Retention says which. It reads names only, never a sidecar.
+func (s *Scheduler) Owned() ([]domain.RunID, error) {
+	entries, err := os.ReadDir(s.cfg.StateDir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("scheduler: list storage ownership: %w", err)
+	}
+	owned := make(map[domain.RunID]struct{}, len(entries))
+	for _, entry := range entries {
+		if name, ok := strings.CutSuffix(entry.Name(), ".json"); ok && !entry.IsDir() {
+			owned[domain.RunID(name)] = struct{}{}
+		}
+	}
+	s.mu.Lock()
+	for id := range s.runs {
+		owned[id] = struct{}{}
+	}
+	s.mu.Unlock()
+	return slices.Collect(maps.Keys(owned)), nil
 }
 
 func (s *Scheduler) StorageRetention(ctx context.Context, run domain.RunID) (*time.Time, string, error) {

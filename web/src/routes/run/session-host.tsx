@@ -1,5 +1,8 @@
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import type * as React from 'react'
+import { toast } from 'sonner'
+import { api } from '@/lib/api'
+import { errorSentence } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
 import { agentDisplayNames, useAgentList } from '@/routes/agents/use-agents'
 import { RunAgentContext } from '@/routes/run/agent-context'
@@ -17,6 +20,10 @@ import type { RunRecord } from '@/store/runs'
  * its frames show now.
  */
 export function RunSession({ run, views, children }: { run: RunRecord; views: RunView[]; children: React.ReactNode }) {
+  // A listed session carries only the start of a long task; an open one shows all of it.
+  useEffect(() => {
+    if (run.task_bytes !== undefined) api.runGet(run.id).then(useStore.getState().upsertRun, (err: unknown) => toast.error(errorSentence(err)))
+  }, [run.id, run.task_bytes])
   const members = useStore((s) => s.members)
   const mergedInto = useStore((s) => s.mergedInto)
   // Latched: a session that has shown its default view keeps asking for write control from any other view.
