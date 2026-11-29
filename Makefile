@@ -335,11 +335,13 @@ lint:
 # for both, nothing type-checks it or its tests for either: a test that
 # builds on Linux alone fails the Windows job for every entry queued behind
 # it. The packages are listed for the system they are vetted for, under the
-# toolchain go.mod pins, as the linter runs.
+# toolchain go.mod pins, as the linter runs, and without cgo, as the release
+# is built. Only the system changes: a file for one of the arm64 builds alone
+# is first compiled by the queue's release build.
 vet-client:
 	set -e; for os in windows darwin; do \
-		pkgs=$$(GOOS=$$os GOTOOLCHAIN=$(GO_TOOLCHAIN) go list -deps ./cmd/aether | grep '^github.com/3xDevOps/cloudfield/'); \
-		GOOS=$$os GOTOOLCHAIN=$(GO_TOOLCHAIN) go vet ./cmd/aether $$pkgs; \
+		pkgs=$$(GOOS=$$os CGO_ENABLED=0 GOTOOLCHAIN=$(GO_TOOLCHAIN) go list -deps -f '{{if .Module}}{{if .Module.Main}}{{.ImportPath}}{{end}}{{end}}' ./cmd/aether); \
+		GOOS=$$os CGO_ENABLED=0 GOTOOLCHAIN=$(GO_TOOLCHAIN) go vet $$pkgs; \
 	done
 
 lint-workflows:

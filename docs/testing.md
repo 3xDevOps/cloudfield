@@ -11,7 +11,7 @@ pull request sessions are in
 | You changed | Run | Needs |
 | --- | --- | --- |
 | Any Go code | `make test` | Go |
-| The client (`cmd/aether`) or a package it is built from, tests included | `make vet-client`: `go vet` for Windows and macOS, which a test that builds on Linux alone fails | Go |
+| The client (`cmd/aether`) or a package it is built from, tests included | `make vet-client`: `go vet` for Windows and macOS (amd64, no cgo), which code or a test built for those systems fails when it uses something only Linux has | Go |
 | Server code that touches containers, git, SSH or storage | `make test-integration` | Docker, git; root to match CI |
 | Dashboard components in `web/src` | `cd web && bun run typecheck && bun run test`, then `make public-audit` | Bun, Node 22+ |
 | Something a person clicks through in the dashboard | `make test-e2e` | Docker, git, Bun, Node 22+, Playwright's Chromium |
