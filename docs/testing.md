@@ -1163,7 +1163,7 @@ cancels the runs of groups the queue has discarded, so they stop holding
 runners. In the Docker-heavy jobs, the runner's Docker daemon and
 the buildx builders pull Docker Hub images through `mirror.gcr.io` and fall
 back to Docker Hub, so a Docker Hub outage alone does not fail them. The
-jobs that install Ubuntu packages (`build-and-test`, `dashboard-e2e` and
+merge queue jobs that install Ubuntu packages (`dashboard-e2e` and
 `release-build`) first run `.github/actions/apt-mirrors`. It asks
 `archive.ubuntu.com`, `azure.archive.ubuntu.com` and
 `mirrors.edge.kernel.org` for the release's `InRelease` file, 5 s each, and

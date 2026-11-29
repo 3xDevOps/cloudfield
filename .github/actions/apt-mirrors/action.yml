@@ -2,9 +2,9 @@ name: Ubuntu mirrors for apt
 description: >
   Write the runner's apt mirror list with the mirrors that answer now first,
   and make apt give up on a silent mirror after 5 s without retrying it.
-  archive.ubuntu.com leads because apt reads one suite's files from one
-  mirror only when priorities differ, and mirrors.edge.kernel.org trails the
-  others by about 20 hours.
+  Each mirror gets its own priority because apt reads one suite's files from
+  one mirror only when priorities differ. mirrors.edge.kernel.org is last
+  because it trails the others by about 20 hours.
 runs:
   using: composite
   steps:
