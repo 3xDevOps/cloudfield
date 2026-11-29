@@ -3,6 +3,7 @@ package ops
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"slices"
@@ -322,6 +323,10 @@ type message struct {
 	noStart, noEnd bool
 	// cutStored is set when the server stored a segment cut.
 	cutStored bool
+	// stopped is how the message's turn ended, when not by the agent
+	// ending it, and stoppedAt that turn end's seq.
+	stopped   string
+	stoppedAt int64
 	// newer are the notices between the message and the next one, inside
 	// those between its segments, and older those met since its oldest
 	// segment: before the message, unless an older segment follows.
@@ -540,12 +545,15 @@ func messageHistory(ctx context.Context, read Call, r protocol.Run, before int64
 	var ended string
 	var endedAt int64
 	if above.ended > 0 {
-		// The item can have expired since the page that named it; the
-		// scan below fails on anything else that is wrong.
+		// The item can have expired since the page that named it.
 		var res protocol.RunACPItemResult
 		var end storedItem
-		if read(ctx, protocol.MethodRunACPItem, protocol.RunACPItemParams{RunID: r.ID, Seq: above.ended}, &res) == nil &&
-			json.Unmarshal(res.Item, &end) == nil && end.Kind == "turn_end" && end.StopReason != "end_turn" {
+		var perr *protocol.Error
+		switch err := read(ctx, protocol.MethodRunACPItem, protocol.RunACPItemParams{RunID: r.ID, Seq: above.ended}, &res); {
+		case errors.As(err, &perr) && (perr.Code == protocol.CodeNotFound || perr.Code == protocol.CodeUnavailable):
+		case err != nil:
+			return "", nil, err
+		case json.Unmarshal(res.Item, &end) == nil && end.Kind == "turn_end" && end.StopReason != "end_turn":
 			ended, endedAt = end.StopReason, above.ended
 		}
 	}
@@ -563,6 +571,7 @@ func messageHistory(ctx context.Context, read Call, r protocol.Run, before int64
 			// A stream the agent opened and wrote nothing to.
 			next, rows = cur.Seq, rows[:len(rows)-1]
 			pending = cur.newer.and(cur.inside).and(cur.older)
+			ended, endedAt = cur.stopped, cur.stoppedAt
 		case len(rows) > 1 && size+cur.chars > historyText:
 			// It does not fit: the next page starts with it.
 			next, done, deferred, pending = deferTo(), true, true, cur.newer
@@ -622,6 +631,7 @@ scan:
 					switch {
 					case it.Message.Complete && ended != "":
 						cur.Unfinished = fmt.Sprintf(turnStopped, clip(ended, 40))
+						cur.stopped, cur.stoppedAt = ended, endedAt
 					case it.Message.Complete:
 					case top && above.inside == streamSum(cur.stream):
 						cur.noEnd, cur.exact = true, false

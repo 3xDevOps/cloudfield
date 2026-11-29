@@ -368,6 +368,14 @@ func TestSessionHistoryMessagesMarkParts(t *testing.T) {
 		}
 	}
 
+	// The same turn with a stream the agent opened and left empty after its
+	// last words: the mark stays with those words.
+	storedLog(f, stored(said("c", "The cause is"), said("e", ""), one(map[string]any{"kind": "turn_end", "turn": 1, "stop_reason": "cancelled"})))
+	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	if rows := messageRows(out); len(rows) != 1 || rows[0]["unfinished"] != fmt.Sprintf(turnStopped, "cancelled") {
+		t.Fatalf("a cancelled turn's last message, below an empty stream = %v, want it marked", rows)
+	}
+
 	// A notice between two messages a page boundary separates stays with
 	// the older one.
 	big := strings.Repeat("n", historyText/2+1000)
