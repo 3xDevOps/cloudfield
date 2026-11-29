@@ -15,8 +15,12 @@ import (
 )
 
 // Claude Code asks before this command even with its prompts off: it
-// cannot follow the cd, so it cannot tell what the rm removes.
-const askedCommand = "mkdir -p /tmp/aether-x && cd /tmp/aether-x && rm -rf * && " + realAgentCommand
+// cannot follow the cd, so it cannot tell what the rm removes. Each turn
+// echoes its own name, since a later turn's request to the model carries
+// the earlier turns' output.
+func askedCommand(name string) string {
+	return "mkdir -p /tmp/aether-x && cd /tmp/aether-x && rm -rf * && echo " + name + "-$((40+2))"
+}
 
 // An Enhanced Claude Code session stops on a permission request no launch
 // setting turns off. Answering it with always makes Cloudfield answer the
@@ -39,9 +43,11 @@ func TestIntegrationAlwaysAllowAnswersClaudeCodesPermissionRequests(t *testing.T
 		}
 		return nil
 	}
+	names := map[string]string{}
 	turn := func(name string, i int) string {
 		turn := a.marker + "/" + name
-		r.model.script(turn, step{command: askedCommand})
+		names[turn] = name
+		r.model.script(turn, step{command: askedCommand(name)})
 		if i == 0 {
 			r.launch(t, a, tagged(turn)+" run the command, then stop.")
 			return turn
@@ -53,7 +59,7 @@ func TestIntegrationAlwaysAllowAnswersClaudeCodesPermissionRequests(t *testing.T
 		}
 		return turn
 	}
-	ran := func(turn string) bool { return r.model.saw(tagged(turn), realAgentOutput) }
+	ran := func(turn string) bool { return r.model.saw(tagged(turn), names[turn]+"-42") }
 	asked := func(turn string) *protocol.AttentionRequest {
 		t.Helper()
 		var request *protocol.AttentionRequest
@@ -106,7 +112,7 @@ func TestIntegrationAlwaysAllowAnswersClaudeCodesPermissionRequests(t *testing.T
 		}
 	})
 	if !slices.ContainsFunc(notes, func(n string) bool {
-		return strings.HasPrefix(n, "allowed automatically") && strings.Contains(n, askedCommand)
+		return strings.HasPrefix(n, "allowed automatically") && strings.Contains(n, askedCommand("allowed"))
 	}) || !slices.ContainsFunc(notes, func(n string) bool { return strings.HasPrefix(n, "turned Always allow on") }) {
 		t.Fatalf("timeline notes = %q, want turning it on and the automatic answer with its command", notes)
 	}
