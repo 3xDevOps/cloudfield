@@ -269,6 +269,25 @@ func TestFollowSignInRetriesASignInStillStarting(t *testing.T) {
 	}
 }
 
+// A first pause as long as the limit stands for one a slow timer stretched
+// past it: the terminal is still opened again before the CLI gives up.
+func TestFollowSignInRetriesOnceAfterAFirstPauseAsLongAsItsLimit(t *testing.T) {
+	retryTimes(t, 20*time.Millisecond, 20*time.Millisecond)
+	var out, errOut bytes.Buffer
+	var opened atomic.Int32
+	starting := refusedTerminal(&opened, protocol.CodeConflict, "store: conflict: the sign-in of login lgn-test1 is starting; open its terminal again in a moment")
+	err := followSignIn(&out, &errOut, silentControl(t), "claude", "lgn-test1", starting)
+	if err == nil || !strings.HasPrefix(err.Error(), "the sign-in of login lgn-test1 is still starting after 20ms;") {
+		t.Errorf("followSignIn = %v; want it to give up at the deadline", err)
+	}
+	if !strings.Contains(errOut.String(), "trying again every 20ms for up to 20ms;") {
+		t.Errorf("stderr = %q, want it to say it tries again", errOut.String())
+	}
+	if opened.Load() != 2 {
+		t.Errorf("opened %d times, want 2: the first, and one retry in the limit", opened.Load())
+	}
+}
+
 func TestFollowSignInStopsRetryingAtItsDeadlineWhileAnOpenHangs(t *testing.T) {
 	retryTimes(t, time.Millisecond, 50*time.Millisecond)
 	hang := make(chan struct{})
