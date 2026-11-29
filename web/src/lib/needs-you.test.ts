@@ -2,10 +2,13 @@ import { bareOrigin, deviceNeeds, edgeNotice, needsYou, needsYouConditions, wait
 import { groupOf, presentRun } from '@/lib/status'
 import type { Run, ServerEdge } from '@/lib/types'
 import { createRootStore } from '@/store'
+import { stateContextOf } from '@/store/selectors'
+import { applyEvent, hydrate } from '@/store/sync'
 import { toRecord, type RunRecord } from '@/store/runs'
 import {
   alice,
   bob,
+  fakeApi,
   pendingDevice,
   roomMessage,
   run,
@@ -244,14 +247,12 @@ describe('needs you conditions', () => {
       'wait broken: mail from run-abc123 has been unread since 2026-11-29 03:12 UTC and started no turn',
       'Stalled: mail from run-abc123 has been unread since 2026-11-29 03:12 UTC and started no turn · reply to continue',
     ],
-  ])('asks for a reply to a stalled session parked with %j', (reason, shown) => {
-    for (const stalled of ['owed-wake', 'some-later-rule']) {
-      const parked = record({ status: 'needs-attention', state: 'needs-you', cause: 'wait-fault', stalled, reason })
-      const presented = presentRun(parked, stateContext())
-      expect(presented).toMatchObject({ state: 'needs-you', reason: shown })
-      expect(presented.needsYou?.id).toBe('needs-input')
-      expect(presented.needsYou?.action(parked)).toEqual({ kind: 'reply', label: 'Reply' })
-    }
+  ])('asks for a reply to a session stalled owed a wake with %j', (reason, shown) => {
+    const parked = record({ status: 'needs-attention', state: 'needs-you', cause: 'wait-fault', stalled: 'owed-wake', reason })
+    const presented = presentRun(parked, stateContext())
+    expect(presented).toMatchObject({ state: 'needs-you', reason: shown })
+    expect(presented.needsYou?.id).toBe('needs-input')
+    expect(presented.needsYou?.action(parked)).toEqual({ kind: 'reply', label: 'Reply' })
   })
 
   it('leaves a reason that says what to do as it is, and offers no reply behind a turn with no progress', () => {
@@ -269,6 +270,22 @@ describe('needs you conditions', () => {
     expect(presentRun(behind, stateContext()).needsYou?.action(behind)).toEqual({ kind: 'open', label: 'Open' })
   })
 
+  it('reads a reason that names its rule as that stall on a record read without stalled', () => {
+    const behind = record({ status: 'needs-attention', state: 'needs-you', cause: 'stall', reason: 'wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it' })
+    expect(presentRun(behind, stateContext()).reason).toBe('Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it')
+    expect(presentRun(behind, stateContext()).needsYou?.action(behind)).toEqual({ kind: 'open', label: 'Open' })
+  })
+
+  it('neither asks for nor offers a reply a Background session or an unknown rule cannot use', () => {
+    const reason = 'wait broken: mail from run-abc123 has been unread since 2026-11-29 03:12 UTC and started no turn'
+    const background = record({ mode: 'headless', status: 'needs-attention', state: 'needs-you', cause: 'wait-fault', stalled: 'owed-wake', reason })
+    expect(presentRun(background, stateContext()).reason).toBe('Stalled: mail from run-abc123 has been unread since 2026-11-29 03:12 UTC and started no turn')
+    expect(presentRun(background, stateContext()).needsYou?.action(background)).toEqual({ kind: 'open', label: 'Open' })
+    const later = record({ status: 'needs-attention', state: 'needs-you', cause: 'wait-fault', stalled: 'some-later-rule', reason: 'wait broken: the deploy is held: approve it in the console' })
+    expect(presentRun(later, stateContext()).reason).toBe('Stalled: the deploy is held: approve it in the console')
+    expect(presentRun(later, stateContext()).needsYou?.action(later)).toEqual({ kind: 'open', label: 'Open' })
+  })
+
   it('takes stalled from a run.status event and drops it with the next one', () => {
     const store = createRootStore()
     store.setState({ runs: { run_1: record({ status: 'needs-attention', state: 'waiting-agents', status_seq: 1 }) } })
@@ -280,27 +297,53 @@ describe('needs you conditions', () => {
     expect(store.getState().runs.run_1.stalled).toBeUndefined()
   })
 
-  it('ages a permission opened mid-turn from when it began, not from the turn', () => {
+  it('ages a request from the server\'s opening of the oldest one left, read again once that one is answered', async () => {
+    const a = { id: 'permission_a', session_id: 'session_1', kind: 'permission' as const }
+    const b = { id: 'permission_b', session_id: 'session_1', kind: 'permission' as const }
+    let served = run({ status: 'running', state: 'needs-you', status_seq: 1, status_changed_at: '2026-11-29T09:00:00Z', pending_inputs: [a, b], needs_you_since: '2026-11-29T10:00:00Z' })
+    const client = fakeApi({ runList: vi.fn(async () => ({ runs: [served] })), runGet: vi.fn(async () => served) })
     const store = createRootStore()
-    const turn = '2026-11-29T03:00:00Z'
-    store.setState({ runs: { run_1: { ...record({ mode: 'acp', acp: true, status: 'running', state: 'working', status_seq: 1 }), stateChangedAt: turn } } })
-    const permission = { id: 'permission_1', session_id: 'session_1', kind: 'permission' as const }
-    store.getState().applyRunStatus('run_1', { to: 'running', state: 'needs-you', cause: 'human', status_seq: 2 }, '2026-11-29T03:40:00Z')
-    const asking = { ...store.getState().runs.run_1, pending_inputs: [permission] }
-    expect(asking.stateChangedAt).toBe(turn)
-    expect(needsYou(asking, stateContext())?.since(asking, stateContext())).toBe('2026-11-29T03:40:00Z')
-    store.getState().applyRunStatus('run_1', { to: 'running', state: 'needs-you', cause: 'human', status_seq: 3 }, '2026-11-29T03:45:00Z')
-    expect(store.getState().runs.run_1.needs_you_since).toBe('2026-11-29T03:40:00Z')
-    store.getState().applyRunStatus('run_1', { to: 'running', state: 'working', cause: 'turn', status_seq: 4 }, '2026-11-29T03:50:00Z')
-    expect(store.getState().runs.run_1.needs_you_since).toBeUndefined()
+    await hydrate(store, client)
+    const since = () => {
+      const ctx = stateContextOf(store.getState(), Date.now())
+      const current = store.getState().runs.run_1
+      return needsYou(current, ctx)?.since(current, ctx)
+    }
+    expect(since()).toBe('2026-11-29T10:00:00Z')
+    // The field follows the requests, not the state: a disconnect leaves the permission its age.
+    store.getState().applyRunStatus('run_1', { to: 'running', state: 'disconnected', cause: 'disconnect', status_seq: 2 }, '2026-11-29T10:30:00Z')
+    expect(since()).toBe('2026-11-29T10:00:00Z')
+    const late = served
+    served = { ...served, status_seq: 2, pending_inputs: [b], needs_you_since: '2026-11-29T10:20:00Z' }
+    await applyEvent(store, { id: 'evt_input', seq: 0, time: '2026-11-29T10:25:00Z', workspace_id: served.workspace_id, run_id: 'run_1', actor_id: '', type: 'run.input', payload: { pending_inputs: [b] } }, client)
+    expect(store.getState().runs.run_1.pending_inputs).toEqual([b])
+    expect(since()).toBe('2026-11-29T10:20:00Z')
+    // A read from before A was answered, landing late, still lists it with A's time.
+    store.getState().upsertRun({ ...late, status_seq: 2 })
+    expect(since()).toBe('2026-11-29T10:20:00Z')
   })
 
-  it('ages a record without needs_you_since from its state change, as before', () => {
+  it('keeps stalled from an applied status event over an older read', () => {
+    const store = createRootStore()
+    store.setState({ runs: { run_1: record({ status: 'needs-attention', state: 'needs-you', cause: 'wait-fault', stalled: 'owed-wake', reason: 'wait broken: a Cloudfield notice arrived at 2026-11-29 03:12 UTC and started no turn', status_seq: 3 }) } })
+    store.getState().upsertRun(run({ status: 'needs-attention', state: 'waiting-agents', status_seq: 2 }))
+    expect(store.getState().runs.run_1.stalled).toBe('owed-wake')
+  })
+
+  it('ages a request on a server without needs_you_since from the state change, whatever status event follows', () => {
+    const store = createRootStore()
+    const turn = '2026-11-29T10:00:00Z'
+    const permission = { id: 'permission_1', session_id: 'session_1', kind: 'permission' as const }
+    store.setState({ runs: { run_1: { ...record({ status: 'running', state: 'working', status_seq: 1, pending_inputs: [permission] }), stateChangedAt: turn } } })
+    store.getState().applyRunStatus('run_1', { to: 'running', state: 'needs-you', cause: 'human', status_seq: 2 }, '2026-11-29T10:40:00Z')
+    const asking = store.getState().runs.run_1
+    expect(asking).not.toHaveProperty('needs_you_since')
+    expect(needsYou(asking, stateContext())?.since(asking, stateContext())).toBe(turn)
+  })
+
+  it('ages a need with no request open from its state change', () => {
     const parked = { ...record({ status: 'needs-attention', state: 'needs-you', reason: 'needs input: which port?' }), stateChangedAt: '2026-11-29T03:00:00Z' }
-    expect(parked).not.toHaveProperty('needs_you_since')
     expect(needsYou(parked, stateContext())?.since(parked, stateContext())).toBe('2026-11-29T03:00:00Z')
-    const later = { ...parked, needs_you_since: '2026-11-29T03:20:00Z' }
-    expect(needsYou(later, stateContext())?.since(later, stateContext())).toBe('2026-11-29T03:20:00Z')
   })
 
   it('reads a broken wait the server does not call stalled as before', () => {

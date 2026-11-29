@@ -382,7 +382,7 @@ const RunRow = memo(function RunRow({ runID, ...shown }: {
   next?: string
   cause?: StateCause
   wait?: RunWait
-  since: string
+  since?: string
   workspaceName?: string
   counts: string
   childCount?: number
@@ -404,7 +404,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
   next?: string
   cause?: StateCause
   wait?: RunWait
-  since: string
+  since?: string
   workspaceName?: string
   counts: string
   childCount?: number
@@ -440,7 +440,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
     words.detail,
     counts,
     unopened && 'Not opened yet',
-    timeAgo(since),
+    since && timeAgo(since),
     run.member_id === self ? 'your session' : `${name(run.member_id)}'s session`,
     controller
       ? controller === self ? 'you control' : `${name(controller)} controls`
@@ -450,7 +450,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
   const indicators = (
     <span className={cn('flex items-center gap-2 text-ui-sm tabular-nums', selected ? 'text-text' : 'text-muted')}>
       {run.protected && <ProtectedMark />}
-      <RelativeTime at={since} compact title={undefined} />
+      {since && <RelativeTime at={since} compact title={undefined} />}
       {childCount !== undefined && (
         <span className="flex items-center gap-0.5" title={counts}>
           <Network aria-hidden className="size-3" />
@@ -466,7 +466,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
       <ListRow
         data-run-row=""
         aria-label={label}
-        aria-describedby={exactTime}
+        aria-describedby={since ? exactTime : undefined}
         aria-current={selected ? 'page' : undefined}
         selected={selected}
         className={cn(shown && !mobile && 'rounded-l-none before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-accent')}
@@ -526,7 +526,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
       >
         {workspaceName && <span className="text-muted">{workspaceName} · </span>}
         <span className={cn((lifted || (recedes && !selected)) && 'text-muted')}>{title}</span>
-        <span id={exactTime} className="sr-only">{new Date(since).toLocaleString()}</span>
+        {since && <span id={exactTime} className="sr-only">{new Date(since).toLocaleString()}</span>}
       </ListRow>
     </RunDetails>
   )

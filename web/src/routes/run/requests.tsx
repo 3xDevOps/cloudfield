@@ -4,6 +4,7 @@ import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { IconTile } from '@/components/ui/icon-tile'
+import { RelativeTime } from '@/components/ui/relative-time'
 import { Clamped, RequestCard, RequestTimeBar } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/request-choice'
 import { Textarea } from '@/components/ui/textarea'
@@ -23,7 +24,7 @@ import { useStore } from '@/store'
 import { agentMailVia, heldFor, unansweredQuestions } from '@/store/collaboration'
 import { useSelf, useStale } from '@/store/hooks'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
-import type { RunRecord } from '@/store/runs'
+import { requestsSince, type RunRecord } from '@/store/runs'
 
 export const requestCardID = {
   input: (id: string) => `request-input-${id}`,
@@ -131,7 +132,7 @@ function SteerCard({ steer, name, harness, agent, room, openTerminal }: {
   )
 }
 
-function SudoCard({ run, request }: { run: RunRecord; request: RunInputRequest }) {
+function SudoCard({ run, request, meta }: { run: RunRecord; request: RunInputRequest; meta?: React.ReactNode }) {
   const self = useSelf(run.workspace_id)
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
   const mayAllow = allowed('sudo', self, { owner: run.member_id })
@@ -152,6 +153,7 @@ function SudoCard({ run, request }: { run: RunRecord; request: RunInputRequest }
       id={requestCardID.input(request.id)}
       avatar={<IconTile aria-hidden><AgentGlyph agent={run.harness} className="size-4" /></IconTile>}
       title="The agent asks to run a command as root"
+      meta={meta}
       description={<Clamped className="max-h-[6lh]">{request.title}</Clamped>}
       footer={(
         <RequestFooter>
@@ -186,6 +188,10 @@ export function NeedsYouCards({ run, agent, room, nav, docked }: {
   const mergedInto = useStore((s) => s.mergedInto)
   const { inputs, sudo, sessionRequests, steers, questions } = useRunRequests(run)
   const name = (id: string, snapshot?: string) => memberNameOr({ members, mergedInto }, id, snapshot)
+  // `needs_you_since` is the oldest request's opening, so it dates a request only when it is the one listed.
+  const only = run.pending_inputs?.length === 1 ? run.pending_inputs[0].id : undefined
+  const opened = only && requestsSince(run)
+  const age = (id: string) => (opened && id === only ? <RelativeTime at={opened} compact /> : undefined)
   const openTerminal = () => {
     nav.go('terminal', { remember: false })
     if (!agent.localControl && !agent.controlUnavailable) agent.session.takeControl()
@@ -193,13 +199,13 @@ export function NeedsYouCards({ run, agent, room, nav, docked }: {
 
   return (
     <div className="flex flex-col gap-2">
-      {sudo.map((request) => <SudoCard key={request.id} run={run} request={request} />)}
+      {sudo.map((request) => <SudoCard key={request.id} run={run} request={request} meta={age(request.id)} />)}
       {docked && sessionRequests.length > 0 ? (
         <Button variant="link" size="sm" className="self-start" onClick={nav.focusRequest}>
           {sessionRequests.length === 1 ? '1 request' : `${sessionRequests.length} requests`}, shown below the timeline
         </Button>
       ) : sessionRequests.map((request) => (
-        <SessionRequestCard key={request.id} id={requestCardID.input(request.id)} run={run} request={request} agent={agent} />
+        <SessionRequestCard key={request.id} id={requestCardID.input(request.id)} run={run} request={request} agent={agent} meta={age(request.id)} />
       ))}
       {inputs.map((input) => (
         <RequestCard
@@ -207,6 +213,7 @@ export function NeedsYouCards({ run, agent, room, nav, docked }: {
           id={requestCardID.input(input.id)}
           avatar={<IconTile aria-hidden><AgentGlyph agent={run.harness} className="size-4" /></IconTile>}
           title={inputTitle[input.kind]}
+          meta={age(input.id)}
           description={inputHint(agent.hasAgentTerminal)}
           footer={agent.hasAgentTerminal && (
             <RequestFooter>

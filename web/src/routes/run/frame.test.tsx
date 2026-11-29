@@ -837,6 +837,32 @@ describe('run details', () => {
     expect(within(card).getByRole('button', { name: 'Reply' })).toBeDefined()
   })
 
+  it('dates a permission in Details and the header from when it opened, not from the turn', async () => {
+    vi.mocked(api.runRoomList).mockResolvedValue({ messages: [] })
+    const opened = new Date(Date.now() - 12 * 60_000).toISOString()
+    const turn = new Date(Date.now() - 45 * 60_000).toISOString()
+    open({
+      status: 'running', state: 'needs-you', cause: 'human', status_changed_at: turn, needs_you_since: opened,
+      pending_inputs: [{ id: 'permission_1', session_id: 'session_1', kind: 'permission' }],
+    }, 'changes')
+    const needs = within((await details()).getByRole('region', { name: 'Needs you' }))
+    const card = needs.getByText('The agent asks for permission').closest('[data-slot=request-card]') as HTMLElement
+    expect(within(card).getByText('12m').getAttribute('datetime')).toBe(opened)
+    expect(document.querySelector('[title^="Needs you since 12 minutes ago"]')).not.toBeNull()
+  })
+
+  it('gives a broken wait from a server without stalled or needs_you_since no age in Details', async () => {
+    vi.mocked(api.runRoomList).mockResolvedValue({ messages: [] })
+    open({
+      mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', cause: 'wait-fault', status_changed_at: new Date(Date.now() - 12 * 60_000).toISOString(),
+      reason: 'wait broken: pr:o/r#12:checks resolved, but the agent was not woken',
+    }, 'changes')
+    const needs = within((await details()).getByRole('region', { name: 'Needs you' }))
+    const card = needs.getByText('Wait broken: pr:o/r#12:checks resolved, but the agent was not woken · reply to continue').closest('[data-slot=request-card]') as HTMLElement
+    expect(within(card).queryByText('12m')).toBeNull()
+    expect(within(card).getByRole('button', { name: 'Reply' })).toBeDefined()
+  })
+
   it('shows the size of the run\'s own container and no other', async () => {
     useStore.setState({
       info: {

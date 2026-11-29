@@ -23,7 +23,7 @@ interface Shown {
   next?: string
   cause?: StateCause
   wait?: RunWait
-  since: string
+  since?: string
   /** A run's child-run counts. */
   counts: string
   people: string[]
@@ -158,7 +158,7 @@ function Details({ run, state, waiting, reason, next, cause, wait, since, counts
         )}
         <dt>{run.started_at ? 'Started' : 'Created'}</dt>
         <dd>{dayAndTime.format(new Date(started))}</dd>
-        {since !== started && (
+        {since !== undefined && since !== started && (
           <>
             <dt>{waiting ? 'Waiting since' : isTerminal(run.status) ? 'Finished' : 'Last change'}</dt>
             <dd>{dayAndTime.format(new Date(since))}</dd>

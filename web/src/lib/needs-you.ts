@@ -14,7 +14,7 @@ import type {
   Workspace,
 } from '@/lib/types'
 import { agentMailVia, heldFor, unansweredQuestions } from '@/store/collaboration'
-import { isTerminal, type RunRecord } from '@/store/runs'
+import { isTerminal, requestsSince, type RunRecord } from '@/store/runs'
 
 export interface StateContext {
   viewerID: string | null
@@ -60,7 +60,8 @@ export interface NeedsYouCondition {
   applies: (run: RunRecord, ctx: StateContext) => boolean
   waitsOn: (run: RunRecord, ctx: StateContext) => string | undefined
   reason: (run: RunRecord, ctx: StateContext) => string
-  since: (run: RunRecord, ctx: StateContext) => string
+  /** Absent while the server's time for what the row shows is not known. */
+  since: (run: RunRecord, ctx: StateContext) => string | undefined
   target: NeedsYouTarget
   action: (run: RunRecord) => PrimaryAction
 }
@@ -75,6 +76,7 @@ interface Spec {
   /** Holds for a completed run too. */
   completed?: boolean
   reason: (run: RunRecord, ctx: StateContext) => string
+  /** Without it, the run's last status change. */
   since?: (run: RunRecord, ctx: StateContext) => string | undefined
   target: NeedsYouTarget
   action: (run: RunRecord) => PrimaryAction
@@ -93,7 +95,7 @@ function condition(spec: Spec): NeedsYouCondition {
     target: spec.target,
     action: spec.action,
     reason: spec.reason,
-    since: (run, ctx) => spec.since?.(run, ctx) ?? run.needs_you_since ?? run.stateChangedAt,
+    since: spec.since ?? ((run) => run.stateChangedAt),
     applies: (run, ctx) => {
       if (!ctx.viewerID || !holds(run, ctx)) return false
       if (spec.admins && isAdminRole(ctx.workspaces[run.workspace_id]?.role ?? ctx.viewerRole)) return true
@@ -144,6 +146,9 @@ export function memberName(memberID: string, ctx: Pick<StateContext, 'members' |
   return storeMemberName(ctx, memberID)
 }
 
+// A server without `needs_you_since` ages a request from the status change, as before it.
+const requestOpened = (run: RunRecord) => requestsSince(run) ?? (run.needs_you_since === undefined ? run.stateChangedAt : undefined)
+
 const nativeRequests = (run: RunRecord, kinds: string[]) =>
   (run.pending_inputs ?? []).filter((request) => !isSudo(request) && kinds.includes(request.kind))
 
@@ -172,10 +177,19 @@ const turnCutShort = (run: RunRecord) => run.reason === 'turn interrupted' || ru
 // Mirrors waitBrokenReasonPrefix in internal/scheduler/wait.go.
 const waitBrokenPrefix = 'wait broken: '
 const waitBroken = (run: RunRecord) => run.reason?.startsWith(waitBrokenPrefix) === true
-// A reply to a turn that shows no progress queues behind it too: the session's page has Stop turn.
-const behindTurn = (run: RunRecord) => run.stalled === 'message-behind-turn'
-// These reasons end with what to do: the server's stallReadyNotQueued and InterruptOrWait.
-const stalledSaysWhatToDo = (run: RunRecord) => behindTurn(run) || run.stalled === 'ready-not-queued'
+// The stalled rules a message answers (failure-handling.md#stalled); behind a turn with no progress it queues too, and an unknown rule may be another such.
+const replyAnswers = (stalled: string) => stalled === 'owed-wake' || stalled === 'ready-not-queued'
+const replyAction: PrimaryAction = { kind: 'reply', label: 'Reply' }
+
+/** What a stalled session's row offers; a Background session takes no input. */
+export function stalledAction(stalled: string, mode: Run['mode'] | undefined): PrimaryAction {
+  return replyAnswers(stalled) && mode !== 'headless' ? replyAction : openAction
+}
+
+// Mirrors domain.InterruptOrWait and stallReadyNotQueued: a reason that ends so names its rule even on a record read without `stalled`.
+const stallSuffixes: [string, string][] = [[': interrupt the turn, or wait for it', 'message-behind-turn'], [': merge or queue it', 'ready-not-queued']]
+const stallOf = (run: RunRecord) =>
+  run.stalled || (waitBroken(run) ? stallSuffixes.find(([suffix]) => run.reason!.endsWith(suffix))?.[1] : undefined)
 const withoutWaitBroken = (reason = '') => (reason.startsWith(waitBrokenPrefix) ? reason.slice(waitBrokenPrefix.length) : reason)
 
 // Checked in order; the specific requests precede the agent's own `needs-you`.
@@ -189,6 +203,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
     resolvers: (run) => [run.member_id],
     reason: () => 'Permission requested',
     action: () => ({ kind: 'open', label: 'Answer' }),
+    since: requestOpened,
   }),
   condition({
     id: 'permission',
@@ -198,6 +213,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
     resolvers: (run, ctx) => [run.member_id, controller(run, ctx)],
     reason: (run) => (isEnhanced(run) ? 'Permission requested' : 'Permission: answer in the terminal'),
     action: (run) => answerIn(run, 'Answer'),
+    since: requestOpened,
   }),
   condition({
     id: 'question',
@@ -206,6 +222,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
     resolvers: (run, ctx) => [run.member_id, controller(run, ctx)],
     reason: (run) => (isEnhanced(run) ? 'Question from the agent' : 'Question: answer in the terminal'),
     action: (run) => answerIn(run, 'Answer'),
+    since: requestOpened,
   }),
   condition({
     id: 'queued-message',
@@ -223,7 +240,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
       return `${sender} sent a message, approve to deliver`
     },
     action: () => ({ kind: 'open', label: 'Review message' }),
-    since: (run, ctx) => queuedMessages(run, ctx)[0]?.created_at,
+    since: (run, ctx) => queuedMessages(run, ctx)[0]?.created_at ?? run.stateChangedAt,
   }),
   condition({
     id: 'room-question',
@@ -242,7 +259,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
       if (!question) return 'A teammate asked a question'
       return `${question.actor_display_name ?? memberName(question.actor_id, ctx)} asked you: ${question.body}`
     },
-    since: (run, ctx) => openRoomQuestions(run, ctx)[0]?.created_at,
+    since: (run, ctx) => openRoomQuestions(run, ctx)[0]?.created_at ?? run.stateChangedAt,
   }),
   condition({
     id: 'disconnected',
@@ -272,13 +289,18 @@ export const needsYouConditions: NeedsYouCondition[] = [
     resolvers: (run) => [run.member_id],
     reason: (run) => {
       if (turnCutShort(run)) return `${plainReason(run.reason!)} · reply to continue`
-      if (run.stalled) return `Stalled: ${withoutWaitBroken(run.reason)}${stalledSaysWhatToDo(run) ? '' : ' · reply to continue'}`
+      const stalled = stallOf(run)
+      // Only owed-wake's reason leaves out what to do.
+      if (stalled) return `Stalled: ${withoutWaitBroken(run.reason)}${stalled === 'owed-wake' && run.mode !== 'headless' ? ' · reply to continue' : ''}`
       if (waitBroken(run)) return `Wait broken: ${withoutWaitBroken(run.reason)} · reply to continue`
       return asks(run) || leftAccount(run) ? plainReason(run.reason!) : 'Open the session to see its request'
     },
     // A Background run takes no input.
-    action: (run) =>
-      (asks(run) || turnCutShort(run) || Boolean(run.stalled) || waitBroken(run)) && !behindTurn(run) && run.mode !== 'headless' ? { kind: 'reply', label: 'Reply' } : openAction,
+    action: (run) => {
+      const stalled = stallOf(run)
+      if (stalled) return stalledAction(stalled, run.mode)
+      return (asks(run) || turnCutShort(run) || waitBroken(run)) && run.mode !== 'headless' ? replyAction : openAction
+    },
   }),
   condition({
     id: 'failed',

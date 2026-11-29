@@ -47,6 +47,7 @@ import { loadMergeProposals } from '@/store/members'
 import { loadEdge } from '@/store/edge'
 import { loadLinear } from '@/store/linear'
 import { pausedFromTimeline } from '@/store/board'
+import { isTerminal, requestsSince } from '@/store/runs'
 import { isReread } from '@/lib/events'
 import { laneEventTypes } from '@/store/lanes'
 import { scheduleBudgetRead, type BudgetPayload } from '@/store/cost'
@@ -585,8 +586,14 @@ export async function applyEvent(
       store.getState().applyFinishOpened(ev.run_id)
       break
     case 'run.input': {
-      if (!(await readRun(store, client, ev.run_id, signal, { gone: true }))) return false
       const p = ev.payload as RunInputPayload
+      const held = store.getState().runs[ev.run_id]
+      // The event carries no opening: when the time held does not cover the requests left, the server's is read.
+      // Requests held without one are from a server that sends none.
+      const opening = held !== undefined && !isTerminal(held.status) && p.pending_inputs.length > 0 &&
+        (held.needs_you_since !== undefined || !held.pending_inputs?.length) &&
+        requestsSince({ ...held, pending_inputs: p.pending_inputs }) === undefined
+      if (!(await readRun(store, client, ev.run_id, signal, { gone: true, held: opening }))) return false
       store.getState().applyRunInput(ev.run_id, p.pending_inputs)
       break
     }

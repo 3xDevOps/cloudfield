@@ -74,6 +74,17 @@ export function useRunPresentation(run: RunRecord): RunPresentation {
   }, [key])
 }
 
+/** Since when the run shows its state: its need when it needs the viewer, its review, else its last status change. */
+export function useStateSince(run: RunRecord): string | undefined {
+  const now = useClock()
+  return useStore((s) => {
+    const ctx = stateContextOf(s, now)
+    const shown = presentRun(run, ctx)
+    if (shown.needsYou) return shown.needsYou.since(run, ctx)
+    return shown.state === 'ready' && run.review_changed_at ? run.review_changed_at : run.stateChangedAt
+  })
+}
+
 /** Which of these runs need the viewer; stable while that set is. */
 export function useNeedsYouRuns(ids: string[]): ReadonlySet<string> {
   const now = useClock()

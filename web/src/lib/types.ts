@@ -272,7 +272,7 @@ export interface Run {
   cause?: RunStatusCause
   /** The rule that holds a stalled run in Needs you, such as `owed-wake`; absent otherwise. */
   stalled?: string
-  /** When the current `state` `needs-you` began (RFC 3339); absent from older servers. */
+  /** When the oldest request still open (permission, question, sudo) opened (RFC 3339); absent with none open, while paused and from older servers. */
   needs_you_since?: string
   /** A live Enhanced run's turn, read from its agent session when the run was fetched; not pushed. */
   liveness?: RunLiveness

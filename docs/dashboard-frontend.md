@@ -1890,7 +1890,7 @@ both show:
 
 | Condition | Action |
 | --- | --- |
-| Enhanced turn interrupted or stopped short, a broken or stalled wait, or a `needs input:` question | **Reply**: on the card a popover composer whose message goes through `run.inject` (`Mod+Enter` sends), and which keeps its draft with "Message not sent: <the server's reason>" when the server does not send it; in the sidebar it opens the session's Chat view with the composer focused |
+| Enhanced turn interrupted or stopped short, a broken wait, an `owed-wake` or `ready-not-queued` stall, or a `needs input:` question | **Reply**: on the card a popover composer whose message goes through `run.inject` (`Mod+Enter` sends), and which keeps its draft with "Message not sent: <the server's reason>" when the server does not send it; in the sidebar it opens the session's Chat view with the composer focused |
 | Native permission or question on a Standard session; blocked, held, or an Enhanced failure | **Open terminal** |
 | Native permission or question on an Enhanced session, or teammate question | **Answer** |
 | Usage limit with no account to move to | **Open** |
@@ -2334,7 +2334,10 @@ are live." *What happens next* is said only where it is a fact or a request
 of the viewer; no state that asks nothing tells the viewer to send a
 message. *Cause* is the session's `cause` in words; it is shown only while the
 session is live and shows the state the server chose, so not for a paused session
-or a request shown as "Waiting for *name*".
+or a request shown as "Waiting for *name*". *Relative* counts from the
+same time as the row's age (`useStateSince` for the session header and its
+tab), is "now" for a time ahead of this clock, and is left out with "since"
+while that time is not known.
 
 A session that shows a reported wait carries `wait`, what Cloudfield verified
 about the conditions the agent named ([Waits Cloudfield can
@@ -2462,7 +2465,7 @@ they come from the room, which the session's `state` does not cover, so push and
 | `state` `needs-you` with a usage limit Cloudfield will not resume | owner | Usage limit reached on …, with **Open** |
 | `state` `needs-you` after an `account share revoked: ` or `login share revoked: ` stop | owner | the server's reason, with **Open** |
 | `state` `needs-you` with an Enhanced `turn interrupted` or `turn ended: <stop reason>` reason | owner | Turn interrupted · reply to continue / Stopped: the reply reached its token limit · reply to continue, with **Reply** |
-| `state` `needs-you` with `stalled` set ([stalled](failure-handling.md#stalled)) | owner | Stalled: <the reason without `wait broken: `> · reply to continue, with **Reply**; the clock time stays the server's UTC text, and the age is beside it. `ready-not-queued` and `message-behind-turn` reasons end with what to do and get no "reply to continue"; `message-behind-turn` gets **Open** and no **Reply**, because a reply queues behind the same turn and the session's page has **Stop turn** |
+| `state` `needs-you` with `stalled` set ([stalled](failure-handling.md#stalled)) | owner | Stalled: <the reason without `wait broken: `>; the clock time stays the server's UTC text, and the age is beside it. `owed-wake` adds " · reply to continue" and gets **Reply**; `ready-not-queued` ends with what to do and gets **Reply**, a message that can ask the agent to queue the pull request; `message-behind-turn`, a rule only an Enhanced session's quiet turn meets, gets **Open**, because a reply would wait behind the same turn: the session's composer has **Interrupt** while the turn runs, as `cloudfield interrupt <session-id>` does, and its Details card has no button, as for any session-wide row with **Open**. A rule the dashboard does not know, and any stalled Background session, gets **Open** and no instruction of its own. On the Needs you page the action follows the `attention.list` item's `stalled`, as its reason does |
 | `state` `needs-you` with a `wait broken: ` reason and no `stalled` | owner | Wait broken: … · reply to continue, with **Reply** |
 | `state` `needs-you`, any other reason: a permission or question not loaded yet | owner | Open the session to see its request, with **Open** |
 | `state` `failed` with `outcome_unseen` (labelled Failed) | owner | Agent reported failure; review the result / the reason: Turn failed: … |
@@ -2470,9 +2473,14 @@ they come from the room, which the session's `state` does not cover, so push and
 Failed and Disconnected rows show their reason in full-contrast text, as a
 Needs you row does. A control hold waits since the attempt's
 `takeover_since`, and a queued message or teammate question since it was
-posted. Any other row's age counts from the record's `needs_you_since`,
-set when its `state` became `needs-you`, or from its last state change on a
-record without it.
+posted. A permission, question or sudo request counts from the record's
+`needs_you_since`, when the oldest request still open opened. The client
+keeps it with the ids of the requests the read listed; once one of them is
+answered, the oldest left may be another, so a `run.input` event that
+leaves requests the time does not cover reads the session again first
+(`requestsSince` in `store/runs.ts`), and the row shows no age until a
+read covers them. A server without the field ages a request from the last
+state change, as does every other row.
 
 A device waiting for approval is not a session, so `deviceNeeds` in the same
 file turns it into a card for an admin, and a member's own pending device
@@ -6018,7 +6026,8 @@ sheet. Inline it is drawn no wider than leaves 560px for the view, less the
 320px Session tree rail when that is open beside it; the saved width is kept
 and applies again once there is room. Sections (`details.tsx`):
 
-- **Needs you**: `RequestCard`s for pending native inputs, teammate messages
+- **Needs you**: `RequestCard`s for pending native inputs (with their age
+  from `needs_you_since` when one request is open), teammate messages
   awaiting the controller with **Deny** / **Approve** through
   `run.room.decide` and a bar draining toward `deliver_after`, and teammate
   questions with a reply field. A held [typed wake](harnesses.md#typed-wake)
@@ -6034,9 +6043,10 @@ and applies again once there is room. Sections (`details.tsx`):
   bubble, with its body only while it waits. Message bodies clamp to six lines with
   **Show more**. A pending
   decision or reply locks only its own card ([Actions](#actions)). With none of
-  these, one card with the needs-you reason, its compact age from the
-  condition's `since` in the header, and the header's action as a secondary
-  button, or "Nothing is waiting on you."
+  these, one card with the needs-you reason, the header's action as a
+  secondary button and, for a stalled session or a request dated by
+  `needs_you_since`, its compact age in the header; or "Nothing is waiting
+  on you."
 - **Waiting until**, when the session carries `wait_conditions`: what its
   agent reported waiting `--until` ([session waits](watches.md#session-waits)),
   pending first, then the last resolved list. Each row has the pull request

@@ -25,7 +25,7 @@ import { message } from '@/lib/format'
 import { useDelayed } from '@/lib/hooks'
 import { redirectRoute } from '@/lib/url-state'
 import { memberName } from '@/lib/member-name'
-import { needsYouConditions } from '@/lib/needs-you'
+import { needsYouConditions, stalledAction } from '@/lib/needs-you'
 import { groupOf, presentRun } from '@/lib/status'
 import type { AttentionItem, RoomPostResult, RunInputRespondResult } from '@/lib/types'
 import { targetRoute } from '@/routes/board/card-action'
@@ -261,7 +261,10 @@ function AttentionCard({ item }: { item: AttentionItem }) {
   const openAction = useOpen(item, run)
   const [error, setError] = useState<string>()
   const condition = needsYouConditions.find((c) => c.id === item.kind)
-  const action = run && condition?.action(run)
+  // The item's reason is the server's; its `stalled` picks the action, not the run this page last heard of.
+  const action = item.kind === 'needs-input' && item.stalled
+    ? stalledAction(item.stalled, run?.mode)
+    : run && condition?.action(item.kind === 'needs-input' ? { ...run, stalled: undefined } : run)
   const viewer = useStore((s) => s.info?.member.id)
   // run.input.respond refuses while another member holds control: the request is theirs.
   // A sudo request is answered by the owner or an admin whoever holds control.

@@ -38,8 +38,8 @@ export interface RunRow {
   wait?: RunWait
   needsYou?: NeedsYouID
   group: RunGroup
-  /** When the row began what it shows: its wait when it needs the viewer, else its last status change. */
-  since: string
+  /** When the row began what it shows: its wait when it needs the viewer, else its last status change; absent while the server's time for its request is not known. */
+  since?: string
   /** The Needs you sort key: `since`. */
   waitingSince: string
   owner?: Member
@@ -109,7 +109,7 @@ export function runRows(ctx: StateContext): RunRow[] {
     // A live run can never be hidden.
     if (run.archived_at && isTerminal(run.status)) continue
     const shown = presentRun(run, ctx)
-    const since = shown.needsYou?.since(run, ctx) ?? run.stateChangedAt
+    const since = shown.needsYou ? shown.needsYou.since(run, ctx) : run.stateChangedAt
     rows.push({
       run,
       state: shown.state,
@@ -120,7 +120,7 @@ export function runRows(ctx: StateContext): RunRow[] {
       needsYou: shown.needsYou?.id,
       group: groupOf(shown),
       since,
-      waitingSince: since,
+      waitingSince: since ?? run.stateChangedAt,
       owner: resolveMember(ctx, run.member_id).member,
     })
   }

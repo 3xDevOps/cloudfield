@@ -62,6 +62,22 @@ describe('Needs you cards', () => {
     expect(useStore.getState().runViewMemory.run_q).toBe('changes')
   })
 
+  it('takes a stalled row\'s action from the item, as its reason', async () => {
+    const cards = await showNeedsYou([{
+      ...base, kind: 'needs-input', run_id: 'run_q', title: 'wait for CI', stalled: 'message-behind-turn',
+      reason: 'Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it',
+    }, {
+      ...base, kind: 'needs-input', run_id: 'run_r', title: 'read the report', stalled: 'owed-wake',
+      reason: 'Stalled: mail from run-abc123 has been unread since 2026-11-29 03:12 UTC and started no turn · reply to continue',
+    }])
+    // The store still holds an older status for the first, and nothing yet for the second.
+    useStore.getState().upsertRun(run({ id: 'run_q', task: 'wait for CI', mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', stalled: 'owed-wake', reason: 'wait broken: mail from run-abc123 has been unread since 2026-11-29 03:12 UTC and started no turn' }))
+    const behind = within(cards.getByLabelText('wait for CI'))
+    await waitFor(() => expect(behind.getByRole('button', { name: 'Open' })).toBeDefined())
+    expect(behind.queryByRole('button', { name: 'Reply…' })).toBeNull()
+    expect(within(cards.getByLabelText('read the report')).getByRole('button', { name: 'Reply…' })).toBeDefined()
+  })
+
   it('reviews a permission in Chat and keeps the chosen tab', async () => {
     const cards = await showNeedsYou([{
       ...base, kind: 'permission', run_id: 'run_q', title: 'edit a file', reason: 'Permission requested',

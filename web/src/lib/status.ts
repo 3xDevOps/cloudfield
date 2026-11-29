@@ -259,9 +259,10 @@ const causeWords: Record<string, string> = {
  * gave, what Aether verified about a wait with the exact time of its last read, what happens
  * next, and what chose the state.
  */
-export function stateTitle(shown: Pick<RunPresentation, 'state' | 'reason' | 'next' | 'cause' | 'wait'>, since: string, now = Date.now()): string {
+export function stateTitle(shown: Pick<RunPresentation, 'state' | 'reason' | 'next' | 'cause' | 'wait'>, since: string | undefined, now = Date.now()): string {
   const { label, detail } = stateWords(shown, undefined, now)
-  const ago = timeAgo(since, now)
+  // A server clock ahead of this one must not read "since in 5 minutes".
+  const ago = since === undefined ? '' : timeAgo(Date.parse(since) > now ? new Date(now).toISOString() : since, now)
   const head = ago ? `${label} since ${ago}` : label
   const said = detail ? ` — ${detail.replace(/\.$/, '')}.` : '.'
   const { wait } = shown

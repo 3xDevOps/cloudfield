@@ -41,7 +41,7 @@ import { compareInstants, isDoneNote, isOpenNote } from '@/store/collaboration'
 import { useCapability, useRunPresentation } from '@/store/hooks'
 import { useShallow } from 'zustand/react/shallow'
 import { loadMessagePage, messageScopeKey, useMessageList, type MessageScope } from '@/store/messages'
-import { isTerminal, type RunRecord } from '@/store/runs'
+import { isTerminal, requestsSince, type RunRecord } from '@/store/runs'
 import { stateContextOf } from '@/store/selectors'
 
 const emptyMessages: RoomMessage[] = []
@@ -280,18 +280,21 @@ function Facts({ run, agent, agentName, inset }: { run: RunRecord; agent: AgentT
 
 function ConditionCard({ run, view, agent, nav }: { run: RunRecord; view: RunView; agent: AgentTerminal; nav: RunNavigation }) {
   const now = useClock()
+  const waiting = useStore((s) => needsYou(run, stateContextOf(s, now)) !== undefined)
   const since = useStore((s) => {
     const ctx = stateContextOf(s, now)
     return needsYou(run, ctx)?.since(run, ctx)
   })
   const presented = useRunPresentation(run)
   const primary = usePrimaryAction(run, view, agent, nav)
-  if (since === undefined) return <p className="text-ui-sm text-muted">Nothing is waiting on you.</p>
+  if (!waiting) return <p className="text-ui-sm text-muted">Nothing is waiting on you.</p>
+  // A server that sends neither field gave this card no age.
+  const timed = since !== undefined && (run.stalled !== undefined || requestsSince(run) !== undefined)
   return (
     <RequestCard
       tone={stateTone[presented.state]}
       title={presented.reason}
-      meta={<RelativeTime at={since} compact />}
+      meta={timed ? <RelativeTime at={since} compact /> : undefined}
       footer={primary && (
         <RequestFooter>
           <RequestActions><RequestAction label={primary.label} onClick={primary.act} /></RequestActions>
