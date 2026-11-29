@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"maps"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -100,7 +101,29 @@ func TestARequestKeepsWhenItOpened(t *testing.T) {
 	}
 	entry.inputRestored = maps.Clone(entry.inputOpened)
 	next.mu.Unlock()
-	replay(true)
+	reopen := agentstatus.Report{InputUpdates: []domain.RunInputUpdate{{Operation: "replace", Requests: []domain.RunInputRequest{request, other}}}}
+	for _, report := range []agentstatus.Report{
+		{InputUpdates: []domain.RunInputUpdate{{Operation: "replace", Requests: []domain.RunInputRequest{}}}},
+		{State: agentstatus.Working, TurnStart: true},
+	} {
+		if err := next.ReportAgentState(ctx, run.ID, report); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A replay that cannot be stored is made again, and is the same replay.
+	next.mu.Lock()
+	stateDir := next.cfg.StateDir
+	next.cfg.StateDir = filepath.Join(stateDir, "gone")
+	next.mu.Unlock()
+	if err := next.ReportAgentState(ctx, run.ID, reopen); err == nil {
+		t.Fatal("a report was stored with no state directory")
+	}
+	next.mu.Lock()
+	next.cfg.StateDir = stateDir
+	next.mu.Unlock()
+	if err := next.ReportAgentState(ctx, run.ID, reopen); err != nil {
+		t.Fatal(err)
+	}
 	same("the adopted session's replay", next)
 	// Once replayed, or once the window has passed, the same sequence is a
 	// dialog closed and opened again.

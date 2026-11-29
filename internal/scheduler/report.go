@@ -127,10 +127,6 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 			entry.inputRestored = nil
 		}
 		entry.inputOpened = stampInputs(entry.inputOpened, entry.inputRestored, now, entry.pendingInputs, pending)
-		// A restored time serves its request's replay once.
-		for _, request := range pending {
-			delete(entry.inputRestored, request)
-		}
 	}
 	execution := entry.agentReport
 	if report.State != "" {
@@ -262,6 +258,13 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 			transitionErr = errors.Join(transitionErr, s.writeSidecar(oldSidecar))
 		}
 		return nil, transitionErr
+	}
+	if inputsChanged {
+		// A restored time serves its request's replay once, and a replay
+		// that failed is made again.
+		for _, request := range pending {
+			delete(entry.inputRestored, request)
+		}
 	}
 	switch report.State {
 	case agentstatus.Working:
