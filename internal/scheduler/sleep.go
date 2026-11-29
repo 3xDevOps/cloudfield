@@ -259,17 +259,18 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 		s.mu.Lock()
 		failedBefore, failing := entry.wakeErr != nil, entry.wakeErrSince
 		entry.waking = nil
-		entry.wakeErr = err
-		// A wake a shutdown cut short has not failed: the next server wakes it.
-		if s.superCtx.Err() != nil {
-			entry.wakeErr = nil
+		// A wake a shutdown cut short has not failed, and leaves the failure
+		// before it standing: the next server wakes the session.
+		if err == nil || s.superCtx.Err() == nil {
+			entry.wakeErr = err
 		}
+		firstFailure := entry.wakeErr != nil && !failedBefore
 		// A failure recovered from before this server started keeps no time:
 		// when its wakes began to fail is not known.
 		switch {
 		case entry.wakeErr == nil:
 			entry.wakeErrSince = time.Time{}
-		case !failedBefore:
+		case firstFailure:
 			entry.wakeErrSince = time.Now().UTC()
 		}
 		if err != nil && s.runs[entry.runID] == entry && !entry.finalizing {
@@ -283,7 +284,7 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 		if err != nil {
 			// The coordination service retries an owed wake every 30 seconds
 			// without a bound.
-			if !failedBefore {
+			if firstFailure {
 				slog.Info("scheduler: a wake of a sleeping session failed; a wake it is owed is retried", "run", entry.runID, "error", err)
 			} else {
 				slog.Debug("scheduler: wake a sleeping session", "run", entry.runID, "error", err)
@@ -291,7 +292,11 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 			return err
 		}
 		if failedBefore {
-			slog.Info("scheduler: a sleeping session woke after its wakes failed", "run", entry.runID, "failing_since", failing)
+			attrs := []any{"run", entry.runID}
+			if !failing.IsZero() {
+				attrs = append(attrs, "failing_since", failing)
+			}
+			slog.Info("scheduler: a sleeping session woke after its wakes failed", attrs...)
 		}
 		runtime.LogSteps(wakeCtx, "scheduler: wake steps", "run", entry.runID)
 		s.noteWake(ctx, entry.runID, how)

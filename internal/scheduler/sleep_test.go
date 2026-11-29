@@ -259,7 +259,8 @@ func TestFailedWakeReturnsItsErrorAndKeepsTheRunAsleep(t *testing.T) {
 }
 
 // When wakes began to fail is not kept across a server restart, and a later
-// failure does not date them from the restart.
+// failure does not date them from the restart, also when the shutdown cut a
+// wake short.
 func TestAWakeFailingSinceBeforeARestartClaimsNoTime(t *testing.T) {
 	t.Parallel()
 	e, _ := newSleepEnv(t)
@@ -270,13 +271,19 @@ func TestAWakeFailingSinceBeforeARestartClaimsNoTime(t *testing.T) {
 	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil); err == nil {
 		t.Fatal("the wake did not fail")
 	}
+	e.sched.mu.Lock()
+	e.sched.superCancel()
+	e.sched.mu.Unlock()
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil); err == nil {
+		t.Fatal("the wake during the shutdown did not fail")
+	}
 	s2 := e.restartACP(t)
 	for _, when := range []string{"after the restart", "after the next failed wake"} {
 		if state := s2.Sleep(run.ID); state.WakeError == "" || state.WakeErrorSince != nil {
 			t.Fatalf("sleep state %s = %+v, want the wake's error and no time", when, state)
 		}
-		if _, err := s2.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil); err == nil {
-			t.Fatal("the wake after the restart did not fail")
+		if _, err := s2.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil); err == nil || !strings.Contains(err.Error(), "no space left on device") {
+			t.Fatalf("the wake after the restart = %v, want the start's error", err)
 		}
 	}
 }
