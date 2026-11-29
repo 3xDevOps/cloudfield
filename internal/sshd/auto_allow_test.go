@@ -797,3 +797,52 @@ func TestLosingTheRightToSteerOneSessionEndsTheSettingThereAlone(t *testing.T) {
 		t.Fatalf("Alice's new choice does not answer: %+v", a)
 	}
 }
+
+// A session switched to Standard is judged like any other: a choice whose
+// member lost the right to steer it while it was Standard, by a protection
+// its owner lifted again or a role given back, is ended, and the session
+// switched back to Enhanced asks.
+func TestAStandardSessionsChoiceEndsWhenItsMemberMayNotSteer(t *testing.T) {
+	e := newSteerEnv(t)
+	ctx := t.Context()
+	ada, bob := e.member.ID, e.bob.ID
+	mode := func(run domain.RunID, m domain.LaunchMode) {
+		t.Helper()
+		if err := e.db.SetRunMode(ctx, run, m, m == domain.LaunchACP); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call := func(by domain.MemberID, method string, params any) {
+		t.Helper()
+		if _, perr := callJSON(t, e.testEnv, by, method, params); perr != nil {
+			t.Fatalf("%s: %v", method, perr)
+		}
+	}
+	lost := func(run domain.RunID, when string) {
+		t.Helper()
+		if a := autoAllowOf(t, e.testEnv, run); a.On || a.Source != domain.AutoAllowSourceSteerLost || a.SetBy != bob {
+			t.Fatalf("%s, before any read: %+v", when, a)
+		}
+		e.ended(t, run, bob, when)
+	}
+
+	run := e.session(t, e.ws.ID, "")
+	call(bob, protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{RunID: string(run), State: protocol.AutoAllowOn, Was: protocol.AutoAllowInherit})
+	mode(run, domain.LaunchTUI)
+	call(ada, protocol.MethodRunProtect, protocol.RunProtectParams{RunID: string(run), Protected: true})
+	call(ada, protocol.MethodRunProtect, protocol.RunProtectParams{RunID: string(run)})
+	mode(run, domain.LaunchACP)
+	lost(run, "protected and unprotected while Standard, then switched back")
+
+	call(bob, protocol.MethodPermissionPromptsSet, protocol.PermissionPromptsSetParams{
+		State: protocol.PermissionPromptsAllow, Was: protocol.PermissionPromptsAsk, Client: protocol.ClientDashboard})
+	own := &domain.Run{WorkspaceID: e.ws.ID, MemberID: bob, HomeMemberID: bob, Task: "t", Harness: "codex", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	if err := e.db.CreateRun(ctx, own); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []domain.Role{domain.RoleViewer, domain.RoleCollaborator} {
+		call(ada, protocol.MethodMemberRole, protocol.MemberRoleParams{MemberID: string(bob), Role: string(r)})
+	}
+	mode(own.ID, domain.LaunchACP)
+	lost(own.ID, "Bob's Standard session under his setting, after his role went and came back, switched to Enhanced")
+}

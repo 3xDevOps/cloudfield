@@ -56,11 +56,11 @@ type AutoAllowStore interface {
 	// of the sessions under run stay: those that followed run now ask, and
 	// a choice of their own is judged on its own.
 	EndRunAutoAllow(ctx context.Context, run domain.RunID, choice AutoAllow, at time.Time) error
-	// AutoAllowCandidates lists the Enhanced sessions an on choice may
-	// cover, whatever their status, since a closed one can be reopened: an
-	// on row of their own or in their tree, or the member setting of the
-	// member who launched and owns them. It may list some it does not
-	// cover; RunAutoAllow decides.
+	// AutoAllowCandidates lists the sessions an on choice may cover,
+	// whatever their mode or status, since a Standard one can be switched
+	// to Enhanced and a closed one reopened: an on row of their own or in
+	// their tree, or the member setting of the member who launched and
+	// owns them. It may list some it does not cover; RunAutoAllow decides.
 	AutoAllowCandidates(ctx context.Context) ([]domain.RunID, error)
 	// MemberAutoAllow is member's own setting, with RunID empty and On
 	// false when they have not chosen it for all their sessions.
@@ -204,7 +204,7 @@ func (d *DB) EndRunAutoAllow(ctx context.Context, run domain.RunID, choice AutoA
 
 func (d *DB) AutoAllowCandidates(ctx context.Context) ([]domain.RunID, error) {
 	rows, err := d.db.QueryContext(ctx,
-		`SELECT r.id FROM visible_runs r WHERE r.acp = 1 AND r.mode <> 'headless' AND (
+		`SELECT r.id FROM visible_runs r WHERE (
 			EXISTS (SELECT 1 FROM run_auto_allow a WHERE a.run_id = r.id AND a.state = 'on')
 			OR EXISTS (SELECT 1 FROM member_auto_allow m WHERE m.member_id = r.member_id AND r.home_member_id = r.member_id)
 			OR EXISTS (SELECT 1 FROM run_children c JOIN run_auto_allow a ON a.state = 'on'

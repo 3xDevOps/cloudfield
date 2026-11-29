@@ -393,13 +393,15 @@ func (s *Server) endLostAutoAllow(ctx context.Context) error {
 // runAutoAllow is the choice that covers run, for its record: nil while it
 // asks, and then off says whose "off" it is, the session's own or a
 // parent's, and lostBy whose choice ended because they may no longer
-// steer the session. Reading it ends such a choice, as a request does.
+// steer the session. Reading a live session ends such a choice, as a
+// request does, in any mode: a Standard session shows none, but can be
+// switched to Enhanced.
 func (s *Server) runAutoAllow(ctx context.Context, run *domain.Run) (on *protocol.AutoAllow, off string, lostBy string) {
-	if !run.ACP || run.Mode == domain.LaunchHeadless || !run.Status.Live() {
+	if !run.Status.Live() {
 		return nil, "", ""
 	}
 	a, err := scheduler.AutoAllowNow(ctx, s.cfg.Store, s.cfg.Bus, run.ID)
-	if err != nil {
+	if err != nil || !run.ACP || run.Mode == domain.LaunchHeadless {
 		return nil, "", ""
 	}
 	if !a.On {
