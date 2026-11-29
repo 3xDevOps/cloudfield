@@ -79,11 +79,14 @@ func (e *testEnv) launchBackground(t *testing.T, agent, task string) *domain.Run
 func TestBackgroundRunOverACPFinishesOnEndTurn(t *testing.T) {
 	t.Parallel()
 	e, rt := newBackgroundEnv(t, enhancedAgent, true)
+	// The run ends by itself, and its container is destroyed with it.
+	started := make(chan *fakeContainer, 1)
+	e.rt.startHook = func(c *fakeContainer) { started <- c }
 	run := e.launchBackground(t, enhancedAgent, "say pong")
 	if !run.ACP {
 		t.Fatal("a background session of an agent with an installed ACP server is not driven over ACP")
 	}
-	c := e.rt.byName(string(run.ID))
+	c := <-started
 	cmd := strings.Join(c.spec.Command, " ")
 	if !strings.Contains(cmd, "aether-run-supervisor") || strings.Contains(cmd, "fake-agent") {
 		t.Fatalf("container command %q, want the supervisor's login shell only", cmd)
