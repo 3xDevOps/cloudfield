@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -94,12 +95,21 @@ func TestRunAutoAllowFollowsTheNearestChoiceThenTheLaunchersSetting(t *testing.T
 	}
 
 	set(other, true, ada.ID)
+	kept, keptOn := liveACP(t, db, w.ID, ada.ID), liveACP(t, db, w.ID, ada.ID)
+	attachChild(t, db, other, kept)
+	attachChild(t, db, other, keptOn)
+	set(keptOn, true, ada.ID)
 	if err := db.TransferRunWithHandoff(ctx, &HandoffOutbox{ID: "handoff-1", WorkspaceID: w.ID, RunID: other.ID,
 		ActorID: ada.ID, FromMemberID: ada.ID, ToMemberID: bob.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if a := resolve(other); a.On || a.Source != domain.AutoAllowSourceHandoff {
 		t.Fatalf("a session handed to Bob keeps Ada's choice: %+v", a)
+	}
+	for _, r := range []*domain.Run{kept, keptOn} {
+		if a := resolve(r); a.On || a.Source != domain.AutoAllowSourceHandoff {
+			t.Fatalf("a subsession the handoff left with Ada, whose setting is on, does not ask: %+v", a)
+		}
 	}
 	if err := db.SetMemberAutoAllow(ctx, AutoAllowRow{SetBy: bob.ID, On: true, SetAt: time.Now(), Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientDashboard}); err != nil {
 		t.Fatal(err)
@@ -136,5 +146,16 @@ func TestRunAutoAllowFollowsTheNearestChoiceThenTheLaunchersSetting(t *testing.T
 	}
 	if a := resolve(parent); a.On || a.From != "" {
 		t.Fatalf("a closed session kept its choice for a reopen: %+v", a)
+	}
+	if err := db.SetRunAutoAllow(ctx, AutoAllowRow{RunID: parent.ID, On: true, SetBy: ada.ID, SetAt: time.Now(),
+		Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientCLI}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("turning a closed session on = %v, want ErrConflict", err)
+	}
+	set(child, false, ada.ID)
+	if _, err := db.UpdateRunStatus(ctx, child.ID, domain.RunCompleted, "closed", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if a := resolve(child); a.From != domain.AutoAllowSession || a.On {
+		t.Fatalf("closing a session erased the choice to keep asking: %+v", a)
 	}
 }

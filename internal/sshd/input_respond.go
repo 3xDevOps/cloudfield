@@ -57,6 +57,9 @@ func (s *Server) runInputRespond(ctx context.Context, member domain.MemberID, ra
 	}
 	status := protocol.RunInputRespondAnswered
 	perr = s.admitWithoutLease(ctx, member, run, protocol.MethodRunInputRespond, "the request is theirs to answer", func() error {
+		if err := s.admitAlways(ctx, member, run, protocol.MethodRunInputRespond, always); err != nil {
+			return err
+		}
 		err := s.cfg.Runs.ACPAnswer(run, p.RequestID, p.OptionID, p.Values)
 		if errors.Is(err, acphost.ErrAlreadyAnswered) {
 			// Someone else's answer won, so this caller's always did not

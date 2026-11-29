@@ -48,6 +48,9 @@ func (s *Server) runInputAnswer(ctx context.Context, member domain.MemberID, raw
 		return nil, perr
 	}
 	return struct{}{}, s.admitACP(ctx, member, run, p.ACPLease, func() error {
+		if err := s.admitAlways(ctx, member, run, protocol.MethodRunInputAnswer, always); err != nil {
+			return err
+		}
 		if err := s.cfg.Runs.ACPAnswer(run, p.RequestID, p.OptionID, p.Values); err != nil {
 			return err
 		}

@@ -220,10 +220,28 @@ type Request struct {
 }
 
 // AutoAnswerable reports whether r is a request auto-allow may answer: an
-// agent's permission request to use a tool. Approving a plan or another
-// change of mode (switch_mode) is a person's decision each time.
+// agent's permission request to use a tool of one of ACP's tool kinds.
+// Approving a plan or another change of mode (switch_mode) is a person's
+// decision each time, and so is a request of no kind or one ACP does not
+// name.
 func (r Request) AutoAnswerable() bool {
-	return r.Kind == RequestPermission && r.ToolKind != "switch_mode"
+	switch r.ToolKind {
+	case "read", "edit", "delete", "move", "search", "execute", "think", "fetch", "other":
+		return r.Kind == RequestPermission
+	}
+	return false
+}
+
+// OneOption reports whether exactly one of r's options has id: an answer
+// by an id two options share could be taken for the other one.
+func (r Request) OneOption(id string) bool {
+	n := 0
+	for _, o := range r.Options {
+		if o.ID == id {
+			n++
+		}
+	}
+	return n == 1
 }
 
 // AutoAnswer is whose choice answered a permission request: the member who

@@ -18,9 +18,10 @@ func pendingPermission(e *testEnv, run domain.RunID) {
 	e.runs.mu.Lock()
 	defer e.runs.mu.Unlock()
 	e.runs.acpPending = map[domain.RunID][]acphost.Request{run: {
-		{ID: "r1", Kind: acphost.RequestPermission, Title: "rm -rf *", Options: []acphost.Option{
+		{ID: "r1", Kind: acphost.RequestPermission, Title: "rm -rf *", ToolKind: "execute", Options: []acphost.Option{
 			{ID: "allow", Name: "Yes", Kind: "allow_once"}, {ID: "forever", Name: "Always", Kind: "allow_always"}, {ID: "reject", Name: "No", Kind: "reject_once"}}},
 		{ID: "q1", Kind: acphost.RequestQuestion, Title: "Which database?", Options: []acphost.Option{{ID: "accept", Name: "Submit"}}},
+		{ID: "bare", Kind: acphost.RequestPermission, Title: "something", Options: []acphost.Option{{ID: "allow", Name: "Yes", Kind: "allow_once"}}},
 		{ID: "plan", Kind: acphost.RequestPermission, Title: "Ready to code?", ToolKind: "switch_mode", Options: []acphost.Option{
 			{ID: "allow", Name: "Yes, manually approve edits", Kind: "allow_once"}, {ID: "reject", Name: "No", Kind: "reject_once"}}},
 	}}
@@ -61,7 +62,7 @@ func TestAnswerWithAlwaysTurnsAutoAllowOnForTheSession(t *testing.T) {
 		"a question":          {"q1", "accept", protocol.AlwaysSession},
 		"a plan approval":     {"plan", "allow", protocol.AlwaysSession},
 		"an unknown scope":    {"r1", "allow", "everything"},
-		"an unknown request":  {"r9", "allow", protocol.AlwaysSession},
+		"a tool of no kind":   {"bare", "allow", protocol.AlwaysSession},
 		"a sudo request":      {"sudo-1", domain.SudoAllow, protocol.AlwaysSession},
 		"all sessions by CLI": {"r1", "allow", protocol.AlwaysMember},
 	} {
@@ -76,14 +77,16 @@ func TestAnswerWithAlwaysTurnsAutoAllowOnForTheSession(t *testing.T) {
 		t.Fatalf("a refused always turned it on: %+v", a)
 	}
 
-	e.runs.setErr(acphost.ErrAlreadyAnswered)
-	if perr := respond("r1", "allow", protocol.AlwaysSession); perr != nil {
-		t.Fatal(perr)
+	for _, request := range []string{"r1", "gone"} {
+		e.runs.setErr(acphost.ErrAlreadyAnswered)
+		if perr := respond(request, "allow", protocol.AlwaysSession); perr != nil {
+			t.Fatal(perr)
+		}
+		if a := autoAllowOf(t, e, run.ID); a.On {
+			t.Fatalf("always went with an answer to %s someone else had already given: %+v", request, a)
+		}
+		e.runs.setErr(nil)
 	}
-	if a := autoAllowOf(t, e, run.ID); a.On {
-		t.Fatalf("always went with an answer someone else had already given: %+v", a)
-	}
-	e.runs.setErr(nil)
 
 	if perr := respond("r1", "allow", protocol.AlwaysSession); perr != nil {
 		t.Fatal(perr)

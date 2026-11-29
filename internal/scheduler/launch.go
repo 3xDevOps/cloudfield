@@ -425,6 +425,14 @@ func (s *Scheduler) LaunchWithOptions(ctx context.Context, workspace domain.Work
 	for i := range run.Extras {
 		run.Extras[i].Key = domain.RepoKey(run.ID, i+1)
 	}
+	// Written before Created names the session to anyone and before
+	// Admitted lets a handoff of it in: either could set a choice this
+	// would then overwrite.
+	var choiceErr error
+	if opts.PermissionPrompts != "" {
+		choiceErr = s.cfg.Store.SetRunAutoAllow(ctx, store.AutoAllowRow{RunID: run.ID, On: opts.PermissionPrompts == domain.PermissionPromptsAllow,
+			SetBy: member, SetAt: time.Now(), Source: domain.AutoAllowSourceLaunch, Client: opts.PermissionPromptsClient})
+	}
 	if opts.Created != nil {
 		opts.Created(run.ID)
 	}
@@ -437,16 +445,14 @@ func (s *Scheduler) LaunchWithOptions(ctx context.Context, workspace domain.Work
 	if !opts.Intent {
 		s.passWaitingLaunches(ctx, run.ID)
 	}
+	if choiceErr != nil {
+		choiceErr = fmt.Errorf("record the launch's permission prompts choice: %w", choiceErr)
+		s.failProvisioning(run, actor.ID, choiceErr)
+		return nil, fmt.Errorf("session %s failed: %w", run.ID, choiceErr)
+	}
 	if opts.PermissionPrompts != "" {
-		row := store.AutoAllowRow{RunID: run.ID, On: opts.PermissionPrompts == domain.PermissionPromptsAllow, SetBy: member,
-			SetAt: time.Now(), Source: domain.AutoAllowSourceLaunch, Client: opts.PermissionPromptsClient}
-		if err := s.cfg.Store.SetRunAutoAllow(ctx, row); err != nil {
-			err = fmt.Errorf("record the launch's permission prompts choice: %w", err)
-			s.failProvisioning(run, actor.ID, err)
-			return nil, fmt.Errorf("session %s failed: %w", run.ID, err)
-		}
 		word := "off: its permission requests wait for a person"
-		if row.On {
+		if opts.PermissionPrompts == domain.PermissionPromptsAllow {
 			word = "on for this session and the sessions under it"
 		}
 		s.publishTimeline(ctx, run.WorkspaceID, run.ID, member, events.TimelineNote, "launched with Always allow "+word)

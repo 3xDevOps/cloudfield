@@ -53,8 +53,9 @@ type Config struct {
 	AutoAllow bool
 	// AutoAnswer is asked about each permission request that offers
 	// allow_once: with ok, the request is answered allow_once without a
-	// person and recorded with the answer it returns.
-	AutoAnswer func(Request) (AutoAnswer, bool)
+	// person and recorded with the answer it returns. It must not say ok
+	// once cancelled is closed: the turn was cancelled.
+	AutoAnswer func(r Request, cancelled <-chan struct{}) (AutoAnswer, bool)
 	// SystemPrompt is sent as _meta.systemPrompt.append when the session is
 	// created or restored, for an agent that reads it.
 	SystemPrompt string

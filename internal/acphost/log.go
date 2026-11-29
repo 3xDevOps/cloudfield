@@ -541,6 +541,38 @@ func PendingRequests(log *Log) []Request {
 	return pending
 }
 
+// LoggedRequestRPCs are the agent's JSON-RPC ids of every request the log
+// holds in its last turn, pending or answered: what an adopted session's
+// keeper can send again. An earlier turn may be another agent process's,
+// whose ids start over. ok is false when the log could not be read that
+// far or holds a request with no id.
+func LoggedRequestRPCs(log *Log) (ids map[string]bool, ok bool) {
+	ids = map[string]bool{}
+	for before := int64(math.MaxInt64); ; {
+		items, err := log.ReadBefore(before, 512)
+		if err != nil {
+			return ids, false
+		}
+		if len(items) == 0 {
+			return ids, true
+		}
+		for i := len(items) - 1; i >= 0; i-- {
+			it := items[i]
+			if it.Kind == KindReset || it.Kind == KindTurnStart {
+				return ids, true
+			}
+			if it.Kind == KindRequest {
+				if it.Request.RPCID == "" {
+					// It cannot be told from a request sent again.
+					return ids, false
+				}
+				ids[it.Request.RPCID] = true
+			}
+		}
+		before = items[0].Seq
+	}
+}
+
 // Answered reports whether the agent answered a prompt since the log's last
 // reset other than by failing it, as it does when it refuses one.
 func Answered(log *Log) bool {
