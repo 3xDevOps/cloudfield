@@ -1108,7 +1108,9 @@ time the new server takes to reconnect its sessions. During it:
   server is restarting for an update, so nothing starts until it is back;
   try again in a minute`. A launch that may
   [wait for room](failure-handling.md#a-launch-that-waits-for-room) is
-  kept instead and starts on the updated server.
+  kept instead and starts on the updated server. It is kept once its base
+  is captured: a caller whose connection the restart closes first sends
+  it again.
 - Every app and CLI older than the new server is refused until it updates
   ([Update a client](#update-a-client)).
 - A release that does not start is rolled back, which is up to three
