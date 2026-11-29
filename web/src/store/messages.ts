@@ -116,7 +116,12 @@ export function scopeMessages(state: MessagesSlice, scope: MessageScope): RunMes
   return list ? list.ids.map((id) => state.runMessages[id]) : []
 }
 
-const viewers = new Map<string, number>()
+const viewers = new Map<string, { scope: MessageScope; count: number }>()
+
+/** Lists on screen whose first read has not answered: mail that arrives meanwhile may not be in that answer. */
+export function unreadMessageScopes(state: MessagesSlice): MessageScope[] {
+  return [...viewers].filter(([key]) => !state.messageLists[key]).map(([, viewer]) => viewer.scope)
+}
 
 /** Whether something on screen shows this list. */
 export function messageListViewed(key: string): boolean {
@@ -134,6 +139,8 @@ export async function loadMessagePage(store: RootStore, client: Api, scope: Mess
       correlation_id: scope.kind === 'thread' ? scope.correlationID : undefined,
       before: older ? (before ?? undefined) : undefined,
     })
+    // The list was replaced while this page was read: its cursor continues rows no longer held.
+    if (older && store.getState().messageLists[key]?.nextBefore !== before) return
     store.getState().setMessagePage(scope, page.messages ?? [], page.next_before, older)
     store.getState().setMessageError(scope)
   } catch (err) {
@@ -156,12 +163,12 @@ export function useMessageList(store: RootStore, client: Api, scope: MessageScop
       if (scope.kind !== 'run' || !(scope.runID in state.runs)) state.dropMessageList(key)
       else if (state.messageErrors[key]) state.setMessageError(scope)
     }
-    const held = viewers.has(key)
-    viewers.set(key, (viewers.get(key) ?? 0) + 1)
+    const held = viewers.get(key)
+    viewers.set(key, { scope, count: (held?.count ?? 0) + 1 })
     if (!held) void loadMessagePage(store, client, scope).then(release)
     return () => {
-      const left = viewers.get(key)! - 1
-      if (left > 0) viewers.set(key, left)
+      const left = viewers.get(key)!.count - 1
+      if (left > 0) viewers.set(key, { scope, count: left })
       else viewers.delete(key)
       release()
     }

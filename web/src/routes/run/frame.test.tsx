@@ -705,48 +705,93 @@ describe('run details', () => {
     expect(JSON.parse(localStorage.getItem('aether.ui')!).state.runDetailsWidth).toBe(560)
   })
 
-  it('lists agent messages newest first and holds new mail behind a cue while the reader is down the list', async () => {
-    let listTopInView!: (inView: boolean) => void
-    vi.stubGlobal('IntersectionObserver', class {
-      constructor(callback: IntersectionObserverCallback) {
-        listTopInView = (isIntersecting) => act(() => callback([{ isIntersecting } as IntersectionObserverEntry], this as unknown as IntersectionObserver))
-      }
-      observe() {}
-      disconnect() {}
-    })
-    const mail = (n: number) => ({
+  describe('agent messages', () => {
+    const mail = (n: number, over: { id?: string; body?: string; created_at?: string } = {}) => ({
       id: `msg_${n}`, workspace_id: workspace.id, from_run_id: n % 2 ? 'run_2' : 'run_1', to_run_id: n % 2 ? 'run_1' : 'run_2',
-      kind: 'message' as const, body: `mail ${n}`, created_at: `2026-10-08T11:${String(n).padStart(2, '0')}:00Z`,
+      kind: 'message' as const, body: `mail ${n}`, created_at: `2026-10-08T11:${String(n).padStart(2, '0')}:00Z`, ...over,
     })
-    const arrives = (n: number) => {
-      vi.mocked(api.coordMessagesList).mockResolvedValue({ messages: Array.from({ length: n }, (_, i) => mail(n - i)) })
-      return act(() => applyEvent(useStore, {
-        id: `evt_${n}`, seq: n, time: mail(n).created_at, workspace_id: workspace.id, run_id: 'run_1', actor_id: '',
-        type: 'coord.message', payload: { message_id: `msg_${n}`, workspace_id: workspace.id, from_run_id: mail(n).from_run_id, to_run_id: mail(n).to_run_id, kind: 'message' },
-      }, api))
+    const scope = { kind: 'run', workspaceID: workspace.id, runID: 'run_1' } as const
+    /** Whether the top of the list is on screen, as the browser would report it. */
+    let listTop!: (inView: boolean) => void
+    async function openList(page: Awaited<ReturnType<typeof api.coordMessagesList>>) {
+      vi.stubGlobal('IntersectionObserver', class {
+        constructor(callback: IntersectionObserverCallback) {
+          listTop = (isIntersecting) => callback([{ isIntersecting } as IntersectionObserverEntry], this as unknown as IntersectionObserver)
+        }
+        observe() {}
+        disconnect() {}
+      })
+      useStore.setState({ messageLists: {}, runMessages: {} })
+      vi.mocked(api.coordMessagesList).mockResolvedValue(page)
+      open()
+      const section = within(await (await details()).findByRole('region', { name: 'Agent messages' }))
+      return { section, bodies: () => section.getAllByRole('article').map((row) => row.querySelector('p')!.textContent) }
     }
-    useStore.setState({ messageLists: {}, runMessages: {} })
-    vi.mocked(api.coordMessagesList).mockResolvedValue({ messages: [7, 6, 5, 4, 3, 2, 1].map(mail) })
-    open()
-    const section = within(await (await details()).findByRole('region', { name: 'Agent messages' }))
-    const bodies = () => section.getAllByRole('article').map((row) => row.querySelector('p')!.textContent)
-    expect(bodies()).toEqual(['mail 7', 'mail 6', 'mail 5', 'mail 4', 'mail 3'])
-    fireEvent.click(section.getByRole('button', { name: 'Show all' }))
-    expect(bodies()).toEqual(['mail 7', 'mail 6', 'mail 5', 'mail 4', 'mail 3', 'mail 2', 'mail 1'])
+    /** A re-read's newest page: the new mail and, as a real page would, mail the list already holds. */
+    const newest = (...page: ReturnType<typeof mail>[]) => useStore.getState().setMessagePage(scope, [...page, mail(7)], 'before-7')
+    const arrives = (...page: ReturnType<typeof mail>[]) => act(() => newest(...page))
 
-    listTopInView(false)
-    await arrives(8)
-    await arrives(9)
-    expect(bodies()).toEqual(['mail 7', 'mail 6', 'mail 5', 'mail 4', 'mail 3', 'mail 2', 'mail 1'])
-    fireEvent.click(section.getByRole('button', { name: '2 new messages' }))
-    expect(bodies().slice(0, 3)).toEqual(['mail 9', 'mail 8', 'mail 7'])
-    expect(section.queryByRole('button', { name: /new message/ })).toBeNull()
-    expect(document.activeElement).toBe(section.getByRole('list'))
+    it('lists the newest five, then every page, newest first', async () => {
+      const { section, bodies } = await openList({ messages: [7, 6, 5, 4, 3].map((n) => mail(n)), next_before: 'before-3' })
+      expect(bodies()).toEqual(['mail 7', 'mail 6', 'mail 5', 'mail 4', 'mail 3'])
+      expect(section.queryByRole('button', { name: 'Show older' })).toBeNull()
+      fireEvent.click(section.getByRole('button', { name: 'Show all' }))
 
-    listTopInView(true)
-    await arrives(10)
-    expect(bodies()[0]).toBe('mail 10')
-    expect(section.queryByRole('button', { name: /new message/ })).toBeNull()
+      const older = section.getByRole('button', { name: 'Show older' })
+      expect(section.getByRole('list').compareDocumentPosition(older) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      vi.mocked(api.coordMessagesList).mockResolvedValue({ messages: [mail(2), mail(1)] })
+      fireEvent.click(older)
+      await waitFor(() => expect(bodies()).toEqual(['mail 7', 'mail 6', 'mail 5', 'mail 4', 'mail 3', 'mail 2', 'mail 1']))
+      expect(api.coordMessagesList).toHaveBeenLastCalledWith(expect.objectContaining({ run_id: 'run_1', before: 'before-3' }))
+      expect(section.queryByRole('button', { name: 'Show older' })).toBeNull()
+    })
+
+    it('holds mail that arrives while the reader is down the list behind a cue, and shows it at the top', async () => {
+      const { section, bodies } = await openList({ messages: [7, 6, 5, 4, 3, 2].map((n) => mail(n)), next_before: 'before-2' })
+      const cue = () => section.queryByRole('button', { name: /new messages?$/ })
+      const read = ['mail 7', 'mail 6', 'mail 5', 'mail 4', 'mail 3']
+      expect(bodies()).toEqual(read)
+
+      // The store holds mail 8 before the browser reports that the list's top left the view: it was never on screen.
+      act(() => {
+        newest(mail(8))
+        listTop(false)
+      })
+      expect(bodies()).toEqual(read)
+      expect(cue()?.textContent).toBe('1 new message')
+
+      // Mail stamped before a message already listed arrived after it all the same.
+      await arrives(mail(0, { id: 'msg_late', body: 'mail late', created_at: '2026-10-08T11:06:30Z' }))
+      expect(bodies()).toEqual(read)
+      expect(cue()?.textContent).toBe('2 new messages')
+
+      // Older pages go below what is being read, so they do not wait.
+      fireEvent.click(section.getByRole('button', { name: 'Show all' }))
+      vi.mocked(api.coordMessagesList).mockResolvedValue({ messages: [mail(1)] })
+      fireEvent.click(section.getByRole('button', { name: 'Show older' }))
+      await waitFor(() => expect(bodies()).toEqual([...read, 'mail 2', 'mail 1']))
+      expect(cue()?.textContent).toBe('2 new messages')
+
+      const scrolled = vi.mocked(Element.prototype.scrollIntoView).mock.calls.length
+      fireEvent.click(cue()!)
+      expect(bodies().slice(0, 4)).toEqual(['mail 8', 'mail 7', 'mail late', 'mail 6'])
+      expect(cue()).toBeNull()
+      expect(document.activeElement).toBe(section.getByRole('list'))
+      expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(scrolled + 1)
+
+      // Scrolling back to the top shows waiting mail without the cue.
+      act(() => listTop(false))
+      await arrives(mail(9))
+      expect(cue()?.textContent).toBe('1 new message')
+      act(() => listTop(true))
+      expect(bodies()[0]).toBe('mail 9')
+      expect(cue()).toBeNull()
+
+      // At the top, mail shows at once.
+      await arrives(mail(10))
+      expect(bodies()[0]).toBe('mail 10')
+      expect(cue()).toBeNull()
+    })
   })
 
   it('shows a failed first read of agent messages with the server message and reads again on Retry', async () => {

@@ -100,9 +100,24 @@ for (const { where, width, height, phone } of [
     // Only the list's own scroller moved: the page behind it is where it was. The open sheet hides that page from roles.
     await expect(page.locator('[role=tablist][aria-label="Session views"]')).toBeInViewport({ ratio: 1 })
 
+    // Scrolling back up, not the cue, shows waiting mail too, in view rather than just above it.
+    await reading.scrollIntoViewIfNeeded()
+    await expect(rows.first()).not.toBeInViewport()
+    deliver()
+    await expect(cue).toHaveText('1 new message')
+    // Stops where the list's top has just come back into view and the section heading has not.
+    await section.getByRole('list').evaluate((list) => {
+      let scroller = list.parentElement!
+      while (getComputedStyle(scroller).overflowY !== 'auto' || scroller.scrollHeight <= scroller.clientHeight) scroller = scroller.parentElement!
+      scroller.scrollTop += list.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 4
+    })
+    await expect(cue).toHaveCount(0)
+    await expect(rows.first()).toContainText('Mail 14:')
+    await expect(rows.first()).toBeInViewport({ ratio: 1 })
+
     // At the top of the list, new mail shows at once.
     deliver()
-    await expect(rows.first()).toContainText('Mail 14:')
+    await expect(rows.first()).toContainText('Mail 15:')
     await expect(cue).toHaveCount(0)
   })
 }

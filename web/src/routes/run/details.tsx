@@ -83,29 +83,36 @@ function AgentMessages({ run, inset }: { run: RunRecord; inset: boolean }) {
   const hidden = useStore((s) => s.hiddenAgentMessages[run.id] === true)
   const [aboveList, setAboveList] = useState<HTMLElement | null>(null)
   const list = useRef<HTMLOListElement>(null)
-  // The newest message held when the reader scrolled past the top of the
-  // list. Mail newer than it waits behind the cue, so the rows being read
-  // stay where they are.
-  const [readFrom, setReadFrom] = useState<string>()
+  // The messages listed when the reader scrolled past the top of the list.
+  // Mail that arrives after that waits behind the cue, so the rows being
+  // read stay where they are. Older pages, which go below them, do not wait.
+  const [seen, setSeen] = useState<ReadonlySet<string>>()
+  const lastSeen = seen ? messages.reduce((last, m, i) => (seen.has(m.id) ? i : last), -1) : -1
+  const read = messages.filter((m, i) => i > lastSeen || seen!.has(m.id))
+  const waiting = messages.length - read.length
+  // What the last render listed: the store can already hold mail that is not on screen yet.
+  const listed = useRef<string[]>([])
+  useEffect(() => {
+    listed.current = messages.map((m) => m.id)
+  })
   useMessageList(useStore, api, scope)
   useEffect(() => {
     if (!aboveList) return
     const observer = new IntersectionObserver((entries) => {
-      setReadFrom(entries.at(-1)!.isIntersecting ? undefined : useStore.getState().messageLists[key]?.ids.at(-1))
+      const atTop = entries.at(-1)!.isIntersecting
+      setSeen((held) => (atTop ? undefined : (held ?? new Set(listed.current))))
     })
     observer.observe(aboveList)
     return () => observer.disconnect()
-  }, [aboveList, key])
+  }, [aboveList])
   // A gateway without the method has nothing to retry.
   if (messages.length === 0 && (!error || !readable)) return null
   const label = (id: string) => (id === run.id ? 'This session' : undefined)
-  const waiting = Math.max(0, messages.findIndex((m) => m.id === readFrom))
-  const read = messages.slice(waiting)
   const shown = all ? read : read.slice(0, recentMessages)
   const showNew = () => {
     // Focus moves to the list before the cue is removed, so it never falls back to the page.
     list.current?.focus({ preventScroll: true })
-    flushSync(() => setReadFrom(undefined))
+    flushSync(() => setSeen(undefined))
     // 'nearest' moves only the scroller the list is in; 'start' would also shift every clipped ancestor.
     list.current?.firstElementChild?.scrollIntoView({ block: 'nearest' })
   }
@@ -129,8 +136,8 @@ function AgentMessages({ run, inset }: { run: RunRecord; inset: boolean }) {
       )}
       <div role="status" className="sticky top-2 z-10 -mb-2 flex h-0 justify-center">
         {waiting > 0 && (
-          <Button size="sm" variant="secondary" className="rounded-full" onClick={showNew}>
-            <ArrowUp />
+          <Button size="pill" variant="secondary" className="border-accent shadow-overlay hover:not-aria-disabled:shadow-overlay" onClick={showNew}>
+            <ArrowUp className="text-accent" />
             {waiting === 1 ? '1 new message' : `${waiting} new messages`}
           </Button>
         )}
