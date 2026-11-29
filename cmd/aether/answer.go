@@ -264,11 +264,11 @@ func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply s
 			if picked.Kind != "allow_once" {
 				return fmt.Errorf("--always goes with the allow once option; %s is %s", picked.ID, printable(picked.Label))
 			}
-			if !alwaysKinds[it.Request.ToolKind] {
-				return fmt.Errorf("--always goes with a request to use a tool; %s is not one Cloudfield answers for you, such as a plan or other change of mode, which is asked every time", id)
-			}
 			if err = needAutoAllow(c, "--always"); err != nil {
 				return err
+			}
+			if !alwaysKinds[it.Request.ToolKind] {
+				return fmt.Errorf("--always goes with a request to use a tool; %s is not one Cloudfield answers for you, such as a plan or other change of mode, which is asked every time", id)
 			}
 			params.Always = protocol.AlwaysSession
 		}

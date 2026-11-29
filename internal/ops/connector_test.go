@@ -988,6 +988,12 @@ func TestConnectorAnswerAndDecide(t *testing.T) {
 		}
 	}
 
+	// A server from before Always allow: always is refused for that reason, before any call.
+	if text, _, failed := try(t, cs, "aether_decide_approval", map[string]any{"run_id": "run-4", "answer_id": "req-4", "decision": "allow", "action": "Run rm -rf build", "always": true}); !failed ||
+		!strings.Contains(text, "has no Always allow and asks every time") {
+		t.Fatalf("always on a server without it = %q", text)
+	}
+	f.answers[protocol.MethodServerInfo] = returns(protocol.ServerInfoResult{DashboardURL: "https://aether.example", Features: []string{protocol.FeatureAutoAllow}})
 	// A request longer than the item shows is read to its end, a part at a
 	// time, and the digest of the last part decides it: that one request,
 	// whole, and no other.

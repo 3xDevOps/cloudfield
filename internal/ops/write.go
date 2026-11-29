@@ -969,6 +969,13 @@ func decideApproval(ctx context.Context, c calls, in decideInput) (string, any, 
 			if strings.HasPrefix(in.AnswerID, domain.SudoRequestPrefix) {
 				return "", nil, invalid("always does not apply to a sudo request, which is asked every time")
 			}
+			info, err := serverInfo(ctx, c.read)
+			if err != nil {
+				return "", nil, err
+			}
+			if !slices.Contains(info.Features, protocol.FeatureAutoAllow) {
+				return "", nil, invalid("server %s has no Always allow and asks every time; its administrator updates it", info.ServerVersion)
+			}
 			if !alwaysKinds[it.Request.ToolKind] {
 				return "", nil, invalid("always goes with a request to use a tool; a plan or other change of mode is asked every time")
 			}
