@@ -2175,8 +2175,10 @@ export interface ServerUpdateWaiting {
   runs: number
   paused: number
   shells: number
-  /** How many of `runs` have not finished launching: all an update under "available" waits for. */
+  /** Launches, wakes and reopens not finished: all an update under "available" waits for. */
   starting?: number
+  /** RFC3339 time an "available" update tries again after a starting session undid an attempt. */
+  retry_at?: string
 }
 
 /** The outcome of the last update the server tried. */

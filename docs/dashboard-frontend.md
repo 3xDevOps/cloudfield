@@ -8592,7 +8592,8 @@ from a nightly is not older than that nightly.
   launched in that moment can fail; every older app and CLI must update
   before it connects again; a release that fails to start is rolled back,
   and when it changed the database, what sessions reported in those minutes
-  is lost; and how often, *up to 6 restarts a day* on nightly. Once saved,
+  is lost; and how often: *up to 6 times a day* on nightly, more when an
+  admin cuts builds by hand. Once saved,
   the row keeps the same list under **What an update interrupts**. When
   turning it off cancels the update the server had scheduled itself, the
   row says so. A server that updated itself before the setting existed
@@ -8699,7 +8700,8 @@ that runs a newer release than a client refuses that client
       live terminal attach holds it back the same way a working session does.
       An update the server scheduled under As soon as released reads
       *Scheduled by the server, applies as soon as no session is starting.*
-      and names only the sessions still starting. Above the server's row, a
+      and names only the sessions still starting, or, after one undid an
+      attempt, when the next attempt is (`waiting.retry_at`). Above the server's row, a
       server that updated itself before the setting existed shows the
       automatic-updates note with the three pills.
     - *not capable*: no buttons. The row shows the server's own reason,

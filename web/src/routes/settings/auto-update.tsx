@@ -37,15 +37,15 @@ const meaning: Record<AutoUpdate, string> = {
 /** What a person with a running session meets during an update under "available". */
 export const duringUpdate = [
   'Agents keep working in their sessions. One the server cannot reattach to is interrupted: an Enhanced turn stops, and a Background task can be sent again to a new session.',
-  'The server waits for sessions that are starting, and tries again 5 minutes later if one starts during the download.',
+  'The server waits for sessions that are starting or waking, and tries again later if one starts during the download.',
   'Attached terminals disconnect; the dashboard reconnects its own. SSH connections into sessions and cloudfield sync are cut.',
   'A session launched in that moment can fail and has to be launched again.',
   'Every app and CLI older than the new server must update before it connects again.',
   'If a release fails to start it is rolled back; when it changed the database, what sessions reported in those minutes is lost.',
 ]
 
-/** Nightly cuts a release at most every 4 hours. */
-export const nightlyRate = 'On the nightly channel that can be 6 times a day.'
+/** A scheduled nightly is cut at most every 4 hours; an admin can cut more by hand. */
+export const nightlyRate = 'On the nightly channel that is up to 6 times a day, more when an admin cuts builds by hand.'
 
 /** Off, When idle and As soon as released, saved on click; "available" asks first. */
 export function AutoUpdateChoice({ status, client = api }: { status: ServerUpdateStatus; client?: Api }) {
@@ -97,7 +97,7 @@ export function AutoUpdateChoice({ status, client = api }: { status: ServerUpdat
             {duringUpdate.map((line) => (
               <li key={line}>{line}</li>
             ))}
-            <li>{status.channel === 'nightly' ? 'This server follows nightly, which publishes at most every 4 hours: up to 6 restarts a day.' : nightlyRate}</li>
+            <li>{status.channel === 'nightly' ? 'This server follows nightly, which publishes on schedule at most every 4 hours: up to 6 restarts a day, more when an admin cuts builds by hand.' : nightlyRate}</li>
           </ul>
           <DialogFooter>
             <Button variant="secondary" onClick={() => setAsking(false)}>Cancel</Button>

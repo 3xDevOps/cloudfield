@@ -37,12 +37,12 @@ describe('automatic updates setting', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Update as soon as a release is out?' })
     for (const line of [
       'One the server cannot reattach to is interrupted: an Enhanced turn stops, and a Background task can be sent again to a new session.',
-      'tries again 5 minutes later if one starts during the download',
+      'tries again later if one starts during the download',
       'what sessions reported in those minutes is lost',
       'SSH connections into sessions and cloudfield sync are cut.',
       'A session launched in that moment can fail',
       'must update before it connects again',
-      'This server follows nightly, which publishes at most every 4 hours: up to 6 restarts a day.',
+      'This server follows nightly, which publishes on schedule at most every 4 hours: up to 6 restarts a day, more when an admin cuts builds by hand.',
     ]) {
       expect(dialog.textContent).toContain(line)
     }
@@ -75,7 +75,7 @@ describe('automatic updates setting', () => {
     expect(screen.getByText('As soon as released')).toBeDefined()
     fireEvent.click(screen.getByText('What an update interrupts'))
     expect(screen.getByText(/SSH connections into sessions and cloudfield sync are cut/)).toBeDefined()
-    expect(screen.getByText('On the nightly channel that can be 6 times a day.')).toBeDefined()
+    expect(screen.getByText('On the nightly channel that is up to 6 times a day, more when an admin cuts builds by hand.')).toBeDefined()
   })
 
   it('is absent on a server from before the setting', () => {

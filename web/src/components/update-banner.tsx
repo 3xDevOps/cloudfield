@@ -313,11 +313,16 @@ function noButtonsLine(
 /** An open workspace shell holds an update back too: it has no container to reattach to. */
 function waitingLine(waiting: ServerUpdateWaiting | undefined, rule?: AutoUpdate): string {
   if (!waiting) return ''
+  const starting = waiting.starting ?? 0
   if (rule === 'available') {
-    const n = waiting.starting ?? 0
-    return n > 0 ? `Waiting for ${n} ${n === 1 ? 'session' : 'sessions'} to finish starting.` : ''
+    if (starting > 0) return `Waiting for ${starting} ${starting === 1 ? 'session' : 'sessions'} to finish starting.`
+    const retry = waiting.retry_at ? checkedTime(waiting.retry_at) : ''
+    return retry ? `A session was starting when the release had downloaded. The next attempt is at ${retry}.` : ''
   }
   const parts: string[] = []
+  if (starting > 0 && waiting.runs === 0) {
+    parts.push(`${starting} ${starting === 1 ? 'session' : 'sessions'} still starting`)
+  }
   if (waiting.runs > 0) {
     parts.push(`${waiting.runs} ${waiting.runs === 1 ? 'session' : 'sessions'}`)
   }
