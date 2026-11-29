@@ -165,7 +165,7 @@ script committed to the test repository).
 | `TestIntegrationChaos*` | The server killed mid-session, disk pressure, a stalled agent |
 | `TestIntegrationCoordination*` | Messages between sessions |
 | `TestIntegrationServerUpdate*` | `cloudfield-server update`: preflight, rollback, downgrade guards |
-| `TestIntegrationRestart*` | Enhanced sessions through server restarts and updates ([Restart acceptance](#restart-acceptance)) |
+| `TestIntegrationRestart*`, `TestIntegrationUpgradeFromReleaseMidTurn` | Sessions through server restarts and updates ([Restart acceptance](#restart-acceptance)) |
 | `TestIntegrationServerGateway` | The dashboard the server hosts on the tailnet |
 | `TestIntegrationConnectorFlows` | A ChatGPT connector, over OAuth and MCP, launching, messaging, answering and stopping enhanced sessions |
 | `TestIntegrationSeveralLogins*` | Several Claude Code logins through the built CLI: add a login on a terminal, launch, run out on cue, move to the added login, run out there too; and a member with one login, unchanged |
@@ -188,7 +188,10 @@ go test -tags integration -run '^TestIntegrationSeveralLogins' ./internal/server
 ## Restart acceptance
 
 `internal/server/restart_integration_test.go` checks that Enhanced sessions keep
-working through a server restart or update, in three sizes:
+working through a server restart or update; `restart_work_integration_test.go`
+checks Standard and Background sessions, and
+`upgrade_release_integration_test.go` an Enhanced session through an update
+from a published release:
 
 - `TestIntegrationRestartSmoke` runs in CI, in about 90 seconds. Two Enhanced
   sessions, A streaming a numbered line every 100 ms and B holding a permission
@@ -205,6 +208,51 @@ working through a server restart or update, in three sizes:
   `AETHER_RESTART_FULL=1`.
 - `TestIntegrationRestartAcceptance` is the full matrix for a release or an
   owner check; it skips unless `AETHER_RESTART_FULL=1`.
+- `TestIntegrationRestartWork` (`restart_work_integration_test.go`) runs in
+  CI. It stops the server with `SIGTERM` as an update does while a
+  Standard session has a terminal attached, a Background session writes a
+  line a second, `ssh` is connected into a session and a keyed
+  `run.launch` is held in the workspace setup script, starts the second
+  build, then repeats the stop onto the first build, as a rollback does.
+  Just before each stop the Standard agent acknowledges a typed line, and
+  before the first `ssh` answers. The server must exit 0 on each stop.
+  While it is down, the Background agent must keep writing and
+  `docker exec` into the Standard sandbox must work; the attached stream,
+  the member's connection and, at the first stop, `ssh` end, which only shows
+  that they end with the server process. Among other checks, it fails if
+  a sandbox's container ID or start time changes, the terminal does not
+  attach again, the Standard session is not running after the update, a
+  new `ssh` command fails after the update, the agent does not record
+  the three typed lines once each in order, either agent records a
+  second start, the Background agent's lines are not one unbroken count,
+  the Background session read once while its agent waits to exit is not
+  `running` or is not `completed` after, the held launch's session is not
+  `failed` once the second build is up, or the held launch asked again with
+  its key is not replayed as that one failed session. A launch the stop
+  catches before its session is recorded is not covered.
+- `TestIntegrationUpgradeFromReleaseMidTurn`
+  (`upgrade_release_integration_test.go`) updates a published release to
+  this build mid-turn; the tests above only swap two builds of the same
+  tree. The release starts on a fresh data directory, creates its own
+  database, and makes the test's key, the first to connect, its super
+  admin. It launches an Enhanced session whose agent streams 200 numbered
+  lines and waits after line 100. Once the release's log holds line 100
+  and the session is `running`, the test stops the release with `SIGTERM`,
+  which must exit 0, and starts this build on the same data directory.
+  When this build answers with its own version and the log still holds
+  100 lines and no turn end, the agent goes on. It fails if the container
+  ID or start time changes, the session is seen `interrupted` or `failed`
+  after the update, its log holds a notice, or the turn does not hold
+  lines 1 to 200 in order and then exactly one `end_turn`. The release's
+  own update path, the systemd stop and the staged trial and commit, is
+  not exercised. It skips unless `AETHER_UPGRADE_FROM` names the older
+  binary, which must be downloaded first (command below). Run so far only
+  from `v0.9.0-nightly.21`, here on plain Docker with `runc`; the
+  session-VM runtime and Sysbox are not covered.
+
+Every test here starts `aether-server` with `--config` naming an empty file,
+so a host's `/etc/aether/server.conf` does not apply, and with
+`AETHER_NO_UPDATE_CHECK=1`, so no build installs a release by itself.
 
 The full matrix builds `aether-server` twice (the second reports `v0.0.0-soak-b`), runs one as a
 child process against real Docker with a temporary data directory, and launches
@@ -255,6 +303,22 @@ sudo env "PATH=$PATH" "HOME=$HOME" AETHER_RESTART_FULL=1 make test-integration \
 ```
 
 Both use `busybox:1.36`, which must be pulled; the full matrix takes about four minutes.
+
+To update from a release, download its server binary into a new private
+directory, check it and name it. The chain stops before `sudo` if any step
+fails:
+
+```sh
+rel=$(mktemp -d) &&
+  gh release download v0.9.0-nightly.21 -R 3xDevOps/cloudfield -D "$rel" \
+    -p aether-server-linux-amd64 -p checksums.txt &&
+  (cd "$rel" && grep ' aether-server-linux-amd64$' checksums.txt | sha256sum -c -) &&
+  chmod +x "$rel/aether-server-linux-amd64" &&
+  sudo env "PATH=$PATH" "HOME=$HOME" \
+    AETHER_UPGRADE_FROM="$rel/aether-server-linux-amd64" make test-integration \
+    INTEGRATION_PKGS=./internal/server \
+    INTEGRATION_RUN='^TestIntegrationUpgradeFromReleaseMidTurn$'
+```
 
 ## Real-agent smoke tests
 
@@ -1201,8 +1265,14 @@ that run. The push runs every job when no such run exists, when a lookup
 fails, when the push touches 300 files or more (GitHub's compare limit), or
 when it changes a file a cache key hashes (`ci-classify-areas.sh caches`).
 Caches save only from runs on `main`, because a merge queue run's caches are
-scoped to its own queue branch; the nightly run refreshes them, so between
-nightly runs a session restores compiler caches up to a day old. It also
+scoped to its own queue branch. The Go compiler and test result cache that
+the Linux amd64 jobs restore is refreshed on every merge all the same: the
+queue run's `build-and-test` uploads it as an artifact named for its cache
+key, and the push that reuses the verdict downloads it in `changes`, saves it
+as a cache on `main` and deletes the ones it replaces. A failure there leaves
+the older cache in use and does not fail the push. Every other cache is
+refreshed by the nightly run and by a push that runs every job, so a session
+restores those up to a day old. The nightly run also
 tests `main` against the newest agent CLIs and the latest published release;
 its result gates nothing, so read a red nightly `CI gate` on the `main` tip
 yourself. A merge queue run re-run after its push reused it does not change
