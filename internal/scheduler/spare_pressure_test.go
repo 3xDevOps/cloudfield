@@ -318,3 +318,47 @@ func TestTheGuardDoesNotWaitForASpareWhoseDestroyFailed(t *testing.T) {
 		t.Fatalf("the spare's VM after the retry: %v, want it gone", err)
 	}
 }
+
+// A spare the last server left holds its VM while recovery removes it, so a
+// caller short of memory waits for that VM's destroy as for any spare's.
+func TestTheGuardWaitsForTheVMOfASpareTheLastServerLeft(t *testing.T) {
+	t.Parallel()
+	e, rt := newSpareEnv(t)
+	first := e.launchClaude(t, "say pong", domain.LaunchOptions{})
+	waitItems(t, e.sched, first.ID, "the first task's turn", turnEnded("end_turn", 1))
+	session, spare := e.cid(t, first.ID), e.cid(t, e.waitSpare(t))
+	rt.memMu.Lock()
+	rt.vm[session], rt.vm[spare] = 2<<30, 1<<30
+	rt.memMu.Unlock()
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	defer release()
+	entered := make(chan struct{})
+	rt.cacheMu.Lock()
+	rt.heldVM, rt.destroyGate, rt.destroyHeld = spare, gate, entered
+	rt.cacheMu.Unlock()
+	next := e.restartACP(t)
+	select {
+	case <-entered:
+	case <-time.After(waitTimeout):
+		t.Fatal("the leftover spare's destroy never began")
+	}
+	waitFor(t, "the member's session adopted", func() bool { return next.acp.session(first.ID) != nil })
+	waitFor(t, "the agent idle", func() bool {
+		next.mu.Lock()
+		defer next.mu.Unlock()
+		return next.runs[first.ID] != nil && next.liveFactsLocked(next.runs[first.ID]).busy == ""
+	})
+	rt.setAvailable(testFloor - 2<<30)
+	for range 6 {
+		next.guardVMMemory(t.Context())
+	}
+	if slices.Contains(rt.did(), "save "+string(session)) {
+		t.Fatalf("the guard saved the member's session while the leftover spare's VM was not destroyed yet: %q", rt.did())
+	}
+	release()
+	waitFor(t, "the guard to save the idle session once the spare's VM is gone", func() bool {
+		next.guardVMMemory(t.Context())
+		return slices.Contains(rt.did(), "save "+string(session))
+	})
+}

@@ -475,6 +475,14 @@ func (s *Scheduler) removeLeftoverSpares(ctx context.Context) {
 		hider.Hide(run.ID)
 		if entry := s.runs[run.ID]; entry != nil {
 			entry.spare = &spare{member: run.MemberID, run: run.ID}
+			// A destroy-pending entry with no container ends without a
+			// destroy, which would leave the signal open.
+			if entry.containerID != "" {
+				if s.spareVMs == nil {
+					s.spareVMs = make(map[*spare]chan struct{})
+				}
+				s.spareVMs[entry.spare] = make(chan struct{})
+			}
 		}
 	}
 	s.wg.Add(len(spares))
