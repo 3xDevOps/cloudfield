@@ -490,7 +490,8 @@ lately. A page of either view
 can therefore come back empty with a `next_before`: keep following it until an
 answer has none. Pass a `next_before` back as it is; it is not always a
 number. A message with more stored items inside it
-than that, such as the output of a background command, comes back in parts,
+than that, such as a very long reply or the output of a background command,
+comes back in parts,
 each marked `partial`: the end first, then the rest on the pages `next_before`
 leads to. The read cannot tell an end from a whole message it stopped just
 before the start of, so `partial` on an end says the start may be on the older
@@ -501,7 +502,7 @@ whole.
 `unfinished` marks a message whose end is not known to be the agent's: the
 newest one while the agent is still writing it, one the agent never ended, as
 when the server restarted, and the last message of a turn that was cancelled
-or cut off. `lost`, on a message or on an answer to `more`, says the server
+or cut off. `lost`, on a message or on an answer to its `more`, says the server
 stored that text cut and never kept the rest. A message the server sent
 shortened is read whole only when it is returned, so it has a page to itself.
 

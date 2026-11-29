@@ -87,10 +87,10 @@ func runHistory(ctx context.Context, c calls, in historyInput) (string, any, err
 			return "", nil, invalid("before %q is not a next_before this session returned", clip(in.Before, 64))
 		}
 	}
-	switch {
-	case in.View == viewReports:
+	switch in.View {
+	case viewReports:
 		return reportHistory(ctx, c.read, r, before, limit)
-	case in.View == viewMessages:
+	case viewMessages:
 		return messageHistory(ctx, c.read, r, before, above, limit)
 	}
 	reps, err := reports(ctx, c.read, r.WorkspaceID, r.ID)
@@ -416,7 +416,7 @@ func (m *message) fill(ctx context.Context, read Call, runID string, budget int)
 		m.Partial = middleOnly
 	case m.noStart:
 		m.Partial = startMissing
-	case m.noEnd:
+	case m.noEnd && m.Partial == "":
 		m.Partial = endMissing
 	}
 	return nil
@@ -540,12 +540,12 @@ func messageHistory(ctx context.Context, read Call, r protocol.Run, before int64
 	var ended string
 	var endedAt int64
 	if above.ended > 0 {
+		// The item can have expired since the page that named it; the
+		// scan below fails on anything else that is wrong.
 		var res protocol.RunACPItemResult
-		if err := read(ctx, protocol.MethodRunACPItem, protocol.RunACPItemParams{RunID: r.ID, Seq: above.ended}, &res); err != nil {
-			return "", nil, err
-		}
 		var end storedItem
-		if json.Unmarshal(res.Item, &end) == nil && end.Kind == "turn_end" && end.StopReason != "end_turn" {
+		if read(ctx, protocol.MethodRunACPItem, protocol.RunACPItemParams{RunID: r.ID, Seq: above.ended}, &res) == nil &&
+			json.Unmarshal(res.Item, &end) == nil && end.Kind == "turn_end" && end.StopReason != "end_turn" {
 			ended, endedAt = end.StopReason, above.ended
 		}
 	}
