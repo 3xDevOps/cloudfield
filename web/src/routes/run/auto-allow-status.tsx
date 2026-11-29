@@ -6,12 +6,19 @@ import { api } from '@/lib/api'
 import { message } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
 import type { Run } from '@/lib/types'
-import { autoAllowFeature, autoAllowLive, autoAllowSource, offersFollow } from '@/routes/run/auto-allow'
+import { autoAllowFeature, autoAllowLive, autoAllowSource, memberAlwaysNote, offersFollow } from '@/routes/run/auto-allow'
 import { useStore } from '@/store'
 import { useLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
 
 export function useAutoAllowSupported(): boolean {
   return useStore((s) => !!s.info?.features?.includes(autoAllowFeature))
+}
+
+/** The line under "Always allow in all my sessions", with the real count of running sessions it covers. */
+export function MemberAlwaysNote() {
+  useLaunchDefaultsRead()
+  const sessions = useLaunchDefaults((s) => s.result?.permission_prompts?.sessions)
+  return <p className="text-ui-xs text-muted">{memberAlwaysNote(sessions)}</p>
 }
 
 /** Whether the session's details show its permission prompts: while Always allow covers it, or while it is a running Enhanced session that may ask. */

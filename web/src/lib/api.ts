@@ -717,8 +717,8 @@ export const api = {
     call<{ run: Run }>('run.auto_allow.set', { run_id: runID, state, client: 'dashboard' }).then((r) => r.run),
   permissionPromptsSet: (state: PermissionPrompts['state']) =>
     call<PermissionPrompts>('member.permission_prompts.set', { state, client: 'dashboard' }),
-  runInputRespond: (runID: string, requestID: string, optionID: string, values?: Record<string, unknown>) =>
-    call<RunInputRespondResult>('run.input.respond', { run_id: runID, request_id: requestID, option_id: optionID, ...(values ? { values } : {}) }),
+  runInputRespond: (runID: string, requestID: string, optionID: string, values?: Record<string, unknown>, always?: Always) =>
+    call<RunInputRespondResult>('run.input.respond', { run_id: runID, request_id: requestID, option_id: optionID, ...(values ? { values } : {}), ...(always ? { always, client: 'dashboard' } : {}) }),
   attentionList: () => call<{ items: AttentionItem[] }>('attention.list', {}),
   assistantStatus: () => call<AssistantStatus>('assistant.status', {}),
   assistantStart: (params: AssistantStartParams = {}) => call<AssistantStatus>('assistant.start', params),

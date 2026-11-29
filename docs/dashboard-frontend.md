@@ -679,10 +679,11 @@ more**. Then comes its inline answer:
   its second half is **Review**, which opens the session where the change is
   shown and approved. Deny and Approve send `run.input.respond` with the
   request's id and that option, so a tap that lands after the request changed
-  decides nothing else. Neither the agent's allow always nor Cloudfield's
-  Always allow is offered: `attention.list` does not carry the request's
-  `tool_kind`, so a plan approval cannot be told from a tool call here; the
-  session's own card offers them. A Standard session's
+  decides nothing else. The agent's own allow always is not offered.
+  Cloudfield's **Always allow in this session** and **Always allow in all my
+  sessions** are, under the same rule as the session's card (`alwaysOffer`
+  on the request's `tool_kind` from `attention.list`), and send
+  `run.input.respond` with `always` and `client: "dashboard"`. A Standard session's
   permission has no options and opens the terminal instead.
 - An Enhanced session's question shows its form and its options, answered the
   same way. A link question opens the session.
@@ -4458,10 +4459,11 @@ A `delete` call's Allow is `danger`.
 On a server whose `server.info` lists `auto-allow`, a session's own card
 (not the assistant's) adds Cloudfield's
 [Always allow](local-gateway.md#always-allow) as a group of visible buttons
-above the answers, when `alwaysOffer` in `routes/run/auto-allow.ts` finds a
-pending agent permission request with an `allow_once` option on a running
-Enhanced session: never a `sudo-` request, a question, a link or a
-`switch_mode` call. **Always allow in this session** answers with that
+under the answers, when `alwaysOffer` in `routes/run/auto-allow.ts` finds a
+pending agent permission request with one `allow_once` option on a running
+Enhanced session that is not Background, and the request's own `tool_kind`
+is one ACP names other than `switch_mode`: never a `sudo-` request, a
+question, a link, a plan approval or a request without a kind. **Always allow in this session** answers with that
 option and `always: "session"`; **Always allow in all my sessions**, shown
 only when the viewer is both the session's `member_id` and its
 `launched_by`, answers with `always: "member"` under a line that counts the

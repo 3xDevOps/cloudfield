@@ -7,29 +7,36 @@ const options = [
   { id: 'allow', name: 'Allow', kind: 'allow_once' },
   { id: 'reject', name: 'Reject', kind: 'reject_once' },
 ]
-const request = (over: Partial<SessionRequest> = {}): SessionRequest => ({ id: 'req_1', kind: 'permission', title: 'ls', status: 'pending', options, ...over })
-const live: Pick<Run, 'acp' | 'status' | 'member_id' | 'launched_by'> = { acp: true, status: 'running', member_id: 'alice', launched_by: 'alice' }
+const request = (over: Partial<SessionRequest> = {}): SessionRequest => ({ id: 'req_1', kind: 'permission', title: 'ls', status: 'pending', tool_kind: 'execute', options, ...over })
+const live: Pick<Run, 'acp' | 'mode' | 'status' | 'member_id' | 'launched_by'> = { acp: true, mode: 'acp', status: 'running', member_id: 'alice', launched_by: 'alice' }
 
 describe('alwaysOffer', () => {
   it('answers with allow_once, and offers all my sessions to the member who launched and owns the session', () => {
-    expect(alwaysOffer(request(), 'execute', live, 'alice', true)).toEqual({ option: options[1], member: true })
-    expect(alwaysOffer(request(), 'execute', { ...live, status: 'needs-attention' }, 'alice', true)?.member).toBe(true)
-    expect(alwaysOffer(request(), 'execute', { ...live, launched_by: '' }, 'alice', true)?.member).toBe(false)
-    expect(alwaysOffer(request(), 'execute', { ...live, launched_by: 'bob' }, 'alice', true)?.member).toBe(false)
-    expect(alwaysOffer(request(), 'execute', { ...live, member_id: 'bob' }, 'alice', true)?.member).toBe(false)
+    expect(alwaysOffer(request(), live, 'alice', true)).toEqual({ optionID: 'allow', member: true })
+    expect(alwaysOffer(request(), { ...live, status: 'needs-attention' }, 'alice', true)?.member).toBe(true)
+    expect(alwaysOffer(request(), { ...live, launched_by: '' }, 'alice', true)?.member).toBe(false)
+    expect(alwaysOffer(request(), { ...live, launched_by: 'bob' }, 'alice', true)?.member).toBe(false)
+    expect(alwaysOffer(request(), { ...live, member_id: 'bob' }, 'alice', true)?.member).toBe(false)
+  })
+
+  it('takes an attention.list request, which has no status', () => {
+    expect(alwaysOffer({ id: 'req_1', kind: 'permission', tool_kind: 'edit', options }, live, 'alice', true)?.optionID).toBe('allow')
   })
 
   it('offers nothing the server refuses always on', () => {
-    expect(alwaysOffer(request(), 'execute', live, 'alice', false)).toBeUndefined()
-    expect(alwaysOffer(request({ id: 'sudo-1' }), 'execute', live, 'alice', true)).toBeUndefined()
-    expect(alwaysOffer(request({ kind: 'question' }), undefined, live, 'alice', true)).toBeUndefined()
-    expect(alwaysOffer(request({ kind: 'link' }), undefined, live, 'alice', true)).toBeUndefined()
-    expect(alwaysOffer(request(), 'switch_mode', live, 'alice', true)).toBeUndefined()
-    expect(alwaysOffer(request({ tool_kind: 'switch_mode' }), undefined, live, 'alice', true)).toBeUndefined()
-    expect(alwaysOffer(request({ options: options.filter((o) => o.kind !== 'allow_once') }), 'execute', live, 'alice', true)).toBeUndefined()
-    expect(alwaysOffer(request({ status: 'answered' }), 'execute', live, 'alice', true)).toBeUndefined()
-    expect(alwaysOffer(request(), 'execute', { ...live, acp: false }, 'alice', true)).toBeUndefined()
-    expect(alwaysOffer(request(), 'execute', { ...live, status: 'completed' }, 'alice', true)).toBeUndefined()
+    expect(alwaysOffer(request(), live, 'alice', false)).toBeUndefined()
+    expect(alwaysOffer(request({ id: 'sudo-1' }), live, 'alice', true)).toBeUndefined()
+    expect(alwaysOffer(request({ kind: 'question' }), live, 'alice', true)).toBeUndefined()
+    expect(alwaysOffer(request({ kind: 'link' }), live, 'alice', true)).toBeUndefined()
+    expect(alwaysOffer(request({ tool_kind: 'switch_mode' }), live, 'alice', true)).toBeUndefined()
+    expect(alwaysOffer(request({ tool_kind: undefined }), live, 'alice', true)).toBeUndefined()
+    expect(alwaysOffer(request({ tool_kind: 'plan' }), live, 'alice', true)).toBeUndefined()
+    expect(alwaysOffer(request({ options: options.filter((o) => o.kind !== 'allow_once') }), live, 'alice', true)).toBeUndefined()
+    expect(alwaysOffer(request({ options: [...options, { id: 'allow', name: 'Allow too', kind: 'reject_once' }] }), live, 'alice', true)).toBeUndefined()
+    expect(alwaysOffer(request({ status: 'answered' }), live, 'alice', true)).toBeUndefined()
+    expect(alwaysOffer(request(), { ...live, acp: false }, 'alice', true)).toBeUndefined()
+    expect(alwaysOffer(request(), { ...live, mode: 'headless' }, 'alice', true)).toBeUndefined()
+    expect(alwaysOffer(request(), { ...live, status: 'completed' }, 'alice', true)).toBeUndefined()
   })
 })
 

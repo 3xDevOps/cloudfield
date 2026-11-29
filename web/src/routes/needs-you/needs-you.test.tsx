@@ -77,6 +77,30 @@ describe('Needs you cards', () => {
     expect(useStore.getState().runViewMemory.run_q).toBe('changes')
   })
 
+  it('answers a tool permission with Always allow in this session or all my sessions, and never a plan approval', async () => {
+    const permission = (id: string, toolKind: string): AttentionItem => ({
+      ...base, kind: 'permission', run_id: id, title: `run ${id}`, reason: 'Permission requested',
+      request: {
+        id: `req_${id}`, kind: 'permission', title: 'make test', tool_kind: toolKind,
+        options: [{ id: 'allow', label: 'Yes', kind: 'allow_once' }, { id: 'deny', label: 'No', kind: 'reject_once' }],
+      },
+    })
+    const cards = await showNeedsYou([permission('run_a', 'execute'), permission('run_p', 'switch_mode')])
+    const me = serverInfo.member.id
+    useStore.setState({ info: { ...serverInfo, features: ['auto-allow'] } })
+    for (const id of ['run_a', 'run_p']) useStore.getState().upsertRun(run({ id, task: `run ${id}`, mode: 'acp', acp: true, member_id: me, launched_by: me }))
+    vi.spyOn(api, 'launchDefaultsGet').mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'ask', sessions: 2 } })
+    const respond = vi.spyOn(api, 'runInputRespond').mockResolvedValue({ status: 'answered' })
+    vi.spyOn(api, 'runGet').mockResolvedValue(run({ id: 'run_a', mode: 'acp', acp: true }))
+    const tool = within(cards.getByRole('group', { name: 'run run_a' }))
+    const plan = within(cards.getByRole('group', { name: 'run run_p' }))
+    expect(plan.queryByRole('group', { name: 'Always allow' })).toBeNull()
+    expect(await tool.findByText(/^Answers this and every later tool request in your 2 running sessions/)).toBeDefined()
+    fireEvent.click(tool.getByRole('button', { name: 'Always allow in all my sessions' }))
+    await waitFor(() => expect(respond).toHaveBeenCalledWith('run_a', 'req_run_a', 'allow', undefined, 'member'))
+    expect(await tool.findByText('Answered')).toBeDefined()
+  })
+
   it('replies to a room question with run.room.post, correlated to the question', async () => {
     const posted: RoomPostResult = { message: roomMessage({ kind: 'reply', body: 'Use port 8080', state: 'sent' }) }
     const post = vi.spyOn(api, 'runRoomPost').mockResolvedValue(posted)

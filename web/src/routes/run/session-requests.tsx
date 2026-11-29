@@ -21,13 +21,14 @@ import { useRunAgent } from '@/routes/run/agent-context'
 import { useImplicitControl, type AgentTerminal } from '@/routes/run/agent-terminal'
 import { FormFields, missingRequired } from '@/routes/run/session-form'
 import { answerWord, type Choice, choicePlan, type Headline, plainHeadline, requestHeadline } from '@/routes/run/request-options'
-import { alwaysOffer, autoAllowFeature, type AlwaysOffer, memberAlwaysNote } from '@/routes/run/auto-allow'
+import { alwaysOffer, type AlwaysOffer } from '@/routes/run/auto-allow'
+import { MemberAlwaysNote, useAutoAllowSupported } from '@/routes/run/auto-allow-status'
 import { LinkSection, PermissionSections, requestDescription, useWholeItem } from '@/routes/run/request-preview'
 import { useStore } from '@/store'
 import type { RunRecord } from '@/store/runs'
 import type { AcpSession } from '@/store/sessions'
 import { sessionLease } from '@/store/session-stream'
-import { refreshLaunchDefaults, useLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
+import { refreshLaunchDefaults } from '@/store/launch-defaults'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 import { agentLabel } from '@/store/subagents'
 
@@ -95,12 +96,6 @@ interface Answering {
 
 const busyKey = (optionID: string, always?: Always) => (always ? `${optionID}:${always}` : optionID)
 
-function MemberAlwaysNote() {
-  useLaunchDefaultsRead()
-  const sessions = useLaunchDefaults((s) => s.result?.permission_prompts?.sessions)
-  return <p className="text-ui-xs text-muted">{memberAlwaysNote(sessions)}</p>
-}
-
 function Choices({ request, call, who, answering, canAnswer, incomplete, values, focused, aside, always }: {
   request: SessionRequest
   call: SessionToolCall | undefined
@@ -137,9 +132,9 @@ function Choices({ request, call, who, answering, canAnswer, incomplete, values,
   const alwaysBlocked = stale || !canAnswer || answering.busy !== null
   const alwaysAction = (scope: Always, text: string) => (
     <RequestAction
-      label={answering.busy === busyKey(always!.option.id, scope) ? sending : text}
+      label={answering.busy === busyKey(always!.optionID, scope) ? sending : text}
       disabled={alwaysBlocked}
-      onClick={() => { if (!alwaysBlocked) answering.answer(always!.option.id, undefined, scope) }}
+      onClick={() => { if (!alwaysBlocked) answering.answer(always!.optionID, undefined, scope) }}
     />
   )
   const action = (choice: Choice, variant: 'primary' | 'secondary' | 'danger' | 'quiet', key = choice.option.id) => (
@@ -191,7 +186,7 @@ function Choices({ request, call, who, answering, canAnswer, incomplete, values,
 
 const previewGlide: Motion = { duration: '--duration-glide', easing: '--ease-glide' }
 
-export function AcpRequestCard({ sessionID, request, who, harness, answering, canAnswer, aside, meta, id, className, offerAlways }: {
+export function AcpRequestCard({ sessionID, request, who, harness, answering, canAnswer, aside, meta, id, className, always }: {
   sessionID: string
   request: SessionRequest
   who: string
@@ -202,8 +197,8 @@ export function AcpRequestCard({ sessionID, request, who, harness, answering, ca
   meta?: React.ReactNode
   id?: string
   className?: string
-  /** Cloudfield's Always allow choices for the request, given the kind of its tool call; only a session's own card offers them. */
-  offerAlways?: (toolKind: string | undefined) => AlwaysOffer | undefined
+  /** Cloudfield's Always allow choices for the request; only a session's own card offers them. */
+  always?: AlwaysOffer
 }) {
   const { item, subagent } = useToolItem(sessionID, request.tool_call_id)
   const call = item?.tool_call
@@ -239,7 +234,7 @@ export function AcpRequestCard({ sessionID, request, who, harness, answering, ca
           values={values}
           focused={focused}
           aside={aside}
-          always={offerAlways?.(call?.tool_kind)}
+          always={always}
         />
       )}
     >
@@ -285,7 +280,7 @@ export function SessionRequestCard({ run, request, agent, meta, id, className }:
   const answering = useRunAnswer(run.id, request)
   const control = useImplicitControl(run, agent)
   const who = useRunAgent()?.agentName ?? 'The agent'
-  const supported = useStore((s) => !!s.info?.features?.includes(autoAllowFeature))
+  const supported = useAutoAllowSupported()
   const viewer = useStore((s) => s.info?.member.id)
   return (
     <AcpRequestCard
@@ -297,7 +292,7 @@ export function SessionRequestCard({ run, request, agent, meta, id, className }:
       harness={run.harness}
       canAnswer={control.canAct}
       answering={{ ...answering, answer: (optionID, values, always) => control.withControl(() => answering.answer(optionID, values, always)) }}
-      offerAlways={(toolKind) => alwaysOffer(request, toolKind, run, viewer, supported)}
+      always={alwaysOffer(request, run, viewer, supported)}
       meta={meta}
       aside={!control.canAct && agent.steerable && !agent.controlUnavailable && (
         <Button size="sm" variant="link" onClick={agent.session.takeControl}>Take control to answer</Button>
