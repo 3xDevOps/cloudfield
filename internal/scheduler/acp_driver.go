@@ -202,7 +202,8 @@ func (d *acpDriver) Deliver(ctx context.Context, run *domain.Run, _ *domain.Memb
 }
 
 func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *domain.Run, prompt domain.AgentPrompt, steer bool, delivered func(error)) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, acpSteerTimeout)
+	deadline := time.Now().Add(acpSteerTimeout)
+	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	blocks := make([]acp.ContentBlock, 0, len(prompt.Attachments)+1)
 	if prompt.Text != "" || len(prompt.Attachments) == 0 {
@@ -235,6 +236,13 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 		block.Image.Uri = &uri
 		blocks = append(blocks, block)
 	}
+	if err := ctx.Err(); err != nil {
+		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
+	}
+	// The caller leaving must not cut short a write that has begun: nobody
+	// could then say whether the agent has the prompt.
+	ctx, cancelWrite := context.WithDeadline(context.WithoutCancel(ctx), deadline)
+	defer cancelWrite()
 	untitled := run.Task == "" && run.Title == ""
 	sent := time.Now().UTC()
 	instructions, settle := d.claimInstructions(run.ID, sess)
@@ -263,7 +271,10 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 	if err == nil {
 		d.continued(sess, run.ID)
 	}
-	if errors.Is(err, acphost.ErrClosed) {
+	// A closing session refuses a prompt before any of it is written. One
+	// that closes once it has the prompt may have handed it on, so that
+	// error stays unclassified and the message uncertain.
+	if errors.Is(err, acphost.ErrPromptUnsent) {
 		err = fmt.Errorf("%w: %w", ptyhost.ErrSessionEnded, err)
 	}
 	return receipt.Outcome, err
