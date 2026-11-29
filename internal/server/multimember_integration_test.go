@@ -400,8 +400,10 @@ func TestIntegrationMultiMember(t *testing.T) {
 	// TUI clean exit enters the reusable login shell; prove it remains
 	// usable before explicitly closing the run.
 	camAtt.waitOutput(t, "[aether] harness exited with code 0")
-	if err := boCtrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
-		RunID: collab.ID, Message: "printf 'multimember-login-shell-ready\\n'", IdempotencyKey: "multimember-bo-login",
+	// Cam holds control, so this line is typed at once; Bo's "done" above
+	// already waited out collab.SteeringDelay.
+	if err := camCtrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
+		RunID: collab.ID, Message: "printf 'multimember-login-shell-%s\\n' ready", IdempotencyKey: "multimember-cam-login",
 	}, nil); err != nil {
 		t.Fatalf("run.inject login-shell probe: %v", err)
 	}
@@ -479,7 +481,7 @@ func registerMultiMemberScripts(rt *e2eRuntime) {
 			if !ok {
 				return
 			}
-			if line == "printf 'multimember-login-shell-ready\\n'" {
+			if line == "printf 'multimember-login-shell-%s\\n' ready" {
 				c.output("multimember-login-shell-ready\r\n")
 			}
 		}

@@ -200,6 +200,24 @@ async function readRun(store: RootStore, client: Api, runID: string, signal: Abo
   return !signal?.aborted
 }
 
+/**
+ * Reads a held session's Always allow state again where no event carries it: the session's record has it only while it runs,
+ * and only while the member who chose it may steer. A failed read is retried like any other.
+ */
+async function readAutoAllow(store: RootStore, client: Api, runID: string, signal: AbortSignal | undefined): Promise<boolean> {
+  if (!store.getState().info?.features?.includes('auto-allow') || !store.getState().runs[runID]) return true
+  try {
+    const fresh = await client.runGet(runID)
+    const current = store.getState().runs[runID]
+    if (current && !signal?.aborted) store.getState().upsertRun({ ...current, auto_allow: fresh.auto_allow, auto_allow_off: fresh.auto_allow_off })
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return true
+    noteUnreachable(store, client, err, signal)
+    return false
+  }
+  return !signal?.aborted
+}
+
 /** False means the fetch failed or its owner was disposed. */
 export async function hydrate(
   store: RootStore,
@@ -536,7 +554,12 @@ export async function applyEvent(
     case 'run.status': {
       const p = ev.payload as RunStatusPayload
       if (!(await readRun(store, client, ev.run_id, signal, { gone: true }))) return false
+      const was = store.getState().runs[ev.run_id]?.status
       store.getState().applyRunStatus(ev.run_id, p, ev.time)
+      // A session's record carries its Always allow state only while it runs, and this event does not:
+      // read it again when the session starts or stops running, or the page would say "Asks you" while requests are answered.
+      const live = (status?: string) => status === 'running' || status === 'needs-attention'
+      if (live(was) !== live(p.to) && !(await readAutoAllow(store, client, ev.run_id, signal))) return false
       break
     }
     case 'run.retention': {
@@ -595,6 +618,8 @@ export async function applyEvent(
       const p = ev.payload as RunProtectedPayload
       if (!(await readRun(store, client, ev.run_id, signal))) return false
       store.getState().applyRunProtected(ev.run_id, p.protected)
+      // Protecting a session takes the right to steer from the teammate whose Always allow choice covered it, and unprotecting gives it back.
+      if (!(await readAutoAllow(store, client, ev.run_id, signal))) return false
       break
     }
     case 'run.mode':
@@ -689,8 +714,28 @@ export async function applyEvent(
       if (paused !== null && ev.run_id) store.getState().setPaused(ev.run_id, paused)
       // A handoff publishes no run.status event, so the new owner arrives
       // with nothing else to carry it: re-read the run.
-      const kind = (ev.payload as { kind?: string } | null)?.kind
+      const { kind, message } = (ev.payload as { kind?: string; message?: string } | null) ?? {}
+      // Nor does an Always allow change: its note is the only signal. An automatic answer's note changes nothing on the run.
+      // The sessions under it follow either change and get no entry of their own.
       if (kind === 'handoff' && ev.run_id && !(await readRun(store, client, ev.run_id, signal, { held: true }))) return false
+      const automatic = kind === 'note' && !!message?.startsWith('allowed automatically')
+      // An automatic answer on a session this page shows as asking means the page is behind: the right to steer of whoever
+      // chose it came back, which no event says.
+      if (automatic && ev.run_id && store.getState().runs[ev.run_id] && !store.getState().runs[ev.run_id].auto_allow
+        && !(await readAutoAllow(store, client, ev.run_id, signal))) return false
+      const changed = kind === 'handoff' || (kind === 'note' && !!message?.includes('Always allow') && !automatic)
+      if (changed && ev.run_id && store.getState().runs[ev.run_id]) {
+        const all = Object.values(store.getState().runs)
+        const ids = [ev.run_id]
+        // Every level under it: the ids list grows as it is walked.
+        for (const id of ids) ids.push(...all.filter((r) => r.parent_run_id === id && !ids.includes(r.id)).map((r) => r.id))
+        // A finished session's record never carries the state: only the running ones are read again.
+        const running = new Set(all.filter((r) => r.status === 'running' || r.status === 'needs-attention').map((r) => r.id))
+        // The handoff's own session was read above.
+        for (const id of ids.filter((id) => (id === ev.run_id ? kind !== 'handoff' : running.has(id)))) {
+          if (!(await readRun(store, client, id, signal, { gone: true, held: true }))) return false
+        }
+      }
       break
     }
     case 'workspace.room_message': {
