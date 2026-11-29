@@ -709,7 +709,7 @@ checks the feature before it sends either.
 | `run.input.respond` or `run.input.answer` with `"always":"session"` | Answers the request, then turns auto-allow on for the session and the sessions under it |
 | The same with `"always":"member"` | Answers, then turns the caller's own setting on: every session they launched and own, and every one they launch later |
 | `run.auto_allow.set` `{"run_id":"...","state":"on"\|"off"\|"inherit","was":"on"\|"off"\|"inherit"}`; Steer | Sets the session's own choice, or with `inherit`, which only the session's owner may send, removes it so the session follows its parent or its owner's setting. Returns `{"run": Run}` |
-| `member.permission_prompts.set` `{"state":"ask"\|"allow","was":"ask"\|"allow","client":"dashboard"}`; Launch | Sets the caller's own setting. Turning it on removes the `off` the caller set on their running sessions, each of which gets a note; an `off` on a session that is not running stays. Returns `{"state","set_at","sessions"}`; `sessions` counts the caller's running Enhanced sessions turning it on covers |
+| `member.permission_prompts.set` `{"state":"ask"\|"allow","was":"ask"\|"allow","client":"dashboard"}`; Launch | Sets the caller's own setting. Turning it on removes the `off` the caller set on their running sessions, each of which gets a note; an `off` on a session that is not running stays, and so does one that ended a choice of theirs when they could no longer steer the session. Returns `{"state","set_at","sessions"}`; `sessions` counts the caller's running Enhanced sessions turning it on covers |
 | `run.launch` with `"permission_prompts":"allow"\|"ask"` | Records the choice on the new session. Omitted, the session follows the launcher's setting |
 
 - `always` goes only with the `allow_once` option of a pending agent
@@ -753,18 +753,29 @@ session removes an `on` choice, so a reopened one asks unless a parent's
 choice or its owner's setting covers it; an `off` stays. The request is answered only while the member who made the choice may
 still steer the session and nobody else holds its control; otherwise it waits
 as before, and so does one decided while its choice or that right changed.
+Another member holding control only makes requests wait. A member who may no
+longer steer the session (a lower role, a revoked grant, a new workspace
+owner, `steer_others`, protection, removal or a merge) loses the choice
+there for good: at the next request, at the next read of the session, and
+before the call that took the right returns, the server sets the session's
+own `off` and notes "Always allow was turned off: <member> may no longer
+steer this session" on its timeline. The right coming back does not turn it
+on again; only `run.auto_allow.set` with `was: "off"` or an answer with
+`always`, from someone who may answer the session's requests, does.
 After a server restart reattaches a session, its agent sends again what it
 has no answer to: a request waits when its id is one the session's history
 holds from its last turn, or from any earlier request a person answered or
 was shown. Approving a plan or another change of mode always waits.
 
-A session snapshot carries `auto_allow` while a choice covers it, with
-`suspended: true` while the member who made it may not steer the session
-(requests then wait, and are answered again once that member may):
+A session snapshot carries `auto_allow` while a choice covers it and its
+member may still steer the session:
 `{from, set_by, set_at, source, client}`, with `from` `session`, `parent` or
 `member`, `source` `card`, `launch` or `settings`, and `client` `dashboard`,
 `cli` or `connector`. `auto_allow_off` is `session` or `parent` while that
-session's own `off` keeps this one asking. `launched_by` is the member who
+session's own `off` keeps this one asking. `auto_allow_lost_by` is the
+member whose choice ended because they may no longer steer the session,
+while that `off` is the session's own; a new choice or `inherit` removes
+it. `launched_by` is the member who
 launched it, empty on a
 session from before launchers were recorded, which no member setting covers.
 `launch.defaults.get` returns the caller's setting as `permission_prompts`.
