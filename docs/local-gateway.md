@@ -1277,11 +1277,30 @@ or `unsupported_image`; each change publishes `workspace.room_message`
 A message the server could not hand to the agent at all is `not_sent` with
 `failure.message` the real error and `failure.code`: `session_unavailable`
 (no running agent, or a mode switch in flight), `prompt_not_sent` (such as a
-sleeping session that failed to wake, or a Standard session with a request its
-agent reported still in `pending_inputs`), `unsupported_image`,
+sleeping session that failed to wake, a Standard session with a request its
+agent reported still in `pending_inputs`, or a caller that left or whose
+deadline passed before the write began), `unsupported_image`,
 `session_protected`, `steer_denied` or `access_revoked` (the sender lost
 **Steer** or membership before delivery), or `control_changed` (the session's
 control lease changed before delivery).
+A message is `uncertain` when the write to the agent began and the server
+cannot say that the agent has it: an Enhanced agent that did not answer a
+message added to its running turn within the server's limit (15 seconds from
+the start of the delivery, which include reading attachments), or whose
+connection closed while the server waited for it; a terminal write that
+failed part-way; or a server that stopped after it claimed the message.
+Nothing settles an `uncertain` message later, so a failure the server sees
+before the write does not leave one: it is stored `not_sent` with the error.
+A sleeping session that cannot be woken fails a `run.inject` that delivers
+at once, with the error and no stored message; a message delivered after
+its delay is stored `not_sent` for it, as above.
+`sent` is the server's handover: for an Enhanced agent that says nothing for
+1.5 seconds after a prompt that starts a turn it is recorded without the
+agent's word. A message the agent held behind its turn, or that waited for
+the agent to start, and whose agent then disconnected is `not_sent` with
+`agent_disconnected`, although the agent may have had it. A caller that leaves once the write
+to an Enhanced agent has begun does not cut it short; the write ends on the
+server's own limit.
 
 `run.inject` also accepts `attachments`, an ordered array of at most eight
 references returned by `terminal.image` or `terminal.file`. Text may be empty
@@ -1330,8 +1349,9 @@ These serve a client with no dashboard and no stream, such as the
 An `AttentionItem` is `{kind, run_id, workspace_id, title,
 harness, reason, since}` plus what answering it needs. A
 [stalled](failure-handling.md#stalled) session's item is a `needs-input` one
-that also carries `stalled`, the rule's name (`owed-wake`); its reason starts
-`Stalled: ` and its `since` is when the rule began to hold. `kind` is one of
+that also carries `stalled`, the rule's name (`owed-wake` or
+`ready-not-queued`); its reason starts `Stalled: ` and its `since` is when
+the rule began to hold. `kind` is one of
 `permission`, `question`, `queued-message`, `room-question`,
 `disconnected`,
 `blocked`, `needs-input`, `ready` or `failed`. `ready` is a finished session

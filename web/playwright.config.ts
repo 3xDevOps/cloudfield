@@ -6,16 +6,13 @@ import { defineConfig, devices } from '@playwright/test'
 // `aether` fixture in e2e/fixtures.ts owns every process.
 //
 // One worker. The suite runs real containers against one Docker daemon, and
-// a serial run is what makes a CI failure reproducible locally. fullyParallel
-// only lets --shard split a file between shards; one worker still runs every
-// test in turn.
+// a serial run is what makes a CI failure reproducible locally.
 
 /** The specs the mobile project owns, and the desktop project skips. */
 const mobileSpecs = '**/*.mobile.spec.ts'
 
 export default defineConfig({
   testDir: './e2e',
-  fullyParallel: true,
   workers: 1,
   forbidOnly: !!process.env.CI,
   // One retry in CI only, so one unlucky test does not fail a merge queue
