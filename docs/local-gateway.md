@@ -780,8 +780,9 @@ member may still steer the session:
 `cli` or `connector`. `auto_allow_off` is `session` or `parent` while that
 session's own `off` keeps this one asking. `auto_allow_lost_by` is the
 member whose choice ended because they may no longer steer the session,
-while that `off` is the session's own; a new choice or `inherit` removes
-it. `launched_by` is the member who
+while that `off` is the session's own. Only turning the session on removes
+it: an `off` sent on it changes nothing, and `inherit` is `-32002`.
+`launched_by` is the member who
 launched it, empty on a
 session from before launchers were recorded, which no member setting covers.
 `launch.defaults.get` returns the caller's setting as `permission_prompts`.

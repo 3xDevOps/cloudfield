@@ -277,6 +277,11 @@ func (s *Server) runAutoAllowSet(ctx context.Context, member domain.MemberID, ra
 			if cerr := unchanged(); cerr != nil {
 				return cerr
 			}
+			// The off that ended a lost choice stays as it is: only a turn-on
+			// replaces it.
+			if lostBy, lerr := s.lostChoice(ctx, run); lerr != nil || lostBy != "" {
+				return lerr
+			}
 			return s.setRunAutoAllow(ctx, member, run, false, domain.AutoAllowSourceSettings, client)
 		}
 		if s.cfg.Control == nil {
@@ -305,6 +310,12 @@ func (s *Server) runAutoAllowSet(ctx context.Context, member domain.MemberID, ra
 			}
 			if cerr := unchanged(); cerr != nil {
 				return cerr
+			}
+			if lostBy, lerr := s.lostChoice(ctx, run); lerr != nil {
+				return lerr
+			} else if lostBy != "" {
+				return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
+					"%s: session %s asks because %s may no longer steer it; turn Always allow on for it, or leave it asking", protocol.MethodRunAutoAllowSet, run, lostBy)}
 			}
 			if cerr := s.cfg.Store.ClearRunAutoAllow(ctx, run); cerr != nil {
 				if errors.Is(cerr, store.ErrNotFound) {
@@ -381,6 +392,16 @@ func (s *Server) permissionPrompts(ctx context.Context, member domain.MemberID) 
 	}
 	out.Sessions, err = s.cfg.Store.MemberAutoAllowReach(ctx, member)
 	return out, err
+}
+
+// lostChoice is the member whose choice run's own off ended because they
+// may no longer steer it, empty when run has no such off.
+func (s *Server) lostChoice(ctx context.Context, run domain.RunID) (domain.MemberID, error) {
+	a, err := s.cfg.Store.RunAutoAllow(ctx, run)
+	if err != nil || a.From != domain.AutoAllowSession || a.Source != domain.AutoAllowSourceSteerLost {
+		return "", err
+	}
+	return a.SetBy, nil
 }
 
 // endLostAutoAllow is scheduler.EndLostAutoAllow. Each change that can

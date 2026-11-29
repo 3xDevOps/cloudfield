@@ -870,3 +870,53 @@ func TestTurningAParentOnKeepsAChildsEndedChoice(t *testing.T) {
 		t.Fatalf("the child after Bob turned its parent on again and it was unprotected, before any read: %+v", a)
 	}
 }
+
+// Only a turn-on of the session removes the off that ended a lost choice:
+// an off sent on it changes nothing, inherit is refused, and so the owner
+// turning their own setting on later does not cover it.
+func TestOnlyATurnOnRemovesAnEndedChoice(t *testing.T) {
+	e := newSteerEnv(t)
+	ctx := t.Context()
+	bob := e.bob.ID
+	_, alice := addMember(t, e.testEnv, "Alice", domain.RoleCollaborator, false)
+	for _, ws := range []domain.WorkspaceID{e.ws.ID, e.lib.ID} {
+		if err := e.db.GrantWorkspace(ctx, ws, alice.ID, e.member.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call := func(by domain.MemberID, method string, params any) *protocol.Error {
+		t.Helper()
+		_, perr := callJSON(t, e.testEnv, by, method, params)
+		return perr
+	}
+	must := func(perr *protocol.Error) {
+		t.Helper()
+		if perr != nil {
+			t.Fatal(perr)
+		}
+	}
+	session := func() domain.RunID {
+		r := &domain.Run{WorkspaceID: e.ws.ID, MemberID: alice.ID, HomeMemberID: alice.ID, Task: "t", Harness: "codex",
+			Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+		if err := e.db.CreateRun(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		must(call(bob, protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{RunID: string(r.ID), State: protocol.AutoAllowOn, Was: protocol.AutoAllowInherit}))
+		must(call(alice.ID, protocol.MethodRunProtect, protocol.RunProtectParams{RunID: string(r.ID), Protected: true}))
+		must(call(alice.ID, protocol.MethodRunProtect, protocol.RunProtectParams{RunID: string(r.ID)}))
+		return r.ID
+	}
+	offed, inherited := session(), session()
+	must(call(alice.ID, protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{RunID: string(offed), State: protocol.AutoAllowOff, Was: protocol.AutoAllowOff}))
+	perr := call(alice.ID, protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{RunID: string(inherited), State: protocol.AutoAllowInherit, Was: protocol.AutoAllowOff})
+	if perr == nil || perr.Code != protocol.CodeInvalidState || !strings.Contains(perr.Message, "turn Always allow on for it, or leave it asking") {
+		t.Fatalf("inherit on a session whose choice ended = %v", perr)
+	}
+	must(call(alice.ID, protocol.MethodPermissionPromptsSet, protocol.PermissionPromptsSetParams{
+		State: protocol.PermissionPromptsAllow, Was: protocol.PermissionPromptsAsk, Client: protocol.ClientDashboard}))
+	for _, run := range []domain.RunID{offed, inherited} {
+		if a := autoAllowOf(t, e.testEnv, run); a.On || a.Source != domain.AutoAllowSourceSteerLost || a.SetBy != bob {
+			t.Fatalf("after Alice turned her setting on: %+v", a)
+		}
+	}
+}
