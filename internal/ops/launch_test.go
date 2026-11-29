@@ -243,6 +243,7 @@ func TestConnectorLaunchTemplate(t *testing.T) {
 	}{
 		{map[string]any{"workspace_id": "ws-1", "template": "triage", "account_member_id": "mem-ada", "model": "opus"}, "account_member_id, model cannot be given"},
 		{map[string]any{"workspace_id": "ws-1", "template": "triage", "permission": "root"}, "so permission cannot be given"},
+		{map[string]any{"workspace_id": "ws-1", "template": "triage", "permission_prompts": "ask"}, "so permission_prompts cannot be given"},
 		{map[string]any{"workspace_id": "ws-1", "params": map[string]string{"issue": "42"}, "task": "t", "harness": "claude"}, "pass template too"},
 		{map[string]any{"workspace_id": "ws-1", "template_version": "v1", "task": "t", "harness": "claude"}, "pass template too"},
 		{map[string]any{"workspace_id": "ws-1", "task": "t"}, "harness is required: you have no saved agent"},

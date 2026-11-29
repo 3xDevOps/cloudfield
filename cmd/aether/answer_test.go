@@ -16,6 +16,7 @@ func answerControl(t *testing.T, items []protocol.AttentionItem, respond *fakeRe
 	return fakeControlMethods(t, map[string]*fakeReply{
 		protocol.MethodRunGet:          {result: protocol.RunResult{Run: protocol.Run{ID: "r1", WorkspaceID: "ws1", Status: "needs-attention"}}},
 		protocol.MethodAttentionList:   {result: protocol.AttentionListResult{Items: items}},
+		protocol.MethodServerInfo:      {result: protocol.ServerInfoResult{Features: []string{protocol.FeatureAutoAllow}}},
 		protocol.MethodRunInputRespond: respond,
 		protocol.MethodRunRoomPost:     post,
 	}), post

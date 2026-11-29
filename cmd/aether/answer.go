@@ -260,6 +260,9 @@ func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply s
 			if picked.Kind != "allow_once" {
 				return fmt.Errorf("--always goes with the allow once option; %s is %s", picked.ID, printable(picked.Label))
 			}
+			if err = needAutoAllow(c, "--always"); err != nil {
+				return err
+			}
 			params.Always = protocol.AlwaysSession
 		}
 		var res protocol.RunInputRespondResult

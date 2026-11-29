@@ -41,13 +41,21 @@ func promptsLine(r protocol.Run) string {
 	return ""
 }
 
-func setPermissionPrompts(c *protocol.Client, w io.Writer, runID, state string) error {
+// needAutoAllow refuses flag on a server that would drop it and ask.
+func needAutoAllow(c *protocol.Client, flag string) error {
 	var info protocol.ServerInfoResult
 	if err := c.Call(protocol.MethodServerInfo, struct{}{}, &info); err != nil {
 		return err
 	}
 	if !slices.Contains(info.Features, protocol.FeatureAutoAllow) {
-		return fmt.Errorf("--permission-prompts: server %s has no Always allow and asks every time; update the server with aether server update", info.ServerVersion)
+		return fmt.Errorf("%s: server %s has no Always allow and asks every time; update the server with aether server update", flag, info.ServerVersion)
+	}
+	return nil
+}
+
+func setPermissionPrompts(c *protocol.Client, w io.Writer, runID, state string) error {
+	if err := needAutoAllow(c, "--permission-prompts"); err != nil {
+		return err
 	}
 	r, err := getRun(c, runID)
 	if err != nil {
@@ -55,7 +63,7 @@ func setPermissionPrompts(c *protocol.Client, w io.Writer, runID, state string) 
 	}
 	var res protocol.RunResult
 	if err = c.Call(protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{RunID: r.ID, State: state, Was: ownPrompts(r)}, &res); err != nil {
-		return controlHeld(r.ID, err)
+		return err
 	}
 	line := promptsLine(res.Run)
 	if line == "" {

@@ -29,6 +29,11 @@ func runSet(args []string) error {
 		return errors.New("--permission-prompts must be allow, ask or follow\n" + runSetUsage)
 	}
 	return withControl(func(c *protocol.Client) error {
+		if state != "" {
+			if err := needAutoAllow(c, "--permission-prompts"); err != nil {
+				return err
+			}
+		}
 		if *model != "" || *effort != "" {
 			if err := setSessionOptions(c, os.Stdout, runID, *model, *effort); err != nil {
 				return err

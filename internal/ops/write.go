@@ -3,6 +3,8 @@ package ops
 import (
 	"cmp"
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -131,7 +133,7 @@ var writeOps = []Op{
 var controlOps = []Op{
 	opOf("aether_decide_approval", "Decide approval", ScopeControl, true, nextAttention,
 		"Use this when the user allows or denies a permission item from aether_needs_attention; an allowed action cannot be taken back. always only when the user asks for it in those words.", decideApproval).
-		enum("decision", "allow", "deny").hints(true, true).hide(Assistant, "always").
+		enum("decision", "allow", "deny").hints(true, true).hide(Assistant, "always", "digest").
 		offer(TierConfirmed).calling(protocol.MethodAttentionList, protocol.MethodServerInfo, protocol.MethodRunInputRespond),
 	opOf("aether_stop_session", "Stop or close session", ScopeControl, true, nextRuns,
 		"Use this when the user wants a session stopped now, or with outcome closed as merged or abandoned."+closeRule, stopRun).
@@ -314,6 +316,11 @@ func waitingForRoom(tool, key string, w *protocol.LaunchWaiting) (string, any, e
 // permission tier and Linear issue. An omitted mode or
 // model matches any; an omitted account is self, the member's own.
 func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self string, now time.Time) (protocol.Run, bool, error) {
+	// A session's record does not say what its launch chose, so a launch
+	// that chooses is never taken for an earlier one.
+	if in.Prompts != "" {
+		return protocol.Run{}, false, nil
+	}
 	params := struct {
 		protocol.RunListParams
 		Mine bool `json:"mine"`
@@ -827,7 +834,7 @@ func decidable(in decideInput, l links, shown ...string) error {
 		}
 		if in.Digest == "" {
 			return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-				"session %s's request is longer than aether_needs_attention shows; read all of it to the user with aether_read_request, then decide with the digest its last part gives", in.RunID)}
+				"session %s's request is longer than aether_needs_attention shows; read all of it to the user with aether_read_request, then decide with the digest its last part gives, or decide it in the Cloudfield dashboard%s", in.RunID, at(l.run(in.RunID)))}
 		}
 		if in.Digest != requestDigest(in.RunID, in.AnswerID, []rune(shown[0]), len([]rune(shown[0]))) {
 			return invalid("digest is not the one aether_read_request gave with the last part of this request; the request may have changed, so read it again")
@@ -844,13 +851,26 @@ func decidable(in decideInput, l links, shown ...string) error {
 // returns at a time.
 const requestPart = 4000
 
+// requestKey keys requestDigest for this process: a digest proves the
+// server gave out the text, which knowing the text alone must not. A
+// restart makes a reader start over.
+var requestKey = func() []byte {
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		panic(fmt.Errorf("ops: request digest key: %w", err))
+	}
+	return key
+}()
+
 // requestDigest identifies the first n runes of one pending request's text
 // as read so far: the next part is given only for the digest of the parts
 // before it, so the last part's digest shows every part was fetched, and it
-// fits no other request and no changed text.
+// fits no other request and no changed text. n leads it, so a reader's
+// place is found without hashing every part again.
 func requestDigest(runID, answerID string, text []rune, n int) string {
-	sum := sha256.Sum256([]byte(runID + "\x00" + answerID + "\x00" + strconv.Itoa(n) + "\x00" + string(text[:n])))
-	return hex.EncodeToString(sum[:16])
+	mac := hmac.New(sha256.New, requestKey)
+	mac.Write([]byte(runID + "\x00" + answerID + "\x00" + strconv.Itoa(n) + "\x00" + string(text[:n])))
+	return strconv.Itoa(n) + "-" + hex.EncodeToString(mac.Sum(nil)[:16])
 }
 
 type readRequestInput struct {
@@ -871,9 +891,9 @@ func readRequest(ctx context.Context, c calls, in readRequestInput) (string, any
 	text := []rune(it.Request.Title)
 	from := 0
 	if in.After != "" {
-		for from = requestPart; from < len(text) && requestDigest(in.RunID, in.AnswerID, text, from) != in.After; from += requestPart {
-		}
-		if from >= len(text) {
+		n, _, _ := strings.Cut(in.After, "-")
+		from, err = strconv.Atoi(n)
+		if err != nil || from <= 0 || from >= len(text) || from%requestPart != 0 || in.After != requestDigest(in.RunID, in.AnswerID, text, from) {
 			return "", nil, invalid("after is not the digest of an earlier part of this request; start again without it")
 		}
 	}
