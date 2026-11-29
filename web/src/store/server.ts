@@ -130,8 +130,10 @@ function progressAfterStatus(
     return { serverUpdateProgress: next, serverUpdateProgressAt: Date.now() }
   }
   if (!progress) return { serverUpdateProgress: null, serverUpdateProgressAt: at }
-  // A status is written only when it was read after the last frame, so it outranks a cancel's answer.
-  if (progress.phase === 'cancelled') return { serverUpdateProgress: null, serverUpdateProgressAt: 0 }
+  // A status is written only when it was read after the last frame, so it
+  // outranks a cancel's answer, and a frame about another release than the pending one.
+  const otherPending = progress.phase === 'scheduled' && status.pending && status.pending.version !== progress.version
+  if (progress.phase === 'cancelled' || otherPending) return { serverUpdateProgress: null, serverUpdateProgressAt: 0 }
   const scheduledStill = progress.phase === 'scheduled' && status.pending !== undefined
   if (status.phase) {
     return scheduledStill

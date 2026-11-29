@@ -86,15 +86,16 @@ type Store = {
 }
 
 // Only the newest read of each kind writes, so a click supersedes reads in
-// flight; `pending` counts because reads overlap.
-type Reads = WeakMap<Store, { issued: number; pending: number }>
+// flight; `pending` counts because reads overlap, and `settled` is the
+// newest read that answered.
+type Reads = WeakMap<Store, { issued: number; pending: number; settled: number }>
 const clientReads: Reads = new WeakMap()
 const statusReads: Reads = new WeakMap()
 
 function counter(reads: Reads, store: Store) {
   let c = reads.get(store)
   if (!c) {
-    c = { issued: 0, pending: 0 }
+    c = { issued: 0, pending: 0, settled: 0 }
     reads.set(store, c)
   }
   return c
@@ -104,8 +105,10 @@ export function clientCheckPending(store: Store): boolean {
   return counter(clientReads, store).pending > 0
 }
 
+/** The newest status read is out: its answer will be written, so a later frame makes it ask again. */
 export function serverStatusPending(store: Store): boolean {
-  return counter(statusReads, store).pending > 0
+  const c = counter(statusReads, store)
+  return c.settled < c.issued
 }
 
 /** update.check; `refresh` skips the gateway's cached answer. */
@@ -164,6 +167,7 @@ export async function readServerStatus(store: Store, client: Api, refresh = fals
     if (id === c.issued) store.getState().setServerUpdateFailed(message(err))
   } finally {
     c.pending -= 1
+    c.settled = Math.max(c.settled, id)
     if (id === c.issued && store.getState().serverChecking) store.setState({ serverChecking: false })
   }
 }
@@ -323,16 +327,18 @@ export function serverTarget(s: RootState, now: number): UpdateTarget {
   // The server compares with selfupdate.Behind itself; its answer stands.
   const isBehind = status ? status.update_available : (s.update?.server_behind ?? false)
   switch (progress?.phase) {
-    case 'scheduled':
+    case 'scheduled': {
+      // The status's pending record is the newer word on who scheduled it and under which setting.
+      const pending = status?.pending?.version === target ? status.pending : undefined
       return {
         state: 'scheduled',
         latest: target,
-        by: progress.actor_id ?? '',
-        byServer: progress.actor_id === serverActor,
-        // The setting can change while an update waits; the status says which one it applies under now.
-        rule: status?.pending?.version === target ? status.pending.rule : progress.rule,
+        by: pending ? pending.requested_by : (progress.actor_id ?? ''),
+        byServer: pending ? pending.by_server : progress.actor_id === serverActor,
+        rule: pending ? pending.rule : progress.rule,
         detail: progress.detail,
       }
+    }
     case 'preflight':
     case 'applying':
     case 'restarting':

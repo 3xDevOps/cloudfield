@@ -7,6 +7,7 @@ import {
   checkForUpdates,
   clientTarget,
   readServerStatus,
+  serverStatusPending,
   SERVER_UPDATE_TIMEOUT_MS,
   serverTarget,
   serverTooOld,
@@ -227,6 +228,26 @@ describe('serverTarget', () => {
     expect(serverTarget(s.getState(), Date.now())).toMatchObject({ state: 'scheduled', by: 'mem_1' })
   })
 
+  it('drops a take-back frame for another release than the pending one, and names the pending one', () => {
+    const s = store()
+    s.getState().applyServerUpdate({ phase: 'scheduled', version: 'v1.3.0', actor_id: 'server', rule: 'available', detail: 'a session was starting' })
+    s.getState().setServerUpdate(
+      serverUpdateStatus({ update_available: true, latest_version: 'v1.4.0', pending: { version: 'v1.4.0', requested_by: 'mem_1', requested_at: '2026-08-14T10:10:00Z' } }),
+    )
+    const target = serverTarget(s.getState(), Date.now())
+    expect(target).toMatchObject({ state: 'scheduled', latest: 'v1.4.0', by: 'mem_1' })
+    expect(target).not.toHaveProperty('detail', 'a session was starting')
+  })
+
+  it('names who scheduled a waiting update from the status, keeping the frame only for its reason', () => {
+    const s = store()
+    s.getState().applyServerUpdate({ phase: 'scheduled', version: 'v1.3.0', actor_id: 'server', rule: 'available', detail: 'a session was starting' })
+    s.getState().setServerUpdate(
+      serverUpdateStatus({ update_available: true, pending: { version: 'v1.3.0', requested_by: 'mem_1', requested_at: '2026-08-14T10:10:00Z' } }),
+    )
+    expect(serverTarget(s.getState(), Date.now())).toMatchObject({ state: 'scheduled', by: 'mem_1', byServer: undefined, rule: undefined, detail: 'a session was starting' })
+  })
+
   it('takes the rule a waiting update applies under from the status, not an older frame', () => {
     const s = store()
     s.getState().applyServerUpdate({ phase: 'scheduled', version: 'v1.3.0', actor_id: 'server', rule: 'idle' })
@@ -416,6 +437,19 @@ describe('readServerStatus', () => {
     await older
     expect(s.getState().serverUpdate?.phase).toBe('applied')
     expect(s.getState().serverChecking).toBe(false)
+  })
+
+  it('counts only the newest read as out, so a frame behind a superseded read still gets one', async () => {
+    const s = store()
+    const client = fakeApi({
+      serverUpdateStatus: vi
+        .fn()
+        .mockImplementationOnce(() => new Promise(() => {}))
+        .mockResolvedValue(serverUpdateStatus({ update_available: true })),
+    })
+    void readServerStatus(s, client)
+    await readServerStatus(s, client)
+    expect(serverStatusPending(s)).toBe(false)
   })
 
   it('asks again when a frame lands while it is out, so an older answer cannot undo the frame', async () => {
