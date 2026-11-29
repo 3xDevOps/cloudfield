@@ -596,6 +596,45 @@ func TestATurnOnWhoseNoteFailedStillJudgesWhatItCovers(t *testing.T) {
 	}
 }
 
+// unreadableRun is a store that cannot read one session.
+type unreadableRun struct {
+	store.Store
+	run domain.RunID
+}
+
+func (u unreadableRun) GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error) {
+	if id == u.run {
+		return nil, errors.New("disk I/O error at page 7")
+	}
+	return u.Store.GetRun(ctx, id)
+}
+
+// The sweep after a change runs over every workspace. When it fails on a
+// session in one the caller may not see, the caller is told their change
+// was made and the sweep failed, with neither that session nor the store's
+// words.
+func TestASweepErrorNamesNothingTheCallerMayNotSee(t *testing.T) {
+	e := newSteerEnv(t)
+	ctx := t.Context()
+	_, cy := addMember(t, e.testEnv, "Cy", domain.RoleAdmin, false)
+	cyws := &domain.Workspace{Name: "cy", BaseBranch: "main", OwnerID: cy.ID}
+	if err := e.db.CreateWorkspace(ctx, cyws); err != nil {
+		t.Fatal(err)
+	}
+	run := e.session(t, e.ws.ID, "")
+	e.choose(t, run, e.bob.ID)
+	e.srv.cfg.Store = unreadableRun{Store: e.srv.cfg.Store, run: run}
+	_, perr := callJSON(t, e.testEnv, cy.ID, protocol.MethodWorkspaceSettings, protocol.WorkspaceSettingsParams{
+		WorkspaceID: string(cyws.ID), SteerOthers: domain.SteerOthersAdminsOnly})
+	if perr == nil || !strings.Contains(perr.Message, "steer_others is changed, but") || !strings.Contains(perr.Message, "server log") ||
+		strings.Contains(perr.Message, string(run)) || strings.Contains(perr.Message, "page 7") {
+		t.Fatalf("workspace.settings with the sweep failing on a session Cy may not see = %v", perr)
+	}
+	if ws, err := e.db.GetWorkspace(ctx, cyws.ID); err != nil || ws.SteerOthers != domain.SteerOthersAdminsOnly {
+		t.Fatalf("steer_others = %q, %v", ws.SteerOthers, err)
+	}
+}
+
 // Every change through the server that takes the right to steer a session
 // from the member whose choice covers it ends that choice before the call
 // returns. Then the right comes back through the server too, with no read

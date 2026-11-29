@@ -442,9 +442,15 @@ func (s *Server) lostChoice(ctx context.Context, run domain.RunID) (domain.Membe
 
 // endLostAutoAllow is scheduler.EndLostAutoAllow. Each change that can
 // take the right to steer away calls it holding authorizationMu, before it
-// returns, so the right given back finds no choice to bring back.
-func (s *Server) endLostAutoAllow(ctx context.Context) error {
-	return scheduler.EndLostAutoAllow(ctx, s.cfg.Store, s.cfg.Bus)
+// returns, so the right given back finds no choice to bring back. The sweep
+// reaches workspaces the caller may not see, so its error names no session
+// and no store error; the server log has them.
+func (s *Server) endLostAutoAllow(ctx context.Context, method string) error {
+	if err := scheduler.EndLostAutoAllow(ctx, s.cfg.Store, s.cfg.Bus); err != nil {
+		slog.Error("sshd: ending Always allow choices whose member may no longer steer the session", "after", method, "error", err)
+		return errors.New("ending the Always allow choices it took away failed on some sessions, which the server log names; each ends at its next request or read")
+	}
+	return nil
 }
 
 // runAutoAllow is the choice that covers run, for its record: nil while it
