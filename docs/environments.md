@@ -387,6 +387,14 @@ What changes:
   applies inside the guest. Processes start at an open-file limit of 1024
   soft and 524288 hard, and any user may listen on ports below 1024 and use
   `ping` ([vm-guest.md](vm-guest.md#boot)).
+- `/tmp`, nested Docker's images and containers, and what an Isolated
+  session writes to its home share the session's data disk: 32 GiB plus the
+  swap file. It takes server disk only as the session writes, and never more
+  than its size. A write that finds it full fails with
+  `No space left on device` until the session deletes files; for the
+  session's user in `/tmp` that is at about 29 GiB
+  ([vm-guest.md](vm-guest.md#kernel-command-line)). A VM made before the
+  disk had this size keeps its 128 GiB disk.
 - The checkout and each extra repository live on disks of their own, made
   in constant time from a prepared disk per workspace and base commit, and
   git work on them runs inside the VM ([vm-guest.md](vm-guest.md#checkouts)).
@@ -395,7 +403,7 @@ What changes:
   ([vm-guest.md](vm-guest.md#the-file-service)): a file another session
   wrote reads as written from the next open, shows in listings and `stat`
   within a second, and read-only mounts stay read-only.
-- `/tmp` is on the session's data disk. `/aether-cache` is a copy-on-write
+- `/aether-cache` is a copy-on-write
   layer over the member's newest caches, made when the session is created
   and at each start after a stop, so sessions share those caches' blocks and
   each holds only what it wrote. The layer holds at most 32 GiB, and the VM
@@ -406,7 +414,9 @@ What changes:
   or saved. A VM that holds its session's checkout stays up for up to 10
   minutes after a stop, so its caches go back when it powers off, and a
   reopen before then keeps them on the session. The server writes the
-  member's new caches in the background. A stopped VM keeps no cache disk,
+  member's new caches in the background, one copy at a time on the whole
+  server: until that copy is written, the stopped session's layer stays in
+  `<data dir>/vm/images/tmp`. A stopped VM keeps no cache disk,
   so a session that starts again finds the member's newest caches, not
   always its own: they did not go back if the session added nothing to them
   (the VM counts as many free blocks and inodes on them as when it first
@@ -416,8 +426,31 @@ What changes:
   the data filesystem with less free than its reserve (`--min-free-disk`)
   plus 4 GiB, the level below which the server starts deleting stopped
   sessions' state: the member's newest caches stay as they were, and the
-  server log gives the sizes. The session's tools then download and build
-  again. A sleeping session's VM keeps its cache disk and promotes nothing
+  server log gives the sizes. Nor did they while the server was writing
+  another session's, of any member: nothing waits for that write, so
+  sessions that stop together never copy at once and only the one being
+  copied keeps its layer. The server log says
+  `vmimage: promote cache: skipped: another cache is being copied, and the store copies one at a time`.
+  The server also keeps at most three copies of a member's caches, each at
+  most 20 GiB: the newest, and two older that VMs started before the newest
+  still read, so sessions left open cannot each hold a copy. Nor did a
+  session's caches go back while other VMs read through all three, which the
+  server log reports as
+  `vmimage: promote cache: skipped: disks still read through 3 caches of the pool, which holds at most 3`.
+  The session's tools then download and build
+  again. A copy that is no longer the newest gets no new sessions, so it is
+  free once the VMs that started from it have stopped. A session that stays
+  open for days and launches subsessions that overlap holds one older copy,
+  and the newest still moves each time the subsessions on the copy before
+  it have stopped. The newest copy stays as it is while VMs hold both older
+  copies and another VM is on the newest, or starts from it before the
+  stopping session's copy is written: two sessions that started from
+  different copies and both stay open, or one such session and a subsession
+  that sleeps on the copy before the newest. Each new session then builds
+  again what the newest copy lacks, until one of the older copies is free.
+  A member with more than three copies from an older server keeps them
+  until the VMs that read them stop.
+  A sleeping session's VM keeps its cache disk and promotes nothing
   until it is stopped: when the session is closed, or when its saved memory
   is deleted because disk space was low
   ([failure-handling.md](failure-handling.md#recover-from-disk-pressure)).

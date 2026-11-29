@@ -256,6 +256,9 @@ func TestCachePoolKeepsTheCacheALaterStopDidNotStartFrom(t *testing.T) {
 		t.Helper()
 		snapshot, stopErr := s.SnapshotCache(disk)
 		if stopErr == nil {
+			stopErr = DropCacheDisk(disk.Path)
+		}
+		if stopErr == nil {
 			stopErr = s.PromoteCache("pool1", snapshot)
 		}
 		if stopErr != nil {
@@ -267,6 +270,10 @@ func TestCachePoolKeepsTheCacheALaterStopDidNotStartFrom(t *testing.T) {
 		t.Fatal(err)
 	}
 	stop(first)
+	seed, err := s.readNewest(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
 	writer, err := s.NewCacheDisk(t.Context(), "pool1", filepath.Join(dir, "writer.img"))
 	if err != nil {
 		t.Fatal(err)
@@ -281,7 +288,7 @@ func TestCachePoolKeepsTheCacheALaterStopDidNotStartFrom(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sameFile(warm.Path, writer.Backing) {
+	if warm.Path == seed.Path {
 		t.Fatal("the session that wrote did not become the pool's newest cache")
 	}
 	stop(idle)
