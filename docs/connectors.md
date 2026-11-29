@@ -551,7 +551,7 @@ is handed over and queued for the agent; the server has not recorded the
 agent taking it. `message.write` is `done`,
 `pending` for a queued message, `failed` for one stored and not delivered, or
 `unknown`. The record of an `uncertain` message cannot say whether it was
-delivered, and a prompt with its text in the session's history does not
+delivered, unless it has `agent_delivery: "delivered"`, and a prompt with its text in the session's history does not
 either, since the server records a prompt before the agent accepts it: the
 answer says so, and that sending it again could deliver it twice. A `not_sent`
 reason can also be one where the agent saw the message, so read it before

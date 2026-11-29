@@ -65,15 +65,15 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 	if len(res.Messages) != 1 || m.ActorID != info.Member.ID || m.IdempotencyKey != key {
 		return "", nil, &protocol.Error{Code: protocol.CodeInternal, Message: "the server answered the lookup with a message that is not the one asked for"}
 	}
+	if m.Via == domain.ViaAgentMail || m.Kind == protocol.RoomMessageSystem {
+		// The server files its wake notices under the session's owner.
+		out["message"] = map[string]any{"state": keyTaken, "kind": "notice"}
+		return fmt.Sprintf("That idempotency_key belongs to a notice the server wrote in session %s, not to a message you sent its agent. A message needs another key.", r.ID), out, nil
+	}
 	if m.Kind != protocol.RoomMessageSteerRequest {
 		// Keys are one space for all a member posts to a session.
 		out["message"] = map[string]any{"state": keyTaken, "kind": m.Kind}
 		return fmt.Sprintf("That idempotency_key belongs to a %s you posted in session %s, not to a message to its agent. A message needs another key: sent with this one, it returns the %s and delivers nothing.", m.Kind, r.ID, m.Kind), out, nil
-	}
-	if m.Via == domain.ViaAgentMail {
-		// The server files its wake notices under the session's owner.
-		out["message"] = map[string]any{"state": keyTaken, "kind": "notice"}
-		return fmt.Sprintf("That idempotency_key belongs to a notice the server wrote in session %s, not to a message you sent its agent. A message needs another key.", r.ID), out, nil
 	}
 	row := map[string]any{"state": m.State, "write": writeOf(m), "stored_at": m.CreatedAt}
 	if m.DeliverAfter != nil {
@@ -100,7 +100,7 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 	case protocol.RoomMessageQueued:
 		summary += " It is stored and not yet delivered."
 		if m.DeliverAfter != nil {
-			summary += fmt.Sprintf(" The member in control can approve or deny it until %s; after that the server delivers it.", *m.DeliverAfter)
+			summary += fmt.Sprintf(" The member in control can approve or deny it while it is queued; from %s the server delivers it on its own.", *m.DeliverAfter)
 		}
 	case protocol.RoomMessageNotSent:
 		summary += " It is stored as not delivered; the reason is under untrusted.failure. Read it before sending again, which takes a new idempotency_key: some reasons, such as a steer the agent received and the server then stopped, do not mean the agent never saw it."

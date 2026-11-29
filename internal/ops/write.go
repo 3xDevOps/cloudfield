@@ -584,6 +584,9 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 			"message to session %s was not sent (%s; the error is under untrusted.failure); %s%s", in.RunID, code, next, again)}}
 	}
 	out := map[string]any{"run_id": in.RunID, "state": m.State, "outcome": res.Outcome, "url": l.run(in.RunID), "idempotency_key": params.IdempotencyKey}
+	if m.AgentDelivery != "" {
+		out["agent_delivery"] = m.AgentDelivery
+	}
 	summary := fmt.Sprintf("Message to session %s is %s.", in.RunID, m.State)
 	if m.State == protocol.RoomMessageQueued && m.DeliverAfter != nil {
 		out["deliver_after"], out["write"] = *m.DeliverAfter, writePending
@@ -593,9 +596,11 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 		out["duplicate"] = true
 	}
 	switch {
+	case m.State == protocol.RoomMessageUncertain && m.AgentDelivery == "delivered":
+		summary = fmt.Sprintf("Message to session %s is stored uncertain, and the agent is recorded to have taken it (agent_delivery delivered): do not send it again.", in.RunID)
 	case m.State == protocol.RoomMessageUncertain:
 		out["write"] = writeUnknown
-		summary = fmt.Sprintf("Message to session %s is uncertain: the server could not confirm that the agent received it. aether_get_session with run_id and idempotency_key %s says what is known; do not send it again under a new key before reading that.", in.RunID, params.IdempotencyKey)
+		summary = fmt.Sprintf("Message to session %s is uncertain: the server could not confirm that the agent received it. aether_get_session with run_id and this result's idempotency_key says what is known; do not send it again under a new key before reading that.", in.RunID)
 	case dup:
 		summary = fmt.Sprintf("You sent this message to session %s within the last 60s; returning it (%s) instead of sending it again. Pass a new idempotency_key to send the same text again.", in.RunID, m.State)
 	}

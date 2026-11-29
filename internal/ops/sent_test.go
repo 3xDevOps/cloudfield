@@ -108,7 +108,7 @@ func TestUncertainMessageIsNotDone(t *testing.T) {
 	f.answers[protocol.MethodRunInject] = returns(protocol.RunRoomPostResult{Message: protocol.RoomMessage{State: protocol.RoomMessageUncertain}})
 	cs := connectorSession(t, f, ScopeWrite)
 	text, out := run(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "hi", "idempotency_key": "k-1"})
-	if out["state"] != "uncertain" || out["write"] != writeUnknown || !strings.Contains(text, "aether_get_session with run_id and idempotency_key k-1") {
+	if out["state"] != "uncertain" || out["write"] != writeUnknown || !strings.Contains(text, "aether_get_session with run_id and this result's idempotency_key") {
 		t.Fatalf("an uncertain message = %q %v, want write unknown and the read that says what is known", text, out)
 	}
 }
