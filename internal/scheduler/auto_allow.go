@@ -77,27 +77,8 @@ func (s *Scheduler) autoAllowedFor(ctx context.Context, run domain.RunID, contro
 	if err != nil || !choice.On {
 		return store.AutoAllow{}, err
 	}
-	setter, err := s.cfg.Store.GetMember(ctx, choice.SetBy)
-	if errors.Is(err, store.ErrNotFound) {
-		return store.AutoAllow{}, nil
-	}
-	if err != nil {
-		return store.AutoAllow{}, err
-	}
-	r, err := s.cfg.Store.GetRun(ctx, run)
-	if err != nil {
-		return store.AutoAllow{}, err
-	}
-	ws, err := s.cfg.Store.GetWorkspace(ctx, r.WorkspaceID)
-	if err != nil {
-		return store.AutoAllow{}, err
-	}
-	target := permissions.Target{Workspace: r.WorkspaceID, Owner: r.MemberID, Protected: r.Protected, SteerOthers: ws.SteerOthers}
-	for _, repo := range r.Extras {
-		target.Extra = append(target.Extra, repo.WorkspaceID)
-	}
-	if err := permissions.Check(permissions.Steer, permissions.ActorOf(setter), target); err != nil {
-		if errors.Is(err, permissions.ErrDenied) || errors.Is(err, permissions.ErrNoAccess) {
+	if err := ChooserMaySteer(ctx, s.cfg.Store, choice.SetBy, run); err != nil {
+		if errors.Is(err, store.ErrNotFound) || errors.Is(err, permissions.ErrDenied) || errors.Is(err, permissions.ErrNoAccess) {
 			return store.AutoAllow{}, nil
 		}
 		return store.AutoAllow{}, err
@@ -112,4 +93,27 @@ func (s *Scheduler) autoAllowedFor(ctx context.Context, run domain.RunID, contro
 		return store.AutoAllow{}, nil
 	}
 	return choice, nil
+}
+
+// ChooserMaySteer is nil while member may steer run now. A choice member
+// made answers nothing while it is not, and the session's record shows
+// that choice suspended exactly then: both read this one check.
+func ChooserMaySteer(ctx context.Context, st store.Store, member domain.MemberID, run domain.RunID) error {
+	m, err := st.GetMember(ctx, member)
+	if err != nil {
+		return err
+	}
+	r, err := st.GetRun(ctx, run)
+	if err != nil {
+		return err
+	}
+	ws, err := st.GetWorkspace(ctx, r.WorkspaceID)
+	if err != nil {
+		return err
+	}
+	target := permissions.Target{Workspace: r.WorkspaceID, Owner: r.MemberID, Protected: r.Protected, SteerOthers: ws.SteerOthers}
+	for _, repo := range r.Extras {
+		target.Extra = append(target.Extra, repo.WorkspaceID)
+	}
+	return permissions.Check(permissions.Steer, permissions.ActorOf(m), target)
 }

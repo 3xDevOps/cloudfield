@@ -15,6 +15,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -401,6 +402,6 @@ func (s *Server) runAutoAllow(ctx context.Context, run *domain.Run) (on *protoco
 	// it is still there and answers again the moment they may: it is shown,
 	// marked, so nobody reads "asks" on a session that can stop asking
 	// without another word from anyone.
-	suspended := checkSteer(ctx, s.cfg.Store, a.SetBy, run.ID) != nil
+	suspended := scheduler.ChooserMaySteer(ctx, s.cfg.Store, a.SetBy, run.ID) != nil
 	return &protocol.AutoAllow{From: a.From, SetBy: string(a.SetBy), SetAt: a.SetAt.Format(time.RFC3339), Source: a.Source, Client: a.Client, Suspended: suspended}, ""
 }
