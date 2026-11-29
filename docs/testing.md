@@ -227,6 +227,21 @@ checks Standard and Background sessions:
   completed, or the held launch asked again with its key is not replayed
   as the one failed session it left. A launch the stop catches before its
   session is recorded is not covered.
+- `TestIntegrationUpgradeFromReleaseMidTurn`
+  (`upgrade_release_integration_test.go`) updates a published release to
+  this build mid-turn; the tests above only swap two builds of the same
+  tree. The release starts on a fresh data directory, creates its own
+  database, and makes the test's key, the first to connect, its super
+  admin. With `AETHER_NO_UPDATE_CHECK=1`, or it would install its
+  channel's newest build by itself, it launches an Enhanced session
+  streaming 400 numbered lines; the test stops it with `SIGTERM` and starts
+  this build on the same data directory. It fails if the container ID or
+  start time changes, the session is ever `interrupted` or `failed`, its log
+  holds a notice, or the turn does not end with `end_turn` and every line
+  once. It skips unless `AETHER_UPGRADE_FROM` names the older binary, which
+  must be downloaded first (command below). Run so far only from
+  `v0.9.0-nightly.21`, on the Docker runtime; the session-VM runtime and
+  Sysbox are not covered.
 
 The full matrix builds `aether-server` twice (the second reports `v0.0.0-soak-b`), runs one as a
 child process against real Docker with a temporary data directory, and launches
@@ -277,6 +292,19 @@ sudo env "PATH=$PATH" "HOME=$HOME" AETHER_RESTART_FULL=1 make test-integration \
 ```
 
 Both use `busybox:1.36`, which must be pulled; the full matrix takes about four minutes.
+
+To update from a release, download its server binary, check it and name it:
+
+```sh
+mkdir /tmp/rel && cd /tmp/rel
+gh release download v0.9.0-nightly.21 -R 3xDevOps/cloudfield \
+  -p aether-server-linux-amd64 -p checksums.txt
+sha256sum --ignore-missing -c checksums.txt && chmod +x aether-server-linux-amd64
+cd - && sudo env "PATH=$PATH" "HOME=$HOME" \
+  AETHER_UPGRADE_FROM=/tmp/rel/aether-server-linux-amd64 make test-integration \
+  INTEGRATION_PKGS=./internal/server \
+  INTEGRATION_RUN='^TestIntegrationUpgradeFromReleaseMidTurn$'
+```
 
 ## Real-agent smoke tests
 
