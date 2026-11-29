@@ -474,7 +474,7 @@ export function runCommands(ctx: RunCommandContext): Command[] {
       done: 'Killed',
       confirm: {
         title: 'Kill this session?',
-        body: 'The agent stops immediately. Work already committed to the session branch stays.',
+        body: 'The agent stops immediately and the session ends as abandoned. Its sandbox is removed and the session cannot be reopened; work already committed to the session branch stays. To end it and be able to relaunch it, use Close session, which can keep the sandbox.',
         action: 'Kill session',
         stopsChildren: true,
       },
