@@ -23,6 +23,7 @@ import {
   roomMessage,
   run,
   runHistory,
+  runRecords,
   serverInfo as serverInfoFixture,
   vera,
   workspace,
@@ -1335,6 +1336,15 @@ describe('applyEvent', () => {
       fakeApi(),
     )
     expect(store.getState().runs.run_1.outcome_unseen).toBe(false)
+  })
+
+  it('clears the unopened mark when a session is archived, so a restore does not bring it back', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    store.setState({ runs: runRecords(run({ status: 'interrupted', state: '', finish_unopened: true })) })
+    store.getState().applyRunArchived('run_1', '2026-08-14T10:30:00Z')
+    store.getState().applyRunArchived('run_1', null)
+    expect(store.getState().runs.run_1.finish_unopened).toBe(false)
   })
 
   it('counts run.finish_opened and run.outcome_seen for a session the store does not hold', async () => {
