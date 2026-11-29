@@ -1139,8 +1139,14 @@ that run. The push runs every job when no such run exists, when a lookup
 fails, when the push touches 300 files or more (GitHub's compare limit), or
 when it changes a file a cache key hashes (`ci-classify-areas.sh caches`).
 Caches save only from runs on `main`, because a merge queue run's caches are
-scoped to its own queue branch; the nightly run refreshes them, so between
-nightly runs a session restores compiler caches up to a day old. It also
+scoped to its own queue branch. The Go compiler and test result cache that
+the Linux amd64 jobs restore is refreshed on every merge all the same: the
+queue run's `build-and-test` uploads it as an artifact named for its cache
+key, and the push that reuses the verdict downloads it in `changes`, saves it
+as a cache on `main` and deletes the ones it replaces. A failure there leaves
+the older cache in use and does not fail the push. Every other cache is
+refreshed by the nightly run and by a push that runs every job, so a session
+restores those up to a day old. The nightly run also
 tests `main` against the newest agent CLIs and the latest published release;
 its result gates nothing, so read a red nightly `CI gate` on the `main` tip
 yourself. A merge queue run re-run after its push reused it does not change
