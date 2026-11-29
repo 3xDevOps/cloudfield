@@ -243,9 +243,20 @@ describe('serverTarget', () => {
     const s = store()
     s.getState().applyServerUpdate({ phase: 'scheduled', version: 'v1.3.0', actor_id: 'server', rule: 'available', detail: 'a session was starting' })
     s.getState().setServerUpdate(
-      serverUpdateStatus({ update_available: true, pending: { version: 'v1.3.0', requested_by: 'mem_1', requested_at: '2026-08-14T10:10:00Z' } }),
+      serverUpdateStatus({ update_available: true, pending: { version: 'v1.3.0', requested_by: 'mem_1', requested_at: '2026-08-14T10:10:00Z', rule: 'available' } }),
     )
-    expect(serverTarget(s.getState(), Date.now())).toMatchObject({ state: 'scheduled', by: 'mem_1', byServer: undefined, rule: undefined, detail: 'a session was starting' })
+    expect(serverTarget(s.getState(), Date.now())).toMatchObject({ state: 'scheduled', by: 'mem_1', byServer: undefined, rule: 'available', detail: 'a session was starting' })
+  })
+
+  it('drops a take-back reason once the waiting update applies under another rule', () => {
+    const s = store()
+    s.getState().applyServerUpdate({ phase: 'scheduled', version: 'v1.3.0', actor_id: 'server', rule: 'available', detail: 'a session was starting; the update is tried again in 5m0s' })
+    s.getState().setServerUpdate(
+      serverUpdateStatus({ update_available: true, auto_update: 'idle', pending: { version: 'v1.3.0', requested_by: 'server', requested_at: '2026-08-14T10:06:00Z', by_server: true, rule: 'idle' } }),
+    )
+    const target = serverTarget(s.getState(), Date.now())
+    expect(target).toMatchObject({ state: 'scheduled', rule: 'idle' })
+    expect(target).toHaveProperty('detail', undefined)
   })
 
   it('takes the rule a waiting update applies under from the status, not an older frame', () => {

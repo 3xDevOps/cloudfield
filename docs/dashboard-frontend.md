@@ -8891,7 +8891,7 @@ that runs a newer release than a client refuses that client
       scheduled it and the rule are the status's `pending` record for that
       release, ahead of the frame's, since the setting can change while an
       update waits; a frame's take-back reason is kept only while the
-      pending update is for the same release. Above the server's row, a
+      pending update is for the same release under the same rule. Above the server's row, a
       server that updated itself before the setting existed shows the
       automatic-updates note with the three pills.
     - *not capable*: no buttons. The row shows the server's own reason,

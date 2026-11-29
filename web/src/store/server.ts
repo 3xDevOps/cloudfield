@@ -134,6 +134,10 @@ function progressAfterStatus(
   // outranks a cancel's answer, and a frame about another release than the pending one.
   const otherPending = progress.phase === 'scheduled' && status.pending && status.pending.version !== progress.version
   if (progress.phase === 'cancelled' || otherPending) return { serverUpdateProgress: null, serverUpdateProgressAt: 0 }
+  // A take-back reason belongs to the rule the attempt was taken back under.
+  if (progress.phase === 'scheduled' && progress.detail && status.pending && status.pending.rule !== progress.rule) {
+    progress = { ...progress, detail: undefined }
+  }
   const scheduledStill = progress.phase === 'scheduled' && status.pending !== undefined
   if (status.phase) {
     return scheduledStill
