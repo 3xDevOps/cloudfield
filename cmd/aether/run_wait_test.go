@@ -90,21 +90,19 @@ func TestALostWaitSaysHowToFollowTheLaunch(t *testing.T) {
 // command ends as one interrupted with nothing started.
 func TestInterruptCancelsAWaitingLaunch(t *testing.T) {
 	skipWithoutSelfInterrupt(t)
-	launched := make(chan struct{}, 8)
 	launch := &fakeReply{byParams: func(json.RawMessage) any {
-		launched <- struct{}{}
 		return protocol.RunLaunchResult{Waiting: &protocol.LaunchWaiting{ID: "run-w", Refusal: "no room"}}
 	}}
 	cancelled := &fakeReply{result: protocol.LaunchWaiting{ID: "run-w", State: "cancelled"}}
 	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodRunLaunch: launch, protocol.MethodLaunchWaitingCancel: cancelled})
+	// The wait line is printed once the command knows the launch waits:
+	// only then does an interrupt cancel it.
+	said := make(firstWrite)
 	go func() {
-		<-launched
-		// launchWaiting is in its wait between two asks by now or soon.
-		time.Sleep(50 * time.Millisecond)
+		<-said
 		interruptSelf(t)
 	}()
-	var said strings.Builder
-	_, err := launchWaiting(c, protocol.RunLaunchParams{Task: "wait", Wait: true}, &said, time.Hour, "aether session -- wait")
+	_, err := launchWaiting(c, protocol.RunLaunchParams{Task: "wait", Wait: true}, said, time.Hour, "aether session -- wait")
 	var ended *errWaitEnded
 	if !errors.As(err, &ended) || !strings.Contains(err.Error(), "run-w") || !strings.Contains(err.Error(), "nothing started") {
 		t.Fatalf("an interrupted wait = %v, want the launch cancelled", err)
@@ -167,5 +165,50 @@ func interruptSelf(t *testing.T) {
 	}
 	if err := self.Signal(os.Interrupt); err != nil {
 		t.Error(err)
+	}
+}
+
+// firstWrite is a writer that says when it was first written to.
+type firstWrite chan struct{}
+
+func (w firstWrite) Write(p []byte) (int, error) {
+	select {
+	case <-w:
+	default:
+		close(w)
+	}
+	return len(p), nil
+}
+
+// A cancel the server refuses leaves the launch waiting: the command says
+// so and still names the command that follows it.
+func TestARefusedCancelSaysHowToFollowTheLaunch(t *testing.T) {
+	skipWithoutSelfInterrupt(t)
+	launch := &fakeReply{result: protocol.RunLaunchResult{Waiting: &protocol.LaunchWaiting{ID: "run-w", Refusal: "no room"}}}
+	refused := &fakeReply{err: &protocol.Error{Code: protocol.CodeInternal, Message: "store: database is locked"}}
+	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodRunLaunch: launch, protocol.MethodLaunchWaitingCancel: refused})
+	said := make(firstWrite)
+	go func() {
+		<-said
+		interruptSelf(t)
+	}()
+	_, err := launchWaiting(c, protocol.RunLaunchParams{Task: "wait", Wait: true}, said, time.Hour, "aether session --idempotency-key k -- wait")
+	var status *exitStatusError
+	if exit := launchError(err, protocol.RunLaunchParams{Wait: true}, false); !errors.As(exit, &status) || status.code != 130 ||
+		!strings.Contains(exit.Error(), "database is locked") || !strings.Contains(exit.Error(), "may still be waiting") || !strings.Contains(exit.Error(), "aether session --idempotency-key k -- wait") {
+		t.Fatalf("an interrupt whose cancel was refused = %v, want status 130, the error, and the command that follows the launch", exit)
+	}
+}
+
+// A launch that did not ask to wait is not said to be waiting when it is
+// interrupted.
+func TestAnInterruptedLaunchThatDoesNotWaitIsNotSaidToWait(t *testing.T) {
+	params := protocol.RunLaunchParams{Harness: "claude", WorkspaceID: "ws_1", Task: "now", IdempotencyKey: "k-1"}
+	if exit := launchError(errInterrupted, params, false); strings.Contains(exit.Error(), "waits for room") || !strings.Contains(exit.Error(), "--no-wait --idempotency-key k-1") {
+		t.Fatalf("an interrupted launch that does not wait = %v, want no word of waiting and its own retry", exit)
+	}
+	params.Wait = true
+	if exit := launchError(errInterrupted, params, false); !strings.Contains(exit.Error(), "waits for room") {
+		t.Fatalf("an interrupted launch that may wait = %v, want it to say the launch may be waiting", exit)
 	}
 }

@@ -228,8 +228,17 @@ func (e *errWaitEnded) Unwrap() error {
 func launchWaiting(c *protocol.Client, params protocol.RunLaunchParams, w io.Writer, interval time.Duration, again string) (protocol.RunLaunchResult, error) {
 	interrupt := make(chan os.Signal, 2)
 	signal.Notify(interrupt, os.Interrupt, syscall.SIGTERM)
+	// A closed terminal must cancel the wait too, unless the command was
+	// started to outlive it (nohup): Notify would undo that.
+	if !signal.Ignored(syscall.SIGHUP) {
+		signal.Notify(interrupt, syscall.SIGHUP)
+	}
 	defer signal.Stop(interrupt)
 	waiting, said, started := "", "", ""
+	starting := func() error {
+		// Its session exists: an interrupt leaves it, as it leaves any launch.
+		return &errWaitEnded{code: 130, text: fmt.Sprintf("interrupted; session %s is starting: aether kill %s stops it", started, started)}
+	}
 	// left is how a command that stops watching says where the launch is.
 	left := func(why string, code int) error {
 		return &errWaitEnded{code: code, text: fmt.Sprintf("%s\nthe launch may still be waiting on the server and start later. To follow it, or cancel it with Ctrl-C, run:\n  %s", why, again)}
@@ -245,7 +254,7 @@ func launchWaiting(c *protocol.Client, params protocol.RunLaunchParams, w io.Wri
 		case err := <-done:
 			switch {
 			case err != nil:
-				return &errWaitEnded{code: 130, text: fmt.Sprintf("interrupted; the waiting launch %s was not cancelled: %v", waiting, err)}
+				return left(fmt.Sprintf("interrupted; the waiting launch %s was not cancelled: %v", waiting, err), 130)
 			case ended.State != "cancelled":
 				return &errWaitEnded{code: 130, text: fmt.Sprintf("interrupted; the launch %s had already ended %s: %s", waiting, ended.State, ended.Refusal)}
 			}
@@ -276,6 +285,9 @@ func launchWaiting(c *protocol.Client, params protocol.RunLaunchParams, w io.Wri
 				return protocol.RunLaunchResult{}, err
 			}
 		case <-interrupt:
+			if started != "" {
+				return protocol.RunLaunchResult{}, starting()
+			}
 			if waiting != "" {
 				return protocol.RunLaunchResult{}, cancel()
 			}
@@ -309,9 +321,8 @@ func launchWaiting(c *protocol.Client, params protocol.RunLaunchParams, w io.Wri
 		select {
 		case <-time.After(interval):
 		case <-interrupt:
-			if res.Waiting == nil {
-				// Its session exists: an interrupt leaves it, as it leaves any launch.
-				return protocol.RunLaunchResult{}, &errWaitEnded{code: 130, text: fmt.Sprintf("interrupted; session %s is starting: aether kill %s stops it", res.Run.ID, res.Run.ID)}
+			if started != "" {
+				return protocol.RunLaunchResult{}, starting()
 			}
 			return protocol.RunLaunchResult{}, cancel()
 		}
@@ -356,8 +367,10 @@ func launchError(err error, params protocol.RunLaunchParams, fromStdin bool) err
 	switch {
 	case errors.As(err, &ended):
 		return &exitStatusError{code: ended.code, err: err}
-	case errors.Is(err, errInterrupted):
+	case errors.Is(err, errInterrupted) && params.Wait:
 		return &exitStatusError{code: 130, err: fmt.Errorf("%w; a launch the server had already accepted keeps starting, or waits for room when the server has none: aether sessions lists it once it has started, and aether kill <session-id> stops it then.\nto get its session id, to cancel it with Ctrl-C while it waits for room, or to launch it once if the server had not accepted it, run:\n  %s", errInterrupted, launchCommand(params, fromStdin))}
+	case errors.Is(err, errInterrupted):
+		return &exitStatusError{code: 130, err: fmt.Errorf("%w; a launch the server had already accepted keeps starting: aether sessions lists it, and aether kill <session-id> stops it once it is listed.\nto get its session id, or to launch it once if the server had not accepted it, run:\n  %s", errInterrupted, launchCommand(params, fromStdin))}
 	case errors.As(err, &rpcErr):
 		return cachedBaseLaunchError(err, params, fromStdin)
 	}
