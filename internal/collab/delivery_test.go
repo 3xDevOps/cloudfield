@@ -247,8 +247,8 @@ func TestClaimedMessageTheServerNeverDeliveredIsNotSent(t *testing.T) {
 		}
 		if delayed {
 			clock.Add(SteeringDelay + time.Second)
-			if _, err := service.DeliverDue(context.Background(), 0); err != nil {
-				t.Fatalf("deliver due: %v", err)
+			if _, dueErr := service.DeliverDue(context.Background(), 0); dueErr != nil {
+				t.Fatalf("deliver due: %v", dueErr)
 			}
 		}
 		got, err := st.GetRoomMessage(context.Background(), posted.Message.ID)
