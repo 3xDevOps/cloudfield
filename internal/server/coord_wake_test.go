@@ -304,7 +304,19 @@ func TestCoordWakeDefersToControlBeforeSynchronousCleanup(t *testing.T) {
 	}
 }
 
-type typedWaker struct{ lines chan string }
+// noAgentTurn is a waker with no Enhanced agent session to ask about turns.
+type noAgentTurn struct{}
+
+func (noAgentTurn) AgentTurn(domain.RunID) (time.Time, string, int64, bool) {
+	return time.Time{}, "", 0, false
+}
+func (noAgentTurn) AgentTurnStop(domain.RunID, time.Time, int64) (string, bool) { return "", false }
+func (noAgentTurn) AgentConversation(domain.RunID) string                       { return "" }
+
+type typedWaker struct {
+	noAgentTurn
+	lines chan string
+}
 
 func (typedWaker) Wakeable(domain.RunID) bool  { return true }
 func (typedWaker) InTurn(domain.RunID) bool    { return false }

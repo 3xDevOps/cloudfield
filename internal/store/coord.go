@@ -1173,6 +1173,22 @@ func (d *DB) GetCoordReport(ctx context.Context, id string) (*CoordReport, error
 	return report, nil
 }
 
+// GetRunCoordReport is the finalized report id of run. A report of another
+// run, and a reservation that never became an accepted outcome, are not
+// found, by the query itself, so that each costs what a missing one does.
+func (d *DB) GetRunCoordReport(ctx context.Context, run domain.RunID, id string) (*CoordReport, error) {
+	row := d.db.QueryRowContext(ctx, `SELECT `+coordReportCols+` FROM coord_reports WHERE id = ? AND run_id = ? AND state = ?`,
+		id, string(run), string(CoordReportFinalized))
+	report, err := scanCoordReport(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: get report %s of run %s: %w", id, run, err)
+	}
+	return report, nil
+}
+
 func (d *DB) GetCoordReportByIdempotency(ctx context.Context, run domain.RunID, key string) (*CoordReport, error) {
 	if run == "" || key == "" {
 		return nil, ErrNotFound

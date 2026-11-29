@@ -392,6 +392,7 @@ func (s *Service) Inbox(ctx context.Context, run domain.RunID, p protocol.CoordI
 	if s.cfg.Disabled {
 		return protocol.CoordInboxResult{}, unavailable(method)
 	}
+	begun := s.turnBegun(run)
 	if !s.enterRun(run) {
 		return protocol.CoordInboxResult{}, runClosing(method)
 	}
@@ -511,6 +512,7 @@ func (s *Service) Inbox(ctx context.Context, run domain.RunID, p protocol.CoordI
 	if err != nil {
 		return protocol.CoordInboxResult{}, internalError(method, err)
 	}
+	s.noteRead(ctx, run, begun, out)
 	return protocol.CoordInboxResult{Messages: out, AckToken: token, Acked: acked, More: more}, nil
 }
 
