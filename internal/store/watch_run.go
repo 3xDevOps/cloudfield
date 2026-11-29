@@ -481,3 +481,19 @@ func (d *DB) SetRunWaitDelivery(ctx context.Context, w *RunWait, del WatchDelive
 	}
 	return nil
 }
+
+// RunStatusActor is the member on run's latest run.status event to status,
+// or empty when no such event names one.
+func (d *DB) RunStatusActor(ctx context.Context, run domain.RunID, status domain.RunStatus) (domain.MemberID, error) {
+	var actor domain.MemberID
+	err := d.db.QueryRowContext(ctx, `SELECT actor_id FROM events INDEXED BY idx_events_run_type
+		WHERE run_id = ? AND type = 'run.status' AND json_extract(payload, '$.to') = ? AND actor_id <> ''
+		ORDER BY seq DESC LIMIT 1`, run, status).Scan(&actor)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("store: read who moved session %s to %s: %w", run, status, err)
+	}
+	return actor, nil
+}

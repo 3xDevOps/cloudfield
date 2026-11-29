@@ -192,6 +192,45 @@ func TestAWaitOnARunThatAlreadyEndedResolvesInTheReport(t *testing.T) {
 	}
 }
 
+// A person's close keeps its outcome but says it was a close, and by whom:
+// a lead agent must not read "merged" as its pull request merging.
+func TestAWaitOnAClosedRunSaysWhoClosedIt(t *testing.T) {
+	t.Parallel()
+	h := newWaitHarness(t)
+	for _, c := range []struct {
+		status          domain.RunStatus
+		actor           domain.MemberID
+		resolved, ended string
+	}{
+		{domain.RunMerged, h.bob.ID, "closed as merged by Bob", " was closed as merged by Bob"},
+		{domain.RunMerged, "", "closed as merged", " was closed as merged"},
+		{domain.RunAbandoned, h.bob.ID, "abandoned", " ended abandoned"},
+		{domain.RunFailed, h.bob.ID, "failed", " ended failed"},
+		{domain.RunCompleted, "", "completed", " ended completed"},
+	} {
+		owner, target := h.run(h.ada, "Integrate"), h.run(h.ada, "Build")
+		h.mustReport(owner, finished(target.ID))
+		if _, err := h.db.UpdateRunStatus(h.ctx, target.ID, c.status, "", "", nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.bus.Publish(h.ctx, events.Event{WorkspaceID: h.ws.ID, RunID: target.ID, ActorID: c.actor,
+			Payload: events.RunStatusPayload{From: domain.RunRunning, To: c.status}}); err != nil {
+			t.Fatal(err)
+		}
+		h.awaitWake(owner.ID)
+		w, body := h.only(owner.ID), h.inbox.messages(owner.ID)[0].body
+		if w.Outcome != string(c.status) || w.Summary != "run "+string(target.ID)+c.ended {
+			t.Fatalf("%s by %q: wait = %+v, want outcome %s and summary ending %q", c.status, c.actor, w, c.status, c.ended)
+		}
+		if lead := domain.WaitNoticeLead + finished(target.ID) + " resolved: " + c.resolved + ".\n"; !strings.HasPrefix(body, lead) {
+			t.Fatalf("%s by %q: wake =\n%s\nwant it to start %q", c.status, c.actor, body, lead)
+		}
+		if c.status == domain.RunMerged && (strings.Contains(body, "resolved: merged.") || !strings.Contains(body, "says nothing about a pull request")) {
+			t.Fatalf("wake =\n%s\nwant no bare merged and a next step that names no pull request merging", body)
+		}
+	}
+}
+
 // The target ends just before, during or after the report registers the
 // wait: every order resolves it once, in the report or by one wake.
 func TestAnEndRacingTheRegistrationIsNeverMissed(t *testing.T) {

@@ -201,7 +201,11 @@ func waitBody(w *store.RunWait, link string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s%s %s", domain.WaitNoticeLead, w.Spec, w.WaitState)
 	if w.Outcome != "" && w.Outcome != w.WaitState {
-		fmt.Fprintf(&b, ": %s", w.Outcome)
+		outcome := w.Outcome
+		if closed, ok := strings.CutPrefix(w.Summary, "run "+string(w.TargetRun)+" was "); ok && w.Kind == protocol.WaitKindRunFinished {
+			outcome = closed
+		}
+		fmt.Fprintf(&b, ": %s", outcome)
 	}
 	b.WriteString(".\n")
 	if w.Summary != "" {
@@ -235,7 +239,9 @@ func nextStep(w *store.RunWait) string {
 		return "nothing resolved in time; check the condition yourself, then continue or report again"
 	case w.WaitState == protocol.WaitError:
 		return "Cloudfield cannot read the target; check its name and your access, or report blocked if a person must fix it"
-	case w.Kind == protocol.WaitKindRunFinished && (w.Outcome == "completed" || w.Outcome == "merged" || w.Outcome == "reported-success"):
+	case w.Kind == protocol.WaitKindRunFinished && w.Outcome == "merged":
+		return "a person closed that session as merged, which says nothing about a pull request on GitHub; read its result and continue"
+	case w.Kind == protocol.WaitKindRunFinished && (w.Outcome == "completed" || w.Outcome == "reported-success"):
 		return "that run finished; read its result and continue"
 	case w.Kind == protocol.WaitKindRunFinished && w.Outcome == "reported-failure":
 		return "that run reported failure and is still open; read its report, then retry it, take it over or report"
