@@ -801,6 +801,14 @@ describe('update notice and footer', () => {
     expect(note.getAttribute('title')).toContain('Automatic server updates are now a choice and start off.')
   })
 
+  it('names a scheduled server update as scheduled, not in progress', () => {
+    const pending = { version: 'v1.3.0', requested_by: 'server', requested_at: '2026-11-29T10:00:00Z', by_server: true, rule: 'available' as const }
+    useStore.setState({ info: serverInfo, serverUpdate: serverUpdateStatus({ update_available: true, auto_update: 'available', pending }) })
+    render(<AppShell />)
+    expect(nav().getByText('Server 1.3.0 update scheduled')).toBeDefined()
+    expect(nav().queryByText(/in progress/)).toBeNull()
+  })
+
   it('prompts a super admin of an off server when the available event arrives, without a reload', async () => {
     const current = serverUpdateStatus({ latest: 'v1.2.3' })
     let answer: (status: ServerUpdateStatus) => void = () => {}

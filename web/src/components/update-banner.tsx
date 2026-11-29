@@ -204,7 +204,10 @@ export function useUpdateNotice(includeDismissed = false): UpdateNoticeLine | nu
   const prompted = useStore((s) => serverPrompts(s.serverUpdate))
   const { server, client } = useUpdateTargets()
   const serves = caps.hasLocal('update.check')
-  if (server.state === 'scheduled' || server.state === 'applying' || server.state === 'restarting') {
+  if (server.state === 'scheduled') {
+    return { text: `Server ${bareVersion(server.latest)} update scheduled`, action: superAdmin }
+  }
+  if (server.state === 'applying' || server.state === 'restarting') {
     return { text: 'Server update in progress, terminals reconnect briefly', action: superAdmin }
   }
   if (superAdmin && server.state === 'failed') {
