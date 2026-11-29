@@ -282,6 +282,7 @@ test-scripts:
 	sh scripts/nightly-plan-test.sh
 	sh scripts/nightly-prune-test.sh
 	sh scripts/create-release-tag-test.sh
+	sh scripts/release-tag-commit-test.sh
 	sh scripts/edge-attestation-test.sh
 	sh scripts/edge-channel-takes-test.sh
 	sh scripts/require-admin-test.sh
