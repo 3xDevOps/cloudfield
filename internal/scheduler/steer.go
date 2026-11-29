@@ -231,7 +231,7 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 	}
 
 	identity := "none"
-	if r.Worktree != "" {
+	if r.Worktree != "" && !r.Spare {
 		committed, cerr := s.commitAll(ctx, id, "wip: "+taskLine(r.Task))
 		if cerr != nil {
 			slog.Warn("scheduler: wip commit on kill", "run", id, "error", cerr)
@@ -636,6 +636,8 @@ func (s *Scheduler) setPaused(entry *supervised, paused bool) {
 	if !paused {
 		entry.quietFrom = time.Now().UTC()
 		entry.diskHeld = false
+		// The resume retries the wake its mail is owed.
+		entry.parkedSince, entry.owedWake = entry.quietFrom, ""
 	}
 	if s.runs[entry.runID] != entry {
 		// Finalized concurrently: the sidecar is gone and must stay gone.

@@ -92,6 +92,14 @@ func (s *Scheduler) ACPPending(run domain.RunID) []acphost.Request {
 	return sess.State().Pending
 }
 
+func (s *Scheduler) ACPPendingReplayed(ctx context.Context, run domain.RunID) ([]acphost.Request, error) {
+	sess, err := s.acp.liveStarted(ctx, run)
+	if err != nil {
+		return nil, err
+	}
+	return sess.State().Pending, nil
+}
+
 func (s *Scheduler) ACPHistory(run domain.RunID, beforeSeq int64, limit int) (acphost.HistoryPage, error) {
 	if beforeSeq <= 0 {
 		beforeSeq = math.MaxInt64

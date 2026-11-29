@@ -47,14 +47,14 @@ const (
 
 // createVMCheckout claims the run branch and records the checkout; its
 // disk is made when the VM is created, which knows the user who owns it.
-func (e *Engine) createVMCheckout(ctx context.Context, repo string, ws domain.WorkspaceID, run domain.RunID, checkoutPath, baseCommit, baseBranch, task, origin string) (string, string, error) {
-	branch, err := e.uniqueRunBranch(ctx, repo, baseCommit, run, task)
+func (e *Engine) createVMCheckout(ctx context.Context, repo string, ws domain.WorkspaceID, run domain.RunID, checkoutPath, baseCommit, baseBranch, task, origin string, spare bool) (string, string, error) {
+	branch, ref, err := e.reserveRunRef(ctx, repo, baseCommit, run, task, spare)
 	if err != nil {
 		return "", "", err
 	}
 	release := func() {
 		_ = os.RemoveAll(checkoutPath)
-		if _, delErr := e.git(ctx, repo, "update-ref", "-d", "refs/heads/"+branch, baseCommit); delErr != nil {
+		if _, delErr := e.git(ctx, repo, "update-ref", "-d", ref, baseCommit); delErr != nil {
 			slog.Warn("gitengine: release reserved run branch", "run", run, "branch", branch, "error", delErr)
 		}
 	}
@@ -62,7 +62,7 @@ func (e *Engine) createVMCheckout(ctx context.Context, repo string, ws domain.Wo
 		release()
 		return "", "", fmt.Errorf("gitengine: create checkout for session %s: %w", run, err)
 	}
-	meta := runMeta{Base: baseCommit, Branch: branch, BaseBranch: baseBranch, Workspace: ws, VM: true, Origin: origin}
+	meta := runMeta{Base: baseCommit, Branch: branch, BaseBranch: baseBranch, Workspace: ws, VM: true, Origin: origin, Spare: spare}
 	if err := e.writeRunMeta(run, meta); err != nil {
 		release()
 		return "", "", err

@@ -36,10 +36,10 @@ watch.
 Confirmed tier, blocks until the member approves a card in the dashboard:
 `aether_launch_session`, `aether_message_session`, `aether_save_environment`, and:
 
-- `aether_stop_session`: stop a session now, or with `outcome` close it as merged or
-  abandoned
-- `aether_session_lifecycle`: relaunch a stopped session, protect it from cleanup,
-  archive or restore it
+- `aether_stop_session`: kill a session, which removes its sandbox for good, or with
+  `outcome` close it as merged or abandoned
+- `aether_session_lifecycle`: relaunch a closed session that kept its sandbox, protect
+  it, archive or restore it
 - `aether_switch_session_mode`: move a live session between Standard and Enhanced;
   it discards the turn in progress
 - `aether_handoff_session`: give the member's session to a teammate, who then owns it
