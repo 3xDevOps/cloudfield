@@ -293,11 +293,26 @@ refuses `bypassPermissions` when its settings or managed policy set
 - The card names what the agent wants ("Claude Code wants to run a command")
   and shows the command, or the files it changes with their diffs.
 - When the agent offers allow once and allow always, **How long** chooses
-  between **Just once** (the default) and **Always**, and **Allow** answers
-  with that option; **Reject** sits beside it. Other option sets keep the
-  agent's own buttons, allow once filled.
+  between **Just once** (the default) and **Agent's own rule**, the agent's
+  rule for requests like this one, and **Allow** answers with that option;
+  **Reject** sits beside it. Other option sets keep the agent's own buttons,
+  allow once filled.
+- Cloudfield's own **Always allow in this session** answers with allow once
+  and stops the session and its subsessions asking; **Always allow in all my
+  sessions**, on a session you launched and own, does the same for every
+  running session you launched and every one you launch later, and the card
+  counts them before you click. Neither shows on a sudo request, a question, a
+  link request or a plan approval or other mode change
+  ([Always allow](local-gateway.md#always-allow)).
+- While Always allow covers a session, its header shows **Always allow on**
+  and its details say who turned it on, when, and whether it comes from the
+  session, its parent session or a member's setting, with **Turn off**. The
+  launch dialog's **Permission prompts** (**Ask me** or **Always allow**)
+  and **Settings → Launch** set it before a session asks. An answered request
+  reads "Allowed automatically".
 - Keys `1` to `4` pick an option while the card has focus, shown on each
-  button, and `1` never picks an allow-always option.
+  button, and `1` never picks an allow-always option. The Always allow
+  buttons have no key.
 - A form question shows its fields. A link request shows the URL with **Copy
   link** and **Open**.
 - An answered request stays in the timeline as one line, such as "Allowed once

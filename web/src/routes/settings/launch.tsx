@@ -4,10 +4,12 @@ import { modeLabel } from '@/components/launch/modes'
 import { SavedIssues, savedOwnLogins } from '@/components/launch/saved-defaults'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
+import { Switch } from '@/components/ui/switch'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { Api } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
-import type { FallbackPolicy, Member, SavedLaunchDefaults } from '@/lib/types'
+import type { FallbackPolicy, LaunchDefaultsResult, Member, SavedLaunchDefaults } from '@/lib/types'
+import { autoAllowFeature } from '@/routes/run/auto-allow'
 import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
@@ -20,6 +22,39 @@ const fallbackWords: Record<FallbackPolicy, string> = {
 }
 
 const ownAccount = 'own'
+
+function AlwaysAllowRow({ client, result }: { client: Api; result: LaunchDefaultsResult | null }) {
+  const supported = useStore((s) => !!s.info?.features?.includes(autoAllowFeature))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const prompts = result?.permission_prompts
+  if (!supported || !prompts) return null
+  const on = prompts.state === 'allow'
+  const sessions = `${prompts.sessions} running session${prompts.sessions === 1 ? '' : 's'}`
+  const set = (allow: boolean) => {
+    setBusy(true)
+    setError(null)
+    client.permissionPromptsSet(allow ? 'allow' : 'ask').then(
+      (next) => {
+        const current = useLaunchDefaults.getState().result
+        if (current) useLaunchDefaults.setState({ result: { ...current, permission_prompts: next } })
+      },
+      (err: unknown) => setError(errorSentence(err)),
+    ).finally(() => setBusy(false))
+  }
+  return (
+    <SettingRow
+      label="Always allow in all my sessions"
+      labelFor="settings-always-allow"
+      help={on
+        ? <>On since {prompts.set_at ? new Date(prompts.set_at).toLocaleString() : 'an unknown time'}. Cloudfield answers the agent&apos;s permission requests in your {sessions} and in every Enhanced session you launch. Sudo requests, plan approvals, questions and link requests still ask you.</>
+        : `Off: agents ask before each tool use that needs permission. Turning it on answers them in your ${sessions} and in every Enhanced session you launch.`}
+      control={<Switch id="settings-always-allow" checked={on} disabled={busy} onCheckedChange={set} />}
+    >
+      {error && <Callout tone="failed" role="alert">{error}</Callout>}
+    </SettingRow>
+  )
+}
 
 export function LaunchDefaultsSection({ client }: { client: Api }) {
   const identity = useStore((s) => s.identityKey)
@@ -104,6 +139,7 @@ function SavedLaunchDefaults({ client }: { client: Api }) {
           </ul>
         ) : null}
       </SettingRow>
+      <AlwaysAllowRow client={client} result={result} />
       {saved && (
         <SettingRow label="Agent" help={defaults.agent ? `New launches preselect ${defaults.agent}.` : 'No agent saved; the dialog picks the newest session\'s agent.'}>
           {agents.length > 0 && (

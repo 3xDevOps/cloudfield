@@ -679,7 +679,10 @@ more**. Then comes its inline answer:
   its second half is **Review**, which opens the session where the change is
   shown and approved. Deny and Approve send `run.input.respond` with the
   request's id and that option, so a tap that lands after the request changed
-  decides nothing else. **Always** is not offered. A Standard session's
+  decides nothing else. Neither the agent's allow always nor Cloudfield's
+  Always allow is offered: `attention.list` does not carry the request's
+  `tool_kind`, so a plan approval cannot be told from a tool call here; the
+  session's own card offers them. A Standard session's
   permission has no options and opens the terminal instead.
 - An Enhanced session's question shows its form and its options, answered the
   same way. A link question opens the session.
@@ -1357,7 +1360,9 @@ What gives way first:
   ([Session tiles](#session-tiles)).
 - **The session header** is one row sized from its own width: under 800px the
   view switch is icons, under 560px the reason and what follows it leave.
-  Above that the mode, the permission badge, the fallback account and
+  Above that the mode, the permission badge, the **Always allow on** badge
+  (while `auto_allow` is set; its title says who turned it on and when),
+  the fallback account and
   "Launched via" drop whole, last first, and the reason truncates last, never
   below 96px. A tile's strip never scrolls: tabs that do not fit fold into a
   menu ([Session tiles](#session-tiles)).
@@ -1645,6 +1650,9 @@ Removal also repairs the selection and open route before any refresh awaits.
   hydration would otherwise render as a raw ID forever. A
   `workspace.timeline` entry of kind `handoff` re-reads its session the same way,
   because a handoff publishes no `run.status` event to carry the new owner.
+  So does a `note` on a session it holds whose message names Always allow,
+  except an automatic answer's ("allowed automatically …"), because an
+  Always allow change publishes only that note.
   `run.title`, `run.model`, `run.effort`, `run.protected` and `run.archived` follow the
   same fetch-first rule on a session the client has never seen; `run.controller`
   skips an unknown session, whose snapshot carries the holder. `run.account`
@@ -3045,6 +3053,18 @@ chosen tier allows. It starts on the saved `permission`, else Default, saves
 each change through `launch.defaults.set` at once, and goes on the wire as
 `permission`. A server without the feature gets no field and no `permission`.
 
+**Permission prompts** (`PermissionPromptsControl` in
+`src/components/launch/permission-prompts-control.tsx`) follows it when
+`server.info` lists `auto-allow` and `launch.defaults.get` returned
+`permission_prompts`: **Ask me** or **Always allow**, starting on the member's
+setting, which is marked **Your setting**. A line under it says Always allow
+answers the agent's own permission requests in Enhanced sessions, and that a
+Default session's sudo request, the assistant's approvals, question forms and
+link requests still ask. The launch sends `permission_prompts` with
+`client: "dashboard"` only when the choice differs from the setting. A
+Background launch hides the field and sends neither, since the server refuses
+it there; it is not saved in the draft.
+
 Where the gateway offers `launch.defaults.get`, the form starts from the
 member's [saved launch choices](teams.md#saved-launch-choices) on the
 server (`store/launch-defaults.ts`), so every browser and device opens on
@@ -4427,11 +4447,29 @@ URL with **Copy link** and
 **Open**. Options with exactly one `allow_once` and one `allow_always`, all
 kinds distinct and set, once the tool call is known and is not a mode switch,
 become **How long** pills,
-**Just once** (the default, never remembered) and **Always**, beside the
+**Just once** (the default, never remembered) and **Agent's own rule**, with a
+line that the agent saves its own rule for requests like this one, beside the
 `reject_once` option as Deny, `reject_always` as a quiet extra, and Allow
 named after the chosen option. Anything else keeps one button per option in
 the agent's words, rejects first and the primary (allow once, or accept) last.
-A `delete` call's Allow is `danger`. `1`-`4` pick options in allow-once-first,
+A `delete` call's Allow is `danger`.
+
+On a server whose `server.info` lists `auto-allow`, a session's own card
+(not the assistant's) adds Cloudfield's
+[Always allow](local-gateway.md#always-allow) as a group of visible buttons
+above the answers, when `alwaysOffer` in `routes/run/auto-allow.ts` finds a
+pending agent permission request with an `allow_once` option on a running
+Enhanced session: never a `sudo-` request, a question, a link or a
+`switch_mode` call. **Always allow in this session** answers with that
+option and `always: "session"`; **Always allow in all my sessions**, shown
+only when the viewer is both the session's `member_id` and its
+`launched_by`, answers with `always: "member"` under a line that counts the
+running sessions it covers from `launch.defaults.get`'s
+`permission_prompts.sessions`. Both pass `client: "dashboard"`, have no digit
+and no confirm dialog, read **Sending…** while sent, and show the server's
+refusal under the footer. After either the dashboard reads the run again,
+and after "all my sessions" the launch defaults. In the option-button layout,
+an `allow_always` option reads "*name* (agent's rule)" beside them. `1`-`4` pick options in allow-once-first,
 allow-always-last order while a card has focus, `1` never an allow-always one;
 each button shows its digit as a `Kbd` on a fine pointer. A pressed answer
 reads **Sending…**, then "Still waiting for the server…", and errors show
@@ -6000,7 +6038,13 @@ and applies again once there is room. Sections (`details.tsx`):
 - **Details**: the task, Owner, Agent account (when it is someone else's),
   Login (an added one, or "default" for a default login billed per use, with the **Billed per use** badge whose tooltip names
   the account and login that pay, since a session does not know the
-  login's organisation), Agent and mode, Branch, Created, Changed, Last commit, In control,
+  login's organisation), Agent and mode, **Permission prompts** (on a server
+  with `auto-allow`, while `auto_allow` is set or the session is a running
+  Enhanced one: "Always allow on · from this session", "its parent session",
+  "your setting" or "*name*'s setting", "· turned on by *name*" and when, with
+  **Turn off**, which sends `run.auto_allow.set` `off`; otherwise "Asks you",
+  and when the viewer launched and owns the session and their own setting is
+  on, **Follow my setting**, which sends `inherit`), Branch, Created, Changed, Last commit, In control,
   Watching, Sandbox ("Starting", "Running", "Stopped, kept for reopening"
   or "Removed"), Sandbox size (what a Docker session wrote inside its container
   outside the mounted home, checkout and cache; shown to the session's owner and
@@ -7787,7 +7831,7 @@ while one of its entries is visible, so the nav and search never disagree.
 | Group | Category (`id`) | Sections and rows (anchor ids) |
 |---|---|---|
 | You | General (`general`) | Appearance: Theme (`theme`), Text size (`text-size`); Keyboard (`keyboard`); Profile (`profile`); Setup guide (`setup-guide`) |
-| You | Launch (`launch`) | Saved defaults (`saved-launch-defaults`) |
+| You | Launch (`launch`) | Saved defaults (`saved-launch-defaults`): Always allow in all my sessions, on a server with `auto-allow`, a switch that sends `member.permission_prompts.set` `allow` or `ask` with `client: "dashboard"` and says since when it is on and how many running sessions it covers |
 | You | Connections (`connections`) | ChatGPT and Claude (`connectors`); GitHub (`github`) |
 | You | Notifications (`notifications`) | Push notifications (`push`); Watch notifications: push devices (`watch-push`), Quiet hours (`quiet-hours`); Slack (`slack`) |
 | You | Watches (`watches`) | Watches (`watch-list`) |
