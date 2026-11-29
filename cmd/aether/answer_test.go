@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -219,5 +220,71 @@ func TestAnswerRefusesASharedOptionIDAndNamesAnOlderServer(t *testing.T) {
 	})
 	if err := answer(old, &bytes.Buffer{}, nil, "r1", "req-1", "allow-1", nil, true); err == nil || !strings.Contains(err.Error(), "server v0.9.0 has no Always allow") {
 		t.Fatalf("--always on a server without it = %v", err)
+	}
+}
+
+// A session that is not running hides its own choice, so the server refuses
+// the was the record shows; ask replaces whatever choice it hides, and
+// allow leaves the server's refusal standing.
+func TestSessionSetPermissionPromptsReplacesAHiddenChoice(t *testing.T) {
+	conflict := &protocol.Error{Code: protocol.CodeConflict, Message: "run.auto_allow.set: session r1's choice is not inherit"}
+	for _, tc := range []struct {
+		state   string
+		refused bool
+		was     []string
+	}{
+		{"ask", false, []string{"inherit", "on"}},
+		{"allow", true, []string{"inherit"}},
+	} {
+		var was []string
+		c := fakeControlMethods(t, map[string]*fakeReply{
+			protocol.MethodServerInfo: {result: protocol.ServerInfoResult{Features: []string{protocol.FeatureAutoAllow}}},
+			protocol.MethodRunGet:     {result: protocol.RunResult{Run: protocol.Run{ID: "r1", Status: "queued"}}},
+			protocol.MethodRunAutoAllowSet: {byParams: func(raw json.RawMessage) any {
+				var p protocol.RunAutoAllowSetParams
+				_ = json.Unmarshal(raw, &p)
+				was = append(was, p.Was)
+				if p.Was != protocol.AutoAllowOn {
+					return conflict
+				}
+				return protocol.RunResult{Run: protocol.Run{ID: "r1", AutoAllowOff: domain.AutoAllowSession}}
+			}},
+		})
+		var out bytes.Buffer
+		err := setPermissionPrompts(c, &out, "r1", promptStates[tc.state])
+		if tc.refused != (err != nil) || (err != nil && !strings.Contains(err.Error(), conflict.Message)) || !slices.Equal(was, tc.was) {
+			t.Fatalf("--permission-prompts %s on a hidden choice = %v after was %v, want refused %v after was %v", tc.state, err, was, tc.refused, tc.was)
+		}
+		if !tc.refused && out.String() != "session r1 permission prompts: ask, set on this session\n" {
+			t.Fatalf("--permission-prompts %s printed %q", tc.state, out.String())
+		}
+	}
+}
+
+// An option id the terminal would show changed gets no command to copy.
+func TestNeedLinesOfferNoCommandForAControlCharacterID(t *testing.T) {
+	it := permissionItem()
+	it.Request.ToolKind = "execute"
+	it.Request.Options[0].ID = "allow\t1"
+	want := "r1 permission req-1: Run rm -rf build\n" +
+		"  the option Allow once has an id with control characters; decide it in the Cloudfield dashboard\n" +
+		"  aether answer r1 req-1 reject-1    # Reject"
+	if got := strings.Join(needLines(it), "\n"); got != want {
+		t.Fatalf("need lines = %q\nwant %q", got, want)
+	}
+}
+
+// An --always answer that lost to an earlier one says this call turned
+// nothing on, since Always allow may be on from elsewhere.
+func TestAnswerWithAlwaysAlreadyAnswered(t *testing.T) {
+	tool := permissionItem()
+	tool.Request.ToolKind = "execute"
+	c, _ := answerControl(t, []protocol.AttentionItem{tool}, &fakeReply{result: protocol.RunInputRespondResult{Status: protocol.RunInputRespondAlreadyAnswered}})
+	var out bytes.Buffer
+	if err := answer(c, &out, nil, "r1", "req-1", "allow-1", nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, said, _ := strings.Cut(out.String(), "already answered\n"); !strings.HasPrefix(said, "This call did not turn Always allow on") {
+		t.Fatalf("an --always answer already answered printed %q", out.String())
 	}
 }

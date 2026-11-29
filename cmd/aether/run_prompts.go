@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -61,8 +62,23 @@ func setPermissionPrompts(c *protocol.Client, w io.Writer, runID, state string) 
 	if err != nil {
 		return err
 	}
+	// The record shows the session's own choice only while it runs and its
+	// chooser may steer it. Asking again is what the person typed whatever
+	// that choice is, so a hidden one is replaced too; for the others the
+	// server's refusal stands.
+	was := []string{ownPrompts(r)}
+	if state == protocol.AutoAllowOff {
+		was = append(was, protocol.AutoAllowOn, protocol.AutoAllowOff)
+	}
 	var res protocol.RunResult
-	if err = c.Call(protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{RunID: r.ID, State: state, Was: ownPrompts(r)}, &res); err != nil {
+	for _, read := range was {
+		err = c.Call(protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{RunID: r.ID, State: state, Was: read}, &res)
+		var perr *protocol.Error
+		if !errors.As(err, &perr) || perr.Code != protocol.CodeConflict {
+			break
+		}
+	}
+	if err != nil {
 		return err
 	}
 	line := promptsLine(res.Run)

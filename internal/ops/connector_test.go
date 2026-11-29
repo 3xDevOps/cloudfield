@@ -935,6 +935,8 @@ func TestConnectorAnswerAndDecide(t *testing.T) {
 			Options: []protocol.AttentionOption{{ID: "once", Kind: "allow_once"}}}},
 		{Kind: protocol.AttentionKindPermission, RunID: "run-10", Request: &protocol.AttentionRequest{ID: "req-10", Title: "Run make", ToolKind: "execute",
 			Options: []protocol.AttentionOption{{ID: "same", Kind: "allow_once"}, {ID: "same", Kind: "reject_once"}}}},
+		{Kind: protocol.AttentionKindPermission, RunID: "run-11", Request: &protocol.AttentionRequest{ID: "req-11", Title: "Run make", ToolKind: "execute",
+			Options: []protocol.AttentionOption{{ID: "once-here", Kind: "allow_once"}, {ID: "once-everywhere", Kind: "allow_once"}}}},
 		{Kind: protocol.AttentionKindPermission, RunID: "run-9", Request: &protocol.AttentionRequest{ID: "req-9", Title: long,
 			Options: []protocol.AttentionOption{{ID: "once", Kind: "allow_once"}}}},
 	}
@@ -978,6 +980,7 @@ func TestConnectorAnswerAndDecide(t *testing.T) {
 		{"aether_read_request", map[string]any{"run_id": "run-8", "answer_id": "req-8", "after": "4000-0123456789abcdef0123456789abcdef"}, "after is not the digest of an earlier part of this request"},
 		{"aether_read_request", map[string]any{"run_id": "run-3", "answer_id": "req-3"}, "this item is a question; aether_read_request reads a permission request"},
 		{"aether_decide_approval", map[string]any{"run_id": "run-10", "answer_id": "req-10", "decision": "deny", "action": "Run make"}, "has 2 options with the id of its reject_once option"},
+		{"aether_decide_approval", map[string]any{"run_id": "run-11", "answer_id": "req-11", "decision": "allow", "action": "Run make"}, "session run-11's request offers 2 allow_once options; decide it in the Cloudfield dashboard"},
 		{"aether_decide_approval", map[string]any{"run_id": "run-3", "answer_id": "req-3", "decision": "allow", "action": ""}, "this item is a question, which is answered with aether_answer"},
 	} {
 		f.calls = nil
@@ -1031,10 +1034,21 @@ func TestConnectorAnswerAndDecide(t *testing.T) {
 		!strings.Contains(text, "digest is not the one") {
 		t.Fatalf("the first part's digest decided a request nobody read to its end: %q", text)
 	}
+	// A request cut to its first part since is another text, which that part's digest does not decide.
+	cut := slices.Clone(items)
+	shorter := *cut[4].Request
+	shorter.Title = string([]rune(long)[:requestPart])
+	cut[4].Request = &shorter
+	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: cut})
+	if text, _, failed := try(t, cs, "aether_decide_approval", map[string]any{"run_id": "run-8", "answer_id": "req-8", "decision": "allow", "digest": first["digest"]}); first["last"] != false || !failed ||
+		!strings.Contains(text, "digest is not the one") {
+		t.Fatalf("the first part's digest decided the request cut to that part: %q", text)
+	}
+	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: items})
 	acted("aether_decide_approval", map[string]any{"run_id": "run-8", "answer_id": "req-8", "decision": "allow", "digest": digest, "always": true},
 		protocol.MethodRunInputRespond, `{"run_id":"run-8","request_id":"req-8","option_id":"once","always":"session"}`)
 	if text, out := run(t, cs, "aether_decide_approval", map[string]any{"run_id": "run-4", "answer_id": "req-4", "decision": "allow", "action": "Run rm -rf build", "always": true}); out["always"] != true ||
-		!strings.Contains(text, "later permission requests without asking") {
+		!strings.Contains(text, "later permission requests without asking") || !strings.Contains(text, "or with aether session set run-4 --permission-prompts ask.") {
 		t.Fatalf("a decision with always = %q %v", text, out)
 	}
 

@@ -315,7 +315,7 @@ func waitingForRoom(tool, key string, w *protocol.LaunchWaiting) (string, any, e
 // account, fallback policy, extra repositories, child-run setting,
 // permission tier and Linear issue. An omitted mode or
 // model matches any; an omitted account is self, the member's own.
-func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self string, now time.Time) (protocol.Run, bool, error) {
+func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self string, now time.Time, choices bool) (protocol.Run, bool, error) {
 	// A session's record does not say what its launch chose, so a launch
 	// that chooses is never taken for an earlier one.
 	if in.Prompts != "" {
@@ -356,8 +356,10 @@ func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self 
 			slices.Equal(in.FallbackAccountMemberIDs, r.FallbackAccountMemberIDs) && in.NoFallback == r.NoFallback && in.Children == r.Children && linked == r.LinearIssueURL &&
 			cmp.Or(in.Permission, string(domain.PermissionDefault)) == cmp.Or(r.Permission, string(domain.PermissionDefault)) &&
 			sameRepos(in.ExtraWorkspaceIDs, extras) && !domain.RunStatus(r.Status).Final() && recent(r.CreatedAt, now) &&
-			// One whose own choice shows was launched with it, which this launch does not ask for.
-			(r.AutoAllow == nil || r.AutoAllow.From != domain.AutoAllowSession) && r.AutoAllowOff != domain.AutoAllowSession {
+			// One whose own choice shows was launched with it, which this launch does not ask for;
+			// an Enhanced session's record shows no choice until it runs, so one not yet running may hide one.
+			(r.AutoAllow == nil || r.AutoAllow.From != domain.AutoAllowSession) && r.AutoAllowOff != domain.AutoAllowSession &&
+			(!choices || !r.ACP || r.Mode == string(domain.LaunchHeadless) || domain.RunStatus(r.Status).Live()) {
 			return r, true, nil
 		}
 	}
@@ -390,6 +392,9 @@ func launchRun(ctx context.Context, c calls, in connectorLaunchInput) (string, a
 	if err != nil {
 		return "", nil, err
 	}
+	if in.Prompts != "" && !slices.Contains(info.Features, protocol.FeatureAutoAllow) {
+		return "", nil, invalid("permission_prompts: server %s has no Always allow and asks every time; its administrator updates it", info.ServerVersion)
+	}
 	l := links(info.DashboardURL)
 	params := protocol.RunLaunchParams{WorkspaceID: in.WorkspaceID, Task: in.Task, Harness: in.Harness, Mode: in.Mode, Model: in.Model,
 		AccountMemberID: in.AccountMemberID, FallbackAccountMemberIDs: in.FallbackAccountMemberIDs, NoFallback: in.NoFallback,
@@ -404,7 +409,7 @@ func launchRun(ctx context.Context, c calls, in connectorLaunchInput) (string, a
 		fingerprint := params
 		fingerprint.Permission = cmp.Or(params.Permission, string(domain.PermissionDefault))
 		params.IdempotencyKey, dup, found, done, err = keyless(info.Member.ID, protocol.MethodRunLaunch, fingerprint, func() (ok bool, err error) {
-			prior, ok, err = recentLaunch(ctx, c.read, in, book.self(), time.Now())
+			prior, ok, err = recentLaunch(ctx, c.read, in, book.self(), time.Now(), slices.Contains(info.Features, protocol.FeatureAutoAllow))
 			return ok, err
 		})
 		if err != nil {
@@ -824,34 +829,22 @@ func closeWarned(ctx context.Context, read Call, id, outcome string, acknowledge
 // short one takes the text word for word, and one the item showed cut takes
 // the digest aether_read_request gives with its last part. Neither message
 // quotes the agent's text.
-func decidable(in decideInput, l links, shown ...string) error {
-	long := false
-	for _, text := range shown {
-		long = long || len([]rune(text)) > maxText
-	}
-	if long {
-		if len(shown) > 1 {
-			return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-				"session %s's request is longer than the connector shows; decide it in the Cloudfield dashboard%s", in.RunID, at(l.run(in.RunID)))}
-		}
+func decidable(in decideInput, l links, shown string) error {
+	if text := []rune(shown); len(text) > maxText {
 		if in.Digest == "" {
 			return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
 				"session %s's request is longer than aether_needs_attention shows; read all of it to the user with aether_read_request, then decide with the digest its last part gives, or decide it in the Cloudfield dashboard%s", in.RunID, at(l.run(in.RunID)))}
 		}
-		if in.Digest != requestDigest(in.RunID, in.AnswerID, []rune(shown[0]), len([]rune(shown[0]))) {
+		if in.Digest != requestDigest(in.RunID, in.AnswerID, text, len(text)) {
 			return invalid("digest is not the one aether_read_request gave with the last part of this request; the request may have changed, so read it again")
 		}
 		return nil
 	}
-	if in.Action != shown[0] {
+	if in.Action != shown {
 		return invalid("action is not the pending request's untrusted.text word for word")
 	}
 	return nil
 }
-
-// alwaysKinds are the ACP tool kinds the server answers with always; it
-// refuses a plan or other mode change, and a kind it does not know.
-var alwaysKinds = map[string]bool{"read": true, "edit": true, "delete": true, "move": true, "search": true, "execute": true, "think": true, "fetch": true, "other": true}
 
 // requestPart is how many runes of a long request aether_read_request
 // returns at a time.
@@ -871,11 +864,11 @@ var requestKey = func() []byte {
 // requestDigest identifies the first n runes of one pending request's text
 // as read so far: the next part is given only for the digest of the parts
 // before it, so the last part's digest shows every part was fetched, and it
-// fits no other request and no changed text. n leads it, so a reader's
+// fits no other request, no changed text and no text of another length. n leads it, so a reader's
 // place is found without hashing every part again.
 func requestDigest(runID, answerID string, text []rune, n int) string {
 	mac := hmac.New(sha256.New, requestKey)
-	mac.Write([]byte(runID + "\x00" + answerID + "\x00" + strconv.Itoa(n) + "\x00" + string(text[:n])))
+	mac.Write([]byte(runID + "\x00" + answerID + "\x00" + strconv.Itoa(n) + "\x00" + strconv.Itoa(len(text)) + "\x00" + string(text[:n])))
 	return strconv.Itoa(n) + "-" + hex.EncodeToString(mac.Sum(nil)[:16])
 }
 
@@ -951,11 +944,17 @@ func decideApproval(ctx context.Context, c calls, in decideInput) (string, any, 
 		if allow {
 			want, verb = "allow_once", "Allowed"
 		}
-		option := ""
+		option, offered := "", 0
 		for _, o := range it.Request.Options {
 			if o.Kind == want {
 				option = o.ID
+				offered++
 			}
+		}
+		// Allow or deny names a kind: with two options of it, which one is meant is not said.
+		if offered > 1 {
+			return "", nil, &protocol.Error{Code: protocol.CodeInvalidState,
+				Message: fmt.Sprintf("session %s's request offers %d %s options; decide it in the Cloudfield dashboard%s", in.RunID, offered, want, at(l.run(in.RunID)))}
 		}
 		// The answer is an option's id: one that two options share could be taken for the other.
 		if n := len(slices.DeleteFunc(slices.Clone(it.Request.Options), func(o protocol.AttentionOption) bool { return o.ID != option })); option != "" && n != 1 {
@@ -981,7 +980,7 @@ func decideApproval(ctx context.Context, c calls, in decideInput) (string, any, 
 			if !slices.Contains(info.Features, protocol.FeatureAutoAllow) {
 				return "", nil, invalid("server %s has no Always allow and asks every time; its administrator updates it", info.ServerVersion)
 			}
-			if !alwaysKinds[it.Request.ToolKind] {
+			if !domain.AutoAllowToolKind(it.Request.ToolKind) {
 				return "", nil, invalid("always goes with a request to use a tool; a plan or other change of mode is asked every time")
 			}
 			params.Always = protocol.AlwaysSession
@@ -997,7 +996,7 @@ func decideApproval(ctx context.Context, c calls, in decideInput) (string, any, 
 		}
 		said := fmt.Sprintf("%s the request once on session %s: %s.", verb, in.RunID, res.Status)
 		if in.Always && res.Status == protocol.RunInputRespondAnswered {
-			said += " Cloudfield now allows this session's and its subsessions' later permission requests without asking; the user turns that off in the session's Details in the dashboard."
+			said += " Cloudfield now allows this session's and its subsessions' later permission requests without asking; the user turns that off in the session's Details in the dashboard, or with aether session set " + in.RunID + " --permission-prompts ask."
 		}
 		return said, map[string]any{"run_id": in.RunID, "option": want, "status": res.Status, "always": params.Always != "" && res.Status == protocol.RunInputRespondAnswered,
 			"url": l.run(in.RunID), "untrusted": map[string]any{"action": clip(it.Request.Title, maxText)}}, nil

@@ -82,10 +82,6 @@ func answerOptions(it protocol.AttentionItem) []protocol.AttentionOption {
 	return once
 }
 
-// alwaysKinds are the ACP tool kinds the server answers with always; it
-// refuses a plan or other mode change, and a kind it does not know.
-var alwaysKinds = map[string]bool{"read": true, "edit": true, "delete": true, "move": true, "search": true, "execute": true, "think": true, "fetch": true, "other": true}
-
 // needLines is the CLI's form of the MCP connector's answer_with.
 func needLines(it protocol.AttentionItem) []string {
 	run, id := it.RunID, answerID(it)
@@ -116,9 +112,14 @@ func needLines(it protocol.AttentionItem) []string {
 				add("open %s, then:", printable(it.Request.URL))
 			}
 			for _, o := range options {
+				// A command is offered only for an id it carries unchanged.
+				if printable(o.ID) != o.ID {
+					add("the option %s has an id with control characters; decide it in the Cloudfield dashboard", printable(o.Label))
+					continue
+				}
 				add("aether answer %s %s %s    # %s", run, quoted, shellquote.Quote(printable(o.ID)), printable(o.Label))
 				// Only a server with Always allow says what kind of tool a request is for.
-				if o.Kind == "allow_once" && it.Kind == protocol.AttentionKindPermission && alwaysKinds[it.Request.ToolKind] {
+				if o.Kind == "allow_once" && it.Kind == protocol.AttentionKindPermission && domain.AutoAllowToolKind(it.Request.ToolKind) {
 					add("aether answer %s %s %s --always    # %s, and every later permission request of this session", run, quoted, shellquote.Quote(printable(o.ID)), printable(o.Label))
 				}
 			}
@@ -271,7 +272,7 @@ func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply s
 			if err = needAutoAllow(c, "--always"); err != nil {
 				return err
 			}
-			if !alwaysKinds[it.Request.ToolKind] {
+			if !domain.AutoAllowToolKind(it.Request.ToolKind) {
 				return fmt.Errorf("--always goes with a request to use a tool; %s is not one Cloudfield answers for you, such as a plan or other change of mode, which is asked every time", id)
 			}
 			params.Always = protocol.AlwaysSession
@@ -283,7 +284,7 @@ func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply s
 		if res.Status == protocol.RunInputRespondAlreadyAnswered {
 			_, err = fmt.Fprintf(w, "session %s %s %s: already answered\n", r.ID, it.Kind, id)
 			if err == nil && always {
-				_, err = fmt.Fprintf(w, "Always allow was not turned on: it goes with an answer you gave. aether session set %s --permission-prompts allow turns it on\n", r.ID)
+				_, err = fmt.Fprintf(w, "This call did not turn Always allow on: it goes with an answer you gave. aether sessions %s shows whether it is on; aether session set %s --permission-prompts allow turns it on\n", r.ID, r.ID)
 			}
 			return err
 		}
