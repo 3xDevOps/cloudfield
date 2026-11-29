@@ -676,4 +676,77 @@ wanting more at once while the machine has room.
 
 ## Review
 
-«REVIEW»
+Three reviewers attacked the first complete draft (`f74603b88`) on
+2026-11-29, each with a fresh context and without the author's reasoning:
+an Opus reviewer as a systems engineer who runs virtual machine hosts (12
+findings, 2 blocking), an Opus reviewer as a product person (14, 2
+blocking), and `omp` on `openai-codex/gpt-6.2-astra` (10, 4 blocking; it
+could not confirm that fast mode was on). Their reports are in
+[`research/2026-11-29-session-cpu/reviews/`](../../research/2026-11-29-session-cpu/reviews/).
+
+What review changed:
+
+- **The free speed-up was claimed for a command that was not measured.**
+  `make test` runs with the race detector; every `-p` run had been
+  without it. The race detector was then timed at four packages at once,
+  and phase 0.1 and decision 4 say what that showed (all three).
+- **The trial could not have detected harm.** Phase 2 was "set the server
+  to two for three days and watch daily counts". The brake counts
+  episodes, not VMs or seconds; there was no baseline, no control and no
+  way back for running VMs. It is now a few sessions beside one-CPU
+  controls, a baseline week, per-awake-VM-hour figures, a same-day stop
+  rule and a stated way back (systems, omp).
+- **Overcommit was not worked out.** Added: the table of vCPUs per host
+  thread, simultaneous multithreading and core scheduling as a possible
+  cause of the measured steal, and the gate on four vCPUs (systems).
+- **A share per member moved from phase 1 to phase 3.** It moves every
+  VM's cgroup, and the memory brake writes to that path with no lookup;
+  it does nothing on a server with one active member; and it puts the
+  owner's own sessions in one share, which is his to decide (omp,
+  product, systems). Its test, "the one gets half the machine", could
+  not pass and is replaced.
+- **The idle check fix was the wrong one.** Counting disk wait as busy
+  misses tests that wait on timers, keeps dev servers' VMs awake for
+  ever, and feeds the guard's own probe. It is now: count the case
+  first, then a bounded hold on CPU used over minutes (all three). The
+  plan no longer says the idle check "loses work"; it pauses a run and
+  moves its clock, and that was not observed with its cause.
+- **"Held back" could not be said as written.** Pressure and throttled
+  time are not shares of one total, the unit includes the hypervisor's
+  threads, and a guest queueing on its own vCPUs shows in neither. The
+  three signals are now shown apart, with what each means; the lines go
+  to the agent as well; freezes and saves are shown on the session, not
+  only as a machine count (omp, product, systems).
+- **A ceiling became a clamp.** No new setting; the launch dialog's
+  fields can only lower; the semantics for replays, queued launches and
+  the assistant are stated (product, omp).
+- **Evidence trail.** `M/windows.md`, `M/failures.md` and `M/spins.md`
+  were not committed and the tables left out the second session's runs;
+  one compile timing spanned a pause and is now excluded; failing tests
+  are compared by name; an option row contradicted section 1 (all
+  three).
+- **"Disk wait" is not known to be disk** (systems). **Sub-agent
+  fan-out is CPU work the draft ignored** (product). **The dashboard's
+  tests are capped at two workers, and the guest kernel's configuration
+  answers three "not established" items** (omp, systems).
+- **The recommendation no longer ranks CPU against the queue.** The
+  queue's delay is measured; the share of local checks is not, and the
+  draft's "30 of 387 minutes" did not follow (omp, product).
+
+Rejected, with the reason:
+
+- *Set Go's flags in every session's environment* (product): Cloudfield
+  would be guessing at each language's tools; option (p).
+- *Remove the launch dialog's CPU field* (product): once clamped it can
+  only lower, which harms nothing; removing a shipped control needs its
+  own reason.
+- *A cap per member on memory or working sessions* (systems): real, and
+  larger than anything here, but it belongs with the memory protections;
+  option (o).
+- *Trace representative pull requests' local commands before ranking*
+  (omp): no session's transcript can be read from here; the ranking was
+  withdrawn instead and the gap is listed.
+- *Measure the host unit's peak memory, disk contention and a
+  neighbour's latency* (omp, systems): not possible from a sandbox and
+  barred by this research's rule against loading the shared machine;
+  they are in phases 0.2, 0.3 and 2.
