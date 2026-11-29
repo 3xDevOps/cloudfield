@@ -35,7 +35,7 @@ export function alwaysOffer(request: SessionRequest, toolKind: string | undefine
 
 export function memberAlwaysNote(sessions: number | undefined): string {
   const where = sessions === undefined ? 'all your running sessions' : `your ${sessions} running session${sessions === 1 ? '' : 's'}`
-  return `Answers this and every later request in ${where}, and in sessions you launch from now on. Turn it off in Settings.`
+  return `Answers this and every later tool request in ${where}, and in sessions you launch from now on. Sudo requests, plan approvals, questions and link requests still ask. Turn it off in Settings.`
 }
 
 /** Where the choice that covers a session comes from, for "Always allow on · from …". */

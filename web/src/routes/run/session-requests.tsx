@@ -159,15 +159,6 @@ function Choices({ request, call, who, answering, canAnswer, incomplete, values,
           {lasting === 'always' && <p className="text-ui-xs text-muted">{who} saves its own rule for requests like this one and stops asking for them.</p>}
         </>
       )}
-      {always && (
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <div role="group" aria-label="Always allow" className="flex min-w-0 flex-wrap gap-2 [&>*]:flex-auto">
-            {alwaysAction('session', 'Always allow in this session')}
-            {always.member && alwaysAction('member', 'Always allow in all my sessions')}
-          </div>
-          {always.member && <MemberAlwaysNote />}
-        </div>
-      )}
       <RequestActions
         extras={(aside || (plan.kind === 'pills' && plan.extras.length > 0)) && (
           <>
@@ -184,6 +175,15 @@ function Choices({ request, call, who, answering, canAnswer, incomplete, values,
           </>
         ) : plan.choices.map((choice) => action(choice, choice.primary ? (call?.tool_kind === 'delete' ? 'danger' : 'primary') : 'secondary'))}
       </RequestActions>
+      {always && (
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <div role="group" aria-label="Always allow" className="flex min-w-0 flex-wrap gap-2 [&>*]:flex-auto @min-[36rem]:[&>*]:flex-none">
+            {alwaysAction('session', 'Always allow in this session')}
+            {always.member && alwaysAction('member', 'Always allow in all my sessions')}
+          </div>
+          {always.member && <MemberAlwaysNote />}
+        </div>
+      )}
       {answering.error && <p role="alert" className="text-ui-sm text-state-failed">{answering.error}</p>}
     </RequestFooter>
   )

@@ -89,7 +89,7 @@ test('Always allow in this session answers the card, shows on the session, and t
   const always = card.getByRole('group', { name: 'Always allow' })
   await expect(always.getByRole('button', { name: 'Always allow in this session' })).toBeVisible()
   await expect(always.getByRole('button', { name: 'Always allow in all my sessions' })).toBeVisible()
-  await expect(card.getByText(/^Answers this and every later request in your \d+ running sessions?, and in sessions you launch from now on\. Turn it off in Settings\.$/)).toBeVisible()
+  await expect(card.getByText(/^Answers this and every later tool request in your \d+ running sessions?, and in sessions you launch from now on\. Sudo requests, plan approvals, questions and link requests still ask\. Turn it off in Settings\.$/)).toBeVisible()
   await expect(card.getByRole('button', { name: 'Yes' })).toHaveAttribute('aria-keyshortcuts', '1')
   await expect(always.getByRole('button', { name: 'Always allow in this session' })).not.toHaveAttribute('aria-keyshortcuts')
 

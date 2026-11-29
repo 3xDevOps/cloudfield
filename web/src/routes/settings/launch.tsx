@@ -47,7 +47,7 @@ function AlwaysAllowRow({ client, result }: { client: Api; result: LaunchDefault
       label="Always allow in all my sessions"
       labelFor="settings-always-allow"
       help={on
-        ? <>On since {prompts.set_at ? new Date(prompts.set_at).toLocaleString() : 'an unknown time'}. Cloudfield answers the agent&apos;s permission requests in your {sessions} and in every Enhanced session you launch. Sudo requests, plan approvals, questions and link requests still ask you.</>
+        ? <>On since {prompts.set_at ? new Date(prompts.set_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'an unknown time'}. Cloudfield answers the agent&apos;s permission requests in your {sessions} and in every Enhanced session you launch. Sudo requests, plan approvals, the assistant&apos;s approvals, questions and link requests still ask you.</>
         : `Off: agents ask before each tool use that needs permission. Turning it on answers them in your ${sessions} and in every Enhanced session you launch.`}
       control={<Switch id="settings-always-allow" checked={on} disabled={busy} onCheckedChange={set} />}
     >
