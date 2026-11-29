@@ -16,12 +16,27 @@ const (
 	keyTaken  = "taken"
 )
 
-// writeUnknown is the write of a message whose delivery the server could
-// not confirm: neither done nor known to have failed.
+// writeUnknown is the write of a message whose record cannot say whether
+// the agent has it: neither done nor known to have failed.
 const writeUnknown = "unknown"
 
-// writeFailed is the write of a message that was stored and not delivered.
+// writeFailed is the write of a message stored as never delivered.
 const writeFailed = "failed"
+
+// neverReached reports whether a not_sent message's failure is one the
+// server records before anything is written to the agent. The others, such
+// as a session that ended during the write, do not prove the agent never
+// had the message.
+func neverReached(f *protocol.RoomMessageFailure) bool {
+	if f == nil {
+		return false
+	}
+	switch f.Code {
+	case "session_protected", "unsupported_image", "steer_denied", "access_revoked", "control_changed", "prompt_not_sent":
+		return true
+	}
+	return false
+}
 
 // writeOf is what a stored message's state says of the write that made it.
 func writeOf(m protocol.RoomMessage) string {
@@ -33,10 +48,28 @@ func writeOf(m protocol.RoomMessage) string {
 		return writeUnknown
 	case protocol.RoomMessageQueued:
 		return writePending
-	case protocol.RoomMessageNotSent, protocol.RoomMessageDenied, protocol.RoomMessageCancelled:
+	case protocol.RoomMessageNotSent:
+		if neverReached(m.Failure) {
+			return writeFailed
+		}
+		return writeUnknown
+	case protocol.RoomMessageDenied, protocol.RoomMessageCancelled:
 		return writeFailed
 	}
 	return writeDone
+}
+
+// keyHolder is what the member's row under a key is when it is not a
+// message to the agent, which a message then cannot use the key for: a
+// notice the server filed under the session's owner, or a reply or comment.
+func keyHolder(m protocol.RoomMessage) (kind string, taken bool) {
+	switch {
+	case m.Via == domain.ViaAgentMail || m.Kind == protocol.RoomMessageSystem:
+		return "notice", true
+	case m.Kind != "" && m.Kind != protocol.RoomMessageSteerRequest:
+		return string(m.Kind), true
+	}
+	return "", false
 }
 
 // messageStatus is what became of the message the calling member sent run
@@ -56,33 +89,34 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 		// A server from before the lookup answers with the room's page.
 		return "", nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "this server cannot look a message up by idempotency_key; update it"}
 	}
-	out := map[string]any{"run_id": r.ID, "idempotency_key": key, "url": links(info.DashboardURL).run(r.ID)}
+	out := map[string]any{"run_id": r.ID, "idempotency_key": key, "member_id": info.Member.ID, "url": links(info.DashboardURL).run(r.ID)}
 	if len(res.Messages) == 0 {
 		out["message"] = map[string]any{"state": noMessage}
-		return fmt.Sprintf("No message of yours with that idempotency_key is stored for session %s: it was not sent, unless a call with it is still running. Sending it again to this session with the same key, as you, is safe.", r.ID), out, nil
+		return fmt.Sprintf("No message with that idempotency_key is stored for session %s under your member ID %s: none was sent under it, unless a call with it is still running. "+
+			"Only a call made as that member, to this session, with this key is the same message: repeating that call delivers it once. A message sent as another member is not found here.", r.ID, info.Member.ID), out, nil
 	}
 	m := res.Messages[0]
 	if len(res.Messages) != 1 || m.ActorID != info.Member.ID || m.IdempotencyKey != key {
 		return "", nil, &protocol.Error{Code: protocol.CodeInternal, Message: "the server answered the lookup with a message that is not the one asked for"}
 	}
-	if m.Via == domain.ViaAgentMail || m.Kind == protocol.RoomMessageSystem {
-		// The server files its wake notices under the session's owner.
-		out["message"] = map[string]any{"state": keyTaken, "kind": "notice"}
-		return fmt.Sprintf("That idempotency_key belongs to a notice the server wrote in session %s, not to a message you sent its agent. A message needs another key.", r.ID), out, nil
+	if kind, taken := keyHolder(m); taken {
+		out["message"] = map[string]any{"state": keyTaken, "kind": kind}
+		if kind == "notice" {
+			return fmt.Sprintf("That idempotency_key belongs to a notice the server wrote in session %s, not to a message you sent its agent. A message needs another key.", r.ID), out, nil
+		}
+		return fmt.Sprintf("That idempotency_key belongs to a %s you posted in session %s, not to a message to its agent. A message needs another key: sent with this one, it delivers nothing.", kind, r.ID), out, nil
 	}
-	if m.Kind != protocol.RoomMessageSteerRequest {
-		// Keys are one space for all a member posts to a session.
-		out["message"] = map[string]any{"state": keyTaken, "kind": m.Kind}
-		return fmt.Sprintf("That idempotency_key belongs to a %s you posted in session %s, not to a message to its agent. A message needs another key: sent with this one, it returns the %s and delivers nothing.", m.Kind, r.ID, m.Kind), out, nil
-	}
+	took := m.State == protocol.RoomMessageUncertain && m.AgentDelivery == "delivered"
 	row := map[string]any{"state": m.State, "write": writeOf(m), "stored_at": m.CreatedAt}
-	if m.DeliverAfter != nil {
+	if m.DeliverAfter != nil && m.State == protocol.RoomMessageQueued {
 		row["deliver_after"] = *m.DeliverAfter
 	}
-	if m.DeliveredAt != nil {
+	// A message the server later stored as not sent keeps the time it was
+	// handed over.
+	if m.DeliveredAt != nil && (m.State == protocol.RoomMessageSent || took) {
 		row["delivered_at"] = *m.DeliveredAt
 	}
-	if m.AgentDelivery != "" {
+	if m.AgentDelivery != "" && (m.State == protocol.RoomMessageSent || took) {
 		row["agent_delivery"] = m.AgentDelivery
 	}
 	out["message"] = row
@@ -103,9 +137,14 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 			summary += fmt.Sprintf(" The member in control can approve or deny it while it is queued; from %s the server delivers it on its own.", *m.DeliverAfter)
 		}
 	case protocol.RoomMessageNotSent:
-		summary += " It is stored as not delivered; the reason is under untrusted.failure. Read it before sending again, which takes a new idempotency_key: some reasons, such as a steer the agent received and the server then stopped, do not mean the agent never saw it."
+		if neverReached(m.Failure) {
+			summary += " The server did not deliver it; the reason is under untrusted.failure. Sending it again takes a new idempotency_key."
+			break
+		}
+		summary += " The server stored it as not sent, for a reason (under untrusted.failure) that does not prove the agent never received it: it can be recorded after the message was handed over. " +
+			"Sending it again, which takes a new idempotency_key, could deliver it twice: tell the user, and send it again only on their word."
 	case protocol.RoomMessageUncertain:
-		if m.AgentDelivery == "delivered" {
+		if took {
 			summary += " The stored record also says the agent took it (agent_delivery delivered): do not send it again."
 			break
 		}
