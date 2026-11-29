@@ -882,12 +882,15 @@ func (s *session) writeStdinContext(ctx context.Context, p []byte) error {
 	return s.writeStdinContextLocked(ctx, p)
 }
 
+// errWriteNotStarted marks a stdin write refused before its first byte.
+var errWriteNotStarted = errors.New("ptyhost: stdin write not started")
+
 func (s *session) writeStdinContextLocked(ctx context.Context, p []byte) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errWriteNotStarted, err)
 	}
 	s.mu.Lock()
 	if s.stopped || s.stdin == nil {
@@ -1008,11 +1011,7 @@ func (s *session) inject(ctx context.Context, actorName, actorColor, message, su
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("ptyhost: inject: %w: %w", domain.ErrPromptNotSent, err)
 	}
-	// Once the write starts, the caller can no longer cut it short: a paste
-	// missing its end marker swallows later input, one left unsubmitted
-	// would be pasted twice by a retry, and a line cut off before its first
-	// byte would read as one that may have been written.
-	writeCtx, line := context.WithoutCancel(ctx), message+submit
+	writeCtx, line := ctx, message+submit
 	if bracketed {
 		// Removing one end marker can join the bytes around it into
 		// another, so each is dropped as soon as its last byte lands.
@@ -1025,6 +1024,10 @@ func (s *session) inject(ctx context.Context, actorName, actorColor, message, su
 			}
 		}
 		paste = append(paste, pasteEnd...)
+		// Once a paste starts, the caller can no longer cut it short: a
+		// paste missing its end marker swallows later input, and one left
+		// unsubmitted would be pasted twice by a retry.
+		writeCtx = context.WithoutCancel(ctx)
 		if err := s.writeStdinContextLocked(writeCtx, paste); err != nil {
 			return fmt.Errorf("ptyhost: inject: %w", err)
 		}
@@ -1032,6 +1035,9 @@ func (s *session) inject(ctx context.Context, actorName, actorColor, message, su
 		line = submit
 	}
 	if err := s.writeStdinContextLocked(writeCtx, []byte(line)); err != nil {
+		if !bracketed && errors.Is(err, errWriteNotStarted) {
+			return fmt.Errorf("ptyhost: inject: %w: %w", domain.ErrPromptNotSent, err)
+		}
 		return fmt.Errorf("ptyhost: inject: %w", err)
 	}
 	s.mu.Lock()
