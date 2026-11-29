@@ -83,6 +83,10 @@ describe('assistantView', () => {
     // A refusal whose warnings were too many for its frame arrives with no result at all.
     const dropped = { id: '1:t0', name: 'aether_stop_session', status: 'failed' as const, input: { run_id: 'r1' } }
     expect(assistantView([block(dropped, retry), ...[...records].map(([id, r]) => notice(Number(id.slice(3)), r))], [], { records, calls: new Map() }).actions.map((a) => [a.state, a.approval])).toEqual([['failed', undefined], ['done', 'approved']])
+    // With the input dropped too, nothing says the call was unacknowledged: an acknowledged kill that failed keeps its record.
+    const blank = { id: '1:t0', name: 'aether_stop_session', status: 'failed' as const, input: {} }
+    const failedKill = new Map([['ev:9', record({ outcome: 'failed', error: 'refused' })]])
+    expect(assistantView([block(blank), notice(9, failedKill.get('ev:9')!)], [], { records: failedKill, calls: new Map() }).actions.map((a) => [a.state, a.approval])).toEqual([['failed', 'approved']])
     // A close with an outcome can run unacknowledged, so one declined with no result keeps its record.
     const closed = { ...dropped, input: { run_id: 'r1', outcome: 'merged' } }
     const declinedClose = new Map([['ev:9', record({ method: 'run.close', outcome: 'declined', approval: undefined })]])

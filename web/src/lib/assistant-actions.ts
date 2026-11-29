@@ -232,7 +232,10 @@ function contentText(call: SessionToolCall): string | undefined {
  * the step drops both of.
  */
 function callValues(call: SessionToolCall | undefined, entry: WorkItem): { input: Record<string, unknown>; result: unknown; said?: string } {
-  if (!call) return { input: record(entry.input), result: parsed(entry.result), said: summaryLine(entry.result, parsed(entry.result)) }
+  if (!call) {
+    const result = parsed(entry.result)
+    return { input: record(entry.input), result, said: summaryLine(entry.result, result) }
+  }
   const raw = record(call.raw_input)
   const input = raw.server === 'aether' && 'arguments' in raw ? record(raw.arguments) : raw
   const out = record(call.raw_output)
@@ -243,7 +246,8 @@ function callValues(call: SessionToolCall | undefined, entry: WorkItem): { input
     return { input, result, said: out.error ? undefined : summaryLine(said, result) }
   }
   const wrote = contentText(call) ?? call.raw_output
-  return { input, result: parsed(wrote), said: summaryLine(wrote, parsed(wrote)) }
+  const result = parsed(wrote)
+  return { input, result, said: summaryLine(wrote, result) }
 }
 
 function recordApproval(saved: AssistantActionRecord): Approval | undefined {
@@ -361,8 +365,9 @@ function unacknowledged(d: Draft): boolean {
   const { tool, input, result } = d.action
   if (d.entry.status !== 'failed' || input.acknowledge === true || (tool !== 'aether_stop_session' && tool !== 'aether_mark_reviewed')) return false
   if (Array.isArray(record(record(result).untrusted).warnings)) return true
-  // A result too large for its frame is dropped whole. Of a plain stop that is the refusal, since it never runs unacknowledged; a close can have run.
-  if (result === undefined) return tool === 'aether_stop_session' && !text(input.outcome)
+  // A result too large for its frame is dropped, usually with the input. Of a stop whose input still shows no outcome
+  // and no acknowledge that is the refusal, since it never runs so; without the input nothing is known.
+  if (result === undefined) return tool === 'aether_stop_session' && text(input.run_id) !== undefined && !text(input.outcome)
   const said = errorText(result)
   return said.includes('retry with acknowledge true') || said.includes('its close warnings could not be read, so nothing was ended')
 }
