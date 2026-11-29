@@ -23,9 +23,13 @@ func init() {
 // attentionRun is what the dashboard's Needs you rows read about one run
 // (StateContext in web/src/lib/needs-you.ts), gathered on the server.
 type attentionRun struct {
-	run        *domain.Run
-	paused     bool
-	stalled    domain.Stall
+	run     *domain.Run
+	paused  bool
+	stalled domain.Stall
+	// opened is when each of inputs opened, and asked the one the item
+	// being built carries.
+	opened     map[domain.RunInputRequest]time.Time
+	asked      *domain.RunInputRequest
 	controller domain.MemberID
 	inputs     []domain.RunInputRequest
 	pending    []acphost.Request
@@ -126,6 +130,7 @@ func (s *Server) attentionRun(ctx context.Context, run *domain.Run) (*attentionR
 		r.paused = s.cfg.Runs.Paused(run.ID)
 		r.stalled = s.cfg.Runs.Stalled(run.ID, run.Activity)
 		r.inputs = s.cfg.Runs.PendingInputs(run.ID)
+		r.opened = s.cfg.Runs.InputOpened(run.ID)
 		if run.ACP && len(r.inputs) > 0 {
 			r.pending = s.cfg.Runs.ACPPending(run.ID)
 		}
@@ -212,7 +217,9 @@ func (r *attentionRun) live() bool {
 	return r.run.Status.Live()
 }
 
-// firstInput is the agent's own oldest request of one of kinds.
+// firstInput is the agent's own first request of one of kinds, in the order
+// push.needOf announces them: the Slack sink finds the request it announced
+// in this list by id.
 func (r *attentionRun) firstInput(kinds ...string) *domain.RunInputRequest {
 	for i := range r.inputs {
 		if r.inputs[i].SessionID != domain.SudoSessionID && slices.Contains(kinds, r.inputs[i].Kind) {
@@ -265,6 +272,7 @@ func since(t *time.Time) string {
 }
 
 func (r *attentionRun) request(input *domain.RunInputRequest) *protocol.AttentionRequest {
+	r.asked = input
 	out := &protocol.AttentionRequest{ID: input.ID, Kind: input.Kind}
 	if input.SessionID == domain.SudoSessionID {
 		out.Title = input.Title
@@ -455,7 +463,17 @@ func (row attentionRow) item(r *attentionRun, viewer attentionViewer) protocol.A
 		Kind: row.kind, RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID),
 		Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusChangedAt),
 	}
+	r.asked = nil
 	row.fill(r, viewer, &item)
+	// A request's age is its own: one that opens during a running turn
+	// moves no status.
+	// One whose time is not known says so, not the turn's start.
+	if item.Request != nil && r.asked != nil {
+		item.Since = ""
+		if at, ok := r.opened[*r.asked]; ok {
+			item.Since = since(&at)
+		}
+	}
 	return item
 }
 

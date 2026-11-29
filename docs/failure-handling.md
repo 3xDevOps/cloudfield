@@ -187,6 +187,12 @@ carry `observed.in_merge_queue`, `observed.ready_since` and
 admins, who read there which pull request it is; the reason reaches every
 member of the workspace and names none.
 
+An answer a person owes is not a stall: the session is already in Needs you
+with the request. Its age counts from when the request opened: `since` on
+its `attention.list` item and on the connector's `aether_needs_attention`
+row, `needs_you_since` on the session's record. The time is when the server
+first heard of the request. Its age brings no further notification.
+
 For `owed-wake`, the reason carries the arrival time, not an age, so it does not change while
 the session is stalled and the need is announced once. It keeps naming the
 item that first went unanswered, for as long as any mail stays overdue.
