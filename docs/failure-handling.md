@@ -156,7 +156,7 @@ quiet-turn timer keeps its own label, **Possibly stalled**, under Working
 
 The reason carries the arrival time, not an age, so it does not change while
 the session is stalled and the need is announced once. It keeps naming the
-item that first went unanswered, for as long as any mail stays unread.
+item that first went unanswered, for as long as any mail stays overdue.
 `since` is when the server found the rule to hold, which is up to one
 refresh (30 seconds by default) after it began to, and later after a
 restart. Every surface shows
