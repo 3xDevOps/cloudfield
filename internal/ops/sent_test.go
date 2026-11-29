@@ -20,7 +20,9 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 		"sent":      {State: protocol.RoomMessageSent},
 		"queued":    {State: protocol.RoomMessageQueued, DeliverAfter: &due},
 		"refused":   {State: protocol.RoomMessageNotSent, Failure: &protocol.RoomMessageFailure{Code: "session_protected", Message: injection}},
-		"uncertain": {State: protocol.RoomMessageUncertain, Body: "use a token bucket"},
+		"uncertain": {State: protocol.RoomMessageUncertain},
+		"denied":    {State: protocol.RoomMessageDenied},
+		"held":      {State: protocol.RoomMessageSent, AgentDelivery: "queued"},
 	}
 	f.answers[protocol.MethodRunRoomList] = func(raw json.RawMessage) (any, error) {
 		var p protocol.RunRoomListParams
@@ -34,14 +36,13 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 		m.ActorID, m.IdempotencyKey, m.CreatedAt = "mem-me", p.IdempotencyKey, "2026-11-29T10:00:00Z"
 		return protocol.RoomMessageListResult{Messages: []protocol.RoomMessage{m}}, nil
 	}
-	storedLog(f, nil)
 	status := func(key string) (string, map[string]any, map[string]any) {
 		t.Helper()
 		f.calls = nil
 		text, out := run(t, cs, "aether_get_session", map[string]any{"run_id": "run-1", "idempotency_key": key})
 		for _, call := range f.calls {
 			switch call.method {
-			case protocol.MethodRunGet, protocol.MethodServerInfo, protocol.MethodRunRoomList, protocol.MethodRunACPHistory:
+			case protocol.MethodRunGet, protocol.MethodServerInfo, protocol.MethodRunRoomList:
 			default:
 				t.Fatalf("a status read called %s", call.method)
 			}
@@ -52,7 +53,7 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 		return text, out, out["message"].(map[string]any)
 	}
 
-	if text, _, m := status("sent"); m["state"] != "sent" || m["write"] != writeDone || text != "Your message to session run-1 with idempotency_key sent is sent." {
+	if text, _, m := status("sent"); m["state"] != "sent" || m["write"] != writeDone || text != "Your message to session run-1 with that idempotency_key is sent." {
 		t.Fatalf("a sent message = %q %v", text, m)
 	}
 	if text, _, m := status("queued"); m["state"] != "queued" || m["write"] != writePending || m["deliver_after"] != due || !strings.Contains(text, "not yet delivered") {
@@ -63,32 +64,21 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 		strings.Contains(text, injection) || strings.Contains(trusted(t, out), injection) {
 		t.Fatalf("a refused message = %q %v", text, out)
 	}
+	if text, _, m := status("denied"); m["state"] != "denied" || !strings.Contains(text, "declined it") || !strings.Contains(text, "A new idempotency_key") {
+		t.Fatalf("a denied message = %q %v", text, m)
+	}
+	if text, _, m := status("held"); m["state"] != "sent" || m["agent_delivery"] != "queued" || !strings.Contains(text, "has not read it yet") {
+		t.Fatalf("a message the agent holds behind its turn = %q %v", text, m)
+	}
 	if text, _, m := status("never-used"); m["state"] != noMessage || !strings.Contains(text, "No message of yours") || !strings.Contains(text, "is safe") {
 		t.Fatalf("a key with no message = %q %v", text, m)
 	}
 
-	// Uncertain: the stored conversation settles it when it holds the
-	// prompt; when it does not, the answer says it cannot tell.
-	if text, _, m := status("uncertain"); m["state"] != "uncertain" || m["write"] != writeUnknown || m["in_conversation_seq"] != nil || !strings.Contains(text, "is not known") {
-		t.Fatalf("an uncertain message with no trace = %q %v", text, m)
-	}
-	prompt := textItem("message", "user", "u1", "", "From Ada: use a token bucket", true)
-	prompt["time"] = "2026-11-29T10:00:02.5Z"
-	earlier := textItem("message", "user", "u0", "", "use a token bucket", true)
-	earlier["time"] = "2026-11-29T09:00:00Z"
-	storedLog(f, stored(one(earlier), one(prompt), said("m1", "Done.")))
-	if text, _, m := status("uncertain"); m["in_conversation_seq"] != float64(2) || m["write"] != writeUnknown || !strings.Contains(text, "it was delivered") {
-		t.Fatalf("an uncertain message whose prompt is stored = %q %v", text, m)
-	}
-	storedLog(f, one(earlier))
-	if text, _, m := status("uncertain"); m["in_conversation_seq"] != nil || !strings.Contains(text, "is not known") {
-		t.Fatalf("an uncertain message, with the same words prompted before it was sent = %q %v", text, m)
-	}
-	terminal := testRun
-	terminal.ACP, terminal.Mode = false, "tui"
-	f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: terminal})
-	if text, _, _ := status("uncertain"); !strings.Contains(text, "runs in a terminal") || !strings.Contains(text, "is not known") {
-		t.Fatalf("an uncertain message to a terminal session = %q", text)
+	// Uncertain cannot be settled from what the server stores: the answer
+	// says so and names the read that shows whether the agent acted.
+	if text, _, m := status("uncertain"); m["state"] != "uncertain" || m["write"] != writeUnknown || !strings.Contains(text, "is not known") ||
+		!strings.Contains(text, "aether_session_history with view messages") {
+		t.Fatalf("an uncertain message = %q %v", text, m)
 	}
 
 	// A server from before the lookup answers with the room's page.

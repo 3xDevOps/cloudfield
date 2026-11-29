@@ -89,7 +89,7 @@ var readOps = []Op{
 	opOf("aether_get_session", "Get session", ScopeRead, true, nextRuns,
 		"Use this when the user asks about one session."+untrustedRule, getRun).
 		offer(TierRead).calling(protocol.MethodRunGet, protocol.MethodServerInfo, protocol.MethodAccountList, protocol.MethodAttentionList, protocol.MethodWorkspaceTimeline,
-		protocol.MethodRunPRStatus, protocol.MethodRunChildren, protocol.MethodRunPRFeedback, protocol.MethodRunRoomList, protocol.MethodRunACPHistory),
+		protocol.MethodRunPRStatus, protocol.MethodRunChildren, protocol.MethodRunPRFeedback, protocol.MethodRunRoomList),
 	opOf("aether_session_history", "Read session history", ScopeRead, true, nextRuns,
 		"Use this when the user asks what a session said or did: its conversation or terminal, and reports."+untrustedRule, runHistory).
 		enum("view", viewReports, viewMessages).

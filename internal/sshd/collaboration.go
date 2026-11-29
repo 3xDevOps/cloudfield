@@ -198,6 +198,11 @@ func (s *Server) runRoomList(ctx context.Context, member domain.MemberID, raw js
 		if err != nil {
 			return nil, rpcError(err)
 		}
+		if msg.Resolution == store.RoomResolutionDeleted {
+			// A deleted comment is left out of the room; its key answers
+			// with what remains of it.
+			msg.Body, msg.Attachments = "", nil
+		}
 		return protocol.RoomMessageListResult{Messages: []protocol.RoomMessage{protocol.RoomMessageFromStore(msg)}}, nil
 	}
 	page, err := rooms.List(ctx, domain.WorkspaceID(p.WorkspaceID), domain.RunID(p.RunID), p.Before, p.Limit)

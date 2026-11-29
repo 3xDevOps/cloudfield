@@ -537,22 +537,25 @@ retry with the same key returns the first result. A write's result has
 `write: "done"`, or `"pending"` while a launch is starting or a message waits
 for approval, and the key it used. `write` says only that the call finished;
 a message's `state` says whether it reached the agent. A message whose
-`state` is `uncertain` has `write: "unknown"`: the server wrote to the agent
-and could not confirm that it arrived.
+`state` is `uncertain` has `write: "unknown"`: the server could not confirm
+that the agent received it.
 
 `aether_get_session` with `run_id` and `idempotency_key` answers what became
 of the message you sent that session under that key, and nothing else of the
-session: `message.state` is `sent`, `queued`, `not_sent` with the reason under
-`untrusted.failure`, `uncertain`, or `none` when no message of yours with that
-key is stored, in which case sending it again with the key is safe. The
-server looks the key up under you alone, so another member's key answers
-`none`, like a key nobody used. For an `uncertain` message to an Enhanced
-session it reads the session's stored conversation: a prompt holding the
-message's text, written after it was sent, means it was delivered, and
-`message.in_conversation_seq` is where. With no such prompt, or for a
-Standard session, the answer says that whether it was delivered is not
-known. A message the session
-did not take fails the call with the failure code and the way forward, for
+session: `message.state` is the stored one, `sent`, `queued`, `not_sent` with
+the reason under `untrusted.failure`, `denied` when the member in control
+declined it, `cancelled`, or `uncertain`; or it is `none` when no message of
+yours with that key is stored, in which case sending it again with the key is
+safe. A `sent` message with `agent_delivery: "queued"` is held by the agent
+behind the turn it is running and not read yet. An `uncertain` message cannot
+be settled from what the server stores, which records a prompt before the
+agent accepts it: the answer says so, and `aether_session_history` with
+`view: "messages"` shows whether the agent acted on it. The server looks the
+key up under you alone, so another member's key answers `none`, like a key
+nobody used.
+
+`aether_message_session` fails the call for a message the session
+did not take, with the failure code and the way forward, for
 example `message to session run-… was not sent (session_protected; …);
 unprotect it with aether_session_lifecycle`, and the real error under
 `untrusted.failure`, since an agent's refusal is the agent's text. Send it

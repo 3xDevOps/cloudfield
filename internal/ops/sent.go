@@ -3,8 +3,6 @@ package ops
 import (
 	"context"
 	"fmt"
-	"strings"
-	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
@@ -45,7 +43,7 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 	out := map[string]any{"run_id": r.ID, "idempotency_key": key, "url": links(info.DashboardURL).run(r.ID)}
 	if len(res.Messages) == 0 {
 		out["message"] = map[string]any{"state": noMessage}
-		return fmt.Sprintf("No message of yours with idempotency_key %s is stored for session %s: it was not sent, unless a call with it is still running. Sending it again with the same key is safe.", key, r.ID), out, nil
+		return fmt.Sprintf("No message of yours with that idempotency_key is stored for session %s: it was not sent, unless a call with it is still running. Sending it again with the same key is safe.", r.ID), out, nil
 	}
 	m := res.Messages[0]
 	if len(res.Messages) != 1 || m.ActorID != info.Member.ID || m.IdempotencyKey != key {
@@ -63,8 +61,17 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 		row["agent_delivery"] = m.AgentDelivery
 	}
 	out["message"] = row
-	summary := fmt.Sprintf("Your message to session %s with idempotency_key %s is %s.", r.ID, key, m.State)
+	untrusted := map[string]any{}
+	summary := fmt.Sprintf("Your message to session %s with that idempotency_key is %s.", r.ID, m.State)
 	switch m.State {
+	case protocol.RoomMessageSent:
+		if m.AgentDelivery == "queued" {
+			summary += " The agent holds it behind the turn it is running and has not read it yet (agent_delivery queued)."
+		}
+	case protocol.RoomMessageDenied:
+		summary += " The member in control of the session declined it; it was not delivered. A new idempotency_key sends it again, since this one returns this answer."
+	case protocol.RoomMessageCancelled:
+		summary += " It was cancelled before it was delivered. A new idempotency_key sends it again, since this one returns this answer."
 	case protocol.RoomMessageQueued:
 		summary += " It is stored and not yet delivered."
 		if m.DeliverAfter != nil {
@@ -73,63 +80,14 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 	case protocol.RoomMessageNotSent:
 		summary += " It was not delivered; the reason is under untrusted.failure. A new idempotency_key sends it again, since this one returns this refusal."
 	case protocol.RoomMessageUncertain:
-		seen, err := promptStored(ctx, c.read, r, m)
-		switch {
-		case err != nil:
-			row["in_conversation_error"] = err.Error()
-			summary += " The server could not confirm that the agent received it, and reading the session's conversation to check failed."
-		case seen > 0:
-			row["in_conversation_seq"] = seen
-			summary += fmt.Sprintf(" The server could not confirm that the agent received it, but the session's stored conversation holds a prompt with its text, written after it was sent, at item %d: it was delivered.", seen)
-		case r.ACP:
-			summary += fmt.Sprintf(" The server could not confirm that the agent received it, and the newest %d stored items of the session's conversation hold no prompt with its text. Whether it was delivered is not known; this cannot be settled from here.", scanPage*scanPages)
-		default:
-			summary += " The server could not confirm that the agent received it. The session runs in a terminal, whose history does not record prompts apart from output, so whether it was delivered is not known; its terminal shows what was typed."
-		}
+		summary += " The server could not confirm that the agent received it, or is delivering it right now: read this again shortly. If it stays uncertain, whether it was delivered is not known and cannot be settled from what the server stores, which records a prompt before the agent accepts it. aether_session_history with view messages shows whether the agent acted on it; send it again only if it did not."
 	}
 	if m.Failure != nil {
 		m.Failure.Message = clip(m.Failure.Message, 1024)
-		out["untrusted"] = map[string]any{"failure": m.Failure}
+		untrusted["failure"] = m.Failure
+	}
+	if len(untrusted) > 0 {
+		out["untrusted"] = untrusted
 	}
 	return summary, out, nil
-}
-
-// promptStored is the seq of the prompt with the message's text in the
-// run's stored conversation, written at or after the message was sent, or
-// zero when the newest items hold none or the run stores no conversation.
-func promptStored(ctx context.Context, read Call, r protocol.Run, m protocol.RoomMessage) (int64, error) {
-	if !r.ACP || strings.TrimSpace(m.Body) == "" {
-		return 0, nil
-	}
-	sent, err := time.Parse(time.RFC3339Nano, m.CreatedAt)
-	if err != nil {
-		return 0, fmt.Errorf("the message's time %q: %w", m.CreatedAt, err)
-	}
-	// The message's time can be to the second; an item of that second counts.
-	sent = sent.Truncate(time.Second)
-	var before int64
-	for page := 0; page < scanPages; page++ {
-		items, res, err := itemsBefore(ctx, read, r.ID, before, scanPage)
-		if err != nil {
-			return 0, err
-		}
-		for i := len(items) - 1; i >= 0; i-- {
-			it := items[i]
-			if at, err := time.Parse(time.RFC3339Nano, it.Time); err == nil && at.Before(sent) {
-				return 0, nil
-			}
-			if it.Kind != "message" || it.Message == nil || it.Message.Role != "user" {
-				continue
-			}
-			// An item the server sent shortened holds the start of its text.
-			if text := it.Message.Text; strings.Contains(text, m.Body) || (it.short && text != "" && strings.Contains(m.Body, text)) {
-				return it.Seq, nil
-			}
-		}
-		if len(items) == 0 || items[0].Seq <= res.OldestSeq {
-			return 0, nil
-		}
-		before = items[0].Seq
-	}
-	return 0, nil
 }
