@@ -97,7 +97,7 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 	if text, _, m := status("a-notice"); m["state"] != keyTaken || m["kind"] != "notice" || !strings.Contains(text, "a notice the server wrote") {
 		t.Fatalf("the key of a server notice = %q %v", text, m)
 	}
-	if text, _, m := status("never-used"); m["state"] != noMessage || !strings.Contains(text, "under your member ID mem-me") || !strings.Contains(text, "do not send it again on the strength of this") {
+	if text, _, m := status("never-used"); m["state"] != noMessage || !strings.Contains(text, "under your member ID mem-me") || !strings.Contains(text, "That is not proof it was not sent") || !strings.Contains(text, "do not send it again under a new key on the strength of this") {
 		t.Fatalf("a key with no message = %q %v", text, m)
 	}
 
@@ -149,7 +149,7 @@ func TestNotSentMessageTheAgentMayHaveIsNotOfferedAgain(t *testing.T) {
 	if err := json.Unmarshal([]byte(f.acted().params), &first); err != nil {
 		t.Fatal(err)
 	}
-	if !failed || !strings.Contains(text, "it is stored under idempotency_key "+first.IdempotencyKey) {
+	if !failed || !strings.Contains(text, "this refusal is stored under idempotency_key "+first.IdempotencyKey) {
 		t.Fatalf("a keyless message the agent may have = %q, want the key %q the tool sent it under", text, first.IdempotencyKey)
 	}
 }

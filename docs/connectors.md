@@ -555,10 +555,12 @@ has no `write`.
 
 Pass your own `idempotency_key` with a message you may need to find again. A
 message sent without one gets a key from the tool, returned in the result and
-named in a refusal the server stored. The tool keeps that key in the server
-process's memory, for 60 seconds after the call ends: a call whose answer
+named in a refusal the server stored. The tool keeps that key in memory, in
+the server's process for a connector and in the assistant's own for the
+built-in assistant, for 60 seconds after the call ends: a call whose answer
 never reaches you leaves you without the key, and the same text sent again
-after those 60 seconds, or after the server restarted, is a new message.
+after those 60 seconds, after a refusal, or after that process restarted, is
+a new message.
 
 `aether_get_session` with `run_id` and `idempotency_key` answers what became
 of the message you sent that session under that key, and nothing else of the
@@ -566,10 +568,11 @@ session: `message.state` is the stored one, `sent`, `queued`, `not_sent` with
 the reason under `untrusted.failure`, `denied` when the member in control
 declined it, `cancelled`, or `uncertain`; or it is `none` when no message
 with that key is stored under your member ID, which the answer names as
-`member_id`. Only a call made as that member, to that session, with that key
-is the same message, and repeating that call delivers it at most once; a
-message you sent as another member, such as one since merged into yours, is
-not found, and `none` says nothing of it. A
+`member_id`. `none` is not proof that nothing was sent: the call may still be
+running, be held by the edge, or wait for an approval card. Only a call made
+as that member, to that session, with that key is the same message, and
+repeating that call delivers it at most once; a message you sent as another
+member, such as one since merged into yours, is not found. A
 `sent` message with `agent_delivery: "queued"` is handed over and queued for
 the agent; the server has not recorded the agent taking it. `deliver_after`
 is given for a `queued` message, `delivered_at` for a `sent` one, and
@@ -630,8 +633,9 @@ of starting another; so does an
 identical launch still starting, or one that failed in the last 60 seconds
 without saying whether it started. A message without a key reuses the key of the
 same message to the same session still being sent or sent within 60 seconds, so a
-retry is delivered once and its result has `duplicate: true`. To send the same
-text again on purpose, pass a new `idempotency_key`.
+retry is delivered once and its result has `duplicate: true`; one the session
+refused is a new message when sent again. To send a delivered text a second
+time on purpose, pass a new `idempotency_key`.
 
 ### Launch options
 
