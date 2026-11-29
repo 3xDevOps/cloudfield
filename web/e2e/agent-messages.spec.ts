@@ -30,7 +30,8 @@ async function setUp(page: Page, aether: Aether, count: number) {
     id: `msg-${n}`, workspace_id: workspace, from_run_id: n % 2 ? peerID : runID, to_run_id: n % 2 ? runID : peerID, kind: 'message',
     body: `Mail ${n}: the parser change is ready.\nIt keeps the old error codes.\nTests pass.`, created_at: at(n),
   })
-  await page.route('**/api/v1/run.list', (route) => route.fulfill({ json: { runs: [run(runID, 'Lead the parser rewrite'), run(peerID, 'Write the parser tests')] } }))
+  const runs = [run(runID, 'Lead the parser rewrite'), run(peerID, 'Write the parser tests')]
+  await page.route('**/api/v1/run.list', (route) => route.fulfill({ json: { runs } }))
   // The server lists newest first.
   await page.route('**/api/v1/coord.messages.list', (route) =>
     route.fulfill({ json: { messages: Array.from({ length: count }, (_, i) => mail(count - i)) } }))
@@ -40,10 +41,11 @@ async function setUp(page: Page, aether: Aether, count: number) {
     socket = ws
   })
   await page.goto(`${alice.url}&run=${runID}`)
+  // Sequence 0 leaves the page's event cursor alone, so the server's own later events are not taken for a restarted log.
   return () => {
     count++
     socket.send(JSON.stringify({
-      id: `evt-mail-${count}`, seq: 1_000_000 + count, time: at(count), workspace_id: workspace, run_id: runID, actor_id: '', type: 'coord.message',
+      id: `evt-mail-${count}`, seq: 0, time: at(count), workspace_id: workspace, run_id: runID, actor_id: '', type: 'coord.message',
       payload: { message_id: `msg-${count}`, workspace_id: workspace, from_run_id: mail(count).from_run_id, to_run_id: mail(count).to_run_id, kind: 'message' },
     }))
   }
@@ -65,41 +67,42 @@ async function openMessages(page: Page, phone = false) {
 const numbers = async (rows: ReturnType<Page['getByRole']>) =>
   (await rows.allTextContents()).map((text) => Number(/Mail (\d+):/.exec(text)![1]))
 
-test('agent messages read newest first and new mail does not move a list scrolled down', async ({ page, aether }) => {
-  await page.setViewportSize({ width: 1440, height: 700 })
-  const deliver = await setUp(page, aether, 12)
-  const section = await openMessages(page)
-  const rows = section.getByRole('article')
-  const cue = section.getByRole('button', { name: /new messages?$/ })
+for (const { where, width, height, phone } of [
+  { where: 'the details panel', width: 1440, height: 700, phone: false },
+  { where: 'the phone sheet', width: 412, height: 915, phone: true },
+]) {
+  test(`agent messages read newest first and new mail does not move a list scrolled down in ${where}`, async ({ page, aether }) => {
+    await page.setViewportSize({ width, height })
+    const deliver = await setUp(page, aether, 12)
+    const section = await openMessages(page, phone)
+    const rows = section.getByRole('article')
+    const cue = section.getByRole('button', { name: /new messages?$/ })
 
-  expect(await numbers(rows)).toEqual([12, 11, 10, 9, 8])
-  await section.getByRole('button', { name: 'Show all' }).click()
-  expect(await numbers(rows)).toEqual([12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1])
+    expect(await numbers(rows)).toEqual([12, 11, 10, 9, 8])
+    await section.getByRole('button', { name: 'Show all' }).click()
+    expect(await numbers(rows)).toEqual([12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1])
 
-  const reading = section.getByRole('article', { name: 'Message msg-3' })
-  await reading.scrollIntoViewIfNeeded()
-  await expect(rows.first()).not.toBeInViewport()
-  const before = (await reading.boundingBox())!.y
-  deliver()
-  await expect(cue).toHaveText('1 new message')
-  await expect(cue).toBeInViewport()
-  expect((await reading.boundingBox())!.y).toBe(before)
-  expect((await numbers(rows))[0]).toBe(12)
+    const reading = section.getByRole('article', { name: 'Message msg-3' })
+    await reading.scrollIntoViewIfNeeded()
+    await expect(rows.first()).not.toBeInViewport()
+    const before = (await reading.boundingBox())!.y
+    deliver()
+    await expect(cue).toHaveText('1 new message')
+    await expect(cue).toBeInViewport()
+    expect((await reading.boundingBox())!.y).toBe(before)
+    expect((await numbers(rows))[0]).toBe(12)
 
-  await cue.click()
-  await expect(cue).toHaveCount(0)
-  expect((await numbers(rows)).slice(0, 2)).toEqual([13, 12])
-  await expect(rows.first()).toBeInViewport()
+    await cue.click()
+    await expect(cue).toHaveCount(0)
+    expect((await numbers(rows)).slice(0, 2)).toEqual([13, 12])
+    await expect(rows.first()).toBeInViewport({ ratio: 1 })
+    await expect(section.getByRole('heading', { name: /Agent messages/ })).toBeInViewport({ ratio: 1 })
+    // Only the list's own scroller moved: the page behind it is where it was. The open sheet hides that page from roles.
+    await expect(page.locator('[role=tablist][aria-label="Session views"]')).toBeInViewport({ ratio: 1 })
 
-  // At the top of the list, new mail shows at once.
-  deliver()
-  await expect(rows.first()).toContainText('Mail 14:')
-  await expect(cue).toHaveCount(0)
-})
-
-test('agent messages read newest first at a phone width', async ({ page, aether }) => {
-  await page.setViewportSize({ width: 412, height: 915 })
-  await setUp(page, aether, 7)
-  const rows = (await openMessages(page, true)).getByRole('article')
-  expect(await numbers(rows)).toEqual([7, 6, 5, 4, 3])
-})
+    // At the top of the list, new mail shows at once.
+    deliver()
+    await expect(rows.first()).toContainText('Mail 14:')
+    await expect(cue).toHaveCount(0)
+  })
+}

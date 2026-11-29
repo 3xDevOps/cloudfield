@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
+import { flushSync } from 'react-dom'
 import { ArrowUp, Copy } from '@/components/icons'
 import { MessageRow } from '@/components/messages/message-row'
 import { Avatar } from '@/components/ui/avatar'
@@ -102,9 +103,11 @@ function AgentMessages({ run, inset }: { run: RunRecord; inset: boolean }) {
   const read = messages.slice(waiting)
   const shown = all ? read : read.slice(0, recentMessages)
   const showNew = () => {
-    setReadFrom(undefined)
-    list.current?.scrollIntoView({ block: 'start' })
+    // Focus moves to the list before the cue is removed, so it never falls back to the page.
     list.current?.focus({ preventScroll: true })
+    flushSync(() => setReadFrom(undefined))
+    // 'nearest' moves only the scroller the list is in; 'start' would also shift every clipped ancestor.
+    list.current?.firstElementChild?.scrollIntoView({ block: 'nearest' })
   }
   const older = async () => {
     setLoading(true)
@@ -135,9 +138,9 @@ function AgentMessages({ run, inset }: { run: RunRecord; inset: boolean }) {
       <div className="relative">
         {/* Reaches from the list's top up past any scroller's top edge, so it leaves the view only when the list's top does, upward. */}
         <span ref={setAboveList} aria-hidden className="pointer-events-none invisible absolute bottom-full h-[100000px] w-px" />
-        <ol ref={list} tabIndex={-1} className="flex scroll-mt-10 flex-col gap-3">
+        <ol ref={list} tabIndex={-1} className="flex flex-col gap-3">
           {shown.map((m) => (
-            <li key={m.id}>
+            <li key={m.id} className="scroll-mt-10">
               <MessageRow message={m} label={label} flush />
             </li>
           ))}
