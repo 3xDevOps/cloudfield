@@ -1584,10 +1584,12 @@ describe('applyEvent', () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())
     store.getState().upsertRun(run({ id: 'run_child', parent_run_id: 'run_1' }))
+    store.getState().upsertRun(run({ id: 'run_grandchild', parent_run_id: 'run_child' }))
     const auto = { from: 'parent' as const, set_by: alice.id, set_at: '2026-11-29T10:00:00Z', source: 'card' as const, client: 'dashboard' as const }
     const client = fakeApi({ runGet: vi.fn(async (id: string) => run({ id, ...(id === 'run_child' ? { parent_run_id: 'run_1', auto_allow: auto } : {}) })) })
     await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, type: 'workspace.timeline', payload: { kind: 'note', message: 'turned Always allow on for this session and the sessions under it (from the dashboard)' } }), client)
     expect(client.runGet).toHaveBeenCalledWith('run_child')
+    expect(client.runGet).toHaveBeenCalledWith('run_grandchild')
     expect(store.getState().runs.run_child.auto_allow).toEqual(auto)
   })
   it('reads a session\'s Always allow again when it starts or stops running, which run.status does not carry', async () => {

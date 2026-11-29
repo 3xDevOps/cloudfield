@@ -36,10 +36,8 @@ function AlwaysAllowRow({ client, result }: { client: Api; result: LaunchDefault
     setBusy(true)
     setError(null)
     client.permissionPromptsSet(allow ? 'allow' : 'ask', prompts.state).then(
-      (next) => {
-        const current = useLaunchDefaults.getState().result
-        if (current) useLaunchDefaults.setState({ result: { ...current, permission_prompts: next } })
-      },
+      // Read through the store, so a read already under way cannot land after this and show the old state.
+      () => refreshLaunchDefaults(client),
       // A refusal can mean this page is behind: read the setting again, so the switch shows it and the next click replaces it.
       (err: unknown) => { setError(errorSentence(err)); void refreshLaunchDefaults(client) },
     ).finally(() => setBusy(false))

@@ -684,11 +684,9 @@ more**. Then comes its inline answer:
   its second half is **Review**, which opens the session where the change is
   shown and approved. Deny and Approve send `run.input.respond` with the
   request's id and that option, so a tap that lands after the request changed
-  decides nothing else. The agent's own allow always is not offered.
-  Cloudfield's **Always allow in this session** and **Always allow in all my
-  sessions** are, under the same rule as the session's card (`alwaysOffer`
-  on the request's `tool_kind` from `attention.list`), and send
-  `run.input.respond` with `always` and `client: "dashboard"`. A Standard session's
+  decides nothing else. The agent's own allow always is not offered, nor is
+  Cloudfield's Always allow: the card shows no preview to approve against,
+  and Review opens the session's card, which has both. A Standard session's
   permission has no options and opens the terminal instead.
 - An Enhanced session's question shows its form and its options, answered the
   same way. A link question opens the session.
@@ -1659,8 +1657,8 @@ Removal also repairs the selection and open route before any refresh awaits.
   because a handoff publishes no `run.status` event to carry the new owner.
   So does a `note` on a session it holds whose message names Always allow,
   except an automatic answer's ("allowed automatically …"), because an
-  Always allow change publishes only that note. The sessions listed
-  under it are re-read with it, since they follow the change and get no note.
+  Always allow change publishes only that note. The sessions held
+  under it, at every level, are re-read with it, since they follow the change and get no note.
   A `run.status` that takes a held session into or out of running reads its
   `auto_allow` and `auto_allow_off` again, which that event does not carry.
   `run.title`, `run.model`, `run.effort`, `run.protected` and `run.archived` follow the

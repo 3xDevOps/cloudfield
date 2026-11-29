@@ -10,7 +10,7 @@ export interface AlwaysOffer {
 
 type AutoAllowRun = Pick<Run, 'acp' | 'mode' | 'status' | 'member_id' | 'launched_by'>
 
-/** A session's request as the session stream or `attention.list` carries it. */
+/** A session's request as the session stream carries it. */
 interface AlwaysRequest {
   id: string
   kind: string
@@ -51,8 +51,8 @@ export const stillAsked = 'Sudo requests, plan approvals, questions and link req
 export const sessionAlwaysNote = 'Allows this and every later tool request in this session and its subsessions, until you turn it off in the session\'s Details.'
 
 export function memberAlwaysNote(sessions: number | undefined): string {
-  const where = sessions === undefined ? 'all your running sessions' : `your ${sessions} running session${sessions === 1 ? '' : 's'}`
-  return `Allows this and every later tool request in ${where}, and in sessions you launch from now on. Turn it off in Settings > Launch.`
+  const where = sessions === undefined ? 'all your running Enhanced sessions' : `your ${sessions} running Enhanced session${sessions === 1 ? '' : 's'}`
+  return `Allows this and every later tool request in ${where}, and in Enhanced sessions you launch from now on. Turn it off in Settings > Launch.`
 }
 
 /** Where the choice that covers a session comes from, for "Always allow on · from …". */

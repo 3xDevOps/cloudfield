@@ -106,6 +106,7 @@ describe('saved launch defaults settings', () => {
     expect(toggle.getAttribute('aria-checked')).toBe('true')
     expect(screen.getByText(/^On since .+ in your 3 running sessions and in every Enhanced session you launch/)).toBeDefined()
     vi.mocked(client.permissionPromptsSet).mockResolvedValue({ state: 'ask', sessions: 3 })
+    vi.mocked(client.launchDefaultsGet).mockResolvedValue({ ...saved, permission_prompts: { state: 'ask', sessions: 3 } })
     await userEvent.click(toggle)
     expect(client.permissionPromptsSet).toHaveBeenCalledWith('ask', 'allow')
     await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'))

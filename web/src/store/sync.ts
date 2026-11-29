@@ -703,8 +703,11 @@ export async function applyEvent(
       // Nor does an Always allow change: its note is the only signal. An automatic answer's note changes nothing on the run.
       // The sessions under it follow the change and get no note of their own.
       if (kind === 'note' && ev.run_id && store.getState().runs[ev.run_id] && message?.includes('Always allow') && !message.startsWith('allowed automatically')) {
-        const under = Object.values(store.getState().runs).filter((r) => r.parent_run_id === ev.run_id).map((r) => r.id)
-        for (const id of [ev.run_id, ...under]) {
+        const all = Object.values(store.getState().runs)
+        const ids = [ev.run_id]
+        // Every level under it: the ids list grows as it is walked.
+        for (const id of ids) ids.push(...all.filter((r) => r.parent_run_id === id && !ids.includes(r.id)).map((r) => r.id))
+        for (const id of ids) {
           if (!(await readRun(store, client, id, signal, { gone: true, held: true }))) return false
         }
       }
