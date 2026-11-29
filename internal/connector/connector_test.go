@@ -1074,11 +1074,13 @@ func (*fakeRuns) LoginProblem(domain.MemberID, domain.MemberID, string, harness.
 	return "", false, nil
 }
 func (*fakeRuns) Cause(domain.RunID, domain.RunActivity) events.RunStatusCause { return "" }
+func (*fakeRuns) Stalled(domain.RunID, domain.RunActivity) domain.Stall        { return "" }
 func (*fakeRuns) Wait(domain.RunID, domain.RunActivity) *domain.RunWait        { return nil }
 func (*fakeRuns) Liveness(domain.RunID) (domain.RunLiveness, bool) {
 	return domain.RunLiveness{}, false
 }
 func (*fakeRuns) Switching(domain.RunID) domain.LaunchMode { return "" }
+func (*fakeRuns) Owned() ([]domain.RunID, error)           { return nil, nil }
 func (*fakeRuns) Retention(*domain.Run) (scheduler.RetentionInfo, error) {
 	return scheduler.RetentionInfo{}, nil
 }

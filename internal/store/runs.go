@@ -444,6 +444,9 @@ func (d *DB) UpdateRun(ctx context.Context, r *domain.Run) error {
 	if err != nil {
 		return fmt.Errorf("store: update session: %w", mapConstraint(err, ErrNotFound))
 	}
+	if err := endAutoAllow(ctx, tx, r.ID, r.Status); err != nil {
+		return fmt.Errorf("store: update session: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("store: update session: commit: %w", err)
 	}
@@ -641,6 +644,9 @@ func (d *DB) updateRunStatus(ctx context.Context, id domain.RunID, status domain
 	case err != nil:
 		return RunStatusStamp{}, fmt.Errorf("store: update session status: %w", err)
 	}
+	if err := endAutoAllow(ctx, tx, id, status); err != nil {
+		return RunStatusStamp{}, fmt.Errorf("store: update session status: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return RunStatusStamp{}, fmt.Errorf("store: update session status: commit: %w", err)
 	}
@@ -707,7 +713,13 @@ func (d *DB) TransferRun(ctx context.Context, id domain.RunID, to domain.MemberI
 		}
 		return fmt.Errorf("store: transfer session: %w", mapConstraint(err, ErrNotFound))
 	}
+	if _, err = tx.ExecContext(ctx, autoAllowOffDetached, id, to, time.Now().UnixNano()); err != nil {
+		return fmt.Errorf("store: transfer session: %w", err)
+	}
 	if _, err = tx.ExecContext(ctx, detachTransferred, id, to); err != nil {
+		return fmt.Errorf("store: transfer session: %w", err)
+	}
+	if _, err = tx.ExecContext(ctx, autoAllowOffAtHandoff, id, time.Now().UnixNano()); err != nil {
 		return fmt.Errorf("store: transfer session: %w", err)
 	}
 	if err = tx.Commit(); err != nil {

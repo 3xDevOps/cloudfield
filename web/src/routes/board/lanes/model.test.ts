@@ -49,6 +49,7 @@ function input(ctx: StateContext, over: Partial<LanesInput> = {}): LanesInput {
     agents: {},
     canShowAgents: () => false,
     archived: false,
+    unread: { rows: 0, mine: 0 },
     ...over,
   }
 }
@@ -138,8 +139,22 @@ describe('buildLanes', () => {
       'Working', 'w2', 'w1', 'Finished', '2 finished · 1 failed',
     ])
     expect(inWindow).toBe(4)
-    expect(lanes.find((l) => l.kind === 'section' && l.label === 'Finished')).toMatchObject({ before: 1, open: false })
+    expect(lanes.find((l) => l.kind === 'section' && l.label === 'Finished')).toMatchObject({ before: 1, beforeAtLeast: false, open: false })
     expect(drawn.get('done')).toBe('section:finished:summary')
+  })
+
+  // The store holds a page of finished rows: the ones the server left out all ended before the window, as did a lead's unread subsessions.
+  it('counts the sessions the server holds past the pages read as ended before the window', () => {
+    const lead = run({ id: 'lead', task: 'lead', created_at: at(5), started_at: at(5) })
+    const ctx = ctxOf([lead, run({ id: 'old', task: 'long gone', status: 'merged', state: undefined, created_at: at(-200), finished_at: at(-100) })])
+    ctx.runs.lead = { ...ctx.runs.lead, subsessionsLeft: { finished: 290, failed: 3, read: false } }
+    const sections = (group: LanesInput['group']) => buildLanes(input(ctx, { group, unread: { rows: 961, mine: 400 } })).lanes.filter((l) => l.kind === 'section')
+
+    expect(sections('status')).toMatchObject([
+      { label: 'Working', before: 290, beforeAtLeast: false },
+      { label: 'Finished', before: 962, beforeAtLeast: true },
+    ])
+    expect(sections('owner')).toMatchObject([{ before: 291 + 400, beforeAtLeast: true }])
   })
 
   it('groups a run with its child runs as a family, open while live and folded on request', () => {

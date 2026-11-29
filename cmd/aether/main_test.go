@@ -128,7 +128,7 @@ func TestSubcommandHelpShowsFlagDefaults(t *testing.T) {
 
 func TestFlagSetHelpAndErrors(t *testing.T) {
 	out, err := captureStdout(t, func() error { return dispatch([]string{"sessions", "--json", "-h"}) })
-	if err != nil || !strings.Contains(out, "\nflags:\n  -archived") {
+	if err != nil || !strings.Contains(out, "\nflags:\n  -all") {
 		t.Errorf("aether sessions --json -h = %q, %v; want the flags and no error", out, err)
 	}
 	err = dispatch([]string{"sessions", "--nope"})

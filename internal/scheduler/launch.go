@@ -15,6 +15,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/envname"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/fallback"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -404,6 +405,10 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	} else if spareable(run, opts, profile) && !opts.Scheduled {
 		target = &spareTarget{workspace: workspace, harness: harness, permission: opts.Permission, limits: opts.Limits}
 	}
+	// Written before Created names the session to anyone and before
+	// Admitted lets a handoff of it in: either could set a choice this
+	// would then overwrite.
+	choiceErr := s.recordLaunchChoice(ctx, run.ID, member, opts)
 	if opts.Created != nil {
 		opts.Created(run.ID)
 	}
@@ -416,6 +421,12 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	if !opts.Intent && sp == nil {
 		s.passWaitingLaunches(ctx, run.ID)
 	}
+	if choiceErr != nil {
+		choiceErr = fmt.Errorf("record the launch's permission prompts choice: %w", choiceErr)
+		s.failProvisioning(run, actor.ID, choiceErr)
+		return nil, fmt.Errorf("session %s failed: %w", run.ID, choiceErr)
+	}
+	s.noteLaunchChoice(ctx, run, member, opts)
 	if err := s.provision(ctx, run, ws, actor, argv, profile, sp); err != nil {
 		return nil, err
 	}
@@ -435,6 +446,7 @@ func (s *Scheduler) provision(ctx context.Context, run *domain.Run, ws *domain.W
 		memberID:    run.HomeMember(),
 		launchMode:  run.Mode,
 		acp:         run.ACP,
+		harness:     run.Harness,
 		status:      domain.RunProvisioning,
 		startedAt:   time.Now().UTC(),
 		done:        make(chan struct{}),
@@ -963,4 +975,23 @@ func (s *Scheduler) WakeRefusal(agent string, mode domain.LaunchMode) error {
 func (s *Scheduler) ValidateLaunch(ctx context.Context, member, account domain.MemberID, harnessName string, mode domain.LaunchMode, model, effort string) error {
 	_, _, _, err := s.command(ctx, "", member, account, harnessName, mode, "", model, effort)
 	return err
+}
+
+func (s *Scheduler) recordLaunchChoice(ctx context.Context, run domain.RunID, member domain.MemberID, opts domain.LaunchOptions) error {
+	if opts.PermissionPrompts == "" {
+		return nil
+	}
+	return s.cfg.Store.SetRunAutoAllow(ctx, store.AutoAllowRow{RunID: run, On: opts.PermissionPrompts == domain.PermissionPromptsAllow,
+		SetBy: member, SetAt: time.Now(), Source: domain.AutoAllowSourceLaunch, Client: opts.PermissionPromptsClient})
+}
+
+func (s *Scheduler) noteLaunchChoice(ctx context.Context, run *domain.Run, member domain.MemberID, opts domain.LaunchOptions) {
+	if opts.PermissionPrompts == "" {
+		return
+	}
+	word := "off: its permission requests wait for a person"
+	if opts.PermissionPrompts == domain.PermissionPromptsAllow {
+		word = "on for this session and the sessions under it"
+	}
+	s.publishTimeline(ctx, run.WorkspaceID, run.ID, member, events.TimelineNote, "launched with Always allow "+word)
 }

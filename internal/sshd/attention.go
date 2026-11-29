@@ -25,6 +25,7 @@ func init() {
 type attentionRun struct {
 	run        *domain.Run
 	paused     bool
+	stalled    domain.Stall
 	controller domain.MemberID
 	inputs     []domain.RunInputRequest
 	pending    []acphost.Request
@@ -72,7 +73,9 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 	for _, ws := range workspaces {
 		role, _ := actor.RoleIn(ws.ID)
 		viewer := attentionViewer{id: member, admin: role == domain.RoleAdmin, name: names}
-		runs, err := s.cfg.Store.ListRunsByWorkspace(ctx, ws.ID)
+		// Only an open session, or a success its owner has still to
+		// review, can hold a row.
+		runs, err := s.cfg.Store.ListCurrentRuns(ctx, store.RunFilter{Workspace: ws.ID}, false, nil)
 		if err != nil {
 			return nil, rpcError(err)
 		}
@@ -121,6 +124,7 @@ func (s *Server) attentionRun(ctx context.Context, run *domain.Run) (*attentionR
 	r := &attentionRun{run: run}
 	if !run.Status.Terminal() {
 		r.paused = s.cfg.Runs.Paused(run.ID)
+		r.stalled = s.cfg.Runs.Stalled(run.ID, run.Activity)
 		r.inputs = s.cfg.Runs.PendingInputs(run.ID)
 		if run.ACP && len(r.inputs) > 0 {
 			r.pending = s.cfg.Runs.ACPPending(run.ID)
@@ -240,7 +244,7 @@ func (r *attentionRun) openRoomQuestions() []*store.RoomMessage {
 func (r *attentionRun) queuedMessages() []*store.RoomMessage {
 	var queued []*store.RoomMessage
 	for _, m := range r.open {
-		if m.Kind == store.RoomMessageSteerRequest && m.ActorID != r.controller {
+		if m.Kind == store.RoomMessageSteerRequest && (m.ActorID != r.controller || m.Via == domain.ViaAgentMail) {
 			queued = append(queued, m)
 		}
 	}
@@ -274,7 +278,7 @@ func (r *attentionRun) request(input *domain.RunInputRequest) *protocol.Attentio
 		if pending.ID != input.ID {
 			continue
 		}
-		out.Title, out.Schema, out.URL = pending.Title, pending.Schema, pending.URL
+		out.Title, out.Schema, out.URL, out.ToolKind = pending.Title, pending.Schema, pending.URL, pending.ToolKind
 		for _, o := range pending.Options {
 			out.Options = append(out.Options, protocol.AttentionOption{ID: o.ID, Label: o.Name, Kind: o.Kind})
 		}
@@ -330,7 +334,10 @@ var attentionRows = []attentionRow{
 				sender = viewer.name(m.ActorID)
 			}
 			item.Reason, item.Since = sender+" sent a message, approve to deliver", since(&m.CreatedAt)
-			item.Message = &protocol.AttentionMessage{ID: m.ID, Body: m.Body, From: string(m.ActorID)}
+			if m.Via == domain.ViaAgentMail {
+				item.Reason = domain.AgentMailReason
+			}
+			item.Message = &protocol.AttentionMessage{ID: m.ID, Body: m.Body, From: string(m.ActorID), Via: m.Via}
 		},
 	},
 	{
@@ -385,6 +392,9 @@ var attentionRows = []attentionRow{
 			switch {
 			case turnCutShort(reason):
 				item.Reason = plainReason(reason) + " · reply to continue"
+			case r.stalled != "" && strings.HasPrefix(reason, waitBrokenPrefix):
+				item.Stalled = string(r.stalled)
+				item.Reason = "Stalled: " + strings.TrimPrefix(reason, waitBrokenPrefix) + " · reply to continue"
 			case strings.HasPrefix(reason, waitBrokenPrefix):
 				item.Reason = "Wait broken: " + strings.TrimPrefix(reason, waitBrokenPrefix) + " · reply to continue"
 			case strings.HasPrefix(reason, needsInputPrefix), strings.HasPrefix(reason, usageLimitPrefix):

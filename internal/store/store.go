@@ -137,6 +137,13 @@ type Store interface {
 	ListActiveRuns(ctx context.Context) ([]*domain.Run, error)
 	// ListSpareRuns lists every spare run, whatever its status.
 	ListSpareRuns(ctx context.Context) ([]*domain.Run, error)
+	ListCurrentRuns(ctx context.Context, f RunFilter, liveOnly bool, kept []domain.RunID) ([]*domain.Run, error)
+	ListFinishedRuns(ctx context.Context, f RunFilter, mine domain.MemberID, archived bool, before *RunCursor, limit int) (*FinishedRuns, error)
+	ListSubsessions(ctx context.Context, parents []domain.RunID, reach []domain.WorkspaceID, before *RunCursor, limit int) ([]*domain.Run, *RunCursor, error)
+	CountSubsessions(ctx context.Context, runs []domain.RunID, reach []domain.WorkspaceID) (map[domain.RunID]SubsessionCounts, error)
+	ListRunsByID(ctx context.Context, ids []domain.RunID) ([]*domain.Run, error)
+	SearchRuns(ctx context.Context, f RunFilter, words []string, limit int) ([]*domain.Run, error)
+	ListAncestors(ctx context.Context, runs []domain.RunID, reach []domain.WorkspaceID) ([]*domain.Run, error)
 	ListLiveRunSummaries(ctx context.Context, workspace domain.WorkspaceID, taskBytes int) ([]*RunSummary, error)
 	UpdateRun(ctx context.Context, r *domain.Run) error
 
@@ -162,6 +169,9 @@ type Store interface {
 	// UnfinishedChildren counts parent's attached children still queued,
 	// starting or not done, and their mail to parent unread since since.
 	UnfinishedChildren(ctx context.Context, parent domain.RunID, since time.Time) (unfinished, unread int, err error)
+	// OldestOwedMail returns the oldest mail to run that arrived after
+	// since and that no inbox read has returned, nil when there is none.
+	OldestOwedMail(ctx context.Context, run domain.RunID, since time.Time) (*OwedMail, error)
 	// ChildSettings is member's subsession setting, which a subsession's
 	// usage move reads for the accounts its owner turned off.
 	ChildSettings(ctx context.Context, member domain.MemberID) (ChildSettings, error)
@@ -244,6 +254,7 @@ type Store interface {
 	InsightsStore
 	LaunchReceiptStore
 	LaunchDefaultsStore
+	AutoAllowStore
 	RunLimitStore
 	CloseCheckStore
 	CapacityStore

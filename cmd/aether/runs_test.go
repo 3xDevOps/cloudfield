@@ -253,7 +253,7 @@ func TestNeedsYouSaysOnStderrWhatEachListedSessionNeeds(t *testing.T) {
 		protocol.MethodAttentionList: attention,
 	})
 	var stdout, stderr bytes.Buffer
-	if err := listRuns(c, &stdout, &stderr, false, false, false); err != nil {
+	if err := listRuns(c, &stdout, &stderr, false, false, false, false); err != nil {
 		t.Fatal(err)
 	}
 	if attention.params() != nil {
@@ -265,7 +265,7 @@ func TestNeedsYouSaysOnStderrWhatEachListedSessionNeeds(t *testing.T) {
 
 	stdout.Reset()
 	stderr.Reset()
-	if err := listRuns(c, &stdout, &stderr, true, false, false); err != nil {
+	if err := listRuns(c, &stdout, &stderr, true, false, false, false); err != nil {
 		t.Fatal(err)
 	}
 	wantTable := "ID  STATUS     AGENT   MODE      MEMBER  ACCOUNT  PARENT  MAIL  OVERLAP  TITLE   TASK\n" +

@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	retainedCloseReason       = "closed; retained container"
+	retainedCloseReason       = "closed" + domain.RetainedReasonSuffix
 	retainedExpiredReason     = "retained container expired"
 	retainedUnavailableReason = "retained container unavailable"
 	retainedReclaimedReason   = "retained container reclaimed for disk space"
@@ -746,6 +746,15 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 	if len(active) > 0 {
 		slog.Info("scheduler: recovery: sessions done", "sessions", recovered.Load(), "took", time.Since(began).Round(time.Millisecond))
 	}
+	// The new process can try a wake again only now.
+	s.mu.Lock()
+	grace := time.Now().UTC().Add(restartWakeGrace - owedWakeAfter)
+	for _, entry := range s.runs {
+		if !entry.parkedSince.IsZero() && entry.parkedSince.Before(grace) {
+			entry.parkedSince = grace
+		}
+	}
+	s.mu.Unlock()
 	s.refreshActivities(ctx)
 	s.cleanupTerminalSidecars(ctx)
 	s.cleanupTerminalCreationKeyContainers(ctx)
@@ -2002,7 +2011,11 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	}
 	// A crash can leave the shown sidecar durable before the parked row.
 	// Reapply that pending outcome, but never mark an already reviewed one unseen.
-	if sc.IdleShown && (r.Status != domain.RunNeedsAttention || r.Reason != publicRunStatusReason(sc.IdleReason)) {
+	// A broken wait's reason stands in for a shown wait, never for another
+	// outcome.
+	shownWait, _, _ := cutWaiting(sc.IdleReason)
+	if sc.IdleShown && (r.Status != domain.RunNeedsAttention ||
+		r.Reason != publicRunStatusReason(sc.IdleReason) && (shownWait == "" || !strings.HasPrefix(r.Reason, waitBrokenReasonPrefix))) {
 		sc.IdleShown = false
 	}
 	var asleepSince time.Time
@@ -2012,6 +2025,21 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	var wakeErr error
 	if sc.WakeError != "" {
 		wakeErr = errors.New(sc.WakeError)
+	}
+	// status_changed_at is no earlier than the turn's end and survives a
+	// restart, and the restart's own retry of a wake gets restartWakeGrace.
+	// A run already stalled keeps its stall and the item its reason names.
+	parkedSince := time.Now().UTC().Add(restartWakeGrace - owedWakeAfter)
+	var owed string
+	var stalled domain.Stall
+	if sc.StalledReason == r.Reason {
+		stalled = sc.Stalled
+	}
+	switch {
+	case stalled != "":
+		parkedSince, owed = time.Time{}, strings.TrimPrefix(r.Reason, waitBrokenReasonPrefix)
+	case r.StatusChangedAt != nil && r.StatusChangedAt.After(parkedSince):
+		parkedSince = *r.StatusChangedAt
 	}
 	return &supervised{
 		runID: r.ID,
@@ -2043,6 +2071,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		appServer:           sc.AppServer,
 		serverTurn:          sc.ServerTurn,
 		idleWake:            sc.IdleWake,
+		harness:             r.Harness,
 		status:              r.Status,
 		reason:              r.Reason,
 		workersReason:       sc.WorkersReason,
@@ -2051,38 +2080,44 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		quietFrom:           time.Now().UTC(),
 		relaunchedAt:        relaunched,
 		turnStartedAt:       turnStarted,
-		betweenTurns:        sc.BetweenTurns,
-		paused:              sc.Paused,
-		diskHeld:            sc.DiskHeld,
-		memorySaved:         sc.MemorySaved,
-		killRequested:       sc.KillRequested,
-		retained:            sc.Retained,
-		retainedUntil:       sc.RetainedUntil,
-		destroyPending:      sc.DestroyPending,
-		evidencePending:     sc.EvidencePending,
-		captureRetry:        cleanupRetry{attempts: sc.CaptureAttempts, next: sc.CaptureRetryAt},
-		captureWaived:       sc.CaptureWaived,
-		cleanupError:        publicCleanupError(sc.CleanupError),
-		runUser:             sc.RunUser,
-		home:                sc.Home,
-		egress:              sc.Egress,
-		exitObserved:        sc.ExitObserved,
-		exitCode:            sc.ExitCode,
-		evidenceIdentity:    sc.EvidenceIdentity,
-		bridgeDigest:        sc.BridgeDigest,
-		bridgePath:          sc.BridgePath,
-		coordDir:            sc.CoordDir,
-		gitAuthorEmail:      sc.GitAuthorEmail,
-		agentSessionID:      sc.AgentSessionID,
-		agentCost:           sc.AgentCost,
-		agentExec:           sc.AgentExec,
-		agentKeeper:         sc.AgentKeeper,
-		switchIntent:        sc.Switch,
-		accountSwap:         sc.AccountSwap,
-		usageLimit:          sc.UsageLimit,
-		asleepSince:         asleepSince,
-		asleepSaved:         sc.AsleepSaved,
-		wakeErr:             wakeErr,
-		done:                make(chan struct{}),
+		parkedSince:         parkedSince,
+		owedWake:            owed,
+		stalled:             stalled,
+		// A shown wait's reason is the agent's summary, whatever it reads.
+		midTurn:          r.Status == domain.RunNeedsAttention && turnShown(r.Reason) && (!sc.IdleShown || shownWait == ""),
+		stalledOver:      sc.StalledOver,
+		betweenTurns:     sc.BetweenTurns,
+		paused:           sc.Paused,
+		diskHeld:         sc.DiskHeld,
+		memorySaved:      sc.MemorySaved,
+		killRequested:    sc.KillRequested,
+		retained:         sc.Retained,
+		retainedUntil:    sc.RetainedUntil,
+		destroyPending:   sc.DestroyPending,
+		evidencePending:  sc.EvidencePending,
+		captureRetry:     cleanupRetry{attempts: sc.CaptureAttempts, next: sc.CaptureRetryAt},
+		captureWaived:    sc.CaptureWaived,
+		cleanupError:     publicCleanupError(sc.CleanupError),
+		runUser:          sc.RunUser,
+		home:             sc.Home,
+		egress:           sc.Egress,
+		exitObserved:     sc.ExitObserved,
+		exitCode:         sc.ExitCode,
+		evidenceIdentity: sc.EvidenceIdentity,
+		bridgeDigest:     sc.BridgeDigest,
+		bridgePath:       sc.BridgePath,
+		coordDir:         sc.CoordDir,
+		gitAuthorEmail:   sc.GitAuthorEmail,
+		agentSessionID:   sc.AgentSessionID,
+		agentCost:        sc.AgentCost,
+		agentExec:        sc.AgentExec,
+		agentKeeper:      sc.AgentKeeper,
+		switchIntent:     sc.Switch,
+		accountSwap:      sc.AccountSwap,
+		usageLimit:       sc.UsageLimit,
+		asleepSince:      asleepSince,
+		asleepSaved:      sc.AsleepSaved,
+		wakeErr:          wakeErr,
+		done:             make(chan struct{}),
 	}
 }

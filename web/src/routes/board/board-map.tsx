@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useDelayed } from '@/lib/hooks'
+import { runKey, runParents, unreadUnder } from '@/routes/board/map-layout'
 import { RunMap } from '@/routes/board/run-map'
 import { useMapRuns } from '@/routes/board/selectors'
 import { useStore } from '@/store'
+import { useOlderRuns, useSubsessions } from '@/store/run-history'
 
 export function BoardMap({ agentNames }: { agentNames: Record<string, string> }) {
   const workspace = useStore((s) => s.activeWorkspace)
@@ -21,14 +23,29 @@ export function BoardMap({ agentNames }: { agentNames: Record<string, string> })
   const { cards, archivedCards } = useMapRuns(scope)
   const [showArchived, setShowArchived] = useState(false)
   useEffect(() => { setShowArchived(false) }, [scope])
-  useEffect(() => { if (!archivedCards.length) setShowArchived(false) }, [archivedCards.length])
-  const total = cards.length + archivedCards.length
+  const olderFinished = useOlderRuns(scope, false)
+  const olderArchived = useOlderRuns(scope, true, showArchived)
+  const older = showArchived ? olderArchived : olderFinished
+  const archivedCount = archivedCards.length + olderArchived.left
+  useEffect(() => { if (!archivedCount) setShowArchived(false) }, [archivedCount])
+  const total = cards.length + archivedCount
   const loading = useDelayed(!hydrated && error === null && total === 0)
-  const visible = showArchived ? [...cards.filter((card) => card.group !== 'finished'), ...archivedCards] : cards
+  const visible = useMemo(
+    () => (showArchived ? [...cards.filter((card) => card.group !== 'finished'), ...archivedCards] : cards),
+    [showArchived, cards, archivedCards],
+  )
+  // A family shows the subsessions the store holds: the newest page of the rest is read with the map, across the families in view.
+  const families = useMemo(() => {
+    const parents = runParents(visible)
+    return visible.filter((card) => unreadUnder(card) > 0 && !parents.has(runKey(card))).map((card) => card.run.id)
+  }, [visible])
+  const unread = useSubsessions(families, true).left
 
   return (
     <RunMap
       cards={visible}
+      partial={older.left + unread > 0}
+      failedLeft={older.failed}
       scope={JSON.stringify([scope, mineOnly, showArchived])}
       agentNames={agentNames}
       empty={error !== null && total === 0 ? (
@@ -44,9 +61,12 @@ export function BoardMap({ agentNames }: { agentNames: Record<string, string> })
             </SelectContent>
           </Select>
           <Button variant={mineOnly ? 'secondary' : 'ghost'} size="sm" aria-pressed={mineOnly} onClick={() => setMineOnly(!mineOnly)} hint="Mine filters Working and Finished. Needs you always includes every workspace.">Mine</Button>
-          {(archivedCards.length > 0 || showArchived) && (
+          {older.left > 0 && (
+            <Button variant="link" size="sm" disabled={older.reading} onClick={older.more}>Show older ({older.left})</Button>
+          )}
+          {(archivedCount > 0 || showArchived) && (
             <Button variant="ghost" size="sm" aria-pressed={showArchived} onClick={() => setShowArchived(!showArchived)}>
-              {showArchived ? 'Back to Finished' : `Archived (${archivedCards.length})`}
+              {showArchived ? 'Back to Finished' : `Archived (${archivedCount})`}
             </Button>
           )}
         </>

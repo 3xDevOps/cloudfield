@@ -142,7 +142,7 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
     setAsked(null)
   }, [asked, comparison, files, loading, jump])
 
-  if (!run) return <MissingRun />
+  if (!run) return <MissingRun runId={runID} />
 
   const canOpen = hasFiles(run, caps)
   const openable = (file: PatchFile) => file.status !== 'deleted' && file.status !== 'binary'

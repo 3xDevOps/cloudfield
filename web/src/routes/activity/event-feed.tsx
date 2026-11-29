@@ -12,6 +12,7 @@ import { VirtualList } from '@/routes/activity/virtual-list'
 import { type FeedItem, foldVisits } from '@/routes/activity/visits'
 import { olderFeed, pageBudget } from '@/routes/team/sync'
 import { useStore } from '@/store'
+import { useHeldRuns } from '@/store/run-history'
 
 export function feedItems(feed: readonly Event[], raw: boolean): FeedItem[] {
   return raw ? feed.map((event) => ({ kind: 'event', event })) : foldVisits(feed)
@@ -24,6 +25,7 @@ export function EventFeed({ client, raw }: { client: Api; raw: boolean }) {
   const error = useStore((s) => s.feedError)
   const truncated = useStore((s) => s.feedTruncated)
   const newestFirst = useMemo(() => feedItems(feed, raw).reverse(), [feed, raw])
+  useHeldRuns(useMemo(() => [...new Set(feed.flatMap((event) => event.run_id || []))], [feed]))
   const scroller = useRef<HTMLDivElement>(null)
   const waiting = useDelayed(loading && feed.length === 0 && !error)
 

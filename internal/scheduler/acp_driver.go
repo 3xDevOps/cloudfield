@@ -610,10 +610,13 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 		RequireRestore: how == openSwitch || how == openContinue || how == openWake || how == openSent,
 		Logger:         slog.Default().With("run", runID),
 		AutoAllow:      oneShot,
-		SystemPrompt:   systemPrompt,
-		ClaudeCode:     profile.Capabilities.BackgroundTasks,
-		AgentCommand:   adapter[0],
-		TitleLookup:    titleLookup,
+		AutoAnswer: func(req acphost.Request, cancelled <-chan struct{}) (acphost.AutoAnswer, bool) {
+			return d.s.autoAnswer(runID, req, cancelled)
+		},
+		SystemPrompt: systemPrompt,
+		ClaudeCode:   profile.Capabilities.BackgroundTasks,
+		AgentCommand: adapter[0],
+		TitleLookup:  titleLookup,
 		OnState: func(st acphost.TurnState) {
 			<-published
 			// A turn the driver ends by closing its session reports

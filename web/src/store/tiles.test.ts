@@ -495,7 +495,7 @@ describe('the tiles in the store', () => {
 
   it('settles the live layout before a change, so a view that ended cannot repeat another', async () => {
     const store = createRootStore()
-    await hydrate(store, fakeApi({ runList: async () => [run({ mode: 'acp', acp: true })] }))
+    await hydrate(store, fakeApi({ runList: async () => ({ runs: [run({ mode: 'acp', acp: true })] }) }))
     store.getState().navigate('run', { runId: 'run_1', view: 'browser' })
     const empty = splitTile(store.getState().tiles, store.getState().tiles.focused, 'right')
     store.setState({ tiles: openTab(empty, empty.focused, 'run_1', viewContext(store.getState())) })
@@ -508,7 +508,7 @@ describe('the tiles in the store', () => {
 
   it('leaves the layout alone when a change names a tab the settle closed', async () => {
     const store = createRootStore()
-    await hydrate(store, fakeApi({ runList: async () => [run({ mode: 'acp', acp: true })] }))
+    await hydrate(store, fakeApi({ runList: async () => ({ runs: [run({ mode: 'acp', acp: true })] }) }))
     store.getState().navigate('run', { runId: 'run_1', view: 'browser' })
     const empty = splitTile(store.getState().tiles, store.getState().tiles.focused, 'right')
     store.setState({ tiles: openTab(empty, empty.focused, 'run_1', viewContext(store.getState())) })

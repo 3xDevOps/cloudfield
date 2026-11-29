@@ -943,12 +943,15 @@ func TestPRFailureDoesNotHideAMissingRequiredCheck(t *testing.T) {
 
 func TestPRNewSuiteHoldsCIPastAnHourOnOneHead(t *testing.T) {
 	p := newPRHarness(t)
+	w := p.watchOn(p.ada, prTarget7(), protocol.WatchCI).Watch
+	p.eventually("the first read", func() bool { return p.watchState(w.ID).LastCheckAt != nil })
+	// Stamped after the watch began: a check that finished in an earlier
+	// second is not announced.
 	done := p.stamp()
 	p.gh.set(func(f *fakeGitHub) {
 		f.checks[shaOne] = []fakeCheck{{ID: 1, Name: "build", Status: "completed", Conclusion: "success", Completed: done}}
 	})
-	w := p.watchOn(p.ada, prTarget7(), protocol.WatchCI).Watch
-	p.eventually("the first read", func() bool { return p.watchState(w.ID).LastCheckAt != nil })
+	p.poll(w.ID)
 	p.clock.advance(2 * time.Hour)
 	p.gh.set(func(f *fakeGitHub) {
 		f.suites = []map[string]any{{"id": 10, "status": "queued", "conclusion": nil, "latest_check_runs_count": 0, "updated_at": p.stamp(),

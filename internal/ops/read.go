@@ -7,11 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -43,12 +43,6 @@ type runIDInput struct {
 type getRunInput struct {
 	RunID    string `json:"run_id"`
 	Evidence bool   `json:"evidence,omitempty" jsonschema:"add PR, CI, review and report evidence"`
-}
-
-type historyInput struct {
-	RunID  string `json:"run_id"`
-	Before string `json:"before,omitempty" jsonschema:"next_before"`
-	Limit  int    `json:"limit,omitempty" jsonschema:"default 20"`
 }
 
 type workspaceFilterInput struct {
@@ -97,7 +91,8 @@ var readOps = []Op{
 		protocol.MethodRunPRStatus, protocol.MethodRunChildren, protocol.MethodRunPRFeedback),
 	opOf("aether_session_history", "Read session history", ScopeRead, true, nextRuns,
 		"Use this when the user asks what a session said or did: its conversation or terminal, and reports."+untrustedRule, runHistory).
-		offer(TierRead).calling(protocol.MethodRunGet, protocol.MethodWorkspaceTimeline, protocol.MethodRunACPHistory, protocol.MethodTerminalHistory),
+		enum("view", viewReports, viewMessages).
+		offer(TierRead).calling(protocol.MethodRunGet, protocol.MethodWorkspaceTimeline, protocol.MethodRunACPHistory, protocol.MethodRunACPItem, protocol.MethodTerminalHistory),
 	opOf("aether_needs_attention", "What needs me", ScopeRead, true, nextWorkspaces,
 		"Use this when the user asks what needs them; each item names the tool that answers it."+untrustedRule, needsAttention).
 		offer(TierRead).calling(protocol.MethodServerInfo, protocol.MethodAttentionList),
@@ -187,6 +182,8 @@ type runText struct {
 	Reason     string `json:"reason,omitempty"`
 	Wait       string `json:"wait,omitempty"`
 	LastReport string `json:"last_report,omitempty"`
+	// LastReportCut is set when last_report is shorter than the report.
+	LastReportCut bool `json:"last_report_cut,omitempty"`
 }
 
 func runTitle(r protocol.Run) string {
@@ -246,7 +243,7 @@ func listRuns(ctx context.Context, c calls, in connectorListRunsInput) (string, 
 	params := struct {
 		protocol.RunListParams
 		Mine bool `json:"mine,omitempty"`
-	}{protocol.RunListParams{WorkspaceID: in.WorkspaceID, ActiveOnly: in.ActiveOnly}, *in.Mine}
+	}{protocol.RunListParams{WorkspaceID: in.WorkspaceID, ActiveOnly: in.ActiveOnly, Query: in.Query}, *in.Mine}
 	var res protocol.RunListResult
 	if err = c.read(ctx, protocol.MethodRunList, params, &res); err != nil {
 		return "", nil, err
@@ -261,20 +258,28 @@ func listRuns(ctx context.Context, c calls, in connectorListRunsInput) (string, 
 			waiting[it.RunID] = attentionLabel(it.Kind)
 		}
 	}
-	words := strings.Fields(strings.ToLower(in.Query))
 	slices.SortStableFunc(res.Runs, func(a, b protocol.Run) int { return strings.Compare(b.CreatedAt, a.CreatedAt) })
 	rows, total := []runRow{}, 0
 	for _, r := range res.Runs {
 		label, needs := waiting[r.ID]
-		if (in.NeedsYou && !needs) || !matchesAll(strings.ToLower(strings.Join([]string{r.Title, r.Task, names[r.WorkspaceID], r.Branch}, " ")), words) {
+		if in.NeedsYou && !needs {
 			continue
 		}
-		if total++; len(rows) == rowLimit(in.Limit) {
+		if !domain.RunStatus(r.Status).Terminal() || in.NeedsYou {
+			total++
+		}
+		if len(rows) == rowLimit(in.Limit) {
 			continue
 		}
 		row := rowOf(r, l, names)
 		row.NeedsYou = label
 		rows = append(rows, row)
+	}
+	// The answer holds one page of finished sessions; the history counts them all.
+	for _, h := range res.History {
+		if !in.NeedsYou {
+			total += h.Finished
+		}
 	}
 	if err := addLastReports(ctx, c.read, rows); err != nil {
 		return "", nil, err
@@ -309,18 +314,10 @@ func addLastReports(ctx context.Context, read Call, rows []runRow) error {
 	for i := range rows {
 		if rep, ok := latest[rows[i].ID]; ok {
 			rows[i].Untrusted.LastReport = rep.Outcome + ": " + clip(rep.Summary, maxReport)
+			rows[i].Untrusted.LastReportCut = utf8.RuneCountInString(rep.Summary) > maxReport
 		}
 	}
 	return nil
-}
-
-func matchesAll(text string, words []string) bool {
-	for _, w := range words {
-		if !strings.Contains(text, w) {
-			return false
-		}
-	}
-	return true
 }
 
 func getRunRecord(ctx context.Context, read Call, id string) (protocol.Run, error) {
@@ -337,6 +334,8 @@ type report struct {
 	Summary    string `json:"summary"`
 	NextAction string `json:"next_action,omitempty"`
 	At         string `json:"at"`
+	// Cut says where the whole report is, when summary or next_action is cut.
+	Cut string `json:"cut,omitempty"`
 }
 
 // timelineEvent is events.TypeTimeline, whose report entries every
@@ -362,8 +361,12 @@ func reports(ctx context.Context, read Call, workspaceID, runID string) ([]repor
 		if json.Unmarshal(ev.Payload, &p) != nil || p.Kind != "report" {
 			continue
 		}
-		out = append(out, report{RunID: ev.RunID, Outcome: p.Outcome, Summary: clip(p.Summary, maxText),
-			NextAction: clip(p.NextAction, maxText), At: ev.Time})
+		rep := report{RunID: ev.RunID, Outcome: p.Outcome, Summary: clip(p.Summary, maxText),
+			NextAction: clip(p.NextAction, maxText), At: ev.Time}
+		if rep.Summary != p.Summary || rep.NextAction != p.NextAction {
+			rep.Cut = wholeIn
+		}
+		out = append(out, rep)
 	}
 	return out, nil
 }
@@ -531,66 +534,6 @@ func noChildRuns(err error) bool {
 	}
 	return errors.As(err, &perr) && (perr.Code == protocol.CodeMethodNotFound ||
 		perr.Code == protocol.CodeUnavailable && json.Unmarshal(perr.Data, &data) == nil && data.Reason == protocol.ErrorReasonChildrenUnavailable)
-}
-
-const historyExpired = "The server no longer keeps this session's oldest history, so its start is missing."
-
-func runHistory(ctx context.Context, c calls, in historyInput) (string, any, error) {
-	r, err := getRunRecord(ctx, c.read, in.RunID)
-	if err != nil {
-		return "", nil, err
-	}
-	limit := min(rowLimit(in.Limit), 50)
-	reps, err := reports(ctx, c.read, r.WorkspaceID, r.ID)
-	if err != nil {
-		return "", nil, err
-	}
-	untrusted := map[string]any{"reports": reps[:min(len(reps), limit)]}
-	out := map[string]any{"run_id": r.ID, "mode": r.Mode, "untrusted": untrusted}
-	if r.ACP {
-		var before int64
-		if in.Before != "" {
-			if before, err = strconv.ParseInt(in.Before, 10, 64); err != nil {
-				return "", nil, invalid("before %q is not a next_before this session returned", in.Before)
-			}
-		}
-		var res protocol.RunACPHistoryResult
-		if err := c.read(ctx, protocol.MethodRunACPHistory, protocol.RunACPHistoryParams{RunID: r.ID, BeforeSeq: before, Limit: limit}, &res); err != nil {
-			return "", nil, err
-		}
-		type frame struct {
-			Seq  int64  `json:"seq"`
-			Item string `json:"item"`
-		}
-		frames := make([]frame, 0, len(res.Frames))
-		for _, f := range res.Frames {
-			frames = append(frames, frame{Seq: f.Seq, Item: clip(string(f.Item), 2000)})
-		}
-		untrusted["conversation"] = frames
-		if len(frames) > 0 && frames[0].Seq > res.OldestSeq {
-			out["next_before"] = strconv.FormatInt(frames[0].Seq, 10)
-		}
-		if res.TruncatedBefore {
-			out["truncated_before"], out["note"] = true, historyExpired
-		}
-		return fmt.Sprintf("%d conversation items of session %s.", len(frames), r.ID), out, nil
-	}
-	var res protocol.TerminalHistoryResult
-	if err := c.read(ctx, protocol.MethodTerminalHistory, protocol.TerminalHistoryParams{RunID: r.ID, Before: in.Before, Limit: limit}, &res); err != nil {
-		return "", nil, err
-	}
-	lines := make([]string, 0, len(res.Lines))
-	for _, line := range res.Lines {
-		lines = append(lines, clip(line.Text, maxText))
-	}
-	untrusted["terminal"] = lines
-	if res.HasMore {
-		out["next_before"] = res.NextCursor
-	}
-	if res.TruncatedBefore {
-		out["truncated_before"], out["note"] = true, historyExpired
-	}
-	return fmt.Sprintf("%d terminal lines of session %s.", len(lines), r.ID), out, nil
 }
 
 // periodRange is [from, to) for today, yesterday or the last seven days
@@ -933,6 +876,7 @@ func overlaps(ctx context.Context, c calls, in overlapsInput) (string, any, erro
 	type pair struct {
 		Runs      [2]side  `json:"runs"`
 		Files     []string `json:"files"`
+		FileCount int      `json:"file_count"`
 		Untrusted struct {
 			Titles [2]string `json:"titles"`
 		} `json:"untrusted"`
@@ -948,7 +892,7 @@ func overlaps(ctx context.Context, c calls, in overlapsInput) (string, any, erro
 			if o.RunID > p.RunID || (in.RunID != "" && in.RunID != o.RunID && in.RunID != p.RunID) {
 				continue
 			}
-			row := pair{Runs: [2]side{sideOf(o.RunID), sideOf(p.RunID)}, Files: p.Files}
+			row := pair{Runs: [2]side{sideOf(o.RunID), sideOf(p.RunID)}, Files: p.Files, FileCount: p.FileCount}
 			row.Untrusted.Titles = [2]string{runTitle(runs[o.RunID]), runTitle(runs[p.RunID])}
 			pairs = append(pairs, row)
 		}

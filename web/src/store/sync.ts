@@ -51,7 +51,8 @@ import { isReread } from '@/lib/events'
 import { laneEventTypes } from '@/store/lanes'
 import { scheduleBudgetRead, type BudgetPayload } from '@/store/cost'
 import { touchChildren } from '@/store/child-touches'
-import { inMessageScope, loadMessagePage } from '@/store/messages'
+import { readRunList, readRunsByID, rereadRuns, watchActiveHistory } from '@/store/run-history'
+import { inMessageScope, loadMessagePage, unreadMessageScopes } from '@/store/messages'
 import { watchOutcomeSeen } from '@/store/outcome-seen'
 import { serverUpdateApplying, type UnreachableKind } from '@/store/server'
 import { historyBudget } from '@/store/lanes'
@@ -179,6 +180,26 @@ function refusalKind(err: ApiError, store: RootStore): UnreachableKind | null {
   return classifyUnreachable(err, store)
 }
 
+/**
+ * Reads the session an event names before the event is applied to it: one
+ * the store does not hold, and with `held` one it holds too, for an event
+ * whose payload does not carry the change. False means the read failed or
+ * its connection is gone, so the event is left for the stream to recover.
+ * `gone` passes a session the server no longer has: a delete in flight
+ * publishes a session's last events before `run.deleted`.
+ */
+async function readRun(store: RootStore, client: Api, runID: string, signal: AbortSignal | undefined, { gone = false, held = false } = {}): Promise<boolean> {
+  if (!held && store.getState().runs[runID]) return true
+  try {
+    await readRunsByID(store, [runID], client, signal)
+  } catch (err) {
+    if (gone && err instanceof ApiError && err.status === 404) return true
+    noteUnreachable(store, client, err, signal)
+    return false
+  }
+  return !signal?.aborted
+}
+
 /** False means the fetch failed or its owner was disposed. */
 export async function hydrate(
   store: RootStore,
@@ -191,13 +212,13 @@ export async function hydrate(
   const first = !s.hydrated || s.staleSince !== null
   try {
     const memberRead = client.memberList()
-    const [info, workspaces, members, keptMembers, runs, overlaps, capabilities] =
+    const [info, workspaces, members, keptMembers, { runs, history, archived }, overlaps, capabilities] =
       await Promise.all([
         client.serverInfo(),
         client.workspaceListFull(),
         memberRead,
         s.readMembers(memberRead),
-        client.runList(),
+        readRunList(store, client),
         // An unreachable conflict radar leaves the chips off; it must not fail hydration.
         client.runOverlaps().catch(() => []),
         // A legacy remote monitor does not serve the endpoint; null keeps the
@@ -261,7 +282,7 @@ export async function hydrate(
     s.setInfo(info)
     s.setWorkspaces(workspaces)
     s.setMemberList(identityChanged ? members : keptMembers)
-    s.setRuns(runs.filter((run) => !store.getState().deletedWorkspaceIDs.has(run.workspace_id)))
+    s.setRuns(runs.filter((run) => !store.getState().deletedWorkspaceIDs.has(run.workspace_id)), history, archived)
     // The snapshot is authoritative for the paused badge; runs without the
     // wire field (a legacy gateway) stay unknown.
     s.seedPaused(
@@ -469,10 +490,10 @@ export async function applyEvent(
         store.getState().setWorkspaces(list)
         // Losing a workspace drops its runs; regaining one must bring them back.
         if (ev.type === 'member.access') {
-          const [runs, info] = await Promise.all([client.runList(), client.serverInfo()])
+          const [{ runs, history, archived }, info] = await Promise.all([readRunList(store, client), client.serverInfo()])
           if (stale()) return false
           store.getState().setInfo(info)
-          store.getState().setRuns(runs.filter((run) => !store.getState().deletedWorkspaceIDs.has(run.workspace_id)))
+          store.getState().setRuns(runs, history, archived)
         }
         // Who a member sees follows workspace access.
         const members = await store.getState().readMembers(client.memberList())
@@ -490,9 +511,12 @@ export async function applyEvent(
     case 'watch.changed':
       void applyWatchChanged(store, client, ev)
       break
-    case 'run.deleted':
+    case 'run.deleted': {
+      const held = store.getState().runs[ev.run_id] ?? store.getState().deletingRuns[ev.run_id]
       store.getState().removeRun(ev.run_id)
+      if (store.getState().runsPaged && (!held || held.subsessionsLeft)) store.setState({ runsStale: true })
       break
+    }
     case 'member.changed': {
       const p = ev.payload as { member_id: string; display_name: string }
       await store.getState().readMembers(client.memberList()).then(store.getState().setMemberList).catch(ignore)
@@ -511,32 +535,12 @@ export async function applyEvent(
       break
     case 'run.status': {
       const p = ev.payload as RunStatusPayload
-      if (!store.getState().runs[ev.run_id]) {
-        try {
-          store.getState().upsertRun(await client.runGet(ev.run_id))
-        } catch (err) {
-          // A live delete publishes its final status before run.deleted, so
-          // the local removal can make this status fetch return 404.
-          if (!(err instanceof ApiError && err.status === 404)) {
-            noteUnreachable(store, client, err, signal)
-            return false
-          }
-        }
-      }
+      if (!(await readRun(store, client, ev.run_id, signal, { gone: true }))) return false
       store.getState().applyRunStatus(ev.run_id, p, ev.time)
       break
     }
     case 'run.retention': {
-      if (!store.getState().runs[ev.run_id]) {
-        try {
-          store.getState().upsertRun(await client.runGet(ev.run_id))
-        } catch (err) {
-          if (!(err instanceof ApiError && err.status === 404)) {
-            noteUnreachable(store, client, err, signal)
-            return false
-          }
-        }
-      }
+      if (!(await readRun(store, client, ev.run_id, signal, { gone: true }))) return false
       const current = store.getState().runs[ev.run_id]
       const p = ev.payload as RunRetentionPayload
       if (current) store.getState().upsertRun({
@@ -558,56 +562,26 @@ export async function applyEvent(
       store.getState().applyFinishOpened(ev.run_id)
       break
     case 'run.input': {
-      if (!store.getState().runs[ev.run_id]) {
-        try {
-          store.getState().upsertRun(await client.runGet(ev.run_id))
-        } catch (err) {
-          if (!(err instanceof ApiError && err.status === 404)) {
-            noteUnreachable(store, client, err, signal)
-            return false
-          }
-        }
-      }
+      if (!(await readRun(store, client, ev.run_id, signal, { gone: true }))) return false
       const p = ev.payload as RunInputPayload
       store.getState().applyRunInput(ev.run_id, p.pending_inputs)
       break
     }
     case 'run.title': {
       const p = ev.payload as RunTitlePayload
-      if (!store.getState().runs[ev.run_id]) {
-        try {
-          store.getState().upsertRun(await client.runGet(ev.run_id))
-        } catch (err) {
-          noteUnreachable(store, client, err, signal)
-          return false
-        }
-      }
+      if (!(await readRun(store, client, ev.run_id, signal))) return false
       store.getState().applyRunTitle(ev.run_id, p.title)
       break
     }
     case 'run.model': {
       const p = ev.payload as RunModelPayload
-      if (!store.getState().runs[ev.run_id]) {
-        try {
-          store.getState().upsertRun(await client.runGet(ev.run_id))
-        } catch (err) {
-          noteUnreachable(store, client, err, signal)
-          return false
-        }
-      }
+      if (!(await readRun(store, client, ev.run_id, signal))) return false
       store.getState().applyRunModel(ev.run_id, p.model)
       break
     }
     case 'run.effort': {
       const p = ev.payload as RunEffortPayload
-      if (!store.getState().runs[ev.run_id]) {
-        try {
-          store.getState().upsertRun(await client.runGet(ev.run_id))
-        } catch (err) {
-          noteUnreachable(store, client, err, signal)
-          return false
-        }
-      }
+      if (!(await readRun(store, client, ev.run_id, signal))) return false
       store.getState().applyRunEffort(ev.run_id, p.effort)
       break
     }
@@ -619,14 +593,7 @@ export async function applyEvent(
     }
     case 'run.protected': {
       const p = ev.payload as RunProtectedPayload
-      if (!store.getState().runs[ev.run_id]) {
-        try {
-          store.getState().upsertRun(await client.runGet(ev.run_id))
-        } catch (err) {
-          noteUnreachable(store, client, err, signal)
-          return false
-        }
-      }
+      if (!(await readRun(store, client, ev.run_id, signal))) return false
       store.getState().applyRunProtected(ev.run_id, p.protected)
       break
     }
@@ -634,16 +601,7 @@ export async function applyEvent(
     case 'run.wait.changed':
     case 'run.children': {
       if (ev.type === 'run.children') touchChildren(ev.run_id)
-      try {
-        const run = await client.runGet(ev.run_id)
-        if (signal?.aborted) return false
-        store.getState().upsertRun(run)
-      } catch (err) {
-        if (!(err instanceof ApiError && err.status === 404)) {
-          noteUnreachable(store, client, err, signal)
-          return false
-        }
-      }
+      if (!(await readRun(store, client, ev.run_id, signal, { gone: true, held: true }))) return false
       break
     }
     case 'run.controller': {
@@ -659,14 +617,9 @@ export async function applyEvent(
     }
     case 'run.archived': {
       const p = ev.payload as RunArchivedPayload
-      if (!store.getState().runs[ev.run_id]) {
-        try {
-          store.getState().upsertRun(await client.runGet(ev.run_id))
-        } catch (err) {
-          noteUnreachable(store, client, err, signal)
-          return false
-        }
-      }
+      const held = store.getState().runs[ev.run_id]
+      if (store.getState().runsPaged && (!held || held.subsessionsLeft)) store.setState({ runsStale: true })
+      else if (!(await readRun(store, client, ev.run_id, signal))) return false
       store.getState().applyRunArchived(ev.run_id, p.archived_at)
       break
     }
@@ -704,14 +657,7 @@ export async function applyEvent(
     }
     case 'git.branch': {
       const p = ev.payload as GitBranchPayload
-      if (!store.getState().runs[ev.run_id]) {
-        try {
-          store.getState().upsertRun(await client.runGet(ev.run_id))
-        } catch (err) {
-          noteUnreachable(store, client, err, signal)
-          return false
-        }
-      }
+      if (!(await readRun(store, client, ev.run_id, signal))) return false
       if (p.commit && !p.repo) store.getState().applyLastCommit(ev.run_id, p.commit, ev.time)
       store.getState().bumpWorkflowSignal('gitSeq', ev.run_id)
       break
@@ -732,6 +678,7 @@ export async function applyEvent(
           ...peer,
           member_id: s.runs[peer.run_id]?.member_id ?? '',
         })),
+        p.file_count,
       )
       break
     }
@@ -743,14 +690,7 @@ export async function applyEvent(
       // A handoff publishes no run.status event, so the new owner arrives
       // with nothing else to carry it: re-read the run.
       const kind = (ev.payload as { kind?: string } | null)?.kind
-      if (kind === 'handoff' && ev.run_id) {
-        try {
-          store.getState().upsertRun(await client.runGet(ev.run_id))
-        } catch (err) {
-          noteUnreachable(store, client, err, signal)
-          return false
-        }
-      }
+      if (kind === 'handoff' && ev.run_id && !(await readRun(store, client, ev.run_id, signal, { held: true }))) return false
       break
     }
     case 'workspace.room_message': {
@@ -761,18 +701,8 @@ export async function applyEvent(
       const payload = (ev.payload ?? {}) as { kind?: string; message_id?: string; state?: string; resolution?: string }
       store.getState().clearTyping(runID, ev.actor_id)
       store.getState().noteRoomEvent()
-      if (
-        runID &&
-        (payload.kind === 'question' || payload.kind === 'reply')
-      ) {
-        try {
-          store.getState().upsertRun(await client.runGet(runID))
-        } catch (err) {
-          // Left unresolved so the stream recovers; else the attention badge stays stale.
-          noteUnreachable(store, client, err, signal)
-          return false
-        }
-      }
+      // A failed read leaves the event for the stream to recover; else the attention badge stays stale.
+      if (runID && (payload.kind === 'question' || payload.kind === 'reply') && !(await readRun(store, client, runID, signal, { held: true }))) return false
       // A deleted comment is excluded from the server's list, so a page
       // reconcile would never remove the cached row; drop it directly.
       if (runID && payload.resolution === 'deleted' && payload.message_id) {
@@ -798,11 +728,11 @@ export async function applyEvent(
       break
     }
     case 'coord.message': {
-      // The event carries no body: every loaded list the message belongs to
-      // re-reads its newest page.
+      // The event carries no body: every list the message belongs to, loaded
+      // or still on its first read, re-reads its newest page.
       const p = ev.payload as CoordMessagePayload
-      const scopes = Object.values(store.getState().messageLists)
-        .map((list) => list.scope)
+      const state = store.getState()
+      const scopes = [...Object.values(state.messageLists).map((list) => list.scope), ...unreadMessageScopes(state)]
         .filter((scope) => inMessageScope(scope, p))
       await Promise.all(scopes.map((scope) => loadMessagePage(store, client, scope)))
       break
@@ -916,6 +846,8 @@ export function connect(store: RootStore, client: Api = api): () => void {
       })
   })
 
+  const stopHistory = watchActiveHistory(store, client, signal)
+
   paintSnapshot(store)
   const stopOutcomeSeen = watchOutcomeSeen(store, client)
   const stopPush = watchPush(store, client)
@@ -939,6 +871,12 @@ export function connect(store: RootStore, client: Api = api): () => void {
       void load()
       return
     }
+    // Once per burst, and inside it: the events that arrive meanwhile queue behind this drain.
+    if (signal.aborted || hydrating || !store.getState().runsStale) return
+    await rereadRuns(store, client, signal).catch((err: unknown) => {
+      noteUnreachable(store, client, err, signal)
+      void load()
+    })
   })
 
   const pump = () => {
@@ -1135,6 +1073,7 @@ export function connect(store: RootStore, client: Api = api): () => void {
     clearInterval(mergeTimer)
     clearInterval(launchTimer)
     stopSelection()
+    stopHistory()
     stopOutcomeSeen()
     stopPush()
     if (retryTimer) clearTimeout(retryTimer)
