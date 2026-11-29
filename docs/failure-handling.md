@@ -219,8 +219,9 @@ in it is what moves it.
 
 Also never stalled:
 
-- a session of an agent mail does not wake, and any session while
-  coordination is off.
+- by `owed-wake`: a session of an agent mail does not wake, and any
+  session while coordination is off. `ready-not-queued` holds for them
+  too: it is about the pull request, and a person can merge it.
 
 A server restart keeps a stall as it is. For a session not yet stalled the
 10 minutes run on from when it last changed state, but never end sooner than

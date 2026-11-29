@@ -101,8 +101,13 @@ func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.
 				last.ReadySince = ""
 			}
 			kept := last.ReadySince
-			if snap.Draft || checks.Pending > 0 || checks.Failed > 0 {
+			if snap.Draft || checks.Pending > 0 || checks.Failed > 0 || checks.Cancelled > 0 {
 				kept = ""
+			}
+			// A draft it was a moment ago starts the wait for a queue over,
+			// though GitHub now says it can merge.
+			if snap.Draft {
+				last.ReadySince = ""
 			}
 			// When the queue last gave a definite answer: only that admits
 			// a new stall.

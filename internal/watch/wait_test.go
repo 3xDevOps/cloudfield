@@ -732,6 +732,31 @@ func TestAMergedWaitRecordsAPullRequestReadyAndNotQueued(t *testing.T) {
 	h.clock.advance(2 * PRPollIdle)
 	h.settle()
 	first = h.only(owner.ID)
+	// A draft marked ready between the two reads of one poll was a draft:
+	// the count starts over. So it does at a cancelled check GitHub has
+	// not judged yet.
+	gh.set(func(f *fakeGitHub) { f.draft = true })
+	h.clock.advance(2 * PRPollIdle)
+	h.settle()
+	if w := h.only(owner.ID); w.Observed.ReadySince == "" || w.Observed.ReadySince == first.Observed.ReadySince {
+		t.Fatalf("a draft a moment ago: ready since %q, want a later time than %q", w.Observed.ReadySince, first.Observed.ReadySince)
+	}
+	gh.set(func(f *fakeGitHub) {
+		f.draft, f.computing = false, true
+		f.checks[shaOne] = append(f.checks[shaOne], fakeCheck{ID: 91, Name: "rerun", Status: "completed", Conclusion: "cancelled", Completed: h.clock.now().UTC().Format(time.RFC3339)})
+	})
+	h.clock.advance(2 * PRPollIdle)
+	h.settle()
+	if w := h.only(owner.ID); w.Observed.ReadySince != "" {
+		t.Fatalf("a cancelled check while GitHub computes: ready since %q, want none", w.Observed.ReadySince)
+	}
+	gh.set(func(f *fakeGitHub) {
+		f.computing = false
+		f.checks[shaOne] = f.checks[shaOne][:len(f.checks[shaOne])-1]
+	})
+	h.clock.advance(2 * PRPollIdle)
+	h.settle()
+	first = h.only(owner.ID)
 	// GraphQL answering about another head than the pull request's read
 	// (a push between the two) proves nothing about this one.
 	gh.set(func(f *fakeGitHub) { f.queueHead = shaTwo })

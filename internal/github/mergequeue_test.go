@@ -136,7 +136,7 @@ func TestMergeQueueStateSaysWhetherThePullRequestCanMerge(t *testing.T) {
 				got.Computing != (tc.name == "not computed yet" || tc.name == "mergeable, status not computed") {
 				t.Fatalf("state = %+v, want can merge %v, queued %v", got, tc.canMerge, tc.queued)
 			}
-			for _, field := range []string{"isInMergeQueue", "mergeStateStatus", "mergeable", "reviewDecision", "isDraft", "autoMergeRequest", "headRefOid"} {
+			for _, field := range []string{" state ", "isInMergeQueue", "mergeStateStatus", "mergeable", "reviewDecision", "isDraft", "autoMergeRequest", "headRefOid"} {
 				if !strings.Contains(query, field) {
 					t.Fatalf("query %q does not ask for %s", query, field)
 				}
