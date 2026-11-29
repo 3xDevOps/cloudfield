@@ -115,9 +115,14 @@ export function AutoAllowStatus({ run }: { run: Run }) {
   const parentSetBy = useStore((s) => (follow?.to === 'parent' ? memberName(s, follow.auto.set_by) : ''))
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
-      {auto ? (
+      {auto?.suspended ? (
+        <>
+          <p><span className="font-medium">Always allow is paused</span> because {who} may no longer steer this session.</p>
+          <p className="text-muted first-letter:uppercase">{source} · turned on by {who} <RelativeTime at={auto.set_at} /></p>
+        </>
+      ) : auto ? (
         <p>
-          <span className="font-medium">{auto.suspended ? `Always allow is paused because ${who} may no longer steer this session` : 'Always allow on'}</span>
+          <span className="font-medium">Always allow on</span>
           <span className="text-muted"> · {source} · turned on by {who} <RelativeTime at={auto.set_at} /></span>
         </p>
       ) : (
@@ -141,7 +146,7 @@ export function AutoAllowStatus({ run }: { run: Run }) {
           )}
         </div>
       )}
-      {auto?.suspended && <p className="text-ui-xs text-muted">It answers again by itself, without a new click, once {who} may steer this session again.</p>}
+      {auto?.suspended && <p className="text-ui-xs text-muted">Resumes by itself, without a new click, once {who} may steer this session again.</p>}
       {follow && <p className="text-ui-xs text-muted">Following it, this session stops asking you for tool requests.</p>}
       {auto?.from === 'member' && auto.set_by === viewer && <p className="text-ui-xs text-muted">Your setting stays on for your other sessions; turn it off for all of them in Settings &gt; Launch.</p>}
       {auto?.from === 'parent' && <p className="text-ui-xs text-muted">Its parent session stays on; turn it off there to stop it for every session under it.</p>}

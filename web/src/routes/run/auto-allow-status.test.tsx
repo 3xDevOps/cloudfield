@@ -97,9 +97,9 @@ describe('a session Always allow covers', () => {
   it('says a paused choice is paused and why, never "Asks you" or plain "Always allow on", and still turns it off', async () => {
     vi.mocked(api.runAutoAllowSet).mockResolvedValue(run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session' }))
     render(<AutoAllowStatus run={on({ suspended: true })} />)
-    expect(screen.getByText('Always allow is paused because Bob may no longer steer this session')).toBeDefined()
-    expect(screen.getByText(/set on this session · turned on by Bob/)).toBeDefined()
-    expect(screen.getByText('It answers again by itself, without a new click, once Bob may steer this session again.')).toBeDefined()
+    expect(screen.getByText('Always allow is paused').parentElement?.textContent).toBe('Always allow is paused because Bob may no longer steer this session.')
+    expect(screen.getByText(/^set on this session · turned on by Bob/)).toBeDefined()
+    expect(screen.getByText('Resumes by itself, without a new click, once Bob may steer this session again.')).toBeDefined()
     expect(screen.queryByText('Asks you')).toBeNull()
     expect(screen.queryByText('Always allow on')).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Turn off in this session' }))

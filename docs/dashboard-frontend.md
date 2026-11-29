@@ -6172,10 +6172,10 @@ and applies again once there is room. Sections (`details.tsx`):
   on by *name*" and when, with **Turn off in this session**, which sends
   `run.auto_allow.set` `off`, and a line that the setting or the parent
   stays on for other sessions. A `suspended` choice reads "Always allow is
-  paused because *name* may no longer steer this session" with the same
-  source, who and when, keeps **Turn off in this session** (`ownChoice`
-  counts it as the session's `on`), and a line says it answers again by
-  itself once *name* may steer. Otherwise "Asks you". When the session's own
+  paused because *name* may no longer steer this session." with the source,
+  who and when on a muted line under it, keeps **Turn off in this session**
+  (`ownChoice` counts it as the session's `on`), and a line says it resumes
+  by itself once *name* may steer. Otherwise "Asks you". When the session's own
   `off` (`auto_allow_off: "session"`) is all that keeps it asking, its owner
   gets a control that sends `inherit` (`followTarget`): on a subsession whose
   running Enhanced parent shows a choice of its own or inherited, **Follow
