@@ -39,7 +39,8 @@ func storedLog(f *fakeServer, items []map[string]any) {
 				_ = json.Unmarshal(raw[i], &short)
 				short["truncated"] = true
 				if m, ok := short["message"].(map[string]any); ok {
-					m["text"] = m["text"].(string)[:4096]
+					m["text"] = m["text"].(string)[:min(4096, len(m["text"].(string)))]
+					delete(m, "attachments")
 				}
 				frame.Item, _ = json.Marshal(short)
 				frame.Truncated = true
@@ -237,6 +238,10 @@ func TestSessionHistoryMessagesMarkParts(t *testing.T) {
 	for range scanPage * scanPages {
 		items = append(items, toolCall("bg", "in_progress", "."))
 	}
+	items = append(items, textItem("message", "assistant", "m", "", "middle ", false))
+	for range scanPage * scanPages {
+		items = append(items, toolCall("bg", "in_progress", "."))
+	}
 	items = append(items, textItem("message", "assistant", "m", "", "end.", true), textItem("message", "assistant", "live", "", "Writing", false))
 	storedLog(f, items)
 
@@ -247,6 +252,10 @@ func TestSessionHistoryMessagesMarkParts(t *testing.T) {
 	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "before": out["next_before"]})
 	if rows := messageRows(out); len(rows) != 1 || rows[0]["text"] != "end." || rows[0]["partial"] != startMissing || out["next_before"] == nil {
 		t.Fatalf("a message past the scan's bound = %v, next_before %v", rows, out["next_before"])
+	}
+	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "before": out["next_before"]})
+	if rows := messageRows(out); len(rows) != 1 || rows[0]["text"] != "middle " || rows[0]["partial"] != middleOnly || out["next_before"] == nil {
+		t.Fatalf("the middle of a message past two scans = %v, next_before %v", rows, out["next_before"])
 	}
 	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "before": out["next_before"]})
 	if rows := messageRows(out); len(rows) != 2 || rows[0]["text"] != "Earlier." || rows[0]["partial"] != nil ||
@@ -285,6 +294,37 @@ func TestSessionHistoryCuts(t *testing.T) {
 	}
 	if got != whole {
 		t.Fatalf("following more returned %d characters, want the message's %d", len(got), len(whole))
+	}
+
+	if text, _, failed := try(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "more": "m5000.0.9000"}); !failed {
+		t.Fatalf("a more past the newest stored item = %q, want a refusal", text)
+	}
+	if _, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "more": "m1.0.9000"}); out["untrusted"].(map[string]any)["text"] != whole[:historyText] {
+		t.Fatalf("a more that names a last item past the message = %v, want the message's start", out["cut"])
+	}
+
+	// A message that fills a page exactly, with the empty segment that ends it.
+	storedLog(f, said("exact", strings.Repeat("q", historyText), ""))
+	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	if row = messageRows(out)[0]; row["cut"] != nil || len(row["text"].(string)) != historyText {
+		t.Fatalf("a message of exactly a page = %d characters, cut %v, want it whole and unmarked", len(row["text"].(string)), row["cut"])
+	}
+
+	// A segment the server stored cut, past the first page of its message.
+	stub := textItem("message", "assistant", "kept", "", "tail", true)
+	stub["truncated"] = true
+	storedLog(f, stored(one(textItem("message", "assistant", "kept", "", strings.Repeat("k", historyText+1000), false)), one(stub)))
+	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	row = messageRows(out)[0]
+	lost := row["lost"]
+	for mark, _ = row["cut"].(map[string]any); mark != nil; mark, _ = out["cut"].(map[string]any) {
+		_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "more": mark["more"]})
+		if out["lost"] != nil {
+			lost = out["lost"]
+		}
+	}
+	if lost != storedShort {
+		t.Fatalf("reading a message to its end never said the server stored it cut: lost = %v", lost)
 	}
 
 	// A message far past what a scan keeps of one, in 2000-character segments.
@@ -332,6 +372,44 @@ func TestSessionHistoryCuts(t *testing.T) {
 	}
 	if _, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "before": "0", "limit": 1}); len(out["untrusted"].(map[string]any)["conversation"].([]any)) != 1 {
 		t.Fatalf("before 0 = %v, want the newest item as before", out)
+	}
+
+	// Two 18000-character messages the server sends shortened, as their
+	// JSON is over its wire limit: each fits a page, so each comes whole.
+	escaped := strings.Repeat("<", 18000)
+	storedLog(f, stored(said("older", escaped), said("newer", escaped)))
+	for _, row := range allMessages(t, f, 20) {
+		if row["text"] != escaped || row["cut"] != nil {
+			t.Fatalf("a message that fits a page came back as %d characters with cut %v", len(row["text"].(string)), row["cut"])
+		}
+	}
+	if _, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"}); len(messageRows(out)) != 1 {
+		t.Fatalf("a page holds %d messages of unknown length, want one", len(messageRows(out)))
+	}
+
+	// A message of 40 attachments too long for the wire: one call reads a
+	// bounded number of them whole.
+	var links []map[string]any
+	for range 40 {
+		link := textItem("message", "assistant", "links", "", "", false)
+		link["message"].(map[string]any)["attachments"] = []map[string]any{{"type": "resource_link", "uri": "file:///" + strings.Repeat("d", 40<<10)}}
+		links = append(links, link)
+	}
+	storedLog(f, stored(one(textItem("message", "assistant", "links", "", "See the files.", false)), links, said("links", "")))
+	f.calls = nil
+	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	row = messageRows(out)[0]
+	mark, _ = row["cut"].(map[string]any)
+	if n := len(called(f, protocol.MethodRunACPItem)); n > wholeReads+1 || row["text"] != "See the files." || mark == nil {
+		t.Fatalf("a message of 40 shortened attachments read %d stored items whole and returned %v", n, row)
+	}
+	for steps := 0; mark != nil; steps++ {
+		f.calls = nil
+		_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "more": mark["more"]})
+		if n := len(called(f, protocol.MethodRunACPItem)); n > wholeReads || steps > 40 {
+			t.Fatalf("a more over shortened attachments read %d stored items whole at step %d", n, steps)
+		}
+		mark, _ = out["cut"].(map[string]any)
 	}
 
 	// 300 messages of one 40 KiB segment each, which the server sends
@@ -390,6 +468,14 @@ func TestSessionHistoryMessagesCountAttachments(t *testing.T) {
 	_, out := run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
 	if rows := messageRows(out); len(rows) != 1 || rows[0]["attachments"] != float64(1) || rows[0]["text"] != "" {
 		t.Fatalf("a message of one attachment = %v", rows)
+	}
+	// A link too long for the wire, which the server sends without it.
+	long := textItem("message", "assistant", "m2", "", "", true)
+	long["message"].(map[string]any)["attachments"] = []map[string]any{{"type": "resource_link", "uri": "file:///" + strings.Repeat("d", 40<<10)}}
+	storedLog(f, one(long))
+	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	if rows := messageRows(out); len(rows) != 1 || rows[0]["attachments"] != float64(1) {
+		t.Fatalf("a message of one attachment the server sent shortened = %v, want it listed", rows)
 	}
 }
 

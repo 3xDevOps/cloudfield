@@ -389,7 +389,7 @@ The connector has these tools and no others:
 | `aether_list_workspaces` | Workspaces, and agents (installed, signed in, Enhanced) | `read` |
 | `aether_launch_options` | What you can launch and on which account: workspaces, your accounts with their usage, each account's agents and modes, fallback, a workspace's templates, and an agent's models when asked for ([Launch options](#launch-options)) | `read` |
 | `aether_list_sessions`, `aether_get_session` | Your sessions (or everyone's with `mine: false`) with their last report, filtered by workspace, activity, what needs you, or words in the title, task, workspace name or branch; one session with what it waits on, its `wait_conditions`, its latest report and its pull request; `evidence: true` adds [progress evidence](#progress-evidence) | `read` |
-| `aether_session_history` | A page of a session's conversation (Enhanced) or terminal, with the session's newest reports, the same on every page; `limit` (default 20, at most 50) caps the page and the reports. `view: "reports"` returns only its reports, each whole; `view: "messages"` only its agent's own messages, each whole | `read` |
+| `aether_session_history` | A page of a session's conversation (Enhanced) or terminal, with the session's newest reports, the same on every page; `limit` (default 20, at most 50) caps the page and the reports. `view: "reports"` returns only its reports, each summary whole; `view: "messages"` only its agent's own messages, each whole | `read` |
 | `aether_needs_attention` | What needs you, the dashboard's **Needs you** list, each item naming the tool that answers it | `read` |
 | `aether_activity_summary` | What your sessions did today, yesterday or this week, in your time zone | `read` |
 | `aether_session_changes`, `aether_pr_status` | A session's commits, conflicts, changed files and optionally its diff, for its primary or an extra repo, paged; its pull request's checks, reviews, comments, merge state and head commit | `read` |
@@ -471,7 +471,8 @@ and reports are cut at 600. To read what a session said, ask for a view:
 
 - `view: "reports"` returns the session's reports, newest first, each with its
   whole summary. A page holds up to `limit` reports and 24000 characters, and
-  `next_before` continues with older ones.
+  `next_before` continues with older ones. A report's body, which a session
+  can send beside the summary, is not returned.
 - `view: "messages"` returns what the session's own agent said, oldest first:
   each message put together from its segments, with `seq`, the stored item it
   starts at. Thoughts, subagents' messages, the user's prompts and tool calls
@@ -485,10 +486,15 @@ and reports are cut at 600. To read what a session said, ask for a view:
 One call reads at most 2000 stored items. A page can therefore come back with
 no message and a `next_before`. A message with more stored items inside it
 than that, such as the output of a background command, comes back in parts,
-each marked `partial` with which part it is: the end first, then its start on
-the page `next_before` leads to. The newest message is `partial` while the
-agent is still writing it. `lost` marks a message the server stored cut, whose
-rest was never kept.
+each marked `partial`: the end first, then the rest on the pages `next_before`
+leads to. The read cannot tell an end from a whole message it stopped just
+before the start of, so `partial` on an end says the start may be on the older
+page; it is there when that page's last message is marked as a start. The newest message is
+`partial` while the agent is still writing it, and so is a message at the
+start of a history the server no longer keeps whole. `lost`, on a message or
+on an answer to `more`, says the server stored that text cut and never kept
+the rest. A message the server sent shortened is read whole only when it is
+returned, so it has a page to itself.
 
 A text returned short is marked:
 
@@ -499,8 +505,9 @@ A text returned short is marked:
   with the same `run_id` for the next 24000 characters, until an answer has no
   `cut`. With `whole: true`, the server sent the item in a shortened form
   that is not the start of the stored one, and `more` returns the stored one
-  from its beginning. `of` is left out when the whole length is not known. A
-  message longer than a page is the one case where the messages view cuts.
+  from its beginning. `of` is the whole length, left out when it is not
+  known. A message longer than a page is the one case where the messages
+  view cuts.
 - A terminal line cut at 600 characters is listed by its index in `cut_lines`.
   The connector has no read for the rest of it.
 

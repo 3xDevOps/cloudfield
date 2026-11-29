@@ -314,7 +314,7 @@ func addLastReports(ctx context.Context, read Call, rows []runRow) error {
 	for i := range rows {
 		if rep, ok := latest[rows[i].ID]; ok {
 			rows[i].Untrusted.LastReport = rep.Outcome + ": " + clip(rep.Summary, maxReport)
-			rows[i].Untrusted.LastReportCut = rep.Cut != "" || utf8.RuneCountInString(rep.Summary) > maxReport
+			rows[i].Untrusted.LastReportCut = utf8.RuneCountInString(rep.Summary) > maxReport
 		}
 	}
 	return nil
