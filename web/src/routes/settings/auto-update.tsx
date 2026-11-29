@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Code } from '@/components/ui/code'
@@ -70,6 +70,14 @@ export function AutoUpdateChoice({ status, client = api }: { status: ServerUpdat
   const [unread, setUnread] = useState<string | null>(null)
   const pills = useRef<HTMLDivElement>(null)
   const arrowing = useRef(false)
+  useEffect(() => {
+    // On the document: a key released after focus left the pills still ends the move.
+    const up = () => {
+      arrowing.current = false
+    }
+    document.addEventListener('keyup', up)
+    return () => document.removeEventListener('keyup', up)
+  }, [])
   const current = status.auto_update ?? 'off'
 
   const save = async (mode: AutoUpdate) => {
@@ -110,9 +118,6 @@ export function AutoUpdateChoice({ status, client = api }: { status: ServerUpdat
         className="max-w-full flex-wrap"
         onKeyDownCapture={(e) => {
           if (e.key.startsWith('Arrow')) arrowing.current = true
-        }}
-        onKeyUpCapture={() => {
-          arrowing.current = false
         }}
         onValueChange={(v) => choose(v as AutoUpdate)}
       >

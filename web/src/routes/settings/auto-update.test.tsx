@@ -117,6 +117,19 @@ describe('automatic updates setting', () => {
     expect(client.serverAutoUpdateSet).toHaveBeenCalledTimes(1)
   })
 
+  it('lets a click choose after an arrow released outside the pills', async () => {
+    seed({ auto_update: 'off' })
+    const client = fakeApi()
+    render(<AutoUpdateRow client={client} />)
+    const off = screen.getByRole('radio', { name: 'Off' })
+    off.focus()
+    fireEvent.keyDown(off, { key: 'ArrowRight' })
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'When idle' })))
+    fireEvent.keyUp(document.body, { key: 'ArrowRight' })
+    fireEvent.click(screen.getByRole('radio', { name: 'When idle' }))
+    await waitFor(() => expect(client.serverAutoUpdateSet).toHaveBeenCalledWith('idle'))
+  })
+
   it('marks the pills busy from the save until its status read answers', async () => {
     seed({ auto_update: 'off' })
     let answer: (status: ServerUpdateStatus) => void = () => {}
