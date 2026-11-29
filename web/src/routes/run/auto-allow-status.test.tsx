@@ -75,7 +75,7 @@ describe('a session Always allow covers', () => {
   it("says a subsession follows its parent session's choice, not the owner's setting", async () => {
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'allow', set_at: '2026-11-28T10:00:00Z', sessions: 2 } })
     const parent = on({ from: 'session', set_by: bob.id })
-    useStore.setState({ runs: { run_1: parent } })
+    useStore.getState().upsertRun(parent)
     const child = run({ id: 'run_2', mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session', parent_run_id: 'run_1' })
     vi.mocked(api.runAutoAllowSet).mockResolvedValue({ ...child, auto_allow_off: undefined, auto_allow: { ...parent.auto_allow!, from: 'parent' } })
     render(<AutoAllowStatus run={child} />)
@@ -87,7 +87,7 @@ describe('a session Always allow covers', () => {
 
   it('offers no follow on a subsession whose parent asks too', async () => {
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'allow', set_at: '2026-11-28T10:00:00Z', sessions: 2 } })
-    useStore.setState({ runs: { run_1: run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session' }) } })
+    useStore.getState().upsertRun(run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session' }))
     render(<AutoAllowStatus run={run({ id: 'run_2', mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session', parent_run_id: 'run_1' })} />)
     await waitFor(() => expect(useLaunchDefaults.getState().result).not.toBeNull())
     expect(screen.getByText('Asks you')).toBeDefined()
