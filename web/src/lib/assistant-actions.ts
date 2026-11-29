@@ -340,6 +340,11 @@ function prKey(pr: string | undefined): string | undefined {
   return match ? `${match[1]}#${match[2]}`.toLowerCase() : undefined
 }
 
+/** A stop or close the tool refused until it is acknowledged never reached its method, so no record is its. */
+function unacknowledged(d: Draft): boolean {
+  return d.entry.status === 'failed' && d.action.result !== undefined && errorText(d.action.result).includes('retry with acknowledge true')
+}
+
 /**
  * The call a note belongs to. A record carries no tool call id; it is written
  * while its call runs, so it follows the call's first appearance. It goes to
@@ -351,7 +356,7 @@ function prKey(pr: string | undefined): string | undefined {
  * summary, so it goes to the one call that fits; with more, it stays a row.
  */
 function ownerOf(drafts: Draft[], note: Note, words: string): Draft | undefined {
-  const open = drafts.filter((d) => d.methods.includes(note.method) && !d.noted && !d.saved)
+  const open = drafts.filter((d) => d.methods.includes(note.method) && !d.noted && !d.saved && !unacknowledged(d))
   if (!note.saved) {
     const run = (d: Draft) => text(d.action.input.run_id)
     const fits = open.length > 1 ? open.filter((d) => run(d) && words.includes(run(d)!)) : open

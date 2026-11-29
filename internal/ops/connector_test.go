@@ -1119,6 +1119,11 @@ func TestPlainStopSaysWhatItLosesFirst(t *testing.T) {
 	if want := fmt.Sprintf(killLoses, "run-1") + "; tell the user, then retry with acknowledge true to kill it anyway"; !failed || text != want {
 		t.Fatalf("a plain stop of a session with no warnings = %q, want the refusal %q", text, want)
 	}
+	for _, fact := range []string{"ends abandoned", "loses its sandbox", "cannot be relaunched", "A close, with outcome merged or abandoned, can keep its sandbox", "aether_pause_session freezes it and frees no memory"} {
+		if !strings.Contains(text, fact) {
+			t.Fatalf("the refusal %q does not say %q", text, fact)
+		}
+	}
 	for _, call := range f.calls {
 		if call.scope != ScopeRead {
 			t.Fatalf("a plain stop without acknowledge made %+v", call)

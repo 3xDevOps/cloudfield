@@ -63,6 +63,17 @@ describe('assistantView', () => {
     expect(stateLine(view.actions[0]!, false)).toBe('Done · approved by your rule rule-7k2m')
   })
 
+  it('gives the record of an acknowledged kill to that call, not to the refused one before it', () => {
+    const refused = { id: '1:t0', name: 'aether_stop_session', status: 'failed' as const, input: { run_id: 'r1' }, result: 'killing session r1 ends it for good: a live session normally ends abandoned; tell the user, then retry with acknowledge true to kill it anyway' }
+    const retry = { id: '1:t1', name: 'aether_stop_session', status: 'done' as const, input: { run_id: 'r1', acknowledge: true } }
+    const notice = (seq: number, action: AssistantActionRecord): SessionRow => ({ kind: 'event', id: `ev:${seq}`, at, text: action.summary })
+    const record = (over: Partial<AssistantActionRecord>): AssistantActionRecord => ({ id: 'a1', method: 'run.kill', summary: 'Kill r1', target: { run_id: 'r1' }, outcome: 'approved', approval: 'card', created_at: at, ...over })
+    const records = new Map([['ev:9', record({})], ['ev:10', record({ outcome: 'succeeded' })]])
+    const view = assistantView([block(refused, retry), ...[...records].map(([id, r]) => notice(Number(id.slice(3)), r))], [], { records, calls: new Map() })
+    expect(view.actions.map((a) => [a.state, a.approval])).toEqual([['failed', undefined], ['done', 'approved']])
+    expect(view.actions[0]!.error).toContain('retry with acknowledge true')
+  })
+
   it('keeps a block that holds no Aether call as it was, and drops one that held only calls', () => {
     const plain = block({ name: 'Bash', tool: 'execute' })
     expect(assistantView([plain], []).rows).toEqual([plain])

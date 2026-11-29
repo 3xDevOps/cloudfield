@@ -773,8 +773,7 @@ Two tools take a session out of work, in three ways that are not alike:
   kept, unless the server could not save the session's final state, and it
   cannot be relaunched. The tool answers once the server has taken the kill,
   so the state it returns can still be the old one. This is never a way to
-  park a session, and the tool refuses it until the call repeats with
-  `acknowledge: true`.
+  park a session, and the tool refuses it without `acknowledge: true`.
 
 [What stays after a session ends](failure-handling.md#what-stays-after-a-session-ends)
 has what a close and a kill keep, and for how long.
@@ -787,11 +786,13 @@ subsessions: one with warnings fails with `closing session <id> has warnings
 (<kinds>), listed under untrusted.warnings; ...`, or `killing session <id> ...`
 for a stop without `outcome`, until the call repeats with
 `acknowledge: true`, so the assistant shows you what each stop or close
-affects first. A stop without `outcome` is refused the first time whether or
-not the session has warnings: `killing session <id> ends it for good: ...`
-says what a kill loses and names the close and the pause, and the call kills
-only when it repeats with `acknowledge: true`. `acknowledge` is the caller's word that it showed them; the
-server does not tie it to the warnings it returned. The warnings sit under
+affects first. A stop without `outcome` and without `acknowledge` is refused
+whether or not the session has warnings: `killing session <id> ends it for
+good: ...` says what a kill loses and names the close and the pause.
+`acknowledge` is the caller's word that it showed them; the server keeps no
+record of a refusal and does not tie `acknowledge` to the warnings it
+returned, so a first call with `acknowledge: true` kills or closes at once. When the
+warnings cannot be read, the call fails with that error and ends nothing. The warnings sit under
 `untrusted` because they quote session titles agents wrote. The dashboard
 assistant's close card lists the same warnings
 ([failure-handling.md](failure-handling.md#before-a-close)). A message to your own session that no one

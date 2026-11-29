@@ -95,7 +95,7 @@ const idempotencyRule = " Reuse idempotency_key on a retry; "
 const closeRule = " With close warnings it is refused with them; show them to the user, then retry with acknowledge true."
 
 // killRule follows closeRule in the description of the op that kills.
-const killRule = " A kill is always refused first, with what it loses."
+const killRule = " A kill without acknowledge is refused, with what it loses."
 
 var writeOps = []Op{
 	opOf("aether_launch_session", "Launch session", ScopeWrite, false, nextWorkspaces,
