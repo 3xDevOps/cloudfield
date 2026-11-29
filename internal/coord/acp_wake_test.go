@@ -207,6 +207,14 @@ func TestMailReadInATurnThatEndedNormallyDoesNotWake(t *testing.T) {
 		h.svc.mu.Unlock()
 		h.svc.readWritten(b, noted)
 	}
+	readTwice := func(h *coordHarness, w *fakeWaker, b domain.RunID) {
+		read(h, w, b)
+		h.svc.mu.Lock()
+		first := h.svc.enhancedReads[b]
+		h.svc.mu.Unlock()
+		read(h, w, b)
+		h.svc.readWritten(b, first)
+	}
 	cleared := func(h *coordHarness, _ *fakeWaker, b domain.RunID) { h.svc.ConversationCleared(b) }
 	start := func(_ *coordHarness, w *fakeWaker, _ domain.RunID) { w.startTurn() }
 	stop := func(reason string) step {
@@ -234,6 +242,7 @@ func TestMailReadInATurnThatEndedNormallyDoesNotWake(t *testing.T) {
 		{name: "cancelled turn followed at once by a queued one", wakes: 1, steps: []step{start, read, written, stop("cancelled"), start, stop("end_turn")}},
 		{name: "queued turn started while the read looked up its run", wakes: 1, steps: []step{start, readAcrossTurns, written, stop("end_turn")}},
 		{name: "response never written", wakes: 1, steps: []step{start, read, stop("end_turn")}},
+		{name: "only an earlier read's response written", wakes: 1, steps: []step{start, readTwice, stop("end_turn")}},
 		{name: "read after a turn ended", wakes: 1, steps: []step{start, stop("end_turn"), read, written}},
 		{name: "turn whose end is not known", wakes: 1, steps: []step{start, read, written, stop("")}},
 		{name: "conversation cleared after the turn", wakes: 1, steps: []step{start, read, written, stop("end_turn"), offer, cleared}},
