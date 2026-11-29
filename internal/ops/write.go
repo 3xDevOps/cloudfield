@@ -92,7 +92,7 @@ type stopInput struct {
 
 const idempotencyRule = " Reuse idempotency_key on a retry; "
 
-const closeRule = " A stop or close with warnings is refused with them; show them to the user, then retry with acknowledge true."
+const closeRule = " With close warnings it is refused with them; show them to the user, then retry with acknowledge true."
 
 var writeOps = []Op{
 	opOf("aether_launch_session", "Launch session", ScopeWrite, false, nextWorkspaces,
@@ -111,7 +111,7 @@ var writeOps = []Op{
 		offer(TierConfirmed).calling(protocol.MethodAttentionList, protocol.MethodRunRoomPost, protocol.MethodRunInputRespond, protocol.MethodRunGet,
 		protocol.MethodRunRoomList),
 	opOf("aether_pause_session", "Pause session", ScopeWrite, true, nextRuns,
-		"Use this when the user wants a session paused; its container freezes until aether_resume_session.", pauseRun(protocol.MethodRunPause, "Paused")).
+		"Use this when the user wants an awake live session frozen until aether_resume_session. It keeps its memory, and a pause does not stop the server closing a Standard or Enhanced session idle for 7 days.", pauseRun(protocol.MethodRunPause, "Paused")).
 		offer(TierReversible).calling(protocol.MethodServerInfo, protocol.MethodRunPause, protocol.MethodRunGet),
 	opOf("aether_resume_session", "Resume session", ScopeWrite, true, nextRuns,
 		"Use this when the user wants a paused session to continue.", pauseRun(protocol.MethodRunResume, "Resumed")).hints(false, true).
@@ -127,8 +127,8 @@ var controlOps = []Op{
 		"Use this when the user allows or denies a permission item from aether_needs_attention, once; an allowed action cannot be taken back.", decideApproval).
 		enum("decision", "allow", "deny").hints(true, true).
 		offer(TierConfirmed).calling(protocol.MethodAttentionList, protocol.MethodServerInfo, protocol.MethodRunInputRespond),
-	opOf("aether_stop_session", "Stop or close session", ScopeControl, true, nextRuns,
-		"Use this when the user wants a session stopped now, or with outcome closed as merged or abandoned."+closeRule, stopRun).
+	opOf("aether_stop_session", "Kill or close session", ScopeControl, true, nextRuns,
+		"Use this when the user wants a session ended. Without outcome it is killed, never a way to park one: a live session normally ends abandoned and loses its sandbox, and it cannot be relaunched. With outcome it is closed as merged or abandoned; a live Standard or Enhanced session can then keep its sandbox for a relaunch, for a time."+closeRule, stopRun).
 		enum("outcome", "merged", "abandoned").hints(true, false).
 		offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodRunKill, protocol.MethodRunCloseCheck, protocol.MethodRunClose, protocol.MethodRunGet),
 }
@@ -768,16 +768,17 @@ func markReviewed(ctx context.Context, c calls, in reviewInput) (string, any, er
 			return "", nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
 				"session %s has no reported success awaiting review (review %q); to end it, aether_stop_session, which needs the control scope", r.ID, r.Review)}
 		}
-		if err := closeWarned(ctx, c.read, in.RunID, string(domain.RunCompleted), in.Acknowledge); err != nil {
+		if err := closeWarned(ctx, c.read, in.RunID, string(domain.RunCompleted), "closing", "close", in.Acknowledge); err != nil {
 			return "", nil, err
 		}
 	}
 	return runAction(ctx, c, protocol.MethodRunReview, in.RunID, "Marked reviewed ("+in.Action+")", protocol.RunReviewParams{RunID: in.RunID, Action: in.Action})
 }
 
-// closeWarned refuses to close run while it has close warnings the caller
-// did not acknowledge, naming each one.
-func closeWarned(ctx context.Context, read Call, id, outcome string, acknowledged bool) error {
+// closeWarned refuses to end run while it has close warnings the caller
+// did not acknowledge, naming each one. doing and do name the act, such as
+// closing and close.
+func closeWarned(ctx context.Context, read Call, id, outcome, doing, do string, acknowledged bool) error {
 	if acknowledged {
 		return nil
 	}
@@ -800,8 +801,8 @@ func closeWarned(ctx context.Context, read Call, id, outcome string, acknowledge
 		kinds[i] = w.Kind
 	}
 	return &untrustedError{untrusted: map[string]any{"warnings": warnings}, err: &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-		"closing session %s has warnings (%s), listed under untrusted.warnings; show them to the user, then retry with acknowledge true to close anyway",
-		id, strings.Join(slices.Compact(kinds), ", "))}}
+		"%s session %s has warnings (%s), listed under untrusted.warnings; show them to the user, then retry with acknowledge true to %s anyway",
+		doing, id, strings.Join(slices.Compact(kinds), ", "), do)}}
 }
 
 // decidable refuses a request the connector showed cut, since deciding it
@@ -871,11 +872,17 @@ func decideApproval(ctx context.Context, c calls, in decideInput) (string, any, 
 // stopRun checks a stop like a close: a kill also ends the run abandoned,
 // settling its subsessions and waking its waiters.
 func stopRun(ctx context.Context, c calls, in stopInput) (string, any, error) {
-	if err := closeWarned(ctx, c.read, in.RunID, cmp.Or(in.Outcome, string(domain.RunAbandoned)), in.Acknowledge); err != nil {
+	doing, do := "closing", "close"
+	if in.Outcome == "" {
+		doing, do = "killing", "kill it"
+	}
+	if err := closeWarned(ctx, c.read, in.RunID, cmp.Or(in.Outcome, string(domain.RunAbandoned)), doing, do, in.Acknowledge); err != nil {
 		return "", nil, err
 	}
 	if in.Outcome == "" {
-		return runAction(ctx, c, protocol.MethodRunKill, in.RunID, "Stopped", protocol.RunIDParams{RunID: in.RunID})
+		// The server ends a live session after it answers, so the state
+		// read back can still be the old one.
+		return runAction(ctx, c, protocol.MethodRunKill, in.RunID, "Kill accepted for", protocol.RunIDParams{RunID: in.RunID})
 	}
 	return runAction(ctx, c, protocol.MethodRunClose, in.RunID, "Closed ("+in.Outcome+")", protocol.RunCloseParams{RunID: in.RunID, Outcome: in.Outcome})
 }

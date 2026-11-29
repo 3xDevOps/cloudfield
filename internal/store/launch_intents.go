@@ -27,7 +27,11 @@ type LaunchIntentStore interface {
 	// ErrTooManyWaiting, and with maxDaily of any state made in the last
 	// day ErrTooManyWaitingToday.
 	CreateLaunchIntent(ctx context.Context, in *domain.LaunchIntent, maxOpen, maxDaily int) (intent *domain.LaunchIntent, existing bool, err error)
+	// GetLaunchIntent returns the intent without its stored request,
+	// which only the attempt that starts it reads, with
+	// LaunchIntentRequest.
 	GetLaunchIntent(ctx context.Context, id domain.RunID) (*domain.LaunchIntent, error)
+	LaunchIntentRequest(ctx context.Context, id domain.RunID) (*domain.LaunchIntent, error)
 	// LaunchIntentByKey returns the member's latest intent under key.
 	LaunchIntentByKey(ctx context.Context, member domain.MemberID, key string) (*domain.LaunchIntent, error)
 	// LaunchIntents lists the open intents, and with endedSince not zero
@@ -68,6 +72,9 @@ type LaunchIntentStore interface {
 
 const launchIntentCols = `id, member_id, workspace_id, idempotency_key, method, params, harness, task, base_commit, base_branch, base_source, base_checked_at, via, connector, device, state, refusal,
 	attempts, failures, passed, created_at, attempted_at, ended_at`
+
+// launchIntentMetaCols are launchIntentCols without the stored request.
+var launchIntentMetaCols = strings.Replace(launchIntentCols, " params,", " '' AS params,", 1)
 
 func scanLaunchIntent(row interface{ Scan(...any) error }) (*domain.LaunchIntent, error) {
 	var in domain.LaunchIntent
@@ -138,7 +145,15 @@ func (d *DB) CreateLaunchIntent(ctx context.Context, in *domain.LaunchIntent, ma
 }
 
 func (d *DB) GetLaunchIntent(ctx context.Context, id domain.RunID) (*domain.LaunchIntent, error) {
-	in, err := scanLaunchIntent(d.db.QueryRowContext(ctx, `SELECT `+launchIntentCols+` FROM launch_intents WHERE id = ?`, id))
+	return d.launchIntent(ctx, id, launchIntentMetaCols)
+}
+
+func (d *DB) LaunchIntentRequest(ctx context.Context, id domain.RunID) (*domain.LaunchIntent, error) {
+	return d.launchIntent(ctx, id, launchIntentCols)
+}
+
+func (d *DB) launchIntent(ctx context.Context, id domain.RunID, cols string) (*domain.LaunchIntent, error) {
+	in, err := scanLaunchIntent(d.db.QueryRowContext(ctx, `SELECT `+cols+` FROM launch_intents WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: launch %s", ErrNotFound, id)
 	}
@@ -167,7 +182,7 @@ func (d *DB) LaunchIntents(ctx context.Context, member domain.MemberID, endedSin
 	}
 	// The stored requests stay on disk: a list of every open launch is read
 	// at each pass, and a try reads its own.
-	rows, err := d.db.QueryContext(ctx, `SELECT `+strings.Replace(launchIntentCols, " params,", " '' AS params,", 1)+` FROM launch_intents
+	rows, err := d.db.QueryContext(ctx, `SELECT `+launchIntentMetaCols+` FROM launch_intents
 		WHERE (?1 = '' OR member_id = ?1) AND (state IN ('waiting', 'starting') OR (?2 >= 0 AND state <> 'started' AND ended_at >= ?2))
 		ORDER BY created_at, id`, member, ended)
 	if err != nil {
@@ -246,7 +261,7 @@ func (d *DB) CreateRunForIntent(ctx context.Context, r *domain.Run) error {
 
 func (d *DB) RecoverLaunchIntents(ctx context.Context) error {
 	if _, err := d.db.ExecContext(ctx, `UPDATE launch_intents SET state = 'started', refusal = '', params = '', task = '', ended_at = ?
-		WHERE state = 'starting' AND id IN (SELECT id FROM runs)`, time.Now().UTC().UnixNano()); err != nil {
+		WHERE state = 'starting' AND id IN (SELECT id FROM visible_runs)`, time.Now().UTC().UnixNano()); err != nil {
 		return fmt.Errorf("store: recover launch intents: %w", err)
 	}
 	if _, err := d.db.ExecContext(ctx, `UPDATE launch_intents SET state = 'waiting' WHERE state = 'starting'`); err != nil {

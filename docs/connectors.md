@@ -364,7 +364,8 @@ member's role. Reads such as `run.get`, `run.close_check`, `workspace.timeline`,
 `run.mode.switch` (it discards a turn in progress), `run.handoff`,
 `run.pr.create` and `run.pr.merge` need `control`.
 `run.input.respond` needs `control` to decide a permission request and `write`
-to answer a question. `run.review` with `complete` needs `control` for a live
+to answer a question. `run.launch` with `permission_prompts: allow` needs
+`control` ([Always allow](local-gateway.md#always-allow)). `run.review` with `complete` needs `control` for a live
 session unless its agent reported success and the session awaits review, since
 completing any other live session ends it. Every other method, such as
 `member.role`, `connector.revoke` or `launch.defaults.set`, is refused to every
@@ -389,7 +390,7 @@ The connector has these tools and no others:
 | `aether_list_workspaces` | Workspaces, and agents (installed, signed in, Enhanced) | `read` |
 | `aether_launch_options` | What you can launch and on which account: workspaces, your accounts with their usage, each account's agents and modes, fallback, a workspace's templates, and an agent's models when asked for ([Launch options](#launch-options)) | `read` |
 | `aether_list_sessions`, `aether_get_session` | Your sessions (or everyone's with `mine: false`) with their last report, filtered by workspace, activity, what needs you, or words in the title, task, workspace name or branch; one session with what it waits on, its `wait_conditions`, its latest report and its pull request; `evidence: true` adds [progress evidence](#progress-evidence) | `read` |
-| `aether_session_history` | A page of a session's conversation (Enhanced) or terminal, with the session's newest reports, the same on every page; `limit` (default 20, at most 50) caps the page and the reports | `read` |
+| `aether_session_history` | A page of a session's conversation (Enhanced) or terminal, with the session's newest reports, the same on every page; `limit` (default 20, at most 50) caps the page and the reports. `view: "reports"` returns only its reports, each summary whole; `view: "messages"` only its agent's own messages, each put together from its segments | `read` |
 | `aether_needs_attention` | What needs you, the dashboard's **Needs you** list, each item naming the tool that answers it | `read` |
 | `aether_activity_summary` | What your sessions did today, yesterday or this week, in your time zone | `read` |
 | `aether_session_changes`, `aether_pr_status` | A session's commits, conflicts, changed files and optionally its diff, for its primary or an extra repo, paged; its pull request's checks, reviews, comments, merge state and head commit | `read` |
@@ -399,13 +400,13 @@ The connector has these tools and no others:
 | `aether_watches` | Your [watches](watches.md), each with its state, conditions and last notice; with `watch_id`, one watch with its 10 newest notices and where each was delivered | `read` |
 | `aether_launch_session` | Start a session, from a task or a saved [template](teams.md#task-templates-and-schedules), on any account you may use, with a fallback policy and extra repositories | `write` |
 | `aether_message_session`, `aether_answer` | Message a session; answer an agent's or a teammate's question | `write` |
-| `aether_pause_session`, `aether_resume_session`, `aether_mark_reviewed` | Pause or resume a session; accept a reported success, which closes the session, put it off, or say the work is not finished | `write` |
-| `aether_session_lifecycle` | Relaunch a stopped session, protect or unprotect it, archive or restore it | `write` |
+| `aether_pause_session`, `aether_resume_session`, `aether_mark_reviewed` | Freeze an awake live session, which keeps its memory, or resume it; accept a reported success, which closes the session, put it off, or say the work is not finished | `write` |
+| `aether_session_lifecycle` | Relaunch a closed session that kept its sandbox, protect or unprotect it, archive or restore it | `write` |
 | `aether_memory_add`, `aether_memory_pin` | Add a team memory note; pin or unpin one | `write` |
 | `aether_ask_assistant`, `aether_decide_assistant_card` | Send a prompt to your [assistant](assistant.md) and read its reply; approve or decline a card its turn raised ([Ask your assistant](#ask-your-assistant)) | `write` |
 | `aether_watch`, `aether_unwatch` | Watch a session (`run_id`) or pull request (`pr`: `owner/name#7` or its GitHub URL) for `conditions`, optionally relaying each notice into up to 4 sessions (`relay_to`), or with `watch_id` change its conditions, `relay_to` or `expires_at`, or pause or resume it; delete a watch and its notices | `write` |
 | `aether_decide_approval` | Allow or deny a permission request, once | `control` |
-| `aether_stop_session` | Stop a session, or with `outcome` close it as merged or abandoned | `control` |
+| `aether_stop_session` | End a session. Without `outcome` it is killed: a live session normally ends abandoned and loses its sandbox, and it cannot be relaunched. With `outcome` it is closed as merged or abandoned; a live Standard or Enhanced session can then keep its sandbox for a relaunch, for a time | `control` |
 | `aether_switch_session_mode` | Switch a live session to Standard or Enhanced, discarding the turn in progress | `control` |
 | `aether_handoff_session` | Give a session to a teammate, who then owns and controls it | `control` |
 | `aether_pr_create`, `aether_pr_merge` | Open a pull request from a session's pushed branch; merge it on GitHub | `control` |
@@ -451,7 +452,10 @@ request longer than 600 characters is decided only in the dashboard, never by
 `aether_decide_approval`. Lists return 20 rows by default, at most 100, and say
 how many matched when they cut rows; `aether_needs_attention` returns at most 30
 items, pending permission requests and questions first, since a sudo request
-expires after 10 minutes, then the rest oldest first. `aether_session_changes` lists 20 commits and up to 10 diff
+expires after 10 minutes, then the rest oldest first. A
+[stalled](failure-handling.md#stalled) session's item carries `stalled`, the
+rule's name, with `since`, when the rule began to hold, and is answered with
+`aether_message_session`. `aether_session_changes` lists 20 commits and up to 10 diff
 files of 6000 bytes, 12000 in all, per page, and returns `next_commits_offset`
 and `next_diff_file` for the next page, `diff_clipped_files` with the numbers of
 files cut at 6000 bytes, and `diff_truncated: true` when the server cut the diff
@@ -463,6 +467,74 @@ multi-repo
 session's extra repos, which `repo` selects. Tools that take a `run_id` also accept the `run:` ids `search` returns. When the
 server no longer keeps the start of a session's conversation or terminal,
 `aether_session_history` returns `truncated_before: true` and a `note` saying so.
+
+Without `view`, `aether_session_history` returns a session's stored items as
+they are: an Enhanced session's messages arrive as the segments they were
+streamed in, between tool calls whose records are cut at 2000 characters each,
+and reports are cut at 600. To read what a session said, ask for a view:
+
+- `view: "reports"` returns the session's reports, newest first, each with its
+  whole summary. A page holds up to `limit` reports and 24000 characters, and
+  `next_before` continues with older ones. A report's body, which a session
+  can send beside the summary, is not returned.
+- `view: "messages"` returns what the session's own agent said, oldest first:
+  each message put together from its segments, with `seq`, the stored item it
+  starts at. Thoughts, subagents' messages, the user's prompts and tool calls
+  are left out. A message ends where the agent stopped writing text, so a
+  reply interrupted by a tool call, a thought or a subagent's text is two
+  messages.
+  A page holds the newest `limit` messages up to 24000 characters and ends
+  between two messages; `next_before` continues with older ones. A message
+  with files or links has `attachments`, their count; the default read shows
+  them. A terminal (Standard) session stores no messages and is refused.
+
+One call scans at most 2000 stored items for messages; before that, the
+server may index the whole stored history of a session it has not read
+lately. A page of either view
+can therefore come back empty with a `next_before`: keep following it until an
+answer has none. Pass a `next_before` back as it is; it is not always a
+number. A message with more stored items inside it
+than that, such as a very long reply or the output of a background command,
+comes back in parts,
+each marked `partial`: the end first, then the rest on the pages `next_before`
+leads to. The read cannot tell an end from a whole message it stopped just
+before the start of, so `partial` on an end says the start may be on the older
+page; it is there when that page's last message is marked as a start. `partial`
+also marks a message at the start of a history the server no longer keeps
+whole.
+
+`unfinished` marks a message whose end is not known to be the agent's: the
+newest one while the agent is still writing it, one the agent never ended, as
+when the server restarted, and the last message of a turn that was cancelled
+or cut off. `lost`, on a message or on an answer to its `more`, says the server
+stored that text cut and never kept the rest. A message the server sent
+shortened is read whole only when it is returned, so it has a page to itself.
+
+The server also writes notices into a session's history, such as a switch to
+the agent's terminal, where what the agent says is not stored. The messages
+view does not return them. A message with notices inside it or between it and
+the next message has `notices_after`, their count, and `notice`, a `more` that
+reads the newest one. `notices_older` and `notice_older` are the same for
+those older than every message of the page; the next page counts them again,
+after its newest message. A newest message with
+`notices_after` may not be the last thing the agent said.
+
+In these reads a text returned short is marked:
+
+- A report cut at 600 characters has `cut`, which names the reports view. In
+  `aether_list_sessions`, where `last_report` is 200 characters,
+  `last_report_cut` is true.
+- A stored item or a message has `cut: {chars, of, more}`. Pass `more` back
+  with the same `run_id` for the next 24000 characters, until an answer has no
+  `cut`. Without `whole`, a cut item's `item` is its first `chars` characters
+  and then `…`, which is not part of it. With `whole: true`, the server sent the item in a shortened form
+  that is not the start of the stored one, and `more` returns the stored one
+  from its beginning. `of` is the whole length, left out when it is not
+  known. The messages view cuts a message longer than a page, and one with
+  more parts the server sent shortened than a call reads whole; an answer
+  to `more` then has `attachments` when it read some.
+- A terminal line cut at 600 characters is listed by its index in `cut_lines`.
+  The connector has no read for the rest of it.
 
 A launch, message or answer takes an optional `idempotency_key`; a
 retry with the same key returns the first result. A write's result has
@@ -677,12 +749,42 @@ says to call again without `cursor`.
 
 ### Writes
 
+Two tools take a session out of work, in three ways that are not alike:
+
+- `aether_pause_session` freezes the processes of an awake live session. It
+  keeps its memory and disk, and it is never put to sleep while paused.
+  `aether_resume_session` continues it. It is not a way to park a session for
+  long: a pause is not activity, so it does not keep the server from closing
+  a Standard or Enhanced session that has been idle for 7 days. That close
+  does not apply to a Background session, which stays frozen, holding its
+  memory; a pause does not keep the server from finishing one that has
+  already reported its outcome.
+- `aether_stop_session` with `outcome` closes a session as merged or abandoned
+  and lists it as finished. A live Standard or Enhanced session normally keeps
+  its sandbox, so that `aether_session_lifecycle` can relaunch it; the
+  server's settings and a full disk can remove it sooner. A Background
+  session keeps none, and closing a session that had already ended gives it
+  no new sandbox and no more time. This is the nearest thing to parking: the
+  close normally stops a session in a VM, and one launched as Enhanced, which
+  frees its memory. A session in a container that was launched as Standard
+  stays frozen with its memory.
+- `aether_stop_session` without `outcome` kills a session. A live one normally
+  ends as abandoned. Its sandbox is removed, also one a finished session had
+  kept, unless the server could not save the session's final state, and it
+  cannot be relaunched. The tool answers once the server has taken the kill,
+  so the state it returns can still be the old one. This is never a way to
+  park a session.
+
+[What stays after a session ends](failure-handling.md#what-stays-after-a-session-ends)
+has what a close and a kill keep, and for how long.
+
 `aether_mark_reviewed` completes only a session whose agent reported success and
 awaits your review; to end any other session, use `aether_stop_session` under
 `control`. Both read `run.close_check` before they act, and so does a stop
 without `outcome`, since a stop also ends the session and settles its
 subsessions: one with warnings fails with `closing session <id> has warnings
-(<kinds>), listed under untrusted.warnings; ...` until the call repeats with
+(<kinds>), listed under untrusted.warnings; ...`, or `killing session <id> ...`
+for a stop without `outcome`, until the call repeats with
 `acknowledge: true`, so the assistant shows you what each stop or close
 affects first. `acknowledge` is the caller's word that it showed them; the
 server does not tie it to the warnings it returned. The warnings sit under

@@ -368,7 +368,9 @@ let an agent hand parts of a task to other agents, see [subsessions](teams.md#su
 
 Every launch carries an idempotency key. If the call fails or you press
 Ctrl-C, the CLI prints the exact retry with `--idempotency-key`; running it
-returns the same session instead of starting another.
+returns the same session instead of starting another. Ctrl-C while the
+command waits for room on a full server cancels the launch instead
+([Launch the first session](agents.md#6-launch-the-first-session)).
 
 It worked if the session is under **Working** on the **Board**, the dashboard's
 page of sessions, and `cloudfield sessions` lists it.
@@ -506,7 +508,9 @@ agent), 4 when it is parked with nothing pending, because its turn ended with
 an `answered` report or no report or it went silent, and a message continues it (`cloudfield message
 <session-id> "<reply>"`), 5 when its wait broke (a condition it waited on resolved
 and the wake never reached the agent, or its source went unread for an hour; see [Waits Cloudfield can
-check](failure-handling.md#waits-cloudfield-can-check)), and 124 on timeout.
+check](failure-handling.md#waits-cloudfield-can-check)) or it is
+[stalled](failure-handling.md#stalled) (mail it was to be woken by sat unread
+for 10 minutes and no turn started), and 124 on timeout.
 Before exiting it prints `session
 <session-id> <state>: <reason>`, with the state as `cloudfield sessions` labels it. It keeps waiting
 while the session waits on agents, CI or a process. When Cloudfield cannot vouch for that wait

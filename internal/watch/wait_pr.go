@@ -199,7 +199,7 @@ const maxUntrusted = 300
 // same text on every attempt.
 func waitBody(w *store.RunWait, link string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Cloudfield: your wait %s %s", w.Spec, w.WaitState)
+	fmt.Fprintf(&b, "%s%s %s", domain.WaitNoticeLead, w.Spec, w.WaitState)
 	if w.Outcome != "" && w.Outcome != w.WaitState {
 		fmt.Fprintf(&b, ": %s", w.Outcome)
 	}

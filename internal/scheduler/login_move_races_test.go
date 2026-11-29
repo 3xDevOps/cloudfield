@@ -114,6 +114,7 @@ func TestALoginMoveRacesTheEndOfTheTurn(t *testing.T) {
 			}
 			run := e.launchOwn(t, mode)
 			idle := agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle}
+			var refused error
 			switch tc {
 			case "headless: limit, then exit":
 				e.publishLimit(t, run.ID)
@@ -132,13 +133,18 @@ func TestALoginMoveRacesTheEndOfTheTurn(t *testing.T) {
 				})
 				e.publishLimit(t, run.ID)
 			case "standard: limit, then idle":
+				// The limit report returns with its move started, and the move
+				// refuses the reports of the agent it is replacing.
+				e.moveGap(run.ID, &ctxlock.Mutex{}, func() { refused = e.sched.ReportAgentState(t.Context(), run.ID, idle) })
 				e.report(t, run.ID, standardLimit(t))
-				e.report(t, run.ID, idle)
 			case "standard: idle, then limit":
 				e.report(t, run.ID, idle)
 				e.report(t, run.ID, standardLimit(t))
 			}
 			e.assertMovedOnceTo(t, run.ID, second, notes)
+			if tc == "standard: limit, then idle" && refused == nil {
+				t.Fatal("the move did not refuse the idle report of the agent it replaced")
+			}
 		})
 	}
 }
@@ -728,6 +734,9 @@ func TestMailWaitsForTheContinuation(t *testing.T) {
 			waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 			sched, continuation := e.sched, continuedOnSecond
 			if after == "restart" {
+				// Close does not wait for the turn's end to be applied, which
+				// writes the sidecar again and would drop the marker below.
+				waitFor(t, "the task's turn applied", func() bool { return slices.Contains(coord.idleWakeRuns(), run.ID) })
 				if err = e.sched.Close(); err != nil {
 					t.Fatal(err)
 				}
