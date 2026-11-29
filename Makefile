@@ -330,14 +330,17 @@ lint:
 	$(GOLANGCI_LINT) run --build-tags kvm $(KVM_PKGS)
 	$(MAKE) vet-client
 
-# The client ships for Windows and macOS too, and nothing else before the
-# merge queue's Windows job compiles it or its tests for either: a test that
-# builds on Linux alone fails that job for every entry queued behind it.
-CLIENT_PKGS = ./cmd/aether $$(go list -deps ./cmd/aether | grep '^github.com/3xDevOps/cloudfield/')
-
+# The client ships for Windows and macOS too. Before the merge queue, whose
+# Windows job vets and tests it there and whose release build compiles it
+# for both, nothing type-checks it or its tests for either: a test that
+# builds on Linux alone fails the Windows job for every entry queued behind
+# it. The packages are listed for the system they are vetted for, under the
+# toolchain go.mod pins, as the linter runs.
 vet-client:
-	GOOS=windows go vet $(CLIENT_PKGS)
-	GOOS=darwin go vet $(CLIENT_PKGS)
+	set -e; for os in windows darwin; do \
+		pkgs=$$(GOOS=$$os GOTOOLCHAIN=$(GO_TOOLCHAIN) go list -deps ./cmd/aether | grep '^github.com/3xDevOps/cloudfield/'); \
+		GOOS=$$os GOTOOLCHAIN=$(GO_TOOLCHAIN) go vet ./cmd/aether $$pkgs; \
+	done
 
 lint-workflows:
 	@command -v shellcheck >/dev/null 2>&1 || { \
