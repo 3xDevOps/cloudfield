@@ -76,6 +76,9 @@ type closeSpec struct {
 	// reportedOnly closes only a live run whose reported success awaits
 	// review, checked under the locks Relaunch and setReview take.
 	reportedOnly bool
+	// note is written on the timeline of a live session this close ends
+	// with its work committed and its sandbox kept, and of no other.
+	note string
 }
 
 func (c closeSpec) cause() finishCause {
@@ -115,6 +118,12 @@ func retainedReason(status domain.RunStatus, reason string) bool {
 // retained container its sidecar records.
 func retentionValid(mode domain.LaunchMode, status domain.RunStatus, reason string) bool {
 	return mode.Interactive() && retainedReason(status, reason)
+}
+
+// Relaunchable reports whether Relaunch takes run: a closed interactive
+// session whose row still promises its sandbox.
+func Relaunchable(run *domain.Run) bool {
+	return retentionValid(run.Mode, run.Status, run.Reason)
 }
 
 // releasedReason is the reason a retained run keeps once its container is

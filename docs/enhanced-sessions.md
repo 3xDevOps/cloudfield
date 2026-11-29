@@ -205,7 +205,7 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
 
 A success or failure report from the agent does not close the session: the
 timeline shows **Done** or **Failed**, and you can keep sending messages.
-**Close** ends the session and keeps its sandbox for **Relaunch**, 30 days by
+**Close** ends the session and keeps its sandbox for **Relaunch**, at most 30 days by
 default (`--run-container-ttl`)
 ([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session)).
 

@@ -1009,14 +1009,11 @@ func TestDiskReclaimRemovesAClosedVMBeforeAnOpenSessionsSavedMemory(t *testing.T
 	e.sched.mu.Lock()
 	e.sched.runs[closed[0].ID].relaunching++
 	e.sched.mu.Unlock()
-	var steps []string
-	e.sched.reclaimSessions(t.Context(), "", func(step string) bool {
-		steps = append(steps, step)
-		return true
-	})
-	if !slices.Equal(steps, []string{"closed session container"}) || e.rt.byName(string(closed[1].ID)) != nil ||
-		e.rt.byName(string(closed[0].ID)) == nil || !sr.isSaved(e.cid(t, open.ID)) {
-		t.Fatalf("reclaim freed %q; want only the VM of the closed session nobody is relaunching, with the open session's saved memory kept", steps)
+	sandboxDisk(e, 100<<30, 1<<30, 79<<30, closed[1])
+	e.sched.reclaimDisk(t.Context(), "")
+	if e.rt.byName(string(closed[1].ID)) != nil || e.rt.byName(string(closed[0].ID)) == nil || !sr.isSaved(e.cid(t, open.ID)) {
+		t.Fatalf("reclaim left the closed VM %t, the one being relaunched %t and the open session's saved memory %t; want only the VM of the closed session nobody is relaunching freed",
+			e.rt.byName(string(closed[1].ID)) != nil, e.rt.byName(string(closed[0].ID)) != nil, sr.isSaved(e.cid(t, open.ID)))
 	}
 }
 

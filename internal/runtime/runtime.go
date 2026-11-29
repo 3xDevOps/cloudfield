@@ -40,7 +40,18 @@ type FilesystemCapacity struct {
 	Name       string
 	TotalBytes uint64
 	FreeBytes  uint64
+	Holds      Storage
 }
+
+// Storage is the one kind of sandbox whose disks a storage root holds:
+// removing a sandbox of the other kind frees nothing there. The zero value
+// is a root not known to hold only one.
+type Storage int
+
+const (
+	ContainerStorage Storage = iota + 1
+	VMStorage
+)
 
 // HostCapacity samples actual available host resources, not container ceilings.
 type HostCapacity struct {

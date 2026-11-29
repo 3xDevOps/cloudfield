@@ -493,7 +493,8 @@ func (s *Scheduler) expireRetainedLocked(ctx context.Context, entry *supervised,
 	if s.cfg.RunContainerTTL >= 0 && deadline != nil && time.Now().UTC().Before(*deadline) {
 		reason = retainedUnavailableReason
 	}
-	if entry.reclaimed {
+	reclaimed := entry.reclaimed
+	if reclaimed {
 		reason = retainedReclaimedReason
 	}
 	identity := entry.evidenceIdentity
@@ -509,18 +510,22 @@ func (s *Scheduler) expireRetainedLocked(ctx context.Context, entry *supervised,
 		// is not eligible for terminal cleanup.
 		return retainedTransitionError()
 	}
-	if identity == "" {
-		identity = evidenceCommitIdentity(run.LastCommit, "", -1)
-	}
-	if err = s.captureRetained(ctx, entry, run.Status, identity); err != nil {
-		s.retainAfterEvidenceFailure(entry)
-		return err
-	}
-	// The capture may have noted on the reason what it could not keep, which
-	// the released reason below carries.
-	if run, err = s.cfg.Store.GetRun(ctx, entry.runID); err != nil {
-		s.recordCleanupError(entry, cleanupLookupError)
-		return fmt.Errorf("scheduler: load retained session: %w", err)
+	// Disk reclaim takes only a sandbox whose capture is made, and frees
+	// space without making one again: a capture can boot the VM.
+	if !reclaimed {
+		if identity == "" {
+			identity = evidenceCommitIdentity(run.LastCommit, "", -1)
+		}
+		if err = s.captureRetained(ctx, entry, run.Status, identity); err != nil {
+			s.retainAfterEvidenceFailure(entry)
+			return err
+		}
+		// The capture may have noted on the reason what it could not keep,
+		// which the released reason below carries.
+		if run, err = s.cfg.Store.GetRun(ctx, entry.runID); err != nil {
+			s.recordCleanupError(entry, cleanupLookupError)
+			return fmt.Errorf("scheduler: load retained session: %w", err)
+		}
 	}
 
 	if err := s.destroyDevelopmentContainer(ctx, entry.runID, cid); err != nil && !errors.Is(err, runtime.ErrNotFound) {
