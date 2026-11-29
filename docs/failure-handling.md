@@ -1024,8 +1024,13 @@ the assistant's turn, could not be checked again when it started.
   that ended keeps its agent and the first 200 bytes of its task, not its
   request, and answers its idempotency key for 7 days.
 - **Limits.** One member may have 8 launches waiting, and 200 that waited
-  in the last 24 hours; `run.launch` has no size limit of its own, and a
-  request over 64 KiB is not kept. A launch past a limit is still a
+  in the last 24 hours. Every launch the dashboard's gateway or a
+  connector's edge accepts, a request of up to 1 MiB, can wait. The server
+  stores a waiting request in at most 3 MiB, which covers any such body,
+  and does not keep one that would take more: `cloudfield session` can
+  send a request of more than 1 MiB over the control channel, and such a
+  launch starts when there is room and is refused when it would have to
+  wait. A launch past a limit is still a
   launch, tried at once as one that did not ask to wait is, ahead of the
   waiting ones: it starts when there is room, and with none it is refused
   as it was before launches could wait, with `-32004` and the server's refusal,
