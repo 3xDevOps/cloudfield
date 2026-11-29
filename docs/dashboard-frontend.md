@@ -677,16 +677,29 @@ a `RequestCard`. Its title, at most two lines, opens the session's view the
 condition names; the request's detail is clamped to five lines with **Show
 more**. Then comes its inline answer:
 
-- A permission with `allow_once` and `reject_once` options shows **Deny** and
-  a second half. A sudo request's title is the whole command, so the second
-  half is **Approve** (the session's own `DecisionButtons`). An agent's tool
-  call can be a file edit or a plan that `attention.list` does not carry, so
-  its second half is **Review**, which opens the session where the change is
-  shown and approved. Deny and Approve send `run.input.respond` with the
-  request's id and that option, so a tap that lands after the request changed
-  decides nothing else. The agent's own allow always is not offered, nor is
-  Cloudfield's Always allow: the card shows no preview to approve against,
-  and Review opens the session's card, which has both. A Standard session's
+- A permission with `allow_once` and `reject_once` options is answered on
+  the card. An agent's request to use a tool (`toolRequest` in
+  `routes/run/auto-allow.ts`: a `tool_kind` ACP names other than
+  `switch_mode`, exactly one `allow_once` option id, not `sudo-`) shows
+  **Review in session**, which opens the session's own card with the whole
+  preview, then **No** and **Yes**. When `alwaysOffer` finds the session's
+  record in the store a running Enhanced one on a server with `auto-allow`,
+  Cloudfield's [Always allow](local-gateway.md#always-allow) choices follow, the same
+  `AlwaysAllowChoices` group the session's card shows: **Always allow in
+  this session**, and for the member who launched and owns it **Always
+  allow in all my sessions**, each with its scope under it and one line on
+  what still asks. An always answer sends `run.input.respond` with
+  `always` and `client: "dashboard"`, then reads the run, and after "all my
+  sessions" the launch defaults; a toast says it is on, or, when an earlier
+  answer won, that it was not turned on. A failed one says the state is
+  unknown and reads it. A sudo request's title is the whole command, so it
+  shows **Deny** and **Approve** (the session's own `DecisionButtons`). Any
+  other permission, such as a plan approval or a request from a server that
+  sends no `tool_kind`, shows **Deny** and **Review**, which opens the
+  session where the change is shown and approved. Every answer sends the
+  request's id and that option, so a tap that lands after the request
+  changed decides nothing else, and none is sent from a painted snapshot.
+  The agent's own allow always is not offered. A Standard session's
   permission has no options and opens the terminal instead.
 - An Enhanced session's question shows its form and its options, answered the
   same way. A link question opens the session.
@@ -1663,6 +1676,14 @@ Removal also repairs the selection and open route before any refresh awaits.
   never carries the state.
   A `run.status` that takes a held session into or out of running reads its
   `auto_allow` and `auto_allow_off` again, which that event does not carry.
+  A record shows a choice only while the member who made it may steer the
+  session, so the events that change who may steer read the state of every
+  running Enhanced session using that workspace, as its own or an extra
+  repository, again: a `workspace.access` grant, revocation or new owner,
+  and the workspace note "workspace settings: steer_others set to …", the
+  only event a steer-others change publishes. A change of a member's role
+  and a member's removal publish nothing to other members, so a session
+  their choice covers keeps its label until one of the events above.
   `run.title`, `run.model`, `run.effort`, `run.protected` and `run.archived` follow the
   same fetch-first rule on a session the client has never seen; `run.controller`
   skips an unknown session, whose snapshot carries the holder. `run.account`
@@ -4557,8 +4578,8 @@ turned off in Details, the second counts the running sessions it covers from
 `launch.defaults.get`'s `permission_prompts.sessions`, and one line under
 both names what still asks. The group sits below the card's sticky answers,
 not in them, so on a phone the answers never grow over the command or diff,
-and the session view lets the docked card take 70% of a phone's height, up from 40%, so the choices and their lines show without scrolling. The Needs you page's card keeps **Deny** and **Review**: it shows no
-preview, so the choices wait on the session's card that Review opens. Both pass `client: "dashboard"`, have no digit
+and the session view lets the docked card take 70% of a phone's height, up from 40%, so the choices and their lines show without scrolling. The Needs you page's card offers the same group
+(see [Phone layout](#phone-layout)). Both pass `client: "dashboard"`, have no digit
 and no confirm dialog, read **Sending…** while sent, and show the server's
 refusal under the footer, and as a toast, since the answer may already have
 taken the card away. After either the dashboard reads the run again, and after "all my
@@ -6148,9 +6169,16 @@ and applies again once there is room. Sections (`details.tsx`):
   parent session", "from your setting" or "from *name*'s setting", "· turned
   on by *name*" and when, with **Turn off in this session**, which sends
   `run.auto_allow.set` `off`, and a line that the setting or the parent
-  stays on for other sessions; otherwise "Asks you", and when the session's
-  own `off` (`auto_allow_off: "session"`) hides the setting of the viewer who
-  launched and owns it, **Follow my setting**, which sends `inherit`. Each
+  stays on for other sessions; otherwise "Asks you". When the session's own
+  `off` (`auto_allow_off: "session"`) is all that keeps it asking, its owner
+  gets a control that sends `inherit` (`followTarget`): on a subsession whose
+  running Enhanced parent shows a choice of its own or inherited, **Follow
+  its parent session**, beside "this session does not follow its parent
+  session, which has Always allow on, turned on by *name*"; else, when the
+  viewer launched it and their setting covers it, **Follow my setting**.
+  Nothing is offered when what it would follow also asks, or when the
+  parent's record carries no state (not loaded, not running, or not
+  Enhanced), since the result is unknown. Each
   call carries `was`, the session's own choice as last read (`ownChoice`); a
   refusal reads the session and the launch defaults again), Branch, Created, Changed, Last commit, In control,
   Watching, Sandbox ("Starting", "Running", "Stopped, kept for reopening"
