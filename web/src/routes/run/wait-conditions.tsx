@@ -90,9 +90,9 @@ function WaitRow({ wait, runID, mayCancel, client }: { wait: WaitCondition; runI
   const checks = wait.observed.checks
   const attempts = `${wait.delivery_attempts} ${wait.delivery_attempts === 1 ? 'attempt' : 'attempts'}`
   const woke = wait.state === 'resolved' || wait.state === 'expired' || wait.state === 'error'
-  // delivered_at is when the message was written to the inbox; a session
-  // asleep since before that has not been told.
-  const untold = Boolean(wait.delivered_at && asleepSince && Date.parse(wait.delivered_at) >= Date.parse(asleepSince))
+  // A delivery with no attempt was returned in a report, not written to the
+  // inbox.
+  const untold = Boolean(wait.delivered_at && wait.delivery_attempts > 0 && asleepSince && Date.parse(wait.delivered_at) >= Date.parse(asleepSince))
   const delivery = wait.delivered_at
     ? untold
       ? <>Written to the inbox <RelativeTime at={wait.delivered_at} />; the session has not started yet{wakeError && <>: {wakeError}{wakeErrorSince && <> (failing since <RelativeTime at={wakeErrorSince} />)</>}</>}</>

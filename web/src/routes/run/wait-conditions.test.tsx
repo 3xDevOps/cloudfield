@@ -113,6 +113,11 @@ describe('waiting until', () => {
     act(() => useStore.getState().upsertRun(told))
     rerender(<WaitConditions run={toRecord(told)} inset={false} client={fakeApi()} />)
     expect(row.textContent).toContain('Delivered to the agent')
+    const returned = { ...delivered, delivery_attempts: 0 }
+    const inReport = run({ wait_conditions: [returned], asleep_since: ago(60 * minute) })
+    act(() => useStore.getState().upsertRun(inReport))
+    rerender(<WaitConditions run={toRecord(inReport)} inset={false} client={fakeApi()} />)
+    expect(row.textContent).toContain('Delivered to the agent')
     const awake = run({ wait_conditions: [delivered] })
     act(() => useStore.getState().upsertRun(awake))
     rerender(<WaitConditions run={toRecord(awake)} inset={false} client={fakeApi()} />)
