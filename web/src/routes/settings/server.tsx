@@ -78,6 +78,7 @@ export function ServerSection({ client = api }: { client?: Api } = {}) {
               {update?.action && (
                 <Button
                   size="sm"
+                  variant={update.label ? 'secondary' : 'primary'}
                   onClick={() => {
                     clearDismissed()
                     openUpdates(true)
