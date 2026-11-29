@@ -160,6 +160,7 @@ describe('a session the server ended', () => {
     ['ended over 7 days ago', { status_changed_at: '2026-08-07T10:19:00Z' }],
     ["someone else's", { member_id: bob.id }],
     ['completed', { status: 'completed' }],
+    ['live with a reported success', { status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready' }],
   ] satisfies [string, Partial<Run>][])('is not listed when %s', (_, over) => {
     expect(needsYou(ended(over), stateContext())).toBeUndefined()
   })
