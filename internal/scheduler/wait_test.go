@@ -902,6 +902,39 @@ func TestASessionWaitingOnAReadyPullRequestNeedsYou(t *testing.T) {
 	}
 }
 
+// A session that waits on a process of its own is not flagged: the process
+// may be what queues the pull request, and the wait is what keeps a saved
+// session awake for it.
+func TestAReadyPullRequestDoesNotStallAWaitOnAProcess(t *testing.T) {
+	t.Parallel()
+	waits := &fakeWaits{}
+	e := newReportingEnv(t, func(cfg *Config) {
+		cfg.WaitConditions = waits
+		cfg.StallThreshold = time.Hour
+	})
+	ctx := t.Context()
+	run, _ := e.launchReporting(t)
+	e.waitStoreStatus(t, run.ID, domain.RunRunning)
+	ready := checking(time.Now())
+	ready.Spec, ready.QueueCheckedAt, ready.ReadySince = "pr:acme/app#7:merged", ready.SourceCheckedAt, time.Now().Add(-time.Hour)
+	waits.set(nil, ready)
+	if err := e.sched.ReportWaiting(ctx, run.ID, "wait-merge", protocol.CoordWaitingForProcess, "a script that queues #7", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.ReportAgentState(ctx, run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle}); err != nil {
+		t.Fatal(err)
+	}
+	e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
+	e.sched.refreshActivities(ctx)
+	r, err := e.db.GetRun(ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Activity != domain.ActivityWaitingTools || r.NeedsAttention(false) {
+		t.Fatalf("ready for an hour beside the session's own process: %s %q, want waiting for it still", r.Activity, r.Reason)
+	}
+}
+
 // Unread mail comes before a pull request nobody queued: the agent, once it
 // has a turn, can queue it itself.
 func TestUnreadMailShowsBeforeAPullRequestNobodyQueued(t *testing.T) {

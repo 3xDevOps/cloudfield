@@ -301,7 +301,11 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 		d.wait = &wait
 		// A live child run or background task can still wake the agent, so a
 		// stranded wait stays quiet until it ends.
-		if stranded != "" && parked && !heldByTasks(entry.agentReport) {
+		// Nor is a pull request nobody queued a stall while the session
+		// waits on a process of its own, which may be what queues it and
+		// which the wait keeps a saved session awake for.
+		ownProcess := stall == domain.StallReadyNotQueued && d.activity == domain.ActivityWaitingTools
+		if stranded != "" && parked && !heldByTasks(entry.agentReport) && !ownProcess {
 			waiting, err := s.childWait(ctx, run, entry.turnStartedAt)
 			if err != nil {
 				return derived{}, err
