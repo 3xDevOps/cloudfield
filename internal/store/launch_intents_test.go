@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -56,6 +57,51 @@ func TestALaunchIntentKeepsItsRequestAndIsOneToItsKey(t *testing.T) {
 	list, err := db.LaunchIntents(ctx, "", time.Time{})
 	if err != nil || len(list) != 3 || list[0].ID != in.ID {
 		t.Fatalf("waiting intents = %+v, %v; want the three, the oldest first", list, err)
+	}
+}
+
+// A coarse clock gives launches made one after another the same time; they
+// keep the order they were made in, so none starts before one made earlier.
+func TestLaunchIntentsMadeAtTheSameInstantKeepTheirOrder(t *testing.T) {
+	db := openTestDB(t)
+	ctx := t.Context()
+	w, m := mustCreateWorkspace(t, db), mustCreateMember(t, db)
+	at := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	var made []domain.RunID
+	for range 8 {
+		in, _, err := db.CreateLaunchIntent(ctx, &domain.LaunchIntent{MemberID: m.ID, WorkspaceID: w.ID, Method: "run.launch", Params: []byte(`{}`), CreatedAt: at}, 8, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		made = append(made, in.ID)
+	}
+	list, err := db.LaunchIntents(ctx, "", time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed []domain.RunID
+	for _, in := range list {
+		listed = append(listed, in.ID)
+	}
+	if !slices.Equal(listed, made) {
+		t.Fatalf("waiting intents made at one instant = %v, want them as made: %v", listed, made)
+	}
+	for _, id := range made {
+		if err := db.EndLaunchIntent(ctx, id, domain.IntentCancelled, "cancelled", at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 8 {
+		in, existing, err := db.CreateLaunchIntent(ctx, &domain.LaunchIntent{MemberID: m.ID, WorkspaceID: w.ID, IdempotencyKey: "k-1", Method: "run.launch", Params: []byte(`{}`), CreatedAt: at}, 8, 100)
+		if err != nil || existing {
+			t.Fatalf("CreateLaunchIntent = %+v, existing %v, %v", in, existing, err)
+		}
+		if by, err := db.LaunchIntentByKey(ctx, m.ID, "k-1"); err != nil || by.ID != in.ID {
+			t.Fatalf("LaunchIntentByKey = %+v, %v; want the one made last, %s", by, err, in.ID)
+		}
+		if err := db.EndLaunchIntent(ctx, in.ID, domain.IntentCancelled, "cancelled", at); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

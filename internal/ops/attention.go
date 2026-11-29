@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -24,17 +27,59 @@ func attention(ctx context.Context, read Call, workspaceID string) ([]protocol.A
 // fixed label for the kind; what the agent or teammate wrote, the server's
 // reason included, is under untrusted.
 type attentionRow struct {
-	Kind        string         `json:"kind"`
-	Reason      string         `json:"reason"`
-	RunID       string         `json:"run_id"`
-	WorkspaceID string         `json:"workspace_id"`
-	Harness     string         `json:"harness"`
-	Since       string         `json:"since,omitempty"`
-	Stalled     string         `json:"stalled,omitempty"`
-	AnswerWith  string         `json:"answer_with"`
-	AnswerID    string         `json:"answer_id,omitempty"`
-	URL         string         `json:"url,omitempty"`
-	Untrusted   *attentionText `json:"untrusted"`
+	Kind        string `json:"kind"`
+	Reason      string `json:"reason"`
+	RunID       string `json:"run_id"`
+	WorkspaceID string `json:"workspace_id"`
+	Harness     string `json:"harness"`
+	Since       string `json:"since,omitempty"`
+	Stalled     string `json:"stalled,omitempty"`
+	AnswerWith  string `json:"answer_with"`
+	AnswerID    string `json:"answer_id,omitempty"`
+	URL         string `json:"url,omitempty"`
+	// Cut says where the whole report is, when untrusted.reason is a report
+	// the server cut.
+	Cut       string         `json:"cut,omitempty"`
+	Untrusted *attentionText `json:"untrusted"`
+}
+
+// reportStart is how much of a report's summary a reason must show to be
+// taken for that report. The server cuts the reason a blocked report puts
+// on its session at 256 characters, label included, and this tool cuts any
+// reason at 600; neither is marked in the reason itself.
+const reportStart = 120
+
+// reportCut reports whether reason shows the start of a report's summary
+// and not all of it. A reason the server wrote itself, or rewrote, shows
+// neither and is not marked.
+func reportCut(reason, summary string) bool {
+	// The server turns a report's control characters into spaces.
+	flat := func(s string) string {
+		return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
+	}
+	shown, whole := flat(reason), flat(summary)
+	start := []rune(whole)
+	if len(start) <= reportStart {
+		return false
+	}
+	return strings.Contains(shown, string(start[:reportStart])) && !strings.Contains(shown, whole)
+}
+
+// cutOf is the cut mark of an item whose reason is its session's own, not a
+// request's or a teammate's message: where the whole report is when the
+// reason is the cut start of the session's newest report. The reports are
+// read only for a reason long enough to be one. The mark is a hint beside
+// an unchanged reason: when the reports cannot be read there is none, since
+// not knowing is not a cut.
+func cutOf(ctx context.Context, read Call, it protocol.AttentionItem, row attentionRow) string {
+	if it.Request != nil || it.Message != nil || utf8.RuneCountInString(row.Untrusted.Reason) < reportStart {
+		return ""
+	}
+	reps, err := reports(ctx, read, it.WorkspaceID, it.RunID)
+	if err != nil || len(reps) == 0 || !reportCut(row.Untrusted.Reason, reps[0].Summary) {
+		return ""
+	}
+	return wholeIn
 }
 
 type attentionText struct {
@@ -157,7 +202,9 @@ func needsAttention(ctx context.Context, c calls, in workspaceFilterInput) (stri
 	})
 	rows := make([]attentionRow, 0, min(len(items), maxAttention))
 	for _, it := range items[:min(len(items), maxAttention)] {
-		rows = append(rows, attentionRowOf(it, l))
+		row := attentionRowOf(it, l)
+		row.Cut = cutOf(ctx, c.read, it, row)
+		rows = append(rows, row)
 	}
 	out := map[string]any{"items": rows}
 	finished := 0
