@@ -2462,7 +2462,7 @@ they come from the room, which the session's `state` does not cover, so push and
 | `state` `needs-you` with a usage limit Cloudfield will not resume | owner | Usage limit reached on …, with **Open** |
 | `state` `needs-you` after an `account share revoked: ` or `login share revoked: ` stop | owner | the server's reason, with **Open** |
 | `state` `needs-you` with an Enhanced `turn interrupted` or `turn ended: <stop reason>` reason | owner | Turn interrupted · reply to continue / Stopped: the reply reached its token limit · reply to continue, with **Reply** |
-| `state` `needs-you` with `stalled` set ([stalled](failure-handling.md#stalled)) | owner | Stalled: <the reason without `wait broken: `> · reply to continue, with **Reply**; the clock time stays the server's UTC text, and the age is beside it |
+| `state` `needs-you` with `stalled` set ([stalled](failure-handling.md#stalled)) | owner | Stalled: <the reason without `wait broken: `> · reply to continue, with **Reply**; the clock time stays the server's UTC text, and the age is beside it. `ready-not-queued` and `message-behind-turn` reasons end with what to do and get no "reply to continue"; `message-behind-turn` gets **Open** and no **Reply**, because a reply queues behind the same turn and the session's page has **Stop turn** |
 | `state` `needs-you` with a `wait broken: ` reason and no `stalled` | owner | Wait broken: … · reply to continue, with **Reply** |
 | `state` `needs-you`, any other reason: a permission or question not loaded yet | owner | Open the session to see its request, with **Open** |
 | `state` `failed` with `outcome_unseen` (labelled Failed) | owner | Agent reported failure; review the result / the reason: Turn failed: … |

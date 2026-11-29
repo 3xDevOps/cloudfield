@@ -254,6 +254,21 @@ describe('needs you conditions', () => {
     }
   })
 
+  it('leaves a reason that says what to do as it is, and offers no reply behind a turn with no progress', () => {
+    const ready = record({
+      status: 'needs-attention', state: 'needs-you', cause: 'wait-fault', stalled: 'ready-not-queued',
+      reason: 'wait broken: a pull request this session waits on can merge and is not queued: merge or queue it',
+    })
+    expect(presentRun(ready, stateContext()).reason).toBe('Stalled: a pull request this session waits on can merge and is not queued: merge or queue it')
+    expect(presentRun(ready, stateContext()).needsYou?.action(ready)).toEqual({ kind: 'reply', label: 'Reply' })
+    const behind = record({
+      status: 'needs-attention', state: 'needs-you', cause: 'stall', stalled: 'message-behind-turn',
+      reason: 'wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it',
+    })
+    expect(presentRun(behind, stateContext()).reason).toBe('Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it')
+    expect(presentRun(behind, stateContext()).needsYou?.action(behind)).toEqual({ kind: 'open', label: 'Open' })
+  })
+
   it('takes stalled from a run.status event and drops it with the next one', () => {
     const store = createRootStore()
     store.setState({ runs: { run_1: record({ status: 'needs-attention', state: 'waiting-agents', status_seq: 1 }) } })

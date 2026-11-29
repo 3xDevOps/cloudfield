@@ -172,6 +172,10 @@ const turnCutShort = (run: RunRecord) => run.reason === 'turn interrupted' || ru
 // Mirrors waitBrokenReasonPrefix in internal/scheduler/wait.go.
 const waitBrokenPrefix = 'wait broken: '
 const waitBroken = (run: RunRecord) => run.reason?.startsWith(waitBrokenPrefix) === true
+// A reply to a turn that shows no progress queues behind it too: the session's page has Stop turn.
+const behindTurn = (run: RunRecord) => run.stalled === 'message-behind-turn'
+// These reasons end with what to do: the server's stallReadyNotQueued and InterruptOrWait.
+const stalledSaysWhatToDo = (run: RunRecord) => behindTurn(run) || run.stalled === 'ready-not-queued'
 const withoutWaitBroken = (reason = '') => (reason.startsWith(waitBrokenPrefix) ? reason.slice(waitBrokenPrefix.length) : reason)
 
 // Checked in order; the specific requests precede the agent's own `needs-you`.
@@ -268,13 +272,13 @@ export const needsYouConditions: NeedsYouCondition[] = [
     resolvers: (run) => [run.member_id],
     reason: (run) => {
       if (turnCutShort(run)) return `${plainReason(run.reason!)} · reply to continue`
-      if (run.stalled) return `Stalled: ${withoutWaitBroken(run.reason)} · reply to continue`
+      if (run.stalled) return `Stalled: ${withoutWaitBroken(run.reason)}${stalledSaysWhatToDo(run) ? '' : ' · reply to continue'}`
       if (waitBroken(run)) return `Wait broken: ${withoutWaitBroken(run.reason)} · reply to continue`
       return asks(run) || leftAccount(run) ? plainReason(run.reason!) : 'Open the session to see its request'
     },
     // A Background run takes no input.
     action: (run) =>
-      (asks(run) || turnCutShort(run) || Boolean(run.stalled) || waitBroken(run)) && run.mode !== 'headless' ? { kind: 'reply', label: 'Reply' } : openAction,
+      (asks(run) || turnCutShort(run) || Boolean(run.stalled) || waitBroken(run)) && !behindTurn(run) && run.mode !== 'headless' ? { kind: 'reply', label: 'Reply' } : openAction,
   }),
   condition({
     id: 'failed',
