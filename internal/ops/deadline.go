@@ -34,7 +34,12 @@ func inTime(ctx context.Context, o Op, in any, run func() (string, any, error)) 
 		return a.summary, a.out, a.err
 	case <-ctx.Done():
 	}
-	grace := time.NewTimer(answerGrace)
+	wait := answerGrace
+	if o.waits {
+		// A launch ended early still looks up what it started.
+		wait += replayWait
+	}
+	grace := time.NewTimer(wait)
 	defer grace.Stop()
 	select {
 	case a := <-done:
@@ -63,12 +68,12 @@ var slowLimit = 8 * time.Second
 func limited(call Call, limit time.Duration) Call {
 	return func(parent context.Context, method string, params, out any) error {
 		ctx, cancel := context.WithTimeout(parent, limit)
+		// Cancelled here and not by the call: a call that has answered must
+		// not race its own answer.
+		defer cancel()
 		into := reflect.New(reflect.TypeOf(out).Elem())
 		done := make(chan error, 1)
-		go func() {
-			defer cancel()
-			done <- call(ctx, method, params, into.Interface())
-		}()
+		go func() { done <- call(ctx, method, params, into.Interface()) }()
 		select {
 		case err := <-done:
 			if err == nil {
