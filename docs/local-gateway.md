@@ -756,15 +756,17 @@ as before, and so does one decided while its choice or that right changed.
 Another member holding control only makes requests wait. A member who may no
 longer steer the session (a lower role, a revoked grant, a new workspace
 owner, `steer_others`, protection, removal or a merge) loses the choice
-there for good: at the next request, at the next read of the session,
-before the call that took the right returns, and when the server starts, on
-closed sessions too, the server sets the session's own `off` and notes
-"Always allow was turned off: <member> may no longer steer this session" on
-its timeline. The right coming back does not turn it on again; only
-`run.auto_allow.set` with `was: "off"` or an answer with `always`, from
-someone who may answer the session's requests, does. A right taken and given
-back while the server is down, such as with `aether-server member role`, is
-not seen: a host operator with shell access is outside this rule.
+there for good, in any mode and on closed sessions too: at the next request,
+at the next read of the session, before the call that took the right
+returns (`aether-server member role` included) and when the server starts,
+the server sets the session's own `off` and notes "Always allow was turned
+off: <member> may no longer steer this session" on its timeline, at the
+session's next request or read when `aether-server member role` ended it.
+The right coming back does not turn it on again; only `run.auto_allow.set`
+with `was: "off"` or an answer with `always`, from someone who may answer the
+session's requests, does. A right taken and given back by editing the
+database directly is not seen: a host operator with shell access is outside
+this rule.
 After a server restart reattaches a session, its agent sends again what it
 has no answer to: a request waits when its id is one the session's history
 holds from its last turn, or from any earlier request a person answered or
