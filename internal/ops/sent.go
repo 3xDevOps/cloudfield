@@ -87,7 +87,17 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 	}
 	out := map[string]any{"run_id": r.ID, "idempotency_key": key, "member_id": info.Member.ID, "url": links(info.DashboardURL).run(r.ID)}
 	if len(res.Messages) == 0 {
+		running, failed := delivering(deliveryID(info.Member.ID, r.ID, key))
+		if running {
+			out["message"] = map[string]any{"state": "accepted", "write": writePending}
+			return fmt.Sprintf("Your message to session %s with that idempotency_key is accepted and still being delivered: the call that sent it is still running and has stored nothing yet. Read this again shortly; do not send it again.", r.ID), out, nil
+		}
 		out["message"] = map[string]any{"state": noMessage}
+		if failed != nil {
+			out["untrusted"] = map[string]any{"failure": map[string]any{"message": clip(failed.Error(), 1024)}}
+			return fmt.Sprintf("Your message to session %s with that idempotency_key was not sent: the call that sent it ended with an error before the server stored the message. The error is under untrusted.failure. "+
+				"Sending it again with the same key delivers it at most once.", r.ID), out, nil
+		}
 		return fmt.Sprintf("No message with that idempotency_key is stored for session %s under your member ID %s. If the call that sent it was made as that member, it was not sent, unless it is still running, "+
 			"and repeating that call delivers it at most once. A message sent as another member, such as one since merged into yours, is not found here: this answer says nothing of it, so do not send it again on the strength of this.", r.ID, info.Member.ID), out, nil
 	}

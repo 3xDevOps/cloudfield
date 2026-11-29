@@ -454,8 +454,9 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 	if len(reps) > 0 {
 		untrusted["latest_report"] = reps[0]
 	}
+	slow := limited(c.read, slowLimit)
 	var pr protocol.RunPRStatusResult
-	if err := c.read(ctx, protocol.MethodRunPRStatus, protocol.RunPRStatusParams{RunID: r.ID}, &pr); err != nil {
+	if err := slow(ctx, protocol.MethodRunPRStatus, protocol.RunPRStatusParams{RunID: r.ID}, &pr); err != nil {
 		pr.Error = err.Error()
 	}
 	if pr.PullRequest != nil {
@@ -468,9 +469,9 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 	if r.ParentRunID != "" {
 		out["parent_run_id"], out["parent_url"] = r.ParentRunID, l.run(r.ParentRunID)
 	}
-	addChildren(ctx, c.read, l, book, r.ID, out, untrusted)
+	addChildren(ctx, slow, l, book, r.ID, out, untrusted)
 	if in.Evidence {
-		unconfirmed := addRunEvidence(ctx, c.read, r, got.PullRequests, reps, &pr, out)
+		unconfirmed := addRunEvidence(ctx, slow, r, got.PullRequests, reps, &pr, out)
 		if cs := out["evidence"].(map[string]any)["conflicts"].([]string); len(cs) > 0 {
 			summary += " Its report conflicts with the evidence: " + strings.Join(cs, ", ") + "."
 		}
