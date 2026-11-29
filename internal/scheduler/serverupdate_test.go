@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -196,8 +197,10 @@ func TestLaunchHoldsItsAdmissionWhileItsBaseIsCaptured(t *testing.T) {
 	waitFor(t, "the first launch to stop starting", func() bool { return e.sched.Busy(t.Context()).Starting == 0 })
 
 	entered, release := make(chan struct{}), make(chan struct{})
+	// The spare made after the claim captures a base too.
+	var once sync.Once
 	e.sched.UseBaseCapture(baseCaptureFunc(func(ctx context.Context, ws domain.WorkspaceID, cached string) (mirror.CaptureResult, error) {
-		close(entered)
+		once.Do(func() { close(entered) })
 		<-release
 		return e.base.Capture(ctx, ws, cached)
 	}))
