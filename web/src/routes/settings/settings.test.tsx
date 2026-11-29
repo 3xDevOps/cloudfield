@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { ThemeEffect } from '@/components/theme'
 import type { GatewayCapabilities } from '@/lib/types'
 import { SettingsRoute } from '@/routes/settings'
-import { categories, entries } from '@/routes/settings/registry'
+import { categories, entries, visibleEntries } from '@/routes/settings/registry'
 import { ServerSection } from '@/routes/settings/server'
 import { createRootStore, useStore, type RootState } from '@/store'
 import { runLabel } from '@/lib/status'
@@ -255,6 +255,12 @@ describe('settings view', () => {
     seed({ info: { ...serverInfo, member: bob }, update: current, serverUpdate: serverUpdateStatus({ update_available: true, phase: 'failed', to_version: 'v1.3.0', error: 'download: 404', checked_at: '2026-11-29T10:00:00Z' }) })
     render(<ServerSection client={fakeApi()} />)
     expect(screen.queryByText(/Up to date/)).toBeNull()
+  })
+
+  it('offers Automatic updates in search only where the row shows', () => {
+    const gates = (autoUpdate: boolean) => ({ cap: { hasMethod: () => true, hasLocal: () => false, hasWS: () => false }, admin: true, superAdmin: true, assistant: false, onboarding: false, member: true, workspace: true, autoUpdate })
+    expect(visibleEntries(gates(false)).some((entry) => entry.id === 'auto-update')).toBe(false)
+    expect(visibleEntries(gates(true)).some((entry) => entry.id === 'auto-update')).toBe(true)
   })
 
   it('says which hotfix the server stays on when beta already reports its build', () => {
