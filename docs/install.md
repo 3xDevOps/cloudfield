@@ -1064,7 +1064,7 @@ The server's check runs every 6 hours on every setting.
 
 **Off.** The check's result is a prompt: *Server update to <tag> is
 available (automatic updates are off)* in every workspace's timeline,
-*Server <tag> is available* at the foot of a super admin's dashboard
+*Server update available* at the foot of a super admin's dashboard
 sidebar, whose **Update** opens **Update now** and **Update when idle**,
 `prompt` in `server.update_status`, and in `--status`:
 
