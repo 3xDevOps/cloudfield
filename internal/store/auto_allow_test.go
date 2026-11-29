@@ -93,7 +93,9 @@ func TestRunAutoAllowFollowsTheNearestChoiceThenTheLaunchersSetting(t *testing.T
 		t.Fatal(err)
 	}
 
-	if err := db.TransferRun(ctx, other.ID, bob.ID); err != nil {
+	set(other, true, ada.ID)
+	if err := db.TransferRunWithHandoff(ctx, &HandoffOutbox{ID: "handoff-1", WorkspaceID: w.ID, RunID: other.ID,
+		ActorID: ada.ID, FromMemberID: ada.ID, ToMemberID: bob.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if a := resolve(other); a.On || a.Source != domain.AutoAllowSourceHandoff {

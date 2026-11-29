@@ -212,8 +212,18 @@ type Request struct {
 	// RPCID is the agent's JSON-RPC id for the request, which the keeper
 	// sends again unchanged.
 	RPCID string `json:"rpc_id,omitempty"`
+	// ToolKind is the ACP kind of the tool call a permission request is
+	// about, such as execute, edit or switch_mode.
+	ToolKind string `json:"tool_kind,omitempty"`
 	// Auto is set on a permission request answered without a person.
 	Auto *AutoAnswer `json:"auto,omitempty"`
+}
+
+// AutoAnswerable reports whether r is a request auto-allow may answer: an
+// agent's permission request to use a tool. Approving a plan or another
+// change of mode (switch_mode) is a person's decision each time.
+func (r Request) AutoAnswerable() bool {
+	return r.Kind == RequestPermission && r.ToolKind != "switch_mode"
 }
 
 // AutoAnswer is whose choice answered a permission request: the member who

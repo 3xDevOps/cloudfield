@@ -133,6 +133,11 @@ func (d *DB) TransferRunWithHandoff(ctx context.Context, h *HandoffOutbox) error
 	if err != nil {
 		return fmt.Errorf("store: transfer session rows: %w", err)
 	}
+	if affected > 0 {
+		if _, err = tx.ExecContext(ctx, autoAllowOffAtHandoff, h.RunID, updated); err != nil {
+			return fmt.Errorf("store: transfer session: %w", err)
+		}
+	}
 	if affected == 0 {
 		var owner domain.MemberID
 		if queryErr := tx.QueryRowContext(ctx, `SELECT member_id FROM runs WHERE id = ?`, h.RunID).Scan(&owner); queryErr == nil && owner == h.ToMemberID {

@@ -80,6 +80,9 @@ type auditNoteKey struct{}
 type auditNote struct {
 	changed   bool
 	workspace domain.WorkspaceID
+	// always marks an answer that also turned auto-allow on, which is
+	// audited whoever gave it.
+	always bool
 }
 
 // noteChange marks the call behind ctx as having changed a connector, an
@@ -130,7 +133,8 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 	}
 	scopes, listed := connectorMethodScopes[method]
 	write := (!listed || !slices.Equal(scopes, scopeRead)) && !assistantReads[method]
-	if !auditedMethods[method] && (!write || via == ViaDashboard || via == ViaCLI) {
+	note, _ := ctx.Value(auditNoteKey{}).(*auditNote)
+	if !auditedMethods[method] && (note == nil || !note.always) && (!write || via == ViaDashboard || via == ViaCLI) {
 		return
 	}
 	var ids struct {
@@ -159,7 +163,7 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 	_ = json.Unmarshal(result, &res)
 	target := cmp.Or(res.Run.ID, res.Item.ID, ids.RunID, ids.ID)
 	workspace := cmp.Or(res.Run.WorkspaceID, res.Item.WorkspaceID)
-	if note, ok := ctx.Value(auditNoteKey{}).(*auditNote); ok && workspace == "" {
+	if note != nil && workspace == "" {
 		workspace = string(note.workspace)
 	}
 	switch method {

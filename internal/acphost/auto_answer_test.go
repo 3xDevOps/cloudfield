@@ -14,9 +14,12 @@ import (
 func TestAutoAnswerAllowsOnceWithoutAPerson(t *testing.T) {
 	m := newMockAgent(t, loadFixture(t, "claude"))
 	got := make(chan string, 1)
-	var alwaysOnly atomic.Bool
+	var alwaysOnly, plan atomic.Bool
 	m.onPrompt = func(m *mockAgent, call promptCall) (any, *acp.RequestError) {
 		req := m.permissionRequest()
+		if plan.Load() {
+			req["toolCall"] = map[string]any{"toolCallId": "t2", "title": "Ready to code?", "kind": "switch_mode", "status": "pending"}
+		}
 		if alwaysOnly.Load() {
 			req["options"] = []any{
 				map[string]any{"optionId": "forever", "name": "Always", "kind": "allow_always"},
@@ -68,6 +71,20 @@ func TestAutoAnswerAllowsOnceWithoutAPerson(t *testing.T) {
 	if reqs[1].Request.Auto != nil {
 		t.Fatalf("a person's answer is recorded as automatic: %+v", reqs[1].Request)
 	}
+
+	plan.Store(true)
+	if _, err := s.Prompt(context.Background(), textPrompt("plan"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	pending = rec.waitInputs(t, 1)
+	if err := s.Answer(pending[0].ID, "reject", nil); err != nil {
+		t.Fatal(err)
+	}
+	if res := <-got; res != `{"outcome":{"optionId":"reject","outcome":"selected"}}` {
+		t.Fatalf("a plan approval was not left to a person: %s", res)
+	}
+	rec.waitIdle(t)
+	plan.Store(false)
 
 	alwaysOnly.Store(true)
 	if _, err := s.Prompt(context.Background(), textPrompt("and again"), false, nil); err != nil {

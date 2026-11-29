@@ -232,10 +232,10 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 		if p.Client, perr = autoAllowClient(ctx, protocol.MethodRunLaunch, p.Client); perr != nil {
 			return nil, perr
 		}
-		if id, ok := ctx.Value(connIdentityKey{}).(connIdentity); ok && id.connector != "" && prompts == domain.PermissionPromptsAllow {
-			if perr = scopeRefusal(id, protocol.MethodRunLaunch+" with permission_prompts allow", scopeControl); perr != nil {
-				return nil, perr
-			}
+	}
+	if id, ok := ctx.Value(connIdentityKey{}).(connIdentity); ok && id.connector != "" && prompts == domain.PermissionPromptsAllow {
+		if perr := scopeRefusal(id, protocol.MethodRunLaunch+" with permission_prompts allow", scopeControl); perr != nil {
+			return nil, perr
 		}
 	}
 	// An omitted tier and "default" are one launch to its idempotency key;

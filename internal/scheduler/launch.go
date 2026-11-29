@@ -15,6 +15,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/envname"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/fallback"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/harness"
@@ -444,6 +445,11 @@ func (s *Scheduler) LaunchWithOptions(ctx context.Context, workspace domain.Work
 			s.failProvisioning(run, actor.ID, err)
 			return nil, fmt.Errorf("session %s failed: %w", run.ID, err)
 		}
+		word := "off: its permission requests wait for a person"
+		if row.On {
+			word = "on for this session and the sessions under it"
+		}
+		s.publishTimeline(ctx, run.WorkspaceID, run.ID, member, events.TimelineNote, "launched with Always allow "+word)
 	}
 	if err := s.provision(ctx, run, ws, actor, argv, profile); err != nil {
 		return nil, err

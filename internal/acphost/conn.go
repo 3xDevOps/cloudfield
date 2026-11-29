@@ -721,12 +721,13 @@ func (c *Conn) permission(ctx context.Context, params json.RawMessage, rpcID str
 	var tc struct {
 		ToolCallID string `json:"toolCallId"`
 		Title      string `json:"title"`
+		Kind       string `json:"kind"`
 	}
 	_ = json.Unmarshal(p.ToolCall, &tc)
 	if u := toolCallUpdateFrom(p.ToolCall); u != nil {
 		c.events.update(parent, u)
 	}
-	req := Request{Kind: RequestPermission, Title: tc.Title, ToolCallID: tc.ToolCallID, RPCID: rpcID}
+	req := Request{Kind: RequestPermission, Title: tc.Title, ToolCallID: tc.ToolCallID, ToolKind: tc.Kind, RPCID: rpcID}
 	if req.Title == "" {
 		req.Title = "Permission requested"
 	}
@@ -743,7 +744,7 @@ func (c *Conn) permission(ctx context.Context, params json.RawMessage, rpcID str
 		c.events.requestClosed(req)
 		return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": req.Answer}}, nil
 	}
-	if i >= 0 && req.Options[i].Kind == "allow_once" && c.autoAnswer != nil && !c.reused(rpcID) {
+	if i >= 0 && req.Options[i].Kind == "allow_once" && req.AutoAnswerable() && c.autoAnswer != nil && !c.reused(rpcID) {
 		if auto, ok := c.autoAnswer(req); ok {
 			req.ID, req.Status, req.Answer, req.Auto = rand.Text(), RequestAnswered, req.Options[i].ID, &auto
 			c.events.requestClosed(req)

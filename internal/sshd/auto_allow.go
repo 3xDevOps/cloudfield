@@ -68,15 +68,16 @@ func (s *Server) checkAlways(ctx context.Context, member domain.MemberID, run do
 	if strings.HasPrefix(request, domain.SudoRequestPrefix) {
 		return nil, invalidParams("always does not apply to a sudo request, which is asked every time")
 	}
-	i := slices.IndexFunc(s.cfg.Runs.ACPPending(run), func(r acphost.Request) bool { return r.ID == request })
+	requests := s.cfg.Runs.ACPPending(run)
+	i := slices.IndexFunc(requests, func(r acphost.Request) bool { return r.ID == request })
 	if i < 0 {
 		return nil, acpError(acphost.ErrUnknownRequest)
 	}
-	pending := s.cfg.Runs.ACPPending(run)[i]
-	if pending.Kind != acphost.RequestPermission || !slices.ContainsFunc(pending.Options, func(o acphost.Option) bool {
+	pending := requests[i]
+	if !pending.AutoAnswerable() || !slices.ContainsFunc(pending.Options, func(o acphost.Option) bool {
 		return o.ID == option && o.Kind == "allow_once"
 	}) {
-		return nil, invalidParams("always goes only with the allow_once option of a permission request")
+		return nil, invalidParams("always goes only with the allow_once option of a permission request to use a tool; a plan or a mode change is asked every time")
 	}
 	if scope == protocol.AlwaysMember {
 		if perr := s.ownSetting(ctx, member, run, method, client); perr != nil {
@@ -100,7 +101,7 @@ func (s *Server) ownSetting(ctx context.Context, member domain.MemberID, run dom
 	if err != nil {
 		return rpcError(err)
 	}
-	if r.MemberID != member || (r.HomeMemberID != "" && r.HomeMemberID != member) {
+	if r.MemberID != member || r.HomeMemberID != member {
 		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
 			"%s: session %s is not one you launched and own, so your setting for all your sessions does not cover it; choose Always allow in this session", method, run)}
 	}
@@ -112,6 +113,9 @@ func (s *Server) ownSetting(ctx context.Context, member domain.MemberID, run dom
 func (s *Server) applyAlways(ctx context.Context, member domain.MemberID, run domain.RunID, a *always) error {
 	if a == nil {
 		return nil
+	}
+	if note, ok := ctx.Value(auditNoteKey{}).(*auditNote); ok {
+		note.always = true
 	}
 	if a.scope == protocol.AlwaysMember {
 		return s.setPermissionPrompts(ctx, member, true, a.client)
@@ -195,6 +199,14 @@ func (s *Server) runAutoAllowSet(ctx context.Context, member domain.MemberID, ra
 			return s.setRunAutoAllow(ctx, member, run, true, domain.AutoAllowSourceSettings, client)
 		})
 	case protocol.AutoAllowInherit:
+		// The setting it falls back to is the owner's, so only they say
+		// the session follows it.
+		if r, gerr := s.cfg.Store.GetRun(ctx, run); gerr != nil {
+			return nil, rpcError(gerr)
+		} else if r.MemberID != member {
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
+				"%s: only session %s's owner makes it follow their own setting; turn Always allow on or off for the session instead", protocol.MethodRunAutoAllowSet, run)}
+		}
 		perr = s.admitWithoutLease(ctx, member, run, protocol.MethodRunAutoAllowSet, "its permission requests are theirs to answer", func() error {
 			r, err := s.cfg.Store.GetRun(ctx, run)
 			if err != nil {
@@ -263,13 +275,14 @@ func (s *Server) permissionPrompts(ctx context.Context, member domain.MemberID) 
 }
 
 // runAutoAllow is the choice that covers run, for its record; nil while it
-// asks. Whether a request is answered is decided when it arrives.
+// asks, which includes a choice whose member may no longer steer the run.
+// Whether a request is answered is decided when it arrives.
 func (s *Server) runAutoAllow(ctx context.Context, run *domain.Run) *protocol.AutoAllow {
 	if !run.ACP || !run.Status.Live() {
 		return nil
 	}
 	a, err := s.cfg.Store.RunAutoAllow(ctx, run.ID)
-	if err != nil || !a.On {
+	if err != nil || !a.On || checkSteer(ctx, s.cfg.Store, a.SetBy, run.ID) != nil {
 		return nil
 	}
 	return &protocol.AutoAllow{From: a.From, SetBy: string(a.SetBy), SetAt: a.SetAt.Format(time.RFC3339), Source: a.Source, Client: a.Client}

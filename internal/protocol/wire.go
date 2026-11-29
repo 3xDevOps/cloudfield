@@ -1,7 +1,6 @@
 package protocol
 
 import (
-	"cmp"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -271,7 +270,7 @@ func RunFromDomain(r *domain.Run) Run {
 		ID:                  string(r.ID),
 		WorkspaceID:         string(r.WorkspaceID),
 		MemberID:            string(r.MemberID),
-		LaunchedBy:          string(cmp.Or(r.HomeMemberID, r.MemberID)),
+		LaunchedBy:          string(r.HomeMemberID),
 		AccountMemberID:     string(r.AccountMember()),
 		Task:                r.Task,
 		Title:               r.Title,

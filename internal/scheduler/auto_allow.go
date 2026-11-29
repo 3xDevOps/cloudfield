@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
@@ -40,8 +41,28 @@ func (s *Scheduler) autoAnswer(run domain.RunID, req acphost.Request) (acphost.A
 }
 
 // autoAllowed is run's choice when it may answer now, and the zero value
-// when it may not.
+// when it may not. It is read under the run's control admission, which
+// turning it on and taking control both hold.
 func (s *Scheduler) autoAllowed(ctx context.Context, run domain.RunID) (store.AutoAllow, error) {
+	if s.cfg.Control == nil {
+		return s.autoAllowedFor(ctx, run, "")
+	}
+	var choice store.AutoAllow
+	err := s.cfg.Control.AdmitSnapshot(string(run), func(holder control.Snapshot, held bool) error {
+		var controller domain.MemberID
+		if held {
+			controller = holder.MemberID
+		}
+		var err error
+		choice, err = s.autoAllowedFor(ctx, run, controller)
+		return err
+	})
+	return choice, err
+}
+
+// autoAllowedFor is autoAllowed while controller, if any, holds the run's
+// control.
+func (s *Scheduler) autoAllowedFor(ctx context.Context, run domain.RunID, controller domain.MemberID) (store.AutoAllow, error) {
 	choice, err := s.cfg.Store.RunAutoAllow(ctx, run)
 	if err != nil || !choice.On {
 		return store.AutoAllow{}, err
@@ -71,10 +92,8 @@ func (s *Scheduler) autoAllowed(ctx context.Context, run domain.RunID) (store.Au
 		}
 		return store.AutoAllow{}, err
 	}
-	if s.cfg.Control != nil {
-		if holder, held := s.cfg.Control.Status(string(run)); held && holder.MemberID != choice.SetBy {
-			return store.AutoAllow{}, nil
-		}
+	if controller != "" && controller != choice.SetBy {
+		return store.AutoAllow{}, nil
 	}
 	return choice, nil
 }

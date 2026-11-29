@@ -698,19 +698,23 @@ drops it and runs the agent as root. Session snapshots carry `permission`, and
 
 Auto-allow makes the server answer an Enhanced session's agent permission
 requests `allow_once` without a person. `server.info` lists the `auto-allow`
-feature; an older server drops the fields below and asks.
+feature. An older server drops `always` and asks, and refuses a `run.launch`
+that carries `permission_prompts` or `client` with `-32602`, so a client
+checks the feature before it sends either.
 
 | Call | Effect |
 | --- | --- |
 | `run.input.respond` or `run.input.answer` with `"always":"session"` | Answers the request, then turns auto-allow on for the session and the sessions under it |
 | The same with `"always":"member"` | Answers, then turns the caller's own setting on: every session they launched and own, and every one they launch later |
-| `run.auto_allow.set` `{"run_id":"...","state":"on"\|"off"\|"inherit"}`; Steer | Sets the session's own choice, or with `inherit` removes it so the session follows its parent or its owner's setting. Returns `{"run": Run}` |
+| `run.auto_allow.set` `{"run_id":"...","state":"on"\|"off"\|"inherit"}`; Steer | Sets the session's own choice, or with `inherit`, which only the session's owner may send, removes it so the session follows its parent or its owner's setting. Returns `{"run": Run}` |
 | `member.permission_prompts.set` `{"state":"ask"\|"allow","client":"dashboard"}`; Launch | Sets the caller's own setting. Returns `{"state","set_at","sessions"}`; `sessions` counts the caller's running Enhanced sessions it covers |
 | `run.launch` with `"permission_prompts":"allow"\|"ask"` | Records the choice on the new session. Omitted, the session follows the launcher's setting |
 
 - `always` goes only with the `allow_once` option of a pending agent
-  permission request. With a sudo request, a question, a link request, or any
-  other option it is `-32602` and nothing is answered.
+  permission request to use a tool. With a sudo request, a question, a link
+  request, a plan or other mode change (`tool_kind` `switch_mode`), or any
+  other option it is `-32602` and nothing is answered. When another answer
+  won (`already_answered`), `always` changes nothing.
 - Turning it on needs what answering needs: Steer, and nobody else in control
   of the session (`-32003`, `control_held`). `"state":"off"` needs only Steer.
 - The member setting is written only by a dashboard: a dashboard passes
@@ -733,15 +737,20 @@ removes the choices of the sessions under it. A handoff sets the session to
 `off`, and closing a session removes its choice, so a reopened one asks unless
 its owner's setting covers it. The request is answered only while the member who made the choice may
 still steer the session and nobody else holds its control; otherwise it waits
-as before. A request the agent sent before a server restart also waits.
+as before. A request the agent sent before a server restart also waits, and
+so does approving a plan or another change of mode.
 
-A session snapshot carries `auto_allow` while a choice covers it:
+A session snapshot carries `auto_allow` while a choice covers it and its
+member may still steer the session:
 `{from, set_by, set_at, source, client}`, with `from` `session`, `parent` or
 `member`, `source` `card`, `launch` or `settings`, and `client` `dashboard`,
-`cli` or `connector`. `launched_by` is the member who launched it.
+`cli` or `connector`. `launched_by` is the member who launched it, empty on a
+session from before launchers were recorded, which no member setting covers.
 `launch.defaults.get` returns the caller's setting as `permission_prompts`.
 Each change is a `note` on the session's timeline, and so is each automatic
-answer, with the request's full text. The answered request item in the
+answer, with the request's title: the command or the tool call as the card
+shows it. An answer with `always` and the two set methods are in the audit
+history. The answered request item in the
 session's history carries `auto: {by, from}`.
 
 `run.launch` takes an optional `extra_workspace_ids`:

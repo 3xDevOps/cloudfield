@@ -21,6 +21,8 @@ func pendingPermission(e *testEnv, run domain.RunID) {
 		{ID: "r1", Kind: acphost.RequestPermission, Title: "rm -rf *", Options: []acphost.Option{
 			{ID: "allow", Name: "Yes", Kind: "allow_once"}, {ID: "forever", Name: "Always", Kind: "allow_always"}, {ID: "reject", Name: "No", Kind: "reject_once"}}},
 		{ID: "q1", Kind: acphost.RequestQuestion, Title: "Which database?", Options: []acphost.Option{{ID: "accept", Name: "Submit"}}},
+		{ID: "plan", Kind: acphost.RequestPermission, Title: "Ready to code?", ToolKind: "switch_mode", Options: []acphost.Option{
+			{ID: "allow", Name: "Yes, manually approve edits", Kind: "allow_once"}, {ID: "reject", Name: "No", Kind: "reject_once"}}},
 	}}
 }
 
@@ -57,6 +59,7 @@ func TestAnswerWithAlwaysTurnsAutoAllowOnForTheSession(t *testing.T) {
 		"a reject":            {"r1", "reject", protocol.AlwaysSession},
 		"the agent's always":  {"r1", "forever", protocol.AlwaysSession},
 		"a question":          {"q1", "accept", protocol.AlwaysSession},
+		"a plan approval":     {"plan", "allow", protocol.AlwaysSession},
 		"an unknown scope":    {"r1", "allow", "everything"},
 		"an unknown request":  {"r9", "allow", protocol.AlwaysSession},
 		"a sudo request":      {"sudo-1", domain.SudoAllow, protocol.AlwaysSession},
@@ -73,8 +76,26 @@ func TestAnswerWithAlwaysTurnsAutoAllowOnForTheSession(t *testing.T) {
 		t.Fatalf("a refused always turned it on: %+v", a)
 	}
 
+	e.runs.setErr(acphost.ErrAlreadyAnswered)
 	if perr := respond("r1", "allow", protocol.AlwaysSession); perr != nil {
 		t.Fatal(perr)
+	}
+	if a := autoAllowOf(t, e, run.ID); a.On {
+		t.Fatalf("always went with an answer someone else had already given: %+v", a)
+	}
+	e.runs.setErr(nil)
+
+	if perr := respond("r1", "allow", protocol.AlwaysSession); perr != nil {
+		t.Fatal(perr)
+	}
+	entries, err := e.store.(store.AuditStore).ListAudit(t.Context(), store.AuditQuery{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(entries, func(a *store.AuditEntry) bool {
+		return a.Method == protocol.MethodRunInputRespond && a.Member == e.member.ID && a.Target == string(run.ID) && a.Via == ViaCLI
+	}) {
+		t.Fatalf("the answer with always is not in the audit history: %+v", entries)
 	}
 	a := autoAllowOf(t, e, run.ID)
 	if !a.On || a.From != domain.AutoAllowSession || a.SetBy != e.member.ID || a.Source != domain.AutoAllowSourceCard || a.Client != domain.AutoAllowClientCLI {
@@ -123,6 +144,9 @@ func TestAutoAllowNeedsTheAuthorityToAnswer(t *testing.T) {
 	}
 	if a := autoAllowOf(t, e, run.ID); a.On {
 		t.Fatalf("refused callers turned it on: %+v", a)
+	}
+	if perr := set(bob.ID, protocol.AutoAllowInherit); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Fatalf("a teammate makes the session follow its owner's setting = %v, want CodeDenied", perr)
 	}
 	if perr := set(bob.ID, protocol.AutoAllowOn); perr != nil {
 		t.Fatal(perr)

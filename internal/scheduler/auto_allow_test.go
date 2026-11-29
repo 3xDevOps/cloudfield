@@ -94,3 +94,31 @@ func TestAutoAnswerOnlyWhileTheChooserCouldAnswer(t *testing.T) {
 		t.Fatal("answered after it was turned off")
 	}
 }
+
+// A launch's choice is the session's own row, attributed to the launcher,
+// and on its timeline.
+func TestLaunchRecordsItsPermissionPromptsChoice(t *testing.T) {
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	for prompts, on := range map[domain.PermissionPrompts]bool{domain.PermissionPromptsAllow: true, domain.PermissionPromptsAsk: false} {
+		run, err := e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "t", "fake", domain.LaunchTUI,
+			domain.LaunchOptions{PermissionPrompts: prompts, PermissionPromptsClient: domain.AutoAllowClientCLI})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := e.db.RunAutoAllow(ctx, run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a.On != on || a.From != domain.AutoAllowSession || a.SetBy != e.member.ID || a.Source != domain.AutoAllowSourceLaunch || a.Client != domain.AutoAllowClientCLI {
+			t.Fatalf("launched with %q: %+v", prompts, a)
+		}
+	}
+	run, err := e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "t", "fake", domain.LaunchTUI, domain.LaunchOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, err := e.db.RunAutoAllow(ctx, run.ID); err != nil || a.From != "" {
+		t.Fatalf("launched with no choice: %+v, %v", a, err)
+	}
+}

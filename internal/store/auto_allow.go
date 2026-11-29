@@ -57,6 +57,12 @@ type AutoAllowStore interface {
 	MemberAutoAllowReach(ctx context.Context, member domain.MemberID) (int, error)
 }
 
+// autoAllowOffAtHandoff runs with every transfer of a session: the new
+// owner did not choose it, and their own setting covers only sessions they
+// launched.
+const autoAllowOffAtHandoff = `INSERT INTO run_auto_allow (run_id, state, set_by, set_at, source, client) VALUES (?, 'off', '', ?, 'handoff', '')
+	ON CONFLICT (run_id) DO UPDATE SET state = 'off', set_by = '', set_at = excluded.set_at, source = 'handoff', client = ''`
+
 const attachedBelow = `WITH RECURSIVE below(id) AS (
 	SELECT run_id FROM run_children WHERE parent_run_id = ?1 AND detached = 0
 	UNION
@@ -139,7 +145,7 @@ func (d *DB) RunAutoAllow(ctx context.Context, run domain.RunID) (AutoAllow, err
 		if !found {
 			owner, found = member, true
 		}
-		oneOwner = oneOwner && member == owner && (home == "" || home == owner)
+		oneOwner = oneOwner && member == owner && home == owner
 	}
 	if err := rows.Err(); err != nil {
 		return AutoAllow{}, fmt.Errorf("store: session auto allow: %w", err)
@@ -206,7 +212,7 @@ func (d *DB) MemberAutoAllowReach(ctx context.Context, member domain.MemberID) (
 	var n int
 	err := d.db.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM runs r
-		 WHERE r.member_id = ?1 AND COALESCE(NULLIF(r.home_member_id, ''), ?1) = ?1 AND r.acp = 1
+		 WHERE r.member_id = ?1 AND r.home_member_id = ?1 AND r.acp = 1
 			AND r.status IN ('`+string(domain.RunRunning)+`', '`+string(domain.RunNeedsAttention)+`')
 			AND NOT EXISTS (SELECT 1 FROM run_auto_allow a WHERE a.source = 'handoff' AND (a.run_id = r.id OR a.run_id IN (
 				SELECT c.parent_run_id FROM run_children c WHERE c.run_id = r.id AND c.detached = 0)))`, member).Scan(&n)
