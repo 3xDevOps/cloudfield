@@ -395,7 +395,10 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 	if err != nil {
 		return err
 	}
-	ref := "refs/heads/" + meta.Branch
+	staged, ref, err := publishRefs(run, meta)
+	if err != nil {
+		return err
+	}
 	have, _ := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", ref)
 	// The receive reaches into the guest, so it runs before the run's snapshot
 	// lock, which the run's own Close and evidence capture wait on; its own
@@ -417,7 +420,7 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 		// intentional move to publish, an older-commit reset included.
 		return nil
 	}
-	if _, err = e.git(ctx, store, "update-ref", ref, head); err != nil {
+	if _, err = e.git(ctx, store, "update-ref", staged, head); err != nil {
 		return fmt.Errorf("gitengine: stage checkout HEAD %s: %w", head, err)
 	}
 	// The fetch copies the commit's objects a second time, into the workspace
@@ -425,7 +428,7 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 	if err = e.checkVMReceiveSpace(repo); err != nil {
 		return fmt.Errorf("gitengine: publish session branch %s: %w", run, err)
 	}
-	if err = e.gitReceive(ctx, repo, "fetch", "--quiet", store, "+"+ref+":"+ref); err != nil {
+	if err = e.gitReceive(ctx, repo, "fetch", "--quiet", store, "+"+staged+":"+ref); err != nil {
 		return fmt.Errorf("gitengine: publish session branch %s: %w", run, err)
 	}
 	after, err := e.git(ctx, repo, "rev-parse", "--verify", ref)
