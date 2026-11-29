@@ -94,6 +94,9 @@ const idempotencyRule = " Reuse idempotency_key on a retry; "
 
 const closeRule = " With close warnings it is refused with them; show them to the user, then retry with acknowledge true."
 
+// killRule follows closeRule in the description of the op that kills.
+const killRule = " A kill is always refused first, with what it loses."
+
 var writeOps = []Op{
 	opOf("aether_launch_session", "Launch session", ScopeWrite, false, nextWorkspaces,
 		"Use this when starting an agent on a task or saved template, one call per task; then poll aether_get_session."+
@@ -128,7 +131,7 @@ var controlOps = []Op{
 		enum("decision", "allow", "deny").hints(true, true).
 		offer(TierConfirmed).calling(protocol.MethodAttentionList, protocol.MethodServerInfo, protocol.MethodRunInputRespond),
 	opOf("aether_stop_session", "Kill or close session", ScopeControl, true, nextRuns,
-		"Use this when the user wants a session ended. Without outcome it is killed, never a way to park one: a live session normally ends abandoned and loses its sandbox, and it cannot be relaunched. With outcome it is closed as merged or abandoned; a live Standard or Enhanced session can then keep its sandbox for a relaunch, for a time."+closeRule, stopRun).
+		"Use this when the user wants a session ended. Without outcome it is killed, never a way to park one: a live session normally ends abandoned and loses its sandbox, and it cannot be relaunched. With outcome it is closed as merged or abandoned; a live Standard or Enhanced session can then keep its sandbox for a relaunch, for a time."+closeRule+killRule, stopRun).
 		enum("outcome", "merged", "abandoned").hints(true, false).
 		offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodRunKill, protocol.MethodRunCloseCheck, protocol.MethodRunClose, protocol.MethodRunGet),
 }
@@ -768,17 +771,22 @@ func markReviewed(ctx context.Context, c calls, in reviewInput) (string, any, er
 			return "", nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
 				"session %s has no reported success awaiting review (review %q); to end it, aether_stop_session, which needs the control scope", r.ID, r.Review)}
 		}
-		if err := closeWarned(ctx, c.read, in.RunID, string(domain.RunCompleted), "closing", "close", in.Acknowledge); err != nil {
+		if err := closeWarned(ctx, c.read, in.RunID, string(domain.RunCompleted), "closing", "close", false, in.Acknowledge); err != nil {
 			return "", nil, err
 		}
 	}
 	return runAction(ctx, c, protocol.MethodRunReview, in.RunID, "Marked reviewed ("+in.Action+")", protocol.RunReviewParams{RunID: in.RunID, Action: in.Action})
 }
 
+// killLoses is what a kill refuses with until it is acknowledged.
+const killLoses = "killing session %s ends it for good: a live session normally ends abandoned and loses its sandbox, and it cannot be relaunched. " +
+	"A close, with outcome merged or abandoned, can keep its sandbox for a relaunch, and aether_pause_session freezes it and keeps its memory"
+
 // closeWarned refuses to end run while it has close warnings the caller
 // did not acknowledge, naming each one. doing and do name the act, such as
-// closing and close.
-func closeWarned(ctx context.Context, read Call, id, outcome, doing, do string, acknowledged bool) error {
+// closing and close. A kill is refused with what it loses even without
+// warnings.
+func closeWarned(ctx context.Context, read Call, id, outcome, doing, do string, kill, acknowledged bool) error {
 	if acknowledged {
 		return nil
 	}
@@ -793,6 +801,10 @@ func closeWarned(ctx context.Context, read Call, id, outcome, doing, do string, 
 		return res.Runs[0].Error
 	}
 	warnings := res.Runs[0].Warnings
+	if len(warnings) == 0 && kill {
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
+			killLoses+"; tell the user, then retry with acknowledge true to kill it anyway", id)}
+	}
 	if len(warnings) == 0 {
 		return nil
 	}
@@ -800,9 +812,13 @@ func closeWarned(ctx context.Context, read Call, id, outcome, doing, do string, 
 	for i, w := range warnings {
 		kinds[i] = w.Kind
 	}
+	lost := ""
+	if kill {
+		lost = fmt.Sprintf(killLoses+"; ", id)
+	}
 	return &untrustedError{untrusted: map[string]any{"warnings": warnings}, err: &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-		"%s session %s has warnings (%s), listed under untrusted.warnings; show them to the user, then retry with acknowledge true to %s anyway",
-		doing, id, strings.Join(slices.Compact(kinds), ", "), do)}}
+		"%s%s session %s has warnings (%s), listed under untrusted.warnings; show them to the user, then retry with acknowledge true to %s anyway",
+		lost, doing, id, strings.Join(slices.Compact(kinds), ", "), do)}}
 }
 
 // decidable refuses a request the connector showed cut, since deciding it
@@ -876,7 +892,7 @@ func stopRun(ctx context.Context, c calls, in stopInput) (string, any, error) {
 	if in.Outcome == "" {
 		doing, do = "killing", "kill it"
 	}
-	if err := closeWarned(ctx, c.read, in.RunID, cmp.Or(in.Outcome, string(domain.RunAbandoned)), doing, do, in.Acknowledge); err != nil {
+	if err := closeWarned(ctx, c.read, in.RunID, cmp.Or(in.Outcome, string(domain.RunAbandoned)), doing, do, in.Outcome == "", in.Acknowledge); err != nil {
 		return "", nil, err
 	}
 	if in.Outcome == "" {

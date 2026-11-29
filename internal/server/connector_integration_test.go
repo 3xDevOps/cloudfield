@@ -232,7 +232,7 @@ func TestIntegrationConnectorFlows(t *testing.T) {
 	tool("aether_session_history", map[string]any{"run_id": ids[2], "view": "reports"})
 
 	for _, id := range ids {
-		tool("aether_stop_session", map[string]any{"run_id": id})
+		tool("aether_stop_session", map[string]any{"run_id": id, "acknowledge": true})
 	}
 	for _, id := range ids {
 		for {

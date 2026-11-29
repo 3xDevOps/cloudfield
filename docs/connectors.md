@@ -406,7 +406,7 @@ The connector has these tools and no others:
 | `aether_ask_assistant`, `aether_decide_assistant_card` | Send a prompt to your [assistant](assistant.md) and read its reply; approve or decline a card its turn raised ([Ask your assistant](#ask-your-assistant)) | `write` |
 | `aether_watch`, `aether_unwatch` | Watch a session (`run_id`) or pull request (`pr`: `owner/name#7` or its GitHub URL) for `conditions`, optionally relaying each notice into up to 4 sessions (`relay_to`), or with `watch_id` change its conditions, `relay_to` or `expires_at`, or pause or resume it; delete a watch and its notices | `write` |
 | `aether_decide_approval` | Allow or deny a permission request, once | `control` |
-| `aether_stop_session` | End a session. Without `outcome` it is killed: a live session normally ends abandoned and loses its sandbox, and it cannot be relaunched. With `outcome` it is closed as merged or abandoned; a live Standard or Enhanced session can then keep its sandbox for a relaunch, for a time | `control` |
+| `aether_stop_session` | End a session. Without `outcome` it is killed, after a first refusal that says what a kill loses: a live session normally ends abandoned and loses its sandbox, and it cannot be relaunched. With `outcome` it is closed as merged or abandoned; a live Standard or Enhanced session can then keep its sandbox for a relaunch, for a time | `control` |
 | `aether_switch_session_mode` | Switch a live session to Standard or Enhanced, discarding the turn in progress | `control` |
 | `aether_handoff_session` | Give a session to a teammate, who then owns and controls it | `control` |
 | `aether_pr_create`, `aether_pr_merge` | Open a pull request from a session's pushed branch; merge it on GitHub | `control` |
@@ -773,7 +773,8 @@ Two tools take a session out of work, in three ways that are not alike:
   kept, unless the server could not save the session's final state, and it
   cannot be relaunched. The tool answers once the server has taken the kill,
   so the state it returns can still be the old one. This is never a way to
-  park a session.
+  park a session, and the tool refuses it until the call repeats with
+  `acknowledge: true`.
 
 [What stays after a session ends](failure-handling.md#what-stays-after-a-session-ends)
 has what a close and a kill keep, and for how long.
@@ -786,7 +787,10 @@ subsessions: one with warnings fails with `closing session <id> has warnings
 (<kinds>), listed under untrusted.warnings; ...`, or `killing session <id> ...`
 for a stop without `outcome`, until the call repeats with
 `acknowledge: true`, so the assistant shows you what each stop or close
-affects first. `acknowledge` is the caller's word that it showed them; the
+affects first. A stop without `outcome` is refused the first time whether or
+not the session has warnings: `killing session <id> ends it for good: ...`
+says what a kill loses and names the close and the pause, and the call kills
+only when it repeats with `acknowledge: true`. `acknowledge` is the caller's word that it showed them; the
 server does not tie it to the warnings it returned. The warnings sit under
 `untrusted` because they quote session titles agents wrote. The dashboard
 assistant's close card lists the same warnings

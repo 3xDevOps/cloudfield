@@ -1036,7 +1036,7 @@ func TestConnectorRunActions(t *testing.T) {
 		{"aether_pause_session", map[string]any{"run_id": "run-1"}, protocol.MethodRunPause, ScopeWrite},
 		{"aether_resume_session", map[string]any{"run_id": "run-1"}, protocol.MethodRunResume, ScopeWrite},
 		{"aether_mark_reviewed", map[string]any{"run_id": "run-1", "action": "complete"}, protocol.MethodRunReview, ScopeWrite},
-		{"aether_stop_session", map[string]any{"run_id": "run-1"}, protocol.MethodRunKill, ScopeControl},
+		{"aether_stop_session", map[string]any{"run_id": "run-1", "acknowledge": true}, protocol.MethodRunKill, ScopeControl},
 		{"aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "merged"}, protocol.MethodRunClose, ScopeControl},
 	} {
 		f.calls = nil
@@ -1087,7 +1087,7 @@ func TestConnectorCloseNeedsAcknowledgment(t *testing.T) {
 		text, _, failed := try(t, cs, c.name, c.args)
 		doing, do := "closing", "close"
 		if c.method == protocol.MethodRunKill {
-			doing, do = "killing", "kill it"
+			doing, do = fmt.Sprintf(killLoses, "run-1")+"; killing", "kill it"
 		}
 		want := doing + " session run-1 has warnings (pull_request), listed under untrusted.warnings; show them to the user, then retry with acknowledge true to " + do + " anyway\n" +
 			`{"untrusted":{"warnings":[{"kind":"pull_request","detail":"Pull request acme/api#7 is open, not merged","url":"https://github.com/acme/api/pull/7"}]}}`
@@ -1104,6 +1104,34 @@ func TestConnectorCloseNeedsAcknowledgment(t *testing.T) {
 		if got := f.acted(); got.method != c.method {
 			t.Errorf("%s with acknowledge called %+v, want %s", c.name, got, c.method)
 		}
+	}
+}
+
+// An assistant meant to park a session and called a plain stop, which kills
+// it. A plain stop is refused first, also for a session with no close
+// warning, with what it loses; nothing is called until it is acknowledged.
+func TestPlainStopSaysWhatItLosesFirst(t *testing.T) {
+	f := newFake(t)
+	f.answers[protocol.MethodRunKill] = returns(struct{}{})
+	f.answers[protocol.MethodRunClose] = returns(struct{}{})
+	cs := connectorSession(t, f, ScopeControl)
+	text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1"})
+	if want := fmt.Sprintf(killLoses, "run-1") + "; tell the user, then retry with acknowledge true to kill it anyway"; !failed || text != want {
+		t.Fatalf("a plain stop of a session with no warnings = %q, want the refusal %q", text, want)
+	}
+	for _, call := range f.calls {
+		if call.scope != ScopeRead {
+			t.Fatalf("a plain stop without acknowledge made %+v", call)
+		}
+	}
+	run(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "acknowledge": true})
+	if got := f.acted(); got.method != protocol.MethodRunKill {
+		t.Fatalf("a plain stop with acknowledge called %+v, want run.kill", got)
+	}
+	f.calls = nil
+	run(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "abandoned"})
+	if got := f.acted(); got.method != protocol.MethodRunClose {
+		t.Fatalf("a close of a session with no warnings called %+v, want run.close with no question", got)
 	}
 }
 
