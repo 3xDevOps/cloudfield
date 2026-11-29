@@ -28,13 +28,10 @@ const (
 	// server sent them shortened.
 	wholeReads = 8
 	maxItem    = 2000
-	// A messages page whose scan ended on its bound marks its next_before
-	// with what lies above it: insideCursor when the scan ended inside a
-	// message, topCursor when it met no text and no turn's end, so that an
-	// unfinished message below may be the one the agent is writing.
-	insideCursor = 'c'
-	topCursor    = 't'
-	wholeIn      = "aether_session_history with view reports returns its summary whole"
+	// carried starts the next_before of a messages page whose scan ended
+	// on its bound with something learned that the next page needs.
+	carried = "p"
+	wholeIn = "aether_session_history with view reports returns its summary whole"
 
 	startMissing = "this may be only the end of a message: the read stopped before it found the start. If there is more, it is the last message of the older page, at next_before, marked as a start"
 	endMissing   = "this is the start of a message; its end is on the newer page, or was never stored"
@@ -77,14 +74,16 @@ func runHistory(ctx context.Context, c calls, in historyInput) (string, any, err
 	}
 	limit := min(rowLimit(in.Limit), 50)
 	var before int64
-	var above byte
+	var above scanState
 	if in.Before != "" && (r.ACP || in.View != "") {
 		number := in.Before
-		if in.View == viewMessages && (number[0] == insideCursor || number[0] == topCursor) {
-			above, number = number[0], number[1:]
+		if rest, ok := strings.CutPrefix(number, carried); ok && in.View == viewMessages {
+			if number, above, ok = above.parse(rest); !ok {
+				return "", nil, invalid("before %q is not a next_before this session returned", clip(in.Before, 64))
+			}
 		}
 		if before, err = strconv.ParseInt(number, 10, 64); err != nil {
-			return "", nil, invalid("before %q is not a next_before this session returned", in.Before)
+			return "", nil, invalid("before %q is not a next_before this session returned", clip(in.Before, 64))
 		}
 	}
 	switch {
@@ -422,6 +421,21 @@ func (m *message) fill(ctx context.Context, read Call, runID string, budget int)
 	return nil
 }
 
+// endsEmpty is whether the stream's segments after seq, all in items, are
+// empty up to the one that ends it.
+func endsEmpty(items []storedItem, seq int64, stream string) bool {
+	for _, it := range items {
+		switch {
+		case it.Seq <= seq || it.Message == nil:
+		case it.stream() != stream || it.short || it.Message.Text != "" || it.attachments > 0:
+			return false
+		case it.Message.Complete:
+			return true
+		}
+	}
+	return false
+}
+
 // moreFrom is the cursor of a message's text after offset characters of
 // segment it, or after all of it when read is set, up to the segment last.
 func moreFrom(it storedItem, read bool, offset int, last int64) string {
@@ -443,33 +457,91 @@ func runePrefix(s string, n int) (string, int) {
 	return s, count
 }
 
+// scanState is what a messages page whose scan ended on its bound learned
+// that the page below needs: whether it ended inside a message, or met no
+// text and no turn's end, so that an unfinished message below may be the one
+// the agent is writing; the notices it met below its last message; and the
+// seq of a turn's end it passed without meeting that turn's last message.
+type scanState struct {
+	inside, top bool
+	notices     notices
+	ended       int64
+}
+
+// cursor is the next_before for the page before seq.
+func (st scanState) cursor(seq int64) string {
+	if st == (scanState{}) {
+		return strconv.FormatInt(seq, 10)
+	}
+	flags := 0
+	if st.inside {
+		flags |= 1
+	}
+	if st.top {
+		flags |= 2
+	}
+	return fmt.Sprintf("%s%d.%d.%d.%d.%d", carried, seq, flags, st.notices.count, st.notices.newest, st.ended)
+}
+
+// parse reads what cursor wrote after carried: the seq, and the state.
+func (scanState) parse(rest string) (seq string, st scanState, ok bool) {
+	parts := strings.Split(rest, ".")
+	if len(rest) > 64 || len(parts) != 5 {
+		return "", st, false
+	}
+	var nums [4]int64
+	for i, part := range parts[1:] {
+		n, err := strconv.ParseInt(part, 10, 64)
+		if err != nil || n < 0 {
+			return "", st, false
+		}
+		nums[i] = n
+	}
+	st = scanState{inside: nums[0]&1 != 0, top: nums[0]&2 != 0, ended: nums[3]}
+	if nums[1] > 0 {
+		st.notices = notices{int(min(nums[1], 1<<20)), nums[2]}
+	}
+	return parts[0], st, true
+}
+
 // messageHistory is the newest messages of the run's agent before the
 // cursor, each whole, oldest first. A message is stored as the segments it
 // was streamed in. A page ends between two messages, so each is returned
 // once and whole, but for one a bounded scan cannot read to its start,
 // which is marked partial.
-func messageHistory(ctx context.Context, read Call, r protocol.Run, before int64, above byte, limit int) (string, any, error) {
+func messageHistory(ctx context.Context, read Call, r protocol.Run, before int64, above scanState, limit int) (string, any, error) {
 	if !r.ACP {
 		return "", nil, invalid("session %s runs in a terminal now, where the agent's messages are not stored and stored ones cannot be read; read its terminal without view, or its reports with view reports", r.ID)
 	}
 	if before <= 0 {
-		above = topCursor
+		above = scanState{top: true}
 	}
 	// rows are newest first, as a backward scan meets them; cur is the one
 	// whose start the scan has not passed yet.
 	rows := []*message{}
 	var cur *message
 	// low is the oldest item scanned and next the cursor of the page after
-	// this one, zero for none, marked with carry.
-	low, next, carry := max(before, 0), int64(0), byte(0)
+	// this one, zero for none, with carry for it.
+	low, next, carry := max(before, 0), int64(0), scanState{}
 	// top is set until the scan meets text or a turn's end: what above says
 	// lies over the page holds for an unfinished message met there.
 	scanned, size, expired, top, done := 0, 0, false, true, false
 	// pending are the notices met since the last message began, and ended
 	// how the turn whose end the scan last passed stopped, when not by the
 	// agent ending it.
-	var pending notices
+	pending := above.notices
 	var ended string
+	var endedAt int64
+	if above.ended > 0 {
+		var res protocol.RunACPItemResult
+		if err := read(ctx, protocol.MethodRunACPItem, protocol.RunACPItemParams{RunID: r.ID, Seq: above.ended}, &res); err != nil {
+			return "", nil, err
+		}
+		var end storedItem
+		if json.Unmarshal(res.Item, &end) == nil && end.Kind == "turn_end" && end.StopReason != "end_turn" {
+			ended, endedAt = end.StopReason, above.ended
+		}
+	}
 	// deferred is set when the oldest message met goes to the next page,
 	// which starts below the last one kept so that it meets the notices
 	// between the two again.
@@ -506,9 +578,16 @@ scan:
 				next, pending = deferTo(), notices{}
 				rows = rows[:len(rows)-1]
 			case cur != nil:
-				cur.noStart, cur.exact, pending, carry = true, false, cur.older, insideCursor
-			case top:
-				carry = above
+				cur.noStart, cur.exact, pending = true, false, cur.older
+				carry = scanState{inside: true, notices: pending}
+			default:
+				carry = scanState{notices: pending}
+				if top {
+					carry.inside, carry.top = above.inside, above.top
+				}
+				if ended != "" {
+					carry.ended = endedAt
+				}
 			}
 			break
 		}
@@ -536,9 +615,9 @@ scan:
 					case it.Message.Complete && ended != "":
 						cur.Unfinished = fmt.Sprintf(turnStopped, clip(ended, 40))
 					case it.Message.Complete:
-					case top && above == insideCursor:
+					case top && above.inside:
 						cur.noEnd, cur.exact = true, false
-					case top && above == topCursor:
+					case top && above.top:
 						cur.Unfinished = stillWritten
 					default:
 						// Other text or a turn's end follows it, so it was
@@ -556,7 +635,7 @@ scan:
 				}
 				top, ended = false, ""
 				if it.StopReason != "end_turn" {
-					ended = it.StopReason
+					ended, endedAt = it.StopReason, it.Seq
 				}
 			case it.Kind == "turn_start":
 				ended = ""
@@ -590,10 +669,7 @@ scan:
 	out["untrusted"] = map[string]any{"messages": rows}
 	summary := fmt.Sprintf("%d messages of session %s's agent, oldest first.", len(rows), r.ID)
 	if next > 0 {
-		cursor := strconv.FormatInt(next, 10)
-		if carry != 0 {
-			cursor = string(carry) + cursor
-		}
+		cursor := carry.cursor(next)
 		out["next_before"] = cursor
 		summary += fmt.Sprintf(" Older ones: before %s.", cursor)
 		if len(rows) == 0 {
@@ -716,6 +792,8 @@ func historyMore(ctx context.Context, read Call, r protocol.Run, more string) (s
 				b.WriteString(head)
 				got += n
 				switch read := len(skipped)+len(head) == len(text); {
+				case read && got == historyText && endsEmpty(items, it.Seq, stream):
+					return answer("")
 				case !read || (got == historyText && !it.Message.Complete && it.Seq < last):
 					return answer(moreFrom(it, read, at+n, last))
 				case it.Message.Complete:

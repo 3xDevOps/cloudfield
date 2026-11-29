@@ -316,7 +316,7 @@ func TestSessionHistoryMessagesMarkParts(t *testing.T) {
 	}
 	storedLog(f, items)
 	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
-	if rows := messageRows(out); len(rows) != 0 || out["next_before"] != "t2" {
+	if rows := messageRows(out); len(rows) != 0 || out["next_before"] != "p2.2.0.0.0" {
 		t.Fatalf("a page of tool records over a live message = %v, next_before %v", rows, out["next_before"])
 	}
 	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "before": out["next_before"]})
@@ -343,6 +343,29 @@ func TestSessionHistoryMessagesMarkParts(t *testing.T) {
 	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
 	if rows := messageRows(out); len(rows) != 1 || rows[0]["partial"] != startMissing || rows[0]["unfinished"] != fmt.Sprintf(turnStopped, "cancelled") {
 		t.Fatalf("the end of a long cancelled reply: partial %v, unfinished %v, want both", rows[0]["partial"], rows[0]["unfinished"])
+	}
+
+	// The last message of a cancelled turn and a notice after it, under a
+	// page's worth of tool records: the empty page hands both on.
+	items = said("c", "The cause is")
+	for range scanPage*scanPages - 2 {
+		items = append(items, toolCall("bg", "in_progress", "."))
+	}
+	items = append(items, map[string]any{"kind": "notice", "turn": 1, "notice": map[string]any{"severity": "info", "title": "Switched to Standard"}},
+		map[string]any{"kind": "turn_end", "turn": 1, "stop_reason": "cancelled"})
+	storedLog(f, items)
+	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	if rows := messageRows(out); len(rows) != 0 || out["notices_older"] != float64(1) {
+		t.Fatalf("a page of tool records over a cancelled turn's message = %v, notices_older %v", rows, out["notices_older"])
+	}
+	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "before": out["next_before"]})
+	if rows := messageRows(out); len(rows) != 1 || rows[0]["unfinished"] != fmt.Sprintf(turnStopped, "cancelled") || rows[0]["notices_after"] != float64(1) || rows[0]["notice"] != fmt.Sprintf("i%d.0", len(items)-1) {
+		t.Fatalf("a cancelled turn's message below a page of tool records = %v, want it marked and its notice counted", rows)
+	}
+	for _, bad := range []string{"p", "p5", "p5.1.2", "p5.x.0.0.0", "p5.1.-1.0.0", "px.0.0.0.0"} {
+		if text, _, failed := try(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "before": bad}); !failed {
+			t.Fatalf("before %q = %q, want a refusal", bad, text)
+		}
 	}
 
 	// A notice between two messages a page boundary separates stays with
@@ -430,6 +453,16 @@ func TestSessionHistoryCuts(t *testing.T) {
 	}
 	if lost != storedShort {
 		t.Fatalf("reading a message to its end never said the server stored it cut: lost = %v", lost)
+	}
+
+	// Two segments of a page each and the empty one that ends the message:
+	// the second page is the last.
+	storedLog(f, stored(one(textItem("message", "assistant", "two", "", strings.Repeat("a", historyText), false)),
+		one(textItem("message", "assistant", "two", "", strings.Repeat("b", historyText), false)), said("two", "")))
+	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	mark, _ = messageRows(out)[0]["cut"].(map[string]any)
+	if _, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "more": mark["more"]}); out["cut"] != nil || out["untrusted"].(map[string]any)["text"] != strings.Repeat("b", historyText) {
+		t.Fatalf("the last page of a message carries cut %v", out["cut"])
 	}
 
 	// A message far past what a scan keeps of one, in 2000-character segments.

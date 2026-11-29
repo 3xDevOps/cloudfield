@@ -484,7 +484,9 @@ and reports are cut at 600. To read what a session said, ask for a view:
   with files or links has `attachments`, their count; the default read shows
   them. A terminal (Standard) session stores no messages and is refused.
 
-One call scans at most 2000 stored items for messages. A page of either view
+One call scans at most 2000 stored items for messages; before that, the
+server may index the whole stored history of a session it has not read
+lately. A page of either view
 can therefore come back empty with a `next_before`: keep following it until an
 answer has none. Pass a `next_before` back as it is; it is not always a
 number. A message with more stored items inside it
