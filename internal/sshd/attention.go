@@ -156,6 +156,16 @@ func (s *Server) endedItem(ctx context.Context, run *domain.Run) (protocol.Atten
 	// Its words claim only what the server recorded: a commit on the branch
 	// that no merged pull request of the session's own repository holds. An
 	// open pull request of another repository says nothing of this branch.
+	reason := lead + " before it finished · open it to see where it stopped"
+	item := func() (protocol.AttentionItem, bool, error) {
+		return protocol.AttentionItem{
+			Kind: protocol.AttentionKindEnded, RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID),
+			Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusChangedAt), Reason: reason,
+		}, true, nil
+	}
+	if run.LastCommit == "" || run.LastCommit == run.BaseCommit {
+		return item()
+	}
 	prs, err := s.cfg.Store.RunPullRequests(ctx, run.ID)
 	if err != nil {
 		return protocol.AttentionItem{}, false, err
@@ -165,14 +175,10 @@ func (s *Server) endedItem(ctx context.Context, run *domain.Run) (protocol.Atten
 	merged := slices.ContainsFunc(prs, func(pr *store.RunPullRequest) bool {
 		return pr.RepoWorkspace == "" && pr.State == "merged" && (pr.MergedAt == nil || !pr.MergedAt.Before(run.LastCommitAt))
 	})
-	reason := lead + " before it finished · open it to see where it stopped"
-	if run.LastCommit != "" && run.LastCommit != run.BaseCommit && !merged {
+	if !merged {
 		reason = lead + " with unmerged work on " + run.Branch + " · open it to continue from the branch"
 	}
-	return protocol.AttentionItem{
-		Kind: protocol.AttentionKindEnded, RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID),
-		Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusChangedAt), Reason: reason,
-	}, true, nil
+	return item()
 }
 
 // compareSince orders RFC 3339 times oldest first, an unknown one last.

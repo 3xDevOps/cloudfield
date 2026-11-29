@@ -827,7 +827,7 @@ func (d *DB) SetRunArchived(ctx context.Context, id domain.RunID, at *time.Time)
 		result, err = d.db.ExecContext(ctx, query, args...)
 	} else {
 		result, err = d.db.ExecContext(ctx,
-			`UPDATE runs SET archived_at = NULL WHERE id = ? AND archived_at IS NOT NULL`, id)
+			`UPDATE runs SET archived_at = NULL, finish_unopened = 0 WHERE id = ? AND archived_at IS NOT NULL`, id)
 	}
 	if err != nil {
 		return false, fmt.Errorf("store: set session archived: %w", err)
