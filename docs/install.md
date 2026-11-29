@@ -1102,7 +1102,7 @@ time the new server takes to reconnect its sessions. During it:
   them, as it does for a wake or a reopen under way, and looks again once
   the release has downloaded. When one is starting then, the update is put
   back and tried again 5 minutes later, doubling up to an hour with each
-  attempt put back since the server started.
+  attempt at that release put back since the server started.
   From that look until the new server is up, nothing is admitted: a
   launch, wake or reopen that arrives is refused with `scheduler: the
   server is restarting for an update, so nothing starts until it is back;
@@ -1139,7 +1139,7 @@ The setting starts at Off. Until a super admin chooses, `--status` prints
 `automatic updates are now a choice and are off: a server that updated
 itself when idle no longer does.` with the command that chooses. An update the server had scheduled itself is
 cancelled by the upgrade, the note says so, and the next check prompts for
-that release. The change itself leaves a member's scheduled update alone.
+that release when it is still above the running build. The change itself leaves a member's scheduled update alone.
 
 The server schedules nothing, and prompts for nothing, when:
 
