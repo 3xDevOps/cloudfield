@@ -105,3 +105,26 @@ func TestARestartDoesNotRaiseARequestAgain(t *testing.T) {
 	h.publish(run, events.RunInputPayload{PendingInputs: h.runs.PendingInputs(run.ID)})
 	phone.expectNone(t, time.Second)
 }
+
+// A need that is not a request, such as a question the agent reported or a
+// blocked report, is announced once however long it stands.
+func TestANeedThatIsNoQuestionIsNotRaised(t *testing.T) {
+	t.Parallel()
+	h, phone, run := stillOwedHarness(t, 400*time.Millisecond)
+	h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, "needs input: which region?")
+	phone.expect(t, notification{Title: "Upgrade the linter", Body: "which region?", Run: string(run.ID)})
+	phone.expectNone(t, 4*h.svc.stillOwed)
+}
+
+// A request whose id ends like the raised key is still its own request.
+func TestARequestIdCannotPassForARaisedOne(t *testing.T) {
+	t.Parallel()
+	h, phone, run := stillOwedHarness(t, time.Hour)
+	h.ask(run, domain.RunInputRequest{ID: "q|still", SessionID: "s1", Kind: "permission"})
+	phone.expect(t, of(run, firstPush))
+	h.svc.mu.Lock()
+	h.svc.stillOwed = 0
+	h.svc.mu.Unlock()
+	h.ask(run, domain.RunInputRequest{ID: "q", SessionID: "s1", Kind: "permission"})
+	phone.expect(t, of(run, stillPush))
+}

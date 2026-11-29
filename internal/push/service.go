@@ -605,22 +605,23 @@ func (s *Service) read(ctx context.Context, id domain.RunID) (*domain.Run, *need
 	if n == nil {
 		return run, nil, nil
 	}
+	// A request still open stillOwed after it opened is a need of its own,
+	// so it is announced once more. That need began when it came due,
+	// which a server that started later takes as announced. Its key is
+	// told apart ahead of the request's id, which is the agent's text.
+	if asked, ok := s.runs.InputOpened(id)[n.answer]; ok && n.answer != "" {
+		due := asked.Add(s.stillOwed)
+		if wait := due.Sub(s.now()); wait > 0 {
+			n.raiseIn = wait
+		} else {
+			n.key, n.body, n.since = "still|"+n.key, stillOwedLead+n.body, due
+		}
+	}
 	n.member = run.MemberID
 	n.key = string(n.member) + "|" + n.key
 	reaches, err := s.reachesRun(ctx, n.member, run)
 	if err != nil || !reaches {
 		return run, nil, err
-	}
-	// A request still open stillOwed after it opened is a need of its own,
-	// so it is announced once more. That need began when the first one
-	// came due, which a server that started later takes as announced.
-	if opened, ok := s.runs.InputOpened(id)[n.answer]; ok && n.answer != "" {
-		due := opened.Add(s.stillOwed)
-		if wait := due.Sub(s.now()); wait > 0 {
-			n.raiseIn = wait
-		} else {
-			n.key, n.body, n.since = n.key+"|still", stillOwedLead+n.body, due
-		}
 	}
 	return run, n, nil
 }

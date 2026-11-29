@@ -311,7 +311,7 @@ reported to its parent" in a muted check, and `cloudfield sessions` as
 
 | Session | Needs you | Notifies |
 | --- | --- | --- |
-| `needs-you` | Yes | Once, when it enters the state. A permission request or question still open 30 minutes after it opened is announced once more, as `Still waiting for your answer: <the first notification>`, and never again; a server that starts after those 30 minutes takes it as announced. |
+| `needs-you` | Yes | Once, when it enters the state. A permission request or question still open 30 minutes after it opened is announced once more, as `Still waiting for your answer: <the first notification>`, and never again; a server that starts after those 30 minutes takes it as announced, and a server restarted before them raises it only once another event reaches the session. A question the agent asked with a `needs-input` report is not raised: it is the session's reason, announced once. |
 | `disconnected` | Yes | Once. |
 | `failed`, result not yet seen by the owner | Yes, while the session is live | Once: `Failed, review the result`. |
 | `failed`, result seen | No | No. |
