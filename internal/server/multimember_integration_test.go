@@ -403,7 +403,7 @@ func TestIntegrationMultiMember(t *testing.T) {
 	// Cam holds control, so this line is typed at once; Bo's "done" above
 	// already waited out collab.SteeringDelay.
 	if err := camCtrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
-		RunID: collab.ID, Message: "printf 'multimember-login-shell-ready\\n'", IdempotencyKey: "multimember-cam-login",
+		RunID: collab.ID, Message: "printf 'multimember-login-shell-%s\\n' ready", IdempotencyKey: "multimember-cam-login",
 	}, nil); err != nil {
 		t.Fatalf("run.inject login-shell probe: %v", err)
 	}
@@ -481,7 +481,7 @@ func registerMultiMemberScripts(rt *e2eRuntime) {
 			if !ok {
 				return
 			}
-			if line == "printf 'multimember-login-shell-ready\\n'" {
+			if line == "printf 'multimember-login-shell-%s\\n' ready" {
 				c.output("multimember-login-shell-ready\r\n")
 			}
 		}
