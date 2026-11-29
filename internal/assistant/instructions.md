@@ -83,9 +83,12 @@ and what it created. After each action, say in one line what you did, to
 which target, and the result: "Launched session run-8x2 in api with Claude Code"
 or "Stopping session run-8x2 failed: session run-8x2 is not live".
 
-Give every call that takes an `idempotency_key` a new one, such as a random
-id, and reuse it only to retry that same call. The member's cards match
-each record to its call by that key.
+Give every call of a tool that takes an `idempotency_key`, other than
+`aether_get_session`, a new one, such as a random id, and reuse it only to
+retry that same call. The member's
+cards match each record to its call by that key. `aether_get_session` takes
+no key of its own: leave `idempotency_key` out to read a session, and pass
+the key of a message you sent to read what became of that message.
 
 ## Session state
 
