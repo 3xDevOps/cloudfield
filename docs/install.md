@@ -816,6 +816,17 @@ it, and restart the service. The old binaries stay as `aether-server.prev` and
 the new server does not finish starting, it restores both and records why.
 Sessions keep going; `cloudfield attach` and `cloudfield sync --live` reconnect.
 
+An update from a client or the dashboard admits no launch, wake or reopen
+from the moment it commits until the new server is up
+([Automatic updates](#automatic-updates) has the refusal), and waits up to
+2 minutes for the ones already starting before it restarts; one still
+starting then is cut. `sudo cloudfield-server update` restarts the service
+without that: a launch in flight ends `failed`.
+
+When a rollback puts the database copy back, the error it records says so:
+`database restored to the copy taken at <time>; everything the server
+stored in the <duration> since is lost, including what sessions reported`.
+
 `sudo cloudfield-server update` prints each step as it runs, with how long it
 took. The database copy appears only when the release changes the schema, and
 the wait at the end lasts until the new server has reconnected every open
@@ -1090,11 +1101,12 @@ time the new server takes to reconnect its sessions. During it:
   the release has downloaded. When one is starting then, the update is put
   back and tried again 5 minutes later, doubling up to an hour while that
   keeps happening.
-  Launches are not held while the server stops: one admitted after that
-  last look, while the server records the update and tells every
-  workspace's timeline, is still caught. Its caller reads a closed
-  connection, and its session, if one exists, ends `failed`,
-  `provisioning: ... context canceled`. Launch it again.
+  From that look until the new server is up, nothing is admitted: a
+  launch, wake or reopen that arrives is refused with `scheduler: the
+  server is restarting for an update, so nothing starts until it is back;
+  try again in a minute`. A launch that may
+  [wait for room](failure-handling.md#a-launch-that-waits-for-room) is
+  kept instead and starts on the updated server.
 - Every app and CLI older than the new server is refused until it updates
   ([Update a client](#update-a-client)).
 - A release that does not start is rolled back, which is up to three

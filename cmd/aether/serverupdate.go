@@ -61,7 +61,7 @@ var autoUpdateMeaning = map[string]string{
 	protocol.AutoUpdateAvailable: "as soon as a release is out: the server applies it whatever is running, waiting only for sessions that are starting. " +
 		"Agents keep working, except one the server cannot reattach to, such as one in a sandbox from before agent keepers: " +
 		"an Enhanced turn is interrupted and a Background task can be sent again to a new session; " +
-		"attached terminals and ssh connections into sessions are cut, a session launched in that moment can fail, " +
+		"attached terminals and ssh connections into sessions are cut, a launch or wake that arrives while the server restarts is refused until it is back, " +
 		"and every older app and CLI must update before it connects again. A scheduled nightly is cut at most every 4 hours, " +
 		"so on nightly that is 6 times a day, more when an admin cuts builds by hand",
 }
@@ -497,7 +497,7 @@ func confirmServerUpdateNow(r io.Reader, w io.Writer, version string, activeRuns
 		_, _ = fmt.Fprintln(w, "no sessions are active.")
 	}
 	_, _ = fmt.Fprintln(w, "attached terminals, ssh connections into sessions and `cloudfield sync` are cut; the dashboard reconnects its own.")
-	_, _ = fmt.Fprintln(w, "a session launched while the server restarts can fail.")
+	_, _ = fmt.Fprintln(w, "a launch or wake that arrives while the server restarts is refused until it is back; one already starting gets up to 2 minutes to finish first.")
 	_, _ = fmt.Fprint(w, "continue? [y/N]: ")
 	line, err := bufio.NewReader(r).ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {

@@ -189,8 +189,9 @@ func restoreSnapshot(rec *swapRecord) (string, error) {
 	if err := restoreDatabase(rec.Database, rec.Snapshot); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("database restored to its snapshot of %s; changes made after it are lost",
-		info.ModTime().UTC().Format(time.RFC3339)), nil
+	taken := info.ModTime().UTC()
+	return fmt.Sprintf("database restored to the copy taken at %s; everything the server stored in the %s since is lost, including what sessions reported",
+		taken.Format(time.RFC3339), time.Since(taken).Round(time.Second)), nil
 }
 
 // restoreDatabase puts the snapshot back. The WAL and shared-memory files
