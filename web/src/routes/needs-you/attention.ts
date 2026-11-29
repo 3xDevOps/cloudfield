@@ -26,6 +26,11 @@ useStore.subscribe((state, previous) => {
   else if (state.connection !== previous.connection && state.connection === 'live') useAttention.setState({ unsupported: false })
 })
 
+useAttention.subscribe((state, previous) => {
+  if (state.items === previous.items) return
+  useStore.getState().setEndedItems(state.items && Object.fromEntries(state.items.filter((item) => item.kind === 'ended').map((item) => [item.run_id, item.reason])))
+})
+
 const rank = (item: AttentionItem) => {
   const index = needsYouConditions.findIndex((condition) => condition.id === item.kind)
   return index === -1 ? needsYouConditions.length : index

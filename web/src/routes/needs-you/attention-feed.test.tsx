@@ -60,3 +60,14 @@ describe('useEndedRuns', () => {
     expect(api.attentionList).toHaveBeenCalledTimes(1)
   })
 })
+
+it('gives the Needs you rule the ended items the list holds, in the server words', () => {
+  const reason = 'Ended: failed before it finished · open it to see where it stopped'
+  useAttention.setState({ items: [
+    { kind: 'ended', run_id: 'run_gone', workspace_id: 'wsp_1', title: 'gone', harness: 'claude', reason },
+    { kind: 'ready', run_id: 'run_done', workspace_id: 'wsp_1', title: 'done', harness: 'claude', reason: 'Finished: review the result' },
+  ] })
+  expect(useStore.getState().endedItems).toEqual({ run_gone: reason })
+  useAttention.setState({ items: null })
+  expect(useStore.getState().endedItems).toBeNull()
+})

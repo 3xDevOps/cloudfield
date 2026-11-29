@@ -28,6 +28,10 @@ export interface StateContext {
   pausedRuns: Record<string, boolean>
   /** Runs whose open session's agent has not started yet. */
   startingRuns: Record<string, true>
+  /** The server's ended items, by run ID, with its words; null or absent until attention.list is read. */
+  endedItems?: Record<string, string> | null
+  /** Server time minus this device's, in ms. */
+  serverOffset?: number
   now: number
 }
 
@@ -306,15 +310,19 @@ export const needsYouConditions: NeedsYouCondition[] = [
     target: 'run',
     background: true,
     ended: true,
+    // A server item decides; without one the rule stands in, on the server's clock. An open or an
+    // archive this dashboard has heard of is newer than the list.
     holds: (run, ctx) =>
       endedStatus(run) &&
       run.finish_unopened === true &&
       !run.archived_at &&
-      !(run.status === 'failed' && run.outcome_unseen === true) &&
-      ctx.now - Date.parse(run.stateChangedAt) <= endedShownForMs &&
-      (!outcomeHeld(run) || parentEnded(run, ctx)),
+      (ctx.endedItems?.[run.id] !== undefined ||
+        (!(run.status === 'failed' && run.outcome_unseen === true) &&
+          ctx.now + (ctx.serverOffset ?? 0) - Date.parse(run.stateChangedAt) <= endedShownForMs &&
+          (!outcomeHeld(run) || parentEnded(run, ctx)))),
     resolvers: (run) => [run.member_id],
-    reason: (run) =>
+    reason: (run, ctx) =>
+      ctx.endedItems?.[run.id] ??
       `${run.status === 'failed' ? `Ended: ${(run.reason && plainReason(run.reason)) || 'failed'}` : 'Ended by a server restart'} before it finished · open it to see where it stopped`,
     since: (run) => run.stateChangedAt,
     action: () => openAction,

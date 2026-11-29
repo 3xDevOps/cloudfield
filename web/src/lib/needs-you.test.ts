@@ -167,6 +167,21 @@ describe('a session the server ended', () => {
     expect(needsYou(ended(over), stateContext())).toBeUndefined()
   })
 
+  it('reads its 7 days on the server clock, and a server item decides them', () => {
+    const old = ended({ status_changed_at: '2026-08-06T11:20:00Z' })
+    expect(needsYou(old, stateContext())).toBeUndefined()
+    expect(needsYou(old, stateContext({ serverOffset: -2 * 24 * 60 * 60 * 1000 }))?.id).toBe('ended')
+    expect(needsYou(old, stateContext({ endedItems: { run_1: 'Ended by a server restart before it finished · open it to see where it stopped' } }))?.id).toBe('ended')
+  })
+
+  it('lists a subsession the server names, whose parent the store does not hold, in its words', () => {
+    const child = ended({ id: 'run_child', parent_run_id: 'run_parent' })
+    const words = 'Ended by a server restart with unmerged work on cloudfield/run-child · open it to continue from the branch'
+    const context = stateContext({ endedItems: { run_child: words } })
+    expect(needsYou(child, context)?.reason(child, context)).toBe(words)
+    expect(needsYou({ ...child, finish_unopened: false }, context)).toBeUndefined()
+  })
+
   it('lists an attached subsession only once the store holds its parent as ended', () => {
     const child = ended({ id: 'run_child', parent_run_id: 'run_parent' })
     const parent = (status: Run['status']) => ({ run_parent: record({ id: 'run_parent', status }) })

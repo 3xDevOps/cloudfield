@@ -636,7 +636,11 @@ list, here and in the desktop sidebar, reads the session of each `ended` item
 that the store does not hold, with the sessions it is listed under
 (`useEndedRuns`), since a session the server ended may be older than the
 first page of finished sessions a load reads, or a subsession. A desktop
-window that has not read `attention.list` reads it once for this.
+window that has not read `attention.list` reads it once for this. A read
+that answers after the run list was replaced (a change of access) or the
+identity changed is dropped, and one that answers after a
+`run.finish_opened` for its session leaves the session opened. An archive
+clears `finish_unopened` in the store, as the server does.
 
 A phone that opens the dashboard with no `run` or `page` in the address lands
 on Needs you (`initialRoute` in `src/lib/url-state.ts`; Back to such an
@@ -2447,13 +2451,14 @@ share ([failure-handling.md](failure-handling.md)): a live session (`running` or
 `disconnected`, or `failed` while `outcome_unseen`. Waiting, every Waiting
 for state, Working, a reported success awaiting review (`review` `ready` or
 `later`) and a finished session never count, but for one the server ended:
-the `ended` condition holds for the owner's `interrupted` session, or
-`failed` one without `outcome_unseen`, that is `finish_unopened`, not
-archived, and ended within 7 days of `status_changed_at`; an attached
-subsession only once the store holds its parent as ended. It
-mirrors `endedItem` in `internal/sshd/attention.go`, which alone can tell
-unmerged work on the branch apart, so a row whose `ended` item the
-dashboard holds shows the item's reason. An attached subsession's
+the `ended` condition holds for an `interrupted` or `failed` session that
+is `finish_unopened` and not archived, and that the last `attention.list`
+read names as `ended` (the store's `endedItems`), in the item's words.
+Without an item the rule stands in for `endedItem` in
+`internal/sshd/attention.go`: the owner's session, not `failed` with
+`outcome_unseen`, ended within 7 days of `status_changed_at` on the
+server's clock, and an attached subsession only once the store holds its
+parent as ended. Only the item can say the branch holds unmerged work. An attached subsession's
 success or failure is for its parent agent only (`outcomeHeld` in
 `src/lib/needs-you.ts`, [failure-handling.md](failure-handling.md#needs-you)),
 so it never counts either: the family stays in its parent's group and counts
@@ -2683,9 +2688,10 @@ outcome and lists the session's open pull requests and commits in no merged
 pull request below the line, as information, to any viewer, one who may not
 archive it included: the server refuses only a completed session's archive,
 so **Archive** stays. A check that failed shows its error with **Check
-again**. While they show, a local
-gateway with the `pull` verb puts **Pull branch** beside it, to continue
-from the branch. After **Archive** succeeds the view
+again**. While they include an unmerged-commits warning, or an open pull
+request on a branch whose last commit is not its base (a pull request
+warning names no repository), a local gateway with the `pull` verb puts
+**Pull branch** beside it, to continue from the branch. After **Archive** succeeds the view
 opens the viewer's oldest session awaiting review at that moment, or the
 board when there is none; a refusal toasts the server's error and stays. While another of the
 viewer's sessions awaits review the strip also offers **Next to review:
