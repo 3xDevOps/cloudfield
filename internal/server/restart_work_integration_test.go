@@ -322,6 +322,7 @@ func TestIntegrationRestartWork(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = member.Close() })
 	att = waitAttach(t, member, standard.ID)
+	requireSameSandboxes("once the updated server has recovered its sessions")
 	if s := status(standard.ID); !strings.HasPrefix(s, string(domain.RunRunning)) {
 		t.Errorf("the Standard session after the update is %q, want running", s)
 	}
@@ -344,6 +345,7 @@ func TestIntegrationRestartWork(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = member.Close() })
 	att = waitAttach(t, member, standard.ID)
+	requireSameSandboxes("once the rolled-back server has recovered its sessions")
 	if _, err = att.stdin.Write([]byte("rolled-back\n")); err != nil {
 		t.Fatalf("type after the rollback: %v", err)
 	}
