@@ -446,6 +446,43 @@ func TestAQuietTurnsMailIsOwedFromItsRealEnd(t *testing.T) {
 	}
 }
 
+// A Standard Codex turn that waited for an answer in its terminal ends at
+// its idle report: mail that arrived meanwhile is owed from then.
+func TestAnAskingTurnsMailIsOwedFromItsEnd(t *testing.T) {
+	t.Parallel()
+	e := newOwedEnv(t, nil)
+	if err := e.sched.ReportAgentState(t.Context(), e.run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: appServerAskingReason}); err != nil {
+		t.Fatal(err)
+	}
+	e.waitStoreStatus(t, e.run.ID, domain.RunNeedsAttention)
+	e.parkedFor(time.Hour, 2*time.Hour)
+	e.mail(t, e.peer.ID, "", "while it asked", time.Hour)
+	e.wantQuiet(t, "a turn waiting for an answer")
+	sub := e.subscribe(t)
+	if err := e.sched.ReportAgentState(t.Context(), e.run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the turn's end", func() bool {
+		row, err := e.db.GetRun(t.Context(), e.run.ID)
+		return err == nil && row.Reason == turnEndedReason
+	})
+	for drained := false; !drained; {
+		select {
+		case ev := <-sub.Events():
+			if p, ok := ev.Payload.(events.RunStatusPayload); ok && ev.RunID == e.run.ID && (p.Activity == domain.ActivityNeedsYou || p.Stalled != "") {
+				t.Fatalf("the asking turn's end published %s %q stalled %q", p.Activity, p.Reason, p.Stalled)
+			}
+		case <-time.After(100 * time.Millisecond):
+			drained = true
+		}
+	}
+	e.wantQuiet(t, "the moment the asking turn ended")
+	e.parked(11 * time.Minute)
+	if row := e.row(t); !row.NeedsAttention(false) {
+		t.Fatalf("eleven minutes after its end: got %s %q, want needs-you", row.Activity, row.Reason)
+	}
+}
+
 // A stall ends when its mail is read with no turn: the session shows what it
 // showed before. Reading the oldest of two leaves the reason as it was.
 func TestAStallEndsWhenItsMailIsRead(t *testing.T) {

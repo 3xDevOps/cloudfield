@@ -2015,11 +2015,8 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	parkedSince := time.Now().UTC().Add(restartWakeGrace - owedWakeAfter)
 	var owed string
 	switch {
-	case strings.HasPrefix(r.Reason, waitBrokenReasonPrefix):
-		parkedSince = time.Time{}
-		if sc.StalledOver != "" {
-			owed = strings.TrimPrefix(r.Reason, waitBrokenReasonPrefix)
-		}
+	case strings.HasPrefix(r.Reason, waitBrokenReasonPrefix) && sc.StalledOver != "":
+		parkedSince, owed = time.Time{}, strings.TrimPrefix(r.Reason, waitBrokenReasonPrefix)
 	case r.StatusChangedAt != nil && r.StatusChangedAt.After(parkedSince):
 		parkedSince = *r.StatusChangedAt
 	}

@@ -29,6 +29,13 @@ func (s *Scheduler) mailWakesLocked(e *supervised) bool {
 		(e.launchMode == domain.LaunchACP || e.launchMode == domain.LaunchTUI && (e.idleWake || e.appServer))
 }
 
+// turnShown reports the public reason of a parked run whose turn is still
+// in progress: a quiet turn the stall check parked, or a Standard Codex turn
+// waiting for an answer in its terminal.
+func turnShown(reason string) bool {
+	return strings.HasPrefix(reason, stalledReasonPrefix) || reason == appServerAskingReason
+}
+
 // owedWakeShows reports an activity an owed wake replaces: a wait or a turn
 // that ended. A reported success or failure keeps its own state, which
 // carries the review a new reason would clear.
@@ -57,8 +64,7 @@ func (s *Scheduler) owedWakes(ctx context.Context) map[domain.RunID]owedWake {
 	s.mu.Lock()
 	owed := map[domain.RunID]owedWake{}
 	for id, entry := range s.runs {
-		// A quiet turn the stall check parked is still a turn.
-		if entry.status == domain.RunNeedsAttention && !strings.HasPrefix(entry.reason, stalledReasonPrefix) && s.mailWakesLocked(entry) {
+		if entry.status == domain.RunNeedsAttention && !turnShown(entry.reason) && s.mailWakesLocked(entry) {
 			owed[id] = owedWake{turn: entry.turnStartedAt, parked: entry.parkedSince}
 		}
 	}

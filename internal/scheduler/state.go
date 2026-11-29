@@ -318,10 +318,10 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 		finishedAt = &now
 	}
 	e := s.runs[run]
-	// A turn ends when the run parks, or when a quiet turn checkStalls had
-	// parked reports idle, which keeps the status. Mail read as owed during
-	// the turn is not owed at its end.
-	if e != nil && (from != to || strings.HasPrefix(e.reason, stalledReasonPrefix) && !strings.HasPrefix(publicRunStatusReason(reason), stalledReasonPrefix)) {
+	// A turn ends when the run parks, or when a turn shown on a parked run
+	// (turnShown) gives way to another reason, which keeps the status.
+	// Mail read as owed during the turn is not owed at its end.
+	if e != nil && (from != to || turnShown(e.reason) && !turnShown(publicRunStatusReason(reason))) {
 		e.parkedSince, e.owedWake = now, ""
 	}
 	d, err := s.activityLocked(ctx, run, e, to, reason)

@@ -312,7 +312,7 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 			}
 		}
 	}
-	if entry != nil && parked && !stalled && written != appServerAskingReason && (!entry.paused || !entry.asleepSince.IsZero()) &&
+	if entry != nil && parked && !turnShown(written) && (!entry.paused || !entry.asleepSince.IsZero()) &&
 		s.mailWakesLocked(entry) && owedWakeShows(d.activity) {
 		if owed := entry.owedWake; owed != "" {
 			switch {

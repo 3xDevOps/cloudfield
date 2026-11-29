@@ -155,7 +155,9 @@ quiet-turn timer keeps its own label, **Possibly stalled**, under Working
 | `owed-wake` | No turn is running. Mail arrived after the session's last turn started (a wait's result, a subsession's report, another session's message or question), no inbox read has returned it, and 10 minutes have passed since the latest of its arrival, the end of that turn and the end of a hold (below). | `wait broken: <condition> resolved: <outcome>; the agent was told at <time> and started no turn`, or `wait broken: mail from <session-id> has been unread since <time> and started no turn`. It names the oldest unread item. | Send the session a message: any prompt starts a turn, and the agent reads its inbox in it. |
 
 The reason carries the arrival time, not an age, so it does not change while
-the session is stalled and the need is announced once. Every surface shows
+the session is stalled and the need is announced once. It keeps naming the
+item it named first even after that one is read, for as long as later mail
+stays unread. Every surface shows
 the age from when the rule began to hold: the dashboard beside the reason,
 `attention.list` and the connector's `aether_needs_attention` as `since`. A
 stalled session's parent agent is told once, a minute later, through the
