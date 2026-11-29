@@ -476,8 +476,9 @@ func (s *Scheduler) removeLeftoverSpares(ctx context.Context) {
 		if entry := s.runs[run.ID]; entry != nil {
 			entry.spare = &spare{member: run.MemberID, run: run.ID}
 			// A destroy-pending entry with no container ends without a
-			// destroy, which would leave the signal open.
-			if entry.containerID != "" {
+			// destroy, and one already ending has passed the point that
+			// closes the signal: either would leave it open.
+			if entry.containerID != "" && !entry.finalizing && !entry.status.Terminal() {
 				if s.spareVMs == nil {
 					s.spareVMs = make(map[*spare]chan struct{})
 				}
