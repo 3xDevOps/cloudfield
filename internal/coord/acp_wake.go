@@ -410,7 +410,7 @@ type turnRead struct {
 func (s *Service) noteRead(run domain.RunID, begun turnRead, msgs []protocol.CoordMessage) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if begun.turn == 0 || len(msgs) == 0 {
+	if len(msgs) == 0 {
 		delete(s.enhancedReads, run)
 		return
 	}
