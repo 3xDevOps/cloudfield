@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -38,6 +39,7 @@ type fakeCoordinator struct {
 	onWake         func(domain.RunID)
 	released       []domain.RunID
 	idleWakes      []domain.RunID
+	turns          []string
 	provisional    []provisionalCall
 	opened         []domain.RunID
 	coAuthors      map[domain.RunID][]string
@@ -125,9 +127,23 @@ func (f *fakeCoordinator) EnhancedSessionOpened(run domain.RunID) {
 	f.opened = append(f.opened, run)
 }
 
-func (*fakeCoordinator) EnhancedTurnStarted(domain.RunID) {}
+func (f *fakeCoordinator) EnhancedTurnStarted(domain.RunID) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.turns = append(f.turns, "started")
+}
 
-func (*fakeCoordinator) EnhancedTurnEnded(domain.RunID, bool) {}
+func (f *fakeCoordinator) EnhancedTurnEnded(_ domain.RunID, normal bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.turns = append(f.turns, "ended normal="+strconv.FormatBool(normal))
+}
+
+func (f *fakeCoordinator) turnTrail() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.turns)
+}
 
 func (f *fakeCoordinator) RemindReport(ctx context.Context, run domain.RunID, prompt string) error {
 	if f.remind == nil {

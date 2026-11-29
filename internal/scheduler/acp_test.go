@@ -1178,6 +1178,29 @@ func TestACPSubscribeWithoutSessionWaitsForTheNext(t *testing.T) {
 	}
 }
 
+// The coordination service is told when a turn starts and whether it ended
+// on its own: it counts mail read in a turn as taken only then.
+func TestEnhancedTurnsReportTheirStartAndEndToCoordination(t *testing.T) {
+	t.Parallel()
+	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	coord, _ := withCoordination(t, e)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	waitFor(t, "the turn's end told", func() bool { return len(coord.turnTrail()) == 2 })
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptWait}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	e.waitAgentWorking(t, run.ID)
+	if err := e.interrupt(t, run); err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run.ID, "the cancelled turn", turnEnded("cancelled", 1))
+	waitFor(t, "the cancel told", func() bool { return len(coord.turnTrail()) == 4 })
+	if got, want := coord.turnTrail(), []string{"started", "ended normal=true", "started", "ended normal=false"}; !slices.Equal(got, want) {
+		t.Fatalf("turns told to coordination = %v, want %v", got, want)
+	}
+}
+
 func TestEnhancedRunIdleWakesMailAndBusyRefuses(t *testing.T) {
 	t.Parallel()
 	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
