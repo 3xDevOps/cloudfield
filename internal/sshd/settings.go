@@ -85,7 +85,7 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 			}
 		}
 	}
-	if sweepErr := s.endLostAutoAllow(ctx); sweepErr != nil {
+	if sweepErr := s.endLostAutoAllow(ctx, protocol.MethodWorkspaceSettings); sweepErr != nil {
 		return nil, rpcError(fmt.Errorf("%s: steer_others is changed, but %w", protocol.MethodWorkspaceSettings, sweepErr))
 	}
 	ws, err := s.cfg.Store.GetWorkspace(ctx, id)

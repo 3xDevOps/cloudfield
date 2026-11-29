@@ -496,6 +496,55 @@ func TestTheEndOfAChoiceIsNotedOnceAfterAFailedPublish(t *testing.T) {
 	}
 }
 
+// endCrossing is a store that runs before, then after, at each end of a
+// choice.
+type endCrossing struct {
+	store.Store
+	before, after func()
+}
+
+func (c endCrossing) EndRunAutoAllow(ctx context.Context, run domain.RunID, choice store.AutoAllow, at time.Time) error {
+	if c.before != nil {
+		c.before()
+	}
+	err := c.Store.EndRunAutoAllow(ctx, run, choice, at)
+	if c.after != nil {
+		c.after()
+	}
+	return err
+}
+
+// A request that ends its chooser's choice waits for a person, even when a
+// new choice is made while the end is written, before or after it: the
+// next request is the one the new choice answers.
+func TestARequestThatEndsAChoiceWaitsForAPerson(t *testing.T) {
+	e := newLostEnv(t)
+	ctx := t.Context()
+	if _, err := e.db.SetMemberRole(ctx, e.bob.ID, domain.RoleViewer, e.root.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		when string
+		at   func(*endCrossing, func())
+	}{
+		{"before the end is written", func(c *endCrossing, f func()) { c.before = f }},
+		{"after the end is written", func(c *endCrossing, f func()) { c.after = f }},
+	} {
+		run := e.run(t, "").ID
+		e.choose(t, run, e.bob.ID)
+		crossing := endCrossing{Store: e.db}
+		c.at(&crossing, func() { e.choose(t, run, e.member.ID) })
+		e.sched.cfg.Store = crossing
+		if e.answered(run) {
+			t.Fatalf("Ada chose %s: the request that ended Bob's choice was answered", c.when)
+		}
+		e.sched.cfg.Store = e.db
+		if !e.answered(run) {
+			t.Fatalf("Ada chose %s: her choice does not answer the next request", c.when)
+		}
+	}
+}
+
 // unreadableRun is a store that cannot read one session.
 type unreadableRun struct {
 	store.Store

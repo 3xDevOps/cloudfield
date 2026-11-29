@@ -3,6 +3,7 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -10,7 +11,9 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -519,6 +522,200 @@ func TestAReadWhileTheChooserMayNotSteerEndsTheChoice(t *testing.T) {
 	e.chooseAgain(t, child, "the child")
 }
 
+// noNoteBus is a bus that cannot publish a timeline note that starts with
+// prefix.
+type noNoteBus struct {
+	events.Bus
+	prefix string
+}
+
+func (b noNoteBus) Publish(ctx context.Context, ev events.Event) (events.Event, error) {
+	if note, ok := ev.Payload.(events.TimelinePayload); ok && strings.HasPrefix(note.Message, b.prefix) {
+		return events.Event{}, errors.New("event log unavailable")
+	}
+	return b.Bus.Publish(ctx, ev)
+}
+
+// A read that cannot publish the note of the choice it ended still shows
+// the session asking and whose choice ended; only the note waits for a
+// later look.
+func TestAReadShowsAnEndedChoiceWhoseNoteFailed(t *testing.T) {
+	e := newSteerEnv(t)
+	run := e.session(t, e.ws.ID, "")
+	e.choose(t, run, e.bob.ID)
+	if err := e.db.SetRunProtected(t.Context(), run, true); err != nil {
+		t.Fatal(err)
+	}
+	bus := e.srv.cfg.Bus
+	e.srv.cfg.Bus = noNoteBus{Bus: bus, prefix: "Always allow was turned off: "}
+	e.ended(t, run, e.bob.ID, "read while the note cannot be published")
+	e.srv.cfg.Bus = bus
+	e.ended(t, run, e.bob.ID, "read once it can")
+}
+
+// A turn-on whose own note cannot be published still judges the sessions
+// it covers at once, and says it was turned on: Alice's setting ends on her
+// session that checks out lib, which she may not reach, and Bob's choice on
+// a parent on its child protected from him.
+func TestATurnOnWhoseNoteFailedStillJudgesWhatItCovers(t *testing.T) {
+	e := newSteerEnv(t)
+	ctx := t.Context()
+	ada, bob := e.member.ID, e.bob.ID
+	_, alice := addMember(t, e.testEnv, "Alice", domain.RoleCollaborator, false)
+	if err := e.db.GrantWorkspace(ctx, e.ws.ID, alice.ID, ada); err != nil {
+		t.Fatal(err)
+	}
+	withLib := &domain.Run{WorkspaceID: e.ws.ID, MemberID: alice.ID, HomeMemberID: alice.ID, Task: "t", Harness: "codex",
+		Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning,
+		Extras: []domain.RunRepo{{WorkspaceID: e.lib.ID, Name: "lib", Path: "/repos/lib", BaseBranch: "main"}}}
+	if err := e.db.CreateRun(ctx, withLib); err != nil {
+		t.Fatal(err)
+	}
+	parent := e.session(t, e.ws.ID, "")
+	child := e.session(t, e.ws.ID, parent)
+	if err := e.db.SetRunProtected(ctx, child, true); err != nil {
+		t.Fatal(err)
+	}
+	e.srv.cfg.Bus = noNoteBus{Bus: e.srv.cfg.Bus, prefix: "turned Always allow on"}
+	for _, c := range []struct {
+		who    domain.MemberID
+		method string
+		params any
+		run    domain.RunID
+	}{
+		{alice.ID, protocol.MethodPermissionPromptsSet, protocol.PermissionPromptsSetParams{
+			State: protocol.PermissionPromptsAllow, Was: protocol.PermissionPromptsAsk, Client: protocol.ClientDashboard}, withLib.ID},
+		{bob, protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{RunID: string(parent), State: protocol.AutoAllowOn, Was: protocol.AutoAllowInherit}, child},
+	} {
+		if _, perr := callJSON(t, e.testEnv, c.who, c.method, c.params); perr == nil || !strings.Contains(perr.Message, "turned Always allow on for") ||
+			!strings.Contains(perr.Message, "but record the Always allow change on the timeline") {
+			t.Fatalf("%s with its note failing = %v", c.method, perr)
+		}
+		if a := autoAllowOf(t, e.testEnv, c.run); a.On || a.Source != domain.AutoAllowSourceSteerLost || a.SetBy != c.who {
+			t.Fatalf("%s: a session its chooser may not steer, before any read: %+v", c.method, a)
+		}
+	}
+}
+
+// A choice `aether-server member role` ended, with no server to note it,
+// is on the timeline before the turn-on that replaces it, though no read or
+// request came between.
+func TestATurnOnNotesTheEndItReplaces(t *testing.T) {
+	e := newSteerEnv(t)
+	ctx := t.Context()
+	run := e.session(t, e.ws.ID, "")
+	e.choose(t, run, e.bob.ID)
+	for _, r := range []domain.Role{domain.RoleViewer, domain.RoleCollaborator} {
+		if _, err := e.db.SetMemberRole(ctx, e.bob.ID, r, e.member.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := scheduler.EndLostAutoAllow(ctx, e.db, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sub, err := e.bus.Subscribe(ctx, events.SubscribeOptions{Filter: events.Filter{Run: run, Types: []events.Type{events.TypeTimeline}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close() //nolint:errcheck // test cleanup
+	e.chooseAgain(t, run, "after Bob's role went and came back through aether-server")
+	for _, want := range []string{"Always allow was turned off: Bob may no longer steer this session", "turned Always allow on"} {
+		select {
+		case ev := <-sub.Events():
+			if note, ok := ev.Payload.(events.TimelinePayload); !ok || !strings.HasPrefix(note.Message, want) {
+				t.Fatalf("timeline entry = %+v, want %q", ev.Payload, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no timeline entry %q", want)
+		}
+	}
+}
+
+// A new workspace owner waits, as a revocation does, for what a session of
+// the workspace admitted before it, such as an automatic answer being
+// decided, so none is recorded after the sweep that follows the change.
+func TestAWorkspaceOwnerChangeWaitsForWhatASessionAdmitted(t *testing.T) {
+	ctl := control.New(control.Config{})
+	e := newScopedTestEnv(t, func(cfg *Config) { cfg.Control = ctl })
+	ctx := t.Context()
+	_, cy := addMember(t, e, "Cy", domain.RoleAdmin, false)
+	cyws := &domain.Workspace{Name: "cy", BaseBranch: "main", OwnerID: cy.ID}
+	if err := e.db.CreateWorkspace(ctx, cyws); err != nil {
+		t.Fatal(err)
+	}
+	run := &domain.Run{WorkspaceID: cyws.ID, MemberID: e.member.ID, Task: "t", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+	if err := e.db.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	admitted, release := make(chan struct{}), make(chan struct{})
+	go func() {
+		_ = ctl.AdmitSnapshot(string(run.ID), func(control.Snapshot, bool) error {
+			close(admitted)
+			<-release
+			return nil
+		})
+	}()
+	<-admitted
+	done := make(chan *protocol.Error, 1)
+	go func() {
+		_, perr := callJSON(t, e, e.member.ID, protocol.MethodWorkspaceOwnerSet, protocol.WorkspaceOwnerSetParams{
+			WorkspaceID: string(cyws.ID), MemberID: string(e.member.ID)})
+		done <- perr
+	}()
+	select {
+	case perr := <-done:
+		close(release)
+		t.Fatalf("workspace.owner.set returned (%v) while the session's admission was held", perr)
+	case <-time.After(2 * time.Second):
+	}
+	close(release)
+	if perr := <-done; perr != nil {
+		t.Fatal(perr)
+	}
+	if ws, err := e.db.GetWorkspace(ctx, cyws.ID); err != nil || ws.OwnerID != e.member.ID {
+		t.Fatalf("owner = %q, %v", ws.OwnerID, err)
+	}
+}
+
+// unreadableRun is a store that cannot read one session.
+type unreadableRun struct {
+	store.Store
+	run domain.RunID
+}
+
+func (u unreadableRun) GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error) {
+	if id == u.run {
+		return nil, errors.New("disk I/O error at page 7")
+	}
+	return u.Store.GetRun(ctx, id)
+}
+
+// The sweep after a change runs over every workspace. When it fails on a
+// session in one the caller may not see, the caller is told their change
+// was made and the sweep failed, with neither that session nor the store's
+// words.
+func TestASweepErrorNamesNothingTheCallerMayNotSee(t *testing.T) {
+	e := newSteerEnv(t)
+	ctx := t.Context()
+	_, cy := addMember(t, e.testEnv, "Cy", domain.RoleAdmin, false)
+	cyws := &domain.Workspace{Name: "cy", BaseBranch: "main", OwnerID: cy.ID}
+	if err := e.db.CreateWorkspace(ctx, cyws); err != nil {
+		t.Fatal(err)
+	}
+	run := e.session(t, e.ws.ID, "")
+	e.choose(t, run, e.bob.ID)
+	e.srv.cfg.Store = unreadableRun{Store: e.srv.cfg.Store, run: run}
+	_, perr := callJSON(t, e.testEnv, cy.ID, protocol.MethodWorkspaceSettings, protocol.WorkspaceSettingsParams{
+		WorkspaceID: string(cyws.ID), SteerOthers: domain.SteerOthersAdminsOnly})
+	if perr == nil || !strings.Contains(perr.Message, "steer_others is changed, but") || !strings.Contains(perr.Message, "server log") ||
+		strings.Contains(perr.Message, string(run)) || strings.Contains(perr.Message, "page 7") {
+		t.Fatalf("workspace.settings with the sweep failing on a session Cy may not see = %v", perr)
+	}
+	if ws, err := e.db.GetWorkspace(ctx, cyws.ID); err != nil || ws.SteerOthers != domain.SteerOthersAdminsOnly {
+		t.Fatalf("steer_others = %q, %v", ws.SteerOthers, err)
+	}
+}
+
 // Every change through the server that takes the right to steer a session
 // from the member whose choice covers it ends that choice before the call
 // returns. Then the right comes back through the server too, with no read
@@ -972,31 +1169,70 @@ func TestATurnOnEndsItAtOnceWhereItsChooserMayNotSteer(t *testing.T) {
 	ended(child, bob, "a child protected from Bob when he turned its parent on, then unprotected")
 }
 
-// An answer with always for all my sessions on the card of a session whose
-// choice ended turns that session on too: its owner chose there, and may
-// answer it.
-func TestAnAlwaysMemberAnswerTurnsOnTheSessionWhoseChoiceEnded(t *testing.T) {
+// An answer with always for all my sessions on the card of a session that
+// the setting does not then decide for turns that session on too: its owner
+// chose there, and may answer it. Here its own choice ended, or another
+// person turned its parent off or on.
+func TestAnAlwaysMemberAnswerTurnsOnTheSessionItWasGivenOn(t *testing.T) {
 	e, run := newACPEnv(t)
 	e.runs.acpStream = scheduler.ACPStream{Items: make(chan acphost.Item)}
-	pendingPermission(e, run.ID)
 	ctx := t.Context()
+	ada := e.member.ID
 	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
-	if err := e.db.SetRunAutoAllow(ctx, store.AutoAllowRow{RunID: run.ID, On: true, SetBy: bob.ID, SetAt: time.Now(),
-		Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}); err != nil {
-		t.Fatal(err)
+	set := func(run domain.RunID, on bool, by domain.MemberID) {
+		t.Helper()
+		if err := e.db.SetRunAutoAllow(ctx, store.AutoAllowRow{RunID: run, On: on, SetBy: by, SetAt: time.Now(),
+			Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}); err != nil {
+			t.Fatal(err)
+		}
 	}
+	child := func(parent domain.RunID) domain.RunID {
+		t.Helper()
+		c, _, err := e.db.ReserveChild(ctx, &domain.ChildReservation{ParentRunID: parent, RootRunID: parent, TreeKey: string(parent),
+			WorkspaceID: e.ws.ID, OwnerID: ada, AccountID: ada, Harness: "codex", Mode: domain.LaunchACP,
+			Purpose: "help", Task: "help", IdempotencyKey: string(parent), RequestHash: "h"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := &domain.Run{ID: c.RunID, WorkspaceID: e.ws.ID, MemberID: ada, Task: "t", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+		if err := e.db.CreateRunWithID(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		return r.ID
+	}
+	answer := func(run domain.RunID, when string) {
+		t.Helper()
+		pendingPermission(e, run)
+		always, err := json.Marshal(protocol.RunInputRespondParams{RunID: string(run), RequestID: "r1", OptionID: "allow",
+			Always: protocol.AlwaysMember, Client: protocol.ClientDashboard})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, perr := e.srv.Local(ada).Call(ctx, protocol.MethodRunInputRespond, always); perr != nil {
+			t.Fatalf("%s: %v", when, perr)
+		}
+		if a := autoAllowOf(t, e, run); !a.On || a.From != domain.AutoAllowSession || a.SetBy != ada {
+			t.Fatalf("%s, after its owner answered with always for all their sessions on its card: %+v", when, a)
+		}
+	}
+
+	set(run.ID, true, bob.ID)
 	if err := e.db.EndRunAutoAllow(ctx, run.ID, autoAllowOf(t, e, run.ID), time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	always, err := json.Marshal(protocol.RunInputRespondParams{RunID: string(run.ID), RequestID: "r1", OptionID: "allow",
-		Always: protocol.AlwaysMember, Client: protocol.ClientDashboard})
-	if err != nil {
+	answer(run.ID, "a session whose choice ended")
+
+	off := &domain.Run{WorkspaceID: e.ws.ID, MemberID: ada, Task: "t", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+	if err := e.db.CreateRun(ctx, off); err != nil {
 		t.Fatal(err)
 	}
-	if _, perr := e.srv.Local(e.member.ID).Call(ctx, protocol.MethodRunInputRespond, always); perr != nil {
-		t.Fatal(perr)
+	set(off.ID, false, bob.ID)
+	answer(child(off.ID), "a subsession of a session Bob turned off")
+
+	bobs := &domain.Run{WorkspaceID: e.ws.ID, MemberID: ada, Task: "t", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+	if err := e.db.CreateRun(ctx, bobs); err != nil {
+		t.Fatal(err)
 	}
-	if a := autoAllowOf(t, e, run.ID); !a.On || a.From != domain.AutoAllowMember || a.SetBy != e.member.ID {
-		t.Fatalf("after the owner answered with always for all their sessions on its card: %+v", a)
-	}
+	set(bobs.ID, true, bob.ID)
+	answer(child(bobs.ID), "a subsession of a session Bob turned on")
 }

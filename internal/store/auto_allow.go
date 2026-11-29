@@ -40,11 +40,13 @@ type AutoAllowStore interface {
 	// SetRunAutoAllow stores row for its session and removes the rows of
 	// the sessions under it, which then follow it, except a steer-lost
 	// off: that session asks until it is turned on itself. An on row for a session
-	// that has ended is ErrConflict. A launch's row never replaces a choice
-	// someone made for the new session before it was written.
+	// that has ended is ErrConflict, and so is an off for a session whose
+	// own row is a steer-lost off, which only an on replaces. A launch's
+	// row never replaces a choice someone made for the new session before
+	// it was written.
 	SetRunAutoAllow(ctx context.Context, row AutoAllowRow) error
 	// ClearRunAutoAllow removes the session's own row; ErrNotFound when it
-	// has none.
+	// has none, ErrConflict when it is a steer-lost off.
 	ClearRunAutoAllow(ctx context.Context, run domain.RunID) error
 	// RunAutoAllow resolves run: the nearest row from it up its attached
 	// parents, else the setting of the member who launched and owns every
@@ -84,9 +86,11 @@ type AutoAllowStore interface {
 
 // autoAllowOffAtHandoff runs with every transfer of a session: the new
 // owner did not choose it, and their own setting covers only sessions they
-// launched.
+// launched. A steer-lost off stays: it names whose choice ended, and only a
+// turn-on of the session replaces it.
 const autoAllowOffAtHandoff = `INSERT INTO run_auto_allow (run_id, state, set_by, set_at, source, client) VALUES (?, 'off', '', ?, 'handoff', '')
-	ON CONFLICT (run_id) DO UPDATE SET state = 'off', set_by = '', set_at = excluded.set_at, source = 'handoff', client = ''`
+	ON CONFLICT (run_id) DO UPDATE SET state = 'off', set_by = '', set_at = excluded.set_at, source = 'handoff', client = ''
+	WHERE run_auto_allow.source <> 'steer-lost'`
 
 // autoAllowOffDetached runs before a transfer detaches the subsessions that
 // stay with the old owner: they followed the session, so they keep asking
@@ -94,7 +98,8 @@ const autoAllowOffAtHandoff = `INSERT INTO run_auto_allow (run_id, state, set_by
 const autoAllowOffDetached = `INSERT INTO run_auto_allow (run_id, state, set_by, set_at, source, client)
 	SELECT c.run_id, 'off', '', ?3, 'handoff', '' FROM run_children c JOIN visible_runs r ON r.id = c.run_id
 	WHERE c.parent_run_id = ?1 AND c.detached = 0 AND c.owner_member_id <> ?2
-	ON CONFLICT (run_id) DO UPDATE SET state = 'off', set_by = '', set_at = excluded.set_at, source = 'handoff', client = ''`
+	ON CONFLICT (run_id) DO UPDATE SET state = 'off', set_by = '', set_at = excluded.set_at, source = 'handoff', client = ''
+	WHERE run_auto_allow.source <> 'steer-lost'`
 
 // endAutoAllow runs with every write of a session's status: a person's
 // choice to stop asking lasts until the session ends, and one to keep
@@ -135,7 +140,7 @@ func (d *DB) SetRunAutoAllow(ctx context.Context, row AutoAllowRow) error {
 			SELECT 1 FROM visible_runs WHERE id = ?1 AND status IN (`+terminalStatuses+`))
 		 ON CONFLICT (run_id) DO UPDATE SET state = excluded.state, set_by = excluded.set_by,
 			set_at = excluded.set_at, source = excluded.source, client = excluded.client
-			WHERE excluded.source <> 'launch'`,
+			WHERE excluded.source <> 'launch' AND (excluded.state = 'on' OR run_auto_allow.source <> 'steer-lost')`,
 		row.RunID, state, row.SetBy, at, row.Source, row.Client)
 	if err != nil {
 		return fmt.Errorf("store: set session auto allow: %w", mapConstraint(err, ErrNotFound))
@@ -145,6 +150,9 @@ func (d *DB) SetRunAutoAllow(ctx context.Context, row AutoAllowRow) error {
 	} else if n == 0 {
 		if row.Source == domain.AutoAllowSourceLaunch {
 			return tx.Commit()
+		}
+		if !row.On {
+			return fmt.Errorf("%w: store: set session auto allow: session %s asks because its chooser may no longer steer it; only a turn-on replaces that", ErrConflict, row.RunID)
 		}
 		return fmt.Errorf("%w: store: set session auto allow: session %s has ended", ErrConflict, row.RunID)
 	}
@@ -158,9 +166,19 @@ func (d *DB) SetRunAutoAllow(ctx context.Context, row AutoAllowRow) error {
 }
 
 func (d *DB) ClearRunAutoAllow(ctx context.Context, run domain.RunID) error {
-	err := notFoundOnZeroRows(d.db.ExecContext(ctx, `DELETE FROM run_auto_allow WHERE run_id = ?`, run))
-	if err != nil && !errors.Is(err, ErrNotFound) {
-		err = fmt.Errorf("store: clear session auto allow: %w", err)
+	err := notFoundOnZeroRows(d.db.ExecContext(ctx, `DELETE FROM run_auto_allow WHERE run_id = ? AND source <> 'steer-lost'`, run))
+	if !errors.Is(err, ErrNotFound) {
+		if err != nil {
+			err = fmt.Errorf("store: clear session auto allow: %w", err)
+		}
+		return err
+	}
+	var lost bool
+	if qerr := d.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM run_auto_allow WHERE run_id = ? AND source = 'steer-lost')`, run).Scan(&lost); qerr != nil {
+		return fmt.Errorf("store: clear session auto allow: %w", qerr)
+	}
+	if lost {
+		return fmt.Errorf("%w: store: clear session auto allow: session %s asks because its chooser may no longer steer it; only a turn-on replaces that", ErrConflict, run)
 	}
 	return err
 }
