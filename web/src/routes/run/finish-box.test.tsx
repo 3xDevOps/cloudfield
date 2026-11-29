@@ -391,6 +391,15 @@ describe('FinishBox', () => {
       await waitFor(() => expect(api.localPull).toHaveBeenCalledWith('run_1'))
     })
 
+    it('offers no Pull branch when only another repository’s pull request is open and the branch has no commit', async () => {
+      checks({ warnings: [openPR] })
+      seed({ status: 'interrupted', state: '', review: undefined, last_commit: 'abc123', base_commit: 'abc123', finished_at: '2026-08-14T10:20:00Z' })
+      useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: [], local: ['pull'] } })
+      render(<Box />)
+      expect(await screen.findByRole('link', { name: 'acme/shop#412' })).toBeDefined()
+      expect(screen.queryByRole('button', { name: 'Pull branch' })).toBeNull()
+    })
+
     it('restores an archived session from its own page', async () => {
       seed({ ...ended, status: 'merged', review: undefined, archived_at: '2026-08-14T10:30:00Z' })
       render(<Box />)

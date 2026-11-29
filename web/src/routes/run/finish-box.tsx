@@ -260,6 +260,8 @@ function Ended({ run, archive, restore, pull, stale, className }: { run: RunReco
   const holds = completed && check ? { ...check, warnings: check.warnings.filter((w) => archiveHolding.has(w.kind)) } : undefined
   const held = holds !== undefined && !holds.error && holds.warnings.some((w) => !w.subsession)
   const work = failed && check && !check.error ? { ...check, warnings: check.warnings.filter((w) => !w.subsession && (w.kind === 'pull_request' || w.kind === 'unmerged_work')) } : undefined
+  // A pull request warning names no repository, so the session's own branch must have moved too: one of another repository alone leaves nothing here to pull.
+  const ownWork = Boolean(work?.warnings.some((w) => w.kind === 'unmerged_work' || (w.kind === 'pull_request' && run.last_commit && run.last_commit !== run.base_commit)))
   const what = run.archived_at ? 'Archived' : failed ? (run.status === 'failed' ? 'Failed' : 'Interrupted') : finishedReason(run)
   const open = (id: string) => navigate('run', { runId: id })
   const shelve = async (command: Command) => {
@@ -282,7 +284,7 @@ function Ended({ run, archive, restore, pull, stale, className }: { run: RunReco
           </p>
           {stale && <span className="text-ui-sm text-muted">Reconnect to act</span>}
           <div className="flex items-center gap-2 empty:hidden">
-            {pull && work && work.warnings.length > 0 && <Button size="sm" variant="secondary" disabled={pull.disabled} hint="Fetches the session branch into the linked repository, to continue from it." onClick={() => void perform(pull)}>Pull branch</Button>}
+            {pull && ownWork && <Button size="sm" variant="secondary" disabled={pull.disabled} hint="Fetches the session branch into the linked repository, to continue from it." onClick={() => void perform(pull)}>Pull branch</Button>}
             {restore && <Button size="sm" variant="secondary" disabled={restore.disabled} onClick={() => void perform(restore)}>Restore</Button>}
             {archive && !held && (
               <Button size="sm" variant="secondary" disabled={archive.disabled || (completed && !holds)} hint="Hides it from the sidebar and lists. Restore brings it back." onClick={() => void shelve(archive)}>
