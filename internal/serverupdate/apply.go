@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -155,6 +156,9 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 	if err != nil {
 		return nil, s.failOrRetry(ctx, pending, scheduled, err)
 	}
+	s.mu.Lock()
+	s.unbook = rec.unbook
+	s.mu.Unlock()
 	slog.Info("serverupdate: binaries replaced", "version", pending.Version, "paths", rec.Binaries)
 	if _, err := s.cfg.Host.LinkUnit(); err != nil {
 		slog.Warn("serverupdate: link the unit's second name", "error", err)
@@ -252,8 +256,15 @@ func ensureSettled(dir string) error {
 // the swap record the next start reads. Before the first rename the record
 // says swapping, so a start after a crash mid-swap puts the previous
 // binaries back. When the release migrates the database the record names
-// the snapshot the restart takes. A failure restores whatever it replaced.
-func swap(ctx context.Context, p Plan, tag string, m selfupdate.Manifest) (*swapRecord, error) {
+// the snapshot the restart takes, whose room is booked before anything is
+// replaced. A failure restores whatever it replaced.
+func swap(ctx context.Context, p Plan, tag string, m selfupdate.Manifest) (_ *swapRecord, err error) {
+	unbook := func() {}
+	defer func() {
+		if err != nil {
+			unbook()
+		}
+	}()
 	rec := &swapRecord{
 		Phase:       recordSwapping,
 		FromVersion: version.Version,
@@ -276,6 +287,12 @@ func swap(ctx context.Context, p Plan, tag string, m selfupdate.Manifest) (*swap
 		if err = os.Remove(snap); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("remove the last database snapshot: %w", err)
 		}
+		if p.Ledger != nil {
+			if unbook, err = bookSnapshot(p, tag, snap); err != nil {
+				unbook = func() {}
+				return nil, err
+			}
+		}
 		rec.Database, rec.Snapshot, rec.SchemaBefore = p.Database, snap, schema
 	}
 	if err = keepPrevious(rec.Binaries); err != nil {
@@ -294,7 +311,30 @@ func swap(ctx context.Context, p Plan, tag string, m selfupdate.Manifest) (*swap
 	if err := linkBinaries(rec.Binaries); err != nil {
 		slog.Warn("serverupdate: give the binaries their second names", "error", err)
 	}
+	rec.unbook = unbook
 	return rec, nil
+}
+
+// bookSnapshot books the copy of the database a migrating release rolls
+// back to, at most the database file with its write-ahead log, while the
+// server still runs: a copy that does not fit is never started.
+func bookSnapshot(p Plan, tag, snap string) (func(), error) {
+	var size uint64
+	for _, file := range []string{p.Database, p.Database + "-wal"} {
+		if info, err := os.Stat(file); err == nil {
+			size += uint64(info.Size())
+		}
+	}
+	release, err := p.Ledger.Book(disk.Optional, size, "the database copy an update rolls back to")
+	var short *disk.Shortage
+	switch {
+	case errors.As(err, &short):
+		return nil, fmt.Errorf("%s migrates the database, and its copy for a rollback (%s) does not fit: %w. Nothing was replaced or stopped. Free %d bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>) or with Free retained sandboxes in the dashboard, then update again",
+			tag, snap, err, short.Short())
+	case err != nil:
+		return nil, fmt.Errorf("%s migrates the database, and the room for its copy (%s) could not be checked: %w", tag, snap, err)
+	}
+	return release, nil
 }
 
 // linkBinaries is selfupdate.LinkAll, a variable so a test can make it
@@ -402,6 +442,10 @@ func (s *Service) release() {
 	if s.unlock != nil {
 		s.unlock()
 		s.unlock = nil
+	}
+	if s.unbook != nil {
+		s.unbook()
+		s.unbook = nil
 	}
 }
 

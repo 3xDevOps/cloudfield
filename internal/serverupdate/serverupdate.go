@@ -32,6 +32,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -96,6 +97,9 @@ type Config struct {
 	// Database is the store's file, snapshotted before a release that
 	// migrates it. Empty skips the snapshot.
 	Database string
+	// Ledger is the data filesystem's, in which the snapshot is booked
+	// before a binary is replaced. Nil books nothing.
+	Ledger *disk.Ledger
 	// Releases, when set, is a fixed signed release feed whose Latest is
 	// the newest release, in place of the channel pointers. Nil follows
 	// the release channel in Store through the signed pointers of the
@@ -149,6 +153,9 @@ type Service struct {
 	committed bool
 	// unlock frees the update lock taken with applying.
 	unlock func()
+	// unbook gives back the room booked for the database snapshot of the
+	// update being applied.
+	unbook func()
 	// phase and target are the update in progress in this process.
 	phase  string
 	target string

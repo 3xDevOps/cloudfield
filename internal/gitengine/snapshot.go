@@ -244,8 +244,14 @@ func (e *Engine) checkSnapshotBounds(ctx context.Context, checkout, index, tree 
 // subtree it descends into, so even a bomb of empty folders that holds no blob
 // still drives the listing past the bound.
 func (e *Engine) checkTreeBounds(ctx context.Context, store, tree string, limit uint64, limitErr error) error {
+	_, err := e.treeBytes(ctx, store, tree, limit, limitErr)
+	return err
+}
+
+// treeBytes is the sum checkTreeBounds takes of tree, or of a commit's.
+func (e *Engine) treeBytes(ctx context.Context, store, tree string, limit uint64, limitErr error) (uint64, error) {
 	if !validObjectID(tree) {
-		return ErrInvalidObjectID
+		return 0, ErrInvalidObjectID
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -258,12 +264,12 @@ func (e *Engine) checkTreeBounds(ctx context.Context, store, tree string, limit 
 	cmd.Stderr = &stderr
 	runErr := cmd.Run()
 	if w.err != nil {
-		return w.err
+		return 0, w.err
 	}
 	if runErr != nil {
-		return fmt.Errorf("gitengine: list snapshot input: %w: %s", runErr, strings.TrimSpace(stderr.String()))
+		return 0, fmt.Errorf("gitengine: list snapshot input: %w: %s", runErr, strings.TrimSpace(stderr.String()))
 	}
-	return nil
+	return w.total, nil
 }
 
 // treeBoundWriter parses a streamed NUL-delimited ls-tree listing and cancels

@@ -6,6 +6,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/assistant"
 	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/evidence"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
@@ -35,6 +36,8 @@ type Deps struct {
 	Bus     events.Bus
 	Events  events.EventLog
 	Runs    *scheduler.Scheduler
+	// Ledger is the data filesystem's ledger.
+	Ledger  *disk.Ledger
 	Runtime runtime.Runtime
 	Git     *gitengine.Engine
 	PTY     *ptyhost.Host

@@ -69,6 +69,10 @@ The old names keep working, with no end date.
   of the filesystem, at least 5 GiB, at most 20 GiB; `min-free-disk` overrides
   it) plus 1 GiB per starting session free
   ([environments.md](environments.md#resource-limits-and-launch-admission)).
+  A host for [VM sessions](#hosts-for-vm-sessions) needs 10 GiB of free disk
+  or more: it also keeps free the room to save its sessions' memory, the
+  host's RAM, at most a tenth of the filesystem and at least 4 GiB
+  ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)).
   `cloudfield-server install` warns below this.
 - Optional: Sysbox, so agents can run Docker inside their sessions. Setup offers
   it on Ubuntu and Debian
@@ -102,7 +106,11 @@ blocks with the disk they are made from, and take new space only for what
 the session wrote. ext4 works, but each of them takes longer and copies in
 full: the first two need free disk for up to all the data of the disk the
 session started from plus twice what the session wrote, the third for all
-the data of the cache disk. VM disks, checkouts and the image store must
+the data of the cache disk. On either filesystem the server books that full
+size before the copy and skips or refuses a copy it has no room for
+([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)),
+so on a filesystem that shares blocks it can refuse one that would have fit.
+VM disks, checkouts and the image store must
 share one filesystem, because they hard-link each other. To check a data
 directory:
 
@@ -591,7 +599,7 @@ after the key and value of `config set`.
 | `tailnet-auto-join` | off | Tailnet logins join as approved members instead of pending. |
 | `tailnet-require-key` | off | Tailnet connections must also present a registered SSH key. Cannot be combined with `web-port`. |
 | `run-cpus`, `run-memory`, `run-pids` | 8 CPUs (at most the host's), 8 GiB, 4096 | Ceilings per session and member environment, not reservations. |
-| `min-free-disk` | `0` (5% of the filesystem, 5 to 20 GiB) | Free-space reserve below which new sessions are refused and a VM session's home takes no new space, and which a stopped session VM's cache write-back must leave free with 4 GiB more. Negative turns all three checks off. |
+| `min-free-disk` | `0` (5% of the filesystem, 5 to 20 GiB) | Free-space reserve the server's own writes leave free and below which a VM session's home takes no new space. With `session-runtime vm`, new sessions are refused that far plus the save band above it, and the writes the server can skip need 4 GiB more ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)). Negative turns every one of these checks off. |
 | `checkout-ttl` | `72h` | How long a finished session's checkout is kept after the session ends. It also stays while the session's container is kept. Negative keeps it forever. |
 | `run-container-ttl` | `720h`; `168h` for a container that stays frozen in memory | How long a closed session's container or VM disks are kept so the session can be relaunched ([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session)). A relaunched session's clock restarts at its next close. |
 | `run-sleep-after` | `30m`; `5m` for session VMs | How long an idle Enhanced Claude Code session keeps its container running before Cloudfield stops it until its next use, and how long an idle session VM runs before Cloudfield saves it to disk ([Idle sleep](failure-handling.md#idle-sleep)). A value you set applies to both. `0` keeps every session awake. |
@@ -809,6 +817,22 @@ it, and restart the service. The old binaries stay as `aether-server.prev` and
 the new server does not finish starting, it restores both and records why.
 Sessions keep going; `cloudfield attach` and `cloudfield sync --live` reconnect.
 
+That copy takes the database's size again, until the new server has
+started. Both updates check it before they replace or stop anything, and
+refuse when it would leave the data filesystem less free than the server's
+optional writes must
+([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)):
+
+```
+v0.8.7-beta.13 migrates the database, and its copy for a rollback (/var/lib/aether/server-update/aether.db.pre-update) does not fit: Cloudfield data filesystem has <n> free bytes, <n> of them booked by writes under way; the database copy an update rolls back to needs <n> bytes above the <n> kept free (the <n> reserve, <n> for saving session VM memory, 4294967296 that keeps disk cleanup from starting): <n> bytes short. Nothing was replaced or stopped. Free <n> bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>) or with Free retained sandboxes in the dashboard, then update again
+```
+
+The disk cleanup that runs when space is low stops at that same line, so it
+never makes the room for the copy: on a host at that line, free the
+database's size yourself.
+The server's own update records the refusal as the reason it failed, and
+tries the release again only when you ask it to.
+
 `sudo cloudfield-server update` prints each step as it runs, with how long it
 took. The database copy appears only when the release changes the schema, and
 the wait at the end lasts until the new server has reconnected every open
@@ -865,21 +889,21 @@ that time rolls back, and `cloudfield server update --status` gives
 Once this release has saved such a VM, a downgrade to `v0.10.0-nightly.5`
 or earlier wakes it with its processes still frozen.
 
-A VM fits when the data disk keeps its reserve, 4 GiB and the memory of
-the saves still writing free after it, the rule the memory guard saves by
+A VM fits when its memory leaves the data disk its reserve after every
+write under way has taken what it booked, the rule the memory guard saves by
 ([Recover from memory pressure](failure-handling.md#recover-from-memory-pressure)).
 One that does not fit stays paused and holds its memory, as does one whose
 memory the server cannot read or whose data disk it cannot measure. The
 server log names one that does not fit twice:
 
 ```
-scheduler: memory guard: no room on disk to save a session VM run=<id> memory=<bytes> writing=<bytes> free=<bytes>
+scheduler: memory guard: skip a session VM run=<id> memory=<bytes> error="scheduler: no room on disk to save the VM's memory: Cloudfield data filesystem has <n> free bytes, <n> of them booked by writes under way; a memory save needs <n> bytes above the <n> kept free (the <n> reserve): <n> bytes short"
 scheduler: save a sleeping session's VM; it stays running run=<id> error="its memory is unknown or does not fit on the data disk; the memory guard saves it once it fits and the host is short of memory, and a wake resumes it"
 ```
 
 A VM whose memory is unknown gets the second line only. When the data disk
-cannot be measured, the first line is `scheduler: memory guard: measure the
-data filesystem error=<error>`, which does not name the session.
+cannot be measured, the first line's error ends `disk: measure Cloudfield
+data filesystem: <error>`.
 
 `sudo cloudfield-server status` counts it under `asleep in memory`
 ([failure-handling.md](failure-handling.md#what-the-server-did-for-want-of-memory-or-disk)).

@@ -29,6 +29,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -169,9 +170,13 @@ func push(t *testing.T, img v1.Image) (string, *countingRegistry, func()) {
 	return ref, reg, srv.Close
 }
 
+// unchecked is the ledger of a server started with a negative
+// --min-free-disk, which admits every write.
+var unchecked = disk.NewLedger(nil, -1, 0)
+
 func openStore(t *testing.T, docker DockerImages) *Store {
 	t.Helper()
-	s, err := Open(filepath.Join(t.TempDir(), "images"), "/nonexistent/vmlinux", docker, -1)
+	s, err := Open(filepath.Join(t.TempDir(), "images"), "/nonexistent/vmlinux", docker, unchecked)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -636,7 +641,7 @@ func TestStoreHelperDisk(t *testing.T) {
 func TestStoreKernel(t *testing.T) {
 	dir := t.TempDir()
 	kernel := filepath.Join(dir, "vmlinux")
-	s, err := Open(filepath.Join(dir, "images"), kernel, nil, -1)
+	s, err := Open(filepath.Join(dir, "images"), kernel, nil, unchecked)
 	if err != nil {
 		t.Fatal(err)
 	}

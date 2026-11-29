@@ -2,13 +2,13 @@ package scheduler
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"maps"
 	"math"
 	"sort"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -25,7 +25,7 @@ const (
 	reclaimSweepEvery = 5 * time.Minute
 )
 
-// reclaimRun is what the ladder below the floor reads of one session: its
+// reclaimRun is what the ladder below the reclaim line reads of one session: its
 // sandbox, and whether a pass may free that sandbox, its saved memory or
 // its checkout.
 type reclaimRun struct {
@@ -54,12 +54,12 @@ func (s *Scheduler) reclaimDisk(ctx context.Context, keep domain.MemberID) {
 }
 
 // reclaimDiskLocked starts once a measured filesystem is reclaimStartUsed
-// full or below its floor plus disk.ReclaimHeadroom. It first frees what nobody
+// full or below its reclaim line (disk.Lines). It first frees what nobody
 // loses, unused images, caches past their budget or age and scratch, until
-// every filesystem is down to reclaimTargetUsed. Below the floor's headroom
-// it then frees the checkout disks kept for the next launch, what sessions
-// and members would lose, and every cache, until that headroom is back. It stops as soon as it is. The caller holds
-// reclaimMu.
+// every filesystem is down to reclaimTargetUsed. Below the reclaim line it
+// then frees the checkout disks kept for the next launch, what sessions and
+// members would lose, and every cache, and stops as soon as the filesystem
+// is back at that line. The caller holds reclaimMu.
 //
 // A pass that reached the end of that ladder with the filesystem still short
 // is spent: a request that reads what it read returns at once, so refused
@@ -87,7 +87,7 @@ func (s *Scheduler) reclaimDiskLocked(ctx context.Context, keep domain.MemberID)
 			return
 		}
 	}
-	// A used share of 100 leaves only the floor plus disk.ReclaimHeadroom.
+	// A used share of 100 leaves only the reclaim line.
 	if _, low, ok := s.reclaimLevel(ctx, 100); !ok || !low {
 		return
 	}
@@ -135,6 +135,19 @@ func (s *Scheduler) reclaimDiskLocked(ctx context.Context, keep domain.MemberID)
 		pass.at = s.cfg.Now()
 		s.reclaimSpent = pass
 	}
+}
+
+// reclaimState is what a disk refusal says disk reclaim is doing about it.
+func (s *Scheduler) reclaimState() string {
+	if !s.reclaimMu.TryLock() {
+		return "disk cleanup is running now"
+	}
+	defer s.reclaimMu.Unlock()
+	if at := s.reclaimSpent.at; !at.IsZero() && s.cfg.Now().Sub(at) < reclaimSweepEvery {
+		return fmt.Sprintf("disk cleanup found nothing more to free at %s, and runs again when a session closes, sleeps, wakes or is deleted, or %s after that",
+			at.UTC().Format(time.RFC3339), reclaimSweepEvery)
+	}
+	return fmt.Sprintf("disk cleanup runs again within %s", s.cfg.PollInterval)
 }
 
 // reclaimSessions frees, in order, closed sessions' containers, sleeping
@@ -230,12 +243,12 @@ func (s *Scheduler) reclaimReplacedTerminals(ctx context.Context, recovered func
 }
 
 // reclaimLevel reports the lowest free bytes among the filesystems more than
-// used percent full or below their floor plus disk.ReclaimHeadroom, or among all
-// when none is. ok is false when a measurement failed.
+// used percent full or below their reclaim line, or among all when none is.
+// ok is false when a measurement failed.
 func (s *Scheduler) reclaimLevel(ctx context.Context, used uint64) (free uint64, short, ok bool) {
 	probeCtx, cancel := context.WithTimeout(ctx, capacityProbeTimeout)
 	defer cancel()
-	filesystems, _, err := s.measureCapacity(probeCtx)
+	filesystems, err := s.measureCapacity(probeCtx)
 	if err != nil {
 		slog.Warn("scheduler: disk reclaim: measure filesystems", "error", err)
 		return 0, false, false
@@ -247,7 +260,7 @@ func (s *Scheduler) reclaimLevel(ctx context.Context, used uint64) (free uint64,
 		target := fs.TotalBytes / 100 * (100 - used)
 		// A floor the filesystem cannot hold is never met, so evicting
 		// toward it would only destroy reopenable runs and unsaved state.
-		if floor := disk.Reserve(fs.TotalBytes, s.cfg.MinFreeBytes) + disk.ReclaimHeadroom; floor < fs.TotalBytes {
+		if floor := s.cfg.Ledger.Lines(fs.Name, fs.TotalBytes).Reclaim; floor < fs.TotalBytes {
 			target = max(target, floor)
 		}
 		if fs.FreeBytes < target {

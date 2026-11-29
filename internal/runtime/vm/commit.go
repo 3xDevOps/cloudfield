@@ -22,7 +22,7 @@ const (
 // commit saves a copy of the VM's root disk as a new base disk tagged ref. A
 // running VM's root filesystem is frozen only while the disk is copied, so
 // the copy is whole and every process keeps running; the base is built from
-// the copy afterwards.
+// the copy afterwards. Both are booked first, and refused without room.
 func (e *engine) commit(ctx context.Context, key, ref string, labels map[string]string) error {
 	unlock := e.lock(key)
 	defer unlock()
@@ -34,6 +34,11 @@ func (e *engine) commit(ctx context.Context, key, ref string, labels map[string]
 	if err != nil {
 		return err
 	}
+	release, err := e.cfg.Images.BookSave(rec.Root, rec.Base)
+	if err != nil {
+		return fmt.Errorf("vm runtime: save VM %s: %w", key, err)
+	}
+	defer release()
 	disk := vmimage.Disk{Path: e.path(key, rootCopy), Format: rec.Root.Format}
 	defer func() { _ = os.Remove(disk.Path) }()
 	if up {

@@ -8013,7 +8013,9 @@ Categories:
     free plus the least a launch needs), or the server's memory stall at
     its limit.
   - **Memory** and each **Disk** show free against total as a meter marked
-    at the launch line. **Memory stall** shows the server's figure over 60
+    at the launch line. A disk's line counts what the server's writes under
+    way have yet to take of it (`booked_bytes`), and the row says how much of what
+    is kept free is for saving session VM memory (`save_band_bytes`). **Memory stall** shows the server's figure over 60
     seconds against the limit that refuses launches and the host's over 10
     seconds against the limit that saves session VMs, or `Not measured`
     with the reason. Each carries a `Launch fits` or `Launch refused` badge;

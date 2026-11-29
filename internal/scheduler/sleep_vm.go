@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
@@ -67,7 +68,33 @@ func (s *Scheduler) saver(cid runtime.ID) (runtime.SaveRuntime, bool) {
 	if !ok || cid == "" || !saver.Saves(cid) {
 		return nil, false
 	}
-	return saver, true
+	return bookedSaver{SaveRuntime: saver, s: s}, true
+}
+
+// bookedSaver books the memory a VM holds in the disk ledger while its save
+// writes it. A save the data filesystem has no room for above its reserve
+// fails before it starts, and the VM runs on.
+type bookedSaver struct {
+	runtime.SaveRuntime
+	s *Scheduler
+}
+
+func (b bookedSaver) Save(ctx context.Context, cid runtime.ID) error {
+	release, err := b.s.bookSave(b.s.vmMemoryUse(ctx)[cid])
+	if err != nil {
+		return err
+	}
+	defer release()
+	return b.SaveRuntime.Save(ctx, cid)
+}
+
+// bookSave books memory bytes of a VM's memory, which a save writes to the
+// data filesystem, until release.
+func (s *Scheduler) bookSave(memory uint64) (release func(), err error) {
+	if release, err = s.cfg.Ledger.Book(disk.Save, memory, "a memory save"); err != nil {
+		return nil, fmt.Errorf("scheduler: no room on disk to save the VM's memory: %w", err)
+	}
+	return release, nil
 }
 
 func (s *Scheduler) entrySaver(entry *supervised) (runtime.SaveRuntime, bool) {
@@ -90,6 +117,19 @@ func (s *Scheduler) saveLive(ctx context.Context, entry *supervised, saver runti
 	if s.agentWorking(entry) {
 		return errors.Join(errStayAwake, s.unmarkAsleep(entry))
 	}
+	// Asked before the session is detached: a save without room would
+	// detach it, fail and reattach it at every sweep.
+	s.mu.Lock()
+	cid := entry.containerID
+	s.mu.Unlock()
+	release, err := s.bookSave(s.vmMemoryUse(ctx)[cid])
+	if err != nil {
+		s.mu.Lock()
+		entry.saveFailedAt = time.Now().UTC()
+		s.mu.Unlock()
+		return errors.Join(err, s.unmarkAsleep(entry))
+	}
+	release()
 	return s.saveMarked(ctx, entry, saver, false)
 }
 

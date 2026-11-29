@@ -18,7 +18,7 @@ function full(over: Partial<ServerCapacity> = {}): ServerCapacity {
     server_stall_limit: 10,
     host_stall: 3,
     host_stall_limit: 20,
-    disks: [{ name: 'Cloudfield data filesystem', total_bytes: 500 * gib, free_bytes: 200 * gib, reserve_bytes: 25 * gib }],
+    disks: [{ name: 'Cloudfield data filesystem', total_bytes: 500 * gib, free_bytes: 200 * gib, reserve_bytes: 25 * gib, save_band_bytes: 0, booked_bytes: 0 }],
     start_disk_bytes: 4 * gib,
     vms: { awake: 3, frozen: 1, paused: 2, saved: 5, stopped: 1, closed: 2 },
     last_launch_refusal: { at: '2026-11-27T10:00:00Z', op: 'launch', cause: 'memory', text: refusalText, run_id: 'run_1' },
@@ -97,6 +97,20 @@ describe('Machines', () => {
     expect(screen.getByText('2 VMs of closed sessions still hold memory.')).toBeDefined()
     fireEvent.click(screen.getByRole('button', { name: 'All 7 counters' }))
     expect(screen.getByRole('rowheader', { name: 'refusal launch-retry memory' })).toBeDefined()
+  })
+
+  test('a disk says what is kept for memory saves and counts what writes under way have yet to take of it', async () => {
+    const disk = { name: 'Cloudfield data filesystem', total_bytes: 586 * gib, free_bytes: 52 * gib, reserve_bytes: 49 * gib, save_band_bytes: 29 * gib, booked_bytes: 3 * gib }
+    // The writes are on the data filesystem, so Docker's keeps its own line.
+    const docker = { name: 'Docker data-root', total_bytes: 100 * gib, free_bytes: 7 * gib, reserve_bytes: 5 * gib, save_band_bytes: 0, booked_bytes: 0 }
+    await show(full({ memory_available_bytes: 12 * gib, server_stall: 0, disks: [disk, docker], start_disk_bytes: gib }))
+    expect(screen.getByText('Cloudfield data filesystem is under the launch line.')).toBeDefined()
+    expect(screen.getByText('52.0 GiB free of 586.0 GiB. 29.0 GiB of what is kept free is for saving session VM memory to disk. Writes under way have yet to take 3.0 GiB, which raises the line until they end.')).toBeDefined()
+    expect(screen.getByRole('meter', { name: 'Cloudfield data filesystem free' }).getAttribute('aria-valuetext')).toBe('52.0 GiB free of 586.0 GiB; the launch line is 53.0 GiB')
+    expect(screen.getByRole('meter', { name: 'Docker data-root free' }).getAttribute('aria-valuetext')).toBe('7.0 GiB free of 100.0 GiB; the launch line is 6.0 GiB')
+    cleanup()
+    await show(full({ memory_available_bytes: 12 * gib, server_stall: 0, disks: [{ ...disk, booked_bytes: 2 * gib }, docker], start_disk_bytes: gib }))
+    expect(screen.getByText("Memory and every disk are above the launch line, and the server's memory stall is under its limit.")).toBeDefined()
   })
 
   test('shows each measurement error verbatim', async () => {

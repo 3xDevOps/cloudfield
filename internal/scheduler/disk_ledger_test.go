@@ -1,0 +1,160 @@
+package scheduler
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+)
+
+// On 2026-11-27 a production host short of memory logged "memory guard: no
+// room on disk to save a session VM" 2,163 times in 30 minutes: launches and
+// guests had taken the disk down to its reserve, a save needed 4 GiB more
+// than that, and nothing could hand memory back.
+func TestInTheSaveBandALaunchIsRefusedAndAMemorySaveFits(t *testing.T) {
+	t.Parallel()
+	e, mr := newMemoryEnv(t)
+	// A 100 GiB disk on a 32 GiB host keeps 5 GiB, and 10 GiB above that
+	// for memory saves.
+	useLedger(e.sched, 32<<30)
+	idle := e.launchVM(t, mr, "say pong", 2<<30)
+	var free atomic.Uint64
+	free.Store(8 << 30)
+	setFreeBytes(e, &free)
+	mr.setAvailable(3 << 30)
+
+	e.guard(t)
+	if !mr.isSaved(idle) {
+		t.Fatal("the memory guard did not save an idle VM whose 2 GiB fit above the reserve")
+	}
+	if booked := e.sched.cfg.Ledger.Booked(); booked != 0 {
+		t.Fatalf("the finished save left %d bytes booked", booked)
+	}
+	_, err := e.sched.reserveLaunch(t.Context(), "", false, nil)
+	want := "scheduler: insufficient disk headroom: Cloudfield data filesystem has 8589934592 free bytes, 0 of them booked by writes under way; " +
+		"a launch needs 1073741824 bytes above the 16106127360 kept free (the 5368709120 reserve, 10737418240 for saving session VM memory): 8589934592 bytes short; " +
+		"disk cleanup found nothing more to free at "
+	if !errors.Is(err, ErrDiskFull) || !strings.HasPrefix(err.Error(), want) {
+		t.Fatalf("a launch into the room kept for memory saves:\n%v\nwant\n%s...", err, want)
+	}
+}
+
+func TestBelowTheReserveNothingIsWrittenAndAWakeStillStarts(t *testing.T) {
+	t.Parallel()
+	e, mr := newMemoryEnv(t)
+	useLedger(e.sched, 32<<30)
+	idle := e.launchVM(t, mr, "say pong", 2<<30)
+	var free atomic.Uint64
+	free.Store(6 << 30)
+	setFreeBytes(e, &free)
+	mr.setAvailable(3 << 30)
+
+	e.guard(t)
+	if mr.isSaved(idle) || mr.saveCount() != 0 {
+		t.Fatal("the memory guard saved 2 GiB of memory into 1 GiB above the reserve")
+	}
+	run := e.runOf(t, idle)
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run]
+	e.sched.mu.Unlock()
+	var err error
+	waitFor(t, "an idle sleep tried", func() bool {
+		err = e.sched.sleepLive(t.Context(), entry)
+		return !errors.Is(err, errStayAwake)
+	})
+	var short *disk.Shortage
+	if !errors.As(err, &short) || short.Class != disk.Save || short.Short() != 1<<30 || mr.saveCount() != 0 {
+		t.Fatalf("an idle sleep the reserve has no room for reached the runtime, or gave no reason: %v", err)
+	}
+	if e.asleep(run) || containerState(e.container(t, run)) != "running" {
+		t.Fatal("a refused save did not leave the session awake and its VM running")
+	}
+	if _, err = e.sched.reserveLaunch(t.Context(), "", false, nil); !errors.Is(err, ErrDiskFull) {
+		t.Fatalf("a launch below the reserve: %v", err)
+	}
+	mr.setAvailable(24 << 30)
+	free.Store(1 << 30)
+	release, err := e.sched.reserveWake(t.Context(), run, idle)
+	if err != nil {
+		t.Fatalf("a wake with 1 GiB free, below the reserve: %v", err)
+	}
+	if _, err = e.sched.reserveWake(t.Context(), run, idle); !errors.Is(err, ErrDiskFull) || !strings.Contains(err.Error(), "1073741824 of them booked by writes under way; a wake needs 1073741824 bytes: 1073741824 bytes short") {
+		t.Fatalf("a second wake into the 1 GiB the first booked: %v", err)
+	}
+	release()
+}
+
+// A 64 GB disk on an 8 GiB host keeps 5 GiB and 6.4 GB for memory saves, so
+// a launch needs 12.8 GB free of 64.
+func TestASmallHostStillLaunchesOnAnEmptyDataDirectory(t *testing.T) {
+	t.Parallel()
+	const total, memory = uint64(64e9), uint64(8 << 30)
+	var free atomic.Uint64
+	e, _ := newAdmissionEnv(t, func(cfg *Config) {
+		cfg.filesystemCapacity = func(string) (disk.Usage, error) {
+			return disk.Usage{TotalBytes: total, FreeBytes: free.Load()}, nil
+		}
+	})
+	useLedger(e.sched, memory)
+	free.Store(total - 4<<30)
+	release, err := e.sched.reserveLaunch(t.Context(), "", false, nil)
+	if err != nil {
+		t.Fatalf("a launch on an empty 64 GB data directory: %v", err)
+	}
+	release()
+	line := disk.LinesFor(total, 0, memory).Growth
+	if line != 5<<30+64e8 {
+		t.Fatalf("growth line = %d", line)
+	}
+	free.Store(line + startupDiskBytes - 1)
+	if _, err = e.sched.reserveLaunch(t.Context(), "", false, nil); !errors.Is(err, ErrDiskFull) {
+		t.Fatalf("a launch one byte into the room kept for memory saves: %v", err)
+	}
+	free.Store(line + startupDiskBytes)
+	if release, err = e.sched.reserveLaunch(t.Context(), "", false, nil); err != nil {
+		t.Fatalf("a launch with exactly its room above the line: %v", err)
+	}
+	release()
+}
+
+// Docker's filesystem holds no saved VM memory: it keeps no room for it,
+// and a save writing to the data filesystem takes none of its free space.
+func TestAnotherFilesystemIsNotHeldToTheSaveBandOrToWritesOnTheDataFilesystem(t *testing.T) {
+	t.Parallel()
+	e, rt := newAdmissionEnv(t, func(cfg *Config) {
+		cfg.filesystemCapacity = func(string) (disk.Usage, error) {
+			return disk.Usage{TotalBytes: 2000 << 30, FreeBytes: 1000 << 30}, nil
+		}
+	})
+	useLedger(e.sched, 64<<30)
+	rt.host.Filesystems = []runtime.FilesystemCapacity{{Name: "Docker data-root", TotalBytes: 100 << 30, FreeBytes: 7 << 30}}
+	saved, err := e.sched.bookSave(4 << 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer saved()
+	release, err := e.sched.reserveLaunch(t.Context(), "", false, nil)
+	if err != nil {
+		t.Fatalf("a launch with 2 GiB above the reserve of Docker's filesystem, while a save writes to the data filesystem: %v", err)
+	}
+	release()
+	m := e.sched.Machine(t.Context())
+	want := []MachineFilesystem{
+		{Name: disk.DataFilesystem, TotalBytes: 2000 << 30, FreeBytes: 1000 << 30, ReserveBytes: 84 << 30, SaveBandBytes: 64 << 30, BookedBytes: 4 << 30},
+		{Name: "Docker data-root", TotalBytes: 100 << 30, FreeBytes: 7 << 30, ReserveBytes: 5 << 30},
+	}
+	if !slices.Equal(m.Filesystems, want) {
+		t.Fatalf("filesystems = %+v\nwant          %+v", m.Filesystems, want)
+	}
+	if _, short, ok := e.sched.reclaimLevel(t.Context(), 100); !ok || !short {
+		t.Fatal("Docker's filesystem, 2 GiB above its reserve, is not below its reclaim line")
+	}
+	rt.host.Filesystems[0].FreeBytes = 9 << 30
+	if _, short, ok := e.sched.reclaimLevel(t.Context(), 100); !ok || short {
+		t.Fatal("disk reclaim holds Docker's filesystem to the room kept for memory saves")
+	}
+}

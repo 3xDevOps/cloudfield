@@ -60,7 +60,7 @@ func CapacityResult(m scheduler.MachineStatus, vms domain.VMCounts, hours []doma
 		VMs: protocol.ServerCapacityVMs{Awake: vms.Awake, Frozen: vms.Frozen, Paused: vms.Paused, Saved: vms.Saved, Stopped: vms.Stopped, Closed: vms.Closed},
 	}
 	for _, f := range m.Filesystems {
-		result.Disks = append(result.Disks, protocol.ServerCapacityDisk{Name: f.Name, TotalBytes: f.TotalBytes, FreeBytes: f.FreeBytes, ReserveBytes: f.ReserveBytes})
+		result.Disks = append(result.Disks, protocol.ServerCapacityDisk{Name: f.Name, TotalBytes: f.TotalBytes, FreeBytes: f.FreeBytes, ReserveBytes: f.ReserveBytes, SaveBandBytes: f.SaveBandBytes, BookedBytes: f.BookedBytes})
 	}
 	day := now.Add(-24 * time.Hour).UTC().Truncate(time.Hour)
 	var recent []domain.CapacityCount

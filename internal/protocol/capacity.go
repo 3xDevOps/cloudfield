@@ -29,9 +29,9 @@ type ServerCapacityResult struct {
 	HostStallLimit   float64  `json:"host_stall_limit"`
 	StallError       string   `json:"stall_error,omitempty"`
 	// Disks are the filesystems a launch needs at least StartDiskBytes
-	// above the reserve of. DiskUnchecked says the server was started with
-	// the disk check off: Disks is then empty and no launch is refused for
-	// disk.
+	// above ReserveBytes and BookedBytes of. DiskUnchecked says the server
+	// was started with the disk check off: Disks is then empty and no
+	// launch is refused for disk.
 	Disks          []ServerCapacityDisk `json:"disks"`
 	StartDiskBytes uint64               `json:"start_disk_bytes"`
 	DiskError      string               `json:"disk_error,omitempty"`
@@ -48,11 +48,17 @@ type ServerCapacityResult struct {
 	Fortnight []ServerCapacityCount `json:"fortnight"`
 }
 
+// ServerCapacityDisk is a filesystem and the free space a launch leaves on
+// it, ReserveBytes: the reserve, and SaveBandBytes of it kept for saving
+// session VM memory. BookedBytes is what the server's writes under way,
+// such as a save of VM memory, have yet to take of FreeBytes.
 type ServerCapacityDisk struct {
-	Name         string `json:"name"`
-	TotalBytes   uint64 `json:"total_bytes"`
-	FreeBytes    uint64 `json:"free_bytes"`
-	ReserveBytes uint64 `json:"reserve_bytes"`
+	Name          string `json:"name"`
+	TotalBytes    uint64 `json:"total_bytes"`
+	FreeBytes     uint64 `json:"free_bytes"`
+	ReserveBytes  uint64 `json:"reserve_bytes"`
+	SaveBandBytes uint64 `json:"save_band_bytes"`
+	BookedBytes   uint64 `json:"booked_bytes"`
 }
 
 // ServerCapacityVMs counts the session VMs. Of open sessions: awake (one a

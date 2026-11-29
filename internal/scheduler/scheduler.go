@@ -144,6 +144,10 @@ type Config struct {
 	// MinFreeBytes overrides the filesystem reserve; zero is automatic and
 	// negative disables disk admission only. Existing work is never evicted.
 	MinFreeBytes int64
+	// Ledger books what the server writes to the data filesystem, and is
+	// the one the VM image store books in. Nil makes one over DataDir that
+	// keeps no room for saving VM memory.
+	Ledger *disk.Ledger
 	// Managed run and member-environment ceilings; zero selects automatic
 	// up-to-8 CPUs, 8 GiB memory, and 4096 processes.
 	RunCPULimit    float64
@@ -248,10 +252,9 @@ type Scheduler struct {
 	reclaimSpent reclaimPass
 	// reclaimSweptAt is when reclaim last swept caches, images and scratch
 	// above the low watermark. Guarded by reclaimMu.
-	reclaimSweptAt       time.Time
-	idleCloseMu          sync.Mutex
-	pressureSkipLog      sync.Once
-	capacityReservations uint64
+	reclaimSweptAt  time.Time
+	idleCloseMu     sync.Mutex
+	pressureSkipLog sync.Once
 	// memoryClaims is guarded by capacityGate.
 	memoryClaims []*memoryClaim
 
@@ -866,6 +869,9 @@ func New(cfg Config) (*Scheduler, error) {
 		terminals:            make(map[domain.MemberID]*terminalSupervision),
 		credentialUsers:      make(map[*credentialUserReservation]struct{}),
 		unstartableImages:    make(map[string]string),
+	}
+	if s.cfg.Ledger == nil {
+		s.cfg.Ledger = disk.NewLedger(s.dataFilesystem, cfg.MinFreeBytes, 0)
 	}
 	s.acp = newACPDriver(s)
 	s.appServer = newAppServerDriver(s)
