@@ -57,10 +57,13 @@ describe('Always allow wording', () => {
   })
 
   it('offers Follow my setting only to the owner who launched a session that asks while their setting is on', () => {
-    expect(offersFollow(live, 'alice', 'allow')).toBe(true)
-    expect(offersFollow(live, 'alice', 'ask')).toBe(false)
-    expect(offersFollow({ ...live, launched_by: '' }, 'alice', 'allow')).toBe(false)
-    expect(offersFollow({ ...live, member_id: 'bob' }, 'alice', 'allow')).toBe(false)
+    const asks = { ...live, auto_allow_off: 'session' as const }
+    expect(offersFollow(asks, 'alice', 'allow')).toBe(true)
+    expect(offersFollow(live, 'alice', 'allow')).toBe(false)
+    expect(offersFollow({ ...live, auto_allow_off: 'parent' }, 'alice', 'allow')).toBe(false)
+    expect(offersFollow(asks, 'alice', 'ask')).toBe(false)
+    expect(offersFollow({ ...asks, launched_by: '' }, 'alice', 'allow')).toBe(false)
+    expect(offersFollow({ ...asks, member_id: 'bob' }, 'alice', 'allow')).toBe(false)
     expect(offersFollow({ ...live, auto_allow: { from: 'member', set_by: 'alice', set_at: '', source: 'settings', client: 'dashboard' } }, 'alice', 'allow')).toBe(false)
   })
 })

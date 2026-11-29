@@ -258,6 +258,8 @@ export interface Run {
   permission?: Permission
   /** Set while Always allow answers the session's agent permission requests; absent while it asks and on older servers. */
   auto_allow?: AutoAllow
+  /** `session` or `parent` while that session's own "off" keeps this one asking whatever its owner's setting is. */
+  auto_allow_off?: 'session' | 'parent'
   /** The member who launched the session; empty on sessions from before launchers were recorded. */
   launched_by?: string
   /** The connector client, such as ChatGPT, the run was launched through. */

@@ -40,7 +40,7 @@ describe('a session Always allow covers', () => {
     expect(screen.getByText('Always allow on')).toBeDefined()
     expect(screen.getByText(/from this session · turned on by Bob/)).toBeDefined()
     await userEvent.click(screen.getByRole('button', { name: 'Turn off' }))
-    expect(api.runAutoAllowSet).toHaveBeenCalledWith('run_1', 'off')
+    expect(api.runAutoAllowSet).toHaveBeenCalledWith('run_1', 'off', 'on')
     await waitFor(() => expect(useStore.getState().runs.run_1?.auto_allow).toBeUndefined())
   })
 
@@ -61,9 +61,9 @@ describe('a session Always allow covers', () => {
   it('offers its owner Follow my setting while the session asks and their setting is on', async () => {
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'allow', set_at: '2026-11-28T10:00:00Z', sessions: 2 } })
     vi.mocked(api.runAutoAllowSet).mockResolvedValue(on({ from: 'member', set_by: alice.id }))
-    render(<AutoAllowStatus run={run({ mode: 'acp', acp: true, launched_by: alice.id })} />)
+    render(<AutoAllowStatus run={run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session' })} />)
     await userEvent.click(await screen.findByRole('button', { name: 'Follow my setting' }))
-    expect(api.runAutoAllowSet).toHaveBeenCalledWith('run_1', 'inherit')
+    expect(api.runAutoAllowSet).toHaveBeenCalledWith('run_1', 'inherit', 'off')
   })
 
   it('puts a badge in the header only while it is on and the server has the feature', () => {

@@ -6,7 +6,7 @@ import { api } from '@/lib/api'
 import { message } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
 import type { Run } from '@/lib/types'
-import { autoAllowFeature, autoAllowLive, autoAllowSource, memberAlwaysNote, offersFollow } from '@/routes/run/auto-allow'
+import { autoAllowFeature, autoAllowLive, autoAllowSource, memberAlwaysNote, offersFollow, ownChoice } from '@/routes/run/auto-allow'
 import { useStore } from '@/store'
 import { useLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
 
@@ -45,7 +45,7 @@ export function AutoAllowStatus({ run }: { run: Run }) {
     setBusy(true)
     setError(undefined)
     try {
-      upsertRun(await api.runAutoAllowSet(run.id, state))
+      upsertRun(await api.runAutoAllowSet(run.id, state, ownChoice(run)))
     } catch (err) {
       setError(message(err))
     } finally {

@@ -62,7 +62,15 @@ export function autoAllowSource(auto: AutoAllow, viewer: string | undefined, nam
   }
 }
 
+type ChoiceRun = Pick<Run, 'auto_allow' | 'auto_allow_off'>
+
+/** The session's own choice, which `run.auto_allow.set` must be told it replaces: `inherit` when it has none. */
+export function ownChoice(run: ChoiceRun): 'on' | 'off' | 'inherit' {
+  if (run.auto_allow?.from === 'session') return 'on'
+  return run.auto_allow_off === 'session' ? 'off' : 'inherit'
+}
+
 /** The run's own `off` hides a member setting that would cover it: only its owner, who launched it, can make it follow that setting again. */
-export function offersFollow(run: AutoAllowRun & { auto_allow?: AutoAllow }, viewer: string | undefined, setting: 'ask' | 'allow' | undefined): boolean {
-  return !run.auto_allow && autoAllowLive(run) && setting === 'allow' && !!viewer && run.member_id === viewer && run.launched_by === viewer
+export function offersFollow(run: AutoAllowRun & ChoiceRun, viewer: string | undefined, setting: 'ask' | 'allow' | undefined): boolean {
+  return run.auto_allow_off === 'session' && autoAllowLive(run) && setting === 'allow' && !!viewer && run.member_id === viewer && run.launched_by === viewer
 }

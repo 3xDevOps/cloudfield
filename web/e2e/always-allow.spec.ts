@@ -103,7 +103,7 @@ test('Always allow in this session answers the card, shows on the session, and t
   await expect(details.getByText(/from this session · turned on by you/)).toBeVisible()
 
   await details.getByRole('button', { name: 'Turn off' }).click()
-  await expect.poll(() => calls.find((call) => call.method === 'run.auto_allow.set')?.params).toEqual({ run_id: 'run-always', state: 'off', client: 'dashboard' })
+  await expect.poll(() => calls.find((call) => call.method === 'run.auto_allow.set')?.params).toEqual({ run_id: 'run-always', state: 'off', was: 'on', client: 'dashboard' })
   await expect(details.getByText('Asks you')).toBeVisible()
   await expect(page.getByRole('main').getByText('Always allow on', { exact: true })).toHaveCount(0)
 })

@@ -34,7 +34,7 @@ function AlwaysAllowRow({ client, result }: { client: Api; result: LaunchDefault
   const set = (allow: boolean) => {
     setBusy(true)
     setError(null)
-    client.permissionPromptsSet(allow ? 'allow' : 'ask').then(
+    client.permissionPromptsSet(allow ? 'allow' : 'ask', prompts.state).then(
       (next) => {
         const current = useLaunchDefaults.getState().result
         if (current) useLaunchDefaults.setState({ result: { ...current, permission_prompts: next } })

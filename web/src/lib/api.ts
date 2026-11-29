@@ -713,10 +713,12 @@ export const api = {
       ...(always ? { always, client: 'dashboard' } : {}),
       ...lease,
     }),
-  runAutoAllowSet: (runID: string, state: 'on' | 'off' | 'inherit') =>
-    call<{ run: Run }>('run.auto_allow.set', { run_id: runID, state, client: 'dashboard' }).then((r) => r.run),
-  permissionPromptsSet: (state: PermissionPrompts['state']) =>
-    call<PermissionPrompts>('member.permission_prompts.set', { state, client: 'dashboard' }),
+  /** `was` is the session's own choice as this client last read it; the server refuses a call that would replace anything else. */
+  runAutoAllowSet: (runID: string, state: 'on' | 'off' | 'inherit', was: 'on' | 'off' | 'inherit') =>
+    call<{ run: Run }>('run.auto_allow.set', { run_id: runID, state, was, client: 'dashboard' }).then((r) => r.run),
+  /** `was` is the setting as this client last read it, refused like `runAutoAllowSet`'s. */
+  permissionPromptsSet: (state: PermissionPrompts['state'], was: PermissionPrompts['state']) =>
+    call<PermissionPrompts>('member.permission_prompts.set', { state, was, client: 'dashboard' }),
   runInputRespond: (runID: string, requestID: string, optionID: string, values?: Record<string, unknown>, always?: Always) =>
     call<RunInputRespondResult>('run.input.respond', { run_id: runID, request_id: requestID, option_id: optionID, ...(values ? { values } : {}), ...(always ? { always, client: 'dashboard' } : {}) }),
   attentionList: () => call<{ items: AttentionItem[] }>('attention.list', {}),

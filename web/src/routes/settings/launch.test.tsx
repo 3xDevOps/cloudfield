@@ -107,7 +107,7 @@ describe('saved launch defaults settings', () => {
     expect(screen.getByText(/^On since .+ in your 3 running sessions and in every Enhanced session you launch/)).toBeDefined()
     vi.mocked(client.permissionPromptsSet).mockResolvedValue({ state: 'ask', sessions: 3 })
     await userEvent.click(toggle)
-    expect(client.permissionPromptsSet).toHaveBeenCalledWith('ask')
+    expect(client.permissionPromptsSet).toHaveBeenCalledWith('ask', 'allow')
     await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'))
     vi.mocked(client.permissionPromptsSet).mockRejectedValue(new Error('member.permission_prompts.set: only a dashboard changes this setting'))
     await userEvent.click(toggle)
