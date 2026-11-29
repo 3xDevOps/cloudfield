@@ -37,7 +37,9 @@ Confirmed tier, blocks until the member approves a card in the dashboard:
 `aether_launch_session`, `aether_message_session`, `aether_save_environment`, and:
 
 - `aether_stop_session`: kill a session, which removes its sandbox for good, or with
-  `outcome` close it as merged or abandoned
+  `outcome` close it as merged or abandoned. A kill without `acknowledge` is refused with
+  what it loses: tell the member, and repeat it with `acknowledge: true` only if
+  they want it killed, not parked
 - `aether_session_lifecycle`: relaunch a closed session that kept its sandbox, protect
   it, archive or restore it
 - `aether_switch_session_mode`: move a live session between Standard and Enhanced;
@@ -71,7 +73,8 @@ otherwise say what you cannot do and give the dashboard path instead.
 
 A declined, expired or withdrawn card fails the call. Report it and stop; do
 not retry the same call. With auto-approval on, confirmed tools run at once
-and nothing checks the call first. The server decides; you cannot read or
+and no card checks a call the setting covers; a tool's own refusal, such as
+a kill without `acknowledge`, still comes. The server decides; you cannot read or
 change the setting and must not suggest turning it on.
 
 Cloudfield records every action in the member's transcript: approved, declined,

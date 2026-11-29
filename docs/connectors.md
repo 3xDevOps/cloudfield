@@ -391,7 +391,7 @@ The connector has these tools and no others:
 | `aether_launch_options` | What you can launch and on which account: workspaces, your accounts with their usage, each account's agents and modes, fallback, a workspace's templates, and an agent's models when asked for ([Launch options](#launch-options)) | `read` |
 | `aether_list_sessions`, `aether_get_session` | Your sessions (or everyone's with `mine: false`) with their last report, filtered by workspace, activity, what needs you, or words in the title, task, workspace name or branch; one session with what it waits on, its `wait_conditions`, its latest report and its pull request; `evidence: true` adds [progress evidence](#progress-evidence); with `idempotency_key`, only what became of your message to that session with that key | `read` |
 | `aether_session_history` | A page of a session's conversation (Enhanced) or terminal, with the session's newest reports, the same on every page; `limit` (default 20, at most 50) caps the page and the reports. `view: "reports"` returns only its reports, each summary and body whole; `view: "messages"` only its agent's own messages, each put together from its segments | `read` |
-| `aether_needs_attention` | What needs you, the dashboard's **Needs you** list, each item naming the tool that answers it | `read` |
+| `aether_needs_attention` | What needs you, the dashboard's **Needs you** list, each item naming the tool that answers it; an item whose reason shows the start of its session's newest report and not all of it (the server cuts a blocked report's reason at 256 characters and the tool any reason at 600) has `cut`, which names the read that returns the report's summary whole, as `aether_get_session`'s `needs_you` does. The mark is a hint: a reason the server shortened to fewer than 120 characters, or whose report lies behind more than 100 newer timeline entries of its session, is cut and not marked | `read` |
 | `aether_activity_summary` | What your sessions did today, yesterday or this week, in your time zone | `read` |
 | `aether_session_changes`, `aether_pr_status` | A session's commits, conflicts, changed files and optionally its diff, for its primary or an extra repo, paged; its pull request's checks, reviews, comments, merge state and head commit | `read` |
 | `aether_overlaps`, `aether_memory_search` | Pairs of active sessions touching the same files, each with its first three shared files and their count; the workspace's [team memory](memory.md), or with `id` one note with the notes that replaced it or that it replaced | `read` |
@@ -406,7 +406,7 @@ The connector has these tools and no others:
 | `aether_ask_assistant`, `aether_decide_assistant_card` | Send a prompt to your [assistant](assistant.md) and read its reply; approve or decline a card its turn raised ([Ask your assistant](#ask-your-assistant)) | `write` |
 | `aether_watch`, `aether_unwatch` | Watch a session (`run_id`) or pull request (`pr`: `owner/name#7` or its GitHub URL) for `conditions`, optionally relaying each notice into up to 4 sessions (`relay_to`), or with `watch_id` change its conditions, `relay_to` or `expires_at`, or pause or resume it; delete a watch and its notices | `write` |
 | `aether_decide_approval` | Allow or deny a permission request, once | `control` |
-| `aether_stop_session` | End a session. Without `outcome` it is killed: a live session normally ends abandoned and loses its sandbox, and it cannot be relaunched. With `outcome` it is closed as merged or abandoned; a live Standard or Enhanced session can then keep its sandbox for a relaunch, for a time | `control` |
+| `aether_stop_session` | End a session. Without `outcome` it is killed, and without `acknowledge` that is refused with what a kill loses: a live session normally ends abandoned and loses its sandbox, and it cannot be relaunched. With `outcome` it is closed as merged or abandoned; a live Standard or Enhanced session can then keep its sandbox for a relaunch, for a time | `control` |
 | `aether_switch_session_mode` | Switch a live session to Standard or Enhanced, discarding the turn in progress | `control` |
 | `aether_handoff_session` | Give a session to a teammate, who then owns and controls it | `control` |
 | `aether_pr_create`, `aether_pr_merge` | Open a pull request from a session's pushed branch; merge it on GitHub | `control` |
@@ -851,7 +851,7 @@ Two tools take a session out of work, in three ways that are not alike:
   kept, unless the server could not save the session's final state, and it
   cannot be relaunched. The tool answers once the server has taken the kill,
   so the state it returns can still be the old one. This is never a way to
-  park a session.
+  park a session, and the tool refuses it without `acknowledge: true`.
 
 [What stays after a session ends](failure-handling.md#what-stays-after-a-session-ends)
 has what a close and a kill keep, and for how long.
@@ -864,8 +864,15 @@ subsessions: one with warnings fails with `closing session <id> has warnings
 (<kinds>), listed under untrusted.warnings; ...`, or `killing session <id> ...`
 for a stop without `outcome`, until the call repeats with
 `acknowledge: true`, so the assistant shows you what each stop or close
-affects first. `acknowledge` is the caller's word that it showed them; the
-server does not tie it to the warnings it returned. The warnings sit under
+affects first. A stop without `outcome` and without `acknowledge` is refused
+whether or not the session has warnings: `killing session <id> ends it for
+good: ...` says what a kill loses and names the close and the pause.
+`acknowledge` is the caller's word that it showed them; the server keeps no
+record of a refusal and does not tie `acknowledge` to the warnings it
+returned, so a first call with `acknowledge: true` kills or closes at once. When the
+warnings cannot be read, a call without `acknowledge` fails with that error
+and ends nothing; a stop without `outcome` then still says what a kill loses,
+unless the session is missing, not yours to see, or the call is malformed. The warnings sit under
 `untrusted` because they quote session titles agents wrote. The dashboard
 assistant's close card lists the same warnings
 ([failure-handling.md](failure-handling.md#before-a-close)). A message to your own session that no one
