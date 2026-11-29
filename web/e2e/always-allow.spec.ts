@@ -89,7 +89,8 @@ test('Always allow in this session answers the card, shows on the session, and t
   const always = card.getByRole('group', { name: 'Always allow' })
   await expect(always.getByRole('button', { name: 'Always allow in this session' })).toBeVisible()
   await expect(always.getByRole('button', { name: 'Always allow in all my sessions' })).toBeVisible()
-  await expect(card.getByText(/^Answers this and every later tool request in your \d+ running sessions?, and in sessions you launch from now on\. Sudo requests, plan approvals, questions and link requests still ask\. Turn it off in Settings\.$/)).toBeVisible()
+  await expect(card.getByText(/^Allows this and every later tool request in your \d+ running sessions?, and in sessions you launch from now on\./)).toBeVisible()
+  await expect(card.getByText(/^Allows this and every later tool request in this session and its sub-sessions/)).toBeVisible()
   await expect(card.getByRole('button', { name: 'Yes' })).toHaveAttribute('aria-keyshortcuts', '1')
   await expect(always.getByRole('button', { name: 'Always allow in this session' })).not.toHaveAttribute('aria-keyshortcuts')
 
@@ -100,9 +101,9 @@ test('Always allow in this session answers the card, shows on the session, and t
   answer()
   await expect(page.getByRole('main').getByText('Always allow on', { exact: true }).first()).toBeVisible()
   const details = page.locator('#details-people')
-  await expect(details.getByText(/from this session · turned on by you/)).toBeVisible()
+  await expect(details.getByText(/set on this session · turned on by you/)).toBeVisible()
 
-  await details.getByRole('button', { name: 'Turn off' }).click()
+  await details.getByRole('button', { name: 'Turn off in this session' }).click()
   await expect.poll(() => calls.find((call) => call.method === 'run.auto_allow.set')?.params).toEqual({ run_id: 'run-always', state: 'off', was: 'on', client: 'dashboard' })
   await expect(details.getByText('Asks you')).toBeVisible()
   await expect(page.getByRole('main').getByText('Always allow on', { exact: true })).toHaveCount(0)
