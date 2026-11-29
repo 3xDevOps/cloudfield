@@ -54,7 +54,7 @@ func setPermissionPrompts(c *protocol.Client, w io.Writer, runID, state string) 
 		return err
 	}
 	var res protocol.RunResult
-	if err := c.Call(protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{RunID: r.ID, State: state, Was: ownPrompts(r)}, &res); err != nil {
+	if err = c.Call(protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{RunID: r.ID, State: state, Was: ownPrompts(r)}, &res); err != nil {
 		return controlHeld(r.ID, err)
 	}
 	line := promptsLine(res.Run)
