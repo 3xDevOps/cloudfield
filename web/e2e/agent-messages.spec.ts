@@ -118,6 +118,7 @@ for (const { where, width, height, phone } of [
     // At the top of the list, new mail shows at once.
     deliver()
     await expect(rows.first()).toContainText('Mail 15:')
+    await expect(rows.first()).toBeInViewport({ ratio: 1 })
     await expect(cue).toHaveCount(0)
   })
 }
