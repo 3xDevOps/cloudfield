@@ -132,7 +132,7 @@ func statusBody(run *domain.Run) string {
 			return "Turn ended (" + rest + "), send a message to continue"
 		}
 		if rest, ok := strings.CutPrefix(run.Reason, waitBrokenPrefix); ok {
-			if strings.HasSuffix(rest, domain.InterruptOrWait) {
+			if strings.HasSuffix(rest, domain.InterruptOrWait) || strings.HasSuffix(rest, domain.GoesOnWithMemory) {
 				return "Stalled: " + rest
 			}
 			return "Wait broken, send a message to continue: " + rest

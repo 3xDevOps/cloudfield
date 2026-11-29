@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -62,7 +63,7 @@ var attentionLabels = map[string]string{
 // rule that holds: the agent asked nothing.
 var stalledLabels = map[string]string{
 	string(domain.StallOwedWake):          "Stalled: unread mail started no turn",
-	string(domain.StallMessageBehindTurn): "Stalled: a message waits behind a turn that shows no progress",
+	string(domain.StallMessageBehindTurn): "Stalled: a message waits behind a turn that shows no progress, or behind a session the server holds for memory",
 }
 
 func attentionLabel(kind string) string {
@@ -116,6 +117,10 @@ func answerWith(it protocol.AttentionItem) string {
 	case protocol.AttentionKindNeedsInput, protocol.AttentionKindBlocked:
 		if it.Stalled == string(domain.StallMessageBehindTurn) {
 			// A message would wait behind the same turn.
+			if strings.HasSuffix(it.Reason, domain.GoesOnWithMemory) {
+				// An interrupt is refused while the server holds it.
+				return "nothing: it goes on when the server has memory for it"
+			}
 			return dashboard + " (interrupt its turn)"
 		}
 		return "aether_message_session"

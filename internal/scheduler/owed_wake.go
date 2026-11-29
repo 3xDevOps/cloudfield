@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -49,9 +49,7 @@ func turnShown(reason string) bool {
 func (s *Scheduler) MailHoldChanged(run domain.RunID) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// A quiet turn's parking is when its turn went quiet, which no hold
-	// moves.
-	if entry := s.runs[run]; entry != nil && entry.owedWake == "" && !entry.quietTurn() {
+	if entry := s.runs[run]; entry != nil && entry.owedWake == "" {
 		entry.parkedSince = time.Now().UTC()
 	}
 }
@@ -86,8 +84,9 @@ func (s *Scheduler) readOwedWakes(ctx context.Context) {
 	s.mu.Lock()
 	owed := map[domain.RunID]owedWake{}
 	type quietTurn struct {
-		parked         time.Time
-		mailWakes, acp bool
+		parked                     time.Time
+		cid                        runtime.ID
+		mailWakes, saved, standing bool
 	}
 	quiet := map[domain.RunID]quietTurn{}
 	for id, entry := range s.runs {
@@ -96,12 +95,13 @@ func (s *Scheduler) readOwedWakes(ctx context.Context) {
 			owed[id] = owedWake{turn: entry.turnStartedAt, parked: entry.parkedSince}
 		}
 		if entry.quietTurn() {
-			quiet[id] = quietTurn{parked: entry.parkedSince, mailWakes: s.mailWakesLocked(entry), acp: entry.acp}
+			quiet[id] = quietTurn{parked: entry.parkedSince, cid: entry.containerID, mailWakes: s.mailWakesLocked(entry),
+				saved: entry.paused, standing: entry.behindTurn != ""}
 		}
 	}
 	s.mu.Unlock()
 	for id, q := range quiet {
-		text, err := s.behindTurn(ctx, id, q.parked, q.mailWakes, q.acp, time.Now().UTC())
+		text, err := s.behindTurn(ctx, id, q.mailWakes, q.saved || s.vmFrozen(q.cid), q.standing, s.cfg.Now().UTC())
 		if errors.Is(err, errTurnUnread) {
 			continue
 		}
@@ -149,11 +149,12 @@ func (s *Scheduler) readOwedWakes(ctx context.Context) {
 	}
 }
 
-// quietTurn reports a run whose turn the stall check parked as quiet and has
-// not released: a turn in progress that shows no progress. Caller holds
-// s.mu.
+// quietTurn reports an Enhanced run whose turn the stall check parked as
+// quiet and has not released, a person not having paused it: the runs whose
+// agent session is asked what waits behind the turn. A run saved to disk
+// with its turn in flight is one: the server holds it. Caller holds s.mu.
 func (e *supervised) quietTurn() bool {
-	return e.status == domain.RunNeedsAttention && e.midTurn && !e.paused &&
+	return e.status == domain.RunNeedsAttention && e.midTurn && e.acp && (!e.paused || !e.asleepSince.IsZero()) &&
 		(strings.HasPrefix(e.reason, stalledReasonPrefix) || e.stalled == domain.StallMessageBehindTurn)
 }
 
@@ -162,24 +163,23 @@ func (e *supervised) quietTurn() bool {
 // read before stands.
 var errTurnUnread = errors.New("scheduler: the session's turn could not be read")
 
-// behindTurn names what has waited behind run's quiet turn for
-// behindTurnAfter, counted from the later of its arrival and the turn's
-// parking at parked: mail no inbox read has returned, when mail is to reach
-// the agent and is not held (heldMail), or a prompt queued for the turn's
-// end. It is empty when nothing has. The text holds the time, never an age.
-// An Enhanced session's own state decides whether a turn is running and
-// whether a prompt is still queued: the stored mark outlives the queue by
-// the time the next turn takes to show its first update, and that turn's
-// prompt is not behind it.
-func (s *Scheduler) behindTurn(ctx context.Context, run domain.RunID, parked time.Time, mailWakes, acp bool, now time.Time) (string, error) {
-	queued, held := true, 0
-	if acp {
-		s.acp.mu.Lock()
-		var sess *acphost.Session
-		if r := s.acp.runs[run]; r != nil {
-			sess = r.session
-		}
-		s.acp.mu.Unlock()
+// behindTurn names what has waited behindTurnAfter behind an Enhanced
+// run's turn, empty when nothing has. It rests on what the agent session
+// itself reports, never on the stall check's guess: a turn is in flight,
+// its last progress is behindTurnAfter old, and a prompt its queue still
+// holds or mail no inbox read has returned, not held by design (heldMail),
+// has waited as long. A run the server holds for memory (held: its VM
+// frozen or saved) reports nothing and cannot go on: what waits for it is
+// named with that reason. The text holds a time, never an age.
+//
+// A stall that stands is announced once: it ends when the turn ends or
+// nothing waits any more, not because a restart, an adopted session or a
+// prompt not yet redelivered left a fact unread for a while.
+func (s *Scheduler) behindTurn(ctx context.Context, run domain.RunID, mailWakes, held, standing bool, now time.Time) (string, error) {
+	var quietSince time.Time
+	prompts := 0
+	if !held {
+		sess := s.acp.session(run)
 		if sess == nil {
 			return "", errTurnUnread
 		}
@@ -187,9 +187,10 @@ func (s *Scheduler) behindTurn(ctx context.Context, run domain.RunID, parked tim
 		if !st.TurnInFlight {
 			return "", nil
 		}
-		// Only the prompts it still holds are behind the turn: the store's
-		// mark outlives the queue for the one the turn took.
-		queued, held = st.Queued > 0, st.Queued
+		quietSince, prompts = st.TurnStartedAt, st.Queued
+		if st.LastProgress.After(quietSince) {
+			quietSince = st.LastProgress
+		}
 	}
 	var oldest time.Time
 	unread := false
@@ -199,15 +200,22 @@ func (s *Scheduler) behindTurn(ctx context.Context, run domain.RunID, parked tim
 			return "", err
 		}
 		if mail != nil {
-			held, known := s.heldMail(run, mail)
+			byDesign, known := s.heldMail(run, mail)
 			unread = !known
-			if known && !held {
+			if known && !byDesign {
 				oldest = mail.CreatedAt
 			}
 		}
 	}
-	if queued {
-		prompt, err := s.cfg.Store.OldestQueuedPrompt(ctx, run, held)
+	// The store's mark outlives the queue for the prompt a turn took, so
+	// only as many as the agent still holds are behind the turn. A stall
+	// that stands, and a held run, go by every mark: the queue is empty
+	// until an adopted session's prompts are delivered again.
+	if held || standing {
+		prompts = 0
+	}
+	if prompts > 0 || held || standing {
+		prompt, err := s.cfg.Store.OldestQueuedPrompt(ctx, run, prompts)
 		if err != nil {
 			return "", err
 		}
@@ -215,17 +223,20 @@ func (s *Scheduler) behindTurn(ctx context.Context, run domain.RunID, parked tim
 			oldest = prompt
 		}
 	}
-	since := oldest
-	if parked.After(since) {
-		since = parked
-	}
-	if oldest.IsZero() || now.Sub(since) < behindTurnAfter {
-		if unread {
-			return "", errTurnUnread
-		}
+	switch {
+	case oldest.IsZero() && unread:
+		return "", errTurnUnread
+	case oldest.IsZero():
+		return "", nil
+	case standing:
+	case now.Sub(oldest) < behindTurnAfter, !held && now.Sub(quietSince) < behindTurnAfter:
 		return "", nil
 	}
-	return "a message has waited since " + oldest.UTC().Format("2006-01-02 15:04 UTC") + " behind a turn that shows no progress" + domain.InterruptOrWait, nil
+	at := oldest.UTC().Format("2006-01-02 15:04 UTC")
+	if held {
+		return "the server holds this session for memory and a message has waited since " + at + domain.GoesOnWithMemory, nil
+	}
+	return "a message has waited since " + at + " behind a turn that shows no progress" + domain.InterruptOrWait, nil
 }
 
 // heldMail reports mail that waits by design: its run is protected, a member

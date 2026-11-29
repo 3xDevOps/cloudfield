@@ -2044,10 +2044,12 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		parkedSince = *r.StatusChangedAt
 	}
 	// An adopted Enhanced session replays the start notice of the turn a
-	// stall parked: it is that turn still, and says nothing new.
+	// stall parked, stamped a little later than the notice recorded here.
+	// Any turn that started before this restart is that turn still, and
+	// its notice says nothing new.
 	var stallTurn time.Time
-	if r.Status == domain.RunNeedsAttention && (stalled == domain.StallMessageBehindTurn || strings.HasPrefix(r.Reason, stalledReasonPrefix)) {
-		stallTurn = turnStarted
+	if acp && r.Status == domain.RunNeedsAttention && (stalled == domain.StallMessageBehindTurn || strings.HasPrefix(r.Reason, stalledReasonPrefix)) {
+		stallTurn = time.Now().UTC()
 	}
 	return &supervised{
 		runID: r.ID,

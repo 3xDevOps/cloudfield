@@ -138,6 +138,11 @@ const (
 // behind the same turn.
 const InterruptOrWait = ": interrupt the turn, or wait for it"
 
+// GoesOnWithMemory ends the reason of a run the server holds for memory
+// while a message waits for it: nobody can move it, and an interrupt is
+// refused.
+const GoesOnWithMemory = ": it goes on when the server has memory for it"
+
 // WaitNoticeLead starts the mail that tells a run its wait resolved.
 const WaitNoticeLead = "Cloudfield: your wait "
 

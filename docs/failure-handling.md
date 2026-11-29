@@ -154,7 +154,7 @@ quiet-turn timer keeps its own label, **Possibly stalled**, under Working
 | `stalled` | The fact | Reason | What to do |
 | --- | --- | --- | --- |
 | `owed-wake` | No turn is running. Mail arrived after the session's last turn started (a wait's result, a subsession's report, another session's message or question), no inbox read has returned it, and 10 minutes have passed since the latest of its arrival, the end of that turn, the end of a hold (below) and the session's return from a state the rule does not replace (disconnected, needs you, finished, failed). A session asleep counts: if waking it for the mail is refused, for want of memory for example, no turn starts and it stalls like any other. | `wait broken: <condition> resolved; the agent was told at <time> and started no turn` (how it ended is in the session's `wait_conditions`, for its owner and admins), or `wait broken: mail from subsession <session-id> arrived at <time> and started no turn`, `wait broken: mail from another session arrived at <time> and started no turn` or `wait broken: a Cloudfield notice arrived at <time> and started no turn`. A sender outside the session's own subsessions is not named: the reason reaches every member of the workspace, who may not reach that session. It names the first item that went unanswered. | Send the session a message: any prompt starts a turn, and the agent reads its inbox in it. |
-| `message-behind-turn` | The session's turn is **Possibly stalled** (the quiet-turn timer parked it and it has shown no progress since), and a message for it has waited behind that quiet turn for 30 minutes: mail no inbox read has returned (where mail is to reach the agent and is not held), or a prompt queued for the turn's end. The 30 minutes run from the later of the message's arrival and the turn's parking. | `wait broken: a message has waited since <time> behind a turn that shows no progress: interrupt the turn, or wait for it` | Open the session and interrupt the turn, which lets a queued prompt through; a reply would wait behind the same turn. Mail the turn was started for and never read is not delivered again by the interrupt: send the session a message after it, and the agent reads its inbox in that turn. A session saved while its turn is quiet is not flagged until it wakes. |
+| `message-behind-turn` | An Enhanced session only, by what its agent session reports: a turn is in flight, its last progress (a message, thought, tool call or request, or the turn's start) is 30 minutes old, and something has waited for it as long: a prompt its queue still holds, or mail no inbox read has returned (where mail is to reach the agent and is not held). A session the server holds for memory (its VM frozen or saved) is shown too once a message has waited 30 minutes, with its own reason. | `wait broken: a message has waited since <time> behind a turn that shows no progress: interrupt the turn, or wait for it`, or `wait broken: the server holds this session for memory and a message has waited since <time>: it goes on when the server has memory for it` | Open the session and interrupt the turn, which lets a queued prompt through; a reply would wait behind the same turn. Mail the turn was started for and never read is not delivered again by the interrupt: send the session a message after it, and the agent reads its inbox in that turn. For a session the server holds there is nothing to do: an interrupt is refused, and it goes on when memory is free. |
 
 The reason carries the arrival time, not an age, so it does not change while
 the session is stalled and the need is announced once. It keeps naming the
@@ -168,14 +168,17 @@ stalled session's parent agent is told once, a minute later, through the
 notice for a stopped subsession ([teams.md](teams.md#subsessions)), with the
 reason in it.
 
-`message-behind-turn` is the one rule that builds on the quiet-turn timer,
-and it claims only its two facts: a message has waited, and the turn has
-shown no progress. A quiet turn with nothing waiting behind it stays
-**Possibly stalled** under Working and asks nobody. The stall ends when the
-turn shows progress, when it ends (the mail is then owed a wake, 10 minutes
-from that end), or when the message is read. Its cause stays `stall`, so
-`cloudfield wait` exits 3 for it, as for any other need, and names
-`cloudfield interrupt <session-id>`; the push reads `Stalled: <reason>`.
+`message-behind-turn` claims only its facts: a message has waited, and the
+agent session reports a turn with no progress. A Standard session has no
+such report: its quiet turn stays **Possibly stalled** under Working and
+asks nobody, whatever waits behind it, as does an Enhanced turn with nothing
+waiting. The stall is announced once. It ends when the turn shows progress,
+when it ends (the mail is then owed a wake, 10 minutes from that end), or
+when nothing waits any more; a server restart, the session's adoption after
+it and a prompt not yet delivered again do not end it. Its cause stays
+`stall`, so `cloudfield wait` exits 3 for it, as for any other need, and
+names `cloudfield interrupt <session-id>` unless the server holds the
+session; the push reads `Stalled: <reason>`.
 
 Never stalled:
 
