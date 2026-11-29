@@ -417,8 +417,9 @@ func TestFollowSignInWaitsForASignInThatIsEnding(t *testing.T) {
 	}
 }
 
-func TestSessionRefusesALoginItWouldNotUse(t *testing.T) {
+func TestSessionRefusesAFlagItWouldNotUse(t *testing.T) {
 	unlinked(t)
+	const templateOnly = "--template launches a saved definition: drop the task prompt, --agent, --model, --effort, --permission, --permission-prompts, --account, --login, --cached-base, --fallback, --no-fallback, --repo, --children, --linear-issue, and --idempotency-key"
 	for _, tc := range []struct {
 		args []string
 		want string
@@ -426,6 +427,10 @@ func TestSessionRefusesALoginItWouldNotUse(t *testing.T) {
 		{[]string{"a task", "--agent", "claude", "--login="}, "--login needs a name: cloudfield agent logins lists yours"},
 		{[]string{"a task", "--agent", "claude", "--login", ""}, "--login needs a name: cloudfield agent logins lists yours"},
 		{[]string{"--template", "nightly", "--login="}, "--login needs a name: cloudfield agent logins lists yours"},
+		{[]string{"a task", "--agent", "claude", "--permission-prompts="}, "--permission-prompts must be ask or allow"},
+		{[]string{"a task", "--agent", "claude", "--permission-prompts", ""}, "--permission-prompts must be ask or allow"},
+		{[]string{"--template", "daily", "task", "--permission-prompts", "ask"}, templateOnly},
+		{[]string{"--template", "daily", "--permission-prompts="}, templateOnly},
 		{[]string{"--template", "nightly", "task", "--login", "work"},
 			`--login comes after "task", where cloudfield session reads no more flags, so it would be ignored; give it before "task"`},
 		{[]string{"a task", "--agent", "claude", "--", "--login=work"},

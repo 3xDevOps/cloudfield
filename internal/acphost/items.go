@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -225,11 +226,7 @@ type Request struct {
 // decision each time, and so is a request of no kind or one ACP does not
 // name.
 func (r Request) AutoAnswerable() bool {
-	switch r.ToolKind {
-	case "read", "edit", "delete", "move", "search", "execute", "think", "fetch", "other":
-		return r.Kind == RequestPermission
-	}
-	return false
+	return r.Kind == RequestPermission && domain.AutoAllowToolKind(r.ToolKind)
 }
 
 // OneOption reports whether exactly one of r's options has id, which is not
