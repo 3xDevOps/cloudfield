@@ -297,15 +297,11 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 		}
 	}
 	if entry != nil && (!entry.paused || !entry.asleepSince.IsZero()) && waiting != domain.ActivityAnswered && waiting == d.activity {
-		wait, stranded, stall := s.runWaitLocked(ctx, entry)
+		wait, stranded, stall := s.runWaitLocked(ctx, entry, d.activity == domain.ActivityWaitingTools)
 		d.wait = &wait
 		// A live child run or background task can still wake the agent, so a
 		// stranded wait stays quiet until it ends.
-		// Nor is a pull request nobody queued a stall while the session
-		// waits on a process of its own, which may be what queues it and
-		// which the wait keeps a saved session awake for.
-		ownProcess := stall == domain.StallReadyNotQueued && d.activity == domain.ActivityWaitingTools
-		if stranded != "" && parked && !heldByTasks(entry.agentReport) && !ownProcess {
+		if stranded != "" && parked && !heldByTasks(entry.agentReport) {
 			waiting, err := s.childWait(ctx, run, entry.turnStartedAt)
 			if err != nil {
 				return derived{}, err
@@ -412,7 +408,7 @@ func (s *Scheduler) expireWaitLocked(ctx context.Context, entry *supervised, qui
 	if heldByTasks(entry.agentReport) {
 		return nil
 	}
-	if wait, _, _ := s.runWaitLocked(ctx, entry); wait.Kind != domain.WaitUnverified {
+	if wait, _, _ := s.runWaitLocked(ctx, entry, false); wait.Kind != domain.WaitUnverified {
 		return nil
 	}
 	waiting, err := s.childWait(ctx, entry.runID, entry.turnStartedAt)

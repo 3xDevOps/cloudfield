@@ -917,7 +917,11 @@ func TestAReadyPullRequestDoesNotStallAWaitOnAProcess(t *testing.T) {
 	e.waitStoreStatus(t, run.ID, domain.RunRunning)
 	ready := checking(time.Now())
 	ready.Spec, ready.QueueCheckedAt, ready.ReadySince = "pr:acme/app#7:merged", ready.SourceCheckedAt, time.Now().Add(-time.Hour)
-	waits.set(nil, ready)
+	// Beside a second condition nobody can read, the first is still one
+	// that can wake the agent, as it is without this rule.
+	unread := checking(time.Now().Add(-2 * time.Hour))
+	unread.Spec = "pr:acme/app#8:merged"
+	waits.set(nil, ready, unread)
 	if err := e.sched.ReportWaiting(ctx, run.ID, "wait-merge", protocol.CoordWaitingForProcess, "a script that queues #7", time.Now()); err != nil {
 		t.Fatal(err)
 	}

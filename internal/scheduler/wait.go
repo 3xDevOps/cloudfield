@@ -203,8 +203,11 @@ var conditionsUnread = "cannot read this session's wait conditions for over " + 
 // condition store that cannot be read leaves the wait unknown, never
 // unverified, so it does not go stale. Once its reads have failed for
 // unreadBound since the later of the first failure and the wait's report,
-// the wait is stranded like an unread source. Caller holds s.mu.
-func (s *Scheduler) runWaitLocked(ctx context.Context, entry *supervised) (domain.RunWait, string, domain.Stall) {
+// the wait is stranded like an unread source. A run that waits on a
+// process of its own (ownProcess) has no pull request standing ready and
+// unqueued: the process may be what queues it, and its condition stays one
+// that can wake the agent. Caller holds s.mu.
+func (s *Scheduler) runWaitLocked(ctx context.Context, entry *supervised, ownProcess bool) (domain.RunWait, string, domain.Stall) {
 	if s.cfg.WaitConditions == nil {
 		return domain.RunWait{Kind: domain.WaitUnverified}, "", ""
 	}
@@ -245,7 +248,7 @@ func (s *Scheduler) runWaitLocked(ctx context.Context, entry *supervised) (domai
 		} else if !fresh(c, now) {
 			conditions[i].ReadySince = time.Time{}
 		}
-		if now.Sub(c.QueueCheckedAt) > old || entry.stalled != domain.StallReadyNotQueued && c.QueueCheckedAt.Sub(c.ReadySince) < readyNotQueuedAfter {
+		if ownProcess || now.Sub(c.QueueCheckedAt) > old || entry.stalled != domain.StallReadyNotQueued && c.QueueCheckedAt.Sub(c.ReadySince) < readyNotQueuedAfter {
 			conditions[i].ReadySince = time.Time{}
 		}
 	}
