@@ -1101,8 +1101,8 @@ time the new server takes to reconnect its sessions. During it:
 - The server waits for launches it has admitted, since a restart fails
   them, as it does for a wake or a reopen under way, and looks again once
   the release has downloaded. When one is starting then, the update is put
-  back and tried again 5 minutes later, doubling up to an hour while that
-  keeps happening.
+  back and tried again 5 minutes later, doubling up to an hour with each
+  attempt put back since the server started.
   From that look until the new server is up, nothing is admitted: a
   launch, wake or reopen that arrives is refused with `scheduler: the
   server is restarting for an update, so nothing starts until it is back;
