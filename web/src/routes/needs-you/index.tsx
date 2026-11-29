@@ -142,8 +142,11 @@ function ToolDecision({ item, allow, deny, onReview, onError, onAnswered }: {
         toast.info('Already answered: an earlier answer won, so Always allow was not turned on')
         return
       }
-      await readAfterAlways(item.run_id, always)
-      // Say what the session's record says: another off on it, or above it, can keep it asking.
+      // Say what the session's record says: another off on it, or above it, can keep it asking. Without the record, say nothing about it.
+      if (!(await readAfterAlways(item.run_id, always))) {
+        toast.info("Answered. Check the session's Details to see whether Always allow is on.")
+        return
+      }
       const on = !!useStore.getState().runs[item.run_id]?.auto_allow
       if (on) toast.success(always === 'session' ? 'Answered. Always allow is on in this session.' : 'Answered. Always allow is on in all your sessions.')
       else toast.info(`Answered${always === 'member' ? ', and your Always allow setting is on' : ''}, but this session still asks; its Details say why.`)

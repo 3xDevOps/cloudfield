@@ -34,13 +34,18 @@ function MemberAlwaysNote({ ended }: { ended: boolean }) {
 /**
  * After an answer with `always`, read what the server holds: the session's record carries `auto_allow`, and "all my
  * sessions" changes the launch defaults. A failed answer may have reached the agent, and taken its card away, before the
- * choice failed, and a lost reply does not say whether it was saved: say so.
+ * choice failed, and a lost reply does not say whether it was saved: say so. True when the session's record was read.
  */
-export async function readAfterAlways(runID: string, always: Always, err?: unknown) {
+export async function readAfterAlways(runID: string, always: Always, err?: unknown): Promise<boolean> {
   if (err !== undefined) toast.error(`Always allow may not be on, check the session's Details: ${message(err)}`)
   const same = sameIdentity()
-  await api.runGet(runID).then((run) => { if (same()) useStore.getState().upsertRun(run) }, () => {})
+  const read = await api.runGet(runID).then((run) => {
+    if (!same()) return false
+    useStore.getState().upsertRun(run)
+    return true
+  }, () => false)
   if (always === 'member') await refreshLaunchDefaults()
+  return read
 }
 
 /**

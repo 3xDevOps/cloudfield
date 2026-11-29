@@ -323,6 +323,16 @@ describe('an agent permission request on Needs you', () => {
     expect(get).toHaveBeenCalledWith('run_q')
   })
 
+  it('says neither on nor still asking when the session could not be read after the answer', async () => {
+    const { get, info, success } = spies()
+    get.mockRejectedValue(new Error('run.get: no answer'))
+    const cards = await show(permission())
+    fireEvent.click(cards.getByRole('button', { name: 'Always allow in this session' }))
+    await waitFor(() => expect(info).toHaveBeenCalledWith("Answered. Check the session's Details to see whether Always allow is on."))
+    expect(success).not.toHaveBeenCalled()
+    expect(info).not.toHaveBeenCalledWith(expect.stringContaining('still asks'))
+  })
+
   it('does not say Always allow is on when the session read after the answer still asks', async () => {
     const { get, info, success } = spies()
     // Someone's off on this session keeps it asking whatever the member's setting.

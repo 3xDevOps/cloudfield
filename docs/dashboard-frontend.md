@@ -1692,9 +1692,12 @@ Removal also repairs the selection and open route before any refresh awaits.
   repository, again: a `workspace.access` grant, revocation or new owner,
   and the workspace note "workspace settings: steer_others set to …", the
   only event a steer-others change publishes. A change of a member's role
-  and a member's removal publish nothing to other members, but there the
-  server ends the choice itself, so the record a later read brings is the
-  source. Every read carries `auto_allow_lost_by` with the two fields.
+  and a member's removal publish no event of their own to other members,
+  but the server ends each choice such a change takes away and writes the
+  note "Always allow was turned off: *name* may no longer steer this
+  session" on its session, which re-reads it and the sessions under it as
+  any Always allow note does. Every read carries `auto_allow_lost_by` with
+  the two fields.
   `run.title`, `run.model`, `run.effort`, `run.protected` and `run.archived` follow the
   same fetch-first rule on a session the client has never seen; `run.controller`
   skips an unknown session, whose snapshot carries the holder. `run.account`
