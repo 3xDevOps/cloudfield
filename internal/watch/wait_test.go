@@ -1072,6 +1072,43 @@ func TestAPullRequestGitHubCannotFindResolvesAsAnError(t *testing.T) {
 	}
 }
 
+// A wait that has been read is asked once more when GitHub refuses it, as a
+// watch is: a refusal GitHub takes back does not end it, and one that
+// stands resolves it as an error on the next read.
+func TestAWaitGitHubRefusesOnceIsReadAgain(t *testing.T) {
+	for _, tc := range []struct {
+		name, outcome string
+		back          bool
+	}{
+		{name: "the refusal is taken back", back: true, outcome: "passed"},
+		{name: "the refusal stands", outcome: "unreadable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, gh := newWaitPRHarness(t)
+			gh.set(func(f *fakeGitHub) { f.checks[shaOne] = []fakeCheck{{ID: 1, Name: "lint", Status: "in_progress"}} })
+			owner := h.run(h.ada, "Ship")
+			if resolved := h.mustReport(owner, "pr:acme/app#7:checks"); len(resolved) != 0 {
+				t.Fatalf("resolved in the report = %+v, want a pending wait", resolved)
+			}
+			gh.set(func(f *fakeGitHub) { f.gone = true })
+			h.clock.advance(2 * PRPollBusy)
+			h.eventually("the read GitHub refuses", func() bool { return h.only(owner.ID).LastError != "" })
+			if w := h.only(owner.ID); w.State != protocol.WaitPending || !strings.Contains(w.LastError, "asking once more") {
+				t.Fatalf("after one 404 the wait = %+v, want it pending and asking once more", w)
+			}
+			gh.set(func(f *fakeGitHub) {
+				f.gone = !tc.back
+				f.checks[shaOne][0] = fakeCheck{ID: 1, Name: "lint", Status: "completed", Conclusion: "success", Completed: "2026-10-27T00:01:00Z"}
+			})
+			h.clock.advance(maxBackoff)
+			h.awaitWake(owner.ID)
+			if w := h.only(owner.ID); w.Outcome != tc.outcome {
+				t.Fatalf("wait = %+v, want %s", w, tc.outcome)
+			}
+		})
+	}
+}
+
 // Checks resolve only on the head commit the wait names, or the head at
 // registration and any pushed after it, never on an older head's.
 func TestChecksResolveOnlyOnTheirHeadCommit(t *testing.T) {
