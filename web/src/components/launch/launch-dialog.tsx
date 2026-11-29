@@ -335,6 +335,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     if (useStore.getState().launchDraft?.id === draftID) discard()
     navigate('run', { runId: run?.id ?? waiting?.id ?? '' })
     if (run) toast.success('Session launched')
+    else if (waiting?.refusal) toast.message('The launch waits and starts by itself.', { description: waiting.refusal })
     else toast.message('The server has no room yet. The launch waits and starts by itself.')
   }
 

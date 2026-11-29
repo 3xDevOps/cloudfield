@@ -3071,7 +3071,10 @@ agent or mode is chosen. On a server whose `server.info` lists `launch-wait` the
 dialog sends `wait` and an `idempotency_key`, so a launch the server has no
 memory or disk for is not a failure: the server keeps it (unless it is over
 the server's limits for waiting launches, which it refuses), the dialog closes with the toast
-`The server has no room yet. The launch waits and starts by itself.`, and
+`The launch waits and starts by itself.` over the server's refusal, such as
+`scheduler: the server is restarting for an update, so nothing starts until
+it is back; try again in a minute` (or `The server has no room yet.` before
+it when the server sent none), and
 the dashboard opens the [waiting launch](#missing-run) under the session ID
 reserved for it. A launch whose answer never arrived (no response, or the
 gateway's "server did not answer") is sent again under the same key when the
