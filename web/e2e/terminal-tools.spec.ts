@@ -75,8 +75,8 @@ test('the environment terminal opens on request, zooms and finds', async ({ page
 
   // Reload away from the terminal and open it once the saved-state banner
   // has gone: the banner leaving resizes a mounted terminal, and xterm drops
-  // its selection on a row change. The workspace's name is on screen only
-  // once the saved state, and with it the banner, is.
+  // its selection on a row change. The workspace's name paints together
+  // with the banner, so once it shows, no banner means the state is fresh.
   await nav(page).getByRole('button', { name: 'Board', exact: true }).click()
   await expect(dock).toHaveCount(0)
   await page.reload()
