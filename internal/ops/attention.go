@@ -77,6 +77,10 @@ func cutOf(ctx context.Context, read Call, it protocol.AttentionItem, row attent
 	reps, err := reports(ctx, read, it.WorkspaceID, it.RunID)
 	switch {
 	case err != nil:
+		// Only a report writes these two kinds' reasons at such a length.
+		if it.Kind != protocol.AttentionKindBlocked && it.Kind != protocol.AttentionKindNeedsInput {
+			return ""
+		}
 		return "this reason may be cut: the session's reports could not be read (" + err.Error() + "); " + wholeIn
 	case len(reps) > 0 && reportCut(row.Untrusted.Reason, reps[0].Summary):
 		return wholeIn

@@ -1230,12 +1230,13 @@ func TestNeedsAttentionMarksACutReportReason(t *testing.T) {
 		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-2", WorkspaceID: "ws-1", Reason: whole},
 		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-3", WorkspaceID: "ws-1", Reason: fault},
 		{Kind: protocol.AttentionKindFailed, RunID: "run-4", WorkspaceID: "ws-1", Reason: "tests fail"},
+		{Kind: protocol.AttentionKindDisconnected, RunID: "run-5", WorkspaceID: "ws-1", Reason: fault},
 		{Kind: protocol.AttentionKindRoomQuestion, RunID: "run-1", WorkspaceID: "ws-1", Reason: "Ada asked you: " + string([]rune(shown)[:200]),
 			Message: &protocol.AttentionMessage{ID: "rm-1", Body: "is this still true?"}},
 	}})
 	newest := map[string]protocol.Event{
 		"run-1": reportEvent("run-1", "blocked", summary), "run-2": reportEvent("run-2", "needs-input", whole),
-		"run-3": reportEvent("run-3", "waiting", "waiting for the pull request"),
+		"run-3": reportEvent("run-3", "waiting", strings.Repeat("waiting for the pull request to merge ", 12)),
 	}
 	var asked []string
 	f.answers[protocol.MethodWorkspaceTimeline] = func(raw json.RawMessage) (any, error) {
@@ -1255,7 +1256,7 @@ func TestNeedsAttentionMarksACutReportReason(t *testing.T) {
 	}
 	slices.Sort(asked)
 	if cuts["run-1/blocked"] != wholeIn || cuts["run-2/needs-input"] != nil || cuts["run-3/needs-input"] != nil || cuts["run-4/failed"] != nil || cuts["run-1/room-question"] != nil ||
-		!slices.Equal(asked, []string{"run-1", "run-2", "run-3"}) {
+		cuts["run-5/disconnected"] != nil || !slices.Equal(asked, []string{"run-1", "run-2", "run-3", "run-5"}) {
 		t.Fatalf("cut marks = %v after reading the reports of %v, want only run-1's blocked item marked, after one read for each long reason of a session's own", cuts, asked)
 	}
 
@@ -1266,7 +1267,11 @@ func TestNeedsAttentionMarksACutReportReason(t *testing.T) {
 	_, out = run(t, cs, "aether_needs_attention", nil)
 	for _, it := range out["items"].([]any) {
 		row := it.(map[string]any)
-		if cut, _ := row["cut"].(string); row["kind"] == protocol.AttentionKindBlocked && (!strings.Contains(cut, "could not be read (") || !strings.Contains(cut, "store busy") || !strings.HasSuffix(cut, wholeIn)) {
+		cut, _ := row["cut"].(string)
+		if row["kind"] == protocol.AttentionKindDisconnected && cut != "" {
+			t.Fatalf("a reason no report writes is marked %q when the reports cannot be read", cut)
+		}
+		if row["kind"] == protocol.AttentionKindBlocked && (!strings.Contains(cut, "could not be read (") || !strings.Contains(cut, "store busy") || !strings.HasSuffix(cut, wholeIn)) {
 			t.Fatalf("the mark of a long reason whose reports cannot be read = %q, want it to say so", cut)
 		}
 	}
