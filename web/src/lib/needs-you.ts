@@ -93,7 +93,7 @@ function condition(spec: Spec): NeedsYouCondition {
     target: spec.target,
     action: spec.action,
     reason: spec.reason,
-    since: (run, ctx) => spec.since?.(run, ctx) ?? run.stateChangedAt,
+    since: (run, ctx) => spec.since?.(run, ctx) ?? run.needs_you_since ?? run.stateChangedAt,
     applies: (run, ctx) => {
       if (!ctx.viewerID || !holds(run, ctx)) return false
       if (spec.admins && isAdminRole(ctx.workspaces[run.workspace_id]?.role ?? ctx.viewerRole)) return true

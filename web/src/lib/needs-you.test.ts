@@ -265,6 +265,29 @@ describe('needs you conditions', () => {
     expect(store.getState().runs.run_1.stalled).toBeUndefined()
   })
 
+  it('ages a permission opened mid-turn from when it began, not from the turn', () => {
+    const store = createRootStore()
+    const turn = '2026-11-29T03:00:00Z'
+    store.setState({ runs: { run_1: { ...record({ mode: 'acp', acp: true, status: 'running', state: 'working', status_seq: 1 }), stateChangedAt: turn } } })
+    const permission = { id: 'permission_1', session_id: 'session_1', kind: 'permission' as const }
+    store.getState().applyRunStatus('run_1', { to: 'running', state: 'needs-you', cause: 'human', status_seq: 2 }, '2026-11-29T03:40:00Z')
+    const asking = { ...store.getState().runs.run_1, pending_inputs: [permission] }
+    expect(asking.stateChangedAt).toBe(turn)
+    expect(needsYou(asking, stateContext())?.since(asking, stateContext())).toBe('2026-11-29T03:40:00Z')
+    store.getState().applyRunStatus('run_1', { to: 'running', state: 'needs-you', cause: 'human', status_seq: 3 }, '2026-11-29T03:45:00Z')
+    expect(store.getState().runs.run_1.needs_you_since).toBe('2026-11-29T03:40:00Z')
+    store.getState().applyRunStatus('run_1', { to: 'running', state: 'working', cause: 'turn', status_seq: 4 }, '2026-11-29T03:50:00Z')
+    expect(store.getState().runs.run_1.needs_you_since).toBeUndefined()
+  })
+
+  it('ages a record without needs_you_since from its state change, as before', () => {
+    const parked = { ...record({ status: 'needs-attention', state: 'needs-you', reason: 'needs input: which port?' }), stateChangedAt: '2026-11-29T03:00:00Z' }
+    expect(parked).not.toHaveProperty('needs_you_since')
+    expect(needsYou(parked, stateContext())?.since(parked, stateContext())).toBe('2026-11-29T03:00:00Z')
+    const later = { ...parked, needs_you_since: '2026-11-29T03:20:00Z' }
+    expect(needsYou(later, stateContext())?.since(later, stateContext())).toBe('2026-11-29T03:20:00Z')
+  })
+
   it('reads a broken wait the server does not call stalled as before', () => {
     const reason = 'wait broken: pr:o/r#12:checks resolved, but the agent was not woken'
     const old = record({ status: 'needs-attention', state: 'needs-you', cause: 'wait-fault', reason })
