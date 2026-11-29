@@ -59,6 +59,12 @@ func (s *Scheduler) claimSpare(ctx context.Context, launch *domain.Run, ws *doma
 		miss("claim its session: " + err.Error())
 		return nil, nil
 	}
+	// The choice is written while the row is still a spare's, as a cold
+	// launch writes it before the session has a name.
+	if err = s.recordLaunchChoice(ctx, run.ID, launch.MemberID, opts); err != nil {
+		miss("record the launch's permission prompts choice: " + err.Error())
+		return nil, nil
+	}
 	// The branch is made last before the row is claimed with it: until
 	// then the workspace's repository shows nothing of the spare, and the
 	// removal of a spare whose claim stops here deletes the branch.
@@ -85,6 +91,7 @@ func (s *Scheduler) claimSpare(ctx context.Context, launch *domain.Run, ws *doma
 	if opts.Admitted != nil {
 		opts.Admitted()
 	}
+	s.noteLaunchChoice(ctx, run, launch.MemberID, opts)
 	s.mu.Lock()
 	// The VM is the member's now.
 	s.endSpareVMLocked(sp)

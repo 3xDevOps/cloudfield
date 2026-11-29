@@ -955,3 +955,21 @@ func TestAClaimWithoutATaskReadsAsAColdLaunchWithoutOne(t *testing.T) {
 		t.Fatalf("a claim with no task prompted the agent: %v", prompts)
 	}
 }
+
+func TestALaunchThatClaimsTheSpareRecordsItsPermissionPromptsChoice(t *testing.T) {
+	t.Parallel()
+	e, _ := newSpareEnv(t)
+	e.launchClaude(t, "say pong", domain.LaunchOptions{})
+	spare := e.waitSpare(t)
+	claimed := e.launchClaude(t, "say pong again", domain.LaunchOptions{PermissionPrompts: domain.PermissionPromptsAllow, PermissionPromptsClient: domain.AutoAllowClientCLI})
+	if claimed.ID != spare {
+		t.Fatalf("the second launch made %s, want the spare %s", claimed.ID, spare)
+	}
+	a, err := e.db.RunAutoAllow(t.Context(), claimed.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !a.On || a.From != domain.AutoAllowSession || a.SetBy != e.member.ID || a.Source != domain.AutoAllowSourceLaunch || a.Client != domain.AutoAllowClientCLI {
+		t.Fatalf("the claimed session's choice: %+v", a)
+	}
+}
