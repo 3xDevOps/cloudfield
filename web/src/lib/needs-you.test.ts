@@ -297,102 +297,84 @@ describe('needs you conditions', () => {
     expect(store.getState().runs.run_1.stalled).toBeUndefined()
   })
 
-  it('ages a request from the server\'s opening of the oldest one left, read again once that one is answered', async () => {
-    const a = { id: 'permission_a', session_id: 'session_1', kind: 'permission' as const }
-    const b = { id: 'permission_b', session_id: 'session_1', kind: 'permission' as const }
-    let served = run({ status: 'running', state: 'needs-you', status_seq: 1, status_changed_at: '2026-11-29T09:00:00Z', pending_inputs: [a, b], needs_you_since: '2026-11-29T10:00:00Z' })
-    const client = fakeApi({ runList: vi.fn(async () => ({ runs: [served] })), runGet: vi.fn(async () => served) })
-    const store = createRootStore()
-    await hydrate(store, client)
-    const since = () => {
-      const ctx = stateContextOf(store.getState(), Date.now())
-      const current = store.getState().runs.run_1
-      return needsYou(current, ctx)?.since(current, ctx)
-    }
-    expect(since()).toBe('2026-11-29T10:00:00Z')
-    // The field follows the requests, not the state: a disconnect leaves the permission its age.
-    store.getState().applyRunStatus('run_1', { to: 'running', state: 'disconnected', cause: 'disconnect', status_seq: 2 }, '2026-11-29T10:30:00Z')
-    expect(since()).toBe('2026-11-29T10:00:00Z')
-    const late = served
-    served = { ...served, status_seq: 2, pending_inputs: [b], needs_you_since: '2026-11-29T10:20:00Z' }
-    await applyEvent(store, { id: 'evt_input', seq: 0, time: '2026-11-29T10:25:00Z', workspace_id: served.workspace_id, run_id: 'run_1', actor_id: '', type: 'run.input', payload: { pending_inputs: [b] } }, client)
-    expect(store.getState().runs.run_1.pending_inputs).toEqual([b])
-    await vi.waitFor(() => expect(since()).toBe('2026-11-29T10:20:00Z'))
-    // A read from before A was answered, landing late, still lists it with A's time.
-    store.getState().upsertRun({ ...late, status_seq: 2 })
-    expect(since()).toBe('2026-11-29T10:20:00Z')
-  })
-
-  describe('a request\'s time, keyed as the server keys it', () => {
+  describe('a request row\'s age, from the server\'s own time for what it shows', () => {
     const input = (session: string, id: string, kind: 'permission' | 'question' = 'permission') => ({ id, session_id: session, kind })
-    const inputEvent = (pending: ReturnType<typeof input>[], time = '2026-11-29T10:00:00Z') =>
-      ({ id: 'evt_input', seq: 0, time, workspace_id: workspace.id, run_id: 'run_1', actor_id: '', type: 'run.input', payload: { pending_inputs: pending } })
+    const inputEvent = (pending: ReturnType<typeof input>[]) =>
+      ({ id: 'evt_input', seq: 0, time: '2026-11-29T10:00:00Z', workspace_id: workspace.id, run_id: 'run_1', actor_id: '', type: 'run.input', payload: { pending_inputs: pending } })
     async function served(first: Parameters<typeof run>[0]) {
-      const read = { current: run(first) }
-      const client = fakeApi({ runList: vi.fn(async () => ({ runs: [read.current] })), runGet: vi.fn(async () => read.current) })
+      const client = fakeApi({ runList: vi.fn(async () => ({ runs: [run(first)] })), runGet: vi.fn(async () => run(first)) })
       const store = createRootStore()
       await hydrate(store, client)
+      store.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: ['events'], local: [] } })
       const since = () => {
         const ctx = stateContextOf(store.getState(), Date.now())
         const current = store.getState().runs.run_1
         return needsYou(current, ctx)?.since(current, ctx)
       }
-      return { read, client, store, since }
+      return { client, store, since }
     }
+    const item = (request: ReturnType<typeof input>, since: string) =>
+      ({ kind: 'permission' as const, run_id: 'run_1', workspace_id: workspace.id, title: 't', harness: 'claude', reason: 'Permission requested', since, request: { id: request.id, kind: request.kind } })
 
-    it('tells apart two agent sessions\' requests of one id, and dates a request that opens again anew', async () => {
-      const s1 = input('session_1', 'permission-1')
-      const s2 = input('session_2', 'permission-1')
-      const { read, client, store, since } = await served({ status: 'running', state: 'needs-you', status_seq: 1, pending_inputs: [s1, s2], needs_you_since: '2026-11-29T09:00:00Z' })
-      expect(since()).toBe('2026-11-29T09:00:00Z')
-      read.current = { ...read.current, pending_inputs: [s2], needs_you_since: '2026-11-29T09:50:00Z' }
-      await applyEvent(store, inputEvent([s2]), client)
-      await vi.waitFor(() => expect(since()).toBe('2026-11-29T09:50:00Z'))
-      read.current = { ...read.current, pending_inputs: [], needs_you_since: undefined }
-      await applyEvent(store, inputEvent([]), client)
-      read.current = { ...read.current, pending_inputs: [s2], needs_you_since: '2026-11-29T10:30:00Z' }
-      await applyEvent(store, inputEvent([s2], '2026-11-29T10:30:00Z'), client)
-      await vi.waitFor(() => expect(since()).toBe('2026-11-29T10:30:00Z'))
-    })
-
-    it('keeps a request\'s time over a read from before it opened', async () => {
+    it('applies a request at once, reads nothing for its age, and takes it from the attention item', async () => {
       const p = input('session_1', 'permission-1')
-      const { store, since } = await served({ status: 'running', state: 'needs-you', status_seq: 1, pending_inputs: [p], needs_you_since: '2026-11-29T09:50:00Z' })
-      store.getState().upsertRun(run({ status: 'running', state: 'working', status_seq: 1, status_changed_at: '2026-11-29T09:00:00Z' }))
+      const { client, store, since } = await served({ status: 'running', state: 'working', status_seq: 1, status_changed_at: '2026-11-29T09:00:00Z' })
+      const reads = vi.mocked(client.runGet).mock.calls.length + vi.mocked(client.runList).mock.calls.length
+      await applyEvent(store, inputEvent([p]), client)
+      expect(store.getState().runs.run_1.pending_inputs).toEqual([p])
+      expect(vi.mocked(client.runGet).mock.calls.length + vi.mocked(client.runList).mock.calls.length).toBe(reads)
+      expect(since()).toBeUndefined()
+      store.getState().setAttention([item(p, '2026-11-29T09:50:00Z')], false)
       expect(since()).toBe('2026-11-29T09:50:00Z')
     })
 
-    it('applies a request that replaces an undated one at once, and dates it from the read behind it', async () => {
-      const question = input('session_1', 'question-1', 'question')
-      const permission = input('session_1', 'permission-1')
-      const { read, client, store, since } = await served({ status: 'running', state: 'needs-you', status_seq: 1, status_changed_at: '2026-11-29T09:00:00Z', pending_inputs: [question] })
-      let answer: (value: Run) => void = () => {}
-      vi.mocked(client.runGet).mockImplementation(() => new Promise((resolve) => { answer = resolve }))
-      vi.mocked(client.runList).mockImplementation(() => new Promise((resolve) => { answer = (value) => resolve({ runs: [value] }) }))
-      await applyEvent(store, inputEvent([permission]), client)
-      expect(store.getState().runs.run_1.pending_inputs).toEqual([permission])
-      expect(since()).toBeUndefined()
-      answer({ ...read.current, pending_inputs: [permission], needs_you_since: '2026-11-29T09:40:00Z' })
-      await vi.waitFor(() => expect(since()).toBe('2026-11-29T09:40:00Z'))
-    })
-
-    it('reads a session that resumes with a request open, whose paused read had no time', async () => {
+    it('keeps the state-change age on a gateway without attention.list, whatever the requests do', async () => {
       const p = input('session_1', 'permission-1')
-      const { read, client, store, since } = await served({ status: 'running', state: 'needs-you', status_seq: 1, status_changed_at: '2026-11-29T09:00:00Z', pending_inputs: [p], paused: true })
-      read.current = { ...read.current, paused: false, needs_you_since: '2026-11-29T09:30:00Z' }
-      await applyEvent(store, { id: 'evt_resume', seq: 0, time: '2026-11-29T10:00:00Z', workspace_id: workspace.id, run_id: 'run_1', actor_id: '', type: 'workspace.timeline', payload: { kind: 'resume' } }, client)
-      await vi.waitFor(() => expect(since()).toBe('2026-11-29T09:30:00Z'))
+      const { client, store, since } = await served({ status: 'running', state: 'working', status_seq: 1, status_changed_at: '2026-11-29T09:00:00Z' })
+      store.setState({ capabilities: { gateway: 'local', methods: ['run.list', 'run.get'], ws: ['events'], local: [] } })
+      // A read made then would fail while the event stream stays live.
+      vi.mocked(client.runGet).mockRejectedValue(new Error('read failed'))
+      vi.mocked(client.runList).mockRejectedValue(new Error('read failed'))
+      await applyEvent(store, inputEvent([p]), client)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(since()).toBe('2026-11-29T09:00:00Z')
     })
 
-    it('dates a sudo row only from a time read with its own requests', () => {
+    it('lets no read made at another moment date the requests the events show', async () => {
+      const a = input('session_1', 'permission-1')
+      const { store, since } = await served({ status: 'running', state: 'needs-you', status_seq: 1, pending_inputs: [a], needs_you_since: '2026-11-29T09:00:00Z' })
+      expect(since()).toBe('2026-11-29T09:00:00Z')
+      store.getState().applyRunInput('run_1', [])
+      store.getState().applyRunInput('run_1', [a])
+      // A read from before the request closed, landing after it opened again.
+      store.getState().upsertRun(run({ status: 'running', state: 'needs-you', status_seq: 1, pending_inputs: [a], needs_you_since: '2026-11-29T09:00:00Z' }))
+      expect(since()).toBeUndefined()
+      store.getState().setAttention([item(a, '2026-11-29T10:30:00Z')], false)
+      expect(since()).toBe('2026-11-29T10:30:00Z')
+    })
+
+    it('keeps a permission\'s age through an ordinary read, and from a Background snapshot with an undated question', async () => {
+      const p = input('session_1', 'permission-1')
+      const q = input('session_1', 'question-1', 'question')
+      const { store, since } = await served({ status: 'running', state: 'needs-you', status_seq: 1, pending_inputs: [p], needs_you_since: '2026-11-29T09:00:00Z' })
+      store.getState().applyRunInput('run_1', [p, q])
+      store.getState().setAttention([item(p, '2026-11-29T09:00:00Z')], false)
+      store.getState().upsertRun(run({ status: 'running', state: 'needs-you', status_seq: 1, pending_inputs: [p, q], needs_you_since: '2026-11-29T09:00:00Z' }))
+      expect(since()).toBe('2026-11-29T09:00:00Z')
+      const background = record({ mode: 'headless', status: 'running', state: 'needs-you', pending_inputs: [q, p], needs_you_since: '2026-11-29T09:40:00Z' })
+      const ctx = stateContext({ attentionServed: true })
+      expect(needsYou(background, ctx)?.since(background, ctx)).toBe('2026-11-29T09:40:00Z')
+    })
+
+    it('dates a sudo row only from a time for its own requests', () => {
       const question = input('session_1', 'question-1', 'question')
       const sudo = { id: 'sudo-1', session_id: 'aether-sudo', kind: 'permission' as const, title: 'Run as root in /workspace: id' }
-      const admin = stateContext({ viewerID: alice.id, viewerRole: 'admin', workspaces: { [workspace.id]: { ...workspace, role: 'admin' } } })
+      const admin = stateContext({ attentionServed: true, viewerID: alice.id, viewerRole: 'admin', workspaces: { [workspace.id]: { ...workspace, role: 'admin' } } })
       const both = record({ member_id: bob.id, status: 'running', state: 'needs-you', pending_inputs: [question, sudo], needs_you_since: '2026-11-29T09:00:00Z' })
       expect(needsYou(both, admin)?.id).toBe('sudo')
       expect(needsYou(both, admin)?.since(both, admin)).toBeUndefined()
-      const alone = { ...record({ member_id: bob.id, status: 'running', state: 'needs-you', pending_inputs: [sudo], needs_you_since: '2026-11-29T09:55:00Z' }), pending_inputs: [sudo, question] }
-      expect(needsYou(alone, admin)?.since(alone, admin)).toBe('2026-11-29T09:55:00Z')
+      const asked = { ...admin, requestOpened: { run_1: { id: 'sudo-1', kind: 'permission', since: '2026-11-29T09:55:00Z' } } }
+      expect(needsYou(both, asked)?.since(both, asked)).toBe('2026-11-29T09:55:00Z')
     })
   })
 

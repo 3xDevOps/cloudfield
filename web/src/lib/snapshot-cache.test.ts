@@ -31,6 +31,24 @@ describe('snapshot cache', () => {
     expect(empty.getState().hydrated).toBe(false)
   })
 
+  it('saves no request time once the requests it dated have changed', () => {
+    window.localStorage.clear()
+    const live = createRootStore()
+    live.getState().setInfo(serverInfo)
+    live.getState().setIdentityKey('origin\u0000host\u0000m1')
+    live.getState().setHydrated(true)
+    const a = { id: 'permission_a', session_id: 'session_1', kind: 'permission' as const }
+    const b = { id: 'permission_b', session_id: 'session_1', kind: 'permission' as const }
+    live.getState().upsertRun(run({ status: 'running', state: 'needs-you', pending_inputs: [a, b], needs_you_since: '2026-11-29T09:00:00Z' }))
+    live.getState().applyRunInput('run_1', [b])
+    saveSnapshot(live)
+
+    const fresh = createRootStore()
+    paintSnapshot(fresh)
+    expect(fresh.getState().runs.run_1.pending_inputs).toEqual([b])
+    expect(fresh.getState().runs.run_1.needs_you_since).toBeUndefined()
+  })
+
   it('does not read a launch draft before an Edge link check', () => {
     window.localStorage.clear()
     const identity = 'o\u0000h\u0000m1'

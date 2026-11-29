@@ -19,6 +19,11 @@ interface Attention {
 
 export const useAttention = create<Attention>(() => ({ items: null }))
 
+// Request rows age from each item's own opening (needs-you.ts).
+useAttention.subscribe((state, previous) => {
+  if (state.items !== previous.items || state.unsupported !== previous.unsupported) useStore.getState().setAttention(state.items, state.unsupported === true)
+})
+
 useStore.subscribe((state, previous) => {
   if (state.identityKey !== previous.identityKey) useAttention.setState({ items: null, error: undefined, unsupported: false })
   // A reconnect may reach an upgraded server, so it asks for the list again.

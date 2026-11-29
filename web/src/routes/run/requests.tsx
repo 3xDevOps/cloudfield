@@ -24,7 +24,7 @@ import { useStore } from '@/store'
 import { agentMailVia, heldFor, unansweredQuestions } from '@/store/collaboration'
 import { useSelf, useStale } from '@/store/hooks'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
-import { openedAmong, type RunRecord } from '@/store/runs'
+import { openedAmong, type RequestOpened, type RunRecord } from '@/store/runs'
 
 export const requestCardID = {
   input: (id: string) => `request-input-${id}`,
@@ -177,10 +177,14 @@ function MemberAvatar({ id, name }: { id: string; name: string }) {
   return <Avatar name={name} color={member?.color} size="header" />
 }
 
-/** A request's age: `needs_you_since` is its own opening when the server read it with no other request open. An id two agent sessions share names neither. */
-export function requestAge(run: RunRecord, id: string): React.ReactNode {
-  const listed = (run.pending_inputs ?? []).filter((request) => request.id === id)
-  const at = listed.length === 1 ? openedAmong(run, listed) : undefined
+/**
+ * A request's age: its attention.list item's time when the item shows it, else the snapshot's when it dated
+ * this request alone. Chat's requests and the record's come on two streams, so a request is matched by kind
+ * and id, and an id two agent sessions share names neither.
+ */
+export function requestAge(run: RunRecord, request: { id: string; kind: string }, opened: RequestOpened | undefined): React.ReactNode {
+  const listed = (run.pending_inputs ?? []).filter((input) => input.id === request.id && input.kind === request.kind)
+  const at = opened?.id === request.id && opened.kind === request.kind ? opened.since : listed.length === 1 ? openedAmong(run, listed) : undefined
   return at ? <RelativeTime at={at} compact /> : undefined
 }
 
@@ -195,7 +199,8 @@ export function NeedsYouCards({ run, agent, room, nav, docked }: {
   const mergedInto = useStore((s) => s.mergedInto)
   const { inputs, sudo, sessionRequests, steers, questions } = useRunRequests(run)
   const name = (id: string, snapshot?: string) => memberNameOr({ members, mergedInto }, id, snapshot)
-  const age = (id: string) => requestAge(run, id)
+  const opened = useStore((s) => s.requestOpened[run.id])
+  const age = (request: { id: string; kind: string }) => requestAge(run, request, opened)
   const openTerminal = () => {
     nav.go('terminal', { remember: false })
     if (!agent.localControl && !agent.controlUnavailable) agent.session.takeControl()
@@ -203,13 +208,13 @@ export function NeedsYouCards({ run, agent, room, nav, docked }: {
 
   return (
     <div className="flex flex-col gap-2">
-      {sudo.map((request) => <SudoCard key={request.id} run={run} request={request} meta={age(request.id)} />)}
+      {sudo.map((request) => <SudoCard key={request.id} run={run} request={request} meta={age(request)} />)}
       {docked && sessionRequests.length > 0 ? (
         <Button variant="link" size="sm" className="self-start" onClick={nav.focusRequest}>
           {sessionRequests.length === 1 ? '1 request' : `${sessionRequests.length} requests`}, shown below the timeline
         </Button>
       ) : sessionRequests.map((request) => (
-        <SessionRequestCard key={request.id} id={requestCardID.input(request.id)} run={run} request={request} agent={agent} meta={age(request.id)} />
+        <SessionRequestCard key={request.id} id={requestCardID.input(request.id)} run={run} request={request} agent={agent} meta={age(request)} />
       ))}
       {inputs.map((input) => (
         <RequestCard
@@ -217,7 +222,7 @@ export function NeedsYouCards({ run, agent, room, nav, docked }: {
           id={requestCardID.input(input.id)}
           avatar={<IconTile aria-hidden><AgentGlyph agent={run.harness} className="size-4" /></IconTile>}
           title={inputTitle[input.kind]}
-          meta={age(input.id)}
+          meta={age(input)}
           description={inputHint(agent.hasAgentTerminal)}
           footer={agent.hasAgentTerminal && (
             <RequestFooter>

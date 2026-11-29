@@ -42,7 +42,8 @@ export const RunCard = memo(function RunCard({ card, agentName }: {
   const detail = needsYou ? reason : words.detail
   const description = detail && detail !== label ? detail : undefined
   const owner = card.owner?.display_name ?? run.member_id
-  const since = needsYou ? card.waitingSince : run.stateChangedAt
+  // A row's own need shows its own time or none; a family's, its oldest.
+  const since = !needsYou ? run.stateChangedAt : card.needsYou ? card.since : card.waitingSince
 
   return (
     <Popover open={replying} onOpenChange={(open) => setReplying(run.id, open)}>
@@ -71,7 +72,7 @@ export const RunCard = memo(function RunCard({ card, agentName }: {
             >
               <StatusDot tone={toneOf({ state, wait })} label={label} />
               <span className="min-w-0 truncate">
-                <span>{label}</span> · <RelativeTime compact at={since} className="tabular-nums" />
+                <span>{label}</span>{since && <> · <RelativeTime compact at={since} className="tabular-nums" /></>}
                 {card.workspaceName && <> · <span>{card.workspaceName}</span></>}
               </span>
             </span>

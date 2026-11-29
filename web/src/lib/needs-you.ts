@@ -15,7 +15,7 @@ import type {
   Workspace,
 } from '@/lib/types'
 import { agentMailVia, heldFor, unansweredQuestions } from '@/store/collaboration'
-import { isTerminal, openedAmong, type RunRecord } from '@/store/runs'
+import { isTerminal, openedAmong, type RequestOpened, type RunRecord } from '@/store/runs'
 
 export interface StateContext {
   viewerID: string | null
@@ -29,6 +29,10 @@ export interface StateContext {
   pausedRuns: Record<string, boolean>
   /** Runs whose open session's agent has not started yet. */
   startingRuns: Record<string, true>
+  /** By session, the request its attention.list item shows and when it opened. */
+  requestOpened: Record<string, RequestOpened>
+  /** The gateway serves attention.list. */
+  attentionServed: boolean
   now: number
 }
 
@@ -147,9 +151,14 @@ export function memberName(memberID: string, ctx: Pick<StateContext, 'members' |
   return storeMemberName(ctx, memberID)
 }
 
-// A server without `needs_you_since` ages a request from the status change, as before it.
-const requestOpened = (run: RunRecord, requests: RunInputRequest[]) =>
-  run.needs_you_since === undefined && !run.needsYouReading ? run.stateChangedAt : openedAmong(run, requests)
+// The server's own time for what a row shows: its attention.list item's for the request it shows (an older
+// server's is the status change, as this row's was), else the snapshot's while its requests are the ones shown.
+// A gateway without attention.list is older still and ages a request from the status change; any other row has no age.
+function requestOpened(run: RunRecord, ctx: StateContext, requests: RunInputRequest[]): string | undefined {
+  const item = ctx.requestOpened[run.id]
+  if (item && requests.some((request) => request.id === item.id && request.kind === item.kind)) return item.since
+  return openedAmong(run, requests) ?? (ctx.attentionServed ? undefined : run.stateChangedAt)
+}
 const sudoRequests = (run: RunRecord) => (run.pending_inputs ?? []).filter(isSudo)
 
 const nativeRequests = (run: RunRecord, kinds: string[]) =>
@@ -184,10 +193,6 @@ const waitBroken = (run: RunRecord) => run.reason?.startsWith(waitBrokenPrefix) 
 const replyAnswers = (stalled: string) => stalled === 'owed-wake' || stalled === 'ready-not-queued'
 export const replyAction: PrimaryAction = { kind: 'reply', label: 'Reply' }
 
-/** What a stalled session's row offers; a Background session takes no input. */
-export function stalledAction(stalled: string, mode: Run['mode'] | undefined): PrimaryAction {
-  return replyAnswers(stalled) && mode !== 'headless' ? replyAction : openAction
-}
 
 // Mirrors domain.InterruptOrWait and stallReadyNotQueued: a reason that ends so names its rule even on a record read without `stalled`.
 const stallSuffixes: [string, string][] = [[': interrupt the turn, or wait for it', 'message-behind-turn'], [': merge or queue it', 'ready-not-queued']]
@@ -206,7 +211,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
     resolvers: (run) => [run.member_id],
     reason: () => 'Permission requested',
     action: () => ({ kind: 'open', label: 'Answer' }),
-    since: (run) => requestOpened(run, sudoRequests(run)),
+    since: (run, ctx) => requestOpened(run, ctx, sudoRequests(run)),
   }),
   condition({
     id: 'permission',
@@ -216,7 +221,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
     resolvers: (run, ctx) => [run.member_id, controller(run, ctx)],
     reason: (run) => (isEnhanced(run) ? 'Permission requested' : 'Permission: answer in the terminal'),
     action: (run) => answerIn(run, 'Answer'),
-    since: (run) => requestOpened(run, nativeRequests(run, ['permission'])),
+    since: (run, ctx) => requestOpened(run, ctx, nativeRequests(run, ['permission'])),
   }),
   condition({
     id: 'question',
@@ -225,7 +230,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
     resolvers: (run, ctx) => [run.member_id, controller(run, ctx)],
     reason: (run) => (isEnhanced(run) ? 'Question from the agent' : 'Question: answer in the terminal'),
     action: (run) => answerIn(run, 'Answer'),
-    since: (run) => requestOpened(run, nativeRequests(run, questionKinds)),
+    since: (run, ctx) => requestOpened(run, ctx, nativeRequests(run, questionKinds)),
   }),
   condition({
     id: 'queued-message',
@@ -301,7 +306,8 @@ export const needsYouConditions: NeedsYouCondition[] = [
     // A Background run takes no input.
     action: (run) => {
       const stalled = stallOf(run)
-      if (stalled) return stalledAction(stalled, run.mode)
+      // A Background session takes no input.
+      if (stalled) return replyAnswers(stalled) && run.mode !== 'headless' ? replyAction : openAction
       return (asks(run) || turnCutShort(run) || waitBroken(run)) && run.mode !== 'headless' ? replyAction : openAction
     },
   }),

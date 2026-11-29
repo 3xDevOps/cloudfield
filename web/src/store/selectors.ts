@@ -1,3 +1,4 @@
+import { capability } from '@/lib/capability'
 import { resolveMember } from '@/lib/member-name'
 import type { NeedsYouID, StateContext } from '@/lib/needs-you'
 import {
@@ -99,6 +100,8 @@ export function stateContextOf(s: RootState, now: number): StateContext {
     roomStatus: s.roomStatus,
     pausedRuns: s.pausedRuns,
     startingRuns: s.startingRuns,
+    requestOpened: s.requestOpened,
+    attentionServed: capability(s.capabilities).hasMethod('attention.list') && !s.attentionUnsupported,
     now,
   }
 }

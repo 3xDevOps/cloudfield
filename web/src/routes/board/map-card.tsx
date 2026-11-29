@@ -44,7 +44,8 @@ export const MapNodeCard = memo(function MapNodeCard({ card, agentName, showOwne
   const action = cardAction(card)
   const needsYou = card.group === 'needs-you'
   const label = runLabel(run)
-  const since = needsYou ? card.waitingSince : run.stateChangedAt
+  // A row's own need shows its own time or none; a family's, its oldest.
+  const since = !needsYou ? run.stateChangedAt : card.needsYou ? card.since : card.waitingSince
   const now = useClock()
   const owner = card.owner?.display_name ?? run.member_id
 
@@ -87,7 +88,7 @@ export const MapNodeCard = memo(function MapNodeCard({ card, agentName, showOwne
                   </span>
                 )
               )}
-              <RelativeTime compact at={since} className="shrink-0 tabular-nums" />
+              {since && <RelativeTime compact at={since} className="shrink-0 tabular-nums" />}
               <CardControls className="empty:hidden">
                 <Slot name="card:meta" run={run} />
               </CardControls>

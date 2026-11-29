@@ -720,6 +720,18 @@ describe('the Enhanced session view', () => {
     expect(within(docked).getByText('12m').getAttribute('datetime')).toBe(opened)
   })
 
+  it('gives the docked request no age from a record request of the same id and another kind', async () => {
+    open({ status: 'running', state: 'needs-you', needs_you_since: new Date(Date.now() - 12 * 60_000).toISOString(), pending_inputs: [{ id: 'req_1', session_id: 'session_1', kind: 'question' }] })
+    acpSocket().open({ has_control: true, control_generation: 4, state: state({ turn_in_flight: true, pending: [permission] }) }, [
+      item('turn_start', 1),
+      tool(1, 'x1', 'execute', 'rm -rf build', 'pending'),
+      item('request', 1, { request: permission }),
+    ])
+    expect(await screen.findByText('Waiting for your approval: rm -rf build')).toBeDefined()
+    const docked = document.getElementById('session-request-docked-run_1') as HTMLElement
+    expect(within(docked).queryByText('12m')).toBeNull()
+  })
+
   it('sends a form answer with its values', async () => {
     const question = { id: 'req_2', kind: 'question' as const, title: 'Which database?', status: 'pending' as const, schema: { type: 'object', properties: { db: { type: 'string', title: 'Database' } } }, options: [{ id: 'accept', name: 'Accept' }, { id: 'decline', name: 'Decline' }] }
     open()

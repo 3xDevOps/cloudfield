@@ -43,6 +43,8 @@ export function stateContext(over: Partial<StateContext> = {}): StateContext {
     roomStatus: {},
     pausedRuns: {},
     startingRuns: {},
+    requestOpened: {},
+    attentionServed: false,
     now: Date.parse('2026-08-14T10:20:00Z'),
     ...over,
   }

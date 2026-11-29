@@ -1,4 +1,4 @@
-import type { Run, RunAccountPayload, RunHistory, RunInputRequest, RunReviewPayload, RunStatus, RunStatusPayload } from '@/lib/types'
+import type { AttentionItem, Run, RunAccountPayload, RunHistory, RunInputRequest, RunReviewPayload, RunStatus, RunStatusPayload } from '@/lib/types'
 import { nextActivity, type AgentPayload, type ToolActivity } from '@/store/activity'
 import type { SliceCreator } from '@/store/slice'
 import { closeRun, tilesAfter } from '@/store/tiles'
@@ -31,10 +31,8 @@ export type RunRecord = Omit<Run, 'status_changed_at' | 'subsessions'> & {
   toolActivity?: ToolActivity
   /** Client-side only: the `status_seq` held when a `run.account` event last set the account fields. */
   accountSeq?: number
-  /** Client-side only: the requests (`requestKey`) the read that gave `needs_you_since` listed. */
+  /** Client-side only: the requests (`requestKey`) the snapshot that gave `needs_you_since` dated. */
   needsYouFor?: string[]
-  /** Client-side only: the requests changed and a read for their time is under way. */
-  needsYouReading?: boolean
 }
 
 const accountFields = ['account_member_id', 'requested_account_member_id', 'account_login', 'account_login_name', 'account_login_per_use', 'accountSeq'] as const
@@ -89,7 +87,7 @@ export function toRecord(snapshot: Run, previous?: RunRecord): RunRecord {
       (carry ? previous.stateChangedAt : (run.finished_at ?? run.started_at ?? run.created_at)),
     stateChangedAtEstimated: !changedAt && (carry ? previous.stateChangedAtEstimated : !run.finished_at),
   }
-  if (run.needs_you_since !== undefined) record.needsYouFor = (run.pending_inputs ?? []).map(requestKey)
+  if (run.needs_you_since !== undefined) record.needsYouFor = datedKeys(run)
   // No snapshot carries tool activity, so a re-read must not erase it.
   if (carry && previous.toolActivity) record.toolActivity = previous.toolActivity
   if (previous?.subsessionsLeft) record.subsessionsLeft = previous.subsessionsLeft
@@ -206,32 +204,38 @@ function countSubsessions(records: Record<string, RunRecord>, rows: Run[], asked
 /** A request as the server keys its opening: agent session, kind and id. */
 export const requestKey = (request: RunInputRequest) => `${request.session_id}\u0000${request.kind}\u0000${request.id}`
 
+// The requests `needs_you_since` covers: nobody can answer a Background session's question.
+const datedKeys = (run: Pick<Run, 'mode' | 'pending_inputs'>) =>
+  (run.pending_inputs ?? []).filter((request) => run.mode !== 'headless' || request.kind === 'permission').map(requestKey)
+
 /**
- * When the oldest of the requests the record lists opened, while it still
- * lists every request the server read that time with; with one of them
- * answered since, the oldest left may be another, so there is none.
+ * The snapshot's `needs_you_since` while the requests it dated are the ones
+ * the record shows; once an event changes them, the oldest open may be
+ * another, or a request may have opened again, so it says nothing more.
  */
-export function requestsSince(run: Pick<RunRecord, 'needs_you_since' | 'needsYouFor' | 'pending_inputs'>): string | undefined {
-  const held = new Set((run.pending_inputs ?? []).map(requestKey))
-  return held.size > 0 && run.needs_you_since !== undefined && (run.needsYouFor ?? []).every((key) => held.has(key)) ? run.needs_you_since : undefined
+export function requestsSince(run: Pick<RunRecord, 'mode' | 'needs_you_since' | 'needsYouFor' | 'pending_inputs'>): string | undefined {
+  const read = run.needsYouFor
+  const shown = datedKeys(run)
+  return run.needs_you_since !== undefined && read !== undefined && read.length > 0 && read.length === shown.length && read.every((key) => shown.includes(key))
+    ? run.needs_you_since
+    : undefined
 }
 
-/** When the oldest of `requests` opened: known once the requests the time was read with are all among them, the oldest of all being one of theirs. */
+/** When the oldest of `requests` opened, from the snapshot: known when every request it dated is one of them. */
 export function openedAmong(run: RunRecord, requests: RunInputRequest[]): string | undefined {
   const keys = new Set(requests.map(requestKey))
-  const read = run.needsYouFor ?? []
-  return read.length > 0 && read.every((key) => keys.has(key)) ? requestsSince(run) : undefined
+  return (run.needsYouFor ?? []).every((key) => keys.has(key)) ? requestsSince(run) : undefined
 }
 
 /** A read's row over what the store holds. Events keep a held session's requests current, so a late read must not resurrect a resolved one. */
 function merged(run: Run, current: RunRecord | undefined): RunRecord {
   const next = toRecord(run, current)
   next.pending_inputs = isTerminal(next.status) ? [] : current?.pending_inputs ?? run.pending_inputs
-  // A read from before a request was answered still lists it, and one from before it opened has no time; one with a time that no longer lists a request the held time was read with is the newer.
-  if (current && requestsSince(next) === undefined && requestsSince(current) !== undefined &&
-    (next.needsYouFor === undefined || (current.needsYouFor ?? []).every((key) => next.needsYouFor!.includes(key)))) {
-    next.needs_you_since = current.needs_you_since
-    next.needsYouFor = current.needsYouFor
+  // The requests stay the events', so the read's time for its own requests does not apply to them.
+  if (current) {
+    delete next.needs_you_since
+    delete next.needsYouFor
+    if (current.needs_you_since !== undefined) Object.assign(next, { needs_you_since: current.needs_you_since, needsYouFor: current.needsYouFor })
   }
   // A move bumps no sequence, so a snapshot read before an applied run.account
   // event can be told only by a status change since; until then the event stands.
@@ -278,6 +282,12 @@ function runsLeft(h: RunHistory, runs: Record<string, RunRecord>, viewerID: stri
   return left
 }
 
+export interface RequestOpened {
+  id: string
+  kind: string
+  since: string
+}
+
 export interface RunsSlice {
   runs: Record<string, RunRecord>
   /** Counts `setRuns` calls, so a view can tell a snapshot re-read from a live event. */
@@ -319,6 +329,11 @@ export interface RunsSlice {
   /** Putting back leaves a run re-added since in place; `removeRun` drops the held record. */
   setDeleting: (runID: string, deleting: boolean) => void
   applyRunInput: (runID: string, requests: RunInputRequest[]) => void
+  /** By session, the request its `attention.list` item shows and when that request opened, per viewer. */
+  requestOpened: Record<string, RequestOpened>
+  /** The gateway does not serve `attention.list`. */
+  attentionUnsupported: boolean
+  setAttention: (items: AttentionItem[] | null, unsupported: boolean) => void
   /** Ignores an event whose `status_seq` is not past the held one. */
   applyRunStatus: (runID: string, payload: RunStatusPayload, time: string) => void
   /** Ignores an event whose `status_seq` is not past the held one, as `applyRunStatus` does. */
@@ -342,6 +357,13 @@ export interface RunsSlice {
 }
 
 export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
+  requestOpened: {},
+  attentionUnsupported: false,
+  setAttention: (items, unsupported) => set({
+    attentionUnsupported: unsupported,
+    requestOpened: Object.fromEntries((items ?? []).flatMap((item) =>
+      item.request && item.since ? [[item.run_id, { id: item.request.id, kind: item.request.kind, since: item.since }]] : [])),
+  }),
   runs: {},
   runSnapshots: 0,
   runsLeft: {},
@@ -516,8 +538,7 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
       const current = s.runs[runID]
       if (!current || isTerminal(current.status)) return {}
       const next: RunRecord = { ...current, pending_inputs: requests }
-      // A request that opens again is a new one; it gets the time a read gives it.
-      if (requests.length === 0) {
+      if (requestsSince(next) === undefined) {
         delete next.needs_you_since
         delete next.needsYouFor
       }

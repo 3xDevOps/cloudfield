@@ -93,6 +93,20 @@ describe('Needs you cards', () => {
     expect(merge.queryByRole('button', { name: 'Reply…' })).toBeNull()
   })
 
+  it('offers a reply where the item\'s own words ask for one, whatever stalled rule it names', async () => {
+    const cards = await showNeedsYou([{
+      ...base, kind: 'needs-input', run_id: 'run_q', title: 'wait for CI',
+      reason: 'Wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it · reply to continue',
+    }, {
+      ...base, kind: 'needs-input', run_id: 'run_r', title: 'deploy', stalled: 'some-later-rule',
+      reason: 'Stalled: the deploy is held · reply to continue',
+    }])
+    useStore.getState().upsertRun(run({ id: 'run_q', task: 'wait for CI', mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you' }))
+    useStore.getState().upsertRun(run({ id: 'run_r', task: 'deploy', mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you' }))
+    await waitFor(() => expect(within(cards.getByLabelText('wait for CI')).getByRole('button', { name: 'Reply…' })).toBeDefined())
+    expect(within(cards.getByLabelText('deploy')).getByRole('button', { name: 'Reply…' })).toBeDefined()
+  })
+
   it('reviews a permission in Chat and keeps the chosen tab', async () => {
     const cards = await showNeedsYou([{
       ...base, kind: 'permission', run_id: 'run_q', title: 'edit a file', reason: 'Permission requested',

@@ -857,7 +857,11 @@ describe('run details', () => {
     const first = { id: 'permission_1', session_id: 'session_1', kind: 'permission' as const }
     const second = { id: 'question_1', session_id: 'session_1', kind: 'question' as const }
     open({ status: 'running', state: 'needs-you', cause: 'human', status_changed_at: new Date(Date.now() - 45 * 60_000).toISOString(), needs_you_since: opened, pending_inputs: [first] }, 'changes')
-    act(() => useStore.getState().applyRunInput('run_1', [first, second]))
+    // The new request leaves the snapshot's time behind; the attention item dates the one it shows.
+    act(() => {
+      useStore.getState().applyRunInput('run_1', [first, second])
+      useStore.getState().setAttention([{ kind: 'permission', run_id: 'run_1', workspace_id: workspace.id, title: 't', harness: 'claude', reason: 'Permission: answer in the terminal', since: opened, request: { id: first.id, kind: first.kind } }], false)
+    })
     const needs = within((await details()).getByRole('region', { name: 'Needs you' }))
     const card = (title: string) => needs.getByText(title).closest('[data-slot=request-card]') as HTMLElement
     expect(within(card('The agent asks for permission')).getByText('12m').getAttribute('datetime')).toBe(opened)

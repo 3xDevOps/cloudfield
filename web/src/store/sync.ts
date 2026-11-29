@@ -47,7 +47,6 @@ import { loadMergeProposals } from '@/store/members'
 import { loadEdge } from '@/store/edge'
 import { loadLinear } from '@/store/linear'
 import { pausedFromTimeline } from '@/store/board'
-import { isTerminal, requestsSince } from '@/store/runs'
 import { isReread } from '@/lib/events'
 import { laneEventTypes } from '@/store/lanes'
 import { scheduleBudgetRead, type BudgetPayload } from '@/store/cost'
@@ -217,19 +216,6 @@ async function readAutoAllow(store: RootStore, client: Api, runID: string, signa
     return false
   }
   return !signal?.aborted
-}
-
-/**
- * No event carries when a request opened: while the time held does not
- * cover the requests a live session lists, the server's is read, without
- * holding the events behind it. Until it lands no age is shown.
- */
-function readOpening(store: RootStore, client: Api, runID: string, signal: AbortSignal | undefined) {
-  const run = store.getState().runs[runID]
-  const paused = (store.getState().pausedRuns[runID] ?? run?.paused) === true
-  if (!run || paused || isTerminal(run.status) || !run.pending_inputs?.length || requestsSince(run) !== undefined) return
-  store.getState().patchRun(runID, { needsYouReading: true })
-  readRunsByID(store, [runID], client, signal).catch((err: unknown) => noteUnreachable(store, client, err, signal))
 }
 
 /** False means the fetch failed or its owner was disposed. */
@@ -602,7 +588,6 @@ export async function applyEvent(
       if (!(await readRun(store, client, ev.run_id, signal, { gone: true }))) return false
       const p = ev.payload as RunInputPayload
       store.getState().applyRunInput(ev.run_id, p.pending_inputs)
-      readOpening(store, client, ev.run_id, signal)
       break
     }
     case 'run.title': {
@@ -727,8 +712,6 @@ export async function applyEvent(
       // from the pause and resume steering entries.
       const paused = pausedFromTimeline(ev.payload)
       if (paused !== null && ev.run_id) store.getState().setPaused(ev.run_id, paused)
-      // A paused session's read has no time for its requests.
-      if (paused === false && ev.run_id) readOpening(store, client, ev.run_id, signal)
       // A handoff publishes no run.status event, so the new owner arrives
       // with nothing else to carry it: re-read the run.
       const { kind, message } = (ev.payload as { kind?: string; message?: string } | null) ?? {}

@@ -27,6 +27,8 @@ function ctxOf(runs: Run[], over: Partial<StateContext> = {}): StateContext {
     roomStatus: {},
     pausedRuns: {},
     startingRuns: {},
+    requestOpened: {},
+    attentionServed: false,
     now,
     ...over,
   }

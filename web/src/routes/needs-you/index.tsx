@@ -25,7 +25,7 @@ import { message } from '@/lib/format'
 import { useDelayed } from '@/lib/hooks'
 import { redirectRoute } from '@/lib/url-state'
 import { memberName } from '@/lib/member-name'
-import { needsYouConditions, openAction, replyAction, stalledAction, type PrimaryAction } from '@/lib/needs-you'
+import { needsYouConditions, openAction, replyAction, type PrimaryAction } from '@/lib/needs-you'
 import { groupOf, presentRun } from '@/lib/status'
 import type { AttentionItem, RoomPostResult, RunInputRespondResult } from '@/lib/types'
 import { targetRoute } from '@/routes/board/card-action'
@@ -256,16 +256,16 @@ function inline(item: AttentionItem, replies: boolean) {
 }
 
 /**
- * What a needs-input row offers follows the item, as its reason does, not the
- * run this page last heard of; only the mode comes from the run. The server
- * never holds a Background session for owed-wake (failure-handling.md#stalled).
+ * What a needs-input row offers follows its item, as its reason does, never the run this page last heard
+ * of: a known stalled rule, else the reason's own words. Only the mode comes from the run; the item does
+ * not say it, and the server never holds a Background session for owed-wake (failure-handling.md#stalled).
  */
-function needsInputAction(item: AttentionItem, run: RunRecord | undefined): PrimaryAction | undefined {
-  if (item.stalled) return run ? stalledAction(item.stalled, run.mode) : item.stalled === 'owed-wake' ? replyAction : openAction
-  if (!run) return undefined
+function needsInputAction(item: AttentionItem, run: RunRecord | undefined): PrimaryAction {
+  if (run?.mode === 'headless' || item.stalled === 'message-behind-turn') return openAction
+  if (item.stalled === 'ready-not-queued') return run ? replyAction : openAction
   // Mirrors the needs-input reasons in internal/sshd/attention.go and attention_reasons.go.
   const asks = item.reason.endsWith(' · reply to continue') || item.reason.startsWith('Agent asks: ')
-  return asks && run.mode !== 'headless' ? replyAction : openAction
+  return asks && (run !== undefined || item.stalled === 'owed-wake') ? replyAction : openAction
 }
 
 function AttentionCard({ item }: { item: AttentionItem }) {

@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { requestAge } from '@/routes/run/requests'
 import { SessionRequestCard } from '@/routes/run/session-requests'
+import { useStore } from '@/store'
 import type { RunRecord } from '@/store/runs'
 
 export const dockedRequestID = (runID: string) => `session-request-docked-${runID}`
@@ -34,6 +35,7 @@ export function RequestDock({ run, requests, caughtUp, agent, className }: {
   agent: AgentTerminal
   className?: string
 }) {
+  const opened = useStore((s) => s.requestOpened[run.id])
   const [selected, setSelected] = useState<{ id?: string; index: number }>({ index: 0 })
   const found = requests.findIndex((request) => request.id === selected.id)
   const current = found >= 0 ? found : Math.min(selected.index, requests.length - 1)
@@ -100,7 +102,7 @@ export function RequestDock({ run, requests, caughtUp, agent, className }: {
   if (!ready || !request) return null
   const position = leaving ? -1 : current
   const paged = requests.length > 1 && position >= 0
-  const age = requestAge(run, request.id)
+  const age = requestAge(run, request, opened)
   const step = (by: number) => {
     const index = (position + by + requests.length) % requests.length
     setSelected({ id: requests[index]!.id, index })

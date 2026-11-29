@@ -278,6 +278,17 @@ describe('board columns', () => {
 })
 
 describe('Needs you actions', () => {
+  it('shows a request no age it has no server time for, rather than the session\'s', () => {
+    const question = { id: 'question_1', session_id: 'session_1', kind: 'question' as const }
+    const sudo = { id: 'sudo-1', session_id: 'aether-sudo', kind: 'permission' as const, title: 'Run as root in /workspace: id' }
+    seed([run({ id: 'run_sudo', task: 'needs root', member_id: bob.id, status: 'running', state: 'needs-you', status_changed_at: new Date(Date.now() - 2 * 3_600_000).toISOString(), pending_inputs: [question, sudo], needs_you_since: new Date(Date.now() - 3_600_000).toISOString() })], { self: { ...alice, role: 'admin' } })
+    useStore.setState({ workspaces: { [workspace.id]: { ...workspace, role: 'admin' }, [otherWorkspace.id]: otherWorkspace } })
+    renderBoard()
+    const card = cardOf('needs root')
+    expect(card.getByText('Needs you')).toBeDefined()
+    expect(card.queryByText(/^\d+[mhd]$/)).toBeNull()
+  })
+
   it('approves a waiting device by its id, listed ahead of the runs', async () => {
     seed([stopped])
     useStore.setState({ devices: [pendingDevice()] })
