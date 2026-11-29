@@ -1379,9 +1379,7 @@ What gives way first:
   view switch is icons, under 560px the reason and what follows it leave.
   Above that the mode, the permission badge, the **Always allow on** badge
   (while `auto_allow` is set; its title says who turned it on and when; a
-  phone's subtitle puts "· Always allow on" after the state instead), or
-  while the choice is `suspended` a neutral **Always allow paused** badge
-  ("· Always allow paused" on a phone) whose title says why,
+  phone's subtitle puts "· Always allow on" after the state instead),
   the fallback account and
   "Launched via" drop whole, last first, and the reason truncates last, never
   below 96px. A tile's strip never scrolls: tabs that do not fit fold into a
@@ -1673,19 +1671,20 @@ Removal also repairs the selection and open route before any refresh awaits.
   So does a `note` on a session it holds whose message names Always allow,
   except an automatic answer's ("allowed automatically …"), because an
   Always allow change publishes only that note. An automatic answer's note on
-  a session shown as asking or paused reads its Always allow state once. The running sessions held
+  a session shown as asking reads its Always allow state once. The running sessions held
   under it, at every level, are re-read with it, since they follow the change and get no note; a finished one's record
   never carries the state.
   A `run.status` that takes a held session into or out of running reads its
   `auto_allow` and `auto_allow_off` again, which that event does not carry.
-  A record marks a choice `suspended` while the member who made it may not
-  steer the session, so the events that change who may steer read the state of every
+  The server ends a choice whose member can no longer steer the session, so
+  the events that change who may steer read the state of every
   running Enhanced session using that workspace, as its own or an extra
   repository, again: a `workspace.access` grant, revocation or new owner,
   and the workspace note "workspace settings: steer_others set to …", the
   only event a steer-others change publishes. A change of a member's role
-  and a member's removal publish nothing to other members, so a session
-  their choice covers keeps its paused or on label until one of the events above.
+  and a member's removal publish nothing to other members, but there the
+  server ends the choice itself, so the record a later read brings is the
+  source. Every read carries `auto_allow_lost_by` with the two fields.
   `run.title`, `run.model`, `run.effort`, `run.protected` and `run.archived` follow the
   same fetch-first rule on a session the client has never seen; `run.controller`
   skips an unknown session, whose snapshot carries the holder. `run.account`
@@ -6171,11 +6170,12 @@ and applies again once there is room. Sections (`details.tsx`):
   parent session", "from your setting" or "from *name*'s setting", "· turned
   on by *name*" and when, with **Turn off in this session**, which sends
   `run.auto_allow.set` `off`, and a line that the setting or the parent
-  stays on for other sessions. A `suspended` choice reads "Always allow is
-  paused because *name* may no longer steer this session." with the source,
-  who and when on a muted line under it, keeps **Turn off in this session**
-  (`ownChoice` counts it as the session's `on`), and a line says it resumes
-  by itself once *name* may steer. Otherwise "Asks you". When the session's own
+  stays on for other sessions. When the server ended a choice because its
+  member could no longer steer the session (`auto_allow_lost_by`), "Always
+  allow was turned off: *name* could no longer steer this session" stands
+  in for "Asks you", with **Turn on** (`run.auto_allow.set` `on`) for a
+  viewer who may steer a running Enhanced session; no header badge shows.
+  Otherwise "Asks you". When the session's own
   `off` (`auto_allow_off: "session"`) is all that keeps it asking, its owner
   gets a control that sends `inherit` (`followTarget`): on a subsession whose
   running Enhanced parent shows a choice of its own or inherited, **Follow

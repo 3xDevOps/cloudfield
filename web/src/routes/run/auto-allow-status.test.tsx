@@ -94,24 +94,24 @@ describe('a session Always allow covers', () => {
     expect(screen.queryByRole('button', { name: /Follow/ })).toBeNull()
   })
 
-  it('says a paused choice is paused and why, never "Asks you" or plain "Always allow on", and still turns it off', async () => {
-    vi.mocked(api.runAutoAllowSet).mockResolvedValue(run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session' }))
-    render(<AutoAllowStatus run={on({ suspended: true })} />)
-    expect(screen.getByText('Always allow is paused').parentElement?.textContent).toBe('Always allow is paused because Bob may no longer steer this session.')
-    expect(screen.getByText(/^set on this session · turned on by Bob/)).toBeDefined()
-    expect(screen.getByText('Resumes by itself, without a new click, once Bob may steer this session again.')).toBeDefined()
+  it('says the server turned Always allow off when its member could no longer steer, and turns it on again', async () => {
+    vi.mocked(api.runAutoAllowSet).mockResolvedValue(on())
+    const lost = run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session', auto_allow_lost_by: bob.id })
+    render(<AutoAllowStatus run={lost} />)
+    expect(screen.getByText('Always allow was turned off: Bob could no longer steer this session')).toBeDefined()
     expect(screen.queryByText('Asks you')).toBeNull()
-    expect(screen.queryByText('Always allow on')).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: 'Turn off in this session' }))
-    // A paused choice of the session's own is still its own choice.
-    expect(api.runAutoAllowSet).toHaveBeenCalledWith('run_1', 'off', 'on')
+    expect(screen.queryByText(/resume/i)).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Turn on' }))
+    expect(api.runAutoAllowSet).toHaveBeenCalledWith('run_1', 'on', 'off')
+    await waitFor(() => expect(useStore.getState().runs.run_1?.auto_allow?.from).toBe('session'))
   })
 
-  it('reads "Always allow paused" in the header while the choice is paused', () => {
-    render(<AutoAllowBadge run={on({ suspended: true })} />)
-    expect(screen.queryByText('Always allow on')).toBeNull()
-    const badge = screen.getByText('Always allow paused')
-    expect(badge.getAttribute('title')).toMatch(/^Always allow is paused because Bob may no longer steer this session/)
+  it('offers no Turn on once the session stops running, and puts no badge in the header', () => {
+    const lost = run({ mode: 'acp', acp: true, status: 'completed', launched_by: alice.id, auto_allow_off: 'session', auto_allow_lost_by: alice.id })
+    render(<><AutoAllowStatus run={lost} /><AutoAllowBadge run={lost} /></>)
+    expect(screen.getByText('Always allow was turned off: you could no longer steer this session')).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Turn on' })).toBeNull()
+    expect(screen.queryByText(/Always allow on/)).toBeNull()
   })
 
   it('puts a badge in the header only while it is on and the server has the feature', () => {

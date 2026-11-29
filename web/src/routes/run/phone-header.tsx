@@ -97,7 +97,7 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
             <StatusDot tone={toneOf(shown)} pulse={shown.state === 'working'} />
             <span className={keyboard ? 'whitespace-nowrap max-[399px]:sr-only' : 'min-w-0 truncate'}>
               <span role="status">{state}</span>
-              {!keyboard && <span>{autoAllow && run.auto_allow && (run.auto_allow.suspended ? ' · Always allow paused' : ' · Always allow on')} · {agentName} · {modeLabel[run.mode] ?? run.mode}</span>}
+              {!keyboard && <span>{autoAllow && run.auto_allow && ' · Always allow on'} · {agentName} · {modeLabel[run.mode] ?? run.mode}</span>}
             </span>
             {!keyboard && <RunLinearIssue run={run} compact className="coarse:h-auto coarse:px-0" />}
           </p>

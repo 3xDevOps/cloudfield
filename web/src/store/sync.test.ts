@@ -1592,11 +1592,6 @@ describe('applyEvent', () => {
     vi.mocked(client.runGet).mockClear()
     await applyEvent(store, answered(6), client)
     expect(client.runGet).not.toHaveBeenCalled()
-    // Shown as paused, an automatic answer means its member may steer again.
-    store.getState().upsertRun({ ...store.getState().runs.run_1, auto_allow: { ...auto, suspended: true } })
-    await applyEvent(store, answered(7), client)
-    expect(client.runGet).toHaveBeenCalledWith('run_1')
-    expect(store.getState().runs.run_1.auto_allow?.suspended).toBeUndefined()
   })
   it('re-reads the sessions under one whose Always allow changed: they follow it and get no note', async () => {
     const store = createRootStore()
@@ -1657,6 +1652,10 @@ describe('applyEvent', () => {
     client.runGet = vi.fn(async () => run({ status: 'completed' }))
     await applyEvent(store, statusEvent({ id: 'evt_9', seq: 9, payload: { from: 'running', to: 'completed' } }), client)
     expect(store.getState().runs.run_1.auto_allow).toBeUndefined()
+    // A choice the server ended because its member could no longer steer arrives as the session's own off, with who lost it.
+    client.runGet = vi.fn(async () => run({ auto_allow_off: 'session', auto_allow_lost_by: bob.id }))
+    await applyEvent(store, statusEvent({ id: 'evt_10', seq: 10, payload: { from: 'completed', to: 'running' } }), client)
+    expect(store.getState().runs.run_1).toMatchObject({ auto_allow_off: 'session', auto_allow_lost_by: bob.id })
   })
   it('refreshes an unopened run count for question and reply events', async () => {
     const store = createRootStore()

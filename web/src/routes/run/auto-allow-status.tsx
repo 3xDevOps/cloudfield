@@ -7,10 +7,12 @@ import { RequestAction } from '@/components/ui/request-choice'
 import { api, type Always } from '@/lib/api'
 import { message } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
+import { allowed } from '@/lib/permissions'
 import type { Run } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { type AlwaysOffer, autoAllowFeature, autoAllowLive, autoAllowSource, followTarget, memberAlwaysNote, ownChoice, sessionAlwaysNote, stillAsked } from '@/routes/run/auto-allow'
 import { useStore } from '@/store'
+import { useSelf } from '@/store/hooks'
 import { refreshLaunchDefaults, useLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
 
 export function useAutoAllowSupported(): boolean {
@@ -95,7 +97,7 @@ export function AutoAllowStatus({ run }: { run: Run }) {
   // A painted snapshot is not what the server holds now: its controls wait for the live read.
   const stale = useStore((s) => s.staleSince !== null)
   const auto = run.auto_allow
-  const set = async (state: 'off' | 'inherit') => {
+  const set = async (state: 'on' | 'off' | 'inherit') => {
     setBusy(true)
     setError(undefined)
     try {
@@ -113,32 +115,37 @@ export function AutoAllowStatus({ run }: { run: Run }) {
   const follow = followTarget(run, parent, viewer, setting)
   const who = auto?.set_by === viewer ? 'you' : setBy
   const parentSetBy = useStore((s) => (follow?.to === 'parent' ? memberName(s, follow.auto.set_by) : ''))
+  // The server ended a choice whose member could no longer steer the session; only a fresh turn-on brings it back.
+  const lostBy = useStore((s) => (run.auto_allow_lost_by && !auto ? (run.auto_allow_lost_by === viewer ? 'you' : memberName(s, run.auto_allow_lost_by)) : undefined))
+  const self = useSelf(run.workspace_id)
+  const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
+  const turnOn = lostBy !== undefined && autoAllowLive(run) && allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
+  const followLine = (
+    <>
+      {follow?.to === 'setting' && <span className="text-muted"> · this session does not follow your Always allow setting</span>}
+      {follow?.to === 'parent' && (
+        <span className="text-muted">
+          {' '}· its parent session has Always allow on, turned on by {follow.auto.set_by === viewer ? 'you' : parentSetBy} <RelativeTime at={follow.auto.set_at} />; this session does not follow it
+        </span>
+      )}
+    </>
+  )
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
-      {auto?.suspended ? (
-        <>
-          <p><span className="font-medium">Always allow is paused</span> because {who} may no longer steer this session.</p>
-          <p className="text-muted first-letter:uppercase">{source} · turned on by {who} <RelativeTime at={auto.set_at} /></p>
-        </>
-      ) : auto ? (
+      {auto ? (
         <p>
           <span className="font-medium">Always allow on</span>
           <span className="text-muted"> · {source} · turned on by {who} <RelativeTime at={auto.set_at} /></span>
         </p>
+      ) : lostBy !== undefined ? (
+        <p>Always allow was turned off: {lostBy} could no longer steer this session{followLine}</p>
       ) : (
-        <p>
-          Asks you
-          {follow?.to === 'setting' && <span className="text-muted"> · this session does not follow your Always allow setting</span>}
-          {follow?.to === 'parent' && (
-            <span className="text-muted">
-              {' '}· its parent session has Always allow on, turned on by {follow.auto.set_by === viewer ? 'you' : parentSetBy} <RelativeTime at={follow.auto.set_at} />; this session does not follow it
-            </span>
-          )}
-        </p>
+        <p>Asks you{followLine}</p>
       )}
-      {(auto || follow) && (
+      {(auto || follow || turnOn) && (
         <div className="flex flex-wrap gap-2">
           {auto && <Button size="sm" variant="secondary" disabled={busy || stale} onClick={() => void set('off')}>{busy ? 'Turning off…' : 'Turn off in this session'}</Button>}
+          {turnOn && <Button size="sm" variant="secondary" disabled={busy || stale} onClick={() => void set('on')}>{busy ? 'Turning on…' : 'Turn on'}</Button>}
           {follow && (
             <Button size="sm" variant="secondary" disabled={busy || stale} onClick={() => void set('inherit')}>
               {busy ? 'Sending…' : follow.to === 'parent' ? 'Follow its parent session' : 'Follow my setting'}
@@ -146,7 +153,6 @@ export function AutoAllowStatus({ run }: { run: Run }) {
           )}
         </div>
       )}
-      {auto?.suspended && <p className="text-ui-xs text-muted">Resumes by itself, without a new click, once {who} may steer this session again.</p>}
       {follow && <p className="text-ui-xs text-muted">Following it, this session stops asking you for tool requests.</p>}
       {auto?.from === 'member' && auto.set_by === viewer && <p className="text-ui-xs text-muted">Your setting stays on for your other sessions; turn it off for all of them in Settings &gt; Launch.</p>}
       {auto?.from === 'parent' && <p className="text-ui-xs text-muted">Its parent session stays on; turn it off there to stop it for every session under it.</p>}
@@ -163,16 +169,8 @@ export function AutoAllowBadge({ run }: { run: Run }) {
   const auto = run.auto_allow
   if (!supported || !auto) return null
   const who = auto.set_by === viewer ? 'you' : setBy
-  const when = `Turned on by ${who} on ${new Date(auto.set_at).toLocaleString()}; turn it off in Details.`
-  if (auto.suspended) {
-    return (
-      <Badge tone="neutral" className="shrink-0" title={`Always allow is paused because ${who} may no longer steer this session; requests ask you until they may again. ${when}`}>
-        Always allow paused
-      </Badge>
-    )
-  }
   return (
-    <Badge tone="needs-you" className="shrink-0" title={`Cloudfield answers this session's permission requests. ${when}`}>
+    <Badge tone="needs-you" className="shrink-0" title={`Cloudfield answers this session's permission requests. Turned on by ${who} on ${new Date(auto.set_at).toLocaleString()}; turn it off in Details.`}>
       Always allow on
     </Badge>
   )

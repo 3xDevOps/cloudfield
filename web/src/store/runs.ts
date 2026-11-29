@@ -56,6 +56,7 @@ export function toRecord(snapshot: Run, previous?: RunRecord): RunRecord {
         // Read when the status changed, since a snapshot carries them only while the session runs.
         auto_allow: previous.auto_allow,
         auto_allow_off: previous.auto_allow_off,
+        auto_allow_lost_by: previous.auto_allow_lost_by,
       }
     : previous && snapshot.status_seq === previous.status_seq
       // Only a status change sets an outcome flag; a read from before the owner opened the run must not set it again.
