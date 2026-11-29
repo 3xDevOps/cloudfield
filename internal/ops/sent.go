@@ -24,14 +24,16 @@ const writeUnknown = "unknown"
 const writeFailed = "failed"
 
 // neverReached reports whether a not_sent message's failure is one the
-// server records for a message it did not hand to the agent. The others
-// are recorded after the handover and do not prove the agent never had it.
+// server records only before anything is written to the agent. The others
+// do not prove the agent never had the message: agent_refused and
+// agent_disconnected follow a handover, and session_unavailable is also
+// stored when the agent's connection closes during the write.
 func neverReached(f *protocol.RoomMessageFailure) bool {
 	if f == nil {
 		return false
 	}
 	switch f.Code {
-	case "session_unavailable", "session_protected", "unsupported_image", "steer_denied", "access_revoked", "control_changed", "prompt_not_sent":
+	case "session_protected", "unsupported_image", "steer_denied", "access_revoked", "control_changed", "prompt_not_sent":
 		return true
 	}
 	return false
@@ -98,8 +100,8 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 			return fmt.Sprintf("Your message to session %s with that idempotency_key was not sent: the call that sent it ended with an error before the server stored the message. The error is under untrusted.failure. "+
 				"Sending it again with the same key delivers it at most once.", r.ID), out, nil
 		}
-		return fmt.Sprintf("No message with that idempotency_key is stored for session %s under your member ID %s. If the call that sent it was made as that member, it was not sent, unless it is still running, "+
-			"and repeating that call delivers it at most once. A message sent as another member, such as one since merged into yours, is not found here: this answer says nothing of it, so do not send it again on the strength of this.", r.ID, info.Member.ID), out, nil
+		return fmt.Sprintf("No message with that idempotency_key is stored for session %s under your member ID %s, so far. That is not proof it was not sent: the call that sent it may still be running, be held by a gateway, or wait for an approval card. "+
+			"Repeating that same call, as that member, with that key, delivers it at most once. A message sent as another member, such as one since merged into yours, is not found here: do not send it again under a new key on the strength of this.", r.ID, info.Member.ID), out, nil
 	}
 	m := res.Messages[0]
 	if len(res.Messages) != 1 || m.ActorID != info.Member.ID || m.IdempotencyKey != key {
@@ -147,11 +149,11 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 			summary += " The server did not deliver it; the reason is under untrusted.failure. Sending it again takes a new idempotency_key."
 			break
 		}
-		summary += " The server stored it as not sent, for a reason (under untrusted.failure) that does not prove the agent never received it: it can be recorded after the message was handed over. " +
+		summary += " The server stored it as not sent, for a reason (under untrusted.failure) that does not prove the agent never received it: it can be recorded after the message was handed over or while it was. " +
 			"Sending it again, which takes a new idempotency_key, could deliver it twice: tell the user, and send it again only on their word."
 	case protocol.RoomMessageUncertain:
 		if took {
-			summary += " The server did not confirm the write, but the stored record says the agent took it (agent_delivery delivered): do not send it again."
+			summary += " The server did not confirm the write, but it recorded the handover to the agent (agent_delivery delivered): do not send it again."
 			break
 		}
 		summary += " The server could not confirm that the agent received it, or is delivering it right now: read this again shortly. If it stays uncertain, this record cannot say whether it was delivered. The session's history may: a notice that a steered message was stopped, or the agent acting on it; a prompt with its text alone does not, since the server records a prompt before the agent accepts it. Sending it again could deliver it twice: tell the user, and send it again only on their word."
