@@ -205,14 +205,14 @@ function Review({ run, owner, complete, merged, relaunches, notYet, later, stale
         )}
         {shown && !shown.error && shown.warnings.length > 0 && (
           <div className="max-h-40 overflow-y-auto">
-            <CloseWarningLines check={shown} run={run} onLeave={() => {}} subsessionsLead="Unfinished subsessions close with it:" />
+            <CloseWarningLines check={shown} run={run} onLeave={() => {}} subsessionsLead={live ? 'Unfinished subsessions close with it:' : 'Unfinished subsessions:'} />
           </div>
         )}
         {live && run.asleep_since && run.asleep_saved && <p className="text-ui-sm text-muted">Asleep: closing tries to wake it to commit its files; its processes end either way.</p>}
         {changed && <p role="status" className="text-ui-sm text-text">This changed since it was shown. Read it again, then close.</p>}
-        <p id={does} className="text-ui-sm text-muted">
+        <p id={does} hidden={!shown} className="text-ui-sm text-muted">
           {live
-            ? <>{label} commits any uncommitted files to {run.branch} and closes the session{asMerged && ' as merged'}. The branch stays{relaunches && '; Relaunch can reopen it while its sandbox is kept'}.</>
+            ? <>{label} commits any uncommitted files to {run.branch} and closes the session{asMerged && ' as merged'}. {relaunches ? 'The branch stays; Relaunch can reopen it while its sandbox is kept.' : 'The branch stays.'}</>
             : 'The session has already ended; Mark complete records that its result is accepted.'}
           {owner && ' The close is recorded in your name.'}
         </p>

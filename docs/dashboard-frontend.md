@@ -2554,13 +2554,14 @@ change it, so the session stays in Finished: review.
 finished session is ended from its own page. It sits directly above the Chat
 composer, under the Asleep and files-changed rows, and at the foot of every
 other session view. A live session shows it only once its agent has reported
-success; every ended session shows its strip. It has three forms.
+success; an ended session shows its strip to a member who may archive it. It
+has three forms.
 
 *Awaiting review* (a live session in `state` `finished`, whatever its `review`,
 or a `completed` one whose `review` is `ready` or `later`). The box reads
 `run.close_check` when it shows, again whenever the session's `status_seq`
-changes, when a `run.pr` event arrives for it, when one of its subsessions
-ends or its cleanup state changes, and when the tab returns to the foreground. Its title is what
+changes, when a `run.pr` event arrives for it, when one of its direct
+subsessions ends or its cleanup state changes, and when the tab returns to the foreground. Its title is what
 that check says, most pressing first:
 
 | Check | Title | Lead button |

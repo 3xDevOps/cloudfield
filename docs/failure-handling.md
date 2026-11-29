@@ -150,7 +150,7 @@ lists what closing affects, and offers the close that fits:
 
 - **Mark complete** closes a live session as `completed`: it commits, publishes
   the branch and keeps the container like **Close**. The box offers it when
-  nothing is unmerged.
+  the close affects nothing it would have to list.
 - **Close as merged** is offered instead when a merged pull request holds the
   session's last commit and none of its pull requests is still open; it
   records the session as `merged`.
