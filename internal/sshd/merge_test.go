@@ -385,6 +385,34 @@ func TestMergeRefusals(t *testing.T) {
 	wantRefusal(t, err, "is not open")
 }
 
+// A merge ends the Always allow choices of the member it absorbs, who may
+// steer nothing after it, before member.merge.accept returns.
+func TestMergeEndsTheAbsorbedMembersAlwaysAllowChoices(t *testing.T) {
+	t.Parallel()
+	e, whois := mergeEnv(t, nil)
+	ctx := context.Background()
+	tina := addTailnetMember(t, e, "tina@example.com", domain.RoleCollaborator)
+	tc := tailnetDial(t, e, whois, tina.TailnetLogin)
+	admin := controlClient(t, e)
+	// A merge waits for its members' own sessions to stop.
+	_, zed := addMember(t, e, "Zed", domain.RoleCollaborator, false)
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: zed.ID, Task: "t", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+	if err := e.store.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.SetRunAutoAllow(ctx, store.AutoAllowRow{RunID: run.ID, On: true, SetBy: tina.ID, SetAt: time.Now(),
+		Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}); err != nil {
+		t.Fatal(err)
+	}
+	proposal := mustPropose(t, tc, mergeStart(t, admin), string(e.member.ID))
+	if _, err := mergeAccept(admin, proposal, true); err != nil {
+		t.Fatalf("member.merge.accept: %v", err)
+	}
+	if a, err := e.store.RunAutoAllow(ctx, run.ID); err != nil || a.On || a.From != domain.AutoAllowSession || a.SetBy != tina.ID || a.Source != domain.AutoAllowSourceHandoff {
+		t.Fatalf("after Tina was merged into %s, before any read: %+v, %v", e.member.ID, a, err)
+	}
+}
+
 // Merging the server's only super admin into a collaborator demotes it
 // unless that side asks to keep its role, and keep_admin counts only from
 // that side. A merge that would leave the owner's GitHub account on a
