@@ -104,7 +104,7 @@ const closeRule = " A stop or close with warnings is refused with them; show the
 var writeOps = []Op{
 	opOf("aether_launch_session", "Launch session", ScopeWrite, false, nextWorkspaces,
 		"Use this when starting an agent on a task or saved template, one call per task; then poll aether_get_session."+
-			idempotencyRule+"without one, a repeat within 60s, of a template while it starts, or of a launch waiting for room, returns the first. state waiting has no session yet: repeat the call.", launchRun).
+			idempotencyRule+"without one, a repeat within 60s, of a template while it starts, or of a launch waiting for room, returns the first, unless it sets permission_prompts. state waiting has no session yet: repeat the call.", launchRun).
 		enum("mode", "tui", "headless", "acp").enum("children", "on", "off").
 		enum("permission", string(domain.PermissionRoot), string(domain.PermissionDefault), string(domain.PermissionIsolated)).enum("saved_defaults", savedApply, savedIgnore).
 		enum("permission_prompts", protocol.PermissionPromptsAsk, protocol.PermissionPromptsAllow).hints(false, true).hide(Connector, "reason").hide(Assistant, "permission_prompts").
@@ -928,6 +928,11 @@ func decideApproval(ctx context.Context, c calls, in decideInput) (string, any, 
 	allow := in.Decision == "allow"
 	switch {
 	case it.Kind == protocol.AttentionKindPermission && it.Request != nil && len(it.Request.Options) > 0:
+		// The assistant has no aether_read_request to read a long one with.
+		if c.surface == Assistant && len([]rune(it.Request.Title)) > maxText {
+			return "", nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
+				"session %s's request is longer than the assistant shows; decide it in the Cloudfield dashboard%s", in.RunID, at(l.run(in.RunID)))}
+		}
 		if err := decidable(in, l, it.Request.Title); err != nil {
 			return "", nil, err
 		}

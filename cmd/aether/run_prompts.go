@@ -66,7 +66,11 @@ func setPermissionPrompts(c *protocol.Client, w io.Writer, runID, state string) 
 		return err
 	}
 	line := promptsLine(res.Run)
-	if line == "" {
+	switch {
+	case line != "":
+	case state == protocol.AutoAllowInherit:
+		line = "no choice of its own: it follows its parent session, else its owner's setting"
+	default:
 		line = "ask"
 	}
 	_, err = fmt.Fprintf(w, "session %s permission prompts: %s\n", r.ID, line)
