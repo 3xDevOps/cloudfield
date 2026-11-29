@@ -40,14 +40,14 @@ const meaning: Record<AutoUpdate, string> = {
 export const duringUpdate = [
   'Agents keep working in their sessions. One the server cannot reattach to is interrupted: an Enhanced turn stops, and a Background task can be sent again to a new session.',
   'The server waits for sessions that are starting, waking or reopening, and looks again once the release has downloaded. If one is starting then, it puts the update back and tries again later.',
-  'Attached terminals disconnect; the dashboard reconnects its own. SSH connections into sessions are cut, and what ran in them is gone. cloudfield sync stops.',
-  'From that look after the download until the server is back, a launch, wake or reopen that arrives is refused. A launch that may wait for room is kept once its base is captured and starts on the updated server; a caller whose connection the restart closes first sends it again.',
+  'Attached terminals disconnect; the dashboard reconnects its own. SSH connections into sessions are cut, and what ran in them is gone; cloudfield sync stops.',
+  'From the server\'s last check after the download until it is back, a launch, wake or reopen that arrives is refused. A launch that may wait for room is kept once its base is captured and starts on the updated server; a caller whose connection the restart closes first sends it again.',
   'Every app and CLI older than the new server must update before it connects again.',
   'If a release fails to start it is rolled back. When it changed the database, the rollback restores the copy taken as the update began: everything stored since, including what sessions reported, is lost, and the rollback\'s error says how long that was.',
 ]
 
 /** A scheduled nightly is cut at most every 4 hours; an admin can cut more by hand. */
-export const nightlyRate = 'On the nightly channel that is up to 6 scheduled releases a day, each a restart, and more if one is rolled back or an admin cuts builds by hand.'
+export const nightlyRate = 'The nightly channel publishes on schedule at most every 4 hours: up to 6 scheduled releases a day, each a restart, and more if one is rolled back or an admin cuts builds by hand.'
 
 /** Off, When idle and As soon as released, saved on click; "available" asks first. */
 export function AutoUpdateChoice({ status, client = api }: { status: ServerUpdateStatus; client?: Api }) {

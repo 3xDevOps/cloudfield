@@ -40,7 +40,7 @@ describe('automatic updates setting', () => {
       'One the server cannot reattach to is interrupted: an Enhanced turn stops, and a Background task can be sent again to a new session.',
       'looks again once the release has downloaded. If one is starting then, it puts the update back and tries again later.',
       'the rollback restores the copy taken as the update began: everything stored since, including what sessions reported, is lost, and the rollback\'s error says how long that was.',
-      'SSH connections into sessions are cut, and what ran in them is gone. cloudfield sync stops.',
+      'SSH connections into sessions are cut, and what ran in them is gone; cloudfield sync stops.',
       'A launch that may wait for room is kept once its base is captured and starts on the updated server; a caller whose connection the restart closes first sends it again.',
       'must update before it connects again',
       'This server follows nightly, which publishes on schedule at most every 4 hours: up to 6 scheduled releases a day, each a restart, and more if one is rolled back or an admin cuts builds by hand.',
@@ -79,7 +79,7 @@ describe('automatic updates setting', () => {
     expect(screen.getByText('As soon as released')).toBeDefined()
     fireEvent.click(screen.getByText('What an update interrupts'))
     expect(screen.getByText(/SSH connections into sessions are cut, and what ran in them is gone/)).toBeDefined()
-    expect(screen.getByText('On the nightly channel that is up to 6 scheduled releases a day, each a restart, and more if one is rolled back or an admin cuts builds by hand.')).toBeDefined()
+    expect(screen.getByText('The nightly channel publishes on schedule at most every 4 hours: up to 6 scheduled releases a day, each a restart, and more if one is rolled back or an admin cuts builds by hand.')).toBeDefined()
   })
 
   it('shows a saved setting from the answer, and a failed status read after it as that', async () => {
