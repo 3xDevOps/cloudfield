@@ -505,6 +505,12 @@ func (s *Service) noticeStopped(ctx context.Context) error {
 	return s.noticeSpells(ctx, "child-stopped:", stoppedNoticeAfter, stopped, func(c store.ChildSpell, _ time.Time) string {
 		id := string(c.Child.RunID)
 		msg := fmt.Sprintf("Subsession %s (%s) stopped (%s) and does not continue on its own.", id, c.Child.Purpose, c.Run.Activity)
+		if c.Run.Activity == domain.ActivityNeedsYou && strings.HasPrefix(c.Run.Reason, domain.WaitBrokenReasonPrefix) && strings.HasSuffix(c.Run.Reason, domain.InterruptOrWait) {
+			// A message to it would wait behind the same turn.
+			return fmt.Sprintf("Subsession %s (%s) has a message waiting behind a turn that shows no progress (%s).", id, c.Child.Purpose, c.Run.Activity) +
+				"\nAnother message waits behind that turn too. It goes on when the turn ends, or when a person interrupts the turn." +
+				"\nTo go on without it: aether-internal subsession cancel --run-id " + id
+		}
 		if c.Run.Activity == domain.ActivityNeedsYou && strings.HasPrefix(c.Run.Reason, domain.WaitBrokenReasonPrefix) && strings.HasSuffix(c.Run.Reason, domain.MergeOrQueueIt) {
 			// Its wait is healthy: the merge it waits for wakes it.
 			return fmt.Sprintf("Subsession %s (%s) waits on a pull request that can merge and that nobody has queued (%s).", id, c.Child.Purpose, c.Run.Activity) +

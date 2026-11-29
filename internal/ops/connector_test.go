@@ -579,10 +579,13 @@ func TestConnectorReadTools(t *testing.T) {
 	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{
 		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-unqueued", Stalled: string(domain.StallReadyNotQueued), Reason: "Stalled: a pull request this session waits on can merge and is not queued: merge or queue it"},
 		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-newer", Stalled: "a-rule-this-build-does-not-know", Reason: "Stalled: something"},
+		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-behind", Stalled: string(domain.StallMessageBehindTurn), Reason: "Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it"},
 	}})
 	_, out = run(t, cs, "aether_needs_attention", nil)
 	if rows := out["items"].([]any); rows[0].(map[string]any)["reason"] != "Stalled: a pull request it waits on can merge and nobody queued or merged it" ||
-		rows[0].(map[string]any)["stalled"] != "ready-not-queued" || rows[1].(map[string]any)["reason"] != "Stalled: a-rule-this-build-does-not-know" {
+		rows[0].(map[string]any)["stalled"] != "ready-not-queued" || rows[1].(map[string]any)["reason"] != "Stalled: a-rule-this-build-does-not-know" ||
+		rows[2].(map[string]any)["reason"] != "Stalled: a message waits behind a turn that shows no progress" ||
+		!strings.Contains(rows[2].(map[string]any)["answer_with"].(string), "interrupt its turn") {
 		t.Fatalf("stalled rows = %v, want each rule's own label and the name of one this build does not know", rows)
 	}
 
@@ -1377,5 +1380,68 @@ func TestConnectorLaunchWaitsForRoom(t *testing.T) {
 	run(t, cs, "aether_launch_session", args)
 	if got := f.acted(); strings.Contains(got.params, key) {
 		t.Fatalf("the call after an ended launch sent %s, want a new key, not %s", got.params, key)
+	}
+}
+
+func unreadable(err error) func(json.RawMessage) (any, error) {
+	return func(json.RawMessage) (any, error) { return nil, err }
+}
+
+// The server cuts the reason a blocked report puts on its session at 256
+// characters, label included, and marks nothing. An item whose reason shows
+// the start of its session's newest report and not its end says where the
+// whole report is. Not marked: a long reason that is no report's start,
+// such as a broken wait the server describes; a report shown whole; a
+// teammate's question that quotes a report; a short reason, for which the
+// reports are not read at all. The session's own reports are read, so that
+// a busy workspace cannot push the report out of sight.
+func TestNeedsAttentionMarksACutReportReason(t *testing.T) {
+	f := newFake(t)
+	summary := strings.Repeat("the migration fails on the \x1b[31morders\x1b[0m table ", 12)
+	whole := strings.Repeat("which of the two regions should the replica go to? ", 6)
+	fault := "Wait broken: " + strings.Repeat("pr:acme/api#7:merged was not checked for an hour ", 6)
+	shown := strings.NewReplacer("\x1b", " ").Replace(summary)
+	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{
+		{Kind: protocol.AttentionKindBlocked, RunID: "run-1", WorkspaceID: "ws-1", Reason: "Blocked: " + string([]rune(shown)[:247])},
+		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-2", WorkspaceID: "ws-1", Reason: whole},
+		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-3", WorkspaceID: "ws-1", Reason: fault},
+		{Kind: protocol.AttentionKindFailed, RunID: "run-4", WorkspaceID: "ws-1", Reason: "tests fail"},
+		{Kind: protocol.AttentionKindDisconnected, RunID: "run-5", WorkspaceID: "ws-1", Reason: fault},
+		{Kind: protocol.AttentionKindRoomQuestion, RunID: "run-1", WorkspaceID: "ws-1", Reason: "Ada asked you: " + string([]rune(shown)[:200]),
+			Message: &protocol.AttentionMessage{ID: "rm-1", Body: "is this still true?"}},
+	}})
+	newest := map[string]protocol.Event{
+		"run-1": reportEvent("run-1", "blocked", summary), "run-2": reportEvent("run-2", "needs-input", whole),
+		"run-3": reportEvent("run-3", "waiting", strings.Repeat("waiting for the pull request to merge ", 12)),
+	}
+	var asked []string
+	f.answers[protocol.MethodWorkspaceTimeline] = func(raw json.RawMessage) (any, error) {
+		var p protocol.WorkspaceTimelineParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		asked = append(asked, p.RunID)
+		return protocol.WorkspaceTimelineResult{Events: []protocol.Event{reportEvent(p.RunID, "waiting", "an older report"), newest[p.RunID]}}, nil
+	}
+	cs := connectorSession(t, f)
+	_, out := run(t, cs, "aether_needs_attention", nil)
+	cuts := map[string]any{}
+	for _, it := range out["items"].([]any) {
+		row := it.(map[string]any)
+		cuts[row["run_id"].(string)+"/"+row["kind"].(string)] = row["cut"]
+	}
+	slices.Sort(asked)
+	if cuts["run-1/blocked"] != wholeIn || cuts["run-2/needs-input"] != nil || cuts["run-3/needs-input"] != nil || cuts["run-4/failed"] != nil || cuts["run-1/room-question"] != nil ||
+		cuts["run-5/disconnected"] != nil || !slices.Equal(asked, []string{"run-1", "run-2", "run-3", "run-5"}) {
+		t.Fatalf("cut marks = %v after reading the reports of %v, want only run-1's blocked item marked, after one read for each long reason of a session's own", cuts, asked)
+	}
+
+	// Not knowing is not a cut: with the reports unreadable nothing is marked.
+	f.answers[protocol.MethodWorkspaceTimeline] = unreadable(&protocol.Error{Code: protocol.CodeUnavailable, Message: "store busy"})
+	_, out = run(t, cs, "aether_needs_attention", nil)
+	for _, it := range out["items"].([]any) {
+		if row := it.(map[string]any); row["cut"] != nil {
+			t.Fatalf("%v is marked %v when the reports cannot be read", row["kind"], row["cut"])
+		}
 	}
 }

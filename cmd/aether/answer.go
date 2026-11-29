@@ -139,6 +139,11 @@ func needLines(it protocol.AttentionItem) []string {
 		}
 		add("aether answer %s %s \"<answer>\"", run, quoted)
 	case protocol.AttentionKindNeedsInput, protocol.AttentionKindBlocked:
+		if it.Stalled == string(domain.StallMessageBehindTurn) {
+			// A message would wait behind the same turn.
+			add("aether interrupt %s", run)
+			break
+		}
 		add("aether message %s \"<reply>\"", run)
 	case protocol.AttentionKindReady:
 		add("aether publish %s", run)
