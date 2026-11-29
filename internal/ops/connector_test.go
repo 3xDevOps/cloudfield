@@ -572,6 +572,16 @@ func TestConnectorReadTools(t *testing.T) {
 		t.Fatalf("a row stalled by a later rule = %v, want its own rule named and the reason under untrusted", later)
 	}
 
+	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{
+		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-unqueued", Stalled: string(domain.StallReadyNotQueued), Reason: "Stalled: a pull request this session waits on can merge and is not queued: merge or queue it"},
+		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-newer", Stalled: "a-rule-this-build-does-not-know", Reason: "Stalled: something"},
+	}})
+	_, out = run(t, cs, "aether_needs_attention", nil)
+	if rows := out["items"].([]any); rows[0].(map[string]any)["reason"] != "Stalled: a pull request it waits on can merge and nobody queued or merged it" ||
+		rows[0].(map[string]any)["stalled"] != "ready-not-queued" || rows[1].(map[string]any)["reason"] != "Stalled: a-rule-this-build-does-not-know" {
+		t.Fatalf("stalled rows = %v, want each rule's own label and the name of one this build does not know", rows)
+	}
+
 	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: many[:2]})
 	if text, _ = run(t, cs, "aether_needs_attention", nil); text != "Nothing needs you. 2 finished sessions await review last; they are not blocking." {
 		t.Fatalf("aether_needs_attention with only finished sessions = %q", text)
