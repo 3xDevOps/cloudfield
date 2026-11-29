@@ -42,7 +42,8 @@ export function FinishBox({ run, className }: { run: RunRecord; className?: stri
   if (isTerminal(run.status) && !awaitsCompletion(run)) {
     const archive = find('archive')
     const restore = find('restore')
-    if (!archive && !restore) return null
+    // What an interrupted or failed session left is shown to any viewer, who may not archive it.
+    if (!archive && !restore && !(endedBadly(run) && !run.archived_at)) return null
     return <Ended key={run.id} run={run} archive={archive} restore={restore} pull={find('pull')} stale={stale} className={className} />
   }
   const reported = (run.status === 'running' || run.status === 'needs-attention') && run.state === 'finished' && !notFinishedYet(run)
@@ -245,6 +246,8 @@ function lead(check: RunCloseCheck | undefined, pr: { number: number; text: stri
   return { text: 'no open pull request or unmerged commits', strong: 'text-text' }
 }
 
+const endedBadly = (run: RunRecord) => run.status === 'failed' || run.status === 'interrupted'
+
 /** A session that has ended: what it ended as, and the step that takes it out of the lists. */
 function Ended({ run, archive, restore, pull, stale, className }: { run: RunRecord; archive?: Command; restore?: Command; pull?: Command; stale: boolean; className?: string }) {
   const perform = useCommandRunner()
@@ -252,7 +255,7 @@ function Ended({ run, archive, restore, pull, stale, className }: { run: RunReco
   const next = useNextToReview(run)
   // Only a completed session's archive is refused over the work it still holds.
   const completed = run.status === 'completed' && !run.archived_at
-  const failed = (run.status === 'failed' || run.status === 'interrupted') && !run.archived_at
+  const failed = endedBadly(run) && !run.archived_at
   const { check, again } = useFinishCheck(run, completed ? 'completed' : undefined, completed || failed)
   const holds = completed && check ? { ...check, warnings: check.warnings.filter((w) => archiveHolding.has(w.kind)) } : undefined
   const held = holds !== undefined && !holds.error && holds.warnings.some((w) => !w.subsession)
@@ -278,7 +281,7 @@ function Ended({ run, archive, restore, pull, stale, className }: { run: RunReco
             {run.archived_at && ' · hidden from the sidebar and lists'}
           </p>
           {stale && <span className="text-ui-sm text-muted">Reconnect to act</span>}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 empty:hidden">
             {pull && work && work.warnings.length > 0 && <Button size="sm" variant="secondary" disabled={pull.disabled} hint="Fetches the session branch into the linked repository, to continue from it." onClick={() => void perform(pull)}>Pull branch</Button>}
             {restore && <Button size="sm" variant="secondary" disabled={restore.disabled} onClick={() => void perform(restore)}>Restore</Button>}
             {archive && !held && (
@@ -301,6 +304,12 @@ function Ended({ run, archive, restore, pull, stale, className }: { run: RunReco
               <CloseWarningLines check={holds} run={run} onLeave={() => {}} subsessionsLead="Unfinished subsessions:" />
             </div>
           </div>
+        )}
+        {failed && check?.error && (
+          <p role="alert" className="flex flex-wrap items-center gap-x-3 break-words text-ui-sm text-state-failed">
+            Could not check its pull requests and commits: {check.error.message}
+            <Button size="sm" variant="quiet" onClick={again}>Check again</Button>
+          </p>
         )}
         {work && work.warnings.length > 0 && (
           <div className="max-h-40 overflow-y-auto text-ui-sm text-muted">

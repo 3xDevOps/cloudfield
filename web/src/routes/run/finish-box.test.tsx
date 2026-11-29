@@ -399,6 +399,24 @@ describe('FinishBox', () => {
       await waitFor(() => expect(api.runArchive).toHaveBeenCalledWith('run_1', false))
     })
 
+    it('shows an interrupted session’s work to a member who may not archive it', async () => {
+      checks({ warnings: [unmerged] })
+      seed({ status: 'interrupted', state: '', review: undefined, protected: true, finished_at: '2026-08-14T10:20:00Z' })
+      useStore.setState({ info: { ...serverInfo, member: bob } })
+      render(<Box />)
+      await waitFor(() => expect(box()?.textContent).toContain('may not be merged'))
+      expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull()
+    })
+
+    it('shows why an ended session’s work could not be checked, and checks again', async () => {
+      checks({ error: 'store: database is locked' }, { warnings: [unmerged] })
+      seed({ status: 'failed', state: '', review: undefined, finished_at: '2026-08-14T10:20:00Z' })
+      render(<Box />)
+      expect((await screen.findByRole('alert')).textContent).toContain('Could not check its pull requests and commits: store: database is locked')
+      fireEvent.click(button('Check again'))
+      await waitFor(() => expect(box()?.textContent).toContain('may not be merged'))
+    })
+
     it('offers nothing to a member who may not archive it', () => {
       seed({ ...ended, protected: true })
       useStore.setState({ info: { ...serverInfo, member: bob } })
