@@ -317,12 +317,18 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 	if to.Terminal() && !from.Terminal() {
 		finishedAt = &now
 	}
-	d, err := s.activityLocked(ctx, run, s.runs[run], to, reason)
+	e := s.runs[run]
+	// A turn ends when the run parks, or when a quiet turn checkStalls had
+	// parked reports idle, which keeps the status. Mail read as owed during
+	// the turn is not owed at its end.
+	if e != nil && (from != to || strings.HasPrefix(e.reason, stalledReasonPrefix) && !strings.HasPrefix(publicRunStatusReason(reason), stalledReasonPrefix)) {
+		e.parkedSince, e.owedWake = now, ""
+	}
+	d, err := s.activityLocked(ctx, run, e, to, reason)
 	if err != nil {
 		return err
 	}
 	public, activity := d.reason, d.activity
-	e := s.runs[run]
 	// The child-runs reason Aether wrote stays its own while the run shows it.
 	var workersReason string
 	if e != nil {
@@ -360,11 +366,6 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 	if e != nil {
 		payload.Reread = from == to && e.activity == activity && e.reason == public && e.cause == d.cause &&
 			d.wait != nil && sameWait(d.wait, e.wait)
-		// A quiet turn checkStalls parked ends at its idle report, which
-		// keeps the status.
-		if from != to || strings.HasPrefix(e.reason, stalledReasonPrefix) && !strings.HasPrefix(public, stalledReasonPrefix) {
-			e.parkedSince, e.owedWake = now, ""
-		}
 		e.status, e.reason, e.activity, e.cause, e.wait = to, public, activity, d.cause, d.wait
 		e.stalled, e.stalledOver = d.stalled, d.under
 		e.workersReason = workersReason

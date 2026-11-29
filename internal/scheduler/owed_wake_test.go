@@ -33,7 +33,7 @@ func newOwedEnv(t *testing.T, mutate func(*Config)) *owedEnv {
 	peer, _ := e.launchReporting(t)
 	e.waitStoreStatus(t, peer.ID, domain.RunRunning)
 	e.sched.mu.Lock()
-	wakes := e.sched.runs[run.ID].mailWakes()
+	wakes := e.sched.mailWakesLocked(e.sched.runs[run.ID])
 	e.sched.mu.Unlock()
 	if !wakes {
 		t.Fatal("the test run is not one mail wakes")
@@ -74,6 +74,34 @@ func (e *owedEnv) parked(ago time.Duration) {
 	e.sched.mu.Lock()
 	defer e.sched.mu.Unlock()
 	e.sched.runs[e.run.ID].parkedSince = time.Now().UTC().Add(-ago)
+}
+
+// restarted closes the scheduler, as a server update does, and returns the
+// next process's on the same state.
+func (e *owedEnv) restarted(t *testing.T) *Scheduler {
+	t.Helper()
+	e.sched.mu.Lock()
+	coord := e.sched.coordination
+	e.sched.mu.Unlock()
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := e.cfg
+	cfg.PTY = newFakePTY()
+	cfg.PTY.(*fakePTY).logDir = e.pty.logDir
+	next, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = next.Close() })
+	next.UseCoordination(coord.svc, coord.binDir)
+	startScheduler(t, next)
+	select {
+	case <-next.RecoveryReady():
+	case <-time.After(30 * time.Second):
+		t.Fatal("recovery did not finish")
+	}
+	return next
 }
 
 func (e *owedEnv) row(t *testing.T) *domain.Run {
@@ -256,7 +284,7 @@ func TestMailTheSessionIsNotOwedAWakeForIsQuiet(t *testing.T) {
 		e.park(t)
 		late(t, e)
 		e.sched.mu.Lock()
-		e.sched.runs[e.run.ID].coordDir = ""
+		e.sched.coordination.enabled = false
 		e.sched.mu.Unlock()
 		e.wantQuiet(t, "a session with coordination off")
 	})
@@ -392,6 +420,7 @@ func TestAQuietTurnsMailIsOwedFromItsRealEnd(t *testing.T) {
 	}
 	e.parked(time.Hour)
 	e.wantQuiet(t, "a quiet turn with unread mail")
+	sub := e.subscribe(t)
 	if err := e.sched.ReportAgentState(t.Context(), e.run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle}); err != nil {
 		t.Fatal(err)
 	}
@@ -399,6 +428,17 @@ func TestAQuietTurnsMailIsOwedFromItsRealEnd(t *testing.T) {
 		row, err := e.db.GetRun(t.Context(), e.run.ID)
 		return err == nil && row.Reason == turnEndedReason
 	})
+	// No event on the way there says the session needs anyone.
+	for drained := false; !drained; {
+		select {
+		case ev := <-sub.Events():
+			if p, ok := ev.Payload.(events.RunStatusPayload); ok && ev.RunID == e.run.ID && (p.Activity == domain.ActivityNeedsYou || p.Stalled != "") {
+				t.Fatalf("the quiet turn's end published %s %q stalled %q", p.Activity, p.Reason, p.Stalled)
+			}
+		case <-time.After(100 * time.Millisecond):
+			drained = true
+		}
+	}
 	e.wantQuiet(t, "the moment the quiet turn ended")
 	e.parked(11 * time.Minute)
 	if row := e.row(t); !row.NeedsAttention(false) {
@@ -502,23 +542,7 @@ func TestARestartKeepsAStall(t *testing.T) {
 			if !before.NeedsAttention(false) {
 				t.Fatalf("got %s %q, want needs-you", before.Activity, before.Reason)
 			}
-			if err := e.sched.Close(); err != nil {
-				t.Fatal(err)
-			}
-			cfg := e.cfg
-			cfg.PTY = newFakePTY()
-			cfg.PTY.(*fakePTY).logDir = e.pty.logDir
-			next, err := New(cfg)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = next.Close() })
-			startScheduler(t, next)
-			select {
-			case <-next.RecoveryReady():
-			case <-time.After(30 * time.Second):
-				t.Fatal("recovery did not finish")
-			}
+			next := e.restarted(t)
 			for range 2 {
 				next.refreshActivities(ctx)
 				next.finishOverdueReports()
@@ -556,28 +580,40 @@ func TestARestartDoesNotHideAStall(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(50 * time.Millisecond)
-	if err := e.sched.Close(); err != nil {
-		t.Fatal(err)
-	}
-	cfg := e.cfg
-	cfg.PTY = newFakePTY()
-	cfg.PTY.(*fakePTY).logDir = e.pty.logDir
 	restarted := time.Now().UTC()
-	next, err := New(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = next.Close() })
-	startScheduler(t, next)
-	select {
-	case <-next.RecoveryReady():
-	case <-time.After(30 * time.Second):
-		t.Fatal("recovery did not finish")
-	}
+	next := e.restarted(t)
 	next.mu.Lock()
 	since := next.runs[e.run.ID].parkedSince
 	next.mu.Unlock()
 	if !since.Equal(*parked.StatusChangedAt) || !since.Before(restarted) {
 		t.Fatalf("after a restart the wait runs from %v, want the row's %v, before the restart at %v", since, parked.StatusChangedAt, restarted)
+	}
+}
+
+// Past the threshold at a restart, the new process still gets
+// restartWakeGrace to try the wake again before the session is stalled; a
+// session already stalled stays so.
+func TestARestartGivesItsOwnWakeAChance(t *testing.T) {
+	t.Parallel()
+	e := newOwedEnv(t, nil)
+	e.park(t)
+	row, err := e.db.GetRun(t.Context(), e.run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc, err := e.sched.readSidecar(e.run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := time.Now().UTC().Add(-time.Hour)
+	row.StatusChangedAt = &long
+	entry := e.sched.entryFromSidecar(row, sc)
+	if left := owedWakeAfter - time.Since(entry.parkedSince); left > restartWakeGrace || left < restartWakeGrace-time.Minute {
+		t.Fatalf("parked an hour before a restart, the wake is owed in %v, want about %v", left, restartWakeGrace)
+	}
+	row.Reason, sc.StalledOver = waitBrokenReasonPrefix+"mail from run-x has been unread since 2026-11-29 03:12 UTC and started no turn", turnEndedReason
+	entry = e.sched.entryFromSidecar(row, sc)
+	if !entry.parkedSince.IsZero() || entry.owedWake == "" || entry.stalledOver != turnEndedReason {
+		t.Fatalf("a stalled session after a restart: parked since %v, owed %q, over %q; want its stall kept", entry.parkedSince, entry.owedWake, entry.stalledOver)
 	}
 }

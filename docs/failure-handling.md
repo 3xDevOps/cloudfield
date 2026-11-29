@@ -180,8 +180,9 @@ Never stalled:
 - a session of an agent mail does not wake, and any session while
   coordination is off.
 
-A server restart keeps a stall as it is, and does not start the 10 minutes
-over.
+A server restart keeps a stall as it is. For a session not yet stalled the
+10 minutes run on from when it last changed state, but never end sooner than
+2 minutes after the restart: the new process tries every wake again first.
 
 Still invisible:
 
@@ -195,6 +196,9 @@ Still invisible:
   no report: those agents report no turn end, so the session reads
   **Possibly stalled** from the quiet-turn timer and is judged a turn in
   progress.
+- Mail that reached a Standard Codex session while its turn waited for an
+  answer in the terminal: the turn's resumption counts as a new turn start,
+  so that mail is taken as seen by it.
 
 The reason keeps the `wait broken: ` prefix and the cause `wait-fault` so a
 dashboard, CLI or push from a release that does not know `stalled` treats it

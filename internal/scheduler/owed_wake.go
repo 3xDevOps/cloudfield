@@ -17,10 +17,16 @@ import (
 // its retries end within a minute.
 const owedWakeAfter = 10 * time.Minute
 
-// mailWakes reports a run whose idle agent mail starts a turn in. Caller
-// holds s.mu.
-func (e *supervised) mailWakes() bool {
-	return e.coordDir != "" && (e.launchMode == domain.LaunchACP || e.launchMode == domain.LaunchTUI && (e.idleWake || e.appServer))
+// restartWakeGrace is how long after a restart a parked run's mail is not
+// yet owed: the new process tries every wake again, and what held the mail
+// before the restart is not recorded.
+const restartWakeGrace = 2 * time.Minute
+
+// mailWakesLocked reports a run whose idle agent mail starts a turn in:
+// coordination is on and its agent takes a wake. Caller holds s.mu.
+func (s *Scheduler) mailWakesLocked(e *supervised) bool {
+	return s.coordination != nil && s.coordination.enabled &&
+		(e.launchMode == domain.LaunchACP || e.launchMode == domain.LaunchTUI && (e.idleWake || e.appServer))
 }
 
 // owedWakeShows reports an activity an owed wake replaces: a wait or a turn
@@ -51,7 +57,8 @@ func (s *Scheduler) owedWakes(ctx context.Context) map[domain.RunID]owedWake {
 	s.mu.Lock()
 	owed := map[domain.RunID]owedWake{}
 	for id, entry := range s.runs {
-		if entry.status == domain.RunNeedsAttention && entry.mailWakes() {
+		// A quiet turn the stall check parked is still a turn.
+		if entry.status == domain.RunNeedsAttention && !strings.HasPrefix(entry.reason, stalledReasonPrefix) && s.mailWakesLocked(entry) {
 			owed[id] = owedWake{turn: entry.turnStartedAt, parked: entry.parkedSince}
 		}
 	}

@@ -1994,9 +1994,11 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	}
 	// A crash can leave the shown sidecar durable before the parked row.
 	// Reapply that pending outcome, but never mark an already reviewed one unseen.
-	// A broken wait's reason stands in for the shown wait.
+	// A broken wait's reason stands in for a shown wait, never for another
+	// outcome.
+	shownWait, _, _ := cutWaiting(sc.IdleReason)
 	if sc.IdleShown && (r.Status != domain.RunNeedsAttention ||
-		r.Reason != publicRunStatusReason(sc.IdleReason) && !strings.HasPrefix(r.Reason, waitBrokenReasonPrefix)) {
+		r.Reason != publicRunStatusReason(sc.IdleReason) && (shownWait == "" || !strings.HasPrefix(r.Reason, waitBrokenReasonPrefix))) {
 		sc.IdleShown = false
 	}
 	var asleepSince time.Time
@@ -2008,14 +2010,18 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		wakeErr = errors.New(sc.WakeError)
 	}
 	// status_changed_at is no earlier than the turn's end and survives a
-	// restart; a run already showing a broken wait is past its threshold.
-	var parkedSince time.Time
+	// restart, and the restart's own retry of a wake gets restartWakeGrace.
+	// A run already stalled keeps its stall and the item its reason names.
+	parkedSince := time.Now().UTC().Add(restartWakeGrace - owedWakeAfter)
+	var owed string
 	switch {
 	case strings.HasPrefix(r.Reason, waitBrokenReasonPrefix):
-	case r.StatusChangedAt != nil:
+		parkedSince = time.Time{}
+		if sc.StalledOver != "" {
+			owed = strings.TrimPrefix(r.Reason, waitBrokenReasonPrefix)
+		}
+	case r.StatusChangedAt != nil && r.StatusChangedAt.After(parkedSince):
 		parkedSince = *r.StatusChangedAt
-	default:
-		parkedSince = time.Now().UTC()
 	}
 	return &supervised{
 		runID: r.ID,
@@ -2057,6 +2063,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		relaunchedAt:        relaunched,
 		turnStartedAt:       turnStarted,
 		parkedSince:         parkedSince,
+		owedWake:            owed,
 		stalledOver:         sc.StalledOver,
 		betweenTurns:        sc.BetweenTurns,
 		paused:              sc.Paused,
