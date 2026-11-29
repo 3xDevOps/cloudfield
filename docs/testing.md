@@ -1065,9 +1065,9 @@ others.
 ## Windows
 
 CI's `windows` job builds, vets and tests the client packages on Windows.
-Only the merge queue runs it, so `make lint` also vets their Windows build
+Pull requests do not run it, so `make lint` also vets their Windows build
 on Linux: a pull request that calls a Unix-only API, such as `syscall.Kill`,
-fails its own `lint` job instead of the queue.
+fails its own `lint` job instead of the merge queue.
 The `windows-install` workflow runs `scripts/install-test.ps1` under Windows
 PowerShell 5.1 and PowerShell 7. You can run it on your own Windows machine
 with Go installed; it restores your `PATH` and environment when it ends:

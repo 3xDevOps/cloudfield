@@ -321,8 +321,8 @@ GOLANGCI_LINT = GOTOOLCHAIN=$(or $(GO_TOOLCHAIN),$(error go.mod has no go or too
 
 # `run` ignores unknown keys in .golangci.yml, so verify it first, against the
 # schema in the pinned module rather than one fetched from golangci-lint.run.
-# Only the merge queue's windows job builds the client on Windows, so the last
-# line vets that build here, where a pull request still runs it.
+# Pull requests run lint but not the Windows jobs, so lint also vets the
+# client's packages cross-compiled for Windows.
 lint:
 	$(GOLANGCI_LINT) config verify \
 		--schema "file://$$(go env GOMODCACHE)/$(GOLANGCI_LINT_MODULE)/jsonschema/golangci.next.jsonschema.json"
