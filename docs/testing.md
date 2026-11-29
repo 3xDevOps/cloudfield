@@ -822,6 +822,11 @@ bun run test                               # all of them
 bun run test src/routes/files/home.test.tsx
 ```
 
+Each test file runs in its own process. `bun run test` sets
+`NODE_COMPILE_CACHE`, so Node keeps the code it compiles in
+`web/node_modules/.cache/node-compile` and each process after the first reads
+jsdom, React and testing-library from there.
+
 jsdom has no layout, so `web/src/test/setup.ts` answers every media query
 with `false` and a component renders its widest layout. `atViewport`
 (`web/src/test/viewport.ts`) puts one test on one screen size. Real layout,
