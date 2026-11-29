@@ -146,6 +146,10 @@ func (s *Service) schedule(ctx context.Context) {
 		s.scheduled(ctx, latest, nil, false)
 		return
 	}
+	// A release already prompted for needs no second preflight.
+	if state, err := s.cfg.Store.GetServerUpdate(ctx); err == nil && state.AutoUpdate == store.AutoUpdateOff && state.PromptedVersion == latest.Version {
+		return
+	}
 	pending := store.PendingServerUpdate{Version: latest.Version, RequestedBy: ServerActor, RequestedAt: s.cfg.Now().UTC()}
 	if _, err := preflight(ctx, s.plan(pending), latest.Version, false); err != nil {
 		slog.Warn("serverupdate: not scheduling the newest release", "version", latest.Version, "error", err)
@@ -163,10 +167,10 @@ func (s *Service) schedule(ctx context.Context) {
 	case "":
 	case store.AutoUpdateOff:
 		slog.Info("serverupdate: automatic updates are off; prompting the admins for the newest release on the channel", "version", latest.Version, "channel", st.Channel)
-		s.publish(ctx, ServerActor, events.ServerUpdateAvailable, latest.Version, "")
+		s.publishRule(ctx, ServerActor, events.ServerUpdateAvailable, latest.Version, "", rule)
 	default:
 		slog.Info("serverupdate: scheduled the newest release on the channel", "version", latest.Version, "channel", st.Channel, "rule", rule)
-		s.publish(ctx, ServerActor, events.ServerUpdateScheduled, latest.Version, "")
+		s.publishRule(ctx, ServerActor, events.ServerUpdateScheduled, latest.Version, "", rule)
 	}
 }
 
@@ -178,7 +182,9 @@ func (s *Service) schedule(ctx context.Context) {
 func (s *Service) insert(ctx context.Context, st checkState, latest selfupdate.Release, pending store.PendingServerUpdate) (string, error) {
 	s.decideMu.Lock()
 	defer s.decideMu.Unlock()
-	if !s.takes(ctx, st, latest) {
+	// An update past its last cancel has cleared the pending row and is
+	// about to restart the server: nothing is scheduled behind it.
+	if s.refuseWhileCommitted() != nil || !s.takes(ctx, st, latest) {
 		return "", nil
 	}
 	state, err := s.cfg.Store.GetServerUpdate(ctx)
@@ -199,8 +205,9 @@ func (s *Service) insert(ctx context.Context, st checkState, latest selfupdate.R
 }
 
 // SetAutoUpdate handles server.auto_update_set. Turning automatic updates
-// off clears an update the server scheduled itself and has not started
-// applying; it is not declined, so the server prompts for it. The check
+// off clears an update the server scheduled itself, in the same write; it
+// is not declined, so the server prompts for it. One already past its last
+// cancel has no pending row left and applies. The check
 // loop then takes the release its last check found under the new setting,
 // without checking again.
 func (s *Service) SetAutoUpdate(ctx context.Context, actor domain.MemberID, p protocol.ServerAutoUpdateSetParams) (protocol.ServerAutoUpdateSetResult, error) {
@@ -216,23 +223,20 @@ func (s *Service) SetAutoUpdate(ctx context.Context, actor domain.MemberID, p pr
 		out.Previous = state.AutoUpdate
 		err = s.cfg.Store.SetAutoUpdate(ctx, p.AutoUpdate)
 	}
-	if pending := state.Pending; err == nil && p.AutoUpdate == store.AutoUpdateOff &&
-		pending != nil && pending.RequestedBy == ServerActor && s.refuseWhileCommitted() == nil {
-		if err = s.cfg.Store.SetPendingServerUpdate(ctx, nil); err == nil {
-			out.Retired = pending.Version
-		}
-	}
 	s.decideMu.Unlock()
 	if err != nil {
 		return protocol.ServerAutoUpdateSetResult{}, err
 	}
-	if out.Retired != "" {
+	if pending := state.Pending; p.AutoUpdate == store.AutoUpdateOff && pending != nil && pending.RequestedBy == ServerActor {
+		out.Retired = pending.Version
 		s.publish(ctx, actor, events.ServerUpdateCancelled, out.Retired, "automatic updates were turned off")
 	}
-	s.reschedule.Store(true)
-	select {
-	case s.kick <- struct{}{}:
-	default:
+	if out.Previous != p.AutoUpdate {
+		s.reschedule.Store(true)
+		select {
+		case s.kick <- struct{}{}:
+		default:
+		}
 	}
 	return out, nil
 }
@@ -302,11 +306,20 @@ func (s *Service) stillPending(ctx context.Context, pending store.PendingServerU
 // while it is still the pending update: one cancelled or replaced during
 // the download is not applied. An update applied now clears whatever is
 // pending, as it always has.
-func (s *Service) takePending(ctx context.Context, pending store.PendingServerUpdate, scheduled bool) bool {
+//
+// One the server scheduled itself is applied only while the setting is
+// still rule, the one its busy checks ran under: a change during the
+// download leaves it pending for the next poll to judge.
+func (s *Service) takePending(ctx context.Context, pending store.PendingServerUpdate, scheduled bool, rule string) bool {
 	s.decideMu.Lock()
 	defer s.decideMu.Unlock()
 	if scheduled && !s.stillPendingLocked(ctx, pending) {
 		return false
+	}
+	if scheduled && pending.RequestedBy == ServerActor {
+		if state, err := s.cfg.Store.GetServerUpdate(ctx); err != nil || state.AutoUpdate != rule {
+			return false
+		}
 	}
 	s.setCommitted()
 	if err := s.cfg.Store.SetPendingServerUpdate(ctx, nil); err != nil {

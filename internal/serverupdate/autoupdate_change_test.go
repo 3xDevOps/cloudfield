@@ -1,0 +1,144 @@
+package serverupdate
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// A super admin who sets "idle" while an update downloads under "available"
+// keeps the sessions the old rule would have restarted under: the swap is
+// undone and the update waits for the next poll, which judges it as idle.
+func TestSettingChangedDuringTheDownloadIsHonoured(t *testing.T) {
+	e := autoEnv(t, selfupdate.ChannelNightly)
+	e.setAutoUpdate(t, store.AutoUpdateAvailable)
+	e.svc.checkAndSchedule(t.Context())
+	e.phase(t)
+	calls := 0
+	e.svc.cfg.Busy = func(context.Context) domain.ServerBusy {
+		calls++
+		if calls == 2 {
+			e.setAutoUpdate(t, store.AutoUpdateIdle)
+		}
+		return domain.ServerBusy{Runs: 3, Shells: 1}
+	}
+	e.svc.Tick(t.Context())
+	if calls < 2 {
+		t.Fatalf("busy was read %d times, want the re-check after the download", calls)
+	}
+	if got := e.read(t, e.self); got != "the old binary" {
+		t.Fatal("the update restarted working sessions after the setting changed to idle")
+	}
+	e.wantPending(t, "v0.9.0-nightly.13", ServerActor)
+	e.svc.Tick(t.Context())
+	if got := e.read(t, e.self); got != "the old binary" {
+		t.Fatal("the update applied under the idle rule on a busy server")
+	}
+	if st := e.status(t); st.Pending == nil || st.Pending.Rule != protocol.AutoUpdateIdle || st.Waiting == nil {
+		t.Fatalf("status = %+v, want the update waiting under the idle rule", st)
+	}
+}
+
+// The failure of the server's own update does not clear an update a member
+// scheduled in its place during the preflight.
+func TestFailedScheduledUpdateLeavesItsReplacementPending(t *testing.T) {
+	e := autoEnv(t, selfupdate.ChannelNightly)
+	e.svc.checkAndSchedule(t.Context())
+	e.phase(t)
+	server := *e.pending(t)
+	replacement := store.PendingServerUpdate{Version: "v0.9.0-nightly.14", RequestedBy: "mem_a", RequestedAt: e.now.Add(time.Minute)}
+	if err := e.db.SetPendingServerUpdate(t.Context(), &replacement); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.fail(t.Context(), server, true, ErrPreflight); err == nil {
+		t.Fatal("fail returned no error")
+	}
+	e.wantPending(t, "v0.9.0-nightly.14", "mem_a")
+	if p := e.phase(t); p.Phase != events.ServerUpdateFailed || p.Version != server.Version || p.Rule != protocol.AutoUpdateIdle {
+		t.Fatalf("phase = %+v, want the server's update failed under the idle rule", p)
+	}
+}
+
+// Nothing is scheduled or prompted behind an update that is past its last
+// cancel and about to restart the server.
+func TestNothingIsScheduledBehindACommittedUpdate(t *testing.T) {
+	e := autoEnv(t, selfupdate.ChannelNightly)
+	if !e.svc.claim("v0.9.0-nightly.13") {
+		t.Fatal("claim the update slot")
+	}
+	e.svc.setCommitted()
+	e.svc.checkAndSchedule(t.Context())
+	e.wantPending(t, "", "")
+	e.noPhase(t)
+	e.svc.release()
+}
+
+// An off server's prompt is what its check would still take: a release
+// whose update a member tried and failed is not prompted for again, and a
+// server with release checks off prompts for nothing. A prompted release
+// costs no second preflight.
+func TestPromptFollowsWhatTheServerWouldTake(t *testing.T) {
+	e := autoEnv(t, selfupdate.ChannelNightly)
+	e.setAutoUpdate(t, store.AutoUpdateOff)
+	e.svc.checkAndSchedule(t.Context())
+	e.phase(t)
+	if st := e.status(t); st.Prompt != "v0.9.0-nightly.13" {
+		t.Fatalf("prompt = %q, want nightly.13", st.Prompt)
+	}
+
+	// The release's assets become unreachable: a prompted release is not
+	// preflighted again, so nothing fails and nothing is declined.
+	e.setUnavailable("aether-linux-arm64")
+	for range maxRetries + 1 {
+		e.now = e.now.Add(checkInterval + time.Minute)
+		e.svc.checkAndSchedule(t.Context())
+	}
+	if st := e.status(t); st.Prompt != "v0.9.0-nightly.13" || st.Declined != nil || st.ScheduleError != "" {
+		t.Fatalf("status = %+v, want the prompt kept with nothing declined", st)
+	}
+	e.heal()
+
+	t.Setenv(selfupdate.OptOutEnv, "1")
+	if st := e.status(t); st.Prompt != "" {
+		t.Fatalf("prompt with release checks off = %q, want none", st.Prompt)
+	}
+	t.Setenv(selfupdate.OptOutEnv, "")
+
+	if err := e.db.SetLastServerUpdate(t.Context(), store.ServerUpdateAttempt{Version: "v0.9.0-nightly.13", Outcome: store.ServerUpdateFailed, Detail: "x", At: e.now}); err != nil {
+		t.Fatal(err)
+	}
+	if st := e.status(t); st.Prompt != "" {
+		t.Fatalf("prompt after the release failed to apply = %q, want none", st.Prompt)
+	}
+}
+
+// Setting the value it already has runs nothing, and a release whose
+// schedule is failing keeps to its backoff whatever the setting changes to.
+func TestSetAutoUpdateDoesNotBypassTheBackoff(t *testing.T) {
+	e := autoEnv(t, selfupdate.ChannelNightly)
+	e.setUnavailable("aether-linux-arm64")
+	e.svc.checkAndSchedule(t.Context())
+	if st := e.status(t); st.ScheduleError == "" {
+		t.Fatal("the unreachable asset did not fail the schedule")
+	}
+	if err := e.svc.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.svc.Close() })
+	for _, mode := range []string{protocol.AutoUpdateAvailable, protocol.AutoUpdateIdle, protocol.AutoUpdateAvailable, protocol.AutoUpdateIdle} {
+		if _, err := e.svc.SetAutoUpdate(t.Context(), "mem_a", protocol.ServerAutoUpdateSetParams{AutoUpdate: mode}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if st := e.status(t); st.Declined != nil || !strings.Contains(st.ScheduleError, "v0.9.0-nightly.13") {
+		t.Fatalf("status = %+v, want the one failure kept and nothing declined", st)
+	}
+}

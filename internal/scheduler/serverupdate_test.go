@@ -162,3 +162,23 @@ func TestBusyCountsAStartingRunUntilItRuns(t *testing.T) {
 		t.Fatalf("busy with a running session = %+v, want 1 run and none starting", got)
 	}
 }
+
+// A launch is starting from its admission, before its session exists, until
+// its claim is released once the agent has started.
+func TestBusyCountsAnAdmittedLaunchWithNoSessionYet(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	launch, wake := &memoryClaim{op: opLaunch}, &memoryClaim{op: opWake}
+	e.sched.capacityGate <- struct{}{}
+	e.sched.memoryClaims = append(e.sched.memoryClaims, launch, wake)
+	<-e.sched.capacityGate
+	if got := e.sched.Busy(t.Context()); got.Runs != 0 || got.Starting != 1 {
+		t.Fatalf("busy with an admitted launch = %+v, want no run and 1 starting", got)
+	}
+	e.sched.capacityGate <- struct{}{}
+	e.sched.memoryClaims = nil
+	<-e.sched.capacityGate
+	if got := e.sched.Busy(t.Context()); got.Starting != 0 {
+		t.Fatalf("busy once the launch has started = %+v, want none starting", got)
+	}
+}

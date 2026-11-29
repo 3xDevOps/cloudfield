@@ -1024,7 +1024,7 @@ CLI follows its own `config.json`, and `stable` when it has none
 
 A super admin chooses when the server applies a release by itself:
 
-| Setting | `--auto` | What the server does with a release on its channel above the running build |
+| Setting | `--auto` | What the server does with a release its channel offers: a build above the running one, or the same build promoted to its channel |
 | --- | --- | --- |
 | Off (default) | `off` | Never applies it. It prompts its super admins, once per release. |
 | When the server is idle | `idle` | Schedules it as `cloudfield server update --when idle` would, and applies it once no session is working, no terminal is attached and no SSH connection into a session is open. |
@@ -1050,7 +1050,9 @@ v0.10.0-nightly.12 is out and automatic updates are off. a super admin applies i
 ```
 
 A release prompts once. The prompt stays until that release is applied,
-declined (below) or a newer one replaces it.
+a newer one replaces it, an update to it fails, or it is declined (below):
+by a rollback, or by cancelling an update scheduled for it. A prompt has
+no cancel of its own.
 
 **As soon as a release is out.** An update stops the server process and
 starts the new one; the previous version does not stay up meanwhile. Under
@@ -1058,19 +1060,29 @@ the shipped unit that is the stop, systemd's 5-second `RestartSec`, and the
 time the new server takes to reconnect its sessions. During it:
 
 - Enhanced and Background agents keep working in their sandboxes; an
-  Enhanced turn keeps streaming once the server is back.
+  Enhanced turn keeps streaming once the server is back. The exception is
+  an Enhanced agent the new server cannot reattach to, such as one in a
+  sandbox from before agent keepers: its turn is interrupted, its open
+  permission requests are dropped and the session shows **Agent
+  restarted**
+  ([enhanced-sessions.md](enhanced-sessions.md#restarts-and-failures)).
 - An attached terminal's stream ends. The dashboard's terminals reconnect;
   `cloudfield attach` exits. The agent in it keeps running.
 - An SSH connection into a session is cut with `client_loop: send
   disconnect: Broken pipe`, and what ran in it is gone. `cloudfield sync`
   stops with `aether: event stream lost; stopping sync`.
-- The server waits for sessions that are starting, since a restart fails
-  them. A launch the restart still catches ends `failed`, `provisioning:
-  ... context canceled`: launch it again.
+- The server waits for launches it has admitted, since a restart fails
+  them, and looks again once the release has downloaded. A launch that
+  arrives in the moment after that look is still caught: its caller reads
+  a closed connection, and its session, if one exists, ends `failed`,
+  `provisioning: ... context canceled`. Launch it again.
 - Every app and CLI older than the new server is refused until it updates
   ([Update a client](#update-a-client)).
 - A release that does not start is rolled back, which is up to three
-  stops, and is not tried again.
+  stops, and is not tried again. When that release changed the database,
+  the rollback puts back the copy taken as the update began: what sessions
+  reported to the new server while it tried to start, at most 5 minutes,
+  is lost.
 
 On the nightly channel a release is cut at most every 4 hours, so this
 setting can restart the server 6 times a day.
@@ -1083,10 +1095,10 @@ waits for an idle server.
 
 **Upgrading from a release where every server updated itself when idle.**
 The setting starts at Off. Until a super admin chooses, `--status` prints
-`automatic updates are now a choice and are off: this server no longer
-updates itself when idle.` with the command that chooses. An update the server had scheduled itself is
+`automatic updates are now a choice and are off: a server that updated
+itself when idle no longer does.` with the command that chooses. An update the server had scheduled itself is
 cancelled by the upgrade, the note says so, and the next check prompts for
-that release. A member's scheduled update is kept.
+that release. The change itself leaves a member's scheduled update alone.
 
 The server schedules nothing, and prompts for nothing, when:
 

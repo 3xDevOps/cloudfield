@@ -59,7 +59,8 @@ var autoUpdateMeaning = map[string]string{
 	protocol.AutoUpdateOff:  "off: the server never updates itself; it tells its super admins when a release is out",
 	protocol.AutoUpdateIdle: "when idle: the server applies a release once no session is working, no terminal is attached and no ssh connection into a session is open",
 	protocol.AutoUpdateAvailable: "as soon as a release is out: the server applies it whatever is running, waiting only for sessions that are starting. " +
-		"Agents keep working; attached terminals and ssh connections into sessions are cut, a session launched in that moment can fail, " +
+		"Agents keep working, except an Enhanced agent the server cannot reattach to, whose turn is interrupted; " +
+		"attached terminals and ssh connections into sessions are cut, a session launched in that moment can fail, " +
 		"and every older app and CLI must update before it connects again. On nightly that can be 6 times a day",
 }
 
@@ -215,11 +216,11 @@ func printServerUpdateStatus(w io.Writer, res protocol.ServerUpdateStatusResult)
 		}
 	}
 	if res.AutoUpdateNote != "" {
-		note := "\nautomatic updates are now a choice and are off: this server no longer updates itself when idle.\n"
+		note := "\nautomatic updates are now a choice and are off: a server that updated itself when idle no longer does.\n"
 		if res.AutoUpdateNote == protocol.AutoUpdateNoteDropped {
-			note += "the update it had scheduled itself was cancelled.\n"
+			note += "the update this server had scheduled itself was cancelled.\n"
 		}
-		if _, err := fmt.Fprint(w, note+"a super admin chooses with: cloudfield server update --auto off|idle|available\n"); err != nil {
+		if _, err := fmt.Fprint(w, note+"a super admin chooses with `cloudfield server update --auto idle`; the other values are `off` and `available`.\n"); err != nil {
 			return err
 		}
 	}
@@ -270,8 +271,11 @@ func waitingLine(w *protocol.ServerUpdateWaiting, rule string) string {
 	if w == nil {
 		return "nothing is holding it back; it applies on the next poll"
 	}
-	if rule == protocol.AutoUpdateAvailable {
+	if rule == protocol.AutoUpdateAvailable && w.Starting > 0 {
 		return "waiting: " + plural(w.Starting, "session") + " still starting"
+	}
+	if rule == protocol.AutoUpdateAvailable {
+		return "waiting: the server could not tell whether a session is starting"
 	}
 	parts := make([]string, 0, 3)
 	if w.Runs > 0 {

@@ -51,7 +51,8 @@ type ServerUpdateStore interface {
 	ChooseReleaseChannel(ctx context.Context, channel string) (string, error)
 	// SetAutoUpdate saves when the server applies updates by itself, one of
 	// the AutoUpdate values, and clears the note a server from before the
-	// setting keeps for its admins.
+	// setting keeps for its admins. AutoUpdateOff clears, in the same
+	// write, a pending update the server scheduled itself.
 	SetAutoUpdate(ctx context.Context, mode string) error
 	// SetPromptedServerUpdate records the release the server last prompted
 	// its admins about, so each release prompts once.
@@ -186,7 +187,10 @@ func (d *DB) SetAutoUpdate(ctx context.Context, mode string) error {
 	}
 	if _, err := d.db.ExecContext(ctx,
 		`INSERT INTO server_update_state (id, auto_update) VALUES (1, ?)
-		 ON CONFLICT (id) DO UPDATE SET auto_update = excluded.auto_update, auto_update_note = 0`, mode); err != nil {
+		 ON CONFLICT (id) DO UPDATE SET auto_update = excluded.auto_update, auto_update_note = 0,
+		   pending_version = CASE WHEN excluded.auto_update = 'off' AND pending_requested_by = 'server' THEN '' ELSE pending_version END,
+		   pending_requested_at = CASE WHEN excluded.auto_update = 'off' AND pending_requested_by = 'server' THEN 0 ELSE pending_requested_at END,
+		   pending_requested_by = CASE WHEN excluded.auto_update = 'off' AND pending_requested_by = 'server' THEN '' ELSE pending_requested_by END`, mode); err != nil {
 		return fmt.Errorf("store: write automatic updates: %w", err)
 	}
 	return nil

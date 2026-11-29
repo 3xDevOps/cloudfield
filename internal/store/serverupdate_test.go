@@ -254,7 +254,9 @@ func TestReleaseChannelOfADatabaseWhoseFirstRunWasInterrupted(t *testing.T) {
 // A server from before automatic updates were a choice updated itself when
 // idle. The upgrade turns that off, keeps a note for its admins until one
 // chooses, and drops the update the server had scheduled itself, never a
-// member's. A new server has no note.
+// member's. That holds whether or not the database carries the marker of
+// one this migrator created. A database with no member yet is a new server
+// and gets no note.
 func TestAutoUpdateMigration(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -264,14 +266,37 @@ func TestAutoUpdateMigration(t *testing.T) {
 		t.Fatalf("new database = %+v, %v; want automatic updates off and no note", got, err)
 	}
 
-	for by, want := range map[string]int{"server": AutoUpdateNoteDropped, "mem_a": AutoUpdateNoteOff, "": AutoUpdateNoteOff} {
+	type server struct {
+		pendingBy string
+		marked    bool
+		member    bool
+		note      int
+	}
+	for _, sv := range []server{
+		{pendingBy: "server", marked: true, member: true, note: AutoUpdateNoteDropped},
+		{pendingBy: "server", member: true, note: AutoUpdateNoteDropped},
+		{pendingBy: "mem_a", marked: true, member: true, note: AutoUpdateNoteOff},
+		{marked: true, member: true, note: AutoUpdateNoteOff},
+		{member: true, note: AutoUpdateNoteOff},
+		{marked: true},
+	} {
 		path := filepath.Join(t.TempDir(), "aether.db")
 		raw := openLegacy(t, path, 120)
-		if by != "" {
+		if sv.marked {
+			if _, err = raw.ExecContext(ctx, newDatabaseMarker); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if sv.member {
+			if _, err = raw.ExecContext(ctx, `INSERT INTO members (id, display_name, color, role, created_at) VALUES ('mem_a', 'A', '#e6194b', 'super_admin', 1)`); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if sv.pendingBy != "" {
 			if _, err = raw.ExecContext(ctx, `INSERT INTO server_update_state (id, pending_version, pending_requested_by, pending_requested_at)
 				VALUES (1, 'v0.9.0-nightly.13', ?, 1) ON CONFLICT (id) DO UPDATE SET
 				pending_version = excluded.pending_version, pending_requested_by = excluded.pending_requested_by,
-				pending_requested_at = excluded.pending_requested_at`, by); err != nil {
+				pending_requested_at = excluded.pending_requested_at`, sv.pendingBy); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -281,11 +306,11 @@ func TestAutoUpdateMigration(t *testing.T) {
 			t.Fatal(oerr)
 		}
 		got, err = db.GetServerUpdate(ctx)
-		if err != nil || got.AutoUpdate != AutoUpdateOff || got.AutoUpdateNote != want {
-			t.Fatalf("existing database with a pending update by %q = %+v, %v; want off with note %d", by, got, err, want)
+		if err != nil || got.AutoUpdate != AutoUpdateOff || got.AutoUpdateNote != sv.note {
+			t.Fatalf("%+v = %+v, %v; want off with note %d", sv, got, err, sv.note)
 		}
-		if kept := got.Pending != nil; kept != (by == "mem_a") {
-			t.Fatalf("existing database with a pending update by %q: pending = %+v", by, got.Pending)
+		if kept := got.Pending != nil; kept != (sv.pendingBy == "mem_a") {
+			t.Fatalf("%+v: pending = %+v", sv, got.Pending)
 		}
 		if err = db.SetAutoUpdate(ctx, "nightly"); err == nil {
 			t.Fatal("an unknown automatic-updates value was stored")
@@ -304,5 +329,36 @@ func TestAutoUpdateMigration(t *testing.T) {
 			t.Fatalf("after choosing = %+v, %v; want available, no note, the prompted release and the last rule", got, err)
 		}
 		_ = db.Close()
+	}
+}
+
+// Turning automatic updates off clears the server's own pending update in
+// the same write, and never a member's.
+func TestAutoUpdateOffClearsTheServersPendingUpdate(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db := openTestDB(t)
+	at := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	for _, pending := range []PendingServerUpdate{
+		{Version: "v0.9.0-nightly.13", RequestedBy: "server", RequestedAt: at},
+		{Version: "v0.9.0-nightly.13", RequestedBy: "mem_a", RequestedAt: at},
+	} {
+		by, kept := pending.RequestedBy, pending.RequestedBy == "mem_a"
+		if err := db.SetPendingServerUpdate(ctx, &pending); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.SetAutoUpdate(ctx, AutoUpdateIdle); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := db.GetServerUpdate(ctx); err != nil || got.Pending == nil {
+			t.Fatalf("after idle: %+v, %v; want the pending update by %s kept", got, err, by)
+		}
+		if err := db.SetAutoUpdate(ctx, AutoUpdateOff); err != nil {
+			t.Fatal(err)
+		}
+		got, err := db.GetServerUpdate(ctx)
+		if err != nil || (got.Pending != nil) != kept {
+			t.Fatalf("after off: pending by %s = %+v, %v; want kept=%v", by, got.Pending, err, kept)
+		}
 	}
 }

@@ -149,9 +149,12 @@ type Service struct {
 	committed bool
 	// unlock frees the update lock taken with applying.
 	unlock func()
-	// phase and target are the update in progress in this process.
-	phase  string
-	target string
+	// phase and target are the update in progress in this process, and
+	// applyRule the automatic-updates setting it was decided under, "" for
+	// a member's.
+	phase     string
+	target    string
+	applyRule string
 	// retries counts consecutive retryable failures of retrying, the
 	// pending request they belong to.
 	retries  int
@@ -355,7 +358,8 @@ func (s *Service) Status(ctx context.Context, p protocol.ServerUpdateStatusParam
 	case store.AutoUpdateNoteDropped:
 		out.AutoUpdateNote = protocol.AutoUpdateNoteDropped
 	}
-	if state.AutoUpdate == store.AutoUpdateOff && state.Pending == nil && out.UpdateAvailable &&
+	failed := state.Last != nil && state.Last.Version == state.PromptedVersion && state.Last.Outcome != store.ServerUpdateApplied
+	if state.AutoUpdate == store.AutoUpdateOff && state.Pending == nil && out.UpdateAvailable && s.checks() && !failed &&
 		state.PromptedVersion == out.LatestVersion && !refuses(state.Declined, check.latest()) {
 		out.Prompt = state.PromptedVersion
 	}

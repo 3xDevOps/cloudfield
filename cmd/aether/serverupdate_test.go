@@ -406,8 +406,8 @@ func TestServerUpdateStatusSaysWhichRuleApplies(t *testing.T) {
 	for _, want := range []string{
 		"automatic updates  off",
 		"automatic updates are now a choice and are off",
-		"the update it had scheduled itself was cancelled",
-		"cloudfield server update --auto off|idle|available",
+		"the update this server had scheduled itself was cancelled",
+		"cloudfield server update --auto idle",
 		"v0.9.0-nightly.13 is out and automatic updates are off",
 		"cloudfield server update --when idle",
 	} {

@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
@@ -74,6 +75,24 @@ func (s *Scheduler) Busy(ctx context.Context) domain.ServerBusy {
 		}
 	}
 	s.mu.Unlock()
+	// A launch holds its admission from before its session exists until its
+	// agent has started, an Enhanced one past the status running.
+	select {
+	case s.capacityGate <- struct{}{}:
+		launches := 0
+		for _, c := range s.memoryClaims {
+			if c.op == opLaunch || c.op == opLaunchRetry {
+				launches++
+			}
+		}
+		<-s.capacityGate
+		out.Starting = max(out.Starting, launches)
+	case <-ctx.Done():
+		out.Unknown = true
+	case <-time.After(time.Second):
+		// Admission is measuring for something: a launch or a wake.
+		out.Starting = max(out.Starting, 1)
+	}
 	return out
 }
 
