@@ -60,7 +60,8 @@ var attentionLabels = map[string]string{
 }
 
 // stalledLabels replace the kind's label on a stalled session's row, by the
-// rule that holds: the agent asked nothing.
+// rule that holds: the agent asked nothing. A rule with no label here is
+// named by its value, never by another rule's words.
 var stalledLabels = map[string]string{
 	string(domain.StallOwedWake):          "Stalled: unread mail started no turn",
 	string(domain.StallMessageBehindTurn): "Stalled: a message waits behind a turn that shows no progress, or behind a session the server holds for memory",
