@@ -222,7 +222,7 @@ func TestAHungSaveHoldsUpTheGuardOnlySoLong(t *testing.T) {
 	e.sched.mu.Lock()
 	asleep := e.sched.runs[bigRun]
 	e.sched.mu.Unlock()
-	if err := e.sched.markAsleep(asleep); err != nil {
+	if err := e.sched.markAsleep(asleep, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	// A 100 GiB disk keeps 5 GiB, and below 9 GiB free disk reclaim deletes
@@ -747,7 +747,7 @@ func TestTheMemoryGuardStopsClosedVMsWithoutSavingThem(t *testing.T) {
 	}
 	asleep := e.sched.runs[run]
 	e.sched.mu.Unlock()
-	if err := e.sched.markAsleep(asleep); err != nil {
+	if err := e.sched.markAsleep(asleep, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	var free atomic.Uint64

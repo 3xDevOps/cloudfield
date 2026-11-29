@@ -921,7 +921,7 @@ func TestARestartStopsAClosedVMWithoutSavingIt(t *testing.T) {
 	e.sched.mu.Lock()
 	entry := e.sched.runs[run.ID]
 	e.sched.mu.Unlock()
-	if err := e.sched.markAsleep(entry); err != nil {
+	if err := e.sched.markAsleep(entry, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	s2 := e.restartACP(t)

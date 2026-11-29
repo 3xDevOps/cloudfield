@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -288,6 +289,53 @@ func TestAWakeFailingSinceBeforeARestartClaimsNoTime(t *testing.T) {
 	}
 }
 
+// A sleep dates from when it began: a delivery during its probe waits for a
+// wake.
+func TestASleepDatesFromBeforeItsProbe(t *testing.T) {
+	t.Parallel()
+	e, _ := newSleepEnv(t)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	var mu sync.Mutex
+	var probed time.Time
+	e.onForegroundProbe(func() (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		probed = time.Now()
+		return "", nil
+	})
+	e.sleepRun(t, run.ID)
+	mu.Lock()
+	defer mu.Unlock()
+	if since := e.sched.Sleep(run.ID).AsleepSince; since == nil || !since.Before(probed) {
+		t.Fatalf("asleep since %v, want before the sleep's probe at %v", since, probed)
+	}
+}
+
+// A wake that cannot be recorded leaves the session asleep since its sleep
+// began, not since the wake.
+func TestAWakeThatCannotBeRecordedKeepsWhenTheSleepBegan(t *testing.T) {
+	t.Parallel()
+	e, _ := newSleepEnv(t)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	slept := e.sched.Sleep(run.ID).AsleepSince
+	if err := os.Chmod(e.cfg.StateDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	_, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil)
+	if cerr := os.Chmod(e.cfg.StateDir, 0o700); cerr != nil {
+		t.Fatal(cerr)
+	}
+	if err == nil || !strings.Contains(err.Error(), "record the wake") {
+		t.Fatalf("Inject = %v, want the wake's record to fail", err)
+	}
+	if since := e.sched.Sleep(run.ID).AsleepSince; since == nil || !since.Equal(*slept) {
+		t.Fatalf("asleep since %v after the failed wake, want the sleep's %v", since, slept)
+	}
+}
+
 // A wake waits for the session's other operation only as long as the wake
 // itself may take, which a shutdown ends at once.
 func TestAWakeGivesUpWaitingForTheSessionsOtherOperation(t *testing.T) {
@@ -493,7 +541,7 @@ func TestARestartFinishesAnInterruptedSleep(t *testing.T) {
 	e.sched.mu.Lock()
 	entry := e.sched.runs[run.ID]
 	e.sched.mu.Unlock()
-	if err := e.sched.markAsleep(entry); err != nil {
+	if err := e.sched.markAsleep(entry, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	s2 := e.restartACP(t)
@@ -542,7 +590,7 @@ func TestARestartFinishesAnInterruptedClosedSleep(t *testing.T) {
 	e.sched.mu.Lock()
 	entry := e.sched.runs[run.ID]
 	e.sched.mu.Unlock()
-	if err := e.sched.markAsleep(entry); err != nil {
+	if err := e.sched.markAsleep(entry, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	s2 := e.restartACP(t)
@@ -801,7 +849,7 @@ func TestRecoveryStopsAFrozenSleeperAFailedRelaunchAdopted(t *testing.T) {
 	e.sched.mu.Lock()
 	entry := e.sched.runs[run.ID]
 	e.sched.mu.Unlock()
-	if err := e.sched.markAsleep(entry); err != nil {
+	if err := e.sched.markAsleep(entry, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.sched.Close(); err != nil {
@@ -857,7 +905,7 @@ func TestRelaunchFinishesAnInterruptedClosedSleep(t *testing.T) {
 	e.sched.mu.Lock()
 	entry := e.sched.runs[run.ID]
 	e.sched.mu.Unlock()
-	if err := e.sched.markAsleep(entry); err != nil {
+	if err := e.sched.markAsleep(entry, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	c := e.container(t, run.ID)
@@ -900,7 +948,7 @@ func TestAWakeAfterAnInterruptedSleepEndsItsOldTerminals(t *testing.T) {
 	e.sched.mu.Lock()
 	entry := e.sched.runs[run.ID]
 	e.sched.mu.Unlock()
-	if err := e.sched.markAsleep(entry); err != nil {
+	if err := e.sched.markAsleep(entry, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	s2 := e.restartACP(t)

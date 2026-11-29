@@ -386,13 +386,13 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (woke, erro
 		return woke{}, errors.Join(err, s.stopAsleep(context.WithoutCancel(ctx), entry))
 	}
 	s.mu.Lock()
+	asleepSince, memorySaved := entry.asleepSince, entry.memorySaved
 	entry.asleepSince = time.Time{}
 	entry.quietFrom = time.Now().UTC()
-	memorySaved := entry.memorySaved
 	entry.memorySaved = 0
 	err = s.writeSidecar(entry.sidecar())
 	if err != nil {
-		entry.asleepSince, entry.memorySaved = entry.quietFrom, memorySaved
+		entry.asleepSince, entry.memorySaved = asleepSince, memorySaved
 	}
 	s.mu.Unlock()
 	if err != nil {
@@ -796,6 +796,7 @@ func (s *Scheduler) sleepLive(ctx context.Context, entry *supervised) error {
 	}
 	entry.sleeping = true
 	entry.sleepDone = make(chan struct{})
+	since := time.Now().UTC()
 	cid := entry.containerID
 	enhanced := entry.acp && entry.launchMode == domain.LaunchACP
 	s.mu.Unlock()
@@ -824,7 +825,7 @@ func (s *Scheduler) sleepLive(ctx context.Context, entry *supervised) error {
 		}
 		return errStayAwake
 	}
-	if err := s.markAsleep(entry); err != nil {
+	if err := s.markAsleep(entry, since); err != nil {
 		s.endSleep(entry, false)
 		return err
 	}
@@ -878,7 +879,7 @@ func (s *Scheduler) sleepClosedLocked(ctx context.Context, entry *supervised) er
 	entry.sleeping = true
 	entry.sleepDone = make(chan struct{})
 	s.mu.Unlock()
-	if err := s.markAsleep(entry); err != nil {
+	if err := s.markAsleep(entry, time.Now().UTC()); err != nil {
 		s.endSleep(entry, false)
 		return err
 	}
@@ -915,10 +916,10 @@ func (s *Scheduler) sleepClosedLocked(ctx context.Context, entry *supervised) er
 // markAsleep records the sleep durably before anything stops, so a server
 // that restarts from here on recovers the run asleep rather than finishing
 // it on the container's exit.
-func (s *Scheduler) markAsleep(entry *supervised) error {
+func (s *Scheduler) markAsleep(entry *supervised, since time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	entry.asleepSince = time.Now().UTC()
+	entry.asleepSince = since
 	entry.wakeErr, entry.wakeErrSince = nil, time.Time{}
 	entry.asleepSaved = false
 	entry.memorySaved = 0
