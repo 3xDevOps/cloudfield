@@ -631,10 +631,12 @@ On a phone the Sessions list is regrouped by `attention.list` (`byAttention`
 in `src/routes/needs-you/attention.ts`): its Needs you group has the badge's
 count and order, and a session the server lists as finished moves to the
 review group, newest change first. A session only the dashboard's copy of the
-rule puts in Needs you stays listed, last, and is not counted. The list reads
-the session of each `ended` item that the store does not hold (`useHeldRuns`),
-since a session the server ended may be older than the first page of finished
-sessions a load reads.
+rule puts in Needs you stays listed, last, and is not counted. The session
+list, here and in the desktop sidebar, reads the session of each `ended` item
+that the store does not hold, with the sessions it is listed under
+(`useEndedRuns`), since a session the server ended may be older than the
+first page of finished sessions a load reads, or a subsession. A desktop
+window that has not read `attention.list` reads it once for this.
 
 A phone that opens the dashboard with no `run` or `page` in the address lands
 on Needs you (`initialRoute` in `src/lib/url-state.ts`; Back to such an
@@ -666,7 +668,9 @@ and closes it; every other shell key stands down while it is open.
 ([local-gateway.md](local-gateway.md#methods-for-an-external-assistant)), not
 the dashboard's copy of the rule. It reads it again within 250ms of any change
 to a session's status, state, review, outcome flag, `finish_unopened`, pause,
-requests, room messages and their decisions, or controller, after a reconnect, and each time
+requests, room messages and their decisions, or controller, on a
+`run.finish_opened`, `run.outcome_seen` or `run.pr` event for a session the
+list names, which the store may not hold, after a reconnect, and each time
 the page opens. One read runs at a time; a change during it asks for one more.
 A different member or server clears the list. While the page shows a saved
 snapshot and the list has not been read, Needs you lists the saved sessions the
@@ -679,7 +683,7 @@ the order the server checks them (`needsYouConditions` in
 `src/lib/needs-you.ts`): permission, question, queued message, room question,
 disconnected, blocked, needs input, failed, ended, and a kind this dashboard
 does not know last. An `ended` card has the Interrupted tone, the server's
-reason and **Open**. A dashboard older than the `ended` kind shows the card
+reason and **Open**; one whose 7 days ran out leaves at the next read. A dashboard older than the `ended` kind shows the card
 in the Needs you tone after every other card and counts it in the badge, but
 its desktop sidebar does not list the session, its phone list counts it with
 no row when the session is not loaded, and opening the session does not read
@@ -2445,8 +2449,8 @@ for state, Working, a reported success awaiting review (`review` `ready` or
 `later`) and a finished session never count, but for one the server ended:
 the `ended` condition holds for the owner's `interrupted` session, or
 `failed` one without `outcome_unseen`, that is `finish_unopened`, not
-archived, and ended within 7 days of `status_changed_at`, unless it is an
-attached subsession whose parent the store holds and has not ended. It
+archived, and ended within 7 days of `status_changed_at`; an attached
+subsession only once the store holds its parent as ended. It
 mirrors `endedItem` in `internal/sshd/attention.go`, which alone can tell
 unmerged work on the branch apart, so a row whose `ended` item the
 dashboard holds shows the item's reason. An attached subsession's
@@ -2482,7 +2486,7 @@ they come from the room, which the session's `state` does not cover, so push and
 | `state` `needs-you` with an Enhanced `turn interrupted` or `turn ended: <stop reason>` reason | owner | Turn interrupted · reply to continue / Stopped: the reply reached its token limit · reply to continue, with **Reply** |
 | `state` `needs-you`, any other reason: a permission or question not loaded yet | owner | Open the session to see its request, with **Open** |
 | `state` `failed` with `outcome_unseen` (labelled Failed) | owner | Agent reported failure; review the result / the reason: Turn failed: … |
-| `interrupted`, or `failed` without `outcome_unseen`, unopened (labelled Interrupted or Failed) | owner | Ended by a server restart · open it to see where it stopped / Ended: … · open it to see where it stopped, with **Open** |
+| `interrupted`, or `failed` without `outcome_unseen`, unopened (labelled Interrupted or Failed) | owner | Ended by a server restart before it finished · open it to see where it stopped / Ended: … before it finished · …, `Ended: failed` for no reason, with **Open** |
 
 Failed and Disconnected rows show their reason in full-contrast text, as a
 Needs you row does. A control hold waits since the attempt's
@@ -2676,8 +2680,10 @@ to archive it while:" with those warnings, the pull request linked, and
 with **Check again** and leaves **Archive** for the server to answer. For an
 `interrupted` or `failed` session the strip reads `run.close_check` with no
 outcome and lists the session's open pull requests and commits in no merged
-pull request below the line, as information: the server refuses only a
-completed session's archive, so **Archive** stays. While they show, a local
+pull request below the line, as information, to any viewer, one who may not
+archive it included: the server refuses only a completed session's archive,
+so **Archive** stays. A check that failed shows its error with **Check
+again**. While they show, a local
 gateway with the `pull` verb puts **Pull branch** beside it, to continue
 from the branch. After **Archive** succeeds the view
 opens the viewer's oldest session awaiting review at that moment, or the

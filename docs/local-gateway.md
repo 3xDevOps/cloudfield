@@ -1361,12 +1361,12 @@ nothing and is not Needs you. `ended` is a session of the caller's, ended in
 the last 7 days, that a server restart interrupted or that failed with no
 report from its agent, and that no member has opened, closed or archived
 since. Its reason is `Ended by a server restart with unmerged work on
-<branch> · open it to continue from the branch` when the server recorded
-commits on the branch and a pull request of the session is open or none
-merged, and `Ended by a
+<branch> · open it to continue from the branch` when the server recorded a
+commit on the session's own branch and no pull request of the session's own
+repository merged, and `Ended by a
 server restart before it finished · open it to see where it stopped`
-otherwise; a failure leads with `Ended: <reason>` in place of `Ended by a
-server restart`. An attached subsession is listed only once its parent has
+otherwise; a failure leads with `Ended: <reason>`, or `Ended: failed` with no
+reason, in place of `Ended by a server restart`. An attached subsession is listed only once its parent has
 ended too. It has no `request` or `message`: opening the session is the
 answer. `permission` and
 `question` carry `request: {id, kind, title, options, schema}`; an enhanced
