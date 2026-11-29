@@ -152,9 +152,9 @@ func (s *Scheduler) readOwedWakes(ctx context.Context) {
 	}
 }
 
-// quietTurn reports an awake Enhanced run whose turn the stall check parked
-// as quiet and has not released: the runs whose agent session is asked what
-// waits behind the turn. Caller holds s.mu.
+// quietTurn reports an Enhanced run, not paused, whose turn the stall check
+// parked as quiet and has not released: the runs whose agent session is
+// asked what waits behind the turn. Caller holds s.mu.
 func (e *supervised) quietTurn() bool {
 	return e.status == domain.RunNeedsAttention && e.midTurn && e.acp && !e.paused &&
 		(strings.HasPrefix(e.reason, stalledReasonPrefix) || e.stalled == domain.StallMessageBehindTurn)
@@ -165,10 +165,11 @@ func (e *supervised) quietTurn() bool {
 var errTurnUnread = errors.New("scheduler: the session's turn could not be read")
 
 // behindTurn names the prompt that has waited behindTurnAfter behind an
-// Enhanced run's turn, empty when none has. It rests on what the agent
-// session itself reports, never on the stall check's guess: a turn is in
-// flight with no tool call open, no subagent at work and no compaction
-// under way; it has been silent for behindTurnAfter in this connection
+// Enhanced run's turn, empty when none has. The stall check's parking of
+// the turn only says which runs to ask; the rule rests on what the agent
+// session itself reports: a turn is in
+// flight with no tool call open, no subagent or background task at work
+// and no compaction under way; it has been silent for behindTurnAfter in this connection
 // (an adopted session does not say when its turn last made progress before
 // a restart); and its own queue holds a prompt that has waited as long. The
 // text holds a time, never an age.

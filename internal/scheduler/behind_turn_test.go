@@ -164,10 +164,8 @@ func TestAStandardSessionIsNotBehindItsTurn(t *testing.T) {
 	})
 	quietFor(t, e.testEnv)
 	e.waitStoreStatus(t, e.run.ID, domain.RunNeedsAttention)
-	e.parked(time.Hour)
 	prompts.since.Store(time.Now().Add(-time.Hour).UnixNano())
-	e.mail(t, e.peer.ID, "", "waiting", time.Hour)
 	if r := refreshed(t, e.testEnv, e.sched, e.run.ID); r.NeedsAttention(false) || !strings.HasPrefix(r.Reason, stalledReasonPrefix) {
-		t.Fatalf("a Standard session with mail and a prompt behind a quiet turn: %s %q, want Possibly stalled", r.Activity, r.Reason)
+		t.Fatalf("a Standard session with a prompt behind a quiet turn: %s %q, want Possibly stalled", r.Activity, r.Reason)
 	}
 }

@@ -638,7 +638,7 @@ func TestAQuietTurnsMailIsOwedFromItsRealEnd(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			e := newOwedEnv(t, nil)
-			e.mail(t, e.peer.ID, "", "arrived mid-turn", 20*time.Minute)
+			e.mail(t, e.peer.ID, "", "arrived mid-turn", time.Hour)
 			if reported {
 				if err := e.sched.ReportWaiting(t.Context(), e.run.ID, "wait-ci", protocol.CoordWaitingForCI, "CI on #582", time.Now()); err != nil {
 					t.Fatal(err)
