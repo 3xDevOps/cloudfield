@@ -351,7 +351,13 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 			return nil, err
 		}
 		if spareable(run, opts, profile) {
-			if claimed, claimErr := s.claimSpare(ctx, run, ws, actor, profile, opts); claimed != nil || claimErr != nil {
+			admitted, admitErr := s.admitStart(ctx)
+			if admitErr != nil {
+				return nil, admitErr
+			}
+			claimed, claimErr := s.claimSpare(ctx, run, ws, actor, profile, opts)
+			admitted()
+			if claimed != nil || claimErr != nil {
 				if claimed != nil && !opts.Scheduled {
 					target = &spareTarget{workspace: workspace, harness: harness, permission: opts.Permission, limits: opts.Limits}
 				}

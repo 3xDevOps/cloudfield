@@ -217,6 +217,9 @@ func (s *Scheduler) reserveBoot(ctx context.Context, run domain.RunID, cid runti
 		return nil, fmt.Errorf("%w: waiting for capacity probe: %w", ErrCapacityUnknown, probeCtx.Err())
 	}
 	defer func() { <-s.capacityGate }()
+	if s.startsClosed {
+		return nil, ErrServerUpdating
+	}
 	available, floor, err := s.hostMemory()
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCapacityUnknown, err)
@@ -388,6 +391,9 @@ func (s *Scheduler) tryReserveCapacity(ctx context.Context, claim *memoryClaim) 
 		return nil, fmt.Errorf("%w: waiting for capacity probe: %w", ErrCapacityUnknown, probeCtx.Err())
 	}
 	defer func() { <-s.capacityGate }()
+	if s.startsClosed {
+		return nil, ErrServerUpdating
+	}
 	if err := probeCtx.Err(); err != nil {
 		return nil, fmt.Errorf("%w: capacity probe: %w", ErrCapacityUnknown, err)
 	}

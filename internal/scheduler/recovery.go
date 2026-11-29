@@ -118,6 +118,11 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 	// A save under way finishes first, so the wake is measured on the memory
 	// it wrote. A sleep that finishes before the lock is taken makes the run
 	// reserve and take it again.
+	admitted, err := s.admitStart(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer admitted()
 	s.mu.Lock()
 	entry.relaunching++
 	s.mu.Unlock()

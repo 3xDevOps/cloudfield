@@ -203,7 +203,8 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 		}
 		return nil, fmt.Errorf("%w: %s", ErrHeld, held)
 	}
-	if scheduled && holds(s.busyNow(ctx), rule) {
+	// From here no launch or wake is admitted: the restart would cut it.
+	if busy := s.closeStarts(context.WithoutCancel(ctx), !scheduled); scheduled && holds(busy, rule) {
 		if err := unswap(s.cfg.StateDir, rec); err != nil {
 			return nil, s.undoFailed(ctx, pending, fmt.Errorf("a session started during the download, and undoing the swap failed: %w", err))
 		}
@@ -244,7 +245,12 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 	// point the request context may be on its way out; the restarting
 	// phase still has to reach the feed, so it is detached from it.
 	restartCtx := context.WithoutCancel(ctx)
-	return func() { s.restart(restartCtx, pending, rec) }, nil
+	return func() {
+		if !scheduled {
+			s.awaitStarts(restartCtx)
+		}
+		s.restart(restartCtx, pending, rec)
+	}, nil
 }
 
 // errNoLongerPending is a scheduled update cancelled or replaced during
@@ -483,6 +489,42 @@ func (s *Service) release() {
 	if s.unlock != nil {
 		s.unlock()
 		s.unlock = nil
+	}
+	if s.reopen != nil {
+		s.reopen()
+		s.reopen = nil
+	}
+}
+
+// startsBound is how long an update a member applies now waits for the
+// launches and wakes that were under way when it committed. One that takes
+// longer is cut by the restart.
+const startsBound = 2 * time.Minute
+
+// closeStarts stops launches and wakes being admitted and returns what the
+// server is doing. A scheduled update closes them only while nothing is
+// starting; one applied now closes them whatever is.
+func (s *Service) closeStarts(ctx context.Context, force bool) domain.ServerBusy {
+	if s.cfg.CloseStarts == nil {
+		return s.busyNow(ctx)
+	}
+	busy, reopen := s.cfg.CloseStarts(ctx, force)
+	s.mu.Lock()
+	s.reopen = reopen
+	s.mu.Unlock()
+	return busy
+}
+
+// awaitStarts waits, up to startsBound, until no launch or wake admitted
+// before the update committed is still starting.
+func (s *Service) awaitStarts(ctx context.Context) {
+	deadline := time.Now().Add(startsBound)
+	for busy := s.busyNow(ctx); busy.Starting > 0 || busy.Unknown; busy = s.busyNow(ctx) {
+		if time.Now().After(deadline) {
+			slog.Warn("serverupdate: restarting with a session still starting", "starting", busy.Starting, "waited", startsBound)
+			return
+		}
+		time.Sleep(250 * time.Millisecond)
 	}
 }
 
