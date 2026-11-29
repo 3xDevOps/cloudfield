@@ -758,18 +758,17 @@ Another member holding control only makes requests wait. A member who may no
 longer steer the session (a lower role, a revoked grant, a new workspace
 owner, `steer_others`, protection, removal or a merge) loses the choice
 there for good, in any mode and on closed sessions too: at the next request,
-at the next read of the session, before the call that took the right
-returns (`aether-server member role` included), right after a turn-on for
-every session it covers, and when the server starts,
-the server sets the session's own `off` and notes "Always allow was turned
-off: <member> may no longer steer this session" on its timeline, at the
-session's next request or read when `aether-server member role` ended it.
-The right coming back does not turn it on again; only `run.auto_allow.set`
-with `was: "off"` or an answer with `always`, from someone who may answer the
-session's requests, does; `"always":"member"` on that session's card turns
-it on there too, following the setting. A right taken and given back by editing the
-database directly is not seen: a host operator with shell access is outside
-this rule.
+at the next read of the session while it runs, before the call that took the
+right returns (`aether-server member role` included), right after a turn-on
+for every session it covers, and when the server starts. The server sets the
+session's own `off` and notes "Always allow was turned off: <member> may no
+longer steer this session" on its timeline, at the session's next request or
+read when `aether-server member role` ended it. The right coming back does
+not turn it on again; only `run.auto_allow.set` with `was: "off"` or an
+answer with `always`, from someone who may answer the session's requests,
+does; `"always":"member"` on that session's card turns it on there too,
+following the setting. A right taken and given back by editing the database
+directly is not seen: a host operator with shell access is outside this rule.
 After a server restart reattaches a session, its agent sends again what it
 has no answer to: a request waits when its id is one the session's history
 holds from its last turn, or from any earlier request a person answered or
