@@ -725,8 +725,8 @@ func TestSessionHistoryReports(t *testing.T) {
 	}
 }
 
-// The reports view returns each report's body under untrusted, cut past
-// 12 KiB, pages by summaries and bodies together, and reads no body of a
+// The reports view returns each report's body whole under untrusted,
+// pages by summaries and bodies together, and reads no body of a
 // report whose outcome cannot carry one.
 func TestSessionHistoryReportBodies(t *testing.T) {
 	f := newFake(t)

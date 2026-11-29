@@ -476,7 +476,7 @@ and reports are cut at 600. To read what a session said, ask for a view:
 - `view: "reports"` returns the session's reports, newest first, each with its
   whole summary and its `body`, the full result a session can send beside a
   success, failure or blocked summary. A page holds up to `limit` reports and
-  24000 characters of summaries and bodies, and `next_before` continues with
+  24000 characters of summaries, next actions and bodies, and `next_before` continues with
   older ones. The view reads each body with `run.report.get`, one call per
   success, failure or blocked report it returns, and at most one more for the
   report that ended the page.
