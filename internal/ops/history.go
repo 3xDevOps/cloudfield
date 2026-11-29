@@ -35,6 +35,7 @@ const (
 	middleOnly   = "this is a part of a message whose end is on the newer page; its start, if there is more, is the last message of the older page, at next_before"
 	startExpired = "the start of this message may be missing: the server no longer keeps older history"
 	stillWritten = "the agent is still writing this message, or stopped before finishing it"
+	interrupted  = "the agent stopped before finishing this message"
 	storedShort  = "the server stored this message cut; the rest was never kept"
 )
 
@@ -302,16 +303,21 @@ func (m *message) add(it storedItem) {
 		m.chars += utf8.RuneCountInString(it.Message.Text)
 		m.Attachments += len(it.Message.Attachments)
 	}
-	m.segments, m.kept = append(m.segments, it), m.kept+len(it.Message.Text)
-	if it.short {
-		// Each is read whole to be shown, so few are kept.
-		m.kept += keptText / wholeReads
-	}
+	m.segments, m.kept = append(m.segments, it), m.kept+keeps(it)
 	// A page shows a message from its start, so the newest segments go.
 	for m.kept > keptText && len(m.segments) > 1 {
-		m.kept -= len(m.segments[0].Message.Text)
+		m.kept -= keeps(m.segments[0])
 		m.segments, m.trimmed = m.segments[1:], true
 	}
+}
+
+// keeps is what keeping a segment costs a scan, in bytes. One sent
+// shortened is read whole to be shown, so few of those are kept.
+func keeps(it storedItem) int {
+	if it.short {
+		return len(it.Message.Text) + keptText/wholeReads
+	}
+	return len(it.Message.Text)
 }
 
 // fill sets the message's text from its start, up to budget characters,
@@ -338,7 +344,7 @@ func (m *message) fill(ctx context.Context, read Call, runID string, budget int)
 		}
 
 		if len(head) < len(text) || (follows && (got >= budget || i == 0)) {
-			m.Cut = &cut{Chars: got, More: fmt.Sprintf("m%d.%d.%d", seg.Seq, n, m.last)}
+			m.Cut = &cut{Chars: got, More: moreFrom(seg, len(head) == len(text), n, m.last)}
 			if m.exact {
 				m.Cut.Of = m.chars
 			}
@@ -355,6 +361,15 @@ func (m *message) fill(ctx context.Context, read Call, runID string, budget int)
 		m.Partial = endMissing
 	}
 	return nil
+}
+
+// moreFrom is the cursor of a message's text after offset characters of
+// segment it, or after all of it when read is set, up to the segment last.
+func moreFrom(it storedItem, read bool, offset int, last int64) string {
+	if read {
+		return fmt.Sprintf("m%d.0.%d", it.Seq+1, last)
+	}
+	return fmt.Sprintf("m%d.%d.%d", it.Seq, offset, last)
 }
 
 // runePrefix is the first n characters of s, and how many it holds.
@@ -438,8 +453,13 @@ scan:
 				}
 				if it.said() {
 					cur = &message{At: it.Time, stream: it.stream(), last: it.Seq, exact: true}
-					if firstText && !it.Message.Complete {
+					switch {
+					case it.Message.Complete:
+					case firstText:
 						cur.Partial, cur.noEnd = stillWritten, before > 0
+					default:
+						// Other text follows it, so it was never ended.
+						cur.Partial = interrupted
 					}
 					cur.add(it)
 					rows = append(rows, cur)
@@ -536,9 +556,12 @@ func historyMore(ctx context.Context, read Call, r protocol.Run, more string) (s
 		}
 		from, last := nums[0], min(nums[2], newest[0].Seq)
 		var b strings.Builder
-		got, skip, stream, reads := 0, int(min(nums[1], 1<<30)), "", 0
+		got, skip, stream, reads, attachments := 0, int(min(nums[1], 1<<30)), "", 0, 0
 		answer := func(next string) (string, any, error) {
 			out["untrusted"] = map[string]any{"text": b.String()}
+			if attachments > 0 {
+				out["attachments"] = attachments
+			}
 			if next == "" {
 				return fmt.Sprintf("The last %d characters of the message.", got), out, nil
 			}
@@ -576,10 +599,11 @@ func historyMore(ctx context.Context, read Call, r protocol.Run, more string) (s
 					}
 					reads++
 				}
-				text, _, lost, err := segmentText(ctx, read, r.ID, it)
+				text, more, lost, err := segmentText(ctx, read, r.ID, it)
 				if err != nil {
 					return "", nil, err
 				}
+				attachments += more
 				if lost {
 					out["lost"] = storedShort
 				}
@@ -588,9 +612,9 @@ func historyMore(ctx context.Context, read Call, r protocol.Run, more string) (s
 				head, n := runePrefix(text[len(skipped):], historyText-got)
 				b.WriteString(head)
 				got += n
-				switch {
-				case len(skipped)+len(head) < len(text) || (got == historyText && !it.Message.Complete && it.Seq < last):
-					return answer(fmt.Sprintf("m%d.%d.%d", it.Seq, at+n, last))
+				switch read := len(skipped)+len(head) == len(text); {
+				case !read || (got == historyText && !it.Message.Complete && it.Seq < last):
+					return answer(moreFrom(it, read, at+n, last))
 				case it.Message.Complete:
 					return answer("")
 				}

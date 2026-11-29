@@ -263,6 +263,15 @@ func TestSessionHistoryMessagesMarkParts(t *testing.T) {
 		t.Fatalf("the page with its start = %v, next_before %v", rows, out["next_before"])
 	}
 
+	// A server restart ends an open turn without ending its message; later
+	// turns follow it.
+	storedLog(f, stored(one(textItem("message", "assistant", "cut", "", "The fix is to", false)),
+		one(map[string]any{"kind": "turn_end", "turn": 1}), one(map[string]any{"kind": "turn_start", "turn": 2}), said("next", "Done.")))
+	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	if rows := messageRows(out); len(rows) != 2 || rows[0]["text"] != "The fix is to" || rows[0]["partial"] != interrupted || rows[1]["partial"] != nil {
+		t.Fatalf("a message a restart cut off, with a later turn = %v, want it marked", rows)
+	}
+
 	storedLog(f, []map[string]any{toolCall("t", "completed", "")})
 	text, out := run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
 	if rows, ok := out["untrusted"].(map[string]any)["messages"].([]any); !ok || len(rows) != 0 || text != "0 messages of session run-1's agent, oldest first." {
@@ -403,13 +412,19 @@ func TestSessionHistoryCuts(t *testing.T) {
 	if n := len(called(f, protocol.MethodRunACPItem)); n > wholeReads+1 || row["text"] != "See the files." || mark == nil {
 		t.Fatalf("a message of 40 shortened attachments read %d stored items whole and returned %v", n, row)
 	}
+	listed, _ := row["attachments"].(float64)
 	for steps := 0; mark != nil; steps++ {
 		f.calls = nil
 		_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "more": mark["more"]})
 		if n := len(called(f, protocol.MethodRunACPItem)); n > wholeReads || steps > 40 {
 			t.Fatalf("a more over shortened attachments read %d stored items whole at step %d", n, steps)
 		}
+		more, _ := out["attachments"].(float64)
+		listed += more
 		mark, _ = out["cut"].(map[string]any)
+	}
+	if listed != 40 {
+		t.Fatalf("reading a message of 40 attachments to its end listed %v of them", listed)
 	}
 
 	// 300 messages of one 40 KiB segment each, which the server sends

@@ -483,15 +483,16 @@ and reports are cut at 600. To read what a session said, ask for a view:
   with files or links has `attachments`, their count; the default read shows
   them. A terminal (Standard) session stores no messages and is refused.
 
-One call reads at most 2000 stored items. A page can therefore come back with
-no message and a `next_before`. A message with more stored items inside it
+One call scans at most 2000 stored items. A page can therefore come back with
+no message and a `next_before`: keep following it until an answer has none. A message with more stored items inside it
 than that, such as the output of a background command, comes back in parts,
 each marked `partial`: the end first, then the rest on the pages `next_before`
 leads to. The read cannot tell an end from a whole message it stopped just
 before the start of, so `partial` on an end says the start may be on the older
 page; it is there when that page's last message is marked as a start. The newest message is
-`partial` while the agent is still writing it, and so is a message at the
-start of a history the server no longer keeps whole. `lost`, on a message or
+`partial` while the agent is still writing it, and so are a message the agent
+never finished, as when the server restarted, and one at the start of a
+history the server no longer keeps whole. `lost`, on a message or
 on an answer to `more`, says the server stored that text cut and never kept
 the rest. A message the server sent shortened is read whole only when it is
 returned, so it has a page to itself.
@@ -503,11 +504,13 @@ A text returned short is marked:
   `last_report_cut` is true.
 - A stored item or a message has `cut: {chars, of, more}`. Pass `more` back
   with the same `run_id` for the next 24000 characters, until an answer has no
-  `cut`. With `whole: true`, the server sent the item in a shortened form
+  `cut`. A cut item's `item` is its first `chars` characters and then `…`,
+  which is not part of it. With `whole: true`, the server sent the item in a shortened form
   that is not the start of the stored one, and `more` returns the stored one
   from its beginning. `of` is the whole length, left out when it is not
-  known. A message longer than a page is the one case where the messages
-  view cuts.
+  known. The messages view cuts a message longer than a page, and one with
+  more parts the server sent shortened than a call reads whole, which is 8;
+  an answer to `more` then has `attachments` when it read some.
 - A terminal line cut at 600 characters is listed by its index in `cut_lines`.
   The connector has no read for the rest of it.
 
