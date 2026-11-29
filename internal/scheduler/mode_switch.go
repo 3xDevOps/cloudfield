@@ -378,6 +378,8 @@ func (s *Scheduler) commitMode(ctx context.Context, entry *supervised, mode doma
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry.launchMode, entry.acp, entry.reporter, entry.idleWake = mode, acp, reporter, idleWake
+	// The new mode's wake is first tried now.
+	entry.parkedSince, entry.owedWake = time.Now().UTC(), ""
 	if err == nil {
 		entry.switchIntent = nil
 	}

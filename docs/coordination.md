@@ -1427,7 +1427,7 @@ until a person presses **Retry Enhanced**), a turn `failed` (such as `enhanced
 turn failed: ... Authentication required`) other than by its own failure
 report, or a turn was cut short (`turn interrupted`, `turn ended: <reason>`,
 `Usage limit reached on ...`, or the agent's own usage-limit message when
-Cloudfield did not move the session), or its wait broke (`wait broken: ...`). A permission prompt or question waiting for a
+Cloudfield did not move the session), or its wait broke or it [stalled](failure-handling.md#stalled) (`wait broken: ...`). A permission prompt or question waiting for a
 person sends nothing, nor does a subsession whose result already reached its
 parent. New work starts a new spell. A subsession a person paused sends none. A subsession's
 `needs-input` question goes to its owner, and the parent is told in its inbox
@@ -1669,8 +1669,8 @@ People read reports from the CLI too: `cloudfield timeline` prints one as
 `cloudfield wait <session-id>` returns on a terminal report and on a needs-input or
 blocked one, exits 4 on an answered
 one, keeps waiting on a waiting one, and exits 5 when a condition the wait
-named resolved but its wake never reached the agent, or its source went
-unread for an hour
+named resolved but its wake never reached the agent, its source went
+unread for an hour, or the session [stalled](failure-handling.md#stalled)
 ([exit codes](quickstart.md#from-a-script-or-agent)).
 
 Before accepting `coord.report`, Cloudfield captures evidence for the session.

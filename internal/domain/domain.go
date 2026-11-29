@@ -133,6 +133,9 @@ const (
 	ActivityIdle RunActivity = "idle"
 )
 
+// WaitNoticeLead starts the mail that tells a run its wait resolved.
+const WaitNoticeLead = "Cloudfield: your wait "
+
 // NeedsInputReasonPrefix starts the reason of a run that asked its owner a
 // question.
 const NeedsInputReasonPrefix = "needs input: "
@@ -159,6 +162,16 @@ const (
 	StoppedShortReasonPrefix = "turn ended: "
 	UsageLimitReasonPrefix   = "Usage limit reached on "
 	WaitBrokenReasonPrefix   = "wait broken: "
+)
+
+// Stall names the fact that makes a live run stalled: nothing but a person
+// moves it. Empty on a run that is not stalled.
+type Stall string
+
+const (
+	// StallOwedWake: mail the run was to be woken by sat unread and no turn
+	// started.
+	StallOwedWake Stall = "owed-wake"
 )
 
 // RunReview is whether the run's owner has dealt with the success its agent
