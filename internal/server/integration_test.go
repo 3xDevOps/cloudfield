@@ -31,7 +31,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // agentScript is the deterministic e2e agent, committed to the seed repo
@@ -61,8 +60,9 @@ func TestIntegrationEndToEnd(t *testing.T) {
 	// A not-yet-existing data dir proves first-run startup: New must create
 	// the directory itself and build the schema in it, which store.Open
 	// does and the migrated copy every other test starts on does not.
+	prev := openStore
 	openStore = store.Open
-	t.Cleanup(func() { openStore = storetest.Open })
+	t.Cleanup(func() { openStore = prev })
 	dataDir := filepath.Join(t.TempDir(), "data")
 	srv, err := New(ctx, Config{
 		DataDir: dataDir, Addr: "127.0.0.1:0", Runtime: rt,
