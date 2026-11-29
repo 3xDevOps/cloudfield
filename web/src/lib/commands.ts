@@ -474,7 +474,9 @@ export function runCommands(ctx: RunCommandContext): Command[] {
       done: 'Killed',
       confirm: {
         title: 'Kill this session?',
-        body: 'The agent stops immediately and the session ends as abandoned. Its sandbox is removed and the session cannot be reopened; work already committed to the session branch stays. To end it and be able to relaunch it, use Close session, which can keep the sandbox.',
+        // Close is not offered while a session starts, and a Background session keeps no sandbox.
+        body: 'The agent stops immediately and the session normally ends as abandoned. Its sandbox is removed and the session cannot be reopened; work already committed to the session branch stays.' +
+          (run.status !== 'queued' && (run.mode === 'tui' || run.mode === 'acp') ? ' To end it and be able to relaunch it, use Close session, which can keep the sandbox.' : ''),
         action: 'Kill session',
         stopsChildren: true,
       },
