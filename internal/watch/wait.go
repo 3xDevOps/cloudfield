@@ -412,8 +412,10 @@ func (s *Service) readWaitRun(ctx context.Context, w *store.RunWait, now time.Ti
 			m, err = s.store.GetMember(ctx, actor)
 		}
 		switch {
-		case err == nil && m != nil:
+		case err == nil && m != nil && permissions.ActorOf(m).Reaches(run.WorkspaceID):
 			r.summary += " by " + quoteUntrusted(m.DisplayName)
+		case err == nil && m != nil, actor != "" && errors.Is(err, store.ErrNotFound):
+			r.summary += " by a former member"
 		case err != nil && !errors.Is(err, store.ErrNotFound):
 			slog.Warn("watch: read who closed a run; its wait resolves without the name", "run", run.ID, "error", err)
 		}

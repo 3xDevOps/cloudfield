@@ -266,8 +266,8 @@ func quoteUntrusted(text string) string {
 // waitBody is the inbox message that wakes a run on w: what resolved, how,
 // what Aether counted, a link and what to do next, all server-written.
 // Text from GitHub, another agent or a member, such as failing check
-// names, a run's reason or the display name its stored summary ends with
-// when a member closed it as merged, is only ever quoted on its own
+// names, a run's reason or the quoted display name its stored summary ends
+// with when a member closed it as merged, is only ever quoted on its own
 // labelled line. It is the same text on every attempt.
 func waitBody(w *store.RunWait, link string) string {
 	var b strings.Builder
@@ -285,7 +285,7 @@ func waitBody(w *store.RunWait, link string) string {
 	if w.Summary != "" {
 		summary, closer := w.Summary, ""
 		if w.Kind == protocol.WaitKindRunFinished && w.Outcome == string(domain.RunMerged) {
-			if closed, name, ok := strings.Cut(w.Summary, " by "); ok {
+			if closed, name, ok := strings.Cut(w.Summary, " by "); ok && strings.HasPrefix(name, `"`) {
 				summary, closer = closed+" by the member below", name
 			}
 		}
