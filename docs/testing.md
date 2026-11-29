@@ -838,6 +838,13 @@ A test must not count on how long a step takes. Wait with `waitFor` for what
 the page does next, such as the composer taking focus a frame after a draft
 arrives, or a view that React shows up to 300 ms after its placeholder.
 
+jsdom reads a style back as a browser serializes it: a number keeps six
+significant digits, a bold computed `font-weight` is `700`, and
+`translate(x, 0px)` is `translate(x)`. Compare with `toBeCloseTo`, or spy on
+the style setter when a value needs every digit, as
+`web/src/routes/terminal/history.test.tsx` does for a row two million pixels
+down.
+
 ## The dashboard end-to-end suite
 
 `web/e2e/` drives Chromium against the dashboard embedded in `dist/aether`,
