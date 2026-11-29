@@ -163,7 +163,8 @@ pull request can merge is GitHub's own answer (`mergeStateStatus: CLEAN`,
 `mergeable: MERGEABLE`), read with the session owner's GitHub login; an
 answer GitHub has not finished computing, and a read of the merge queue
 that fails, keep what the last read said, unless the pull request's own
-read shows a new head commit, a draft, or a check failing or pending. A
+read shows a new head commit, a draft, or a check failing, cancelled or
+pending. A
 stall begins only on fresh evidence, the pull request read and its queue
 giving a definite answer within twice the poll interval; once it stands,
 the last answers hold it through reads that fail, for at most an hour
@@ -204,6 +205,7 @@ Never stalled:
   read does stall a session that also waits for CI;
 - a session that reported success or failure. It keeps **Finished: review**
   or **Failed**, and the review that goes with it;
+- a paused session (one asleep is not paused);
 - for `owed-wake`, a session whose mail is held by design, or was until less
   than 10 minutes ago: a paused session, a
   [protected](teams.md) session, an attached subsession while a member
