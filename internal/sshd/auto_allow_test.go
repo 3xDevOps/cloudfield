@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -627,6 +628,52 @@ func TestATurnOnNotesTheEndItReplaces(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatalf("no timeline entry %q", want)
 		}
+	}
+}
+
+// A new workspace owner waits, as a revocation does, for what a session of
+// the workspace admitted before it, such as an automatic answer being
+// decided, so none is recorded after the sweep that follows the change.
+func TestAWorkspaceOwnerChangeWaitsForWhatASessionAdmitted(t *testing.T) {
+	ctl := control.New(control.Config{})
+	e := newScopedTestEnv(t, func(cfg *Config) { cfg.Control = ctl })
+	ctx := t.Context()
+	_, cy := addMember(t, e, "Cy", domain.RoleAdmin, false)
+	cyws := &domain.Workspace{Name: "cy", BaseBranch: "main", OwnerID: cy.ID}
+	if err := e.db.CreateWorkspace(ctx, cyws); err != nil {
+		t.Fatal(err)
+	}
+	run := &domain.Run{WorkspaceID: cyws.ID, MemberID: e.member.ID, Task: "t", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+	if err := e.db.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	admitted, release := make(chan struct{}), make(chan struct{})
+	go func() {
+		_ = ctl.AdmitSnapshot(string(run.ID), func(control.Snapshot, bool) error {
+			close(admitted)
+			<-release
+			return nil
+		})
+	}()
+	<-admitted
+	done := make(chan *protocol.Error, 1)
+	go func() {
+		_, perr := callJSON(t, e, e.member.ID, protocol.MethodWorkspaceOwnerSet, protocol.WorkspaceOwnerSetParams{
+			WorkspaceID: string(cyws.ID), MemberID: string(e.member.ID)})
+		done <- perr
+	}()
+	select {
+	case perr := <-done:
+		close(release)
+		t.Fatalf("workspace.owner.set returned (%v) while the session's admission was held", perr)
+	case <-time.After(2 * time.Second):
+	}
+	close(release)
+	if perr := <-done; perr != nil {
+		t.Fatal(perr)
+	}
+	if ws, err := e.db.GetWorkspace(ctx, cyws.ID); err != nil || ws.OwnerID != e.member.ID {
+		t.Fatalf("owner = %q, %v", ws.OwnerID, err)
 	}
 }
 
