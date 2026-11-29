@@ -57,10 +57,7 @@ func (s *Service) deliverResult(ctx context.Context, msg *store.RoomMessage, act
 	// Do not publish the uncertain claim before attempting PTY delivery. A
 	// publication outage must never turn an otherwise unattempted steer into
 	// a durable "uncertain" result.
-	receipt, outcome, failure, deliveryErr := s.deliver(ctx, msg, actor, run, s.deliveryAdmission(run.ID), steer)
-	if deliveryErr != nil {
-		return Result{}, deliveryErr
-	}
+	receipt, outcome, failure := s.deliver(ctx, msg, actor, run, s.deliveryAdmission(run.ID), steer)
 	// The terminal may already hold the message, so recording it must not
 	// depend on the caller staying connected.
 	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentDeliveryTimeout)
@@ -97,7 +94,7 @@ func (s *Service) deliveryAdmission(run domain.RunID) func(func() error) error {
 
 // deliver rechecks mutable membership and workspace policy inside admit. The
 // callback must not call back into Control.
-func (s *Service) deliver(ctx context.Context, msg *store.RoomMessage, actor *domain.Member, run *domain.Run, admit func(func() error) error, steer bool) (Receipt, string, *store.RoomMessageFailure, error) {
+func (s *Service) deliver(ctx context.Context, msg *store.RoomMessage, actor *domain.Member, run *domain.Run, admit func(func() error) error, steer bool) (Receipt, string, *store.RoomMessageFailure) {
 	var attempted bool
 	var revoked *store.RoomMessageFailure
 	var outcome string
@@ -129,22 +126,22 @@ func (s *Service) deliver(ctx context.Context, msg *store.RoomMessage, actor *do
 	}
 	err := admit(accept)
 	if revoked != nil {
-		return ReceiptNotSent, "", revoked, nil
+		return ReceiptNotSent, "", revoked
 	}
 	if err != nil {
 		if !attempted && errors.Is(err, control.ErrStale) {
-			return ReceiptNotSent, "", &store.RoomMessageFailure{Code: "control_changed", Message: "control of the session changed before delivery: " + err.Error()}, nil
+			return ReceiptNotSent, "", &store.RoomMessageFailure{Code: "control_changed", Message: "control of the session changed before delivery: " + err.Error()}
 		}
 		if !attempted {
 			// The message is claimed and nothing reached the agent.
-			return ReceiptNotSent, "", &store.RoomMessageFailure{Code: "prompt_not_sent", Message: "the server did not get to deliver it: " + err.Error()}, nil
+			return ReceiptNotSent, "", &store.RoomMessageFailure{Code: "prompt_not_sent", Message: "the server did not get to deliver it: " + err.Error()}
 		}
 		if ClassifyReceipt(err) != ReceiptNotSent {
-			return ReceiptUncertain, "", nil, nil
+			return ReceiptUncertain, "", nil
 		}
-		return ReceiptNotSent, "", handoffFailure(err), nil
+		return ReceiptNotSent, "", handoffFailure(err)
 	}
-	return ReceiptSent, outcome, nil, nil
+	return ReceiptSent, outcome, nil
 }
 
 // handoffFailure is the failure of a message the server could not hand to the
@@ -297,7 +294,7 @@ func (s *Service) redeliver(ctx context.Context, msg *store.RoomMessage) (bool, 
 	var outcome string
 	var failure *store.RoomMessageFailure
 	if err == nil {
-		receipt, outcome, failure, err = s.deliver(ctx, msg, actor, run, s.deliveryAdmission(run.ID), false)
+		receipt, outcome, failure = s.deliver(ctx, msg, actor, run, s.deliveryAdmission(run.ID), false)
 	}
 	switch {
 	case err != nil:
