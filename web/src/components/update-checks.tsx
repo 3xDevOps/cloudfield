@@ -151,7 +151,7 @@ export function UpdateChecks({ client = api }: { client?: Api }) {
       const offer =
         admin && serverPrompt(s, server) !== null && server.state === 'available'
           ? { key: `server:${server.latest}`, title: `Server ${bareVersion(server.latest)} is available`, body: `The server runs ${server.version}. Open Cloudfield to update it.` }
-          : cli.state === 'available' && !s.update?.cli.packaged
+          : cli.state === 'available' && !s.update?.cli.packaged && !s.update?.server_first
             ? { key: `cli:${cli.latest}`, title: `Cloudfield ${bareVersion(cli.latest)} is available`, body: `This computer runs ${cli.version}. Open Cloudfield to update.` }
             : null
       // The shell announces each key once, across launches.

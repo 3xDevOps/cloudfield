@@ -602,6 +602,32 @@ describe('the server update banner', () => {
     expect(notifyUpdate).not.toHaveBeenCalled()
   })
 
+  test('notifies of a server from before the setting, and of no client release the gateway would refuse', async () => {
+    const notifyUpdate = vi.fn()
+    shellWindow.aetherDesktop = { platform: 'linux', shellVersion: '1.2.3', notifyUpdate }
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+    onTestFinished(() => focus.mockRestore())
+    seed()
+    const legacy = fakeApi({
+      localUpdateCheck: vi.fn(async () => updateStatus({ server_behind: true, cli: { ...updateStatus().cli, update_available: false } })),
+      serverUpdateStatus: vi.fn(async () => serverUpdateStatus({ update_available: true, auto_update: undefined })),
+    })
+    const view = render(<UpdateHost client={legacy} />)
+    await waitFor(() => expect(notifyUpdate).toHaveBeenCalledWith(expect.objectContaining({ key: 'server:v1.3.0' })))
+    view.unmount()
+
+    notifyUpdate.mockClear()
+    seed()
+    const refused = fakeApi({
+      localUpdateCheck: vi.fn(async () => updateStatus({ server_behind: true, server_first: true })),
+      serverUpdateStatus: vi.fn(async () => serverUpdateStatus({ update_available: true })),
+    })
+    render(<UpdateHost client={refused} />)
+    await waitFor(() => expect(useStore.getState().serverUpdate).not.toBeNull())
+    await waitFor(() => expect(useStore.getState().update).not.toBeNull())
+    expect(notifyUpdate).not.toHaveBeenCalled()
+  })
+
   test('names a failed attempt at another release under the release the server prompts for', async () => {
     render(<UpdateHost client={seedServer({ status: serverUpdateStatus({ update_available: true, phase: 'failed', to_version: 'v1.2.5', error: 'download: 404 Not Found', prompt: 'v1.3.0' }) })} />)
     expect(await screen.findByText('Server v1.3.0 is available.')).toBeTruthy()

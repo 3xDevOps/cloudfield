@@ -240,7 +240,8 @@ export function useUpdateNotice(settings = false): UpdateNoticeLine | null {
   if (serves && !update?.cli.packaged && client.state === 'failed') {
     return { text: `Update to Cloudfield ${bareVersion(client.latest)} failed`, action: true }
   }
-  if (serves && !update?.cli.packaged && client.state === 'available' && dismissed.cli !== client.latest) {
+  // With server_first the gateway refuses to install it until the server updates.
+  if (serves && !update?.cli.packaged && !update?.server_first && client.state === 'available' && dismissed.cli !== client.latest) {
     return { text: `Cloudfield ${bareVersion(client.latest)} is available`, action: true }
   }
   if (serves && cliVersion && shellIsStale(cliVersion) && dismissed.shell !== cliVersion) {

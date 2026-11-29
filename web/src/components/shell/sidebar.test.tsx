@@ -886,6 +886,12 @@ describe('update notice and footer', () => {
     expectPromptLine('Server 1.3.0 is available')
   })
 
+  it('offers no client update the gateway refuses until the server updates', () => {
+    useStore.setState({ info: { ...serverInfo, member: bob }, serverUpdate: serverUpdateStatus({ update_available: true }), update: updateStatus({ server_behind: true, server_first: true }) })
+    render(<AppShell />)
+    expect(nav().queryByText(/available/)).toBeNull()
+  })
+
   it('keeps the line of a server from before the setting for members too', () => {
     useStore.setState({ info: { ...serverInfo, member: bob }, serverUpdate: serverUpdateStatus({ update_available: true, auto_update: undefined }) })
     render(<AppShell />)
