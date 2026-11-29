@@ -278,13 +278,15 @@ function Ended({ run, archive, restore, pull, stale, className }: { run: RunReco
             {run.archived_at && ' · hidden from the sidebar and lists'}
           </p>
           {stale && <span className="text-ui-sm text-muted">Reconnect to act</span>}
-          {pull && work && work.warnings.length > 0 && <Button size="sm" variant="secondary" disabled={pull.disabled} hint="Fetches the session branch into the linked repository, to continue from it." onClick={() => void perform(pull)}>Pull branch</Button>}
-          {restore && <Button size="sm" variant="secondary" disabled={restore.disabled} onClick={() => void perform(restore)}>Restore</Button>}
-          {archive && !held && (
-            <Button size="sm" variant="secondary" disabled={archive.disabled || (completed && !holds)} hint="Hides it from the sidebar and lists. Restore brings it back." onClick={() => void shelve(archive)}>
-              Archive
-            </Button>
-          )}
+          <div className="flex items-center gap-2">
+            {pull && work && work.warnings.length > 0 && <Button size="sm" variant="secondary" disabled={pull.disabled} hint="Fetches the session branch into the linked repository, to continue from it." onClick={() => void perform(pull)}>Pull branch</Button>}
+            {restore && <Button size="sm" variant="secondary" disabled={restore.disabled} onClick={() => void perform(restore)}>Restore</Button>}
+            {archive && !held && (
+              <Button size="sm" variant="secondary" disabled={archive.disabled || (completed && !holds)} hint="Hides it from the sidebar and lists. Restore brings it back." onClick={() => void shelve(archive)}>
+                Archive
+              </Button>
+            )}
+          </div>
         </div>
         {archive && holds?.error && (
           <p role="alert" className="flex flex-wrap items-center gap-x-3 break-words text-ui-sm text-state-failed">
