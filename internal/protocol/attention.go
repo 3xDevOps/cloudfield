@@ -32,6 +32,9 @@ const (
 	AttentionKindNeedsInput    = "needs-input"
 	AttentionKindReady         = "ready"
 	AttentionKindFailed        = "failed"
+	// AttentionKindEnded is a session the server ended, failed with no
+	// report from its agent or interrupted, that no member has opened since.
+	AttentionKindEnded = "ended"
 )
 
 // AttentionListParams narrows the list to one workspace; empty lists every

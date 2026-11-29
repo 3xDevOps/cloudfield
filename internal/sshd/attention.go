@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -91,6 +92,19 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 				items = append(items, item)
 			}
 		}
+		ended, err := s.cfg.Store.ListEndedUnopened(ctx, store.RunFilter{Workspace: ws.ID, Member: member}, time.Now().Add(-endedShownFor))
+		if err != nil {
+			return nil, rpcError(err)
+		}
+		for _, run := range ended {
+			item, ok, err := s.endedItem(ctx, run)
+			if err != nil {
+				return nil, rpcError(err)
+			}
+			if ok {
+				items = append(items, item)
+			}
+		}
 	}
 	// A finished run asks nothing of anyone, so it follows every row that does.
 	slices.SortStableFunc(items, func(a, b protocol.AttentionItem) int {
@@ -103,6 +117,47 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 		return cmp.Or(cmp.Compare(finished(a), finished(b)), compareSince(a.Since, b.Since), cmp.Compare(a.RunID, b.RunID))
 	})
 	return protocol.AttentionListResult{Items: items}, nil
+}
+
+// endedShownFor bounds how long a session the server ended stays listed
+// unopened, so a server's older history is not listed on an upgrade.
+const endedShownFor = 7 * 24 * time.Hour
+
+// endedItem is the row of a session of the viewer's that the server ended
+// and no member has opened since: it failed with no report from its agent,
+// or a server restart interrupted it. Its owner believes it is working. A
+// subsession whose parent is still open is that parent's to deal with: the
+// parent was told when it ended.
+func (s *Server) endedItem(ctx context.Context, run *domain.Run) (protocol.AttentionItem, bool, error) {
+	if run.Spare || run.Status == domain.RunFailed && run.OutcomeUnseen {
+		return protocol.AttentionItem{}, false, nil
+	}
+	if run.OutcomeHeld() {
+		parent, err := s.cfg.Store.GetRun(ctx, run.ParentRunID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return protocol.AttentionItem{}, false, err
+		}
+		if err == nil && !parent.Status.Terminal() {
+			return protocol.AttentionItem{}, false, nil
+		}
+	}
+	lead := "Ended by a server restart"
+	if run.Status == domain.RunFailed {
+		lead = "Ended: " + plainReason(run.Reason)
+	}
+	// Only commits the server recorded on the branch are promised there.
+	warnings, _, err := s.workWarnings(ctx, run, run.Status)
+	if err != nil {
+		return protocol.AttentionItem{}, false, err
+	}
+	reason := lead + " before it finished · open it to see where it stopped"
+	if len(warnings) > 0 && run.LastCommit != "" && run.LastCommit != run.BaseCommit {
+		reason = lead + " with unmerged work on " + run.Branch + " · open it to continue from the branch"
+	}
+	return protocol.AttentionItem{
+		Kind: protocol.AttentionKindEnded, RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID),
+		Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusChangedAt), Reason: reason,
+	}, true, nil
 }
 
 // compareSince orders RFC 3339 times oldest first, an unknown one last.
