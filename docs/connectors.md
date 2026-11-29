@@ -538,8 +538,6 @@ In these reads a text returned short is marked:
   to `more` then has `attachments` when it read some.
 - A terminal line cut at 600 characters is listed by its index in `cut_lines`.
   The connector has no read for the rest of it.
-- A report body longer than 12288 characters, more than the server stores,
-  has `body_cut: {chars, of}` and no `more`.
 
 A launch, message or answer takes an optional `idempotency_key`; a
 retry with the same key returns the first result. A write's result has

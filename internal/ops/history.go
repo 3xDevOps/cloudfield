@@ -30,7 +30,6 @@ const (
 	// server sent them shortened.
 	wholeReads = 8
 	maxItem    = 2000
-	maxBody    = protocol.CoordMaxReportBodyBytes
 	// carried starts the next_before of a messages page whose scan ended
 	// on its bound with something learned that the next page needs.
 	carried = "p"
@@ -57,12 +56,11 @@ type historyInput struct {
 // cut marks a text returned short. Chars is how much of it was returned
 // and Of its whole length, when known. More, passed back, returns the
 // rest; with Whole it returns the whole text from its start, since what
-// was returned is a shortened form and not a prefix. A report body's cut
-// has no More: no read returns more of it.
+// was returned is a shortened form and not a prefix.
 type cut struct {
 	Chars int    `json:"chars"`
 	Of    int    `json:"of,omitempty"`
-	More  string `json:"more,omitempty"`
+	More  string `json:"more"`
 	Whole bool   `json:"whole,omitempty"`
 }
 
@@ -207,16 +205,10 @@ func reportHistory(ctx context.Context, read Call, r protocol.Run, cursor int64,
 		fits := i < limit && (i == 0 || size+n <= historyText)
 		if fits && rep.id != "" {
 			var res protocol.RunReportGetResult
-			// A report the server no longer keeps is returned without a body.
-			var gone *protocol.Error
-			if getErr := read(ctx, protocol.MethodRunReportGet, protocol.RunReportGetParams{RunID: r.ID, ReportID: rep.id}, &res); getErr != nil &&
-				(!errors.As(getErr, &gone) || gone.Code != protocol.CodeNotFound) {
+			if getErr := read(ctx, protocol.MethodRunReportGet, protocol.RunReportGetParams{RunID: r.ID, ReportID: rep.id}, &res); getErr != nil {
 				return "", nil, getErr
 			}
-			rep.Body = clip(res.Report.Body, maxBody)
-			if whole := utf8.RuneCountInString(res.Report.Body); whole > maxBody {
-				rep.BodyCut = &cut{Chars: maxBody, Of: whole}
-			}
+			rep.Body = res.Report.Body
 			n += utf8.RuneCountInString(rep.Body)
 			fits = i == 0 || size+n <= historyText
 		}

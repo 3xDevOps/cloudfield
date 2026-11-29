@@ -153,9 +153,9 @@ type reportLookups struct {
 	n *atomic.Int32
 }
 
-func (r reportLookups) GetCoordReport(ctx context.Context, id string) (*store.CoordReport, error) {
+func (r reportLookups) GetRunCoordReport(ctx context.Context, run domain.RunID, id string) (*store.CoordReport, error) {
 	r.n.Add(1)
-	return r.Store.GetCoordReport(ctx, id)
+	return r.Store.GetRunCoordReport(ctx, run, id)
 }
 
 func countReportLookups(n *atomic.Int32) func(*Config) {

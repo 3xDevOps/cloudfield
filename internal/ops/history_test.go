@@ -732,7 +732,7 @@ func TestSessionHistoryReportBodies(t *testing.T) {
 	f := newFake(t)
 	cs := connectorSession(t, f)
 	bodies := map[string]string{"rep-1": strings.Repeat("a", 10000), "rep-3": "",
-		"rep-4": injection + strings.Repeat("b", 10000), "rep-5": strings.Repeat("c", 13000)}
+		"rep-4": injection + strings.Repeat("b", 10000), "rep-5": strings.Repeat("c", protocol.CoordMaxReportBodyBytes)}
 	var events []protocol.Event
 	for i, r := range []struct{ outcome, id string }{
 		{"success", "rep-1"}, {"waiting", "waiting:run-1:k2"}, {"success", "rep-3"},
@@ -807,9 +807,8 @@ func TestSessionHistoryReportBodies(t *testing.T) {
 	if strings.Contains(text, injection) || strings.Contains(trusted(t, out), injection) {
 		t.Fatalf("a report body reached trusted text: %q", text)
 	}
-	cutBody := reps[1]["body"].(string)
-	if want := strings.Repeat("c", maxBody) + "…"; cutBody != want || fmt.Sprint(reps[1]["body_cut"]) != fmt.Sprint(map[string]any{"chars": float64(maxBody), "of": float64(13000)}) {
-		t.Fatalf("a 13000 character body = %d characters, body_cut %v; want %d and its cut marked", len([]rune(cutBody)), reps[1]["body_cut"], maxBody)
+	if got := reps[1]["body"]; got != bodies["rep-5"] {
+		t.Fatalf("the longest body a report can carry came back as %d characters, want it whole", len(fmt.Sprint(got)))
 	}
 	for _, i := range []int{0, 3, 4} {
 		if _, has := reps[i]["body"]; has {

@@ -20,7 +20,7 @@ func init() {
 }
 
 // runReportGet answers a report of another session exactly as one that
-// does not exist, after the same single lookup.
+// does not exist: the one lookup is by session and id together.
 func (s *Server) runReportGet(ctx context.Context, _ domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	p, perr := decodeParams[protocol.RunReportGetParams](raw)
 	if perr != nil {
@@ -29,8 +29,8 @@ func (s *Server) runReportGet(ctx context.Context, _ domain.MemberID, raw json.R
 	if p.ReportID == "" {
 		return nil, invalidParams("report_id is required")
 	}
-	report, err := s.cfg.Store.GetCoordReport(ctx, p.ReportID)
-	if errors.Is(err, store.ErrNotFound) || err == nil && report.RunID != domain.RunID(p.RunID) {
+	report, err := s.cfg.Store.GetRunCoordReport(ctx, domain.RunID(p.RunID), p.ReportID)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("session %s has no report with that id", p.RunID)}
 	}
 	if err != nil {

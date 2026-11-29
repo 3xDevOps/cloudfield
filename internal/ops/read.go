@@ -336,9 +336,8 @@ type report struct {
 	NextAction string `json:"next_action,omitempty"`
 	At         string `json:"at"`
 	// Cut says where the whole report is, when summary or next_action is cut.
-	Cut     string `json:"cut,omitempty"`
-	Body    string `json:"body,omitempty"`
-	BodyCut *cut   `json:"body_cut,omitempty"`
+	Cut  string `json:"cut,omitempty"`
+	Body string `json:"body,omitempty"`
 }
 
 // timelineEvent is events.TypeTimeline, whose report entries every

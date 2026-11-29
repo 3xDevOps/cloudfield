@@ -1497,8 +1497,10 @@ dashboard a report with a body has a **Full report** button on its row under
 Agent messages, which opens the body in place; whoever may see that message may
 open it. `coord.messages.list` gives each report's `report_body_bytes`, and the
 body itself as `report_body` when called with `report_bodies`. Whoever may view
-the session also reads it with `run.report.get` and, through a
-[connector](connectors.md), `aether_session_history` with `view: "reports"`. Nothing is
+the reporting session also reads it with `run.report.get` and, through a
+[connector](connectors.md), `aether_session_history` with `view: "reports"`;
+that rule looks at the reporting session alone, where the message list also
+needs the session the report went to. Nothing is
 redacted from a summary or a body: write no secret into either. A report's body counts toward the 16 KiB of an inbox batch, so a report
 with a long body is read in a batch of its own. A parent whose command or bridge predates report bodies gets the body after
 the summary in `body`, which it shows. A server older than report bodies stores the report without the
