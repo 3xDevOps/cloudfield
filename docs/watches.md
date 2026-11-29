@@ -474,7 +474,7 @@ session it woke and to super admins.
 | --- | --- |
 | `pending` | Read as above. A failing read keeps it pending: `consecutive_failures`, `last_error` and `last_error_at` record it, and it retries with backoff. |
 | `resolved` | A condition resolved; `outcome` says how. Wakes the session, or is returned in the report. |
-| `error` | The target can never be read: GitHub answers 404 or moved, the member has no usable GitHub login, or the session was deleted. `last_error` says which. Wakes the session, or is returned in the report. |
+| `error` | The target can never be read: GitHub says it moved, refuses it (HTTP 404 or 403) on its first read or on the read after an earlier refusal, the member has no usable GitHub login, or the session was deleted. A refusal of a wait read before is a failing read, as above. `last_error` says which. Wakes the session, or is returned in the report. |
 | `expired` | Nothing resolved within 7 days. Wakes the run. |
 | `cancelled` | `ended_cause` says why: another condition of the same report resolved first, the session reported another outcome, a person sent a prompt, the session was relaunched or ended, or its member lost access. A report, prompt or relaunch cancels only conditions registered before it, so one the agent registers in answer stays; a prompt cancels them before it reaches the agent, and is refused if that fails. `run.wait.cancel` sets it to `cancelled` and `ended_by_member_id` to the member who cancelled. An undelivered wake is dropped with it. |
 

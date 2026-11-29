@@ -793,12 +793,9 @@ func TestAWaitGitHubRefusesOnceIsReadAgain(t *testing.T) {
 			}
 			gh.set(func(f *fakeGitHub) { f.gone = true })
 			h.clock.advance(2 * PRPollBusy)
-			deadline := time.Now().Add(10 * time.Second)
-			for !strings.Contains(h.only(owner.ID).LastError, "asking once more") {
-				if w := h.only(owner.ID); w.State != protocol.WaitPending || time.Now().After(deadline) {
-					t.Fatalf("after one 404 the wait = %+v, want it pending and asking once more", w)
-				}
-				time.Sleep(10 * time.Millisecond)
+			h.eventually("the read GitHub refuses", func() bool { return h.only(owner.ID).LastError != "" })
+			if w := h.only(owner.ID); w.State != protocol.WaitPending || !strings.Contains(w.LastError, "asking once more") {
+				t.Fatalf("after one 404 the wait = %+v, want it pending and asking once more", w)
 			}
 			gh.set(func(f *fakeGitHub) {
 				f.gone = !tc.back
