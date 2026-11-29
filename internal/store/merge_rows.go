@@ -18,22 +18,25 @@ import (
 // the survivor becomes their creator, so a later demotion revokes them.
 func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member, role domain.Role, demoted bool, now time.Time) error {
 	sur, abs := survivor.ID, absorbed.ID
-	// The absorbed member's own setting covered the sessions it launched
-	// and owns that follow no row; moved to the survivor, they would be
-	// covered by the survivor's setting with nobody choosing there. Each
-	// ends as a choice whose member may no longer steer it does. The
-	// absorbed member's setting row stays on its tombstone and covers
-	// nothing: no session is the tombstone's after the move.
+	// The merge hands the absorbed member's sessions to the survivor, whose
+	// setting would then cover those with no row of their own, though the
+	// survivor chose nothing there. Each gets an off: the end of a choice
+	// whose member may no longer steer it where the absorbed member's
+	// setting covered it, a handoff's elsewhere. The absorbed member's
+	// setting row stays on its tombstone and covers nothing: no session is
+	// the tombstone's after the move.
 	at, terr := encodeTime(now)
 	if terr != nil {
 		return fmt.Errorf("store: merge: %w", terr)
 	}
 	if _, ierr := tx.ExecContext(ctx, `INSERT INTO run_auto_allow (run_id, state, set_by, set_at, source, client)
-		SELECT r.id, 'off', ?1, ?2, 'steer-lost', '' FROM visible_runs r
-		WHERE r.member_id = ?1 AND r.home_member_id = ?1 AND EXISTS (SELECT 1 FROM member_auto_allow WHERE member_id = ?1)
-			AND r.id NOT IN (SELECT run_id FROM run_children WHERE detached = 0 AND parent_run_id <> '')
+		SELECT r.id, 'off', CASE WHEN covered THEN ?1 ELSE '' END, ?2, CASE WHEN covered THEN 'steer-lost' ELSE 'handoff' END, ''
+		FROM (SELECT r.id, r.member_id = ?1 AND r.home_member_id = ?1 AND EXISTS (SELECT 1 FROM member_auto_allow WHERE member_id = ?1)
+				AND r.id NOT IN (SELECT run_id FROM run_children WHERE detached = 0 AND parent_run_id <> '') AS covered
+			FROM visible_runs r WHERE r.member_id = ?1 OR r.home_member_id = ?1) r
+		WHERE true
 		ON CONFLICT (run_id) DO NOTHING`, abs, at); ierr != nil {
-		return fmt.Errorf("store: merge: end the absorbed member's Always allow setting on its sessions: %w", ierr)
+		return fmt.Errorf("store: merge: keep the absorbed member's sessions from following the survivor's Always allow setting: %w", ierr)
 	}
 	steps := []struct{ what, query string }{
 		{"account shares", `DELETE FROM account_shares WHERE owner_member_id = ?1 OR (owner_member_id = ?2 AND grantee_member_id = ?1)`},
