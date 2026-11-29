@@ -23,6 +23,7 @@ import { stateTone } from '@/lib/status'
 import type { RoomMessage } from '@/lib/types'
 import { modeLabel } from '@/routes/run/agent-name'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
+import { AutoAllowStatus, autoAllowShown, useAutoAllowSupported } from '@/routes/run/auto-allow-status'
 import { ChildRuns } from '@/routes/run/child-runs'
 import { RetryRead } from '@/routes/run/retry-read'
 import { usePrimaryAction, type RunNavigation } from '@/routes/run/header'
@@ -195,6 +196,7 @@ function Facts({ run, agent, agentName, inset }: { run: RunRecord; agent: AgentT
   const containerBytes = useStore((s) => s.info?.disk?.containers?.find((c) => c.owner_kind === 'run' && c.owner_id === run.id)?.bytes)
   const login = runLoginName(run)
   const payer = useRunPayer(run)
+  const autoAllow = autoAllowShown(run, useAutoAllowSupported())
   return (
     <Section id="details-people" title="Details" inset={inset}>
       {run.task.trim() && <p className="max-h-48 overflow-y-auto break-words whitespace-pre-wrap text-ui text-text">{run.task}</p>}
@@ -203,6 +205,7 @@ function Facts({ run, agent, agentName, inset }: { run: RunRecord; agent: AgentT
         {run.account_member_id && run.account_member_id !== run.member_id && <Row label="Agent account"><Person id={run.account_member_id} /></Row>}
         {(login || payer) && <Row label="Login">{login || 'default'}{payer && <PerUseBadge className="ml-1.5" title={payer.title} />}</Row>}
         <Row label="Agent">{agentName} · {modeLabel[run.mode] ?? run.mode}</Row>
+        {autoAllow && <Row label="Permission prompts"><AutoAllowStatus run={run} /></Row>}
         <Row label="Branch">
           <Button variant="quiet" size="sm" hint="Copy branch name" aria-label={`Copy branch ${run.branch}`} className="max-w-full" onClick={(event) => void copyText(run.branch, event.currentTarget)}>
             <span className="min-w-0 truncate font-code">{run.branch}</span>

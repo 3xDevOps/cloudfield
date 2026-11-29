@@ -1567,6 +1567,19 @@ describe('applyEvent', () => {
     expect(store.getState().runs.run_1.member_id).toBe(bob.id)
     expect(store.getState().lastSeq).toBe(5)
   })
+  it('re-reads a run on an Always allow change, and not on an automatic answer', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    const auto = { from: 'session' as const, set_by: alice.id, set_at: '2026-11-29T10:00:00Z', source: 'card' as const, client: 'dashboard' as const }
+    const client = fakeApi({ runGet: vi.fn(async () => run({ auto_allow: auto })) })
+    const note = (seq: number, message: string) => statusEvent({ id: `evt_${seq}`, seq, type: 'workspace.timeline', payload: { kind: 'note', message } })
+
+    await applyEvent(store, note(5, 'allowed automatically (Always allow, turned on by Alice): ls'), client)
+    expect(client.runGet).not.toHaveBeenCalled()
+    await applyEvent(store, note(6, 'turned Always allow on for this session and the sessions under it (from the dashboard)'), client)
+    expect(client.runGet).toHaveBeenCalledWith('run_1')
+    expect(store.getState().runs.run_1.auto_allow).toEqual(auto)
+  })
   it('refreshes an unopened run count for question and reply events', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())

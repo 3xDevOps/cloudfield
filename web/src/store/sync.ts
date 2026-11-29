@@ -689,8 +689,11 @@ export async function applyEvent(
       if (paused !== null && ev.run_id) store.getState().setPaused(ev.run_id, paused)
       // A handoff publishes no run.status event, so the new owner arrives
       // with nothing else to carry it: re-read the run.
-      const kind = (ev.payload as { kind?: string } | null)?.kind
+      const { kind, message } = (ev.payload as { kind?: string; message?: string } | null) ?? {}
       if (kind === 'handoff' && ev.run_id && !(await readRun(store, client, ev.run_id, signal, { held: true }))) return false
+      // Nor does an Always allow change: its note is the only signal. An automatic answer's note changes nothing on the run.
+      if (kind === 'note' && ev.run_id && store.getState().runs[ev.run_id] && message?.includes('Always allow') && !message.startsWith('allowed automatically')
+        && !(await readRun(store, client, ev.run_id, signal, { held: true }))) return false
       break
     }
     case 'workspace.room_message': {
