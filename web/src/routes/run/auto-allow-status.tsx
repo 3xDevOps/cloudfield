@@ -31,29 +31,39 @@ function MemberAlwaysNote({ ended }: { ended: boolean }) {
   return <p className="text-ui-xs text-muted">{memberAlwaysNote(sessions, ended)}</p>
 }
 
+/** What a read after an always answer verified: whether the session's record landed, and the member setting as read (undefined when not read). */
+export interface AlwaysRead {
+  run: boolean
+  setting?: 'ask' | 'allow'
+}
+
 /**
  * After an answer with `always`, read what the server holds: the session's record carries `auto_allow`, and "all my
  * sessions" changes the launch defaults. A failed answer may have reached the agent, and taken its card away, before the
- * choice failed, and a lost reply does not say whether it was saved: say so. True when the session's record was read.
+ * choice failed, and a lost reply does not say whether it was saved: say so.
  */
-export async function readAfterAlways(runID: string, always: Always, err?: unknown): Promise<boolean> {
+export async function readAfterAlways(runID: string, always: Always, err?: unknown): Promise<AlwaysRead> {
   if (err !== undefined) toast.error(`Always allow may not be on, check the session's Details: ${message(err)}`)
   const same = sameIdentity()
-  const read = await api.runGet(runID).then((run) => {
+  const run = await api.runGet(runID).then((fresh) => {
     if (!same()) return false
-    useStore.getState().upsertRun(run)
+    useStore.getState().upsertRun(fresh)
     return true
   }, () => false)
-  if (always === 'member') await refreshLaunchDefaults()
-  return read
+  if (always !== 'member') return { run }
+  await refreshLaunchDefaults()
+  const { result, error } = useLaunchDefaults.getState()
+  return { run, setting: same() && error === null ? result?.permission_prompts?.state : undefined }
 }
 
 /**
  * Cloudfield's two Always allow answers to one request, each with its scope in words, as the session's card and
  * the Needs you page's card show them. `label` gives a button's text, which reads "Sending…" while that answer is sent.
  */
-export function AlwaysAllowChoices({ offer, label, disabled, onAnswer, className }: {
+export function AlwaysAllowChoices({ offer, label, disabled, onAnswer, stacked = false, className }: {
   offer: AlwaysOffer
+  /** Each choice on its own line at every width, as on a list of cards; else two columns on a wide card. */
+  stacked?: boolean
   label: (scope: Always, text: string) => string
   disabled: boolean
   onAnswer: (scope: Always) => void
@@ -64,7 +74,7 @@ export function AlwaysAllowChoices({ offer, label, disabled, onAnswer, className
   )
   return (
     <div className={cn('flex min-w-0 flex-col gap-3', className)}>
-      <div role="group" aria-label="Always allow" className="grid min-w-0 gap-3 @min-[36rem]:grid-cols-2">
+      <div role="group" aria-label="Always allow" className={cn('grid min-w-0 gap-3', !stacked && '@min-[36rem]:grid-cols-2')}>
         <div className="flex min-w-0 flex-col items-stretch gap-1.5 @min-[36rem]:items-start">
           {choice('session', 'Always allow in this session')}
           <SessionAlwaysNote />
@@ -118,8 +128,8 @@ export function AutoAllowStatus({ run }: { run: Run }) {
     }
   }
   const self = useSelf(run.workspace_id)
-  // The workspace's steer-others rule is left out: no event refreshes it, and the server's refusal shows under the control.
-  const steers = allowed('steer', self, { owner: run.member_id, protected: run.protected })
+  const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
+  const steers = allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
   const parent = useStore((s) => (run.parent_run_id ? s.runs[run.parent_run_id] : undefined))
   const follow = steers ? followTarget(run, parent, viewer, setting) : undefined
   const who = auto?.set_by === viewer ? 'you' : setBy

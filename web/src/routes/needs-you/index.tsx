@@ -31,13 +31,13 @@ import type { AttentionItem, RoomPostResult, RunInputRespondResult } from '@/lib
 import { targetRoute } from '@/routes/board/card-action'
 import { runRoute } from '@/routes/run/views'
 import { ProposalsReadError } from '@/routes/members/sign-ins'
-import { asking, finished, refreshAttention, useAccountNeeds, useAttention, useAttentionFeed, useAttentionSupported, useEdgeNeed } from '@/routes/needs-you/attention'
+import { asking, finished, freshAttention, refreshAttention, useAccountNeeds, useAttention, useAttentionFeed, useAttentionSupported, useEdgeNeed } from '@/routes/needs-you/attention'
 import { DeviceCard } from '@/routes/board/device-card'
 import { MergeProposalCard } from '@/routes/board/merge-card'
 import { registerRoute } from '@/routes/registry'
 import { EdgeNoticeCard } from '@/routes/settings/remote-access-notice'
 import { alwaysOffer, pageAnswerableKinds, toolRequest } from '@/routes/run/auto-allow'
-import { AlwaysAllowChoices, readAfterAlways, useAutoAllowSupported } from '@/routes/run/auto-allow-status'
+import { AlwaysAllowChoices, type AlwaysRead, readAfterAlways, useAutoAllowSupported } from '@/routes/run/auto-allow-status'
 import { choicePlan } from '@/routes/run/request-options'
 import { FormFields, missingRequired } from '@/routes/run/session-form'
 import { useStore } from '@/store'
@@ -92,7 +92,7 @@ const decisionOptions = (item: AttentionItem) => {
 /** The request's own text the card shows under its reason; none when the reason already says it. */
 function shownDetail(item: AttentionItem): string | undefined {
   const raw = item.kind === 'permission' ? item.request?.title : item.message?.body ?? item.request?.title
-  return raw && !item.reason.includes(raw) ? raw : undefined
+  return raw?.trim() && !item.reason.includes(raw) ? raw : undefined
 }
 
 /** The title the server gives a permission request whose tool call has none (internal/acphost/conn.go). */
@@ -101,6 +101,21 @@ const untitled = 'Permission requested'
 /** Shown once the server took an answer, until the list drops the request; a second tap could only be refused. */
 function Answered() {
   return <p role="status" className="text-ui-sm text-muted">Answered</p>
+}
+
+/**
+ * What the toast says after an always answer: only what the reads after it verified. `sessionOn` is undefined when the
+ * session's record could not be read, and `verified.setting` when the launch defaults could not.
+ */
+function alwaysReceipt(always: Always, verified: AlwaysRead, sessionOn: boolean | undefined): { on: boolean; text: string } {
+  const session = sessionOn === undefined
+    ? " Check the session's Details to see whether Always allow is on in it."
+    : sessionOn ? (always === 'session' ? ' Always allow is on in this session.' : '') : ' This session still asks; its Details say why.'
+  if (always === 'session') return { on: sessionOn === true, text: `Answered.${session}` }
+  const setting = verified.setting === 'allow'
+    ? ' Your Always allow setting is on for the sessions you launch.'
+    : ' Check Settings > Launch to see whether your Always allow setting is on.'
+  return { on: verified.setting === 'allow' && sessionOn === true, text: `Answered.${setting}${sessionOn === true ? '' : session}` }
 }
 
 /**
@@ -121,11 +136,18 @@ function ToolDecision({ item, allow, deny, onReview, onError, onAnswered }: {
   const supported = useAutoAllowSupported()
   const offer = run && alwaysOffer(request, run, viewer, supported)
   const [busy, setBusy] = useState<string | null>(null)
+  // After a failed always answer the request may be answered already: nothing is sent until a list read that started after it succeeds.
+  const [locked, setLocked] = useState(false)
   const late = usePastDeadline(busy !== null)
   // A painted snapshot may be minutes old: the request could be answered already.
   const stale = useStale()
+  const unlock = async () => {
+    setBusy('read')
+    setLocked(!(await freshAttention()))
+    setBusy(null)
+  }
   const answer = async (optionID: string, always?: Always) => {
-    if (busy !== null || stale) return
+    if (busy !== null || locked || stale) return
     setBusy(always ? `always:${always}` : optionID)
     onError(undefined)
     try {
@@ -142,35 +164,42 @@ function ToolDecision({ item, allow, deny, onReview, onError, onAnswered }: {
         toast.info('Already answered: an earlier answer won, so Always allow was not turned on')
         return
       }
-      // Say what the session's record says: another off on it, or above it, can keep it asking. Without the record, say nothing about it.
-      if (!(await readAfterAlways(item.run_id, always))) {
-        toast.info("Answered. Check the session's Details to see whether Always allow is on.")
-        return
-      }
-      const on = !!useStore.getState().runs[item.run_id]?.auto_allow
-      if (on) toast.success(always === 'session' ? 'Answered. Always allow is on in this session.' : 'Answered. Always allow is on in all your sessions.')
-      else toast.info(`Answered${always === 'member' ? ', and your Always allow setting is on' : ''}, but this session still asks; its Details say why.`)
+      const verified = await readAfterAlways(item.run_id, always)
+      const said = alwaysReceipt(always, verified, verified.run ? !!useStore.getState().runs[item.run_id]?.auto_allow : undefined)
+      if (said.on) toast.success(said.text)
+      else toast.info(said.text)
     } catch (err) {
       onError(message(err))
-      // An always answer that failed may still have answered the request: the card sends nothing until the list is read again.
-      if (always) await Promise.all([readAfterAlways(item.run_id, always, err), refreshAttention()])
+      if (always) {
+        setLocked(true)
+        const [, fresh] = await Promise.all([readAfterAlways(item.run_id, always, err), freshAttention()])
+        setLocked(!fresh)
+      }
     } finally {
       setBusy(null)
     }
   }
   const label = (key: string, text: string) => (busy === key && !stale ? (late ? stillWaiting : 'Sending…') : text)
+  const held = busy !== null || locked
   return (
     <>
       <RequestActions extras={<Button size="sm" variant="link" onClick={onReview}>Review in session</Button>}>
-        <RequestAction label={label(deny, 'No')} disabled={busy !== null} onClick={() => void answer(deny)} />
-        <RequestAction label={label(allow, 'Yes')} variant="primary" disabled={busy !== null} onClick={() => void answer(allow)} />
+        <RequestAction label={label(deny, 'No')} disabled={held} onClick={() => void answer(deny)} />
+        <RequestAction label={label(allow, 'Yes')} variant="primary" disabled={held} onClick={() => void answer(allow)} />
       </RequestActions>
+      {locked && busy === null && (
+        <p className="text-ui-sm text-muted">
+          The answer may have gone through, and the list could not be read again.{' '}
+          <Button size="sm" variant="link" className="h-auto p-0" onClick={() => void unlock()}>Read again</Button>
+        </p>
+      )}
       {offer && (
         <AlwaysAllowChoices
           offer={offer}
+          stacked
           className="-mx-4 border-t border-seam px-4 pt-3"
           label={(scope, text) => label(`always:${scope}`, text)}
-          disabled={busy !== null || stale}
+          disabled={held || stale}
           onAnswer={(scope) => void answer(offer.optionID, scope)}
         />
       )}
@@ -186,7 +215,7 @@ function Decision({ item, onError }: { item: AttentionItem; onError: (error?: st
   // The permission's preview is in the session view, whatever tab the session last showed.
   const review = () => {
     const route = runRoute(item.run_id, 'session')
-    navigate(route.name, route.params, { remember: false })
+    navigate(route.name, { ...route.params, request: request.id }, { remember: false })
   }
   const decide = async (approve: boolean) => {
     onError(undefined)
@@ -348,15 +377,24 @@ function inline(item: AttentionItem, replies: boolean) {
   return undefined
 }
 
+type InlineProps = { item: AttentionItem; onError: (error?: string) => void }
+
+/** One request's answer and its refusal, keyed by the request: a late failure of one never shows on, or clears, the next. */
+function InlineAnswer({ item, Inline }: { item: AttentionItem; Inline: (props: InlineProps) => React.ReactNode }) {
+  const [error, setError] = useState<string>()
+  return (
+    <>
+      <Inline item={item} onError={setError} />
+      {error && <p role="alert" className="text-ui-sm break-words text-state-failed">{error}</p>}
+    </>
+  )
+}
+
 function AttentionCard({ item }: { item: AttentionItem }) {
   const navigate = useStore((s) => s.navigate)
   const run = useStore((s) => s.runs[item.run_id])
   const openAction = useOpen(item, run)
-  // An error belongs to the request it answered: the next request on the same card does not show it.
   const ask = item.request?.id ?? item.message?.id ?? item.kind
-  const [failure, setFailure] = useState<{ ask: string; text: string }>()
-  const error = failure?.ask === ask ? failure.text : undefined
-  const setError = (text?: string) => setFailure(text === undefined ? undefined : { ask, text })
   const condition = needsYouConditions.find((c) => c.id === item.kind)
   const action = run && condition?.action(run)
   const viewer = useStore((s) => s.info?.member.id)
@@ -391,12 +429,11 @@ function AttentionCard({ item }: { item: AttentionItem }) {
         footer={(
           <RequestFooter className="static">
             {holder && answers && <p className="text-ui-sm text-muted">{holderName} controls this session, so the request is theirs to answer.</p>}
-            {Inline ? <Inline key={ask} item={item} onError={setError} /> : (
+            {Inline ? <InlineAnswer key={ask} item={item} Inline={Inline} /> : (
               <RequestActions>
                 <RequestAction label={action && action.kind === 'open' ? action.label : 'Open'} onClick={openAction} />
               </RequestActions>
             )}
-            {error && <p role="alert" className="text-ui-sm break-words text-state-failed">{error}</p>}
           </RequestFooter>
         )}
       />

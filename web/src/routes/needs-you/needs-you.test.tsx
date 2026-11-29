@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { AppShell } from '@/components/shell/app-shell'
 import { api } from '@/lib/api'
 import type { AttentionItem, RoomPostResult } from '@/lib/types'
-import { useAttention } from '@/routes/needs-you/attention'
+import { refreshAttention, useAttention } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
 import { hydrate } from '@/store/sync'
 import { toast } from 'sonner'
@@ -256,6 +256,8 @@ describe('an agent permission request on Needs you', () => {
     expect(cards.getByRole('button', { name: 'No' })).toBeDefined()
     expect(cards.getByRole('button', { name: 'Yes' })).toBeDefined()
     const group = cards.getByRole('group', { name: 'Always allow' })
+    // On a list of cards each choice keeps its own line at every width; the session's card may use two columns.
+    expect(group.className).not.toContain('grid-cols-2')
     expect(within(group).getByRole('button', { name: 'Always allow in this session' })).toBeDefined()
     expect(within(group).getByRole('button', { name: 'Always allow in all my sessions' })).toBeDefined()
     expect(within(group).getByText(/every later tool request in this session and its subsessions/)).toBeDefined()
@@ -313,14 +315,25 @@ describe('an agent permission request on Needs you', () => {
   })
 
   it('turns it on in all my sessions, then reads the session and the launch defaults', async () => {
-    const { respond, get, defaults } = spies()
+    const { respond, get, defaults, success } = spies()
     const cards = await show(permission())
     await waitFor(() => expect(defaults).toHaveBeenCalled())
     defaults.mockClear()
+    defaults.mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'allow', sessions: 3 } })
     fireEvent.click(cards.getByRole('button', { name: 'Always allow in all my sessions' }))
     await waitFor(() => expect(respond).toHaveBeenCalledWith('run_q', 'req_q', 'allow', undefined, 'member'))
     await waitFor(() => expect(defaults).toHaveBeenCalled())
     expect(get).toHaveBeenCalledWith('run_q')
+    // The setting as read again, for the sessions the member launches; never "all your sessions are on".
+    await waitFor(() => expect(success).toHaveBeenCalledWith('Answered. Your Always allow setting is on for the sessions you launch.'))
+  })
+
+  it('does not say the setting is on when the launch defaults read after the answer still say ask', async () => {
+    const { info, success } = spies()
+    const cards = await show(permission())
+    fireEvent.click(cards.getByRole('button', { name: 'Always allow in all my sessions' }))
+    await waitFor(() => expect(info).toHaveBeenCalledWith('Answered. Check Settings > Launch to see whether your Always allow setting is on.'))
+    expect(success).not.toHaveBeenCalled()
   })
 
   it('says neither on nor still asking when the session could not be read after the answer', async () => {
@@ -328,7 +341,7 @@ describe('an agent permission request on Needs you', () => {
     get.mockRejectedValue(new Error('run.get: no answer'))
     const cards = await show(permission())
     fireEvent.click(cards.getByRole('button', { name: 'Always allow in this session' }))
-    await waitFor(() => expect(info).toHaveBeenCalledWith("Answered. Check the session's Details to see whether Always allow is on."))
+    await waitFor(() => expect(info).toHaveBeenCalledWith("Answered. Check the session's Details to see whether Always allow is on in it."))
     expect(success).not.toHaveBeenCalled()
     expect(info).not.toHaveBeenCalledWith(expect.stringContaining('still asks'))
   })
@@ -339,7 +352,7 @@ describe('an agent permission request on Needs you', () => {
     get.mockResolvedValue(run({ ...enhanced, auto_allow_off: 'session' }))
     const cards = await show(permission())
     fireEvent.click(cards.getByRole('button', { name: 'Always allow in all my sessions' }))
-    await waitFor(() => expect(info).toHaveBeenCalledWith('Answered, and your Always allow setting is on, but this session still asks; its Details say why.'))
+    await waitFor(() => expect(info).toHaveBeenCalledWith('Answered. Check Settings > Launch to see whether your Always allow setting is on. This session still asks; its Details say why.'))
     expect(success).not.toHaveBeenCalled()
   })
 
@@ -399,7 +412,11 @@ describe('an agent permission request on Needs you', () => {
     ['a request from an older server, without a tool kind', { tool_kind: undefined }],
     // The card would show nothing to approve: the title is the reason, or part of it.
     ['a tool call without a title', { title: 'Permission requested' }],
-    // The card shows the title only; the diff is in the session's card.
+    // The card shows the title only; the diff, or a read's real path, is in the session's card.
+    ['a read', { tool_kind: 'read' }],
+    ['a search', { tool_kind: 'search' }],
+    ['a fetch', { tool_kind: 'fetch' }],
+    ['a title of spaces', { title: '   ' }],
     ['an edit', { tool_kind: 'edit' }],
     ['a delete', { tool_kind: 'delete' }],
     ['a move', { tool_kind: 'move' }],
@@ -424,6 +441,56 @@ describe('an agent permission request on Needs you', () => {
     // The condition's own button opens the session, as for any request the card does not answer.
     expect(cards.getByRole('button', { name: 'Answer' })).toBeDefined()
     expect(respond).not.toHaveBeenCalled()
+  })
+
+  it('stays locked after a failed always answer while the list cannot be read, and Read again unlocks it', async () => {
+    const { respond } = spies()
+    respond.mockRejectedValue(new Error('run.input.respond: no answer'))
+    const cards = await show(permission())
+    vi.mocked(api.attentionList).mockRejectedValue(new Error('attention.list: no answer'))
+    fireEvent.click(cards.getByRole('button', { name: 'Always allow in this session' }))
+    expect(await cards.findByText(/The answer may have gone through, and the list could not be read again\./)).toBeDefined()
+    expect(cards.getByRole('button', { name: 'Yes' })).toHaveProperty('disabled', true)
+    vi.mocked(api.attentionList).mockResolvedValue({ items: [permission()] })
+    fireEvent.click(cards.getByRole('button', { name: 'Read again' }))
+    await waitFor(() => expect(cards.getByRole('button', { name: 'Yes' })).toHaveProperty('disabled', false))
+  })
+
+  it('is not unlocked by a list read that started before the failed always answer', async () => {
+    const { respond } = spies()
+    respond.mockRejectedValue(new Error('run.input.respond: no answer'))
+    const cards = await show(permission())
+    const reads: (() => void)[] = []
+    vi.mocked(api.attentionList).mockImplementation(() => new Promise((resolve) => { reads.push(() => resolve({ items: [permission()] })) }))
+    void refreshAttention()
+    fireEvent.click(cards.getByRole('button', { name: 'Always allow in this session' }))
+    expect(await cards.findByRole('alert')).toBeDefined()
+    await act(async () => reads[0]!())
+    expect(cards.getByRole('button', { name: 'Yes' })).toHaveProperty('disabled', true)
+    await waitFor(() => expect(reads).toHaveLength(2))
+    await act(async () => reads[1]!())
+    await waitFor(() => expect(cards.getByRole('button', { name: 'Yes' })).toHaveProperty('disabled', false))
+  })
+
+  it("keeps a later request's refusal when an earlier one fails late", async () => {
+    const { respond } = spies()
+    let failFirst = () => {}
+    respond.mockImplementationOnce(() => new Promise((_, reject) => { failFirst = () => reject(new Error('refused: req_q')) }))
+    const cards = await show(permission())
+    fireEvent.click(cards.getByRole('button', { name: 'No' }))
+    act(() => useAttention.setState({ items: [permission({ id: 'req_r', title: 'go vet ./...' })] }))
+    respond.mockRejectedValueOnce(new Error('refused: req_r'))
+    fireEvent.click(await cards.findByRole('button', { name: 'No' }))
+    expect((await cards.findByRole('alert')).textContent).toBe('refused: req_r')
+    await act(async () => failFirst())
+    expect(cards.getByRole('alert').textContent).toBe('refused: req_r')
+  })
+
+  it('opens the session on the request the card shows', async () => {
+    spies()
+    const cards = await show(permission())
+    fireEvent.click(cards.getByRole('button', { name: 'Review in session' }))
+    expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_q', view: 'session', request: 'req_q' } })
   })
 
   it("keeps a refusal with its request: the session's next request on the card does not show it", async () => {

@@ -643,6 +643,35 @@ describe('the Enhanced session view', () => {
     expect(screen.queryByText(/of 2/)).toBeNull()
   })
 
+  it('starts on the request a Needs you card named, and says when it has ended', async () => {
+    const edit = { ...permission, id: 'req_e', title: 'Edit totals.go', tool_call_id: 'e1' }
+    useStore.getState().upsertRun(run({ mode: 'acp', acp: true }))
+    useStore.setState({ route: { name: 'run', params: { runId: 'run_1', view: 'session', request: permission.id } } })
+    const View = lookupRoute('run')!
+    render(<View params={{ runId: 'run_1', view: 'session' }} />)
+    acpSocket().open({ has_control: true, control_generation: 4, state: state({ turn_in_flight: true, pending: [edit, permission] }) }, [
+      item('turn_start', 1),
+      tool(1, 'e1', 'edit', 'Edit totals.go', 'pending', { tool_name: 'Edit' }),
+      tool(1, 'x1', 'execute', 'rm -rf build', 'pending', { tool_name: 'Bash' }),
+    ])
+    const card = await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })
+    expect(within(card).getByText('2 of 2')).toBeDefined()
+    expect(screen.queryByText('The request you opened from Needs you is no longer waiting.')).toBeNull()
+  })
+
+  it('says the request a Needs you card named is no longer waiting', async () => {
+    useStore.getState().upsertRun(run({ mode: 'acp', acp: true }))
+    useStore.setState({ route: { name: 'run', params: { runId: 'run_1', view: 'session', request: 'req_gone' } } })
+    const View = lookupRoute('run')!
+    render(<View params={{ runId: 'run_1', view: 'session' }} />)
+    acpSocket().open({ has_control: true, control_generation: 4, state: state({ turn_in_flight: true, pending: [permission] }) }, [
+      item('turn_start', 1),
+      tool(1, 'x1', 'execute', 'rm -rf build', 'pending', { tool_name: 'Bash' }),
+    ])
+    expect(await screen.findByText('The request you opened from Needs you is no longer waiting.')).toBeDefined()
+    expect(await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })).toBeDefined()
+  })
+
   it('previews an edit the session log keeps cut once its read returns it still cut', async () => {
     const edit = { ...permission, id: 'req_e', title: 'Edit totals.go', tool_call_id: 'e1' }
     const start = item('turn_start', 1)

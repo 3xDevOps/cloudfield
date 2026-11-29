@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type * as apiModule from '@/lib/api'
 import { api } from '@/lib/api'
@@ -113,26 +113,17 @@ describe('a session Always allow covers', () => {
     await waitFor(() => expect(useStore.getState().runs.run_1?.auto_allow?.from).toBe('session'))
   })
 
-  it("offers Turn on whatever the workspace's steer-others rule the page last read, and shows the server's refusal", async () => {
+  it("follows the workspace's steer-others rule for Turn on, as other steer controls do", () => {
     useStore.setState({
       info: { ...serverInfo, member: bob, features: ['auto-allow'] },
       workspaces: { [workspace.id]: { ...workspace, role: 'collaborator', steer_others: 'admins_only' } },
     })
-    vi.mocked(api.runAutoAllowSet).mockRejectedValue(new Error('run.auto_allow.set: workspace restricts steer of others\' sessions to their owner and admins'))
-    render(<AutoAllowStatus run={run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session', auto_allow_lost_by: vera.id })} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Turn Always allow on in this session' }))
-    expect((await screen.findByRole('alert')).textContent).toMatch(/workspace restricts steer/)
-  })
-
-  it('turns it on where the store last read a steer-others rule that no longer holds', async () => {
-    useStore.setState({
-      info: { ...serverInfo, member: bob, features: ['auto-allow'] },
-      workspaces: { [workspace.id]: { ...workspace, role: 'collaborator', steer_others: 'admins_only' } },
-    })
-    vi.mocked(api.runAutoAllowSet).mockResolvedValue(on({ set_by: bob.id }))
-    render(<AutoAllowStatus run={run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session', auto_allow_lost_by: vera.id })} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Turn Always allow on in this session' }))
-    expect(api.runAutoAllowSet).toHaveBeenCalledWith('run_1', 'on', 'off')
+    const lost = run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session', auto_allow_lost_by: vera.id })
+    const { rerender } = render(<AutoAllowStatus run={lost} />)
+    expect(screen.queryByRole('button', { name: 'Turn Always allow on in this session' })).toBeNull()
+    act(() => useStore.setState({ workspaces: { [workspace.id]: { ...workspace, role: 'collaborator' } } }))
+    rerender(<AutoAllowStatus run={lost} />)
+    expect(screen.getByRole('button', { name: 'Turn Always allow on in this session' })).toBeDefined()
   })
 
   it('says who controls the session instead of offering Turn on or Follow, and keeps Turn off', async () => {

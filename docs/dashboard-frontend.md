@@ -680,37 +680,47 @@ more**. Then comes its inline answer:
 - A permission with `allow_once` and `reject_once` options, each id held
   by that option alone, is answered on the card; one whose id another
   option shares shows only the condition's button, which opens the
-  session. Commands and reads are answered on the page, and edits are
-  reviewed where their preview is: an agent's request to use a tool
-  (`toolRequest` in `routes/run/auto-allow.ts`) of a kind in
-  `pageAnswerableKinds` (`execute`, `read`, `search` or `fetch`), whose
-  title the card shows, shows **Review in session**, which opens the
-  session's own card, then **No** and **Yes**. A request whose title the
-  card does not show (the server's "Permission requested" for a tool call
-  without one, or a title the reason already holds), an edit, delete,
-  move, think or other call, a plan approval or another change of mode,
-  and a request from a server that sends no `tool_kind` keep **Deny** and
-  **Review**, which opens the session where the change is shown and
-  approved. When `alwaysOffer` finds the session's record in the store a
-  running Enhanced one on a server with `auto-allow`, Cloudfield's
-  [Always allow](local-gateway.md#always-allow) choices follow No and Yes,
-  the same `AlwaysAllowChoices` group the session's card shows: **Always
-  allow in this session**, and for the member who launched and owns it
-  **Always allow in all my sessions**, each with its scope under it and one
-  line on what still asks. An always answer sends `run.input.respond` with
-  `always` and `client: "dashboard"`, then reads the run, and after "all my
-  sessions" the launch defaults. The toast then says what the session's
-  record says: on, or answered but still asking (an `off` on it or above it
-  keeps it asking); when an earlier answer won, that it was not turned on.
-  A failed one says the state is unknown, reads the run and the list, and
-  sends no further answer from the card until the list is read. An error
-  stays with the request it answered. A sudo request's title is the whole
-  command, so it shows **Deny** and **Approve** (the session's own
-  `DecisionButtons`). Every answer sends the request's id and that option,
-  so a tap that lands after the request changed decides nothing else, and
-  none is sent from a painted snapshot. The agent's own allow always is not
-  offered. A Standard session's permission has no options and opens the
-  terminal instead.
+  session. Commands are answered on the page, everything else is reviewed
+  where its preview is: an agent's request to run a command (`toolRequest`
+  in `routes/run/auto-allow.ts`, of a kind in `pageAnswerableKinds`, which
+  is `execute` alone) whose title the card shows shows **Review in
+  session**, then **No** and **Yes**. A read, search or fetch can name its
+  real path only in the tool call's locations, so it is reviewed too, as
+  is an edit, delete, move, think or other call, a request whose title the
+  card does not show (empty, only spaces, the server's "Permission
+  requested", or a title the reason already holds), a plan approval or
+  another change of mode, and a request from a server that sends no
+  `tool_kind`: they keep **Deny** and **Review**. Both Review buttons open
+  the session's view with the request's id in the route's `request`
+  param, and its dock starts on that request, or says "The request you
+  opened from Needs you is no longer waiting." When `alwaysOffer` finds the
+  session's record in the store a running Enhanced one on a server with
+  `auto-allow`, Cloudfield's [Always allow](local-gateway.md#always-allow)
+  choices follow No and Yes, the same `AlwaysAllowChoices` group the
+  session's card shows (`stacked` here, so each choice keeps its own line
+  at every width): **Always allow in this session**, and for the member who
+  launched and owns it **Always allow in all my sessions**, each with its
+  scope under it and one line on what still asks. An always answer sends
+  `run.input.respond` with `always` and `client: "dashboard"`, then reads
+  the run, and after "all my sessions" the launch defaults. The toast says
+  only what those reads verified: Always allow on in this session when the
+  fresh record shows it; for "all my sessions", that the member's setting
+  is on for the sessions they launch when the fresh launch defaults say
+  `allow`; that this session still asks when its record does not show it;
+  otherwise where to check (the session's Details, or Settings > Launch).
+  When an earlier answer won, it says Always allow was not turned on. A
+  failed always answer says the state is unknown, reads the run, and locks
+  the card until an `attention.list` read that started after the answer
+  succeeds (`freshAttention`); a read already in flight does not count.
+  While that read fails the card says so and offers **Read again**. Each
+  request's refusal lives with that request (`InlineAnswer`, keyed by it),
+  so a late failure never shows on, or clears, the next request. A sudo
+  request's title is the whole command, so it shows **Deny** and
+  **Approve** (the session's own `DecisionButtons`). Every answer sends the
+  request's id and that option, so a tap that lands after the request
+  changed decides nothing else, and none is sent from a painted snapshot.
+  The agent's own allow always is not offered. A Standard session's
+  permission has no options and opens the terminal instead.
 - An Enhanced session's question shows its form and its options, answered the
   same way. A link question opens the session.
 - A turn that ended asking (`needs input`, the condition's **Reply**) shows
@@ -1691,7 +1701,8 @@ Removal also repairs the selection and open route before any refresh awaits.
   running Enhanced session using that workspace, as its own or an extra
   repository, again: a `workspace.access` grant, revocation or new owner,
   and the workspace note "workspace settings: steer_others set to …", the
-  only event a steer-others change publishes. A change of a member's role
+  only event a steer-others change publishes; that note also reads the
+  workspaces again, so `steer_others` is fresh. A change of a member's role
   and a member's removal publish no event of their own to other members,
   but the server ends each choice such a change takes away and writes the
   note "Always allow was turned off: *name* may no longer steer this
@@ -6191,10 +6202,10 @@ and applies again once there is room. Sections (`details.tsx`):
   member could no longer steer the session (`auto_allow_lost_by`), "Always
   allow was turned off: *name* could no longer steer this session." stands
   in for "Asks you", with **Turn on** (`run.auto_allow.set` `on`) on a
-  running Enhanced session for a viewer who owns it, or may steer it while
-  it is not protected (the workspace's steer-others rule is left to the
-  server, whose refusal shows under it, since no event refreshes that
-  field), and no follow control,
+  running Enhanced session for a viewer who may steer it by the same check
+  as other steer controls (owner, protection and the workspace's
+  steer-others rule, which the steer-others note reads again), and no
+  follow control,
   since the server refuses `inherit` there; no header badge shows.
   Otherwise "Asks you". When the session's own
   `off` (`auto_allow_off: "session"`) is all that keeps it asking, its owner

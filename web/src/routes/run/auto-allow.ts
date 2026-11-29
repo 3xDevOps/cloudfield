@@ -27,7 +27,7 @@ interface AlwaysRequest {
 /** The ACP tool kinds the server answers for; it refuses `always` for `switch_mode`, an empty kind or one ACP does not name. */
 const answerableKinds = new Set(['read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'other'])
 
-export const pageAnswerableKinds = new Set(['execute', 'read', 'search', 'fetch'])
+export const pageAnswerableKinds = new Set(['execute'])
 
 /** Only a running Enhanced session that is not Background can be turned on; the server refuses anything else with -32002. */
 export function autoAllowLive(run: Pick<Run, 'acp' | 'mode' | 'status'>): boolean {

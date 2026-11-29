@@ -1630,6 +1630,8 @@ describe('applyEvent', () => {
     await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, run_id: '', type: 'workspace.timeline', payload: { kind: 'note', message: 'workspace settings: steer_others set to default' } }), client)
     expect(vi.mocked(client.runGet).mock.calls.map(([id]) => id).sort()).toEqual(['run_extra', 'run_here'])
     expect(store.getState().runs.run_here.auto_allow).toEqual(auto)
+    // The workspace is read again too: its steer_others decides who may steer.
+    expect(client.workspaceListFull).toHaveBeenCalled()
     expect(store.getState().runs.run_done.auto_allow).toBeUndefined()
 
     vi.mocked(client.runGet).mockClear()
