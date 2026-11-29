@@ -465,7 +465,7 @@ func (s *Server) lostChoice(ctx context.Context, run domain.RunID) (domain.Membe
 func (s *Server) endLostAutoAllow(ctx context.Context, method string) error {
 	if err := scheduler.EndLostAutoAllow(ctx, s.cfg.Store, s.cfg.Bus); err != nil {
 		slog.Error("sshd: ending Always allow choices whose member may no longer steer the session", "after", method, "error", err)
-		return errors.New("ending the Always allow choices it took away failed on some sessions, which the server log names; each ends at its next request or read")
+		return errors.New("ending the Always allow choices it took away failed on some sessions, which the server log names; a running one ends at its next request or read, a closed one only at a later sweep while the right is still lost")
 	}
 	return nil
 }

@@ -732,6 +732,7 @@ func TestASweepErrorNamesNothingTheCallerMayNotSee(t *testing.T) {
 	_, perr := callJSON(t, e.testEnv, cy.ID, protocol.MethodWorkspaceSettings, protocol.WorkspaceSettingsParams{
 		WorkspaceID: string(cyws.ID), SteerOthers: domain.SteerOthersAdminsOnly})
 	if perr == nil || !strings.Contains(perr.Message, "steer_others is changed, but") || !strings.Contains(perr.Message, "server log") ||
+		!strings.Contains(perr.Message, "a closed one only at a later sweep while the right is still lost") ||
 		strings.Contains(perr.Message, string(run)) || strings.Contains(perr.Message, "page 7") {
 		t.Fatalf("workspace.settings with the sweep failing on a session Cy may not see = %v", perr)
 	}

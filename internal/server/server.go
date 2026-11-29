@@ -636,10 +636,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		return nil, err
 	}
 	// A right to steer lost while the server was down ends the choices it
-	// covered. A session this fails on keeps the server up: each request
-	// and each read of it judges its choice again first.
+	// covered. A session this fails on keeps the server up.
 	if sweepErr := scheduler.EndLostAutoAllow(ctx, s.db, s.bus); sweepErr != nil {
-		slog.Warn("server: at start, ending Always allow choices whose member may no longer steer the session failed; requests and reads check them again", "error", sweepErr)
+		slog.Warn("server: at start, ending Always allow choices whose member may no longer steer the session failed; a running session ends at its next request or read, a closed one only at a later sweep while the right is still lost", "error", sweepErr)
 	}
 	// A login left behind is retried at the next start; it never keeps the
 	// server down.
