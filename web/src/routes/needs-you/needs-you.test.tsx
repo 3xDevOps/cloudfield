@@ -5,7 +5,8 @@ import type { AttentionItem, RoomPostResult } from '@/lib/types'
 import { useAttention } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
 import { hydrate } from '@/store/sync'
-import { fakeApi, roomMessage, run, serverInfo, workspace } from '@/test/fixtures'
+import { toast } from 'sonner'
+import { alice, bob, fakeApi, roomMessage, run, serverInfo, workspace } from '@/test/fixtures'
 import { atViewport } from '@/test/viewport'
 
 Element.prototype.scrollIntoView = vi.fn()
@@ -213,5 +214,166 @@ describe('a retiring edge address', () => {
     await screen.findByText('Nothing needs you')
     expect(document.querySelector('[data-edge-notice]')).toBeNull()
     expect(screen.queryByText(/cloudfield-server/)).toBeNull()
+  })
+})
+
+describe('an agent permission request on Needs you', () => {
+  const options = [
+    { id: 'allow', label: 'Yes', kind: 'allow_once' },
+    { id: 'always', label: "Yes, and don't ask again", kind: 'allow_always' },
+    { id: 'deny', label: 'No', kind: 'reject_once' },
+  ]
+  const permission = (request: Partial<NonNullable<AttentionItem['request']>> = {}): AttentionItem => ({
+    ...base, kind: 'permission', run_id: 'run_q', title: 'Claude Code wants to run a command', reason: 'Permission requested',
+    request: { id: 'req_q', kind: 'permission', title: 'go test ./...', tool_kind: 'execute', options, ...request },
+  })
+  const enhanced = { id: 'run_q', task: 'run the tests', mode: 'acp', acp: true, launched_by: alice.id }
+
+  /** A request on a running Enhanced session of the viewer's, on a server with `auto-allow` unless `features` says otherwise. */
+  async function show(item: AttentionItem, { features = ['auto-allow'], loaded = true } = {}) {
+    const cards = await showNeedsYou([item])
+    useStore.setState({ info: { ...useStore.getState().info!, features } })
+    if (loaded) useStore.getState().upsertRun(run(enhanced))
+    return cards
+  }
+
+  function spies(result: { status: 'answered' | 'already_answered' } = { status: 'answered' }) {
+    const respond = vi.spyOn(api, 'runInputRespond').mockResolvedValue(result)
+    const get = vi.spyOn(api, 'runGet').mockResolvedValue(run({ ...enhanced, auto_allow: { from: 'session', set_by: alice.id, set_at: '2026-11-29T10:00:00Z', source: 'card', client: 'dashboard' } }))
+    const defaults = vi.spyOn(api, 'launchDefaultsGet').mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'ask', sessions: 3 } })
+    const info = vi.spyOn(toast, 'info').mockImplementation(() => 'x')
+    const success = vi.spyOn(toast, 'success').mockImplementation(() => 'x')
+    const error = vi.spyOn(toast, 'error').mockImplementation(() => 'x')
+    onTestFinished(() => [respond, get, defaults, info, success, error].forEach((spy) => spy.mockRestore()))
+    return { respond, get, defaults, info, success, error }
+  }
+
+  it('shows the command, Review, No, Yes and both always choices, each with its scope', async () => {
+    spies()
+    const cards = await show(permission())
+    expect(cards.getByText('go test ./...')).toBeDefined()
+    expect(cards.getByRole('button', { name: 'Review in session' })).toBeDefined()
+    expect(cards.getByRole('button', { name: 'No' })).toBeDefined()
+    expect(cards.getByRole('button', { name: 'Yes' })).toBeDefined()
+    const group = cards.getByRole('group', { name: 'Always allow' })
+    expect(within(group).getByRole('button', { name: 'Always allow in this session' })).toBeDefined()
+    expect(within(group).getByRole('button', { name: 'Always allow in all my sessions' })).toBeDefined()
+    expect(within(group).getByText(/every later tool request in this session and its subsessions/)).toBeDefined()
+    expect(await within(group).findByText(/your 3 running Enhanced sessions/)).toBeDefined()
+    expect(cards.getByText('Sudo requests, plan approvals, questions and link requests still ask you.')).toBeDefined()
+    expect(cards.queryByRole('button', { name: 'Deny' })).toBeNull()
+  })
+
+  it('offers this session only to a viewer who did not launch it', async () => {
+    spies()
+    const cards = await show(permission())
+    useStore.getState().upsertRun(run({ ...enhanced, launched_by: bob.id }))
+    expect(await cards.findByRole('button', { name: 'Always allow in this session' })).toBeDefined()
+    expect(cards.queryByRole('button', { name: 'Always allow in all my sessions' })).toBeNull()
+  })
+
+  it.each([
+    ['a server without auto-allow', { features: [] as string[] }],
+    ['a session this page has not loaded', { loaded: false }],
+  ])('answers No and Yes without the always choices on %s', async (_, over) => {
+    const { respond } = spies()
+    const cards = await show(permission(), over)
+    expect(cards.queryByRole('group', { name: 'Always allow' })).toBeNull()
+    fireEvent.click(cards.getByRole('button', { name: 'Yes' }))
+    await waitFor(() => expect(respond).toHaveBeenCalledWith('run_q', 'req_q', 'allow', undefined, undefined))
+  })
+
+  it('answers No with the reject_once option by id', async () => {
+    const { respond, get } = spies()
+    const cards = await show(permission())
+    fireEvent.click(cards.getByRole('button', { name: 'No' }))
+    await waitFor(() => expect(respond).toHaveBeenCalledWith('run_q', 'req_q', 'deny', undefined, undefined))
+    expect(await cards.findByText('Answered')).toBeDefined()
+    expect(get).not.toHaveBeenCalled()
+  })
+
+  it('turns Always allow on in this session, then reads the session', async () => {
+    const { respond, get, defaults, success } = spies()
+    const cards = await show(permission())
+    await waitFor(() => expect(defaults).toHaveBeenCalled())
+    defaults.mockClear()
+    fireEvent.click(cards.getByRole('button', { name: 'Always allow in this session' }))
+    await waitFor(() => expect(respond).toHaveBeenCalledWith('run_q', 'req_q', 'allow', undefined, 'session'))
+    await waitFor(() => expect(useStore.getState().runs.run_q?.auto_allow?.from).toBe('session'))
+    expect(get).toHaveBeenCalledWith('run_q')
+    expect(defaults).not.toHaveBeenCalled()
+    expect(success).toHaveBeenCalledWith('Answered. Always allow is on in this session.')
+  })
+
+  it('turns it on in all my sessions, then reads the session and the launch defaults', async () => {
+    const { respond, get, defaults } = spies()
+    const cards = await show(permission())
+    await waitFor(() => expect(defaults).toHaveBeenCalled())
+    defaults.mockClear()
+    fireEvent.click(cards.getByRole('button', { name: 'Always allow in all my sessions' }))
+    await waitFor(() => expect(respond).toHaveBeenCalledWith('run_q', 'req_q', 'allow', undefined, 'member'))
+    await waitFor(() => expect(defaults).toHaveBeenCalled())
+    expect(get).toHaveBeenCalledWith('run_q')
+  })
+
+  it('does not say Always allow is on when an earlier answer won', async () => {
+    const { info, success } = spies({ status: 'already_answered' })
+    const cards = await show(permission())
+    fireEvent.click(cards.getByRole('button', { name: 'Always allow in this session' }))
+    await waitFor(() => expect(info).toHaveBeenCalledWith('Already answered: an earlier answer won, so Always allow was not turned on'))
+    expect(success).not.toHaveBeenCalled()
+  })
+
+  it('says the state is unknown when the always answer fails, and reads it', async () => {
+    const { respond, get, error } = spies()
+    respond.mockRejectedValue(new Error('run.input.respond: session run_q is not running'))
+    const cards = await show(permission())
+    fireEvent.click(cards.getByRole('button', { name: 'Always allow in this session' }))
+    expect((await cards.findByRole('alert')).textContent).toBe('run.input.respond: session run_q is not running')
+    expect(error).toHaveBeenCalledWith("Always allow may not be on, check the session's Details: run.input.respond: session run_q is not running")
+    await waitFor(() => expect(get).toHaveBeenCalledWith('run_q'))
+    // The answer is not taken as given: the card still offers its choices.
+    expect(cards.queryByText('Answered')).toBeNull()
+  })
+
+  it('sends nothing from a painted snapshot', async () => {
+    const { respond } = spies()
+    const cards = await show(permission())
+    act(() => useStore.setState({ staleSince: Date.now() }))
+    for (const name of ['No', 'Yes', 'Always allow in this session', 'Always allow in all my sessions']) {
+      const button = cards.getByRole('button', { name })
+      expect(button).toHaveProperty('disabled', true)
+      fireEvent.click(button)
+    }
+    expect(respond).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['a plan approval', { tool_kind: 'switch_mode' }],
+    ['a request from an older server, without a tool kind', { tool_kind: undefined }],
+  ])('keeps Deny and Review on %s', async (_, request) => {
+    spies()
+    const cards = await show(permission(request))
+    expect(cards.getByRole('button', { name: 'Deny' })).toBeDefined()
+    expect(cards.getByRole('button', { name: 'Review' })).toBeDefined()
+    expect(cards.queryByRole('button', { name: 'Yes' })).toBeNull()
+    expect(cards.queryByRole('group', { name: 'Always allow' })).toBeNull()
+  })
+
+  it('keeps Approve and Deny on a sudo request', async () => {
+    spies()
+    const cards = await show(permission({ id: 'sudo-1', options: [{ id: 'allow-once', label: 'Allow', kind: 'allow_once' }, { id: 'deny', label: 'Deny', kind: 'reject_once' }] }))
+    expect(cards.getByRole('button', { name: 'Approve' })).toBeDefined()
+    expect(cards.getByRole('button', { name: 'Deny' })).toBeDefined()
+    expect(cards.queryByRole('group', { name: 'Always allow' })).toBeNull()
+  })
+
+  it('says the request is theirs while another member holds control', async () => {
+    spies()
+    const cards = await show(permission())
+    useStore.getState().upsertRun(run({ ...enhanced, controller_member_id: bob.id }))
+    expect(await cards.findByText(/controls this session, so the request is theirs to answer/)).toBeDefined()
+    expect(cards.queryByRole('button', { name: 'Yes' })).toBeNull()
+    expect(cards.queryByRole('group', { name: 'Always allow' })).toBeNull()
   })
 })
