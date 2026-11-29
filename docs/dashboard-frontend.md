@@ -1361,7 +1361,8 @@ What gives way first:
 - **The session header** is one row sized from its own width: under 800px the
   view switch is icons, under 560px the reason and what follows it leave.
   Above that the mode, the permission badge, the **Always allow on** badge
-  (while `auto_allow` is set; its title says who turned it on and when),
+  (while `auto_allow` is set; its title says who turned it on and when; a
+  phone's subtitle puts "· Always allow on" after the state instead),
   the fallback account and
   "Launched via" drop whole, last first, and the reason truncates last, never
   below 96px. A tile's strip never scrolls: tabs that do not fit fold into a
@@ -4465,7 +4466,8 @@ option and `always: "session"`; **Always allow in all my sessions**, shown
 only when the viewer is both the session's `member_id` and its
 `launched_by`, answers with `always: "member"` under a line that counts the
 running sessions it covers from `launch.defaults.get`'s
-`permission_prompts.sessions`. Both pass `client: "dashboard"`, have no digit
+`permission_prompts.sessions` and names what still asks. The group sits
+under the answers, so the most common answer stays first. Both pass `client: "dashboard"`, have no digit
 and no confirm dialog, read **Sending…** while sent, and show the server's
 refusal under the footer. After either the dashboard reads the run again,
 and after "all my sessions" the launch defaults. In the option-button layout,

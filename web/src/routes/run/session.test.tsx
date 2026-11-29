@@ -561,7 +561,7 @@ describe('the Enhanced session view', () => {
         ['Always allow in this session', null],
         ['Always allow in all my sessions', null],
       ])
-      expect(await within(card).findByText('Answers this and every later request in your 4 running sessions, and in sessions you launch from now on. Turn it off in Settings.')).toBeDefined()
+      expect(await within(card).findByText('Answers this and every later tool request in your 4 running sessions, and in sessions you launch from now on. Sudo requests, plan approvals, questions and link requests still ask. Turn it off in Settings.')).toBeDefined()
       act(() => card.focus())
       await userEvent.keyboard('1')
       await waitFor(() => expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'allow', expect.anything(), undefined, undefined))
