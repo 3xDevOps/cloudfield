@@ -238,9 +238,14 @@ jobs:
       - uses: ./.github/actions/bun-cache
         with:
           mode: restore
-      # internal/vmimage's store tests make qcow2 disks.
+      # internal/vmimage's store tests make qcow2 disks. apt-get update fails
+      # on any one bad source, such as a 403 from packages.microsoft.com, so
+      # only the install decides.
       - name: Install qemu-img
-        run: command -v qemu-img || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends qemu-utils; }
+        run: |
+          command -v qemu-img && exit 0
+          sudo apt-get update -q || echo "::warning::apt-get update failed; installing with the package lists it has"
+          sudo apt-get install -y -q --no-install-recommends qemu-utils
       # With the race detector on a pull request too: a race that first
       # shows in the merge queue fails every entry queued behind it.
       - name: Unit tests
