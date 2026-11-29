@@ -58,9 +58,13 @@ var attentionLabels = map[string]string{
 	protocol.AttentionKindFailed:        "The agent reported failure",
 }
 
-// stalledLabel replaces the kind's label on a stalled session's row: the
-// agent asked nothing.
-const stalledLabel = "Stalled: unread mail started no turn"
+// stalledLabels replace the kind's label on a stalled session's row: the
+// agent asked nothing. A rule this build does not know is not given another
+// rule's words: its own are the item's reason, which is server text built
+// from what agents and GitHub said, so it stays under untrusted.
+var stalledLabels = map[string]string{string(domain.StallOwedWake): "Stalled: unread mail started no turn"}
+
+const stalledLabel = "Stalled: untrusted.reason says by which rule"
 
 func attentionLabel(kind string) string {
 	return cmp.Or(attentionLabels[kind], kind)
@@ -71,7 +75,7 @@ func attentionRowOf(it protocol.AttentionItem, l links) attentionRow {
 	row := attentionRow{Kind: it.Kind, Reason: attentionLabel(it.Kind), RunID: it.RunID, WorkspaceID: it.WorkspaceID,
 		Harness: it.Harness, Since: it.Since, Stalled: it.Stalled, URL: l.run(it.RunID), Untrusted: text}
 	if it.Stalled != "" {
-		row.Reason = stalledLabel
+		row.Reason = cmp.Or(stalledLabels[it.Stalled], stalledLabel)
 	}
 	switch {
 	case it.Request != nil:

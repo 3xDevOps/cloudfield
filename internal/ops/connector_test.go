@@ -563,6 +563,14 @@ func TestConnectorReadTools(t *testing.T) {
 		!strings.Contains(late["untrusted"].(map[string]any)["reason"].(string), "mail from another session") {
 		t.Fatalf("a stalled session's row = %v, want its rule, since when, and the tool that prompts it", late)
 	}
+	// A rule this build does not know is not given another rule's words.
+	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{{
+		Kind: protocol.AttentionKindNeedsInput, RunID: "run-later", Stalled: "some-later-rule", Reason: "Stalled: something this build has no words for"}}})
+	_, out = run(t, cs, "aether_needs_attention", nil)
+	if later := out["items"].([]any)[0].(map[string]any); later["stalled"] != "some-later-rule" || strings.Contains(later["reason"].(string), "mail") ||
+		!strings.Contains(later["untrusted"].(map[string]any)["reason"].(string), "no words for") {
+		t.Fatalf("a row stalled by a later rule = %v, want no other rule's words and the reason under untrusted", later)
+	}
 
 	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: many[:2]})
 	if text, _ = run(t, cs, "aether_needs_attention", nil); text != "Nothing needs you. 2 finished sessions await review last; they are not blocking." {
