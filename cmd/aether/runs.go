@@ -259,6 +259,9 @@ func printRunView(w io.Writer, v runView, items []protocol.AttentionItem, contro
 	}
 	if v.WakeError != "" {
 		_, _ = fmt.Fprintf(tw, "wake failed\t%s\n", printable(v.WakeError))
+		if v.WakeErrorSince != nil {
+			_, _ = fmt.Fprintf(tw, "wakes failing\tsince %s\n", *v.WakeErrorSince)
+		}
 	}
 	_, _ = fmt.Fprintf(tw, "workspace\t%s (%s)\n", v.Workspace, v.WorkspaceID)
 	_, _ = fmt.Fprintf(tw, "branch\t%s\n", v.Branch)

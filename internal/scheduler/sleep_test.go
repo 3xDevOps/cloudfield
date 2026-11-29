@@ -222,6 +222,7 @@ func TestFailedWakeReturnsItsErrorAndKeepsTheRunAsleep(t *testing.T) {
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	e.sleepRun(t, run.ID)
 	e.rt.startErr = errors.New("no space left on device")
+	attempted := time.Now()
 	_, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil)
 	if err == nil || !strings.Contains(err.Error(), "no space left on device") || !errors.Is(err, domain.ErrPromptNotSent) {
 		t.Fatalf("Inject = %v, want the start's error and the prompt not sent", err)
@@ -231,8 +232,8 @@ func TestFailedWakeReturnsItsErrorAndKeepsTheRunAsleep(t *testing.T) {
 		t.Fatalf("sleep state after a failed wake = %+v", state)
 	}
 	first := state.WakeErrorSince
-	if first == nil {
-		t.Fatal("a failed wake does not say since when wakes fail")
+	if first == nil || first.Before(attempted) {
+		t.Fatalf("wakes fail since %v, want the time of the first failed wake, after %v", first, attempted)
 	}
 	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil); err == nil {
 		t.Fatal("the second wake did not fail")
