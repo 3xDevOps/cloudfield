@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "node dev-server.mjs",
     "build": "next build && bun head-script.ts",
-    "test": "vitest run",
+    "test": "NODE_COMPILE_CACHE=node_modules/.cache/node-compile vitest run",
     "typecheck": "tsc --noEmit",
     "test:e2e": "playwright test"
   },
