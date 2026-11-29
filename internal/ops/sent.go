@@ -24,15 +24,14 @@ const writeUnknown = "unknown"
 const writeFailed = "failed"
 
 // neverReached reports whether a not_sent message's failure is one the
-// server records before anything is written to the agent. The others, such
-// as a session that ended during the write, do not prove the agent never
-// had the message.
+// server records for a message it did not hand to the agent. The others
+// are recorded after the handover and do not prove the agent never had it.
 func neverReached(f *protocol.RoomMessageFailure) bool {
 	if f == nil {
 		return false
 	}
 	switch f.Code {
-	case "session_protected", "unsupported_image", "steer_denied", "access_revoked", "control_changed", "prompt_not_sent":
+	case "session_unavailable", "session_protected", "unsupported_image", "steer_denied", "access_revoked", "control_changed", "prompt_not_sent":
 		return true
 	}
 	return false
@@ -42,9 +41,6 @@ func neverReached(f *protocol.RoomMessageFailure) bool {
 func writeOf(m protocol.RoomMessage) string {
 	switch m.State {
 	case protocol.RoomMessageUncertain:
-		if m.AgentDelivery == "delivered" {
-			return writeDone
-		}
 		return writeUnknown
 	case protocol.RoomMessageQueued:
 		return writePending
@@ -92,8 +88,8 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 	out := map[string]any{"run_id": r.ID, "idempotency_key": key, "member_id": info.Member.ID, "url": links(info.DashboardURL).run(r.ID)}
 	if len(res.Messages) == 0 {
 		out["message"] = map[string]any{"state": noMessage}
-		return fmt.Sprintf("No message with that idempotency_key is stored for session %s under your member ID %s: none was sent under it, unless a call with it is still running. "+
-			"Only a call made as that member, to this session, with this key is the same message: repeating that call delivers it once. A message sent as another member is not found here.", r.ID, info.Member.ID), out, nil
+		return fmt.Sprintf("No message with that idempotency_key is stored for session %s under your member ID %s. If the call that sent it was made as that member, it was not sent, unless it is still running, "+
+			"and repeating that call delivers it at most once. A message sent as another member, such as one since merged into yours, is not found here: this answer says nothing of it, so do not send it again on the strength of this.", r.ID, info.Member.ID), out, nil
 	}
 	m := res.Messages[0]
 	if len(res.Messages) != 1 || m.ActorID != info.Member.ID || m.IdempotencyKey != key {
@@ -113,7 +109,7 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 	}
 	// A message the server later stored as not sent keeps the time it was
 	// handed over.
-	if m.DeliveredAt != nil && (m.State == protocol.RoomMessageSent || took) {
+	if m.DeliveredAt != nil && m.State == protocol.RoomMessageSent {
 		row["delivered_at"] = *m.DeliveredAt
 	}
 	if m.AgentDelivery != "" && (m.State == protocol.RoomMessageSent || took) {
@@ -145,7 +141,7 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 			"Sending it again, which takes a new idempotency_key, could deliver it twice: tell the user, and send it again only on their word."
 	case protocol.RoomMessageUncertain:
 		if took {
-			summary += " The stored record also says the agent took it (agent_delivery delivered): do not send it again."
+			summary += " The server did not confirm the write, but the stored record says the agent took it (agent_delivery delivered): do not send it again."
 			break
 		}
 		summary += " The server could not confirm that the agent received it, or is delivering it right now: read this again shortly. If it stays uncertain, this record cannot say whether it was delivered. The session's history may: a notice that a steered message was stopped, or the agent acting on it; a prompt with its text alone does not, since the server records a prompt before the agent accepts it. Sending it again could deliver it twice: tell the user, and send it again only on their word."

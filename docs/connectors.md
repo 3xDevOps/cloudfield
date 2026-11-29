@@ -540,20 +540,23 @@ A launch, message or answer takes an optional `idempotency_key`; a
 retry with the same key returns the first result. A write's result has
 `write: "done"`, or `"pending"` while a launch is starting or a message waits
 for approval, and the key it used. For a message, `state` says whether it reached the agent and `write`
-follows that stored state, the same from `aether_message_session` and
-from the read below: `done` for `sent`, `pending` for `queued`, `failed` for
-`denied`, `cancelled` and a `not_sent` whose reason the server records before
-anything is written to the agent (`session_protected`, `unsupported_image`,
-`steer_denied`, `access_revoked`, `control_changed`, `prompt_not_sent`), and
-`unknown` where the record cannot say whether the agent has the message: an
-`uncertain` one, unless it has `agent_delivery: "delivered"`, which is `done`,
-and a `not_sent` with any other reason, such as a session that ended while
-the message was being handed over.
+follows that stored state: `done` for `sent`, `pending` for `queued`,
+`failed` for `denied`, `cancelled` and a `not_sent` whose reason the server
+records for a message it did not hand to the agent (`session_unavailable`,
+`session_protected`, `unsupported_image`, `steer_denied`, `access_revoked`,
+`control_changed`, `prompt_not_sent`), and `unknown` where the record cannot
+say whether the agent has the message: an `uncertain` one, and a `not_sent`
+with a reason recorded after the handover (`agent_refused`,
+`agent_disconnected`). `aether_message_session` and the read below map a
+stored state the same way; a `not_sent` message fails the send, which then
+has no `write`.
 
 Pass your own `idempotency_key` with a message you may need to find again. A
-message sent without one gets a key from the tool, returned in the result; a
-call whose answer never reaches you leaves you without it, and the same text
-sent again more than 60 seconds later is a new message.
+message sent without one gets a key from the tool, returned in the result and
+named in a refusal the server stored. The tool keeps that key in the server
+process's memory, for 60 seconds after the call ends: a call whose answer
+never reaches you leaves you without the key, and the same text sent again
+after those 60 seconds, or after the server restarted, is a new message.
 
 `aether_get_session` with `run_id` and `idempotency_key` answers what became
 of the message you sent that session under that key, and nothing else of the
@@ -562,14 +565,16 @@ the reason under `untrusted.failure`, `denied` when the member in control
 declined it, `cancelled`, or `uncertain`; or it is `none` when no message
 with that key is stored under your member ID, which the answer names as
 `member_id`. Only a call made as that member, to that session, with that key
-is the same message, and repeating that call delivers it once; a message you
-sent as another member, such as one since merged into yours, is not found. A
+is the same message, and repeating that call delivers it at most once; a
+message you sent as another member, such as one since merged into yours, is
+not found, and `none` says nothing of it. A
 `sent` message with `agent_delivery: "queued"` is handed over and queued for
 the agent; the server has not recorded the agent taking it. `deliver_after`
-is given for a `queued` message, and `delivered_at` and `agent_delivery` for
-a `sent` one or an `uncertain` one the agent took. The record of an
-`uncertain` message cannot say whether it was delivered, unless it has
-`agent_delivery: "delivered"`, and a prompt with its text in the session's
+is given for a `queued` message, `delivered_at` for a `sent` one, and
+`agent_delivery` for a `sent` one or an `uncertain` one the agent took. The
+record of an `uncertain` message cannot say whether it was delivered, unless
+it has `agent_delivery: "delivered"`, whose answer says not to send it again
+while its `write` stays `unknown`, and a prompt with its text in the session's
 history does not either, since the server records a prompt before the agent
 accepts it: the answer says so, and that sending it again could deliver it
 twice. The same holds for a `not_sent` message whose `write` is `unknown`. A
@@ -584,11 +589,11 @@ did not take, with the failure code and the way forward, for
 example `message to session run-… was not sent (session_protected; …);
 unprotect it with aether_session_lifecycle`, and the real error under
 `untrusted.failure`, since an agent's refusal is the agent's text. For a
-reason recorded before anything was written to the agent it says to send it
-again, with a new `idempotency_key` if you passed one. For any other reason
-it says that the agent may have received it and to send it again only on
-your word, names the key of a message sent without one, and returns the same
-refusal to that text sent again within 60 seconds. A failure that leaves it unknown whether the
+message the server did not hand to the agent it says to send it again, with
+a new `idempotency_key` if you passed one. For a reason recorded after the
+handover it says that whether the message reached the agent is unknown and
+to send it again only on your word, and it returns the same refusal to that
+text sent again without a key within 60 seconds. A failure that leaves it unknown whether the
 write happened, such as a timeout, ends with the key to retry with. A
 teammate answer retried with its key after the question stopped
 waiting returns the saved answer; an `answer_id` that is not a teammate

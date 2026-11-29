@@ -24,7 +24,7 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 		"denied":    {State: protocol.RoomMessageDenied, DeliverAfter: &due},
 		"cancelled": {State: protocol.RoomMessageCancelled},
 		"dropped":   {State: protocol.RoomMessageNotSent, DeliveredAt: &due, AgentDelivery: "queued", Failure: &protocol.RoomMessageFailure{Code: "agent_disconnected", Message: injection}},
-		"taken":     {State: protocol.RoomMessageUncertain, DeliveredAt: &due, AgentDelivery: "delivered"},
+		"taken":     {State: protocol.RoomMessageUncertain, AgentDelivery: "delivered"},
 		"a-reply":   {State: protocol.RoomMessageSent, Kind: protocol.RoomMessageReply},
 		"a-notice":  {State: protocol.RoomMessageSent, Via: "agent mail"},
 		"held":      {State: protocol.RoomMessageSent, AgentDelivery: "queued"},
@@ -85,7 +85,7 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 	if text, _, m := status("cancelled"); m["state"] != "cancelled" || m["write"] != writeFailed || !strings.Contains(text, "cancelled before it was delivered") {
 		t.Fatalf("a cancelled message = %q %v", text, m)
 	}
-	if text, _, m := status("taken"); m["state"] != "uncertain" || m["write"] != writeDone || m["agent_delivery"] != "delivered" || m["delivered_at"] != due || !strings.Contains(text, "do not send it again") {
+	if text, _, m := status("taken"); m["state"] != "uncertain" || m["write"] != writeUnknown || m["agent_delivery"] != "delivered" || !strings.Contains(text, "do not send it again") {
 		t.Fatalf("an uncertain message the agent is recorded to have taken = %q %v", text, m)
 	}
 	if text, _, m := status("held"); m["state"] != "sent" || m["agent_delivery"] != "queued" || !strings.Contains(text, "has not recorded the agent taking it") {
@@ -97,7 +97,7 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 	if text, _, m := status("a-notice"); m["state"] != keyTaken || m["kind"] != "notice" || !strings.Contains(text, "a notice the server wrote") {
 		t.Fatalf("the key of a server notice = %q %v", text, m)
 	}
-	if text, _, m := status("never-used"); m["state"] != noMessage || !strings.Contains(text, "under your member ID mem-me") || !strings.Contains(text, "A message sent as another member is not found here") {
+	if text, _, m := status("never-used"); m["state"] != noMessage || !strings.Contains(text, "under your member ID mem-me") || !strings.Contains(text, "do not send it again on the strength of this") {
 		t.Fatalf("a key with no message = %q %v", text, m)
 	}
 
@@ -139,7 +139,8 @@ func TestNotSentMessageTheAgentMayHaveIsNotOfferedAgain(t *testing.T) {
 		Failure: &protocol.RoomMessageFailure{Code: "agent_refused", Message: "cancelled"}}})
 	cs := connectorSession(t, f, ScopeWrite)
 	text, _, failed := try(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "hi", "idempotency_key": "k-1"})
-	if !failed || !strings.Contains(text, "does not prove the agent never received it") || !strings.Contains(text, "only on their word") || strings.Contains(text, "returns this refusal") {
+	if !failed || !strings.HasPrefix(text, "whether the message reached session run-1 is unknown") || !strings.Contains(text, "does not prove the agent never received it") ||
+		!strings.Contains(text, "only on their word") || strings.Contains(text, "returns this refusal") || strings.Contains(text, "was not sent") {
 		t.Fatalf("a keyed message the agent may have = %q (failed %v), want no offer to send it again", text, failed)
 	}
 	f.calls = nil
@@ -148,7 +149,7 @@ func TestNotSentMessageTheAgentMayHaveIsNotOfferedAgain(t *testing.T) {
 	if err := json.Unmarshal([]byte(f.acted().params), &first); err != nil {
 		t.Fatal(err)
 	}
-	if !failed || !strings.Contains(text, "its idempotency_key is "+first.IdempotencyKey) {
+	if !failed || !strings.Contains(text, "it is stored under idempotency_key "+first.IdempotencyKey) {
 		t.Fatalf("a keyless message the agent may have = %q, want the key %q the tool sent it under", text, first.IdempotencyKey)
 	}
 	f.calls = nil
@@ -187,5 +188,38 @@ func TestMessageWriteMatchesTheReadByKey(t *testing.T) {
 		if out["write"] != want || want != writeOf(protocol.RoomMessage{State: state}) {
 			t.Fatalf("a replayed %s message has write %v, want %s as the read by key says", state, out["write"], want)
 		}
+	}
+}
+
+// A session with no agent to take a message, such as one switching modes,
+// refuses it before any write. The same keyless text sent again is then a
+// new message, not the stored refusal.
+func TestKeylessMessageAnUnavailableSessionRefusedIsSentAgain(t *testing.T) {
+	f := newFake(t)
+	f.answers[protocol.MethodServerInfo] = returns(protocol.ServerInfoResult{DashboardURL: "https://aether.example", Member: protocol.Member{ID: "mem-switch"}})
+	f.answers[protocol.MethodRunInject] = returns(protocol.RunRoomPostResult{Message: protocol.RoomMessage{State: protocol.RoomMessageNotSent, Kind: protocol.RoomMessageSteerRequest,
+		Failure: &protocol.RoomMessageFailure{Code: "session_unavailable", Message: "the session is switching"}}})
+	cs := connectorSession(t, f, ScopeWrite)
+	text, _, failed := try(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "after the switch"})
+	refused := f.acted().params
+	if !failed || !strings.Contains(text, "was not sent (session_unavailable") || !strings.Contains(text, "send it again") {
+		t.Fatalf("a keyless message to a switching session = %q (failed %v)", text, failed)
+	}
+	f.calls = nil
+	f.answers[protocol.MethodRunInject] = returns(protocol.RunRoomPostResult{Message: protocol.RoomMessage{State: protocol.RoomMessageSent, Kind: protocol.RoomMessageSteerRequest}})
+	if text, _, failed := try(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "after the switch"}); failed || f.acted().params == refused {
+		t.Fatalf("the same text after the switch = %q (failed %v) under the refused key, want a new send", text, failed)
+	}
+}
+
+// A message handed over while the agent's turn runs is sent, and the send
+// says, as the read does, that the agent is not recorded to have taken it.
+func TestMessageQueuedForTheAgentSaysSo(t *testing.T) {
+	f := newFake(t)
+	f.answers[protocol.MethodRunInject] = returns(protocol.RunRoomPostResult{Message: protocol.RoomMessage{State: protocol.RoomMessageSent, Kind: protocol.RoomMessageSteerRequest, AgentDelivery: "queued"}})
+	cs := connectorSession(t, f, ScopeWrite)
+	text, out := run(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "hi", "idempotency_key": "k-held"})
+	if out["state"] != "sent" || out["agent_delivery"] != "queued" || !strings.Contains(text, "has not recorded taking it") {
+		t.Fatalf("a message the agent holds behind its turn = %q %v", text, out)
 	}
 }
