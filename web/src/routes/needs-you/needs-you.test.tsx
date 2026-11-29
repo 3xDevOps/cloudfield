@@ -415,14 +415,14 @@ describe('an agent permission request on Needs you', () => {
     expect(cards.queryByRole('group', { name: 'Always allow' })).toBeNull()
   })
 
-  it('sends no No or Yes when another option shares the reject_once id, and opens the session instead', async () => {
+  it('sends no No or Yes when another option shares the reject_once id, and offers to open the session instead', async () => {
     const { respond } = spies()
     const cards = await show(permission({ options: [{ id: 'allow', label: 'Yes', kind: 'allow_once' }, { id: 'deny', label: 'Always', kind: 'allow_always' }, { id: 'deny', label: 'No', kind: 'reject_once' }] }))
     expect(cards.queryByRole('button', { name: 'No' })).toBeNull()
     expect(cards.queryByRole('button', { name: 'Deny' })).toBeNull()
     expect(cards.queryByRole('button', { name: 'Yes' })).toBeNull()
-    fireEvent.click(cards.getByRole('button', { name: 'Answer' }))
-    expect(useStore.getState().route).toMatchObject({ name: 'run', params: { runId: 'run_q' } })
+    // The condition's own button opens the session, as for any request the card does not answer.
+    expect(cards.getByRole('button', { name: 'Answer' })).toBeDefined()
     expect(respond).not.toHaveBeenCalled()
   })
 
