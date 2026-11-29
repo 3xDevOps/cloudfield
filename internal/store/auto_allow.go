@@ -56,6 +56,12 @@ type AutoAllowStore interface {
 	// of the sessions under run stay: those that followed run now ask, and
 	// a choice of their own is judged on its own.
 	EndRunAutoAllow(ctx context.Context, run domain.RunID, choice AutoAllow, at time.Time) error
+	// AutoAllowCandidates lists the Enhanced sessions an on choice may
+	// cover, whatever their status, since a closed one can be reopened: an
+	// on row of their own or in their tree, or the member setting of the
+	// member who launched and owns them. It may list some it does not
+	// cover; RunAutoAllow decides.
+	AutoAllowCandidates(ctx context.Context) ([]domain.RunID, error)
 	// MemberAutoAllow is member's own setting, with RunID empty and On
 	// false when they have not chosen it for all their sessions.
 	MemberAutoAllow(ctx context.Context, member domain.MemberID) (AutoAllowRow, error)
@@ -196,6 +202,33 @@ func (d *DB) EndRunAutoAllow(ctx context.Context, run domain.RunID, choice AutoA
 		return fmt.Errorf("store: end session auto allow: %w", err)
 	}
 	return nil
+}
+
+func (d *DB) AutoAllowCandidates(ctx context.Context) ([]domain.RunID, error) {
+	rows, err := d.db.QueryContext(ctx,
+		`SELECT r.id FROM visible_runs r WHERE r.acp = 1 AND r.mode <> 'headless' AND (
+			EXISTS (SELECT 1 FROM run_auto_allow a WHERE a.run_id = r.id AND a.state = 'on')
+			OR EXISTS (SELECT 1 FROM member_auto_allow m WHERE m.member_id = r.member_id AND r.home_member_id = r.member_id)
+			OR EXISTS (SELECT 1 FROM run_children c JOIN run_auto_allow a ON a.state = 'on'
+				AND (a.run_id = c.root_run_id OR a.run_id IN (SELECT t.run_id FROM run_children t WHERE t.root_run_id = c.root_run_id))
+				WHERE c.run_id = r.id))
+		 ORDER BY r.created_at, r.rowid`)
+	if err != nil {
+		return nil, fmt.Errorf("store: auto allow candidates: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // closed and checked below, or an error is already returned
+	var out []domain.RunID
+	for rows.Next() {
+		var id domain.RunID
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("store: auto allow candidates: %w", err)
+		}
+		out = append(out, id)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, fmt.Errorf("store: auto allow candidates: %w", err)
+	}
+	return out, nil
 }
 
 func runAutoAllow(ctx context.Context, tx *sql.Tx, run domain.RunID) (AutoAllow, error) {

@@ -383,24 +383,11 @@ func (s *Server) permissionPrompts(ctx context.Context, member domain.MemberID) 
 	return out, err
 }
 
-// endLostAutoAllow ends, on every open Enhanced session, an Always allow
-// choice whose chooser may no longer steer it. Each change that can take
-// that right away calls it, holding authorizationMu, before it returns, so
-// the right given back later finds no choice to bring back.
+// endLostAutoAllow is scheduler.EndLostAutoAllow. Each change that can
+// take the right to steer away calls it holding authorizationMu, before it
+// returns, so the right given back finds no choice to bring back.
 func (s *Server) endLostAutoAllow(ctx context.Context) error {
-	runs, err := s.cfg.Store.ListActiveRuns(ctx)
-	if err != nil {
-		return fmt.Errorf("end the Always allow choices of members who may no longer steer: %w", err)
-	}
-	for _, r := range runs {
-		if !r.ACP || r.Mode == domain.LaunchHeadless {
-			continue
-		}
-		if _, err := scheduler.AutoAllowNow(ctx, s.cfg.Store, s.cfg.Bus, r.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
-			return fmt.Errorf("end Always allow on session %s if its member may no longer steer it: %w", r.ID, err)
-		}
-	}
-	return nil
+	return scheduler.EndLostAutoAllow(ctx, s.cfg.Store, s.cfg.Bus)
 }
 
 // runAutoAllow is the choice that covers run, for its record: nil while it

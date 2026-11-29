@@ -134,6 +134,23 @@ func AutoAllowNow(ctx context.Context, st store.Store, bus events.Bus, run domai
 	}
 }
 
+// EndLostAutoAllow ends, on every session an on choice may cover, closed
+// ones included because they can be reopened, a choice whose chooser may no
+// longer steer that session. The server runs it once at start, and each
+// change that can take that right away runs it before it returns.
+func EndLostAutoAllow(ctx context.Context, st store.Store, bus events.Bus) error {
+	runs, err := st.AutoAllowCandidates(ctx)
+	if err != nil {
+		return fmt.Errorf("end the Always allow choices of members who may no longer steer: %w", err)
+	}
+	for _, run := range runs {
+		if _, err := AutoAllowNow(ctx, st, bus, run); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("end Always allow on session %s if its member may no longer steer it: %w", run, err)
+		}
+	}
+	return nil
+}
+
 // ChooserMaySteer is nil while member may steer run now: the one check of
 // whether a choice member made may still cover run.
 func ChooserMaySteer(ctx context.Context, st store.Store, member domain.MemberID, run domain.RunID) error {

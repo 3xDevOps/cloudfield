@@ -635,6 +635,11 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if err = s.ssh.RecoverMergeArchives(ctx); err != nil {
 		return nil, err
 	}
+	// A right to steer lost while the server was down, such as through
+	// `aether-server member role`, ends the choices it covered.
+	if err = scheduler.EndLostAutoAllow(ctx, s.db, s.bus); err != nil {
+		return nil, fmt.Errorf("server: %w", err)
+	}
 	// A login left behind is retried at the next start; it never keeps the
 	// server down.
 	if reconcileErr := s.sched.ReconcileLogins(ctx, ""); reconcileErr != nil {
