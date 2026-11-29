@@ -74,8 +74,7 @@ export function AutoUpdateChoice({ status, client = api }: { status: ServerUpdat
       setBusy(false)
       return
     }
-    await readServerStatus(useStore, client)
-    setUnread(useStore.getState().serverUpdateError)
+    setUnread(await readServerStatus(useStore, client))
     setBusy(false)
   }
 

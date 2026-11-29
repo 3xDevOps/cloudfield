@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describeEvent } from '@/components/event-words'
 import type { Event, GatewayCapabilities, ServerUpdateStatus } from '@/lib/types'
 import { AutoUpdateRow } from '@/routes/settings/auto-update'
 import { useStore } from '@/store'
+import { readServerStatus } from '@/store/updates'
 import { bob, fakeApi, serverInfo, serverUpdateStatus } from '@/test/fixtures'
 
 const caps: GatewayCapabilities = { gateway: 'server', methods: ['*'], ws: ['events'], local: [] }
@@ -114,6 +115,22 @@ describe('automatic updates setting', () => {
     await userEvent.setup().keyboard(' ')
     await waitFor(() => expect(client.serverAutoUpdateSet).toHaveBeenCalledWith('idle'))
     expect(client.serverAutoUpdateSet).toHaveBeenCalledTimes(1)
+  })
+
+  it("shows no other read's error as this save's", async () => {
+    seed({})
+    let answer: (status: ServerUpdateStatus) => void = () => {}
+    const client = fakeApi({ serverUpdateStatus: vi.fn(() => new Promise<ServerUpdateStatus>((resolve) => { answer = resolve })) })
+    render(<AutoUpdateRow client={client} />)
+    fireEvent.click(screen.getByRole('radio', { name: 'When idle' }))
+    await waitFor(() => expect(client.serverUpdateStatus).toHaveBeenCalled())
+    // A focus read issued meanwhile fails, and supersedes the save's read.
+    await act(async () => {
+      await readServerStatus(useStore, fakeApi({ serverUpdateStatus: vi.fn(async () => { throw new Error('server unreachable') }) }))
+    })
+    await act(async () => answer(serverUpdateStatus({ channel: 'nightly', auto_update: 'idle' })))
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Off' }).getAttribute('aria-disabled')).not.toBe('true'))
+    expect(screen.queryByText(/Saved\. Reading/)).toBeNull()
   })
 
   it('is absent on a server from before the setting', () => {

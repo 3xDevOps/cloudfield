@@ -151,7 +151,8 @@ export async function checkClient(store: Store, client: Api, refresh = false): P
   }
 }
 
-export async function readServerStatus(store: Store, client: Api, refresh = false): Promise<void> {
+/** Resolves to this read's own error, or null once it answered. */
+export async function readServerStatus(store: Store, client: Api, refresh = false): Promise<string | null> {
   const c = counter(statusReads, store)
   const id = ++c.issued
   c.pending += 1
@@ -159,12 +160,14 @@ export async function readServerStatus(store: Store, client: Api, refresh = fals
   const frames = store.getState().serverUpdateFrames
   try {
     const status = await client.serverUpdateStatus(refresh)
-    if (id !== c.issued) return
+    if (id !== c.issued) return null
     // A server.update frame that landed meanwhile may be newer than this answer.
-    if (store.getState().serverUpdateFrames !== frames) await readServerStatus(store, client, refresh)
-    else store.getState().setServerUpdate(status)
+    if (store.getState().serverUpdateFrames !== frames) return await readServerStatus(store, client, refresh)
+    store.getState().setServerUpdate(status)
+    return null
   } catch (err) {
     if (id === c.issued) store.getState().setServerUpdateFailed(message(err))
+    return message(err)
   } finally {
     c.pending -= 1
     c.settled = Math.max(c.settled, id)
