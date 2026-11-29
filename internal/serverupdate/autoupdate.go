@@ -148,6 +148,7 @@ func (s *Service) schedule(ctx context.Context) {
 	}
 	// A release already prompted for needs no second preflight.
 	if state, err := s.cfg.Store.GetServerUpdate(ctx); err == nil && state.AutoUpdate == store.AutoUpdateOff && state.PromptedVersion == latest.Version {
+		s.scheduled(ctx, latest, nil, false)
 		return
 	}
 	pending := store.PendingServerUpdate{Version: latest.Version, RequestedBy: ServerActor, RequestedAt: s.cfg.Now().UTC()}

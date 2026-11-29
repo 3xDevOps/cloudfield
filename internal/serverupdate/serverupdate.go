@@ -159,6 +159,9 @@ type Service struct {
 	// pending request they belong to.
 	retries  int
 	retrying store.PendingServerUpdate
+	// startingUntil holds back the next attempt under the available rule
+	// after one that a starting session undid.
+	startingUntil time.Time
 
 	// run is held by the one check that may write check; a channel
 	// server.update waits on it with its own context.

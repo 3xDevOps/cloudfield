@@ -59,7 +59,8 @@ var autoUpdateMeaning = map[string]string{
 	protocol.AutoUpdateOff:  "off: the server never updates itself; it tells its super admins when a release is out",
 	protocol.AutoUpdateIdle: "when idle: the server applies a release once no session is working, no terminal is attached and no ssh connection into a session is open",
 	protocol.AutoUpdateAvailable: "as soon as a release is out: the server applies it whatever is running, waiting only for sessions that are starting. " +
-		"Agents keep working, except an Enhanced agent the server cannot reattach to, whose turn is interrupted; " +
+		"Agents keep working, except one the server cannot reattach to, such as one in a sandbox from before agent keepers: " +
+		"an Enhanced turn is interrupted and a Background task can be sent again to a new session; " +
 		"attached terminals and ssh connections into sessions are cut, a session launched in that moment can fail, " +
 		"and every older app and CLI must update before it connects again. On nightly that can be 6 times a day",
 }
@@ -88,13 +89,13 @@ func parseServerUpdate(args []string) (serverUpdateOptions, error) {
 	fs.Visit(func(f *flag.Flag) { seen[f.Name] = true })
 
 	if seen["auto"] {
-		if len(seen) > 1 {
-			return serverUpdateOptions{}, errors.New("aether server update: --auto cannot be combined with other flags")
+		if len(seen) > 2 || len(seen) == 2 && !seen["yes"] {
+			return serverUpdateOptions{}, errors.New("aether server update: --auto combines with --yes only")
 		}
 		if _, ok := autoUpdateMeaning[*auto]; !ok {
 			return serverUpdateOptions{}, errors.New(`aether server update: --auto must be "off", "idle" or "available"`)
 		}
-		return serverUpdateOptions{auto: *auto}, nil
+		return serverUpdateOptions{auto: *auto, yes: *yes}, nil
 	}
 	if *status {
 		if seen["version"] || seen["when"] || seen["cancel"] || seen["yes"] || seen["allow-downgrade"] {
@@ -130,7 +131,7 @@ func serverUpdate(args []string) error {
 	}
 	switch {
 	case opts.auto != "":
-		return serverUpdateAuto(opts.auto)
+		return serverUpdateAuto(opts)
 	case opts.status:
 		return serverUpdateStatus()
 	case opts.when == protocol.ServerUpdateCancel:
@@ -142,10 +143,23 @@ func serverUpdate(args []string) error {
 	}
 }
 
-func serverUpdateAuto(mode string) error {
+// serverUpdateAuto saves the setting. "available" can restart the server
+// under working sessions within one poll, so on a terminal it says what
+// that interrupts and asks first, as an update applied now does.
+func serverUpdateAuto(opts serverUpdateOptions) error {
+	if opts.auto == protocol.AutoUpdateAvailable && !opts.yes && term.IsTerminal(int(os.Stdout.Fd())) {
+		ok, err := confirmAutoUpdateAvailable(os.Stdin, os.Stdout)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			fmt.Println("aborted")
+			return nil
+		}
+	}
 	return withControl(func(c *protocol.Client) error {
 		var res protocol.ServerAutoUpdateSetResult
-		if err := c.Call(protocol.MethodServerAutoUpdateSet, protocol.ServerAutoUpdateSetParams{AutoUpdate: mode}, &res); err != nil {
+		if err := c.Call(protocol.MethodServerAutoUpdateSet, protocol.ServerAutoUpdateSetParams{AutoUpdate: opts.auto}, &res); err != nil {
 			return err
 		}
 		fmt.Printf("automatic updates %s\n", autoUpdateMeaning[res.AutoUpdate])
@@ -154,6 +168,17 @@ func serverUpdateAuto(mode string) error {
 		}
 		return nil
 	})
+}
+
+func confirmAutoUpdateAvailable(r io.Reader, w io.Writer) (bool, error) {
+	_, _ = fmt.Fprintf(w, "automatic updates %s.\n", autoUpdateMeaning[protocol.AutoUpdateAvailable])
+	_, _ = fmt.Fprint(w, "continue? [y/N]: ")
+	line, err := bufio.NewReader(r).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, err
+	}
+	answer := strings.ToLower(strings.TrimSpace(line))
+	return answer == "y" || answer == "yes", nil
 }
 
 func serverUpdateStatus() error {
@@ -225,7 +250,7 @@ func printServerUpdateStatus(w io.Writer, res protocol.ServerUpdateStatusResult)
 		}
 	}
 	if res.Prompt != "" {
-		if _, err := fmt.Fprintf(w, "\n%s is out and automatic updates are off. a super admin applies it with:\n  cloudfield server update\n  cloudfield server update --when idle\n",
+		if _, err := fmt.Fprintf(w, "\n%[1]s is out and automatic updates are off. a super admin applies it with:\n  cloudfield server update --version %[1]s\n  cloudfield server update --version %[1]s --when idle\n",
 			res.Prompt); err != nil {
 			return err
 		}

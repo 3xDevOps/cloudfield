@@ -385,7 +385,22 @@ func TestParseServerUpdateAuto(t *testing.T) {
 			t.Fatalf("parse --auto %s = %+v, %v", mode, opts, err)
 		}
 	}
-	for _, args := range [][]string{{"--auto", "nightly"}, {"--auto", ""}, {"--auto", "idle", "--yes"}, {"--auto", "idle", "--status"}} {
+	if opts, err := parseServerUpdate([]string{"--auto", "available", "--yes"}); err != nil || !opts.yes || opts.auto != "available" {
+		t.Fatalf("parse --auto available --yes = %+v, %v", opts, err)
+	}
+	var out bytes.Buffer
+	if ok, err := confirmAutoUpdateAvailable(strings.NewReader("\n"), &out); err != nil || ok {
+		t.Fatalf("an empty answer confirmed: %v, %v", ok, err)
+	}
+	for _, want := range []string{"ssh connections into sessions are cut", "a session launched in that moment can fail", "6 times a day", "continue? [y/N]"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the confirmation lacks %q:\n%s", want, out.String())
+		}
+	}
+	if ok, err := confirmAutoUpdateAvailable(strings.NewReader("y\n"), &out); err != nil || !ok {
+		t.Fatalf("y did not confirm: %v, %v", ok, err)
+	}
+	for _, args := range [][]string{{"--auto", "nightly"}, {"--auto", ""}, {"--auto", "idle", "--version", "v0.2.0"}, {"--auto", "idle", "--status"}} {
 		if _, err := parseServerUpdate(args); err == nil {
 			t.Errorf("parse %v succeeded, want it refused", args)
 		}
@@ -409,7 +424,7 @@ func TestServerUpdateStatusSaysWhichRuleApplies(t *testing.T) {
 		"the update this server had scheduled itself was cancelled",
 		"cloudfield server update --auto idle",
 		"v0.9.0-nightly.13 is out and automatic updates are off",
-		"cloudfield server update --when idle",
+		"cloudfield server update --version v0.9.0-nightly.13 --when idle",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("status lacks %q:\n%s", want, out.String())

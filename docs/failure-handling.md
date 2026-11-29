@@ -40,7 +40,7 @@ shown beside the status says why it is there.
 | A session in a virtual machine fills its `/tmp` | The tool that wrote fails with `No space left on device`. A switch between Standard and Enhanced is refused with `the session supervisor cannot record the switch in /tmp/aether-supervisor: ... No space left on device`. | Nothing automatic. The session keeps running and takes no more of the server's disk: `/tmp` is on the session's own 32 GiB disk ([vm-guest.md](vm-guest.md#kernel-command-line)). | Delete files under `/tmp` in the session. |
 | The kernel's file-watch limits are spent | Server log `gitengine: cannot watch checkout for file changes; polling for diff snapshots instead`. | Launches the session anyway and checks its files every 60 seconds. | [Raise file-watch limits](#raise-file-watch-limits). |
 | Another process holds the database at startup | `store: begin migration <n>: database is locked (5) (SQLITE_BUSY)` | The server exits. | Find and stop the other writer, then start again. Never delete the database. |
-| The first start after an upgrade takes minutes | Clients cannot connect and the server logs nothing yet. `sudo cloudfield-server update` prints `aether-server is migrating the database at schema <n> to <m>; waiting for it`. | Migrates the database before it serves. Migration 109 reads every stored event to build three indexes: on a 9 GB event log that took 1-2 minutes in testing, longer on a busy disk. | Wait. A restart starts the migration over, and an update rolls back a release that starts twice without finishing. Before the update, free the database's size again plus a tenth of it: the update copies the database into `server-update/`, and the migration adds indexes of about 4% of the event log's size (400 MB on 9 GB in testing), as much again in `aether.db-wal`, and sort files in `/var/tmp`. |
+| The first start after an upgrade takes minutes | Clients cannot connect and the server logs nothing yet. `sudo cloudfield-server update` prints `aether-server is migrating the database at schema <n> to <m>; waiting for it`. | Migrates the database before it serves. Migration 109 reads every stored event to build three indexes: on a 9 GB event log that took 1-2 minutes in testing, longer on a busy disk. | Wait. A restart starts the migration over, and an update rolls back a release that starts twice without finishing. Before the update, free the database's size again plus a tenth of it: the update copies the database, without its free pages ([The database file](#the-database-file)), into `server-update/`, and the migration adds indexes of about 4% of the event log's size (400 MB on 9 GB in testing), as much again in `aether.db-wal`, and sort files in `/var/tmp`. |
 | `sudo cloudfield-server update` takes minutes while many sessions are open | The update waits after the new server starts. The server log shows `scheduler: recovery: reconnecting sessions sessions=<n> at_once=4`, then `scheduler: recovery: session started run=<id>` and `scheduler: recovery: session done run=<id> took=<duration>` for each session, then `scheduler: recovery: sessions done`. | Reconnects every open session before it counts as started, 4 at a time, so one slow session does not hold up the rest. A sandbox that does not answer is waited for within fixed bounds, and its session is kept. A session whose VM is stopped, as the disk guard leaves it, is paused, so only its terminal's 5 seconds and its browser's 30 apply. One whose sandbox runs and stays silent gets 5 seconds for the agent's terminal, which carries on once the sandbox answers; 1 minute for an Enhanced agent, which then waits for **Retry Enhanced** ([Enhanced sessions](#enhanced-sessions)); 30 seconds for its other terminals and shell tabs, which the next request for them takes up and the log names with `scheduler: recovery: session terminals not taken up in time run=<id> waited=30s`; and 30 seconds each for its browser and for a switch between Standard and Enhanced the restart interrupted. The bounds apply to each session: with 9 or more Enhanced sessions whose sandboxes do not answer, an update can take longer than its 5 minutes. Terminals and browsers are taken up after `sessions done`, 8 sessions at a time, so silent sandboxes hold the update there too. An update still rolls back if a session has not finished 5 minutes after the database migration. | Wait. `sudo journalctl -u aether-server -f` shows each session; a session with `session started` and no `session done` is the one still reconnecting, and a long `took` names a slow one. |
 | The server is down when a schedule is due | Nothing. | Skips the missed occurrence and waits for the next one. | Launch the session by hand if it matters. |
 
@@ -60,9 +60,9 @@ A live session carries a state that says what it is doing. The dashboard and
 | `waiting-agents` | Waiting for agents | No turn runs, but the session waits on its own subagents, subsessions (`waiting for <n> subsessions`), or a `waiting --for agents` report. |
 | `waiting-ci` | Waiting for CI | The agent reported `waiting --for ci`. |
 | `waiting-tools` | Waiting for process | The agent waits on a background task it holds, or reported `waiting --for process`. |
-| `answered` | Answered | The agent reported `answered`: it replied or discussed, with nothing pending. Never needs you and sends no notification. |
+| `answered` | Answered | The agent reported `answered`: it replied or discussed, with nothing pending. Never needs you and sends no notification, unless mail to it then goes unread ([stalled](#stalled)). |
 | `waiting` | Turn ended, or Stale wait for a stale wait (`cloudfield sessions`: Waiting) | The turn ended with no report (`turn ended without a report`), the session stalled, a turn was cancelled, or a wait on agents went stale (`no update for <duration>`). Nothing is asked of you. |
-| `needs-you` | Needs you | A person is needed: a `needs-input` or `blocked` report, an open permission request or question, a usage limit Cloudfield cannot continue from, an Enhanced turn that waits for a reply, or a [broken wait](#waits-cloudfield-can-check). |
+| `needs-you` | Needs you | A person is needed: a `needs-input` or `blocked` report, an open permission request or question, a usage limit Cloudfield cannot continue from, an Enhanced turn that waits for a reply, a [broken wait](#waits-cloudfield-can-check), or a [stalled session](#stalled). |
 | `finished` | Finished: review | An interactive session reported `success`. Asks nothing of you. |
 | `failed` | Failed | The session reported `failure`, or its turn failed. |
 | `disconnected` | Disconnected | The Enhanced session failed or ended while the session is open. |
@@ -95,7 +95,7 @@ evidence:
 | `system_fault` | A condition resolved, errored or expired, and its wake was not delivered within 5 minutes. | `Needs you`, reason `wait broken: <condition> resolved, but the agent was not woken`, and the delivery error. | Yes. The agent will not move on its own. Send it a message. |
 | `system_fault` | A pending condition's source went unread for an hour. | `Needs you`, reason `wait broken: cannot read <condition> for over 1h, so the agent will not be woken`. | Yes. |
 | `system_fault` | Every read of the session's conditions failed for an hour, counted from the first failure or from the wait's report if later. A read that succeeds starts the hour over, and so does a server restart. Before that the wait is `source_unknown`. | `Needs you`, reason `wait broken: cannot read this session's wait conditions for over 1h, so the agent will not be woken`, and the read error. | Yes. |
-| `unverified` | The agent named no condition, or only ones that left pending before its current turn or whose wake was delivered. Once delivered, including a condition that resolved inside the agent's own report, the session waits on its agent, not on the condition. | The state, as described above. It goes stale like a wait with no condition. | No. |
+| `unverified` | The agent named no condition, or only ones that left pending before its current turn or whose wake was delivered. Once delivered, including a condition that resolved inside the agent's own report, the session waits on its agent, not on the condition. | The state, as described above. It goes stale like a wait with no condition. | No, until the wake has sat unread for 10 minutes: then the session is [stalled](#stalled). |
 
 The dashboard words the same evidence as "Waiting on <condition> · checked
 2m ago", "Waiting on <condition>: status unknown since 01:10" or "Wait
@@ -140,6 +140,91 @@ Why: its subsessions are live or have unread mail for it.`
 
 An agent's `blocked` report reads `blocked: <summary>`, and its question reads
 `needs input: <question>`.
+
+### Stalled
+
+A session is **stalled** when the server holds a fact that says it was to
+move and did not. It is in **Needs you** with that fact as its reason, and
+its record, its `run.status` events and its `attention.list` item carry
+`stalled`, the name of the rule. A stalled session is never a guess: the
+quiet-turn timer keeps its own label, **Possibly stalled**, under Working
+([picking a stall threshold](#picking-a-stall-threshold)).
+
+| `stalled` | The fact | Reason | What to do |
+| --- | --- | --- | --- |
+| `owed-wake` | No turn is running. Mail arrived after the session's last turn started (a wait's result, a subsession's report, another session's message or question), no inbox read has returned it, and 10 minutes have passed since the latest of its arrival, the end of that turn, the end of a hold (below) and the session's return from a state the rule does not replace (disconnected, needs you, finished, failed). A session asleep counts: if waking it for the mail is refused, for want of memory for example, no turn starts and it stalls like any other. | `wait broken: <condition> resolved; the agent was told at <time> and started no turn` (how it ended is in the session's `wait_conditions`, for its owner and admins), or `wait broken: mail from subsession <session-id> arrived at <time> and started no turn`, `wait broken: mail from another session arrived at <time> and started no turn` or `wait broken: a Cloudfield notice arrived at <time> and started no turn`. A sender outside the session's own subsessions is not named: the reason reaches every member of the workspace, who may not reach that session. It names the first item that went unanswered. | Send the session a message: any prompt starts a turn, and the agent reads its inbox in it. |
+
+The reason carries the arrival time, not an age, so it does not change while
+the session is stalled and the need is announced once. It keeps naming the
+item that first went unanswered, for as long as any mail stays overdue.
+`since` is when the server found the rule to hold, which is up to one
+refresh (30 seconds by default) after it began to, and later after a
+restart. Every surface shows
+the age from when the rule began to hold: the dashboard beside the reason,
+`attention.list` and the connector's `aether_needs_attention` as `since`. A
+stalled session's parent agent is told once, a minute later, through the
+notice for a stopped subsession ([teams.md](teams.md#subsessions)), with the
+reason in it.
+
+Never stalled:
+
+- a session in a turn, including a Standard Codex turn that waits for an
+  answer in its terminal;
+- a session that waits on a pending condition and has no unread mail. Unread
+  mail is owed a wake whatever else the session waits on, so a message nobody
+  read does stall a session that also waits for CI;
+- a session that reported success or failure. It keeps **Finished: review**
+  or **Failed**, and the review that goes with it;
+- a session whose mail is held by design, or was until less than 10 minutes
+  ago: a paused session, a
+  [protected](teams.md) session, an attached subsession while a member
+  controls it, and a session whose member holds the notice of the wake
+  ([typed wake](harnesses.md#typed-wake)). The 10 minutes start over when the
+  hold ends, because the wake is tried again then;
+- mail whose wake notice a member dismissed.
+
+One hold the server cannot see: interrupting a turn in a Standard oh-my-pi
+or pi session pauses its mail wake until someone types in its terminal. Mail
+that arrives meanwhile does stall the session after 10 minutes, and typing
+in it is what moves it.
+
+Also never stalled:
+
+- a session of an agent mail does not wake, and any session while
+  coordination is off.
+
+A server restart keeps a stall as it is. For a session not yet stalled the
+10 minutes run on from when it last changed state, but never end sooner than
+2 minutes after the restart has every session back: the new process tries
+every wake again first.
+
+Still invisible:
+
+- A session that reported `waiting` with no `--until` condition. The server
+  was not asked to watch anything, so it holds no fact about what that
+  session waits for. It goes stale as described under
+  [session activity](#session-activity) and asks nobody.
+- Mail to a session that reported success or failure, or whose turn failed.
+  The sender's
+  `cloudfield-internal status` shows it as `sent` with its time.
+- Mail to a Standard Copilot, Gemini or Cursor session whose turn ended with
+  no report: those agents report no turn end, so the session reads
+  **Possibly stalled** from the quiet-turn timer and is judged a turn in
+  progress.
+- Mail to an Enhanced session whose turn ended while background tasks it
+  started still run: the session stays `running`.
+- Mail that arrived before a turn something else started, a member's prompt
+  for example: it counts as that turn's to read, so if the turn ended
+  without reading it the session is not stalled.
+- Mail that reached a Standard Codex session while its turn waited for an
+  answer in the terminal: the turn's resumption counts as a new turn start,
+  so that mail is taken as seen by it.
+
+The reason keeps the `wait broken: ` prefix and the cause `wait-fault` so a
+dashboard, CLI or push from a release that does not know `stalled` treats it
+as a broken wait: reply to continue, `cloudfield wait` exits 5. Such a
+dashboard's tooltip says a condition resolved or broke and the agent was not
+woken, which is inexact for unread mail from another session.
 
 ### Review
 
@@ -226,7 +311,7 @@ reported to its parent" in a muted check, and `cloudfield sessions` as
 | `failed`, result seen | No | No. |
 | Review ready, live or `completed` | No: Finished: review | Once per success, quietly: `Finished: review the result`, at normal urgency, never in the desktop badge. |
 | Review marked **Review later**, **Not yet** or complete | No | No. |
-| A broken wait (`wait-fault`) | Yes | Once: `Wait broken, send a message to continue: <condition> ...`. |
+| A broken wait (`wait-fault`), including a [stalled](#stalled) session | Yes | Once: `Wait broken, send a message to continue: <condition> ...`. |
 | `working` or any waiting state, including `turn cancelled` | No | No. |
 | Any state while the session is paused | No | Checked again on resume. |
 
@@ -382,7 +467,7 @@ free space yourself:
 | --- | --- |
 | `checkouts/` | The checkout cleanup after `--checkout-ttl`, or deleting the session. |
 | `transcripts/` | Deleting the session. |
-| `aether.db` | Deleting runs or the workspace. |
+| `aether.db` | Deleting runs or the workspace frees pages inside the file for new rows. The file shrinks only when you rebuild it ([The database file](#the-database-file)). |
 | `repos/` | Nothing. Every push and session branch is kept. |
 
 Archiving a session (**Archive finished sessions…** or `cloudfield archive <session-id>`) only
@@ -397,6 +482,73 @@ on a different machine does not count. When Docker does not answer, the error
 ends with `the server's operator can check Docker with: sudo systemctl status
 docker`. If a filesystem cannot be read at all, the disk check lets the launch
 through.
+
+### The database file
+
+`aether.db` does not shrink when rows are deleted or rewritten. SQLite
+overwrites what they held with zeros (`secure_delete`), keeps their pages in
+the file as free pages and fills them before it grows the file. The copy an
+update takes of the database leaves them out; a copy of the file itself
+does not.
+
+A `run.overlap` event records the files a session shares with other open
+sessions, each time they change
+([Conflict radar](teams.md#conflict-radar)). Older servers stored every
+shared path in each event, hundreds of kilobytes when many sessions shared
+many files. The server now stores the first three paths and a count for
+each of those sessions, and rewrites the events stored the old way as that
+summary, which is what every read of them already answers. It does so by
+itself after each start, once the open sessions are reconnected: oldest
+first, 250 ms apart, 8 events in a transaction or fewer, because the event
+that brings a transaction to 2.5 MiB ends it. A restart resumes where it
+stopped, and a start with nothing left to rewrite reads only the events
+stored since the one before. A transaction that fails, as when another
+writer holds the database for more than 5 seconds or the disk is full, is
+tried again: after 500 ms, then twice as long after each failure in a row,
+an hour at most.
+
+The server logs `events: rewriting stored overlap events as summaries` once
+a pass has rewritten its first events, and `events: rewrote stored overlap
+events as summaries events=<n> freed_in_file_bytes=<bytes>` when it ends. A
+failed transaction is logged as `events: rewrite stored overlap events as
+summaries; trying again in=<wait> error=<error>`. An event whose stored
+payload cannot be decoded is passed over and logged, each time the pass reads it, as `events: leave a
+stored overlap event as it is seq=<n> error=<error>`. In testing, 2,000
+events of 310 KB took 90 to 102 seconds, and a transaction of 8 of them
+held the database's write lock for about 25 ms at the median and 750 ms at
+the longest, most of it overwriting the old lists. A transaction of one
+3 MB event held it about as long. An event published meanwhile waits for
+the transaction to end, so a live update reaches the dashboard that much
+later.
+
+The rewrite frees pages and so stops the file growing; it does not shrink
+it. To see how many bytes of `aether.db` are free pages, with the server
+running (`sqlite3` is SQLite's command-line shell, from the package of that
+name):
+
+```sh
+sudo sqlite3 -readonly /var/lib/aether/aether.db \
+  'SELECT freelist_count * page_size FROM pragma_freelist_count(), pragma_page_size();'
+```
+
+To return them to the filesystem, rebuild the file with the server stopped:
+
+```sh
+sudo systemctl stop aether-server
+sudo sqlite3 /var/lib/aether/aether.db 'VACUUM;'
+sudo systemctl start aether-server
+```
+
+The server never runs `VACUUM` itself, because of what it costs:
+
+- The server is down until it ends. Sessions keep running and are
+  reconnected at the start ([What happens when](#what-happens-when)).
+- It needs free disk for the data that remains, twice: a copy in `/var/tmp`
+  (`sudo SQLITE_TMPDIR=<directory> sqlite3 ...` puts it elsewhere) and as
+  much again in `aether.db-wal` beside the database. The data that remains
+  is the file's size less the free bytes above. In testing, a 559 MB file
+  with 240 MB of free pages needed 316 MB in `/var/tmp` and a 320 MB
+  `aether.db-wal`, took 11 seconds and left a 318 MB file.
 
 ## Recover from memory pressure
 
@@ -957,8 +1109,13 @@ the assistant's turn, could not be checked again when it started.
   that ended keeps its agent and the first 200 bytes of its task, not its
   request, and answers its idempotency key for 7 days.
 - **Limits.** One member may have 8 launches waiting, and 200 that waited
-  in the last 24 hours; `run.launch` has no size limit of its own, and a
-  request over 64 KiB is not kept. A launch past a limit is still a
+  in the last 24 hours. Every launch the dashboard's gateway or a
+  connector's edge accepts, a request of up to 1 MiB, can wait. The server
+  stores a waiting request in at most 3 MiB, which covers any such body,
+  and does not keep one that would take more: `cloudfield session` can
+  send a request of more than 1 MiB over the control channel, and such a
+  launch starts when there is room and is refused when it would have to
+  wait. A launch past a limit is still a
   launch, tried at once as one that did not ask to wait is, ahead of the
   waiting ones: it starts when there is room, and with none it is refused
   as it was before launches could wait, with `-32004` and the server's refusal,

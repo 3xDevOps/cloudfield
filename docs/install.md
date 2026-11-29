@@ -1045,8 +1045,8 @@ phase `available` in every workspace's timeline, `prompt` in
 
 ```
 v0.10.0-nightly.12 is out and automatic updates are off. a super admin applies it with:
-  cloudfield server update
-  cloudfield server update --when idle
+  cloudfield server update --version v0.10.0-nightly.12
+  cloudfield server update --version v0.10.0-nightly.12 --when idle
 ```
 
 A release prompts once. The prompt stays until that release is applied,
@@ -1061,20 +1061,24 @@ time the new server takes to reconnect its sessions. During it:
 
 - Enhanced and Background agents keep working in their sandboxes; an
   Enhanced turn keeps streaming once the server is back. The exception is
-  an Enhanced agent the new server cannot reattach to, such as one in a
-  sandbox from before agent keepers: its turn is interrupted, its open
-  permission requests are dropped and the session shows **Agent
+  an agent the new server cannot reattach to, such as one in a sandbox
+  from before agent keepers. An Enhanced one has its turn interrupted and
+  its open permission requests dropped, and the session shows **Agent
   restarted**
-  ([enhanced-sessions.md](enhanced-sessions.md#restarts-and-failures)).
+  ([enhanced-sessions.md](enhanced-sessions.md#restarts-and-failures)); a
+  Background one can get its task sent again to a new session.
 - An attached terminal's stream ends. The dashboard's terminals reconnect;
   `cloudfield attach` exits. The agent in it keeps running.
 - An SSH connection into a session is cut with `client_loop: send
   disconnect: Broken pipe`, and what ran in it is gone. `cloudfield sync`
   stops with `aether: event stream lost; stopping sync`.
 - The server waits for launches it has admitted, since a restart fails
-  them, and looks again once the release has downloaded. A launch that
-  arrives in the moment after that look is still caught: its caller reads
-  a closed connection, and its session, if one exists, ends `failed`,
+  them, and looks again once the release has downloaded. When one is
+  starting then, the update is put back and tried again 5 minutes later.
+  Launches are not held while the server stops: one admitted after that
+  last look, while the server records the update and tells every
+  workspace's timeline, is still caught. Its caller reads a closed
+  connection, and its session, if one exists, ends `failed`,
   `provisioning: ... context canceled`. Launch it again.
 - Every app and CLI older than the new server is refused until it updates
   ([Update a client](#update-a-client)).

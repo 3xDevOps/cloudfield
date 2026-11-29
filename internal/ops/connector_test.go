@@ -297,7 +297,7 @@ func TestConnectorToolList(t *testing.T) {
 		"aether_decide_approval.decision": "allow,deny", "aether_stop_session.outcome": ",merged,abandoned",
 		"aether_mark_reviewed.action": "complete,later,not-yet", "aether_memory_search.kind": ",decision,convention,gotcha,preference,outcome",
 		"aether_memory_add.kind": "decision,convention,gotcha,preference", "aether_pr_merge.method": ",squash,merge,rebase",
-		"aether_session_lifecycle.action": "relaunch,protect,unprotect,archive,restore",
+		"aether_session_lifecycle.action": "relaunch,protect,unprotect,archive,restore", "aether_session_history.view": ",reports,messages",
 		"aether_switch_session_mode.mode": "standard,enhanced", "aether_decide_assistant_card.decision": "approve,decline"}; !maps.Equal(enums, want) {
 		t.Errorf("enums = %v, want %v", enums, want)
 	}
@@ -528,6 +528,16 @@ func TestConnectorReadTools(t *testing.T) {
 	}
 	if wake := items[2].(map[string]any); wake["answer_id"] != "room-1" || wake["reason"] != domain.AgentMailReason {
 		t.Fatalf("the held mail wake = %v, want it named as agent mail, not a member's message", wake)
+	}
+
+	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{{
+		Kind: protocol.AttentionKindNeedsInput, RunID: "run-late", Since: "2026-11-29T03:22:00Z", Stalled: string(domain.StallOwedWake),
+		Reason: "Stalled: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn · reply to continue"}}})
+	_, out = run(t, cs, "aether_needs_attention", nil)
+	if late := out["items"].([]any)[0].(map[string]any); late["stalled"] != "owed-wake" || late["since"] != "2026-11-29T03:22:00Z" ||
+		late["answer_with"] != "aether_message_session" || late["reason"] != "Stalled: unread mail started no turn" ||
+		!strings.Contains(late["untrusted"].(map[string]any)["reason"].(string), "mail from another session") {
+		t.Fatalf("a stalled session's row = %v, want its rule, since when, and the tool that prompts it", late)
 	}
 
 	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: many[:2]})

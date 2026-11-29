@@ -347,6 +347,7 @@ func (p *fakePTY) setErr(err error) {
 
 type fakeRuns struct {
 	mu              sync.Mutex
+	stalls          map[domain.RunID]domain.Stall
 	held            []domain.RunID
 	loginProblem    string
 	err             error
@@ -794,7 +795,12 @@ func (f *fakeRuns) HoldRunAwake(_ context.Context, run domain.RunID) (func(), er
 func (f *fakeRuns) NoteTyping(domain.RunID) {}
 
 func (f *fakeRuns) Cause(domain.RunID, domain.RunActivity) events.RunStatusCause { return "" }
-func (f *fakeRuns) Wait(domain.RunID, domain.RunActivity) *domain.RunWait        { return nil }
+func (f *fakeRuns) Stalled(run domain.RunID, _ domain.RunActivity) domain.Stall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.stalls[run]
+}
+func (f *fakeRuns) Wait(domain.RunID, domain.RunActivity) *domain.RunWait { return nil }
 
 func (f *fakeRuns) PendingInputs(run domain.RunID) []domain.RunInputRequest {
 	f.mu.Lock()

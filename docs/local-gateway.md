@@ -654,7 +654,9 @@ other status. Rows and events written before `waiting` existed carry `idle`,
 which means `waiting`. A live session also carries `cause`, what chose its
 `state`, as in the `run.status` event
 ([session activity](failure-handling.md#session-activity)); it is absent on any other
-status and from older servers. `status_seq` is always present, starts at 1 and
+status and from older servers. A [stalled](failure-handling.md#stalled)
+session carries `stalled`, the name of the rule that holds, as does its
+`run.status` event. `status_seq` is always present, starts at 1 and
 increases on every published change of status, reason, state,
 `outcome_unseen`, `finish_unopened` or `review`. Every session carries `review`
 (`""`, `ready`, `later` or `accepted`) and, once it has changed,
@@ -693,6 +695,85 @@ Another value is `-32602` with
 lists the `permission` feature when `run.launch` takes it; an older server
 drops it and runs the agent as root. Session snapshots carry `permission`, and
 `launch.defaults` keeps the `permission` the launch form preselects.
+
+#### Always allow
+
+Auto-allow makes the server answer an Enhanced session's agent permission
+requests `allow_once` without a person. `server.info` lists the `auto-allow`
+feature. An older server drops `always` and asks, and refuses a `run.launch`
+that carries `permission_prompts` or `client` with `-32602`, so a client
+checks the feature before it sends either.
+
+| Call | Effect |
+| --- | --- |
+| `run.input.respond` or `run.input.answer` with `"always":"session"` | Answers the request, then turns auto-allow on for the session and the sessions under it |
+| The same with `"always":"member"` | Answers, then turns the caller's own setting on: every session they launched and own, and every one they launch later |
+| `run.auto_allow.set` `{"run_id":"...","state":"on"\|"off"\|"inherit","was":"on"\|"off"\|"inherit"}`; Steer | Sets the session's own choice, or with `inherit`, which only the session's owner may send, removes it so the session follows its parent or its owner's setting. Returns `{"run": Run}` |
+| `member.permission_prompts.set` `{"state":"ask"\|"allow","was":"ask"\|"allow","client":"dashboard"}`; Launch | Sets the caller's own setting. Turning it on removes the `off` the caller set on their running sessions, each of which gets a note; an `off` on a session that is not running stays. Returns `{"state","set_at","sessions"}`; `sessions` counts the caller's running Enhanced sessions turning it on covers |
+| `run.launch` with `"permission_prompts":"allow"\|"ask"` | Records the choice on the new session. Omitted, the session follows the launcher's setting |
+
+- `always` goes only with the `allow_once` option of a pending agent
+  permission request to use a tool. With a sudo request, a question, a link
+  request, a plan or other mode change (`tool_kind` `switch_mode`), a request
+  whose `tool_kind` is empty or not one ACP names, or any other option it is `-32602` and nothing is
+  answered. When another answer
+  won (`already_answered`), `always` changes nothing.
+- Both set methods take `was`: the session's own choice (`inherit` for none),
+  or the caller's setting, as the caller last read it. When it is no longer
+  that, the call is `-32003` and changes nothing, so a call a gateway sends
+  again after a lost reply cannot undo what someone chose in between.
+- Turning it on needs what answering needs: Steer, and nobody else in control
+  of the session (`-32003`, `control_held`). `"state":"off"` needs only Steer.
+- The member setting is written only by a dashboard: a dashboard passes
+  `"client":"dashboard"` in these calls, and a call without it, a connector's
+  or the assistant's is `-32001`. `always: "member"` is also `-32001` on a
+  session the caller did not launch or no longer owns. `cloudfield gui` and
+  the CLI share one connection kind, so the server takes `client` as the
+  client states it and records it.
+- The assistant may set none of this. A connector may answer with
+  `"always":"session"` and launch with `permission_prompts: allow`, each
+  needing its `control` scope; it cannot call `run.auto_allow.set` or
+  `member.permission_prompts.set`.
+- `"state":"on"` and `always` need a running Enhanced session (`-32002`
+  otherwise). `permission_prompts` is `-32602` on a Background launch, which
+  never asks a person, and `allow` is `-32602` on a Standard one, which asks
+  in its own terminal.
+- A session's own tools cannot reach any of these methods, and `child.start`
+  refuses `permission_prompts`: an Enhanced subsession follows its parent. A
+  Background subsession, like every Background session, never asks a person
+  whatever its parent's choice
+  ([Modes](harnesses.md#modes-and-what-the-session-container-does)).
+
+Which choice covers a session is resolved when a request arrives: the
+nearest choice from the session up its attached parents, else the setting of
+the member who launched and owns it. `run.auto_allow.set` on a session
+removes the choices of the sessions under it. A handoff sets the session to
+`off`, and the subsessions it leaves with the old owner too. Closing a
+session removes an `on` choice, so a reopened one asks unless a parent's
+choice or its owner's setting covers it; an `off` stays. The request is answered only while the member who made the choice may
+still steer the session and nobody else holds its control; otherwise it waits
+as before, and so does one decided while its choice or that right changed.
+After a server restart reattaches a session, its agent sends again what it
+has no answer to: a request waits when its id is one the session's history
+holds from its last turn, or from any earlier request a person answered or
+was shown. Approving a plan or another change of mode always waits.
+
+A session snapshot carries `auto_allow` while a choice covers it and its
+member may still steer the session:
+`{from, set_by, set_at, source, client}`, with `from` `session`, `parent` or
+`member`, `source` `card`, `launch` or `settings`, and `client` `dashboard`,
+`cli` or `connector`. `auto_allow_off` is `session` or `parent` while that
+session's own `off` keeps this one asking. `launched_by` is the member who
+launched it, empty on a
+session from before launchers were recorded, which no member setting covers.
+`launch.defaults.get` returns the caller's setting as `permission_prompts`.
+Each change is a `note` on the session's timeline, and so is each automatic
+answer, which is not given when its note cannot be written, with the request's title: the command or the tool call as the card
+shows it. A handoff's own timeline entry stands for the `off` it sets, and
+a change on a session for the choices it removes below it. An answer with
+`always`, a launch with `permission_prompts` and the two set methods are in
+the audit history. The answered request item in the
+session's history carries `auto: {by, from}`.
 
 `run.launch` takes an optional `extra_workspace_ids`:
 other workspaces checked out at `/repos/<name>` in the session. An empty id, the primary workspace or a repeated
@@ -887,9 +968,10 @@ per peer the first three shared paths and their count, and the distinct files
 the session shares in all. `{"run_id":"...","peer_run_id":"..."}` answers that
 one pair with every shared path. A `run.overlap` event carries the same
 summary without `member_id`; one stored by an older server, which listed
-every path, is read as the summary. A reader who cannot reach one of the
-peers gets the event without that peer and without the session's
-`file_count`, which covered that peer's files.
+every path, is read as the summary, and the server rewrites it as the
+summary ([The database file](failure-handling.md#the-database-file)). A
+reader who cannot reach one of the peers gets the event without that peer
+and without the session's `file_count`, which covered that peer's files.
 
 `run.archive` also uses the `Kill` capability and accepts
 `{"run_id":"...","archived":true}`. It hides a finished session from the board
@@ -1226,7 +1308,10 @@ These serve a client with no dashboard and no stream, such as the
 | `run.input.respond` | `{"run_id":"...","request_id":"...","option_id":"...","values":{...}}`; Steer | `{"status":"answered"}`, or `{"status":"already_answered"}` when an earlier answer won |
 
 An `AttentionItem` is `{kind, run_id, workspace_id, title,
-harness, reason, since}` plus what answering it needs. `kind` is one of
+harness, reason, since}` plus what answering it needs. A
+[stalled](failure-handling.md#stalled) session's item is a `needs-input` one
+that also carries `stalled`, the rule's name (`owed-wake`); its reason starts
+`Stalled: ` and its `since` is when the rule began to hold. `kind` is one of
 `permission`, `question`, `queued-message`, `room-question`,
 `disconnected`,
 `blocked`, `needs-input`, `ready` or `failed`. `ready` is a finished session

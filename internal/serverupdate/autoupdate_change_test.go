@@ -142,3 +142,50 @@ func TestSetAutoUpdateDoesNotBypassTheBackoff(t *testing.T) {
 		t.Fatalf("status = %+v, want the one failure kept and nothing declined", st)
 	}
 }
+
+// After a starting session undid an attempt under "available", the feed is
+// told the update is scheduled again, and the next attempt waits 5 minutes
+// so a server that launches all the time does not download every poll.
+func TestAvailableRulePausesAfterAStartingSessionUndidAnAttempt(t *testing.T) {
+	e := autoEnv(t, selfupdate.ChannelNightly)
+	e.setAutoUpdate(t, store.AutoUpdateAvailable)
+	e.svc.checkAndSchedule(t.Context())
+	e.phase(t)
+	calls := 0
+	e.svc.cfg.Busy = func(context.Context) domain.ServerBusy {
+		calls++
+		if calls == 2 {
+			return domain.ServerBusy{Runs: 1, Starting: 1}
+		}
+		return domain.ServerBusy{}
+	}
+	e.svc.Tick(t.Context())
+	for _, want := range []events.ServerUpdatePhase{events.ServerUpdatePreflight, events.ServerUpdateApplying, events.ServerUpdateScheduled} {
+		if p := e.phase(t); p.Phase != want || p.Rule != protocol.AutoUpdateAvailable {
+			t.Fatalf("phase = %+v, want %s under the available rule", p, want)
+		}
+	}
+	e.underSystemd = true
+	e.svc.Tick(t.Context())
+	e.noPhase(t)
+	if got := e.read(t, e.self); got != "the old binary" || calls != 2 {
+		t.Fatalf("binary %q after %d busy reads, want no attempt during the pause", got, calls)
+	}
+	e.now = e.now.Add(startingPause + time.Second)
+	e.svc.Tick(t.Context())
+	if got := e.read(t, e.self); got != newServerBinary {
+		t.Fatal("the update did not apply after the pause")
+	}
+}
+
+// A launch the scheduler has admitted, with no session yet, holds an update
+// that waits for an idle server too.
+func TestIdleRuleWaitsForAnAdmittedLaunch(t *testing.T) {
+	e := autoEnv(t, selfupdate.ChannelNightly)
+	e.busy = domain.ServerBusy{Starting: 1}
+	e.svc.checkAndSchedule(t.Context())
+	e.svc.Tick(t.Context())
+	if got := e.read(t, e.self); got != "the old binary" {
+		t.Fatal("the idle update restarted under an admitted launch")
+	}
+}

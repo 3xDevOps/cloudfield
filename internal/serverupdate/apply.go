@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -18,6 +19,11 @@ import (
 // maxRetries is how many consecutive retryable failures a pending update
 // gets before it is recorded failed.
 const maxRetries = 3
+
+// startingPause is how long an update under the available rule waits
+// before its next attempt after a starting session undid one, so a server
+// that launches all the time does not download the release every poll.
+const startingPause = 5 * time.Minute
 
 // Tick is the idle poll: the scheduler calls it once per poll interval. A
 // pending update applies the first time the server is idle, and applying
@@ -53,7 +59,10 @@ func (s *Service) Tick(ctx context.Context) {
 		s.retire(ctx, *state.Pending, reason)
 		return
 	}
-	if holds(s.busyNow(ctx), rule) {
+	s.mu.Lock()
+	paused := rule == store.AutoUpdateAvailable && s.cfg.Now().Before(s.startingUntil)
+	s.mu.Unlock()
+	if paused || holds(s.busyNow(ctx), rule) {
 		return
 	}
 	restart, err := s.apply(ctx, *state.Pending, false, true, rule)
@@ -181,16 +190,18 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 			return nil, s.undoFailed(ctx, pending, fmt.Errorf("a session started during the download, and undoing the swap failed: %w", err))
 		}
 		s.release()
-		// Under the available rule this can repeat every poll on a server
-		// that launches often, so it is not a timeline entry each time.
+		became := errBecameBusy
 		if rule == store.AutoUpdateAvailable {
-			slog.Info("serverupdate: a session was starting when the release had downloaded; trying again at the next poll", "version", pending.Version)
-			return nil, errStarting
+			became = errStarting
+			s.mu.Lock()
+			s.startingUntil = s.cfg.Now().Add(startingPause)
+			s.mu.Unlock()
 		}
+		// The feed said applying; this takes it back.
 		if s.stillPending(ctx, pending) {
-			s.publish(ctx, pending.RequestedBy, events.ServerUpdateScheduled, pending.Version, errBecameBusy.Error())
+			s.publishRule(ctx, pending.RequestedBy, events.ServerUpdateScheduled, pending.Version, became.Error(), rule)
 		}
-		return nil, errBecameBusy
+		return nil, became
 	}
 	if !s.takePending(ctx, pending, scheduled, rule) {
 		if err := unswap(s.cfg.StateDir, rec); err != nil {
@@ -221,7 +232,7 @@ var errBecameBusy = errors.New("a session started while the release downloaded; 
 
 // errStarting is an update under AutoUpdateAvailable undone because a
 // session was starting once the release had downloaded.
-var errStarting = errors.New("a session was starting when the release had downloaded; the update applies once it has started")
+var errStarting = errors.New("a session was starting when the release had downloaded; the update is tried again in 5 minutes")
 
 // retryable marks a failure of the network or the release host, which a
 // scheduled update retries at a later idle poll.

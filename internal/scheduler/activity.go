@@ -184,6 +184,10 @@ type derived struct {
 	cause    events.RunStatusCause
 	workers  bool
 	wait     *domain.RunWait
+	// stalled names the fact that made the run need a member, and under is
+	// the raw reason it would show without it.
+	stalled domain.Stall
+	under   string
 }
 
 // activityLocked derives the activity of run moving to status to with
@@ -307,6 +311,27 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 			}
 		}
 	}
+	// A session already stalled keeps that reason when one of its conditions
+	// breaks too, so one stuck session is announced once.
+	if entry != nil && parked && !turnShown(written) && (!entry.paused || !entry.asleepSince.IsZero()) &&
+		s.mailWakesLocked(entry) && (owedWakeShows(d.activity) || entry.stalled == domain.StallOwedWake && d.cause == events.CauseWaitFault) {
+		if owed := entry.owedWake; owed != "" {
+			switch {
+			case d.workers:
+				d.under = turnEndedReason
+			case entry.stalled != "" && !entry.waits():
+				d.under = entry.stalledOver
+			case strings.HasPrefix(public, waitBrokenReasonPrefix) && !entry.waits():
+				d.under = turnEndedReason
+			default:
+				d.under = reason
+			}
+			d.activity, d.cause, d.reason, d.workers, d.stalled = domain.ActivityNeedsYou, events.CauseWaitFault, publicRunStatusReason(waitBrokenReasonPrefix+owed), false, domain.StallOwedWake
+			// The wait's evidence would be published again at every source
+			// read while the run shows no wait.
+			d.wait = nil
+		}
+	}
 	return d, nil
 }
 
@@ -319,16 +344,23 @@ func (s *Scheduler) refreshActivityLocked(ctx context.Context, entry *supervised
 	// A shown wait's public reason is the agent's summary alone; deriving
 	// from it would read the summary as a reason.
 	reason := entry.reason
-	if entry.waits() && (publicRunStatusReason(entry.idleReason) == reason || strings.HasPrefix(reason, waitBrokenReasonPrefix)) {
+	switch {
+	case entry.waits() && (publicRunStatusReason(entry.idleReason) == reason || strings.HasPrefix(reason, waitBrokenReasonPrefix)):
 		reason = entry.idleReason
+	case entry.stalled != "":
+		reason = entry.stalledOver
+	case strings.HasPrefix(reason, waitBrokenReasonPrefix):
+		// A broken wait with no wait left to show.
+		reason = turnEndedReason
 	}
 	d, err := s.activityLocked(ctx, entry.runID, entry, entry.status, reason)
 	if err != nil {
 		return err
 	}
 	if d.activity == entry.activity && d.reason == entry.reason && sameWait(d.wait, entry.wait) && !readSince(d.wait, entry.wait) {
-		// Recovery restores the activity from the row but not its cause.
-		entry.cause = d.cause
+		// Recovery restores the activity from the row but not its cause or
+		// what stalled it.
+		entry.cause, entry.stalled, entry.stalledOver = d.cause, d.stalled, d.under
 		return nil
 	}
 	return s.transitionLocked(ctx, entry.runID, entry.workspaceID, entry.status, entry.status, reason, "")
@@ -338,9 +370,12 @@ func (s *Scheduler) refreshActivityLocked(ctx context.Context, entry *supervised
 // and on each poll for facts no report announces, such as a parent's last child
 // run finishing.
 func (s *Scheduler) refreshActivities(ctx context.Context) {
+	s.readOwedWakes(ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now := time.Now().UTC()
 	for _, entry := range s.runs {
+		entry.applyOwedWake(owedWake{}, false, now)
 		if err := s.refreshActivityLocked(ctx, entry); err != nil {
 			slog.Warn("scheduler: refresh run activity", "run", entry.runID, "error", err)
 		}

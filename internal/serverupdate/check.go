@@ -136,7 +136,7 @@ func (s *Service) Start(ctx context.Context) error {
 				s.checkMu.Lock()
 				failing := s.scheduleFails > 0
 				s.checkMu.Unlock()
-				if s.reschedule.Swap(false) && !failing {
+				if !failing && s.reschedule.Swap(false) {
 					scheduleCtx, cancel := context.WithTimeout(ctx, checkTimeout)
 					s.schedule(scheduleCtx)
 					cancel()

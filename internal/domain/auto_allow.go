@@ -1,0 +1,33 @@
+package domain
+
+// Where a session's auto-allow comes from.
+const (
+	AutoAllowSession = "session"
+	AutoAllowParent  = "parent"
+	AutoAllowMember  = "member"
+)
+
+// What a person did to make an auto-allow choice, and from which client.
+const (
+	AutoAllowSourceCard     = "card"
+	AutoAllowSourceLaunch   = "launch"
+	AutoAllowSourceSettings = "settings"
+	AutoAllowSourceHandoff  = "handoff"
+
+	AutoAllowClientDashboard = "dashboard"
+	AutoAllowClientCLI       = "cli"
+	AutoAllowClientConnector = "connector"
+)
+
+// PermissionPrompts is a launch's choice for its agent's permission
+// requests; empty follows the launching member's setting.
+type PermissionPrompts string
+
+const (
+	PermissionPromptsAsk   PermissionPrompts = "ask"
+	PermissionPromptsAllow PermissionPrompts = "allow"
+)
+
+func (p PermissionPrompts) Valid() bool {
+	return p == "" || p == PermissionPromptsAsk || p == PermissionPromptsAllow
+}
