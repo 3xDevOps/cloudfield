@@ -99,6 +99,8 @@ type sleeper struct {
 	*realAgentRun
 	t    *testing.T
 	spec string
+	// since is when it fell asleep.
+	since string
 }
 
 func (r *realAgents) sleeper(ctx context.Context, t *testing.T, marker, spec string) *sleeper {
@@ -107,12 +109,50 @@ func (r *realAgents) sleeper(ctx context.Context, t *testing.T, marker, spec str
 	r.model.script(marker, step{command: coordtransport.CLIPath + " report --outcome waiting --for ci --until '" + spec + "' --summary '" + marker + "'"})
 	r.launch(t, a, tagged(marker)+" do the scripted step.")
 	s := &sleeper{realAgentRun: a, t: t, spec: spec}
-	s.until(ctx, 3*time.Minute, "the session asleep with its condition pending", s.asleepPending)
+	s.since = *s.until(ctx, 3*time.Minute, "the session asleep with its condition pending", func(run protocol.Run) bool {
+		return run.AsleepSince != nil && s.pending(run)
+	}).AsleepSince
 	return s
 }
 
-func (s *sleeper) asleepPending(run protocol.Run) bool {
-	return run.AsleepSince != nil && len(run.WaitConditions) == 1 && run.WaitConditions[0].State == protocol.WaitPending
+func (s *sleeper) pending(run protocol.Run) bool {
+	return len(run.WaitConditions) == 1 && run.WaitConditions[0].State == protocol.WaitPending
+}
+
+// undisturbed requires the session never to have woken since it fell
+// asleep, with its condition pending and no prompt.
+func (s *sleeper) undisturbed() {
+	s.t.Helper()
+	if run := s.get(s.t); run.AsleepSince == nil || *run.AsleepSince != s.since || run.Waking || !s.pending(run) || s.prompts() != 0 {
+		s.t.Fatalf("%s was prompted %d times, want it asleep since %s and waiting; a person sees: %s", s.marker, s.prompts(), s.since, seen(run))
+	}
+}
+
+// prompted reports whether a request of the agent's own turn carried the
+// inbox prompt to the model.
+func (s *sleeper) prompted() bool {
+	for _, body := range s.model.bodies(tagged(s.marker)) {
+		if strings.Contains(body, inboxPrompt) {
+			return true
+		}
+	}
+	return false
+}
+
+// once requires one inbox prompt, with the wake's message still unread:
+// nothing took it from the agent.
+func (s *sleeper) once(ctx context.Context) {
+	s.t.Helper()
+	if n := s.prompts(); n != 1 {
+		s.t.Errorf("%s was prompted for its inbox %d times, want once\nsession items:\n%s", s.marker, n, s.items(s.t, 30))
+	}
+	unread, err := s.srv.srv.Store().(store.UnackedRunMessageIDsStore).ListUnackedRunMessageIDs(ctx, domain.RunID(s.run.ID), 10)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	if len(unread) != 1 {
+		s.t.Errorf("%s has %d unread messages, want the wake's own, which this agent never reads", s.marker, len(unread))
+	}
 }
 
 func (s *sleeper) until(ctx context.Context, limit time.Duration, what string, ok func(protocol.Run) bool) protocol.Run {
@@ -141,13 +181,13 @@ func (s *sleeper) prompts() int {
 // message saying what resolved.
 func (s *sleeper) woken(ctx context.Context, outcome string) {
 	s.t.Helper()
-	s.waitFor(ctx, s.t, "the model's request carrying the wake", func() bool { return s.model.saw(tagged(s.marker), inboxPrompt) })
+	s.waitFor(ctx, s.t, "the agent's request carrying the wake", s.prompted)
 	run := domain.RunID(s.run.ID)
 	time.Sleep(wakeSweep)
+	// A retry that started the container again has finished before the count.
+	s.until(ctx, wakeLimit, "no wake in flight", func(r protocol.Run) bool { return !r.Waking })
 	quiesce(ctx, s.t, s.srv.srv, run)
-	if n := s.prompts(); n != 1 {
-		s.t.Errorf("%s was prompted for its inbox %d times, want once\nsession items:\n%s", s.marker, n, s.items(s.t, 30))
-	}
+	s.once(ctx)
 	r := s.get(s.t)
 	if r.WakeError != "" {
 		s.t.Errorf("%s after its wake: wake_error %q", s.marker, r.WakeError)
@@ -188,20 +228,20 @@ func TestIntegrationWaitWakesASleeper(t *testing.T) {
 	onChecks := r.sleeper(ctx, t, "sleeper-checks", "pr:acme/app#7:checks")
 	onMerge := r.sleeper(ctx, t, "sleeper-merged", "pr:acme/app#8:merged")
 
+	onChecks.undisturbed()
 	resolved := time.Now()
 	pr.pass("acme/app#7")
 	onChecks.until(ctx, wakeLimit, "the wake's prompt", func(protocol.Run) bool { return onChecks.prompts() > 0 })
 	t.Logf("%s was prompted within %s of its condition resolving", onChecks.marker, time.Since(resolved).Round(time.Second))
 	onChecks.woken(ctx, "passed")
-	if other := onMerge.get(t); !onMerge.asleepPending(other) || onMerge.prompts() != 0 {
-		t.Fatalf("the other session was prompted %d times, want it asleep and waiting; a person sees: %s", onMerge.prompts(), seen(other))
-	}
+	onMerge.undisturbed()
 
 	resolved = time.Now()
 	pr.merge("acme/app#8")
 	onMerge.until(ctx, wakeLimit, "the wake's prompt", func(protocol.Run) bool { return onMerge.prompts() > 0 })
 	t.Logf("%s was prompted within %s of its condition resolving", onMerge.marker, time.Since(resolved).Round(time.Second))
 	onMerge.woken(ctx, "merged")
+	onChecks.once(ctx)
 }
 
 // The same wait resolves while the host has no memory to start the sleeping
@@ -218,6 +258,7 @@ func TestIntegrationRefusedWakeIsKept(t *testing.T) {
 	}, pr.use)
 	s := r.sleeper(ctx, t, "sleeper-refused", "pr:acme/app#7:checks")
 
+	s.undisturbed()
 	rt.short.Store(true)
 	pr.pass("acme/app#7")
 	refused := s.until(ctx, wakeLimit, "the refused wake", func(run protocol.Run) bool { return run.WakeError != "" })
@@ -228,7 +269,7 @@ func TestIntegrationRefusedWakeIsKept(t *testing.T) {
 
 	time.Sleep(wakeSweep)
 	still := s.get(t)
-	if still.AsleepSince == nil || *still.AsleepSince != *refused.AsleepSince || s.prompts() != 0 {
+	if still.AsleepSince == nil || *still.AsleepSince != s.since || s.prompts() != 0 {
 		t.Fatalf("with no memory the session was prompted %d times, want it asleep and unprompted; a person sees: %s", s.prompts(), seen(still))
 	}
 
