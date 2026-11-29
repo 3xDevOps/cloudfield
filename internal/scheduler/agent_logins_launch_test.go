@@ -56,7 +56,7 @@ func (e *loginShareEnv) addLogin(t *testing.T, owner domain.MemberID, id domain.
 	if err := e.logins.Settle(owner, "claude", id, identity); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.db.AddAgentLogin(t.Context(), domain.AgentLogin{MemberID: owner, Agent: "claude", ID: id, Name: name, CreatedAt: time.Now()}, ""); err != nil {
+	if _, err := e.db.AddAgentLogin(t.Context(), domain.AgentLogin{MemberID: owner, Agent: "claude", ID: id, Name: name, Shared: true, CreatedAt: time.Now()}, ""); err != nil {
 		t.Fatal(err)
 	}
 	return domain.Account{Member: owner, Login: id}
@@ -885,7 +885,7 @@ func TestAMergedLoginMovesOnlyOnceItsVolumeIsGone(t *testing.T) {
 	if err := e.db.DeleteAgentLogin(ctx, e.member.ID, "claude", work.Login); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: e.owner.ID, Agent: "claude", ID: work.Login, Name: "work", CreatedAt: time.Now()}, ""); err != nil {
+	if _, err := e.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: e.owner.ID, Agent: "claude", ID: work.Login, Name: "work", Shared: true, CreatedAt: time.Now()}, ""); err != nil {
 		t.Fatal(err)
 	}
 	e.rt.mu.Lock()

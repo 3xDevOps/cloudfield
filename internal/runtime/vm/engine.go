@@ -628,6 +628,7 @@ func diskArgs(disks []attached) ([]string, error) {
 }
 
 func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
+	l.MinFreeDisk = e.cfg.MinFreeDisk
 	data, err := json.MarshalIndent(l, "", "  ")
 	if err != nil {
 		return fmt.Errorf("vm runtime: encode launch: %w", err)

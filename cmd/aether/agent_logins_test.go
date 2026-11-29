@@ -10,6 +10,7 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -127,9 +128,9 @@ func TestAgentLoginRefusesAddedLoginsOfAnotherAgentBeforeConnecting(t *testing.T
 
 // refusedTerminal opens no terminal: the server refuses it as the CLI's
 // TerminalStream returns a refusal, and opened counts the attempts.
-func refusedTerminal(opened *int, code int, message string) func() (*cli.TerminalStream, protocol.TerminalResponse, error) {
+func refusedTerminal(opened *atomic.Int32, code int, message string) func() (*cli.TerminalStream, protocol.TerminalResponse, error) {
 	return func() (*cli.TerminalStream, protocol.TerminalResponse, error) {
-		*opened++
+		opened.Add(1)
 		return nil, protocol.TerminalResponse{Code: code, Error: message}, errors.New("cli: terminal: " + message)
 	}
 }
@@ -156,13 +157,13 @@ func TestFollowSignInRefusesAnUnknownIDWithoutWaiting(t *testing.T) {
 	result := &fakeReply{result: protocol.AgentLogin{ID: "lgn-test1", Name: "work"}}
 	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodAgentLoginResult: result})
 	var out, errOut bytes.Buffer
-	opened := 0
+	var opened atomic.Int32
 	err := followSignIn(&out, &errOut, c, "claude", "lgn-test1", refusedTerminal(&opened, protocol.CodeNotFound, "store: not found: no sign-in of a login lgn-test1"))
 	if err == nil || err.Error() != "cli: terminal: store: not found: no sign-in of a login lgn-test1" {
 		t.Errorf("followSignIn = %v; want the server's refusal alone", err)
 	}
-	if opened != 1 || out.Len() != 0 || errOut.Len() != 0 {
-		t.Errorf("opened %d times, stdout %q, stderr %q; want one attempt and nothing else printed", opened, out.String(), errOut.String())
+	if opened.Load() != 1 || out.Len() != 0 || errOut.Len() != 0 {
+		t.Errorf("opened %d times, stdout %q, stderr %q; want one attempt and nothing else printed", opened.Load(), out.String(), errOut.String())
 	}
 }
 
@@ -170,7 +171,7 @@ func TestFollowSignInReportsASignInThatEndedOnce(t *testing.T) {
 	result := &fakeReply{result: protocol.AgentLogin{ID: "lgn-test1", Name: "work", Kind: "subscription", Plan: "max"}}
 	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodAgentLoginResult: result})
 	var out, errOut bytes.Buffer
-	opened := 0
+	var opened atomic.Int32
 	ended := refusedTerminal(&opened, protocol.CodeConflict, "store: conflict: the sign-in of login lgn-test1 has ended; add the login again")
 	if err := followSignIn(&out, &errOut, c, "claude", "lgn-test1", ended); err != nil {
 		t.Fatal(err)
@@ -185,8 +186,8 @@ func TestFollowSignInReportsASignInThatEndedOnce(t *testing.T) {
 	if err == nil || err.Error() != "rpc error -32603: the sign-in ended before Claude Code saved a login; nothing was added" {
 		t.Errorf("followSignIn = %v; want the server's reason", err)
 	}
-	if out.Len() != 0 || errOut.Len() != 0 || opened != 2 {
-		t.Errorf("opened %d times, stdout %q, stderr %q; want one attempt each and only the reason", opened, out.String(), errOut.String())
+	if out.Len() != 0 || errOut.Len() != 0 || opened.Load() != 2 {
+		t.Errorf("opened %d times, stdout %q, stderr %q; want one attempt each and only the reason", opened.Load(), out.String(), errOut.String())
 	}
 }
 
@@ -195,13 +196,13 @@ func TestFollowSignInShowsAFailedStartOnce(t *testing.T) {
 	result := &fakeReply{err: &protocol.Error{Code: protocol.CodeInternal, Message: failed}}
 	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodAgentLoginResult: result})
 	var out, errOut bytes.Buffer
-	opened := 0
+	var opened atomic.Int32
 	err := followSignIn(&out, &errOut, c, "claude", "lgn-test1", refusedTerminal(&opened, protocol.CodeInternal, failed))
 	if err == nil || err.Error() != "rpc error -32603: "+failed {
 		t.Errorf("followSignIn = %v; want the failed start", err)
 	}
-	if opened != 1 || out.Len() != 0 || errOut.Len() != 0 {
-		t.Errorf("opened %d times, stdout %q, stderr %q; want the failure shown once", opened, out.String(), errOut.String())
+	if opened.Load() != 1 || out.Len() != 0 || errOut.Len() != 0 {
+		t.Errorf("opened %d times, stdout %q, stderr %q; want the failure shown once", opened.Load(), out.String(), errOut.String())
 	}
 }
 
@@ -218,6 +219,10 @@ func TestSignInEndedSaysHowToTurnOffAnAddedLoginsSwitches(t *testing.T) {
 			"added login my-console: console, ada@org.example.test, billed per use\n" +
 				"Automatic is on: Cloudfield may start or move your sessions onto it, and those sessions are charged per use to it; turn it off with: cloudfield agent logins auto my-console off\n" +
 				"Use for shares is on: teammates you share your account with can be served by it, and those sessions are charged per use to it; turn it off with: cloudfield agent logins share my-console off\n"},
+		{protocol.AgentLogin{Name: "my-console", Kind: "console", Email: "ada@org.example.test", PerUse: true, Automatic: true},
+			"added login my-console: console, ada@org.example.test, billed per use\n" +
+				"Automatic is on: Cloudfield may start or move your sessions onto it, and those sessions are charged per use to it; turn it off with: cloudfield agent logins auto my-console off\n" +
+				"Use for shares is off, because a teammate's session on it would be charged per use to it; turn it on with: cloudfield agent logins share my-console on\n"},
 		{protocol.AgentLogin{Name: "quiet", Kind: "subscription"}, "added login quiet: subscription\n"},
 	} {
 		var out bytes.Buffer
@@ -249,7 +254,7 @@ func retryTimes(t *testing.T, pause, limit time.Duration) {
 func TestFollowSignInRetriesASignInStillStarting(t *testing.T) {
 	retryTimes(t, time.Millisecond, 30*time.Millisecond)
 	var out, errOut bytes.Buffer
-	opened := 0
+	var opened atomic.Int32
 	starting := refusedTerminal(&opened, protocol.CodeConflict, "store: conflict: the sign-in of login lgn-test1 is starting; open its terminal again in a moment")
 	err := followSignIn(&out, &errOut, silentControl(t), "claude", "lgn-test1", starting)
 	if err == nil || err.Error() != "the sign-in of login lgn-test1 is still starting after 30ms; open its terminal again with:\n  cloudfield agent login claude --attach lgn-test1" {
@@ -259,8 +264,8 @@ func TestFollowSignInRetriesASignInStillStarting(t *testing.T) {
 		"trying again every 1ms for up to 30ms; Ctrl-C stops trying and leaves the sign-in running\n"; got != want {
 		t.Errorf("stderr = %q, want %q", got, want)
 	}
-	if opened < 2 || out.Len() != 0 {
-		t.Errorf("opened %d times, stdout %q; want it opened again", opened, out.String())
+	if opened.Load() < 2 || out.Len() != 0 {
+		t.Errorf("opened %d times, stdout %q; want it opened again", opened.Load(), out.String())
 	}
 }
 
@@ -268,10 +273,10 @@ func TestFollowSignInStopsRetryingAtItsDeadlineWhileAnOpenHangs(t *testing.T) {
 	retryTimes(t, time.Millisecond, 50*time.Millisecond)
 	hang := make(chan struct{})
 	t.Cleanup(func() { close(hang) })
-	opened := 0
+	var opened atomic.Int32
 	refused := refusedTerminal(&opened, protocol.CodeConflict, "store: conflict: the sign-in of login lgn-test1 is starting; open its terminal again in a moment")
 	open := func() (*cli.TerminalStream, protocol.TerminalResponse, error) {
-		if opened == 0 {
+		if opened.Load() == 0 {
 			return refused()
 		}
 		<-hang
@@ -380,7 +385,7 @@ func TestFollowSignInWaitsForASignInThatIsEnding(t *testing.T) {
 	c := lateResult(t, release, protocol.AgentLogin{ID: "lgn-test1", Name: "work", Kind: "subscription", Plan: "max"})
 	time.AfterFunc(100*time.Millisecond, func() { close(release) })
 	var out, errOut bytes.Buffer
-	opened := 0
+	var opened atomic.Int32
 	ending := refusedTerminal(&opened, protocol.CodeUnavailable, "ptyhost: terminal ended")
 	if err := followSignIn(&out, &errOut, c, "claude", "lgn-test1", ending); err != nil {
 		t.Fatalf("followSignIn = %v; want it to wait for the result", err)
@@ -388,8 +393,8 @@ func TestFollowSignInWaitsForASignInThatIsEnding(t *testing.T) {
 	if got, want := errOut.String(), "cli: terminal: ptyhost: terminal ended\nwaiting for the sign-in of login lgn-test1 to end; Ctrl-C stops waiting and leaves it running\n"; got != want {
 		t.Errorf("stderr = %q, want %q", got, want)
 	}
-	if out.String() != "added login work: subscription, plan max\n" || opened != 1 {
-		t.Errorf("opened %d times, stdout %q; want the added login after one open", opened, out.String())
+	if out.String() != "added login work: subscription, plan max\n" || opened.Load() != 1 {
+		t.Errorf("opened %d times, stdout %q; want the added login after one open", opened.Load(), out.String())
 	}
 }
 

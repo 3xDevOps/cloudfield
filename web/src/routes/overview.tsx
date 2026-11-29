@@ -3,6 +3,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { RunList } from '@/components/run-list'
 import { ViewHeader } from '@/components/view-header'
+import { WaitingLaunches } from '@/components/waiting-launch'
 import { registerRoute } from '@/routes/registry'
 import { useStore } from '@/store'
 import { useListedRuns } from '@/store/hooks'
@@ -22,6 +23,7 @@ function Overview() {
         titleAdornment={<Badge>{runs.length} sessions{partial && ' shown'}</Badge>}
       />
       <div className="min-h-0 flex-1 overflow-y-auto">
+        <WaitingLaunches />
         <RunList runs={runs} empty="No sessions yet." />
         {older.left > 0 && (
           <div className="flex h-8 items-center px-3 sm:px-4">

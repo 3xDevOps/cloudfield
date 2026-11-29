@@ -724,7 +724,11 @@ lists exactly what is shared.
 
 An owner can keep several Claude Code logins
 ([agents.md](agents.md#several-logins)). A share reaches every one of them the
-owner left on for shares and automatic, until the owner turns one off:
+owner left on for shares and automatic, until the owner turns one off. A
+login billed per use is added off for shares, so a share reaches it only once
+its owner turns it on; one added by a server without the
+`logins-per-use-unshared` feature keeps the setting it has, on unless its
+owner turned it off:
 
 ```sh
 cloudfield agent logins share work off   # owner: teammates' sessions leave work; only the owner's run on it

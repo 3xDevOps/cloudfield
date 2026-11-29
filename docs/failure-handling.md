@@ -256,7 +256,10 @@ above, and after them every cache, image and scratch directory nobody uses:
    while everything below belongs to a session that is still open. The
    timeline notes `Removed this closed session's container early because
    disk space was low; the session can no longer be reopened, and its branch
-   and history are kept`.
+   and history are kept`. A closed session whose evidence capture failed is
+   left out while that capture waits for its next try. [What stays after a
+   session ends](#what-stays-after-a-session-ends) says which sessions stay
+   left out once Cloudfield gives the capture up.
 2. The saved memory of sleeping Enhanced session VMs whose agent restores
    its conversation, the longest asleep first
    ([Sessions in VMs](#sessions-in-vms)). The timeline notes `Deleted this
@@ -270,12 +273,30 @@ above, and after them every cache, image and scratch directory nobody uses:
    `--checkout-ttl` is negative.
 4. Other members' stopped environments. Anything they installed and
    did not save with `cloudfield env save` is lost; their homes are kept.
+5. With `session-runtime vm`, the environment containers the server stopped
+   in Docker when it started with `vm` ([Sessions in virtual
+   machines](environments.md#sessions-in-virtual-machines)), one member's at
+   a time; one that is still running is kept. What the member installed in
+   it and did not save is lost; it would have come back only with
+   `session-runtime` set back to `docker`. The server logs `vm runtime:
+   removed a terminal container a VM replaced` for each. The image a
+   container was created from, unless it is still the member's saved or
+   previous image, goes in the next image cleanup: the one that ends this
+   pass if space is still short, otherwise the hourly one.
 
 If that is not enough, the launch is refused:
 
 ```text
 scheduler: insufficient disk headroom: <filesystem> has <n> free bytes; reserve <n> bytes plus <n> bytes per provisioning (<n> already in flight)
 ```
+
+A pass that ran that whole order and left the filesystem below found
+nothing more to free. Cloudfield does not run it again until what it reads
+of the sessions changes or 5 minutes pass: a session or an environment
+terminal starts or is removed, a session closes or is relaunched, is saved
+to disk or woken from it, or a failed evidence capture comes due. Launches
+and wakes refused meanwhile wait for a pass under way and share its result
+instead of each running their own.
 
 With `session-runtime vm`, a session's disks are sparse files that grow as
 it writes, so a running session can take the filesystem below the reserve.
@@ -291,14 +312,40 @@ not a session, such as an environment terminal, is only logged (`a VM that is
 not a session is filling the data filesystem`). Once free space is back above
 the reserve plus 4 GiB, the sessions it paused resume and note `Resumed: the
 server has disk space again.`; one you paused, resumed, closed or woke
-yourself is yours, and the guard leaves it. A session that fills the disk
-again within 10 minutes of such a resume stays paused until you resume it
+yourself is yours, and the guard leaves it. When a resume fails, the
+timeline notes `Could not resume this session now that the server has disk
+space again. ... Error: <error>` and the guard tries again 5 seconds later,
+doubling the wait after each failure. After the eighth failed try, about 10
+minutes in, it notes `Stopped trying to resume this session, ... Resume it
+yourself. Error: <error>` and leaves the session paused for you to resume. A
+session that fills the disk again within 10 minutes of the guard resuming it
+stays paused until you resume it
 (`Paused again: ...`). While a session is held, its Files view and closing it
 wait for the resume. A server restart leaves a held session paused with its
 VM stopped, and it resumes the same way. Files a session deletes give their
-space back to the host. What a session writes to its home, which lives on
-the server rather than on a VM disk, is not counted, as it is not for a
-Docker session.
+space back to the host.
+
+A session's home lives on the server rather than on a VM disk, so the guard
+does not count it. Instead, while the Cloudfield data filesystem is below the
+reserve, no VM takes new space in its home, or in any other server file it
+reaches through the [file service](vm-guest.md#the-file-service): appending
+to a file, writing past its end or into a hole, writing to a new file and
+lengthening one with `truncate` fail with `No space left on device`. `df` in
+a VM session never counts the reserve as available, so it shows none
+available in the home while they fail. They fail for an agent's own files in
+the home too, such as its conversation log and shell history: what the agent
+could not append is missing when it later resumes the conversation from that
+log. Overwriting what a file already holds, shortening or emptying it,
+deleting, renaming, and creating directories, links and empty files keep
+working. A file a VM shortened or emptied while the filesystem is below the
+reserve can be written again up to the disk space it held before, so an agent
+that empties its login file and writes the refreshed login saves it, unless
+the new login needs more disk blocks than the old one. A tool that writes a
+new file to rename over the old one fails, and the old file stays. An agent
+install or update running meanwhile fails with the installer's own
+out-of-space error. Writes that take space work again within a second of the
+reserve being free. A negative `--min-free-disk` turns this off. The home of
+a Docker session is a bind mount and is not held to the reserve.
 
 Attaching, messaging, pulling, closing, killing and deleting sessions keep
 working below the reserve, and so does reopening a closed session whose container
@@ -857,7 +904,7 @@ The server counts each time it was short of memory or disk and what it did
 about it, and logs each one:
 
 ```sh
-sudo journalctl -u aether-server | grep -E '(scheduler|subsessions): capacity:'
+sudo journalctl -u aether-server | grep -E '(scheduler|subsessions|launch): capacity:'
 ```
 
 ```
@@ -874,9 +921,10 @@ holds the latest VM counts. A server start deletes counter rows older than
 
 | `kind` | Counted when | `op` | `cause` |
 | --- | --- | --- | --- |
-| `refusal` | Admission refused a start for memory or disk | `launch`, `launch-retry` (the server trying a waiting subsession again), `wake`, `wake-auto` (a wake nobody asked for: the memory guard waking a VM it saved while it worked, or the sweep waking a session idle for seven days to close it), `boot` (a stopped VM booted to commit its work), `start` (any other container or VM: a member's environment terminal, an agent sign-in, the assistant's container, a browser, an agent update, a move to another account) | `memory`, `stall`, `disk`, `unknown` (a measurement failed or timed out behind other admissions) |
-| `wait` | A subsession the server had no room for went back to the queue, once for each | `subsession` | |
-| `wait-end` | A subsession that waited stopped waiting | `subsession` | `started`, `refused`, `cancelled` |
+| `refusal` | Admission refused a start for memory or disk | `launch`, `launch-retry` (the server trying a waiting launch or subsession again), `wake`, `wake-auto` (a wake nobody asked for: the memory guard waking a VM it saved while it worked, or the sweep waking a session idle for seven days to close it), `boot` (a stopped VM booted to commit its work), `start` (any other container or VM: a member's environment terminal, an agent sign-in, the assistant's container, a browser, an agent update, a move to another account) | `memory`, `stall`, `disk`, `unknown` (a measurement failed or timed out behind other admissions) |
+| `wait` | A launch or a subsession the server had no room for began to wait, once for each | `launch`, `subsession` | |
+| `wait-end` | One that waited stopped waiting | `launch`, `subsession` | `started`, `refused`, `cancelled`, `expired` (a launch only) |
+| `pass` | A launch was admitted while launches waited for room | `launch` | |
 | `freeze` | The memory brake froze at least one session VM, once each time it engages | | |
 | `save` | The memory guard, or an admission short of memory, saved a session VM to disk | `idle`, `working`, `closed` (a closed session's VM, stopped and not saved) | |
 
@@ -896,9 +944,9 @@ Each row holds the `count` and the sum of each event's figures, in bytes:
   counts from when it fell asleep. On a
   server whose sessions are containers it is 0.
 - `vm_bytes`: what a saved VM held.
-- `waited_seconds` and `max_waited_seconds`: the total and the longest time
-  from a subsession's first refusal for room, when its parent was told it
-  waits, to the end of its wait. A subsession held behind a waiting sibling
+- `waited_seconds` and `max_waited_seconds`: the total and the longest
+  wait: for a launch from when it was asked for, for a subsession from its
+  first refusal for room, when its parent was told it waits. A subsession held behind a waiting sibling
   that then starts at its first attempt is not counted.
 - `last_at`, `last_run` and `last_text`: the counter's latest event, with
   the refusal as its caller got it.
@@ -921,6 +969,78 @@ to the database from a queue of 256. One that finds the queue full is
 logged (`not counted, ...`) and not counted, and a server that stops can
 leave its last events uncounted. A subsession's `wait` and `wait-end` are written by the subsession
 service itself, after its state changed and outside the launch lock.
+
+## A launch that waits for room
+
+A launch the server has no memory or disk for is refused with the reason,
+such as `scheduler: insufficient host memory headroom: ...`. A client that
+sends `wait` with `run.launch` has it kept instead: the launch waits and the
+server starts it when there is room. A wake of a sleeping session never
+waits: it stays asleep with the refusal shown. Nor does a launch the
+built-in assistant makes: what asked for it, a connector or a device behind
+the assistant's turn, could not be checked again when it started.
+
+- **What is kept.** The request as its member sent it, the workspace's base commit captured
+  when it began to wait, and a session ID reserved for it. Extra
+  repositories are captured when it starts.
+  It is not a session: nothing can message, wake or report to that ID, and
+  it holds no slot, until it has started.
+- **When it is tried.** The oldest waiting launch is tried every 30 seconds,
+  and within 5 seconds of a session ending, falling asleep or being
+  deleted,
+  so room that appears is offered to waiting launches first. When one's session exists,
+  the next is tried in the same pass, without waiting for the first to
+  finish provisioning. A try refused for disk may free some as a launch
+  somebody asks for does, once in ten minutes
+  ([Recover from disk pressure](#recover-from-disk-pressure)); the others
+  leave what closed and sleeping sessions keep alone.
+- **What a try checks.** Everything a fresh launch checks, at that moment
+  and as its member: membership and role, access to the workspace, the
+  account and whether it is still shared, the agent's login, the budget.
+  What admitted the request must still admit it: a launch asked for from an
+  edge device is tried only while that device is admitted, and one asked
+  for through a connector as that connector, with the grant and scopes it
+  has then; that is checked again once the try holds the admission lock,
+  so a revocation that finished while it waited for the lock stops it. A
+  launch that fails a check ends `refused` with that error. A launch whose
+  member is merged into another while it is tried goes back to waiting and
+  is tried as that member. A
+  try that fails on something that may pass, such as a database read or a
+  repository that cannot be reached, leaves it waiting; the fifth such try
+  in a row ends it `refused` with that error.
+- **Order.** Oldest first. Every launch needs the same room, so the oldest
+  never holds up one that would fit. A launch that asks to wait while others
+  wait goes behind them without a try of its own, and is tried within 5
+  seconds. A launch that does not ask
+  to wait, a subsession and a wake are admitted as before and can take room
+  a waiting launch was about to get; each such launch or subsession, not a
+  wake, is counted against every waiting one (`passed`).
+- **How it ends.** It becomes its session, in one database transaction with
+  the session's row; or its member cancels it; or it finds no room for 24
+  hours and ends `expired` with the last refusal; or a check refuses it; or
+  a super admin cancels it. An ending its member did not choose is pushed
+  to their devices and stays in `launch.waiting.list` for a day. A launch
+  that ended keeps its agent and the first 200 bytes of its task, not its
+  request, and answers its idempotency key for 7 days.
+- **Limits.** One member may have 8 launches waiting, and 200 that waited
+  in the last 24 hours; `run.launch` has no size limit of its own, and a
+  request over 64 KiB is not kept. A launch past a limit is still a
+  launch, tried at once as one that did not ask to wait is, ahead of the
+  waiting ones: it starts when there is room, and with none it is refused
+  as it was before launches could wait, with `-32004` and the server's refusal,
+  followed by which limit it met and the figure: for example `this launch
+  was not kept to wait: you already have 8 launches waiting for room, the
+  most one member may have`.
+- **What removes it.** Deleting its workspace or its member deletes their
+  waiting launches with them.
+- **A restart.** A waiting launch is in the database and waits on. One the
+  server was trying when it stopped goes back to waiting, unless its session
+  exists.
+
+They are counted with the capacity counters below: `wait` and `wait-end`
+with `op` `launch` (causes `started`, `cancelled`, `expired`, `refused`, and
+how long it waited since it was asked for), and `pass` for each launch
+admitted while others waited.
 
 ## Where a launch or a wake spends its time
 
@@ -1355,9 +1475,53 @@ retention ends, a closed session's reason reads `retained container expired` or
 `retained container unavailable`; when low disk space removes the container
 early it reads `retained container reclaimed for disk space`.
 
-Cloudfield captures evidence before it removes a container or checkout, and
-retries a failed capture every `--poll-interval`. If the checkout is already
-gone, no retry can capture it: cleanup finishes without an evidence packet and
+Cloudfield captures evidence before it removes a container or checkout. A
+closed session's container or VM waits for that capture, since it may hold
+the only copy of the session's final state. A capture made at the close
+whose packet has since expired, as it has when the default 30 days of both
+end, counts as made. A capture that fails is tried
+again 15 minutes later, then after 30 minutes, 1, 2 and 4 hours. The count
+and the wait survive a server restart; a try the server makes as it starts,
+inside that wait, is not counted. A try that only waits is not counted
+either: while the host is too short of memory to
+boot a stopped VM for the capture, Cloudfield tries every 15 minutes, and
+while that boot backs off it waits for the boot's next try. After the sixth
+failure the periodic tries stop:
+
+- A checkout that is a directory on the server outlives the container and is
+  captured again before checkout cleanup removes it, so the container is
+  removed without an evidence packet when its retention ends or disk runs
+  low. The timeline notes `Stopped capturing this session's final
+  state after 6 tries. ... Last error: <error>`.
+- A checkout on a disk of the session's VM has no other copy, so the VM
+  stays, also past its retention and when disk runs low. The timeline notes
+  `Kept this session's sandbox: its final state could not be captured
+  in 6 tries, ... Last error: <error>`, and the session shows `Evidence
+  preservation failed; cleanup stopped retrying and keeps the sandbox until
+  the session is deleted`. Such a session cannot be relaunched. **Free
+  sandbox…** tries the capture once more and returns its error. **Delete
+  run** (`cloudfield delete <session-id>`) makes that try too, and removes
+  the VM and what it holds whether the try works or fails. A try the host
+  is too short of memory to boot the VM for is not made: the delete fails
+  with `... delete the session again once the host has the memory to boot
+  its VM`.
+
+Deleting a closed session before the capture is given up makes the capture
+first: for a stopped VM it commits the work to the branch, which a delete
+keeps. While the capture fails or waits, so does the delete, with the
+capture's error and `<n> of 6 scheduled tries at this capture have failed,
+the next no sooner than <time>; after all 6 have failed, a delete goes ahead
+once it has made one more try, whether that try works or fails`. The delete's
+own try, made inside the wait, is not one of the six. The time is left out
+after `Cloudfield boots the VM to commit it again at <time>`, which names
+it.
+
+A session that was still open when its container's removal was left
+unfinished, as a server restart can leave it, is captured before each retry
+of that removal, with the same six tries and the same outcome.
+
+If the checkout is already gone, no retry can capture it: cleanup finishes
+without an evidence packet and
 the reason gains `evidence unavailable: session checkout missing`.
 
 A session VM's checkout is on the VM's disk, which only the VM reads. When
@@ -1373,7 +1537,8 @@ memory check of a wake, and counts against later ones while it runs, but
 saves no idle VM and skips the disk check: disk reclaim runs these boots
 to free checkouts. While it does not fit, it waits for the next try. A
 boot that fails otherwise is retried 15
-minutes later, doubling up to 6 hours, and the checkout stays. Only once the VM is gone,
+minutes later, doubling up to 6 hours, and the checkout stays; for a closed
+session's kept VM these tries end after the sixth failure, as above. Only once the VM is gone,
 so that no boot can make the commit, the reason gains `work could not be
 captured: ...` and cleanup goes ahead: the checkout's changes since the
 branch's last published commit are lost.

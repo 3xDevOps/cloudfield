@@ -168,13 +168,32 @@ func (e *imageExport) Close() error {
 	return errors.Join(e.ReadCloser.Close(), e.destroy())
 }
 
-// RemoveImage untags a local image. Removing a missing tag is harmless.
+// RemoveImage untags a local image, or deletes one no tag names by its ID.
+// Removing a missing one is harmless.
 func (d *Docker) RemoveImage(ctx context.Context, tag string) error {
 	_, err := d.cli.ImageRemove(ctx, tag, client.ImageRemoveOptions{PruneChildren: true})
 	if err != nil && !cerrdefs.IsNotFound(err) {
 		return fmt.Errorf("runtime: remove image %s: %w", tag, err)
 	}
 	return nil
+}
+
+// ListUntaggedImages matches the labels a commit copies from its container,
+// which only an image built from such a commit also carries.
+func (d *Docker) ListUntaggedImages(ctx context.Context, key string) ([]string, error) {
+	list, err := d.cli.ImageList(ctx, client.ImageListOptions{
+		Filters: make(client.Filters).Add("label", labelManaged+"=true", labelCreationKey+"="+key),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("runtime: list untagged images of %s: %w", key, err)
+	}
+	var ids []string
+	for _, summary := range list.Items {
+		if len(summary.RepoTags) == 0 && len(summary.RepoDigests) == 0 {
+			ids = append(ids, summary.ID)
+		}
+	}
+	return ids, nil
 }
 
 // ImageCacheEnvironment returns the image's CacheEnvironment. ImageUser has
