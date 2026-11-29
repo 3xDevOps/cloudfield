@@ -384,6 +384,21 @@ the session still live. A prompt then wakes it, and the model's next request
 must carry the turn from before the sleep. An agent gets
 `Capabilities.Sleep` only with a test like this one.
 
+Three more tests hold the wake and message promises on real Claude Code
+(`internal/server/wake_promises_integration_test.go`,
+`claude_background_integration_test.go`). In
+`TestIntegrationWaitWakesASleeper` two sessions report `waiting --until` a
+pull request's checks and its merge, read from a stand-in pull request
+source, and fall asleep; when each condition resolves its session must be
+started and prompted once, with one inbox message naming the outcome.
+`TestIntegrationRefusedWakeIsKept` resolves the condition while the runtime
+reports no available memory: the wake is refused with `scheduler:
+insufficient host memory headroom`, the session stays asleep, and once
+memory is back the server wakes it once without being asked.
+`TestIntegrationClaudeQueuedMessage` ends a turn with a shell command, then
+a subagent, running in the background, and requires a plain message to reach
+the model while that work runs and after it ended.
+
 Sessions reach the mock the way they reach a [model
 gateway](harnesses.md#per-agent-setup): `ANTHROPIC_BASE_URL` for Claude Code,
 `openai_base_url` in `~/.codex/config.toml` for Codex. The test seeds the
