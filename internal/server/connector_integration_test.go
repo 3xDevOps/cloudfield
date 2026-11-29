@@ -187,6 +187,12 @@ func TestIntegrationConnectorFlows(t *testing.T) {
 	}
 	tool("aether_message_session", map[string]any{"run_id": ids[2], "message": "use a token bucket", "idempotency_key": "msg-1"})
 	waitPrompted(ctx, t, env.srv, domain.RunID(ids[2]), "use a token bucket")
+	if got := tool("aether_get_session", map[string]any{"run_id": ids[2], "idempotency_key": "msg-1"}); got["run"] != nil || got["message"].(map[string]any)["state"] != "sent" {
+		t.Fatalf("the read of the message by its key = %v, want only its stored state, sent", got)
+	}
+	if got := tool("aether_get_session", map[string]any{"run_id": ids[3], "idempotency_key": "msg-1"}); got["message"].(map[string]any)["state"] != "none" {
+		t.Fatalf("the same key read for another session = %v, want none", got)
+	}
 	tool("aether_message_session", map[string]any{"run_id": ids[3], "message": acpmock.PromptAskPermission, "idempotency_key": "msg-2"})
 
 	var permission map[string]any

@@ -118,6 +118,9 @@ const (
 	// instructions, are ignored. With CLAUDE_CODE_SHELL_PREFIX set the
 	// command runs through that program, as Claude Code's Bash tool does.
 	PromptRun = "run: "
+	// PromptStraySubagent ends the turn after output of a subagent no live
+	// task was reported for.
+	PromptStraySubagent = "stray subagent"
 )
 
 // BackgroundDelay is how long after PromptBackground's turn ends its
@@ -539,6 +542,9 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 			a.update(ctx, claudeUpdate(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "Report from " + id + "."}}, id+"-call", ""))
 			a.finish(id)
 		}
+		return map[string]any{"stopReason": "end_turn"}, nil
+	case PromptStraySubagent:
+		a.update(ctx, claudeUpdate(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "still at it"}}, "stray-call", ""))
 		return map[string]any{"stopReason": "end_turn"}, nil
 	case PromptHold:
 		a.launch(ctx, HeldTaskID, "local_workflow")
