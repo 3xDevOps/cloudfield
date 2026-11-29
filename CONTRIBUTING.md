@@ -163,7 +163,7 @@ Run these before you open a pull request:
 | --- | --- |
 | `make fmt-check` | Go files gofmt would change |
 | `make vet` | `go vet` findings |
-| `make lint` | golangci-lint findings, under `go.mod`'s toolchain (no install needed) |
+| `make lint` | golangci-lint findings, under `go.mod`'s toolchain (no install needed), and `go vet` findings in the client's Windows build |
 | `make lint-workflows` | Workflow mistakes (actionlint, with ShellCheck on embedded scripts) |
 | `make test` | Go unit tests, with the race detector |
 | `make test-scripts` | Installer, deploy, release and CI script tests, with every outside command stubbed |

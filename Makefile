@@ -321,12 +321,15 @@ GOLANGCI_LINT = GOTOOLCHAIN=$(or $(GO_TOOLCHAIN),$(error go.mod has no go or too
 
 # `run` ignores unknown keys in .golangci.yml, so verify it first, against the
 # schema in the pinned module rather than one fetched from golangci-lint.run.
+# Only the merge queue's windows job builds the client on Windows, so the last
+# line vets that build here, where a pull request still runs it.
 lint:
 	$(GOLANGCI_LINT) config verify \
 		--schema "file://$$(go env GOMODCACHE)/$(GOLANGCI_LINT_MODULE)/jsonschema/golangci.next.jsonschema.json"
 	$(GOLANGCI_LINT) run
 	$(GOLANGCI_LINT) run --build-tags edgeupgrade ./internal/edge/edgetest/
 	$(GOLANGCI_LINT) run --build-tags kvm $(KVM_PKGS)
+	pkgs=$$(GOOS=windows go list -deps ./cmd/aether | grep '^$(MODULE)/') && GOOS=windows go vet $$pkgs
 
 lint-workflows:
 	@command -v shellcheck >/dev/null 2>&1 || { \

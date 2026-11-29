@@ -1065,6 +1065,9 @@ others.
 ## Windows
 
 CI's `windows` job builds, vets and tests the client packages on Windows.
+Only the merge queue runs it, so `make lint` also vets their Windows build
+on Linux: a pull request that calls a Unix-only API, such as `syscall.Kill`,
+fails its own `lint` job instead of the queue.
 The `windows-install` workflow runs `scripts/install-test.ps1` under Windows
 PowerShell 5.1 and PowerShell 7. You can run it on your own Windows machine
 with Go installed; it restores your `PATH` and environment when it ends:
@@ -1165,7 +1168,7 @@ reaches a published image.
 | Job | Sessions | Locally |
 | --- | --- | --- |
 | `audit` | `scripts/public-audit.sh` | `make public-audit` |
-| `lint` | Formatting, workflow lint, `make lint` (golangci-lint, which includes `go vet` and shadow), then the script and native hook tests; `make vulncheck` as advice on every session that runs the full suite | `make fmt-check lint-workflows lint test-scripts test-native-hooks` |
+| `lint` | Formatting, workflow lint, `make lint` (golangci-lint, which includes `go vet` and shadow, then `go vet` of the client's Windows build), then the script and native hook tests; `make vulncheck` as advice on every session that runs the full suite | `make fmt-check lint-workflows lint test-scripts test-native-hooks` |
 | `build-and-test` | Unit tests except `internal/store`, with `-race`, then `make build` | `make test TEST_SKIP=./internal/store build` |
 | `store-tests` | `internal/store`'s unit tests, always with `-race` | `make test-store` |
 | `integration (server-rest, browser)`, `integration (server-flows, scheduler, rest, agents, smoke)` | [Integration tests](#integration-tests), the [smoke tests](#real-agent-smoke-tests), [real agents against a mock model](#real-agents-against-a-mock-model) and [the browser companion](#the-browser-companion), on amd64 | See the table under Integration tests |
