@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
@@ -29,6 +31,18 @@ const (
 	workHold     = `: > /tmp/held; while :; do sleep 1; done`
 	inFlightTask = "launched as the update applies"
 )
+
+// termCleanly is e.term that also requires the server to exit 0.
+func (e *soakEnv) termCleanly(t *testing.T) {
+	t.Helper()
+	e.term(t)
+	e.mu.Lock()
+	err := e.exitErr
+	e.mu.Unlock()
+	if err != nil {
+		t.Errorf("the server did not exit cleanly on SIGTERM: %v", err)
+	}
+}
 
 // TestIntegrationRestartWork pins what a server update applied while people
 // and agents are working does to the work an idle update waits for: a
@@ -105,21 +119,13 @@ func TestIntegrationRestartWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer member.Close() //nolint:errcheck // the restart closes it
+	t.Cleanup(func() { _ = member.Close() })
 	att := openAttach(t, member, standard.ID)
 	// Not a line the agent prints: the attached stream can lack what it
 	// printed as it started.
 	waitFor(t, time.Minute, "the Standard agent to start", func() bool {
 		return len(fileLines(standard.ID, "/workspace/agent.pid")) > 0
 	})
-	typeLine := func(a *attachConn, line string) error {
-		_, werr := a.stdin.Write([]byte(line + "\n"))
-		return werr
-	}
-	if err = typeLine(att, "before"); err != nil {
-		t.Fatalf("type before the update: %v", err)
-	}
-	att.waitOutput(t, "got:before")
 
 	started, err = launch(domain.LaunchHeadless, "count", "")
 	if err != nil {
@@ -131,7 +137,12 @@ func TestIntegrationRestartWork(t *testing.T) {
 		return len(fileLines(background.ID, "/workspace/bg.log")) > 0
 	})
 	requireBackgroundRunning := func(when string) {
-		n := len(fileLines(background.ID, "/workspace/bg.log"))
+		t.Helper()
+		out, rerr := containerFile(background.ID, "/workspace/bg.log")
+		if rerr != nil {
+			t.Fatalf("read the Background agent's lines %s: %v (%s)", when, rerr, out)
+		}
+		n := len(strings.Fields(out))
 		if !waitUntil(10*time.Second, func() bool { return len(fileLines(background.ID, "/workspace/bg.log")) > n }) {
 			t.Fatalf("the Background session stopped writing %s: %d lines, %s", when, n, status(background.ID))
 		}
@@ -144,6 +155,26 @@ func TestIntegrationRestartWork(t *testing.T) {
 			if now := containerIdentity(t, id); now != was {
 				t.Errorf("session %s: its sandbox changed %s: %+v, was %+v", id, when, now, was)
 			}
+		}
+	}
+	// The acknowledged line shows the attachment is live at the signal.
+	stop := func(what string, a *attachConn, conn *ssh.Client, line string) {
+		t.Helper()
+		requireBackgroundRunning("before the " + what)
+		if _, werr := a.stdin.Write([]byte(line + "\n")); werr != nil {
+			t.Fatalf("type before the %s: %v", what, werr)
+		}
+		a.waitOutput(t, "got:"+line)
+		e.termCleanly(t)
+		if !waitUntil(10*time.Second, func() bool { a.mu.Lock(); defer a.mu.Unlock(); return a.eof }) {
+			t.Errorf("the attached terminal's stream outlived the server process at the %s", what)
+		}
+		if _, _, kerr := conn.SendRequest("keepalive@openssh.com", true, nil); kerr == nil {
+			t.Errorf("the member's connection outlived the server process at the %s", what)
+		}
+		requireBackgroundRunning("while the server is down for the " + what)
+		if out, derr := dockerOut("exec", containerName(standard.ID), "true"); derr != nil {
+			t.Errorf("the Standard session's sandbox did not answer while the server was down for the %s: %v (%s)", what, derr, out)
 		}
 	}
 
@@ -210,21 +241,22 @@ func TestIntegrationRestartWork(t *testing.T) {
 	}()
 	var held string
 	waitFor(t, time.Minute, "the launch to be held in its setup script", func() bool {
-		listed, _ := list()
-		for _, r := range listed {
-			if r.Task == inFlightTask {
-				held = r.ID
-			}
-		}
 		if held == "" {
-			return false
+			listed, _ := list()
+			for _, r := range listed {
+				if r.Task == inFlightTask {
+					held = r.ID
+					runs = append(runs, held)
+				}
+			}
+			if held == "" {
+				return false
+			}
 		}
 		_, ferr := containerFile(held, "/tmp/held")
 		return ferr == nil
 	})
-	runs = append(runs, held)
 
-	requireBackgroundRunning("before the update")
 	if _, err = io.WriteString(sshIn, "ping\n"); err != nil {
 		t.Fatalf("write to ssh: %v", err)
 	}
@@ -236,11 +268,7 @@ func TestIntegrationRestartWork(t *testing.T) {
 		t.Fatalf("the held launch answered before the stop: %+v, %v", f.res.Run, f.err)
 	default:
 	}
-	down := time.Now()
-	e.term(t)
-	stopped := time.Since(down)
-
-	// While the server is down.
+	stop("update", att, member, "before")
 	select {
 	case <-sshExited:
 		if sshErr == nil {
@@ -250,24 +278,14 @@ func TestIntegrationRestartWork(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Errorf("the SSH connection into the session outlived the server process")
 	}
-	if !waitUntil(10*time.Second, func() bool { att.mu.Lock(); defer att.mu.Unlock(); return att.eof }) {
-		t.Errorf("the attached terminal's stream outlived the server process")
-	}
-	if _, _, merr := member.SendRequest("keepalive@openssh.com", true, nil); merr == nil {
-		t.Errorf("the member's connection outlived the server process")
-	}
 	flight := <-inFlight
 	t.Logf("held launch when the server stopped: run=%q err=%v", flight.res.Run.ID, flight.err)
 	if flight.err == nil && flight.res.Run.ID != held {
 		t.Errorf("the held launch answered session %q, want %s", flight.res.Run.ID, held)
 	}
-	if out, derr := dockerOut("exec", containerName(standard.ID), "sh", "-c", "echo typed-while-down >> /workspace/down.log"); derr != nil {
-		t.Errorf("the Standard session's sandbox did not answer while the server was down: %v (%s)", derr, out)
-	}
 
 	copyExecutable(t, e.binB, e.installed)
 	e.start(t)
-	t.Logf("update: the server took %s to stop and was back %s after the signal", stopped.Round(time.Millisecond), time.Since(down).Round(time.Millisecond))
 	requireSameSandboxes("across the update")
 
 	// The same launch asked again with its key, as a client that lost the
@@ -294,28 +312,16 @@ func TestIntegrationRestartWork(t *testing.T) {
 			sessions = append(sessions, r.ID+" "+r.Status)
 		}
 	}
-	if len(sessions) != 1 {
-		t.Errorf("the held launch has %d sessions after its retry, want 1: %v", len(sessions), sessions)
+	if want := held + " " + string(domain.RunFailed); len(sessions) != 1 || sessions[0] != want {
+		t.Errorf("the held launch's sessions after its retry are %q, want only %q", sessions, want)
 	}
 
-	reattach := func(what string) *attachConn {
-		var a *attachConn
-		waitFor(t, time.Minute, "the terminal to attach again "+what, func() bool {
-			c, derr := e.dial()
-			if derr != nil {
-				return false
-			}
-			t.Cleanup(func() { _ = c.Close() })
-			a, derr = tryAttach(t, c, standard.ID)
-			return derr == nil
-		})
-		return a
+	member, err = e.dial()
+	if err != nil {
+		t.Fatal(err)
 	}
-	att = reattach("after the update")
-	if err = typeLine(att, "after"); err != nil {
-		t.Fatalf("type after the update: %v", err)
-	}
-	att.waitOutput(t, "got:after")
+	t.Cleanup(func() { _ = member.Close() })
+	att = waitAttach(t, member, standard.ID)
 	if s := status(standard.ID); !strings.HasPrefix(s, string(domain.RunRunning)) {
 		t.Errorf("the Standard session after the update is %q, want running", s)
 	}
@@ -328,12 +334,17 @@ func TestIntegrationRestartWork(t *testing.T) {
 		t.Errorf("SSH into the session after the update: %v: %s", aerr, answer)
 	}
 
-	requireBackgroundRunning("before the rollback")
-	// A rollback is a second stop, onto the previous build.
-	e.restart("rollback", e.term, e.swapTo(e.binA))(t, e)
+	stop("rollback", att, member, "after")
+	copyExecutable(t, e.binA, e.installed)
+	e.start(t)
 	requireSameSandboxes("across the rollback")
-	att = reattach("after the rollback")
-	if err = typeLine(att, "rolled-back"); err != nil {
+	member, err = e.dial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = member.Close() })
+	att = waitAttach(t, member, standard.ID)
+	if _, err = att.stdin.Write([]byte("rolled-back\n")); err != nil {
 		t.Fatalf("type after the rollback: %v", err)
 	}
 	att.waitOutput(t, "got:rolled-back")
@@ -365,13 +376,18 @@ func TestIntegrationRestartWork(t *testing.T) {
 	if pids := fileLines(background.ID, "/workspace/bg.pid"); len(pids) != 1 {
 		t.Errorf("the Background agent started %d times, want once: %q", len(pids), pids)
 	}
+	if s := status(background.ID); !strings.HasPrefix(s, string(domain.RunRunning)) {
+		t.Errorf("the Background session is %q while its agent waits to exit, want running", s)
+	}
 	if out, derr := dockerOut("exec", containerName(background.ID), "touch", "/workspace/bg.ack"); derr != nil {
 		t.Fatalf("let the Background agent exit: %v (%s)", derr, out)
 	}
+	var ended string
 	waitFor(t, time.Minute, "the Background session to end", func() bool {
-		return !strings.HasPrefix(status(background.ID), string(domain.RunRunning))
+		ended = status(background.ID)
+		return !strings.HasPrefix(ended, string(domain.RunRunning)) && !strings.HasPrefix(ended, "error: ")
 	})
-	if s := status(background.ID); !strings.HasPrefix(s, string(domain.RunCompleted)) {
-		t.Errorf("the Background session ended %q, want completed", s)
+	if !strings.HasPrefix(ended, string(domain.RunCompleted)) {
+		t.Errorf("the Background session ended %q, want completed", ended)
 	}
 }

@@ -185,7 +185,8 @@ go test -tags integration -run '^TestIntegrationSeveralLogins' ./internal/server
 ## Restart acceptance
 
 `internal/server/restart_integration_test.go` checks that Enhanced sessions keep
-working through a server restart or update, in three sizes:
+working through a server restart or update; `restart_work_integration_test.go`
+checks Standard and Background sessions:
 
 - `TestIntegrationRestartSmoke` runs in CI, in about 90 seconds. Two Enhanced
   sessions, A streaming a numbered line every 100 ms and B holding a permission
@@ -203,20 +204,26 @@ working through a server restart or update, in three sizes:
 - `TestIntegrationRestartAcceptance` is the full matrix for a release or an
   owner check; it skips unless `AETHER_RESTART_FULL=1`.
 - `TestIntegrationRestartWork` (`restart_work_integration_test.go`) runs in
-  CI. It stops the server as an update does while a Standard session has a
-  terminal attached, a Background session writes a line a second, `ssh` is
-  connected into a session and a keyed `run.launch` is held in the workspace
-  setup script, starts the second build, then repeats the stop onto the
-  first build, as a rollback does. Just before each stop it checks that the
-  Background agent is still writing and, before the first, that `ssh`
-  still answers. It fails if a sandbox's container ID or start time
-  changes, the SSH connection, the attached stream or the member's
-  connection outlives the server, the terminal does not attach again, a
-  typed line is lost or repeated, either agent records a second start,
-  the Background agent's lines are not one unbroken count, or the held
-  launch asked again with its key is not replayed as the one failed
-  session it left. A launch the stop catches before its session is
-  recorded is not covered.
+  CI. It stops the server with `SIGTERM` as an update does while a
+  Standard session has a terminal attached, a Background session writes a
+  line a second, `ssh` is connected into a session and a keyed
+  `run.launch` is held in the workspace setup script, starts the second
+  build, then repeats the stop onto the first build, as a rollback does.
+  Just before each stop the Standard agent acknowledges a typed line, and
+  before the first `ssh` answers. The server must exit 0 on each stop.
+  While it is down, the Background agent must keep writing and
+  `docker exec` into the Standard sandbox must work; the attached stream,
+  the member's connection and, at the first stop, `ssh` end, which only shows
+  that they end with the server process. Among other checks, it fails if
+  a sandbox's container ID or start time changes, the terminal does not
+  attach again, the Standard session is not running after the update, a
+  new `ssh` command fails after the update, the agent does not record
+  the three typed lines once each in order, either agent records a
+  second start, the Background agent's lines are not one unbroken count,
+  the Background session is not running until its agent exits and then
+  completed, or the held launch asked again with its key is not replayed
+  as the one failed session it left. A launch the stop catches before its
+  session is recorded is not covered.
 
 The full matrix builds `aether-server` twice (the second reports `v0.0.0-soak-b`), runs one as a
 child process against real Docker with a temporary data directory, and launches

@@ -99,8 +99,10 @@ type soakEnv struct {
 
 	mu  sync.Mutex
 	cmd *exec.Cmd
-	// exited closes when the current child has been reaped.
-	exited chan struct{}
+	// exited closes when the current child has been reaped, after exitErr
+	// holds how it exited.
+	exited  chan struct{}
+	exitErr error
 }
 
 func buildSoakBinary(t *testing.T, pkg, out string, ldflags string) {
@@ -182,7 +184,13 @@ func (e *soakEnv) start(t *testing.T) {
 		t.Fatalf("start aether-server: %v", err)
 	}
 	exited := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(exited) }()
+	go func() {
+		err := cmd.Wait()
+		e.mu.Lock()
+		e.exitErr = err
+		e.mu.Unlock()
+		close(exited)
+	}()
 	e.mu.Lock()
 	e.cmd, e.exited = cmd, exited
 	e.mu.Unlock()
@@ -246,6 +254,9 @@ func (e *soakEnv) call(method string, params, out any) error {
 		return err
 	}
 	defer client.Close() //nolint:errcheck // a one-shot connection
+	// protocol.Client.Call has no deadline; closing the connection fails a
+	// call the server never answers.
+	defer time.AfterFunc(2*time.Minute, func() { _ = client.Close() }).Stop()
 	sess, err := client.NewSession()
 	if err != nil {
 		return err
