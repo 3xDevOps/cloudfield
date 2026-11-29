@@ -574,7 +574,9 @@ is refused with how it ended and never launches again. A template launch does no
 the same workspace, agent, task, mode, model, account, fallback policy and
 extra repositories within 60 seconds returns your earlier session, unless it
 failed, was interrupted or was abandoned, instead
-of starting another; so does an
+of starting another, except an Enhanced session that is not running yet on
+a server with Always allow, whose record does not yet show the choice it
+was launched with, and any launch that sets `permission_prompts`; so does an
 identical launch still starting, or one that failed in the last 60 seconds
 without saying whether it started. A message without a key reuses the key of the
 same message to the same session still being sent or sent within 60 seconds, so a
@@ -799,10 +801,13 @@ option. It takes the request's text word for word as `action`, so nobody
 decides text they were not shown. A request longer than 600 characters is cut
 in the list: `aether_read_request` returns it 4000 characters at a time, each
 part after the first only for the digest of the parts before it, and the
-last part's `digest` goes to `aether_decide_approval` in place of `action`.
-That digest fits only that request and only its whole text. With `always`,
+last part's `digest` goes to `aether_decide_approval` in place of `action`;
+both together, or a digest for a request short enough for `action`, are
+refused. That digest fits only that request and only its whole text. A
+request with two allow once or two reject once options, or two options
+sharing an id, is refused. With `always`,
 an allow also turns on [Always allow](local-gateway.md#always-allow) for
-that session and its subsessions; the member-wide setting is not offered to
+that session and its subsessions that have no choice of their own; the member-wide setting is not offered to
 a connector. `aether_launch_session` takes `permission_prompts`, and `allow`
 needs the `control` scope. Any other tool call is cut off
 after 40 seconds, inside ChatGPT's wait. A server runs at most 4 tool calls

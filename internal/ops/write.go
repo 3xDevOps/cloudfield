@@ -104,7 +104,7 @@ const closeRule = " With close warnings it is refused with them; show them to th
 var writeOps = []Op{
 	opOf("aether_launch_session", "Launch session", ScopeWrite, false, nextWorkspaces,
 		"Use this when starting an agent on a task or saved template, one call per task; then poll aether_get_session."+
-			idempotencyRule+"without one, a repeat within 60s, of a template while it starts, or of a launch waiting for room, returns the first, unless it sets permission_prompts. state waiting has no session yet: repeat the call.", launchRun).
+			idempotencyRule+"without one, a repeat within 60s, of a template while it starts, or of a launch waiting for room, returns the first, unless it sets permission_prompts or the first is an Enhanced session still starting. state waiting has no session yet: repeat the call.", launchRun).
 		enum("mode", "tui", "headless", "acp").enum("children", "on", "off").
 		enum("permission", string(domain.PermissionRoot), string(domain.PermissionDefault), string(domain.PermissionIsolated)).enum("saved_defaults", savedApply, savedIgnore).
 		enum("permission_prompts", protocol.PermissionPromptsAsk, protocol.PermissionPromptsAllow).hints(false, true).hide(Connector, "reason").hide(Assistant, "permission_prompts").
@@ -836,10 +836,16 @@ func decidable(in decideInput, l links, shown string) error {
 			return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
 				"session %s's request is longer than aether_needs_attention shows; read all of it to the user with aether_read_request, then decide with the digest its last part gives, or decide it in the Cloudfield dashboard%s", in.RunID, at(l.run(in.RunID)))}
 		}
+		if in.Action != "" {
+			return invalid("a request read in parts is decided by digest alone; leave action out")
+		}
 		if in.Digest != requestDigest(in.RunID, in.AnswerID, text, len(text)) {
 			return invalid("digest is not the one aether_read_request gave with the last part of this request; the request may have changed, so read it again")
 		}
 		return nil
+	}
+	if in.Digest != "" {
+		return invalid("digest goes with a request aether_read_request gave in parts; this one takes action, its untrusted.text word for word")
 	}
 	if in.Action != shown {
 		return invalid("action is not the pending request's untrusted.text word for word")
@@ -960,7 +966,7 @@ func decideApproval(ctx context.Context, c calls, in decideInput) (string, any, 
 		// The answer is an option's id: one that two options share could be taken for the other.
 		if n := len(slices.DeleteFunc(slices.Clone(it.Request.Options), func(o protocol.AttentionOption) bool { return o.ID != option })); option != "" && n != 1 {
 			return "", nil, &protocol.Error{Code: protocol.CodeInvalidState,
-				Message: fmt.Sprintf("session %s's request has %d options with the id of its %s option; decide it in the Cloudfield dashboard%s", in.RunID, n, want, at(l.run(in.RunID)))}
+				Message: fmt.Sprintf("session %s's request has %d options with the id of its %s option, so no answer can tell them apart; the user interrupts the turn and has the agent ask again", in.RunID, n, want)}
 		}
 		if option == "" {
 			return "", nil, &protocol.Error{Code: protocol.CodeInvalidState,
@@ -997,7 +1003,7 @@ func decideApproval(ctx context.Context, c calls, in decideInput) (string, any, 
 		}
 		said := fmt.Sprintf("%s the request once on session %s: %s.", verb, in.RunID, res.Status)
 		if in.Always && res.Status == protocol.RunInputRespondAnswered {
-			said += " Cloudfield now allows this session's and its subsessions' later permission requests without asking; the user turns that off in the session's Details in the dashboard, or with aether session set " + in.RunID + " --permission-prompts ask."
+			said += " Cloudfield now allows this session's later requests to use a tool without asking, and those of its subsessions that have no choice of their own; sudo requests, plan approvals and questions still ask. The user turns that off in the session's Details in the dashboard, or with aether session set " + in.RunID + " --permission-prompts ask."
 		}
 		return said, map[string]any{"run_id": in.RunID, "option": want, "status": res.Status, "always": params.Always != "" && res.Status == protocol.RunInputRespondAnswered,
 			"url": l.run(in.RunID), "untrusted": map[string]any{"action": clip(it.Request.Title, maxText)}}, nil

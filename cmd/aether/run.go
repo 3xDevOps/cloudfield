@@ -84,7 +84,11 @@ func runRun(args []string) error {
 		return err
 	}
 	loginGiven := false
-	fs.Visit(func(f *flag.Flag) { loginGiven = loginGiven || f.Name == "login" })
+	promptsGiven := false
+	fs.Visit(func(f *flag.Flag) {
+		loginGiven = loginGiven || f.Name == "login"
+		promptsGiven = promptsGiven || f.Name == "permission-prompts"
+	})
 	if loginGiven && *login == "" {
 		return errors.New("--login needs a name: cloudfield agent logins lists yours")
 	}
@@ -122,7 +126,7 @@ func runRun(args []string) error {
 	if err != nil {
 		return err
 	}
-	if *prompts != "" && *prompts != protocol.PermissionPromptsAsk && *prompts != protocol.PermissionPromptsAllow {
+	if promptsGiven && *prompts != protocol.PermissionPromptsAsk && *prompts != protocol.PermissionPromptsAllow {
 		return fmt.Errorf("--permission-prompts must be %s or %s", protocol.PermissionPromptsAsk, protocol.PermissionPromptsAllow)
 	}
 	if *children != "" && *children != "on" && *children != "off" {

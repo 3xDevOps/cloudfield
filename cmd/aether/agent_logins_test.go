@@ -398,7 +398,7 @@ func TestFollowSignInWaitsForASignInThatIsEnding(t *testing.T) {
 	}
 }
 
-func TestSessionRefusesALoginItWouldNotUse(t *testing.T) {
+func TestSessionRefusesAFlagItWouldNotUse(t *testing.T) {
 	unlinked(t)
 	for _, tc := range []struct {
 		args []string
@@ -407,6 +407,8 @@ func TestSessionRefusesALoginItWouldNotUse(t *testing.T) {
 		{[]string{"a task", "--agent", "claude", "--login="}, "--login needs a name: cloudfield agent logins lists yours"},
 		{[]string{"a task", "--agent", "claude", "--login", ""}, "--login needs a name: cloudfield agent logins lists yours"},
 		{[]string{"--template", "nightly", "--login="}, "--login needs a name: cloudfield agent logins lists yours"},
+		{[]string{"a task", "--agent", "claude", "--permission-prompts="}, "--permission-prompts must be ask or allow"},
+		{[]string{"a task", "--agent", "claude", "--permission-prompts", ""}, "--permission-prompts must be ask or allow"},
 		{[]string{"--template", "nightly", "task", "--login", "work"},
 			`--login comes after "task", where cloudfield session reads no more flags, so it would be ignored; give it before "task"`},
 		{[]string{"a task", "--agent", "claude", "--", "--login=work"},

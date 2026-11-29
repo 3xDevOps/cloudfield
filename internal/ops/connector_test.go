@@ -1010,10 +1010,14 @@ func TestConnectorAnswerAndDecide(t *testing.T) {
 			"session run-7's request is longer than aether_needs_attention shows; read all of it to the user with aether_read_request, then decide with the digest its last part gives, or decide it in the Cloudfield dashboard at https://aether.example/?run=run-7"},
 		{"aether_decide_approval", map[string]any{"run_id": "run-7", "answer_id": "req-7", "decision": "allow", "digest": "634-0123456789abcdef0123456789abcdef"},
 			"digest is not the one aether_read_request gave with the last part of this request"},
+		{"aether_decide_approval", map[string]any{"run_id": "run-4", "answer_id": "req-4", "decision": "allow", "action": "Run rm -rf build", "digest": "16-0123456789abcdef0123456789abcdef"},
+			"digest goes with a request aether_read_request gave in parts"},
+		{"aether_decide_approval", map[string]any{"run_id": "run-9", "answer_id": "req-9", "decision": "allow", "action": "x",
+			"digest": requestDigest("run-9", "req-9", []rune(long), len([]rune(long)))}, "a request read in parts is decided by digest alone"},
 		{"aether_decide_approval", map[string]any{"run_id": "run-4", "answer_id": "req-4", "decision": "deny", "action": "Run rm -rf build", "always": true}, "always goes with allow"},
 		{"aether_read_request", map[string]any{"run_id": "run-8", "answer_id": "req-8", "after": "4000-0123456789abcdef0123456789abcdef"}, "after is not the digest of an earlier part of this request"},
 		{"aether_read_request", map[string]any{"run_id": "run-3", "answer_id": "req-3"}, "this item is a question; aether_read_request reads a permission request"},
-		{"aether_decide_approval", map[string]any{"run_id": "run-10", "answer_id": "req-10", "decision": "deny", "action": "Run make"}, "has 2 options with the id of its reject_once option"},
+		{"aether_decide_approval", map[string]any{"run_id": "run-10", "answer_id": "req-10", "decision": "deny", "action": "Run make"}, "has 2 options with the id of its reject_once option, so no answer can tell them apart; the user interrupts the turn and has the agent ask again"},
 		{"aether_decide_approval", map[string]any{"run_id": "run-11", "answer_id": "req-11", "decision": "allow", "action": "Run make"}, "session run-11's request offers 2 allow_once options; decide it in the Cloudfield dashboard"},
 		{"aether_decide_approval", map[string]any{"run_id": "run-3", "answer_id": "req-3", "decision": "allow", "action": ""}, "this item is a question, which is answered with aether_answer"},
 	} {
@@ -1082,7 +1086,8 @@ func TestConnectorAnswerAndDecide(t *testing.T) {
 	acted("aether_decide_approval", map[string]any{"run_id": "run-8", "answer_id": "req-8", "decision": "allow", "digest": digest, "always": true},
 		protocol.MethodRunInputRespond, `{"run_id":"run-8","request_id":"req-8","option_id":"once","always":"session"}`)
 	if text, out := run(t, cs, "aether_decide_approval", map[string]any{"run_id": "run-4", "answer_id": "req-4", "decision": "allow", "action": "Run rm -rf build", "always": true}); out["always"] != true ||
-		!strings.Contains(text, "later permission requests without asking") || !strings.Contains(text, "or with aether session set run-4 --permission-prompts ask.") {
+		!strings.Contains(text, " Cloudfield now allows this session's later requests to use a tool without asking, and those of its subsessions that have no choice of their own; sudo requests, plan approvals and questions still ask.") ||
+		!strings.Contains(text, "or with aether session set run-4 --permission-prompts ask.") {
 		t.Fatalf("a decision with always = %q %v", text, out)
 	}
 

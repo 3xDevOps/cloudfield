@@ -379,7 +379,8 @@ refuses `bypassPermissions` when its settings or managed policy set
 - From the CLI, `cloudfield sessions <session-id>` lists pending requests and `aether
   answer <session-id> <request-id> <option-id>` answers one: allow once or reject once,
   never the agent's own always. `--always` with the allow once option also
-  turns on Cloudfield's Always allow for the session and its subsessions;
+  turns on Cloudfield's Always allow for the session and its subsessions that
+  have no choice of their own;
   `cloudfield session set <session-id> --permission-prompts allow|ask|follow`
   sets it without a request, `follow` dropping the session's own choice, and
   `cloudfield session --permission-prompts ask|allow` chooses at launch.

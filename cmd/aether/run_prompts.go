@@ -68,7 +68,7 @@ func setPermissionPrompts(c *protocol.Client, w io.Writer, runID, state string) 
 	// server's refusal stands.
 	was := []string{ownPrompts(r)}
 	if state == protocol.AutoAllowOff {
-		was = append(was, protocol.AutoAllowOn, protocol.AutoAllowOff)
+		was = append(was, protocol.AutoAllowOn, protocol.AutoAllowOff, protocol.AutoAllowInherit)
 	}
 	var res protocol.RunResult
 	for _, read := range was {

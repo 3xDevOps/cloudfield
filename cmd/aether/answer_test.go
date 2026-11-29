@@ -147,6 +147,16 @@ func TestAnswerWithAlwaysTurnsAlwaysAllowOnForTheSession(t *testing.T) {
 	if lines := strings.Join(needLines(tool), "\n"); !strings.Contains(lines, "aether answer r1 req-1 allow-1 --always") {
 		t.Fatalf("a tool request's lines do not offer --always: %s", lines)
 	}
+	multiline := permissionItem()
+	multiline.Request.ToolKind = "execute"
+	multiline.Request.Title = "Run rm -rf build\nand rm -rf ~"
+	want := "r1 permission req-1: Run rm -rf build and rm -rf ~\n" +
+		"  aether answer r1 req-1 allow-1    # Allow once\n" +
+		"  the request has line breaks or control characters shown here as spaces; read it in the Cloudfield dashboard before allowing with --always\n" +
+		"  aether answer r1 req-1 reject-1    # Reject"
+	if got := strings.Join(needLines(multiline), "\n"); got != want {
+		t.Fatalf("a multi-line tool request's lines = %q\nwant %q", got, want)
+	}
 	if err := answer(c, &out, nil, "r1", "req-1", "reject-1", nil, true); err == nil || !strings.Contains(err.Error(), "--always goes with the allow once option") {
 		t.Fatalf("--always with a reject = %v", err)
 	}
@@ -162,7 +172,7 @@ func TestAnswerWithAlwaysTurnsAlwaysAllowOnForTheSession(t *testing.T) {
 	if got, want := string(respond.params()), `{"run_id":"r1","request_id":"req-1","option_id":"allow-1","always":"session"}`; got != want {
 		t.Fatalf("run.input.respond params = %s, want %s", got, want)
 	}
-	if got := out.String(); !strings.Contains(got, "answered allow-1") || !strings.Contains(got, "aether session set r1 --permission-prompts ask turns it off") {
+	if got := out.String(); !strings.Contains(got, "answered allow-1") || !strings.Contains(got, "Cloudfield now allows this session's requests to use a tool for you, and those of its subsessions that have no choice of their own; sudo requests, plan approvals and questions still ask. aether session set r1 --permission-prompts ask turns it off") {
 		t.Fatalf("answer printed %q", got)
 	}
 }
@@ -205,7 +215,7 @@ func TestAnswerRefusesASharedOptionIDAndNamesAnOlderServer(t *testing.T) {
 	shared := permissionItem()
 	shared.Request.Options = []protocol.AttentionOption{{ID: "same", Label: "Allow once", Kind: "allow_once"}, {ID: "same", Label: "Reject", Kind: "reject_once"}}
 	c, _ := answerControl(t, []protocol.AttentionItem{shared}, respond)
-	if err := answer(c, &bytes.Buffer{}, nil, "r1", "req-1", "same", nil, false); err == nil || !strings.Contains(err.Error(), "has 2 options with the id same") {
+	if err := answer(c, &bytes.Buffer{}, nil, "r1", "req-1", "same", nil, false); err == nil || !strings.Contains(err.Error(), "has 2 options with the id same, so no answer can tell them apart") || strings.Contains(err.Error(), "dashboard") {
 		t.Fatalf("an answer by an id two options share = %v", err)
 	}
 	if respond.params() != nil {
@@ -224,27 +234,32 @@ func TestAnswerRefusesASharedOptionIDAndNamesAnOlderServer(t *testing.T) {
 }
 
 // A session that is not running hides its own choice, so the server refuses
-// the was the record shows; ask replaces whatever choice it hides, and
-// allow leaves the server's refusal standing.
+// the was the record shows; ask replaces whatever choice it hides or one
+// changed since the read, and allow leaves the server's refusal standing.
 func TestSessionSetPermissionPromptsReplacesAHiddenChoice(t *testing.T) {
 	conflict := &protocol.Error{Code: protocol.CodeConflict, Message: "run.auto_allow.set: session r1's choice is not inherit"}
+	queued := protocol.Run{ID: "r1", Status: "queued"}
+	on := protocol.Run{ID: "r1", Status: "running", AutoAllow: &protocol.AutoAllow{From: domain.AutoAllowSession, SetBy: "mem-ada", SetAt: "2026-11-29T10:00:00Z"}}
 	for _, tc := range []struct {
 		state   string
+		run     protocol.Run
+		current string
 		refused bool
 		was     []string
 	}{
-		{"ask", false, []string{"inherit", "on"}},
-		{"allow", true, []string{"inherit"}},
+		{"ask", queued, protocol.AutoAllowOn, false, []string{"inherit", "on"}},
+		{"allow", queued, protocol.AutoAllowOn, true, []string{"inherit"}},
+		{"ask", on, protocol.AutoAllowInherit, false, []string{"on", "on", "off", "inherit"}},
 	} {
 		var was []string
 		c := fakeControlMethods(t, map[string]*fakeReply{
 			protocol.MethodServerInfo: {result: protocol.ServerInfoResult{Features: []string{protocol.FeatureAutoAllow}}},
-			protocol.MethodRunGet:     {result: protocol.RunResult{Run: protocol.Run{ID: "r1", Status: "queued"}}},
+			protocol.MethodRunGet:     {result: protocol.RunResult{Run: tc.run}},
 			protocol.MethodRunAutoAllowSet: {byParams: func(raw json.RawMessage) any {
 				var p protocol.RunAutoAllowSetParams
 				_ = json.Unmarshal(raw, &p)
 				was = append(was, p.Was)
-				if p.Was != protocol.AutoAllowOn {
+				if p.Was != tc.current {
 					return conflict
 				}
 				return protocol.RunResult{Run: protocol.Run{ID: "r1", AutoAllowOff: domain.AutoAllowSession}}
