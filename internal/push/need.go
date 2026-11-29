@@ -138,6 +138,9 @@ func statusBody(run *domain.Run) string {
 			if strings.HasSuffix(rest, domain.InterruptOrWait) {
 				return ""
 			}
+			if strings.HasSuffix(rest, domain.MergeOrQueueIt) {
+				return "Stalled: " + rest
+			}
 			return "Wait broken, send a message to continue: " + rest
 		}
 		return "Waiting for your reply"

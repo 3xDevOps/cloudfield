@@ -67,8 +67,9 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 	stranded := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "wait broken: pr:o/r#12:checks resolved, but the agent was not woken", domain.ActivityNeedsYou)
 	late := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "wait broken: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn", domain.ActivityNeedsYou)
 	e.runs.mu.Lock()
+	unqueued := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "wait broken: a pull request this session waits on can merge and is not queued: merge or queue it", domain.ActivityNeedsYou)
 	behind := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it", domain.ActivityNeedsYou)
-	e.runs.stalls = map[domain.RunID]domain.Stall{late.ID: domain.StallOwedWake, behind.ID: domain.StallMessageBehindTurn}
+	e.runs.stalls = map[domain.RunID]domain.Stall{late.ID: domain.StallOwedWake, unqueued.ID: domain.StallReadyNotQueued, behind.ID: domain.StallMessageBehindTurn}
 	e.runs.mu.Unlock()
 	disconnected := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "enhanced session ended: eof", domain.ActivityDisconnected)
 	blocked := newRun(e.member.ID, domain.LaunchTUI, domain.RunNeedsAttention, "blocked: no credentials", domain.ActivityNeedsYou)
@@ -121,6 +122,7 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 		interrupted.ID:  {protocol.AttentionKindNeedsInput, "Turn interrupted · reply to continue"},
 		stranded.ID:     {protocol.AttentionKindNeedsInput, "Wait broken: pr:o/r#12:checks resolved, but the agent was not woken · reply to continue"},
 		late.ID:         {protocol.AttentionKindNeedsInput, "Stalled: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn · reply to continue"},
+		unqueued.ID:     {protocol.AttentionKindNeedsInput, "Stalled: a pull request this session waits on can merge and is not queued: merge or queue it"},
 		behind.ID:       {protocol.AttentionKindNeedsInput, "Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it"},
 		disconnected.ID: {protocol.AttentionKindDisconnected, "Agent disconnected: eof"},
 		blocked.ID:      {protocol.AttentionKindBlocked, "Blocked: no credentials"},
@@ -139,8 +141,8 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 			t.Errorf("session %s listed for Ada: %+v", id, item)
 		}
 	}
-	if got[behind.ID].Stalled != string(domain.StallMessageBehindTurn) {
-		t.Errorf("stalled = %q on the session with a message behind its turn", got[behind.ID].Stalled)
+	if got[unqueued.ID].Stalled != string(domain.StallReadyNotQueued) {
+		t.Errorf("stalled = %q on the session whose pull request nobody queued", got[unqueued.ID].Stalled)
 	}
 	if got[late.ID].Stalled != string(domain.StallOwedWake) || got[stranded.ID].Stalled != "" || got[asks.ID].Stalled != "" {
 		t.Errorf("stalled = %q on the stalled session, %q on a broken wait and %q on a question, want it on the first only",

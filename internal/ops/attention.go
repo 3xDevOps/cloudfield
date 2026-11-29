@@ -63,6 +63,7 @@ var attentionLabels = map[string]string{
 // named by its value, never by another rule's words.
 var stalledLabels = map[string]string{
 	string(domain.StallOwedWake):          "Stalled: unread mail started no turn",
+	string(domain.StallReadyNotQueued):    "Stalled: a pull request it waits on can merge and nobody queued or merged it",
 	string(domain.StallMessageBehindTurn): "Stalled: a message waits behind a turn that shows no progress",
 }
 
