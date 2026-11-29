@@ -2,7 +2,7 @@ package scheduler
 
 import (
 	"maps"
-	"path/filepath"
+	"os"
 	"testing"
 	"time"
 
@@ -111,16 +111,22 @@ func TestARequestKeepsWhenItOpened(t *testing.T) {
 		}
 	}
 	// A replay that cannot be stored is made again, and is the same replay.
-	next.mu.Lock()
-	stateDir := next.cfg.StateDir
-	next.cfg.StateDir = filepath.Join(stateDir, "gone")
-	next.mu.Unlock()
-	if err := next.ReportAgentState(ctx, run.ID, reopen); err == nil {
-		t.Fatal("a report was stored with no state directory")
+	stored := next.sidecarPath(run.ID)
+	if err := os.Rename(stored, stored+".aside"); err != nil {
+		t.Fatal(err)
 	}
-	next.mu.Lock()
-	next.cfg.StateDir = stateDir
-	next.mu.Unlock()
+	if err := os.Mkdir(stored, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := next.ReportAgentState(ctx, run.ID, reopen); err == nil {
+		t.Fatal("a report was stored over a directory")
+	}
+	if err := os.Remove(stored); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(stored+".aside", stored); err != nil {
+		t.Fatal(err)
+	}
 	if err := next.ReportAgentState(ctx, run.ID, reopen); err != nil {
 		t.Fatal(err)
 	}
