@@ -140,11 +140,11 @@ func (s *Service) schedule(ctx context.Context) {
 	}
 	// The last update's outcome is recorded once the server serves: until
 	// then a release that was rolled back is not yet declined.
-	last, err := loadRecord(s.cfg.StateDir)
-	if err != nil {
-		slog.Warn("serverupdate: read the last update's record; scheduling nothing", "error", err)
+	last, readErr := loadRecord(s.cfg.StateDir)
+	if readErr != nil {
+		slog.Warn("serverupdate: read the last update's record; scheduling nothing", "error", readErr)
 		s.checkMu.Lock()
-		s.scheduleError = "read the last update's record: " + err.Error()
+		s.scheduleError = "read the last update's record: " + readErr.Error()
 		s.checkMu.Unlock()
 		return
 	}

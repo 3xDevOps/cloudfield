@@ -414,8 +414,8 @@ func TestLaunchAndRelaunchAreRefusedWhileStartsAreClosed(t *testing.T) {
 	requireUpdating(t, "Launch while closed", err)
 	_, err = e.sched.Relaunch(ctx, closed.ID, e.member.ID)
 	requireUpdating(t, "Relaunch while closed", err)
-	if active, err := e.db.ListActiveRuns(ctx); err != nil || len(active) != 0 {
-		t.Fatalf("active sessions after the refusals = %v, %v; want none", active, err)
+	if active, listErr := e.db.ListActiveRuns(ctx); listErr != nil || len(active) != 0 {
+		t.Fatalf("active sessions after the refusals = %v, %v; want none", active, listErr)
 	}
 
 	reopen()
