@@ -14,10 +14,11 @@ const byMember: AutoAllow = { from: 'member', set_by: 'alice', set_at: '', sourc
 describe('alwaysOffer', () => {
   it('answers with allow_once, and offers all my sessions to the member who launched and owns the session', () => {
     expect(alwaysOffer(request(), live, 'alice', true)).toEqual({ optionID: 'allow', member: true, ownChoice: false })
-    // Where something other than the member's setting decides for the session, "all my sessions" gives it its own choice.
+    // Where someone else's choice decides for the session, or the server ended its own, "all my sessions" gives it its own.
     expect(alwaysOffer(request(), { ...live, auto_allow_lost_by: 'bob' }, 'alice', true)?.ownChoice).toBe(true)
-    expect(alwaysOffer(request(), { ...live, auto_allow_off: 'session' }, 'alice', true)?.ownChoice).toBe(true)
-    expect(alwaysOffer(request(), { ...live, auto_allow_off: 'parent' }, 'alice', true)?.ownChoice).toBe(true)
+    // A plain off may be one the setting removes from the member's own sessions: nothing certain to say.
+    expect(alwaysOffer(request(), { ...live, auto_allow_off: 'session' }, 'alice', true)?.ownChoice).toBe(false)
+    expect(alwaysOffer(request(), { ...live, auto_allow_off: 'parent' }, 'alice', true)?.ownChoice).toBe(false)
     expect(alwaysOffer(request(), { ...live, auto_allow: { from: 'parent', set_by: 'bob', set_at: '', source: 'card', client: 'dashboard' } }, 'alice', true)?.ownChoice).toBe(true)
     expect(alwaysOffer(request(), { ...live, auto_allow: { from: 'parent', set_by: 'alice', set_at: '', source: 'card', client: 'dashboard' } }, 'alice', true)?.ownChoice).toBe(false)
     expect(alwaysOffer(request(), { ...live, status: 'needs-attention' }, 'alice', true)?.member).toBe(true)

@@ -4602,11 +4602,11 @@ only when the viewer is both the session's `member_id` and its
 `launched_by`, answers with `always: "member"`. Each button has its own line
 under it: the first says it covers the session and its subsessions, except
 any whose Always allow was ended, until turned off in Details, the second counts the running sessions it covers from
-`launch.defaults.get`'s `permission_prompts.sessions`, and where something
-other than the member's setting decides for the session (its own or a
-parent's `off`, someone else's choice, or `auto_allow_lost_by`), so that
-answer also turns this session on with its own choice
-(`AlwaysOffer.ownChoice`), adds that it is turned off in its Details; one line under both names what still asks. The group sits below the card's sticky answers,
+`launch.defaults.get`'s `permission_prompts.sessions`, and where that answer
+certainly turns this session on with its own choice (`AlwaysOffer.ownChoice`:
+it follows someone else's choice, or `auto_allow_lost_by` is set) adds that
+it is turned off in its Details. A plain `off` says nothing more: the record
+does not say whose it is, and the setting removes the member's own; one line under both names what still asks. The group sits below the card's sticky answers,
 not in them, so on a phone the answers never grow over the command or diff,
 and the session view lets the docked card take 70% of a phone's height, up from 40%, so the choices and their lines show without scrolling. The Needs you page's card offers the same group
 (see [Phone layout](#phone-layout)). Both pass `client: "dashboard"`, have no digit

@@ -4,9 +4,9 @@ export const autoAllowFeature = 'auto-allow'
 
 /**
  * Cloudfield's Always allow choices a permission card offers: the request's allow_once option, whether "all my sessions"
- * applies, and whether something other than the member's setting decides for the session (an off of its own or a
- * parent's, someone else's choice, or a choice the server ended). Then "all my sessions" also turns this session on with
- * a choice of its own, which only its Details turn off.
+ * applies, and whether the session certainly gets a choice of its own from "all my sessions", which only its Details
+ * turn off: when it follows someone else's choice, or the server ended its own. A plain `off` may be one the setting
+ * removes, so it says nothing.
  */
 export interface AlwaysOffer {
   optionID: string
@@ -47,7 +47,7 @@ export function alwaysOffer(request: AlwaysRequest, run: AutoAllowRun, viewer: s
   if (!supported || !autoAllowLive(run)) return undefined
   const optionID = toolRequest(request)
   if (!optionID) return undefined
-  const decided = !!run.auto_allow_lost_by || !!run.auto_allow_off || (!!run.auto_allow && run.auto_allow.set_by !== viewer)
+  const decided = !!run.auto_allow_lost_by || (!!run.auto_allow && run.auto_allow.set_by !== viewer)
   return { optionID, member: !!viewer && run.member_id === viewer && run.launched_by === viewer, ownChoice: decided }
 }
 

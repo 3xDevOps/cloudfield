@@ -160,6 +160,18 @@ describe('a session Always allow covers', () => {
     expect((await read).setting).toBeUndefined()
   })
 
+  it('reports no member setting when the signed-in member changed during its read', async () => {
+    vi.mocked(api.runGet).mockResolvedValue(on())
+    let reply: (value: Awaited<ReturnType<typeof api.launchDefaultsGet>>) => void = () => {}
+    vi.mocked(api.launchDefaultsGet).mockImplementationOnce(() => new Promise((resolve) => { reply = resolve }))
+    useStore.setState({ identityKey: 'alice' })
+    const read = readAfterAlways('run_1', 'member')
+    await waitFor(() => expect(api.launchDefaultsGet).toHaveBeenCalledOnce())
+    useStore.setState({ identityKey: 'bob' })
+    reply({ revision: 0, defaults: {}, permission_prompts: { state: 'allow', set_at: '2026-11-29T10:00:00Z', sessions: 1 } })
+    expect((await read).setting).toBeUndefined()
+  })
+
   it('drops the read after an answer when the signed-in member changed meanwhile', async () => {
     let reply: (value: Run) => void = () => {}
     vi.mocked(api.runGet).mockImplementation(() => new Promise((resolve) => { reply = resolve }))
