@@ -465,7 +465,11 @@ the panel header lists the conversation's actions, newest first.
 
 **Settings → Assistant → Let the assistant act without asking** lets the
 assistant launch sessions, message and stop your own sessions and save your environment
-without a card. It is off by default and applies only to your assistant. While
+without a card. A kill the assistant asks for without `acknowledge` is still
+refused by the tool with what it loses, and its instructions are to tell you
+and repeat it only if you want the session killed; a kill it sends with
+`acknowledge` runs as any confirmed call does, without a card where auto-approval covers it ([connectors.md](connectors.md#writes)).
+It is off by default and applies only to your assistant. While
 it is on, the panel says **Acts without asking**. The dashboard asks you to
 confirm before turning it on. The CLI does not ask:
 

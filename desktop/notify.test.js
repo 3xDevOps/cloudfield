@@ -174,6 +174,8 @@ test('an interrupted or stopped turn asks for a message; a cancelled one stays q
   await status(stopped, { status: 'needs-attention', state: 'needs-you', reason: 'turn ended: max_tokens' })
   const stranded = lead('r13')
   await status(stranded, { status: 'needs-attention', state: 'needs-you', cause: 'wait-fault', reason: 'wait broken: run:run-1:finished resolved, but the agent was not woken' })
+  // A message behind a turn is shown in Needs you and not announced.
+  await status(lead('r14'), { status: 'needs-attention', state: 'needs-you', cause: 'stall', reason: 'wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it' })
   assert.deepEqual(shown.map((n) => n.options.body), [
     'Turn interrupted, send a message to continue',
     'Turn ended (max_tokens), send a message to continue',

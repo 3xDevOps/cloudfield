@@ -404,6 +404,22 @@ func (s *Service) readWaitRun(ctx context.Context, w *store.RunWait, now time.Ti
 	}
 	r.done, r.state, r.outcome = true, protocol.WaitResolved, outcome
 	r.summary = "run " + string(run.ID) + " ended " + outcome
+	if run.Status == domain.RunMerged {
+		r.summary = "run " + string(run.ID) + " was closed as " + outcome
+		var m *domain.Member
+		actor, err := s.store.RunStatusActor(ctx, run.ID, run.Status)
+		if err == nil && actor != "" {
+			m, err = s.store.GetMember(ctx, actor)
+		}
+		switch {
+		case err == nil && m != nil && permissions.ActorOf(m).Reaches(run.WorkspaceID):
+			r.summary += " by " + quoteUntrusted(m.DisplayName)
+		case err == nil && m != nil, actor != "" && errors.Is(err, store.ErrNotFound):
+			r.summary += " by a former member"
+		case err != nil && !errors.Is(err, store.ErrNotFound):
+			slog.Warn("watch: read who closed a run; its wait resolves without the name", "run", run.ID, "error", err)
+		}
+	}
 	r.detail = run.Reason
 	r.observation = outcome
 	if run.StatusChangedAt != nil {

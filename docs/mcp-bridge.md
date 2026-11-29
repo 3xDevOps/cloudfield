@@ -271,7 +271,8 @@ with `mine` filters to the socket's member.
 A confirmed call blocks until the member approves it in the dashboard, or sessions
 at once when the member turned on [auto-approval](assistant.md#auto-approval),
 except that a message to or stop of another member's session always waits for a
-click, and an answer, an approval decision, a template launch,
+click (a stop without `outcome` and without `acknowledge` is refused before any
+card, with what a kill loses), and an answer, an approval decision, a template launch,
 and a launch with automatic fallback (no `fallback_account_member_ids` and no
 `no_fallback`) while any account is shared with the member always do: the
 card's `other_member` and `other_owner` name the accounts' owners. A launch
