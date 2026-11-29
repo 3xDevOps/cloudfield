@@ -111,7 +111,7 @@ var writeOps = []Op{
 		offer(TierConfirmed).calling(protocol.MethodAttentionList, protocol.MethodRunRoomPost, protocol.MethodRunInputRespond, protocol.MethodRunGet,
 		protocol.MethodRunRoomList),
 	opOf("aether_pause_session", "Pause session", ScopeWrite, true, nextRuns,
-		"Use this when the user wants a session paused; its container freezes until aether_resume_session.", pauseRun(protocol.MethodRunPause, "Paused")).
+		"Use this when the user wants a session held: its container freezes, keeping its memory, until aether_resume_session.", pauseRun(protocol.MethodRunPause, "Paused")).
 		offer(TierReversible).calling(protocol.MethodServerInfo, protocol.MethodRunPause, protocol.MethodRunGet),
 	opOf("aether_resume_session", "Resume session", ScopeWrite, true, nextRuns,
 		"Use this when the user wants a paused session to continue.", pauseRun(protocol.MethodRunResume, "Resumed")).hints(false, true).
@@ -127,8 +127,8 @@ var controlOps = []Op{
 		"Use this when the user allows or denies a permission item from aether_needs_attention, once; an allowed action cannot be taken back.", decideApproval).
 		enum("decision", "allow", "deny").hints(true, true).
 		offer(TierConfirmed).calling(protocol.MethodAttentionList, protocol.MethodServerInfo, protocol.MethodRunInputRespond),
-	opOf("aether_stop_session", "Stop or close session", ScopeControl, true, nextRuns,
-		"Use this when the user wants a session stopped now, or with outcome closed as merged or abandoned."+closeRule, stopRun).
+	opOf("aether_stop_session", "Kill or close session", ScopeControl, true, nextRuns,
+		"Use this when the user wants a session ended, never to park one. Without outcome it is killed: abandoned, its sandbox removed, never reopened. With outcome it is closed as merged or abandoned and keeps its sandbox for a relaunch. To hold one, aether_pause_session."+closeRule, stopRun).
 		enum("outcome", "merged", "abandoned").hints(true, false).
 		offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodRunKill, protocol.MethodRunCloseCheck, protocol.MethodRunClose, protocol.MethodRunGet),
 }

@@ -399,13 +399,13 @@ The connector has these tools and no others:
 | `aether_watches` | Your [watches](watches.md), each with its state, conditions and last notice; with `watch_id`, one watch with its 10 newest notices and where each was delivered | `read` |
 | `aether_launch_session` | Start a session, from a task or a saved [template](teams.md#task-templates-and-schedules), on any account you may use, with a fallback policy and extra repositories | `write` |
 | `aether_message_session`, `aether_answer` | Message a session; answer an agent's or a teammate's question | `write` |
-| `aether_pause_session`, `aether_resume_session`, `aether_mark_reviewed` | Pause or resume a session; accept a reported success, which closes the session, put it off, or say the work is not finished | `write` |
+| `aether_pause_session`, `aether_resume_session`, `aether_mark_reviewed` | Pause a session, which freezes it and keeps its memory, or resume it; accept a reported success, which closes the session, put it off, or say the work is not finished | `write` |
 | `aether_session_lifecycle` | Relaunch a stopped session, protect or unprotect it, archive or restore it | `write` |
 | `aether_memory_add`, `aether_memory_pin` | Add a team memory note; pin or unpin one | `write` |
 | `aether_ask_assistant`, `aether_decide_assistant_card` | Send a prompt to your [assistant](assistant.md) and read its reply; approve or decline a card its turn raised ([Ask your assistant](#ask-your-assistant)) | `write` |
 | `aether_watch`, `aether_unwatch` | Watch a session (`run_id`) or pull request (`pr`: `owner/name#7` or its GitHub URL) for `conditions`, optionally relaying each notice into up to 4 sessions (`relay_to`), or with `watch_id` change its conditions, `relay_to` or `expires_at`, or pause or resume it; delete a watch and its notices | `write` |
 | `aether_decide_approval` | Allow or deny a permission request, once | `control` |
-| `aether_stop_session` | Stop a session, or with `outcome` close it as merged or abandoned | `control` |
+| `aether_stop_session` | End a session. Without `outcome` it is killed: abandoned, its sandbox removed, never reopened. With `outcome` it is closed as merged or abandoned and keeps its sandbox for a relaunch | `control` |
 | `aether_switch_session_mode` | Switch a live session to Standard or Enhanced, discarding the turn in progress | `control` |
 | `aether_handoff_session` | Give a session to a teammate, who then owns and controls it | `control` |
 | `aether_pr_create`, `aether_pr_merge` | Open a pull request from a session's pushed branch; merge it on GitHub | `control` |
@@ -744,6 +744,21 @@ no longer matches, such as one from before a restore, fails with an error that
 says to call again without `cursor`.
 
 ### Writes
+
+Three tools take a session out of work, and they are not alike:
+
+- `aether_pause_session` freezes it. It keeps its memory and its place on the
+  board, and `aether_resume_session` continues it. A paused session is never
+  put to sleep, so pausing frees nothing.
+- `aether_stop_session` with `outcome` closes it as merged or abandoned. It
+  leaves the board, and its sandbox is kept so that `aether_session_lifecycle`
+  can relaunch it.
+- `aether_stop_session` without `outcome` kills it. It ends as
+  abandoned and its sandbox is removed: it cannot be relaunched. This is not
+  a way to park a session.
+
+[What stays after a session ends](failure-handling.md#what-stays-after-a-session-ends)
+has how long each keeps what.
 
 `aether_mark_reviewed` completes only a session whose agent reported success and
 awaits your review; to end any other session, use `aether_stop_session` under

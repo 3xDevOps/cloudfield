@@ -235,6 +235,30 @@ func jsonOf(t *testing.T, v any) string {
 	return string(b)
 }
 
+// An assistant parked a session with a plain stop and lost it: the tools that
+// take a session out of work say what each choice does to it.
+func TestStopAndPauseSayWhatTheyDo(t *testing.T) {
+	res, err := connectorSession(t, newFake(t), ScopeWrite, ScopeControl).ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	says := map[string][]string{
+		"aether_stop_session":  {"never to park", "Without outcome it is killed", "abandoned", "sandbox removed", "never reopened", "keeps its sandbox for a relaunch", "aether_pause_session"},
+		"aether_pause_session": {"keeping its memory", "aether_resume_session"},
+	}
+	for _, tool := range res.Tools {
+		for _, want := range says[tool.Name] {
+			if !strings.Contains(tool.Description, want) {
+				t.Errorf("%s does not say %q: %s", tool.Name, want, tool.Description)
+			}
+		}
+		delete(says, tool.Name)
+	}
+	if len(says) != 0 {
+		t.Fatalf("tools not listed: %v", says)
+	}
+}
+
 // Every scope lists its own tools and the ones below it; every tool has a
 // title, hints and a "Use this when" description; fixed values are
 // enumerated; and the list stays inside the budget for the model's context

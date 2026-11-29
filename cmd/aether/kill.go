@@ -10,7 +10,7 @@ import (
 func init() {
 	register(command{
 		name:    "kill",
-		short:   "kill a session",
+		short:   "end a session as abandoned and remove its sandbox; it cannot be reopened",
 		usage:   "cloudfield kill <session-id>",
 		example: "cloudfield kill run-d6ay38tj8j",
 		run:     runKill,
