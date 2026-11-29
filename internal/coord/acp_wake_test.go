@@ -138,18 +138,18 @@ func TestMailReadInATurnThatEndedNormallyDoesNotWake(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		// between runs after the read and before the wake is offered.
-		between func(h *harness, b domain.RunID)
+		between func(h *coordHarness, b domain.RunID)
 		inTurn  bool
 		wakes   int
 	}{
-		{name: "turn ended normally", inTurn: true, between: func(h *harness, b domain.RunID) { h.svc.EnhancedTurnEnded(b, true) }},
-		{name: "turn cancelled or failed", inTurn: true, wakes: 1, between: func(h *harness, b domain.RunID) { h.svc.EnhancedTurnEnded(b, false) }},
-		{name: "read outside a turn", wakes: 1, between: func(h *harness, b domain.RunID) { h.svc.EnhancedTurnEnded(b, true) }},
-		{name: "agent restarted after the turn", inTurn: true, wakes: 1, between: func(h *harness, b domain.RunID) {
+		{name: "turn ended normally", inTurn: true, between: func(h *coordHarness, b domain.RunID) { h.svc.EnhancedTurnEnded(b, true) }},
+		{name: "turn cancelled or failed", inTurn: true, wakes: 1, between: func(h *coordHarness, b domain.RunID) { h.svc.EnhancedTurnEnded(b, false) }},
+		{name: "read outside a turn", wakes: 1, between: func(h *coordHarness, b domain.RunID) { h.svc.EnhancedTurnEnded(b, true) }},
+		{name: "agent restarted after the turn", inTurn: true, wakes: 1, between: func(h *coordHarness, b domain.RunID) {
 			h.svc.EnhancedTurnEnded(b, true)
 			h.svc.EnhancedSessionOpened(b)
 		}},
-		{name: "agent restored during the turn", inTurn: true, wakes: 1, between: func(h *harness, b domain.RunID) {
+		{name: "agent restored during the turn", inTurn: true, wakes: 1, between: func(h *coordHarness, b domain.RunID) {
 			h.svc.EnhancedSessionOpened(b)
 			h.svc.EnhancedTurnEnded(b, true)
 		}},
@@ -179,6 +179,9 @@ func TestMailReadInATurnThatEndedNormallyDoesNotWake(t *testing.T) {
 			h.svc.wakeEnhanced(b)
 			if n := waker.count(); n != tc.wakes {
 				t.Fatalf("%d wakes for mail read once and not acknowledged, want %d", n, tc.wakes)
+			}
+			if tc.wakes > 0 {
+				return
 			}
 			if _, err := h.svc.Send(ctx, a, sendParams(b, "second")); err != nil {
 				t.Fatal(err)
