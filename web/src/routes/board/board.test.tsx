@@ -431,6 +431,16 @@ describe('Needs you actions', () => {
     expect(api.runInject).not.toHaveBeenCalled()
   })
 
+  it('leaves an open reply sendable when a need other than a stall takes the card, as before stalls', async () => {
+    seed([stopped])
+    renderBoard()
+    fireEvent.click(cardOf('waiting on you').getByRole('button', { name: 'Reply' }))
+    const composer = within(await screen.findByRole('dialog'))
+    await userEvent.type(composer.getByRole('textbox'), 'port 8080')
+    act(() => useStore.getState().applyRunInput('run_stopped', [{ id: 'permission_1', session_id: 'session_1', kind: 'permission' }]))
+    expect(composer.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', false)
+  })
+
   it('lets a send close only the reply it was sent from', async () => {
     seed([stopped])
     let deliver!: () => void

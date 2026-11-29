@@ -25,10 +25,10 @@ import { message } from '@/lib/format'
 import { useDelayed } from '@/lib/hooks'
 import { redirectRoute } from '@/lib/url-state'
 import { memberName } from '@/lib/member-name'
-import { needsYouConditions, openAction, replyAnswers, stallInReason, type PrimaryAction } from '@/lib/needs-you'
+import { needsYouConditions, openAction, plainNeedsInputAction, replyAnswers, replyRefused, stallInReason, type PrimaryAction } from '@/lib/needs-you'
 import { groupOf, presentRun } from '@/lib/status'
 import type { AttentionItem, RoomPostResult, RunInputRespondResult } from '@/lib/types'
-import { targetRoute } from '@/routes/board/card-action'
+import { noLongerAnswers, targetRoute } from '@/routes/board/card-action'
 import { runRoute } from '@/routes/run/views'
 import { ProposalsReadError } from '@/routes/members/sign-ins'
 import { asking, finished, refreshAttention, useAccountNeeds, useAttention, useAttentionFeed, useAttentionSupported, useEdgeNeed } from '@/routes/needs-you/attention'
@@ -170,7 +170,8 @@ function keepInView(element: HTMLElement | null) {
   requestAnimationFrame(() => element?.scrollIntoView({ block: 'nearest' }))
 }
 
-function Reply({ item, onError }: { item: AttentionItem; onError: (error?: string) => void }) {
+/** `refused`: the row's need turned to one a message does not answer; a typed draft stays in sight, unsendable. */
+function Reply({ item, onError, refused = false, onOpen }: { item: AttentionItem; onError: (error?: string) => void; refused?: boolean; onOpen?: () => void }) {
   const [open, setOpen] = useState(false)
   const [body, setBody] = useState('')
   const [sent, setSent] = useState<{ text: string; key: string } | null>(null)
@@ -188,7 +189,7 @@ function Reply({ item, onError }: { item: AttentionItem; onError: (error?: strin
   }, [open])
   const send = async () => {
     const text = body.trim()
-    if (!text || sending) return
+    if (!text || sending || refused) return
     // A retry of the same text reuses its key, so the server sends it once.
     const key = sent?.text === text ? sent.key : crypto.randomUUID()
     setSent({ text, key })
@@ -211,7 +212,7 @@ function Reply({ item, onError }: { item: AttentionItem; onError: (error?: strin
   if (!open) {
     return (
       <RequestActions>
-        <RequestAction label="Reply…" onClick={() => setOpen(true)} />
+        {refused ? <RequestAction label="Open" onClick={onOpen} /> : <RequestAction label="Reply…" onClick={() => setOpen(true)} />}
       </RequestActions>
     )
   }
@@ -239,9 +240,10 @@ function Reply({ item, onError }: { item: AttentionItem; onError: (error?: strin
           }
         }}
       />
+      {refused && <p role="status" className="text-ui-sm text-muted">{noLongerAnswers}</p>}
       <div className="grid grid-cols-2 gap-2">
         <RequestAction type="button" label="Cancel" disabled={sending} onClick={() => setOpen(false)} />
-        <RequestAction type="submit" label={sending ? (late ? stillWaiting : 'Sending…') : 'Send'} variant="primary" disabled={sending || !body.trim()} />
+        <RequestAction type="submit" label={sending ? (late ? stillWaiting : 'Sending…') : 'Send'} variant="primary" disabled={refused || sending || !body.trim()} />
       </div>
     </form>
   )
@@ -256,14 +258,13 @@ function inline(item: AttentionItem, replies: boolean) {
 }
 
 /**
- * A stalled row's action follows its item, as its words do, not the session this page last heard of:
- * its `stalled`, else the rule its reason names by what to do. Only the mode comes from the session;
- * the server never holds a Background session for owed-wake (failure-handling.md#stalled).
+ * A stalled row's action follows its item, as its words do: its `stalled`, else the rule its reason names
+ * by what to do. An item read before the session was known to be held where a message does not help
+ * offers no reply either. The mode comes from the session; the server never holds a Background session
+ * for owed-wake (failure-handling.md#stalled).
  */
-function stalledAction(item: AttentionItem, run: RunRecord | undefined): PrimaryAction | undefined {
-  const rule = item.stalled ?? stallInReason(item.reason)
-  if (!rule) return undefined
-  if (run?.mode === 'headless' || !replyAnswers(rule)) return openAction
+function stalledAction(rule: string, run: RunRecord | undefined): PrimaryAction {
+  if (run?.mode === 'headless' || !replyAnswers(rule) || (run && replyRefused(run))) return openAction
   return run || rule === 'owed-wake' ? { kind: 'reply', label: 'Reply' } : openAction
 }
 
@@ -273,9 +274,12 @@ function AttentionCard({ item }: { item: AttentionItem }) {
   const openAction = useOpen(item, run)
   const [error, setError] = useState<string>()
   const condition = needsYouConditions.find((c) => c.id === item.kind)
-  const action = item.kind === 'needs-input' ? stalledAction(item, run) ?? (run && condition?.action(run)) : run && condition?.action(run)
-  // The words follow the button: a row that offers Open does not say to reply.
-  const reason = action?.kind === 'open' && (item.stalled || stallInReason(item.reason)) ? item.reason.replace(/ · reply to continue$/, '') : item.reason
+  const rule = item.kind === 'needs-input' ? item.stalled ?? stallInReason(item.reason) : undefined
+  // An item that names no stall is newer than the session's last status for its own words: they choose, as before stalls.
+  const action = rule ? stalledAction(rule, run) : item.kind === 'needs-input' ? run && plainNeedsInputAction(run) : run && condition?.action(run)
+  // A stalled row that offers Open neither says to reply nor sends one.
+  const refused = rule !== undefined && action?.kind === 'open'
+  const reason = refused ? item.reason.replace(/ · reply to continue$/, '') : item.reason
   const viewer = useStore((s) => s.info?.member.id)
   // run.input.respond refuses while another member holds control: the request is theirs.
   // A sudo request is answered by the owner or an admin whoever holds control.
@@ -283,7 +287,7 @@ function AttentionCard({ item }: { item: AttentionItem }) {
   const holder = !sudo && run?.controller_member_id && run.controller_member_id !== viewer ? run.controller_member_id : undefined
   const holderName = useStore((s) => (holder ? memberName(s, holder) : undefined))
   const answers = item.kind === 'permission' || item.kind === 'question'
-  const Inline = holder && answers ? undefined : inline(item, action?.kind === 'reply')
+  const Inline = holder && answers ? undefined : refused ? undefined : inline(item, action?.kind === 'reply')
   const raw = item.kind === 'permission' ? item.request?.title : item.message?.body ?? item.request?.title
   const detail = raw && !reason.includes(raw) ? raw : undefined
   return (
@@ -309,7 +313,7 @@ function AttentionCard({ item }: { item: AttentionItem }) {
         footer={(
           <RequestFooter className="static">
             {holder && answers && <p className="text-ui-sm text-muted">{holderName} controls this session, so the request is theirs to answer.</p>}
-            {Inline ? <Inline key={item.request?.id ?? item.message?.id ?? item.kind} item={item} onError={setError} /> : (
+            {refused ? <Reply key={item.kind} item={item} onError={setError} refused onOpen={openAction} /> : Inline ? <Inline key={item.request?.id ?? item.message?.id ?? item.kind} item={item} onError={setError} /> : (
               <RequestActions>
                 <RequestAction label={action && action.kind === 'open' ? action.label : 'Open'} onClick={openAction} />
               </RequestActions>

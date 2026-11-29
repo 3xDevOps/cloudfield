@@ -186,6 +186,17 @@ export function stallInReason(reason: string): string | undefined {
 export const replyAnswers = (stalled: string) => stalled === 'owed-wake' || stalled === 'ready-not-queued'
 const stallOf = (run: RunRecord) => run.stalled || (run.reason ? stallInReason(run.reason) : undefined)
 
+/** The run waits in Needs you on a stalled rule a message does not answer. */
+export function replyRefused(run: RunRecord): boolean {
+  const stalled = run.state === 'needs-you' ? stallOf(run) : undefined
+  return stalled !== undefined && !replyAnswers(stalled)
+}
+
+/** A needs-input run's action as it is without a stall. */
+export function plainNeedsInputAction(run: RunRecord): PrimaryAction {
+  return (asks(run) || turnCutShort(run) || waitBroken(run)) && run.mode !== 'headless' ? { kind: 'reply', label: 'Reply' } : openAction
+}
+
 // Checked in order; the specific requests precede the agent's own `needs-you`.
 export const needsYouConditions: NeedsYouCondition[] = [
   condition({
@@ -289,8 +300,8 @@ export const needsYouConditions: NeedsYouCondition[] = [
     // A Background run takes no input.
     action: (run) => {
       const stalled = stallOf(run)
-      const replies = stalled ? replyAnswers(stalled) : asks(run) || turnCutShort(run) || waitBroken(run)
-      return replies && run.mode !== 'headless' ? { kind: 'reply', label: 'Reply' } : openAction
+      if (!stalled) return plainNeedsInputAction(run)
+      return replyAnswers(stalled) && run.mode !== 'headless' ? { kind: 'reply', label: 'Reply' } : openAction
     },
   }),
   condition({

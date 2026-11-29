@@ -84,6 +84,39 @@ describe('Needs you cards', () => {
     expect(within(cards.getByLabelText('merge the fix')).getByRole('button', { name: 'Open' })).toBeDefined()
   })
 
+  it('offers no reply on an older stalled item once its session is held where a message does not help, and says none', async () => {
+    const cards = await showNeedsYou([{
+      ...base, kind: 'needs-input', run_id: 'run_q', title: 'read the report', stalled: 'owed-wake',
+      reason: 'Stalled: a Cloudfield notice arrived at 2026-11-29 03:12 UTC and started no turn · reply to continue',
+    }])
+    useStore.getState().upsertRun(run({ id: 'run_q', task: 'read the report', mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', stalled: 'message-behind-turn', reason: 'wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it' }))
+    const card = within(cards.getByLabelText('read the report'))
+    await waitFor(() => expect(card.getByRole('button', { name: 'Open' })).toBeDefined())
+    expect(card.queryByRole('button', { name: 'Reply…' })).toBeNull()
+    expect(card.getByText('Stalled: a Cloudfield notice arrived at 2026-11-29 03:12 UTC and started no turn')).toBeDefined()
+  })
+
+  it('lets an item that names no stall choose its own action over a stall its session last had', async () => {
+    const cards = await showNeedsYou([{ ...base, kind: 'needs-input', run_id: 'run_q', title: 'wait for CI', reason: 'Turn interrupted · reply to continue' }])
+    useStore.getState().upsertRun(run({ id: 'run_q', task: 'wait for CI', mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', stalled: 'message-behind-turn', reason: 'wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it' }))
+    await waitFor(() => expect(within(cards.getByLabelText('wait for CI')).getByRole('button', { name: 'Reply…' })).toBeDefined())
+  })
+
+  it('keeps a typed reply in sight, unsent, when its row turns to a stall a message does not answer', async () => {
+    const cards = await showNeedsYou([{
+      ...base, kind: 'needs-input', run_id: 'run_q', title: 'read the report', stalled: 'owed-wake',
+      reason: 'Stalled: a Cloudfield notice arrived at 2026-11-29 03:12 UTC and started no turn · reply to continue',
+    }])
+    useStore.getState().upsertRun(run({ id: 'run_q', task: 'read the report', mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', stalled: 'owed-wake', status_seq: 2, reason: 'wait broken: a Cloudfield notice arrived at 2026-11-29 03:12 UTC and started no turn' }))
+    const card = within(cards.getByLabelText('read the report'))
+    fireEvent.click(await card.findByRole('button', { name: 'Reply…' }))
+    fireEvent.change(card.getByRole('textbox'), { target: { value: 'carry on' } })
+    act(() => useStore.getState().applyRunStatus('run_q', { to: 'needs-attention', state: 'needs-you', cause: 'stall', stalled: 'message-behind-turn', reason: 'wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it', status_seq: 3 }, '2026-11-29T03:45:00Z'))
+    expect(card.getByRole('textbox')).toHaveProperty('value', 'carry on')
+    expect(card.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', true)
+    expect(card.getByText('A message no longer answers what this session needs. Open it instead.')).toBeDefined()
+  })
+
   it('reviews a permission in Chat and keeps the chosen tab', async () => {
     const cards = await showNeedsYou([{
       ...base, kind: 'permission', run_id: 'run_q', title: 'edit a file', reason: 'Permission requested',
