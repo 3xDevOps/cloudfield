@@ -278,7 +278,8 @@ after you switch to a mode that asks, from an agent whose own configuration
 still asks, or for a check the agent never skips. Claude Code in
 `bypassPermissions` still asks for an explicit `ask` rule in its settings, a
 tool that needs a person, and its own safety checks, at every
-[permission tier](security.md#permission-tiers). Answer here, with `cloudfield
+[permission tier](security.md#permission-tiers). [Always allow](#always-allow)
+answers those for you when you choose it. Answer here, with `cloudfield
 answer`, or with a connector's `aether_decide_approval`. Each request marks the session **Needs you** and docks above the
 composer, one at a time (`1 of N`). The composer stays shut until you answer.
 **Interrupt** stops the turn and cancels the request instead.
@@ -320,6 +321,64 @@ refuses `bypassPermissions` when its settings or managed policy set
   runs it once as root, **Deny** refuses it. Only the session's owner or an admin
   may approve, and neither needs control
   ([Sudo in a Default session](security.md#sudo-in-a-default-session)).
+
+### Always allow
+
+Always allow makes Cloudfield answer an agent's permission requests for you,
+so an Enhanced session does not stop and wait on each one. You choose it;
+no session starts with it unless you did.
+
+| To | Do this |
+| --- | --- |
+| Stop one session asking | On its permission card, **Always allow in this session**. It answers that request and every later one of the session and its subsessions. |
+| Stop all your sessions asking | On a card of a session you launched, **Always allow in all my sessions**, or the switch of that name in **Settings → Launch**. It covers your running Enhanced sessions, which the card counts before you click, and every Enhanced session you launch later. |
+| Start a session that never asks | **Permission prompts: Always allow** in the launch dialog, or `cloudfield session "<task>" --agent <name> --permission-prompts allow`. |
+| Do it from the CLI | `cloudfield answer <session-id> <request-id> <option-id> --always`, or `cloudfield session set <session-id> --permission-prompts allow`. |
+| See it | The session's header shows **Always allow on**; its details say who turned it on, when, and whether it is set on the session, inherited from its parent, or from a member's setting. `cloudfield sessions <session-id>` shows the same under `permission prompts`. |
+| Turn it off for one session | **Turn off in this session** in its details, or `cloudfield session set <session-id> --permission-prompts ask`. That session asks again even while your setting is on; **Follow my setting**, or `--permission-prompts follow`, undoes that. |
+| Turn it off for all | The switch in **Settings → Launch**. A session with its own **Always allow in this session** stays on until you turn that off too. |
+
+Turning it off stops the next request. A request already answered stays
+answered.
+
+What it answers, and what it never does:
+
+- It answers the agent's own permission request to use a tool, with the
+  agent's allow once option, at once. Each answer is in the session's
+  history as "Allowed automatically" and on the workspace timeline with the
+  command or tool call, and names who turned it on.
+- A Default session's `sudo` request is asked every time.
+- The assistant's approvals are asked every time; Always allow is not the
+  assistant's Auto-approve.
+- A question the agent asks you, with or without a form, waits for you.
+- A request to open a link waits for you.
+- Approving a plan, or any other change of the agent's mode, waits for you.
+- The agent's own "always" option is never chosen for you. On a card that
+  offers it, **Agent's own rule** is that option: the agent saves a rule for
+  requests like that one. Always allow is Cloudfield answering every request.
+- A Standard session asks in its own terminal, where Cloudfield cannot
+  answer, and a Background session never asks a person, so neither has the
+  choice. A Background subsession does not ask even when its parent is set to
+  ask.
+
+It does not raise a session above its [permission
+tier](security.md#permission-tiers), and it is yours to give only where you
+could answer the request yourself:
+
+- Turning it on needs what answering needs: permission to steer the session,
+  and nobody else in control of it.
+- Your setting covers sessions you launched and still own. A session handed
+  to you, or one a teammate launched, asks until you choose **Always allow in
+  this session** on it.
+- A handoff turns it off for the session and for the subsessions it leaves
+  behind. Closing a session ends its **Always allow in this session**; a
+  session you set to ask stays that way when reopened.
+- While a teammate holds control of the session, or once you may no longer
+  steer it, its requests wait for a person as before.
+- After a server restart, a request you were already shown waits for you.
+- An agent cannot turn it on: no tool a session has, no subsession it
+  starts and nothing it writes in a prompt reaches the choice
+  ([Always allow](security.md#always-allow)).
 
 A message sent during a turn waits for it to end (**Queued**), or joins it with
 **Steer**. If the agent refuses it, the message reads `not_sent` with the agent's

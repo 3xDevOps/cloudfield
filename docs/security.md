@@ -24,6 +24,7 @@ credentials out of the report.
 | --- | --- | --- |
 | [Session sandbox](#the-agent-container) | Keeps agents off the host, out of the host Docker daemon and out of other members' homes. Sessions and environments cannot connect to each other. Agents run unprivileged. | A container shares the host's kernel. A session can read and change everything mounted into it: your home, the checkout and the workspace secrets. |
 | [Permission tiers](#permission-tiers) | A Default session's `sudo` waits for its owner or an admin of its workspace. Isolated keeps every change outside the checkout inside the session. | Root access runs sudo without asking. Docker inside a Default session gives root in the container without asking. |
+| [Always allow](#always-allow) | Only a member who may answer a session's permission requests turns it on, never an agent, and every automatic answer is recorded. | With it on nobody reads a command before it runs. A session that holds its owner's CLI login or connector token can turn it on as them. |
 | [Egress control](environments.md#egress-control) | Off by default. When on, a workspace's sessions reach only its listed hosts, through the server's proxy, and never a private, loopback or metadata address. | An allowed host receives whatever the agent sends: with `github.com` allowed, the launcher's gh token can push anywhere it can write. Sessions still reach the server host. |
 | [Member home and environment](#the-agent-container) | Your home is mounted only into your own environment and your own sessions. | Every session you launch can read and replace your agent logins and gh token, and sign with your commit signing key. |
 | [Who can act on a session](#who-can-see-and-act-on-a-session) | Viewers can only watch. Every action is attributed on the workspace timeline. | By default every collaborator can type into, message and kill your sessions, which hold your home. |
@@ -184,6 +185,8 @@ member who may launch a session may pick any tier.
   ([Modes](harnesses.md#modes-and-what-the-session-container-does)), which no
   tier sets, and an agent can still ask for checks it never skips
   ([Permissions and input](enhanced-sessions.md#permissions-and-input)).
+  [Always allow](#always-allow) answers those requests, at any tier, only for
+  a person who chose it.
 - In every tier the agent runs as uid `1000`, or as the image's own user when
   that is not root. An image whose user is root, such as an environment you
   saved, still runs as `1000:1000`, with your home at `/root` so paths saved
@@ -288,6 +291,52 @@ is the agent's: read it before you allow it.
 - While the workspace [setup script](environments.md#setup-script) runs,
   before the agent starts, `sudo` runs without asking: an admin wrote the
   script.
+
+### Always allow
+
+[Always allow](enhanced-sessions.md#always-allow) removes a human check on
+purpose: Cloudfield answers an Enhanced session's agent permission requests
+without a person. What keeps it a person's choice:
+
+- **Who turns it on.** A member who may answer that session's requests now:
+  permission to steer it, and nobody else in control. The server checks this
+  on every call. The setting for all of a member's sessions is theirs alone,
+  covers only sessions they launched and still own, and is changed only from
+  the dashboard.
+- **Not an agent.** A session's own tools, its MCP tools, `cloudfield-internal`
+  and its hooks reach the server through one socket that serves none of these
+  calls. A subsession follows its parent and is refused its own choice. The
+  assistant is refused. A connector needs its `control` scope, cannot change
+  the member setting, and decides a request only with its whole text.
+- **When it answers.** Each request is decided when it arrives, from what is
+  stored then: the nearest choice from the session up its parents, else its
+  launching owner's setting. It is answered only while the member who chose
+  may still steer the session and nobody else holds its control. A handoff
+  turns it off; closing the session ends it.
+- **What it answers.** The agent's request to use a tool, with allow once.
+  Never a `sudo` request, an assistant approval, a question, a link, a plan
+  or other mode change, or the agent's own "always" option.
+- **The record.** Who turned it on, when, from which client, on the session's
+  timeline and in the audit history; each automatic answer on the timeline
+  with its command, and none is given when that entry cannot be written.
+
+What it does not protect:
+
+- A session that can act as its owner can answer and auto-allow its own
+  requests. Your sessions hold your home: a `cloudfield` CLI login or a
+  connector token an agent finds there is yours, and the server cannot tell
+  its call from one you made. What stops that is not giving sessions the
+  owner's login: keep CLI logins and connector tokens out of the homes and
+  workspace secrets your sessions mount.
+- The server cannot tell the dashboard `cloudfield gui` serves from the CLI on
+  the same device, so "only from the dashboard" for the member setting is a
+  rule the CLI keeps by offering no command for it, not one the server can
+  enforce against that device's own login.
+- With it on, nobody reads the commands before they run. The session sandbox
+  and the permission tier are what bound them
+  ([The agent container](#the-agent-container)).
+- A Background session never asks a person, whatever a parent session is set
+  to.
 
 ## Who can see and act on a session
 
