@@ -212,3 +212,22 @@ func TestAnInterruptedLaunchThatDoesNotWaitIsNotSaidToWait(t *testing.T) {
 		t.Fatalf("an interrupted launch that may wait = %v, want it to say the launch may be waiting", exit)
 	}
 }
+
+// A launch that started before the cancel reached the server is a session:
+// the command names it and how to stop it, and does not say it still waits.
+func TestACancelThatMeetsAStartedLaunchNamesTheSession(t *testing.T) {
+	skipWithoutSelfInterrupt(t)
+	launch := &fakeReply{result: protocol.RunLaunchResult{Waiting: &protocol.LaunchWaiting{ID: "run-w", Refusal: "no room"}}}
+	started := &fakeReply{err: &protocol.Error{Code: protocol.CodeInvalidState, Message: "launch.waiting.cancel: launch run-w has started; stop session run-w instead"}}
+	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodRunLaunch: launch, protocol.MethodLaunchWaitingCancel: started})
+	said := make(firstWrite)
+	go func() {
+		<-said
+		interruptSelf(t)
+	}()
+	_, err := launchWaiting(c, protocol.RunLaunchParams{Task: "wait", Wait: true}, said, time.Hour, "aether session -- wait")
+	var ended *errWaitEnded
+	if !errors.As(err, &ended) || ended.code != 130 || !strings.Contains(err.Error(), "session run-w has started: aether kill run-w") || strings.Contains(err.Error(), "may still be waiting") {
+		t.Fatalf("a cancel that met a started launch = %v, want the session and how to stop it", err)
+	}
+}

@@ -237,7 +237,7 @@ func launchWaiting(c *protocol.Client, params protocol.RunLaunchParams, w io.Wri
 	waiting, said, started := "", "", ""
 	starting := func() error {
 		// Its session exists: an interrupt leaves it, as it leaves any launch.
-		return &errWaitEnded{code: 130, text: fmt.Sprintf("interrupted; session %s is starting: aether kill %s stops it", started, started)}
+		return &errWaitEnded{code: 130, text: fmt.Sprintf("interrupted; session %s has started: aether kill %s stops it", started, started)}
 	}
 	// left is how a command that stops watching says where the launch is.
 	left := func(why string, code int) error {
@@ -250,19 +250,32 @@ func launchWaiting(c *protocol.Client, params protocol.RunLaunchParams, w io.Wri
 		go func() {
 			done <- c.Call(protocol.MethodLaunchWaitingCancel, protocol.LaunchWaitingCancelParams{ID: waiting}, &ended)
 		}()
-		select {
-		case err := <-done:
-			switch {
-			case err != nil:
-				return left(fmt.Sprintf("interrupted; the waiting launch %s was not cancelled: %v", waiting, err), 130)
-			case ended.State != "cancelled":
-				return &errWaitEnded{code: 130, text: fmt.Sprintf("interrupted; the launch %s had already ended %s: %s", waiting, ended.State, ended.Refusal)}
+		gaveUp := time.After(cancelWaitFor)
+		for {
+			select {
+			case err := <-done:
+				var rpcErr *protocol.Error
+				switch {
+				case errors.As(err, &rpcErr) && rpcErr.Code == protocol.CodeInvalidState:
+					// It started before the cancel reached it: the ID is its session's.
+					started = waiting
+					return starting()
+				case err != nil:
+					return left(fmt.Sprintf("interrupted; the waiting launch %s was not cancelled: %v", waiting, err), 130)
+				case ended.State != "cancelled":
+					return &errWaitEnded{code: 130, text: fmt.Sprintf("interrupted; the launch %s had already ended %s: %s", waiting, ended.State, ended.Refusal)}
+				}
+				return &errWaitEnded{code: 130, text: fmt.Sprintf("interrupted; the launch %s was waiting for room and is cancelled: nothing started", waiting)}
+			case again := <-interrupt:
+				// A second Ctrl-C gives up on the cancel. A terminal that
+				// closes sends more than one signal, and those do not.
+				if again != os.Interrupt {
+					continue
+				}
+			case <-gaveUp:
 			}
-			return &errWaitEnded{code: 130, text: fmt.Sprintf("interrupted; the launch %s was waiting for room and is cancelled: nothing started", waiting)}
-		case <-interrupt:
-		case <-time.After(cancelWaitFor):
+			return left("interrupted; the server did not confirm the cancel", 130)
 		}
-		return left("interrupted; the server did not confirm the cancel", 130)
 	}
 	for {
 		var res protocol.RunLaunchResult

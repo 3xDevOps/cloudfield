@@ -225,8 +225,9 @@ provisioning the session. When the server refuses or does not confirm the
 cancel within 10 seconds, or the connection is lost while waiting, the
 launch may still be kept. In each of these cases the command says so and
 prints the command that follows the same launch, where Ctrl-C cancels it
-while it waits. Once the session exists, an interrupt leaves it starting and
-names `cloudfield kill <session-id>`. A session that started after the wait
+while it waits. Once the session exists, an interrupt leaves it running
+and prints the command that stops it. A second Ctrl-C gives up on a cancel
+the server has not answered. A session that started after the wait
 and ended `failed`, `interrupted` or `abandoned` before it ran exits 1 with
 its reason.
 
