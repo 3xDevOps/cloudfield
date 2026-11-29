@@ -286,6 +286,8 @@ func TestADisconnectedSessionsMailIsOwedFromItsReturn(t *testing.T) {
 	if row := e.row(t); row.Activity != domain.ActivityDisconnected {
 		t.Fatalf("with unread mail: got %s %q, want disconnected still", row.Activity, row.Reason)
 	}
+	// The last sweep that saw it gone was long ago.
+	e.parked(time.Hour)
 	sub := e.subscribe(t)
 	if err := e.sched.ReportAgentState(t.Context(), e.run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle}); err != nil {
 		t.Fatal(err)
@@ -301,6 +303,12 @@ func TestADisconnectedSessionsMailIsOwedFromItsReturn(t *testing.T) {
 		}
 	}
 	e.wantQuiet(t, "the moment it reconnected")
+	e.sched.mu.Lock()
+	back := time.Since(e.sched.runs[e.run.ID].parkedSince)
+	e.sched.mu.Unlock()
+	if back > time.Minute {
+		t.Fatalf("the ten minutes run from %v ago, want from its reconnection", back)
+	}
 	e.parked(11 * time.Minute)
 	if row := e.row(t); !row.NeedsAttention(false) || e.sched.Stalled(e.run.ID, row.Activity) != domain.StallOwedWake {
 		t.Fatalf("eleven minutes after it reconnected: got %s %q, want stalled", row.Activity, row.Reason)
@@ -423,10 +431,9 @@ func TestMailTheSessionIsNotOwedAWakeForIsQuiet(t *testing.T) {
 		if _, _, _, err := e.db.DeliverRunMessages(t.Context(), e.run.ID, "", 10); err != nil {
 			t.Fatal(err)
 		}
-		e.wantQuiet(t, "its mail read")
-		row, err := e.db.GetRun(t.Context(), e.run.ID)
-		if err != nil {
-			t.Fatal(err)
+		row := e.wantQuiet(t, "its mail read")
+		if row.Activity != domain.ActivityAnswered || row.Reason != stalledReasonPrefix+"upstream build" {
+			t.Fatalf("its mail read: got %s %q, want answered with its summary again", row.Activity, row.Reason)
 		}
 		sc, err := e.sched.readSidecar(e.run.ID)
 		if err != nil {

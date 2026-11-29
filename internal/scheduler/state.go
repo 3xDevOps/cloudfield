@@ -383,16 +383,16 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 	if e != nil {
 		payload.Reread = from == to && e.activity == activity && e.reason == public && e.cause == d.cause &&
 			d.wait != nil && sameWait(d.wait, e.wait)
+		// A state the rule does not replace, such as a disconnected agent,
+		// is one no wake reaches: what was read as owed before it is not
+		// owed the moment it ends, and the ten minutes run from its end.
+		if d.stalled == "" && (!owedWakeShows(activity) || e.stalled == "" && !owedWakeShows(e.activity)) {
+			e.parkedSince, e.owedWake = now, ""
+		}
 		e.status, e.reason, e.activity, e.cause, e.wait = to, public, activity, d.cause, d.wait
 		// The raw reason says so whatever the run shows: a parent's reads
 		// "waiting for 1 subsession", and an agent's summary is never raw.
 		e.midTurn = to == domain.RunNeedsAttention && turnShown(reason)
-		// A state the rule does not replace, such as a disconnected agent,
-		// is one no wake reaches: what was read as owed before it is not
-		// owed the moment it ends.
-		if d.stalled == "" && !owedWakeShows(activity) {
-			e.parkedSince, e.owedWake = now, ""
-		}
 		ended := e.stalled != "" && d.stalled == ""
 		e.stalled, e.stalledOver = d.stalled, d.under
 		e.workersReason = workersReason
