@@ -436,6 +436,9 @@ func (d *DB) UpdateRun(ctx context.Context, r *domain.Run) error {
 	if err != nil {
 		return fmt.Errorf("store: update session: %w", mapConstraint(err, ErrNotFound))
 	}
+	if err := endAutoAllow(ctx, tx, r.ID, r.Status); err != nil {
+		return fmt.Errorf("store: update session: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("store: update session: commit: %w", err)
 	}
@@ -633,13 +636,8 @@ func (d *DB) updateRunStatus(ctx context.Context, id domain.RunID, status domain
 	case err != nil:
 		return RunStatusStamp{}, fmt.Errorf("store: update session status: %w", err)
 	}
-	// A person's choice to stop asking lasts until the session ends; one
-	// to keep asking stays for a reopen. A failed or interrupted session
-	// is one a restart can leave and reopen.
-	if status == domain.RunCompleted || status == domain.RunMerged || status == domain.RunAbandoned {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM run_auto_allow WHERE run_id = ? AND state = 'on'`, id); err != nil {
-			return RunStatusStamp{}, fmt.Errorf("store: update session status: %w", err)
-		}
+	if err := endAutoAllow(ctx, tx, id, status); err != nil {
+		return RunStatusStamp{}, fmt.Errorf("store: update session status: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return RunStatusStamp{}, fmt.Errorf("store: update session status: commit: %w", err)

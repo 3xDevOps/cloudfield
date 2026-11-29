@@ -48,16 +48,23 @@ type AutoAllow struct {
 
 // RunAutoAllowSetParams.State is "on", "off" or "inherit", which removes
 // the session's own choice so it follows its parent or its owner's
-// setting. Client is ClientDashboard from a dashboard and empty otherwise.
+// setting. Was is the session's own choice as the caller last read it,
+// "on", "off" or "inherit" for none; the call is refused with CodeConflict
+// when it is no longer that, so a call sent again after someone else's
+// change cannot undo it. Client is ClientDashboard from a dashboard and
+// empty otherwise.
 type RunAutoAllowSetParams struct {
 	RunID  string `json:"run_id"`
 	State  string `json:"state"`
+	Was    string `json:"was"`
 	Client string `json:"client,omitempty"`
 }
 
-// PermissionPromptsSetParams.State is "ask" or "allow".
+// PermissionPromptsSetParams.State is "ask" or "allow", and Was the setting
+// as the caller last read it, checked as RunAutoAllowSetParams.Was is.
 type PermissionPromptsSetParams struct {
 	State  string `json:"state"`
+	Was    string `json:"was"`
 	Client string `json:"client"`
 }
 

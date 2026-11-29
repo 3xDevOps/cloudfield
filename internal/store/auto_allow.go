@@ -52,8 +52,9 @@ type AutoAllowStore interface {
 	MemberAutoAllow(ctx context.Context, member domain.MemberID) (AutoAllowRow, error)
 	// SetMemberAutoAllow turns row.SetBy's setting on or off. Turning it on
 	// keeps an earlier choice as it was and removes the off rows that
-	// member set on sessions they own, except on a subsession, which
-	// follows its parent.
+	// member set on running sessions they own, except on a subsession,
+	// which follows its parent. An off on a session that is not running
+	// stays: nobody is there to be told it went.
 	SetMemberAutoAllow(ctx context.Context, row AutoAllowRow) error
 	// MemberAutoAllowReach counts the running Enhanced sessions turning
 	// the member's setting on covers: the ones they launched and own, less
@@ -74,6 +75,18 @@ const autoAllowOffDetached = `INSERT INTO run_auto_allow (run_id, state, set_by,
 	SELECT c.run_id, 'off', '', ?3, 'handoff', '' FROM run_children c JOIN runs r ON r.id = c.run_id
 	WHERE c.parent_run_id = ?1 AND c.detached = 0 AND c.owner_member_id <> ?2
 	ON CONFLICT (run_id) DO UPDATE SET state = 'off', set_by = '', set_at = excluded.set_at, source = 'handoff', client = ''`
+
+// endAutoAllow runs with every write of a session's status: a person's
+// choice to stop asking lasts until the session ends, and one to keep
+// asking stays for a reopen. A failed or interrupted session is one a
+// restart can leave and reopen.
+func endAutoAllow(ctx context.Context, tx *sql.Tx, run domain.RunID, status domain.RunStatus) error {
+	if status != domain.RunCompleted && status != domain.RunMerged && status != domain.RunAbandoned {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM run_auto_allow WHERE run_id = ? AND state = 'on'`, run)
+	return err
+}
 
 const attachedBelow = `WITH RECURSIVE below(id) AS (
 	SELECT run_id FROM run_children WHERE parent_run_id = ?1 AND detached = 0
@@ -243,7 +256,7 @@ func (d *DB) SetMemberAutoAllow(ctx context.Context, row AutoAllowRow) error {
 	}
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM run_auto_allow WHERE state = 'off' AND source <> 'handoff' AND set_by = ?1
-		 AND run_id IN (SELECT id FROM runs WHERE member_id = ?1)
+		 AND run_id IN (SELECT id FROM runs WHERE member_id = ?1 AND status IN ('`+string(domain.RunRunning)+`', '`+string(domain.RunNeedsAttention)+`'))
 		 AND run_id NOT IN (SELECT run_id FROM run_children WHERE detached = 0 AND parent_run_id <> '')`, row.SetBy); err != nil {
 		return fmt.Errorf("store: set member auto allow: %w", err)
 	}

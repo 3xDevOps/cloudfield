@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -120,5 +121,72 @@ func TestLaunchRecordsItsPermissionPromptsChoice(t *testing.T) {
 	}
 	if a, err := e.db.RunAutoAllow(ctx, run.ID); err != nil || a.From != "" {
 		t.Fatalf("launched with no choice: %+v, %v", a, err)
+	}
+}
+
+// crossing is a store where, during one decision's check of who may steer,
+// the choice is turned off and the member who made it gets back the right
+// to steer they had lost.
+type crossing struct {
+	store.Store
+	during func()
+}
+
+func (c crossing) GetMember(ctx context.Context, id domain.MemberID) (*domain.Member, error) {
+	if c.during != nil {
+		c.during()
+	}
+	return c.Store.GetMember(ctx, id)
+}
+
+// A choice that was turned off and a right to steer that was given back
+// while one request was being decided never held together, so the request
+// waits.
+func TestAutoAnswerNeedsTheChoiceAndTheRightToSteerAtOnce(t *testing.T) {
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	bob := &domain.Member{DisplayName: "Bob", PublicKey: testPublicKey(t), Color: "#3cb44b", Role: domain.RoleCollaborator}
+	if err := e.db.CreateMember(ctx, bob); err != nil {
+		t.Fatal(err)
+	}
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, HomeMemberID: e.member.ID, Task: "t", Harness: "fake",
+		Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning, Protected: true}
+	if err := e.db.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	on := store.AutoAllowRow{RunID: run.ID, On: true, SetBy: bob.ID, SetAt: time.Now(), Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}
+	if err := e.db.SetRunAutoAllow(ctx, on); err != nil {
+		t.Fatal(err)
+	}
+	req := acphost.Request{Kind: acphost.RequestPermission, Title: "rm -rf *"}
+	if _, ok := e.sched.autoAnswer(run.ID, req, nil); ok {
+		t.Fatal("answered on the choice of a member who may not steer")
+	}
+
+	plain := e.sched.cfg.Store
+	crossed := false
+	e.sched.cfg.Store = crossing{Store: plain, during: func() {
+		if crossed {
+			return
+		}
+		crossed = true
+		off := on
+		off.On, off.SetBy = false, e.member.ID
+		if err := e.db.SetRunAutoAllow(ctx, off); err != nil {
+			t.Error(err)
+		}
+		if err := e.db.SetRunProtected(ctx, run.ID, false); err != nil {
+			t.Error(err)
+		}
+	}}
+	if _, ok := e.sched.autoAnswer(run.ID, req, nil); ok || !crossed {
+		t.Fatalf("answered (%v) on a choice turned off while its member's access came back (crossed %v)", ok, crossed)
+	}
+	e.sched.cfg.Store = plain
+	if err := e.db.SetRunAutoAllow(ctx, on); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := e.sched.autoAnswer(run.ID, req, nil); !ok {
+		t.Fatal("not answered once the choice and the right to steer both stand")
 	}
 }

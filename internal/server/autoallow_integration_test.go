@@ -111,7 +111,7 @@ func TestIntegrationAlwaysAllowAnswersClaudeCodesPermissionRequests(t *testing.T
 		t.Fatalf("timeline notes = %q, want turning it on and the automatic answer with its command", notes)
 	}
 
-	if err := r.ctrl.Call(protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{RunID: a.run.ID, State: protocol.AutoAllowOff}, nil); err != nil {
+	if err := r.ctrl.Call(protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{RunID: a.run.ID, State: protocol.AutoAllowOff, Was: protocol.AutoAllowOn}, nil); err != nil {
 		t.Fatalf("run.auto_allow.set off: %v", err)
 	}
 	third := turn("asks-again", 2)

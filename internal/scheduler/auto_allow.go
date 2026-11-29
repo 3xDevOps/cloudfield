@@ -102,6 +102,12 @@ func (s *Scheduler) autoAllowedFor(ctx context.Context, run domain.RunID, contro
 		}
 		return store.AutoAllow{}, err
 	}
+	// The choice and the right to steer were read apart. Unless the very
+	// same choice still stands, an off and a new grant may have crossed,
+	// and no moment had both.
+	if again, err := s.cfg.Store.RunAutoAllow(ctx, run); err != nil || again != choice {
+		return store.AutoAllow{}, err
+	}
 	if controller != "" && controller != choice.SetBy {
 		return store.AutoAllow{}, nil
 	}

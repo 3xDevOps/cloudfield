@@ -158,6 +158,46 @@ func TestRunAutoAllowFollowsTheNearestChoiceThenTheLaunchersSetting(t *testing.T
 	if a := resolve(parent); a.On || a.From != "" {
 		t.Fatalf("a closed session kept its choice for a reopen: %+v", a)
 	}
+	// A relaunch that fails puts the closed row back with UpdateRun: an on
+	// set while it was briefly running goes with it.
+	reopened, err := db.GetRun(ctx, parent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened.Status = domain.RunRunning
+	if err := db.UpdateRun(ctx, reopened); err != nil {
+		t.Fatal(err)
+	}
+	set(parent, true, ada.ID)
+	reopened.Status = domain.RunCompleted
+	if err := db.UpdateRun(ctx, reopened); err != nil {
+		t.Fatal(err)
+	}
+	if a := resolve(parent); a.On || a.From != "" {
+		t.Fatalf("a failed relaunch kept the on set during it: %+v", a)
+	}
+
+	// A person's off on a session that is not running outlives their
+	// turning the member setting on; on a running one it goes, with a note.
+	stopped, running := liveACP(t, db, w.ID, ada.ID), liveACP(t, db, w.ID, ada.ID)
+	set(stopped, false, ada.ID)
+	set(running, false, ada.ID)
+	if _, err := db.UpdateRunStatus(ctx, stopped.ID, domain.RunFailed, "killed", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetMemberAutoAllow(ctx, AutoAllowRow{SetBy: ada.ID, On: true, SetAt: time.Now(), Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientDashboard}); err != nil {
+		t.Fatal(err)
+	}
+	if a := resolve(stopped); a.On || a.From != domain.AutoAllowSession {
+		t.Fatalf("the member setting silently removed the off on a session that is not running: %+v", a)
+	}
+	if a := resolve(running); !a.On || a.From != domain.AutoAllowMember {
+		t.Fatalf("the member setting does not cover a running session set to ask before it: %+v", a)
+	}
+	if err := db.SetMemberAutoAllow(ctx, AutoAllowRow{SetBy: ada.ID}); err != nil {
+		t.Fatal(err)
+	}
+
 	if err := db.SetRunAutoAllow(ctx, AutoAllowRow{RunID: parent.ID, On: true, SetBy: ada.ID, SetAt: time.Now(),
 		Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientCLI}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("turning a closed session on = %v, want ErrConflict", err)

@@ -706,8 +706,8 @@ checks the feature before it sends either.
 | --- | --- |
 | `run.input.respond` or `run.input.answer` with `"always":"session"` | Answers the request, then turns auto-allow on for the session and the sessions under it |
 | The same with `"always":"member"` | Answers, then turns the caller's own setting on: every session they launched and own, and every one they launch later |
-| `run.auto_allow.set` `{"run_id":"...","state":"on"\|"off"\|"inherit"}`; Steer | Sets the session's own choice, or with `inherit`, which only the session's owner may send, removes it so the session follows its parent or its owner's setting. Returns `{"run": Run}` |
-| `member.permission_prompts.set` `{"state":"ask"\|"allow","client":"dashboard"}`; Launch | Sets the caller's own setting. Turning it on removes the `off` the caller set on sessions they own. Returns `{"state","set_at","sessions"}`; `sessions` counts the caller's running Enhanced sessions turning it on covers |
+| `run.auto_allow.set` `{"run_id":"...","state":"on"\|"off"\|"inherit","was":"on"\|"off"\|"inherit"}`; Steer | Sets the session's own choice, or with `inherit`, which only the session's owner may send, removes it so the session follows its parent or its owner's setting. Returns `{"run": Run}` |
+| `member.permission_prompts.set` `{"state":"ask"\|"allow","was":"ask"\|"allow","client":"dashboard"}`; Launch | Sets the caller's own setting. Turning it on removes the `off` the caller set on their running sessions, each of which gets a note; an `off` on a session that is not running stays. Returns `{"state","set_at","sessions"}`; `sessions` counts the caller's running Enhanced sessions turning it on covers |
 | `run.launch` with `"permission_prompts":"allow"\|"ask"` | Records the choice on the new session. Omitted, the session follows the launcher's setting |
 
 - `always` goes only with the `allow_once` option of a pending agent
@@ -716,6 +716,10 @@ checks the feature before it sends either.
   whose `tool_kind` is empty or not one ACP names, or any other option it is `-32602` and nothing is
   answered. When another answer
   won (`already_answered`), `always` changes nothing.
+- Both set methods take `was`: the session's own choice (`inherit` for none),
+  or the caller's setting, as the caller last read it. When it is no longer
+  that, the call is `-32003` and changes nothing, so a call a gateway sends
+  again after a lost reply cannot undo what someone chose in between.
 - Turning it on needs what answering needs: Steer, and nobody else in control
   of the session (`-32003`, `control_held`). `"state":"off"` needs only Steer.
 - The member setting is written only by a dashboard: a dashboard passes
@@ -742,9 +746,11 @@ removes the choices of the sessions under it. A handoff sets the session to
 session removes an `on` choice, so a reopened one asks unless its owner's
 setting covers it; an `off` stays. The request is answered only while the member who made the choice may
 still steer the session and nobody else holds its control; otherwise it waits
-as before. So does a request the session's history already holds when a
-server restart reattaches the session, which its agent sends again, and
-approving a plan or another change of mode.
+as before, and so does one decided while its choice or that right changed.
+After a server restart reattaches a session, its agent sends again what it
+has no answer to: a request waits when its id is one the session's history
+holds from its last turn, or from any earlier request a person answered or
+was shown. Approving a plan or another change of mode always waits.
 
 A session snapshot carries `auto_allow` while a choice covers it and its
 member may still steer the session:

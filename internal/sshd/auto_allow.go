@@ -237,6 +237,31 @@ func (s *Server) runAutoAllowSet(ctx context.Context, member domain.MemberID, ra
 		return nil, perr
 	}
 	run := domain.RunID(p.RunID)
+	if p.Was != protocol.AutoAllowOn && p.Was != protocol.AutoAllowOff && p.Was != protocol.AutoAllowInherit {
+		return nil, invalidParams(fmt.Sprintf("was must be the session's own choice as last read: %q, %q or %q for none",
+			protocol.AutoAllowOn, protocol.AutoAllowOff, protocol.AutoAllowInherit))
+	}
+	// Under each branch's admission: the session's own choice is still
+	// what the caller read.
+	unchanged := func() error {
+		a, err := s.cfg.Store.RunAutoAllow(ctx, run)
+		if err != nil {
+			return err
+		}
+		is := protocol.AutoAllowInherit
+		switch {
+		case a.From != domain.AutoAllowSession:
+		case a.On:
+			is = protocol.AutoAllowOn
+		default:
+			is = protocol.AutoAllowOff
+		}
+		if is != p.Was {
+			return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
+				"%s: session %s's own choice is %q now, not %q; read the session again", protocol.MethodRunAutoAllowSet, run, is, p.Was)}
+		}
+		return nil
+	}
 	var err error
 	switch p.State {
 	case protocol.AutoAllowOff:
@@ -248,6 +273,9 @@ func (s *Server) runAutoAllowSet(ctx context.Context, member domain.MemberID, ra
 			if err := checkSteer(ctx, s.cfg.Store, member, run); err != nil {
 				return err
 			}
+			if err := unchanged(); err != nil {
+				return err
+			}
 			return s.setRunAutoAllow(ctx, member, run, false, domain.AutoAllowSourceSettings, client)
 		}
 		if s.cfg.Control == nil {
@@ -257,6 +285,9 @@ func (s *Server) runAutoAllowSet(ctx context.Context, member domain.MemberID, ra
 		}
 	case protocol.AutoAllowOn:
 		perr = s.admitWithoutLease(ctx, member, run, protocol.MethodRunAutoAllowSet, "its permission requests are theirs to answer", func() error {
+			if err := unchanged(); err != nil {
+				return err
+			}
 			return s.setRunAutoAllow(ctx, member, run, true, domain.AutoAllowSourceSettings, client)
 		})
 	case protocol.AutoAllowInherit:
@@ -270,6 +301,9 @@ func (s *Server) runAutoAllowSet(ctx context.Context, member domain.MemberID, ra
 			if r.MemberID != member {
 				return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
 					"%s: only session %s's owner makes it follow their own setting; turn Always allow on or off for the session instead", protocol.MethodRunAutoAllowSet, run)}
+			}
+			if err := unchanged(); err != nil {
+				return err
 			}
 			if err := s.cfg.Store.ClearRunAutoAllow(ctx, run); err != nil {
 				if errors.Is(err, store.ErrNotFound) {
@@ -309,6 +343,21 @@ func (s *Server) permissionPromptsSet(ctx context.Context, member domain.MemberI
 	}
 	if perr := s.ownSetting(ctx, member, "", protocol.MethodPermissionPromptsSet, client); perr != nil {
 		return nil, perr
+	}
+	// One member's two changes at once are told apart by this lock.
+	s.authorizationMu.Lock()
+	defer s.authorizationMu.Unlock()
+	setting, err := s.cfg.Store.MemberAutoAllow(ctx, member)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	is := protocol.PermissionPromptsAsk
+	if setting.On {
+		is = protocol.PermissionPromptsAllow
+	}
+	if is != p.Was {
+		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
+			"%s: your setting is %q now, not %q; read it again", protocol.MethodPermissionPromptsSet, is, p.Was)}
 	}
 	if err := s.setPermissionPrompts(ctx, member, p.State == protocol.PermissionPromptsAllow, domain.AutoAllowSourceSettings, client); err != nil {
 		return nil, rpcError(err)

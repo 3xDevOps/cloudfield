@@ -109,9 +109,12 @@ func TestAutoAnswerLeavesLoggedRequestsToAPerson(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// An earlier agent process's requests: its ids started over too.
+	// An earlier turn: a request answered automatically, and one a person
+	// rejected, whose reply may not have reached the keeper.
 	for _, it := range []Item{
-		{Kind: KindRequest, Request: &Request{ID: "old", Kind: RequestPermission, RPCID: "9", Status: RequestAnswered, Answer: "allow"}},
+		{Kind: KindRequest, Request: &Request{ID: "old", Kind: RequestPermission, RPCID: "9", Status: RequestAnswered, Answer: "allow", Auto: &AutoAnswer{By: "mem-ada"}}},
+		{Kind: KindRequest, Request: &Request{ID: "no", Kind: RequestPermission, RPCID: "5", Status: RequestPending}},
+		{Kind: KindRequest, Request: &Request{ID: "no", Kind: RequestPermission, RPCID: "5", Status: RequestAnswered, Answer: "reject"}},
 		{Kind: KindTurnStart},
 	} {
 		if err := log.Append(&it); err != nil {
@@ -132,7 +135,7 @@ func TestAutoAnswerLeavesLoggedRequestsToAPerson(t *testing.T) {
 		t.Fatal("a request on a connection that was never adopted counts as sent before a restart")
 	}
 	c.loggedRequests(LoggedRequestRPCs(log))
-	for rpc, want := range map[string]bool{"7": true, "8": true, "9": false} {
+	for rpc, want := range map[string]bool{"7": true, "8": true, "5": true, "9": false} {
 		if got := c.fromBeforeRestart(rpc); got != want {
 			t.Errorf("request %s from before the restart = %v, want %v", rpc, got, want)
 		}
