@@ -609,6 +609,15 @@ type supervised struct {
 	midTurn     bool
 	stalled     domain.Stall
 	stalledOver string
+	// inputOpened is when each of pendingInputs opened: what a person's
+	// answer has been owed since.
+	inputOpened map[domain.RunInputRequest]time.Time
+	// inputRestored is inputOpened as a restart restored it for an Enhanced
+	// session, until inputRestoredUntil: adopted after the restart it
+	// reports no request, a turn start, then the same requests again, and
+	// they are not new.
+	inputRestored      map[domain.RunInputRequest]time.Time
+	inputRestoredUntil time.Time
 	// turnStartedAt is when the agent's last turn started; child mail a
 	// parent got before it is mail that turn could handle.
 	turnStartedAt time.Time
@@ -663,17 +672,20 @@ type supervised struct {
 	// because a move held the claim: nothing waits on the container until
 	// the move finalizes it or restarts supervision.
 	waitYielded bool
-	// asleepSince is when idleness stopped the container, zero while awake,
-	// and sleeping is set while the sleep is stopping it, until sleepDone
+	// asleepSince is when the sleep that stopped the container set sleeping,
+	// from which a delivery waits for a wake; zero while awake. sleeping is
+	// set while the sleep is stopping the container, until sleepDone
 	// closes. sleepGen counts sleeps and wakes: a Wait that began under
 	// another one ignores the exit it sees. waking is closed when the wake
-	// in flight settles, and wakeErr is the last wake's failure.
-	asleepSince time.Time
-	sleeping    bool
-	sleepDone   chan struct{}
-	sleepGen    uint64
-	waking      chan struct{}
-	wakeErr     error
+	// in flight settles, wakeErr is the last wake's failure and
+	// wakeErrSince when the wakes that failed without a break began.
+	asleepSince  time.Time
+	sleeping     bool
+	sleepDone    chan struct{}
+	sleepGen     uint64
+	waking       chan struct{}
+	wakeErr      error
+	wakeErrSince time.Time
 	// abortSleep, set while the sleep sweep saves a VM that still
 	// answers, makes it give up if its guest has yet to be paused.
 	// wakeWaits is set once a wake waits for the sleep, which a sleep that

@@ -2,6 +2,7 @@
 
 import type { RunChildrenSetting } from '@/lib/child-types'
 import type { DevArtifact } from '@/lib/development-types'
+import type { AutoAllowFrom } from '@/lib/session-types'
 export * from '@/lib/development-types'
 export * from '@/lib/run-repository-types'
 export * from '@/lib/child-types'
@@ -203,6 +204,15 @@ export interface WaitCondition {
   ended_by_member_id?: string
 }
 
+/** Why a session's permission requests are answered without a person; `set_at` is RFC 3339. */
+export interface AutoAllow {
+  from: AutoAllowFrom
+  set_by: string
+  set_at: string
+  source: 'card' | 'launch' | 'settings'
+  client: 'dashboard' | 'cli' | 'connector'
+}
+
 export interface Run {
   id: string
   /** Identifier of the Linear issue the run works on, such as ENG-123. */
@@ -245,6 +255,12 @@ export interface Run {
   effort?: string
   /** Omitted by servers from before permission tiers, whose runs ran as root. */
   permission?: Permission
+  /** Set while Always allow answers the session's agent permission requests; absent while it asks and on older servers. */
+  auto_allow?: AutoAllow
+  /** `session` or `parent` while that session's own "off" keeps this one asking whatever its owner's setting is. */
+  auto_allow_off?: 'session' | 'parent'
+  /** The member who launched the session; empty on sessions from before launchers were recorded. */
+  launched_by?: string
   /** The connector client, such as ChatGPT, the run was launched through. */
   via?: string
   /** The server drives the agent over ACP, so /ws/acp streams its session: every acp run and an ACP-driven headless run. */
@@ -290,6 +306,8 @@ export interface Run {
   waking?: boolean
   /** The last wake's failure while the session stays asleep. */
   wake_error?: string
+  /** When the wakes that failed without a break began. */
+  wake_error_since?: string
   /** Exact runtime grace deadline; files and results have separate lifetimes. */
   container_retained_until?: string
   cleanup_pending?: boolean
@@ -1048,6 +1066,7 @@ export interface RunSleepPayload {
   asleep_saved?: boolean
   waking?: boolean
   wake_error?: string
+  wake_error_since?: string
 }
 export interface RunProtectedPayload {
   protected: boolean

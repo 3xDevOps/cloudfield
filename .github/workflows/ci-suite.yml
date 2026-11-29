@@ -34,6 +34,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/free-disk
+        with:
+          mode: start
       - uses: ./.github/actions/docker-mirror
       - uses: actions/setup-go@v6
         with:
@@ -56,6 +58,10 @@ jobs:
           tags: aether/browser:test
           cache-from: type=gha,scope=browser-amd64-main
           cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=browser-amd64-main' || '' }}
+      - uses: ./.github/actions/free-disk
+        if: ${{ !cancelled() }}
+        with:
+          mode: finish
       - name: Prove headless Chromium sandbox and companion behavior
         run: make browser-smoke
       # The installed server owns UID-1000 control directories as root.
@@ -93,6 +99,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/free-disk
+        with:
+          mode: start
       - uses: ./.github/actions/docker-mirror
       - uses: actions/setup-go@v6
         with:
@@ -115,6 +123,10 @@ jobs:
           tags: aether-standard:ci
           cache-from: type=gha,scope=standard-amd64-main
           cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=standard-amd64-main' || '' }}
+      - uses: ./.github/actions/free-disk
+        if: ${{ !cancelled() }}
+        with:
+          mode: finish
       - name: Server flow integration tests (real Docker, real git)
         env:
           GOFLAGS: -v
@@ -182,6 +194,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/free-disk
+        with:
+          mode: start
       - uses: ./.github/actions/docker-mirror
       - uses: actions/setup-go@v6
         with:
@@ -204,6 +218,9 @@ jobs:
           tags: aether-standard:ci
           cache-from: type=gha,scope=standard-arm64-main
           cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=standard-arm64-main' || '' }}
+      - uses: ./.github/actions/free-disk
+        with:
+          mode: finish
       - name: Prove standard environment tools and native Git
         run: sh scripts/standard-image-smoke.sh aether-standard:ci
       - name: Build the agent smoke image
@@ -273,6 +290,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/free-disk
+        with:
+          mode: start
       - uses: ./.github/actions/docker-mirror
       - uses: actions/setup-go@v6
         with:
@@ -311,6 +330,7 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ runner.environment }}-${{ steps.playwright.outputs.version }}
+      - uses: ./.github/actions/apt-mirrors
       # Runs on a cache hit too: it skips a browser that is already present
       # and installs the system libraries, which the cache never holds. A
       # cache that restored nothing usable then costs a download, never the
@@ -318,7 +338,6 @@ jobs:
       # so a failed install is tried twice more.
       - name: Install the browser
         run: |
-          printf 'https://archive.ubuntu.com/ubuntu/\tpriority:1\nhttps://azure.archive.ubuntu.com/ubuntu/\tpriority:2\nhttps://mirrors.edge.kernel.org/ubuntu/\tpriority:3\n' | sudo tee /etc/apt/apt-mirrors.txt
           for attempt in 1 2 3; do
             bunx playwright install --with-deps chromium && exit 0
             [ "$attempt" -lt 3 ] || exit 1
@@ -349,6 +368,9 @@ jobs:
           load: true
           tags: aether-standard:ci
           cache-from: type=gha,scope=standard-amd64-main
+      - uses: ./.github/actions/free-disk
+        with:
+          mode: finish
       - name: Dashboard end-to-end suite
         env:
           AETHER_BROWSER_TEST_IMAGE: aether/browser:test
@@ -356,13 +378,18 @@ jobs:
           AETHER_E2E_STANDARD_IMAGE: aether-standard:ci
         # The server spawned by Playwright needs the installed service's
         # ownership authority; Chromium itself remains sandboxed in Docker.
+        # Shard 1 runs the spec files whose path under web/e2e/ starts with
+        # a letter in the class below and shard 2 runs every other file, so
+        # no spec can be in neither. The class is chosen for equal run time,
+        # which Playwright's --shard, splitting by test count, does not give
+        # (docs/testing.md, "The dashboard end-to-end suite").
         run: |
           sudo env "PATH=$PATH" "HOME=$HOME" "CI=$CI" \
             "PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright" \
             "AETHER_BROWSER_TEST_IMAGE=$AETHER_BROWSER_TEST_IMAGE" \
             "AETHER_BROWSER_IMAGE=$AETHER_BROWSER_IMAGE" \
             "AETHER_E2E_STANDARD_IMAGE=$AETHER_E2E_STANDARD_IMAGE" \
-            make test-e2e E2E_ARGS='--shard=${{ matrix.shard }}/2'
+            make test-e2e E2E_ARGS="'/web/e2e/[${{ matrix.shard == 2 && '^' || '' }}a-qs]'"
       # Uploaded on a pass too: the mobile project attaches a full-page
       # screenshot of every phone scenario, and a layout can be wrong with
       # every assertion green. Not on a cancelled job, which has no report.
@@ -520,10 +547,11 @@ jobs:
           key: npm-${{ runner.os }}-${{ runner.environment }}-${{ hashFiles('desktop/package.json') }}
           restore-keys: |
             npm-${{ runner.os }}-${{ runner.environment }}-
+      - uses: ./.github/actions/apt-mirrors
+        if: ${{ !cancelled() }}
       - name: Install desktop validation tools
         if: ${{ !cancelled() }}
         run: |
-          printf 'https://archive.ubuntu.com/ubuntu/\tpriority:1\nhttps://azure.archive.ubuntu.com/ubuntu/\tpriority:2\nhttps://mirrors.edge.kernel.org/ubuntu/\tpriority:3\n' | sudo tee /etc/apt/apt-mirrors.txt
           sudo apt-get update || echo "::warning::apt-get update failed; installing with the package lists it has"
           sudo apt-get install --no-install-recommends -y desktop-file-utils
       # The release-binaries flags, so it compiles nothing that step did not.

@@ -55,6 +55,7 @@ func TestNeedOf(t *testing.T) {
 		{name: "paused", run: parked(needsYou, "blocked: need the staging API key"), paused: true},
 		{name: "reported waiting", run: parked(domain.ActivityWaitingAgents, "waiting on 3 workers", enhanced)},
 		{name: "waiting for CI", run: parked(domain.ActivityWaitingCI, "CI on PR 12", enhanced)},
+		{name: "ready and not queued", run: parked(needsYou, "wait broken: a pull request this session waits on can merge and is not queued: merge or queue it", enhanced), want: "Stalled: a pull request this session waits on can merge and is not queued: merge or queue it"},
 		{name: "wait broken", run: parked(needsYou, "wait broken: pr:o/r#12:checks resolved, but the agent was not woken", enhanced), want: "Wait broken, send a message to continue: pr:o/r#12:checks resolved, but the agent was not woken"},
 		{name: "waiting for a process", run: parked(domain.ActivityWaitingTools, "release build", enhanced)},
 		{name: "answered", run: parked(domain.ActivityAnswered, "explained the retry policy", enhanced)},

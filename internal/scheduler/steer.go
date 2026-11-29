@@ -701,7 +701,7 @@ func (s *Scheduler) Inject(ctx context.Context, run domain.RunID, actor domain.M
 
 	_, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
 	return "", fmt.Errorf("%w: inject requires a running or needs-attention session", ptyhost.ErrNoSession)
 }
@@ -736,18 +736,20 @@ func (s *Scheduler) injectLive(ctx context.Context, entry *supervised, workspace
 		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
 	defer awake()
+	// A failure before the driver has the prompt is one before the agent
+	// does.
 	m, err := s.cfg.Store.GetMember(ctx, actor)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
 	r, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
 	// The run stops waiting before the prompt reaches it, so a condition it
 	// registers in answer stays.
 	if err = s.endRunWaits(ctx, run, "a person sent a new prompt"); err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
 	outcome, err := s.entryDriver(entry).Deliver(ctx, r, m, prompt, steer, delivered)
 	if err != nil {

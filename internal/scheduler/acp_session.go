@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"strings"
+	"time"
 
 	acp "github.com/coder/acp-go-sdk"
 
@@ -557,4 +558,37 @@ func (s *Scheduler) WakeEnhanced(ctx context.Context, run domain.RunID, prompt s
 		settle(err)
 	}
 	return err
+}
+
+// AgentTurn names the turn in flight of run's Enhanced agent session, ok
+// false when none is.
+func (s *Scheduler) AgentTurn(run domain.RunID) (opened time.Time, conversation string, turn int64, ok bool) {
+	sess := s.acp.session(run)
+	if sess == nil {
+		return time.Time{}, "", 0, false
+	}
+	st := sess.State()
+	return st.OpenedAt, sess.SessionID(), st.Turn, st.TurnInFlight
+}
+
+// AgentTurnStop is the stop reason turn ended with in the agent session of
+// run opened at opened, ok false when that session is no longer the open one
+// or the turn has not ended.
+func (s *Scheduler) AgentTurnStop(run domain.RunID, opened time.Time, turn int64) (string, bool) {
+	sess := s.acp.session(run)
+	if sess == nil || !sess.State().OpenedAt.Equal(opened) {
+		return "", false
+	}
+	return sess.TurnStop(turn)
+}
+
+// AgentConversation is the agent's own session ID run last recorded, which
+// a resume keeps and a conversation started anew replaces.
+func (s *Scheduler) AgentConversation(run domain.RunID) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if entry := s.runs[run]; entry != nil && entry.launchMode == domain.LaunchACP {
+		return entry.agentSessionID
+	}
+	return ""
 }
