@@ -956,9 +956,10 @@ per peer the first three shared paths and their count, and the distinct files
 the session shares in all. `{"run_id":"...","peer_run_id":"..."}` answers that
 one pair with every shared path. A `run.overlap` event carries the same
 summary without `member_id`; one stored by an older server, which listed
-every path, is read as the summary. A reader who cannot reach one of the
-peers gets the event without that peer and without the session's
-`file_count`, which covered that peer's files.
+every path, is read as the summary, and the server rewrites it as the
+summary ([The database file](failure-handling.md#the-database-file)). A
+reader who cannot reach one of the peers gets the event without that peer
+and without the session's `file_count`, which covered that peer's files.
 
 `run.archive` also uses the `Kill` capability and accepts
 `{"run_id":"...","archived":true}`. It hides a finished session from the board

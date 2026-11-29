@@ -728,6 +728,9 @@ func TestMailWaitsForTheContinuation(t *testing.T) {
 			waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 			sched, continuation := e.sched, continuedOnSecond
 			if after == "restart" {
+				// Close does not wait for the turn's end to be applied, which
+				// writes the sidecar again and would drop the marker below.
+				waitFor(t, "the task's turn applied", func() bool { return slices.Contains(coord.idleWakeRuns(), run.ID) })
 				if err = e.sched.Close(); err != nil {
 					t.Fatal(err)
 				}
