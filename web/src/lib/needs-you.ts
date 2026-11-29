@@ -306,6 +306,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
     background: true,
     ended: true,
     holds: (run, ctx) =>
+      endedStatus(run) &&
       run.finish_unopened === true &&
       !run.archived_at &&
       !(run.status === 'failed' && run.outcome_unseen === true) &&
