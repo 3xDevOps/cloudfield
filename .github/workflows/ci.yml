@@ -314,8 +314,10 @@ jobs:
       - name: Typecheck
         run: bun run typecheck
         working-directory: web
+      # vitest.config.ts caps the workers at two for shared development
+      # hosts; the runner belongs to this job alone.
       - name: SPA tests
-        run: bun run test
+        run: bun run test --maxWorkers=100%
         working-directory: web
 
   # Everything else, in a workflow of its own so a run that skips it shows
