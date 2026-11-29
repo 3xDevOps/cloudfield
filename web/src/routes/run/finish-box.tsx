@@ -5,7 +5,7 @@ import { ChevronRight } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { api } from '@/lib/api'
-import { closeChangedText, closeState, closeWarned, readCloseCheck } from '@/lib/close-check'
+import { closeChangedText, closeState, readCloseCheck } from '@/lib/close-check'
 import { canReopenRun, closeCommand, completable, runCommands, useCommandRunner, type Command } from '@/lib/commands'
 import { awaitsCompletion, memberName, outcomeHeld } from '@/lib/needs-you'
 import { plainReason } from '@/lib/reasons'
@@ -13,7 +13,8 @@ import { finishedReason, notFinishedYet, runLabel } from '@/lib/status'
 import type { CloseWarningKind, RunCloseCheck } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { summarizePR, usePullRequest } from '@/routes/diff/publish-pr'
-import { useStore } from '@/store'
+import { sameIdentity, useStore, type RootState } from '@/store'
+import { unfinishedChildren } from '@/store/children'
 import { useCapability, useSelf, useStale } from '@/store/hooks'
 import { isTerminal, type RunRecord } from '@/store/runs'
 import type { TimelinePayload } from '@/store/sessions'
@@ -61,8 +62,8 @@ export function FinishBox({ run, className }: { run: RunRecord; className?: stri
   const own = run.member_id === self.id
   const complete = find('complete')
   if (!complete) {
-    // A pending verb hides its command; that is not a session the viewer may not close.
-    if (own || predicting) return null
+    // A pending verb or a gateway without run.review hides the command; neither is a session the viewer may not close.
+    if (own || predicting || !cap.hasMethod('run.review')) return null
     return (
       <div className={className}>
         <p role="region" aria-label="Finish" className={quietLine}>The agent reports this task is finished. {owner} owns this session and is asked to mark it complete.</p>
@@ -75,7 +76,8 @@ export function FinishBox({ run, className }: { run: RunRecord; className?: stri
       run={run}
       owner={own ? undefined : owner}
       complete={complete}
-      merged={find('close') ? closeCommand(run.id, 'merged') : undefined}
+      merged={find('close') ? { ...closeCommand(run.id, 'merged'), disabled: stale } : undefined}
+      relaunches={cap.hasMethod('run.relaunch') && canReopenRun({ ...run, status: 'completed', container_retained_until: 'kept' })}
       notYet={find('not-yet')}
       later={find('review-later')}
       stale={stale}
@@ -84,18 +86,23 @@ export function FinishBox({ run, className }: { run: RunRecord; className?: stri
   )
 }
 
-/** The close check as the box shows it, read again whenever the session changes or the tab comes back. */
-function useFinishCheck(run: RunRecord, outcome?: 'completed', on = true): { check: RunCloseCheck | undefined; asked: string; set: (check: RunCloseCheck) => void } {
+/**
+ * The close check as the box shows it, read again when the session changes, when what the check
+ * reads changes without a new status (a pull request, a subsession ending, cleanup) and when the tab comes back.
+ */
+function useFinishCheck(run: RunRecord, outcome?: 'completed', on = true): { check: RunCloseCheck | undefined; asked: string; set: (check: RunCloseCheck) => void; again: () => void } {
   const asked = closeState(run)
+  const moved = useStore((s) => `${s.prSeq[run.id] ?? 0}|${unfinishedChildren(s.runs, run).length}|${run.cleanup_pending ?? ''}|${run.cleanup_error ?? ''}`)
   const [read, setRead] = useState<{ check: RunCloseCheck; asked: string }>()
   const [tick, setTick] = useState(0)
+  const again = useCallback(() => setTick((n) => n + 1), [])
   useEffect(() => {
-    const again = () => {
-      if (document.visibilityState === 'visible') setTick((n) => n + 1)
+    const back = () => {
+      if (document.visibilityState === 'visible') again()
     }
-    document.addEventListener('visibilitychange', again)
-    return () => document.removeEventListener('visibilitychange', again)
-  }, [])
+    document.addEventListener('visibilitychange', back)
+    return () => document.removeEventListener('visibilitychange', back)
+  }, [again])
   useEffect(() => {
     if (!on) return
     let live = true
@@ -105,21 +112,23 @@ function useFinishCheck(run: RunRecord, outcome?: 'completed', on = true): { che
     return () => {
       live = false
     }
-  }, [run.id, outcome, on, asked, tick])
-  return { check: read?.asked === asked ? read.check : undefined, asked, set: (check) => setRead({ check, asked }) }
+  }, [run.id, outcome, on, asked, moved, tick])
+  return { check: read?.asked === asked ? read.check : undefined, asked, set: (check) => setRead({ check, asked }), again }
 }
 
-/** What a check says, to tell whether a newer read says the same. */
+/** What a check says, to tell whether a newer read says the same; a pull request's detail carries the time it was read. */
 function said(check: RunCloseCheck): string {
-  return JSON.stringify([check.merged_pull_request ?? null, check.error?.message ?? null, check.warnings.map((w) => [w.kind, w.subsession ?? '', w.url ?? '', w.run_ids ?? [], w.count ?? 0]).sort()])
+  return JSON.stringify([check.merged_pull_request ?? null, check.error?.message ?? null, check.warnings.map((w) => [w.kind, w.subsession ?? '', w.url ?? '', w.run_ids ?? [], w.count ?? 0, w.kind === 'pull_request' ? '' : w.detail]).sort()])
 }
 
-function Review({ run, owner, complete, merged, notYet, later, stale, className }: {
+function Review({ run, owner, complete, merged, relaunches, notYet, later, stale, className }: {
   run: RunRecord
   /** The owner's name when the viewer is someone else. */
   owner?: string
   complete: Command
   merged?: Command
+  /** The viewer can relaunch it after the close. */
+  relaunches: boolean
   notYet?: Command
   later?: Command
   stale: boolean
@@ -127,28 +136,33 @@ function Review({ run, owner, complete, merged, notYet, later, stale, className 
 }) {
   const perform = useCommandRunner()
   const summary = useReportedSummary(run)
-  const { check, asked, set } = useFinishCheck(run)
+  const { check, asked, set, again } = useFinishCheck(run)
   const tracked = usePullRequest(run, false)
   const [reviewing, setReviewing] = useState(false)
   const [busy, setBusy] = useState(false)
   const [changed, setChanged] = useState(false)
   const does = useId()
 
-  // A merged pull request holds the work, so the close records that; unmerged work is then no warning.
   const live = !isTerminal(run.status)
-  const mergedClose = live && check?.merged_pull_request ? merged : undefined
+  // A merged pull request that holds the work, with none still open, makes the close a merged one;
+  // the session's own unmerged work is then no warning, a subsession's still is.
+  const settled = Boolean(check?.merged_pull_request) && !check?.warnings.some((w) => w.kind === 'pull_request' && !w.subsession)
+  const mergedClose = live && settled ? merged : undefined
   const asMerged = mergedClose !== undefined
-  const shown = check && { ...check, warnings: check.warnings.filter((w) => !(asMerged && w.kind === 'unmerged_work')) }
-  const warned = closeWarned(shown, asMerged ? 'merged' : 'completed')
+  const shown = check && { ...check, warnings: check.warnings.filter((w) => !(asMerged && w.kind === 'unmerged_work' && !w.subsession)) }
+  const warned = Boolean(shown && (shown.error || shown.warnings.length > 0))
   const command = mergedClose ?? complete
 
   const press = useCallback(async () => {
     if (!check) return
+    const same = sameIdentity()
     setBusy(true)
     try {
       // The box may have stood for hours: the close goes ahead only on what a fresh read still says.
       const fresh = await readCloseCheck(run.id)
-      if (closeState(useStore.getState().runs[run.id]) !== asked) {
+      if (!same()) return
+      const now = useStore.getState()
+      if (closeState(now.runs[run.id]) !== asked || now.predicting[run.id]) {
         toast.info(closeChangedText)
         return
       }
@@ -166,6 +180,7 @@ function Review({ run, owner, complete, merged, notYet, later, stale, className 
 
   const pr = tracked.feedback?.pull_request
   const fact = lead(shown, pr && tracked.feedback ? { number: pr.number, text: summarizePR(pr, tracked.feedback).text } : undefined)
+  const label = !live || !warned ? (asMerged ? 'Close as merged' : 'Mark complete') : 'Close anyway'
   const title = <>{owner ? `${owner}’s session` : 'Finished'} · <span className={fact.strong}>{fact.text}</span></>
   if (run.review === 'later' && !reviewing) {
     return (
@@ -177,8 +192,6 @@ function Review({ run, owner, complete, merged, notYet, later, stale, className 
       </div>
     )
   }
-  const label = !shown ? 'Checking…' : busy ? 'Closing…' : !live ? 'Mark complete' : warned ? 'Close anyway' : asMerged ? 'Close as merged' : 'Mark complete'
-  const reopen = canReopenRun({ ...run, status: 'completed', container_retained_until: 'kept' })
   return (
     <div className={className}>
       <section aria-label="Finish" className="flex flex-col gap-1.5 rounded-panel border border-seam bg-chrome px-3 py-2 text-ui">
@@ -187,22 +200,29 @@ function Review({ run, owner, complete, merged, notYet, later, stale, className 
         {shown?.error && (
           <p role="alert" className="flex flex-wrap items-center gap-x-3 break-words text-ui-sm text-state-failed">
             {shown.error.message}
-            <Button size="sm" variant="quiet" onClick={() => void readCloseCheck(run.id).then(set)}>Check again</Button>
+            <Button size="sm" variant="quiet" onClick={again}>Check again</Button>
           </p>
         )}
-        {shown && !shown.error && shown.warnings.length > 0 && <CloseWarningLines check={shown} run={run} onLeave={() => {}} subsessionsLead="Still running, close with it:" />}
-        {run.asleep_since && run.asleep_saved && <p className="text-ui-sm text-muted">Asleep: closing wakes it to commit its files, then ends its processes.</p>}
+        {shown && !shown.error && shown.warnings.length > 0 && (
+          <div className="max-h-40 overflow-y-auto">
+            <CloseWarningLines check={shown} run={run} onLeave={() => {}} subsessionsLead="Unfinished subsessions close with it:" />
+          </div>
+        )}
+        {live && run.asleep_since && run.asleep_saved && <p className="text-ui-sm text-muted">Asleep: closing tries to wake it to commit its files; its processes end either way.</p>}
         {changed && <p role="status" className="text-ui-sm text-text">This changed since it was shown. Read it again, then close.</p>}
         <p id={does} className="text-ui-sm text-muted">
-          {live ? <>Commits its files to {run.branch}, which stays, and closes the session{asMerged && ' as merged'}.</> : 'The session has already ended; this records that its result is accepted.'}
-          {live && reopen && ' Relaunch reopens it while its sandbox is kept.'}
+          {live
+            ? <>{label} commits any uncommitted files to {run.branch} and closes the session{asMerged && ' as merged'}. The branch stays{relaunches && '; Relaunch can reopen it while its sandbox is kept'}.</>
+            : 'The session has already ended; Mark complete records that its result is accepted.'}
           {owner && ' The close is recorded in your name.'}
         </p>
         <div className="flex flex-wrap items-center gap-2">
           {stale && <span className="self-center text-ui-sm text-muted">Reconnect to act</span>}
-          <Button size="sm" variant="secondary" aria-describedby={does} disabled={!shown || busy || command.disabled} onClick={() => void press()}>{label}</Button>
+          <Button size="sm" variant="secondary" className={cn(shown && !warned && 'border-l-2 border-l-accent bg-accent-soft')} aria-describedby={does} disabled={!shown || busy || command.disabled} onClick={() => void press()}>
+            {!shown ? 'Checking…' : busy ? 'Closing…' : label}
+          </Button>
           {notYet && <Button size="sm" variant="secondary" disabled={busy || notYet.disabled} onClick={() => void perform(notYet)}>Not yet</Button>}
-          <Button size="sm" variant="ghost" disabled={busy || later?.disabled} onClick={() => (later ? void perform(later) : setReviewing(false))}>Review later</Button>
+          {(later || run.review === 'later') && <Button size="sm" variant="ghost" disabled={busy || later?.disabled} onClick={() => (later ? void perform(later) : setReviewing(false))}>Review later</Button>}
         </div>
       </section>
     </div>
@@ -211,17 +231,17 @@ function Review({ run, owner, complete, merged, notYet, later, stale, className 
 
 function lead(check: RunCloseCheck | undefined, pr: { number: number; text: string } | undefined): { text: string; strong: string } {
   if (!check) return { text: 'checking what closing affects…', strong: 'text-muted' }
-  if (check.error) return { text: 'could not check what closing affects', strong: 'text-state-failed' }
+  if (check.error) return { text: 'could not check what closing affects', strong: 'text-muted' }
   const own = check.warnings.filter((w) => !w.subsession)
   const open = own.filter((w) => w.kind === 'pull_request')
-  if (open.length > 1) return { text: `${open.length} pull requests are open, not merged`, strong: 'text-text' }
+  if (open.length > 1) return { text: `${open.length} pull requests open`, strong: 'text-text' }
   if (open.length === 1) {
     const checks = pr && pr.number === open[0].number ? ` · ${pr.text}` : ''
-    return { text: `pull request #${open[0].number} is open, not merged${checks}`, strong: 'text-text' }
+    return { text: `pull request #${open[0].number} open${checks}`, strong: 'text-text' }
   }
-  if (check.merged_pull_request) return { text: pr ? `pull request #${pr.number} merged` : 'pull request merged', strong: 'text-state-done' }
+  if (check.merged_pull_request) return { text: 'pull request merged', strong: 'text-state-done' }
   if (own.some((w) => w.kind === 'unmerged_work')) return { text: 'commits not in a merged pull request', strong: 'text-text' }
-  if (own.some((w) => w.kind === 'subsessions')) return { text: 'subsessions still running', strong: 'text-text' }
+  if (own.some((w) => w.kind === 'subsessions')) return { text: 'unfinished subsessions', strong: 'text-text' }
   return { text: 'no open pull request or unmerged commits', strong: 'text-text' }
 }
 
@@ -232,9 +252,9 @@ function Ended({ run, archive, restore, stale, className }: { run: RunRecord; ar
   const next = useNextToReview(run)
   // Only a completed session's archive is refused over the work it still holds.
   const completed = run.status === 'completed' && !run.archived_at
-  const { check } = useFinishCheck(run, 'completed', completed)
+  const { check, again } = useFinishCheck(run, 'completed', completed)
   const holds = completed && check ? { ...check, warnings: check.warnings.filter((w) => archiveHolding.has(w.kind)) } : undefined
-  const held = holds !== undefined && (Boolean(holds.error) || holds.warnings.some((w) => !w.subsession))
+  const held = holds !== undefined && !holds.error && holds.warnings.some((w) => !w.subsession)
   const failed = (run.status === 'failed' || run.status === 'interrupted') && !run.archived_at
   const what = run.archived_at ? 'Archived' : failed ? (run.status === 'failed' ? 'Failed' : 'Interrupted') : finishedReason(run)
   const open = (id: string) => navigate('run', { runId: id })
@@ -243,7 +263,8 @@ function Ended({ run, archive, restore, stale, className }: { run: RunRecord; ar
     const s = useStore.getState()
     // A refused archive is put back, and the person may have moved on meanwhile.
     if (!s.runs[run.id]?.archived_at || s.route.name !== 'run' || s.route.params.runId !== run.id) return
-    if (next) open(next.id)
+    const then = nextToReview(s, run.id)
+    if (then) open(then.id)
     else navigate('board')
   }
   return (
@@ -251,7 +272,7 @@ function Ended({ run, archive, restore, stale, className }: { run: RunRecord; ar
       <section aria-label="Finish" className="flex min-w-0 flex-col gap-1 rounded-control border border-seam bg-chrome px-2 py-1">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           <p className="min-w-48 flex-1 text-ui-sm text-muted">
-            <span className={failed ? 'text-state-failed' : 'text-text'}>{what}</span> <RelativeTime at={run.archived_at ?? run.finished_at ?? run.stateChangedAt} />
+            <span className={failed ? 'text-state-failed' : 'text-text'}>{what}</span> <RelativeTime at={run.archived_at ?? (run.review === 'accepted' ? run.review_changed_at : undefined) ?? run.finished_at ?? run.stateChangedAt} />
             {failed && run.reason && <span className="break-words"> · {plainReason(run.reason)}</span>}
             {run.archived_at && ' · hidden from the sidebar and lists'}
           </p>
@@ -263,10 +284,18 @@ function Ended({ run, archive, restore, stale, className }: { run: RunRecord; ar
             </Button>
           )}
         </div>
+        {archive && holds?.error && (
+          <p role="alert" className="flex flex-wrap items-center gap-x-3 break-words text-ui-sm text-state-failed">
+            Could not check what holds it from the archive: {holds.error.message}
+            <Button size="sm" variant="quiet" onClick={again}>Check again</Button>
+          </p>
+        )}
         {archive && held && holds && (
           <div className="text-ui-sm text-muted">
-            <p>The server refuses to archive it while:</p>
-            <CloseWarningLines check={holds} run={run} onLeave={() => {}} />
+            <p className="flex flex-wrap items-center gap-x-3">The server refuses to archive it while: <Button size="sm" variant="quiet" onClick={again}>Check again</Button></p>
+            <div className="max-h-40 overflow-y-auto">
+              <CloseWarningLines check={holds} run={run} onLeave={() => {}} subsessionsLead="Unfinished subsessions:" />
+            </div>
           </div>
         )}
         {next && (
@@ -281,16 +310,18 @@ function Ended({ run, archive, restore, stale, className }: { run: RunRecord; ar
 }
 
 /** The viewer's next session whose reported success awaits them, oldest first. */
+function nextToReview(s: RootState, except: string): RunRecord | undefined {
+  const self = s.info?.member.id ?? null
+  let next: RunRecord | undefined
+  for (const other of Object.values(s.runs)) {
+    if (other.id === except || other.member_id !== self || other.archived_at || outcomeHeld(other) || !awaitsCompletion(other) || s.pausedRuns[other.id]) continue
+    if (!next || other.stateChangedAt < next.stateChangedAt) next = other
+  }
+  return next
+}
+
 function useNextToReview(run: RunRecord): RunRecord | undefined {
-  const self = useStore((s) => s.info?.member.id ?? null)
-  return useStore((s) => {
-    let next: RunRecord | undefined
-    for (const other of Object.values(s.runs)) {
-      if (other.id === run.id || other.member_id !== self || other.archived_at || outcomeHeld(other) || !awaitsCompletion(other) || s.pausedRuns[other.id]) continue
-      if (!next || other.stateChangedAt < next.stateChangedAt) next = other
-    }
-    return next
-  })
+  return useStore((s) => nextToReview(s, run.id))
 }
 
 /** One line until opened; opened, it scrolls within a bound so the actions stay on screen. */

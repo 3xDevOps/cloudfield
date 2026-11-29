@@ -78,17 +78,56 @@ describe('FinishBox', () => {
     const complete = await screen.findByRole('button', { name: 'Mark complete' })
     expect(box()?.textContent).toContain('Finished · no open pull request or unmerged commits')
     await waitFor(() => expect(box()?.textContent).toContain('checkout rewritten and tested'))
-    expect(document.getElementById(complete.getAttribute('aria-describedby') ?? '')?.textContent).toBe('Commits its files to cloudfield/run_1, which stays, and closes the session. Relaunch reopens it while its sandbox is kept.')
+    expect(document.getElementById(complete.getAttribute('aria-describedby') ?? '')?.textContent).toBe('Mark complete commits any uncommitted files to cloudfield/run_1 and closes the session. The branch stays; Relaunch can reopen it while its sandbox is kept.')
     expect(document.activeElement).not.toBe(complete)
     fireEvent.click(complete)
     await waitFor(() => expect(api.runReview).toHaveBeenCalledWith('run_1', 'complete'))
     expect(useStore.getState().runs.run_1).toMatchObject({ review: 'accepted', status: 'completed' })
   })
 
-  it('shows a session with no recorded review, which the sidebar lists as Finished: review', async () => {
+  it('shows a session with no recorded review, which the sidebar lists as Finished: review, without a Review later that would do nothing', async () => {
     seed({ review: undefined })
     render(<Box />)
     expect(await screen.findByRole('button', { name: 'Mark complete' })).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Review later' })).toBeNull()
+  })
+
+  it('still warns of a subsession’s unmerged work when the session’s own pull request merged', async () => {
+    checks({ merged: true, warnings: [unmerged, { kind: 'subsessions', detail: '1 subsession closes with it: run_2', run_ids: ['run_2'], count: 1 }, { ...unmerged, subsession: 'run_2' }] })
+    seed({}, [run({ id: 'run_2', title: 'Write the backoff test', parent_run_id: 'run_1', status: 'running', state: 'working' })])
+    render(<Box />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Close anyway' }))
+    expect(box()?.textContent).toContain('Write the backoff testCommits on cloudfield/run_1 may not be merged')
+    await waitFor(() => expect(api.runClose).toHaveBeenCalledWith('run_1', 'merged'))
+  })
+
+  it('does not record a merged close while another pull request of the session is open', async () => {
+    checks({ merged: true, warnings: [openPR] })
+    seed()
+    render(<Box />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Close anyway' }))
+    expect(box()?.textContent).toContain('Finished · pull request #412 open')
+    await waitFor(() => expect(api.runReview).toHaveBeenCalledWith('run_1', 'complete'))
+    expect(api.runClose).not.toHaveBeenCalled()
+  })
+
+  it('locks every close on a painted snapshot', async () => {
+    checks({ merged: true })
+    seed()
+    useStore.setState({ staleSince: 1 })
+    render(<Box />)
+    await waitFor(() => expect(button('Close as merged')).toHaveProperty('disabled', true))
+    expect(box()?.textContent).toContain('Reconnect to act')
+    useStore.setState({ staleSince: null })
+  })
+
+  it('reads the check again when a pull request of the session changes', async () => {
+    checks({ warnings: [openPR] }, { merged: true })
+    seed()
+    render(<Box />)
+    await screen.findByRole('button', { name: 'Close anyway' })
+    useStore.getState().bumpWorkflowSignal('prSeq', 'run_1')
+    expect(await screen.findByRole('button', { name: 'Close as merged' })).toBeDefined()
   })
 
   it('closes as merged when a merged pull request holds the work', async () => {
@@ -109,7 +148,7 @@ describe('FinishBox', () => {
     const close = await screen.findByRole('button', { name: 'Close anyway' })
     expect(box()?.textContent).toContain('Finished · commits not in a merged pull request')
     expect(box()?.textContent).toContain('Commits on cloudfield/run_1 may not be merged')
-    expect(box()?.textContent).toContain('Still running, close with it:Write the backoff test')
+    expect(box()?.textContent).toContain('Unfinished subsessions close with it:Write the backoff test')
     fireEvent.click(close)
     await waitFor(() => expect(api.runReview).toHaveBeenCalledWith('run_1', 'complete'))
     expect(useStore.getState().closeConfirmation).toBeNull()
@@ -120,7 +159,7 @@ describe('FinishBox', () => {
     seed()
     render(<Box />)
     await screen.findByRole('button', { name: 'Close anyway' })
-    expect(box()?.textContent).toContain('Finished · pull request #412 is open, not merged')
+    expect(box()?.textContent).toContain('Finished · pull request #412 open')
     expect(screen.getByRole('link', { name: 'acme/shop#412' }).getAttribute('href')).toBe(openPR.url)
   })
 
@@ -178,7 +217,7 @@ describe('FinishBox', () => {
     seed({ asleep_since: '2026-08-14T10:00:00Z', asleep_saved: true })
     render(<Box />)
     await screen.findByRole('button', { name: 'Mark complete' })
-    expect(box()?.textContent).toContain('Asleep: closing wakes it to commit its files, then ends its processes.')
+    expect(box()?.textContent).toContain('Asleep: closing tries to wake it to commit its files; its processes end either way.')
   })
 
   it('offers a teammate’s session to a member who may close it, under the owner’s name', async () => {
@@ -226,7 +265,7 @@ describe('FinishBox', () => {
     render(<Box />)
     const complete = await screen.findByRole('button', { name: 'Mark complete' })
     expect(screen.queryByRole('button', { name: 'Not yet' })).toBeNull()
-    expect(document.getElementById(complete.getAttribute('aria-describedby') ?? '')?.textContent).toBe('The session has already ended; this records that its result is accepted.')
+    expect(document.getElementById(complete.getAttribute('aria-describedby') ?? '')?.textContent).toBe('The session has already ended; Mark complete records that its result is accepted.')
     fireEvent.click(complete)
     await waitFor(() => expect(api.runReview).toHaveBeenCalledWith('run_1', 'complete'))
     expect(api.runClose).not.toHaveBeenCalled()
@@ -312,6 +351,16 @@ describe('FinishBox', () => {
       expect(screen.getByRole('link', { name: 'acme/shop#412' })).toBeDefined()
       expect(box()?.textContent).not.toContain('may not be merged')
       expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull()
+    })
+
+    it('keeps Archive and shows the error when the hold could not be checked', async () => {
+      checks({ error: 'store: database is locked' }, {})
+      seed(ended)
+      render(<Box />)
+      expect((await screen.findByRole('alert')).textContent).toContain('Could not check what holds it from the archive: store: database is locked')
+      expect(button('Archive')).toHaveProperty('disabled', false)
+      fireEvent.click(button('Check again'))
+      await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
     })
 
     it('shows how a failed session ended', () => {

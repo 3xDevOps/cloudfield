@@ -101,7 +101,7 @@ test('unmerged work is listed in the box and Close anyway closes without a secon
 test('a sleeping session says the close wakes it, under its Asleep row', async ({ page, aether }) => {
   const { sent } = await open(page, aether, { run: { asleep_since: iso(25), asleep_saved: true } })
   await expect(page.getByText(/^Asleep since /)).toBeVisible()
-  await expect(box(page)).toContainText('Asleep: closing wakes it to commit its files, then ends its processes.')
+  await expect(box(page)).toContainText('Asleep: closing tries to wake it to commit its files; its processes end either way.')
   await box(page).getByRole('button', { name: 'Mark complete' }).click()
   await expect(box(page)).toContainText('Marked complete')
   expect(sent).toEqual(['run.review {"run_id":"run-finish-1","action":"complete"}'])

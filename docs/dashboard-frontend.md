@@ -2553,43 +2553,51 @@ change it, so the session stays in Finished: review.
 **The finish box** (`FinishBox`, `src/routes/run/finish-box.tsx`) is where a
 finished session is ended from its own page. It sits directly above the Chat
 composer, under the Asleep and files-changed rows, and at the foot of every
-other session view. It never shows on a session whose agent has not reported
-success. It has three forms.
+other session view. A live session shows it only once its agent has reported
+success; every ended session shows its strip. It has three forms.
 
 *Awaiting review* (a live session in `state` `finished`, whatever its `review`,
 or a `completed` one whose `review` is `ready` or `later`). The box reads
 `run.close_check` when it shows, again whenever the session's `status_seq`
-changes, and again when the tab returns to the foreground. Its title is what
+changes, when a `run.pr` event arrives for it, when one of its subsessions
+ends or its cleanup state changes, and when the tab returns to the foreground. Its title is what
 that check says, most pressing first:
 
 | Check | Title | Lead button |
 | --- | --- | --- |
 | not answered yet | Finished · checking what closing affects… | **Checking…**, disabled |
 | `error` | Finished · could not check what closing affects, then the server's error and **Check again** | **Close anyway** |
-| an open pull request | Finished · pull request #412 is open, not merged (with the checks summary the header already holds) | **Close anyway** |
-| `merged_pull_request` | Finished · pull request merged | **Close as merged** |
+| an open pull request | Finished · pull request #412 open (with the checks summary the header already holds) | **Close anyway** |
+| `merged_pull_request` | Finished · pull request merged | **Close as merged**, or **Close anyway** when another warning remains |
 | `unmerged_work` | Finished · commits not in a merged pull request | **Close anyway** |
-| only `subsessions` | Finished · subsessions still running | **Close anyway** |
+| only `subsessions` | Finished · unfinished subsessions | **Close anyway** |
 | no warning | Finished · no open pull request or unmerged commits | **Mark complete** |
 
 Under the title come the summary of the session's latest success report (one
 line, with **Show more** when it overflows; opened, it scrolls within 30% of
-the viewport), every warning of the check as `CloseWarningLines` writes it,
-"Asleep: closing wakes it to commit its files, then ends its processes." for a
-session saved to disk, and the line that describes the lead button to
-assistive technology: "Commits its files to *branch*, which stays, and closes
-the session. Relaunch reopens it while its sandbox is kept." The warnings are
+the viewport), every warning of the check as `CloseWarningLines` writes it
+(scrolling within 10rem), "Asleep: closing tries to wake it to commit its
+files; its processes end either way." for a session saved to disk, and the
+line that describes the lead button to assistive technology: "Mark complete
+commits any uncommitted files to *branch* and closes the session. The branch
+stays; Relaunch can reopen it while its sandbox is kept." The warnings are
 in the box, so the click is the acknowledgement and no `CloseConfirmation`
-opens. **Close as merged** is the `run.close` command with outcome `merged`,
-which makes `unmerged_work` no warning; **Mark complete** and **Close anyway**
-are the `complete` command (`run.review {action: "complete"}`). On a
+opens. The close is a merged one (`run.close` with outcome `merged`) when the
+check reports `merged_pull_request` and no pull request of the session is
+still open; the session's own `unmerged_work` is then no warning, a
+subsession's still is. Otherwise it is the `complete` command
+(`run.review {action: "complete"}`). **Close anyway** is whichever of the two
+applies, with warnings listed. A lead button with nothing to warn of carries
+the suggested-button accent ([styles.md](styles.md#primitives)). On a
 `completed` session the button is always **Mark complete** and the line reads
-"The session has already ended; this records that its result is accepted."
+"The session has already ended; Mark complete records that its result is
+accepted."
 Every button is `secondary`: the header's **Review** stays the one filled
 action. No button takes focus on its own.
 
-A click first reads the check again. If the session changed meanwhile
-(`closeState`) nothing is sent and a toast says so; if the check now says
+A click first reads the check again. If the signed-in identity changed
+meanwhile nothing happens; if the session changed (`closeState`) or another
+verb on it is pending, nothing is sent and a toast says so; if the check now says
 something else the box shows the new facts with "This changed since it was
 shown. Read it again, then close." and waits for another click. A refusal puts
 the box back and toasts the server's error.
@@ -2604,7 +2612,7 @@ finished yet" from the `run.review` event, and the box stays hidden until a
 new success report sets `ready` again. **Review later** (`review-later`)
 sends `action: "later"` and predicts `later`; the box then keeps one row,
 "Kept for later · Finished · pull request merged" with **Review now**, which
-opens it again.
+opens it again. A session with no recorded `review` has no **Review later**.
 
 The box shows to whoever may close the session: the `complete` command of
 `runCommands` exists, which needs the gateway's `run.review` method and the
@@ -2624,11 +2632,12 @@ ago", "Failed 14 minutes ago · agent exited with status 1"), then **Archive**
 `run.close_check` with outcome `completed` first and keeps **Archive** disabled
 until it answers; when the server would refuse the archive (`archiveHolds` in
 `internal/sshd/close_check.go`: an open pull request, live subsessions,
-sessions waiting on it, pending cleanup, or a check that failed) the strip
-says "The server refuses to archive it while:" with those warnings, the pull
-request linked, in place of the button. After **Archive** succeeds the view
-opens the viewer's oldest session awaiting review, or the board when there is
-none; a refusal toasts the server's error and stays. While another of the
+sessions waiting on it, pending cleanup) the strip says "The server refuses
+to archive it while:" with those warnings, the pull request linked, and
+**Check again**, in place of the button. A check that failed shows its error
+with **Check again** and leaves **Archive** for the server to answer. After **Archive** succeeds the view
+opens the viewer's oldest session awaiting review at that moment, or the
+board when there is none; a refusal toasts the server's error and stays. While another of the
 viewer's sessions awaits review the strip also offers **Next to review:
 *title***.
 

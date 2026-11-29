@@ -152,9 +152,10 @@ lists what closing affects, and offers the close that fits:
   the branch and keeps the container like **Close**. The box offers it when
   nothing is unmerged.
 - **Close as merged** is offered instead when a merged pull request holds the
-  session's last commit; it records the session as `merged`.
-- **Close anyway** is the same close as Mark complete, offered when the box
-  lists something the close affects. The list is in the box, so no second
+  session's last commit and none of its pull requests is still open; it
+  records the session as `merged`.
+- **Close anyway** is whichever of those two closes applies, offered when the
+  box lists something the close affects. The list is in the box, so no second
   question follows.
 - **Not yet** says the work is not finished: the session leaves review and
   reads **Answered**, "Not finished yet". Once the server
