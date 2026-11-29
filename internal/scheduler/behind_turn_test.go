@@ -95,8 +95,13 @@ func TestAPromptBehindAQuietEnhancedTurnNeedsYou(t *testing.T) {
 	if r := refreshed(t, e, e.sched, run.ID); r.NeedsAttention(false) {
 		t.Fatalf("an old prompt behind a turn quiet for a moment: %s %q, want no need yet", r.Activity, r.Reason)
 	}
-	prompts.later.Store(queued.UnixNano())
+	// Nor is a turn quiet for long with a prompt that has only just come.
 	ahead.Store(half)
+	prompts.later.Store(queued.Add(30 * time.Minute).UnixNano())
+	if r := refreshed(t, e, e.sched, run.ID); r.NeedsAttention(false) {
+		t.Fatalf("a young prompt behind a turn quiet for thirty-one minutes: %s %q, want no need yet", r.Activity, r.Reason)
+	}
+	prompts.later.Store(queued.UnixNano())
 	stalled := refreshed(t, e, e.sched, run.ID)
 	want := waitBrokenReasonPrefix + "a message has waited since " + queued.Format("2006-01-02 15:04 UTC") +
 		" behind a turn that shows no progress: interrupt the turn, or wait for it"

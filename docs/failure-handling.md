@@ -194,6 +194,10 @@ It does not cover:
 - a turn with a tool call, a subagent or a compaction open, however long it
   runs.
 
+After a server restart the server no longer knows that a tool call or a
+compaction was open in a turn it adopted, so such a turn, still silent 30
+minutes later with a prompt queued, is shown.
+
 Never stalled:
 
 - a session in a turn, including a Standard Codex turn that waits for an

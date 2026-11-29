@@ -9,6 +9,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -82,19 +83,28 @@ type owedWake struct {
 func (s *Scheduler) readOwedWakes(ctx context.Context) {
 	s.mu.Lock()
 	owed := map[domain.RunID]owedWake{}
-	quiet := map[domain.RunID]bool{}
+	type quietTurn struct {
+		cid      runtime.ID
+		standing bool
+	}
+	quiet := map[domain.RunID]quietTurn{}
 	for id, entry := range s.runs {
 		if entry.status == domain.RunNeedsAttention && !entry.midTurn && s.mailWakesLocked(entry) &&
 			(entry.stalled != "" || owedWakeShows(entry.activity)) {
 			owed[id] = owedWake{turn: entry.turnStartedAt, parked: entry.parkedSince}
 		}
 		if entry.quietTurn() {
-			quiet[id] = entry.behindTurn != ""
+			quiet[id] = quietTurn{cid: entry.containerID, standing: entry.behindTurn != ""}
 		}
 	}
 	s.mu.Unlock()
-	for id, standing := range quiet {
-		text, err := s.behindTurn(ctx, id, standing, s.cfg.Now().UTC())
+	for id, q := range quiet {
+		// A VM the memory brake holds frozen cannot make progress, and is
+		// not this rule's: what was read before stands until it thaws.
+		if s.vmFrozen(q.cid) {
+			continue
+		}
+		text, err := s.behindTurn(ctx, id, q.standing, s.cfg.Now().UTC())
 		if errors.Is(err, errTurnUnread) {
 			continue
 		}
