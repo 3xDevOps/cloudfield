@@ -25,6 +25,8 @@ type QueueRemoval struct {
 // GitHub has not worked that answer out yet, which it does on being asked:
 // CanMerge is then false and means nothing.
 type MergeQueue struct {
+	// Head is the head commit the answers are about.
+	Head      string
 	Removal   *QueueRemoval
 	Queued    bool
 	CanMerge  bool
@@ -34,7 +36,7 @@ type MergeQueue struct {
 const lastQueueEventQuery = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      state isDraft isInMergeQueue mergeable mergeStateStatus reviewDecision
+      state isDraft isInMergeQueue mergeable mergeStateStatus reviewDecision headRefOid
       autoMergeRequest { enabledAt }
       timelineItems(itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT], last: 1) {
         nodes { __typename ... on RemovedFromMergeQueueEvent { createdAt reason } }
@@ -77,6 +79,7 @@ func (s *Service) mergeQueueState(ctx context.Context, token, repo string, numbe
 					Mergeable        string `json:"mergeable"`
 					MergeStateStatus string `json:"mergeStateStatus"`
 					ReviewDecision   string `json:"reviewDecision"`
+					HeadRefOid       string `json:"headRefOid"`
 					AutoMergeRequest *struct {
 						EnabledAt time.Time `json:"enabledAt"`
 					} `json:"autoMergeRequest"`
@@ -115,13 +118,16 @@ func (s *Service) mergeQueueState(ctx context.Context, token, repo string, numbe
 	// fields are checked too so that an answer GitHub has not finished
 	// computing (UNKNOWN) is never read as yes.
 	// What already says no is an answer, whatever GitHub is still computing.
-	eligible := pr.State == "OPEN" && !pr.IsDraft && pr.Mergeable != "CONFLICTING" &&
-		pr.ReviewDecision != "REVIEW_REQUIRED" && pr.ReviewDecision != "CHANGES_REQUESTED" && pr.AutoMergeRequest == nil
+	// A status GitHub has computed and that is not CLEAN is one of them.
+	eligible := pr.State == "OPEN" && !pr.IsDraft && pr.AutoMergeRequest == nil &&
+		pr.ReviewDecision != "REVIEW_REQUIRED" && pr.ReviewDecision != "CHANGES_REQUESTED" &&
+		(pr.Mergeable == "MERGEABLE" || pr.Mergeable == "UNKNOWN") && (pr.MergeStateStatus == "CLEAN" || pr.MergeStateStatus == "UNKNOWN")
 	state := &MergeQueue{
-		Queued:    pr.IsInMergeQueue,
-		Computing: eligible && (pr.Mergeable == "UNKNOWN" || pr.MergeStateStatus == "UNKNOWN"),
-		CanMerge:  eligible && pr.Mergeable == "MERGEABLE" && pr.MergeStateStatus == "CLEAN",
+		Queued:   pr.IsInMergeQueue,
+		Head:     pr.HeadRefOid,
+		CanMerge: eligible && pr.Mergeable == "MERGEABLE" && pr.MergeStateStatus == "CLEAN",
 	}
+	state.Computing = eligible && !state.CanMerge
 	if nodes := pr.TimelineItems.Nodes; len(nodes) == 1 && nodes[0].Type == "RemovedFromMergeQueueEvent" && nodes[0].Reason != "merged" {
 		state.Removal = &QueueRemoval{At: nodes[0].CreatedAt, Reason: truncate(nodes[0].Reason, errorMessageMax)}
 	}

@@ -706,6 +706,44 @@ func TestAMergedWaitRecordsAPullRequestReadyAndNotQueued(t *testing.T) {
 	if first.Observed.ReadySince == "" || !strings.Contains(first.Summary, "can merge and is not queued since "+first.Observed.ReadySince) || first.State != protocol.WaitPending {
 		t.Fatalf("wait = %+v observed %+v, want pending, ready and not queued", first, first.Observed)
 	}
+	// GitHub's own answer decides: a suite still queued on the pull
+	// request's read does not restart the count while GitHub says it can
+	// merge.
+	gh.set(func(f *fakeGitHub) {
+		f.checks[shaOne] = append(f.checks[shaOne], fakeCheck{ID: 90, Name: "optional", Status: "in_progress"})
+	})
+	h.clock.advance(2 * PRPollIdle)
+	h.settle()
+	if w := h.only(owner.ID); w.Observed.ReadySince != first.Observed.ReadySince || w.SourceCheckedAt == first.SourceCheckedAt {
+		t.Fatalf("a pending check beside GitHub's yes: ready since %q read at %s, want %q still, read again", w.Observed.ReadySince, w.SourceCheckedAt, first.Observed.ReadySince)
+	}
+	// But while GitHub is computing it is the pull request's own read that
+	// says no.
+	gh.set(func(f *fakeGitHub) { f.computing = true })
+	h.clock.advance(2 * PRPollBusy)
+	h.settle()
+	if w := h.only(owner.ID); w.Observed.ReadySince != "" {
+		t.Fatalf("a pending check while GitHub computes: ready since %q, want none", w.Observed.ReadySince)
+	}
+	gh.set(func(f *fakeGitHub) {
+		f.computing = false
+		f.checks[shaOne] = f.checks[shaOne][:len(f.checks[shaOne])-1]
+	})
+	h.clock.advance(2 * PRPollIdle)
+	h.settle()
+	first = h.only(owner.ID)
+	// GraphQL answering about another head than the pull request's read
+	// (a push between the two) proves nothing about this one.
+	gh.set(func(f *fakeGitHub) { f.queueHead = shaTwo })
+	h.clock.advance(2 * PRPollIdle)
+	h.settle()
+	if w := h.only(owner.ID); w.Observed.ReadySince != "" || w.Observed.QueueCheckedAt != first.Observed.QueueCheckedAt {
+		t.Fatalf("two heads in one poll: observed %+v, want not ready and no definite answer", w.Observed)
+	}
+	gh.set(func(f *fakeGitHub) { f.queueHead = "" })
+	h.clock.advance(2 * PRPollIdle)
+	h.settle()
+	first = h.only(owner.ID)
 	// A read that finds it as it was tells nobody: only when the queue was
 	// last read moves.
 	changes := h.subscribeWaitChanges(t)
@@ -749,8 +787,12 @@ func TestAMergedWaitRecordsAPullRequestReadyAndNotQueued(t *testing.T) {
 	gh.set(func(f *fakeGitHub) { f.computing = true })
 	h.clock.advance(2 * PRPollIdle)
 	h.settle()
+	definite := h.only(owner.ID).Observed.QueueCheckedAt
+	h.clock.advance(2 * PRPollIdle)
+	h.settle()
 	computing := h.only(owner.ID)
-	if computing.Observed.ReadySince != again || computing.Observed.InMergeQueue == nil || *computing.Observed.InMergeQueue || computing.Observed.QueueCheckedAt == "" {
+	// GitHub computing is no definite answer: it admits no new stall.
+	if computing.Observed.ReadySince != again || computing.Observed.InMergeQueue == nil || *computing.Observed.InMergeQueue || computing.Observed.QueueCheckedAt != definite {
 		t.Fatalf("GitHub computing: observed %+v, want ready since %s and not queued still", computing.Observed, again)
 	}
 	gh.set(func(f *fakeGitHub) { f.computing, f.queueErr = false, "Resource not accessible by integration" })

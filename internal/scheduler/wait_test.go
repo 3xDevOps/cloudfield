@@ -871,8 +871,25 @@ func TestASessionWaitingOnAReadyPullRequestNeedsYou(t *testing.T) {
 		e.sched.refreshActivities(ctx)
 		expectNoStatusEvent(t, sub, run.ID, "a later read of the same stall")
 	}
+	// Nor by a read of the conditions that fails.
+	waits.set(errors.New("store: database is locked"), later)
+	e.sched.refreshActivities(ctx)
+	expectNoStatusEvent(t, sub, run.ID, "the conditions unreadable for a moment")
+	waits.set(nil, later)
 	if r := row(); r.StatusSeq != stalled.StatusSeq || r.Reason != stalled.Reason {
 		t.Fatalf("later reads moved %q seq %d to %q seq %d", stalled.Reason, stalled.StatusSeq, r.Reason, r.StatusSeq)
+	}
+	// An hour with no definite answer from the queue is too long to go on
+	// saying it is not queued.
+	gone := later
+	gone.QueueCheckedAt = time.Now().Add(-61 * time.Minute)
+	waits.set(nil, gone)
+	if r := row(); r.NeedsAttention(false) {
+		t.Fatalf("the queue unread for an hour: %s %q, want its wait again", r.Activity, r.Reason)
+	}
+	waits.set(nil, pending(time.Hour))
+	if r := row(); !r.NeedsAttention(false) {
+		t.Fatalf("the queue read again: %s %q, want the stall", r.Activity, r.Reason)
 	}
 	// Someone queues it: the session waits on its condition again.
 	waits.set(nil, pending(0))

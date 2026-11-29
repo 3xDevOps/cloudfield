@@ -92,31 +92,40 @@ func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.
 			// queue could not be read or GitHub is still computing whether
 			// it can merge, keeps what the last one said, and when the
 			// queue last answered.
-			// What it kept is dropped when this read's own snapshot says
-			// otherwise: a new head commit, or a check failing or pending.
+			// Nothing is kept across a new head commit, nor when the two
+			// reads of this poll were of different heads. What a read that
+			// learned nothing keeps is dropped when the pull request's own
+			// read says otherwise: a draft, or a check failing or pending.
 			last := lastObserved(w)
-			if last.HeadSHA != snap.HeadSHA || checks.Pending > 0 || checks.Failed > 0 {
+			if last.HeadSHA != snap.HeadSHA || err == nil && queue.Head != snap.HeadSHA {
 				last.ReadySince = ""
 			}
-			if err == nil {
-				r.observed.QueueCheckedAt = now.UTC().Format(time.RFC3339)
+			kept := last.ReadySince
+			if snap.Draft || checks.Pending > 0 || checks.Failed > 0 {
+				kept = ""
 			}
+			// When the queue last gave a definite answer: only that admits
+			// a new stall.
+			definite := now.UTC().Format(time.RFC3339)
 			switch {
 			case err != nil:
-				r.observed.InMergeQueue, r.observed.ReadySince, r.observed.QueueCheckedAt = last.InMergeQueue, last.ReadySince, last.QueueCheckedAt
+				r.observed.InMergeQueue, r.observed.ReadySince, r.observed.QueueCheckedAt = last.InMergeQueue, kept, last.QueueCheckedAt
+			case queue.Head != snap.HeadSHA:
+				// A push between the two reads: the next poll reads one head.
+				r.observed.InMergeQueue, r.observed.QueueCheckedAt = &queue.Queued, last.QueueCheckedAt
 			case removal != nil && after(removal.At, w.CreatedAt):
 				// It was queued and removed since the wait began: that
 				// resolves the wait below, once the removal has stood.
-				r.observed.InMergeQueue = &queue.Queued
+				r.observed.InMergeQueue, r.observed.QueueCheckedAt = &queue.Queued, definite
 			case queue.Queued:
-				r.observed.InMergeQueue = &queue.Queued
+				r.observed.InMergeQueue, r.observed.QueueCheckedAt = &queue.Queued, definite
 			case queue.Computing:
-				r.observed.InMergeQueue, r.observed.ReadySince = &queue.Queued, last.ReadySince
+				r.observed.InMergeQueue, r.observed.ReadySince, r.observed.QueueCheckedAt = &queue.Queued, kept, last.QueueCheckedAt
 			case queue.CanMerge:
-				r.observed.InMergeQueue = &queue.Queued
-				r.observed.ReadySince = cmp.Or(last.ReadySince, now.UTC().Format(time.RFC3339))
+				r.observed.InMergeQueue, r.observed.QueueCheckedAt = &queue.Queued, definite
+				r.observed.ReadySince = cmp.Or(last.ReadySince, definite)
 			default:
-				r.observed.InMergeQueue = &queue.Queued
+				r.observed.InMergeQueue, r.observed.QueueCheckedAt = &queue.Queued, definite
 			}
 			if r.observed.ReadySince != "" && r.observed.InMergeQueue != nil && !*r.observed.InMergeQueue {
 				r.summary += "; can merge and is not queued since " + r.observed.ReadySince

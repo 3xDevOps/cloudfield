@@ -226,16 +226,26 @@ func (s *Scheduler) runWaitLocked(ctx context.Context, entry *supervised) (domai
 			wait.Kind, wait.Detail = domain.WaitFault, conditionsUnread
 			return wait, conditionsUnread, ""
 		}
+		// A stall that stands is not ended by reads of the store that fail.
+		if entry.stalled == domain.StallReadyNotQueued {
+			return wait, readyNotQueued, domain.StallReadyNotQueued
+		}
 		return wait, "", ""
 	}
 	// A stall begins on evidence as fresh as a healthy wait's: the pull
-	// request and its queue both read within twice the poll interval. Once
-	// it stands, the last observation holds it through reads that fail.
-	if entry.stalled != domain.StallReadyNotQueued {
-		for i, c := range conditions {
-			if interval := c.NextCheckAt.Sub(c.LastCheckedAt); !fresh(c, now) || now.Sub(c.QueueCheckedAt) > 2*interval {
-				conditions[i].ReadySince = time.Time{}
-			}
+	// request read, and its queue giving a definite answer, within twice
+	// the poll interval. Once it stands, the last observation holds it
+	// through reads that fail, until the queue has given no definite answer
+	// for unreadBound.
+	for i, c := range conditions {
+		old := 2 * c.NextCheckAt.Sub(c.LastCheckedAt)
+		if entry.stalled == domain.StallReadyNotQueued {
+			old = unreadBound
+		} else if !fresh(c, now) {
+			conditions[i].ReadySince = time.Time{}
+		}
+		if now.Sub(c.QueueCheckedAt) > old {
+			conditions[i].ReadySince = time.Time{}
 		}
 	}
 	return classifyWait(conditions, entry.turnStartedAt, now)

@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -71,7 +72,10 @@ type fakeGitHub struct {
 	queued map[string]any
 	// canMerge and inQueue are GitHub's own answers about the pull request.
 	canMerge, inQueue, computing bool
-	queueErr                     string
+	// queueHead, when set, is the head GraphQL answers about: a push
+	// between the two reads of one poll.
+	queueHead string
+	queueErr  string
 	// refuse answers paths with these prefixes with the status, and with
 	// X-GitHub-SSO when sso is set.
 	refuse      map[string]int
@@ -188,7 +192,7 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		if f.queued != nil {
 			nodes = append(nodes, f.queued)
 		}
-		pull := map[string]any{"state": "OPEN", "isDraft": false, "isInMergeQueue": f.inQueue, "mergeable": "MERGEABLE",
+		pull := map[string]any{"state": "OPEN", "isDraft": false, "isInMergeQueue": f.inQueue, "mergeable": "MERGEABLE", "headRefOid": cmp.Or(f.queueHead, f.head),
 			"mergeStateStatus": "BLOCKED", "reviewDecision": nil, "timelineItems": map[string]any{"nodes": nodes}}
 		if f.canMerge {
 			pull["mergeStateStatus"] = "CLEAN"

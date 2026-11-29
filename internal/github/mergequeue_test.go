@@ -79,7 +79,7 @@ func TestMergeQueueRemoval(t *testing.T) {
 // of it must say yes, and one it has not finished computing says nothing.
 func TestMergeQueueStateSaysWhetherThePullRequestCanMerge(t *testing.T) {
 	pull := func(state string, draft, queued bool, mergeable, status, review string) string {
-		fields := map[string]any{"state": state, "isDraft": draft, "isInMergeQueue": queued, "mergeable": mergeable, "mergeStateStatus": status,
+		fields := map[string]any{"state": state, "isDraft": draft, "isInMergeQueue": queued, "mergeable": mergeable, "mergeStateStatus": status, "headRefOid": "1111111",
 			"reviewDecision": nil, "autoMergeRequest": nil, "timelineItems": map[string]any{"nodes": []any{}}}
 		switch review {
 		case "":
@@ -112,7 +112,10 @@ func TestMergeQueueStateSaysWhetherThePullRequestCanMerge(t *testing.T) {
 		{"conflict", pull("OPEN", false, false, "CONFLICTING", "DIRTY", ""), false, false},
 		{"behind", pull("OPEN", false, false, "MERGEABLE", "BEHIND", ""), false, false},
 		{"not computed yet", pull("OPEN", false, false, "UNKNOWN", "UNKNOWN", ""), false, false},
+		{"mergeable, status not computed", pull("OPEN", false, false, "MERGEABLE", "UNKNOWN", ""), false, false},
 		// What already says no is an answer while the rest is computed.
+		{"behind, mergeable not computed", pull("OPEN", false, false, "UNKNOWN", "BEHIND", ""), false, false},
+		{"blocked, mergeable not computed", pull("OPEN", false, false, "UNKNOWN", "BLOCKED", ""), false, false},
 		{"a draft, not computed", pull("OPEN", true, false, "UNKNOWN", "UNKNOWN", ""), false, false},
 		{"review required, not computed", pull("OPEN", false, false, "UNKNOWN", "UNKNOWN", "REVIEW_REQUIRED"), false, false},
 		{"set to merge by itself, not computed", pull("OPEN", false, false, "UNKNOWN", "UNKNOWN", "auto-merge"), false, false},
@@ -129,10 +132,11 @@ func TestMergeQueueStateSaysWhetherThePullRequestCanMerge(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.CanMerge != tc.canMerge || got.Queued != tc.queued || got.Removal != nil || got.Computing != (tc.name == "not computed yet") {
+			if got.CanMerge != tc.canMerge || got.Queued != tc.queued || got.Removal != nil || got.Head != "1111111" ||
+				got.Computing != (tc.name == "not computed yet" || tc.name == "mergeable, status not computed") {
 				t.Fatalf("state = %+v, want can merge %v, queued %v", got, tc.canMerge, tc.queued)
 			}
-			for _, field := range []string{"isInMergeQueue", "mergeStateStatus", "mergeable", "reviewDecision", "isDraft", "autoMergeRequest"} {
+			for _, field := range []string{"isInMergeQueue", "mergeStateStatus", "mergeable", "reviewDecision", "isDraft", "autoMergeRequest", "headRefOid"} {
 				if !strings.Contains(query, field) {
 					t.Fatalf("query %q does not ask for %s", query, field)
 				}
