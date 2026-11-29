@@ -30,7 +30,7 @@ export const autoUpdateLabel: Record<AutoUpdate, string> = {
   available: 'As soon as released',
 }
 
-const meaning: Record<AutoUpdate, string> = {
+export const autoUpdateMeaning: Record<AutoUpdate, string> = {
   off: 'The server never updates itself. Super admins get a notice when the server finds a release it would have installed.',
   idle: 'The server installs a release once no session is working, no terminal is attached and no SSH connection into a session is open.',
   available: 'The server installs a release as soon as it finds one, whatever is running. It waits only for sessions that are still starting.',
@@ -185,7 +185,7 @@ export function AutoUpdateRow({ client = api }: { client?: Api } = {}) {
       id="auto-update"
       label="Automatic updates"
       stackControl
-      help={status.auto_update_note && superAdmin ? undefined : meaning[current]}
+      help={status.auto_update_note && superAdmin ? undefined : autoUpdateMeaning[current]}
       control={superAdmin ? <AutoUpdateChoice status={status} client={client} /> : <Badge>{autoUpdateLabel[current]}</Badge>}
     >
       {superAdmin && status.auto_update_note && <AutoUpdateNoteText dropped={status.auto_update_note === 'dropped'} />}

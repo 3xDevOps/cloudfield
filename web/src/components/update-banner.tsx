@@ -42,7 +42,7 @@ import type {
 import { memberName } from '@/lib/member-name'
 import { cn, focusRing } from '@/lib/utils'
 import { buildLabel, compareVersions } from '@/lib/version'
-import { AutoUpdateChoice, AutoUpdateNoteText } from '@/routes/settings/auto-update'
+import { AutoUpdateChoice, autoUpdateMeaning, AutoUpdateNoteText } from '@/routes/settings/auto-update'
 import { useStore } from '@/store'
 import { useCapability, useIsSuperAdmin } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
@@ -135,7 +135,11 @@ function AutoUpdateNotice({ client }: { client: Api }) {
   const status = useStore((s) => s.serverUpdate)
   const superAdmin = useIsSuperAdmin()
   const offered = useCapability().hasMethod('server.auto_update_set')
-  if (!superAdmin || !offered || !status?.auto_update_note) return null
+  // A choice clears the note; the choice stays while the dialog is open, with what the save said.
+  const [noted, setNoted] = useState(false)
+  const note = status?.auto_update_note
+  if (note && !noted) setNoted(true)
+  if (!superAdmin || !offered || !status?.auto_update || (!note && !noted)) return null
   return (
     <div className={banner}>
       <div aria-hidden className={bannerIcon}>
@@ -143,7 +147,7 @@ function AutoUpdateNotice({ client }: { client: Api }) {
       </div>
       <div className={bannerContent}>
         <p className="font-medium">Automatic server updates are now a choice</p>
-        <AutoUpdateNoteText dropped={status.auto_update_note === 'dropped'} />
+        {note ? <AutoUpdateNoteText dropped={note === 'dropped'} /> : <p className="text-ui-sm text-muted">{autoUpdateMeaning[status.auto_update]}</p>}
         <AutoUpdateChoice status={status} client={client} />
       </div>
     </div>

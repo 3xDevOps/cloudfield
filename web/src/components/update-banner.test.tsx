@@ -5,6 +5,7 @@ import { FOCUS_READ_MS, IN_FLIGHT_REREAD_MS } from '@/components/update-checks'
 import type { Api } from '@/lib/api'
 import type { AetherDesktop } from '@/components/shell/window-bar'
 import type {
+  AutoUpdate,
   Event,
   Member,
   Run,
@@ -626,6 +627,28 @@ describe('the server update banner', () => {
     await waitFor(() => expect(useStore.getState().serverUpdate).not.toBeNull())
     await waitFor(() => expect(useStore.getState().update).not.toBeNull())
     expect(notifyUpdate).not.toHaveBeenCalled()
+  })
+
+  test('keeps the upgrade note\'s choice in the dialog after it, with what the save said', async () => {
+    const refusal = 'server.update_status: server unreachable: connection refused'
+    let saved = false
+    const client = seedServer({ status: serverUpdateStatus({ auto_update: 'off', auto_update_note: 'off' }) })
+    const read = client.serverUpdateStatus
+    const set = client.serverAutoUpdateSet
+    client.serverAutoUpdateSet = vi.fn(async (mode: AutoUpdate) => {
+      saved = true
+      return set(mode)
+    })
+    client.serverUpdateStatus = vi.fn(async (refresh?: boolean) => {
+      if (saved) throw new Error(refusal)
+      return read(refresh)
+    })
+    render(<UpdateHost client={client} />)
+    fireEvent.click(await screen.findByRole('radio', { name: 'When idle' }))
+    expect(await screen.findByText("Saved. Reading the server's update status again failed:")).toBeTruthy()
+    expect(screen.getAllByText(refusal).length).toBeGreaterThan(0)
+    expect(screen.getByRole('radio', { name: 'When idle' }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByText(/once no session is working/)).toBeTruthy()
   })
 
   test('names a failed attempt at another release under the release the server prompts for', async () => {
