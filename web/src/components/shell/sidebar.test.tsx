@@ -887,6 +887,13 @@ describe('update notice and footer', () => {
     expectPromptLine('Server 1.3.0 is available')
   })
 
+  it('takes a cancel that says why for no decline, as when turning automatic updates off', () => {
+    useStore.setState({ info: serverInfo, serverUpdate: serverUpdateStatus({ update_available: true, prompt: 'v1.3.0' }) })
+    render(<AppShell />)
+    act(() => useStore.getState().applyServerUpdate({ phase: 'cancelled', version: 'v1.3.0', actor_id: 'server', detail: 'automatic updates were turned off' }))
+    expectPromptLine('Server 1.3.0 is available')
+  })
+
   it('keeps the line of a server from before the setting for its super admins, and of one too old to serve the status', () => {
     useStore.setState({ info: serverInfo, serverUpdate: serverUpdateStatus({ update_available: true, auto_update: undefined }) })
     const admin = render(<AppShell />)

@@ -303,7 +303,8 @@ export function clientTarget(s: RootState): UpdateTarget {
  * nobody while its status is unread; on a server from before the
  * automatic-updates setting, or one too old to serve the status, everyone
  * while it is behind; on one with it, super admins for the release in
- * `prompt` only, until a cancel declines it.
+ * `prompt` only, until a cancel declines it. A cancel that says why, such
+ * as turning the setting off, declines nothing.
  */
 export function serverPrompt(s: RootState, server: UpdateTarget): 'everyone' | 'super_admins' | null {
   if (server.state !== 'available') return null
@@ -311,7 +312,7 @@ export function serverPrompt(s: RootState, server: UpdateTarget): 'everyone' | '
   if (!status) return s.serverUpdateUnsupported || !capability(s.capabilities).hasMethod('server.update_status') ? 'everyone' : null
   if (!status.auto_update) return 'everyone'
   const progress = s.serverUpdateProgress
-  const declined = progress?.phase === 'cancelled' && progress.version === status.prompt
+  const declined = progress?.phase === 'cancelled' && !progress.detail && progress.version === status.prompt
   return status.prompt === server.latest && !declined ? 'super_admins' : null
 }
 
