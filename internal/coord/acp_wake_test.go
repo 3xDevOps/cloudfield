@@ -144,7 +144,10 @@ func TestMailReadInATurnThatEndedNormallyDoesNotWake(t *testing.T) {
 	}{
 		{name: "turn ended normally", inTurn: true, between: func(h *coordHarness, b domain.RunID) { h.svc.EnhancedTurnEnded(b, true) }},
 		{name: "turn cancelled or failed", inTurn: true, wakes: 1, between: func(h *coordHarness, b domain.RunID) { h.svc.EnhancedTurnEnded(b, false) }},
-		{name: "read outside a turn", wakes: 1, between: func(h *coordHarness, b domain.RunID) { h.svc.EnhancedTurnEnded(b, true) }},
+		{name: "read between two turns", wakes: 1, between: func(h *coordHarness, b domain.RunID) {
+			h.svc.EnhancedTurnStarted(b)
+			h.svc.EnhancedTurnEnded(b, true)
+		}},
 		{name: "agent restarted after the turn", inTurn: true, wakes: 1, between: func(h *coordHarness, b domain.RunID) {
 			h.svc.EnhancedTurnEnded(b, true)
 			h.svc.EnhancedSessionOpened(b)
@@ -164,8 +167,9 @@ func TestMailReadInATurnThatEndedNormallyDoesNotWake(t *testing.T) {
 			h.peers.pair(a, b, "shared.go")
 			ctx := context.Background()
 			h.svc.EnhancedSessionOpened(b)
-			if tc.inTurn {
-				h.svc.EnhancedTurnStarted(b)
+			h.svc.EnhancedTurnStarted(b)
+			if !tc.inTurn {
+				h.svc.EnhancedTurnEnded(b, true)
 			}
 			if _, err := h.svc.Send(ctx, a, sendParams(b, "first")); err != nil {
 				t.Fatal(err)
