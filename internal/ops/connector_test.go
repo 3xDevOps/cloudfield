@@ -532,11 +532,11 @@ func TestConnectorReadTools(t *testing.T) {
 
 	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{{
 		Kind: protocol.AttentionKindNeedsInput, RunID: "run-late", Since: "2026-11-29T03:22:00Z", Stalled: string(domain.StallOwedWake),
-		Reason: "Stalled: mail from run-peer arrived at 2026-11-29 03:12 UTC and started no turn · reply to continue"}}})
+		Reason: "Stalled: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn · reply to continue"}}})
 	_, out = run(t, cs, "aether_needs_attention", nil)
 	if late := out["items"].([]any)[0].(map[string]any); late["stalled"] != "owed-wake" || late["since"] != "2026-11-29T03:22:00Z" ||
-		late["answer_with"] != "aether_message_session" || late["reason"] != "Stalled: the agent will not continue until someone acts" ||
-		!strings.Contains(late["untrusted"].(map[string]any)["reason"].(string), "mail from run-peer") {
+		late["answer_with"] != "aether_message_session" || late["reason"] != "Stalled: the agent was told and started no turn" ||
+		!strings.Contains(late["untrusted"].(map[string]any)["reason"].(string), "mail from another session") {
 		t.Fatalf("a stalled session's row = %v, want its rule, since when, and the tool that prompts it", late)
 	}
 

@@ -44,13 +44,18 @@ func (d *DB) ListUnackedRunMessageIDs(ctx context.Context, to domain.RunID, limi
 // wakes, and NoticeHeld one whose member holds an undecided wake notice
 // (collab.HoldWake).
 type OwedMail struct {
-	From       domain.RunID
-	Key        string
-	Body       string
-	CreatedAt  time.Time
-	Attached   bool
+	From      domain.RunID
+	Key       string
+	Body      string
+	CreatedAt time.Time
+	Attached  bool
+	// FromChild marks mail from an attached subsession of the recipient.
+	FromChild  bool
 	Protected  bool
 	NoticeHeld bool
+	// NoticeTypedAt is when a wake notice a member held was last typed
+	// into the recipient's terminal, or claimed to be, zero when none was.
+	NoticeTypedAt time.Time
 }
 
 // OldestOwedMail returns the oldest mail to run that arrived after since and
@@ -65,16 +70,18 @@ func (d *DB) OldestOwedMail(ctx context.Context, run domain.RunID, since time.Ti
 		}
 	}
 	var m OwedMail
-	var created int64
+	var created, typed int64
 	err := d.db.QueryRowContext(ctx,
 		`SELECT m.from_run, m.idempotency_key, m.body, m.created_at, r.protected,
 			EXISTS (SELECT 1 FROM run_children rc WHERE rc.run_id = m.to_run AND rc.detached = 0),
-			EXISTS (SELECT 1 FROM room_messages n WHERE n.run_id = m.to_run AND n.via = ?2 AND n.state = ?3)
+			EXISTS (SELECT 1 FROM run_children rc WHERE rc.run_id = m.from_run AND rc.parent_run_id = m.to_run AND rc.detached = 0),
+			EXISTS (SELECT 1 FROM room_messages n WHERE n.run_id = m.to_run AND n.via = ?2 AND n.state = ?3),
+			COALESCE((SELECT MAX(n.updated_at) FROM room_messages n WHERE n.run_id = m.to_run AND n.via = ?2 AND n.state IN (?6, ?7)), 0)
 		 FROM run_messages m JOIN runs r ON r.id = m.to_run
 		 WHERE m.to_run = ?1 AND m.created_at > ?5 AND m.delivered_at IS NULL AND m.acked_at IS NULL AND m.retired_at IS NULL
 		   AND NOT EXISTS (SELECT 1 FROM room_messages n WHERE n.run_id = m.to_run AND n.via = ?2 AND n.state = ?4 AND n.created_at >= m.created_at)
-		 ORDER BY m.created_at, m.rowid LIMIT 1`, run, domain.ViaAgentMail, RoomMessageQueued, RoomMessageDenied, after).
-		Scan(&m.From, &m.Key, &m.Body, &created, &m.Protected, &m.Attached, &m.NoticeHeld)
+		 ORDER BY m.created_at, m.rowid LIMIT 1`, run, domain.ViaAgentMail, RoomMessageQueued, RoomMessageDenied, after, RoomMessageSent, RoomMessageUncertain).
+		Scan(&m.From, &m.Key, &m.Body, &created, &m.Protected, &m.Attached, &m.FromChild, &m.NoticeHeld, &typed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -82,5 +89,8 @@ func (d *DB) OldestOwedMail(ctx context.Context, run domain.RunID, since time.Ti
 		return nil, fmt.Errorf("store: owed mail: %w", err)
 	}
 	m.CreatedAt = decodeTime(created)
+	if typed != 0 {
+		m.NoticeTypedAt = decodeTime(typed)
+	}
 	return &m, nil
 }

@@ -152,10 +152,14 @@ func TestUnreadMailThatStartsNoTurnNeedsYou(t *testing.T) {
 	e.mail(t, e.peer.ID, "", "newer", 9*time.Minute)
 	e.wantQuiet(t, "mail unread for nine minutes")
 
-	oldest := e.mail(t, e.peer.ID, "", "older", 11*time.Minute)
-	want := waitBrokenReasonPrefix + "mail from " + string(e.peer.ID) + " arrived at " + clock(oldest) + " and started no turn"
-	e.wantStalled(t, "mail unread for eleven minutes", want)
 	sub := e.subscribe(t)
+	oldest := e.mail(t, e.peer.ID, "", "older", 11*time.Minute)
+	want := waitBrokenReasonPrefix + "mail from another session arrived at " + clock(oldest) + " and started no turn"
+	e.wantStalled(t, "mail unread for eleven minutes", want)
+	// The event names the rule, for a client that follows events alone.
+	if p := waitStatusEvent(t, sub, e.run.ID, domain.RunNeedsAttention).Payload.(events.RunStatusPayload); p.Stalled != domain.StallOwedWake || p.Reason != want || p.Cause != events.CauseWaitFault {
+		t.Fatalf("published %q stalled %q by %s, want %q stalled %q by %s", p.Reason, p.Stalled, p.Cause, want, domain.StallOwedWake, events.CauseWaitFault)
+	}
 	e.sched.refreshActivities(t.Context())
 	expectNoStatusEvent(t, sub, e.run.ID, "a second look at the same stall")
 }
@@ -266,6 +270,17 @@ func TestAStalledSessionKeepsItsReasonWhenItsWaitBreaksToo(t *testing.T) {
 	}
 }
 
+// A notice the server wrote to the session itself, such as a watch's relay,
+// is named as one, not as mail from the session.
+func TestAnUnreadNoticeIsNamedAsCloudfields(t *testing.T) {
+	t.Parallel()
+	e := newOwedEnv(t, nil)
+	e.park(t)
+	e.parkedFor(time.Hour, 2*time.Hour)
+	relay := e.mail(t, e.run.ID, "relay:w1:n1", "Cloudfield: watch on acme/api#12: a review comment", time.Hour)
+	e.wantStalled(t, "a relay nobody read", waitBrokenReasonPrefix+"a Cloudfield notice arrived at "+clock(relay)+" and started no turn")
+}
+
 // Mail a turn already saw, a session nobody is to wake and a session that is
 // not waiting on mail are not stalled.
 func TestMailTheSessionIsNotOwedAWakeForIsQuiet(t *testing.T) {
@@ -353,7 +368,7 @@ func TestMailTheSessionIsNotOwedAWakeForIsQuiet(t *testing.T) {
 		e.wantQuiet(t, "a wake notice a member dismissed")
 		after := e.mail(t, e.peer.ID, "", "after the dismissal", 15*time.Minute)
 		e.wantStalled(t, "mail that arrived after the dismissal",
-			waitBrokenReasonPrefix+"mail from "+string(e.peer.ID)+" arrived at "+clock(after)+" and started no turn")
+			waitBrokenReasonPrefix+"mail from another session arrived at "+clock(after)+" and started no turn")
 	})
 }
 
@@ -413,6 +428,44 @@ func TestAHoldRestartsTheWaitForAWake(t *testing.T) {
 		}
 		stalledAfterTenMinutes(t, e, "control")
 	})
+	t.Run("a hold that came and went between two sweeps", func(t *testing.T) {
+		t.Parallel()
+		e := newOwedEnv(t, nil)
+		e.park(t)
+		e.parkedFor(time.Hour, 2*time.Hour)
+		e.mail(t, e.peer.ID, "", "late", time.Hour)
+		// The server passes on each change of protection or controller.
+		e.sched.MailHoldChanged(e.run.ID)
+		stalledAfterTenMinutes(t, e, "an unseen hold")
+		// A session already stalled is not cleared by one.
+		e.sched.MailHoldChanged(e.run.ID)
+		if row := e.row(t); !row.NeedsAttention(false) {
+			t.Fatalf("a hold change on a stalled session: got %s %q, want needs-you still", row.Activity, row.Reason)
+		}
+	})
+	t.Run("a member's wake notice was typed", func(t *testing.T) {
+		t.Parallel()
+		e := newOwedEnv(t, nil)
+		e.park(t)
+		e.parkedFor(time.Hour, 2*time.Hour)
+		e.mail(t, e.peer.ID, "", "late", time.Hour)
+		notice := &store.RoomMessage{WorkspaceID: e.ws.ID, RunID: e.run.ID, ActorID: e.member.ID, Kind: store.RoomMessageSteerRequest,
+			Body: "1 unread message", IdempotencyKey: "wake-1", Via: domain.ViaAgentMail}
+		if err := e.db.CreateRoomMessage(t.Context(), notice); err != nil {
+			t.Fatal(err)
+		}
+		e.wantQuiet(t, "a wake notice a member holds")
+		if _, err := e.db.ClaimRoomMessage(t.Context(), notice.ID, time.Now().UTC(), true, string(e.member.ID)); err != nil {
+			t.Fatal(err)
+		}
+		e.parked(time.Hour)
+		e.wantQuiet(t, "a wake notice being typed")
+		typed := time.Now().UTC()
+		if err := e.db.TransitionRoomMessage(t.Context(), notice.ID, store.RoomMessageSent, &typed, nil); err != nil {
+			t.Fatal(err)
+		}
+		e.wantQuiet(t, "a wake notice typed a moment ago")
+	})
 	t.Run("the session is protected", func(t *testing.T) {
 		t.Parallel()
 		e := newOwedEnv(t, nil)
@@ -445,40 +498,55 @@ func TestAHoldRestartsTheWaitForAWake(t *testing.T) {
 }
 
 // A quiet turn the stall check parked ends at its idle report, which keeps
-// the status: mail that waited out the turn is owed from that report.
+// the status: mail that waited out the turn is owed from that report, also
+// when the turn reported a wait before it ended.
 func TestAQuietTurnsMailIsOwedFromItsRealEnd(t *testing.T) {
 	t.Parallel()
-	e := newOwedEnv(t, nil)
-	e.mail(t, e.peer.ID, "", "arrived mid-turn", time.Hour)
-	quietFor(t, e.testEnv)
-	if row := e.waitStoreStatus(t, e.run.ID, domain.RunNeedsAttention); !strings.HasPrefix(row.Reason, stalledReasonPrefix) {
-		t.Fatalf("got %q, want the quiet turn parked", row.Reason)
-	}
-	e.parked(time.Hour)
-	e.wantQuiet(t, "a quiet turn with unread mail")
-	sub := e.subscribe(t)
-	if err := e.sched.ReportAgentState(t.Context(), e.run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle}); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the turn's end", func() bool {
-		row, err := e.db.GetRun(t.Context(), e.run.ID)
-		return err == nil && row.Reason == turnEndedReason
-	})
-	// No event on the way there says the session needs anyone.
-	for drained := false; !drained; {
-		select {
-		case ev := <-sub.Events():
-			if p, ok := ev.Payload.(events.RunStatusPayload); ok && ev.RunID == e.run.ID && (p.Activity == domain.ActivityNeedsYou || p.Stalled != "") {
-				t.Fatalf("the quiet turn's end published %s %q stalled %q", p.Activity, p.Reason, p.Stalled)
-			}
-		case <-time.After(100 * time.Millisecond):
-			drained = true
+	for _, reported := range []bool{false, true} {
+		name := "no report"
+		if reported {
+			name = "a wait reported before the turn ended"
 		}
-	}
-	e.wantQuiet(t, "the moment the quiet turn ended")
-	e.parked(11 * time.Minute)
-	if row := e.row(t); !row.NeedsAttention(false) {
-		t.Fatalf("eleven minutes after its end: got %s %q, want needs-you", row.Activity, row.Reason)
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newOwedEnv(t, nil)
+			e.mail(t, e.peer.ID, "", "arrived mid-turn", time.Hour)
+			if reported {
+				if err := e.sched.ReportWaiting(t.Context(), e.run.ID, "wait-ci", protocol.CoordWaitingForCI, "CI on #582", time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			quietFor(t, e.testEnv)
+			if row := e.waitStoreStatus(t, e.run.ID, domain.RunNeedsAttention); !strings.HasPrefix(row.Reason, stalledReasonPrefix) {
+				t.Fatalf("got %q, want the quiet turn parked", row.Reason)
+			}
+			e.parked(time.Hour)
+			e.wantQuiet(t, "a quiet turn with unread mail")
+			sub := e.subscribe(t)
+			if err := e.sched.ReportAgentState(t.Context(), e.run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle}); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "the turn's end", func() bool {
+				row, err := e.db.GetRun(t.Context(), e.run.ID)
+				return err == nil && !strings.HasPrefix(row.Reason, stalledReasonPrefix)
+			})
+			// No event on the way there says the session needs anyone.
+			for drained := false; !drained; {
+				select {
+				case ev := <-sub.Events():
+					if p, ok := ev.Payload.(events.RunStatusPayload); ok && ev.RunID == e.run.ID && (p.Activity == domain.ActivityNeedsYou || p.Stalled != "") {
+						t.Fatalf("the quiet turn's end published %s %q stalled %q", p.Activity, p.Reason, p.Stalled)
+					}
+				case <-time.After(100 * time.Millisecond):
+					drained = true
+				}
+			}
+			e.wantQuiet(t, "the moment the quiet turn ended")
+			e.parked(11 * time.Minute)
+			if row := e.row(t); !row.NeedsAttention(false) {
+				t.Fatalf("eleven minutes after its end: got %s %q, want needs-you", row.Activity, row.Reason)
+			}
+		})
 	}
 }
 
@@ -565,7 +633,7 @@ func TestUnreadSubsessionMailNeedsYouOnceTheWakeIsLate(t *testing.T) {
 		t.Fatalf("got %s %q, want waiting for agents on 1 unread subsession message", row.Activity, row.Reason)
 	}
 	e.parked(11 * time.Minute)
-	if row := e.row(t); !row.NeedsAttention(false) || !strings.Contains(row.Reason, "mail from "+string(child.ID)) {
+	if row := e.row(t); !row.NeedsAttention(false) || !strings.Contains(row.Reason, "mail from subsession "+string(child.ID)) {
 		t.Fatalf("eleven minutes after the turn ended: got %s %q, want needs-you naming the subsession", row.Activity, row.Reason)
 	}
 	if _, _, _, err := e.db.DeliverRunMessages(t.Context(), e.run.ID, "", 10); err != nil {

@@ -72,7 +72,8 @@ func timeOf(t *time.Time) time.Time {
 }
 
 // waitRefresher has the scheduler judge a run's wait again whenever one of
-// its conditions changes.
+// its conditions changes, and start its wait for a wake over whenever its
+// protection or controller does.
 type waitRefresher struct {
 	bus  events.Bus
 	runs *scheduler.Scheduler
@@ -82,7 +83,7 @@ type waitRefresher struct {
 
 func (r *waitRefresher) Start(ctx context.Context) error {
 	sub, err := r.bus.Subscribe(ctx, events.SubscribeOptions{
-		Filter: events.Filter{Types: []events.Type{events.TypeRunWaitChanged}}, Buffer: 256,
+		Filter: events.Filter{Types: []events.Type{events.TypeRunWaitChanged, events.TypeRunProtected, events.TypeRunController}}, Buffer: 256,
 	})
 	if err != nil {
 		return fmt.Errorf("watch-run: follow run.wait.changed: %w", err)
@@ -100,7 +101,11 @@ func (r *waitRefresher) Start(ctx context.Context) error {
 				if !ok {
 					return
 				}
-				p, _ := e.Payload.(events.RunWaitChangedPayload)
+				p, changed := e.Payload.(events.RunWaitChangedPayload)
+				if !changed {
+					r.runs.MailHoldChanged(e.RunID)
+					continue
+				}
 				if err := r.runs.WaitChanged(loop, p.RunID); err != nil && loop.Err() == nil {
 					slog.Warn("watch-run: judge the run's wait again", "run", p.RunID, "error", err)
 				}

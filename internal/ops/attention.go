@@ -59,8 +59,8 @@ var attentionLabels = map[string]string{
 }
 
 // stalledLabel replaces the kind's label on a stalled session's row: the
-// agent asked nothing, it stopped moving.
-const stalledLabel = "Stalled: the agent will not continue until someone acts"
+// agent asked nothing.
+const stalledLabel = "Stalled: the agent was told and started no turn"
 
 func attentionLabel(kind string) string {
 	return cmp.Or(attentionLabels[kind], kind)
