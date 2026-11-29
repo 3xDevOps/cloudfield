@@ -175,6 +175,21 @@ func (h *waitHarness) only(run domain.RunID) protocol.WaitCondition {
 
 func finished(id domain.RunID) string { return "run:" + string(id) + ":finished" }
 
+// end moves run to status by actor. The actor's event is stored before the
+// row changes, so a background read of the ended row cannot miss it; the
+// relabel after the row wakes the wait and is not a change of status.
+func (h *waitHarness) end(run domain.RunID, status domain.RunStatus, actor domain.MemberID) {
+	h.t.Helper()
+	if _, err := h.bus.Publish(h.ctx, events.Event{WorkspaceID: h.ws.ID, RunID: run, ActorID: actor,
+		Payload: events.RunStatusPayload{From: domain.RunRunning, To: status}}); err != nil {
+		h.t.Fatal(err)
+	}
+	if _, err := h.db.UpdateRunStatus(h.ctx, run, status, "", "", nil, nil); err != nil {
+		h.t.Fatal(err)
+	}
+	h.publish(run, events.RunStatusPayload{From: status, To: status})
+}
+
 func TestAWaitOnARunThatAlreadyEndedResolvesInTheReport(t *testing.T) {
 	t.Parallel()
 	h := newWaitHarness(t)
@@ -220,13 +235,7 @@ func TestAWaitOnAClosedRunSaysWhoClosedIt(t *testing.T) {
 	} {
 		owner, target := h.run(h.ada, "Integrate"), h.run(h.ada, "Build")
 		h.mustReport(owner, finished(target.ID))
-		if _, err := h.db.UpdateRunStatus(h.ctx, target.ID, c.status, "", "", nil, nil); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := h.bus.Publish(h.ctx, events.Event{WorkspaceID: h.ws.ID, RunID: target.ID, ActorID: c.actor,
-			Payload: events.RunStatusPayload{From: domain.RunRunning, To: c.status}}); err != nil {
-			t.Fatal(err)
-		}
+		h.end(target.ID, c.status, c.actor)
 		h.awaitWake(owner.ID)
 		w, body := h.only(owner.ID), h.inbox.messages(owner.ID)[0].body
 		if w.Outcome != string(c.status) || w.Summary != "run "+string(target.ID)+c.ended {
@@ -282,13 +291,7 @@ func TestAWaitOnAClosedRunNamesItsCloserOnlyWhileAMember(t *testing.T) {
 	} {
 		owner, target := h.run(h.ada, "Integrate"), h.run(h.ada, "Build")
 		h.mustReport(owner, finished(target.ID))
-		if _, err := h.db.UpdateRunStatus(h.ctx, target.ID, domain.RunMerged, "", "", nil, nil); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := h.bus.Publish(h.ctx, events.Event{WorkspaceID: h.ws.ID, RunID: target.ID, ActorID: c.closer.ID,
-			Payload: events.RunStatusPayload{From: domain.RunRunning, To: domain.RunMerged}}); err != nil {
-			t.Fatal(err)
-		}
+		h.end(target.ID, domain.RunMerged, c.closer.ID)
 		h.awaitWake(owner.ID)
 		w, body := h.only(owner.ID), h.inbox.messages(owner.ID)[0].body
 		summary := "run " + string(target.ID) + " was closed as merged by a former member"
