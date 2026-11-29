@@ -392,7 +392,7 @@ var attentionRows = []attentionRow{
 			switch {
 			case turnCutShort(reason):
 				item.Reason = plainReason(reason) + " · reply to continue"
-			case r.stalled != "":
+			case r.stalled != "" && strings.HasPrefix(reason, waitBrokenPrefix):
 				item.Stalled = string(r.stalled)
 				item.Reason = "Stalled: " + strings.TrimPrefix(reason, waitBrokenPrefix) + " · reply to continue"
 			case strings.HasPrefix(reason, waitBrokenPrefix):

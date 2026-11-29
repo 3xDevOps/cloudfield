@@ -1994,7 +1994,9 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	}
 	// A crash can leave the shown sidecar durable before the parked row.
 	// Reapply that pending outcome, but never mark an already reviewed one unseen.
-	if sc.IdleShown && (r.Status != domain.RunNeedsAttention || r.Reason != publicRunStatusReason(sc.IdleReason)) {
+	// A broken wait's reason stands in for the shown wait.
+	if sc.IdleShown && (r.Status != domain.RunNeedsAttention ||
+		r.Reason != publicRunStatusReason(sc.IdleReason) && !strings.HasPrefix(r.Reason, waitBrokenReasonPrefix)) {
 		sc.IdleShown = false
 	}
 	var asleepSince time.Time
@@ -2005,8 +2007,14 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	if sc.WakeError != "" {
 		wakeErr = errors.New(sc.WakeError)
 	}
+	// status_changed_at is no earlier than the turn's end and survives a
+	// restart; a run already showing a broken wait is past its threshold.
 	var parkedSince time.Time
-	if !strings.HasPrefix(r.Reason, waitBrokenReasonPrefix) {
+	switch {
+	case strings.HasPrefix(r.Reason, waitBrokenReasonPrefix):
+	case r.StatusChangedAt != nil:
+		parkedSince = *r.StatusChangedAt
+	default:
 		parkedSince = time.Now().UTC()
 	}
 	return &supervised{
@@ -2049,6 +2057,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		relaunchedAt:        relaunched,
 		turnStartedAt:       turnStarted,
 		parkedSince:         parkedSince,
+		stalledOver:         sc.StalledOver,
 		betweenTurns:        sc.BetweenTurns,
 		paused:              sc.Paused,
 		diskHeld:            sc.DiskHeld,

@@ -333,9 +333,9 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 			workersReason = e.workersReason
 		}
 		// A stale marker is harmless: it only claims the reason it names.
-		if to.Live() && workersReason != e.workersReason {
+		if to.Live() && (workersReason != e.workersReason || d.under != e.stalledOver) {
 			next := e.sidecar()
-			next.WorkersReason = workersReason
+			next.WorkersReason, next.StalledOver = workersReason, d.under
 			if writeErr := s.writeSidecar(next); writeErr != nil {
 				return fmt.Errorf("scheduler: persist the subsessions reason: %w", writeErr)
 			}
@@ -360,7 +360,9 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 	if e != nil {
 		payload.Reread = from == to && e.activity == activity && e.reason == public && e.cause == d.cause &&
 			d.wait != nil && sameWait(d.wait, e.wait)
-		if from != to {
+		// A quiet turn checkStalls parked ends at its idle report, which
+		// keeps the status.
+		if from != to || strings.HasPrefix(e.reason, stalledReasonPrefix) && !strings.HasPrefix(public, stalledReasonPrefix) {
 			e.parkedSince, e.owedWake = now, ""
 		}
 		e.status, e.reason, e.activity, e.cause, e.wait = to, public, activity, d.cause, d.wait
@@ -470,14 +472,16 @@ type sidecar struct {
 	IdleReportID        string                   `json:"blocked_report_id,omitempty"`
 	IdleReportAt        *time.Time               `json:"blocked_report_at,omitempty"`
 	WorkersReason       string                   `json:"workers_reason,omitempty"`
-	RelaunchedAt        *time.Time               `json:"relaunched_at,omitempty"`
-	ExitObserved        bool                     `json:"exit_observed"`
-	ExitCode            int                      `json:"exit_code"`
-	EvidenceIdentity    string                   `json:"evidence_identity,omitempty"`
-	BridgeDigest        string                   `json:"bridge_digest,omitempty"`
-	BridgePath          string                   `json:"bridge_path,omitempty"`
-	CoordDir            string                   `json:"coord_dir,omitempty"`
-	GitAuthorEmail      string                   `json:"git_author_email,omitempty"`
+	// StalledOver is the raw reason an owed wake's reason replaced.
+	StalledOver      string     `json:"stalled_over,omitempty"`
+	RelaunchedAt     *time.Time `json:"relaunched_at,omitempty"`
+	ExitObserved     bool       `json:"exit_observed"`
+	ExitCode         int        `json:"exit_code"`
+	EvidenceIdentity string     `json:"evidence_identity,omitempty"`
+	BridgeDigest     string     `json:"bridge_digest,omitempty"`
+	BridgePath       string     `json:"bridge_path,omitempty"`
+	CoordDir         string     `json:"coord_dir,omitempty"`
+	GitAuthorEmail   string     `json:"git_author_email,omitempty"`
 	// AgentSessionID is the agent's own session, from the session host or
 	// the agent's status reports, and AgentCost that session's running cost
 	// as of the latest spend the run was charged. AgentExec is the managed
@@ -576,6 +580,7 @@ func (e *supervised) sidecar() sidecar {
 		IdleReportID:        e.idleReportID,
 		IdleReportAt:        idleReportAt,
 		WorkersReason:       e.workersReason,
+		StalledOver:         e.stalledOver,
 		RelaunchedAt:        relaunchedAt,
 		ExitObserved:        e.exitObserved,
 		ExitCode:            e.exitCode,

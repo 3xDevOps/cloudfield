@@ -133,6 +133,9 @@ const (
 	ActivityIdle RunActivity = "idle"
 )
 
+// WaitNoticeLead starts the mail that tells a run its wait resolved.
+const WaitNoticeLead = "Cloudfield: your wait "
+
 // NeedsInputReasonPrefix starts the reason of a run that asked its owner a
 // question.
 const NeedsInputReasonPrefix = "needs input: "

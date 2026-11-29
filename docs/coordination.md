@@ -1669,8 +1669,8 @@ People read reports from the CLI too: `cloudfield timeline` prints one as
 `cloudfield wait <session-id>` returns on a terminal report and on a needs-input or
 blocked one, exits 4 on an answered
 one, keeps waiting on a waiting one, and exits 5 when a condition the wait
-named resolved but its wake never reached the agent, or its source went
-unread for an hour
+named resolved but its wake never reached the agent, its source went
+unread for an hour, or the session [stalled](failure-handling.md#stalled)
 ([exit codes](quickstart.md#from-a-script-or-agent)).
 
 Before accepting `coord.report`, Cloudfield captures evidence for the session.

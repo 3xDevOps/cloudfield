@@ -163,7 +163,8 @@ const (
 	CauseStall       RunStatusCause = "stall"
 	CauseWaitExpired RunStatusCause = "wait-expired"
 	// CauseWaitFault: a condition the agent waits on left pending and its
-	// wake was not delivered.
+	// wake was not delivered, or mail the agent was to be woken by started
+	// no turn (domain.Stall).
 	CauseWaitFault  RunStatusCause = "wait-fault"
 	CauseWorkers    RunStatusCause = "workers"
 	CauseTasksHeld  RunStatusCause = "tasks-held"

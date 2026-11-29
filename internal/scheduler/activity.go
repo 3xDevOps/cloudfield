@@ -312,8 +312,8 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 			}
 		}
 	}
-	if entry != nil && parked && !stalled && (!entry.paused || !entry.asleepSince.IsZero()) && entry.mailWakes() &&
-		d.activity != domain.ActivityNeedsYou && d.activity != domain.ActivityDisconnected && d.activity != domain.ActivityFailed {
+	if entry != nil && parked && !stalled && written != appServerAskingReason && (!entry.paused || !entry.asleepSince.IsZero()) &&
+		entry.mailWakes() && owedWakeShows(d.activity) {
 		if owed := entry.owedWake; owed != "" {
 			switch {
 			case d.workers:
@@ -324,6 +324,9 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 				d.under = reason
 			}
 			d.activity, d.cause, d.reason, d.workers, d.stalled = domain.ActivityNeedsYou, events.CauseWaitFault, waitBrokenReasonPrefix+owed, false, domain.StallOwedWake
+			// The wait's evidence would be published again at every source
+			// read while the run shows no wait.
+			d.wait = nil
 		}
 	}
 	return d, nil
@@ -363,13 +366,13 @@ func (s *Scheduler) refreshActivityLocked(ctx context.Context, entry *supervised
 // run finishing.
 func (s *Scheduler) refreshActivities(ctx context.Context) {
 	owed := s.owedWakes(ctx)
+	now := time.Now().UTC()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, entry := range s.runs {
 		// A turn or a parking since the read makes it stale.
-		if o, ok := owed[entry.runID]; ok && o.turn.Equal(entry.turnStartedAt) && o.parked.Equal(entry.parkedSince) {
-			entry.owedWake = o.text
-		}
+		o, read := owed[entry.runID]
+		entry.applyOwedWake(o, read, now)
 		if err := s.refreshActivityLocked(ctx, entry); err != nil {
 			slog.Warn("scheduler: refresh run activity", "run", entry.runID, "error", err)
 		}

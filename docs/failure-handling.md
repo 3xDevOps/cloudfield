@@ -152,7 +152,7 @@ quiet-turn timer keeps its own label, **Possibly stalled**, under Working
 
 | `stalled` | The fact | Reason | What to do |
 | --- | --- | --- | --- |
-| `owed-wake` | No turn is running. Mail arrived after the session's last turn started (a wait's result, a subsession's report, another session's message or question), no inbox read has returned it, and 10 minutes have passed since the later of its arrival and the end of that turn. | `wait broken: <condition> resolved: <outcome>; the agent was told at <time> and started no turn`, or `wait broken: mail from <session-id> has been unread since <time> and started no turn`. It names the oldest unread item. | Send the session a message: any prompt starts a turn, and the agent reads its inbox in it. |
+| `owed-wake` | No turn is running. Mail arrived after the session's last turn started (a wait's result, a subsession's report, another session's message or question), no inbox read has returned it, and 10 minutes have passed since the latest of its arrival, the end of that turn and the end of a hold (below). | `wait broken: <condition> resolved: <outcome>; the agent was told at <time> and started no turn`, or `wait broken: mail from <session-id> has been unread since <time> and started no turn`. It names the oldest unread item. | Send the session a message: any prompt starts a turn, and the agent reads its inbox in it. |
 
 The reason carries the arrival time, not an age, so it does not change while
 the session is stalled and the need is announced once. Every surface shows
@@ -162,20 +162,45 @@ stalled session's parent agent is told once, a minute later, through the
 notice for a stopped subsession ([teams.md](teams.md#subsessions)), with the
 reason in it.
 
-Never stalled: a session in a turn; a wait with a pending condition that is
-being read; a `failed` session; a paused session; a
-[protected](teams.md) session, which mail never wakes; an attached subsession
-while a member controls it, whose mail waits for them; and a session of an
-agent mail does not wake.
+Never stalled:
 
-Still invisible: a session that reported `waiting` with no `--until`
-condition. The server was not asked to watch anything, so it holds no fact
-about what that session waits for. It goes stale as described under
-[session activity](#session-activity) and asks nobody.
+- a session in a turn, including a Standard Codex turn that waits for an
+  answer in its terminal;
+- a session that waits on a pending condition and has no unread mail. Unread
+  mail is owed a wake whatever else the session waits on, so a message nobody
+  read does stall a session that also waits for CI;
+- a session that reported success or failure. It keeps **Finished: review**
+  or **Failed**, and the review that goes with it;
+- a session whose mail is held by design: a paused session, a
+  [protected](teams.md) session, an attached subsession while a member
+  controls it, and a session whose member holds the notice of the wake
+  ([typed wake](harnesses.md#typed-wake)). The 10 minutes start over when the
+  hold ends, because the wake is tried again then;
+- mail whose wake notice a member dismissed;
+- a session of an agent mail does not wake, and any session while
+  coordination is off.
 
-The reason keeps the `wait broken: ` prefix so a dashboard, CLI or push from a
-release that does not know `stalled` treats it as a broken wait: reply to
-continue, `cloudfield wait` exits 5.
+A server restart keeps a stall as it is, and does not start the 10 minutes
+over.
+
+Still invisible:
+
+- A session that reported `waiting` with no `--until` condition. The server
+  was not asked to watch anything, so it holds no fact about what that
+  session waits for. It goes stale as described under
+  [session activity](#session-activity) and asks nobody.
+- Mail to a session that reported success or failure. The sender's
+  `cloudfield-internal status` shows it as `sent` with its time.
+- Mail to a Standard Copilot, Gemini or Cursor session whose turn ended with
+  no report: those agents report no turn end, so the session reads
+  **Possibly stalled** from the quiet-turn timer and is judged a turn in
+  progress.
+
+The reason keeps the `wait broken: ` prefix and the cause `wait-fault` so a
+dashboard, CLI or push from a release that does not know `stalled` treats it
+as a broken wait: reply to continue, `cloudfield wait` exits 5. Such a
+dashboard's tooltip says a condition resolved or broke and the agent was not
+woken, which is inexact for unread mail from another session.
 
 ### Review
 
