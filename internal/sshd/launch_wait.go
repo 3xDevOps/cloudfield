@@ -376,7 +376,7 @@ func (s *Server) startWaitingLaunch(ctx context.Context, in *domain.LaunchIntent
 	}
 	// The row as it is now: the list carries no request, and a member merge
 	// since may have given the launch to another member.
-	in, err := s.cfg.Store.GetLaunchIntent(ctx, in.ID)
+	in, err := s.cfg.Store.LaunchIntentRequest(ctx, in.ID)
 	if err != nil {
 		slog.Warn("launch: read a claimed launch; the next pass returns it to waiting", "error", err)
 		return true

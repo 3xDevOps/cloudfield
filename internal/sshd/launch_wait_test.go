@@ -64,7 +64,7 @@ func (e waitEnv) launches() int {
 
 func (e waitEnv) intent(id string) *domain.LaunchIntent {
 	e.t.Helper()
-	in, err := e.db.GetLaunchIntent(e.t.Context(), domain.RunID(id))
+	in, err := e.db.LaunchIntentRequest(e.t.Context(), domain.RunID(id))
 	if err != nil {
 		e.t.Fatal(err)
 	}
