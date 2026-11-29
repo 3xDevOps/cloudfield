@@ -588,6 +588,9 @@ type supervised struct {
 	// reason that need replaced.
 	parkedSince time.Time
 	owedWake    string
+	// midTurn says the parked run's turn is still in progress (turnShown),
+	// as the last transition's raw reason had it.
+	midTurn     bool
 	stalled     domain.Stall
 	stalledOver string
 	// turnStartedAt is when the agent's last turn started; child mail a

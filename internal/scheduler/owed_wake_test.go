@@ -270,6 +270,43 @@ func TestAStalledSessionKeepsItsReasonWhenItsWaitBreaksToo(t *testing.T) {
 	}
 }
 
+// A disconnected Enhanced agent takes no wake. Mail that arrived meanwhile
+// is owed from its reconnection, whose own report must not publish a stall.
+func TestADisconnectedSessionsMailIsOwedFromItsReturn(t *testing.T) {
+	t.Parallel()
+	e := newOwedEnv(t, nil)
+	if err := e.sched.ReportAgentState(t.Context(), e.run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: acpEndedReason + "eof"}); err != nil {
+		t.Fatal(err)
+	}
+	if row := e.waitStoreStatus(t, e.run.ID, domain.RunNeedsAttention); row.Activity != domain.ActivityDisconnected {
+		t.Fatalf("got %s %q, want disconnected", row.Activity, row.Reason)
+	}
+	e.parkedFor(time.Hour, 2*time.Hour)
+	e.mail(t, e.peer.ID, "", "while it was gone", 30*time.Minute)
+	if row := e.row(t); row.Activity != domain.ActivityDisconnected {
+		t.Fatalf("with unread mail: got %s %q, want disconnected still", row.Activity, row.Reason)
+	}
+	sub := e.subscribe(t)
+	if err := e.sched.ReportAgentState(t.Context(), e.run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle}); err != nil {
+		t.Fatal(err)
+	}
+	for drained := false; !drained; {
+		select {
+		case ev := <-sub.Events():
+			if p, ok := ev.Payload.(events.RunStatusPayload); ok && ev.RunID == e.run.ID && p.Stalled != "" {
+				t.Fatalf("the reconnection published %s %q stalled %q", p.Activity, p.Reason, p.Stalled)
+			}
+		case <-time.After(200 * time.Millisecond):
+			drained = true
+		}
+	}
+	e.wantQuiet(t, "the moment it reconnected")
+	e.parked(11 * time.Minute)
+	if row := e.row(t); !row.NeedsAttention(false) || e.sched.Stalled(e.run.ID, row.Activity) != domain.StallOwedWake {
+		t.Fatalf("eleven minutes after it reconnected: got %s %q, want stalled", row.Activity, row.Reason)
+	}
+}
+
 // A notice the server wrote to the session itself, such as a watch's relay,
 // is named as one, not as mail from the session.
 func TestAnUnreadNoticeIsNamedAsCloudfields(t *testing.T) {
@@ -551,39 +588,52 @@ func TestAQuietTurnsMailIsOwedFromItsRealEnd(t *testing.T) {
 }
 
 // A Standard Codex turn that waited for an answer in its terminal ends at
-// its idle report: mail that arrived meanwhile is owed from then.
+// its idle report: mail that arrived meanwhile is owed from then, also for a
+// parent that shows its live subsession while it asks.
 func TestAnAskingTurnsMailIsOwedFromItsEnd(t *testing.T) {
 	t.Parallel()
-	e := newOwedEnv(t, nil)
-	if err := e.sched.ReportAgentState(t.Context(), e.run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: appServerAskingReason}); err != nil {
-		t.Fatal(err)
-	}
-	e.waitStoreStatus(t, e.run.ID, domain.RunNeedsAttention)
-	e.parkedFor(time.Hour, 2*time.Hour)
-	e.mail(t, e.peer.ID, "", "while it asked", time.Hour)
-	e.wantQuiet(t, "a turn waiting for an answer")
-	sub := e.subscribe(t)
-	if err := e.sched.ReportAgentState(t.Context(), e.run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle}); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the turn's end", func() bool {
-		row, err := e.db.GetRun(t.Context(), e.run.ID)
-		return err == nil && row.Reason == turnEndedReason
-	})
-	for drained := false; !drained; {
-		select {
-		case ev := <-sub.Events():
-			if p, ok := ev.Payload.(events.RunStatusPayload); ok && ev.RunID == e.run.ID && (p.Activity == domain.ActivityNeedsYou || p.Stalled != "") {
-				t.Fatalf("the asking turn's end published %s %q stalled %q", p.Activity, p.Reason, p.Stalled)
-			}
-		case <-time.After(100 * time.Millisecond):
-			drained = true
+	for _, parent := range []bool{false, true} {
+		name := "alone"
+		if parent {
+			name = "with a live subsession"
 		}
-	}
-	e.wantQuiet(t, "the moment the asking turn ended")
-	e.parked(11 * time.Minute)
-	if row := e.row(t); !row.NeedsAttention(false) {
-		t.Fatalf("eleven minutes after its end: got %s %q, want needs-you", row.Activity, row.Reason)
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var children *childStore
+			e := newOwedEnv(t, func(cfg *Config) {
+				children = &childStore{Store: cfg.Store}
+				cfg.Store = children
+			})
+			if parent {
+				children.workers.Store(1)
+			}
+			if err := e.sched.ReportAgentState(t.Context(), e.run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: appServerAskingReason}); err != nil {
+				t.Fatal(err)
+			}
+			e.waitStoreStatus(t, e.run.ID, domain.RunNeedsAttention)
+			e.parkedFor(time.Hour, 2*time.Hour)
+			e.mail(t, e.peer.ID, "", "while it asked", time.Hour)
+			e.wantQuiet(t, "a turn waiting for an answer")
+			sub := e.subscribe(t)
+			if err := e.sched.ReportAgentState(t.Context(), e.run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle}); err != nil {
+				t.Fatal(err)
+			}
+			for drained := false; !drained; {
+				select {
+				case ev := <-sub.Events():
+					if p, ok := ev.Payload.(events.RunStatusPayload); ok && ev.RunID == e.run.ID && (p.Activity == domain.ActivityNeedsYou || p.Stalled != "") {
+						t.Fatalf("the asking turn's end published %s %q stalled %q", p.Activity, p.Reason, p.Stalled)
+					}
+				case <-time.After(200 * time.Millisecond):
+					drained = true
+				}
+			}
+			e.wantQuiet(t, "the moment the asking turn ended")
+			e.parked(11 * time.Minute)
+			if row := e.row(t); !row.NeedsAttention(false) {
+				t.Fatalf("eleven minutes after its end: got %s %q, want needs-you", row.Activity, row.Reason)
+			}
+		})
 	}
 }
 
@@ -753,7 +803,11 @@ func TestARestartGivesItsOwnWakeAChance(t *testing.T) {
 		t.Fatalf("parked an hour before a restart, the wake is owed in %v, want about %v", left, restartWakeGrace)
 	}
 	row.Reason = waitBrokenReasonPrefix + "mail from run-x arrived at 2026-11-29 03:12 UTC and started no turn"
-	sc.Stalled, sc.StalledOver = domain.StallOwedWake, ""
+	sc.Stalled, sc.StalledOver, sc.StalledReason = domain.StallOwedWake, "", "wait broken: an older reason"
+	if entry = e.sched.entryFromSidecar(row, sc); entry.stalled != "" || entry.owedWake != "" || entry.parkedSince.IsZero() {
+		t.Fatalf("a marker written for another reason: stalled %q owed %q parked since %v; want it ignored", entry.stalled, entry.owedWake, entry.parkedSince)
+	}
+	sc.StalledReason = row.Reason
 	entry = e.sched.entryFromSidecar(row, sc)
 	if !entry.parkedSince.IsZero() || entry.owedWake == "" || entry.stalled != domain.StallOwedWake || entry.stalledOver != "" {
 		t.Fatalf("a stalled session after a restart: parked since %v, owed %q, over %q; want its stall kept", entry.parkedSince, entry.owedWake, entry.stalledOver)

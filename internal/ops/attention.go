@@ -60,7 +60,7 @@ var attentionLabels = map[string]string{
 
 // stalledLabel replaces the kind's label on a stalled session's row: the
 // agent asked nothing.
-const stalledLabel = "Stalled: the agent was told and started no turn"
+const stalledLabel = "Stalled: unread mail started no turn"
 
 func attentionLabel(kind string) string {
 	return cmp.Or(attentionLabels[kind], kind)
