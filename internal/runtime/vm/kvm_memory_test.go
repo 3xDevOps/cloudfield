@@ -64,8 +64,11 @@ func TestKVMColdMemoryReturnsToTheHost(t *testing.T) {
 	before := guestRAMOnHost(t, key)
 	free := parseUint(t, guestFields(t, e, key, "cat /var/tmp/cold >/dev/null && awk '/^MemFree:/ {print $2}' /proc/meminfo", 1)[0])
 	read := time.Now()
-	if free*5 > memTotalKiB {
-		t.Fatalf("reading %d MiB left %d of %d KiB free, not under 20%%", coldMiB, free, memTotalKiB)
+	// The helper frees a quarter of the inactive page cache every 10
+	// seconds, and a read that one of those trims lands in ends with up to
+	// that much more free than the eighth a read alone leaves.
+	if free*5 > memTotalKiB*2 {
+		t.Fatalf("reading %d MiB left %d of %d KiB free, not under 40%%", coldMiB, free, memTotalKiB)
 	}
 	held := guestRAMOnHost(t, key)
 	if held < before+coldMiB<<20/2 {
