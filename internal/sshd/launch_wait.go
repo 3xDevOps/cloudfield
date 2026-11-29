@@ -40,11 +40,13 @@ const (
 	// launchIntentsKept is how long an ended waiting launch is kept, to
 	// answer its idempotency key.
 	launchIntentsKept = 7 * 24 * time.Hour
-	// maxWaitingParams bounds the request a waiting launch stores: what
-	// the dashboard's gateway accepts for a launch (webgate.MaxRequestBody),
-	// so a launch that can be sent there can wait. A larger one, which only
-	// the control channel carries, is refused as a launch always was.
-	maxWaitingParams = 1 << 20
+	// maxWaitingParams bounds the request a waiting launch stores, so that
+	// every launch the dashboard's gateway or a connector's edge accepts,
+	// a body of 1 MiB (webgate.MaxRequestBody), can wait: stored as
+	// launchRequest writes it, such a body is at most twice its size. A
+	// larger one, which only the control channel carries, is refused as a
+	// launch always was.
+	maxWaitingParams = 2 << 20
 	// maxDailyWaiting bounds the waiting launches one member may make in
 	// a day, cancelled and ended ones included: they are kept a while.
 	maxDailyWaiting = 200
@@ -106,7 +108,7 @@ func (s *Server) waitForRoom(ctx context.Context, member domain.MemberID, key st
 		}
 		return nil, "", &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf("%s: %s; %s", protocol.MethodRunLaunch, refusal.Error(), why)}
 	}
-	params, err := json.Marshal(p)
+	params, err := launchRequest(p)
 	if err != nil {
 		return nil, "", rpcError(err)
 	}
@@ -465,10 +467,32 @@ func (s *Server) startWaitingLaunch(ctx context.Context, in *domain.LaunchIntent
 	return true
 }
 
+// launchRequest is p as a waiting launch stores it. It leaves <, > and &
+// as they are: escaped, as json.Marshal writes them, a task of markup
+// would be stored at six times its size.
+func launchRequest(p protocol.RunLaunchParams) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(p); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
+}
+
 // sameRequest is whether stored, the request a waiting launch keeps, is p.
+// Both are written anew, so one stored by a server that escaped it compares.
 func sameRequest(stored json.RawMessage, p protocol.RunLaunchParams) bool {
-	sent, err := json.Marshal(p)
-	return err == nil && bytes.Equal(stored, sent)
+	var kept protocol.RunLaunchParams
+	if err := json.Unmarshal(stored, &kept); err != nil {
+		return false
+	}
+	was, err := launchRequest(kept)
+	if err != nil {
+		return false
+	}
+	sent, err := launchRequest(p)
+	return err == nil && bytes.Equal(was, sent)
 }
 
 // errUnverified marks a check of what admitted a launch that could not be

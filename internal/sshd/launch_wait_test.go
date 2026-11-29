@@ -296,9 +296,22 @@ func TestWaitingLaunchesAreCappedPerMember(t *testing.T) {
 		t.Fatalf("a launch past the limit with room = %+v, %v; want a session", started, perr)
 	}
 	e.setRoom(false)
+	// A request the gateway accepts, 1 MiB at most, can wait whatever it is
+	// made of: markup is stored as sent, not at six times its size.
+	markup := strings.Repeat("<&>", (1<<20)/3-100)
+	kept, perr := e.launch(member.ID, protocol.RunLaunchParams{Task: markup, IdempotencyKey: "k-markup", Wait: true})
+	if perr != nil || kept.Waiting == nil {
+		t.Fatalf("a 1 MiB launch of markup = %+v, %v; want it waiting", kept.Waiting, perr)
+	}
+	if stored := e.intent(kept.Waiting.ID).Params; len(stored) > 1<<20 || !strings.Contains(string(stored), "<&><&>") {
+		t.Fatalf("its stored request is %d bytes, want it as sent and within 1 MiB", len(stored))
+	}
+	if again, perr := e.launch(member.ID, protocol.RunLaunchParams{Task: markup, IdempotencyKey: "k-markup", Wait: true}); perr != nil || again.Waiting == nil || again.Waiting.ID != kept.Waiting.ID {
+		t.Fatalf("the same request again = %+v, %v; want the same waiting launch", again.Waiting, perr)
+	}
 	// A request too large to keep gets the refusal with its size and the limit.
 	if _, perr := e.launch(member.ID, protocol.RunLaunchParams{Task: strings.Repeat("a", maxWaitingParams), Wait: true}); perr == nil || perr.Code != protocol.CodeUnavailable ||
-		!strings.Contains(perr.Message, "insufficient host memory headroom") || !strings.Contains(perr.Message, "at most 1048576 bytes") || !strings.Contains(perr.Message, "its request is 1048") {
+		!strings.Contains(perr.Message, "insufficient host memory headroom") || !strings.Contains(perr.Message, "at most 2097152 bytes") || !strings.Contains(perr.Message, "its request is 2097") {
 		t.Fatalf("a launch too large to keep = %v, want the refusal with its size and the limit", perr)
 	}
 }
@@ -692,5 +705,23 @@ func TestAMergedInKeyIsNotAnsweredToAnotherRequest(t *testing.T) {
 	same, perr := e.launch(survivor.ID, protocol.RunLaunchParams{Task: "task X", IdempotencyKey: "k-merged", Wait: true})
 	if perr != nil || same.Waiting == nil || same.Waiting.ID != string(first.ID) {
 		t.Fatalf("the same request under the merged-in key: waiting %+v, error %v; want the waiting launch", same.Waiting, perr)
+	}
+}
+
+// A request stored by a server that escaped markup is still the same
+// request, and another one is not.
+func TestSameRequestComparesAcrossEncodings(t *testing.T) {
+	p := protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "if a < b && c > d"}
+	escaped, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(escaped), `\u003c`) || !sameRequest(escaped, p) {
+		t.Fatalf("a request stored escaped (%s) is not seen as the same request", escaped)
+	}
+	other := p
+	other.Task = "another task"
+	if sameRequest(escaped, other) {
+		t.Fatal("another request is seen as the same")
 	}
 }
