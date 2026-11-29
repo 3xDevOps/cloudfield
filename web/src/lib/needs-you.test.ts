@@ -136,7 +136,7 @@ const rows: {
     id: 'ended',
     run: record({ status: 'interrupted', state: '', finish_unopened: true, status_changed_at: '2026-08-14T10:10:00Z' }),
     ctx: {},
-    reason: 'Ended by a server restart · open it to see where it stopped',
+    reason: 'Ended by a server restart before it finished · open it to see where it stopped',
     state: 'interrupted',
   },
 ]
@@ -148,7 +148,9 @@ describe('a session the server ended', () => {
   it('words a failure with its reason', () => {
     const failed = ended({ status: 'failed', reason: 'enhanced turn failed: acphost: session/prompt: EOF' })
     const shown = presentRun(failed, stateContext())
-    expect(shown).toMatchObject({ state: 'failed', reason: 'Ended: Turn failed: acphost: session/prompt: EOF · open it to see where it stopped' })
+    expect(shown).toMatchObject({ state: 'failed', reason: 'Ended: Turn failed: acphost: session/prompt: EOF before it finished · open it to see where it stopped' })
+    const bare = ended({ status: 'failed', reason: '' })
+    expect(needsYou(bare, stateContext())?.reason(bare, stateContext())).toBe('Ended: failed before it finished · open it to see where it stopped')
     expect(shown.needsYou?.action(failed)).toEqual({ kind: 'open', label: 'Open' })
     expect(groupOf(shown)).toBe('needs-you')
   })
@@ -165,12 +167,12 @@ describe('a session the server ended', () => {
     expect(needsYou(ended(over), stateContext())).toBeUndefined()
   })
 
-  it("leaves an attached subsession to a parent that is still open, as far as the store knows it", () => {
+  it('lists an attached subsession only once the store holds its parent as ended', () => {
     const child = ended({ id: 'run_child', parent_run_id: 'run_parent' })
     const parent = (status: Run['status']) => ({ run_parent: record({ id: 'run_parent', status }) })
     expect(needsYou(child, stateContext({ runs: parent('running') }))).toBeUndefined()
     expect(needsYou(child, stateContext({ runs: parent('interrupted') }))?.id).toBe('ended')
-    expect(needsYou(child, stateContext())?.id).toBe('ended')
+    expect(needsYou(child, stateContext())).toBeUndefined()
     expect(needsYou({ ...child, detached: true }, stateContext({ runs: parent('running') }))?.id).toBe('ended')
   })
 })

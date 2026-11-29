@@ -178,9 +178,10 @@ const waitBrokenPrefix = 'wait broken: '
 const waitBroken = (run: RunRecord) => run.reason?.startsWith(waitBrokenPrefix) === true
 // Mirrors endedShownFor in internal/sshd/attention.go.
 const endedShownForMs = 7 * 24 * 60 * 60 * 1000
-const parentOpen = (run: RunRecord, ctx: StateContext) => {
+// Only a parent the store holds says it ended: the server reads the parent, so a guess could list one the server does not.
+const parentEnded = (run: RunRecord, ctx: StateContext) => {
   const parent = ctx.runs[run.parent_run_id!]
-  return parent !== undefined && !isTerminal(parent.status)
+  return parent !== undefined && isTerminal(parent.status)
 }
 
 // Checked in order; the specific requests precede the agent's own `needs-you`.
@@ -311,10 +312,10 @@ export const needsYouConditions: NeedsYouCondition[] = [
       !run.archived_at &&
       !(run.status === 'failed' && run.outcome_unseen === true) &&
       ctx.now - Date.parse(run.stateChangedAt) <= endedShownForMs &&
-      !(outcomeHeld(run) && parentOpen(run, ctx)),
+      (!outcomeHeld(run) || parentEnded(run, ctx)),
     resolvers: (run) => [run.member_id],
     reason: (run) =>
-      `${run.status !== 'failed' ? 'Ended by a server restart' : run.reason ? `Ended: ${plainReason(run.reason)}` : 'Ended'} · open it to see where it stopped`,
+      `${run.status === 'failed' ? `Ended: ${(run.reason && plainReason(run.reason)) || 'failed'}` : 'Ended by a server restart'} before it finished · open it to see where it stopped`,
     since: (run) => run.stateChangedAt,
     action: () => openAction,
   }),
