@@ -229,9 +229,9 @@ func (s *Service) wakeEnhanced(run domain.RunID) (retry bool) {
 			prompt.WriteString(protocol.CoordInboxContext(len(ids)))
 			// A typed wake is one line.
 			if waits, ok := s.cfg.Mail.(store.UnackedWaitNoticesStore); ok && !typed {
-				notices, err := waits.ListUnackedWaitNotices(ctx, run, maxWaitNotices)
-				if err != nil {
-					slog.Warn("coord: enhanced wake: list wait notices", "run", run, "error", err)
+				notices, listErr := waits.ListUnackedWaitNotices(ctx, run, maxWaitNotices)
+				if listErr != nil {
+					slog.Warn("coord: enhanced wake: list wait notices", "run", run, "error", listErr)
 				}
 				for _, n := range notices {
 					prompt.WriteString(protocol.CoordWaitContext(n.Wait, n.Read, s.now().Sub(n.CreatedAt)))

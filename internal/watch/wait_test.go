@@ -347,8 +347,8 @@ func TestAWakeWrittenBeforeAnUpgradeIsDelivered(t *testing.T) {
 		h.inbox.fail.Store(false)
 		h.clock.advance(maxBackoff)
 		h.eventually("the next attempt", func() bool {
-			w := h.only(owner.ID)
-			return w.DeliveredAt != "" || w.DeliveryAttempts >= 2 && w.LastDeliveryError != "inbox unavailable"
+			next := h.only(owner.ID)
+			return next.DeliveredAt != "" || next.DeliveryAttempts >= 2 && next.LastDeliveryError != "inbox unavailable"
 		})
 		w = h.only(owner.ID)
 		if prior == "own" {
