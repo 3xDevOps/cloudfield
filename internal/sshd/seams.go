@@ -161,6 +161,9 @@ type RunController interface {
 	// ACPPending lists an enhanced run's open requests with their options;
 	// nil without a live session.
 	ACPPending(run domain.RunID) []acphost.Request
+	// ACPPendingReplayed is ACPPending once a session a restart reattached
+	// has its unanswered requests pending again.
+	ACPPendingReplayed(ctx context.Context, run domain.RunID) ([]acphost.Request, error)
 	// ACPAnswer resolves a pending request of an enhanced run's agent; the
 	// first answer wins. values is the form answer for an accepted question.
 	ACPAnswer(run domain.RunID, requestID, optionID string, values map[string]any) error

@@ -337,6 +337,11 @@ type LaunchOptions struct {
 	// Admitted; a replayed or refused launch never calls it.
 	Created         func(RunID)
 	ExtraWorkspaces []WorkspaceID
+	// PermissionPrompts is a person's choice for the session's permission
+	// requests, made from PermissionPromptsClient (a domain.AutoAllowClient
+	// value); empty follows the member's setting.
+	PermissionPrompts       PermissionPrompts
+	PermissionPromptsClient string
 	// ReservedRunID creates the run under an ID minted beforehand.
 	ReservedRunID RunID
 	// Retry marks a launch tried again unasked after the server had no

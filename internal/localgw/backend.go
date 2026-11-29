@@ -478,12 +478,15 @@ var noReplay = map[string]bool{
 	protocol.MethodRunModeSwitch:   true,
 	protocol.MethodRunInputAnswer:  true,
 	protocol.MethodRunInputRespond: true,
-	protocol.MethodRunACPCancel:    true,
-	protocol.MethodRunInterrupt:    true,
-	protocol.MethodRunOptionSet:    true,
-	protocol.MethodTemplateLaunch:  true,
-	protocol.MethodTemplateDelete:  true,
-	protocol.MethodScheduleDelete:  true,
+	// A replay would undo a choice made for a session under it since.
+	protocol.MethodRunAutoAllowSet:      true,
+	protocol.MethodPermissionPromptsSet: true,
+	protocol.MethodRunACPCancel:         true,
+	protocol.MethodRunInterrupt:         true,
+	protocol.MethodRunOptionSet:         true,
+	protocol.MethodTemplateLaunch:       true,
+	protocol.MethodTemplateDelete:       true,
+	protocol.MethodScheduleDelete:       true,
 
 	protocol.MethodDictationTranscribe: true,
 

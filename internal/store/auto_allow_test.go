@@ -1,0 +1,212 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+func attachChild(t *testing.T, db *DB, parent, child *domain.Run) {
+	t.Helper()
+	if _, err := db.db.Exec(
+		`INSERT INTO run_children (run_id, parent_run_id, root_run_id, tree_key, workspace_id, owner_member_id,
+			account_member_id, harness, mode, purpose, task, base_commit, idempotency_key, request_hash, state, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, 'claude', 'acp', 'p', 't', 'c', ?, 'h', 'started', 1)`,
+		child.ID, parent.ID, parent.ID, parent.ID, child.WorkspaceID, child.MemberID, child.MemberID, child.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func liveACP(t *testing.T, db *DB, w domain.WorkspaceID, m domain.MemberID) *domain.Run {
+	t.Helper()
+	r := &domain.Run{WorkspaceID: w, MemberID: m, HomeMemberID: m, Task: "t", Harness: "claude", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+	if err := db.CreateRun(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestRunAutoAllowFollowsTheNearestChoiceThenTheLaunchersSetting(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	w := mustCreateWorkspace(t, db)
+	ada, bob := mustCreateMember(t, db), mustCreateMember(t, db)
+	parent, child, other := liveACP(t, db, w.ID, ada.ID), liveACP(t, db, w.ID, ada.ID), liveACP(t, db, w.ID, ada.ID)
+	attachChild(t, db, parent, child)
+	resolve := func(r *domain.Run) AutoAllow {
+		t.Helper()
+		a, err := db.RunAutoAllow(ctx, r.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	set := func(r *domain.Run, on bool, by domain.MemberID) {
+		t.Helper()
+		if err := db.SetRunAutoAllow(ctx, AutoAllowRow{RunID: r.ID, On: on, SetBy: by, SetAt: time.Now(),
+			Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, r := range []*domain.Run{parent, child, other} {
+		if a := resolve(r); a.On || a.From != "" {
+			t.Fatalf("with nothing chosen, %s = %+v", r.ID, a)
+		}
+	}
+	set(other, false, bob.ID)
+	if err := db.SetRunAutoAllow(ctx, AutoAllowRow{RunID: other.ID, On: true, SetBy: ada.ID, SetAt: time.Now(),
+		Source: domain.AutoAllowSourceLaunch, Client: domain.AutoAllowClientCLI}); err != nil {
+		t.Fatal(err)
+	}
+	if a := resolve(other); a.On || a.SetBy != bob.ID {
+		t.Fatalf("a launch's choice replaced one made for the session since: %+v", a)
+	}
+	if err := db.ClearRunAutoAllow(ctx, other.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	set(parent, true, bob.ID)
+	if a := resolve(child); !a.On || a.From != domain.AutoAllowParent || a.RunID != parent.ID || a.SetBy != bob.ID {
+		t.Fatalf("a child of a session that is on = %+v", a)
+	}
+	if a := resolve(other); a.On {
+		t.Fatalf("a session outside the tree = %+v", a)
+	}
+	set(child, false, ada.ID)
+	if a := resolve(child); a.On || a.From != domain.AutoAllowSession {
+		t.Fatalf("a child set to ask under a parent that is on = %+v", a)
+	}
+	set(child, true, ada.ID)
+	set(parent, false, ada.ID)
+	if a := resolve(child); a.On || a.From != domain.AutoAllowParent {
+		t.Fatalf("turning the parent off left its child on: %+v", a)
+	}
+
+	if err := db.SetMemberAutoAllow(ctx, AutoAllowRow{SetBy: ada.ID, On: true, SetAt: time.Now(), Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []*domain.Run{parent, child, other} {
+		if a := resolve(r); !a.On || a.From != domain.AutoAllowMember || a.SetBy != ada.ID || a.Source != domain.AutoAllowSourceCard {
+			t.Fatalf("with the launcher's setting on, %s = %+v", r.ID, a)
+		}
+	}
+	if n, err := db.MemberAutoAllowReach(ctx, ada.ID); err != nil || n != 3 {
+		t.Fatalf("reach = %d, %v, want 3", n, err)
+	}
+	set(other, false, ada.ID)
+	if a := resolve(other); a.On {
+		t.Fatalf("one session set back to ask = %+v", a)
+	}
+	if err := db.ClearRunAutoAllow(ctx, other.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	set(other, true, ada.ID)
+	kept, keptOn := liveACP(t, db, w.ID, ada.ID), liveACP(t, db, w.ID, ada.ID)
+	attachChild(t, db, other, kept)
+	attachChild(t, db, other, keptOn)
+	set(keptOn, true, ada.ID)
+	if err := db.TransferRunWithHandoff(ctx, &HandoffOutbox{ID: "handoff-1", WorkspaceID: w.ID, RunID: other.ID,
+		ActorID: ada.ID, FromMemberID: ada.ID, ToMemberID: bob.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if a := resolve(other); a.On || a.Source != domain.AutoAllowSourceHandoff {
+		t.Fatalf("a session handed to Bob keeps Ada's choice: %+v", a)
+	}
+	for _, r := range []*domain.Run{kept, keptOn} {
+		if a := resolve(r); a.On || a.Source != domain.AutoAllowSourceHandoff {
+			t.Fatalf("a subsession the handoff left with Ada, whose setting is on, does not ask: %+v", a)
+		}
+	}
+	if err := db.SetMemberAutoAllow(ctx, AutoAllowRow{SetBy: bob.ID, On: true, SetAt: time.Now(), Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientDashboard}); err != nil {
+		t.Fatal(err)
+	}
+	if a := resolve(other); a.On {
+		t.Fatalf("Bob's setting covers a session he did not launch: %+v", a)
+	}
+	if err := db.ClearRunAutoAllow(ctx, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	if a := resolve(other); a.On {
+		t.Fatalf("without the handoff row, Bob's setting covers a session Ada launched: %+v", a)
+	}
+	if n, err := db.MemberAutoAllowReach(ctx, bob.ID); err != nil || n != 0 {
+		t.Fatalf("Bob's reach = %d, %v, want 0", n, err)
+	}
+
+	if err := db.SetMemberAutoAllow(ctx, AutoAllowRow{SetBy: ada.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if a := resolve(parent); a.On {
+		t.Fatalf("after the setting was turned off = %+v", a)
+	}
+
+	set(parent, true, ada.ID)
+	if _, err := db.UpdateRunStatus(ctx, parent.ID, domain.RunInterrupted, "server restarted", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if a := resolve(parent); !a.On {
+		t.Fatalf("an interrupted session lost its choice: %+v", a)
+	}
+	if _, err := db.UpdateRunStatus(ctx, parent.ID, domain.RunCompleted, "closed", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if a := resolve(parent); a.On || a.From != "" {
+		t.Fatalf("a closed session kept its choice for a reopen: %+v", a)
+	}
+	// A relaunch that fails puts the closed row back with UpdateRun: an on
+	// set while it was briefly running goes with it.
+	reopened, err := db.GetRun(ctx, parent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened.Status = domain.RunRunning
+	if err := db.UpdateRun(ctx, reopened); err != nil {
+		t.Fatal(err)
+	}
+	set(parent, true, ada.ID)
+	reopened.Status = domain.RunCompleted
+	if err := db.UpdateRun(ctx, reopened); err != nil {
+		t.Fatal(err)
+	}
+	if a := resolve(parent); a.On || a.From != "" {
+		t.Fatalf("a failed relaunch kept the on set during it: %+v", a)
+	}
+
+	// A person's off on a session that is not running outlives their
+	// turning the member setting on; on a running one it goes, with a note.
+	stopped, running := liveACP(t, db, w.ID, ada.ID), liveACP(t, db, w.ID, ada.ID)
+	set(stopped, false, ada.ID)
+	set(running, false, ada.ID)
+	if _, err := db.UpdateRunStatus(ctx, stopped.ID, domain.RunFailed, "killed", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetMemberAutoAllow(ctx, AutoAllowRow{SetBy: ada.ID, On: true, SetAt: time.Now(), Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientDashboard}); err != nil {
+		t.Fatal(err)
+	}
+	if a := resolve(stopped); a.On || a.From != domain.AutoAllowSession {
+		t.Fatalf("the member setting silently removed the off on a session that is not running: %+v", a)
+	}
+	if a := resolve(running); !a.On || a.From != domain.AutoAllowMember {
+		t.Fatalf("the member setting does not cover a running session set to ask before it: %+v", a)
+	}
+	if err := db.SetMemberAutoAllow(ctx, AutoAllowRow{SetBy: ada.ID}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := db.SetRunAutoAllow(ctx, AutoAllowRow{RunID: parent.ID, On: true, SetBy: ada.ID, SetAt: time.Now(),
+		Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientCLI}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("turning a closed session on = %v, want ErrConflict", err)
+	}
+	set(child, false, ada.ID)
+	if _, err := db.UpdateRunStatus(ctx, child.ID, domain.RunCompleted, "closed", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if a := resolve(child); a.From != domain.AutoAllowSession || a.On {
+		t.Fatalf("closing a session erased the choice to keep asking: %+v", a)
+	}
+}
