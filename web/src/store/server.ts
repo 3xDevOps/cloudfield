@@ -62,6 +62,7 @@ const phaseOrder: Record<ServerUpdatePhase, number> = {
   failed: 0,
   rolled_back: 0,
   cancelled: 0,
+  available: 0,
 }
 
 /** The phases between the decision to update and the new process committing. */

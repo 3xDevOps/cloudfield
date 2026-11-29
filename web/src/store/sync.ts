@@ -43,6 +43,7 @@ import { isProvisional } from '@/store/collaboration'
 import { loadDevices } from '@/store/devices'
 import { applyWatchChanged } from '@/store/watch-notice'
 import { loadWatches } from '@/store/watches'
+import { readServerStatus } from '@/store/updates'
 import { loadMergeProposals } from '@/store/members'
 import { loadEdge } from '@/store/edge'
 import { loadLinear } from '@/store/linear'
@@ -652,7 +653,10 @@ export async function applyEvent(
       store.getState().applyAgentEvent(ev.run_id, (ev.payload ?? {}) as AgentPayload, ev.time)
       break
     case 'server.update': {
-      store.getState().applyServerUpdate(ev.payload as ServerUpdatePayload)
+      const p = ev.payload as ServerUpdatePayload
+      // A prompt is no update in progress: the status carries it.
+      if (p.phase === 'available') void readServerStatus(store, client)
+      else store.getState().applyServerUpdate(p)
       break
     }
     case 'git.branch': {

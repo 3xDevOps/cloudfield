@@ -2155,6 +2155,18 @@ export interface PendingServerUpdate {
   requested_at: string
   /** The server scheduled it itself, when its release check found a newer build on its channel. */
   by_server?: boolean
+  /** The automatic-updates setting a server-scheduled update applies under. */
+  rule?: AutoUpdate
+}
+
+/** When the server applies a release by itself: never, once idle, or as soon as its check finds one. */
+export type AutoUpdate = 'off' | 'idle' | 'available'
+
+/** server.auto_update_set. `retired` is the server's own pending update that turning the setting off cleared. */
+export interface ServerAutoUpdateSet {
+  auto_update: AutoUpdate
+  previous: AutoUpdate
+  retired?: string
 }
 
 /** What a pending update is still waiting for. Paused runs are reported
@@ -2163,6 +2175,8 @@ export interface ServerUpdateWaiting {
   runs: number
   paused: number
   shells: number
+  /** How many of `runs` have not finished launching: all an update under "available" waits for. */
+  starting?: number
 }
 
 /** The outcome of the last update the server tried. */
@@ -2171,6 +2185,8 @@ export interface ServerUpdateAttempt {
   outcome: 'applied' | 'failed'
   /** The real error behind a failed attempt. */
   detail?: string
+  /** The automatic-updates setting that applied an update the server scheduled itself. */
+  rule?: AutoUpdate
   at: string
 }
 
@@ -2183,6 +2199,12 @@ export interface ServerUpdateStatus {
   server_hotfix?: number
   /** The release channel the server follows; absent on servers from before channels. */
   channel?: ReleaseChannel
+  /** Absent on servers from before the setting, which update themselves when idle. */
+  auto_update?: AutoUpdate
+  /** A server that updated itself before the setting existed, until a super admin chooses: `dropped` when the upgrade cancelled the update it had scheduled. */
+  auto_update_note?: 'off' | 'dropped'
+  /** The release an "off" server asks its super admins to apply. */
+  prompt?: string
   /** The server has not chosen a channel yet and follows beta. */
   channel_pending?: boolean
   /** The running build is above the channel's: the server stays on it until the channel reaches it. */
@@ -2374,6 +2396,8 @@ export type ServerUpdatePhase =
   | 'failed'
   | 'rolled_back'
   | 'cancelled'
+  /** An "off" server's prompt for a release: no update is in progress. */
+  | 'available'
 
 /** The server.update event payload: one moment of a self-update. */
 export interface ServerUpdatePayload {
@@ -2383,6 +2407,8 @@ export interface ServerUpdatePayload {
   /** The real error behind a failed or rolled_back phase. */
   detail?: string
   from_version?: string
+  /** The automatic-updates setting behind a phase the server caused itself. */
+  rule?: AutoUpdate
 }
 
 

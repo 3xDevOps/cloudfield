@@ -8575,6 +8575,25 @@ from a nightly is not older than that nightly.
   a **Promote** link to
   `https://github.com/3xDevOps/cloudfield/actions/workflows/promote.yml`. The
   link only opens that page; its Run button promotes.
+- **Automatic updates.** The same section has an **Automatic updates** row
+  (`src/routes/settings/auto-update.tsx`), shown once `server.update_status`
+  carries `auto_update`: **Off**, **When idle** and **As soon as released**
+  pills for a super admin, the current value as a badge for everyone else,
+  and under it what the current value does
+  ([install.md](install.md#automatic-updates)). Off and When idle save at
+  once with `server.auto_update_set`. As soon as released first asks
+  **Update as soon as a release is out?**, which lists what a person with a
+  running session meets during an update: agents keep working; attached
+  terminals disconnect and the dashboard reconnects its own; SSH connections
+  into sessions and `cloudfield sync` are cut; a session launched in that
+  moment can fail; every older app and CLI must update before it connects
+  again; and how often, *up to 6 restarts a day* on nightly. When turning it
+  off cancels the update the server had scheduled itself, the row says so.
+  A server that updated itself before the setting existed shows a super
+  admin a note there, *Automatic updates are now a choice, and they are
+  off: this server no longer updates itself when idle.*, with no pill
+  selected until one is chosen; choosing any, Off included, ends the note.
+  To turn automatic updates off, pick **Off**.
 - **Channel wait.** While `server.update_status` reports `channel_wait`, the
   server row says the server stays on its build, with both builds, until the
   channel reaches it, instead of "up to date" or an offer. An update the
@@ -8642,12 +8661,18 @@ that runs a newer release than a client refuses that client
 - **The notice row.** The sidebar shows one line, linked to the dialog by
   **Update**. In priority order:
   1. *Server update in progress, terminals reconnect briefly*;
-  2. for admins, *Server update to X failed* or *The server update was
-     rolled back*;
-  3. *Server X is available* (members: *Server X is available, ask an
-     admin*);
-  4. *Update to Cloudfield X failed* or *Cloudfield X is available*;
-  5. *The desktop app is out of date*.
+  2. for super admins, *Server update to X failed* or *The server update
+     was rolled back*;
+  3. for super admins, *Automatic server updates are now off*, on a server
+     that updated itself before the setting existed, until one chooses;
+  4. for super admins, *Server X is available*. This is the prompt of a
+     server whose automatic updates are off: one line per release
+     (`status.prompt`), on every page, until that release is applied,
+     declined or replaced by a newer one, or the super admin dismisses it
+     in the dialog on this browser.
+     Members who cannot update the server get no line;
+  5. *Update to Cloudfield X failed* or *Cloudfield X is available*;
+  6. *The desktop app is out of date*.
 - **The dialog lists the server first.**
   - **Admins** get the server's version, the latest release and the
     release notes link. What else the row offers comes from
@@ -8664,6 +8689,11 @@ that runs a newer release than a client refuses that client
       **Cancel** that sends `when: "cancel"`. A scheduled row also names
       what the update is still waiting for (`status.waiting`), because a
       live terminal attach holds it back the same way a working session does.
+      An update the server scheduled under As soon as released reads
+      *Scheduled by the server, applies as soon as no session is starting.*
+      and names only the sessions still starting. Above the server's row, a
+      server that updated itself before the setting existed shows the
+      automatic-updates note with the three pills.
     - *not capable*: no buttons. The row shows the server's own reason,
       then the commands to run on the server host, each with a copy button.
       A server without `server.update_status` falls back to
@@ -8707,7 +8737,13 @@ that runs a newer release than a client refuses that client
   *failed*: *The server did not finish updating to X within 10 minutes.
   Last error: …*, with the last error the status, the last attempt or the
   status read reported. Every phase is also a row in the activity feed,
-  filterable as *Server updates*.
+  filterable as *Server updates*. A row the server caused itself ends with
+  its rule: *Server update to X is available (automatic updates are off)*,
+  *Server update to X scheduled for when no session is active (automatic
+  updates: when idle)*, *Server update to X scheduled (automatic updates:
+  as soon as released)*, *Server updated to X (automatic updates: as soon
+  as released)*. The `available` phase is a prompt, not an update in
+  progress: it re-reads the status and never becomes the row's phase.
 - **The client row is for everyone.** It names the new version and the
   running one, says what updating costs, and offers **Update now**, the
   release notes and a dismiss. Updating replaces the `aether` binary on

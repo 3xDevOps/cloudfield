@@ -1034,14 +1034,19 @@ A super admin chooses when the server applies a release by itself:
 cloudfield server update --auto idle
 ```
 
-`server.update_status` carries it as `auto_update`, and `cloudfield server
-update --status` prints `automatic updates  off`.
+The dashboard has the same choice in **Settings › Server › Release
+channel › Automatic updates**
+([dashboard-frontend.md](dashboard-frontend.md)). `server.update_status`
+carries it as `auto_update`, and `cloudfield server update --status` prints
+`automatic updates  off`.
 
 The server's check runs every 6 hours on every setting.
 
-**Off.** The check's result is a prompt: a `server.update` event with the
-phase `available` in every workspace's timeline, `prompt` in
-`server.update_status`, and in `--status`:
+**Off.** The check's result is a prompt: *Server update to <tag> is
+available (automatic updates are off)* in every workspace's timeline,
+*Server <tag> is available* at the foot of a super admin's dashboard
+sidebar, whose **Update** opens **Update now** and **Update when idle**,
+`prompt` in `server.update_status`, and in `--status`:
 
 ```
 v0.10.0-nightly.12 is out and automatic updates are off. a super admin applies it with:
@@ -1056,7 +1061,7 @@ release, with the commands to run on the host.
 A release prompts once. The prompt stays until that release is applied,
 a newer one replaces it, an update to it fails, or it is declined (below):
 by a rollback, or by cancelling an update scheduled for it. A prompt has
-no cancel of its own.
+no cancel of its own. Members who are not super admins get no notice.
 
 **As soon as a release is out.** An update stops the server process and
 starts the new one; the previous version does not stay up meanwhile. Under
@@ -1109,7 +1114,9 @@ waits for an idle server.
 **Upgrading from a release where every server updated itself when idle.**
 The setting starts at Off. Until a super admin chooses, `--status` prints
 `automatic updates are now a choice and are off: a server that updated
-itself when idle no longer does.` with the command that chooses. An update the server had scheduled itself is
+itself when idle no longer does.` with the command that chooses, and the
+dashboard shows a super admin *Auto-updates are now off* with the three
+choices. An update the server had scheduled itself is
 cancelled by the upgrade, the note says so, and the next check prompts for
 that release. The change itself leaves a member's scheduled update alone.
 

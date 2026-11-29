@@ -1,0 +1,89 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { describeEvent } from '@/components/event-words'
+import type { Event, GatewayCapabilities, ServerUpdateStatus } from '@/lib/types'
+import { AutoUpdateRow } from '@/routes/settings/auto-update'
+import { useStore } from '@/store'
+import { bob, fakeApi, serverInfo, serverUpdateStatus } from '@/test/fixtures'
+
+const caps: GatewayCapabilities = { gateway: 'server', methods: ['*'], ws: ['events'], local: [] }
+
+function seed(status: Partial<ServerUpdateStatus>, member = serverInfo.member) {
+  useStore.setState({
+    info: { ...serverInfo, member },
+    capabilities: caps,
+    serverUpdate: serverUpdateStatus({ channel: 'nightly', auto_update: 'off', ...status }),
+  })
+}
+
+describe('automatic updates setting', () => {
+  it('saves Off and When idle at once and shows what the server cancelled', async () => {
+    seed({ auto_update: 'idle' })
+    const client = fakeApi({
+      serverAutoUpdateSet: vi.fn(async (mode) => ({ auto_update: mode, previous: 'idle' as const, retired: 'v0.9.0-nightly.13' })),
+    })
+    render(<AutoUpdateRow client={client} />)
+    expect(screen.getByRole('radio', { name: 'When idle' }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByText(/once no session is working, no terminal is attached and no SSH connection into a session is open/)).toBeDefined()
+    fireEvent.click(screen.getByRole('radio', { name: 'Off' }))
+    await waitFor(() => expect(client.serverAutoUpdateSet).toHaveBeenCalledWith('off'))
+    expect(await screen.findByText('The update to v0.9.0-nightly.13 the server had scheduled itself was cancelled.')).toBeDefined()
+  })
+
+  it('asks before "as soon as released", saying what an update interrupts and how often on nightly', async () => {
+    seed({})
+    const client = fakeApi()
+    render(<AutoUpdateRow client={client} />)
+    fireEvent.click(screen.getByRole('radio', { name: 'As soon as released' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Update as soon as a release is out?' })
+    for (const line of [
+      'Agents keep working in their sessions.',
+      'SSH connections into sessions and cloudfield sync are cut.',
+      'A session launched in that moment can fail',
+      'must update before it connects again',
+      'This server follows nightly, which publishes at most every 4 hours: up to 6 restarts a day.',
+    ]) {
+      expect(dialog.textContent).toContain(line)
+    }
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(client.serverAutoUpdateSet).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('radio', { name: 'As soon as released' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Update as soon as released' }))
+    await waitFor(() => expect(client.serverAutoUpdateSet).toHaveBeenCalledWith('available'))
+  })
+
+  it('keeps the upgrade note until a super admin chooses, even the current value', async () => {
+    seed({ auto_update_note: 'dropped' })
+    const client = fakeApi()
+    render(<AutoUpdateRow client={client} />)
+    expect(screen.getByRole('status').textContent).toContain('Automatic updates are now a choice, and they are off: this server no longer updates itself when idle. The update it had scheduled itself was cancelled.')
+    expect(screen.getByRole('radio', { name: 'Off' }).getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(screen.getByRole('radio', { name: 'Off' }))
+    await waitFor(() => expect(client.serverAutoUpdateSet).toHaveBeenCalledWith('off'))
+  })
+
+  it('shows a member the setting without the control or the note; the channel row above says who can change it', () => {
+    seed({ auto_update: 'available', auto_update_note: 'off' }, bob)
+    render(<AutoUpdateRow client={fakeApi()} />)
+    expect(screen.queryByRole('radio')).toBeNull()
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.getByText('As soon as released')).toBeDefined()
+  })
+
+  it('is absent on a server from before the setting', () => {
+    seed({ auto_update: undefined })
+    const { container } = render(<AutoUpdateRow client={fakeApi()} />)
+    expect(container.textContent).toBe('')
+  })
+})
+
+describe('timeline words for a server update', () => {
+  it('names the rule that prompted, scheduled or applied', () => {
+    const line = (payload: Record<string, unknown>) => describeEvent({ type: 'server.update', payload } as Event)
+    expect(line({ phase: 'available', version: 'v0.9.0', rule: 'off' })).toBe('Server update to v0.9.0 is available (automatic updates are off)')
+    expect(line({ phase: 'scheduled', version: 'v0.9.0', rule: 'idle' })).toBe('Server update to v0.9.0 scheduled for when no session is active (automatic updates: when idle)')
+    expect(line({ phase: 'scheduled', version: 'v0.9.0', rule: 'available' })).toBe('Server update to v0.9.0 scheduled (automatic updates: as soon as released)')
+    expect(line({ phase: 'applied', version: 'v0.9.0', rule: 'available' })).toBe('Server updated to v0.9.0 (automatic updates: as soon as released)')
+    expect(line({ phase: 'scheduled', version: 'v0.9.0' })).toBe('Server update to v0.9.0 scheduled for when no session is active')
+  })
+})

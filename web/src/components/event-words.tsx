@@ -173,16 +173,28 @@ const presenceWords: Record<string, string> = {
 }
 
 const updateWords: Record<string, (version: string) => string> = {
+  available: (v) => `Server update${v} is available`,
   scheduled: (v) => `Server update${v} scheduled for when no session is active`,
+  applied: (v) => `Server updated${v}`,
+  rolled_back: (v) => `Server update${v} rolled back`,
   applying: (v) => `Downloading the server update${v}`,
   restarting: (v) => `Server restarting${v}`,
   failed: (v) => `Server update${v} failed`,
   cancelled: (v) => `Server update${v} cancelled`,
 }
 
+const updateRule: Record<string, string> = {
+  off: 'automatic updates are off',
+  idle: 'automatic updates: when idle',
+  available: 'automatic updates: as soon as released',
+}
+
 function updateLine(p: Payload): string {
   const version = text(p.version) ? ` to ${text(p.version)}` : ''
-  const line = (updateWords[text(p.phase)] ?? ((v: string) => `Server update${v}`))(version)
+  const immediate = text(p.phase) === 'scheduled' && text(p.rule) === 'available'
+  const words = immediate ? (v: string) => `Server update${v} scheduled` : updateWords[text(p.phase)]
+  const rule = updateRule[text(p.rule)]
+  const line = `${(words ?? ((v: string) => `Server update${v}`))(version)}${rule ? ` (${rule})` : ''}`
   return text(p.detail) ? `${line}: ${text(p.detail)}` : line
 }
 

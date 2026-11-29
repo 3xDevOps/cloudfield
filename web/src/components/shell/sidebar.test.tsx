@@ -10,7 +10,7 @@ import { useAttention } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
 import { hydrate } from '@/store/sync'
-import { alice, bob, fakeApi, otherWorkspace, run, runHistory, updateStatus, vera, workspace } from '@/test/fixtures'
+import { alice, bob, fakeApi, otherWorkspace, run, runHistory, serverInfo, serverUpdateStatus, updateStatus, vera, workspace } from '@/test/fixtures'
 import { atViewport } from '@/test/viewport'
 
 vi.mock('@/components/ui/agent-glyph', async (importOriginal) => {
@@ -767,6 +767,28 @@ describe('update notice and footer', () => {
     expect(nav().getByText(/is available/)).toBeDefined()
     fireEvent.click(nav().getByRole('button', { name: 'Update' }))
     expect(await screen.findByRole('heading', { name: 'Updates' })).toBeDefined()
+  })
+
+  it('prompts only a super admin for a server release, and tells one that automatic updates are now off', () => {
+    const behind = serverUpdateStatus({ update_available: true, prompt: 'v1.3.0' })
+    useStore.setState({ info: { ...serverInfo, member: bob }, serverUpdate: behind })
+    const member = render(<AppShell />)
+    expect(nav().queryByText(/is available/)).toBeNull()
+    member.unmount()
+
+    useStore.setState({ info: serverInfo, serverUpdate: behind })
+    const admin = render(<AppShell />)
+    expect(nav().getByText('Server 1.3.0 is available')).toBeDefined()
+    admin.unmount()
+
+    useStore.setState({ serverUpdate: { ...behind, prompt: undefined } })
+    const declined = render(<AppShell />)
+    expect(nav().queryByText(/is available/)).toBeNull()
+    declined.unmount()
+
+    useStore.setState({ serverUpdate: { ...behind, auto_update_note: 'off' } })
+    render(<AppShell />)
+    expect(nav().getByText('Automatic server updates are now off')).toBeDefined()
   })
 
   it('leaves a packaged CLI to its app, with no row', () => {

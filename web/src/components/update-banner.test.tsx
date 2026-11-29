@@ -280,6 +280,37 @@ describe('the server update banner', () => {
     expect(await screen.findByText('Scheduled by the server, applies when no session is active.')).toBeTruthy()
   })
 
+  test('an update the server scheduled under "as soon as released" says the one thing it waits for', async () => {
+    const client = seedServer({
+      status: serverUpdateStatus({
+        update_available: true,
+        auto_update: 'available',
+        pending: { version: 'v1.3.0', requested_by: 'server', requested_at: '2026-08-14T10:06:00Z', by_server: true, rule: 'available' },
+        waiting: { runs: 4, paused: 0, shells: 2, starting: 1 },
+      }),
+    })
+    render(<UpdateHost client={client} />)
+    expect(await screen.findByText('Scheduled by the server, applies as soon as no session is starting.')).toBeTruthy()
+    expect(screen.getByText('Waiting for 1 session to finish starting.')).toBeTruthy()
+    expect(screen.queryByText(/4 sessions/)).toBeNull()
+  })
+
+  test('a server that updated itself before the setting shows its note with the choice to a super admin only', async () => {
+    const status = serverUpdateStatus({ auto_update: 'off', auto_update_note: 'dropped' })
+    const member = seedServer({ self: bob, status })
+    const view = render(<UpdateHost client={member} />)
+    await waitFor(() => expect(member.serverUpdateStatus).toHaveBeenCalled())
+    expect(screen.queryByText('Automatic server updates are now a choice.')).toBeNull()
+    view.unmount()
+
+    const client = seedServer({ status })
+    render(<UpdateHost client={client} />)
+    expect(await screen.findByText('Automatic server updates are now a choice.')).toBeTruthy()
+    expect(screen.getByText(/this server no longer updates itself when idle\. The update it had scheduled itself was cancelled\./)).toBeTruthy()
+    fireEvent.click(screen.getByRole('radio', { name: 'When idle' }))
+    await waitFor(() => expect(client.serverAutoUpdateSet).toHaveBeenCalledWith('idle'))
+  })
+
   test('shows why the server could not schedule an update itself, and the decline note, unchanged', async () => {
     const reason = 'preflight: release v1.3.0 needs store schema 120, this database is at 121'
     const client = seedServer({
