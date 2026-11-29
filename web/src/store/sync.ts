@@ -731,7 +731,8 @@ export async function applyEvent(
         for (const id of ids) ids.push(...all.filter((r) => r.parent_run_id === id && !ids.includes(r.id)).map((r) => r.id))
         // A finished session's record never carries the state: only the running ones are read again.
         const running = new Set(all.filter((r) => r.status === 'running' || r.status === 'needs-attention').map((r) => r.id))
-        for (const id of ids.filter((id) => id === ev.run_id || running.has(id))) {
+        // The handoff's own session was read above.
+        for (const id of ids.filter((id) => (id === ev.run_id ? kind !== 'handoff' : running.has(id)))) {
           if (!(await readRun(store, client, id, signal, { gone: true, held: true }))) return false
         }
       }

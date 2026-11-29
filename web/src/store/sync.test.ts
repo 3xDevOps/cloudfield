@@ -1605,6 +1605,19 @@ describe('applyEvent', () => {
     expect(client.runGet).toHaveBeenCalledWith('run_grandchild')
     expect(store.getState().runs.run_child.auto_allow).toEqual(auto)
   })
+  it('keeps the Always allow state read at a status change when an older snapshot lands after it', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    store.getState().setInfo({ ...store.getState().info!, features: ['auto-allow'] })
+    store.getState().upsertRun(run({ status: 'provisioning' }))
+    const auto = { from: 'member' as const, set_by: alice.id, set_at: '2026-11-29T10:00:00Z', source: 'settings' as const, client: 'dashboard' as const }
+    const client = fakeApi({ runGet: vi.fn(async () => run({ status: 'provisioning', auto_allow: auto })) })
+    await applyEvent(store, statusEvent({ id: 'evt_8', seq: 8, payload: { from: 'provisioning', to: 'running', status_seq: 5 } }), client)
+    // A read that started while the session was provisioning.
+    store.getState().upsertRun(run({ status: 'provisioning', status_seq: 4 }))
+    expect(store.getState().runs.run_1.status).toBe('running')
+    expect(store.getState().runs.run_1.auto_allow).toEqual(auto)
+  })
   it('reads a session\'s Always allow again when it starts or stops running, which run.status does not carry', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())

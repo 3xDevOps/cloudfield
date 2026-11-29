@@ -1658,8 +1658,9 @@ Removal also repairs the selection and open route before any refresh awaits.
   So does a `note` on a session it holds whose message names Always allow,
   except an automatic answer's ("allowed automatically …"), because an
   Always allow change publishes only that note. An automatic answer's note on
-  a session shown as asking reads its Always allow state once. The sessions held
-  under it, at every level, are re-read with it, since they follow the change and get no note.
+  a session shown as asking reads its Always allow state once. The running sessions held
+  under it, at every level, are re-read with it, since they follow the change and get no note; a finished one's record
+  never carries the state.
   A `run.status` that takes a held session into or out of running reads its
   `auto_allow` and `auto_allow_off` again, which that event does not carry.
   `run.title`, `run.model`, `run.effort`, `run.protected` and `run.archived` follow the
