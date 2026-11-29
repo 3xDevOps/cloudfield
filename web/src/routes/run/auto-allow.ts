@@ -1,0 +1,81 @@
+import type { AutoAllow, Run } from '@/lib/types'
+
+export const autoAllowFeature = 'auto-allow'
+
+/** Cloudfield's Always allow choices a permission card offers: the request's allow_once option, and whether "all my sessions" applies. */
+export interface AlwaysOffer {
+  optionID: string
+  member: boolean
+}
+
+type AutoAllowRun = Pick<Run, 'acp' | 'mode' | 'status' | 'member_id' | 'launched_by'>
+
+/** A session's request as the session stream carries it. */
+interface AlwaysRequest {
+  id: string
+  kind: string
+  status?: string
+  tool_kind?: string
+  options?: { id: string; kind?: string }[]
+}
+
+/** The ACP tool kinds the server answers for; it refuses `always` for `switch_mode`, an empty kind or one ACP does not name. */
+const answerableKinds = new Set(['read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'other'])
+
+/** Only a running Enhanced session that is not Background can be turned on; the server refuses anything else with -32002. */
+export function autoAllowLive(run: Pick<Run, 'acp' | 'mode' | 'status'>): boolean {
+  return !!run.acp && run.mode !== 'headless' && (run.status === 'running' || run.status === 'needs-attention')
+}
+
+/**
+ * The server takes `always` only with the allow_once option of an agent's
+ * permission request to use a tool: never a sudo request, a question, a link
+ * request or a change of mode (which includes approving a plan), and only
+ * when one option has that id. "All my sessions" needs the viewer to have
+ * launched the session and still own it; a session from before launchers
+ * were recorded has no launcher.
+ */
+export function alwaysOffer(request: AlwaysRequest, run: AutoAllowRun, viewer: string | undefined, supported: boolean): AlwaysOffer | undefined {
+  if (!supported || !autoAllowLive(run)) return undefined
+  if (request.kind !== 'permission' || (request.status !== undefined && request.status !== 'pending') || request.id.startsWith('sudo-')) return undefined
+  if (!answerableKinds.has(request.tool_kind ?? '')) return undefined
+  const options = request.options ?? []
+  const option = options.find((o) => o.kind === 'allow_once')
+  if (!option?.id || options.filter((o) => o.id === option.id).length !== 1) return undefined
+  return { optionID: option.id, member: !!viewer && run.member_id === viewer && run.launched_by === viewer }
+}
+
+/** What Always allow never answers, said the same way on the card, at launch and in Settings. */
+export const stillAsked = 'Sudo requests, plan approvals, questions and link requests still ask you.'
+
+export const sessionAlwaysNote = 'Allows this and every later tool request in this session and its subsessions, until you turn it off in the session\'s Details.'
+
+export function memberAlwaysNote(sessions: number | undefined): string {
+  const where = sessions === undefined ? 'all your running Enhanced sessions' : `your ${sessions} running Enhanced session${sessions === 1 ? '' : 's'}`
+  return `Allows this and every later tool request in ${where}, and in Enhanced sessions you launch from now on. Turn it off in Settings > Launch.`
+}
+
+/** Where the choice that covers a session comes from, for "Always allow on · from …". */
+export function autoAllowSource(auto: AutoAllow, viewer: string | undefined, name: (id: string) => string): string {
+  switch (auto.from) {
+    case 'session':
+      return 'set on this session'
+    case 'parent':
+      return 'inherited from its parent session'
+    case 'member':
+      return auto.set_by === viewer ? 'from your setting' : `from ${name(auto.set_by)}'s setting`
+  }
+}
+
+type ChoiceRun = Pick<Run, 'auto_allow' | 'auto_allow_off'>
+
+/** The session's own choice, which `run.auto_allow.set` must be told it replaces: `inherit` when it has none. */
+export function ownChoice(run: ChoiceRun): 'on' | 'off' | 'inherit' {
+  if (run.auto_allow?.from === 'session') return 'on'
+  return run.auto_allow_off === 'session' ? 'off' : 'inherit'
+}
+
+/** The run's own `off` hides a member setting that would cover it: only its owner, who launched it, can make it follow that setting again. */
+export function offersFollow(run: AutoAllowRun & ChoiceRun, viewer: string | undefined, setting: 'ask' | 'allow' | undefined): boolean {
+  return run.auto_allow_off === 'session' && autoAllowLive(run) && setting === 'allow' && !!viewer && run.member_id === viewer && run.launched_by === viewer
+}

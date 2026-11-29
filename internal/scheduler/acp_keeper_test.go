@@ -128,6 +128,12 @@ func TestEnhancedRunKeepsAPendingPermissionThroughARestart(t *testing.T) {
 		return len(pending) == 1
 	})
 
+	opened, known := e.sched.InputOpened(run.ID)[pending[0]]
+	if !known {
+		t.Fatal("the request has no opening time")
+	}
+	time.Sleep(50 * time.Millisecond)
+
 	s := e.restart(t, e.sched)
 	var adopted []domain.RunInputRequest
 	waitFor(t, "the permission request after the restart", func() bool {
@@ -136,6 +142,11 @@ func TestEnhancedRunKeepsAPendingPermissionThroughARestart(t *testing.T) {
 	})
 	if adopted[0].ID != pending[0].ID {
 		t.Fatalf("the request is %q after the restart, want %q", adopted[0].ID, pending[0].ID)
+	}
+	// The adopted session reports no request, its turn, then the request
+	// again: it is the one that was open, since when it opened.
+	if again := s.InputOpened(run.ID)[adopted[0]]; !again.Equal(opened) {
+		t.Fatalf("the request opened at %v after the restart, want %v still", again, opened)
 	}
 	if err := s.ACPAnswer(run.ID, adopted[0].ID, "allow", nil); err != nil {
 		t.Fatal(err)
