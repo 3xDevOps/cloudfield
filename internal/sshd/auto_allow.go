@@ -294,22 +294,22 @@ func (s *Server) runAutoAllowSet(ctx context.Context, member domain.MemberID, ra
 		// The setting it falls back to is the owner's, so only they say
 		// the session follows it.
 		perr = s.admitWithoutLease(ctx, member, run, protocol.MethodRunAutoAllowSet, "its permission requests are theirs to answer", func() error {
-			r, err := s.cfg.Store.GetRun(ctx, run)
-			if err != nil {
-				return err
+			r, gerr := s.cfg.Store.GetRun(ctx, run)
+			if gerr != nil {
+				return gerr
 			}
 			if r.MemberID != member {
 				return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
 					"%s: only session %s's owner makes it follow their own setting; turn Always allow on or off for the session instead", protocol.MethodRunAutoAllowSet, run)}
 			}
-			if err := unchanged(); err != nil {
-				return err
+			if cerr := unchanged(); cerr != nil {
+				return cerr
 			}
-			if err := s.cfg.Store.ClearRunAutoAllow(ctx, run); err != nil {
-				if errors.Is(err, store.ErrNotFound) {
+			if cerr := s.cfg.Store.ClearRunAutoAllow(ctx, run); cerr != nil {
+				if errors.Is(cerr, store.ErrNotFound) {
 					return nil
 				}
-				return err
+				return cerr
 			}
 			return s.noteAutoAllow(ctx, r, member, "removed this session's own Always allow choice (from the "+clientWord(client)+")")
 		})
