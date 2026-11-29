@@ -218,6 +218,21 @@ async function readAutoAllow(store: RootStore, client: Api, runID: string, signa
   return !signal?.aborted
 }
 
+/**
+ * Reads the Always allow state of the running Enhanced sessions that use workspace `ws` again: who may steer them
+ * follows the workspace's steer-others rule and each member's access to it, and no event about either names a session.
+ */
+async function readAutoAllowIn(store: RootStore, client: Api, ws: string, signal: AbortSignal | undefined): Promise<boolean> {
+  const ids = Object.values(store.getState().runs)
+    .filter((r) => r.acp && r.mode !== 'headless' && (r.status === 'running' || r.status === 'needs-attention')
+      && (r.workspace_id === ws || r.repos?.some((repo) => repo.workspace_id === ws)))
+    .map((r) => r.id)
+  for (const id of ids) {
+    if (!(await readAutoAllow(store, client, id, signal))) return false
+  }
+  return true
+}
+
 /** False means the fetch failed or its owner was disposed. */
 export async function hydrate(
   store: RootStore,
@@ -521,6 +536,9 @@ export async function applyEvent(
         noteUnreachable(store, client, err, signal)
         return false
       }
+      // A grant, a revocation or a new owner can give or take a teammate's right to steer the sessions there,
+      // and with it whether the Always allow they chose answers.
+      if (ev.type === 'workspace.access' && !(await readAutoAllowIn(store, client, ev.workspace_id, signal))) return false
       break
     }
     case 'assistant.notice':
@@ -723,6 +741,9 @@ export async function applyEvent(
       // chose it came back, which no event says.
       if (automatic && ev.run_id && store.getState().runs[ev.run_id] && !store.getState().runs[ev.run_id].auto_allow
         && !(await readAutoAllow(store, client, ev.run_id, signal))) return false
+      // The workspace's steer-others rule decides whether a teammate's Always allow answers; its change is only this note.
+      if (kind === 'note' && !ev.run_id && ev.workspace_id && message?.startsWith('workspace settings: steer_others set to')
+        && !(await readAutoAllowIn(store, client, ev.workspace_id, signal))) return false
       const changed = kind === 'handoff' || (kind === 'note' && !!message?.includes('Always allow') && !automatic)
       if (changed && ev.run_id && store.getState().runs[ev.run_id]) {
         const all = Object.values(store.getState().runs)

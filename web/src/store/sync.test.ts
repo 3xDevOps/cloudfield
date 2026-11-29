@@ -1605,6 +1605,27 @@ describe('applyEvent', () => {
     expect(client.runGet).toHaveBeenCalledWith('run_grandchild')
     expect(store.getState().runs.run_child.auto_allow).toEqual(auto)
   })
+  it("reads Always allow again in a workspace whose steer-others rule or a member's access changed", async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    store.getState().setInfo({ ...store.getState().info!, features: ['auto-allow'] })
+    const enhanced = { mode: 'acp', acp: true, member_id: bob.id }
+    store.getState().upsertRun(run({ id: 'run_here', ...enhanced }))
+    store.getState().upsertRun(run({ id: 'run_extra', ...enhanced, workspace_id: 'ws_other', repos: [{ workspace_id: workspace.id, name: 'app', path: '/repos/app', branch: 'main', primary: false }] }))
+    store.getState().upsertRun(run({ id: 'run_done', ...enhanced, status: 'completed' }))
+    store.getState().upsertRun(run({ id: 'run_elsewhere', ...enhanced, workspace_id: 'ws_other' }))
+    const auto = { from: 'session' as const, set_by: alice.id, set_at: '2026-11-29T10:00:00Z', source: 'card' as const, client: 'dashboard' as const }
+    const client = fakeApi({ runGet: vi.fn(async (id: string) => run({ id, ...enhanced, auto_allow: auto })) })
+    // Restoring the rule publishes only a workspace note, naming no session.
+    await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, run_id: '', type: 'workspace.timeline', payload: { kind: 'note', message: 'workspace settings: steer_others set to default' } }), client)
+    expect(vi.mocked(client.runGet).mock.calls.map(([id]) => id).sort()).toEqual(['run_extra', 'run_here'])
+    expect(store.getState().runs.run_here.auto_allow).toEqual(auto)
+    expect(store.getState().runs.run_done.auto_allow).toBeUndefined()
+
+    vi.mocked(client.runGet).mockClear()
+    await applyEvent(store, statusEvent({ id: 'evt_8', seq: 8, run_id: '', type: 'workspace.access', payload: { workspace_id: workspace.id, member_id: alice.id, action: 'granted' } }), client)
+    expect(vi.mocked(client.runGet).mock.calls.map(([id]) => id).sort()).toEqual(['run_extra', 'run_here'])
+  })
   it('keeps the Always allow state read at a status change when an older snapshot lands after it', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())
