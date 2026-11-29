@@ -27,7 +27,9 @@ export function ServerSection({ client = api }: { client?: Api } = {}) {
   const admin = useIsAdmin()
   const superAdmin = useIsSuperAdmin()
   const caps = useCapability()
-  const update = useUpdateNotice(true)
+  // The automatic-updates note has its own row and pills further down.
+  const notice = useUpdateNotice(true)
+  const update = notice?.label ? null : notice
   const { server, client: cli } = useUpdateTargets()
   const packaged = useStore((s) => s.update?.cli.packaged)
   const openUpdates = useStore((s) => s.setUpdatesOpen)

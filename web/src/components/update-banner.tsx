@@ -142,7 +142,7 @@ function AutoUpdateNotice({ client }: { client: Api }) {
         <ServerCog className="size-4" />
       </div>
       <div className={bannerContent}>
-        <p className="font-medium">Automatic server updates are now a choice.</p>
+        <p className="font-medium">Automatic server updates are now a choice</p>
         <AutoUpdateNoteText dropped={status.auto_update_note === 'dropped'} />
         <AutoUpdateChoice status={status} client={client} />
       </div>
@@ -184,7 +184,16 @@ function ClientRow({ client, target, serverBehind }: { client: Api; target: Upda
 }
 
 /** A server update already moving is named even when dismissed: it is about to restart the server. */
-export function useUpdateNotice(includeDismissed = false): { text: string; action: boolean } | null {
+export type UpdateNoticeLine = {
+  text: string
+  action: boolean
+  /** The action's label when it is not an update: it opens a setting. */
+  label?: string
+  /** The whole sentence, where `text` is cut to fit the sidebar. */
+  title?: string
+}
+
+export function useUpdateNotice(includeDismissed = false): UpdateNoticeLine | null {
   const caps = useCapability()
   const superAdmin = useIsSuperAdmin()
   const update = useStore((s) => s.update)
@@ -207,7 +216,12 @@ export function useUpdateNotice(includeDismissed = false): { text: string; actio
     return { text: 'The server update was rolled back', action: true }
   }
   if (superAdmin && autoUpdateNote) {
-    return { text: 'Automatic server updates are now off', action: true }
+    return {
+      text: 'Auto-updates are now off',
+      action: true,
+      label: 'Choose',
+      title: 'Automatic server updates are now a choice and start off. Choose off, when idle or as soon as released.',
+    }
   }
   // Only who can update the server is prompted to.
   if (superAdmin && prompted && server.state === 'available' && dismissed.server !== server.latest) {

@@ -36,7 +36,8 @@ describe('automatic updates setting', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'As soon as released' }))
     const dialog = await screen.findByRole('dialog', { name: 'Update as soon as a release is out?' })
     for (const line of [
-      'Agents keep working in their sessions.',
+      'An Enhanced agent the server cannot reattach to has its turn interrupted.',
+      'what sessions reported in those minutes is lost',
       'SSH connections into sessions and cloudfield sync are cut.',
       'A session launched in that moment can fail',
       'must update before it connects again',
@@ -56,7 +57,10 @@ describe('automatic updates setting', () => {
     seed({ auto_update_note: 'dropped' })
     const client = fakeApi()
     render(<AutoUpdateRow client={client} />)
-    expect(screen.getByRole('status').textContent).toContain('Automatic updates are now a choice, and they are off: this server no longer updates itself when idle. The update it had scheduled itself was cancelled.')
+    expect(screen.getByRole('status').textContent).toContain('Automatic updates start off: a server that updated itself when idle no longer does. The update this server had scheduled was cancelled. Pick one to dismiss this note.')
+    expect(screen.getByText('cloudfield server update --auto idle')).toBeDefined()
+    // No pill is selected yet, so no pill's description is shown as the current one.
+    expect(screen.queryByText(/The server never updates itself/)).toBeNull()
     expect(screen.getByRole('radio', { name: 'Off' }).getAttribute('aria-checked')).toBe('false')
     fireEvent.click(screen.getByRole('radio', { name: 'Off' }))
     await waitFor(() => expect(client.serverAutoUpdateSet).toHaveBeenCalledWith('off'))
@@ -68,6 +72,9 @@ describe('automatic updates setting', () => {
     expect(screen.queryByRole('radio')).toBeNull()
     expect(screen.queryByRole('status')).toBeNull()
     expect(screen.getByText('As soon as released')).toBeDefined()
+    fireEvent.click(screen.getByText('What an update interrupts'))
+    expect(screen.getByText(/SSH connections into sessions and cloudfield sync are cut/)).toBeDefined()
+    expect(screen.getByText('On the nightly channel that can be 6 times a day.')).toBeDefined()
   })
 
   it('is absent on a server from before the setting', () => {

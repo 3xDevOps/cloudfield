@@ -8583,17 +8583,21 @@ from a nightly is not older than that nightly.
   ([install.md](install.md#automatic-updates)). Off and When idle save at
   once with `server.auto_update_set`. As soon as released first asks
   **Update as soon as a release is out?**, which lists what a person with a
-  running session meets during an update: agents keep working; attached
-  terminals disconnect and the dashboard reconnects its own; SSH connections
-  into sessions and `cloudfield sync` are cut; a session launched in that
-  moment can fail; every older app and CLI must update before it connects
-  again; and how often, *up to 6 restarts a day* on nightly. When turning it
-  off cancels the update the server had scheduled itself, the row says so.
-  A server that updated itself before the setting existed shows a super
-  admin a note there, *Automatic updates are now a choice, and they are
-  off: this server no longer updates itself when idle.*, with no pill
-  selected until one is chosen; choosing any, Off included, ends the note.
-  To turn automatic updates off, pick **Off**.
+  running session meets during an update: agents keep working, except an
+  Enhanced agent the server cannot reattach to, whose turn is interrupted;
+  attached terminals disconnect and the dashboard reconnects its own; SSH
+  connections into sessions and `cloudfield sync` are cut; a session
+  launched in that moment can fail; every older app and CLI must update
+  before it connects again; a release that fails to start is rolled back,
+  and when it changed the database, what sessions reported in those minutes
+  is lost; and how often, *up to 6 restarts a day* on nightly. Once saved,
+  the row keeps the same list under **What an update interrupts**. When
+  turning it off cancels the update the server had scheduled itself, the
+  row says so. A server that updated itself before the setting existed
+  shows a super admin a note there, *Automatic updates start off: a server
+  that updated itself when idle no longer does.*, with no pill selected
+  until one is chosen; choosing any, Off included, ends the note. To turn
+  automatic updates off, pick **Off**.
 - **Channel wait.** While `server.update_status` reports `channel_wait`, the
   server row says the server stays on its build, with both builds, until the
   channel reaches it, instead of "up to date" or an offer. An update the
@@ -8663,14 +8667,16 @@ that runs a newer release than a client refuses that client
   1. *Server update in progress, terminals reconnect briefly*;
   2. for super admins, *Server update to X failed* or *The server update
      was rolled back*;
-  3. for super admins, *Automatic server updates are now off*, on a server
-     that updated itself before the setting existed, until one chooses;
+  3. for super admins, *Auto-updates are now off*, linked by **Choose**, on
+     a server that updated itself before the setting existed, until one
+     chooses;
   4. for super admins, *Server X is available*. This is the prompt of a
      server whose automatic updates are off: one line per release
      (`status.prompt`), on every page, until that release is applied,
      declined or replaced by a newer one, or the super admin dismisses it
      in the dialog on this browser.
-     Members who cannot update the server get no line;
+     Members who cannot update the server get no line. On a phone the
+     line is in **More**, whose tab carries a dot while there is one;
   5. *Update to Cloudfield X failed* or *Cloudfield X is available*;
   6. *The desktop app is out of date*.
 - **The dialog lists the server first.**

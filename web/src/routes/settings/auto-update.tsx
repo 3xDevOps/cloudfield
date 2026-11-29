@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Code } from '@/components/ui/code'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import {
   Dialog,
   DialogContent,
@@ -35,10 +36,11 @@ const meaning: Record<AutoUpdate, string> = {
 
 /** What a person with a running session meets during an update under "available". */
 export const duringUpdate = [
-  'Each update stops the server and starts the new version. Agents keep working in their sessions.',
+  'Agents keep working in their sessions. An Enhanced agent the server cannot reattach to has its turn interrupted.',
   'Attached terminals disconnect; the dashboard reconnects its own. SSH connections into sessions and cloudfield sync are cut.',
   'A session launched in that moment can fail and has to be launched again.',
   'Every app and CLI older than the new server must update before it connects again.',
+  'If a release fails to start it is rolled back; when it changed the database, what sessions reported in those minutes is lost.',
 ]
 
 /** Nightly cuts a release at most every 4 hours. */
@@ -88,7 +90,7 @@ export function AutoUpdateChoice({ status, client = api }: { status: ServerUpdat
         <DialogContent className="grid-cols-[minmax(0,1fr)]">
           <DialogHeader>
             <DialogTitle>Update as soon as a release is out?</DialogTitle>
-            <DialogDescription>The server will restart for an update while people and agents are working.</DialogDescription>
+            <DialogDescription>Each update stops the server and starts the new version while people and agents work.</DialogDescription>
           </DialogHeader>
           <ul className="list-disc space-y-1.5 pl-5 text-ui text-muted">
             {duringUpdate.map((line) => (
@@ -126,15 +128,23 @@ export function AutoUpdateRow({ client = api }: { client?: Api } = {}) {
       id="auto-update"
       label="Automatic updates"
       stackControl
-      help={
-        <>
-          <p>{meaning[current]}</p>
-          {current === 'available' && <p>{duringUpdate.slice(1).join(' ')} {nightlyRate}</p>}
-        </>
-      }
+      help={status.auto_update_note && superAdmin ? undefined : meaning[current]}
       control={superAdmin ? <AutoUpdateChoice status={status} client={client} /> : <Badge>{autoUpdateLabel[current]}</Badge>}
     >
       {superAdmin && status.auto_update_note && <AutoUpdateNoteText dropped={status.auto_update_note === 'dropped'} />}
+      {current === 'available' && (
+        <Collapsible className="text-ui-sm text-muted">
+          <CollapsibleTrigger className="font-medium hover:text-text">What an update interrupts</CollapsibleTrigger>
+          <CollapsibleContent>
+            <ul className="mt-1.5 list-disc space-y-1 pl-5 leading-5">
+              {duringUpdate.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+              <li>{nightlyRate}</li>
+            </ul>
+          </CollapsibleContent>
+        </Collapsible>
+      )}
     </SettingRow>
   )
 }
@@ -142,10 +152,11 @@ export function AutoUpdateRow({ client = api }: { client?: Api } = {}) {
 /** What changed for a server that updated itself when idle before the setting existed. */
 export function AutoUpdateNoteText({ dropped }: { dropped: boolean }) {
   return (
-    <p role="status" className="text-ui-sm text-muted">
-      Automatic updates are now a choice, and they are off: this server no longer updates itself when idle.
-      {dropped && ' The update it had scheduled itself was cancelled.'} Choose one to keep it that way or turn them on. From a
-      shell: <Code>cloudfield server update --auto off|idle|available</Code>
+    <p role="status" className="border-l-2 border-action pl-3 text-ui-sm text-muted">
+      Automatic updates start off: a server that updated itself when idle no longer does.
+      {dropped && ' The update this server had scheduled was cancelled.'} Pick one to dismiss this note. From a shell:{' '}
+      <Code className="whitespace-nowrap">cloudfield server update --auto idle</Code>, or <Code>off</Code>, or{' '}
+      <Code>available</Code> for As soon as released.
     </p>
   )
 }

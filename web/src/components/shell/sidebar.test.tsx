@@ -788,7 +788,9 @@ describe('update notice and footer', () => {
 
     useStore.setState({ serverUpdate: { ...behind, auto_update_note: 'off' } })
     render(<AppShell />)
-    expect(nav().getByText('Automatic server updates are now off')).toBeDefined()
+    const note = nav().getByRole('status')
+    expect(note.textContent).toBe('Auto-updates are now off· Choose')
+    expect(note.getAttribute('title')).toContain('Automatic server updates are now a choice and start off.')
   })
 
   it('leaves a packaged CLI to its app, with no row', () => {
