@@ -1081,7 +1081,7 @@ release, with the commands to run on the host.
 A release prompts once. The prompt stays until that release is applied,
 a newer one replaces it, an update to it fails, or it is declined (below):
 by a rollback, or by cancelling an update scheduled for it. A prompt has
-no cancel of its own. Members who are not super admins get no notice.
+no cancel of its own. Members who are not super admins get no sidebar prompt and no notification.
 
 **As soon as a release is out.** An update stops the server process and
 starts the new one; the previous version does not stay up meanwhile. Under

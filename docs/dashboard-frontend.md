@@ -8725,7 +8725,8 @@ from a nightly is not older than that nightly.
   **Update as soon as a release is out?**, which lists what a person with a
   running session meets during an update: agents keep working, except one
   the server cannot reattach to (an Enhanced turn stops, a Background task
-  can be sent again to a new session); the server waits for sessions that
+  can be sent again to a new session); a message sent in the instant of
+  the stop can end *Turn interrupted* and is sent again; the server waits for sessions that
   are starting, waking or reopening, looks again once the release has
   downloaded, and puts the update back when one is starting then;
   attached terminals disconnect and the dashboard reconnects its own; SSH
@@ -8734,7 +8735,8 @@ from a nightly is not older than that nightly.
   launch, wake or reopen that arrives is refused, and a launch that may
   wait for room is kept once its base is captured and starts on the
   updated server, while a caller whose connection the restart closes first
-  sends it again; every older app and CLI must update before it
+  sends it again, and a session that reaches its usage limit in that window
+  is not moved to another account; every older app and CLI must update before it
   connects again; a release that fails to start is rolled back, and when it
   changed the database the rollback restores the copy taken as the update
   began, so everything stored since, including what sessions reported, is
@@ -8743,16 +8745,21 @@ from a nightly is not older than that nightly.
   one is rolled back or an admin cuts builds by hand. Once saved,
   the row keeps the same list under **What an update interrupts**. When
   turning it off cancels the update the server had scheduled itself, the
-  row says so. A save shows the server's answer at once; when the status
-  read after it fails, the row says the setting was saved and shows the
-  read's error. The arrow keys move between the pills without choosing;
-  Space or a click chooses, so passing a choice saves nothing. Cancelling
+  row says so. A save applies the server's answer at once: the setting,
+  the retired update, and no prompt unless the setting is Off. When the
+  status read after it fails, the row says the setting was saved and shows
+  that read's error. From the save until that read answers the pills are
+  marked busy (`aria-busy`, `aria-disabled`) and keep focus. The arrow keys
+  move between the pills without choosing; Space or a click chooses, so
+  passing a choice saves nothing. Cancelling
   or closing the question returns focus to **As soon as released**.
   Settings search offers the row under the same condition. A server that
   updated itself before the setting existed
   shows a super admin a note there, *Automatic updates are now off: this
   server no longer updates itself when idle.*, with no pill selected
-  until one is chosen; choosing any, Off included, ends the note. To turn
+  until one is chosen; choosing any, Off included, ends the note. In the
+  Updates dialog the note's choice stays after it, with the setting's
+  meaning and what the save said, until the dialog closes. To turn
   automatic updates off, pick **Off**.
 - **Channel wait.** While `server.update_status` reports `channel_wait`, the
   server row says the server stays on its build, with both builds, until the
@@ -8777,8 +8784,8 @@ that runs a newer release than a client refuses that client
   in flight (`preflight`, `applying`, `restarting`, `verifying`) re-reads
   the status every 3 seconds, up to 20 times, so a server that came back
   verifying is seen to reach `applied` instead of timing out. The timer and
-  focus reads skip the status while the stream is not live, or while a
-  status read is already out. Nothing is read while the window is hidden,
+  focus reads skip the status while the stream is not live, or while the
+  newest status read is still out. Nothing is read while the window is hidden,
   except in a desktop shell that can notify: there the reads run in the
   background too.
 
@@ -8791,7 +8798,9 @@ that runs a newer release than a client refuses that client
   written, so a click supersedes reads already out and an older status
   cannot overwrite a newer one. A status read also counts the
   `server.update` frames applied while it was out; when one landed, it
-  asks again, since its answer may predate that frame. The periodic read
+  asks again, since its answer may predate that frame. A frame that needs
+  the status starts a read unless the newest one is still out, since a
+  superseded read writes nothing. The periodic read
   stands down while an install runs, so it cannot rename the release the
   row names.
 
@@ -8824,7 +8833,7 @@ that runs a newer release than a client refuses that client
   row's line below, without dismissals and without the automatic-updates
   note, which has its own row; it names a newer server release to every
   member whether or not the server prompts for it, and says *Up to date*
-  only when the server is.
+  only when the server's own check says so, never from a current client.
 - **The notice row.** The sidebar shows one line, linked to the dialog by
   **Update**. In priority order:
   1. *Server update scheduled*, linked by **Details**, while an update
@@ -8832,25 +8841,32 @@ that runs a newer release than a client refuses that client
      while it downloads and restarts;
   2. for super admins, *Server update to X failed* or *The server update
      was rolled back*;
-  3. for super admins, *Auto-updates are now off*, linked by **Choose**, on
-     a server that updated itself before the setting existed, until one
-     chooses;
-  4. for super admins, *Server update available*, with *Server X is
-     available* as its tooltip. This is the prompt of a
+  3. for super admins, *Server update available*, with *Server X is
+     available* as its tooltip and as the text a screen reader reads. This is the prompt of a
      server whose automatic updates are off: one line per release
      (`status.prompt`), on every page, until that release is applied,
      declined or replaced by a newer one, or the super admin dismisses it
      in the dialog on this browser. A cancel of that release ends the line
-     at once. A server that updates itself, has its checks off
+     at once, unless the cancel says why (turning the setting off, a
+     channel change, or a decline the server could not record), since
+     those decline nothing. A server that updates itself, has its checks off
      (`AETHER_NO_UPDATE_CHECK`) or cannot update itself sets no `prompt`
      and gets no line; the dialog and Settings still show its release.
-     Members of a server with the setting get no line. Nothing prompts before `server.update_status`
-     has been read. A server from before the setting (no `auto_update`)
-     gets the line whenever it is behind, and its members get *Server X is
-     available, ask an admin*. On a phone the line is in **More**, whose
-     tab carries a dot while there is one and adds the line to its name,
-     as in *More pages, Server update available*;
-  5. *Update to Cloudfield X failed* or *Cloudfield X is available*;
+     Members of a server with the setting get no line. Nothing prompts
+     while `server.update_status` is unread, or its read failed. A server
+     from before the setting (no `auto_update`), or one that answers the
+     method as unknown, gets the line whenever it is behind, and its
+     members get *Server X is available, ask an admin*. On a phone the line
+     is in **More**, whose tab carries a dot while there is one and adds
+     the line's whole sentence to its name, as in *More pages, Server 1.3.0
+     is available*;
+  4. for super admins, *Auto-updates are now off*, linked by **Choose**, on
+     a server that updated itself before the setting existed, until one
+     chooses. A release prompt outranks it; the dialog its **Update**
+     opens shows the note above the server's row;
+  5. *Update to Cloudfield X failed* or *Cloudfield X is available*, but
+     not while `update.check` reports `server_first`: the gateway refuses
+     that install until the server updates;
   6. *The desktop app is out of date*.
 - **The dialog lists the server first.**
   - **Admins** get the server's version, the latest release and the
@@ -8871,9 +8887,11 @@ that runs a newer release than a client refuses that client
       An update the server scheduled under As soon as released reads
       *Scheduled by the server, applies as soon as no session is starting.*
       and names only the sessions still starting, or, after one undid an
-      attempt, when the next attempt is (`waiting.retry_at`). The rule is
-      the status's `pending.rule` for that release, ahead of the frame's,
-      since the setting can change while an update waits. Above the server's row, a
+      attempt, when the next attempt is (`waiting.retry_at`). Who
+      scheduled it and the rule are the status's `pending` record for that
+      release, ahead of the frame's, since the setting can change while an
+      update waits; a frame's take-back reason is kept only while the
+      pending update is for the same release. Above the server's row, a
       server that updated itself before the setting existed shows the
       automatic-updates note with the three pills.
     - *not capable*: no buttons. The row shows the server's own reason,
@@ -9071,9 +9089,10 @@ that runs a newer release than a client refuses that client
 - **Desktop notifications.** In the desktop shell, a newly available
   release raises one OS notification per target and version, through
   `desktop/notify.js`. It names the server release for an admin whom the
-  server prompts, as the notice row's line 4 decides (a server from before
+  server prompts, as the notice row's line 3 decides (a server from before
   the automatic-updates setting: whenever it is behind), so never before
-  the server's status is read, and the client release otherwise. It fires
+  the server's status is read, and the client release otherwise, unless
+  `update.check` reports `server_first`. It fires
   only while
   no app window is focused; in front, the notice row is the notice. The
   shell owns the record of what it announced, keyed `server:<tag>` or
