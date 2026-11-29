@@ -75,6 +75,10 @@ func (f *fakeServer) acted() fakeCall {
 	return got[0]
 }
 
+func unreadable(err error) func(json.RawMessage) (any, error) {
+	return func(json.RawMessage) (any, error) { return nil, err }
+}
+
 func returns(v any) func(json.RawMessage) (any, error) {
 	return func(json.RawMessage) (any, error) { return v, nil }
 }
@@ -1261,9 +1265,7 @@ func TestNeedsAttentionMarksACutReportReason(t *testing.T) {
 	}
 
 	// Not knowing is not a cut: with the reports unreadable nothing is marked.
-	f.answers[protocol.MethodWorkspaceTimeline] = func(json.RawMessage) (any, error) {
-		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "store busy"}
-	}
+	f.answers[protocol.MethodWorkspaceTimeline] = unreadable(&protocol.Error{Code: protocol.CodeUnavailable, Message: "store busy"})
 	_, out = run(t, cs, "aether_needs_attention", nil)
 	for _, it := range out["items"].([]any) {
 		if row := it.(map[string]any); row["cut"] != nil {
