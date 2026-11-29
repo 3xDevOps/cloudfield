@@ -41,13 +41,6 @@ func (s *Session) clearedLocked() {
 	}
 }
 
-func (s *Session) turnEndClearedLocked() {
-	if s.clearAtTurnEnd {
-		s.clearAtTurnEnd = false
-		s.clearedLocked()
-	}
-}
-
 // reportSpendLocked reports a total the agent reported since the previous
 // Spend. Tokens without one are dropped, so a run whose agent reports no cost
 // stays unmetered instead of free.

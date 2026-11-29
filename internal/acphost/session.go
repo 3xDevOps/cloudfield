@@ -79,7 +79,8 @@ type Config struct {
 	// once for a report with no turn open or a new session.
 	OnSpend func(Spend)
 	// OnCleared reports a prompt that asks the agent to start a new
-	// conversation under the same session ID, once it is sent.
+	// conversation under the same session ID, once it is sent, and after
+	// one was steered into a running turn, at every later turn's end.
 	OnCleared func()
 	// Cost is the running cost of session SessionID that the run was last
 	// charged up to. A restored total below it counts from zero.
@@ -227,10 +228,10 @@ type Session struct {
 	spendDue bool
 	// openSeq is the log's last item when the session opened.
 	openSeq int64
-	// clearAtTurnEnd reports a new conversation again at the running turn's
-	// end: a reset steered into it may apply only once its running tool
-	// calls return, and an adopted turn's steered resets are not known.
-	clearAtTurnEnd bool
+	// steeredReset reports a new conversation at every later turn's end of
+	// this opening: the agent may apply a steered reset once the running
+	// turn's tool calls return, or put it into the turn after.
+	steeredReset bool
 
 	// autonomous is a turn the agent runs with no prompt from the host;
 	// resulted says the agent reported its result, origin what started it.

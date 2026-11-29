@@ -94,7 +94,7 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 	}
 	if s.resets(blocks) {
 		s.clearedLocked()
-		s.clearAtTurnEnd = true
+		s.steeredReset = true
 	}
 	starting := s.starting
 	s.mu.Unlock()
@@ -403,7 +403,11 @@ func (s *Session) runTurn(blocks []acp.ContentBlock, ack *turnAck, sent func()) 
 		s.reportSpendLocked()
 		s.spend, s.spendDue = Spend{FromZero: true}, true
 	}
-	s.turnEndClearedLocked()
+	// Only an adopted turn has no blocks: a reset steered into it before the
+	// adoption is not known.
+	if s.steeredReset || blocks == nil {
+		s.clearedLocked()
+	}
 	s.emitLocked(Item{Kind: KindTurnEnd, StopReason: reason})
 	s.turnActive = false
 	if len(s.queue) > 0 && !s.closingLocked() {

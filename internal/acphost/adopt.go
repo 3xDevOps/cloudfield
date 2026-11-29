@@ -76,7 +76,7 @@ func (s *Session) adopt(openTurn bool) error {
 		s.autonomous, s.lastUpdate = true, time.Now()
 		s.settleLocked()
 	case openTurn && a.PromptTurn == started.Turn:
-		s.turnActive, s.clearAtTurnEnd = true, true
+		s.turnActive = true
 		s.stateLocked(TurnState{Working: true, Reason: "prompt"})
 		go s.runTurn(nil, &turnAck{done: make(chan struct{})}, func() {})
 	case openTurn:

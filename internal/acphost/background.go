@@ -453,7 +453,9 @@ func (s *Session) quietCheck() {
 
 func (s *Session) endAutonomousLocked(stop string) {
 	s.proj.endTurn()
-	s.turnEndClearedLocked()
+	if s.steeredReset {
+		s.clearedLocked()
+	}
 	s.emitLocked(Item{Kind: KindTurnEnd, StopReason: stop, Autonomous: true, Origin: s.origin})
 	s.autonomous, s.resulted, s.origin, s.compacting = false, false, "", false
 	// A prompt that stopped short before its background wait keeps its
