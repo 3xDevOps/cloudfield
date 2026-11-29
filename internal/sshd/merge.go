@@ -359,7 +359,7 @@ func (s *Server) memberMergeAccept(ctx context.Context, member domain.MemberID, 
 		}
 	}
 	s.publishDroppedDevices(ctx, member, ids, before)
-	if err := s.afterMerge(ctx, member, merge, devs); err != nil {
+	if err := errors.Join(s.afterMerge(ctx, member, merge, devs), s.endLostAutoAllow(ctx)); err != nil {
 		return nil, rpcError(fmt.Errorf("member.merge.accept: the members are merged, but %w", err))
 	}
 	return s.mergeResult(ctx, merge)

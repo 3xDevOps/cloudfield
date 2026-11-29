@@ -519,3 +519,159 @@ func TestAReadWhileTheChooserMayNotSteerEndsTheChoice(t *testing.T) {
 	e.chooseAgain(t, child, "the child")
 }
 
+// Every change through the server that takes the right to steer a session
+// from the member whose choice covers it ends that choice before the call
+// returns. Then the right comes back through the server too, with no read
+// or request between, and finds no choice to bring back: the session asks
+// until a person who may steer it chooses again. A connector unprotecting
+// the session is no such person, and a handoff's own off stands in for it.
+func TestEveryLostRightToSteerEndsTheChoice(t *testing.T) {
+	e := newSteerEnv(t)
+	ctx := t.Context()
+	ada, bob := e.member.ID, e.bob.ID
+	_, cy := addMember(t, e.testEnv, "Cy", domain.RoleAdmin, false)
+	cyws := &domain.Workspace{Name: "cy", BaseBranch: "main", OwnerID: cy.ID}
+	if err := e.db.CreateWorkspace(ctx, cyws); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.GrantWorkspace(ctx, e.lib.ID, cy.ID, ada); err != nil {
+		t.Fatal(err)
+	}
+	call := func(method string, params any) func(domain.RunID) error {
+		return func(domain.RunID) error {
+			if _, perr := callJSON(t, e.testEnv, ada, method, params); perr != nil {
+				return perr
+			}
+			return nil
+		}
+	}
+	protect := func(on bool) func(domain.RunID) error {
+		return func(run domain.RunID) error { return call(protocol.MethodRunProtect, protocol.RunProtectParams{RunID: string(run), Protected: on})(run) }
+	}
+	viaConnector := func(run domain.RunID) error {
+		raw, err := json.Marshal(protocol.RunProtectParams{RunID: string(run)})
+		if err != nil {
+			return err
+		}
+		if _, perr := e.srv.ConnectorLocal(ConnectorGrant{Member: ada}, "con-test", "ChatGPT", []string{ConnectorScopeWrite}).
+			Call(ctx, protocol.MethodRunProtect, raw); perr != nil {
+			return perr
+		}
+		return nil
+	}
+	role := func(id domain.MemberID, r domain.Role) func(domain.RunID) error {
+		return call(protocol.MethodMemberRole, protocol.MemberRoleParams{MemberID: string(id), Role: string(r)})
+	}
+	access := func(method string, ws domain.WorkspaceID) func(domain.RunID) error {
+		if method == protocol.MethodWorkspaceAccessGrant {
+			return call(method, protocol.WorkspaceAccessGrantParams{WorkspaceID: string(ws), MemberIDs: []string{string(bob)}})
+		}
+		return call(method, protocol.WorkspaceAccessRevokeParams{WorkspaceID: string(ws), MemberID: string(bob)})
+	}
+	steerOthers := func(v string) func(domain.RunID) error {
+		return call(protocol.MethodWorkspaceSettings, protocol.WorkspaceSettingsParams{WorkspaceID: string(e.ws.ID), SteerOthers: v})
+	}
+	owner := func(id domain.MemberID) func(domain.RunID) error {
+		return call(protocol.MethodWorkspaceOwnerSet, protocol.WorkspaceOwnerSetParams{WorkspaceID: string(cyws.ID), MemberID: string(id)})
+	}
+	handoff := func(to domain.MemberID) func(domain.RunID) error {
+		return func(run domain.RunID) error { return e.db.TransferRun(ctx, run, to) }
+	}
+	for _, c := range []struct {
+		lost          string
+		ws            domain.WorkspaceID
+		protected     bool
+		chooser       domain.MemberID
+		lose, restore func(domain.RunID) error
+		// endedBy is whom the session's off names: the chooser, or nobody
+		// after a handoff, whose off it is.
+		endedBy domain.MemberID
+	}{
+		{"Bob is a viewer", e.ws.ID, false, bob, role(bob, domain.RoleViewer), role(bob, domain.RoleCollaborator), bob},
+		{"the owner protects the session", e.ws.ID, false, bob, protect(true), protect(false), bob},
+		{"the owner protects the session and a connector unprotects it", e.ws.ID, false, bob, protect(true), viaConnector, bob},
+		{"the workspace keeps steering to admins", e.ws.ID, false, bob, steerOthers(domain.SteerOthersAdminsOnly), steerOthers(""), bob},
+		{"Bob's access to the workspace is revoked", e.ws.ID, false, bob,
+			access(protocol.MethodWorkspaceAccessRevoke, e.ws.ID), access(protocol.MethodWorkspaceAccessGrant, e.ws.ID), bob},
+		{"Bob's access to an extra repository's workspace is revoked", e.ws.ID, false, bob,
+			access(protocol.MethodWorkspaceAccessRevoke, e.lib.ID), access(protocol.MethodWorkspaceAccessGrant, e.lib.ID), bob},
+		{"Cy no longer owns the workspace of a protected session", cyws.ID, true, cy.ID, owner(ada), owner(cy.ID), cy.ID},
+		{"the session is handed to Bob and back", e.ws.ID, false, bob, handoff(bob), handoff(ada), ""},
+	} {
+		run := e.session(t, c.ws, "")
+		if err := e.db.SetRunProtected(ctx, run, c.protected); err != nil {
+			t.Fatal(err)
+		}
+		e.choose(t, run, c.chooser)
+		if err := c.lose(run); err != nil {
+			t.Fatalf("%s: %v", c.lost, err)
+		}
+		if err := c.restore(run); err != nil {
+			t.Fatalf("%s: %v", c.lost, err)
+		}
+		if a := autoAllowOf(t, e.testEnv, run); a.On || a.From != domain.AutoAllowSession || a.SetBy != c.endedBy || a.Source != domain.AutoAllowSourceHandoff {
+			t.Fatalf("after %s and back, before any read: %+v", c.lost, a)
+		}
+		e.ended(t, run, c.endedBy, "after "+c.lost+" and back")
+		e.chooseAgain(t, run, c.lost)
+	}
+
+	parent := e.session(t, e.ws.ID, "")
+	child := e.session(t, e.ws.ID, parent)
+	e.choose(t, parent, bob)
+	if err := protect(true)(child); err != nil {
+		t.Fatal(err)
+	}
+	if err := protect(false)(child); err != nil {
+		t.Fatal(err)
+	}
+	e.ended(t, child, bob, "a child protected from Bob and unprotected under his choice on its parent")
+	if r := e.shown(t, parent); r.AutoAllow == nil || r.AutoAllow.SetBy != string(bob) {
+		t.Fatalf("Bob's choice on the parent, which he may steer = %+v", r.AutoAllow)
+	}
+	e.chooseAgain(t, child, "the child")
+
+	// Bob's setting covers his own session. Turning it on again after his
+	// role came back does not bring back what his lost role ended.
+	setting := func(state, was string) {
+		t.Helper()
+		if _, perr := callJSON(t, e.testEnv, bob, protocol.MethodPermissionPromptsSet, protocol.PermissionPromptsSetParams{
+			State: state, Was: was, Client: protocol.ClientDashboard}); perr != nil {
+			t.Fatal(perr)
+		}
+	}
+	own := &domain.Run{WorkspaceID: e.ws.ID, MemberID: bob, HomeMemberID: bob, Task: "t", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+	if err := e.db.CreateRun(ctx, own); err != nil {
+		t.Fatal(err)
+	}
+	setting(protocol.PermissionPromptsAllow, protocol.PermissionPromptsAsk)
+	if a := autoAllowOf(t, e.testEnv, own.ID); !a.On || a.From != domain.AutoAllowMember {
+		t.Fatalf("Bob's setting on his session = %+v", a)
+	}
+	for _, r := range []domain.Role{domain.RoleViewer, domain.RoleCollaborator} {
+		if err := role(bob, r)(own.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setting(protocol.PermissionPromptsAsk, protocol.PermissionPromptsAllow)
+	setting(protocol.PermissionPromptsAllow, protocol.PermissionPromptsAsk)
+	e.ended(t, own.ID, bob, "Bob's own session after his role came back and he turned his setting on again")
+	e.chooseAgain(t, own.ID, "Bob's own session")
+
+	_, dee := addMember(t, e.testEnv, "Dee", domain.RoleCollaborator, false)
+	for _, ws := range []domain.WorkspaceID{e.ws.ID, e.lib.ID} {
+		if err := e.db.GrantWorkspace(ctx, ws, dee.ID, ada); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := e.session(t, e.ws.ID, "")
+	e.choose(t, run, dee.ID)
+	if err := call(protocol.MethodMemberRemove, protocol.MemberRemoveParams{MemberID: string(dee.ID)})(run); err != nil {
+		t.Fatal(err)
+	}
+	if a := autoAllowOf(t, e.testEnv, run); a.On || a.SetBy != dee.ID {
+		t.Fatalf("after Dee was removed, before any read: %+v", a)
+	}
+	e.ended(t, run, dee.ID, "after Dee was removed")
+	e.chooseAgain(t, run, "after Dee was removed")
+}
