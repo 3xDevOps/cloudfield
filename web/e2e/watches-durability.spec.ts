@@ -164,7 +164,7 @@ test('quiet hours hold a push and release it, and a removed member hears nothing
   const { watch, receipt } = await bob.api.rpc<{ watch: { id: string }; receipt: string }>('watch.create', { target: { kind: 'run', run_id: runID } })
   expect(receipt).toContain('Push: 1 device.')
   await alice.api.rpc('run.inject', { run_id: runID, message: 'ask permission', idempotency_key: `quiet-${runID}` })
-  await expect.poll(async () => (await needs(bob, watch.id)).length, { timeout: 60_000 }).toBe(1)
+  await expect.poll(async () => (await needs(bob, watch.id)).length, { timeout: 25_000, message: 'the need is raised before quiet hours end' }).toBe(1)
   const push = async () => (await needs(bob, watch.id))[0].deliveries.find((d) => d.channel === 'push')!
   expect(await push()).toMatchObject({ status: 'held_quiet_hours', detail: expect.stringMatching(/^Until \d\d:\d\d UTC$/) })
   await page.goto(`${bob.url}&page=settings&id=watches&watch=${watch.id}`)
