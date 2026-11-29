@@ -2664,7 +2664,9 @@ with **Check again** and leaves **Archive** for the server to answer. For an
 `interrupted` or `failed` session the strip reads `run.close_check` with no
 outcome and lists the session's open pull requests and commits in no merged
 pull request below the line, as information: the server refuses only a
-completed session's archive, so **Archive** stays. After **Archive** succeeds the view
+completed session's archive, so **Archive** stays. While they show, a local
+gateway with the `pull` verb puts **Pull branch** beside it, to continue
+from the branch. After **Archive** succeeds the view
 opens the viewer's oldest session awaiting review at that moment, or the
 board when there is none; a refusal toasts the server's error and stays. While another of the
 viewer's sessions awaits review the strip also offers **Next to review:

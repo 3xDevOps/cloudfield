@@ -43,7 +43,7 @@ export function FinishBox({ run, className }: { run: RunRecord; className?: stri
     const archive = find('archive')
     const restore = find('restore')
     if (!archive && !restore) return null
-    return <Ended key={run.id} run={run} archive={archive} restore={restore} stale={stale} className={className} />
+    return <Ended key={run.id} run={run} archive={archive} restore={restore} pull={find('pull')} stale={stale} className={className} />
   }
   const reported = (run.status === 'running' || run.status === 'needs-attention') && run.state === 'finished' && !notFinishedYet(run)
   if (outcomeHeld(run)) {
@@ -246,7 +246,7 @@ function lead(check: RunCloseCheck | undefined, pr: { number: number; text: stri
 }
 
 /** A session that has ended: what it ended as, and the step that takes it out of the lists. */
-function Ended({ run, archive, restore, stale, className }: { run: RunRecord; archive?: Command; restore?: Command; stale: boolean; className?: string }) {
+function Ended({ run, archive, restore, pull, stale, className }: { run: RunRecord; archive?: Command; restore?: Command; pull?: Command; stale: boolean; className?: string }) {
   const perform = useCommandRunner()
   const navigate = useStore((s) => s.navigate)
   const next = useNextToReview(run)
@@ -278,6 +278,7 @@ function Ended({ run, archive, restore, stale, className }: { run: RunRecord; ar
             {run.archived_at && ' · hidden from the sidebar and lists'}
           </p>
           {stale && <span className="text-ui-sm text-muted">Reconnect to act</span>}
+          {pull && work && work.warnings.length > 0 && <Button size="sm" variant="secondary" disabled={pull.disabled} hint="Fetches the session branch into the linked repository, to continue from it." onClick={() => void perform(pull)}>Pull branch</Button>}
           {restore && <Button size="sm" variant="secondary" disabled={restore.disabled} onClick={() => void perform(restore)}>Restore</Button>}
           {archive && !held && (
             <Button size="sm" variant="secondary" disabled={archive.disabled || (completed && !holds)} hint="Hides it from the sidebar and lists. Restore brings it back." onClick={() => void shelve(archive)}>

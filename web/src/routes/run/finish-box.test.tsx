@@ -382,6 +382,15 @@ describe('FinishBox', () => {
       expect(button('Archive')).toHaveProperty('disabled', false)
     })
 
+    it('offers Pull branch for an ended session’s work through a local gateway', async () => {
+      checks({ warnings: [unmerged] })
+      seed({ status: 'interrupted', state: '', review: undefined, last_commit: 'abc123', finished_at: '2026-08-14T10:20:00Z' })
+      useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: [], local: ['pull'] } })
+      render(<Box />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Pull branch' }))
+      await waitFor(() => expect(api.localPull).toHaveBeenCalledWith('run_1'))
+    })
+
     it('restores an archived session from its own page', async () => {
       seed({ ...ended, status: 'merged', review: undefined, archived_at: '2026-08-14T10:30:00Z' })
       render(<Box />)
