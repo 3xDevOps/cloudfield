@@ -572,6 +572,33 @@ func (p *projector) emitTool(st *toolState) {
 	p.emit(Item{Kind: KindToolCall, ToolCall: &snap, Truncated: st.truncated || cut})
 }
 
+// awaited reports whether tool call id of the current turn is pending or
+// running for the main agent: its own call, or a call of a subagent whose
+// launching call is awaited. A background subagent's launching call has
+// completed, so nothing it runs is awaited.
+func (p *projector) awaited(id string) bool {
+	for range len(p.tools) + 1 {
+		st := p.tools[id]
+		if st == nil || st.ended || (st.call.Status != "pending" && st.call.Status != "in_progress") {
+			return false
+		}
+		if id = st.call.ParentID; id == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// toolsAwaited reports whether the main agent waits on a tool call.
+func (p *projector) toolsAwaited() bool {
+	for id := range p.tools {
+		if p.awaited(id) {
+			return true
+		}
+	}
+	return false
+}
+
 // toolsOpen reports whether a tool call of the current turn is pending or
 // running.
 func (p *projector) toolsOpen() bool {

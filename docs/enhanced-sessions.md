@@ -368,6 +368,11 @@ between turns.
   - A call too large for a viewer's frame carries each agent's label and state
     without previews or logs, and the name alone when even that does not fit.
 - A shell such as a dev server does not hold the session, because it may never end.
+- An autonomous turn Claude Code reports no result for ends once the main
+  agent has sent nothing for two minutes, or 15 minutes with a tool call it
+  waits on still open. Output of a subagent it waits on counts as the main
+  agent's; a background subagent's does not, so a message queued behind the
+  turn is delivered while that subagent still runs.
 - Stop cancels an autonomous turn and parks the session with `turn cancelled`. The
   tasks keep running in Claude Code.
 - A task that never ends keeps the session working until you press Stop, as long as

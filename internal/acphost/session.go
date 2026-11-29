@@ -734,7 +734,11 @@ func (s *Session) update(parent string, raw json.RawMessage) {
 		}
 	}
 	s.proj.update(parent, raw)
-	s.trackLocked(head)
+	// A background subagent's output is not the main agent working: it does
+	// not keep an autonomous turn open.
+	if main || s.proj.awaited(head.Meta.ClaudeCode.ParentToolUseID) {
+		s.trackLocked(head)
+	}
 	s.settleLocked()
 }
 
