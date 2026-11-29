@@ -71,3 +71,27 @@ func TestEnhancedPromptOutlivesACallerThatLeavesDuringTheWrite(t *testing.T) {
 		t.Fatal("the caller never left: the prompt was not seen on the wire")
 	}
 }
+
+// An agent whose connection closes while the server waits for it to accept
+// a prompt may have the prompt. The delivery is uncertain: stored as not
+// sent, it would tell the sender that sending it again is safe.
+func TestEnhancedPromptWhoseAgentDisconnectsDuringTheWriteIsUncertain(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t)
+	run := e.launchACP(t, "")
+	agent := rt.all()[0]
+	go func() {
+		for t.Context().Err() == nil {
+			if len(agent.wire.prompts(t)) > 0 {
+				_ = agent.agentOut.Close()
+				_ = agent.agentIn.Close()
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	_, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptWait}, false, nil)
+	if err == nil || collab.ClassifyReceipt(err) != collab.ReceiptUncertain {
+		t.Fatalf("Inject whose agent disconnected during the write = %v, want an error classified uncertain", err)
+	}
+}

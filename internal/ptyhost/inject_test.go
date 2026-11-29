@@ -218,18 +218,22 @@ func TestInjectDeliveredDuringAFullResizeIgnoresTheCallerLeaving(t *testing.T) {
 // A caller that left before the paste starts has had nothing written, and
 // the error says so: the message is then stored not sent, not uncertain.
 func TestInjectForACallerThatLeftWritesNothingAndIsNotSent(t *testing.T) {
-	w := &partialStdin{}
-	s := &session{stdin: w, clients: make(map[*client]struct{})}
-	s.modes.scan([]byte("\x1b[?2004h"))
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	err := s.inject(ctx, "Ana", "", "one\ntwo", "\r", false)
-	if !errors.Is(err, domain.ErrPromptNotSent) || !errors.Is(err, context.Canceled) {
-		t.Fatalf("inject for a caller that left = %v, want the prompt not sent with the cause", err)
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if len(w.buf) != 0 {
-		t.Fatalf("stdin = %q, want nothing written", w.buf)
+	for _, bracketed := range []bool{true, false} {
+		w := &partialStdin{}
+		s := &session{stdin: w, clients: make(map[*client]struct{})}
+		if bracketed {
+			s.modes.scan([]byte("\x1b[?2004h"))
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		err := s.inject(ctx, "Ana", "", "one\ntwo", "\r", false)
+		if !errors.Is(err, domain.ErrPromptNotSent) || !errors.Is(err, context.Canceled) {
+			t.Fatalf("bracketed paste %t: inject for a caller that left = %v, want the prompt not sent with the cause", bracketed, err)
+		}
+		w.mu.Lock()
+		if len(w.buf) != 0 {
+			t.Fatalf("bracketed paste %t: stdin = %q, want nothing written", bracketed, w.buf)
+		}
+		w.mu.Unlock()
 	}
 }

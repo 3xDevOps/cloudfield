@@ -1004,6 +1004,10 @@ func (s *session) inject(ctx context.Context, actorName, actorColor, message, su
 	if pasted && !bracketed {
 		return ErrPasteModeOff
 	}
+	// stdinMu can be held for long, and nothing is written yet.
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("ptyhost: inject: %w: %w", domain.ErrPromptNotSent, err)
+	}
 	writeCtx, line := ctx, message+submit
 	if bracketed {
 		// Removing one end marker can join the bytes around it into
@@ -1017,9 +1021,6 @@ func (s *session) inject(ctx context.Context, actorName, actorColor, message, su
 			}
 		}
 		paste = append(paste, pasteEnd...)
-		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("ptyhost: inject: %w: %w", domain.ErrPromptNotSent, err)
-		}
 		// Once a paste starts, the caller can no longer cut it short: a
 		// paste missing its end marker swallows later input, and one left
 		// unsubmitted would be pasted twice by a retry.
