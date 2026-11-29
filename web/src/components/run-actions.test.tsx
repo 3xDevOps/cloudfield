@@ -108,13 +108,13 @@ test('the kill confirmation says the sandbox is removed, that the session cannot
   render(<RunActions run={seed({ paused: false })} />)
   await selectMore('Kill session')
   const dialog = await screen.findByRole('alertdialog')
-  for (const said of ['normally ends as abandoned', 'Its sandbox is removed', 'cannot be reopened', 'committed to the session branch stays', 'use Close session, which can keep the sandbox']) {
+  for (const said of ['normally ends as abandoned', 'Its sandbox is removed', 'cannot be reopened', 'committed to the session branch stays', 'Use Close session instead if you may want to reopen it: that is possible while the server keeps its sandbox.']) {
     expect(dialog.textContent).toContain(said)
   }
   expect(api.runKill).not.toHaveBeenCalled()
 })
 
-test.each([{ mode: 'headless', acp: true }, { status: 'queued' as const }])('the kill confirmation does not point to Close where a close keeps no sandbox or is not offered: %j', async (over) => {
+test.each([{ mode: 'headless', acp: true }, { status: 'queued' as const }, { status: 'provisioning' as const }])('the kill confirmation does not point to Close where a close keeps no sandbox or is not offered: %j', async (over) => {
   render(<RunActions run={seed({ paused: false, run: over })} />)
   await selectMore('Kill session')
   const dialog = await screen.findByRole('alertdialog')
