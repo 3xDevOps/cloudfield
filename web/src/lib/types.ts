@@ -113,6 +113,8 @@ export interface AttentionItem {
   harness: string
   reason: string
   since?: string
+  /** The rule that holds a stalled session, on its `needs-input` item. */
+  stalled?: string
   request?: AttentionRequest
   message?: { id: string; body: string; from?: string }
 }
@@ -269,6 +271,8 @@ export interface Run {
   state?: RunActivity | ''
   /** What chose `state`; absent on a run that is not live and from older servers. */
   cause?: RunStatusCause
+  /** The rule that holds a stalled run in Needs you, such as `owed-wake`; absent otherwise and from older servers. */
+  stalled?: string
   /** A live Enhanced run's turn, read from its agent session when the run was fetched; not pushed. */
   liveness?: RunLiveness
   /** Set while `state` is a wait the agent reported. */
@@ -305,6 +309,8 @@ export interface Run {
   waking?: boolean
   /** The last wake's failure while the session stays asleep. */
   wake_error?: string
+  /** When the wakes that failed without a break began. */
+  wake_error_since?: string
   /** Exact runtime grace deadline; files and results have separate lifetimes. */
   container_retained_until?: string
   cleanup_pending?: boolean
@@ -1006,6 +1012,7 @@ export interface RunStatusPayload {
   reason?: string
   state?: RunActivity | ''
   cause?: RunStatusCause
+  stalled?: string
   /** Only a newer read of the wait's sources; history leaves it out. */
   reread?: boolean
   wait?: RunWait
@@ -1063,6 +1070,7 @@ export interface RunSleepPayload {
   asleep_saved?: boolean
   waking?: boolean
   wake_error?: string
+  wake_error_since?: string
 }
 export interface RunProtectedPayload {
   protected: boolean

@@ -448,9 +448,9 @@ func (s *Service) Post(ctx context.Context, in MessageInput) (Result, error) {
 			if err != nil || !claimed {
 				return err
 			}
-			receipt, outcome, failure, err := s.deliver(ctx, msg, actor, run, func(fn func() error) error { return fn() }, in.Steer)
+			receipt, outcome, failure := s.deliver(ctx, msg, actor, run, func(fn func() error) error { return fn() }, in.Steer)
 			immediate, immediateFailure = &Result{Receipt: receipt, Outcome: outcome}, failure
-			return err
+			return nil
 		default:
 			due := s.now().Add(SteeringDelay)
 			msg.DeliverAfter = &due

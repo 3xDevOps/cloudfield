@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -473,7 +474,7 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 	entry.retained = false
 	entry.retainedUntil = nil
 	entry.paused = false
-	entry.asleepSince, entry.wakeErr = time.Time{}, nil
+	entry.asleepSince, entry.wakeErr, entry.wakeErrSince = time.Time{}, nil, time.Time{}
 	entry.destroyPending = false
 	entry.cleanupError = ""
 	entry.captureRetry, entry.captureWaived = cleanupRetry{}, false
@@ -1956,6 +1957,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		started = *r.StartedAt
 	}
 	var pendingInputs []domain.RunInputRequest
+	var inputOpened map[domain.RunInputRequest]time.Time
 	var inputPublishPending bool
 	if !r.Status.Terminal() && !sc.ExitObserved && !sc.DestroyPending &&
 		r.StartedAt != nil && sc.InputStartedAt != nil && sc.InputStartedAt.Equal(*r.StartedAt) {
@@ -1963,6 +1965,16 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		if err := domain.ValidateRunInputUpdates(updates); err == nil {
 			pendingInputs, _ = reduceRunInputs(nil, updates)
 			inputPublishPending = sc.InputPublishPending
+			// An older sidecar has no times: its requests opened, as far
+			// as this process knows, now.
+			inputOpened = stampInputs(nil, nil, time.Now().UTC(), nil, pendingInputs)
+			if len(sc.InputOpenedAt) == len(sc.PendingInputs) {
+				for i, request := range sc.PendingInputs {
+					if _, ok := inputOpened[request]; ok {
+						inputOpened[request] = sc.InputOpenedAt[i]
+					}
+				}
+			}
 		} else {
 			slog.Warn("scheduler: discard invalid input sidecar", "run", r.ID, "error", err)
 		}
@@ -2030,16 +2042,31 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	// restart, and the restart's own retry of a wake gets restartWakeGrace.
 	// A run already stalled keeps its stall and the item its reason names.
 	parkedSince := time.Now().UTC().Add(restartWakeGrace - owedWakeAfter)
-	var owed string
+	var owed, behind string
 	var stalled domain.Stall
 	if sc.StalledReason == r.Reason {
 		stalled = sc.Stalled
 	}
 	switch {
-	case stalled != "":
+	case stalled == domain.StallMessageBehindTurn:
+		parkedSince, behind = time.Time{}, strings.TrimPrefix(r.Reason, waitBrokenReasonPrefix)
+	case stalled == domain.StallOwedWake:
 		parkedSince, owed = time.Time{}, strings.TrimPrefix(r.Reason, waitBrokenReasonPrefix)
 	case r.StatusChangedAt != nil && r.StatusChangedAt.After(parkedSince):
 		parkedSince = *r.StatusChangedAt
+	}
+	// An adopted Enhanced session replays the start notice of the turn a
+	// stall parked, stamped a little later than the notice recorded here.
+	// Any turn that started before this restart is that turn still, and
+	// its notice says nothing new.
+	var stallTurn time.Time
+	if acp && r.Status == domain.RunNeedsAttention && (stalled == domain.StallMessageBehindTurn || strings.HasPrefix(r.Reason, stalledReasonPrefix)) {
+		stallTurn = time.Now().UTC()
+	}
+	// Only an Enhanced session is adopted, and replays its requests.
+	var inputRestored map[domain.RunInputRequest]time.Time
+	if acp {
+		inputRestored = maps.Clone(inputOpened)
 	}
 	return &supervised{
 		runID: r.ID,
@@ -2058,6 +2085,8 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		reporter:            sc.Reporter,
 		agentReport:         sc.agentReport(),
 		pendingInputs:       pendingInputs,
+		inputOpened:         inputOpened,
+		inputRestored:       inputRestored,
 		inputPublishPending: inputPublishPending,
 		parkedAt:            parked,
 		reported:            sc.ReportedOutcome,
@@ -2084,7 +2113,9 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		owedWake:            owed,
 		stalled:             stalled,
 		// A shown wait's reason is the agent's summary, whatever it reads.
-		midTurn:          r.Status == domain.RunNeedsAttention && turnShown(r.Reason) && (!sc.IdleShown || shownWait == ""),
+		midTurn:          r.Status == domain.RunNeedsAttention && (stalled == domain.StallMessageBehindTurn || turnShown(r.Reason) && (!sc.IdleShown || shownWait == "")),
+		stallTurnAt:      stallTurn,
+		behindTurn:       behind,
 		stalledOver:      sc.StalledOver,
 		betweenTurns:     sc.BetweenTurns,
 		paused:           sc.Paused,

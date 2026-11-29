@@ -297,7 +297,7 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 		}
 	}
 	if entry != nil && (!entry.paused || !entry.asleepSince.IsZero()) && waiting != domain.ActivityAnswered && waiting == d.activity {
-		wait, stranded := s.runWaitLocked(ctx, entry)
+		wait, stranded, stall := s.runWaitLocked(ctx, entry, d.activity == domain.ActivityWaitingTools)
 		d.wait = &wait
 		// A live child run or background task can still wake the agent, so a
 		// stranded wait stays quiet until it ends.
@@ -308,13 +308,21 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 			}
 			if !waiting.live() {
 				d.activity, d.cause, d.reason = domain.ActivityNeedsYou, events.CauseWaitFault, waitBrokenReasonPrefix+stranded
+				d.stalled, d.under = stall, reason
+				// Its source is still read every few minutes: the wait's
+				// evidence would be published again at each read.
+				if stall != "" {
+					d.wait = nil
+				}
 			}
 		}
 	}
 	// A session already stalled keeps that reason when one of its conditions
-	// breaks too, so one stuck session is announced once.
+	// breaks too, so one stuck session is announced once. Unread mail comes
+	// before a pull request nobody queued: the agent itself could queue it.
 	if entry != nil && parked && !turnShown(written) && (!entry.paused || !entry.asleepSince.IsZero()) &&
-		s.mailWakesLocked(entry) && (owedWakeShows(d.activity) || entry.stalled == domain.StallOwedWake && d.cause == events.CauseWaitFault) {
+		s.mailWakesLocked(entry) && (owedWakeShows(d.activity) || d.stalled == domain.StallReadyNotQueued ||
+		entry.stalled == domain.StallOwedWake && d.cause == events.CauseWaitFault) {
 		if owed := entry.owedWake; owed != "" {
 			switch {
 			case d.workers:
@@ -332,6 +340,13 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 			d.wait = nil
 		}
 	}
+	// A quiet turn is a guess, and stays one; a message that has waited
+	// behind it is a fact, and with it the run needs a member. What chose
+	// the state is still the stall, which a late start notice is told by.
+	if entry != nil && parked && stalled && entry.behindTurn != "" && d.activity == domain.ActivityWaiting && !entry.paused {
+		d.activity, d.reason = domain.ActivityNeedsYou, publicRunStatusReason(waitBrokenReasonPrefix+entry.behindTurn)
+		d.stalled, d.under = domain.StallMessageBehindTurn, reason
+	}
 	return d, nil
 }
 
@@ -345,6 +360,9 @@ func (s *Scheduler) refreshActivityLocked(ctx context.Context, entry *supervised
 	// from it would read the summary as a reason.
 	reason := entry.reason
 	switch {
+	case entry.stalled == domain.StallMessageBehindTurn:
+		// The turn is still in progress, whatever it reported on the way.
+		reason = entry.stalledOver
 	case entry.waits() && (publicRunStatusReason(entry.idleReason) == reason || strings.HasPrefix(reason, waitBrokenReasonPrefix)):
 		reason = entry.idleReason
 	case entry.stalled != "":
@@ -400,7 +418,7 @@ func (s *Scheduler) expireWaitLocked(ctx context.Context, entry *supervised, qui
 	if heldByTasks(entry.agentReport) {
 		return nil
 	}
-	if wait, _ := s.runWaitLocked(ctx, entry); wait.Kind != domain.WaitUnverified {
+	if wait, _, _ := s.runWaitLocked(ctx, entry, false); wait.Kind != domain.WaitUnverified {
 		return nil
 	}
 	waiting, err := s.childWait(ctx, entry.runID, entry.turnStartedAt)

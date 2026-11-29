@@ -394,7 +394,15 @@ refuses `bypassPermissions` when its settings or managed policy set
 - A subagent's request is the session's request, answered the same way.
 - From the CLI, `cloudfield sessions <session-id>` lists pending requests and `cloudfield
   answer <session-id> <request-id> <option-id>` answers one: allow once or reject once,
-  never the agent's own always option.
+  never the agent's own always. `--always` with the allow once option also
+  turns on Cloudfield's Always allow for the session and every subsession
+  under it, replacing a subsession's own choice;
+  `cloudfield session set <session-id> --permission-prompts allow|ask|follow`
+  sets it without a request, `follow` dropping the session's own choice, and
+  `cloudfield session --permission-prompts ask|allow` chooses at launch.
+  `cloudfield sessions <session-id>` shows the choice under `permission
+  prompts`. Your setting for all your sessions is changed only in the
+  dashboard, under **Settings → Launch**.
 - Answering needs permission to steer the session and control of it. The first
   answer wins. Cancelling the turn answers every pending request `cancelled`.
 - A Default session's `sudo` command is a request too, in Standard sessions as well. It
@@ -568,6 +576,13 @@ between turns.
   - A call too large for a viewer's frame carries each agent's label and state
     without previews or logs, and the name alone when even that does not fit.
 - A shell such as a dev server does not hold the session, because it may never end.
+- An autonomous turn Claude Code reports no result for ends once the main
+  agent has sent nothing for two minutes, or 15 minutes with a tool call it
+  waits on still open. Output of a subagent it waits on counts as the main
+  agent's; a background subagent's does not, so a message queued behind the
+  turn is delivered while that subagent still runs.
+  The delivery cancels nothing, and a session whose subagent sent output
+  in the last two minutes is not put to sleep or saved as idle.
 - Stop cancels an autonomous turn and parks the session with `turn cancelled`. The
   tasks keep running in Claude Code.
 - A task that never ends keeps the session working until you press Stop, as long as

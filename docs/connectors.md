@@ -389,9 +389,10 @@ The connector has these tools and no others:
 | --- | --- | --- |
 | `aether_list_workspaces` | Workspaces, and agents (installed, signed in, Enhanced) | `read` |
 | `aether_launch_options` | What you can launch and on which account: workspaces, your accounts with their usage, each account's agents and modes, fallback, a workspace's templates, and an agent's models when asked for ([Launch options](#launch-options)) | `read` |
-| `aether_list_sessions`, `aether_get_session` | Your sessions (or everyone's with `mine: false`) with their last report, filtered by workspace, activity, what needs you, or words in the title, task, workspace name or branch; one session with what it waits on, its `wait_conditions`, its latest report and its pull request; `evidence: true` adds [progress evidence](#progress-evidence) | `read` |
-| `aether_session_history` | A page of a session's conversation (Enhanced) or terminal, with the session's newest reports, the same on every page; `limit` (default 20, at most 50) caps the page and the reports. `view: "reports"` returns only its reports, each summary whole; `view: "messages"` only its agent's own messages, each put together from its segments | `read` |
-| `aether_needs_attention` | What needs you, the dashboard's **Needs you** list, each item naming the tool that answers it | `read` |
+| `aether_list_sessions`, `aether_get_session` | Your sessions (or everyone's with `mine: false`) with their last report, filtered by workspace, activity, what needs you, or words in the title, task, workspace name or branch; one session with what it waits on, its `wait_conditions`, its latest report and its pull request; `evidence: true` adds [progress evidence](#progress-evidence); with `idempotency_key`, only what became of your message to that session with that key | `read` |
+| `aether_session_history` | A page of a session's conversation (Enhanced) or terminal, with the session's newest reports, the same on every page; `limit` (default 20, at most 50) caps the page and the reports. `view: "reports"` returns only its reports, each summary and body whole; `view: "messages"` only its agent's own messages, each put together from its segments | `read` |
+| `aether_needs_attention` | What needs you, the dashboard's **Needs you** list, each item naming the tool that answers it; an item whose reason shows the start of its session's newest report and not all of it (the server cuts a blocked report's reason at 256 characters and the tool any reason at 600) has `cut`, which names the read that returns the report's summary whole, as `aether_get_session`'s `needs_you` does. The mark is a hint: a reason the server shortened to fewer than 120 characters, or whose report lies behind more than 100 newer timeline entries of its session, is cut and not marked | `read` |
+| `aether_read_request` | A permission request too long for the list, a part at a time | `read` |
 | `aether_activity_summary` | What your sessions did today, yesterday or this week, in your time zone | `read` |
 | `aether_session_changes`, `aether_pr_status` | A session's commits, conflicts, changed files and optionally its diff, for its primary or an extra repo, paged; its pull request's checks, reviews, comments, merge state and head commit | `read` |
 | `aether_overlaps`, `aether_memory_search` | Pairs of active sessions touching the same files, each with its first three shared files and their count; the workspace's [team memory](memory.md), or with `id` one note with the notes that replaced it or that it replaced | `read` |
@@ -405,8 +406,8 @@ The connector has these tools and no others:
 | `aether_memory_add`, `aether_memory_pin` | Add a team memory note; pin or unpin one | `write` |
 | `aether_ask_assistant`, `aether_decide_assistant_card` | Send a prompt to your [assistant](assistant.md) and read its reply; approve or decline a card its turn raised ([Ask your assistant](#ask-your-assistant)) | `write` |
 | `aether_watch`, `aether_unwatch` | Watch a session (`run_id`) or pull request (`pr`: `owner/name#7` or its GitHub URL) for `conditions`, optionally relaying each notice into up to 4 sessions (`relay_to`), or with `watch_id` change its conditions, `relay_to` or `expires_at`, or pause or resume it; delete a watch and its notices | `write` |
-| `aether_decide_approval` | Allow or deny a permission request, once | `control` |
-| `aether_stop_session` | End a session. Without `outcome` it is killed: a live session normally ends abandoned and loses its sandbox, and it cannot be relaunched. With `outcome` it is closed as merged or abandoned; a live Standard or Enhanced session can then keep its sandbox for a relaunch, for a time | `control` |
+| `aether_decide_approval` | Allow or deny a permission request, once, or with `always` allow it and the session's later ones | `control` |
+| `aether_stop_session` | End a session. Without `outcome` it is killed, and without `acknowledge` that is refused with what a kill loses: a live session normally ends abandoned and loses its sandbox, and it cannot be relaunched. With `outcome` it is closed as merged or abandoned; a live Standard or Enhanced session can then keep its sandbox for a relaunch, for a time | `control` |
 | `aether_switch_session_mode` | Switch a live session to Standard or Enhanced, discarding the turn in progress | `control` |
 | `aether_handoff_session` | Give a session to a teammate, who then owns and controls it | `control` |
 | `aether_pr_create`, `aether_pr_merge` | Open a pull request from a session's pushed branch; merge it on GitHub | `control` |
@@ -474,9 +475,12 @@ streamed in, between tool calls whose records are cut at 2000 characters each,
 and reports are cut at 600. To read what a session said, ask for a view:
 
 - `view: "reports"` returns the session's reports, newest first, each with its
-  whole summary. A page holds up to `limit` reports and 24000 characters, and
-  `next_before` continues with older ones. A report's body, which a session
-  can send beside the summary, is not returned.
+  whole summary and its `body`, the full result a session can send beside a
+  success, failure or blocked summary. A page holds up to `limit` reports and
+  24000 characters of summaries, next actions and bodies, and `next_before` continues with
+  older ones. The view reads each body with `run.report.get`, one call per
+  success, failure or blocked report it returns, and at most one more for the
+  report that ended the page.
 - `view: "messages"` returns what the session's own agent said, oldest first:
   each message put together from its segments, with `seq`, the stored item it
   starts at. Thoughts, subagents' messages, the user's prompts and tool calls
@@ -539,14 +543,88 @@ In these reads a text returned short is marked:
 A launch, message or answer takes an optional `idempotency_key`; a
 retry with the same key returns the first result. A write's result has
 `write: "done"`, or `"pending"` while a launch is starting or a message waits
-for approval, and the key it used. `write` says only that the call finished;
-a message's `state` says whether it reached the agent. A message the session
-did not take fails the call with the failure code and the way forward, for
+for approval, and the key it used. For a message, `state` says whether the server handed it to the agent, which
+is not the agent's word that it read it, and `write` follows that stored
+state: `done` for `sent`, `pending` for `queued`, `failed` for `denied`,
+`cancelled` and a `not_sent` whose reason the server records only before
+anything is written to the agent (`session_protected`, `unsupported_image`,
+`steer_denied`, `access_revoked`, `control_changed`, `prompt_not_sent`), and
+`unknown` where the record cannot say whether the agent has the message: an
+`uncertain` one, and a `not_sent` with any other reason (`agent_refused` and
+`agent_disconnected`, recorded after the handover, and `session_unavailable`,
+recorded for a session with no agent to take it and also when the agent's
+connection closes during the write). `aether_message_session` and the read below map a
+stored state the same way; a `not_sent` message fails the send, which then
+has no `write`.
+
+Pass your own `idempotency_key` with a message you may need to find again. A
+message sent without one gets a key from the tool, returned in the result and
+named in a refusal the server stored. The tool keeps that key in memory, in
+the server's process for a connector and in the assistant's own for the
+built-in assistant, for 60 seconds after the call ends: a call whose answer
+never reaches you leaves you without the key, and the same text sent again
+after those 60 seconds, after a refusal, or after that process restarted, is
+a new message.
+
+`aether_get_session` with `run_id` and `idempotency_key` answers what became
+of the message you sent that session under that key, and nothing else of the
+session: `message.state` is the stored one, `sent`, `queued`, `not_sent` with
+the reason under `untrusted.failure`, `denied` when the member in control
+declined it, `cancelled`, or `uncertain`; or it is `none` when no message
+with that key is stored under your member ID, which the answer names as
+`member_id`. `none` is not proof that nothing was sent: the call may still be
+running, be held by the edge, or wait for an approval card. Only a call made
+as that member, to that session, with that key is the same message, and
+repeating that call delivers it at most once; a message you sent as another
+member, such as one since merged into yours, is not found. A
+`sent` message with `agent_delivery: "queued"` is handed over and queued for
+the agent; the server has not recorded the agent taking it. `deliver_after`
+is given for a `queued` message, `delivered_at` for a `sent` one, and
+`agent_delivery` for a `sent` one or an `uncertain` one the agent took. The
+record of an `uncertain` message cannot say whether it was delivered, unless
+it has `agent_delivery: "delivered"`, whose answer says not to send it again
+while its `write` stays `unknown`, and a prompt with its text in the session's
+history does not either, since the server records a prompt before the agent
+accepts it: the answer says so, and that sending it again could deliver it
+twice. The same holds for a `not_sent` message whose `write` is `unknown`. A
+key you used for a reply or a comment in that session, or that the server
+used for a notice, answers `taken` with its `kind`: a message needs another
+key, and `aether_message_session` with such a key fails and sends the agent
+nothing.
+The server looks the key up under you alone, so another member's key answers
+`none`, like a key nobody used.
+
+`aether_message_session` fails the call for a message the session
+did not take, with the failure code and the way forward, for
 example `message to session run-… was not sent (session_protected; …);
 unprotect it with aether_session_lifecycle`, and the real error under
-`untrusted.failure`, since an agent's refusal is the agent's text. Send it
-again, with a new `idempotency_key` if you passed one. A failure that leaves it unknown whether the
-write happened, such as a timeout, ends with the key to retry with. A
+`untrusted.failure`, since an agent's refusal is the agent's text. For a
+reason recorded only before anything is written to the agent it says to send
+it again, with a new `idempotency_key` if you passed one. For any other
+reason it says that whether the message reached the agent is unknown and to
+send it again only on your word. The same text sent again without a key
+after a refusal is a new message, as before. A repeat within 60 seconds of
+one still `queued`, or `denied` or `cancelled`, returns that message and
+says to ask you before the text is sent again. A failure that leaves it unknown whether the
+write happened, such as a timeout, ends with the key to retry with.
+
+`aether_message_session` waits 10 seconds for the delivery. A delivery that
+takes longer, such as one that has to wake a sleeping session, goes on after
+the call: the tool answers `state: "accepted"`, `write: "pending"` and the
+`idempotency_key`, and `aether_get_session` with `run_id` and that key says
+what became of it. The delivery does not stop at the tool's deadline or when
+the client disconnects; its own context ends after 6 minutes, it is made once for a key,
+and a call with the same key while it runs joins it. It ends in a stored
+state the read returns: `sent`, `queued`, or `not_sent` with the reason; a
+delivery that failed before the write to the agent began is `not_sent`
+([local-gateway.md](local-gateway.md)), and `uncertain` remains only for a
+write that began and was not confirmed. While it runs and has stored
+nothing, the read answers `accepted`. If it ends with an error before the
+server stored the message, as when the session could not be woken, the read
+answers `none` with that error under `untrusted.failure` for 10 minutes; the
+server keeps this in memory, for at most 1024 deliveries, so after a restart
+it answers `none` alone. That call sent nothing, and the same call with the
+same key is safe. A
 teammate answer retried with its key after the question stopped
 waiting returns the saved answer; an `answer_id` that is not a teammate
 question on the session fails and writes nothing. A launch still starting after
@@ -573,12 +651,15 @@ is refused with how it ended and never launches again. A template launch does no
 the same workspace, agent, task, mode, model, account, fallback policy and
 extra repositories within 60 seconds returns your earlier session, unless it
 failed, was interrupted or was abandoned, instead
-of starting another; so does an
+of starting another, except an Enhanced session that is not running yet on
+a server with Always allow, whose record does not yet show the choice it
+was launched with, and any launch that sets `permission_prompts`; so does an
 identical launch still starting, or one that failed in the last 60 seconds
 without saying whether it started. A message without a key reuses the key of the
 same message to the same session still being sent or sent within 60 seconds, so a
-retry is delivered once and its result has `duplicate: true`. To send the same
-text again on purpose, pass a new `idempotency_key`.
+retry is delivered once and its result has `duplicate: true`; one the session
+refused is a new message when sent again. To send a delivered text a second
+time on purpose, pass a new `idempotency_key`.
 
 ### Launch options
 
@@ -773,7 +854,7 @@ Two tools take a session out of work, in three ways that are not alike:
   kept, unless the server could not save the session's final state, and it
   cannot be relaunched. The tool answers once the server has taken the kill,
   so the state it returns can still be the old one. This is never a way to
-  park a session.
+  park a session, and the tool refuses it without `acknowledge: true`.
 
 [What stays after a session ends](failure-handling.md#what-stays-after-a-session-ends)
 has what a close and a kill keep, and for how long.
@@ -786,22 +867,53 @@ subsessions: one with warnings fails with `closing session <id> has warnings
 (<kinds>), listed under untrusted.warnings; ...`, or `killing session <id> ...`
 for a stop without `outcome`, until the call repeats with
 `acknowledge: true`, so the assistant shows you what each stop or close
-affects first. `acknowledge` is the caller's word that it showed them; the
-server does not tie it to the warnings it returned. The warnings sit under
+affects first. A stop without `outcome` and without `acknowledge` is refused
+whether or not the session has warnings: `killing session <id> ends it for
+good: ...` says what a kill loses and names the close and the pause.
+`acknowledge` is the caller's word that it showed them; the server keeps no
+record of a refusal and does not tie `acknowledge` to the warnings it
+returned, so a first call with `acknowledge: true` kills or closes at once. When the
+warnings cannot be read, a call without `acknowledge` fails with that error
+and ends nothing; a stop without `outcome` then still says what a kill loses,
+unless the session is missing, not yours to see, or the call is malformed. The warnings sit under
 `untrusted` because they quote session titles agents wrote. The dashboard
 assistant's close card lists the same warnings
 ([failure-handling.md](failure-handling.md#before-a-close)). A message to your own session that no one
 controls in the dashboard, or to a session you control, reaches the agent at once. Any other message waits
 about 45 seconds for the member in control to approve it. `aether_decide_approval` allows
-or denies a permission request once; it never picks an "always" option, so it
-cannot change what the agent may do next time. Any other tool call is cut off
-after 40 seconds, inside ChatGPT's wait. A server runs at most 4 tool calls
+or denies a permission request once; it never picks the agent's own "always"
+option. It takes the request's text word for word as `action`, so nobody
+decides text they were not shown. A request longer than 600 characters is cut
+in the list: `aether_read_request` returns it 4000 characters at a time, each
+part after the first only for the digest of the parts before it, and the
+last part's `digest` goes to `aether_decide_approval` in place of `action`;
+both together, or a digest for a request short enough for `action`, are
+refused. That digest fits only that request and only its whole text. A
+request with two allow once or two reject once options, or two options
+sharing an id, is refused. With `always`,
+an allow also turns on [Always allow](local-gateway.md#always-allow) for
+that session and every subsession under it, replacing a subsession's own choice; the member-wide setting is not offered to
+a connector. `aether_launch_session` takes `permission_prompts`, and `allow`
+needs the `control` scope. Any other tool call is cut off
+after 40 seconds, inside ChatGPT's wait, and answers within 2 seconds of that
+even when the server is still working on it (7 seconds for
+`aether_launch_session` and `aether_ask_assistant`, whose own early answers
+below come first): a read says
+`<tool> was not answered in time ...; it changed nothing, so call it again
+shortly`, a write with an `idempotency_key` says to repeat the call with that
+key, and any other write says to check whether it took effect before calling it
+again. For a connector, `aether_get_session` gives its
+pull request lookup, its subsessions and its `evidence` reads 8 seconds each
+and answers without the ones that take longer: `pr_error`,
+`children_error` or the evidence's own error then reads
+`<method> was not answered in 8s`. A server runs at most 4 tool calls
 longer than 5 seconds at once, across all its connectors, so calls that wait
 cannot hold all 8 requests the edge forwards to it
 ([edge.md](edge.md#limits)). Past that, the server ends an
 `aether_launch_session` or `aether_ask_assistant` call early before any other:
 the launch answers as one still starting, and the ask with its `turn_id` to
-poll. Any other call ended early fails with a message that starts `ended
+poll. An `aether_message_session` call ended early once its delivery has begun answers `accepted`. Any
+other call ended early fails with a message that starts `ended
 early: this server runs at most 4 connector calls longer than 5s at once`.
 
 The other writes repeat safely without a key. Each `aether_session_lifecycle` action
