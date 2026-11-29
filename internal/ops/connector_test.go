@@ -75,10 +75,6 @@ func (f *fakeServer) acted() fakeCall {
 	return got[0]
 }
 
-func unreadable(err error) func(json.RawMessage) (any, error) {
-	return func(json.RawMessage) (any, error) { return nil, err }
-}
-
 func returns(v any) func(json.RawMessage) (any, error) {
 	return func(json.RawMessage) (any, error) { return v, nil }
 }
@@ -1213,6 +1209,10 @@ func TestConnectorLaunchWaitsForRoom(t *testing.T) {
 	if got := f.acted(); strings.Contains(got.params, key) {
 		t.Fatalf("the call after an ended launch sent %s, want a new key, not %s", got.params, key)
 	}
+}
+
+func unreadable(err error) func(json.RawMessage) (any, error) {
+	return func(json.RawMessage) (any, error) { return nil, err }
 }
 
 // The server cuts the reason a blocked report puts on its session at 256
