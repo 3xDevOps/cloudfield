@@ -135,8 +135,8 @@ func (s *Service) mergeQueueState(ctx context.Context, token, repo string, numbe
 	// and a pull request into another one's branch is merged by retargeting
 	// it once that one has merged.
 	stacked := answer.Data.Repository.DefaultBranchRef != nil && pr.BaseRefName != answer.Data.Repository.DefaultBranchRef.Name
-	// Merge or queue it is said to the session's owner, who must be able to.
-	mayMerge := slices.Contains([]string{"", "WRITE", "MAINTAIN", "ADMIN"}, answer.Data.Repository.ViewerPermission)
+	// Merge or queue it is said of what the login the wait is read with may do.
+	mayMerge := slices.Contains([]string{"WRITE", "MAINTAIN", "ADMIN"}, answer.Data.Repository.ViewerPermission)
 	eligible := pr.State == "OPEN" && !pr.IsDraft && pr.AutoMergeRequest == nil && pr.ReviewRequests.TotalCount == 0 && !stacked && mayMerge &&
 		pr.ReviewDecision != "REVIEW_REQUIRED" && pr.ReviewDecision != "CHANGES_REQUESTED" &&
 		(pr.Mergeable == "MERGEABLE" || pr.Mergeable == "UNKNOWN") && (pr.MergeStateStatus == "CLEAN" || pr.MergeStateStatus == "UNKNOWN")

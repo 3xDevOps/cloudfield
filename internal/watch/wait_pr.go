@@ -134,9 +134,10 @@ func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.
 			default:
 				r.observed.InMergeQueue, r.observed.QueueCheckedAt = &queue.Queued, definite
 			}
-			// Said only on this read's own answer: a kept one is not news.
-			if r.observed.ReadySince != "" && r.observed.QueueCheckedAt == definite && r.observed.InMergeQueue != nil && !*r.observed.InMergeQueue {
-				r.summary += "; can merge and is not queued since " + r.observed.ReadySince
+			// The same words on a read that kept the answer as on one that
+			// got it, so that neither tells anyone; they claim no fresh read.
+			if r.observed.ReadySince != "" && r.observed.InMergeQueue != nil && !*r.observed.InMergeQueue {
+				r.summary += "; last read as able to merge and not queued, since " + r.observed.ReadySince
 			}
 			switch {
 			case err != nil && ctx.Err() != nil:

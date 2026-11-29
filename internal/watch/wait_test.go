@@ -703,7 +703,7 @@ func TestAMergedWaitRecordsAPullRequestReadyAndNotQueued(t *testing.T) {
 	h.clock.advance(2 * PRPollIdle)
 	h.settle()
 	first := h.only(owner.ID)
-	if first.Observed.ReadySince == "" || !strings.Contains(first.Summary, "can merge and is not queued since "+first.Observed.ReadySince) || first.State != protocol.WaitPending {
+	if first.Observed.ReadySince == "" || !strings.Contains(first.Summary, "last read as able to merge and not queued, since "+first.Observed.ReadySince) || first.State != protocol.WaitPending {
 		t.Fatalf("wait = %+v observed %+v, want pending, ready and not queued", first, first.Observed)
 	}
 	// GitHub's own answer decides: a suite still queued on the pull
@@ -816,8 +816,8 @@ func TestAMergedWaitRecordsAPullRequestReadyAndNotQueued(t *testing.T) {
 	h.clock.advance(2 * PRPollIdle)
 	h.settle()
 	computing := h.only(owner.ID)
-	if strings.Contains(computing.Summary, "can merge and is not queued") {
-		t.Fatalf("GitHub computing: summary %q repeats an answer this read did not get", computing.Summary)
+	if strings.Contains(computing.Summary, "can merge and is not queued") || !strings.Contains(computing.Summary, "last read as able to merge") {
+		t.Fatalf("GitHub computing: summary %q, want the kept answer worded as a past read", computing.Summary)
 	}
 	// GitHub computing is no definite answer: it admits no new stall.
 	if computing.Observed.ReadySince != again || computing.Observed.InMergeQueue == nil || *computing.Observed.InMergeQueue || computing.Observed.QueueCheckedAt != definite {

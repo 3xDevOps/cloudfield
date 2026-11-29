@@ -203,7 +203,7 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		if f.computing {
 			pull["mergeable"], pull["mergeStateStatus"] = "UNKNOWN", "UNKNOWN"
 		}
-		body = map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": pull}}}
+		body = map[string]any{"data": map[string]any{"repository": map[string]any{"viewerPermission": "WRITE", "pullRequest": pull}}}
 		if f.queueErr != "" {
 			body = map[string]any{"data": nil, "errors": []any{map[string]any{"type": "FORBIDDEN", "message": f.queueErr}}}
 		}
