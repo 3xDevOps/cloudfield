@@ -95,3 +95,20 @@ func TestEnhancedPromptWhoseAgentDisconnectsDuringTheWriteIsUncertain(t *testing
 		t.Fatalf("Inject whose agent disconnected during the write = %v, want an error classified uncertain", err)
 	}
 }
+
+// A session that is closing refuses a prompt before any of it is written,
+// also before its end is recorded: not sent, not uncertain.
+func TestEnhancedPromptToAClosingSessionIsNotSent(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t)
+	run := e.launchACP(t, "")
+	sess := e.sched.acp.session(run.ID)
+	sess.Detach()
+	_, err := e.sched.acp.prompt(t.Context(), sess, run, domain.AgentPrompt{Text: "hello"}, false, nil)
+	if err == nil || collab.ClassifyReceipt(err) != collab.ReceiptNotSent {
+		t.Fatalf("prompt to a closing session = %v, want it classified not sent", err)
+	}
+	if prompts := rt.all()[0].wire.prompts(t); len(prompts) != 0 {
+		t.Fatalf("%d prompts reached the agent of a closing session, want none", len(prompts))
+	}
+}

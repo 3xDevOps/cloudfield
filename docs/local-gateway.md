@@ -1271,14 +1271,18 @@ deadline passed before the write began), `unsupported_image`,
 **Steer** or membership before delivery), or `control_changed` (the session's
 control lease changed before delivery).
 A message is `uncertain` when the write to the agent began and the server
-cannot say that the agent has it: an Enhanced agent whose answer to the
-prompt did not come within the server's 15 seconds or whose connection
-closed while the server waited for it, a terminal write that failed
-part-way, or a server that stopped after it claimed the message. Nothing
-settles an `uncertain` message later, so a failure before the write that the
-server lives to record never leaves one: it is stored `not_sent` with the
-error. `sent` is the server's handover: for an Enhanced agent that says
-nothing for 1.5 seconds it is recorded without the agent's word. A caller that leaves once the write
+cannot say that the agent has it: an Enhanced agent that did not answer a
+message added to its running turn within the server's limit (15 seconds from
+the start of the delivery, which include reading attachments), or whose
+connection closed while the server waited for it; a terminal write that
+failed part-way; or a server that stopped after it claimed the message.
+Nothing settles an `uncertain` message later, so a failure the server sees
+before the write does not leave one: it is stored `not_sent` with the error.
+`sent` is the server's handover: for an Enhanced agent that says nothing for
+1.5 seconds after a prompt that starts a turn it is recorded without the
+agent's word. A message the agent held behind its turn, or that waited for
+the agent to start, and whose agent then disconnected is `not_sent` with
+`agent_disconnected`, although the agent may have had it. A caller that leaves once the write
 to an Enhanced agent has begun does not cut it short; the write ends on the
 server's own limit.
 

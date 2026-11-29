@@ -239,14 +239,6 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 	if err := ctx.Err(); err != nil {
 		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
-	// A session that has ended takes nothing. One that closes once the
-	// prompt is handed to it may have it, so that error stays unclassified
-	// and the message uncertain.
-	select {
-	case <-sess.Done():
-		return "", fmt.Errorf("%w: %w", ptyhost.ErrSessionEnded, acphost.ErrClosed)
-	default:
-	}
 	// The caller leaving must not cut short a write that has begun: nobody
 	// could then say whether the agent has the prompt.
 	ctx, cancelWrite := context.WithDeadline(context.WithoutCancel(ctx), deadline)
@@ -278,6 +270,12 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 	}
 	if err == nil {
 		d.continued(sess, run.ID)
+	}
+	// A closing session refuses a prompt before any of it is written. One
+	// that closes once it has the prompt may have handed it on, so that
+	// error stays unclassified and the message uncertain.
+	if errors.Is(err, acphost.ErrPromptUnsent) {
+		err = fmt.Errorf("%w: %w", ptyhost.ErrSessionEnded, err)
 	}
 	return receipt.Outcome, err
 }
