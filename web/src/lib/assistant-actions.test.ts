@@ -1,5 +1,6 @@
 import { actionSummary, aetherTool, assistantView, launchLine, readSummary, type AssistantAction } from '@/lib/assistant-actions'
 import type { AssistantActionRecord } from '@/lib/assistant-types'
+import type { SessionToolCall } from '@/lib/session-types'
 import { stateLine } from '@/components/assistant/action-card'
 import type { SessionRow } from '@/store/session-rows'
 import { stepsBlock, type WorkItem } from '@/store/session-steps'
@@ -79,6 +80,19 @@ describe('assistantView', () => {
     expect(withWarnings.actions.map((a) => [a.state, a.approval])).toEqual([['failed', undefined], ['done', 'approved']])
     // The refused card keeps the refusal's own words, which come before the warnings.
     expect(withWarnings.actions[0]!.error).toBe('killing session r1 has warnings (pull_request), listed under untrusted.warnings; show them to the user, then retry with acknowledge true to kill it anyway\n{"untrusted":{"warnings":[{"kind":"pull_request","detail":"open"}]}}')
+
+    // Codex wraps the same text in its MCP result, and a failure of two lines that are not a line and JSON stays as it is.
+    const codex: SessionToolCall = { id: '1:t0', title: 'mcp.aether.aether_stop_session', status: 'failed', raw_input: { server: 'aether', tool: 'aether_stop_session', arguments: { run_id: 'r1' } }, raw_output: { result: { content: [{ type: 'text', text: warned.result }] } } }
+    const viaCodex = assistantView([block({ id: '1:t0', name: 'execute', status: 'failed' })], [], { records: new Map(), calls: new Map([['1:t0', codex]]) })
+    expect(viaCodex.actions[0]!.error).toBe(warned.result)
+    // Codex can also report the refusal as its error; the acknowledged retry still owns the record.
+    const asError: SessionToolCall = { ...codex, raw_output: { result: null, error: { message: refused.result } } }
+    const again: SessionToolCall = { ...codex, id: '1:t1', status: 'completed', raw_input: { server: 'aether', tool: 'aether_stop_session', arguments: { run_id: 'r1', acknowledge: true } }, raw_output: { result: { content: [{ type: 'text', text: '{}' }] }, error: null } }
+    const both = assistantView([block({ id: '1:t0', name: 'execute', status: 'failed' }, { id: '1:t1', name: 'execute', status: 'done' }), ...[...records].map(([id, r]) => notice(Number(id.slice(3)), r))], [],
+      { records, calls: new Map([['1:t0', asError], ['1:t1', again]]) })
+    expect(both.actions.map((a) => [a.state, a.approval])).toEqual([['failed', undefined], ['done', 'approved']])
+    const twoLines = { ...refused, result: 'command failed\n[exit status 1]' }
+    expect(assistantView([block(twoLines)], []).actions[0]!.error).toBe('command failed\n[exit status 1]')
 
     // A kill an older server ran with no refusal and the member declined keeps its record, and so does another tool's failure.
     const declined = { ...refused, result: 'run.kill was not approved: the member declined this action' }

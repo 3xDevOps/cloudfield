@@ -779,7 +779,7 @@ func markReviewed(ctx context.Context, c calls, in reviewInput) (string, any, er
 }
 
 // killLoses is what a kill refuses with until it is acknowledged.
-const killLoses = "killing session %s ends it for good: a live session normally ends abandoned and loses its sandbox, a finished one loses the sandbox it kept, and it cannot be relaunched. " +
+const killLoses = "killing session %s ends it for good: normally a live session ends abandoned and loses its sandbox and a finished one loses the sandbox it kept, and neither can be relaunched. " +
 	"A close of a live session, with outcome merged or abandoned, can keep its sandbox for a relaunch, and aether_pause_session freezes an awake live session and frees no memory"
 
 // closeWarned refuses to end run while it has close warnings the caller
@@ -790,15 +790,25 @@ func closeWarned(ctx context.Context, read Call, id, outcome, doing, do string, 
 	if acknowledged {
 		return nil
 	}
+	// A kill says what it loses also when its warnings cannot be read, since
+	// the caller may answer the error by acknowledging.
+	unread := func(err error) error {
+		if !kill {
+			return err
+		}
+		perr := &protocol.Error{Code: protocol.CodeUnavailable, Message: err.Error()}
+		errors.As(err, &perr)
+		return &protocol.Error{Code: perr.Code, Data: perr.Data, Message: fmt.Sprintf(killLoses+"; its close warnings could not be read, so nothing was ended: ", id) + perr.Message}
+	}
 	var res protocol.RunCloseCheckResult
 	if err := read(ctx, protocol.MethodRunCloseCheck, protocol.RunCloseCheckParams{RunIDs: []string{id}, Outcome: outcome}, &res); err != nil {
-		return err
+		return unread(err)
 	}
 	if len(res.Runs) != 1 {
-		return fmt.Errorf("run.close_check answered for %d sessions, want 1", len(res.Runs))
+		return unread(fmt.Errorf("run.close_check answered for %d sessions, want 1", len(res.Runs)))
 	}
 	if res.Runs[0].Error != nil {
-		return res.Runs[0].Error
+		return unread(res.Runs[0].Error)
 	}
 	warnings := res.Runs[0].Warnings
 	if len(warnings) == 0 && kill {

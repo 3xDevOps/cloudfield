@@ -1119,7 +1119,7 @@ func TestPlainStopSaysWhatItLosesFirst(t *testing.T) {
 	if want := fmt.Sprintf(killLoses, "run-1") + "; tell the user, and retry with acknowledge true only if they want it killed, not parked"; !failed || text != want {
 		t.Fatalf("a plain stop of a session with no warnings = %q, want the refusal %q", text, want)
 	}
-	for _, fact := range []string{"ends abandoned", "loses its sandbox", "cannot be relaunched", "a finished one loses the sandbox it kept", "A close of a live session, with outcome merged or abandoned, can keep its sandbox", "aether_pause_session freezes an awake live session and frees no memory"} {
+	for _, fact := range []string{"ends abandoned", "loses its sandbox", "neither can be relaunched", "a finished one loses the sandbox it kept", "A close of a live session, with outcome merged or abandoned, can keep its sandbox", "aether_pause_session freezes an awake live session and frees no memory"} {
 		if !strings.Contains(text, fact) {
 			t.Fatalf("the refusal %q does not say %q", text, fact)
 		}
@@ -1129,6 +1129,19 @@ func TestPlainStopSaysWhatItLosesFirst(t *testing.T) {
 			t.Fatalf("a plain stop without acknowledge made %+v", call)
 		}
 	}
+	// A failed read of the warnings is no reason to leave the loss unsaid.
+	check := f.answers[protocol.MethodRunCloseCheck]
+	f.answers[protocol.MethodRunCloseCheck] = func(json.RawMessage) (any, error) {
+		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "store busy"}
+	}
+	if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1"}); !failed || !strings.HasPrefix(text, fmt.Sprintf(killLoses, "run-1")) || !strings.Contains(text, "nothing was ended: store busy") {
+		t.Fatalf("a plain stop whose warnings cannot be read = %q, want what it loses and the real error", text)
+	}
+	if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "abandoned"}); !failed || strings.Contains(text, "ends it for good") {
+		t.Fatalf("a close whose warnings cannot be read = %q, want the error alone", text)
+	}
+	f.answers[protocol.MethodRunCloseCheck] = check
+	f.calls = nil
 	run(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "acknowledge": true})
 	if got := f.acted(); got.method != protocol.MethodRunKill {
 		t.Fatalf("a plain stop with acknowledge called %+v, want run.kill", got)

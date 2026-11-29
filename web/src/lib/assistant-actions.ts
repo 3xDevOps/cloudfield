@@ -213,13 +213,12 @@ function errorText(result: unknown): string {
   return text(body.error) ?? text(record(body.error).message) ?? text(body.message) ?? JSON.stringify(result)
 }
 
-/** The summary line of a result written as a line then JSON, which `parsed` drops: a refusal's own words. */
-function summaryLine(call: SessionToolCall | undefined, entry: WorkItem): string | undefined {
-  const raw = call ? contentText(call) ?? call.raw_output : entry.result
-  if (typeof raw !== 'string') return undefined
+/** The summary line of a result written as that line then JSON, which `parsed` drops: a refusal's own words. */
+function summaryLine(raw: unknown, result: unknown): string | undefined {
+  if (typeof raw !== 'string' || typeof result === 'string') return undefined
   const said = raw.trim()
   const end = said.indexOf('\n')
-  return end > 0 && !/^[[{]/.test(said) && /^[[{]/.test(said.slice(end + 1).trimStart()) ? said.slice(0, end) : undefined
+  return end > 0 && !/^[[{]/.test(said) ? said.slice(0, end) : undefined
 }
 
 function contentText(call: SessionToolCall): string | undefined {
@@ -232,17 +231,19 @@ function contentText(call: SessionToolCall): string | undefined {
  * error}` around the MCP result, and reports the call as a command, which
  * the step drops both of.
  */
-function callValues(call: SessionToolCall | undefined, entry: WorkItem): { input: Record<string, unknown>; result: unknown } {
-  if (!call) return { input: record(entry.input), result: parsed(entry.result) }
+function callValues(call: SessionToolCall | undefined, entry: WorkItem): { input: Record<string, unknown>; result: unknown; said?: string } {
+  if (!call) return { input: record(entry.input), result: parsed(entry.result), said: summaryLine(entry.result, parsed(entry.result)) }
   const raw = record(call.raw_input)
   const input = raw.server === 'aether' && 'arguments' in raw ? record(raw.arguments) : raw
   const out = record(call.raw_output)
   if (codexTool(call) && ('result' in out || 'error' in out)) {
     const mcp = record(out.result)
     const said = Array.isArray(mcp.content) ? mcp.content.map((c) => text(record(c).text)).filter(Boolean).join('\n\n') : undefined
-    return { input, result: out.error ? out.error : mcp.structuredContent ?? parsed(said) ?? out.result }
+    const result = out.error ? out.error : mcp.structuredContent ?? parsed(said) ?? out.result
+    return { input, result, said: out.error ? undefined : summaryLine(said, result) }
   }
-  return { input, result: parsed(contentText(call) ?? call.raw_output) }
+  const wrote = contentText(call) ?? call.raw_output
+  return { input, result: parsed(wrote), said: summaryLine(wrote, parsed(wrote)) }
 }
 
 function recordApproval(saved: AssistantActionRecord): Approval | undefined {
@@ -335,6 +336,8 @@ interface Draft {
   /** The id of the step block the call ran in. */
   block: string
   methods: string[]
+  /** The line a result opened with before its JSON. */
+  line?: string
   noted?: Approval
   saved?: AssistantActionRecord
 }
@@ -357,7 +360,7 @@ function prKey(pr: string | undefined): string | undefined {
 function unacknowledged(d: Draft): boolean {
   const { tool, input, result } = d.action
   if (d.entry.status !== 'failed' || input.acknowledge === true || (tool !== 'aether_stop_session' && tool !== 'aether_mark_reviewed')) return false
-  return typeof result === 'string' ? result.includes('retry with acknowledge true') : Array.isArray(record(record(result).untrusted).warnings)
+  return Array.isArray(record(record(result).untrusted).warnings) || (result !== undefined && errorText(result).includes('retry with acknowledge true'))
 }
 
 /**
@@ -472,16 +475,18 @@ export function assistantView(rows: SessionRow[], confirmations: AssistantConfir
   const drafts: Draft[] = []
   const toolOf = (step: Step) => step.kind === 'tool' ? aetherTool(step.entry.name) ?? codexTool(calls.get(step.entry.id)) : undefined
   const draft = (entry: WorkItem, tool: string, block: string): AssistantAction => {
+    const values = callValues(calls.get(entry.id), entry)
     const action: AssistantAction = {
       id: entry.id,
       tool,
       read: isRead(tool),
       at: entry.at,
       state: 'running',
-      ...callValues(calls.get(entry.id), entry),
+      input: values.input,
+      result: values.result,
       ...(entry.truncated && entry.seq !== undefined ? { seq: entry.seq } : {}),
     }
-    drafts.push({ action, entry, block, methods: toolMethod(tool, action.input) })
+    drafts.push({ action, entry, block, methods: toolMethod(tool, action.input), line: values.said })
     return action
   }
   const claim = (step: Step | SessionRow): boolean => {
@@ -540,9 +545,8 @@ export function assistantView(rows: SessionRow[], confirmations: AssistantConfir
     flush(true)
     if (!working && row.live) out.push({ kind: 'live', id: 'live', at: row.at, ...row.live })
   }
-  for (const { action, entry, methods, noted, saved } of drafts) {
-    const said = entry.status === 'failed' ? summaryLine(calls.get(entry.id), entry) : undefined
-    const error = entry.status === 'failed' ? (said ? `${said}\n${errorText(action.result)}` : errorText(action.result)) : undefined
+  for (const { action, entry, methods, noted, saved, line } of drafts) {
+    const error = entry.status === 'failed' ? (line ? `${line}\n${errorText(action.result)}` : errorText(action.result)) : undefined
     // A turn that ends shows its open calls as finished; the call's own status says whether it ever did.
     const status = calls.get(entry.id)?.status
     const cut = entry.status === 'done' && status !== undefined && status !== 'completed'
