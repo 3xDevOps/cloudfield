@@ -2,9 +2,9 @@ package acphost
 
 import (
 	"context"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	acp "github.com/coder/acp-go-sdk"
 )
@@ -37,7 +37,7 @@ func TestAutoAnswerAllowsOnceWithoutAPerson(t *testing.T) {
 	}
 	var on atomic.Bool
 	var asked atomic.Value
-	s, rec := startMock(t, m, Config{AutoAnswer: func(r Request) (AutoAnswer, bool) {
+	s, rec := startMock(t, m, Config{AutoAnswer: func(r Request, _ <-chan struct{}) (AutoAnswer, bool) {
 		asked.Store(r.Title)
 		return AutoAnswer{By: "mem-ada", From: "session"}, on.Load()
 	}})
@@ -100,23 +100,36 @@ func TestAutoAnswerAllowsOnceWithoutAPerson(t *testing.T) {
 	}
 }
 
-// After a restart reattaches a session, its keeper sends again whatever was
-// left unanswered, including a request a person rejected as the server went
-// down. None of that is answered automatically.
-func TestAutoAnswerLeavesAKeepersBacklogToAPerson(t *testing.T) {
+// After a restart reattaches a session, its keeper sends again whatever the
+// last server process left unanswered, including a request a person
+// rejected as that process ended. The log has each of those, and none is
+// answered automatically; a request the log never held is new.
+func TestAutoAnswerLeavesLoggedRequestsToAPerson(t *testing.T) {
+	log, err := OpenLog(filepath.Join(t.TempDir(), "run.items.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []Request{
+		{ID: "a", Kind: RequestPermission, RPCID: "7", Status: RequestPending},
+		{ID: "b", Kind: RequestPermission, RPCID: "8", Status: RequestPending},
+		{ID: "b", Kind: RequestPermission, RPCID: "8", Status: RequestAnswered, Answer: "reject"},
+	} {
+		if err := log.Append(&Item{Kind: KindRequest, Request: &r}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	c := &Conn{}
 	if c.fromBeforeRestart("7") {
-		t.Fatal("a request on a connection that was never adopted counts as backlog")
+		t.Fatal("a request on a connection that was never adopted counts as sent before a restart")
 	}
-	c.reuseRequests([]Request{{ID: "a", RPCID: "7"}}, 40*time.Millisecond)
-	if !c.fromBeforeRestart("9") || !c.fromBeforeRestart("7") {
-		t.Fatal("a request inside the keeper's replay window does not count as backlog")
+	c.loggedRequests(LoggedRequestRPCs(log))
+	for rpc, want := range map[string]bool{"7": true, "8": true, "9": false} {
+		if got := c.fromBeforeRestart(rpc); got != want {
+			t.Errorf("request %s from before the restart = %v, want %v", rpc, got, want)
+		}
 	}
-	time.Sleep(60 * time.Millisecond)
-	if c.fromBeforeRestart("9") {
-		t.Fatal("a new request after the replay window still counts as backlog")
-	}
-	if !c.fromBeforeRestart("7") {
-		t.Fatal("a request the log shows pending stopped counting as backlog")
+	c.loggedRequests(nil, false)
+	if !c.fromBeforeRestart("9") {
+		t.Fatal("with an unreadable log, a request was taken for new")
 	}
 }

@@ -19,13 +19,21 @@ import (
 // recorded under the run's control admission, which turning it on and
 // taking control both hold. Any failure to establish or record it leaves
 // the request for a person.
-func (s *Scheduler) autoAnswer(run domain.RunID, req acphost.Request) (acphost.AutoAnswer, bool) {
+func (s *Scheduler) autoAnswer(run domain.RunID, req acphost.Request, cancelled <-chan struct{}) (acphost.AutoAnswer, bool) {
 	ctx := context.Background()
 	var choice store.AutoAllow
 	decide := func(controller domain.MemberID) error {
 		var err error
 		if choice, err = s.autoAllowedFor(ctx, run, controller); err != nil || !choice.On {
 			return err
+		}
+		// A cancel holds this admission, so one that came first is seen
+		// here and the turn's requests end cancelled, not allowed.
+		select {
+		case <-cancelled:
+			choice = store.AutoAllow{}
+			return nil
+		default:
 		}
 		r, err := s.cfg.Store.GetRun(ctx, run)
 		if err != nil {

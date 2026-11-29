@@ -72,7 +72,7 @@ const autoAllowOffAtHandoff = `INSERT INTO run_auto_allow (run_id, state, set_by
 const autoAllowOffDetached = `INSERT INTO run_auto_allow (run_id, state, set_by, set_at, source, client)
 	SELECT c.run_id, 'off', '', ?3, 'handoff', '' FROM run_children c JOIN runs r ON r.id = c.run_id
 	WHERE c.parent_run_id = ?1 AND c.detached = 0 AND c.owner_member_id <> ?2
-	ON CONFLICT (run_id) DO NOTHING`
+	ON CONFLICT (run_id) DO UPDATE SET state = 'off', set_by = '', set_at = excluded.set_at, source = 'handoff', client = ''`
 
 const attachedBelow = `WITH RECURSIVE below(id) AS (
 	SELECT run_id FROM run_children WHERE parent_run_id = ?1 AND detached = 0
@@ -254,9 +254,13 @@ func (d *DB) MemberAutoAllowReach(ctx context.Context, member domain.MemberID) (
 		`SELECT COUNT(*) FROM runs r
 		 WHERE r.member_id = ?1 AND r.home_member_id = ?1 AND r.acp = 1 AND r.mode <> 'headless'
 			AND r.status IN ('`+string(domain.RunRunning)+`', '`+string(domain.RunNeedsAttention)+`')
-			AND NOT EXISTS (SELECT 1 FROM run_auto_allow a WHERE a.state = 'off' AND (a.source = 'handoff' OR a.set_by <> ?1)
-				AND (a.run_id = r.id OR a.run_id IN (
-					SELECT c.parent_run_id FROM run_children c WHERE c.run_id = r.id AND c.detached = 0)))`, member).Scan(&n)
+			AND NOT EXISTS (
+				SELECT 1 FROM run_children c JOIN runs p ON p.id = c.parent_run_id
+				LEFT JOIN run_auto_allow own ON own.run_id = r.id LEFT JOIN run_auto_allow up ON up.run_id = p.id
+				WHERE c.run_id = r.id AND c.detached = 0 AND (p.member_id <> ?1 OR p.home_member_id IS NOT ?1
+					OR own.state = 'off' OR own.state IS NULL AND up.state = 'off' AND (up.source = 'handoff' OR up.set_by <> ?1)))
+			AND NOT EXISTS (
+				SELECT 1 FROM run_auto_allow a WHERE a.run_id = r.id AND a.state = 'off' AND (a.source = 'handoff' OR a.set_by <> ?1))`, member).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("store: member auto allow reach: %w", err)
 	}

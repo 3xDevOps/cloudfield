@@ -31,7 +31,7 @@ func TestAutoAnswerOnlyWhileTheChooserCouldAnswer(t *testing.T) {
 	req := acphost.Request{Kind: acphost.RequestPermission, Title: "cd /tmp/x && rm -rf *"}
 	answered := func() bool {
 		t.Helper()
-		_, ok := e.sched.autoAnswer(run.ID, req)
+		_, ok := e.sched.autoAnswer(run.ID, req, nil)
 		return ok
 	}
 	set := func(on bool, by domain.MemberID) {
@@ -50,7 +50,7 @@ func TestAutoAnswerOnlyWhileTheChooserCouldAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	auto, ok := e.sched.autoAnswer(run.ID, req)
+	auto, ok := e.sched.autoAnswer(run.ID, req, nil)
 	if !ok || auto.By != string(bob.ID) || auto.From != domain.AutoAllowSession {
 		t.Fatalf("with Bob's choice on = %+v, %v", auto, ok)
 	}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
@@ -73,7 +74,10 @@ func (s *Server) checkAlways(ctx context.Context, member domain.MemberID, run do
 			return nil, perr
 		}
 	}
-	requests := s.cfg.Runs.ACPPending(run)
+	requests, err := s.cfg.Runs.ACPPendingReplayed(ctx, run)
+	if err != nil {
+		return nil, acpError(err)
+	}
 	i := slices.IndexFunc(requests, func(r acphost.Request) bool { return r.ID == request })
 	if i < 0 {
 		// Not pending: the answer itself says whether it was already
@@ -125,6 +129,10 @@ func (s *Server) applyAlways(ctx context.Context, member domain.MemberID, run do
 		note.always = true
 	}
 	if a.scope == protocol.AlwaysMember {
+		// Again, now that no handoff can come between the check and this.
+		if perr := s.ownSetting(ctx, member, run, protocol.MethodRunInputRespond, a.client); perr != nil {
+			return perr
+		}
 		return s.setPermissionPrompts(ctx, member, true, domain.AutoAllowSourceCard, a.client)
 	}
 	return s.setRunAutoAllow(ctx, member, run, true, domain.AutoAllowSourceCard, a.client)
@@ -163,7 +171,7 @@ func (s *Server) setPermissionPrompts(ctx context.Context, member domain.MemberI
 		for _, r := range runs {
 			if a, err := s.cfg.Store.RunAutoAllow(ctx, r.ID); err != nil {
 				return nil, err
-			} else if r.ACP && a.On && a.From == domain.AutoAllowMember {
+			} else if r.ACP && r.Mode != domain.LaunchHeadless && a.On && a.From == domain.AutoAllowMember {
 				out = append(out, r)
 			}
 		}
@@ -224,8 +232,17 @@ func (s *Server) runAutoAllowSet(ctx context.Context, member domain.MemberID, ra
 	var err error
 	switch p.State {
 	case protocol.AutoAllowOff:
-		// Asking again takes nothing from whoever controls the session.
-		err = s.setRunAutoAllow(ctx, member, run, false, domain.AutoAllowSourceSettings, client)
+		// Asking again takes nothing from whoever controls the session, so
+		// it is not refused while they do. It waits for an automatic
+		// answer being decided, so none is recorded after it.
+		off := func() error {
+			return s.setRunAutoAllow(ctx, member, run, false, domain.AutoAllowSourceSettings, client)
+		}
+		if s.cfg.Control == nil {
+			err = off()
+		} else {
+			err = s.cfg.Control.AdmitSnapshot(string(run), func(control.Snapshot, bool) error { return off() })
+		}
 	case protocol.AutoAllowOn:
 		perr = s.admitWithoutLease(ctx, member, run, protocol.MethodRunAutoAllowSet, "its permission requests are theirs to answer", func() error {
 			return s.setRunAutoAllow(ctx, member, run, true, domain.AutoAllowSourceSettings, client)
@@ -308,7 +325,7 @@ func (s *Server) permissionPrompts(ctx context.Context, member domain.MemberID) 
 // asks, which includes a choice whose member may no longer steer the run.
 // Whether a request is answered is decided when it arrives.
 func (s *Server) runAutoAllow(ctx context.Context, run *domain.Run) *protocol.AutoAllow {
-	if !run.ACP || !run.Status.Live() {
+	if !run.ACP || run.Mode == domain.LaunchHeadless || !run.Status.Live() {
 		return nil
 	}
 	a, err := s.cfg.Store.RunAutoAllow(ctx, run.ID)

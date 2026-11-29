@@ -53,6 +53,7 @@ func (s *Session) adopt(openTurn bool) error {
 			s.replayedSubagent(child)
 		}
 	}
+	s.conn.loggedRequests(LoggedRequestRPCs(s.log))
 	s.conn.reuseRequests(PendingRequests(s.log), a.ReplayWait)
 	started := LastItem(s.log, KindTurnStart)
 	s.mu.Lock()

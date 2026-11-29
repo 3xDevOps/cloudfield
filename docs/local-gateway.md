@@ -713,7 +713,7 @@ checks the feature before it sends either.
 - `always` goes only with the `allow_once` option of a pending agent
   permission request to use a tool. With a sudo request, a question, a link
   request, a plan or other mode change (`tool_kind` `switch_mode`), a request
-  with no `tool_kind`, or any other option it is `-32602` and nothing is
+  whose `tool_kind` is empty or not one ACP names, or any other option it is `-32602` and nothing is
   answered. When another answer
   won (`already_answered`), `always` changes nothing.
 - Turning it on needs what answering needs: Steer, and nobody else in control
@@ -742,9 +742,9 @@ removes the choices of the sessions under it. A handoff sets the session to
 session removes an `on` choice, so a reopened one asks unless its owner's
 setting covers it; an `off` stays. The request is answered only while the member who made the choice may
 still steer the session and nobody else holds its control; otherwise it waits
-as before. So does every request in the 30 seconds after a server restart
-reattaches a session, when its agent sends again what was left unanswered,
-and approving a plan or another change of mode.
+as before. So does a request the session's history already holds when a
+server restart reattaches the session, which its agent sends again, and
+approving a plan or another change of mode.
 
 A session snapshot carries `auto_allow` while a choice covers it and its
 member may still steer the session:
