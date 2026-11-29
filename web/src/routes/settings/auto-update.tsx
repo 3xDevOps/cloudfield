@@ -72,12 +72,17 @@ export function AutoUpdateChoice({ status, client = api }: { status: ServerUpdat
   const pills = useRef<HTMLDivElement>(null)
   const arrowing = useRef(false)
   useEffect(() => {
-    // On the document: a key released after focus left the pills still ends the move.
+    // On the document: a key released after focus left the pills still ends
+    // the move, and a window switch loses the key release.
     const up = () => {
       arrowing.current = false
     }
     document.addEventListener('keyup', up)
-    return () => document.removeEventListener('keyup', up)
+    window.addEventListener('blur', up)
+    return () => {
+      document.removeEventListener('keyup', up)
+      window.removeEventListener('blur', up)
+    }
   }, [])
   const current = status.auto_update ?? 'off'
 
