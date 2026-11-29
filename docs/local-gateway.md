@@ -707,7 +707,7 @@ checks the feature before it sends either.
 | Call | Effect |
 | --- | --- |
 | `run.input.respond` or `run.input.answer` with `"always":"session"` | Answers the request, then turns auto-allow on for the session and the sessions under it |
-| The same with `"always":"member"` | Answers, then turns the caller's own setting on: every session they launched and own, and every one they launch later |
+| The same with `"always":"member"` | Answers, then turns the caller's own setting on: every session they launched and own, and every one they launch later. When something else still decides for that session (its own `off`, a parent's, or another member's choice), also turns the session itself on |
 | `run.auto_allow.set` `{"run_id":"...","state":"on"\|"off"\|"inherit","was":"on"\|"off"\|"inherit"}`; Steer | Sets the session's own choice, or with `inherit`, which only the session's owner may send, removes it so the session follows its parent or its owner's setting. Returns `{"run": Run}` |
 | `member.permission_prompts.set` `{"state":"ask"\|"allow","was":"ask"\|"allow","client":"dashboard"}`; Launch | Sets the caller's own setting. Turning it on removes the `off` the caller set on their running sessions, each of which gets a note; an `off` on a session that is not running stays, and so does one that ended a choice of theirs when they could no longer steer the session. Returns `{"state","set_at","sessions"}`; `sessions` counts the caller's running Enhanced sessions turning it on covers |
 | `run.launch` with `"permission_prompts":"allow"\|"ask"` | Records the choice on the new session. Omitted, the session follows the launcher's setting |
@@ -766,8 +766,8 @@ longer steer this session" on its timeline, at the session's next request or
 read when `aether-server member role` ended it. The right coming back does
 not turn it on again; only `run.auto_allow.set` with `was: "off"` or an
 answer with `always`, from someone who may answer the session's requests,
-does; `"always":"member"` on that session's card turns it on there too,
-following the setting. A right taken and given back by editing the database
+does; `"always":"member"` on that session's card turns the session itself on
+too. A right taken and given back by editing the database
 directly is not seen: a host operator with shell access is outside this rule.
 After a server restart reattaches a session, its agent sends again what it
 has no answer to: a request waits when its id is one the session's history

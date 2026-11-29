@@ -972,31 +972,70 @@ func TestATurnOnEndsItAtOnceWhereItsChooserMayNotSteer(t *testing.T) {
 	ended(child, bob, "a child protected from Bob when he turned its parent on, then unprotected")
 }
 
-// An answer with always for all my sessions on the card of a session whose
-// choice ended turns that session on too: its owner chose there, and may
-// answer it.
-func TestAnAlwaysMemberAnswerTurnsOnTheSessionWhoseChoiceEnded(t *testing.T) {
+// An answer with always for all my sessions on the card of a session that
+// the setting does not then decide for turns that session on too: its owner
+// chose there, and may answer it. Here its own choice ended, or another
+// person turned its parent off or on.
+func TestAnAlwaysMemberAnswerTurnsOnTheSessionItWasGivenOn(t *testing.T) {
 	e, run := newACPEnv(t)
 	e.runs.acpStream = scheduler.ACPStream{Items: make(chan acphost.Item)}
-	pendingPermission(e, run.ID)
 	ctx := t.Context()
+	ada := e.member.ID
 	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
-	if err := e.db.SetRunAutoAllow(ctx, store.AutoAllowRow{RunID: run.ID, On: true, SetBy: bob.ID, SetAt: time.Now(),
-		Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}); err != nil {
-		t.Fatal(err)
+	set := func(run domain.RunID, on bool, by domain.MemberID) {
+		t.Helper()
+		if err := e.db.SetRunAutoAllow(ctx, store.AutoAllowRow{RunID: run, On: on, SetBy: by, SetAt: time.Now(),
+			Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}); err != nil {
+			t.Fatal(err)
+		}
 	}
+	child := func(parent domain.RunID) domain.RunID {
+		t.Helper()
+		c, _, err := e.db.ReserveChild(ctx, &domain.ChildReservation{ParentRunID: parent, RootRunID: parent, TreeKey: string(parent),
+			WorkspaceID: e.ws.ID, OwnerID: ada, AccountID: ada, Harness: "codex", Mode: domain.LaunchACP,
+			Purpose: "help", Task: "help", IdempotencyKey: string(parent), RequestHash: "h"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := &domain.Run{ID: c.RunID, WorkspaceID: e.ws.ID, MemberID: ada, Task: "t", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+		if err := e.db.CreateRunWithID(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		return r.ID
+	}
+	answer := func(run domain.RunID, when string) {
+		t.Helper()
+		pendingPermission(e, run)
+		always, err := json.Marshal(protocol.RunInputRespondParams{RunID: string(run), RequestID: "r1", OptionID: "allow",
+			Always: protocol.AlwaysMember, Client: protocol.ClientDashboard})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, perr := e.srv.Local(ada).Call(ctx, protocol.MethodRunInputRespond, always); perr != nil {
+			t.Fatalf("%s: %v", when, perr)
+		}
+		if a := autoAllowOf(t, e, run); !a.On || a.From != domain.AutoAllowSession || a.SetBy != ada {
+			t.Fatalf("%s, after its owner answered with always for all their sessions on its card: %+v", when, a)
+		}
+	}
+
+	set(run.ID, true, bob.ID)
 	if err := e.db.EndRunAutoAllow(ctx, run.ID, autoAllowOf(t, e, run.ID), time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	always, err := json.Marshal(protocol.RunInputRespondParams{RunID: string(run.ID), RequestID: "r1", OptionID: "allow",
-		Always: protocol.AlwaysMember, Client: protocol.ClientDashboard})
-	if err != nil {
+	answer(run.ID, "a session whose choice ended")
+
+	off := &domain.Run{WorkspaceID: e.ws.ID, MemberID: ada, Task: "t", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+	if err := e.db.CreateRun(ctx, off); err != nil {
 		t.Fatal(err)
 	}
-	if _, perr := e.srv.Local(e.member.ID).Call(ctx, protocol.MethodRunInputRespond, always); perr != nil {
-		t.Fatal(perr)
+	set(off.ID, false, bob.ID)
+	answer(child(off.ID), "a subsession of a session Bob turned off")
+
+	bobs := &domain.Run{WorkspaceID: e.ws.ID, MemberID: ada, Task: "t", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+	if err := e.db.CreateRun(ctx, bobs); err != nil {
+		t.Fatal(err)
 	}
-	if a := autoAllowOf(t, e, run.ID); !a.On || a.From != domain.AutoAllowMember || a.SetBy != e.member.ID {
-		t.Fatalf("after the owner answered with always for all their sessions on its card: %+v", a)
-	}
+	set(bobs.ID, true, bob.ID)
+	answer(child(bobs.ID), "a subsession of a session Bob turned on")
 }
