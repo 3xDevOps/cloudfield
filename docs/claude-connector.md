@@ -118,7 +118,7 @@ directory connectors"
    `https://edge.cloudfield.ai/mcp`, no advanced settings.
 2. **Connect**, sign in at the edge, pick the demo server, **Allow** with
    both scopes.
-3. Check the connector shows **Connected** and all 34 tools appear under
+3. Check the connector shows **Connected** and all 35 tools appear under
    **Tool permissions**, read tools without a confirmation prompt.
 4. Run every [example prompt](#the-listing) and each tool at least once
    through **+ → Connectors**. Revoke the connector afterwards (`cloudfield mcp
