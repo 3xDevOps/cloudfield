@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -23,6 +24,7 @@ type stubUpdates struct {
 	result  protocol.ServerUpdateResult
 	err     error
 	restart func()
+	during  func()
 	calls   chan protocol.ServerUpdateParams
 	refresh chan bool
 }
@@ -39,6 +41,9 @@ func (s *stubUpdates) Update(_ context.Context, _ domain.MemberID, p protocol.Se
 	select {
 	case s.calls <- p:
 	default:
+	}
+	if s.during != nil {
+		s.during()
 	}
 	if s.err != nil {
 		return protocol.ServerUpdateResult{}, nil, s.err
@@ -274,6 +279,53 @@ func TestRespondWritesBeforeTheDeferredWork(t *testing.T) {
 	}
 	if len(order) != 2 || order[0] != "deferred" {
 		t.Fatalf("order = %v, want the deferred work to have already run", order)
+	}
+}
+
+// A caller that disconnects after the update committed still gets the
+// restart, because the binaries are replaced and launches are refused;
+// a server that is itself stopping does not restart.
+func TestServerUpdateRestartsForACallerWhoLeft(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name        string
+		serverStops bool
+		wantRestart bool
+	}{
+		{"caller gone", false, true},
+		{"server stopping", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var e *testEnv
+			restarted := false
+			svc := &stubUpdates{
+				result:  protocol.ServerUpdateResult{Status: protocol.ServerUpdateApplying},
+				restart: func() { restarted = true },
+				during: func() {
+					cancel()
+					if tc.serverStops {
+						e.serveCancel()
+					}
+				},
+			}
+			e = updateEnv(t, svc)
+			asSuperAdmin(t, e)
+
+			line := `{"jsonrpc":"2.0","id":1,"method":"server.update","params":{"when":"now"}}` + "\n"
+			input := &controlFrameReader{
+				server: e.srv, member: e.member.ID, ctx: ctx, abort: func() {},
+				capped: capReader{r: strings.NewReader(line)},
+			}
+			if e.srv.serveControlFrame(ctx, e.member.ID, nil, bufio.NewReader(input), input) {
+				t.Fatal("serveControlFrame kept serving a cancelled channel")
+			}
+			if restarted != tc.wantRestart {
+				t.Fatalf("restart ran = %v, want %v", restarted, tc.wantRestart)
+			}
+		})
 	}
 }
 

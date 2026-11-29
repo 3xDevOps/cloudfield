@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/mirror"
 )
 
 // stubUpdates records how often the poll loop gave it a turn.
@@ -181,6 +182,44 @@ func TestBusyCountsAnAdmittedLaunchWithNoSessionYet(t *testing.T) {
 	<-e.sched.capacityGate
 	if got := e.sched.Busy(t.Context()); got.Starting != 0 {
 		t.Fatalf("busy once the launch has started = %+v, want none starting", got)
+	}
+}
+
+// A launch that may claim the member's spare captures its base before it
+// reserves room, and holds its admission from its start all the same, so an
+// update cannot close admission under a launch that has no session yet.
+func TestLaunchHoldsItsAdmissionWhileItsBaseIsCaptured(t *testing.T) {
+	t.Parallel()
+	e, _ := newSpareEnv(t)
+	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+	e.waitSpare(t)
+	waitFor(t, "the first launch to stop starting", func() bool { return e.sched.Busy(t.Context()).Starting == 0 })
+
+	entered, release := make(chan struct{}), make(chan struct{})
+	e.sched.UseBaseCapture(baseCaptureFunc(func(ctx context.Context, ws domain.WorkspaceID, cached string) (mirror.CaptureResult, error) {
+		close(entered)
+		<-release
+		return e.base.Capture(ctx, ws, cached)
+	}))
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong again", "claude", domain.LaunchACP, domain.LaunchOptions{})
+		done <- err
+	}()
+	<-entered
+	if got := e.sched.Busy(t.Context()); got.Starting < 1 {
+		t.Fatalf("busy while the base is captured = %+v, want the launch starting", got)
+	}
+	if busy, reopen := e.closeStarts(t, false); busy.Starting < 1 || reopen != nil {
+		t.Fatalf("CloseStarts = %+v, reopen set %v; want the launch reported and nothing closed", busy, reopen != nil)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	waitFor(t, "the launch to stop starting", func() bool { return e.sched.Busy(t.Context()).Starting == 0 })
+	if busy, reopen := e.closeStarts(t, false); busy.Starting != 0 || reopen == nil {
+		t.Fatalf("CloseStarts after the launch = %+v, reopen set %v; want it closed", busy, reopen != nil)
 	}
 }
 

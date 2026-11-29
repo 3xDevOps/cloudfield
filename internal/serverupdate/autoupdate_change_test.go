@@ -193,6 +193,58 @@ func TestAvailableRulePausesAfterAStartingSessionUndidAnAttempt(t *testing.T) {
 	}
 }
 
+// The pause after an undone attempt is capped at startingPauseMax however
+// many attempts in a row a starting session has undone.
+func TestAvailableRulePauseStaysAtTheCapAfterManyUndoneAttempts(t *testing.T) {
+	e := autoEnv(t, selfupdate.ChannelNightly)
+	e.setAutoUpdate(t, store.AutoUpdateAvailable)
+	e.svc.checkAndSchedule(t.Context())
+	e.phase(t)
+	calls := 0
+	e.svc.cfg.Busy = func(context.Context) domain.ServerBusy {
+		calls++
+		if calls == 2 {
+			return domain.ServerBusy{Runs: 1, Starting: 1}
+		}
+		return domain.ServerBusy{}
+	}
+	e.svc.mu.Lock()
+	e.svc.startingUndone = 25
+	e.svc.mu.Unlock()
+	e.svc.Tick(t.Context())
+	e.svc.mu.Lock()
+	until := e.svc.startingUntil
+	e.svc.mu.Unlock()
+	if want := e.now.Add(startingPauseMax); !until.Equal(want) {
+		t.Fatalf("startingUntil = %v, want %v, the cap after 25 undone attempts", until, want)
+	}
+}
+
+// An update under the idle rule that finds the server busy after the
+// download is undone without closing admission for the length of the undo.
+func TestIdleRuleUndoneByABusyServerNeverClosesStarts(t *testing.T) {
+	e := autoEnv(t, selfupdate.ChannelNightly)
+	e.svc.checkAndSchedule(t.Context())
+	e.phase(t)
+	calls := 0
+	e.svc.cfg.Busy = func(context.Context) domain.ServerBusy {
+		calls++
+		if calls == 2 {
+			return domain.ServerBusy{Runs: 1}
+		}
+		return domain.ServerBusy{}
+	}
+	closer := &startsCloser{busy: domain.ServerBusy{Runs: 1}}
+	e.svc.cfg.CloseStarts = closer.closeStarts
+	e.svc.Tick(t.Context())
+	if got := e.read(t, e.self); got != "the old binary" {
+		t.Fatal("the idle update applied to a busy server")
+	}
+	if len(closer.forces) != 0 {
+		t.Fatalf("CloseStarts forces %v, want no call for an update a first look holds back", closer.forces)
+	}
+}
+
 // A launch the scheduler has admitted, with no session yet, holds an update
 // that waits for an idle server too.
 func TestIdleRuleWaitsForAnAdmittedLaunch(t *testing.T) {
