@@ -1,0 +1,48 @@
+{
+ "label": "test-norace-p8-1",
+ "command": [
+  "go",
+  "test",
+  "-p",
+  "8",
+  "-count=1",
+  "-json",
+  "-parallel",
+  "16",
+  "-timeout",
+  "60m",
+  "./..."
+ ],
+ "exit": 1,
+ "nproc": 1,
+ "env": {
+  "GOCACHE": "/aether-cache/go-build"
+ },
+ "wall_s": 432.6,
+ "user_s": 148.1,
+ "sys_s": 30.2,
+ "cpu_over_wall": 0.41,
+ "max_rss_mib": 710,
+ "machine_stat_delta_s": {
+  "user": 131.35,
+  "nice": 0.0,
+  "system": 40.34,
+  "idle": 55.64,
+  "iowait": 166.68,
+  "irq": 0.0,
+  "softirq": 0.24,
+  "steal": 38.98
+ },
+ "psi_cpu_delta_s": {
+  "some": 155.02,
+  "full": 0.0
+ },
+ "psi_io_delta_s": {
+  "some": 335.65,
+  "full": 167.39
+ },
+ "psi_memory_delta_s": {
+  "some": 2.2,
+  "full": 0.78
+ }
+}
