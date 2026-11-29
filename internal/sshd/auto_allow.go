@@ -383,8 +383,8 @@ func (s *Server) permissionPrompts(ctx context.Context, member domain.MemberID) 
 }
 
 // runAutoAllow is the choice that covers run, for its record: nil while it
-// asks, which includes a choice whose member may no longer steer the run,
-// and then off says whose "off" it is, the session's own or a parent's.
+// asks, and then off says whose "off" it is, the session's own or a
+// parent's.
 // Whether a request is answered is decided when it arrives.
 func (s *Server) runAutoAllow(ctx context.Context, run *domain.Run) (on *protocol.AutoAllow, off string) {
 	if !run.ACP || run.Mode == domain.LaunchHeadless || !run.Status.Live() {
@@ -397,8 +397,10 @@ func (s *Server) runAutoAllow(ctx context.Context, run *domain.Run) (on *protoco
 	if !a.On {
 		return nil, a.From
 	}
-	if checkSteer(ctx, s.cfg.Store, a.SetBy, run.ID) != nil {
-		return nil, ""
-	}
-	return &protocol.AutoAllow{From: a.From, SetBy: string(a.SetBy), SetAt: a.SetAt.Format(time.RFC3339), Source: a.Source, Client: a.Client}, ""
+	// A choice whose member may not steer the run now answers nothing, but
+	// it is still there and answers again the moment they may: it is shown,
+	// marked, so nobody reads "asks" on a session that can stop asking
+	// without another word from anyone.
+	suspended := checkSteer(ctx, s.cfg.Store, a.SetBy, run.ID) != nil
+	return &protocol.AutoAllow{From: a.From, SetBy: string(a.SetBy), SetAt: a.SetAt.Format(time.RFC3339), Source: a.Source, Client: a.Client, Suspended: suspended}, ""
 }

@@ -90,6 +90,8 @@ export interface AttentionRequest {
   options?: { id: string; label: string; kind?: string }[]
   schema?: unknown
   url?: string
+  /** The ACP kind of the tool call a permission request is about; absent from servers without auto-allow. */
+  tool_kind?: string
 }
 
 /** In the order the server checks a session, as internal/protocol/attention.go lists them. */
@@ -210,6 +212,8 @@ export interface AutoAllow {
   set_at: string
   source: 'card' | 'launch' | 'settings'
   client: 'dashboard' | 'cli' | 'connector'
+  /** Set while `set_by` may not steer the session: requests wait until they may again, then are answered without anyone choosing anew. */
+  suspended?: boolean
 }
 
 export interface Run {

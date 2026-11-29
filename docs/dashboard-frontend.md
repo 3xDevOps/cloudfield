@@ -684,9 +684,14 @@ more**. Then comes its inline answer:
   its second half is **Review**, which opens the session where the change is
   shown and approved. Deny and Approve send `run.input.respond` with the
   request's id and that option, so a tap that lands after the request changed
-  decides nothing else. The agent's own allow always is not offered, nor is
-  Cloudfield's Always allow: the card shows no preview to approve against,
-  and Review opens the session's card, which has both. A Standard session's
+  decides nothing else. The agent's own allow always is not offered. For a
+  tool request the server answers with always (`alwaysOffer` on the
+  request's `tool_kind` from `attention.list`), the card adds **Yes** beside
+  Deny and Review, and under them Cloudfield's **Always allow in this
+  session** and **Always allow in all my sessions**, each on its own line
+  with the same sentence of scope as the session's card, and the line of what
+  still asks. They send `run.input.respond` with `always` and
+  `client: "dashboard"`. A plan approval keeps Deny and Review. A Standard session's
   permission has no options and opens the terminal instead.
 - An Enhanced session's question shows its form and its options, answered the
   same way. A link question opens the session.
@@ -4483,8 +4488,9 @@ turned off in Details, the second counts the running sessions it covers from
 `launch.defaults.get`'s `permission_prompts.sessions`, and one line under
 both names what still asks. The group sits below the card's sticky answers,
 not in them, so on a phone the answers never grow over the command or diff,
-and the session view lets the docked card take 70% of a phone's height, up from 40%, so the choices and their lines show without scrolling. The Needs you page's card keeps **Deny** and **Review**: it shows no
-preview, so the choices wait on the session's card that Review opens. Both pass `client: "dashboard"`, have no digit
+and the session view lets the docked card take 70% of a phone's height, up
+from 40%, so the choices and their lines show without scrolling. The Needs
+you page's card offers the same two choices. Both pass `client: "dashboard"`, have no digit
 and no confirm dialog, read **Sending…** while sent, and show the server's
 refusal under the footer, and as a toast, since the answer may already have
 taken the card away. After either the dashboard reads the run again, and after "all my
@@ -6072,11 +6078,15 @@ and applies again once there is room. Sections (`details.tsx`):
   with `auto-allow`, while `auto_allow` is set or the session is a running
   Enhanced one: "Always allow on · set on this session", "inherited from its
   parent session", "from your setting" or "from *name*'s setting", "· turned
-  on by *name*" and when, with **Turn off in this session**, which sends
+  on by *name*" and when ("Always allow on, waiting" with a line of why while
+  `auto_allow.suspended`: the member who chose may not steer the session
+  now), with **Turn off in this session**, which sends
   `run.auto_allow.set` `off`, and a line that the setting or the parent
   stays on for other sessions; otherwise "Asks you", and when the session's
-  own `off` (`auto_allow_off: "session"`) hides the setting of the viewer who
-  launched and owns it, **Follow my setting**, which sends `inherit`. Each
+  own `off` (`auto_allow_off: "session"`) is what keeps it asking, its owner
+  gets **Follow its parent session, which has Always allow on** when the
+  parent has that choice of its own, else **Follow my setting** when their
+  setting is on (`followOffer`); either sends `inherit`. Each
   call carries `was`, the session's own choice as last read (`ownChoice`); a
   refusal reads the session and the launch defaults again), Branch, Created, Changed, Last commit, In control,
   Watching, Sandbox ("Starting", "Running", "Stopped, kept for reopening"

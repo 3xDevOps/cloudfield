@@ -721,7 +721,7 @@ export async function applyEvent(
       const automatic = kind === 'note' && !!message?.startsWith('allowed automatically')
       // An automatic answer on a session this page shows as asking means the page is behind: the right to steer of whoever
       // chose it came back, which no event says.
-      if (automatic && ev.run_id && store.getState().runs[ev.run_id] && !store.getState().runs[ev.run_id].auto_allow
+      if (automatic && ev.run_id && store.getState().runs[ev.run_id] && (!store.getState().runs[ev.run_id].auto_allow || store.getState().runs[ev.run_id].auto_allow?.suspended)
         && !(await readAutoAllow(store, client, ev.run_id, signal))) return false
       const changed = kind === 'handoff' || (kind === 'note' && !!message?.includes('Always allow') && !automatic)
       if (changed && ev.run_id && store.getState().runs[ev.run_id]) {

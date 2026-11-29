@@ -77,6 +77,38 @@ describe('Needs you cards', () => {
     expect(useStore.getState().runViewMemory.run_q).toBe('changes')
   })
 
+  it('answers a tool permission once or with Always allow, each choice on its own line with its scope, and never a plan approval', async () => {
+    const permission = (id: string, toolKind: string): AttentionItem => ({
+      ...base, kind: 'permission', run_id: id, title: `run ${id}`, reason: 'Permission requested',
+      request: {
+        id: `req_${id}`, kind: 'permission', title: 'make test', tool_kind: toolKind,
+        options: [{ id: 'allow', label: 'Yes', kind: 'allow_once' }, { id: 'deny', label: 'No', kind: 'reject_once' }],
+      },
+    })
+    const cards = await showNeedsYou([permission('run_a', 'execute'), permission('run_b', 'execute'), permission('run_p', 'switch_mode')])
+    const me = serverInfo.member.id
+    useStore.setState({ info: { ...serverInfo, features: ['auto-allow'] } })
+    for (const id of ['run_a', 'run_b', 'run_p']) useStore.getState().upsertRun(run({ id, task: `run ${id}`, mode: 'acp', acp: true, member_id: me, launched_by: me }))
+    vi.spyOn(api, 'launchDefaultsGet').mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'ask', sessions: 2 } })
+    const respond = vi.spyOn(api, 'runInputRespond').mockResolvedValue({ status: 'answered' })
+    vi.spyOn(api, 'runGet').mockResolvedValue(run({ id: 'run_a', mode: 'acp', acp: true }))
+    const tool = within(cards.getByRole('group', { name: 'run run_a' }))
+    const other = within(cards.getByRole('group', { name: 'run run_b' }))
+    const plan = within(cards.getByRole('group', { name: 'run run_p' }))
+    expect(tool.getByText('make test')).toBeDefined()
+    const always = within(await tool.findByRole('group', { name: 'Always allow' }))
+    expect(plan.queryByRole('group', { name: 'Always allow' })).toBeNull()
+    expect(plan.queryByRole('button', { name: 'Yes' })).toBeNull()
+    expect(always.getByText(/^Allows this and every later tool request in this session and its subsessions/)).toBeDefined()
+    expect(await always.findByText(/^Allows this and every later tool request in your 2 running Enhanced sessions/)).toBeDefined()
+    expect(always.getByText('Sudo requests, plan approvals, questions and link requests still ask you.')).toBeDefined()
+    fireEvent.click(always.getByRole('button', { name: 'Always allow in all my sessions' }))
+    await waitFor(() => expect(respond).toHaveBeenCalledWith('run_a', 'req_run_a', 'allow', undefined, 'member'))
+    expect(await tool.findByText('Answered')).toBeDefined()
+    fireEvent.click(other.getByRole('button', { name: 'Yes' }))
+    await waitFor(() => expect(respond).toHaveBeenLastCalledWith('run_b', 'req_run_b', 'allow', undefined, undefined))
+  })
+
   it('replies to a room question with run.room.post, correlated to the question', async () => {
     const posted: RoomPostResult = { message: roomMessage({ kind: 'reply', body: 'Use port 8080', state: 'sent' }) }
     const post = vi.spyOn(api, 'runRoomPost').mockResolvedValue(posted)

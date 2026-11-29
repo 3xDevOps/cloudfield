@@ -37,13 +37,16 @@ const (
 // person. From is "session" for its own choice, "parent" for the choice of
 // a session above it and "member" for its owner's setting. SetBy is the
 // member who chose, SetAt RFC 3339 and Client "dashboard", "cli" or
-// "connector". It is absent while the session asks.
+// "connector". It is absent while the session asks. Suspended is set while
+// SetBy may not steer the session: requests wait for a person until they
+// may again, and then are answered without anyone choosing anew.
 type AutoAllow struct {
-	From   string `json:"from"`
-	SetBy  string `json:"set_by"`
-	SetAt  string `json:"set_at"`
-	Source string `json:"source"`
-	Client string `json:"client"`
+	From      string `json:"from"`
+	SetBy     string `json:"set_by"`
+	SetAt     string `json:"set_at"`
+	Source    string `json:"source"`
+	Client    string `json:"client"`
+	Suspended bool   `json:"suspended,omitempty"`
 }
 
 // RunAutoAllowSetParams.State is "on", "off" or "inherit", which removes

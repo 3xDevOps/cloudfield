@@ -53,6 +53,15 @@ describe('a session Always allow covers', () => {
     expect(screen.getByText(/Its parent session stays on/)).toBeDefined()
   })
 
+  it('shows a choice whose member may not steer now as on and waiting, with the control to turn it off', () => {
+    render(<><AutoAllowStatus run={on({ suspended: true })} /><AutoAllowBadge run={on({ suspended: true })} /></>)
+    expect(screen.getByText('Always allow on, waiting')).toBeDefined()
+    expect(screen.getByText(/Bob may not steer this session now, so its requests wait for a person/)).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Turn off in this session' })).toBeDefined()
+    expect(screen.getByText('Always allow waiting')).toBeDefined()
+    expect(screen.queryByText('Asks you')).toBeNull()
+  })
+
   it('shows the refusal as the server words it', async () => {
     vi.mocked(api.runAutoAllowSet).mockRejectedValue(new Error('run.auto_allow.set: member bob may not steer session run_1'))
     const behind = on()

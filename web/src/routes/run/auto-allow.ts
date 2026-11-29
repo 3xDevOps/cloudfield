@@ -10,7 +10,7 @@ export interface AlwaysOffer {
 
 type AutoAllowRun = Pick<Run, 'acp' | 'mode' | 'status' | 'member_id' | 'launched_by'>
 
-/** A session's request as the session stream carries it. */
+/** A session's request as the session stream or `attention.list` carries it. */
 interface AlwaysRequest {
   id: string
   kind: string
@@ -75,7 +75,14 @@ export function ownChoice(run: ChoiceRun): 'on' | 'off' | 'inherit' {
   return run.auto_allow_off === 'session' ? 'off' : 'inherit'
 }
 
-/** The run's own `off` hides a member setting that would cover it: only its owner, who launched it, can make it follow that setting again. */
-export function offersFollow(run: AutoAllowRun & ChoiceRun, viewer: string | undefined, setting: 'ask' | 'allow' | undefined): boolean {
-  return run.auto_allow_off === 'session' && autoAllowLive(run) && setting === 'allow' && !!viewer && run.member_id === viewer && run.launched_by === viewer
+/**
+ * What dropping the run's own `off` would make it follow, for the button that does it: its parent session when that has
+ * a choice of its own, which comes before any setting, else the owner's setting. Only the owner may, and it is offered
+ * only where it would stop the session asking.
+ */
+export function followOffer(run: AutoAllowRun & ChoiceRun, parent: ChoiceRun | undefined, viewer: string | undefined, setting: 'ask' | 'allow' | undefined): string | undefined {
+  if (run.auto_allow_off !== 'session' || !autoAllowLive(run) || !viewer || run.member_id !== viewer) return undefined
+  if (parent && ownChoice(parent) === 'on') return 'Follow its parent session, which has Always allow on'
+  if (parent && ownChoice(parent) === 'off') return undefined
+  return setting === 'allow' && run.launched_by === viewer ? 'Follow my setting' : undefined
 }

@@ -1,6 +1,6 @@
 import type { SessionRequest } from '@/lib/session-types'
 import type { AutoAllow, Run } from '@/lib/types'
-import { alwaysOffer, autoAllowSource, memberAlwaysNote, offersFollow } from '@/routes/run/auto-allow'
+import { alwaysOffer, autoAllowSource, followOffer, memberAlwaysNote } from '@/routes/run/auto-allow'
 
 const options = [
   { id: 'always', name: 'Always Allow', kind: 'allow_always' },
@@ -56,14 +56,17 @@ describe('Always allow wording', () => {
     expect(autoAllowSource(auto('member', 'bob'), 'alice', name)).toBe("from Bob's setting")
   })
 
-  it('offers Follow my setting only to the owner who launched a session that asks while their setting is on', () => {
+  it("names what a session that asks would follow: its parent's own choice before the owner's setting", () => {
     const asks = { ...live, auto_allow_off: 'session' as const }
-    expect(offersFollow(asks, 'alice', 'allow')).toBe(true)
-    expect(offersFollow(live, 'alice', 'allow')).toBe(false)
-    expect(offersFollow({ ...live, auto_allow_off: 'parent' }, 'alice', 'allow')).toBe(false)
-    expect(offersFollow(asks, 'alice', 'ask')).toBe(false)
-    expect(offersFollow({ ...asks, launched_by: '' }, 'alice', 'allow')).toBe(false)
-    expect(offersFollow({ ...asks, member_id: 'bob' }, 'alice', 'allow')).toBe(false)
-    expect(offersFollow({ ...live, auto_allow: { from: 'member', set_by: 'alice', set_at: '', source: 'settings', client: 'dashboard' } }, 'alice', 'allow')).toBe(false)
+    const on = { auto_allow: { from: 'session' as const, set_by: 'alice', set_at: '', source: 'card' as const, client: 'dashboard' as const } }
+    expect(followOffer(asks, undefined, 'alice', 'allow')).toBe('Follow my setting')
+    expect(followOffer(asks, on, 'alice', 'ask')).toBe('Follow its parent session, which has Always allow on')
+    expect(followOffer(asks, { auto_allow_off: 'session' }, 'alice', 'allow')).toBeUndefined()
+    expect(followOffer(asks, {}, 'alice', 'allow')).toBe('Follow my setting')
+    expect(followOffer(live, undefined, 'alice', 'allow')).toBeUndefined()
+    expect(followOffer({ ...live, auto_allow_off: 'parent' }, undefined, 'alice', 'allow')).toBeUndefined()
+    expect(followOffer(asks, undefined, 'alice', 'ask')).toBeUndefined()
+    expect(followOffer({ ...asks, launched_by: '' }, undefined, 'alice', 'allow')).toBeUndefined()
+    expect(followOffer({ ...asks, member_id: 'bob' }, undefined, 'alice', 'allow')).toBeUndefined()
   })
 })

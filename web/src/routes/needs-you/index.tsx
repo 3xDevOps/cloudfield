@@ -19,9 +19,13 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { StatusDot, type Tone } from '@/components/ui/status-dot'
 import { Textarea } from '@/components/ui/textarea'
 import { ViewHeader } from '@/components/view-header'
-import { api } from '@/lib/api'
+import { api, type Always } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
 import { message } from '@/lib/format'
+import { cn } from '@/lib/utils'
+import { alwaysOffer, stillAsked } from '@/routes/run/auto-allow'
+import { MemberAlwaysNote, SessionAlwaysNote, useAutoAllowSupported } from '@/routes/run/auto-allow-status'
+import { refreshLaunchDefaults } from '@/store/launch-defaults'
 import { useDelayed } from '@/lib/hooks'
 import { redirectRoute } from '@/lib/url-state'
 import { memberName } from '@/lib/member-name'
@@ -89,30 +93,65 @@ function Answered() {
 
 function Decision({ item, onError }: { item: AttentionItem; onError: (error?: string) => void }) {
   const [answered, setAnswered] = useState(false)
+  const [busy, setBusy] = useState(false)
   const { allow, deny } = decisionOptions(item)!
   const request = item.request!
   const navigate = useStore((s) => s.navigate)
+  const run = useStore((s) => s.runs[item.run_id])
+  const viewer = useStore((s) => s.info?.member.id)
+  const supported = useAutoAllowSupported()
+  // Cloudfield's Always allow, for the tool requests the server answers: the grant covers requests nobody has seen yet,
+  // so what the person reads before choosing it is its scope, on each button's own line.
+  const always = run && alwaysOffer(request, run, viewer, supported)
   // The permission's preview is in the session view, whatever tab the session last showed.
   const review = () => {
     const route = runRoute(item.run_id, 'session')
     navigate(route.name, route.params, { remember: false })
   }
-  const decide = async (approve: boolean) => {
+  const decide = async (approve: boolean, scope?: Always) => {
     onError(undefined)
+    setBusy(true)
     try {
-      settle(await api.runInputRespond(item.run_id, request.id, approve ? allow.id : deny.id))
+      settle(await api.runInputRespond(item.run_id, request.id, approve ? allow.id : deny.id, undefined, scope))
       setAnswered(true)
     } catch (err) {
       onError(message(err))
+      // A lost reply does not say whether the choice was saved: read what the server holds.
+      if (scope) await api.runGet(item.run_id).then(useStore.getState().upsertRun, () => {})
+      return
+    } finally {
+      setBusy(false)
     }
+    if (!scope) return
+    // The session's record carries auto_allow; read it now rather than wait for the timeline note.
+    await api.runGet(item.run_id).then(useStore.getState().upsertRun, () => {})
+    if (scope === 'member') await refreshLaunchDefaults()
   }
   if (answered) return <Answered />
   // The card carries only a sudo command in full; an agent's edit or plan is reviewed where its preview is.
   if (!request.id.startsWith('sudo-')) {
     return (
-      <div className="grid grid-cols-2 gap-2">
-        <RequestAction label="Deny" onClick={() => void decide(false)} />
-        <RequestAction label="Review" variant="primary" onClick={review} />
+      <div className="flex min-w-0 flex-col gap-3">
+        <div className={cn('grid gap-2', always ? 'grid-cols-3' : 'grid-cols-2')}>
+          <RequestAction label="Deny" disabled={busy} onClick={() => void decide(false)} />
+          <RequestAction label="Review" variant={always ? 'secondary' : 'primary'} onClick={review} />
+          {always && <RequestAction label="Yes" variant="primary" disabled={busy} onClick={() => void decide(true)} />}
+        </div>
+        {always && (
+          <div role="group" aria-label="Always allow" className="flex min-w-0 flex-col gap-3 border-t border-seam pt-3">
+            <div className="flex min-w-0 flex-col items-stretch gap-1.5 md:items-start">
+              <RequestAction label="Always allow in this session" disabled={busy} onClick={() => void decide(true, 'session')} />
+              <SessionAlwaysNote />
+            </div>
+            {always.member && (
+              <div className="flex min-w-0 flex-col items-stretch gap-1.5 md:items-start">
+                <RequestAction label="Always allow in all my sessions" disabled={busy} onClick={() => void decide(true, 'member')} />
+                <MemberAlwaysNote />
+              </div>
+            )}
+            <p className="text-ui-xs text-muted">{stillAsked}</p>
+          </div>
+        )}
       </div>
     )
   }
