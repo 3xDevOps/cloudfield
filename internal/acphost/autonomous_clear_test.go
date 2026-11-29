@@ -9,6 +9,8 @@ import (
 	"time"
 
 	acp "github.com/coder/acp-go-sdk"
+
+	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
 )
 
 // A prompt that starts a new Claude Code conversation in place is reported
@@ -163,13 +165,30 @@ func TestTurnStopOfASessionOpenedAgainIsOfItsOwnTurn(t *testing.T) {
 }
 
 // An adopted prompt turn may carry a reset steered into it before the
-// adoption, which this session never saw, so its end reports one.
+// adoption, which this session never saw, so its end reports one. A report
+// at its start would let a read made later in the turn settle.
 func TestAnAdoptedTurnsEndReportsAClear(t *testing.T) {
 	m := newMockAgent(t, loadFixture(t, "claude"))
+	release := make(chan struct{})
+	m.onAdopt = func(*mockAgent) (any, *acp.RequestError) {
+		<-release
+		return map[string]any{"stopReason": "end_turn"}, nil
+	}
 	var cleared atomic.Int32
-	s, _ := startMock(t, m, Config{ClaudeCode: true, LogPath: adoptLog(t), OnCleared: func() { cleared.Add(1) }, Adopt: &Adoption{
+	s, rec := startMock(t, m, Config{ClaudeCode: true, LogPath: adoptLog(t), OnCleared: func() { cleared.Add(1) }, Adopt: &Adoption{
 		Initialize: m.fix.Initialize, Session: m.fix.SessionNew, SessionID: m.sessionID(), PromptTurn: 2,
 	}})
-	waitFor(t, "the adopted turn's end", func() bool { _, ok := s.TurnStop(2); return ok })
+	waitFor(t, "the adopted prompt", func() bool { return m.called(acpkeeper.AdoptMethod) })
+	m.openTool("t1")
+	waitFor(t, "the tool call's activity, queued after any report made before it", func() bool {
+		rec.mu.Lock()
+		defer rec.mu.Unlock()
+		return len(rec.activity) > 0
+	})
+	if n := cleared.Load(); n != 0 {
+		t.Fatalf("%d clears reported while the adopted turn runs, want 0", n)
+	}
+	close(release)
+	waitFor(t, "the adopted turn's end", func() bool { reason, ok := s.TurnStop(2); return ok && reason == "end_turn" })
 	waitFor(t, "the clear reported", func() bool { return cleared.Load() == 1 })
 }
