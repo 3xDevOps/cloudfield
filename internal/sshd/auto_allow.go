@@ -174,14 +174,18 @@ func (s *Server) setRunAutoAllow(ctx context.Context, member domain.MemberID, ru
 	if on {
 		word = "on for this session and the sessions under it"
 	}
-	if err = s.noteAutoAllow(ctx, r, member, "turned Always allow "+word+" (from the "+clientWord(client)+")"); err != nil || !on {
-		return err
+	noteErr := s.noteAutoAllow(ctx, r, member, "turned Always allow "+word+" (from the "+clientWord(client)+")")
+	if !on {
+		return noteErr
 	}
 	below, err := s.cfg.Store.RunsBelow(ctx, run)
-	if err != nil {
-		return err
+	if err == nil {
+		err = scheduler.EndLostAutoAllowOn(ctx, s.cfg.Store, s.cfg.Bus, append([]domain.RunID{run}, below...))
 	}
-	return scheduler.EndLostAutoAllowOn(ctx, s.cfg.Store, s.cfg.Bus, append([]domain.RunID{run}, below...))
+	if err = errors.Join(noteErr, err); err != nil {
+		return fmt.Errorf("turned Always allow on for session %s, but %w", run, err)
+	}
+	return nil
 }
 
 // setPermissionPrompts changes member's own setting and notes it on each
@@ -214,31 +218,33 @@ func (s *Server) setPermissionPrompts(ctx context.Context, member domain.MemberI
 		return err
 	}
 	word := "off for all their sessions"
+	var noteErr error
 	if on {
 		word = "on for all the sessions they launch"
-		if runs, err = covered(); err != nil {
-			return err
-		}
+		runs, noteErr = covered()
 	}
 	for _, r := range runs {
-		if err = s.noteAutoAllow(ctx, r, member, "turned Always allow "+word+" (from the "+clientWord(client)+")"); err != nil {
-			return err
+		if noteErr = s.noteAutoAllow(ctx, r, member, "turned Always allow "+word+" (from the "+clientWord(client)+")"); noteErr != nil {
+			break
 		}
 	}
 	if !on {
-		return nil
+		return noteErr
 	}
 	// Every session the setting may cover, closed ones too, which can be
 	// reopened.
 	own, err := s.cfg.Store.ListRunsByMember(ctx, member)
-	if err != nil {
-		return err
+	if err == nil {
+		ids := make([]domain.RunID, 0, len(own))
+		for _, r := range own {
+			ids = append(ids, r.ID)
+		}
+		err = scheduler.EndLostAutoAllowOn(ctx, s.cfg.Store, s.cfg.Bus, ids)
 	}
-	ids := make([]domain.RunID, 0, len(own))
-	for _, r := range own {
-		ids = append(ids, r.ID)
+	if err = errors.Join(noteErr, err); err != nil {
+		return fmt.Errorf("turned Always allow on for all your sessions, but %w", err)
 	}
-	return scheduler.EndLostAutoAllowOn(ctx, s.cfg.Store, s.cfg.Bus, ids)
+	return nil
 }
 
 func clientWord(client string) string {

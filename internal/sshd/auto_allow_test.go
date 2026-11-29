@@ -521,11 +521,15 @@ func TestAReadWhileTheChooserMayNotSteerEndsTheChoice(t *testing.T) {
 	e.chooseAgain(t, child, "the child")
 }
 
-// noNoteBus is a bus that cannot publish the note of a choice that ended.
-type noNoteBus struct{ events.Bus }
+// noNoteBus is a bus that cannot publish a timeline note that starts with
+// prefix.
+type noNoteBus struct {
+	events.Bus
+	prefix string
+}
 
 func (b noNoteBus) Publish(ctx context.Context, ev events.Event) (events.Event, error) {
-	if note, ok := ev.Payload.(events.TimelinePayload); ok && strings.HasPrefix(note.Message, "Always allow was turned off: ") {
+	if note, ok := ev.Payload.(events.TimelinePayload); ok && strings.HasPrefix(note.Message, b.prefix) {
 		return events.Event{}, errors.New("event log unavailable")
 	}
 	return b.Bus.Publish(ctx, ev)
@@ -542,10 +546,54 @@ func TestAReadShowsAnEndedChoiceWhoseNoteFailed(t *testing.T) {
 		t.Fatal(err)
 	}
 	bus := e.srv.cfg.Bus
-	e.srv.cfg.Bus = noNoteBus{Bus: bus}
+	e.srv.cfg.Bus = noNoteBus{Bus: bus, prefix: "Always allow was turned off: "}
 	e.ended(t, run, e.bob.ID, "read while the note cannot be published")
 	e.srv.cfg.Bus = bus
 	e.ended(t, run, e.bob.ID, "read once it can")
+}
+
+// A turn-on whose own note cannot be published still judges the sessions
+// it covers at once, and says it was turned on: Alice's setting ends on her
+// session that checks out lib, which she may not reach, and Bob's choice on
+// a parent on its child protected from him.
+func TestATurnOnWhoseNoteFailedStillJudgesWhatItCovers(t *testing.T) {
+	e := newSteerEnv(t)
+	ctx := t.Context()
+	ada, bob := e.member.ID, e.bob.ID
+	_, alice := addMember(t, e.testEnv, "Alice", domain.RoleCollaborator, false)
+	if err := e.db.GrantWorkspace(ctx, e.ws.ID, alice.ID, ada); err != nil {
+		t.Fatal(err)
+	}
+	withLib := &domain.Run{WorkspaceID: e.ws.ID, MemberID: alice.ID, HomeMemberID: alice.ID, Task: "t", Harness: "codex",
+		Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning,
+		Extras: []domain.RunRepo{{WorkspaceID: e.lib.ID, Name: "lib", Path: "/repos/lib", BaseBranch: "main"}}}
+	if err := e.db.CreateRun(ctx, withLib); err != nil {
+		t.Fatal(err)
+	}
+	parent := e.session(t, e.ws.ID, "")
+	child := e.session(t, e.ws.ID, parent)
+	if err := e.db.SetRunProtected(ctx, child, true); err != nil {
+		t.Fatal(err)
+	}
+	e.srv.cfg.Bus = noNoteBus{Bus: e.srv.cfg.Bus, prefix: "turned Always allow on"}
+	for _, c := range []struct {
+		who    domain.MemberID
+		method string
+		params any
+		run    domain.RunID
+	}{
+		{alice.ID, protocol.MethodPermissionPromptsSet, protocol.PermissionPromptsSetParams{
+			State: protocol.PermissionPromptsAllow, Was: protocol.PermissionPromptsAsk, Client: protocol.ClientDashboard}, withLib.ID},
+		{bob, protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{RunID: string(parent), State: protocol.AutoAllowOn, Was: protocol.AutoAllowInherit}, child},
+	} {
+		if _, perr := callJSON(t, e.testEnv, c.who, c.method, c.params); perr == nil || !strings.Contains(perr.Message, "turned Always allow on for") ||
+			!strings.Contains(perr.Message, "but record the Always allow change on the timeline") {
+			t.Fatalf("%s with its note failing = %v", c.method, perr)
+		}
+		if a := autoAllowOf(t, e.testEnv, c.run); a.On || a.Source != domain.AutoAllowSourceSteerLost || a.SetBy != c.who {
+			t.Fatalf("%s: a session its chooser may not steer, before any read: %+v", c.method, a)
+		}
+	}
 }
 
 // Every change through the server that takes the right to steer a session
