@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
-import { Copy } from '@/components/icons'
+import { ArrowUp, Copy } from '@/components/icons'
 import { MessageRow } from '@/components/messages/message-row'
 import { Avatar } from '@/components/ui/avatar'
 import { PerUseBadge } from '@/components/per-use-badge'
@@ -72,7 +72,7 @@ const recentMessages = 5
 function AgentMessages({ run, inset }: { run: RunRecord; inset: boolean }) {
   const scope: MessageScope = { kind: 'run', workspaceID: run.workspace_id, runID: run.id }
   const key = messageScopeKey(scope)
-  const messages = useStore(useShallow((s) => (s.messageLists[key]?.ids ?? []).map((id) => s.runMessages[id]!)))
+  const messages = useStore(useShallow((s) => (s.messageLists[key]?.ids ?? []).map((id) => s.runMessages[id]!).reverse()))
   const olderCursor = useStore((s) => s.messageLists[key]?.nextBefore)
   const error = useStore((s) => s.messageErrors[key])
   const [all, setAll] = useState(false)
@@ -80,11 +80,32 @@ function AgentMessages({ run, inset }: { run: RunRecord; inset: boolean }) {
   const [retrying, setRetrying] = useState(false)
   const readable = useCapability().hasMethod('coord.messages.list')
   const hidden = useStore((s) => s.hiddenAgentMessages[run.id] === true)
+  const [aboveList, setAboveList] = useState<HTMLElement | null>(null)
+  const list = useRef<HTMLOListElement>(null)
+  // The newest message held when the reader scrolled past the top of the
+  // list. Mail newer than it waits behind the cue, so the rows being read
+  // stay where they are.
+  const [readFrom, setReadFrom] = useState<string>()
   useMessageList(useStore, api, scope)
+  useEffect(() => {
+    if (!aboveList) return
+    const observer = new IntersectionObserver((entries) => {
+      setReadFrom(entries.at(-1)!.isIntersecting ? undefined : useStore.getState().messageLists[key]?.ids.at(-1))
+    })
+    observer.observe(aboveList)
+    return () => observer.disconnect()
+  }, [aboveList, key])
   // A gateway without the method has nothing to retry.
   if (messages.length === 0 && (!error || !readable)) return null
   const label = (id: string) => (id === run.id ? 'This session' : undefined)
-  const shown = all ? messages : messages.slice(-recentMessages)
+  const waiting = Math.max(0, messages.findIndex((m) => m.id === readFrom))
+  const read = messages.slice(waiting)
+  const shown = all ? read : read.slice(0, recentMessages)
+  const showNew = () => {
+    setReadFrom(undefined)
+    list.current?.scrollIntoView({ block: 'start' })
+    list.current?.focus({ preventScroll: true })
+  }
   const older = async () => {
     setLoading(true)
     await loadMessagePage(useStore, api, scope, true)
@@ -103,17 +124,29 @@ function AgentMessages({ run, inset }: { run: RunRecord; inset: boolean }) {
           <RetryRead retrying={retrying} onRetry={() => void retry()} />
         </div>
       )}
+      <div role="status" className="sticky top-2 z-10 -mb-2 flex h-0 justify-center">
+        {waiting > 0 && (
+          <Button size="sm" variant="secondary" className="rounded-full" onClick={showNew}>
+            <ArrowUp />
+            {waiting === 1 ? '1 new message' : `${waiting} new messages`}
+          </Button>
+        )}
+      </div>
+      <div className="relative">
+        {/* Reaches from the list's top up past any scroller's top edge, so it leaves the view only when the list's top does, upward. */}
+        <span ref={setAboveList} aria-hidden className="pointer-events-none invisible absolute bottom-full h-[100000px] w-px" />
+        <ol ref={list} tabIndex={-1} className="flex scroll-mt-10 flex-col gap-3">
+          {shown.map((m) => (
+            <li key={m.id}>
+              <MessageRow message={m} label={label} flush />
+            </li>
+          ))}
+        </ol>
+      </div>
       {all && olderCursor && (
         <Button size="sm" variant="ghost" disabled={loading} onClick={() => void older()}>{loading ? 'Loading…' : 'Show older'}</Button>
       )}
-      <ol className="flex flex-col gap-3">
-        {shown.map((m) => (
-          <li key={m.id}>
-            <MessageRow message={m} label={label} flush />
-          </li>
-        ))}
-      </ol>
-      {!all && (messages.length > recentMessages || olderCursor) && (
+      {!all && (read.length > recentMessages || olderCursor) && (
         <Button size="sm" variant="ghost" onClick={() => setAll(true)}>Show all</Button>
       )}
       {messages.length > 0 && (
