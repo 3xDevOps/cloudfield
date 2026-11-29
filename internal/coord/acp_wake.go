@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -47,6 +46,17 @@ type SessionWaker interface {
 	// Printing reports a TypedWake session whose terminal printed too
 	// recently to take the line: its agent is working.
 	Printing(run domain.RunID) bool
+	// AgentTurn names the turn in flight of run's Enhanced agent session:
+	// when the session was opened, the agent's own ID of the conversation
+	// and the turn's number. ok is false when none is in flight.
+	AgentTurn(run domain.RunID) (opened time.Time, conversation string, turn int64, ok bool)
+	// AgentTurnStop is the stop reason turn ended with in the session
+	// opened at opened, ok false when that session is no longer the open
+	// one or the turn has not ended.
+	AgentTurnStop(run domain.RunID, opened time.Time, turn int64) (reason string, ok bool)
+	// AgentConversation is the agent's own ID of run's conversation, which
+	// a resume keeps and a conversation started anew replaces.
+	AgentConversation(run domain.RunID) string
 }
 
 // WakeIdle retries the run's owed wake: its hook observers rerun
@@ -144,7 +154,7 @@ func (s *Service) wakeEnhanced(run domain.RunID) (retry bool) {
 		slog.Warn("coord: enhanced wake: list unread mail", "run", run, "error", err)
 		return false
 	}
-	freshMail := s.unwoken(run, ids)
+	freshMail := s.unwoken(run, ids, s.readInTurn(run))
 	// Like the hooks, tell only a working agent about overlapping edits, once
 	// per set of them.
 	var overlap string
@@ -322,87 +332,24 @@ func (s *Service) EnhancedSessionOpened(run domain.RunID) {
 	defer s.leaveRun(run)
 	s.mu.Lock()
 	s.enhancedOpens[run]++
-	// An agent restarted or restored may not have what it read before.
-	delete(s.enhancedReads, run)
 	s.mu.Unlock()
 }
 
-// turnReads are the unacknowledged messages inbox reads returned to a
-// session the server drives. A read counts as the agent having its mail
-// only once the turn it happened in ended normally: until then, and for a
-// read outside a turn, the mail still wakes the session.
-type turnReads struct {
-	turn    bool
-	pending map[string]struct{}
-	taken   map[string]struct{}
-}
-
-// EnhancedTurnStarted records that a turn of run's agent began.
-func (s *Service) EnhancedTurnStarted(run domain.RunID) {
-	if s.cfg.Disabled || !s.enterRun(run) {
-		return
-	}
-	defer s.leaveRun(run)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	reads := s.enhancedReads[run]
-	if reads == nil {
-		reads = &turnReads{pending: map[string]struct{}{}, taken: map[string]struct{}{}}
-		s.enhancedReads[run] = reads
-	}
-	reads.turn = true
-}
-
-// EnhancedTurnEnded records the end of a turn of run's agent; normal says
-// it ended on its own, not in an error, a cancel or a limit.
-func (s *Service) EnhancedTurnEnded(run domain.RunID, normal bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	reads := s.enhancedReads[run]
-	if reads == nil {
-		return
-	}
-	if normal && reads.turn {
-		maps.Copy(reads.taken, reads.pending)
-	}
-	reads.turn = false
-	clear(reads.pending)
-}
-
-// noteRead records the messages an inbox read returned during a turn.
-func (s *Service) noteRead(run domain.RunID, msgs []protocol.CoordMessage) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	reads := s.enhancedReads[run]
-	if reads == nil || !reads.turn {
-		return
-	}
-	for _, m := range msgs {
-		reads.pending[m.ID] = struct{}{}
-	}
-}
-
-func (s *Service) unwoken(run domain.RunID, ids []string) bool {
+// unwoken reports whether ids holds mail the session was neither prompted
+// for nor has read.
+func (s *Service) unwoken(run domain.RunID, ids []string, read map[string]struct{}) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	woken := s.enhancedWoken[run]
-	var taken map[string]struct{}
-	if reads := s.enhancedReads[run]; reads != nil {
-		taken = reads.taken
-	}
 	current := make(map[string]struct{}, len(ids))
 	fresh := false
 	for _, id := range ids {
 		current[id] = struct{}{}
 		_, prompted := woken[id]
-		if _, read := taken[id]; !prompted && !read {
+		if _, taken := read[id]; !prompted && !taken {
 			fresh = true
 		}
 	}
-	maps.DeleteFunc(taken, func(id string, _ struct{}) bool {
-		_, unread := current[id]
-		return !unread
-	})
 	for id := range woken {
 		if _, ok := current[id]; !ok {
 			delete(woken, id)
@@ -437,4 +384,99 @@ func (s *Service) RemindReport(ctx context.Context, run domain.RunID, prompt str
 	}
 	defer s.leaveRun(run)
 	return s.cfg.ReminderAdmission(ctx, run, func() error { return s.cfg.Waker.Wake(ctx, run, prompt) })
+}
+
+// turnRead is the batch the latest inbox read returned to a session the
+// server drives, and the turn of its agent the read happened in. The batch
+// counts as read, and no longer wakes the session, once that turn ended with
+// end_turn in the agent session it ran in and while the agent keeps that
+// conversation: until then, and whenever any of it cannot be shown, the
+// mail still wakes the session.
+type turnRead struct {
+	ids          map[string]struct{}
+	opened       time.Time
+	conversation string
+	turn         int64
+	// written is set once the read's response was written to the agent.
+	written bool
+	// settled is set once the turn's end was read; normal is whether it
+	// ended with end_turn.
+	settled, normal bool
+}
+
+// noteRead records the batch an inbox read returns when a turn of run's
+// agent was in flight from before the read began; begun names that turn.
+// Every read acknowledges the batch before it, so only the latest matters.
+func (s *Service) noteRead(run domain.RunID, begun turnRead, msgs []protocol.CoordMessage) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if begun.turn == 0 || len(msgs) == 0 {
+		delete(s.enhancedReads, run)
+		return
+	}
+	begun.ids = make(map[string]struct{}, len(msgs))
+	for _, m := range msgs {
+		begun.ids[m.ID] = struct{}{}
+	}
+	s.enhancedReads[run] = &begun
+}
+
+// turnBegun names the turn of run's agent in flight, the zero value when
+// none is.
+func (s *Service) turnBegun(run domain.RunID) turnRead {
+	if s.cfg.Waker == nil {
+		return turnRead{}
+	}
+	opened, conversation, turn, ok := s.cfg.Waker.AgentTurn(run)
+	if !ok {
+		return turnRead{}
+	}
+	return turnRead{opened: opened, conversation: conversation, turn: turn}
+}
+
+// readWritten marks run's recorded read as having reached the agent, if the
+// turn it began in is still the one in flight.
+func (s *Service) readWritten(run domain.RunID) {
+	now := s.turnBegun(run)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	read := s.enhancedReads[run]
+	switch {
+	case read == nil || read.written:
+	case now.turn == read.turn && now.opened.Equal(read.opened) && now.conversation == read.conversation:
+		read.written = true
+	default:
+		delete(s.enhancedReads, run)
+	}
+}
+
+// readInTurn is the mail run's agent read in a turn that ended normally.
+func (s *Service) readInTurn(run domain.RunID) map[string]struct{} {
+	s.mu.Lock()
+	read := s.enhancedReads[run]
+	var pending turnRead
+	if read != nil {
+		pending = *read
+	}
+	s.mu.Unlock()
+	if read == nil || !pending.written {
+		return nil
+	}
+	if !pending.settled {
+		reason, ended := s.cfg.Waker.AgentTurnStop(run, pending.opened, pending.turn)
+		if !ended {
+			return nil
+		}
+		s.mu.Lock()
+		// A later read replaced the record meanwhile.
+		if s.enhancedReads[run] == read {
+			read.settled, read.normal = true, reason == "end_turn"
+		}
+		s.mu.Unlock()
+		pending.normal = reason == "end_turn"
+	}
+	if !pending.normal || s.cfg.Waker.AgentConversation(run) != pending.conversation {
+		return nil
+	}
+	return pending.ids
 }

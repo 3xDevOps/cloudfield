@@ -1178,26 +1178,41 @@ func TestACPSubscribeWithoutSessionWaitsForTheNext(t *testing.T) {
 	}
 }
 
-// The coordination service is told when a turn starts and whether it ended
-// on its own: it counts mail read in a turn as taken only then.
-func TestEnhancedTurnsReportTheirStartAndEndToCoordination(t *testing.T) {
+// The coordination service asks which turn of the agent a read happened in
+// and how that turn ended.
+func TestAgentTurnAndHowItEnded(t *testing.T) {
 	t.Parallel()
-	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
-	coord, _ := withCoordination(t, e)
+	e, _ := newACPEnv(t)
 	run := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
-	waitFor(t, "the turn's end told", func() bool { return len(coord.turnTrail()) == 2 })
+	if _, _, _, ok := e.sched.AgentTurn(run.ID); ok {
+		t.Fatal("a turn is in flight after the task's turn ended")
+	}
+	st := e.sched.acp.session(run.ID).State()
+	if reason, ok := e.sched.AgentTurnStop(run.ID, st.OpenedAt, st.Turn); !ok || reason != "end_turn" {
+		t.Fatalf("the task's turn stopped with %q, %t, want end_turn", reason, ok)
+	}
+	if _, ok := e.sched.AgentTurnStop(run.ID, st.OpenedAt.Add(time.Second), st.Turn); ok {
+		t.Fatal("a turn's end was told for another opening of the agent session")
+	}
 	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptWait}, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	e.waitAgentWorking(t, run.ID)
+	opened, conversation, turn, ok := e.sched.AgentTurn(run.ID)
+	if !ok || turn != st.Turn+1 || !opened.Equal(st.OpenedAt) || conversation == "" || conversation != e.sched.AgentConversation(run.ID) {
+		t.Fatalf("the turn in flight = %v, %q, %d, %t, want turn %d of the session opened at %v in conversation %q",
+			opened, conversation, turn, ok, st.Turn+1, st.OpenedAt, e.sched.AgentConversation(run.ID))
+	}
+	if reason, ok := e.sched.AgentTurnStop(run.ID, opened, turn); ok {
+		t.Fatalf("a running turn stopped with %q", reason)
+	}
 	if err := e.interrupt(t, run); err != nil {
 		t.Fatal(err)
 	}
 	waitItems(t, e.sched, run.ID, "the cancelled turn", turnEnded("cancelled", 1))
-	waitFor(t, "the cancel told", func() bool { return len(coord.turnTrail()) == 4 })
-	if got, want := coord.turnTrail(), []string{"started", "ended normal=true", "started", "ended normal=false"}; !slices.Equal(got, want) {
-		t.Fatalf("turns told to coordination = %v, want %v", got, want)
+	if reason, ok := e.sched.AgentTurnStop(run.ID, opened, turn); !ok || reason != "cancelled" {
+		t.Fatalf("the cancelled turn stopped with %q, %t, want cancelled", reason, ok)
 	}
 }
 

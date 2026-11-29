@@ -435,6 +435,7 @@ func (s *Service) Inbox(ctx context.Context, run domain.RunID, p protocol.CoordI
 		}
 		return protocol.CoordInboxResult{AckToken: token, Acked: acked, More: more}, nil
 	}
+	begun := s.turnBegun(run)
 	var waiter chan struct{}
 	if p.WaitSeconds > 0 {
 		// Register before the first read so Release cannot race with a
@@ -511,7 +512,7 @@ func (s *Service) Inbox(ctx context.Context, run domain.RunID, p protocol.CoordI
 	if err != nil {
 		return protocol.CoordInboxResult{}, internalError(method, err)
 	}
-	s.noteRead(run, out)
+	s.noteRead(run, begun, out)
 	return protocol.CoordInboxResult{Messages: out, AckToken: token, Acked: acked, More: more}, nil
 }
 

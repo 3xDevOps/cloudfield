@@ -24,6 +24,14 @@ type fakeWaker struct {
 	// refuse makes the agent fail every prompt it is handed, leaving the
 	// session idle.
 	refuse bool
+	// The agent session every run shares: when it was opened, its
+	// conversation, its latest turn, whether that turn is in flight and
+	// how each ended.
+	opened       time.Time
+	conversation string
+	turn         int64
+	inFlight     bool
+	stops        map[int64]string
 }
 
 func newFakeWaker() *fakeWaker {
@@ -41,6 +49,50 @@ func (w *fakeWaker) InTurn(run domain.RunID) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.inTurn[run]
+}
+
+func (w *fakeWaker) AgentTurn(domain.RunID) (time.Time, string, int64, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.opened, w.conversation, w.turn, w.inFlight
+}
+
+func (w *fakeWaker) AgentTurnStop(_ domain.RunID, opened time.Time, turn int64) (string, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	reason, ok := w.stops[turn]
+	return reason, ok && opened.Equal(w.opened)
+}
+
+func (w *fakeWaker) AgentConversation(domain.RunID) string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.conversation
+}
+
+// startTurn puts a new turn of the agent in flight.
+func (w *fakeWaker) startTurn() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.turn++
+	w.inFlight = true
+}
+
+// stopTurn ends the turn in flight with reason.
+func (w *fakeWaker) stopTurn(reason string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.stops == nil {
+		w.stops = map[int64]string{}
+	}
+	w.stops[w.turn], w.inFlight = reason, false
+}
+
+// reopen opens the agent session again, in conversation.
+func (w *fakeWaker) reopen(conversation string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.opened, w.conversation = w.opened.Add(time.Minute), conversation
 }
 
 func (*fakeWaker) TypedWake(domain.RunID) bool { return false }
@@ -130,35 +182,47 @@ func TestEnhancedWakeOncePerUnreadSet(t *testing.T) {
 	}
 }
 
-// Mail an agent read inside a turn that ended normally does not wake it
-// again. The wake survives whenever the read may not have reached the agent:
-// its turn was cancelled or failed, it read outside a turn, or the agent was
-// restarted or restored after the read.
+// Mail an agent read inside a turn that ended with end_turn does not wake it
+// again. The wake survives whenever the read may not have reached the agent.
 func TestMailReadInATurnThatEndedNormallyDoesNotWake(t *testing.T) {
+	type step func(h *coordHarness, w *fakeWaker, b domain.RunID)
+	read := func(h *coordHarness, _ *fakeWaker, b domain.RunID) {
+		got, rpcErr := h.svc.Inbox(context.Background(), b, protocol.CoordInboxParams{})
+		if rpcErr != nil || len(got.Messages) != 1 {
+			h.t.Fatalf("the read = %+v, %v, want the one message", got, rpcErr)
+		}
+	}
+	written := func(h *coordHarness, _ *fakeWaker, b domain.RunID) { h.svc.readWritten(b) }
+	start := func(_ *coordHarness, w *fakeWaker, _ domain.RunID) { w.startTurn() }
+	stop := func(reason string) step {
+		return func(_ *coordHarness, w *fakeWaker, _ domain.RunID) { w.stopTurn(reason) }
+	}
+	offer := func(h *coordHarness, w *fakeWaker, b domain.RunID) {
+		w.endTurn(b)
+		h.svc.wakeEnhanced(b)
+	}
+	reopen := func(conversation string) step {
+		return func(_ *coordHarness, w *fakeWaker, _ domain.RunID) { w.reopen(conversation) }
+	}
 	for _, tc := range []struct {
-		name string
-		// between runs after the read and before the wake is offered.
-		between func(h *coordHarness, b domain.RunID)
-		inTurn  bool
-		wakes   int
+		name  string
+		steps []step
+		wakes int
 	}{
-		{name: "turn ended normally", inTurn: true, between: func(h *coordHarness, b domain.RunID) { h.svc.EnhancedTurnEnded(b, true) }},
-		{name: "turn cancelled or failed", inTurn: true, wakes: 1, between: func(h *coordHarness, b domain.RunID) { h.svc.EnhancedTurnEnded(b, false) }},
-		{name: "read between two turns", wakes: 1, between: func(h *coordHarness, b domain.RunID) {
-			h.svc.EnhancedTurnStarted(b)
-			h.svc.EnhancedTurnEnded(b, true)
-		}},
-		{name: "agent restarted after the turn", inTurn: true, wakes: 1, between: func(h *coordHarness, b domain.RunID) {
-			h.svc.EnhancedTurnEnded(b, true)
-			h.svc.EnhancedSessionOpened(b)
-		}},
-		{name: "agent restored during the turn", inTurn: true, wakes: 1, between: func(h *coordHarness, b domain.RunID) {
-			h.svc.EnhancedSessionOpened(b)
-			h.svc.EnhancedTurnEnded(b, true)
-		}},
+		{name: "turn ended normally", steps: []step{start, read, written, stop("end_turn")}},
+		{name: "resumed after the turn ended normally", steps: []step{start, read, written, stop("end_turn"), offer, reopen("conversation")}},
+		{name: "turn cancelled", wakes: 1, steps: []step{start, read, written, stop("cancelled")}},
+		{name: "turn stopped on a limit", wakes: 1, steps: []step{start, read, written, stop("max_tokens")}},
+		{name: "cancelled turn followed at once by a queued one", wakes: 1, steps: []step{start, read, written, stop("cancelled"), start, stop("end_turn")}},
+		{name: "response never written", wakes: 1, steps: []step{start, read, stop("end_turn")}},
+		{name: "read outside a turn", wakes: 1, steps: []step{read, written, start, stop("end_turn")}},
+		{name: "read answered after its turn ended", wakes: 1, steps: []step{start, read, stop("end_turn"), start, written, stop("end_turn")}},
+		{name: "agent session reopened during the turn", wakes: 1, steps: []step{start, read, written, reopen("conversation"), stop("end_turn")}},
+		{name: "conversation started anew after the turn", wakes: 1, steps: []step{start, read, written, stop("end_turn"), offer, reopen("another")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			waker := newFakeWaker()
+			waker.opened, waker.conversation = time.Now(), "conversation"
 			h := newHarness(t, 2, func(c *Config) {
 				c.WakeAdmission = allowHookWake
 				c.Waker = waker
@@ -166,21 +230,13 @@ func TestMailReadInATurnThatEndedNormallyDoesNotWake(t *testing.T) {
 			a, b := h.run(0), h.run(1)
 			h.peers.pair(a, b, "shared.go")
 			ctx := context.Background()
-			h.svc.EnhancedSessionOpened(b)
-			h.svc.EnhancedTurnStarted(b)
-			if !tc.inTurn {
-				h.svc.EnhancedTurnEnded(b, true)
-			}
 			if _, err := h.svc.Send(ctx, a, sendParams(b, "first")); err != nil {
 				t.Fatal(err)
 			}
-			got, rpcErr := h.svc.Inbox(ctx, b, protocol.CoordInboxParams{})
-			if rpcErr != nil || len(got.Messages) != 1 {
-				t.Fatalf("the read in the turn = %+v, %v, want the one message", got, rpcErr)
+			for _, s := range tc.steps {
+				s(h, waker, b)
 			}
-			tc.between(h, b)
-			waker.endTurn(b)
-			h.svc.wakeEnhanced(b)
+			offer(h, waker, b)
 			if n := waker.count(); n != tc.wakes {
 				t.Fatalf("%d wakes for mail read once and not acknowledged, want %d", n, tc.wakes)
 			}
@@ -194,6 +250,46 @@ func TestMailReadInATurnThatEndedNormallyDoesNotWake(t *testing.T) {
 				t.Fatalf("new mail must wake: prompt %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+// A read over the session's own socket counts once its response is written.
+func TestAReadOverTheSocketInATurnThatEndedNormallyDoesNotWake(t *testing.T) {
+	waker := newFakeWaker()
+	waker.opened, waker.conversation = time.Now(), "conversation"
+	h := newHarness(t, 2, func(c *Config) {
+		c.WakeAdmission = allowHookWake
+		c.Waker = waker
+	})
+	a, b := h.run(0), h.run(1)
+	h.peers.pair(a, b, "shared.go")
+	if _, err := h.svc.Send(context.Background(), a, sendParams(b, "first")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.Provision(context.Background(), b, nil); err != nil {
+		t.Fatal(err)
+	}
+	waker.startTurn()
+	var got protocol.CoordInboxResult
+	if err := h.dial(t, b).Call(protocol.MethodCoordInbox, nil, &got); err != nil || len(got.Messages) != 1 {
+		t.Fatalf("the read = %+v, %v, want the one message", got, err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for written := false; !written; {
+		h.svc.mu.Lock()
+		read := h.svc.enhancedReads[b]
+		written = read != nil && read.written
+		h.svc.mu.Unlock()
+		if time.Now().After(deadline) {
+			t.Fatal("the read was not recorded as written to the agent")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	waker.stopTurn("end_turn")
+	waker.endTurn(b)
+	h.svc.wakeEnhanced(b)
+	if n := waker.count(); n != 0 {
+		t.Fatalf("%d wakes for mail the agent read over its socket in a turn that ended normally, want none", n)
 	}
 }
 

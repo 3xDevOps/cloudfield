@@ -44,10 +44,6 @@ type Coordinator interface {
 	Release(run domain.RunID) error
 	WakeIdle(run domain.RunID)
 	EnhancedSessionOpened(run domain.RunID)
-	// EnhancedTurnStarted and EnhancedTurnEnded bracket a turn of an
-	// Enhanced session's agent; normal says it ended on its own.
-	EnhancedTurnStarted(run domain.RunID)
-	EnhancedTurnEnded(run domain.RunID, normal bool)
 	ProvisionalReport(ctx context.Context, run domain.RunID, since time.Time, message string) error
 	// RemindReport prompts an idle session the server drives as a mail
 	// wake would, under the same admission.

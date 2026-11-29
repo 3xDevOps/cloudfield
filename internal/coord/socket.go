@@ -504,6 +504,9 @@ func (s *Service) serve(conn net.Conn, run domain.RunID) {
 		if _, err = conn.Write(append(out, '\n')); err != nil {
 			return
 		}
+		if req.Method == protocol.MethodCoordInbox {
+			s.readWritten(run)
+		}
 	}
 }
 
