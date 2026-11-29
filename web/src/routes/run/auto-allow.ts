@@ -37,12 +37,19 @@ export function autoAllowLive(run: Pick<Run, 'acp' | 'mode' | 'status'>): boolea
  */
 export function alwaysOffer(request: AlwaysRequest, run: AutoAllowRun, viewer: string | undefined, supported: boolean): AlwaysOffer | undefined {
   if (!supported || !autoAllowLive(run)) return undefined
+  const optionID = toolRequest(request)
+  if (!optionID) return undefined
+  return { optionID, member: !!viewer && run.member_id === viewer && run.launched_by === viewer }
+}
+
+/** The allow_once option id of a pending agent request to use a tool, which Always allow can answer; undefined for anything else. */
+export function toolRequest(request: AlwaysRequest): string | undefined {
   if (request.kind !== 'permission' || (request.status !== undefined && request.status !== 'pending') || request.id.startsWith('sudo-')) return undefined
   if (!answerableKinds.has(request.tool_kind ?? '')) return undefined
   const options = request.options ?? []
   const option = options.find((o) => o.kind === 'allow_once')
   if (!option?.id || options.filter((o) => o.id === option.id).length !== 1) return undefined
-  return { optionID: option.id, member: !!viewer && run.member_id === viewer && run.launched_by === viewer }
+  return option.id
 }
 
 /** What Always allow never answers, said the same way on the card, at launch and in Settings. */

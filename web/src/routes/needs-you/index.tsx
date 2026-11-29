@@ -19,7 +19,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { StatusDot, type Tone } from '@/components/ui/status-dot'
 import { Textarea } from '@/components/ui/textarea'
 import { ViewHeader } from '@/components/view-header'
-import { api } from '@/lib/api'
+import { type Always, api } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
 import { message } from '@/lib/format'
 import { useDelayed } from '@/lib/hooks'
@@ -36,11 +36,13 @@ import { DeviceCard } from '@/routes/board/device-card'
 import { MergeProposalCard } from '@/routes/board/merge-card'
 import { registerRoute } from '@/routes/registry'
 import { EdgeNoticeCard } from '@/routes/settings/remote-access-notice'
+import { alwaysOffer, toolRequest } from '@/routes/run/auto-allow'
+import { AlwaysAllowChoices, readAfterAlways, useAutoAllowSupported } from '@/routes/run/auto-allow-status'
 import { choicePlan } from '@/routes/run/request-options'
 import { FormFields, missingRequired } from '@/routes/run/session-form'
 import { useStore } from '@/store'
 import { loadEdge } from '@/store/edge'
-import { useIsSuperAdmin } from '@/store/hooks'
+import { useIsSuperAdmin, useStale } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 import { stateContextOf } from '@/store/selectors'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
@@ -87,6 +89,69 @@ function Answered() {
   return <p role="status" className="text-ui-sm text-muted">Answered</p>
 }
 
+/**
+ * An agent's request to use a tool: No and Yes, then Cloudfield's Always allow choices when the session can take them,
+ * worded as on the session's own card. Review opens that card, with the tool call's whole preview.
+ */
+function ToolDecision({ item, allow, deny, onReview, onError, onAnswered }: {
+  item: AttentionItem
+  allow: string
+  deny: string
+  onReview: () => void
+  onError: (error?: string) => void
+  onAnswered: () => void
+}) {
+  const request = item.request!
+  const run = useStore((s) => s.runs[item.run_id])
+  const viewer = useStore((s) => s.info?.member.id)
+  const supported = useAutoAllowSupported()
+  const offer = run && alwaysOffer(request, run, viewer, supported)
+  const [busy, setBusy] = useState<string | null>(null)
+  const late = usePastDeadline(busy !== null)
+  // A painted snapshot may be minutes old: the request could be answered already.
+  const stale = useStale()
+  const answer = async (optionID: string, always?: Always) => {
+    if (busy !== null || stale) return
+    setBusy(always ? `always:${always}` : optionID)
+    onError(undefined)
+    try {
+      const result = await api.runInputRespond(item.run_id, request.id, optionID, undefined, always)
+      if (!always) settle(result)
+      else {
+        // When another answer won, `always` changed nothing.
+        if (result.status === 'already_answered') toast.info('Already answered: an earlier answer won, so Always allow was not turned on')
+        else toast.success(always === 'session' ? 'Answered. Always allow is on in this session.' : 'Answered. Always allow is on in all your sessions.')
+        void refreshAttention()
+      }
+      onAnswered()
+      if (always) await readAfterAlways(item.run_id, always)
+    } catch (err) {
+      onError(message(err))
+      if (always) await readAfterAlways(item.run_id, always, err)
+    } finally {
+      setBusy(null)
+    }
+  }
+  const label = (key: string, text: string) => (busy === key && !stale ? (late ? stillWaiting : 'Sending…') : text)
+  return (
+    <>
+      <RequestActions extras={<Button size="sm" variant="link" onClick={onReview}>Review in session</Button>}>
+        <RequestAction label={label(deny, 'No')} disabled={busy !== null} onClick={() => void answer(deny)} />
+        <RequestAction label={label(allow, 'Yes')} variant={request.tool_kind === 'delete' ? 'danger' : 'primary'} disabled={busy !== null} onClick={() => void answer(allow)} />
+      </RequestActions>
+      {offer && (
+        <AlwaysAllowChoices
+          offer={offer}
+          className="-mx-4 border-t border-seam px-4 pt-3"
+          label={(scope, text) => label(`always:${scope}`, text)}
+          disabled={busy !== null || stale}
+          onAnswer={(scope) => void answer(offer.optionID, scope)}
+        />
+      )}
+    </>
+  )
+}
+
 function Decision({ item, onError }: { item: AttentionItem; onError: (error?: string) => void }) {
   const [answered, setAnswered] = useState(false)
   const { allow, deny } = decisionOptions(item)!
@@ -107,7 +172,8 @@ function Decision({ item, onError }: { item: AttentionItem; onError: (error?: st
     }
   }
   if (answered) return <Answered />
-  // The card carries only a sudo command in full; an agent's edit or plan is reviewed where its preview is.
+  if (toolRequest(request) === allow.id) return <ToolDecision item={item} allow={allow.id} deny={deny.id} onReview={review} onError={onError} onAnswered={() => setAnswered(true)} />
+  // The card carries only a sudo command in full; a plan or other change of mode is reviewed where its preview is.
   if (!request.id.startsWith('sudo-')) {
     return (
       <div className="grid grid-cols-2 gap-2">

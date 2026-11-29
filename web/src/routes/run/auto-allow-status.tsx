@@ -1,12 +1,15 @@
 import { useState } from 'react'
+import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { RelativeTime } from '@/components/ui/relative-time'
-import { api } from '@/lib/api'
+import { RequestAction } from '@/components/ui/request-choice'
+import { api, type Always } from '@/lib/api'
 import { message } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
 import type { Run } from '@/lib/types'
-import { autoAllowFeature, autoAllowLive, autoAllowSource, memberAlwaysNote, offersFollow, ownChoice, sessionAlwaysNote } from '@/routes/run/auto-allow'
+import { cn } from '@/lib/utils'
+import { type AlwaysOffer, autoAllowFeature, autoAllowLive, autoAllowSource, memberAlwaysNote, offersFollow, ownChoice, sessionAlwaysNote, stillAsked } from '@/routes/run/auto-allow'
 import { useStore } from '@/store'
 import { refreshLaunchDefaults, useLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
 
@@ -15,15 +18,59 @@ export function useAutoAllowSupported(): boolean {
 }
 
 /** The line under "Always allow in this session". */
-export function SessionAlwaysNote() {
+function SessionAlwaysNote() {
   return <p className="text-ui-xs text-muted">{sessionAlwaysNote}</p>
 }
 
 /** The line under "Always allow in all my sessions", with the real count of running sessions it covers. */
-export function MemberAlwaysNote() {
+function MemberAlwaysNote() {
   useLaunchDefaultsRead()
   const sessions = useLaunchDefaults((s) => s.result?.permission_prompts?.sessions)
   return <p className="text-ui-xs text-muted">{memberAlwaysNote(sessions)}</p>
+}
+
+/**
+ * After an answer with `always`, read what the server holds: the session's record carries `auto_allow`, and "all my
+ * sessions" changes the launch defaults. A failed answer may have reached the agent, and taken its card away, before the
+ * choice failed, and a lost reply does not say whether it was saved: say so.
+ */
+export async function readAfterAlways(runID: string, always: Always, err?: unknown) {
+  if (err !== undefined) toast.error(`Always allow may not be on, check the session's Details: ${message(err)}`)
+  await api.runGet(runID).then(useStore.getState().upsertRun, () => {})
+  if (always === 'member') await refreshLaunchDefaults()
+}
+
+/**
+ * Cloudfield's two Always allow answers to one request, each with its scope in words, as the session's card and
+ * the Needs you page's card show them. `label` gives a button's text, which reads "Sending…" while that answer is sent.
+ */
+export function AlwaysAllowChoices({ offer, label, disabled, onAnswer, className }: {
+  offer: AlwaysOffer
+  label: (scope: Always, text: string) => string
+  disabled: boolean
+  onAnswer: (scope: Always) => void
+  className?: string
+}) {
+  const choice = (scope: Always, text: string) => (
+    <RequestAction label={label(scope, text)} disabled={disabled} onClick={() => { if (!disabled) onAnswer(scope) }} />
+  )
+  return (
+    <div className={cn('flex min-w-0 flex-col gap-3', className)}>
+      <div role="group" aria-label="Always allow" className="grid min-w-0 gap-3 @min-[36rem]:grid-cols-2">
+        <div className="flex min-w-0 flex-col items-stretch gap-1.5 @min-[36rem]:items-start">
+          {choice('session', 'Always allow in this session')}
+          <SessionAlwaysNote />
+        </div>
+        {offer.member && (
+          <div className="flex min-w-0 flex-col items-stretch gap-1.5 @min-[36rem]:items-start">
+            {choice('member', 'Always allow in all my sessions')}
+            <MemberAlwaysNote />
+          </div>
+        )}
+      </div>
+      <p className="text-ui-xs text-muted">{stillAsked}</p>
+    </div>
+  )
 }
 
 /** Whether the session's details show its permission prompts: while Always allow covers it, or while it is a running Enhanced session that may ask. */
