@@ -2014,8 +2014,12 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	// A run already stalled keeps its stall and the item its reason names.
 	parkedSince := time.Now().UTC().Add(restartWakeGrace - owedWakeAfter)
 	var owed string
+	var stalled domain.Stall
+	if strings.HasPrefix(r.Reason, waitBrokenReasonPrefix) {
+		stalled = sc.Stalled
+	}
 	switch {
-	case strings.HasPrefix(r.Reason, waitBrokenReasonPrefix) && sc.StalledOver != "":
+	case strings.HasPrefix(r.Reason, waitBrokenReasonPrefix) && sc.Stalled != "":
 		parkedSince, owed = time.Time{}, strings.TrimPrefix(r.Reason, waitBrokenReasonPrefix)
 	case r.StatusChangedAt != nil && r.StatusChangedAt.After(parkedSince):
 		parkedSince = *r.StatusChangedAt
@@ -2061,6 +2065,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		turnStartedAt:       turnStarted,
 		parkedSince:         parkedSince,
 		owedWake:            owed,
+		stalled:             stalled,
 		stalledOver:         sc.StalledOver,
 		betweenTurns:        sc.BetweenTurns,
 		paused:              sc.Paused,

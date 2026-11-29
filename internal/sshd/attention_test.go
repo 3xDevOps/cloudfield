@@ -65,7 +65,7 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 	asks := newRun(e.member.ID, domain.LaunchTUI, domain.RunNeedsAttention, "needs input: which database?", domain.ActivityNeedsYou)
 	interrupted := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "turn interrupted", domain.ActivityNeedsYou)
 	stranded := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "wait broken: pr:o/r#12:checks resolved, but the agent was not woken", domain.ActivityNeedsYou)
-	late := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "wait broken: mail from run-peer has been unread since 2026-11-29 03:12 UTC and started no turn", domain.ActivityNeedsYou)
+	late := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "wait broken: mail from run-peer arrived at 2026-11-29 03:12 UTC and started no turn", domain.ActivityNeedsYou)
 	e.runs.mu.Lock()
 	e.runs.stalls = map[domain.RunID]domain.Stall{late.ID: domain.StallOwedWake}
 	e.runs.mu.Unlock()
@@ -119,7 +119,7 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 		asks.ID:         {protocol.AttentionKindNeedsInput, "Agent asks: which database?"},
 		interrupted.ID:  {protocol.AttentionKindNeedsInput, "Turn interrupted · reply to continue"},
 		stranded.ID:     {protocol.AttentionKindNeedsInput, "Wait broken: pr:o/r#12:checks resolved, but the agent was not woken · reply to continue"},
-		late.ID:         {protocol.AttentionKindNeedsInput, "Stalled: mail from run-peer has been unread since 2026-11-29 03:12 UTC and started no turn · reply to continue"},
+		late.ID:         {protocol.AttentionKindNeedsInput, "Stalled: mail from run-peer arrived at 2026-11-29 03:12 UTC and started no turn · reply to continue"},
 		disconnected.ID: {protocol.AttentionKindDisconnected, "Agent disconnected: eof"},
 		blocked.ID:      {protocol.AttentionKindBlocked, "Blocked: no credentials"},
 		failed.ID:       {protocol.AttentionKindFailed, "Agent reported failure; review the result. Session remains open for follow-up."},

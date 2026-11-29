@@ -153,7 +153,7 @@ func TestUnreadMailThatStartsNoTurnNeedsYou(t *testing.T) {
 	e.wantQuiet(t, "mail unread for nine minutes")
 
 	oldest := e.mail(t, e.peer.ID, "", "older", 11*time.Minute)
-	want := waitBrokenReasonPrefix + "mail from " + string(e.peer.ID) + " has been unread since " + clock(oldest) + " and started no turn"
+	want := waitBrokenReasonPrefix + "mail from " + string(e.peer.ID) + " arrived at " + clock(oldest) + " and started no turn"
 	e.wantStalled(t, "mail unread for eleven minutes", want)
 	sub := e.subscribe(t)
 	e.sched.refreshActivities(t.Context())
@@ -194,7 +194,7 @@ func TestAWrittenWakeThatStartsNoTurnNeedsYou(t *testing.T) {
 	e.parkedFor(time.Hour, 2*time.Hour)
 	notice := e.mail(t, e.run.ID, "wait:w1:passed", domain.WaitNoticeLead+checksSpec+" resolved: passed.\nObserved: checks 12 passed.", 11*time.Minute)
 	e.wantStalled(t, "a wake written eleven minutes ago",
-		waitBrokenReasonPrefix+checksSpec+" resolved: passed; the agent was told at "+clock(notice)+" and started no turn")
+		waitBrokenReasonPrefix+checksSpec+" resolved; the agent was told at "+clock(notice)+" and started no turn")
 
 	// The next turn clears it. Parked again, the notice from before that
 	// turn is the turn's to have handled.
@@ -238,6 +238,31 @@ func TestUnreadMailBesideAPendingConditionNeedsYou(t *testing.T) {
 	}
 	if row := e.wantQuiet(t, "the mail read"); row.Activity != domain.ActivityWaitingCI || e.sched.Wait(e.run.ID, row.Activity) == nil {
 		t.Fatalf("after the read: %s %q, want waiting for CI on its condition again", row.Activity, row.Reason)
+	}
+}
+
+// A session already stalled keeps its reason when a condition it waits on
+// breaks as well: one stuck session, one announcement.
+func TestAStalledSessionKeepsItsReasonWhenItsWaitBreaksToo(t *testing.T) {
+	t.Parallel()
+	waits := &fakeWaits{}
+	e := newOwedEnv(t, func(cfg *Config) { cfg.WaitConditions = waits })
+	if err := e.sched.ReportWaiting(t.Context(), e.run.ID, "wait-ci", protocol.CoordWaitingForCI, "CI on #582", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	waits.set(nil, checking(time.Now()))
+	e.park(t)
+	e.parkedFor(time.Hour, 2*time.Hour)
+	e.mail(t, e.peer.ID, "", "while CI runs", 11*time.Minute)
+	stalled := e.row(t)
+	if !stalled.NeedsAttention(false) {
+		t.Fatalf("got %s %q, want needs-you", stalled.Activity, stalled.Reason)
+	}
+	unread := checking(time.Now().Add(-2 * time.Hour))
+	unread.LastError = "gh: API rate limit exceeded"
+	waits.set(nil, unread)
+	if row := e.row(t); row.Reason != stalled.Reason || row.StatusSeq != stalled.StatusSeq || e.sched.Stalled(e.run.ID, row.Activity) != domain.StallOwedWake {
+		t.Fatalf("its source unread for an hour: %q seq %d, want %q seq %d still", row.Reason, row.StatusSeq, stalled.Reason, stalled.StatusSeq)
 	}
 }
 
@@ -288,6 +313,18 @@ func TestMailTheSessionIsNotOwedAWakeForIsQuiet(t *testing.T) {
 		e.sched.mu.Unlock()
 		e.wantQuiet(t, "a session with coordination off")
 	})
+	t.Run("a summary that reads like a quiet turn is the agent's text", func(t *testing.T) {
+		t.Parallel()
+		e := newOwedEnv(t, nil)
+		if err := e.sched.ReportAnswered(t.Context(), e.run.ID, "answer", stalledReasonPrefix+"upstream build", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		e.park(t)
+		late(t, e)
+		if row := e.row(t); !row.NeedsAttention(false) {
+			t.Fatalf("an answered session with unread mail: got %s %q, want needs-you", row.Activity, row.Reason)
+		}
+	})
 	t.Run("its terminal waits for an answer", func(t *testing.T) {
 		t.Parallel()
 		e := newOwedEnv(t, nil)
@@ -304,7 +341,7 @@ func TestMailTheSessionIsNotOwedAWakeForIsQuiet(t *testing.T) {
 		e.park(t)
 		late(t, e)
 		notice := &store.RoomMessage{WorkspaceID: e.ws.ID, RunID: e.run.ID, ActorID: e.member.ID, Kind: store.RoomMessageSteerRequest,
-			Body: "1 unread message", IdempotencyKey: "wake-1", Via: domain.ViaAgentMail}
+			Body: "1 unread message", IdempotencyKey: "wake-1", Via: domain.ViaAgentMail, CreatedAt: time.Now().UTC().Add(-30 * time.Minute)}
 		if err := e.db.CreateRoomMessage(t.Context(), notice); err != nil {
 			t.Fatal(err)
 		}
@@ -314,8 +351,9 @@ func TestMailTheSessionIsNotOwedAWakeForIsQuiet(t *testing.T) {
 		}
 		e.parked(time.Hour)
 		e.wantQuiet(t, "a wake notice a member dismissed")
-		e.mail(t, e.peer.ID, "", "after the dismissal", 0)
-		e.wantQuiet(t, "new mail within ten minutes")
+		after := e.mail(t, e.peer.ID, "", "after the dismissal", 15*time.Minute)
+		e.wantStalled(t, "mail that arrived after the dismissal",
+			waitBrokenReasonPrefix+"mail from "+string(e.peer.ID)+" arrived at "+clock(after)+" and started no turn")
 	})
 }
 
@@ -396,14 +434,12 @@ func TestAHoldRestartsTheWaitForAWake(t *testing.T) {
 		e.park(t)
 		e.parkedFor(time.Hour, 2*time.Hour)
 		e.mail(t, e.peer.ID, "", "to a paused session", time.Hour)
-		pause := func(paused bool) {
-			e.sched.mu.Lock()
-			e.sched.runs[e.run.ID].paused = paused
-			e.sched.mu.Unlock()
-		}
-		pause(true)
-		e.wantQuiet(t, "a paused session")
-		pause(false)
+		e.sched.mu.Lock()
+		entry := e.sched.runs[e.run.ID]
+		e.sched.mu.Unlock()
+		// A pause and a resume between two sweeps: no sweep saw the hold.
+		e.sched.setPaused(entry, true)
+		e.sched.setPaused(entry, false)
 		stalledAfterTenMinutes(t, e, "a pause")
 	})
 }
@@ -648,9 +684,10 @@ func TestARestartGivesItsOwnWakeAChance(t *testing.T) {
 	if left := owedWakeAfter - time.Since(entry.parkedSince); left > restartWakeGrace || left < restartWakeGrace-time.Minute {
 		t.Fatalf("parked an hour before a restart, the wake is owed in %v, want about %v", left, restartWakeGrace)
 	}
-	row.Reason, sc.StalledOver = waitBrokenReasonPrefix+"mail from run-x has been unread since 2026-11-29 03:12 UTC and started no turn", turnEndedReason
+	row.Reason = waitBrokenReasonPrefix + "mail from run-x arrived at 2026-11-29 03:12 UTC and started no turn"
+	sc.Stalled, sc.StalledOver = domain.StallOwedWake, ""
 	entry = e.sched.entryFromSidecar(row, sc)
-	if !entry.parkedSince.IsZero() || entry.owedWake == "" || entry.stalledOver != turnEndedReason {
+	if !entry.parkedSince.IsZero() || entry.owedWake == "" || entry.stalled != domain.StallOwedWake || entry.stalledOver != "" {
 		t.Fatalf("a stalled session after a restart: parked since %v, owed %q, over %q; want its stall kept", entry.parkedSince, entry.owedWake, entry.stalledOver)
 	}
 }

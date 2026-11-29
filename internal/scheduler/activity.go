@@ -1,7 +1,6 @@
 package scheduler
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -312,18 +311,22 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 			}
 		}
 	}
+	// A session already stalled keeps that reason when one of its conditions
+	// breaks too, so one stuck session is announced once.
 	if entry != nil && parked && !turnShown(written) && (!entry.paused || !entry.asleepSince.IsZero()) &&
-		s.mailWakesLocked(entry) && owedWakeShows(d.activity) {
+		s.mailWakesLocked(entry) && (owedWakeShows(d.activity) || entry.stalled == domain.StallOwedWake && d.cause == events.CauseWaitFault) {
 		if owed := entry.owedWake; owed != "" {
 			switch {
 			case d.workers:
 				d.under = turnEndedReason
+			case entry.stalled != "" && !entry.waits():
+				d.under = entry.stalledOver
 			case strings.HasPrefix(public, waitBrokenReasonPrefix) && !entry.waits():
-				d.under = cmp.Or(entry.stalledOver, turnEndedReason)
+				d.under = turnEndedReason
 			default:
 				d.under = reason
 			}
-			d.activity, d.cause, d.reason, d.workers, d.stalled = domain.ActivityNeedsYou, events.CauseWaitFault, waitBrokenReasonPrefix+owed, false, domain.StallOwedWake
+			d.activity, d.cause, d.reason, d.workers, d.stalled = domain.ActivityNeedsYou, events.CauseWaitFault, publicRunStatusReason(waitBrokenReasonPrefix+owed), false, domain.StallOwedWake
 			// The wait's evidence would be published again at every source
 			// read while the run shows no wait.
 			d.wait = nil
@@ -344,9 +347,11 @@ func (s *Scheduler) refreshActivityLocked(ctx context.Context, entry *supervised
 	switch {
 	case entry.waits() && (publicRunStatusReason(entry.idleReason) == reason || strings.HasPrefix(reason, waitBrokenReasonPrefix)):
 		reason = entry.idleReason
-	case entry.stalled != "" || strings.HasPrefix(reason, waitBrokenReasonPrefix):
-		// A restart forgets what an owed wake's reason replaced.
-		reason = cmp.Or(entry.stalledOver, turnEndedReason)
+	case entry.stalled != "":
+		reason = entry.stalledOver
+	case strings.HasPrefix(reason, waitBrokenReasonPrefix):
+		// A broken wait with no wait left to show.
+		reason = turnEndedReason
 	}
 	d, err := s.activityLocked(ctx, entry.runID, entry, entry.status, reason)
 	if err != nil {
@@ -365,14 +370,12 @@ func (s *Scheduler) refreshActivityLocked(ctx context.Context, entry *supervised
 // and on each poll for facts no report announces, such as a parent's last child
 // run finishing.
 func (s *Scheduler) refreshActivities(ctx context.Context) {
-	owed := s.owedWakes(ctx)
-	now := time.Now().UTC()
+	s.readOwedWakes(ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now := time.Now().UTC()
 	for _, entry := range s.runs {
-		// A turn or a parking since the read makes it stale.
-		o, read := owed[entry.runID]
-		entry.applyOwedWake(o, read, now)
+		entry.applyOwedWake(owedWake{}, false, now)
 		if err := s.refreshActivityLocked(ctx, entry); err != nil {
 			slog.Warn("scheduler: refresh run activity", "run", entry.runID, "error", err)
 		}

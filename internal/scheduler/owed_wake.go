@@ -29,11 +29,18 @@ func (s *Scheduler) mailWakesLocked(e *supervised) bool {
 		(e.launchMode == domain.LaunchACP || e.launchMode == domain.LaunchTUI && (e.idleWake || e.appServer))
 }
 
-// turnShown reports the public reason of a parked run whose turn is still
-// in progress: a quiet turn the stall check parked, or a Standard Codex turn
-// waiting for an answer in its terminal.
+// turnShown reports the raw reason of a parked run whose turn is still in
+// progress: a quiet turn the stall check parked, or a Standard Codex turn
+// waiting for an answer in its terminal. An agent's waiting summary is never
+// one: its raw reason starts with the kind of wait.
 func turnShown(reason string) bool {
 	return strings.HasPrefix(reason, stalledReasonPrefix) || reason == appServerAskingReason
+}
+
+// showsTurn reports a parked run whose turn is still in progress. Caller
+// holds s.mu.
+func (e *supervised) showsTurn() bool {
+	return !e.waits() && turnShown(e.reason)
 }
 
 // owedWakeShows reports an activity an owed wake replaces: a wait or a turn
@@ -56,27 +63,28 @@ type owedWake struct {
 	held         bool
 }
 
-// owedWakes reads, for every parked run mail wakes, the wake it is owed
-// (owedText). It reads the store and the control service, so it takes s.mu
-// only to list the runs: a wake's admission holds a run's control while it
-// takes s.mu. A run whose control is busy is left for the next read.
-func (s *Scheduler) owedWakes(ctx context.Context) map[domain.RunID]owedWake {
+// readOwedWakes reads, for every parked run mail wakes, the wake it is owed
+// (owedText) and applies it at once, so that little can change between a
+// run's read and what is published from it. It reads the store and the
+// control service outside s.mu: a wake's admission holds a run's control
+// while it takes s.mu. A run whose control is busy is left for the next
+// read.
+func (s *Scheduler) readOwedWakes(ctx context.Context) {
 	s.mu.Lock()
 	owed := map[domain.RunID]owedWake{}
 	for id, entry := range s.runs {
-		if entry.status == domain.RunNeedsAttention && !turnShown(entry.reason) && s.mailWakesLocked(entry) {
+		if entry.status == domain.RunNeedsAttention && !entry.showsTurn() && s.mailWakesLocked(entry) {
 			owed[id] = owedWake{turn: entry.turnStartedAt, parked: entry.parkedSince}
 		}
 	}
 	s.mu.Unlock()
-	now := time.Now().UTC()
 	for id, o := range owed {
 		mail, err := s.cfg.Store.OldestOwedMail(ctx, id, o.turn)
 		if err != nil {
 			slog.Warn("scheduler: read a session's unread mail", "run", id, "error", err)
-			delete(owed, id)
 			continue
 		}
+		now := time.Now().UTC()
 		if mail != nil {
 			o.held = mail.Protected || mail.NoticeHeld
 			if !o.held && mail.Attached && s.cfg.Control != nil {
@@ -84,7 +92,6 @@ func (s *Scheduler) owedWakes(ctx context.Context) map[domain.RunID]owedWake {
 					o.held = held
 					return nil
 				}); err != nil {
-					delete(owed, id)
 					continue
 				}
 			}
@@ -92,9 +99,15 @@ func (s *Scheduler) owedWakes(ctx context.Context) map[domain.RunID]owedWake {
 				o.text = owedText(id, mail, o.parked, now)
 			}
 		}
-		owed[id] = o
+		s.mu.Lock()
+		if entry := s.runs[id]; entry != nil {
+			entry.applyOwedWake(o, true, now)
+			if err := s.refreshActivityLocked(ctx, entry); err != nil {
+				slog.Warn("scheduler: refresh run activity", "run", id, "error", err)
+			}
+		}
+		s.mu.Unlock()
 	}
-	return owed
 }
 
 // owedText names mail, the oldest a parked run was to be woken by, once
@@ -113,16 +126,20 @@ func owedText(run domain.RunID, mail *store.OwedMail, parked, now time.Time) str
 	at := mail.CreatedAt.UTC().Format("2006-01-02 15:04 UTC")
 	first, _, _ := strings.Cut(mail.Body, "\n")
 	if wait, ok := strings.CutPrefix(first, domain.WaitNoticeLead); ok && mail.From == run && strings.HasPrefix(mail.Key, "wait:") {
-		return strings.TrimSuffix(wait, ".") + "; the agent was told at " + at + " and started no turn"
+		// How it ended came from its owner's GitHub login, and the reason
+		// reaches every member of the workspace.
+		ended, _, _ := strings.Cut(strings.TrimSuffix(wait, "."), ": ")
+		return ended + "; the agent was told at " + at + " and started no turn"
 	}
-	return "mail from " + string(mail.From) + " has been unread since " + at + " and started no turn"
+	return "mail from " + string(mail.From) + " arrived at " + at + " and started no turn"
 }
 
 // applyOwedWake records what owedWakes read for entry, unless a turn or a
 // parking since made it stale. While its mail is held, or the run is
 // paused, the wait for a wake starts over: the wake is retried when the
 // hold ends. While mail stays owed the reason keeps the item it named, so
-// reading that one alone announces nothing new. Caller holds s.mu.
+// reading that one alone announces nothing new, and what it says of that
+// item stays true. Caller holds s.mu.
 func (e *supervised) applyOwedWake(o owedWake, read bool, now time.Time) {
 	switch {
 	case e.paused && e.asleepSince.IsZero(), read && o.held && o.turn.Equal(e.turnStartedAt) && o.parked.Equal(e.parkedSince):

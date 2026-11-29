@@ -321,11 +321,16 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 	// A turn ends when the run parks, or when a turn shown on a parked run
 	// (turnShown) gives way to another reason, which keeps the status.
 	// Mail read as owed during the turn is not owed at its end.
-	if e != nil && (from != to || turnShown(e.reason) && !turnShown(publicRunStatusReason(reason))) {
+	// A transition that fails leaves both as they were.
+	unsettle := func() {}
+	if e != nil && (from != to || e.showsTurn() && !turnShown(reason)) {
+		oldParked, oldOwed := e.parkedSince, e.owedWake
 		e.parkedSince, e.owedWake = now, ""
+		unsettle = func() { e.parkedSince, e.owedWake = oldParked, oldOwed }
 	}
 	d, err := s.activityLocked(ctx, run, e, to, reason)
 	if err != nil {
+		unsettle()
 		return err
 	}
 	public, activity := d.reason, d.activity
@@ -339,10 +344,11 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 			workersReason = e.workersReason
 		}
 		// A stale marker is harmless: it only claims the reason it names.
-		if to.Live() && (workersReason != e.workersReason || d.under != e.stalledOver) {
+		if to.Live() && (workersReason != e.workersReason || d.stalled != e.stalled || d.under != e.stalledOver) {
 			next := e.sidecar()
-			next.WorkersReason, next.StalledOver = workersReason, d.under
+			next.WorkersReason, next.Stalled, next.StalledOver = workersReason, d.stalled, d.under
 			if writeErr := s.writeSidecar(next); writeErr != nil {
+				unsettle()
 				return fmt.Errorf("scheduler: persist the subsessions reason: %w", writeErr)
 			}
 		}
@@ -356,6 +362,7 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 	}
 	stamp, err := write(ctx, run, to, public, activity, startedAt, finishedAt)
 	if err != nil {
+		unsettle()
 		return err
 	}
 	payload := events.RunStatusPayload{
@@ -473,16 +480,18 @@ type sidecar struct {
 	IdleReportID        string                   `json:"blocked_report_id,omitempty"`
 	IdleReportAt        *time.Time               `json:"blocked_report_at,omitempty"`
 	WorkersReason       string                   `json:"workers_reason,omitempty"`
-	// StalledOver is the raw reason an owed wake's reason replaced.
-	StalledOver      string     `json:"stalled_over,omitempty"`
-	RelaunchedAt     *time.Time `json:"relaunched_at,omitempty"`
-	ExitObserved     bool       `json:"exit_observed"`
-	ExitCode         int        `json:"exit_code"`
-	EvidenceIdentity string     `json:"evidence_identity,omitempty"`
-	BridgeDigest     string     `json:"bridge_digest,omitempty"`
-	BridgePath       string     `json:"bridge_path,omitempty"`
-	CoordDir         string     `json:"coord_dir,omitempty"`
-	GitAuthorEmail   string     `json:"git_author_email,omitempty"`
+	// Stalled names the fact that made the run need a member, and
+	// StalledOver is the raw reason its reason replaced.
+	Stalled          domain.Stall `json:"stalled,omitempty"`
+	StalledOver      string       `json:"stalled_over,omitempty"`
+	RelaunchedAt     *time.Time   `json:"relaunched_at,omitempty"`
+	ExitObserved     bool         `json:"exit_observed"`
+	ExitCode         int          `json:"exit_code"`
+	EvidenceIdentity string       `json:"evidence_identity,omitempty"`
+	BridgeDigest     string       `json:"bridge_digest,omitempty"`
+	BridgePath       string       `json:"bridge_path,omitempty"`
+	CoordDir         string       `json:"coord_dir,omitempty"`
+	GitAuthorEmail   string       `json:"git_author_email,omitempty"`
 	// AgentSessionID is the agent's own session, from the session host or
 	// the agent's status reports, and AgentCost that session's running cost
 	// as of the latest spend the run was charged. AgentExec is the managed
@@ -581,6 +590,7 @@ func (e *supervised) sidecar() sidecar {
 		IdleReportID:        e.idleReportID,
 		IdleReportAt:        idleReportAt,
 		WorkersReason:       e.workersReason,
+		Stalled:             e.stalled,
 		StalledOver:         e.stalledOver,
 		RelaunchedAt:        relaunchedAt,
 		ExitObserved:        e.exitObserved,
