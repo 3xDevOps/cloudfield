@@ -199,7 +199,7 @@ ANDROID_AAB   := aether-android-unsigned.aab
 ANDROID_BUILT := app-release-unsigned.apk
 endif
 
-.PHONY: all build proto chatgpt-plugin claude-connector agents-image browser-image browser-smoke edge-image test test-store test-agents test-integration test-e2e test-edge-upgrade test-scripts test-native-hooks vet lint lint-workflows vulncheck fmt-check public-audit dashboard android android-cli android-debug release release-binaries deploy clean
+.PHONY: all build proto chatgpt-plugin claude-connector agents-image browser-image browser-smoke edge-image test test-store test-agents test-integration test-e2e test-edge-upgrade test-scripts test-native-hooks vet lint vet-client lint-workflows vulncheck fmt-check public-audit dashboard android android-cli android-debug release release-binaries deploy clean
 
 all: build
 
@@ -328,6 +328,16 @@ lint:
 	$(GOLANGCI_LINT) run
 	$(GOLANGCI_LINT) run --build-tags edgeupgrade ./internal/edge/edgetest/
 	$(GOLANGCI_LINT) run --build-tags kvm $(KVM_PKGS)
+	$(MAKE) vet-client
+
+# The client ships for Windows and macOS too, and nothing else before the
+# merge queue's Windows job compiles it or its tests for either: a test that
+# builds on Linux alone fails that job for every entry queued behind it.
+CLIENT_PKGS = ./cmd/aether $$(go list -deps ./cmd/aether | grep '^github.com/3xDevOps/cloudfield/')
+
+vet-client:
+	GOOS=windows go vet $(CLIENT_PKGS)
+	GOOS=darwin go vet $(CLIENT_PKGS)
 
 lint-workflows:
 	@command -v shellcheck >/dev/null 2>&1 || { \
