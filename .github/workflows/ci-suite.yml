@@ -20,9 +20,10 @@ jobs:
   # builds only the images it uses, from the caches runs on main write, and
   # runs its steps even when an earlier one failed so one run reports every
   # failure. Tests run as root, like an installed server. The standard-image
-  # job runs the server flow tests in two processes:
+  # job runs the server flow tests in three processes:
   # TestIntegrationServerUpdateRollsBackAndCommits hangs for 120 s when it
-  # follows the chaos tests in one.
+  # follows the chaos tests in one. The assistant and workspace access tests
+  # are there to even out the two jobs, not because they use that image.
   # The browser image and the browser, runtime and server-rest suites that use
   # it.
   integration-server-rest:
@@ -71,7 +72,7 @@ jobs:
             "AETHER_BROWSER_TEST_IMAGE=$AETHER_BROWSER_TEST_IMAGE" \
             "AETHER_BROWSER_IMAGE=$AETHER_BROWSER_IMAGE" \
             make test-integration INTEGRATION_PKGS=./internal/server \
-              INTEGRATION_SKIP_PATTERN='^TestIntegration(Chaos|Coordination|EndToEnd|MultiMember|ServerUpdate)'
+              INTEGRATION_SKIP_PATTERN='^TestIntegration(Assistant|Chaos|Coordination|EndToEnd|MultiMember|ServerUpdate|WorkspaceAccess)'
       - name: Exercise the real browser runtime
         if: ${{ !cancelled() }}
         run: sudo env "PATH=$PATH" "HOME=$HOME" AETHER_BROWSER_TEST_IMAGE=aether/browser:test go test -race -timeout=10m -tags=integration ./internal/runtime -run '^TestDockerBrowser' -v
@@ -119,7 +120,7 @@ jobs:
         env:
           GOFLAGS: -v
         run: |
-          for run in '^TestIntegration(Chaos|Coordination)' '^TestIntegration(EndToEnd|MultiMember|ServerUpdate)'; do
+          for run in '^TestIntegration(Chaos|Coordination)' '^TestIntegration(EndToEnd|MultiMember|ServerUpdate)' '^TestIntegration(Assistant|WorkspaceAccess)'; do
             sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" \
               make test-integration INTEGRATION_PKGS=./internal/server INTEGRATION_RUN="$run" || status=1
           done
