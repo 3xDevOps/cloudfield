@@ -148,11 +148,14 @@ jobs:
       # The compiler cache that queue run's build-and-test built on this
       # commit, saved here because only a run on main can write a cache that
       # pull requests and the merge queue read. A failure leaves the older
-      # cache in use and does not change the push's verdict.
+      # cache in use and does not change the push's verdict; the step limits
+      # keep a stalled transfer inside the job's own, which
+      # continue-on-error does not cover.
       - name: Fetch the Go compiler cache the merge queue built
         id: go-build
         if: ${{ steps.classify.outputs.queue-run }}
         continue-on-error: true
+        timeout-minutes: 2
         env:
           GH_TOKEN: ${{ github.token }}
           QUEUE_RUN: ${{ steps.classify.outputs.queue-run }}
@@ -165,21 +168,25 @@ jobs:
           printf '%s\n' "key=$key" "path=$path" >> "$GITHUB_OUTPUT"
       - name: Save the Go compiler cache for main
         if: ${{ steps.go-build.outputs.key }}
+        continue-on-error: true
+        timeout-minutes: 1
         uses: actions/cache/save@v4
         with:
           path: ${{ steps.go-build.outputs.path }}
           key: ${{ steps.go-build.outputs.key }}
       # Each merge saves one, and a repository's caches share 10 GB. Nothing
-      # is deleted unless the new cache is listed.
+      # is deleted unless the new cache is listed, and only caches older than
+      # it: the push after this one may have saved its own already.
       - name: Delete the Go compiler caches this one replaces
         if: ${{ steps.go-build.outputs.key }}
         continue-on-error: true
+        timeout-minutes: 1
         env:
           GH_TOKEN: ${{ github.token }}
           KEY: ${{ steps.go-build.outputs.key }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/actions/caches?ref=refs/heads/main&per_page=100&key=${KEY%"$GITHUB_SHA"}" \
-            --jq '.actions_caches | if any(.key == env.KEY) then .[] | select(.key != env.KEY) | .id else empty end' |
+            --jq '.actions_caches | sort_by(.created_at) | .[:(map(.key) | index(env.KEY)) // 0] | .[].id' |
             while read -r id; do
               gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" --silent
             done

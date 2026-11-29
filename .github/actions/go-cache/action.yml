@@ -87,7 +87,9 @@ runs:
     # compiler cache to the push to main that follows as an artifact named
     # for the cache key; that push's changes job saves it.
     - name: Pack the Go compiler cache for the push to main
+      id: pack
       if: inputs.mode == 'save' && github.event_name == 'merge_group'
+      continue-on-error: true
       shell: bash
       env:
         BUILD: ${{ steps.paths.outputs.build }}
@@ -95,10 +97,11 @@ runs:
         mkdir "$RUNNER_TEMP/go-build-handoff"
         printf '%s\n' "$BUILD" > "$RUNNER_TEMP/go-build-handoff/path"
         tar -C "$BUILD" --use-compress-program zstdmt -cf "$RUNNER_TEMP/go-build-handoff/cache.tar.zst" .
-    # A failed upload costs main a fresh cache, never the queue's verdict. A
-    # re-run of the job replaces the artifact its earlier attempt uploaded.
+    # A failed pack or upload costs main a fresh cache, never the queue's
+    # verdict. A re-run of the job replaces the artifact its earlier attempt
+    # uploaded.
     - name: Hand the Go compiler cache to the push to main
-      if: inputs.mode == 'save' && github.event_name == 'merge_group'
+      if: steps.pack.outcome == 'success'
       continue-on-error: true
       uses: actions/upload-artifact@v4
       with:
