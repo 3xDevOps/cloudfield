@@ -242,7 +242,7 @@ func TestEndRunAutoAllowEndsOnlyTheChoiceItRead(t *testing.T) {
 	}
 	lost := func(r *domain.Run, by domain.MemberID) bool {
 		a := resolve(r)
-		return !a.On && a.From == domain.AutoAllowSession && a.SetBy == by && a.Source == domain.AutoAllowSourceHandoff && a.Client == ""
+		return !a.On && a.From == domain.AutoAllowSession && a.SetBy == by && a.Source == domain.AutoAllowSourceSteerLost && a.Client == ""
 	}
 	set(parent, bob.ID)
 	set(own, ada.ID)

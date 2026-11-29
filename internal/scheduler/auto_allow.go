@@ -130,7 +130,7 @@ func AutoAllowNow(ctx context.Context, st store.Store, bus events.Bus, run domai
 			return store.AutoAllow{}, fmt.Errorf("record the end of Always allow on the timeline: %w", err)
 		}
 		return store.AutoAllow{From: domain.AutoAllowSession, AutoAllowRow: store.AutoAllowRow{
-			RunID: run, SetBy: choice.SetBy, SetAt: at, Source: domain.AutoAllowSourceHandoff}}, nil
+			RunID: run, SetBy: choice.SetBy, SetAt: at, Source: domain.AutoAllowSourceSteerLost}}, nil
 	}
 }
 

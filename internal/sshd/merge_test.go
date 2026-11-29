@@ -408,7 +408,7 @@ func TestMergeEndsTheAbsorbedMembersAlwaysAllowChoices(t *testing.T) {
 	if _, err := mergeAccept(admin, proposal, true); err != nil {
 		t.Fatalf("member.merge.accept: %v", err)
 	}
-	if a, err := e.store.RunAutoAllow(ctx, run.ID); err != nil || a.On || a.From != domain.AutoAllowSession || a.SetBy != tina.ID || a.Source != domain.AutoAllowSourceHandoff {
+	if a, err := e.store.RunAutoAllow(ctx, run.ID); err != nil || a.On || a.From != domain.AutoAllowSession || a.SetBy != tina.ID || a.Source != domain.AutoAllowSourceSteerLost {
 		t.Fatalf("after Tina was merged into %s, before any read: %+v, %v", e.member.ID, a, err)
 	}
 }

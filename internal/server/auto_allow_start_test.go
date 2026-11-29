@@ -63,7 +63,7 @@ func TestStartEndsAChoiceWhoseChooserMayNoLongerSteer(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	if a, err := s.db.RunAutoAllow(ctx, run.ID); err != nil || a.On || a.From != domain.AutoAllowSession || a.SetBy != bob.ID || a.Source != domain.AutoAllowSourceHandoff {
+	if a, err := s.db.RunAutoAllow(ctx, run.ID); err != nil || a.On || a.From != domain.AutoAllowSession || a.SetBy != bob.ID || a.Source != domain.AutoAllowSourceSteerLost {
 		t.Fatalf("after a start with Bob a viewer: %+v, %v", a, err)
 	}
 }

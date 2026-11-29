@@ -599,7 +599,11 @@ func TestEveryLostRightToSteerEndsTheChoice(t *testing.T) {
 		if err := c.restore(run); err != nil {
 			t.Fatalf("%s: %v", c.lost, err)
 		}
-		if a := autoAllowOf(t, e.testEnv, run); a.On || a.From != domain.AutoAllowSession || a.SetBy != c.endedBy || a.Source != domain.AutoAllowSourceHandoff {
+		source := domain.AutoAllowSourceSteerLost
+		if c.endedBy == "" {
+			source = domain.AutoAllowSourceHandoff
+		}
+		if a := autoAllowOf(t, e.testEnv, run); a.On || a.From != domain.AutoAllowSession || a.SetBy != c.endedBy || a.Source != source {
 			t.Fatalf("after %s and back, before any read: %+v", c.lost, a)
 		}
 		e.ended(t, run, c.endedBy, "after "+c.lost+" and back")
@@ -619,7 +623,7 @@ func TestEveryLostRightToSteerEndsTheChoice(t *testing.T) {
 	if _, err := e.db.UpdateRunStatus(ctx, closed, domain.RunRunning, "", "", nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if a := autoAllowOf(t, e.testEnv, closed); a.On || a.SetBy != bob || a.Source != domain.AutoAllowSourceHandoff {
+	if a := autoAllowOf(t, e.testEnv, closed); a.On || a.SetBy != bob || a.Source != domain.AutoAllowSourceSteerLost {
 		t.Fatalf("an interrupted session reopened after Bob's role went and came back, before any read: %+v", a)
 	}
 	e.ended(t, closed, bob, "an interrupted session reopened after Bob's role went and came back")

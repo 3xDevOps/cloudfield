@@ -271,14 +271,18 @@ func (e *lostEnv) answered(run domain.RunID) bool {
 }
 
 // ended reports whether run's own choice is the off that ended by's
-// choice.
+// choice, or a handoff's when by is empty.
 func (e *lostEnv) ended(t *testing.T, run domain.RunID, by domain.MemberID) bool {
 	t.Helper()
 	a, err := e.db.RunAutoAllow(t.Context(), run)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return !a.On && a.From == domain.AutoAllowSession && a.Source == domain.AutoAllowSourceHandoff && a.SetBy == by
+	source := domain.AutoAllowSourceSteerLost
+	if by == "" {
+		source = domain.AutoAllowSourceHandoff
+	}
+	return !a.On && a.From == domain.AutoAllowSession && a.Source == source && a.SetBy == by
 }
 
 // A request that arrives while the member who turned Always allow on may

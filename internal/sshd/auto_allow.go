@@ -403,7 +403,7 @@ func (s *Server) runAutoAllow(ctx context.Context, run *domain.Run) (on *protoco
 		return nil, "", ""
 	}
 	if !a.On {
-		if a.From == domain.AutoAllowSession && a.Source == domain.AutoAllowSourceHandoff {
+		if a.From == domain.AutoAllowSession && a.Source == domain.AutoAllowSourceSteerLost {
 			lostBy = string(a.SetBy)
 		}
 		return nil, a.From, lostBy
