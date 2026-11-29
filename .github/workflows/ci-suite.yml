@@ -23,7 +23,9 @@ jobs:
   # job runs the server flow tests in three processes:
   # TestIntegrationServerUpdateRollsBackAndCommits hangs for 120 s when it
   # follows the chaos tests in one. The assistant and workspace access tests
-  # are there to even out the two jobs, not because they use that image.
+  # are there to even out the two jobs, not because they use that image, and
+  # have a process of their own so they cannot disturb the order of the other
+  # two.
   # The browser image and the browser, runtime and server-rest suites that use
   # it.
   integration-server-rest:
@@ -117,6 +119,7 @@ jobs:
           cache-from: type=gha,scope=standard-amd64-main
           cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=standard-amd64-main' || '' }}
       - name: Server flow integration tests (real Docker, real git)
+        if: ${{ !cancelled() }}
         env:
           GOFLAGS: -v
         run: |
