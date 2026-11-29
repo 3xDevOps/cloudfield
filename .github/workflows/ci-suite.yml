@@ -59,6 +59,7 @@ jobs:
           cache-from: type=gha,scope=browser-amd64-main
           cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=browser-amd64-main' || '' }}
       - uses: ./.github/actions/free-disk
+        if: ${{ !cancelled() }}
         with:
           mode: finish
       - name: Prove headless Chromium sandbox and companion behavior
@@ -123,6 +124,7 @@ jobs:
           cache-from: type=gha,scope=standard-amd64-main
           cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=standard-amd64-main' || '' }}
       - uses: ./.github/actions/free-disk
+        if: ${{ !cancelled() }}
         with:
           mode: finish
       - name: Server flow integration tests (real Docker, real git)
