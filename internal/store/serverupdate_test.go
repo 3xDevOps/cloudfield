@@ -281,7 +281,7 @@ func TestAutoUpdateMigration(t *testing.T) {
 		{marked: true},
 	} {
 		path := filepath.Join(t.TempDir(), "aether.db")
-		raw := openLegacy(t, path, 121)
+		raw := openLegacy(t, path, 122)
 		if sv.marked {
 			if _, err = raw.ExecContext(ctx, newDatabaseMarker); err != nil {
 				t.Fatal(err)

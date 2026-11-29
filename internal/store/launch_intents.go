@@ -261,7 +261,7 @@ func (d *DB) CreateRunForIntent(ctx context.Context, r *domain.Run) error {
 
 func (d *DB) RecoverLaunchIntents(ctx context.Context) error {
 	if _, err := d.db.ExecContext(ctx, `UPDATE launch_intents SET state = 'started', refusal = '', params = '', task = '', ended_at = ?
-		WHERE state = 'starting' AND id IN (SELECT id FROM runs)`, time.Now().UTC().UnixNano()); err != nil {
+		WHERE state = 'starting' AND id IN (SELECT id FROM visible_runs)`, time.Now().UTC().UnixNano()); err != nil {
 		return fmt.Errorf("store: recover launch intents: %w", err)
 	}
 	if _, err := d.db.ExecContext(ctx, `UPDATE launch_intents SET state = 'waiting' WHERE state = 'starting'`); err != nil {
