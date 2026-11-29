@@ -75,6 +75,10 @@ func (f *fakeServer) acted() fakeCall {
 	return got[0]
 }
 
+func failsWith(err error) func(json.RawMessage) (any, error) {
+	return func(json.RawMessage) (any, error) { return nil, err }
+}
+
 func returns(v any) func(json.RawMessage) (any, error) {
 	return func(json.RawMessage) (any, error) { return v, nil }
 }
@@ -1139,9 +1143,7 @@ func TestPlainStopSaysWhatItLosesFirst(t *testing.T) {
 	}
 	// A failed read of the warnings is no reason to leave the loss unsaid.
 	check := f.answers[protocol.MethodRunCloseCheck]
-	f.answers[protocol.MethodRunCloseCheck] = func(json.RawMessage) (any, error) {
-		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "store busy"}
-	}
+	f.answers[protocol.MethodRunCloseCheck] = failsWith(&protocol.Error{Code: protocol.CodeUnavailable, Message: "store busy"})
 	if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1"}); !failed || !strings.HasPrefix(text, fmt.Sprintf(killLoses, "run-1")) || !strings.Contains(text, "nothing was ended: store busy") {
 		t.Fatalf("a plain stop whose warnings cannot be read = %q, want what it loses and the real error", text)
 	}
@@ -1153,9 +1155,7 @@ func TestPlainStopSaysWhatItLosesFirst(t *testing.T) {
 	if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1"}); !failed || !strings.HasPrefix(text, fmt.Sprintf(killLoses, "run-1")) {
 		t.Fatalf("a plain stop whose warnings read answered for no session = %q, want what it loses first", text)
 	}
-	f.answers[protocol.MethodRunCloseCheck] = func(json.RawMessage) (any, error) {
-		return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: "no such session"}
-	}
+	f.answers[protocol.MethodRunCloseCheck] = failsWith(&protocol.Error{Code: protocol.CodeNotFound, Message: "no such session"})
 	if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1"}); !failed || strings.Contains(text, "ends it for good") {
 		t.Fatalf("a plain stop of a session that is not there = %q, want the error alone", text)
 	}
