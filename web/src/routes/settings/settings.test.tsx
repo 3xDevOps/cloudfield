@@ -251,6 +251,12 @@ describe('settings view', () => {
     expect(screen.queryByText(/Up to date/)).toBeNull()
     cleanup()
 
+    // A server whose own check state is unknown is not current because the client is.
+    seed({ update: current, serverUpdate: null })
+    render(<ServerSection client={fakeApi()} />)
+    expect(screen.queryByText(/Up to date/)).toBeNull()
+    cleanup()
+
     // A member gets no line for a failed update; a current client still does not make the server current.
     seed({ info: { ...serverInfo, member: bob }, update: current, serverUpdate: serverUpdateStatus({ update_available: true, phase: 'failed', to_version: 'v1.3.0', error: 'download: 404', checked_at: '2026-11-29T10:00:00Z' }) })
     render(<ServerSection client={fakeApi()} />)

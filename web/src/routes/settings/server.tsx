@@ -52,8 +52,8 @@ export function ServerSection({ client = api }: { client?: Api } = {}) {
   }, [client])
   if (!info) return null
   const failed = [server, cli].find((t) => t.state === 'check_failed')
-  // A current client says nothing about a server that is behind or about to update.
-  const current = server.state === 'up_to_date' ? server : cli.state === 'up_to_date' && server.state === 'unknown' ? cli : null
+  // Only the server's own check can say it is current: not a current client.
+  const current = server.state === 'up_to_date' ? server : null
   const checking = server.state === 'checking' || cli.state === 'checking'
   const waiting = server.state === 'channel_wait' ? server : null
   const checkedLine = waiting
