@@ -1008,7 +1008,11 @@ func (s *session) inject(ctx context.Context, actorName, actorColor, message, su
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("ptyhost: inject: %w: %w", domain.ErrPromptNotSent, err)
 	}
-	writeCtx, line := ctx, message+submit
+	// Once the write starts, the caller can no longer cut it short: a paste
+	// missing its end marker swallows later input, one left unsubmitted
+	// would be pasted twice by a retry, and a line cut off before its first
+	// byte would read as one that may have been written.
+	writeCtx, line := context.WithoutCancel(ctx), message+submit
 	if bracketed {
 		// Removing one end marker can join the bytes around it into
 		// another, so each is dropped as soon as its last byte lands.
@@ -1021,10 +1025,6 @@ func (s *session) inject(ctx context.Context, actorName, actorColor, message, su
 			}
 		}
 		paste = append(paste, pasteEnd...)
-		// Once a paste starts, the caller can no longer cut it short: a
-		// paste missing its end marker swallows later input, and one left
-		// unsubmitted would be pasted twice by a retry.
-		writeCtx = context.WithoutCancel(ctx)
 		if err := s.writeStdinContextLocked(writeCtx, paste); err != nil {
 			return fmt.Errorf("ptyhost: inject: %w", err)
 		}

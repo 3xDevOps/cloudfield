@@ -1278,6 +1278,8 @@ connection closed while the server waited for it; a terminal write that
 failed part-way; or a server that stopped after it claimed the message.
 Nothing settles an `uncertain` message later, so a failure the server sees
 before the write does not leave one: it is stored `not_sent` with the error.
+A sleeping session that cannot be woken fails `run.inject` itself, with the
+error and no stored message.
 `sent` is the server's handover: for an Enhanced agent that says nothing for
 1.5 seconds after a prompt that starts a turn it is recorded without the
 agent's word. A message the agent held behind its turn, or that waited for
