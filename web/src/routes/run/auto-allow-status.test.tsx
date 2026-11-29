@@ -6,7 +6,7 @@ import type { Run } from '@/lib/types'
 import { AutoAllowBadge, AutoAllowStatus } from '@/routes/run/auto-allow-status'
 import { useStore } from '@/store'
 import { useLaunchDefaults } from '@/store/launch-defaults'
-import { alice, bob, run, serverInfo } from '@/test/fixtures'
+import { alice, bob, run, serverInfo, vera, workspace } from '@/test/fixtures'
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof apiModule>()
@@ -81,6 +81,9 @@ describe('a session Always allow covers', () => {
     render(<AutoAllowStatus run={child} />)
     expect(await screen.findByText(/its parent session has Always allow on, turned on by Bob .*; this session does not follow it/)).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Follow my setting' })).toBeNull()
+    // The parent's chooser may not steer this session, so following promises the parent's choice, not an end to asking.
+    expect(screen.getByText("Following it, this session takes its parent session's choice instead of its own.")).toBeDefined()
+    expect(screen.queryByText(/stops asking/)).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Follow its parent session' }))
     expect(api.runAutoAllowSet).toHaveBeenCalledWith('run_2', 'inherit', 'off')
   })
@@ -108,6 +111,17 @@ describe('a session Always allow covers', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Turn Always allow on in this session' }))
     expect(api.runAutoAllowSet).toHaveBeenCalledWith('run_1', 'on', 'off')
     await waitFor(() => expect(useStore.getState().runs.run_1?.auto_allow?.from).toBe('session'))
+  })
+
+  it("offers Turn on whatever the workspace's steer-others rule the page last read, and shows the server's refusal", async () => {
+    useStore.setState({
+      info: { ...serverInfo, member: bob, features: ['auto-allow'] },
+      workspaces: { [workspace.id]: { ...workspace, role: 'collaborator', steer_others: 'admins_only' } },
+    })
+    vi.mocked(api.runAutoAllowSet).mockRejectedValue(new Error('run.auto_allow.set: workspace restricts steer of others\' sessions to their owner and admins'))
+    render(<AutoAllowStatus run={run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session', auto_allow_lost_by: vera.id })} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Turn Always allow on in this session' }))
+    expect((await screen.findByRole('alert')).textContent).toMatch(/workspace restricts steer/)
   })
 
   it('offers no Turn on once the session stops running, and puts no badge in the header', () => {

@@ -118,8 +118,8 @@ export function AutoAllowStatus({ run }: { run: Run }) {
   // The server ended a choice whose member could no longer steer the session; only a fresh turn-on brings it back.
   const lostBy = useStore((s) => (run.auto_allow_lost_by && !auto ? (run.auto_allow_lost_by === viewer ? 'you' : memberName(s, run.auto_allow_lost_by)) : undefined))
   const self = useSelf(run.workspace_id)
-  const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
-  const turnOn = lostBy !== undefined && autoAllowLive(run) && allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
+  // The workspace's steer-others rule is left out: no event refreshes it, and the server's refusal shows under the control.
+  const turnOn = lostBy !== undefined && autoAllowLive(run) && allowed('steer', self, { owner: run.member_id, protected: run.protected })
   const followText = follow?.to === 'setting'
     ? 'this session does not follow your Always allow setting'
     : follow?.to === 'parent' && (
@@ -150,7 +150,11 @@ export function AutoAllowStatus({ run }: { run: Run }) {
       )}
       {(turnOn || follow) && (
         <p className="text-ui-xs text-muted">
-          {turnOn ? 'Turning it on stops this session asking you for tool requests.' : 'Following it, this session stops asking you for tool requests.'}
+          {turnOn
+            ? 'Turning it on stops this session asking you for tool requests.'
+            : follow?.to === 'parent'
+              ? "Following it, this session takes its parent session's choice instead of its own."
+              : 'Following it, this session stops asking you for tool requests.'}
         </p>
       )}
       {auto?.from === 'member' && auto.set_by === viewer && <p className="text-ui-xs text-muted">Your setting stays on for your other sessions; turn it off for all of them in Settings &gt; Launch.</p>}

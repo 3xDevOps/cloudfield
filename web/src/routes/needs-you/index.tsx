@@ -84,6 +84,15 @@ const decisionOptions = (item: AttentionItem) => {
   return allow && deny ? { allow, deny } : undefined
 }
 
+/** The request's own text the card shows under its reason; none when the reason already says it. */
+function shownDetail(item: AttentionItem): string | undefined {
+  const raw = item.kind === 'permission' ? item.request?.title : item.message?.body ?? item.request?.title
+  return raw && !item.reason.includes(raw) ? raw : undefined
+}
+
+/** The title the server gives a permission request whose tool call has none (internal/acphost/conn.go). */
+const untitled = 'Permission requested'
+
 /** Shown once the server took an answer, until the list drops the request; a second tap could only be refused. */
 function Answered() {
   return <p role="status" className="text-ui-sm text-muted">Answered</p>
@@ -116,18 +125,27 @@ function ToolDecision({ item, allow, deny, onReview, onError, onAnswered }: {
     onError(undefined)
     try {
       const result = await api.runInputRespond(item.run_id, request.id, optionID, undefined, always)
-      if (!always) settle(result)
-      else {
-        // When another answer won, `always` changed nothing.
-        if (result.status === 'already_answered') toast.info('Already answered: an earlier answer won, so Always allow was not turned on')
-        else toast.success(always === 'session' ? 'Answered. Always allow is on in this session.' : 'Answered. Always allow is on in all your sessions.')
-        void refreshAttention()
+      if (!always) {
+        settle(result)
+        onAnswered()
+        return
       }
       onAnswered()
-      if (always) await readAfterAlways(item.run_id, always)
+      void refreshAttention()
+      // When another answer won, `always` changed nothing.
+      if (result.status === 'already_answered') {
+        toast.info('Already answered: an earlier answer won, so Always allow was not turned on')
+        return
+      }
+      await readAfterAlways(item.run_id, always)
+      // Say what the session's record says: another off on it, or above it, can keep it asking.
+      const on = !!useStore.getState().runs[item.run_id]?.auto_allow
+      if (on) toast.success(always === 'session' ? 'Answered. Always allow is on in this session.' : 'Answered. Always allow is on in all your sessions.')
+      else toast.info(`Answered${always === 'member' ? ', and your Always allow setting is on' : ''}, but this session still asks; its Details say why.`)
     } catch (err) {
       onError(message(err))
-      if (always) await readAfterAlways(item.run_id, always, err)
+      // An always answer that failed may still have answered the request: the card sends nothing until the list is read again.
+      if (always) await Promise.all([readAfterAlways(item.run_id, always, err), refreshAttention()])
     } finally {
       setBusy(null)
     }
@@ -172,7 +190,8 @@ function Decision({ item, onError }: { item: AttentionItem; onError: (error?: st
     }
   }
   if (answered) return <Answered />
-  if (toolRequest(request) === allow.id) return <ToolDecision item={item} allow={allow.id} deny={deny.id} onReview={review} onError={onError} onAnswered={() => setAnswered(true)} />
+  // Yes is offered only for a request whose text the card shows: never allow a call the person cannot see.
+  if (toolRequest(request) === allow.id && shownDetail(item) && request.title !== untitled) return <ToolDecision item={item} allow={allow.id} deny={deny.id} onReview={review} onError={onError} onAnswered={() => setAnswered(true)} />
   // The card carries only a sudo command in full; a plan or other change of mode is reviewed where its preview is.
   if (!request.id.startsWith('sudo-')) {
     return (
@@ -336,8 +355,7 @@ function AttentionCard({ item }: { item: AttentionItem }) {
   const holderName = useStore((s) => (holder ? memberName(s, holder) : undefined))
   const answers = item.kind === 'permission' || item.kind === 'question'
   const Inline = holder && answers ? undefined : inline(item, action?.kind === 'reply')
-  const raw = item.kind === 'permission' ? item.request?.title : item.message?.body ?? item.request?.title
-  const detail = raw && !item.reason.includes(raw) ? raw : undefined
+  const detail = shownDetail(item)
   return (
     <li>
       <RequestCard

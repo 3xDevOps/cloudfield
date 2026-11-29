@@ -302,7 +302,7 @@ describe('an agent permission request on Needs you', () => {
     await waitFor(() => expect(useStore.getState().runs.run_q?.auto_allow?.from).toBe('session'))
     expect(get).toHaveBeenCalledWith('run_q')
     expect(defaults).not.toHaveBeenCalled()
-    expect(success).toHaveBeenCalledWith('Answered. Always allow is on in this session.')
+    await waitFor(() => expect(success).toHaveBeenCalledWith('Answered. Always allow is on in this session.'))
   })
 
   it('turns it on in all my sessions, then reads the session and the launch defaults', async () => {
@@ -314,6 +314,16 @@ describe('an agent permission request on Needs you', () => {
     await waitFor(() => expect(respond).toHaveBeenCalledWith('run_q', 'req_q', 'allow', undefined, 'member'))
     await waitFor(() => expect(defaults).toHaveBeenCalled())
     expect(get).toHaveBeenCalledWith('run_q')
+  })
+
+  it('does not say Always allow is on when the session read after the answer still asks', async () => {
+    const { get, info, success } = spies()
+    // Someone's off on this session keeps it asking whatever the member's setting.
+    get.mockResolvedValue(run({ ...enhanced, auto_allow_off: 'session' }))
+    const cards = await show(permission())
+    fireEvent.click(cards.getByRole('button', { name: 'Always allow in all my sessions' }))
+    await waitFor(() => expect(info).toHaveBeenCalledWith('Answered, and your Always allow setting is on, but this session still asks; its Details say why.'))
+    expect(success).not.toHaveBeenCalled()
   })
 
   it('does not say Always allow is on when an earlier answer won', async () => {
@@ -336,6 +346,25 @@ describe('an agent permission request on Needs you', () => {
     expect(cards.queryByText('Answered')).toBeNull()
   })
 
+  it('sends no second answer after a failed always answer until the list is read again', async () => {
+    const { respond } = spies()
+    respond.mockRejectedValue(new Error('run.input.respond: no answer'))
+    const cards = await show(permission())
+    let release = () => {}
+    vi.mocked(api.attentionList).mockImplementation(() => new Promise((resolve) => {
+      release = () => resolve({ items: [permission()] })
+    }))
+    fireEvent.click(cards.getByRole('button', { name: 'Always allow in this session' }))
+    expect((await cards.findByRole('alert')).textContent).toBe('run.input.respond: no answer')
+    await waitFor(() => expect(cards.getByRole('button', { name: 'Yes' })).toHaveProperty('disabled', true))
+    fireEvent.click(cards.getByRole('button', { name: 'Yes' }))
+    expect(respond).toHaveBeenCalledOnce()
+    // Still pending on the server: the card answers again, and keeps the error in view.
+    await act(async () => release())
+    await waitFor(() => expect(cards.getByRole('button', { name: 'Yes' })).toHaveProperty('disabled', false))
+    expect(cards.getByRole('alert').textContent).toBe('run.input.respond: no answer')
+  })
+
   it('sends nothing from a painted snapshot', async () => {
     const { respond } = spies()
     const cards = await show(permission())
@@ -351,6 +380,9 @@ describe('an agent permission request on Needs you', () => {
   it.each([
     ['a plan approval', { tool_kind: 'switch_mode' }],
     ['a request from an older server, without a tool kind', { tool_kind: undefined }],
+    // The card would show nothing to approve: the title is the reason, or part of it.
+    ['a tool call without a title', { title: 'Permission requested' }],
+    ['a title the reason already holds', { title: 'requested' }],
   ])('keeps Deny and Review on %s', async (_, request) => {
     spies()
     const cards = await show(permission(request))
