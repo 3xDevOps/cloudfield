@@ -96,7 +96,7 @@ var readOps = []Op{
 		offer(TierRead).calling(protocol.MethodRunGet, protocol.MethodWorkspaceTimeline, protocol.MethodRunACPHistory, protocol.MethodRunACPItem, protocol.MethodTerminalHistory),
 	opOf("aether_needs_attention", "What needs me", ScopeRead, true, nextWorkspaces,
 		"Use this when the user asks what needs them; each item names the tool that answers it."+untrustedRule, needsAttention).
-		offer(TierRead).calling(protocol.MethodServerInfo, protocol.MethodAttentionList),
+		offer(TierRead).calling(protocol.MethodServerInfo, protocol.MethodAttentionList, protocol.MethodWorkspaceTimeline),
 	opOf("aether_activity_summary", "Activity summary", ScopeRead, true, "",
 		"Use this when the user asks what their agents did in a period."+untrustedRule, activitySummary).
 		enum("period", "today", "yesterday", "week").

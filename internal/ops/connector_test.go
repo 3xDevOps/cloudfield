@@ -1211,17 +1211,31 @@ func TestConnectorLaunchWaitsForRoom(t *testing.T) {
 	}
 }
 
-// The server cuts the reason a report puts on its session at 256 characters
-// and marks nothing. An item whose reason is such a report says where the
-// whole report is; a short reason and a reason no report wrote do not.
+// The server cuts the reason a report puts on its session at 256 characters,
+// label included, and marks nothing. An item whose reason shows the start
+// of its session's newest report and not its end says where the whole
+// report is. A long reason that is no report's start, such as a broken
+// wait the server describes, a report shown whole and a short reason are
+// not marked, and the reports are read only for a reason long enough.
 func TestNeedsAttentionMarksACutReportReason(t *testing.T) {
 	f := newFake(t)
-	long := strings.Repeat("r", reportReasonLimit)
+	summary := strings.Repeat("the migration fails on the orders table ", 12)
+	whole := strings.Repeat("which of the two regions should the replica go to? ", 6)
+	fault := "Wait broken: " + strings.Repeat("pr:acme/api#7:merged was not checked for an hour ", 6)
 	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{
-		{Kind: protocol.AttentionKindBlocked, RunID: "run-1", WorkspaceID: "ws-1", Reason: long},
-		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-2", WorkspaceID: "ws-1", Reason: "which region?"},
-		{Kind: protocol.AttentionKindDisconnected, RunID: "run-3", WorkspaceID: "ws-1", Reason: long},
+		{Kind: protocol.AttentionKindBlocked, RunID: "run-1", WorkspaceID: "ws-1", Reason: "Blocked: " + string([]rune(summary)[:247])},
+		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-2", WorkspaceID: "ws-1", Reason: whole},
+		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-3", WorkspaceID: "ws-1", Reason: fault},
+		{Kind: protocol.AttentionKindFailed, RunID: "run-4", WorkspaceID: "ws-1", Reason: "tests fail"},
 	}})
+	reads := 0
+	f.answers[protocol.MethodWorkspaceTimeline] = func(json.RawMessage) (any, error) {
+		reads++
+		return protocol.WorkspaceTimelineResult{Events: []protocol.Event{
+			reportEvent("run-1", "waiting", "an older report"), reportEvent("run-1", "blocked", summary),
+			reportEvent("run-2", "needs-input", whole), reportEvent("run-3", "waiting", "waiting for the pull request"),
+		}}, nil
+	}
 	cs := connectorSession(t, f)
 	_, out := run(t, cs, "aether_needs_attention", nil)
 	cuts := map[string]any{}
@@ -1229,7 +1243,14 @@ func TestNeedsAttentionMarksACutReportReason(t *testing.T) {
 		row := it.(map[string]any)
 		cuts[row["run_id"].(string)] = row["cut"]
 	}
-	if cuts["run-1"] != wholeIn || cuts["run-2"] != nil || cuts["run-3"] != nil {
-		t.Fatalf("cut marks = %v, want only the cut report reason of run-1 marked with %q", cuts, wholeIn)
+	if cuts["run-1"] != wholeIn || cuts["run-2"] != nil || cuts["run-3"] != nil || cuts["run-4"] != nil || reads != 1 {
+		t.Fatalf("cut marks = %v after %d reads of the reports, want only run-1 marked with %q after one read", cuts, reads, wholeIn)
+	}
+
+	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{
+		{Kind: protocol.AttentionKindFailed, RunID: "run-4", WorkspaceID: "ws-1", Reason: "tests fail"},
+	}})
+	if run(t, cs, "aether_needs_attention", nil); reads != 1 {
+		t.Fatalf("%d reads of the reports for a list with no long reason, want none more", reads)
 	}
 }

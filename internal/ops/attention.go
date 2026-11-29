@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -41,9 +42,54 @@ type attentionRow struct {
 	Untrusted *attentionText `json:"untrusted"`
 }
 
-// reportReasonLimit is where the server cuts the reason a report puts on its
-// session, with nothing to mark the cut.
-const reportReasonLimit = 256
+// reportStart is how much of a report's summary a reason must show to be
+// taken for that report. The server cuts the reason a report puts on its
+// session at 256 characters, label included, with nothing to mark the cut.
+const reportStart = 120
+
+// reportCut reports whether reason shows the start of a report's summary
+// and not all of it. A reason the server wrote itself, or rewrote, shows
+// neither and is not marked.
+func reportCut(reason, summary string) bool {
+	shown, whole := strings.Join(strings.Fields(reason), " "), strings.Join(strings.Fields(summary), " ")
+	start := []rune(whole)
+	if len(start) <= reportStart {
+		return false
+	}
+	return strings.Contains(shown, string(start[:reportStart])) && !strings.Contains(shown, whole)
+}
+
+// markCutReports sets cut on the rows whose reason is the cut start of
+// their session's newest report, reading each workspace's reports once and
+// only when a row's reason is long enough to be one. A failed read marks
+// nothing and is returned.
+func markCutReports(ctx context.Context, read Call, rows []attentionRow) error {
+	newest := map[string]map[string]string{}
+	for i := range rows {
+		row := &rows[i]
+		if utf8.RuneCountInString(row.Untrusted.Reason) < reportStart {
+			continue
+		}
+		byRun, read1 := newest[row.WorkspaceID]
+		if !read1 {
+			reps, err := reports(ctx, read, row.WorkspaceID, "")
+			if err != nil {
+				return err
+			}
+			byRun = map[string]string{}
+			for _, rep := range reps {
+				if _, seen := byRun[rep.RunID]; !seen {
+					byRun[rep.RunID] = rep.Summary
+				}
+			}
+			newest[row.WorkspaceID] = byRun
+		}
+		if reportCut(row.Untrusted.Reason, byRun[row.RunID]) {
+			row.Cut = wholeIn
+		}
+	}
+	return nil
+}
 
 type attentionText struct {
 	Title   string                     `json:"title,omitempty"`
@@ -95,13 +141,6 @@ func attentionRowOf(it protocol.AttentionItem, l links) attentionRow {
 		}
 	}
 	row.AnswerWith = answerWith(it)
-	switch it.Kind {
-	case protocol.AttentionKindBlocked, protocol.AttentionKindNeedsInput, protocol.AttentionKindReady, protocol.AttentionKindFailed:
-		// A reason of exactly the limit may be whole; the mark is on it too.
-		if utf8.RuneCountInString(it.Reason) >= reportReasonLimit {
-			row.Cut = wholeIn
-		}
-	}
 	return row
 }
 
@@ -166,6 +205,9 @@ func needsAttention(ctx context.Context, c calls, in workspaceFilterInput) (stri
 		rows = append(rows, attentionRowOf(it, l))
 	}
 	out := map[string]any{"items": rows}
+	if err := markCutReports(ctx, c.read, rows); err != nil {
+		out["cut_error"] = "the reports that say whether a reason is cut could not be read: " + err.Error()
+	}
 	finished := 0
 	for _, it := range items {
 		if it.Kind == protocol.AttentionKindReady {
