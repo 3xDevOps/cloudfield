@@ -379,6 +379,7 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 			}
 			return joinRollback(fmt.Errorf("scheduler: relaunch rollback row: %w", rowErr), restoreErr)
 		}
+		s.judgeExposed(ctx, run, terminalRow.Status)
 		// UpdateRun cleared outcome_unseen and set finish_unopened with the
 		// status change; an outcome the owner had not seen is still unseen,
 		// and a finish a member had opened is still opened.

@@ -375,6 +375,7 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 		unsettle()
 		return err
 	}
+	s.judgeExposed(ctx, run, to)
 	payload := events.RunStatusPayload{
 		From: from, To: to, Reason: public, Activity: activity, Cause: d.cause, Wait: d.wait, Stalled: d.stalled, StatusSeq: stamp.StatusSeq,
 		OutcomeUnseen: stamp.OutcomeUnseen, FinishUnopened: stamp.FinishUnopened,

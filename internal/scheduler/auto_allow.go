@@ -193,6 +193,24 @@ func EndLostAutoAllowOn(ctx context.Context, st store.Store, bus events.Bus, run
 	return nil
 }
 
+// judgeExposed judges run and the sessions under it once a status write
+// that removes run's own on choice committed: a choice it hid, a parent's
+// or its owner's setting, decides for it from then on and is judged then,
+// before a right given back could arm it. The status stands whatever
+// happens here, so a failure is logged, and a later sweep judges it.
+func (s *Scheduler) judgeExposed(ctx context.Context, run domain.RunID, status domain.RunStatus) {
+	if !store.EndsAutoAllow(status) {
+		return
+	}
+	below, err := s.cfg.Store.RunsBelow(ctx, run)
+	if err == nil {
+		err = EndLostAutoAllowOn(ctx, s.cfg.Store, s.cfg.Bus, append([]domain.RunID{run}, below...))
+	}
+	if err != nil {
+		slog.Warn("scheduler: judging the Always allow choice a closed session's own choice hid failed; a later sweep judges it", "run", run, "error", err)
+	}
+}
+
 // ChooserMaySteer is nil while member may steer run now: the one check of
 // whether a choice member made may still cover run.
 func ChooserMaySteer(ctx context.Context, st store.Store, member domain.MemberID, run domain.RunID) error {

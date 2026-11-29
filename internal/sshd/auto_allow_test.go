@@ -630,6 +630,43 @@ func TestATurnOnNotesTheEndItReplaces(t *testing.T) {
 	}
 }
 
+// inherit on a session judges the choice it then follows at once, whatever
+// the session's status: Ada's closed subsession, protected from Bob, follows
+// Bob's choice on its live parent once its own off is removed, and asks
+// when unprotected and reopened.
+func TestInheritJudgesTheChoiceItExposes(t *testing.T) {
+	e := newSteerEnv(t)
+	ctx := t.Context()
+	ada, bob := e.member.ID, e.bob.ID
+	parent := e.session(t, e.ws.ID, "")
+	child := e.session(t, e.ws.ID, parent)
+	e.choose(t, parent, bob)
+	if err := e.db.SetRunAutoAllow(ctx, store.AutoAllowRow{RunID: child, SetBy: ada, SetAt: time.Now(),
+		Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.SetRunProtected(ctx, child, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.UpdateRunStatus(ctx, child, domain.RunCompleted, "done", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := callJSON(t, e.testEnv, ada, protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{
+		RunID: string(child), State: protocol.AutoAllowInherit, Was: protocol.AutoAllowOff}); perr != nil {
+		t.Fatal(perr)
+	}
+	if a := autoAllowOf(t, e.testEnv, child); a.On || a.From != domain.AutoAllowSession || a.Source != domain.AutoAllowSourceSteerLost || a.SetBy != bob {
+		t.Fatalf("a closed subsession protected from Bob, after inherit, before any read: %+v", a)
+	}
+	if err := e.db.SetRunProtected(ctx, child, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.UpdateRunStatus(ctx, child, domain.RunRunning, "", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	e.ended(t, child, bob, "the subsession unprotected and reopened")
+}
+
 // unreadableRun is a store that cannot read one session.
 type unreadableRun struct {
 	store.Store

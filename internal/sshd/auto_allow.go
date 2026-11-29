@@ -366,7 +366,17 @@ func (s *Server) runAutoAllowSet(ctx context.Context, member domain.MemberID, ra
 				}
 				return cerr
 			}
-			return s.noteAutoAllow(ctx, r, member, "removed this session's own Always allow choice (from the "+clientWord(client)+")")
+			// The choice it now follows is judged at once, whatever the
+			// session's status, before a right given back could arm it.
+			noteErr := s.noteAutoAllow(ctx, r, member, "removed this session's own Always allow choice (from the "+clientWord(client)+")")
+			below, berr := s.cfg.Store.RunsBelow(ctx, run)
+			if berr == nil {
+				berr = scheduler.EndLostAutoAllowOn(ctx, s.cfg.Store, s.cfg.Bus, append([]domain.RunID{run}, below...))
+			}
+			if err := errors.Join(noteErr, berr); err != nil {
+				return fmt.Errorf("removed session %s's own Always allow choice, but %w", run, err)
+			}
+			return nil
 		})
 	default:
 		return nil, invalidParams(fmt.Sprintf("state must be %q, %q or %q", protocol.AutoAllowOn, protocol.AutoAllowOff, protocol.AutoAllowInherit))

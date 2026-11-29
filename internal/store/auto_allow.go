@@ -101,12 +101,18 @@ const autoAllowOffDetached = `INSERT INTO run_auto_allow (run_id, state, set_by,
 	ON CONFLICT (run_id) DO UPDATE SET state = 'off', set_by = '', set_at = excluded.set_at, source = 'handoff', client = ''
 	WHERE run_auto_allow.source <> 'steer-lost'`
 
+// EndsAutoAllow reports whether writing status removes the session's own
+// on choice, after which a choice it hid decides for it.
+func EndsAutoAllow(status domain.RunStatus) bool {
+	return status == domain.RunCompleted || status == domain.RunMerged || status == domain.RunAbandoned
+}
+
 // endAutoAllow runs with every write of a session's status: a person's
 // choice to stop asking lasts until the session ends, and one to keep
 // asking stays for a reopen. A failed or interrupted session is one a
 // restart can leave and reopen.
 func endAutoAllow(ctx context.Context, tx *sql.Tx, run domain.RunID, status domain.RunStatus) error {
-	if status != domain.RunCompleted && status != domain.RunMerged && status != domain.RunAbandoned {
+	if !EndsAutoAllow(status) {
 		return nil
 	}
 	_, err := tx.ExecContext(ctx, `DELETE FROM run_auto_allow WHERE run_id = ? AND state = 'on'`, run)

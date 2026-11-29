@@ -545,6 +545,72 @@ func TestARequestThatEndsAChoiceWaitsForAPerson(t *testing.T) {
 	}
 }
 
+// close completes run through the scheduler's status write.
+func (e *lostEnv) close(t *testing.T, run *domain.Run) {
+	t.Helper()
+	e.sched.mu.Lock()
+	err := e.sched.transitionLocked(t.Context(), run.ID, run.WorkspaceID, domain.RunRunning, domain.RunCompleted, "done", "")
+	e.sched.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Closing a session removes its own on choice, and a choice it hid decides
+// for it from then on: that choice is judged when the session closes, so a
+// right its chooser lost while it was hidden and got back later does not
+// arm it when the session is reopened. Ada's choice on her subsession hid
+// Bob's on its parent while she protected it from him; her own setting was
+// hidden by Bob's choice on her session while she was a viewer.
+func TestClosingASessionJudgesTheChoiceItsOwnHid(t *testing.T) {
+	e := newLostEnv(t)
+	ctx := t.Context()
+	ada, bob := e.member.ID, e.bob.ID
+	reopen := func(run *domain.Run) {
+		t.Helper()
+		if _, err := e.db.UpdateRunStatus(ctx, run.ID, domain.RunRunning, "", "", nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	parent := e.run(t, "")
+	child := e.run(t, parent.ID)
+	e.choose(t, parent.ID, bob)
+	e.choose(t, child.ID, ada)
+	if err := e.db.SetRunProtected(ctx, child.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if !e.answered(child.ID) {
+		t.Fatal("Ada's own choice on her protected subsession does not answer")
+	}
+	e.close(t, child)
+	if err := e.db.SetRunProtected(ctx, child.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	reopen(child)
+	if e.answered(child.ID) || !e.ended(t, child.ID, bob) {
+		t.Fatal("the reopened subsession answers on Bob's choice, hidden while it was protected from him")
+	}
+
+	if err := e.db.SetMemberAutoAllow(ctx, store.AutoAllowRow{SetBy: ada, On: true, SetAt: time.Now(),
+		Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientDashboard}); err != nil {
+		t.Fatal(err)
+	}
+	own := e.run(t, "")
+	e.choose(t, own.ID, bob)
+	if _, err := e.db.SetMemberRole(ctx, ada, domain.RoleViewer, e.root.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.close(t, own)
+	if _, err := e.db.SetMemberRole(ctx, ada, domain.RoleCollaborator, e.root.ID); err != nil {
+		t.Fatal(err)
+	}
+	reopen(own)
+	if e.answered(own.ID) || !e.ended(t, own.ID, ada) {
+		t.Fatal("the reopened session answers on Ada's setting, hidden while she was a viewer")
+	}
+}
+
 // unreadableRun is a store that cannot read one session.
 type unreadableRun struct {
 	store.Store
