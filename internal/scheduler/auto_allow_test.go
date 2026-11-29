@@ -467,17 +467,17 @@ func TestTheEndOfAChoiceIsNotedOnceAfterAFailedPublish(t *testing.T) {
 	t.Cleanup(func() { _ = bus.Close() })
 	run := e.run(t, "").ID
 	e.choose(t, run, e.bob.ID)
-	if _, err := e.db.SetMemberRole(ctx, e.bob.ID, domain.RoleViewer, e.root.ID); err != nil {
+	if _, err = e.db.SetMemberRole(ctx, e.bob.ID, domain.RoleViewer, e.root.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := AutoAllowNow(ctx, e.db, &failOnce{Bus: bus}, run); err == nil {
+	if _, err = AutoAllowNow(ctx, e.db, &failOnce{Bus: bus}, run); err == nil {
 		t.Fatal("a failed note was not reported")
 	}
 	if !e.ended(t, run, e.bob.ID) {
 		t.Fatal("the choice did not end")
 	}
 	for range 2 {
-		if _, err := AutoAllowNow(ctx, e.db, bus, run); err != nil {
+		if _, err = AutoAllowNow(ctx, e.db, bus, run); err != nil {
 			t.Fatal(err)
 		}
 	}

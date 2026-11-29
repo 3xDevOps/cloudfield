@@ -24,54 +24,54 @@ func TestStartEndsAChoiceWhoseChooserMayNoLongerSteer(t *testing.T) {
 	ada := &domain.Member{DisplayName: "Ada", TailnetLogin: "ada@example.test", Role: domain.RoleSuperAdmin}
 	bob := &domain.Member{DisplayName: "Bob", TailnetLogin: "bob@example.test", Role: domain.RoleCollaborator}
 	for _, m := range []*domain.Member{ada, bob} {
-		if err := s.db.CreateMember(ctx, m); err != nil {
+		if err = s.db.CreateMember(ctx, m); err != nil {
 			t.Fatal(err)
 		}
 	}
 	ws := &domain.Workspace{Name: "w", BaseBranch: "main", OwnerID: ada.ID}
-	if err := s.db.CreateWorkspace(ctx, ws); err != nil {
+	if err = s.db.CreateWorkspace(ctx, ws); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.db.GrantWorkspace(ctx, ws.ID, bob.ID, ada.ID); err != nil {
+	if err = s.db.GrantWorkspace(ctx, ws.ID, bob.ID, ada.ID); err != nil {
 		t.Fatal(err)
 	}
 	var runs []*domain.Run
 	for range 2 {
 		run := &domain.Run{WorkspaceID: ws.ID, MemberID: ada.ID, Task: "t", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
-		if err := s.db.CreateRun(ctx, run); err != nil {
+		if err = s.db.CreateRun(ctx, run); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.db.SetRunAutoAllow(ctx, store.AutoAllowRow{RunID: run.ID, On: true, SetBy: bob.ID, SetAt: time.Now(),
+		if err = s.db.SetRunAutoAllow(ctx, store.AutoAllowRow{RunID: run.ID, On: true, SetBy: bob.ID, SetAt: time.Now(),
 			Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.db.UpdateRunStatus(ctx, run.ID, domain.RunInterrupted, "server stopped", "", nil, nil); err != nil {
+		if _, err = s.db.UpdateRunStatus(ctx, run.ID, domain.RunInterrupted, "server stopped", "", nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		runs = append(runs, run)
 	}
 	bad, run := runs[0], runs[1]
-	if err := s.Close(); err != nil {
+	if err = s.Close(); err != nil {
 		t.Fatal(err)
 	}
 	db, err := store.Open(StorePath(root))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.SetMemberRole(ctx, bob.ID, domain.RoleViewer, ""); err != nil {
+	if _, err = db.SetMemberRole(ctx, bob.ID, domain.RoleViewer, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Close(); err != nil {
+	if err = db.Close(); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := sql.Open("sqlite", "file:"+StorePath(root))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := raw.Exec(`UPDATE runs SET fallback_order = 'not json' WHERE id = ?`, bad.ID); err != nil {
+	if _, err = raw.Exec(`UPDATE runs SET fallback_order = 'not json' WHERE id = ?`, bad.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := raw.Close(); err != nil {
+	if err = raw.Close(); err != nil {
 		t.Fatal(err)
 	}
 
