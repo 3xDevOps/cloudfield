@@ -736,15 +736,18 @@ checks the feature before it sends either.
   otherwise), and `permission_prompts` is `-32602` on a Background launch,
   which never asks a person.
 - A session's own tools cannot reach any of these methods, and `child.start`
-  refuses `permission_prompts`: a subsession follows its parent.
+  refuses `permission_prompts`: an Enhanced subsession follows its parent. A
+  Background subsession, like every Background session, never asks a person
+  whatever its parent's choice
+  ([Modes](harnesses.md#modes-and-what-the-session-container-does)).
 
 Which choice covers a session is resolved when a request arrives: the
 nearest choice from the session up its attached parents, else the setting of
 the member who launched and owns it. `run.auto_allow.set` on a session
 removes the choices of the sessions under it. A handoff sets the session to
 `off`, and the subsessions it leaves with the old owner too. Closing a
-session removes an `on` choice, so a reopened one asks unless its owner's
-setting covers it; an `off` stays. The request is answered only while the member who made the choice may
+session removes an `on` choice, so a reopened one asks unless a parent's
+choice or its owner's setting covers it; an `off` stays. The request is answered only while the member who made the choice may
 still steer the session and nobody else holds its control; otherwise it waits
 as before, and so does one decided while its choice or that right changed.
 After a server restart reattaches a session, its agent sends again what it
