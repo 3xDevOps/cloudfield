@@ -76,8 +76,8 @@ func (s *Scheduler) autoAnswer(run domain.RunID, req acphost.Request, cancelled 
 // autoAllowedFor is autoAllowed while controller, if any, holds the run's
 // control.
 func (s *Scheduler) autoAllowedFor(ctx context.Context, run domain.RunID, controller domain.MemberID) (store.AutoAllow, error) {
-	choice, err := AutoAllowNow(ctx, s.cfg.Store, s.cfg.Bus, run)
-	if err != nil || !choice.On {
+	choice, changed, err := judgeAutoAllow(ctx, s.cfg.Store, s.cfg.Bus, run)
+	if err != nil || changed || !choice.On {
 		return store.AutoAllow{}, err
 	}
 	// The choice and the right to steer were read apart. Unless the very
@@ -103,30 +103,44 @@ func (s *Scheduler) autoAllowedFor(ctx context.Context, run domain.RunID, contro
 // aether-server member role, the server's next look publishes it.
 func AutoAllowNow(ctx context.Context, st store.Store, bus events.Bus, run domain.RunID) (store.AutoAllow, error) {
 	for {
-		choice, err := st.RunAutoAllow(ctx, run)
-		if err != nil {
-			return store.AutoAllow{}, err
-		}
-		if !choice.On {
-			if choice.From == domain.AutoAllowSession && choice.Source == domain.AutoAllowSourceSteerLost && bus != nil {
-				if err = noteLost(ctx, st, bus, run, choice.AutoAllowRow); err != nil {
-					return store.AutoAllow{}, err
-				}
-			}
-			return choice, nil
-		}
-		err = ChooserMaySteer(ctx, st, choice.SetBy, run)
-		if err == nil {
-			return choice, nil
-		}
-		if !errors.Is(err, store.ErrNotFound) && !errors.Is(err, permissions.ErrDenied) && !errors.Is(err, permissions.ErrNoAccess) {
-			return store.AutoAllow{}, err
-		}
-		// Read again: the off just written, or a choice someone made since.
-		if err = st.EndRunAutoAllow(ctx, run, choice, time.Now()); err != nil && !errors.Is(err, store.ErrConflict) {
-			return store.AutoAllow{}, err
+		choice, changed, err := judgeAutoAllow(ctx, st, bus, run)
+		if !changed {
+			return choice, err
 		}
 	}
+}
+
+// judgeAutoAllow is AutoAllowNow read once. changed, with no choice, is a
+// choice that changed while its end was being written: a request waits for
+// a person, and a read judges again.
+func judgeAutoAllow(ctx context.Context, st store.Store, bus events.Bus, run domain.RunID) (store.AutoAllow, bool, error) {
+	choice, err := st.RunAutoAllow(ctx, run)
+	if err != nil {
+		return store.AutoAllow{}, false, err
+	}
+	if choice.On {
+		err = ChooserMaySteer(ctx, st, choice.SetBy, run)
+		if err == nil {
+			return choice, false, nil
+		}
+		if !errors.Is(err, store.ErrNotFound) && !errors.Is(err, permissions.ErrDenied) && !errors.Is(err, permissions.ErrNoAccess) {
+			return store.AutoAllow{}, false, err
+		}
+		at := time.Now()
+		if err = st.EndRunAutoAllow(ctx, run, choice, at); errors.Is(err, store.ErrConflict) {
+			return store.AutoAllow{}, true, nil
+		} else if err != nil {
+			return store.AutoAllow{}, false, err
+		}
+		choice = store.AutoAllow{From: domain.AutoAllowSession, AutoAllowRow: store.AutoAllowRow{
+			RunID: run, SetBy: choice.SetBy, SetAt: time.Unix(0, at.UnixNano()).UTC(), Source: domain.AutoAllowSourceSteerLost}}
+	}
+	if choice.From == domain.AutoAllowSession && choice.Source == domain.AutoAllowSourceSteerLost && bus != nil {
+		if err = noteLost(ctx, st, bus, run, choice.AutoAllowRow); err != nil {
+			return store.AutoAllow{}, false, err
+		}
+	}
+	return choice, false, nil
 }
 
 // noteLost publishes the timeline note of row, run's off that ended the
