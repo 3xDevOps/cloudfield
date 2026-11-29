@@ -16,8 +16,9 @@ import (
 // An Enhanced Claude Code session ends its turn with a shell command running
 // in the background until a file exists. Only the turn of a plain message
 // sent then creates the file, so the agent must take that message while the
-// command runs. Claude Code then reports back on the ended command in a turn
-// of its own, and a second message reaches the agent after it.
+// command runs. A second message reaches the agent after the command ended,
+// whether Claude Code reported back on it inside the first message's turn
+// or in a turn of its own.
 func TestIntegrationClaudeQueuedMessage(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
@@ -44,11 +45,9 @@ func TestIntegrationClaudeQueuedMessage(t *testing.T) {
 		t.Logf("%s: receipt %q outcome %q", turn, posted.Receipt, posted.Outcome)
 		a.waitFor(ctx, t, "the report the agent makes in "+turn, func() bool { return len(a.receipts(t, turn)) > 0 })
 	}
-	reported := a.taskTurns(t)
 	send(a.marker+"/while-running", step{command: "touch " + latch})
-	a.waitFor(ctx, t, "Claude Code's own turn reporting back on the released command", func() bool { return a.taskTurns(t) > reported })
-	// Reported only when the command ran to its end after the release.
-	send(a.marker+"/after-it-ended", step{command: "test -e " + latch + "-done && " + reportCommand("answered", finished)})
+	// Reported once the command has run to its end after the release.
+	send(a.marker+"/after-it-ended", step{command: "until [ -e " + latch + "-done ]; do sleep 1; done; " + reportCommand("answered", finished)})
 	if len(a.receipts(t, finished)) == 0 {
 		t.Errorf("the command did not run to its end after the message's turn released it")
 	}
@@ -58,13 +57,6 @@ func TestIntegrationClaudeQueuedMessage(t *testing.T) {
 func (a *realAgentRun) turnEnds(t *testing.T) int {
 	t.Helper()
 	return a.ended(t, func(it acphost.Item) bool { return !it.Autonomous })
-}
-
-// taskTurns counts the ended turns Claude Code ran on its own to report
-// back on a background task.
-func (a *realAgentRun) taskTurns(t *testing.T) int {
-	t.Helper()
-	return a.ended(t, func(it acphost.Item) bool { return it.Autonomous && it.Origin == "task-notification" })
 }
 
 func (a *realAgentRun) ended(t *testing.T, match func(acphost.Item) bool) int {

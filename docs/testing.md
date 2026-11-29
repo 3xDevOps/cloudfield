@@ -402,8 +402,8 @@ memory is back the server wakes it once without being asked.
 `TestIntegrationClaudeQueuedMessage` ends a turn with a shell command
 running in the background until a file exists. Only the turn of a plain
 message sent then creates the file, so the agent must take that message
-while the command runs; a second message must reach it after Claude Code's
-own turn reporting back on the command.
+while the command runs; a second message must reach it after the command
+ended.
 
 Sessions reach the mock the way they reach a [model
 gateway](harnesses.md#per-agent-setup): `ANTHROPIC_BASE_URL` for Claude Code,
