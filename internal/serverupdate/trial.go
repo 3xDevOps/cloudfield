@@ -420,7 +420,7 @@ func (t *Trial) Commit(ctx context.Context, st store.Store, bus events.Bus) erro
 	attempt := store.ServerUpdateAttempt{Version: rec.ToVersion, Outcome: outcome, Detail: rec.Error, Rule: rec.Rule, At: rec.At}
 	var err error
 	for i := range storeAttempts {
-		if err = st.SetLastServerUpdate(ctx, attempt); err == nil {
+		if err = st.RecordServerUpdateOutcome(ctx, attempt); err == nil {
 			break
 		}
 		if i < storeAttempts-1 {

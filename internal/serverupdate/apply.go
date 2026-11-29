@@ -21,9 +21,13 @@ import (
 const maxRetries = 3
 
 // startingPause is how long an update under the available rule waits
-// before its next attempt after a starting session undid one, so a server
-// that launches all the time does not download the release every poll.
-const startingPause = 5 * time.Minute
+// before its next attempt after a starting session undid one, doubling
+// with each in a row up to startingPauseMax, so a server that launches all
+// the time does not download the release every poll.
+const (
+	startingPause    = 5 * time.Minute
+	startingPauseMax = time.Hour
+)
 
 // Tick is the idle poll: the scheduler calls it once per poll interval. A
 // pending update applies the first time the server is idle, and applying
@@ -185,6 +189,20 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 	if _, err := s.cfg.Host.LinkUnit(); err != nil {
 		slog.Warn("serverupdate: link the unit's second name", "error", err)
 	}
+	held := ""
+	if scheduled && s.cfg.Hold != nil {
+		held = s.cfg.Hold()
+	}
+	if held != "" {
+		if err := unswap(s.cfg.StateDir, rec); err != nil {
+			return nil, s.undoFailed(ctx, pending, fmt.Errorf("%s, and undoing the swap failed: %w", held, err))
+		}
+		s.release()
+		if s.stillPending(ctx, pending) {
+			s.publish(ctx, pending.RequestedBy, events.ServerUpdateScheduled, pending.Version, held)
+		}
+		return nil, fmt.Errorf("%w: %s", ErrHeld, held)
+	}
 	if scheduled && holds(s.busyNow(ctx), rule) {
 		if err := unswap(s.cfg.StateDir, rec); err != nil {
 			return nil, s.undoFailed(ctx, pending, fmt.Errorf("a session started during the download, and undoing the swap failed: %w", err))
@@ -192,10 +210,12 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 		s.release()
 		became := errBecameBusy
 		if rule == store.AutoUpdateAvailable {
-			became = errStarting
 			s.mu.Lock()
-			s.startingUntil = s.cfg.Now().Add(startingPause)
+			pause := min(startingPause<<s.startingUndone, startingPauseMax)
+			s.startingUndone++
+			s.startingUntil = s.cfg.Now().Add(pause)
 			s.mu.Unlock()
+			became = fmt.Errorf("%w in %s", errStarting, pause)
 		}
 		// The feed said applying; this takes it back.
 		if s.stillPending(ctx, pending) {
@@ -203,11 +223,16 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 		}
 		return nil, became
 	}
-	if !s.takePending(ctx, pending, scheduled, rule) {
+	if !s.takePending(ctx, pending, scheduled, rule, m) {
 		if err := unswap(s.cfg.StateDir, rec); err != nil {
 			return nil, s.undoFailed(ctx, pending, fmt.Errorf("the update was cancelled or replaced during the download, and undoing the swap failed: %w", err))
 		}
 		s.release()
+		// The row is still there when only the setting or the channel
+		// changed: the feed said applying, and the next poll judges it.
+		if s.stillPending(ctx, pending) {
+			s.publish(ctx, pending.RequestedBy, events.ServerUpdateScheduled, pending.Version, "the automatic-updates setting or the release channel changed during the download")
+		}
 		return nil, errNoLongerPending
 	}
 	// Until here the record says swapping, so a crash before the update
@@ -232,7 +257,7 @@ var errBecameBusy = errors.New("a session started while the release downloaded; 
 
 // errStarting is an update under AutoUpdateAvailable undone because a
 // session was starting once the release had downloaded.
-var errStarting = errors.New("a session was starting when the release had downloaded; the update is tried again in 5 minutes")
+var errStarting = errors.New("a session was starting when the release had downloaded; the update is tried again")
 
 // retryable marks a failure of the network or the release host, which a
 // scheduled update retries at a later idle poll.
@@ -257,7 +282,7 @@ func (s *Service) failOrRetry(ctx context.Context, pending store.PendingServerUp
 			return err
 		}
 	}
-	if scheduled && !errors.Is(err, errNotTaken) {
+	if scheduled && !errors.Is(err, errNotTaken) && s.stillPending(ctx, pending) {
 		if derr := s.decline(ctx, s.resolve(ctx, pending.Version)); derr != nil {
 			slog.Error("serverupdate: a failed scheduled update stays eligible", "version", pending.Version, "error", derr)
 		}

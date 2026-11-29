@@ -160,8 +160,10 @@ type Service struct {
 	retries  int
 	retrying store.PendingServerUpdate
 	// startingUntil holds back the next attempt under the available rule
-	// after one that a starting session undid.
-	startingUntil time.Time
+	// after one that a starting session undid, and startingUndone counts
+	// those since this process started.
+	startingUntil  time.Time
+	startingUndone int
 
 	// run is held by the one check that may write check; a channel
 	// server.update waits on it with its own context.
@@ -352,6 +354,15 @@ func (s *Service) Status(ctx context.Context, p protocol.ServerUpdateStatusParam
 			out.Waiting = &protocol.ServerUpdateWaiting{
 				Runs: busy.Runs, Paused: busy.Paused, Shells: busy.Shells, Starting: busy.Starting,
 			}
+		}
+		s.mu.Lock()
+		retry := s.startingUntil
+		s.mu.Unlock()
+		if rule == store.AutoUpdateAvailable && s.cfg.Now().Before(retry) {
+			if out.Waiting == nil {
+				out.Waiting = &protocol.ServerUpdateWaiting{}
+			}
+			out.Waiting.RetryAt = retry.UTC().Format(time.RFC3339)
 		}
 	}
 	out.AutoUpdate = state.AutoUpdate

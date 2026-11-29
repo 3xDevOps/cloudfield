@@ -1106,9 +1106,9 @@ type ServerBusy struct {
 	Unknown bool
 	Runs    int
 	Paused  int
-	// Starting is the launches that have not finished, from admission,
-	// before a session exists, until its agent has started: a restart
-	// fails each, where a started session carries on.
+	// Starting is the launches, wakes and reopens that have not finished,
+	// from admission, before a session exists, until its agent has
+	// started: a restart cuts each, where a started session carries on.
 	Starting int
 	// Shells is live interactive terminal attaches; a restart would drop each.
 	Shells int

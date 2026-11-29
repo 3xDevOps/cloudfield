@@ -172,8 +172,8 @@ func TestBusyCountsAnAdmittedLaunchWithNoSessionYet(t *testing.T) {
 	e.sched.capacityGate <- struct{}{}
 	e.sched.memoryClaims = append(e.sched.memoryClaims, launch, wake)
 	<-e.sched.capacityGate
-	if got := e.sched.Busy(t.Context()); got.Runs != 0 || got.Starting != 1 {
-		t.Fatalf("busy with an admitted launch = %+v, want no run and 1 starting", got)
+	if got := e.sched.Busy(t.Context()); got.Runs != 0 || got.Starting != 2 {
+		t.Fatalf("busy with an admitted launch and wake = %+v, want no run and 2 starting", got)
 	}
 	e.sched.capacityGate <- struct{}{}
 	e.sched.memoryClaims = nil

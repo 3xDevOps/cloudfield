@@ -171,7 +171,21 @@ func TestAvailableRulePausesAfterAStartingSessionUndidAnAttempt(t *testing.T) {
 	if got := e.read(t, e.self); got != "the old binary" || calls != 2 {
 		t.Fatalf("binary %q after %d busy reads, want no attempt during the pause", got, calls)
 	}
+	if st := e.status(t); st.Waiting == nil || st.Waiting.RetryAt != e.now.Add(startingPause).UTC().Format(time.RFC3339) {
+		t.Fatalf("waiting = %+v, want the next attempt 5 minutes out", st.Waiting)
+	}
+	// A second undone attempt doubles the pause.
 	e.now = e.now.Add(startingPause + time.Second)
+	calls = 0
+	e.svc.Tick(t.Context())
+	for range 3 {
+		e.phase(t)
+	}
+	if st := e.status(t); st.Waiting == nil || st.Waiting.RetryAt != e.now.Add(2*startingPause).UTC().Format(time.RFC3339) {
+		t.Fatalf("waiting = %+v, want the next attempt 10 minutes out", st.Waiting)
+	}
+	e.now = e.now.Add(2*startingPause + time.Second)
+	calls = 3
 	e.svc.Tick(t.Context())
 	if got := e.read(t, e.self); got != newServerBinary {
 		t.Fatal("the update did not apply after the pause")
@@ -187,5 +201,64 @@ func TestIdleRuleWaitsForAnAdmittedLaunch(t *testing.T) {
 	e.svc.Tick(t.Context())
 	if got := e.read(t, e.self); got != "the old binary" {
 		t.Fatal("the idle update restarted under an admitted launch")
+	}
+}
+
+// The start that records an update's outcome leaves alone an update for
+// another release that a member scheduled meanwhile, or that a host upgrade
+// found pending; one for the release just applied is cleared.
+func TestRecordingAnOutcomeKeepsAnUnrelatedPendingUpdate(t *testing.T) {
+	e := autoEnv(t, selfupdate.ChannelNightly)
+	commit := func() {
+		t.Helper()
+		trial := &Trial{dir: e.state, rec: &swapRecord{
+			Phase: recordVerifying, FromVersion: "v0.9.0-nightly.12", ToVersion: "v0.9.0-nightly.13", ToBuild: 413,
+			RequestedBy: "mem_a", At: e.now,
+		}}
+		if err := saveRecord(e.state, trial.rec); err != nil {
+			t.Fatal(err)
+		}
+		if err := trial.Commit(t.Context(), e.db, e.bus); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := store.PendingServerUpdate{Version: "v0.9.0-nightly.14", RequestedBy: "mem_b", RequestedAt: e.now}
+	if err := e.db.SetPendingServerUpdate(t.Context(), &other); err != nil {
+		t.Fatal(err)
+	}
+	commit()
+	e.wantPending(t, "v0.9.0-nightly.14", "mem_b")
+
+	same := store.PendingServerUpdate{Version: "v0.9.0-nightly.13", RequestedBy: "mem_b", RequestedAt: e.now}
+	if err := e.db.SetPendingServerUpdate(t.Context(), &same); err != nil {
+		t.Fatal(err)
+	}
+	commit()
+	e.wantPending(t, "", "")
+}
+
+// A channel change that could not check the pending update keeps it. If it
+// lands during the download, the release the new channel does not take is
+// not installed.
+func TestChannelChangedDuringTheDownloadIsNotInstalled(t *testing.T) {
+	e := autoEnv(t, selfupdate.ChannelNightly)
+	e.svc.checkAndSchedule(t.Context())
+	e.phase(t)
+	calls := 0
+	e.svc.cfg.Busy = func(context.Context) domain.ServerBusy {
+		calls++
+		if calls == 2 {
+			if err := e.db.SetReleaseChannel(t.Context(), selfupdate.ChannelStable); err != nil {
+				t.Error(err)
+			}
+		}
+		return domain.ServerBusy{}
+	}
+	e.svc.Tick(t.Context())
+	if calls < 2 {
+		t.Fatalf("busy was read %d times, want the re-check after the download", calls)
+	}
+	if got := e.read(t, e.self); got != "the old binary" {
+		t.Fatal("a nightly release was installed on a server set to stable during the download")
 	}
 }

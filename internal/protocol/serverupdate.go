@@ -154,12 +154,14 @@ type PendingServerUpdate struct {
 // Paused runs are listed but do not hold anything back: a frozen container
 // survives a restart like a live one, and nothing is working inside it.
 // Starting is how many of Runs have not finished launching, which is all
-// an update under the "available" rule waits for.
+// an update under the "available" rule waits for. RetryAt is when that
+// rule tries again after a session that was starting undid an attempt.
 type ServerUpdateWaiting struct {
-	Runs     int `json:"runs"`
-	Paused   int `json:"paused"`
-	Shells   int `json:"shells"`
-	Starting int `json:"starting,omitempty"`
+	Runs     int    `json:"runs"`
+	Paused   int    `json:"paused"`
+	Shells   int    `json:"shells"`
+	Starting int    `json:"starting,omitempty"`
+	RetryAt  string `json:"retry_at,omitempty"`
 }
 
 // ServerUpdateAttempt is the outcome of the last update the server tried.

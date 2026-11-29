@@ -394,7 +394,7 @@ type refusingStore struct {
 	calls int
 }
 
-func (r *refusingStore) SetLastServerUpdate(context.Context, store.ServerUpdateAttempt) error {
+func (r *refusingStore) RecordServerUpdateOutcome(context.Context, store.ServerUpdateAttempt) error {
 	r.calls++
 	return errors.New("database is locked")
 }
@@ -572,9 +572,9 @@ type stagingStore struct {
 	stage func()
 }
 
-func (s stagingStore) SetLastServerUpdate(ctx context.Context, a store.ServerUpdateAttempt) error {
+func (s stagingStore) RecordServerUpdateOutcome(ctx context.Context, a store.ServerUpdateAttempt) error {
 	s.stage()
-	return s.Store.SetLastServerUpdate(ctx, a)
+	return s.Store.RecordServerUpdateOutcome(ctx, a)
 }
 
 func TestCommitKeepsTheRecordOfAnUpdateStagedMeanwhile(t *testing.T) {

@@ -1049,6 +1049,10 @@ v0.10.0-nightly.12 is out and automatic updates are off. a super admin applies i
   cloudfield server update --version v0.10.0-nightly.12 --when idle
 ```
 
+A server that cannot replace its own binaries, such as the unprivileged
+install, records no prompt: `--status` and the dashboard still show the
+release, with the commands to run on the host.
+
 A release prompts once. The prompt stays until that release is applied,
 a newer one replaces it, an update to it fails, or it is declined (below):
 by a rollback, or by cancelling an update scheduled for it. A prompt has
@@ -1066,15 +1070,19 @@ time the new server takes to reconnect its sessions. During it:
   its open permission requests dropped, and the session shows **Agent
   restarted**
   ([enhanced-sessions.md](enhanced-sessions.md#restarts-and-failures)); a
-  Background one can get its task sent again to a new session.
+  Background one can get its task sent again to a new session. A message
+  sent in the instant of the stop can end **Turn interrupted**: send it
+  again.
 - An attached terminal's stream ends. The dashboard's terminals reconnect;
   `cloudfield attach` exits. The agent in it keeps running.
 - An SSH connection into a session is cut with `client_loop: send
   disconnect: Broken pipe`, and what ran in it is gone. `cloudfield sync`
   stops with `aether: event stream lost; stopping sync`.
 - The server waits for launches it has admitted, since a restart fails
-  them, and looks again once the release has downloaded. When one is
-  starting then, the update is put back and tried again 5 minutes later.
+  them, as it does for a wake or a reopen under way, and looks again once
+  the release has downloaded. When one is starting then, the update is put
+  back and tried again 5 minutes later, doubling up to an hour while that
+  keeps happening.
   Launches are not held while the server stops: one admitted after that
   last look, while the server records the update and tells every
   workspace's timeline, is still caught. Its caller reads a closed
@@ -1088,8 +1096,9 @@ time the new server takes to reconnect its sessions. During it:
   reported to the new server while it tried to start, at most 5 minutes,
   is lost.
 
-On the nightly channel a release is cut at most every 4 hours, so this
-setting can restart the server 6 times a day.
+On the nightly channel a scheduled release is cut at most every 4 hours,
+so this setting can restart the server 6 times a day, and once more for
+each nightly an admin cuts by hand.
 
 `server.update_status` marks a pending update the server scheduled
 `by_server` with the `rule` it applies under, `idle` or `available`; `last`
@@ -1125,7 +1134,9 @@ when the check ran and why it failed, and the phase of the current update.
 A server-scheduled update shows as `pending update: <tag>, requested by
 server at <time> (automatic updates: idle)`, and `waiting: 1 session is
 still working`, or `waiting: 1 session is still starting` under
-`available`, says what holds it. `last attempt:` gives the outcome and error of the previous update. The
+`available`, says what holds it; after a starting session undid an attempt
+it reads `waiting: a session was starting when the release had downloaded;
+the next attempt is at <time>`. `last attempt:` gives the outcome and error of the previous update. The
 channel, `channel_wait`, `declined`, `decline_note` and `schedule_error` are
 in `server.update_status` ([local-gateway.md](local-gateway.md)), which the
 dashboard's Settings reads; `--status` does not print them.

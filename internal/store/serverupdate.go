@@ -32,6 +32,11 @@ type ServerUpdateStore interface {
 	// pending row in the same write, so a finished attempt can never be
 	// retried by the next idle tick.
 	SetLastServerUpdate(ctx context.Context, last ServerUpdateAttempt) error
+	// RecordServerUpdateOutcome records the outcome of an attempt the next
+	// start of the server found, clearing the pending row only when it is
+	// for that same release: an update scheduled since, or kept across a
+	// host upgrade, stays.
+	RecordServerUpdateOutcome(ctx context.Context, last ServerUpdateAttempt) error
 	// SchemaVersion is the highest migration applied to this database.
 	SchemaVersion(ctx context.Context) (int, error)
 	// RaiseDeclinedServerUpdate records declined as the build the server
@@ -327,6 +332,33 @@ func (d *DB) SetLastServerUpdate(ctx context.Context, last ServerUpdateAttempt) 
 		   pending_version = '',
 		   pending_requested_by = '',
 		   pending_requested_at = 0`,
+		last.Version, last.Outcome, last.Detail, stamp, last.Rule)
+	if err != nil {
+		return fmt.Errorf("store: write server update attempt: %w", err)
+	}
+	return nil
+}
+
+func (d *DB) RecordServerUpdateOutcome(ctx context.Context, last ServerUpdateAttempt) error {
+	if last.Outcome == "" {
+		return errors.New("store: server update attempt requires an outcome")
+	}
+	stamp, err := encodeTime(last.At)
+	if err != nil {
+		return fmt.Errorf("store: server update attempt: %w", err)
+	}
+	_, err = d.db.ExecContext(ctx,
+		`INSERT INTO server_update_state (id, last_version, last_outcome, last_detail, last_at, last_rule)
+		 VALUES (1, ?, ?, ?, ?, ?)
+		 ON CONFLICT (id) DO UPDATE SET
+		   last_version = excluded.last_version,
+		   last_outcome = excluded.last_outcome,
+		   last_detail = excluded.last_detail,
+		   last_at = excluded.last_at,
+		   last_rule = excluded.last_rule,
+		   pending_requested_by = CASE WHEN pending_version = excluded.last_version THEN '' ELSE pending_requested_by END,
+		   pending_requested_at = CASE WHEN pending_version = excluded.last_version THEN 0 ELSE pending_requested_at END,
+		   pending_version = CASE WHEN pending_version = excluded.last_version THEN '' ELSE pending_version END`,
 		last.Version, last.Outcome, last.Detail, stamp, last.Rule)
 	if err != nil {
 		return fmt.Errorf("store: write server update attempt: %w", err)

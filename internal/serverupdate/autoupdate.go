@@ -311,10 +311,14 @@ func (s *Service) stillPending(ctx context.Context, pending store.PendingServerU
 // One the server scheduled itself is applied only while the setting is
 // still rule, the one its busy checks ran under: a change during the
 // download leaves it pending for the next poll to judge.
-func (s *Service) takePending(ctx context.Context, pending store.PendingServerUpdate, scheduled bool, rule string) bool {
+//
+// The channel and the declined mark are read again too, for m, the release
+// that was downloaded: a channel change that could not check the pending
+// update keeps it, and it must not be installed after that.
+func (s *Service) takePending(ctx context.Context, pending store.PendingServerUpdate, scheduled bool, rule string, m selfupdate.Manifest) bool {
 	s.decideMu.Lock()
 	defer s.decideMu.Unlock()
-	if scheduled && !s.stillPendingLocked(ctx, pending) {
+	if scheduled && (!s.stillPendingLocked(ctx, pending) || s.stillTaken(ctx, pending, m) != nil) {
 		return false
 	}
 	if scheduled && pending.RequestedBy == ServerActor {

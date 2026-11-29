@@ -62,7 +62,8 @@ var autoUpdateMeaning = map[string]string{
 		"Agents keep working, except one the server cannot reattach to, such as one in a sandbox from before agent keepers: " +
 		"an Enhanced turn is interrupted and a Background task can be sent again to a new session; " +
 		"attached terminals and ssh connections into sessions are cut, a session launched in that moment can fail, " +
-		"and every older app and CLI must update before it connects again. On nightly that can be 6 times a day",
+		"and every older app and CLI must update before it connects again. A scheduled nightly is cut at most every 4 hours, " +
+		"so on nightly that is 6 times a day, more when an admin cuts builds by hand",
 }
 
 // parseServerUpdate parses the flags of "aether server update". --status
@@ -296,13 +297,19 @@ func waitingLine(w *protocol.ServerUpdateWaiting, rule string) string {
 	if w == nil {
 		return "nothing is holding it back; it applies on the next poll"
 	}
-	if rule == protocol.AutoUpdateAvailable && w.Starting > 0 {
-		return "waiting: " + plural(w.Starting, "session") + " still starting"
-	}
 	if rule == protocol.AutoUpdateAvailable {
+		switch {
+		case w.Starting > 0:
+			return "waiting: " + plural(w.Starting, "session") + " still starting"
+		case w.RetryAt != "":
+			return "waiting: a session was starting when the release had downloaded; the next attempt is at " + shortTime(w.RetryAt)
+		}
 		return "waiting: the server could not tell whether a session is starting"
 	}
-	parts := make([]string, 0, 3)
+	parts := make([]string, 0, 4)
+	if w.Starting > 0 {
+		parts = append(parts, plural(w.Starting, "session")+" still starting")
+	}
 	if w.Runs > 0 {
 		parts = append(parts, plural(w.Runs, "session")+" still working")
 	}

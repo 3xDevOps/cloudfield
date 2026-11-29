@@ -74,19 +74,21 @@ func (s *Scheduler) Busy(ctx context.Context) domain.ServerBusy {
 			}
 		}
 	}
+	// A session being reopened is starting too, until its agent answers.
+	for _, entry := range s.runs {
+		if entry.relaunching > 0 {
+			out.Starting++
+		}
+	}
 	s.mu.Unlock()
 	// A launch holds its admission from before its session exists until its
-	// agent has started, an Enhanced one past the status running.
+	// agent has started, an Enhanced one past the status running. A wake,
+	// a boot and a move to another account hold one the same way.
 	select {
 	case s.capacityGate <- struct{}{}:
-		launches := 0
-		for _, c := range s.memoryClaims {
-			if c.op == opLaunch || c.op == opLaunchRetry {
-				launches++
-			}
-		}
+		admitted := len(s.memoryClaims)
 		<-s.capacityGate
-		out.Starting = max(out.Starting, launches)
+		out.Starting = max(out.Starting, admitted)
 	case <-ctx.Done():
 		out.Unknown = true
 	case <-time.After(time.Second):
