@@ -602,7 +602,25 @@ send it again only on your word. The same text sent again without a key
 after a refusal is a new message, as before. A repeat within 60 seconds of
 one still `queued`, or `denied` or `cancelled`, returns that message and
 says to ask you before the text is sent again. A failure that leaves it unknown whether the
-write happened, such as a timeout, ends with the key to retry with. A
+write happened, such as a timeout, ends with the key to retry with.
+
+`aether_message_session` waits 10 seconds for the delivery. A delivery that
+takes longer, such as one that has to wake a sleeping session, goes on after
+the call: the tool answers `state: "accepted"`, `write: "pending"` and the
+`idempotency_key`, and `aether_get_session` with `run_id` and that key says
+what became of it. The delivery does not stop at the tool's deadline or when
+the client disconnects; its own context ends after 6 minutes, it is made once for a key,
+and a call with the same key while it runs joins it. It ends in a stored
+state the read returns: `sent`, `queued`, or `not_sent` with the reason; a
+delivery that failed before the write to the agent began is `not_sent`
+([local-gateway.md](local-gateway.md)), and `uncertain` remains only for a
+write that began and was not confirmed. While it runs and has stored
+nothing, the read answers `accepted`. If it ends with an error before the
+server stored the message, as when the session could not be woken, the read
+answers `none` with that error under `untrusted.failure` for 10 minutes; the
+server keeps this in memory, for at most 1024 deliveries, so after a restart
+it answers `none` alone. That call sent nothing, and the same call with the
+same key is safe. A
 teammate answer retried with its key after the question stopped
 waiting returns the saved answer; an `answer_id` that is not a teammate
 question on the session fails and writes nothing. A launch still starting after
@@ -852,13 +870,25 @@ controls in the dashboard, or to a session you control, reaches the agent at onc
 about 45 seconds for the member in control to approve it. `aether_decide_approval` allows
 or denies a permission request once; it never picks an "always" option, so it
 cannot change what the agent may do next time. Any other tool call is cut off
-after 40 seconds, inside ChatGPT's wait. A server runs at most 4 tool calls
+after 40 seconds, inside ChatGPT's wait, and answers within 2 seconds of that
+even when the server is still working on it (7 seconds for
+`aether_launch_session` and `aether_ask_assistant`, whose own early answers
+below come first): a read says
+`<tool> was not answered in time ...; it changed nothing, so call it again
+shortly`, a write with an `idempotency_key` says to repeat the call with that
+key, and any other write says to check whether it took effect before calling it
+again. For a connector, `aether_get_session` gives its
+pull request lookup, its subsessions and its `evidence` reads 8 seconds each
+and answers without the ones that take longer: `pr_error`,
+`children_error` or the evidence's own error then reads
+`<method> was not answered in 8s`. A server runs at most 4 tool calls
 longer than 5 seconds at once, across all its connectors, so calls that wait
 cannot hold all 8 requests the edge forwards to it
 ([edge.md](edge.md#limits)). Past that, the server ends an
 `aether_launch_session` or `aether_ask_assistant` call early before any other:
 the launch answers as one still starting, and the ask with its `turn_id` to
-poll. Any other call ended early fails with a message that starts `ended
+poll. An `aether_message_session` call ended early once its delivery has begun answers `accepted`. Any
+other call ended early fails with a message that starts `ended
 early: this server runs at most 4 connector calls longer than 5s at once`.
 
 The other writes repeat safely without a key. Each `aether_session_lifecycle` action

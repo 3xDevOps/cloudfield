@@ -79,7 +79,7 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 	s.mu.Lock()
 	if s.closingLocked() {
 		s.mu.Unlock()
-		return Receipt{}, ErrClosed
+		return Receipt{}, ErrPromptUnsent
 	}
 	tag := tagOf(ctx)
 	if !s.turnActive && !s.autonomous {
@@ -139,7 +139,7 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 	}
 	if s.closingLocked() {
 		s.mu.Unlock()
-		return Receipt{}, ErrClosed
+		return Receipt{}, ErrPromptUnsent
 	}
 	if !s.turnActive && !s.autonomous {
 		ack := s.startTurnLocked(blocks, report(delivered, false), tag)
