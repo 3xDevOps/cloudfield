@@ -19,6 +19,13 @@ export interface LaunchDefaultIssue {
   reason: string
 }
 
+/** The member's own Always allow setting: `allow` answers every session they launch; `sessions` counts their running Enhanced sessions it covers. */
+export interface PermissionPrompts {
+  state: 'ask' | 'allow'
+  set_at?: string
+  sessions: number
+}
+
 /** Revision 0 means nothing is saved. */
 export interface LaunchDefaultsResult {
   revision: number
@@ -27,6 +34,8 @@ export interface LaunchDefaultsResult {
   updated_at?: string
   invalid?: LaunchDefaultIssue[]
   unknown?: LaunchDefaultIssue[]
+  /** Absent from servers without the auto-allow feature. */
+  permission_prompts?: PermissionPrompts
 }
 
 export interface LaunchDefaultsSetParams {
