@@ -335,9 +335,6 @@ function waitingLine(waiting: ServerUpdateWaiting | undefined, rule?: AutoUpdate
     return explained ? `The next attempt is at ${retry}.` : `A session was starting when the release had downloaded. The next attempt is at ${retry}.`
   }
   const parts: string[] = []
-  if (starting > 0 && waiting.runs === 0) {
-    parts.push(`${starting} ${starting === 1 ? 'session' : 'sessions'} still starting`)
-  }
   if (waiting.runs > 0) {
     parts.push(`${waiting.runs} ${waiting.runs === 1 ? 'session' : 'sessions'}`)
   }
