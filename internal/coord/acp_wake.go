@@ -407,7 +407,7 @@ type turnRead struct {
 // noteRead records the batch an inbox read returns with begun, the turn of
 // run's agent in flight when the read began, the zero turn when none was.
 // Every read acknowledges the batch before it, so only the latest matters.
-func (s *Service) noteRead(run domain.RunID, begun turnRead, msgs []protocol.CoordMessage) {
+func (s *Service) noteRead(ctx context.Context, run domain.RunID, begun turnRead, msgs []protocol.CoordMessage) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(msgs) == 0 {
@@ -419,6 +419,21 @@ func (s *Service) noteRead(run domain.RunID, begun turnRead, msgs []protocol.Coo
 		begun.ids[m.ID] = struct{}{}
 	}
 	s.enhancedReads[run] = &begun
+	if noted, ok := ctx.Value(notedRead{}).(**turnRead); ok {
+		*noted = &begun
+	}
+}
+
+// notedRead is the context key of the slot a socket request offers for the
+// read its inbox call records.
+type notedRead struct{}
+
+// ConversationCleared forgets what run's agent read: it started a new
+// conversation under the session ID it had.
+func (s *Service) ConversationCleared(run domain.RunID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.enhancedReads, run)
 }
 
 // turnBegun names the turn of run's agent in flight, the zero value when
@@ -434,15 +449,16 @@ func (s *Service) turnBegun(run domain.RunID) turnRead {
 	return turnRead{opened: opened, conversation: conversation, turn: turn}
 }
 
-// readWritten marks run's recorded read as having reached the agent, if the
-// turn it began in is still the one in flight.
-func (s *Service) readWritten(run domain.RunID) {
+// readWritten marks noted, the read a request recorded, as having reached
+// the agent, if it is still run's latest and the turn it began in is still
+// the one in flight.
+func (s *Service) readWritten(run domain.RunID, noted *turnRead) {
 	now := s.turnBegun(run)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	read := s.enhancedReads[run]
 	switch {
-	case read == nil || read.written:
+	case read != noted:
 	case now.turn == read.turn && now.opened.Equal(read.opened) && now.conversation == read.conversation:
 		read.written = true
 	default:

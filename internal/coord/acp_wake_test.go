@@ -78,14 +78,18 @@ func (w *fakeWaker) startTurn() {
 	w.inFlight = true
 }
 
-// stopTurn ends the turn in flight with reason.
+// stopTurn ends the turn in flight with reason; with none, as an
+// autonomous turn's, its end is not told.
 func (w *fakeWaker) stopTurn(reason string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.stops == nil {
 		w.stops = map[int64]string{}
 	}
-	w.stops[w.turn], w.inFlight = reason, false
+	w.inFlight = false
+	if reason != "" {
+		w.stops[w.turn] = reason
+	}
 }
 
 // reopen opens the agent session again, in conversation.
@@ -192,7 +196,13 @@ func TestMailReadInATurnThatEndedNormallyDoesNotWake(t *testing.T) {
 			h.t.Fatalf("the read = %+v, %v, want the one message", got, rpcErr)
 		}
 	}
-	written := func(h *coordHarness, _ *fakeWaker, b domain.RunID) { h.svc.readWritten(b) }
+	written := func(h *coordHarness, _ *fakeWaker, b domain.RunID) {
+		h.svc.mu.Lock()
+		noted := h.svc.enhancedReads[b]
+		h.svc.mu.Unlock()
+		h.svc.readWritten(b, noted)
+	}
+	cleared := func(h *coordHarness, _ *fakeWaker, b domain.RunID) { h.svc.ConversationCleared(b) }
 	start := func(_ *coordHarness, w *fakeWaker, _ domain.RunID) { w.startTurn() }
 	stop := func(reason string) step {
 		return func(_ *coordHarness, w *fakeWaker, _ domain.RunID) { w.stopTurn(reason) }
@@ -215,7 +225,9 @@ func TestMailReadInATurnThatEndedNormallyDoesNotWake(t *testing.T) {
 		{name: "turn stopped on a limit", wakes: 1, steps: []step{start, read, written, stop("max_tokens")}},
 		{name: "cancelled turn followed at once by a queued one", wakes: 1, steps: []step{start, read, written, stop("cancelled"), start, stop("end_turn")}},
 		{name: "response never written", wakes: 1, steps: []step{start, read, stop("end_turn")}},
-		{name: "read outside a turn", wakes: 1, steps: []step{read, written, start, stop("end_turn")}},
+		{name: "read after a turn ended", wakes: 1, steps: []step{start, stop("end_turn"), read, written}},
+		{name: "turn whose end is not known", wakes: 1, steps: []step{start, read, written, stop("")}},
+		{name: "conversation cleared after the turn", wakes: 1, steps: []step{start, read, written, stop("end_turn"), offer, cleared}},
 		{name: "read answered after its turn ended", wakes: 1, steps: []step{start, read, stop("end_turn"), start, written, stop("end_turn")}},
 		{name: "agent session reopened during the turn", wakes: 1, steps: []step{start, read, written, reopen("conversation"), stop("end_turn")}},
 		{name: "conversation started anew after the turn", wakes: 1, steps: []step{start, read, written, stop("end_turn"), offer, reopen("another")}},

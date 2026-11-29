@@ -463,6 +463,7 @@ func (s *Service) serve(conn net.Conn, run domain.RunID) {
 		// Only valid envelopes for the exact background methods get their
 		// own budgets. Malformed and unknown requests spend foreground allowance.
 		req, resp, valid := protocol.ParseRequest(line)
+		var noted *turnRead
 		method := ""
 		if valid {
 			method = req.Method
@@ -485,7 +486,7 @@ func (s *Service) serve(conn net.Conn, run domain.RunID) {
 				s.serveSudo(connCtx, conn, r, capped, run, req, resp)
 				return
 			}
-			resp = s.handleParsed(connCtx, run, req, resp)
+			resp = s.handleParsed(context.WithValue(connCtx, notedRead{}, &noted), run, req, resp)
 		}
 		if connCtx.Err() != nil {
 			return
@@ -504,8 +505,8 @@ func (s *Service) serve(conn net.Conn, run domain.RunID) {
 		if _, err = conn.Write(append(out, '\n')); err != nil {
 			return
 		}
-		if req.Method == protocol.MethodCoordInbox {
-			s.readWritten(run)
+		if noted != nil {
+			s.readWritten(run, noted)
 		}
 	}
 }

@@ -396,6 +396,9 @@ func (s *Session) runTurn(blocks []acp.ContentBlock, ack *turnAck, sent func()) 
 		if words := strings.Fields(blocks[0].Text.Text); len(words) > 0 && slices.Contains(claudeCostResets, words[0]) {
 			s.reportSpendLocked()
 			s.spend, s.spendDue = Spend{FromZero: true}, true
+			if s.cfg.OnCleared != nil {
+				s.callback(s.cfg.OnCleared)
+			}
 		}
 	}
 	s.emitLocked(Item{Kind: KindTurnEnd, StopReason: reason})

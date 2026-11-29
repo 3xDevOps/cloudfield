@@ -451,8 +451,9 @@ func LastItem(log *Log, kind Kind) Item {
 	}
 }
 
-// TurnStop is the stop reason turn ended with, ok false when the newest
-// 2048 items of the log hold no end of it.
+// TurnStop is the stop reason the prompt turn numbered turn ended with, ok
+// false when the newest 2048 items of the log hold no end of it or the turn
+// was the agent's own: the end of an autonomous turn is the host's guess.
 func TurnStop(log *Log, turn int64) (reason string, ok bool) {
 	before := int64(math.MaxInt64)
 	for range 4 {
@@ -462,7 +463,7 @@ func TurnStop(log *Log, turn int64) (reason string, ok bool) {
 		}
 		for i := len(items) - 1; i >= 0; i-- {
 			if items[i].Kind == KindTurnEnd && items[i].Turn == turn {
-				return items[i].StopReason, true
+				return items[i].StopReason, !items[i].Autonomous
 			}
 		}
 		before = items[0].Seq

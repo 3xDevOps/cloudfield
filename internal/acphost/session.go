@@ -78,6 +78,9 @@ type Config struct {
 	// OnSpend reports the agent's running cost at each turn's end, and at
 	// once for a report with no turn open or a new session.
 	OnSpend func(Spend)
+	// OnCleared reports a prompt that made the agent start a new
+	// conversation under the same session ID.
+	OnCleared func()
 	// Cost is the running cost of session SessionID that the run was last
 	// charged up to. A restored total below it counts from zero.
 	Cost float64
