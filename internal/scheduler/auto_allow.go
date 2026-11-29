@@ -40,7 +40,7 @@ func (s *Scheduler) autoAnswer(run domain.RunID, req acphost.Request, cancelled 
 			return err
 		}
 		name := string(choice.SetBy)
-		if m, err := s.cfg.Store.GetMember(ctx, choice.SetBy); err == nil {
+		if m, gerr := s.cfg.Store.GetMember(ctx, choice.SetBy); gerr == nil {
 			name = m.DisplayName
 		}
 		// No record, no automatic answer.

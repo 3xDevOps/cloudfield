@@ -165,7 +165,7 @@ func (d *DB) RunAutoAllow(ctx context.Context, run domain.RunID) (AutoAllow, err
 	if err != nil {
 		return AutoAllow{}, fmt.Errorf("store: session auto allow: %w", err)
 	}
-	defer rows.Close()
+	defer rows.Close() //nolint:errcheck // closed and checked below, or an error is already returned
 	var owner domain.MemberID
 	oneOwner, found := true, false
 	for rows.Next() {
@@ -177,7 +177,7 @@ func (d *DB) RunAutoAllow(ctx context.Context, run domain.RunID) (AutoAllow, err
 			setBy                 sql.NullString
 			at                    sql.NullInt64
 		)
-		if err := rows.Scan(&id, &depth, &member, &home, &state, &setBy, &at, &source, &client); err != nil {
+		if err = rows.Scan(&id, &depth, &member, &home, &state, &setBy, &at, &source, &client); err != nil {
 			return AutoAllow{}, fmt.Errorf("store: session auto allow: %w", err)
 		}
 		if state.Valid {
@@ -193,7 +193,7 @@ func (d *DB) RunAutoAllow(ctx context.Context, run domain.RunID) (AutoAllow, err
 		}
 		oneOwner = oneOwner && member == owner && home == owner
 	}
-	if err := rows.Err(); err != nil {
+	if err = rows.Err(); err != nil {
 		return AutoAllow{}, fmt.Errorf("store: session auto allow: %w", err)
 	}
 	if !found {
@@ -202,7 +202,7 @@ func (d *DB) RunAutoAllow(ctx context.Context, run domain.RunID) (AutoAllow, err
 	if !oneOwner {
 		return AutoAllow{}, nil
 	}
-	if err := rows.Close(); err != nil {
+	if err = rows.Close(); err != nil {
 		return AutoAllow{}, fmt.Errorf("store: session auto allow: %w", err)
 	}
 	setting, err := memberAutoAllow(ctx, tx, owner)

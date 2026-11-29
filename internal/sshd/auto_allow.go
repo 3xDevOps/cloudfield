@@ -192,7 +192,7 @@ func (s *Server) setPermissionPrompts(ctx context.Context, member domain.MemberI
 			return err
 		}
 	}
-	if err := s.cfg.Store.SetMemberAutoAllow(ctx, store.AutoAllowRow{SetBy: member, On: on, SetAt: time.Now(), Source: source, Client: client}); err != nil {
+	if err = s.cfg.Store.SetMemberAutoAllow(ctx, store.AutoAllowRow{SetBy: member, On: on, SetAt: time.Now(), Source: source, Client: client}); err != nil {
 		return err
 	}
 	word := "off for all their sessions"
@@ -270,11 +270,11 @@ func (s *Server) runAutoAllowSet(ctx context.Context, member domain.MemberID, ra
 		// answer being decided, so none is recorded after it.
 		off := func() error {
 			// Again: a handoff may have come while this waited.
-			if err := checkSteer(ctx, s.cfg.Store, member, run); err != nil {
-				return err
+			if serr := checkSteer(ctx, s.cfg.Store, member, run); serr != nil {
+				return serr
 			}
-			if err := unchanged(); err != nil {
-				return err
+			if cerr := unchanged(); cerr != nil {
+				return cerr
 			}
 			return s.setRunAutoAllow(ctx, member, run, false, domain.AutoAllowSourceSettings, client)
 		}
@@ -285,8 +285,8 @@ func (s *Server) runAutoAllowSet(ctx context.Context, member domain.MemberID, ra
 		}
 	case protocol.AutoAllowOn:
 		perr = s.admitWithoutLease(ctx, member, run, protocol.MethodRunAutoAllowSet, "its permission requests are theirs to answer", func() error {
-			if err := unchanged(); err != nil {
-				return err
+			if cerr := unchanged(); cerr != nil {
+				return cerr
 			}
 			return s.setRunAutoAllow(ctx, member, run, true, domain.AutoAllowSourceSettings, client)
 		})
@@ -359,7 +359,7 @@ func (s *Server) permissionPromptsSet(ctx context.Context, member domain.MemberI
 		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
 			"%s: your setting is %q now, not %q; read it again", protocol.MethodPermissionPromptsSet, is, p.Was)}
 	}
-	if err := s.setPermissionPrompts(ctx, member, p.State == protocol.PermissionPromptsAllow, domain.AutoAllowSourceSettings, client); err != nil {
+	if err = s.setPermissionPrompts(ctx, member, p.State == protocol.PermissionPromptsAllow, domain.AutoAllowSourceSettings, client); err != nil {
 		return nil, rpcError(err)
 	}
 	out, err := s.permissionPrompts(ctx, member)
