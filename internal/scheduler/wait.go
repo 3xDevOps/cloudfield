@@ -230,7 +230,7 @@ func (s *Scheduler) runWaitLocked(ctx context.Context, entry *supervised, ownPro
 			return wait, conditionsUnread, ""
 		}
 		// A stall that stands is not ended by reads of the store that fail.
-		if entry.stalled == domain.StallReadyNotQueued {
+		if entry.stalled == domain.StallReadyNotQueued && !ownProcess {
 			return wait, readyNotQueued, domain.StallReadyNotQueued
 		}
 		return wait, "", ""
