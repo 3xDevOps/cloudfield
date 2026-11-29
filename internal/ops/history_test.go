@@ -316,7 +316,7 @@ func TestSessionHistoryMessagesMarkParts(t *testing.T) {
 	}
 	storedLog(f, items)
 	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
-	if rows := messageRows(out); len(rows) != 0 || out["next_before"] != "p2.2.0.0.0" {
+	if rows := messageRows(out); len(rows) != 0 || out["next_before"] != "p2.1.0.0.0.0" {
 		t.Fatalf("a page of tool records over a live message = %v, next_before %v", rows, out["next_before"])
 	}
 	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "before": out["next_before"]})
@@ -362,7 +362,7 @@ func TestSessionHistoryMessagesMarkParts(t *testing.T) {
 	if rows := messageRows(out); len(rows) != 1 || rows[0]["unfinished"] != fmt.Sprintf(turnStopped, "cancelled") || rows[0]["notices_after"] != float64(1) || rows[0]["notice"] != fmt.Sprintf("i%d.0", len(items)-1) {
 		t.Fatalf("a cancelled turn's message below a page of tool records = %v, want it marked and its notice counted", rows)
 	}
-	for _, bad := range []string{"p", "p5", "p5.1.2", "p5.x.0.0.0", "p5.1.-1.0.0", "px.0.0.0.0"} {
+	for _, bad := range []string{"p", "p5", "p5.1.2", "p5.x.0.0.0.0", "p5.1.-1.0.0.0", "px.0.0.0.0.0", "p5.1.0.0.0"} {
 		if text, _, failed := try(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "before": bad}); !failed {
 			t.Fatalf("before %q = %q, want a refusal", bad, text)
 		}
@@ -374,6 +374,21 @@ func TestSessionHistoryMessagesMarkParts(t *testing.T) {
 	storedLog(f, stored(said("a", big), one(map[string]any{"kind": "notice", "turn": 1, "notice": map[string]any{"severity": "info", "title": "Switched to Standard"}}), said("b", big)))
 	if rows := allMessages(t, f, 20); len(rows) != 2 || rows[0]["notices_after"] != float64(1) || rows[0]["notice"] != "i2.0" || rows[1]["notices_after"] != nil {
 		t.Fatalf("a notice between two pages' messages: %v then %v, want it after the older one", rows[0]["notices_after"], rows[1]["notices_after"])
+	}
+	if _, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"}); out["notices_older"] != float64(1) || out["notice_older"] != "i2.0" {
+		t.Fatalf("the newer of those pages: notices_older %v, notice_older %v, want the notice below its message", out["notices_older"], out["notice_older"])
+	}
+
+	// A restart the agent survived: an unfinished message, then another one
+	// with nothing between them, the newer under 1999 tool records. The scan
+	// ends on the newer one, and the older is not its start.
+	items = stored(one(textItem("message", "assistant", "a", "", "Before the restart", false)), said("b", "After it."))
+	for range scanPage*scanPages - 1 {
+		items = append(items, toolCall("bg", "in_progress", "."))
+	}
+	storedLog(f, items)
+	if rows := allMessages(t, f, 20); len(rows) != 2 || rows[0]["partial"] != nil || rows[0]["unfinished"] != interrupted || rows[1]["text"] != "After it." {
+		t.Fatalf("an unfinished message below another the scan ended on = %v, want it unfinished and not a part", rows[0])
 	}
 
 	// A switch to the agent's terminal and back: what the agent said there

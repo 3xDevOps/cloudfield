@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"slices"
 	"strconv"
 	"strings"
@@ -427,7 +428,7 @@ func endsEmpty(items []storedItem, seq int64, stream string) bool {
 	for _, it := range items {
 		switch {
 		case it.Seq <= seq || it.Message == nil:
-		case it.stream() != stream || it.short || it.Message.Text != "" || it.attachments > 0:
+		case it.stream() != stream || it.short || it.Truncated || it.Message.Text != "" || it.attachments > 0:
 			return false
 		case it.Message.Complete:
 			return true
@@ -458,14 +459,23 @@ func runePrefix(s string, n int) (string, int) {
 }
 
 // scanState is what a messages page whose scan ended on its bound learned
-// that the page below needs: whether it ended inside a message, or met no
-// text and no turn's end, so that an unfinished message below may be the one
-// the agent is writing; the notices it met below its last message; and the
-// seq of a turn's end it passed without meeting that turn's last message.
+// that the page below needs: the stream of the message it ended inside of,
+// as streamSum has it, or zero; whether it met no text and no turn's end, so
+// that an unfinished message below may be the one the agent is writing; the
+// notices it met below its last message; and the seq of a turn's end it
+// passed without meeting that turn's last message.
 type scanState struct {
-	inside, top bool
-	notices     notices
-	ended       int64
+	inside  int64
+	top     bool
+	notices notices
+	ended   int64
+}
+
+// streamSum identifies a stream in a cursor; it is never zero.
+func streamSum(stream string) int64 {
+	h := fnv.New32a()
+	h.Write([]byte(stream))
+	return int64(h.Sum32()) + 1
 }
 
 // cursor is the next_before for the page before seq.
@@ -473,23 +483,20 @@ func (st scanState) cursor(seq int64) string {
 	if st == (scanState{}) {
 		return strconv.FormatInt(seq, 10)
 	}
-	flags := 0
-	if st.inside {
-		flags |= 1
-	}
+	top := 0
 	if st.top {
-		flags |= 2
+		top = 1
 	}
-	return fmt.Sprintf("%s%d.%d.%d.%d.%d", carried, seq, flags, st.notices.count, st.notices.newest, st.ended)
+	return fmt.Sprintf("%s%d.%d.%d.%d.%d.%d", carried, seq, top, st.notices.count, st.notices.newest, st.ended, st.inside)
 }
 
 // parse reads what cursor wrote after carried: the seq, and the state.
 func (scanState) parse(rest string) (seq string, st scanState, ok bool) {
 	parts := strings.Split(rest, ".")
-	if len(rest) > 64 || len(parts) != 5 {
+	if len(rest) > 96 || len(parts) != 6 {
 		return "", st, false
 	}
-	var nums [4]int64
+	var nums [5]int64
 	for i, part := range parts[1:] {
 		n, err := strconv.ParseInt(part, 10, 64)
 		if err != nil || n < 0 {
@@ -497,7 +504,7 @@ func (scanState) parse(rest string) (seq string, st scanState, ok bool) {
 		}
 		nums[i] = n
 	}
-	st = scanState{inside: nums[0]&1 != 0, top: nums[0]&2 != 0, ended: nums[3]}
+	st = scanState{top: nums[0] != 0, ended: nums[3], inside: nums[4]}
 	if nums[1] > 0 {
 		st.notices = notices{int(min(nums[1], 1<<20)), nums[2]}
 	}
@@ -558,7 +565,7 @@ func messageHistory(ctx context.Context, read Call, r protocol.Run, before int64
 			pending = cur.newer.and(cur.inside).and(cur.older)
 		case len(rows) > 1 && size+cur.chars > historyText:
 			// It does not fit: the next page starts with it.
-			next, done, deferred, pending = deferTo(), true, true, notices{}
+			next, done, deferred, pending = deferTo(), true, true, cur.newer
 			rows = rows[:len(rows)-1]
 		default:
 			size, next = size+cur.chars, cur.Seq
@@ -575,11 +582,12 @@ scan:
 			// returned as a part.
 			switch next = low; {
 			case cur != nil && len(rows) > 1:
-				next, pending = deferTo(), notices{}
+				// The page below meets these notices again.
+				next, pending = deferTo(), cur.newer
 				rows = rows[:len(rows)-1]
 			case cur != nil:
 				cur.noStart, cur.exact, pending = true, false, cur.older
-				carry = scanState{inside: true, notices: pending}
+				carry = scanState{inside: streamSum(cur.stream), notices: pending}
 			default:
 				carry = scanState{notices: pending}
 				if top {
@@ -615,7 +623,7 @@ scan:
 					case it.Message.Complete && ended != "":
 						cur.Unfinished = fmt.Sprintf(turnStopped, clip(ended, 40))
 					case it.Message.Complete:
-					case top && above.inside:
+					case top && above.inside == streamSum(cur.stream):
 						cur.noEnd, cur.exact = true, false
 					case top && above.top:
 						cur.Unfinished = stillWritten
