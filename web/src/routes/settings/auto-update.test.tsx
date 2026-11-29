@@ -44,6 +44,8 @@ describe('automatic updates setting', () => {
       'SSH connections into sessions are cut, and what ran in them is gone; cloudfield sync stops.',
       'A launch that may wait for room is kept once its base is captured and starts on the updated server; a caller whose connection the restart closes first sends it again.',
       'must update before it connects again',
+      'A message sent in the instant of the stop can end Turn interrupted: send it again.',
+      'A session that reaches its usage limit in that window is not moved to another account: it stops at the limit, and nothing moves it afterwards by itself.',
       'This server follows nightly, which publishes on schedule at most every 4 hours: up to 6 scheduled releases a day, each a restart, and more if one is rolled back or an admin cuts builds by hand.',
     ]) {
       expect(dialog.textContent).toContain(line)
