@@ -160,8 +160,10 @@ func (s *Server) endedItem(ctx context.Context, run *domain.Run) (protocol.Atten
 	if err != nil {
 		return protocol.AttentionItem{}, false, err
 	}
+	// A merged pull request covers the branch only when it merged after the
+	// last recorded commit, as the close check on the session's page has it.
 	merged := slices.ContainsFunc(prs, func(pr *store.RunPullRequest) bool {
-		return pr.RepoWorkspace == "" && pr.State == "merged"
+		return pr.RepoWorkspace == "" && pr.State == "merged" && (pr.MergedAt == nil || !pr.MergedAt.Before(run.LastCommitAt))
 	})
 	reason := lead + " before it finished · open it to see where it stopped"
 	if run.LastCommit != "" && run.LastCommit != run.BaseCommit && !merged {

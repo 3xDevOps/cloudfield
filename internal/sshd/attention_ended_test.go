@@ -6,6 +6,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // A session the server ended is its owner's to open: they believe it is
@@ -32,11 +33,25 @@ func TestAttentionListsASessionTheServerEnded(t *testing.T) {
 		return &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: task, Harness: "claude", Mode: domain.LaunchACP, ACP: true,
 			Status: domain.RunRunning, Branch: "cloudfield/" + task, BaseCommit: "aaaa"}
 	}
+	merged := map[string]domain.RunID{}
 	bare := session("bare")
 	end(bare, domain.RunInterrupted, "server restarted: container exited 255")
 	work := session("work")
 	work.LastCommit = "bbbb"
 	end(work, domain.RunInterrupted, "server restarted")
+	// A pull request that merged before the last commit does not cover it,
+	// and one that merged after it does: the page's own close check agrees.
+	early, late := now.Add(-2*time.Hour), now.Add(time.Hour)
+	for name, mergedAt := range map[string]*time.Time{"more": &early, "shipped": &late} {
+		run := session(name)
+		run.LastCommit, run.LastCommitAt = "cccc", now.Add(-time.Hour)
+		end(run, domain.RunInterrupted, "server restarted")
+		if err := e.db.RecordRunPullRequest(ctx, &store.RunPullRequest{RunID: run.ID, Repository: "acme/app", Number: 7,
+			URL: "https://github.com/acme/app/pull/7", State: "merged", MergedAt: mergedAt, ObservedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+		merged[name] = run.ID
+	}
 	failed := session("failed")
 	end(failed, domain.RunFailed, "agent exited 2: boom")
 	opened := session("opened")
@@ -80,9 +95,11 @@ func TestAttentionListsASessionTheServerEnded(t *testing.T) {
 
 	items := attentionItems(t, e, e.member.ID, protocol.AttentionListParams{})
 	for run, want := range map[domain.RunID]string{
-		bare.ID:   "Ended by a server restart before it finished · open it to see where it stopped",
-		work.ID:   "Ended by a server restart with unmerged work on cloudfield/work · open it to continue from the branch",
-		failed.ID: "Ended: Agent exited with code 2: boom before it finished · open it to see where it stopped",
+		bare.ID:           "Ended by a server restart before it finished · open it to see where it stopped",
+		work.ID:           "Ended by a server restart with unmerged work on cloudfield/work · open it to continue from the branch",
+		failed.ID:         "Ended: Agent exited with code 2: boom before it finished · open it to see where it stopped",
+		merged["more"]:    "Ended by a server restart with unmerged work on cloudfield/more · open it to continue from the branch",
+		merged["shipped"]: "Ended by a server restart before it finished · open it to see where it stopped",
 	} {
 		if it := items[run]; it.Kind != protocol.AttentionKindEnded || it.Reason != want || it.Since == "" {
 			t.Errorf("item = %+v, want ended %q with when it ended", it, want)
