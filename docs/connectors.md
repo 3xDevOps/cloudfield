@@ -751,9 +751,10 @@ Two tools take a session out of work, in three ways that are not alike:
   keeps its memory and disk, and it is never put to sleep while paused.
   `aether_resume_session` continues it. It is not a way to park a session for
   long: a pause is not activity, so it does not keep the server from closing
-  a Standard or Enhanced session that has been idle for 7 days. A paused
-  Background session stays frozen, holding its memory, until someone resumes
-  or ends it.
+  a Standard or Enhanced session that has been idle for 7 days. That close
+  does not apply to a Background session, which stays frozen, holding its
+  memory; a pause does not keep the server from finishing one that has
+  already reported its outcome.
 - `aether_stop_session` with `outcome` closes a session as merged or abandoned
   and lists it as finished. A live Standard or Enhanced session normally keeps
   its sandbox, so that `aether_session_lifecycle` can relaunch it; the
