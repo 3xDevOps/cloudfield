@@ -505,11 +505,6 @@ func (s *Service) noticeStopped(ctx context.Context) error {
 	return s.noticeSpells(ctx, "child-stopped:", stoppedNoticeAfter, stopped, func(c store.ChildSpell, _ time.Time) string {
 		id := string(c.Child.RunID)
 		msg := fmt.Sprintf("Subsession %s (%s) stopped (%s) and does not continue on its own.", id, c.Child.Purpose, c.Run.Activity)
-		if c.Run.Activity == domain.ActivityNeedsYou && strings.HasPrefix(c.Run.Reason, domain.WaitBrokenReasonPrefix) && strings.HasSuffix(c.Run.Reason, domain.GoesOnWithMemory) {
-			return fmt.Sprintf("Subsession %s (%s) is held by the server for memory while a message waits for it (%s).", id, c.Child.Purpose, c.Run.Activity) +
-				"\nIt goes on by itself when the server has memory for it; another message waits too." +
-				"\nTo go on without it: aether-internal subsession cancel --run-id " + id
-		}
 		if c.Run.Activity == domain.ActivityNeedsYou && strings.HasPrefix(c.Run.Reason, domain.WaitBrokenReasonPrefix) && strings.HasSuffix(c.Run.Reason, domain.InterruptOrWait) {
 			// A message to it would wait behind the same turn.
 			return fmt.Sprintf("Subsession %s (%s) has a message waiting behind a turn that shows no progress (%s).", id, c.Child.Purpose, c.Run.Activity) +

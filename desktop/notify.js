@@ -556,7 +556,7 @@ function statusBody(run) {
     if (reason === 'turn interrupted') return 'Turn interrupted, send a message to continue'
     if (reason.startsWith('turn ended: ')) return `Turn ended (${reason.slice('turn ended: '.length)}), send a message to continue`
     // Shown in Needs you and not announced, as internal/push/need.go has it.
-    if (reason.endsWith(': interrupt the turn, or wait for it') || reason.endsWith(': it goes on when the server has memory for it')) return ''
+    if (reason.endsWith(': interrupt the turn, or wait for it')) return ''
     if (reason.startsWith('wait broken: ')) return `Wait broken, send a message to continue: ${reason.slice('wait broken: '.length)}`
     return 'Waiting for your reply'
   }

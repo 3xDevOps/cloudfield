@@ -154,7 +154,7 @@ quiet-turn timer keeps its own label, **Possibly stalled**, under Working
 | `stalled` | The fact | Reason | What to do |
 | --- | --- | --- | --- |
 | `owed-wake` | No turn is running. Mail arrived after the session's last turn started (a wait's result, a subsession's report, another session's message or question), no inbox read has returned it, and 10 minutes have passed since the latest of its arrival, the end of that turn, the end of a hold (below) and the session's return from a state the rule does not replace (disconnected, needs you, finished, failed). A session asleep counts: if waking it for the mail is refused, for want of memory for example, no turn starts and it stalls like any other. | `wait broken: <condition> resolved; the agent was told at <time> and started no turn` (how it ended is in the session's `wait_conditions`, for its owner and admins), or `wait broken: mail from subsession <session-id> arrived at <time> and started no turn`, `wait broken: mail from another session arrived at <time> and started no turn` or `wait broken: a Cloudfield notice arrived at <time> and started no turn`. A sender outside the session's own subsessions is not named: the reason reaches every member of the workspace, who may not reach that session. It names the first item that went unanswered. | Send the session a message: any prompt starts a turn, and the agent reads its inbox in it. |
-| `message-behind-turn` | An Enhanced session only, by what its agent session reports: a turn is in flight with no tool call open, no subagent at work and no compaction under way (a long tool call is work, however quiet), its last progress (a message, thought, tool call or request, or the turn's start) is 30 minutes old, and something has waited for it as long: a prompt its queue still holds, or mail that arrived after the turn started and that no inbox read has returned (where mail is to reach the agent and is not held). A session the server saved for memory with its turn in flight is shown too once a message has waited 30 minutes, with its own reason; a VM the memory brake only freezes thaws within moments or is saved, and a freeze alone changes nothing. | `wait broken: a message has waited since <time> behind a turn that shows no progress: interrupt the turn, or wait for it`, or `wait broken: the server holds this session for memory and a message has waited since <time>: it goes on when the server has memory for it` | Open the session and interrupt the turn, which lets a queued prompt through; a reply would wait behind the same turn. Mail the turn was started for and never read is not delivered again by the interrupt: send the session a message after it, and the agent reads its inbox in that turn. For a session the server holds there is nothing to do: an interrupt is refused, and it goes on when memory is free. |
+| `message-behind-turn` | An Enhanced session only, by what its agent session reports, all of: a turn is in flight with no tool call open, no subagent at work and no compaction under way (a long tool call is work, however quiet); the turn has been silent for 30 minutes in the server's current connection to the agent (its last message, thought, tool call or request, its start, or the connection's opening, whichever is latest); and the agent's own queue holds a prompt that has waited 30 minutes. | `wait broken: a message has waited since <time> behind a turn that shows no progress: interrupt the turn, or wait for it` | Open the session and interrupt the turn (the composer's **Interrupt**, or `cloudfield interrupt <session-id>`), which lets the queued prompt through; a reply would wait behind the same turn. |
 
 An answer a person owes is not a stall: the session is already in Needs you
 with the request. Its age counts from when the request opened: `since` on
@@ -174,21 +174,25 @@ stalled session's parent agent is told once, a minute later, through the
 notice for a stopped subsession ([teams.md](teams.md#subsessions)), with the
 reason in it.
 
-`message-behind-turn` claims only its facts: a message has waited, and the
-agent session reports a turn with no progress. A Standard session has no
-such report: its quiet turn stays **Possibly stalled** under Working and
-asks nobody, whatever waits behind it, as does an Enhanced turn with nothing
-waiting. Silence is counted in the server's current connection to the agent,
-so after a server restart the 30 minutes start again for a turn not yet
-flagged. The stall ends when the turn shows progress,
-when it ends (the mail is then owed a wake, 10 minutes from that end), or
-when nothing waits any more; a server restart, the session's adoption after
-it and a prompt not yet delivered again do not end it. Its cause stays
-`stall`, so `cloudfield wait` exits 3 for it, as for any other need, and
-names `cloudfield interrupt <session-id>` unless the server holds the
-session. This rule sends no push: its stall can end and form again through
-a restart or a hold with nothing new to say, so it is shown in Needs you and
-not announced.
+`message-behind-turn` claims only its facts: a prompt has waited in the
+agent's queue, and the agent session reports a turn with no progress. It is
+shown in Needs you and sends no push and no desktop or watch notification:
+it can end and form again with nothing new to say. It ends when the turn
+ends, works or makes progress, or the queue empties. After a server restart
+the 30 minutes of silence start again for a turn not yet flagged; a stall
+already shown is kept. Its cause stays `stall`, so `cloudfield wait` exits 3
+for it, as for any other need, and names `cloudfield interrupt <session-id>`.
+
+It does not cover:
+
+- a Standard session, which has no agent session to ask: its quiet turn
+  stays **Possibly stalled** under Working, whatever waits behind it;
+- a message waiting on a session the server holds for memory (its VM frozen
+  or saved): the server's own memory notice says why it is paused;
+- unread mail behind a turn: it is owed a wake once the turn ends
+  (`owed-wake`, 10 minutes from that end);
+- a turn with a tool call, a subagent or a compaction open, however long it
+  runs.
 
 Never stalled:
 

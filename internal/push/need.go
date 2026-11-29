@@ -135,7 +135,7 @@ func statusBody(run *domain.Run) string {
 			// A message behind a turn is shown and not announced: its
 			// stall can end and form again through a restart or a hold
 			// with nothing new to say, and a repeated push is not harmless.
-			if strings.HasSuffix(rest, domain.InterruptOrWait) || strings.HasSuffix(rest, domain.GoesOnWithMemory) {
+			if strings.HasSuffix(rest, domain.InterruptOrWait) {
 				return ""
 			}
 			return "Wait broken, send a message to continue: " + rest

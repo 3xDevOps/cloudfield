@@ -166,30 +166,3 @@ func TestAStandardSessionIsNotBehindItsTurn(t *testing.T) {
 		t.Fatalf("a Standard session with mail and a prompt behind a quiet turn: %s %q, want Possibly stalled", r.Activity, r.Reason)
 	}
 }
-
-// A session the server holds for memory cannot go on, and its agent session
-// reports nothing: a message that has waited thirty minutes for it is shown
-// with that reason, and nobody is told to interrupt.
-func TestAMessageForASessionTheServerHoldsNeedsYou(t *testing.T) {
-	t.Parallel()
-	e, run, prompts, _ := quietEnhancedTurn(t)
-	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptWait}, false, nil); err != nil {
-		t.Fatal(err)
-	}
-	e.sched.mu.Lock()
-	e.sched.runs[run.ID].paused, e.sched.runs[run.ID].asleepSince = true, time.Now().UTC()
-	e.sched.mu.Unlock()
-	queued := time.Now().UTC().Add(-29 * time.Minute)
-	prompts.later.Store(queued.UnixNano())
-	if r := refreshed(t, e, e.sched, run.ID); r.NeedsAttention(false) {
-		t.Fatalf("a message 29 minutes old for a held session: %s %q, want no need yet", r.Activity, r.Reason)
-	}
-	queued = queued.Add(-2 * time.Minute)
-	prompts.later.Store(queued.UnixNano())
-	want := waitBrokenReasonPrefix + "the server holds this session for memory and a message has waited since " +
-		queued.Format("2006-01-02 15:04 UTC") + ": it goes on when the server has memory for it"
-	if r := refreshed(t, e, e.sched, run.ID); r.Activity != domain.ActivityNeedsYou || r.Reason != want ||
-		e.sched.Stalled(run.ID, r.Activity) != domain.StallMessageBehindTurn {
-		t.Fatalf("a message 31 minutes old for a held session: %s %q, want needs-you %q", r.Activity, r.Reason, want)
-	}
-}
