@@ -920,14 +920,28 @@ sudo env "PATH=$PATH" "HOME=$HOME" \
 
 In CI (`CI` set) a failed test is retried once, on a new server and new
 gateways like any other test; locally nothing is retried. A test that failed
-and then passed is flaky, and the job stays green. The job's annotations
-carry the failed attempt's error and a `Playwright Run Summary` notice that
-lists every flaky test; the report keeps both attempts. To read them without
-opening the run:
+and then passed is flaky, and the job stays green: a flaky test does not
+block a merge, and nothing reports it unless someone reads the job's
+annotations. They carry the failed attempt's error and a
+`Playwright Run Summary` notice that lists every flaky test; the report keeps
+both attempts. To read one run's annotations without opening it:
 
 ```sh
 gh run view <run-id> --json jobs -q '.jobs[] | select(.name | test("dashboard-e2e")) | .databaseId'
-gh api repos/3xDevOps/cloudfield/check-runs/<job-id>/annotations -q '.[] | select(.message | test("flaky")) | .message'
+gh api repos/3xDevOps/cloudfield/check-runs/<job-id>/annotations -q '.[] | select(.annotation_level != "warning") | .title, .message'
+```
+
+To list the flaky tests of the last 20 merge queue runs:
+
+```sh
+gh run list --workflow ci.yml --event merge_group --limit 20 --json databaseId -q '.[].databaseId' |
+  while read -r run; do
+    gh run view "$run" --json jobs -q '.jobs[] | select(.name | test("dashboard-e2e")) | .databaseId' |
+      while read -r job; do
+        gh api "repos/3xDevOps/cloudfield/check-runs/$job/annotations" \
+          -q ".[] | select(.title | test(\"Run Summary\")) | select(.message | test(\"flaky\")) | \"run $run\", .message"
+      done
+  done
 ```
 
 A new onboarding wizard step is one class in `web/e2e/pages/wizard.ts`: give
