@@ -24,11 +24,13 @@ jobs:
   # long as each other: TestIntegrationServerUpdateRollsBackAndCommits hangs
   # for 120 s when it follows the chaos tests in one.
   # The browser image and the browser, runtime and server-rest suites that use
-  # it.
+  # it, then the server's end-to-end, multi-member and update flows, which
+  # use no image built in CI. The timeout leaves the last server process its
+  # whole 30 minutes, so a hang ends in go test's goroutine dump.
   integration-server-rest:
     name: integration (server-rest, browser)
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -90,14 +92,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: sudo env "PATH=$PATH" "HOME=$HOME" AETHER_BROWSER_TEST_IMAGE=aether/browser:test go test -race -timeout=10m -tags=integration ./internal/runtime -run '^TestDockerBrowser' -v
 
-  # Everything that runs on the standard image: the server's long flows, the
-  # scheduler and every other integration package, the agent CLIs at today's
-  # vendor versions, which is what runs actually execute on, and the pinned
-  # agent CLIs in real runs against a mock model. The smoke image carries no
-  # credentials, which is what TestSmokeHeadlessNoLogin needs. The smoke and
-  # agents images build on the "default" builder, the one backed by the
-  # Docker daemon, because only that builder sees the standard image loaded
-  # here.
+  # Everything that runs on the standard image: the server's chaos and
+  # coordination flows, the scheduler and every other integration package,
+  # the agent CLIs at today's vendor versions, which is what runs actually
+  # execute on, and the pinned agent CLIs in real runs against a mock model.
+  # The smoke image carries no credentials, which is what
+  # TestSmokeHeadlessNoLogin needs. The smoke and agents images build on the
+  # "default" builder, the one backed by the Docker daemon, because only that
+  # builder sees the standard image loaded here.
   integration:
     name: integration (server-flows, scheduler, rest, agents, smoke)
     runs-on: ubuntu-latest
