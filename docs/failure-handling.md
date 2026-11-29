@@ -178,13 +178,17 @@ reason in it.
 agent session reports a turn with no progress. A Standard session has no
 such report: its quiet turn stays **Possibly stalled** under Working and
 asks nobody, whatever waits behind it, as does an Enhanced turn with nothing
-waiting. The stall is announced once. It ends when the turn shows progress,
+waiting. Silence is counted in the server's current connection to the agent,
+so after a server restart the 30 minutes start again for a turn not yet
+flagged. The stall ends when the turn shows progress,
 when it ends (the mail is then owed a wake, 10 minutes from that end), or
 when nothing waits any more; a server restart, the session's adoption after
 it and a prompt not yet delivered again do not end it. Its cause stays
 `stall`, so `cloudfield wait` exits 3 for it, as for any other need, and
 names `cloudfield interrupt <session-id>` unless the server holds the
-session; the push reads `Stalled: <reason>`.
+session. This rule sends no push: its stall can end and form again through
+a restart or a hold with nothing new to say, so it is shown in Needs you and
+not announced.
 
 Never stalled:
 

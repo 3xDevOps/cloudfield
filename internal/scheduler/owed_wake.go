@@ -110,8 +110,12 @@ func (s *Scheduler) readOwedWakes(ctx context.Context) {
 			continue
 		}
 		s.mu.Lock()
-		// While something still waits the reason keeps what it named.
-		if entry := s.runs[id]; entry != nil && entry.quietTurn() && entry.parkedSince.Equal(q.parked) && (text == "") != (entry.behindTurn == "") {
+		// While something still waits the reason keeps what it named,
+		// unless the server took hold of the run or let it go: what to do
+		// about it changed.
+		heldNow := func(reason string) bool { return strings.HasSuffix(reason, domain.GoesOnWithMemory) }
+		if entry := s.runs[id]; entry != nil && entry.quietTurn() && entry.parkedSince.Equal(q.parked) &&
+			((text == "") != (entry.behindTurn == "") || text != "" && heldNow(text) != heldNow(entry.behindTurn)) {
 			entry.behindTurn = text
 			if err := s.refreshActivityLocked(ctx, entry); err != nil {
 				slog.Warn("scheduler: refresh run activity", "run", id, "error", err)
@@ -176,21 +180,29 @@ var errTurnUnread = errors.New("scheduler: the session's turn could not be read"
 // nothing waits any more, not because a restart, an adopted session or a
 // prompt not yet redelivered left a fact unread for a while.
 func (s *Scheduler) behindTurn(ctx context.Context, run domain.RunID, mailWakes, held, standing bool, now time.Time) (string, error) {
+	// Silence is counted in this connection only: an adopted session does
+	// not say when its turn last made progress before the restart.
 	var quietSince time.Time
-	prompts := 0
-	if !held {
-		sess := s.acp.session(run)
-		if sess == nil {
-			return "", errTurnUnread
-		}
+	prompts, known := 0, false
+	sess := s.acp.session(run)
+	switch {
+	case sess != nil:
 		st := sess.State()
-		if !st.TurnInFlight {
+		if !st.TurnInFlight && !held {
 			return "", nil
 		}
-		quietSince, prompts = st.TurnStartedAt, st.Queued
-		if st.LastProgress.After(quietSince) {
-			quietSince = st.LastProgress
+		prompts, known = st.Queued, true
+		for _, at := range []time.Time{st.TurnStartedAt, st.OpenedAt, st.LastProgress} {
+			if at.After(quietSince) {
+				quietSince = at
+			}
 		}
+		// A turn that made progress since is no longer this rule's.
+		if standing && !held && !st.LastProgress.IsZero() && now.Sub(st.LastProgress) < behindTurnAfter {
+			return "", nil
+		}
+	case !held:
+		return "", errTurnUnread
 	}
 	var oldest time.Time
 	unread := false
@@ -208,13 +220,14 @@ func (s *Scheduler) behindTurn(ctx context.Context, run domain.RunID, mailWakes,
 		}
 	}
 	// The store's mark outlives the queue for the prompt a turn took, so
-	// only as many as the agent still holds are behind the turn. A stall
-	// that stands, and a held run, go by every mark: the queue is empty
-	// until an adopted session's prompts are delivered again.
-	if held || standing {
-		prompts = 0
+	// only as many as the agent still holds are behind the turn. A run
+	// with no open agent session, and a stall that stands over an empty
+	// queue, go by every mark: the queue is empty until an adopted
+	// session's prompts are delivered again.
+	if !known || standing && prompts == 0 {
+		known, prompts = false, 0
 	}
-	if prompts > 0 || held || standing {
+	if prompts > 0 || !known {
 		prompt, err := s.cfg.Store.OldestQueuedPrompt(ctx, run, prompts)
 		if err != nil {
 			return "", err
