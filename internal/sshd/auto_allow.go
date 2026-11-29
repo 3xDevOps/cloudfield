@@ -15,6 +15,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -382,25 +383,30 @@ func (s *Server) permissionPrompts(ctx context.Context, member domain.MemberID) 
 	return out, err
 }
 
+// endLostAutoAllow is scheduler.EndLostAutoAllow. Each change that can
+// take the right to steer away calls it holding authorizationMu, before it
+// returns, so the right given back finds no choice to bring back.
+func (s *Server) endLostAutoAllow(ctx context.Context) error {
+	return scheduler.EndLostAutoAllow(ctx, s.cfg.Store, s.cfg.Bus)
+}
+
 // runAutoAllow is the choice that covers run, for its record: nil while it
 // asks, and then off says whose "off" it is, the session's own or a
-// parent's.
-// Whether a request is answered is decided when it arrives.
-func (s *Server) runAutoAllow(ctx context.Context, run *domain.Run) (on *protocol.AutoAllow, off string) {
+// parent's, and lostBy whose choice ended because they may no longer
+// steer the session. Reading it ends such a choice, as a request does.
+func (s *Server) runAutoAllow(ctx context.Context, run *domain.Run) (on *protocol.AutoAllow, off string, lostBy string) {
 	if !run.ACP || run.Mode == domain.LaunchHeadless || !run.Status.Live() {
-		return nil, ""
+		return nil, "", ""
 	}
-	a, err := s.cfg.Store.RunAutoAllow(ctx, run.ID)
+	a, err := scheduler.AutoAllowNow(ctx, s.cfg.Store, s.cfg.Bus, run.ID)
 	if err != nil {
-		return nil, ""
+		return nil, "", ""
 	}
 	if !a.On {
-		return nil, a.From
+		if a.From == domain.AutoAllowSession && a.Source == domain.AutoAllowSourceSteerLost {
+			lostBy = string(a.SetBy)
+		}
+		return nil, a.From, lostBy
 	}
-	// A choice whose member may not steer the run now answers nothing, but
-	// it is still there and answers again the moment they may: it is shown,
-	// marked, so nobody reads "asks" on a session that can stop asking
-	// without another word from anyone.
-	suspended := checkSteer(ctx, s.cfg.Store, a.SetBy, run.ID) != nil
-	return &protocol.AutoAllow{From: a.From, SetBy: string(a.SetBy), SetAt: a.SetAt.Format(time.RFC3339), Source: a.Source, Client: a.Client, Suspended: suspended}, ""
+	return &protocol.AutoAllow{From: a.From, SetBy: string(a.SetBy), SetAt: a.SetAt.Format(time.RFC3339), Source: a.Source, Client: a.Client}, "", ""
 }

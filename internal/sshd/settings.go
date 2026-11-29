@@ -84,6 +84,9 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 			}
 		}
 	}
+	if sweepErr := s.endLostAutoAllow(ctx); sweepErr != nil {
+		return nil, rpcError(fmt.Errorf("%s: steer_others is changed, but %w", protocol.MethodWorkspaceSettings, sweepErr))
+	}
 	ws, err := s.cfg.Store.GetWorkspace(ctx, id)
 	if err != nil {
 		return nil, rpcError(err)
@@ -178,8 +181,9 @@ func (s *Server) runProtect(ctx context.Context, member domain.MemberID, params 
 
 	if p.Protected {
 		if rooms := s.cfg.Services.Rooms; rooms != nil {
+			// Protect can fail after protecting, on a publication.
 			if protectErr := rooms.Protect(ctx, id, member); protectErr != nil {
-				return nil, collaborationRPCError(protectErr)
+				return nil, collaborationRPCError(errors.Join(protectErr, s.endLostAutoAllow(ctx)))
 			}
 		} else {
 			update := func() error {
@@ -212,6 +216,9 @@ func (s *Server) runProtect(ctx context.Context, member domain.MemberID, params 
 		} else if updateErr := update(); updateErr != nil {
 			return nil, rpcError(updateErr)
 		}
+	}
+	if sweepErr := s.endLostAutoAllow(ctx); sweepErr != nil {
+		return nil, rpcError(fmt.Errorf("%s: session %s's protection is changed, but %w", protocol.MethodRunProtect, id, sweepErr))
 	}
 	run, err := s.cfg.Store.GetRun(ctx, id)
 	if err != nil {

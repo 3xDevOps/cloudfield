@@ -3,7 +3,9 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/control"
@@ -73,33 +75,8 @@ func (s *Scheduler) autoAnswer(run domain.RunID, req acphost.Request, cancelled 
 // autoAllowedFor is autoAllowed while controller, if any, holds the run's
 // control.
 func (s *Scheduler) autoAllowedFor(ctx context.Context, run domain.RunID, controller domain.MemberID) (store.AutoAllow, error) {
-	choice, err := s.cfg.Store.RunAutoAllow(ctx, run)
+	choice, err := AutoAllowNow(ctx, s.cfg.Store, s.cfg.Bus, run)
 	if err != nil || !choice.On {
-		return store.AutoAllow{}, err
-	}
-	setter, err := s.cfg.Store.GetMember(ctx, choice.SetBy)
-	if errors.Is(err, store.ErrNotFound) {
-		return store.AutoAllow{}, nil
-	}
-	if err != nil {
-		return store.AutoAllow{}, err
-	}
-	r, err := s.cfg.Store.GetRun(ctx, run)
-	if err != nil {
-		return store.AutoAllow{}, err
-	}
-	ws, err := s.cfg.Store.GetWorkspace(ctx, r.WorkspaceID)
-	if err != nil {
-		return store.AutoAllow{}, err
-	}
-	target := permissions.Target{Workspace: r.WorkspaceID, Owner: r.MemberID, Protected: r.Protected, SteerOthers: ws.SteerOthers}
-	for _, repo := range r.Extras {
-		target.Extra = append(target.Extra, repo.WorkspaceID)
-	}
-	if err := permissions.Check(permissions.Steer, permissions.ActorOf(setter), target); err != nil {
-		if errors.Is(err, permissions.ErrDenied) || errors.Is(err, permissions.ErrNoAccess) {
-			return store.AutoAllow{}, nil
-		}
 		return store.AutoAllow{}, err
 	}
 	// The choice and the right to steer were read apart. Unless the very
@@ -112,4 +89,86 @@ func (s *Scheduler) autoAllowedFor(ctx context.Context, run domain.RunID, contro
 		return store.AutoAllow{}, nil
 	}
 	return choice, nil
+}
+
+// AutoAllowNow is the choice that covers run now. An on choice whose
+// chooser may not steer run is ended first, for good: run's own row turns
+// off naming the chooser, with a note on its timeline, and only a person
+// choosing again turns it back on. A request, a read of the session's
+// record and every change that can take the right away all end it here.
+func AutoAllowNow(ctx context.Context, st store.Store, bus events.Bus, run domain.RunID) (store.AutoAllow, error) {
+	for {
+		choice, err := st.RunAutoAllow(ctx, run)
+		if err != nil || !choice.On {
+			return choice, err
+		}
+		err = ChooserMaySteer(ctx, st, choice.SetBy, run)
+		if err == nil {
+			return choice, nil
+		}
+		if !errors.Is(err, store.ErrNotFound) && !errors.Is(err, permissions.ErrDenied) && !errors.Is(err, permissions.ErrNoAccess) {
+			return store.AutoAllow{}, err
+		}
+		at := time.Now()
+		if err = st.EndRunAutoAllow(ctx, run, choice, at); errors.Is(err, store.ErrConflict) {
+			// Someone chose anew since the read: judge that choice.
+			continue
+		} else if err != nil {
+			return store.AutoAllow{}, err
+		}
+		r, err := st.GetRun(ctx, run)
+		if err != nil {
+			return store.AutoAllow{}, err
+		}
+		name := string(choice.SetBy)
+		if m, gerr := st.GetMember(ctx, choice.SetBy); gerr == nil {
+			name = m.DisplayName
+		}
+		if _, err := bus.Publish(ctx, events.Event{WorkspaceID: r.WorkspaceID, RunID: run, Payload: events.TimelinePayload{
+			Kind: events.TimelineNote, Message: "Always allow was turned off: " + name + " may no longer steer this session",
+		}}); err != nil {
+			return store.AutoAllow{}, fmt.Errorf("record the end of Always allow on the timeline: %w", err)
+		}
+		return store.AutoAllow{From: domain.AutoAllowSession, AutoAllowRow: store.AutoAllowRow{
+			RunID: run, SetBy: choice.SetBy, SetAt: at, Source: domain.AutoAllowSourceSteerLost}}, nil
+	}
+}
+
+// EndLostAutoAllow ends, on every session an on choice may cover, closed
+// ones included because they can be reopened, a choice whose chooser may no
+// longer steer that session. The server runs it once at start, and each
+// change that can take that right away runs it before it returns.
+func EndLostAutoAllow(ctx context.Context, st store.Store, bus events.Bus) error {
+	runs, err := st.AutoAllowCandidates(ctx)
+	if err != nil {
+		return fmt.Errorf("end the Always allow choices of members who may no longer steer: %w", err)
+	}
+	for _, run := range runs {
+		if _, err := AutoAllowNow(ctx, st, bus, run); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("end Always allow on session %s if its member may no longer steer it: %w", run, err)
+		}
+	}
+	return nil
+}
+
+// ChooserMaySteer is nil while member may steer run now: the one check of
+// whether a choice member made may still cover run.
+func ChooserMaySteer(ctx context.Context, st store.Store, member domain.MemberID, run domain.RunID) error {
+	m, err := st.GetMember(ctx, member)
+	if err != nil {
+		return err
+	}
+	r, err := st.GetRun(ctx, run)
+	if err != nil {
+		return err
+	}
+	ws, err := st.GetWorkspace(ctx, r.WorkspaceID)
+	if err != nil {
+		return err
+	}
+	target := permissions.Target{Workspace: r.WorkspaceID, Owner: r.MemberID, Protected: r.Protected, SteerOthers: ws.SteerOthers}
+	for _, repo := range r.Extras {
+		target.Extra = append(target.Extra, repo.WorkspaceID)
+	}
+	return permissions.Check(permissions.Steer, permissions.ActorOf(m), target)
 }
