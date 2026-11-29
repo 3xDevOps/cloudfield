@@ -22,7 +22,7 @@ import { useRunAgent } from '@/routes/run/agent-context'
 import { useImplicitControl, type AgentTerminal } from '@/routes/run/agent-terminal'
 import { FormFields, missingRequired } from '@/routes/run/session-form'
 import { answerWord, type Choice, choicePlan, type Headline, plainHeadline, requestHeadline } from '@/routes/run/request-options'
-import { alwaysOffer, type AlwaysOffer } from '@/routes/run/auto-allow'
+import { alwaysOffer, stillAsked, type AlwaysOffer } from '@/routes/run/auto-allow'
 import { MemberAlwaysNote, SessionAlwaysNote, useAutoAllowSupported } from '@/routes/run/auto-allow-status'
 import { LinkSection, PermissionSections, requestDescription, useWholeItem } from '@/routes/run/request-preview'
 import { useStore } from '@/store'
@@ -143,6 +143,7 @@ function Choices({ request, call, who, answering, canAnswer, incomplete, values,
   )
   const allow = plan.kind === 'pills' ? (lasting === 'once' ? plan.once : plan.always) : undefined
   return (
+    <>
     <RequestFooter>
       {plan.kind === 'pills' && (
         <>
@@ -171,8 +172,12 @@ function Choices({ request, call, who, answering, canAnswer, incomplete, values,
           </>
         ) : plan.choices.map((choice) => action(choice, choice.primary ? (call?.tool_kind === 'delete' ? 'danger' : 'primary') : 'secondary'))}
       </RequestActions>
-      {always && (
-        <div role="group" aria-label="Always allow" className="mt-2 grid min-w-0 gap-3 @min-[36rem]:grid-cols-2">
+      {answering.error && <p role="alert" className="text-ui-sm text-state-failed">{answering.error}</p>}
+    </RequestFooter>
+    {/* Below the sticky answers, never in them: on a phone the answers must not grow over the command or diff being approved. */}
+    {always && (
+      <div className="flex min-w-0 flex-col gap-3 border-t border-seam bg-chrome px-4 pt-3 pb-3.5">
+        <div role="group" aria-label="Always allow" className="grid min-w-0 gap-3 @min-[36rem]:grid-cols-2">
           <div className="flex min-w-0 flex-col items-stretch gap-1.5 @min-[36rem]:items-start">
             {alwaysAction('session', 'Always allow in this session')}
             <SessionAlwaysNote />
@@ -184,9 +189,10 @@ function Choices({ request, call, who, answering, canAnswer, incomplete, values,
             </div>
           )}
         </div>
-      )}
-      {answering.error && <p role="alert" className="text-ui-sm text-state-failed">{answering.error}</p>}
-    </RequestFooter>
+        <p className="text-ui-xs text-muted">{stillAsked}</p>
+      </div>
+    )}
+    </>
   )
 }
 

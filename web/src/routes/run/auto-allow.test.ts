@@ -42,7 +42,7 @@ describe('alwaysOffer', () => {
 
 describe('Always allow wording', () => {
   it('counts the running sessions all my sessions covers', () => {
-    expect(memberAlwaysNote(4)).toBe('Allows this and every later tool request in your 4 running sessions, and in sessions you launch from now on. Sudo requests, plan approvals, questions and link requests still ask you. Turn it off in Settings > Launch.')
+    expect(memberAlwaysNote(4)).toBe('Allows this and every later tool request in your 4 running sessions, and in sessions you launch from now on. Turn it off in Settings > Launch.')
     expect(memberAlwaysNote(1)).toContain('your 1 running session,')
     expect(memberAlwaysNote(undefined)).toContain('in all your running sessions,')
   })

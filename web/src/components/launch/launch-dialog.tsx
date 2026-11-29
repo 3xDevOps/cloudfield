@@ -166,7 +166,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const accountName = accounts.find((member) => member.id === account)?.display_name ?? account
   const taskMissing = needsTask(mode, task)
   const promptSetting = saved?.permission_prompts?.state
-  const promptsOffered = (features?.includes(autoAllowFeature) ?? false) && promptSetting !== undefined && mode !== 'headless'
+  const promptsOffered = (features?.includes(autoAllowFeature) ?? false) && promptSetting !== undefined && mode === 'acp'
   const promptsChoice = promptsOffered && <PermissionPromptsControl value={prompts ?? promptSetting} setting={promptSetting} onChange={setPrompts} disabled={launching} />
   useWarmBase(open && cap.hasMethod('workspace.mirror.warm') ? workspaceID : '', task)
   const dictating = useDictating()

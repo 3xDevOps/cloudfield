@@ -48,11 +48,11 @@ export function alwaysOffer(request: AlwaysRequest, run: AutoAllowRun, viewer: s
 /** What Always allow never answers, said the same way on the card, at launch and in Settings. */
 export const stillAsked = 'Sudo requests, plan approvals, questions and link requests still ask you.'
 
-export const sessionAlwaysNote = 'Allows this and every later tool request in this session and its sub-sessions, until you turn it off in the session\'s Details.'
+export const sessionAlwaysNote = 'Allows this and every later tool request in this session and its subsessions, until you turn it off in the session\'s Details.'
 
 export function memberAlwaysNote(sessions: number | undefined): string {
   const where = sessions === undefined ? 'all your running sessions' : `your ${sessions} running session${sessions === 1 ? '' : 's'}`
-  return `Allows this and every later tool request in ${where}, and in sessions you launch from now on. ${stillAsked} Turn it off in Settings > Launch.`
+  return `Allows this and every later tool request in ${where}, and in sessions you launch from now on. Turn it off in Settings > Launch.`
 }
 
 /** Where the choice that covers a session comes from, for "Always allow on · from …". */

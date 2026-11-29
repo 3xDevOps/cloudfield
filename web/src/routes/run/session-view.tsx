@@ -431,7 +431,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
       requests={session.pending}
       caughtUp={session.stream !== 'connecting' && session.seq >= session.stateSeq}
       agent={agent}
-      className="max-md:max-h-[40dvh]"
+      className="max-md:max-h-[70dvh]"
     />
   )
   const [dropStatus, setDropStatus] = useState<{ limit: number; blocked?: string }>({ limit: 0, blocked: 'Files cannot be attached now' })

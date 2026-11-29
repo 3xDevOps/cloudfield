@@ -3074,8 +3074,9 @@ the card and Settings also use). The launch sends `permission_prompts` with
 `client: "dashboard"` whenever the person picked one, the setting's own value
 included, so the pick holds if the setting changes elsewhere; untouched, it
 sends neither and the session follows the setting. A
-Background launch hides the field and sends neither, since the server refuses
-it there; it is not saved in the draft.
+launch that is not Enhanced hides the field and sends neither: the server
+refuses it for Background, and `allow` for Standard. It is not saved in the
+draft.
 
 Where the gateway offers `launch.defaults.get`, the form starts from the
 member's [saved launch choices](teams.md#saved-launch-choices) on the
@@ -4477,11 +4478,12 @@ question, a link, a plan approval or a request without a kind. **Always allow in
 option and `always: "session"`; **Always allow in all my sessions**, shown
 only when the viewer is both the session's `member_id` and its
 `launched_by`, answers with `always: "member"`. Each button has its own line
-under it: the first says it covers the session and its sub-sessions until
+under it: the first says it covers the session and its subsessions until
 turned off in Details, the second counts the running sessions it covers from
-`launch.defaults.get`'s `permission_prompts.sessions` and names what still
-asks. The group sits under the answers, so the most common answer stays
-first. The Needs you page's card keeps **Deny** and **Review**: it shows no
+`launch.defaults.get`'s `permission_prompts.sessions`, and one line under
+both names what still asks. The group sits below the card's sticky answers,
+not in them, so on a phone the answers never grow over the command or diff,
+and the session view lets the docked card take 70% of a phone's height, up from 40%, so the choices and their lines show without scrolling. The Needs you page's card keeps **Deny** and **Review**: it shows no
 preview, so the choices wait on the session's card that Review opens. Both pass `client: "dashboard"`, have no digit
 and no confirm dialog, read **Sending…** while sent, and show the server's
 refusal under the footer, and as a toast when the answer already took the

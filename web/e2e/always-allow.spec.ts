@@ -90,7 +90,7 @@ test('Always allow in this session answers the card, shows on the session, and t
   await expect(always.getByRole('button', { name: 'Always allow in this session' })).toBeVisible()
   await expect(always.getByRole('button', { name: 'Always allow in all my sessions' })).toBeVisible()
   await expect(card.getByText(/^Allows this and every later tool request in your \d+ running sessions?, and in sessions you launch from now on\./)).toBeVisible()
-  await expect(card.getByText(/^Allows this and every later tool request in this session and its sub-sessions/)).toBeVisible()
+  await expect(card.getByText(/^Allows this and every later tool request in this session and its subsessions/)).toBeVisible()
   await expect(card.getByRole('button', { name: 'Yes' })).toHaveAttribute('aria-keyshortcuts', '1')
   await expect(always.getByRole('button', { name: 'Always allow in this session' })).not.toHaveAttribute('aria-keyshortcuts')
 
