@@ -132,6 +132,8 @@ func TestARestartAnnouncesNoMessageBehindATurnAgain(t *testing.T) {
 	if e.sched.Stalled(run.ID, before.Activity) != domain.StallMessageBehindTurn {
 		t.Fatalf("got %s %q, want the stall", before.Activity, before.Reason)
 	}
+	// The restarted server's clock is the real one again.
+	ahead.Store(0)
 	next := e.restart(t, e.sched)
 	waitFor(t, "the adopted session", func() bool {
 		sess := next.acp.session(run.ID)

@@ -9,7 +9,6 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -84,8 +83,7 @@ func (s *Scheduler) readOwedWakes(ctx context.Context) {
 	s.mu.Lock()
 	owed := map[domain.RunID]owedWake{}
 	type quietTurn struct {
-		parked                     time.Time
-		cid                        runtime.ID
+		parked, turn               time.Time
 		mailWakes, saved, standing bool
 	}
 	quiet := map[domain.RunID]quietTurn{}
@@ -95,13 +93,13 @@ func (s *Scheduler) readOwedWakes(ctx context.Context) {
 			owed[id] = owedWake{turn: entry.turnStartedAt, parked: entry.parkedSince}
 		}
 		if entry.quietTurn() {
-			quiet[id] = quietTurn{parked: entry.parkedSince, cid: entry.containerID, mailWakes: s.mailWakesLocked(entry),
+			quiet[id] = quietTurn{parked: entry.parkedSince, turn: entry.turnStartedAt, mailWakes: s.mailWakesLocked(entry),
 				saved: entry.paused, standing: entry.behindTurn != ""}
 		}
 	}
 	s.mu.Unlock()
 	for id, q := range quiet {
-		text, err := s.behindTurn(ctx, id, q.mailWakes, q.saved || s.vmFrozen(q.cid), q.standing, s.cfg.Now().UTC())
+		text, err := s.behindTurn(ctx, id, q.turn, q.mailWakes, q.saved, q.standing, s.cfg.Now().UTC())
 		if errors.Is(err, errTurnUnread) {
 			continue
 		}
@@ -172,18 +170,17 @@ var errTurnUnread = errors.New("scheduler: the session's turn could not be read"
 // itself reports, never on the stall check's guess: a turn is in flight,
 // its last progress is behindTurnAfter old, and a prompt its queue still
 // holds or mail no inbox read has returned, not held by design (heldMail),
-// has waited as long. A run the server holds for memory (held: its VM
-// frozen or saved) reports nothing and cannot go on: what waits for it is
-// named with that reason. The text holds a time, never an age.
+// has waited as long. A run the server saved for memory with its turn in
+// flight (held) cannot go on: what waits for it is named with that reason.
+// A VM the memory brake freezes thaws within moments or is saved, so a
+// freeze alone changes nothing here. The text holds a time, never an age.
 //
-// A stall that stands is announced once: it ends when the turn ends or
-// nothing waits any more, not because a restart, an adopted session or a
-// prompt not yet redelivered left a fact unread for a while.
-func (s *Scheduler) behindTurn(ctx context.Context, run domain.RunID, mailWakes, held, standing bool, now time.Time) (string, error) {
+// A stall that stands skips the two ages and ends when the turn ends,
+// makes progress or has nothing waiting. It is shown and never pushed.
+func (s *Scheduler) behindTurn(ctx context.Context, run domain.RunID, turn time.Time, mailWakes, held, standing bool, now time.Time) (string, error) {
 	// Silence is counted in this connection only: an adopted session does
 	// not say when its turn last made progress before the restart.
 	var quietSince time.Time
-	var turn time.Time
 	prompts, known := 0, false
 	sess := s.acp.session(run)
 	switch {
@@ -196,6 +193,11 @@ func (s *Scheduler) behindTurn(ctx context.Context, run domain.RunID, mailWakes,
 		}
 		turn = st.TurnStartedAt
 		prompts, known = st.Queued, true
+		// Just adopted, the queue is empty until the prompts behind the
+		// turn are delivered again: a stall that stands goes by the marks.
+		if standing && prompts == 0 && now.Sub(st.OpenedAt) < restartWakeGrace {
+			known = false
+		}
 		for _, at := range []time.Time{st.TurnStartedAt, st.OpenedAt, st.LastProgress} {
 			if at.After(quietSince) {
 				quietSince = at
@@ -227,12 +229,7 @@ func (s *Scheduler) behindTurn(ctx context.Context, run domain.RunID, mailWakes,
 	}
 	// The store's mark outlives the queue for the prompt a turn took, so
 	// only as many as the agent still holds are behind the turn. A run
-	// with no open agent session, and a stall that stands over an empty
-	// queue, go by every mark: the queue is empty until an adopted
-	// session's prompts are delivered again.
-	if !known || standing && prompts == 0 {
-		known, prompts = false, 0
-	}
+	// saved with no agent session open goes by every mark.
 	if prompts > 0 || !known {
 		prompt, err := s.cfg.Store.OldestQueuedPrompt(ctx, run, prompts)
 		if err != nil {
