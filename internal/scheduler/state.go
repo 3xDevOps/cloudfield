@@ -481,24 +481,26 @@ type sidecar struct {
 	// confirmed in a container of this run.
 	VerifiedLogins []domain.Account `json:"verified_logins,omitempty"`
 	// Restricted are the accounts the run left on a restriction message.
-	Restricted          []domain.MemberID        `json:"restricted,omitempty"`
-	Reporter            harness.Reporter         `json:"reporter,omitempty"`
-	Egress              bool                     `json:"egress,omitempty"`
-	AgentState          agentstatus.State        `json:"agent_state,omitempty"`
-	AgentReason         string                   `json:"agent_reason,omitempty"`
-	AgentTools          bool                     `json:"agent_tools,omitempty"`
-	AgentUsageLimit     bool                     `json:"agent_usage_limit,omitempty"`
-	TurnStartedAt       *time.Time               `json:"turn_started_at,omitempty"`
-	BetweenTurns        bool                     `json:"between_turns,omitempty"`
-	PendingInputs       []domain.RunInputRequest `json:"pending_inputs,omitempty"`
-	InputStartedAt      *time.Time               `json:"input_started_at,omitempty"`
-	InputPublishPending bool                     `json:"input_publish_pending,omitempty"`
-	ReportedOutcome     domain.RunStatus         `json:"reported_outcome,omitempty"`
-	IdleReason          string                   `json:"blocked_reason,omitempty"`
-	IdleShown           bool                     `json:"blocked_shown,omitempty"`
-	IdleReportID        string                   `json:"blocked_report_id,omitempty"`
-	IdleReportAt        *time.Time               `json:"blocked_report_at,omitempty"`
-	WorkersReason       string                   `json:"workers_reason,omitempty"`
+	Restricted      []domain.MemberID        `json:"restricted,omitempty"`
+	Reporter        harness.Reporter         `json:"reporter,omitempty"`
+	Egress          bool                     `json:"egress,omitempty"`
+	AgentState      agentstatus.State        `json:"agent_state,omitempty"`
+	AgentReason     string                   `json:"agent_reason,omitempty"`
+	AgentTools      bool                     `json:"agent_tools,omitempty"`
+	AgentUsageLimit bool                     `json:"agent_usage_limit,omitempty"`
+	TurnStartedAt   *time.Time               `json:"turn_started_at,omitempty"`
+	BetweenTurns    bool                     `json:"between_turns,omitempty"`
+	PendingInputs   []domain.RunInputRequest `json:"pending_inputs,omitempty"`
+	// InputOpenedAt is when each of PendingInputs opened, in their order.
+	InputOpenedAt       []time.Time      `json:"input_opened_at,omitempty"`
+	InputStartedAt      *time.Time       `json:"input_started_at,omitempty"`
+	InputPublishPending bool             `json:"input_publish_pending,omitempty"`
+	ReportedOutcome     domain.RunStatus `json:"reported_outcome,omitempty"`
+	IdleReason          string           `json:"blocked_reason,omitempty"`
+	IdleShown           bool             `json:"blocked_shown,omitempty"`
+	IdleReportID        string           `json:"blocked_report_id,omitempty"`
+	IdleReportAt        *time.Time       `json:"blocked_report_at,omitempty"`
+	WorkersReason       string           `json:"workers_reason,omitempty"`
 	// Stalled names the fact that made the run need a member, and
 	// StalledOver is the raw reason its reason replaced.
 	Stalled domain.Stall `json:"stalled,omitempty"`
@@ -543,6 +545,7 @@ func (e *supervised) sidecar() sidecar {
 	}
 	var inputStartedAt *time.Time
 	pendingInputs := e.pendingInputs
+	var inputOpenedAt []time.Time
 	inputPublishPending := e.inputPublishPending
 	if (len(pendingInputs) != 0 || inputPublishPending) && !e.status.Terminal() && !e.exitObserved && !e.retained && !e.destroyPending {
 		started := e.startedAt
@@ -550,6 +553,9 @@ func (e *supervised) sidecar() sidecar {
 	} else {
 		pendingInputs = nil
 		inputPublishPending = false
+	}
+	for _, request := range pendingInputs {
+		inputOpenedAt = append(inputOpenedAt, e.inputOpened[request])
 	}
 	var swap *accountSwap
 	if e.accountSwap != nil {
@@ -608,6 +614,7 @@ func (e *supervised) sidecar() sidecar {
 		TurnStartedAt:       turnStartedAt,
 		BetweenTurns:        e.betweenTurns,
 		PendingInputs:       pendingInputs,
+		InputOpenedAt:       inputOpenedAt,
 		InputStartedAt:      inputStartedAt,
 		InputPublishPending: inputPublishPending,
 		ReportedOutcome:     e.reported,

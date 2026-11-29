@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -141,6 +142,9 @@ type RunController interface {
 	// Cause is what chose activity for the live run; empty when unknown or
 	// when the run's activity has since changed.
 	Cause(run domain.RunID, activity domain.RunActivity) events.RunStatusCause
+	// InputOpened is when each of the run's pending requests opened, by
+	// request id.
+	InputOpened(run domain.RunID) map[string]time.Time
 	// Stalled names the fact that makes the live run stalled while it shows
 	// activity; empty when it is not.
 	Stalled(run domain.RunID, activity domain.RunActivity) domain.Stall

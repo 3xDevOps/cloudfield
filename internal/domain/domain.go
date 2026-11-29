@@ -164,17 +164,6 @@ const (
 	WaitBrokenReasonPrefix   = "wait broken: "
 )
 
-// NeededSince is when the run began to need a member as it does now, given
-// spell, the start of its unbroken needs-you state: the later of the two,
-// since a request that opens during a running turn moves only the state and
-// a new reason inside the state moves only StatusChangedAt.
-func (r *Run) NeededSince(spell time.Time) time.Time {
-	if r.StatusChangedAt != nil && r.StatusChangedAt.After(spell) {
-		return *r.StatusChangedAt
-	}
-	return spell
-}
-
 // Stall names the fact that makes a live run stalled: nothing but a person
 // moves it. Empty on a run that is not stalled.
 type Stall string

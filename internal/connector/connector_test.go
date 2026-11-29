@@ -1075,6 +1075,7 @@ func (*fakeRuns) LoginProblem(domain.MemberID, domain.MemberID, string, harness.
 }
 func (*fakeRuns) Cause(domain.RunID, domain.RunActivity) events.RunStatusCause { return "" }
 func (*fakeRuns) Stalled(domain.RunID, domain.RunActivity) domain.Stall        { return "" }
+func (*fakeRuns) InputOpened(domain.RunID) map[string]time.Time                { return nil }
 func (*fakeRuns) Wait(domain.RunID, domain.RunActivity) *domain.RunWait        { return nil }
 func (*fakeRuns) Liveness(domain.RunID) (domain.RunLiveness, bool) {
 	return domain.RunLiveness{}, false

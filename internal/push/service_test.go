@@ -29,6 +29,7 @@ const testQuiet = 300 * time.Millisecond
 type fakeRuns struct {
 	mu     sync.Mutex
 	inputs map[domain.RunID][]domain.RunInputRequest
+	opened map[domain.RunID]map[string]time.Time
 	paused atomic.Bool
 }
 
@@ -40,10 +41,36 @@ func (f *fakeRuns) PendingInputs(run domain.RunID) []domain.RunInputRequest {
 
 func (f *fakeRuns) Paused(domain.RunID) bool { return f.paused.Load() }
 
+// InputOpened says every pending request opened when it was set.
+func (f *fakeRuns) InputOpened(run domain.RunID) map[string]time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.opened[run]
+}
+
 func (f *fakeRuns) set(run domain.RunID, inputs ...domain.RunInputRequest) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.inputs[run] = inputs
+	opened := map[string]time.Time{}
+	for _, in := range inputs {
+		at, ok := f.opened[run][in.ID]
+		if !ok {
+			at = time.Now()
+		}
+		opened[in.ID] = at
+	}
+	if f.opened == nil {
+		f.opened = map[domain.RunID]map[string]time.Time{}
+	}
+	f.opened[run] = opened
+}
+
+// openedAgo moves when one of run's requests opened into the past.
+func (f *fakeRuns) openedAgo(run domain.RunID, request string, ago time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.opened[run][request] = time.Now().Add(-ago)
 }
 
 // device is a subscribed browser and the push service in front of it: what
@@ -83,6 +110,8 @@ type harness struct {
 	clock clock
 
 	keyPath string
+	// stillOwed, when set, replaces a restarted service's stillOwedAfter.
+	stillOwed time.Duration
 }
 
 func newHarness(t *testing.T) *harness {
@@ -142,6 +171,9 @@ func (h *harness) start() {
 	}
 	if h.cards != nil {
 		svc.UseCards(h.cards)
+	}
+	if h.stillOwed > 0 {
+		svc.stillOwed = h.stillOwed
 	}
 	if err = svc.Start(h.ctx); err != nil {
 		h.t.Fatalf("Start: %v", err)

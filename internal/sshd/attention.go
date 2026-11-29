@@ -26,9 +26,8 @@ type attentionRun struct {
 	run     *domain.Run
 	paused  bool
 	stalled domain.Stall
-	// needed is when the run began to need a member as it does now, zero
-	// when it is not in needs-you.
-	needed     time.Time
+	// opened is when each of inputs opened, by request id.
+	opened     map[string]time.Time
 	controller domain.MemberID
 	inputs     []domain.RunInputRequest
 	pending    []acphost.Request
@@ -129,17 +128,9 @@ func (s *Server) attentionRun(ctx context.Context, run *domain.Run) (*attentionR
 		r.paused = s.cfg.Runs.Paused(run.ID)
 		r.stalled = s.cfg.Runs.Stalled(run.ID, run.Activity)
 		r.inputs = s.cfg.Runs.PendingInputs(run.ID)
+		r.opened = s.cfg.Runs.InputOpened(run.ID)
 		if run.ACP && len(r.inputs) > 0 {
 			r.pending = s.cfg.Runs.ACPPending(run.ID)
-		}
-	}
-	if run.Status.Live() && run.Activity == domain.ActivityNeedsYou {
-		spell, err := s.cfg.Store.NeedsYouSince(ctx, run.ID)
-		if err != nil {
-			return nil, err
-		}
-		if !spell.IsZero() {
-			r.needed = run.NeededSince(spell)
 		}
 	}
 	if s.cfg.Control != nil {
@@ -463,10 +454,14 @@ func (row attentionRow) item(r *attentionRun, viewer attentionViewer) protocol.A
 		Kind: row.kind, RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID),
 		Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusChangedAt),
 	}
-	if !r.needed.IsZero() {
-		item.Since = since(&r.needed)
-	}
 	row.fill(r, viewer, &item)
+	// A request's age is its own: one that opens during a running turn
+	// moves no status.
+	if item.Request != nil {
+		if at, ok := r.opened[item.Request.ID]; ok {
+			item.Since = since(&at)
+		}
+	}
 	return item
 }
 

@@ -117,9 +117,9 @@ type Run struct {
 	StartedAt       *string `json:"started_at"`
 	FinishedAt      *string `json:"finished_at"`
 	StatusChangedAt *string `json:"status_changed_at,omitempty"`
-	// NeedsYouSince is when the run's current needs-you state began. A
-	// request that opens during a running turn does not move
-	// status_changed_at.
+	// NeedsYouSince is when the oldest request the run still waits on a
+	// person for opened. A request that opens during a running turn does
+	// not move status_changed_at.
 	NeedsYouSince     *string `json:"needs_you_since,omitempty"`
 	ProfileSnapshotID string  `json:"profile_snapshot_id,omitempty"`
 	// Always present, including zero; web clients keep it optional for older

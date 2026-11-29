@@ -593,6 +593,9 @@ type supervised struct {
 	midTurn     bool
 	stalled     domain.Stall
 	stalledOver string
+	// inputOpened is when each of pendingInputs opened: what a person's
+	// answer has been owed since.
+	inputOpened map[domain.RunInputRequest]time.Time
 	// turnStartedAt is when the agent's last turn started; child mail a
 	// parent got before it is mail that turn could handle.
 	turnStartedAt time.Time

@@ -31,6 +31,7 @@ var ErrSudoNotPending = errors.New("no such sudo request waits: it was decided, 
 // Scheduler.mu, so a request missing from the set has its decision sent.
 type sudoRequest struct {
 	input    domain.RunInputRequest
+	opened   time.Time
 	command  string
 	decision chan sudoDecision
 }
@@ -103,6 +104,7 @@ func (s *Scheduler) awaitSudo(ctx context.Context, entry *supervised, p protocol
 			ID: domain.SudoRequestPrefix + strings.ToLower(rand.Text()), SessionID: domain.SudoSessionID,
 			Kind: "permission", Title: "Run " + as,
 		},
+		opened:   time.Now().UTC(),
 		command:  as,
 		decision: make(chan sudoDecision, 1),
 	}

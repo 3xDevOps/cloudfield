@@ -58,7 +58,6 @@ var (
 // Store is the persistence the service reads and writes.
 type Store interface {
 	GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error)
-	NeedsYouSince(ctx context.Context, run domain.RunID) (time.Time, error)
 	GetWorkspace(ctx context.Context, id domain.WorkspaceID) (*domain.Workspace, error)
 	GetMember(ctx context.Context, id domain.MemberID) (*domain.Member, error)
 	ListMembers(ctx context.Context) ([]*domain.Member, error)
@@ -68,6 +67,8 @@ type Store interface {
 // Runs is what the scheduler knows about a live run that its row does not.
 type Runs interface {
 	PendingInputs(run domain.RunID) []domain.RunInputRequest
+	// InputOpened is when each pending request opened, by request id.
+	InputOpened(run domain.RunID) map[string]time.Time
 	Paused(run domain.RunID) bool
 }
 
@@ -610,19 +611,15 @@ func (s *Service) read(ctx context.Context, id domain.RunID) (*domain.Run, *need
 	if err != nil || !reaches {
 		return run, nil, err
 	}
-	// A request still open stillOwed after the run began to wait for an
-	// answer is a need of its own, so it is announced once more.
-	if n.answer != "" {
-		spell, err := s.store.NeedsYouSince(ctx, id)
-		if err != nil {
-			return run, nil, err
-		}
-		if !spell.IsZero() {
-			if wait := run.NeededSince(spell).Add(s.stillOwed).Sub(s.now()); wait > 0 {
-				n.raiseIn = wait
-			} else {
-				n.key, n.body = n.key+"|still", stillOwedLead+n.body
-			}
+	// A request still open stillOwed after it opened is a need of its own,
+	// so it is announced once more. That need began when the first one
+	// came due, which a server that started later takes as announced.
+	if opened, ok := s.runs.InputOpened(id)[n.answer]; ok && n.answer != "" {
+		due := opened.Add(s.stillOwed)
+		if wait := due.Sub(s.now()); wait > 0 {
+			n.raiseIn = wait
+		} else {
+			n.key, n.body, n.since = n.key+"|still", stillOwedLead+n.body, due
 		}
 	}
 	return run, n, nil
