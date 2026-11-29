@@ -92,6 +92,7 @@ test('a super admin sets automatic updates on the real server, and is asked befo
   await expect(ask).toContainText('On the nightly channel that is up to 6 scheduled releases a day, each a restart, and more if one is rolled back or an admin cuts builds by hand.')
   await ask.getByRole('button', { name: 'Cancel' }).click()
   await expect(pills.getByRole('radio', { name: 'When idle' })).toBeChecked()
+  await expect(pills.getByRole('radio', { name: 'As soon as released' })).toBeFocused()
 
   await pills.getByRole('radio', { name: 'As soon as released' }).click()
   await ask.getByRole('button', { name: 'Update as soon as released' }).click()

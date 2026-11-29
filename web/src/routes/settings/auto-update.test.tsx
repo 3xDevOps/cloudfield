@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describeEvent } from '@/components/event-words'
 import type { Event, GatewayCapabilities, ServerUpdateStatus } from '@/lib/types'
 import { AutoUpdateRow } from '@/routes/settings/auto-update'
@@ -49,6 +50,8 @@ describe('automatic updates setting', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
     expect(client.serverAutoUpdateSet).not.toHaveBeenCalled()
     expect(dialog.textContent).not.toMatch(/launched again|in those minutes|5 minutes/)
+    // The question has no trigger of its own: focus goes back to the choice that asked it.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'As soon as released' })))
 
     fireEvent.click(screen.getByRole('radio', { name: 'As soon as released' }))
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Update as soon as released' }))
@@ -89,6 +92,28 @@ describe('automatic updates setting', () => {
     await waitFor(() => expect(screen.getByRole('radio', { name: 'As soon as released' }).getAttribute('aria-checked')).toBe('true'))
     expect(await screen.findByText("Saved. Reading the server's update status again failed:")).toBeDefined()
     expect(screen.getByRole('alert').textContent).toBe(refusal)
+  })
+
+  it('moves between the pills with the arrows without saving, and chooses with Space', async () => {
+    seed({ auto_update: 'off' })
+    const client = fakeApi()
+    render(<AutoUpdateRow client={client} />)
+    const radio = (name: string) => screen.getByRole('radio', { name })
+    // An arrow held down selects what it lands on, as a browser delivers keyup after the move.
+    const arrow = async (key: string, from: string, to: string) => {
+      fireEvent.keyDown(radio(from), { key })
+      await waitFor(() => expect(document.activeElement).toBe(radio(to)))
+      fireEvent.keyUp(radio(to), { key })
+    }
+    radio('Off').focus()
+    await arrow('ArrowRight', 'Off', 'When idle')
+    await arrow('ArrowRight', 'When idle', 'As soon as released')
+    expect(client.serverAutoUpdateSet).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await arrow('ArrowLeft', 'As soon as released', 'When idle')
+    await userEvent.setup().keyboard(' ')
+    await waitFor(() => expect(client.serverAutoUpdateSet).toHaveBeenCalledWith('idle'))
+    expect(client.serverAutoUpdateSet).toHaveBeenCalledTimes(1)
   })
 
   it('is absent on a server from before the setting', () => {

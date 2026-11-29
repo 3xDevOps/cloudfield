@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Code } from '@/components/ui/code'
@@ -56,6 +56,8 @@ export function AutoUpdateChoice({ status, client = api }: { status: ServerUpdat
   const [error, setError] = useState<string | null>(null)
   const [retired, setRetired] = useState('')
   const [unread, setUnread] = useState<string | null>(null)
+  const pills = useRef<HTMLDivElement>(null)
+  const arrowing = useRef(false)
   const current = status.auto_update ?? 'off'
 
   const save = async (mode: AutoUpdate) => {
@@ -78,6 +80,8 @@ export function AutoUpdateChoice({ status, client = api }: { status: ServerUpdat
   }
 
   const choose = (mode: AutoUpdate) => {
+    // Arrows only move focus here: Space chooses, so passing a choice saves nothing.
+    if (busy || arrowing.current) return
     // The upgrade note stays until a super admin chooses, so choosing the
     // current value is still a save.
     if (mode === current && !status.auto_update_note) return
@@ -87,7 +91,19 @@ export function AutoUpdateChoice({ status, client = api }: { status: ServerUpdat
 
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      <RadioPills aria-label="Automatic updates" value={status.auto_update_note ? '' : current} disabled={busy} className="max-w-full flex-wrap" onValueChange={(v) => choose(v as AutoUpdate)}>
+      <RadioPills
+        ref={pills}
+        aria-label="Automatic updates"
+        value={status.auto_update_note ? '' : current}
+        className="max-w-full flex-wrap"
+        onKeyDownCapture={(e) => {
+          if (e.key.startsWith('Arrow')) arrowing.current = true
+        }}
+        onKeyUpCapture={() => {
+          arrowing.current = false
+        }}
+        onValueChange={(v) => choose(v as AutoUpdate)}
+      >
         {modes.map((m) => (
           <RadioPillsItem key={m} value={m}>{autoUpdateLabel[m]}</RadioPillsItem>
         ))}
@@ -101,7 +117,14 @@ export function AutoUpdateChoice({ status, client = api }: { status: ServerUpdat
         </>
       )}
       <Dialog open={asking} onOpenChange={setAsking}>
-        <DialogContent className="grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
+        <DialogContent
+          className="grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden"
+          onCloseAutoFocus={(e) => {
+            // The dialog has no trigger to return to: the choice that opened it is.
+            e.preventDefault()
+            pills.current?.querySelector<HTMLElement>('[data-indicator-key="available"]')?.focus()
+          }}
+        >
           <DialogHeader>
             <DialogTitle>Update as soon as a release is out?</DialogTitle>
             <DialogDescription>Each update stops the server and starts the new version while people and agents work.</DialogDescription>
