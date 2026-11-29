@@ -276,7 +276,7 @@ func (r *attentionRun) request(input *domain.RunInputRequest) *protocol.Attentio
 		if pending.ID != input.ID {
 			continue
 		}
-		out.Title, out.Schema, out.URL = pending.Title, pending.Schema, pending.URL
+		out.Title, out.Schema, out.URL, out.ToolKind = pending.Title, pending.Schema, pending.URL, pending.ToolKind
 		for _, o := range pending.Options {
 			out.Options = append(out.Options, protocol.AttentionOption{ID: o.ID, Label: o.Name, Kind: o.Kind})
 		}

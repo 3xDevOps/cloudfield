@@ -126,6 +126,9 @@ func (d *DB) TransferRunWithHandoff(ctx context.Context, h *HandoffOutbox) error
 	if err != nil {
 		return fmt.Errorf("store: transfer session: %w", mapConstraint(err, ErrNotFound))
 	}
+	if _, err = tx.ExecContext(ctx, autoAllowOffDetached, h.RunID, h.ToMemberID, updated); err != nil {
+		return fmt.Errorf("store: transfer session: %w", err)
+	}
 	if _, err = tx.ExecContext(ctx, detachTransferred, h.RunID, h.ToMemberID); err != nil {
 		return fmt.Errorf("store: transfer session: %w", err)
 	}

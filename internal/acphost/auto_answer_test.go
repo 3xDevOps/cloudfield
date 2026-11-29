@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	acp "github.com/coder/acp-go-sdk"
 )
@@ -96,5 +97,26 @@ func TestAutoAnswerAllowsOnceWithoutAPerson(t *testing.T) {
 	}
 	if res := <-got; res != `{"outcome":{"optionId":"reject","outcome":"selected"}}` {
 		t.Fatalf("a request with no allow_once option was not left to a person: %s", res)
+	}
+}
+
+// After a restart reattaches a session, its keeper sends again whatever was
+// left unanswered, including a request a person rejected as the server went
+// down. None of that is answered automatically.
+func TestAutoAnswerLeavesAKeepersBacklogToAPerson(t *testing.T) {
+	c := &Conn{}
+	if c.fromBeforeRestart("7") {
+		t.Fatal("a request on a connection that was never adopted counts as backlog")
+	}
+	c.reuseRequests([]Request{{ID: "a", RPCID: "7"}}, 40*time.Millisecond)
+	if !c.fromBeforeRestart("9") || !c.fromBeforeRestart("7") {
+		t.Fatal("a request inside the keeper's replay window does not count as backlog")
+	}
+	time.Sleep(60 * time.Millisecond)
+	if c.fromBeforeRestart("9") {
+		t.Fatal("a new request after the replay window still counts as backlog")
+	}
+	if !c.fromBeforeRestart("7") {
+		t.Fatal("a request the log shows pending stopped counting as backlog")
 	}
 }

@@ -171,6 +171,9 @@ type Conn struct {
 	// cancelled is closed and replaced each time pending requests are
 	// cancelled.
 	cancelled chan struct{}
+	// backlogUntil is when an adopted session's keeper has sent again every
+	// request the last server process left unanswered.
+	backlogUntil time.Time
 	// reuse holds the ids an adopted session's log gives requests still
 	// pending, for the agent's requests the keeper sends again.
 	reuse []Request
@@ -744,8 +747,13 @@ func (c *Conn) permission(ctx context.Context, params json.RawMessage, rpcID str
 		c.events.requestClosed(req)
 		return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": req.Answer}}, nil
 	}
-	if i >= 0 && req.Options[i].Kind == "allow_once" && req.AutoAnswerable() && c.autoAnswer != nil && !c.reused(rpcID) {
+	if i >= 0 && req.Options[i].Kind == "allow_once" && req.AutoAnswerable() && c.autoAnswer != nil && !c.fromBeforeRestart(rpcID) {
 		if auto, ok := c.autoAnswer(req); ok {
+			select {
+			case <-cancelled:
+				return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, nil
+			default:
+			}
 			req.ID, req.Status, req.Answer, req.Auto = rand.Text(), RequestAnswered, req.Options[i].ID, &auto
 			c.events.requestClosed(req)
 			return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": req.Answer}}, nil
@@ -758,12 +766,16 @@ func (c *Conn) permission(ctx context.Context, params json.RawMessage, rpcID str
 	return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": a.optionID}}, nil
 }
 
-// reused reports whether the agent sent rpcID before this connection: a
-// request a person was already shown, which stays theirs to answer.
-func (c *Conn) reused(rpcID string) bool {
+// fromBeforeRestart reports whether a request may be one the agent sent
+// before this connection, which stays a person's to answer: the item log
+// shows rpcID pending, or the keeper of an adopted session may still be
+// sending again what the last server process left unanswered, a request a
+// person rejected in its last moment included.
+func (c *Conn) fromBeforeRestart(rpcID string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return rpcID != "" && slices.ContainsFunc(c.reuse, func(r Request) bool { return r.RPCID == rpcID })
+	return time.Now().Before(c.backlogUntil) ||
+		rpcID != "" && slices.ContainsFunc(c.reuse, func(r Request) bool { return r.RPCID == rpcID })
 }
 
 // toolCallUpdateFrom turns a permission request's tool call into a
@@ -918,6 +930,7 @@ func (c *Conn) reuseRequests(pending []Request, wait time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.reuse = pending
+	c.backlogUntil = time.Now().Add(wait)
 	if len(pending) == 0 {
 		return
 	}

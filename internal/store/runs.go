@@ -633,10 +633,11 @@ func (d *DB) updateRunStatus(ctx context.Context, id domain.RunID, status domain
 	case err != nil:
 		return RunStatusStamp{}, fmt.Errorf("store: update session status: %w", err)
 	}
-	// A person's auto-allow choice lasts until the session ends. A failed
-	// or interrupted session is one a restart can leave and reopen.
+	// A person's choice to stop asking lasts until the session ends; one
+	// to keep asking stays for a reopen. A failed or interrupted session
+	// is one a restart can leave and reopen.
 	if status == domain.RunCompleted || status == domain.RunMerged || status == domain.RunAbandoned {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM run_auto_allow WHERE run_id = ? AND source <> 'handoff'`, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM run_auto_allow WHERE run_id = ? AND state = 'on'`, id); err != nil {
 			return RunStatusStamp{}, fmt.Errorf("store: update session status: %w", err)
 		}
 	}
@@ -705,6 +706,9 @@ func (d *DB) TransferRun(ctx context.Context, id domain.RunID, to domain.MemberI
 			return err
 		}
 		return fmt.Errorf("store: transfer session: %w", mapConstraint(err, ErrNotFound))
+	}
+	if _, err = tx.ExecContext(ctx, autoAllowOffDetached, id, to, time.Now().UnixNano()); err != nil {
+		return fmt.Errorf("store: transfer session: %w", err)
 	}
 	if _, err = tx.ExecContext(ctx, detachTransferred, id, to); err != nil {
 		return fmt.Errorf("store: transfer session: %w", err)

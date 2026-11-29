@@ -220,10 +220,11 @@ type Request struct {
 }
 
 // AutoAnswerable reports whether r is a request auto-allow may answer: an
-// agent's permission request to use a tool. Approving a plan or another
-// change of mode (switch_mode) is a person's decision each time.
+// agent's permission request to use a tool of a known kind. Approving a
+// plan or another change of mode (switch_mode) is a person's decision each
+// time, and so is a request that does not say what kind of tool it is for.
 func (r Request) AutoAnswerable() bool {
-	return r.Kind == RequestPermission && r.ToolKind != "switch_mode"
+	return r.Kind == RequestPermission && r.ToolKind != "" && r.ToolKind != "switch_mode"
 }
 
 // AutoAnswer is whose choice answered a permission request: the member who

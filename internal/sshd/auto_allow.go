@@ -76,7 +76,9 @@ func (s *Server) checkAlways(ctx context.Context, member domain.MemberID, run do
 	requests := s.cfg.Runs.ACPPending(run)
 	i := slices.IndexFunc(requests, func(r acphost.Request) bool { return r.ID == request })
 	if i < 0 {
-		return nil, acpError(acphost.ErrUnknownRequest)
+		// Not pending: the answer itself says whether it was already
+		// answered or never existed, and always goes with no answer.
+		return nil, nil
 	}
 	pending := requests[i]
 	if !pending.AutoAnswerable() || !slices.ContainsFunc(pending.Options, func(o acphost.Option) bool {
@@ -133,7 +135,7 @@ func (s *Server) setRunAutoAllow(ctx context.Context, member domain.MemberID, ru
 	if err != nil {
 		return err
 	}
-	if on && (!r.ACP || !r.Status.Live()) {
+	if on && (!r.ACP || r.Mode == domain.LaunchHeadless || !r.Status.Live()) {
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
 			"session %s is not a running Enhanced session (%s, %s), so it has no permission requests Cloudfield answers", run, r.Mode, r.Status)}
 	}
@@ -231,16 +233,14 @@ func (s *Server) runAutoAllowSet(ctx context.Context, member domain.MemberID, ra
 	case protocol.AutoAllowInherit:
 		// The setting it falls back to is the owner's, so only they say
 		// the session follows it.
-		if r, gerr := s.cfg.Store.GetRun(ctx, run); gerr != nil {
-			return nil, rpcError(gerr)
-		} else if r.MemberID != member {
-			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
-				"%s: only session %s's owner makes it follow their own setting; turn Always allow on or off for the session instead", protocol.MethodRunAutoAllowSet, run)}
-		}
 		perr = s.admitWithoutLease(ctx, member, run, protocol.MethodRunAutoAllowSet, "its permission requests are theirs to answer", func() error {
 			r, err := s.cfg.Store.GetRun(ctx, run)
 			if err != nil {
 				return err
+			}
+			if r.MemberID != member {
+				return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
+					"%s: only session %s's owner makes it follow their own setting; turn Always allow on or off for the session instead", protocol.MethodRunAutoAllowSet, run)}
 			}
 			if err := s.cfg.Store.ClearRunAutoAllow(ctx, run); err != nil {
 				if errors.Is(err, store.ErrNotFound) {

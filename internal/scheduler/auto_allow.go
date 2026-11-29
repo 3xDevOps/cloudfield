@@ -15,11 +15,43 @@ import (
 
 // autoAnswer decides one permission request of run without a person: only
 // while a person's choice covers the session, that person may still steer
-// it, and nobody else holds its control. Any failure to establish that
-// leaves the request for a person.
+// it, and nobody else holds its control. The choice is read and the answer
+// recorded under the run's control admission, which turning it on and
+// taking control both hold. Any failure to establish or record it leaves
+// the request for a person.
 func (s *Scheduler) autoAnswer(run domain.RunID, req acphost.Request) (acphost.AutoAnswer, bool) {
 	ctx := context.Background()
-	choice, err := s.autoAllowed(ctx, run)
+	var choice store.AutoAllow
+	decide := func(controller domain.MemberID) error {
+		var err error
+		if choice, err = s.autoAllowedFor(ctx, run, controller); err != nil || !choice.On {
+			return err
+		}
+		r, err := s.cfg.Store.GetRun(ctx, run)
+		if err != nil {
+			return err
+		}
+		name := string(choice.SetBy)
+		if m, err := s.cfg.Store.GetMember(ctx, choice.SetBy); err == nil {
+			name = m.DisplayName
+		}
+		// No record, no automatic answer.
+		_, err = s.cfg.Bus.Publish(ctx, events.Event{WorkspaceID: r.WorkspaceID, RunID: run, Payload: events.TimelinePayload{
+			Kind: events.TimelineNote, Message: "allowed automatically (Always allow, turned on by " + name + "): " + req.Title,
+		}})
+		return err
+	}
+	var err error
+	if s.cfg.Control == nil {
+		err = decide("")
+	} else {
+		err = s.cfg.Control.AdmitSnapshot(string(run), func(holder control.Snapshot, held bool) error {
+			if held {
+				return decide(holder.MemberID)
+			}
+			return decide("")
+		})
+	}
 	if err != nil {
 		slog.Warn("scheduler: auto allow not applied; the request waits for a person", "run", run, "error", err)
 		return acphost.AutoAnswer{}, false
@@ -27,42 +59,7 @@ func (s *Scheduler) autoAnswer(run domain.RunID, req acphost.Request) (acphost.A
 	if !choice.On {
 		return acphost.AutoAnswer{}, false
 	}
-	r, err := s.cfg.Store.GetRun(ctx, run)
-	if err != nil {
-		return acphost.AutoAnswer{}, false
-	}
-	name := string(choice.SetBy)
-	if m, err := s.cfg.Store.GetMember(ctx, choice.SetBy); err == nil {
-		name = m.DisplayName
-	}
-	// No record, no automatic answer.
-	if _, err := s.cfg.Bus.Publish(ctx, events.Event{WorkspaceID: r.WorkspaceID, RunID: run, Payload: events.TimelinePayload{
-		Kind: events.TimelineNote, Message: "allowed automatically (Always allow, turned on by " + name + "): " + req.Title,
-	}}); err != nil {
-		slog.Warn("scheduler: auto allow not applied: its timeline record failed; the request waits for a person", "run", run, "error", err)
-		return acphost.AutoAnswer{}, false
-	}
 	return acphost.AutoAnswer{By: string(choice.SetBy), From: choice.From}, true
-}
-
-// autoAllowed is run's choice when it may answer now, and the zero value
-// when it may not. It is read under the run's control admission, which
-// turning it on and taking control both hold.
-func (s *Scheduler) autoAllowed(ctx context.Context, run domain.RunID) (store.AutoAllow, error) {
-	if s.cfg.Control == nil {
-		return s.autoAllowedFor(ctx, run, "")
-	}
-	var choice store.AutoAllow
-	err := s.cfg.Control.AdmitSnapshot(string(run), func(holder control.Snapshot, held bool) error {
-		var controller domain.MemberID
-		if held {
-			controller = holder.MemberID
-		}
-		var err error
-		choice, err = s.autoAllowedFor(ctx, run, controller)
-		return err
-	})
-	return choice, err
 }
 
 // autoAllowedFor is autoAllowed while controller, if any, holds the run's

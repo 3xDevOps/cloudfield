@@ -144,6 +144,7 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		MemberID    string `json:"member_id"`
 		DeviceID    string `json:"device_id"`
 		ProposalID  string `json:"proposal_id"`
+		State       string `json:"state"`
 	}
 	_ = json.Unmarshal(params, &ids)
 	type made struct {
@@ -178,6 +179,8 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		target = cmp.Or(res.Merge.AbsorbedID, ids.ProposalID)
 	case protocol.MethodSlackUnlink:
 		target = res.Link.UserID
+	case protocol.MethodPermissionPromptsSet:
+		target = ids.State
 	}
 	if workspace == "" && ids.RunID != "" {
 		if r, err := s.cfg.Store.GetRun(ctx, domain.RunID(ids.RunID)); err == nil {

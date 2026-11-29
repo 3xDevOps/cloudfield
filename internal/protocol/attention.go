@@ -74,6 +74,9 @@ type AttentionRequest struct {
 	// URL is the page a link request asks the person to open; it is set
 	// only on a link request, which is otherwise a question.
 	URL string `json:"url,omitempty"`
+	// ToolKind is the ACP kind of the tool call a permission request is
+	// about, such as execute or switch_mode.
+	ToolKind string `json:"tool_kind,omitempty"`
 }
 
 // AttentionOption.Kind is the ACP permission option kind: allow_once,
