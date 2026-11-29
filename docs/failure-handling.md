@@ -171,7 +171,8 @@ the last answers hold it through reads that fail, for at most an hour
 without a definite answer from the queue. A pull request that waits on a review, one a rule requires or one
 somebody asked for, is not stalled, nor is one whose base is not the
 repository's default branch (it may be stacked on another pull request, and
-is never flagged), nor is one with an optional check failing or pending
+is never flagged), nor one in a repository where the session's owner has no
+write permission, nor is one with an optional check failing or pending
 (`UNSTABLE`). A read of the pull request that fails keeps the stall, until
 the source has gone unread for an hour and the wait is broken by that rule.
 The push for this stall reads `Stalled: <reason>`. When mail to the session
@@ -195,7 +196,8 @@ the age from when the rule began to hold: the dashboard beside the reason,
 `attention.list` and the connector's `aether_needs_attention` as `since`. A
 stalled session's parent agent is told once, a minute later, through the
 notice for a stopped subsession ([teams.md](teams.md#subsessions)), with the
-reason in it.
+reason in it. For `ready-not-queued` that notice says to merge or queue the pull
+request, and that the subsession goes on when it merges.
 
 Never stalled:
 

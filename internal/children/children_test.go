@@ -1020,7 +1020,7 @@ func TestParentIsToldWhenASubsessionStops(t *testing.T) {
 		return bodies
 	}
 	exited := "enhanced session ended: the agent's ACP server exited with code 137"
-	signedOut := `enhanced turn failed: acphost: session/prompt: {"code":-32000,"message":"Authentication required"}`
+	signedOut := `enhanced turn failed: acphost: session/prompt: {"code":-32000,"message":"Authentication required"}` + domain.MergeOrQueueIt
 	park(crashed.RunID, exited, domain.ActivityDisconnected)
 	park(refused.RunID, signedOut, domain.ActivityFailed)
 	park(reported.RunID, domain.ReportedFailureReason, domain.ActivityFailed)
@@ -1054,6 +1054,10 @@ func TestParentIsToldWhenASubsessionStops(t *testing.T) {
 		if m.from == domain.RunID(unqueued.RunID) {
 			merge = append(merge, m.body)
 		}
+	}
+	// A failed turn whose error ends with the same words did stop.
+	if told := notices(refused.RunID); len(told) != 1 || !strings.Contains(told[0], "does not continue on its own") {
+		t.Fatalf("notices for a failed turn = %q, want the one for a stopped subsession", told)
 	}
 	if len(merge) != 1 || strings.Contains(merge[0], "does not continue on its own") || !strings.Contains(merge[0], "merge or queue it") ||
 		!strings.Contains(merge[0], "ship") || !strings.Contains(merge[0], "subsession cancel --run-id "+unqueued.RunID) {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -36,6 +37,7 @@ type MergeQueue struct {
 const lastQueueEventQuery = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     defaultBranchRef { name }
+    viewerPermission
     pullRequest(number: $number) {
       state isDraft isInMergeQueue mergeable mergeStateStatus reviewDecision headRefOid baseRefName
       autoMergeRequest { enabledAt }
@@ -77,7 +79,8 @@ func (s *Service) mergeQueueState(ctx context.Context, token, repo string, numbe
 				DefaultBranchRef *struct {
 					Name string `json:"name"`
 				} `json:"defaultBranchRef"`
-				PullRequest *struct {
+				ViewerPermission string `json:"viewerPermission"`
+				PullRequest      *struct {
 					State            string `json:"state"`
 					IsDraft          bool   `json:"isDraft"`
 					IsInMergeQueue   bool   `json:"isInMergeQueue"`
@@ -132,7 +135,9 @@ func (s *Service) mergeQueueState(ctx context.Context, token, repo string, numbe
 	// and a pull request into another one's branch is merged by retargeting
 	// it once that one has merged.
 	stacked := answer.Data.Repository.DefaultBranchRef != nil && pr.BaseRefName != answer.Data.Repository.DefaultBranchRef.Name
-	eligible := pr.State == "OPEN" && !pr.IsDraft && pr.AutoMergeRequest == nil && pr.ReviewRequests.TotalCount == 0 && !stacked &&
+	// Merge or queue it is said to the session's owner, who must be able to.
+	mayMerge := slices.Contains([]string{"", "WRITE", "MAINTAIN", "ADMIN"}, answer.Data.Repository.ViewerPermission)
+	eligible := pr.State == "OPEN" && !pr.IsDraft && pr.AutoMergeRequest == nil && pr.ReviewRequests.TotalCount == 0 && !stacked && mayMerge &&
 		pr.ReviewDecision != "REVIEW_REQUIRED" && pr.ReviewDecision != "CHANGES_REQUESTED" &&
 		(pr.Mergeable == "MERGEABLE" || pr.Mergeable == "UNKNOWN") && (pr.MergeStateStatus == "CLEAN" || pr.MergeStateStatus == "UNKNOWN")
 	state := &MergeQueue{
