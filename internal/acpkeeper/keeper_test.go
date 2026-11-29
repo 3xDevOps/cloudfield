@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -894,7 +895,10 @@ func TestCloseAcksWhatWasHandledBehindAnAckInFlight(t *testing.T) {
 	<-conn.held
 	handled.Handled(2)
 	time.AfterFunc(100*time.Millisecond, func() { close(conn.release) })
-	_ = c.Close()
+	// Close counts closeAckWait on the bubble's clock, which stands still
+	// while its ack waits on the keeper outside the bubble: a stalled test
+	// process cannot run the bound out.
+	synctest.Test(t, func(*testing.T) { _ = c.Close() })
 	waitAcked(t, a.k, 2)
 }
 
