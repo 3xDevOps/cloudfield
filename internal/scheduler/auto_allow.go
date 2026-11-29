@@ -99,7 +99,8 @@ func (s *Scheduler) autoAllowedFor(ctx context.Context, run domain.RunID, contro
 // the session's record and every change that can take the right away all
 // end it here. The timeline note of such an off is published at each look
 // until it is in the log, under an id the row fixes, so a failed publish
-// is not lost and a repeated one is no second note. With bus nil, as in
+// is not lost and a repeated one is no second note; when only the note
+// fails, the choice is returned with the error. With bus nil, as in
 // aether-server member role, the server's next look publishes it.
 func AutoAllowNow(ctx context.Context, st store.Store, bus events.Bus, run domain.RunID) (store.AutoAllow, error) {
 	for {
@@ -136,9 +137,7 @@ func judgeAutoAllow(ctx context.Context, st store.Store, bus events.Bus, run dom
 			RunID: run, SetBy: choice.SetBy, SetAt: time.Unix(0, at.UnixNano()).UTC(), Source: domain.AutoAllowSourceSteerLost}}
 	}
 	if choice.From == domain.AutoAllowSession && choice.Source == domain.AutoAllowSourceSteerLost && bus != nil {
-		if err = noteLost(ctx, st, bus, run, choice.AutoAllowRow); err != nil {
-			return store.AutoAllow{}, false, err
-		}
+		return choice, false, noteLost(ctx, st, bus, run, choice.AutoAllowRow)
 	}
 	return choice, false, nil
 }

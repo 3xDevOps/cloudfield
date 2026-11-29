@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -450,8 +451,13 @@ func (s *Server) runAutoAllow(ctx context.Context, run *domain.Run) (on *protoco
 	if !run.Status.Live() {
 		return nil, "", ""
 	}
+	// A failed note comes with the choice it is about, which is shown; the
+	// next look publishes the note.
 	a, err := scheduler.AutoAllowNow(ctx, s.cfg.Store, s.cfg.Bus, run.ID)
-	if err != nil || !run.ACP || run.Mode == domain.LaunchHeadless {
+	if err != nil {
+		slog.Warn("sshd: judging the session's Always allow choice for its record", "run", run.ID, "error", err)
+	}
+	if !run.ACP || run.Mode == domain.LaunchHeadless {
 		return nil, "", ""
 	}
 	if !a.On {

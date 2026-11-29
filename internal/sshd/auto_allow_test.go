@@ -3,6 +3,7 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -517,6 +519,33 @@ func TestAReadWhileTheChooserMayNotSteerEndsTheChoice(t *testing.T) {
 	}
 	e.ended(t, child, bob, "the child unprotected")
 	e.chooseAgain(t, child, "the child")
+}
+
+// noNoteBus is a bus that cannot publish the note of a choice that ended.
+type noNoteBus struct{ events.Bus }
+
+func (b noNoteBus) Publish(ctx context.Context, ev events.Event) (events.Event, error) {
+	if note, ok := ev.Payload.(events.TimelinePayload); ok && strings.HasPrefix(note.Message, "Always allow was turned off: ") {
+		return events.Event{}, errors.New("event log unavailable")
+	}
+	return b.Bus.Publish(ctx, ev)
+}
+
+// A read that cannot publish the note of the choice it ended still shows
+// the session asking and whose choice ended; only the note waits for a
+// later look.
+func TestAReadShowsAnEndedChoiceWhoseNoteFailed(t *testing.T) {
+	e := newSteerEnv(t)
+	run := e.session(t, e.ws.ID, "")
+	e.choose(t, run, e.bob.ID)
+	if err := e.db.SetRunProtected(t.Context(), run, true); err != nil {
+		t.Fatal(err)
+	}
+	bus := e.srv.cfg.Bus
+	e.srv.cfg.Bus = noNoteBus{Bus: bus}
+	e.ended(t, run, e.bob.ID, "read while the note cannot be published")
+	e.srv.cfg.Bus = bus
+	e.ended(t, run, e.bob.ID, "read once it can")
 }
 
 // Every change through the server that takes the right to steer a session
