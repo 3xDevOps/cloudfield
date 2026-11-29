@@ -62,6 +62,9 @@ When you write a test:
 - Open a database outside `internal/store` with `storetest.Open`
   (`internal/store/storetest`). It copies a database migrated once per test
   binary; migrating a fresh one costs seconds under the race detector.
+  In `internal/server`, every server a test starts with `New` opens its
+  database this way. `TestIntegrationEndToEnd` alone starts one on an empty
+  data directory and builds the schema.
 - Call `testhome.Isolate(t)` (`internal/testhome`) in any test that reads or
   writes the CLI's link config through `cli.Load`, `cli.Save` or a gateway
   handler. It sets `AETHER_CONFIG_DIR` and the platform home and config
