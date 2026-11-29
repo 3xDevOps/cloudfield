@@ -353,8 +353,9 @@ it types one line that points at the inbox, never a message:
    arriving after their last hook waits for the next supported boundary, an
    explicit inbox read, or the typed line below.
 4. **A Standard Codex run is prompted through its app-server.** The server
-   prompts the session with the inbox notice, as a new turn when it is idle
-   and as a steer mid-turn, with or without a task. A working session also
+   prompts the session with the inbox notice and the wait lines of item 5,
+   as a new turn when it is idle and as a steer mid-turn, with or without a
+   task. A working session also
    hears once about each new set of overlapping edits, as the hooks below
    announce them. Mail that a `cloudfield-internal inbox --wait` is waiting for
    goes to that call instead. Cloudfield loads no Codex hooks; see

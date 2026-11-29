@@ -317,30 +317,41 @@ func TestAPendingWakeSurvivesARestartAndIsSentOnce(t *testing.T) {
 }
 
 // A wake an older server wrote, worded differently, before it stopped
-// short of recording the delivery is delivered, not retried forever.
+// short of recording the delivery is delivered, not retried forever; a
+// message the run sent a peer under the same key is not that wake.
 func TestAWakeWrittenBeforeAnUpgradeIsDelivered(t *testing.T) {
 	t.Parallel()
-	h := newWaitHarness(t)
-	owner, target := h.run(h.ada, "Integrate"), h.run(h.ada, "Build")
-	h.inbox.fail.Store(true)
-	h.mustReport(owner, finished(target.ID))
-	h.status(target, domain.RunCompleted, "", "")
-	h.eventually("a failed attempt", func() bool { return h.only(owner.ID).DeliveryAttempts >= 1 })
-	w := h.only(owner.ID)
-	if _, err := h.db.AppendRunMessageCreated(h.ctx, &store.RunMessage{
-		WorkspaceID: h.ws.ID, FromRun: owner.ID, ToRun: owner.ID, Kind: store.RunMessageKindMessage,
-		Body: domain.WaitNoticeLead + w.Spec + " resolved: " + w.Outcome + ".", CorrelationID: w.ID, IdempotencyKey: "wait:" + w.ID + ":" + w.Outcome,
-	}, protocol.CoordMaxUnread); err != nil {
-		t.Fatal(err)
-	}
-	h.inbox.fail.Store(false)
-	h.clock.advance(maxBackoff)
-	h.eventually("the next attempt", func() bool {
+	for _, peer := range []bool{false, true} {
+		h := newWaitHarness(t)
+		owner, target := h.run(h.ada, "Integrate"), h.run(h.ada, "Build")
+		to := owner.ID
+		if peer {
+			to = h.run(h.ada, "Review").ID
+		}
+		h.inbox.fail.Store(true)
+		h.mustReport(owner, finished(target.ID))
+		h.status(target, domain.RunCompleted, "", "")
+		h.eventually("a failed attempt", func() bool { return h.only(owner.ID).LastDeliveryError == "inbox unavailable" })
 		w := h.only(owner.ID)
-		return w.DeliveredAt != "" || w.DeliveryAttempts >= 2 && w.LastDeliveryError != "inbox unavailable"
-	})
-	if w := h.only(owner.ID); w.DeliveredAt == "" || w.LastDeliveryError != "" {
-		t.Fatalf("wait = %+v, want delivered by the message already written", w)
+		if _, err := h.db.AppendRunMessageCreated(h.ctx, &store.RunMessage{
+			WorkspaceID: h.ws.ID, FromRun: owner.ID, ToRun: to, Kind: store.RunMessageKindMessage,
+			Body: domain.WaitNoticeLead + w.Spec + " resolved: " + w.Outcome + ".", CorrelationID: w.ID, IdempotencyKey: "wait:" + w.ID + ":" + w.Outcome,
+		}, protocol.CoordMaxUnread); err != nil {
+			t.Fatal(err)
+		}
+		h.inbox.fail.Store(false)
+		h.clock.advance(maxBackoff)
+		h.eventually("the next attempt", func() bool {
+			w := h.only(owner.ID)
+			return w.DeliveredAt != "" || w.DeliveryAttempts >= 2 && w.LastDeliveryError != "inbox unavailable"
+		})
+		w = h.only(owner.ID)
+		if !peer && (w.DeliveredAt == "" || w.LastDeliveryError != "") {
+			t.Fatalf("wait = %+v, want delivered by the message already written", w)
+		}
+		if peer && (w.DeliveredAt != "" || !strings.Contains(w.LastDeliveryError, "different message inputs")) {
+			t.Fatalf("wait = %+v, want the conflict with the message to a peer retried", w)
+		}
 	}
 }
 

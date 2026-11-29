@@ -559,10 +559,13 @@ func (s *Service) deliverWait(ctx context.Context, w *store.RunWait, now time.Ti
 	if err != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}
-	// The key was written by an attempt that stopped before it settled,
-	// under a server that worded the message differently.
+	// A wake for this wait that an older server wrote, worded differently,
+	// before it settled. The key is unique per sender, not per recipient,
+	// so a message the run sent a peer under it does not count.
 	if errors.Is(err, store.ErrIdempotencyConflict) {
-		written, err = true, nil
+		if prior, gerr := s.store.GetRunMessageByIdempotency(ctx, w.OwnerRunID, key); gerr == nil && prior.ToRun == w.OwnerRunID && prior.CorrelationID == w.ID {
+			written, err = true, nil
+		}
 	}
 	return s.settleWait(context.WithoutCancel(ctx), w, store.WatchDelivery{Channel: protocol.WatchChannelRunInbox, At: s.now()}, written, err)
 }
