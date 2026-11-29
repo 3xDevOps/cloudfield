@@ -281,6 +281,27 @@ func TestWorkTheAgentWaitsForKeepsAVMAwake(t *testing.T) {
 	e.stayAwake(t, run.ID, "the agent waited for its workflow")
 }
 
+// A subagent that still streams after its turn ended keeps a VM awake, and
+// the memory guard does not take its session for idle, also when Claude Code
+// reported no live task for it.
+func TestAStreamingSubagentKeepsAVMAwake(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newSaveEnv(t, false)
+	run := e.launchClaudeACP(t, acpmock.PromptStraySubagent)
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.waitIdle(t, run.ID)
+	if st := e.sched.acp.session(run.ID).State(); st.TurnInFlight || st.Background {
+		t.Fatalf("the session state = %+v, want no turn and nothing held", st)
+	}
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	e.sched.mu.Unlock()
+	if !e.sched.agentWorking(entry) {
+		t.Fatal("a save takes the session for idle while its subagent streams")
+	}
+	e.stayAwake(t, run.ID, "its subagent streamed")
+}
+
 // waitIdle waits until nothing in run's own state keeps it awake, so a sweep
 // reaches the probes of what runs in its container or VM.
 func (e *testEnv) waitIdle(t *testing.T, run domain.RunID) {

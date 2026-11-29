@@ -37,8 +37,9 @@ function canvas() {
 
 function camera(): BoardMapViewport {
   const world = document.querySelector<HTMLElement>('[data-run-map-world]')!
-  const transform = /^translate\(([-\d.e+]+)px, ([-\d.e+]+)px\) scale\(([-\d.e+]+)\)$/.exec(world.style.transform)!
-  return { x: Number(transform[1]), y: Number(transform[2]), zoom: Number(transform[3]) }
+  // A style serializes `translate(x, 0px)` as `translate(x)`.
+  const transform = /^translate\(([-\d.e+]+)px(?:, ([-\d.e+]+)px)?\) scale\(([-\d.e+]+)\)$/.exec(world.style.transform)!
+  return { x: Number(transform[1]), y: Number(transform[2] ?? 0), zoom: Number(transform[3]) }
 }
 
 function expectCamera(expected: BoardMapViewport) {
@@ -242,7 +243,6 @@ it('reveals an offscreen card when its real control receives keyboard focus', ()
   render(<RunMap cards={[card()]} scope={workspace.id} agentNames={{}} />)
   expect(visibleCards()).toEqual([])
   const title = within(screen.getByRole('article')).getByRole('button', { name: run().task })
-  fireEvent.keyDown(document.body, { key: 'Tab' })
   act(() => title.focus())
   expect(document.activeElement).toBe(title)
   expectAllCardsInView()
