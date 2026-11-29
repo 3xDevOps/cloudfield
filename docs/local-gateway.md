@@ -759,7 +759,8 @@ longer steer the session (a lower role, a revoked grant, a new workspace
 owner, `steer_others`, protection, removal or a merge) loses the choice
 there for good, in any mode and on closed sessions too: at the next request,
 at the next read of the session, before the call that took the right
-returns (`aether-server member role` included) and when the server starts,
+returns (`aether-server member role` included), right after a turn-on for
+every session it covers, and when the server starts,
 the server sets the session's own `off` and notes "Always allow was turned
 off: <member> may no longer steer this session" on its timeline, at the
 session's next request or read when `aether-server member role` ended it.

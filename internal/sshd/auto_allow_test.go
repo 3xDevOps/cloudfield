@@ -920,3 +920,54 @@ func TestOnlyATurnOnRemovesAnEndedChoice(t *testing.T) {
 		}
 	}
 }
+
+// A turn-on judges at once every session it covers: one its chooser may
+// not steer then ends there, so a right given back later arms nothing.
+// Alice turns her setting on while she cannot reach lib, which her closed
+// session checks out; Bob turns a parent on while its child is protected
+// from him.
+func TestATurnOnEndsItAtOnceWhereItsChooserMayNotSteer(t *testing.T) {
+	e := newSteerEnv(t)
+	ctx := t.Context()
+	ada, bob := e.member.ID, e.bob.ID
+	_, alice := addMember(t, e.testEnv, "Alice", domain.RoleCollaborator, false)
+	for _, ws := range []domain.WorkspaceID{e.ws.ID, e.lib.ID} {
+		if err := e.db.GrantWorkspace(ctx, ws, alice.ID, ada); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call := func(by domain.MemberID, method string, params any) {
+		t.Helper()
+		if _, perr := callJSON(t, e.testEnv, by, method, params); perr != nil {
+			t.Fatalf("%s: %v", method, perr)
+		}
+	}
+	ended := func(run domain.RunID, by domain.MemberID, when string) {
+		t.Helper()
+		if a := autoAllowOf(t, e.testEnv, run); a.On || a.From != domain.AutoAllowSession || a.Source != domain.AutoAllowSourceSteerLost || a.SetBy != by {
+			t.Fatalf("%s, before any read: %+v", when, a)
+		}
+	}
+
+	closed := &domain.Run{WorkspaceID: e.ws.ID, MemberID: alice.ID, HomeMemberID: alice.ID, Task: "t", Harness: "codex",
+		Mode: domain.LaunchACP, ACP: true, Status: domain.RunInterrupted,
+		Extras: []domain.RunRepo{{WorkspaceID: e.lib.ID, Name: "lib", Path: "/repos/lib", BaseBranch: "main"}}}
+	if err := e.db.CreateRun(ctx, closed); err != nil {
+		t.Fatal(err)
+	}
+	call(ada, protocol.MethodWorkspaceAccessRevoke, protocol.WorkspaceAccessRevokeParams{WorkspaceID: string(e.lib.ID), MemberID: string(alice.ID)})
+	call(alice.ID, protocol.MethodPermissionPromptsSet, protocol.PermissionPromptsSetParams{
+		State: protocol.PermissionPromptsAllow, Was: protocol.PermissionPromptsAsk, Client: protocol.ClientDashboard})
+	call(ada, protocol.MethodWorkspaceAccessGrant, protocol.WorkspaceAccessGrantParams{WorkspaceID: string(e.lib.ID), MemberIDs: []string{string(alice.ID)}})
+	if _, err := e.db.UpdateRunStatus(ctx, closed.ID, domain.RunRunning, "", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	ended(closed.ID, alice.ID, "Alice's closed session, regranted and reopened after she turned her setting on without lib")
+
+	parent := e.session(t, e.ws.ID, "")
+	child := e.session(t, e.ws.ID, parent)
+	call(ada, protocol.MethodRunProtect, protocol.RunProtectParams{RunID: string(child), Protected: true})
+	call(bob, protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{RunID: string(parent), State: protocol.AutoAllowOn, Was: protocol.AutoAllowInherit})
+	call(ada, protocol.MethodRunProtect, protocol.RunProtectParams{RunID: string(child)})
+	ended(child, bob, "a child protected from Bob when he turned its parent on, then unprotected")
+}

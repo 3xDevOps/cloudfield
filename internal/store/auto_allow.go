@@ -63,6 +63,8 @@ type AutoAllowStore interface {
 	// their tree, or the member setting of the member who launched and
 	// owns them. It may list some it does not cover; RunAutoAllow decides.
 	AutoAllowCandidates(ctx context.Context) ([]domain.RunID, error)
+	// RunsBelow lists the sessions attached under run, at any depth.
+	RunsBelow(ctx context.Context, run domain.RunID) ([]domain.RunID, error)
 	// MemberAutoAllow is member's own setting, with RunID empty and On
 	// false when they have not chosen it for all their sessions.
 	MemberAutoAllow(ctx context.Context, member domain.MemberID) (AutoAllowRow, error)
@@ -204,7 +206,7 @@ func (d *DB) EndRunAutoAllow(ctx context.Context, run domain.RunID, choice AutoA
 }
 
 func (d *DB) AutoAllowCandidates(ctx context.Context) ([]domain.RunID, error) {
-	rows, err := d.db.QueryContext(ctx,
+	ids, err := d.runIDs(ctx,
 		`SELECT r.id FROM visible_runs r WHERE (
 			EXISTS (SELECT 1 FROM run_auto_allow a WHERE a.run_id = r.id AND a.state = 'on')
 			OR EXISTS (SELECT 1 FROM member_auto_allow m WHERE m.member_id = r.member_id AND r.home_member_id = r.member_id)
@@ -215,19 +217,15 @@ func (d *DB) AutoAllowCandidates(ctx context.Context) ([]domain.RunID, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: auto allow candidates: %w", err)
 	}
-	defer rows.Close() //nolint:errcheck // closed and checked below, or an error is already returned
-	var out []domain.RunID
-	for rows.Next() {
-		var id domain.RunID
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("store: auto allow candidates: %w", err)
-		}
-		out = append(out, id)
+	return ids, nil
+}
+
+func (d *DB) RunsBelow(ctx context.Context, run domain.RunID) ([]domain.RunID, error) {
+	ids, err := d.runIDs(ctx, attachedBelow+` SELECT id FROM below`, run)
+	if err != nil {
+		return nil, fmt.Errorf("store: sessions below: %w", err)
 	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return nil, fmt.Errorf("store: auto allow candidates: %w", err)
-	}
-	return out, nil
+	return ids, nil
 }
 
 func runAutoAllow(ctx context.Context, tx *sql.Tx, run domain.RunID) (AutoAllow, error) {

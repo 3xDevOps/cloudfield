@@ -164,7 +164,14 @@ func (s *Server) setRunAutoAllow(ctx context.Context, member domain.MemberID, ru
 	if on {
 		word = "on for this session and the sessions under it"
 	}
-	return s.noteAutoAllow(ctx, r, member, "turned Always allow "+word+" (from the "+clientWord(client)+")")
+	if err := s.noteAutoAllow(ctx, r, member, "turned Always allow "+word+" (from the "+clientWord(client)+")"); err != nil || !on {
+		return err
+	}
+	below, err := s.cfg.Store.RunsBelow(ctx, run)
+	if err != nil {
+		return err
+	}
+	return scheduler.EndLostAutoAllowOn(ctx, s.cfg.Store, s.cfg.Bus, append([]domain.RunID{run}, below...))
 }
 
 // setPermissionPrompts changes member's own setting and notes it on each
@@ -208,7 +215,20 @@ func (s *Server) setPermissionPrompts(ctx context.Context, member domain.MemberI
 			return err
 		}
 	}
-	return nil
+	if !on {
+		return nil
+	}
+	// Every session the setting may cover, closed ones too, which can be
+	// reopened.
+	own, err := s.cfg.Store.ListRunsByMember(ctx, member)
+	if err != nil {
+		return err
+	}
+	ids := make([]domain.RunID, 0, len(own))
+	for _, r := range own {
+		ids = append(ids, r.ID)
+	}
+	return scheduler.EndLostAutoAllowOn(ctx, s.cfg.Store, s.cfg.Bus, ids)
 }
 
 func clientWord(client string) string {

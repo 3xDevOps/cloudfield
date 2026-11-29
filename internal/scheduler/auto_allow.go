@@ -161,13 +161,20 @@ func EndLostAutoAllow(ctx context.Context, st store.Store, bus events.Bus) error
 	if err != nil {
 		return fmt.Errorf("end the Always allow choices of members who may no longer steer: %w", err)
 	}
+	return EndLostAutoAllowOn(ctx, st, bus, runs)
+}
+
+// EndLostAutoAllowOn is EndLostAutoAllow on runs alone. A turn-on judges
+// the sessions it covers with it at once, so one its chooser may not steer
+// is not left to be armed by a right given back later.
+func EndLostAutoAllowOn(ctx context.Context, st store.Store, bus events.Bus, runs []domain.RunID) error {
 	var errs []error
 	for _, run := range runs {
-		if _, err = AutoAllowNow(ctx, st, bus, run); err != nil && !errors.Is(err, store.ErrNotFound) {
+		if _, err := AutoAllowNow(ctx, st, bus, run); err != nil && !errors.Is(err, store.ErrNotFound) {
 			errs = append(errs, fmt.Errorf("session %s: %w", run, err))
 		}
 	}
-	if err = errors.Join(errs...); err != nil {
+	if err := errors.Join(errs...); err != nil {
 		return fmt.Errorf("end Always allow where its member may no longer steer the session: %w", err)
 	}
 	return nil
