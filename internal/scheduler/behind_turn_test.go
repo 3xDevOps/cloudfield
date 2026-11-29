@@ -278,17 +278,38 @@ func TestARestartKeepsAMessageBehindATurn(t *testing.T) {
 		t.Fatalf("after the restart: %s %q seq %d stalled %q, want %s %q seq %d", after.Activity, after.Reason, after.StatusSeq,
 			next.Stalled(e.run.ID, after.Activity), before.Activity, before.Reason, before.StatusSeq)
 	}
-	// An adopted Enhanced session replays the start notice of the turn it
-	// is still in: nothing new, so the stall stands and is not announced
-	// again.
-	next.mu.Lock()
-	turn := next.runs[e.run.ID].turnStartedAt
-	next.mu.Unlock()
-	if err := next.ReportAgentState(t.Context(), e.run.ID, agentstatus.Report{State: agentstatus.Working, TurnStart: true, StartedAt: turn}); err != nil {
+}
+
+// An adopted Enhanced session replays the start notice of the turn it is
+// still in. It says nothing new: the stall stands and is not announced
+// again.
+func TestARestartKeepsAMessageBehindATurnThroughItsStartNotice(t *testing.T) {
+	t.Parallel()
+	var prompts *queuedPrompts
+	e := newOwedEnv(t, func(cfg *Config) {
+		prompts = &queuedPrompts{Store: cfg.Store}
+		cfg.Store = prompts
+	})
+	turn := time.Now().UTC().Add(-2 * time.Hour)
+	start := agentstatus.Report{State: agentstatus.Working, TurnStart: true, StartedAt: turn}
+	if err := e.sched.ReportAgentState(t.Context(), e.run.ID, start); err != nil {
+		t.Fatal(err)
+	}
+	quietFor(t, e.testEnv)
+	e.waitStoreStatus(t, e.run.ID, domain.RunNeedsAttention)
+	e.parked(time.Hour)
+	oldest := e.mail(t, e.peer.ID, "", "waiting", time.Hour)
+	before := e.wantBehindTurn(t, "mail behind a quiet turn", oldest.CreatedAt)
+	next := e.restarted(t)
+	if err := next.ReportAgentState(t.Context(), e.run.ID, start); err != nil {
 		t.Fatal(err)
 	}
 	next.refreshActivities(t.Context())
-	if replayed, err := e.db.GetRun(t.Context(), e.run.ID); err != nil || replayed.StatusSeq != before.StatusSeq || replayed.Reason != before.Reason {
-		t.Fatalf("the parked turn's start notice replayed: %+v (%v), want %q seq %d still", replayed, err, before.Reason, before.StatusSeq)
+	after, err := e.db.GetRun(t.Context(), e.run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.StatusSeq != before.StatusSeq || after.Reason != before.Reason {
+		t.Fatalf("the parked turn's start notice replayed: %s %q seq %d, want %q seq %d still", after.Activity, after.Reason, after.StatusSeq, before.Reason, before.StatusSeq)
 	}
 }
