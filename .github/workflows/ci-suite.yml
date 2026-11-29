@@ -19,10 +19,10 @@ jobs:
   # Two jobs hold every amd64 Docker suite, one per image they test on. Each
   # builds only the images it uses, from the caches runs on main write, and
   # runs its steps even when an earlier one failed so one run reports every
-  # failure. Tests run as root, like an installed server. The standard-image
-  # job runs the server flow tests in two processes:
-  # TestIntegrationServerUpdateRollsBackAndCommits hangs for 120 s when it
-  # follows the chaos tests in one.
+  # failure. Tests run as root, like an installed server. The server flow
+  # tests run in two processes, one in each job so the jobs take about as
+  # long as each other: TestIntegrationServerUpdateRollsBackAndCommits hangs
+  # for 120 s when it follows the chaos tests in one.
   # The browser image and the browser, runtime and server-rest suites that use
   # it.
   integration-server-rest:
@@ -78,6 +78,14 @@ jobs:
             "AETHER_BROWSER_IMAGE=$AETHER_BROWSER_IMAGE" \
             make test-integration INTEGRATION_PKGS=./internal/server \
               INTEGRATION_SKIP_PATTERN='^TestIntegration(Chaos|Coordination|EndToEnd|MultiMember|ServerUpdate)'
+      - name: Server flow integration tests (real Docker, real git)
+        if: ${{ !cancelled() }}
+        env:
+          GOFLAGS: -v
+        run: |
+          sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" \
+            make test-integration INTEGRATION_PKGS=./internal/server \
+              INTEGRATION_RUN='^TestIntegration(EndToEnd|MultiMember|ServerUpdate)'
       - name: Exercise the real browser runtime
         if: ${{ !cancelled() }}
         run: sudo env "PATH=$PATH" "HOME=$HOME" AETHER_BROWSER_TEST_IMAGE=aether/browser:test go test -race -timeout=10m -tags=integration ./internal/runtime -run '^TestDockerBrowser' -v
@@ -131,11 +139,9 @@ jobs:
         env:
           GOFLAGS: -v
         run: |
-          for run in '^TestIntegration(Chaos|Coordination)' '^TestIntegration(EndToEnd|MultiMember|ServerUpdate)'; do
-            sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" \
-              make test-integration INTEGRATION_PKGS=./internal/server INTEGRATION_RUN="$run" || status=1
-          done
-          exit "${status:-0}"
+          sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" \
+            make test-integration INTEGRATION_PKGS=./internal/server \
+              INTEGRATION_RUN='^TestIntegration(Chaos|Coordination)'
       # Preserve the root suite as well as the separate non-root unit suite:
       # ownership and recovery tests exercise different privilege branches.
       - name: Integration tests of every other package (real Docker, real git)
