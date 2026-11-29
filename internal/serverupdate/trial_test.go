@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -395,7 +396,7 @@ type refusingStore struct {
 	calls int
 }
 
-func (r *refusingStore) RecordServerUpdateOutcome(context.Context, store.ServerUpdateAttempt, time.Time) error {
+func (r *refusingStore) RecordServerUpdateOutcome(context.Context, store.ServerUpdateAttempt, time.Time, domain.MemberID) error {
 	r.calls++
 	return errors.New("database is locked")
 }
@@ -573,9 +574,9 @@ type stagingStore struct {
 	stage func()
 }
 
-func (s stagingStore) RecordServerUpdateOutcome(ctx context.Context, a store.ServerUpdateAttempt, swapped time.Time) error {
+func (s stagingStore) RecordServerUpdateOutcome(ctx context.Context, a store.ServerUpdateAttempt, swapped time.Time, by domain.MemberID) error {
 	s.stage()
-	return s.Store.RecordServerUpdateOutcome(ctx, a, swapped)
+	return s.Store.RecordServerUpdateOutcome(ctx, a, swapped, by)
 }
 
 func TestCommitKeepsTheRecordOfAnUpdateStagedMeanwhile(t *testing.T) {

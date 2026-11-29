@@ -539,17 +539,22 @@ func (s *Service) closeStarts(ctx context.Context, force bool) domain.ServerBusy
 	}
 	busy, reopen := s.cfg.CloseStarts(ctx, force)
 	s.mu.Lock()
-	s.reopen = reopen
+	s.reopen, s.closedAt = reopen, time.Now()
 	s.mu.Unlock()
 	return busy
 }
 
-// awaitStarts waits, up to startsBound, until no launch or wake admitted
-// before the update committed is still starting.
+// awaitStarts waits until no launch or wake admitted before the update
+// committed is still starting, and no longer than startsBound after
+// admission closed.
 func (s *Service) awaitStarts(ctx context.Context) {
-	deadline := time.Now().Add(startsBound)
+	s.mu.Lock()
+	deadline := s.closedAt.Add(startsBound)
+	s.mu.Unlock()
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
 	for busy := s.busyNow(ctx); busy.Starting > 0 || busy.Unknown; busy = s.busyNow(ctx) {
-		if time.Now().After(deadline) {
+		if !time.Now().Before(deadline) {
 			slog.Warn("serverupdate: restarting with a session still starting", "starting", busy.Starting, "waited", startsBound)
 			return
 		}

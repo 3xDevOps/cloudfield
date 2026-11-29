@@ -157,6 +157,8 @@ type Service struct {
 	// reopen admits starts again after an update that closed them and
 	// did not restart the server.
 	reopen func()
+	// closedAt is when the update being applied closed them.
+	closedAt time.Time
 	// phase and target are the update in progress in this process, and
 	// applyRule the automatic-updates setting it was decided under, "" for
 	// a member's.
@@ -366,9 +368,9 @@ func (s *Service) Status(ctx context.Context, p protocol.ServerUpdateStatusParam
 			}
 		}
 		s.mu.Lock()
-		retry := s.startingUntil
+		retry, mine := s.startingUntil, s.startingFor == state.Pending.Version
 		s.mu.Unlock()
-		if rule == store.AutoUpdateAvailable && s.cfg.Now().Before(retry) {
+		if rule == store.AutoUpdateAvailable && mine && s.cfg.Now().Before(retry) {
 			if out.Waiting == nil {
 				out.Waiting = &protocol.ServerUpdateWaiting{}
 			}

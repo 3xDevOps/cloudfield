@@ -99,7 +99,11 @@ func (s *Server) serverUpdate(ctx context.Context, member domain.MemberID, param
 			slog.Warn("sshd: server.update has no response hook; restarting immediately")
 			restart()
 		} else {
-			time.AfterFunc(updateResponseWait, bounded)
+			time.AfterFunc(updateResponseWait, func() {
+				if s.authCtx().Err() == nil {
+					bounded()
+				}
+			})
 		}
 	}
 	return res, nil

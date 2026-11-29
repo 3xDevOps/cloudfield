@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 func TestServerUpdateStartsEmpty(t *testing.T) {
@@ -371,13 +373,17 @@ func TestRecordServerUpdateOutcomeClearsOnlyARequestNoLaterThanTheSwap(t *testin
 		version   string
 		requested time.Time
 		swapped   time.Time
+		outcome   string
+		by        domain.MemberID
 		cleared   bool
 	}{
-		{"requested before the swap", "v0.2.0", swapped.Add(-time.Minute), swapped, true},
-		{"requested at the swap", "v0.2.0", swapped, swapped, true},
-		{"requested after the swap", "v0.2.0", swapped.Add(time.Minute), swapped, false},
-		{"another version", "v0.3.0", swapped.Add(-time.Minute), swapped, false},
-		{"no swap time", "v0.2.0", swapped, time.Time{}, true},
+		{"requested before the swap", "v0.2.0", swapped.Add(-time.Minute), swapped, ServerUpdateRolledBack, "mem_1", true},
+		{"requested at the swap", "v0.2.0", swapped, swapped, ServerUpdateRolledBack, "mem_1", true},
+		{"requested after the swap", "v0.2.0", swapped.Add(time.Minute), swapped, ServerUpdateRolledBack, "mem_1", false},
+		{"another version", "v0.3.0", swapped.Add(-time.Minute), swapped, ServerUpdateRolledBack, "mem_1", false},
+		{"no swap time", "v0.2.0", swapped, time.Time{}, ServerUpdateRolledBack, "mem_1", true},
+		{"another member's request, rolled back", "v0.2.0", swapped.Add(-time.Minute), swapped, ServerUpdateRolledBack, "server", false},
+		{"another member's request, applied", "v0.2.0", swapped.Add(-time.Minute), swapped, ServerUpdateApplied, "server", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -387,16 +393,16 @@ func TestRecordServerUpdateOutcomeClearsOnlyARequestNoLaterThanTheSwap(t *testin
 			if err := db.SetPendingServerUpdate(ctx, &pending); err != nil {
 				t.Fatal(err)
 			}
-			last := ServerUpdateAttempt{Version: "v0.2.0", Outcome: ServerUpdateRolledBack, Detail: "x", At: swapped.Add(time.Second)}
-			if err := db.RecordServerUpdateOutcome(ctx, last, tc.swapped); err != nil {
+			last := ServerUpdateAttempt{Version: "v0.2.0", Outcome: tc.outcome, Detail: "x", At: swapped.Add(time.Second)}
+			if err := db.RecordServerUpdateOutcome(ctx, last, tc.swapped, tc.by); err != nil {
 				t.Fatal(err)
 			}
 			got, err := db.GetServerUpdate(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.Last == nil || got.Last.Outcome != ServerUpdateRolledBack {
-				t.Fatalf("last = %+v, want the rolled-back outcome", got.Last)
+			if got.Last == nil || got.Last.Outcome != tc.outcome {
+				t.Fatalf("last = %+v, want the %s outcome", got.Last, tc.outcome)
 			}
 			if tc.cleared {
 				if got.Pending != nil {
