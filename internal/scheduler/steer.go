@@ -636,6 +636,8 @@ func (s *Scheduler) setPaused(entry *supervised, paused bool) {
 	if !paused {
 		entry.quietFrom = time.Now().UTC()
 		entry.diskHeld = false
+		// The resume retries the wake its mail is owed.
+		entry.parkedSince, entry.owedWake = entry.quietFrom, ""
 	}
 	if s.runs[entry.runID] != entry {
 		// Finalized concurrently: the sidecar is gone and must stay gone.

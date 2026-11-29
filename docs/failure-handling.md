@@ -152,12 +152,14 @@ quiet-turn timer keeps its own label, **Possibly stalled**, under Working
 
 | `stalled` | The fact | Reason | What to do |
 | --- | --- | --- | --- |
-| `owed-wake` | No turn is running. Mail arrived after the session's last turn started (a wait's result, a subsession's report, another session's message or question), no inbox read has returned it, and 10 minutes have passed since the latest of its arrival, the end of that turn and the end of a hold (below). | `wait broken: <condition> resolved: <outcome>; the agent was told at <time> and started no turn`, or `wait broken: mail from <session-id> has been unread since <time> and started no turn`. It names the oldest unread item. | Send the session a message: any prompt starts a turn, and the agent reads its inbox in it. |
+| `owed-wake` | No turn is running. Mail arrived after the session's last turn started (a wait's result, a subsession's report, another session's message or question), no inbox read has returned it, and 10 minutes have passed since the latest of its arrival, the end of that turn and the end of a hold (below). | `wait broken: <condition> resolved; the agent was told at <time> and started no turn` (how it ended is in the session's `wait_conditions`, for its owner and admins), or `wait broken: mail from <session-id> arrived at <time> and started no turn`. It names the oldest unread item. | Send the session a message: any prompt starts a turn, and the agent reads its inbox in it. |
 
 The reason carries the arrival time, not an age, so it does not change while
 the session is stalled and the need is announced once. It keeps naming the
-item it named first even after that one is read, for as long as later mail
-stays unread. Every surface shows
+item that first went unanswered, for as long as any mail stays unread.
+`since` is when the server found the rule to hold, which is up to one
+refresh (30 seconds by default) after it began to, and later after a
+restart. Every surface shows
 the age from when the rule began to hold: the dashboard beside the reason,
 `attention.list` and the connector's `aether_needs_attention` as `since`. A
 stalled session's parent agent is told once, a minute later, through the
@@ -178,7 +180,15 @@ Never stalled:
   controls it, and a session whose member holds the notice of the wake
   ([typed wake](harnesses.md#typed-wake)). The 10 minutes start over when the
   hold ends, because the wake is tried again then;
-- mail whose wake notice a member dismissed;
+- mail whose wake notice a member dismissed.
+
+One hold the server cannot see: interrupting a turn in a Standard oh-my-pi
+or pi session pauses its mail wake until someone types in its terminal. Mail
+that arrives meanwhile does stall the session after 10 minutes, and typing
+in it is what moves it.
+
+Also never stalled:
+
 - a session of an agent mail does not wake, and any session while
   coordination is off.
 
@@ -198,6 +208,11 @@ Still invisible:
   no report: those agents report no turn end, so the session reads
   **Possibly stalled** from the quiet-turn timer and is judged a turn in
   progress.
+- Mail to an Enhanced session whose turn ended while background tasks it
+  started still run: the session stays `running`.
+- Mail that arrived before a turn something else started, a member's prompt
+  for example: it counts as that turn's to read, so if the turn ended
+  without reading it the session is not stalled.
 - Mail that reached a Standard Codex session while its turn waited for an
   answer in the terminal: the turn's resumption counts as a new turn start,
   so that mail is taken as seen by it.
