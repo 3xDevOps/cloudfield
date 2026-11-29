@@ -8726,20 +8726,30 @@ from a nightly is not older than that nightly.
   running session meets during an update: agents keep working, except one
   the server cannot reattach to (an Enhanced turn stops, a Background task
   can be sent again to a new session); the server waits for sessions that
-  are starting;
+  are starting, waking or reopening, looks again once the release has
+  downloaded, and puts the update back when one is starting then;
   attached terminals disconnect and the dashboard reconnects its own; SSH
-  connections into sessions and `cloudfield sync` are cut; once an update
-  commits, a launch, wake or reopen that arrives is refused until the
-  server is back, and a launch that waits for room is kept and starts on
-  the updated server; every older app and CLI must update before it
+  connections into sessions are cut, and what ran in them is gone;
+  `cloudfield sync` stops; from that look until the server is back, a
+  launch, wake or reopen that arrives is refused, and a launch that may
+  wait for room is kept once its base is captured and starts on the
+  updated server, while a caller whose connection the restart closes first
+  sends it again; every older app and CLI must update before it
   connects again; a release that fails to start is rolled back, and when it
   changed the database the rollback restores the copy taken as the update
   began, so everything stored since, including what sessions reported, is
-  lost, and the rollback's error says how long that was; and how often: *up to 6 times a day* on nightly, more when an
-  admin cuts builds by hand. Once saved,
+  lost, and the rollback's error says how long that was; and how often:
+  *up to 6 scheduled releases a day, each a restart* on nightly, more if
+  one is rolled back or an admin cuts builds by hand. Once saved,
   the row keeps the same list under **What an update interrupts**. When
   turning it off cancels the update the server had scheduled itself, the
-  row says so. A server that updated itself before the setting existed
+  row says so. A save shows the server's answer at once; when the status
+  read after it fails, the row says the setting was saved and shows the
+  read's error. The arrow keys move between the pills without choosing;
+  Space or a click chooses, so passing a choice saves nothing. Cancelling
+  or closing the question returns focus to **As soon as released**.
+  Settings search offers the row under the same condition. A server that
+  updated itself before the setting existed
   shows a super admin a note there, *Automatic updates are now off: this
   server no longer updates itself when idle.*, with no pill selected
   until one is chosen; choosing any, Off included, ends the note. To turn
@@ -8779,8 +8789,11 @@ that runs a newer release than a client refuses that client
 
   Reads of each kind are numbered, and only the newest one's answer is
   written, so a click supersedes reads already out and an older status
-  cannot overwrite a newer one. The periodic read stands down while
-  an install runs, so it cannot rename the release the row names.
+  cannot overwrite a newer one. A status read also counts the
+  `server.update` frames applied while it was out; when one landed, it
+  asks again, since its answer may predate that frame. The periodic read
+  stands down while an install runs, so it cannot rename the release the
+  row names.
 
   A failed read is recorded, not swallowed. The last good answer stays on
   the store, so an offer already on screen does not vanish. The error shows
@@ -8807,7 +8820,11 @@ that runs a newer release than a client refuses that client
     itself failed.
 
   Settings › Server shows the same error under **Version**, and its button
-  reads **Check now**.
+  reads **Check now**. The **Version** row otherwise shows the notice
+  row's line below, without dismissals and without the automatic-updates
+  note, which has its own row; it names a newer server release to every
+  member whether or not the server prompts for it, and says *Up to date*
+  only when the server is.
 - **The notice row.** The sidebar shows one line, linked to the dialog by
   **Update**. In priority order:
   1. *Server update scheduled*, linked by **Details**, while an update
@@ -8823,12 +8840,16 @@ that runs a newer release than a client refuses that client
      server whose automatic updates are off: one line per release
      (`status.prompt`), on every page, until that release is applied,
      declined or replaced by a newer one, or the super admin dismisses it
-     in the dialog on this browser. A server that updates itself, or has
-     its checks off (`AETHER_NO_UPDATE_CHECK`), sets no `prompt` and gets
-     no line; one that cannot update itself still gets it, and a server
-     from before the setting gets it whenever it is behind.
-     Members who cannot update the server get no line. On a phone the
-     line is in **More**, whose tab carries a dot while there is one;
+     in the dialog on this browser. A cancel of that release ends the line
+     at once. A server that updates itself, has its checks off
+     (`AETHER_NO_UPDATE_CHECK`) or cannot update itself sets no `prompt`
+     and gets no line; the dialog and Settings still show its release.
+     Members of a server with the setting get no line. Nothing prompts before `server.update_status`
+     has been read. A server from before the setting (no `auto_update`)
+     gets the line whenever it is behind, and its members get *Server X is
+     available, ask an admin*. On a phone the line is in **More**, whose
+     tab carries a dot while there is one and adds the line to its name,
+     as in *More pages, Server update available*;
   5. *Update to Cloudfield X failed* or *Cloudfield X is available*;
   6. *The desktop app is out of date*.
 - **The dialog lists the server first.**
@@ -8850,7 +8871,9 @@ that runs a newer release than a client refuses that client
       An update the server scheduled under As soon as released reads
       *Scheduled by the server, applies as soon as no session is starting.*
       and names only the sessions still starting, or, after one undid an
-      attempt, when the next attempt is (`waiting.retry_at`). Above the server's row, a
+      attempt, when the next attempt is (`waiting.retry_at`). The rule is
+      the status's `pending.rule` for that release, ahead of the frame's,
+      since the setting can change while an update waits. Above the server's row, a
       server that updated itself before the setting existed shows the
       automatic-updates note with the three pills.
     - *not capable*: no buttons. The row shows the server's own reason,
@@ -8898,7 +8921,9 @@ that runs a newer release than a client refuses that client
   `rolled_back`, `idle`) ends it, and so does, on an older server, a
   `server_version` at or past the version the phases were about.
   `failed` and `rolled_back` show only while the server is still behind
-  the latest release. A server whose phases stop for 10 minutes becomes
+  the latest release and its status prompts for no other release; a
+  prompt for a newer one is offered instead, and the row names the last
+  attempt under it: *The last update, to X, failed:* with its error. A server whose phases stop for 10 minutes becomes
   *failed*: *The server did not finish updating to X within 10 minutes.
   Last error: …*, with the last error the status, the last attempt or the
   status read reported. Every phase is also a row in the activity feed,
@@ -8908,10 +8933,12 @@ that runs a newer release than a client refuses that client
   updates: when idle)*, *Server update to X scheduled for as soon as no
   session is starting (automatic updates: as soon as released)*, *Server updated to X (automatic updates: as soon
   as released)*. The `available` phase is a prompt, not an update in
-  progress: it marks the status snapshot as behind, with its version as
-  the latest release and the prompt, so a super admin's sidebar notice
-  appears at once, then re-reads the status, whose answer stands. It never
-  becomes the row's phase.
+  progress, and never becomes the row's phase: it re-reads the status,
+  which alone carries the prompt, so a frame replayed on reconnect cannot
+  raise a line or a notification the status no longer has. A *scheduled*
+  frame with a `detail` re-reads it too, for the new `waiting.retry_at`.
+  The copies of one frame share a read, asked once more when a copy lands
+  while it is out.
 - **The client row is for everyone.** It names the new version and the
   running one, says what updating costs, and offers **Update now**, the
   release notes and a dismiss. Updating replaces the `aether` binary on
@@ -9045,8 +9072,9 @@ that runs a newer release than a client refuses that client
   release raises one OS notification per target and version, through
   `desktop/notify.js`. It names the server release for an admin whom the
   server prompts, as the notice row's line 4 decides (a server from before
-  the automatic-updates setting: whenever it is behind), and the client
-  release otherwise. It fires only while
+  the automatic-updates setting: whenever it is behind), so never before
+  the server's status is read, and the client release otherwise. It fires
+  only while
   no app window is focused; in front, the notice row is the notice. The
   shell owns the record of what it announced, keyed `server:<tag>` or
   `cli:<tag>`, in `announced-updates.json` under Electron's `userData`

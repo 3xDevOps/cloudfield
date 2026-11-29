@@ -209,6 +209,33 @@ describe('serverTarget', () => {
     })
   })
 
+  it('offers the release an off server prompts for over a failed attempt at another one', () => {
+    const s = store()
+    s.getState().setServerUpdate(
+      serverUpdateStatus({ update_available: true, phase: 'failed', to_version: 'v1.2.5', error: 'download: 404', prompt: 'v1.3.0' }),
+    )
+    expect(serverTarget(s.getState(), Date.now())).toMatchObject({ state: 'available', latest: 'v1.3.0' })
+  })
+
+  it('takes a status read after a cancel over the cancel', () => {
+    const s = store()
+    s.getState().setServerUpdate(serverUpdateStatus({ update_available: true }))
+    s.getState().applyServerUpdate({ phase: 'cancelled', version: 'v1.3.0' })
+    s.getState().setServerUpdate(
+      serverUpdateStatus({ update_available: true, pending: { version: 'v1.3.0', requested_by: 'mem_1', requested_at: '2026-08-14T10:10:00Z' } }),
+    )
+    expect(serverTarget(s.getState(), Date.now())).toMatchObject({ state: 'scheduled', by: 'mem_1' })
+  })
+
+  it('takes the rule a waiting update applies under from the status, not an older frame', () => {
+    const s = store()
+    s.getState().applyServerUpdate({ phase: 'scheduled', version: 'v1.3.0', actor_id: 'server', rule: 'idle' })
+    s.getState().setServerUpdate(
+      serverUpdateStatus({ update_available: true, auto_update: 'available', pending: { version: 'v1.3.0', requested_by: 'server', requested_at: '2026-08-14T10:06:00Z', by_server: true, rule: 'available' } }),
+    )
+    expect(serverTarget(s.getState(), Date.now())).toMatchObject({ state: 'scheduled', rule: 'available' })
+  })
+
   it('reads a status in flight as progress the timeout can end', () => {
     const s = store()
     s.getState().setServerUpdate(serverUpdateStatus({ update_available: true, phase: 'verifying', to_version: 'v1.3.0' }))
@@ -389,6 +416,24 @@ describe('readServerStatus', () => {
     await older
     expect(s.getState().serverUpdate?.phase).toBe('applied')
     expect(s.getState().serverChecking).toBe(false)
+  })
+
+  it('asks again when a frame lands while it is out, so an older answer cannot undo the frame', async () => {
+    const s = store()
+    const pending = { version: 'v1.3.0', requested_by: 'server', requested_at: '2026-08-14T10:06:00Z', by_server: true, rule: 'available' as const }
+    let answerOld: (status: ReturnType<typeof serverUpdateStatus>) => void = () => {}
+    const client = fakeApi({
+      serverUpdateStatus: vi
+        .fn()
+        .mockImplementationOnce(() => new Promise((resolve) => (answerOld = resolve)))
+        .mockResolvedValueOnce(serverUpdateStatus({ update_available: true, auto_update: 'available', pending })),
+    })
+    const read = readServerStatus(s, client)
+    s.getState().applyServerUpdate({ phase: 'scheduled', version: 'v1.3.0', actor_id: 'server', rule: 'available', detail: 'a session was starting' })
+    answerOld(serverUpdateStatus({ update_available: true, auto_update: 'available', phase: 'applying', to_version: 'v1.3.0' }))
+    await read
+    expect(client.serverUpdateStatus).toHaveBeenCalledTimes(2)
+    expect(serverTarget(s.getState(), Date.now())).toMatchObject({ state: 'scheduled', detail: 'a session was starting' })
   })
 })
 

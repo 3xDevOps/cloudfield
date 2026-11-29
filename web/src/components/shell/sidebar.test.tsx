@@ -40,6 +40,7 @@ beforeEach(async () => {
     route: { name: 'board', params: {} },
     update: null,
     serverUpdate: null,
+    serverUpdateProgress: null,
     dismissedUpdates: { cli: '', server: '', shell: '' },
     updatesOpen: false,
     shortcutsOpen: false,
@@ -809,21 +810,68 @@ describe('update notice and footer', () => {
     expect(nav().queryByText(/in progress/)).toBeNull()
   })
 
-  it('prompts a super admin of an off server when the available event arrives, without a reload', async () => {
+  it('prompts a super admin of an off server from the status the available event re-reads, not once per copy', async () => {
     const current = serverUpdateStatus({ latest: 'v1.2.3' })
-    let answer: (status: ServerUpdateStatus) => void = () => {}
-    const read = vi.fn(() => new Promise<ServerUpdateStatus>((resolve) => { answer = resolve }))
+    const answers: ((status: ServerUpdateStatus) => void)[] = []
+    const read = vi.fn(() => new Promise<ServerUpdateStatus>((resolve) => { answers.push(resolve) }))
+    const prompted = serverUpdateStatus({ update_available: true, latest: 'v1.3.0', prompt: 'v1.3.0' })
     useStore.setState({ info: serverInfo, serverUpdate: current })
     render(<AppShell />)
+    const event = (workspaceID: string) => ({ id: `ev-${workspaceID}`, seq: 0, run_id: '', workspace_id: workspaceID, type: 'server.update', actor_id: 'server', time: '2026-11-29T10:00:00Z', payload: { phase: 'available', version: 'v1.3.0', rule: 'off' } }) as Event
+    const client = fakeApi({ serverUpdateStatus: read })
+    await act(async () => {
+      await applyEvent(useStore, event(workspace.id), client)
+      await applyEvent(useStore, event(otherWorkspace.id), client)
+    })
+    expect(read).toHaveBeenCalledTimes(1)
+    // A frame replayed on reconnect may name a release declined since: only the status prompts.
     expect(nav().queryByText(/available/)).toBeNull()
-    const event = { id: 'ev-1', seq: 0, run_id: '', workspace_id: workspace.id, type: 'server.update', actor_id: 'server', time: '2026-11-29T10:00:00Z', payload: { phase: 'available', version: 'v1.3.0', rule: 'off' } } as Event
+    // The second copy landed after the read was asked, so it is asked once more.
+    await act(async () => answers[0](prompted))
+    expect(read).toHaveBeenCalledTimes(2)
+    await act(async () => answers[1](prompted))
+    expect(nav().getByTitle('Server 1.3.0 is available')).toBeDefined()
+  })
+
+  it('re-reads the status when the server takes an attempt back, for the time of the next one', async () => {
+    const read = vi.fn(async () => serverUpdateStatus({ update_available: true, auto_update: 'available' }))
+    useStore.setState({ info: serverInfo, serverUpdate: serverUpdateStatus({ update_available: true, auto_update: 'available' }) })
+    const event = { id: 'ev-back', seq: 0, run_id: '', workspace_id: workspace.id, type: 'server.update', actor_id: 'server', time: '2026-11-29T10:00:00Z', payload: { phase: 'scheduled', version: 'v1.3.0', rule: 'available', detail: 'a session was starting' } } as Event
     await act(async () => {
       await applyEvent(useStore, event, fakeApi({ serverUpdateStatus: read }))
     })
-    expect(read).toHaveBeenCalled()
+    expect(read).toHaveBeenCalledTimes(1)
+  })
+
+  it('prompts nobody before the status is read, nor for a server that cannot update itself', () => {
+    useStore.setState({ info: serverInfo, update: updateStatus({ server_behind: true, cli: { ...updateStatus().cli, latest: 'v1.2.3', update_available: false } }) })
+    const unread = render(<AppShell />)
+    expect(nav().queryByText(/available/)).toBeNull()
+    unread.unmount()
+
+    useStore.setState({ serverUpdate: serverUpdateStatus({ update_available: true, capable: false, incapable: 'not running under systemd' }) })
+    render(<AppShell />)
+    expect(nav().queryByText(/available/)).toBeNull()
+  })
+
+  it('ends the prompt when its release is cancelled, and offers a prompted release over a failed attempt at another', () => {
+    useStore.setState({ info: serverInfo, serverUpdate: serverUpdateStatus({ update_available: true, prompt: 'v1.3.0' }) })
+    render(<AppShell />)
     expect(nav().getByTitle('Server 1.3.0 is available')).toBeDefined()
-    await act(async () => answer(serverUpdateStatus({ update_available: true, latest: 'v1.3.0', prompt: 'v1.3.0' })))
-    expect(nav().getByTitle('Server 1.3.0 is available')).toBeDefined()
+    act(() => useStore.getState().applyServerUpdate({ phase: 'cancelled', version: 'v1.3.0' }))
+    expect(nav().queryByText(/available/)).toBeNull()
+
+    act(() => useStore.setState({
+      serverUpdateProgress: null,
+      serverUpdate: serverUpdateStatus({ update_available: true, phase: 'failed', to_version: 'v1.2.5', error: 'download: 404', prompt: 'v1.3.0' }),
+    }))
+    expect(nav().getByTitle('Server 1.3.0 is available').textContent).toBe('Server update available· Update')
+  })
+
+  it('keeps the line of a server from before the setting for members too', () => {
+    useStore.setState({ info: { ...serverInfo, member: bob }, serverUpdate: serverUpdateStatus({ update_available: true, auto_update: undefined }) })
+    render(<AppShell />)
+    expect(nav().getByRole('status').textContent).toBe('Server 1.3.0 is available, ask an admin· Update')
   })
 
   it('leaves a packaged CLI to its app, with no row', () => {

@@ -575,6 +575,41 @@ describe('the server update banner', () => {
     await waitFor(() => expect(notifyUpdate).toHaveBeenCalledWith(expect.objectContaining({ key: 'server:v1.3.0' })))
   })
 
+  test('raises no server notification before the status is read, nor for a server that cannot update itself', async () => {
+    const notifyUpdate = vi.fn()
+    shellWindow.aetherDesktop = { platform: 'linux', shellVersion: '1.2.3', notifyUpdate }
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+    onTestFinished(() => focus.mockRestore())
+    const current = updateStatus({ server_behind: true, cli: { ...updateStatus().cli, latest: 'v1.3.0', update_available: false } })
+    seed()
+    const unread = fakeApi({
+      localUpdateCheck: vi.fn(async () => current),
+      serverUpdateStatus: vi.fn(() => new Promise<ServerUpdateStatus>(() => {})),
+    })
+    const view = render(<UpdateHost client={unread} />)
+    await waitFor(() => expect(useStore.getState().update).not.toBeNull())
+    expect(notifyUpdate).not.toHaveBeenCalled()
+    view.unmount()
+
+    seed()
+    const incapable = fakeApi({
+      localUpdateCheck: vi.fn(async () => current),
+      serverUpdateStatus: vi.fn(async () => serverUpdateStatus({ update_available: true, capable: false, incapable: 'not running under systemd' })),
+    })
+    render(<UpdateHost client={incapable} />)
+    // The dialog still shows the release, with the commands for the host.
+    expect(await screen.findByText(/The server cannot update itself: not running under systemd/)).toBeTruthy()
+    expect(notifyUpdate).not.toHaveBeenCalled()
+  })
+
+  test('names a failed attempt at another release under the release the server prompts for', async () => {
+    render(<UpdateHost client={seedServer({ status: serverUpdateStatus({ update_available: true, phase: 'failed', to_version: 'v1.2.5', error: 'download: 404 Not Found', prompt: 'v1.3.0' }) })} />)
+    expect(await screen.findByText('Server v1.3.0 is available.')).toBeTruthy()
+    expect(screen.getByText('The last update, to v1.2.5, failed:')).toBeTruthy()
+    expect(screen.getByText('download: 404 Not Found')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Update now' })).toBeTruthy()
+  })
+
   test('an attempt the server takes back returns to scheduled with its reason, and does not time out', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {

@@ -130,6 +130,8 @@ function progressAfterStatus(
     return { serverUpdateProgress: next, serverUpdateProgressAt: Date.now() }
   }
   if (!progress) return { serverUpdateProgress: null, serverUpdateProgressAt: at }
+  // A status is written only when it was read after the last frame, so it outranks a cancel's answer.
+  if (progress.phase === 'cancelled') return { serverUpdateProgress: null, serverUpdateProgressAt: 0 }
   const scheduledStill = progress.phase === 'scheduled' && status.pending !== undefined
   if (status.phase) {
     return scheduledStill
@@ -194,6 +196,8 @@ export interface ServerSlice {
   /** When the progress last changed phase, in ms; what times out a server
    * that never comes back. */
   serverUpdateProgressAt: number
+  /** Counts server.update frames applied; a status read asked before the last one is asked again. */
+  serverUpdateFrames: number
   agentList: { identity: string | null; agents: AgentInfo[] } | null
   setAgentList: (identity: string | null, agents: AgentInfo[]) => void
   setInfo: (info: ServerInfo) => void
@@ -209,10 +213,8 @@ export interface ServerSlice {
   setServerUpdate: (status: ServerUpdateStatus) => void
   /** Records a failed status read, keeping the last good answer. */
   setServerUpdateFailed: (detail: string) => void
-  /** Applies one update phase, from an event or from an RPC result. */
+  /** Applies one update phase, from an event or from an RPC result. An "off" server's `available` prompt is no phase: only the status carries it. */
   applyServerUpdate: (payload: ServerUpdatePayload) => void
-  /** An "off" server's prompt: the release it names is out and not applied. */
-  applyServerPrompt: (payload: ServerUpdatePayload) => void
   /** Forgets a settled update before a new attempt is asked for. */
   clearSettledServerUpdate: () => void
   resetConnection: () => void
@@ -253,6 +255,7 @@ export const createServerSlice: SliceCreator<ServerSlice> = (set) => {
     serverUpdateError: null,
     serverUpdateProgress: null,
     serverUpdateProgressAt: 0,
+    serverUpdateFrames: 0,
     agentList: null,
     setAgentList: (identity, agents) => set({ agentList: { identity, agents } }),
     setInfo: (info) => set({ info }),
@@ -328,19 +331,14 @@ export const createServerSlice: SliceCreator<ServerSlice> = (set) => {
     setServerUpdateFailed: (serverUpdateError) => set({ serverUpdateError }),
     applyServerUpdate: (payload) =>
       set((s) =>
-        stalePhase(s.serverUpdateProgress, payload) || settledAlready(s.serverUpdateProgress, payload)
-          ? {}
+        payload.phase === 'available' || stalePhase(s.serverUpdateProgress, payload) || settledAlready(s.serverUpdateProgress, payload)
+          ? { serverUpdateFrames: s.serverUpdateFrames + 1 }
           : {
+              serverUpdateFrames: s.serverUpdateFrames + 1,
               serverUpdateProgress: payload,
               serverUpdateProgressAt:
                 s.serverUpdateProgress?.phase === payload.phase ? s.serverUpdateProgressAt : Date.now(),
             },
-      ),
-    applyServerPrompt: ({ version }) =>
-      set((s) =>
-        s.serverUpdate && version
-          ? { serverUpdate: { ...s.serverUpdate, update_available: true, latest_version: version, prompt: version } }
-          : {},
       ),
     clearSettledServerUpdate: () =>
       set((s) =>

@@ -1,9 +1,9 @@
 import { ApiError, type Api, type UpgradeRequired } from '@/lib/api'
+import { capability } from '@/lib/capability'
 import { message } from '@/lib/format'
 import type {
   AutoUpdate,
   ServerUpdatePayload,
-  ServerUpdateStatus,
   UpdateApplyResult,
   UpdateBuildStatus,
   UpdateStatus,
@@ -153,9 +153,13 @@ export async function readServerStatus(store: Store, client: Api, refresh = fals
   const id = ++c.issued
   c.pending += 1
   if (refresh) store.setState({ serverChecking: true })
+  const frames = store.getState().serverUpdateFrames
   try {
     const status = await client.serverUpdateStatus(refresh)
-    if (id === c.issued) store.getState().setServerUpdate(status)
+    if (id !== c.issued) return
+    // A server.update frame that landed meanwhile may be newer than this answer.
+    if (store.getState().serverUpdateFrames !== frames) await readServerStatus(store, client, refresh)
+    else store.getState().setServerUpdate(status)
   } catch (err) {
     if (id === c.issued) store.getState().setServerUpdateFailed(message(err))
   } finally {
@@ -288,13 +292,19 @@ export function clientTarget(s: RootState): UpdateTarget {
 }
 
 /**
- * Whether the server asks its super admins to apply its newest release. A
- * server with the automatic-updates setting says so in `prompt`, which it
- * never sets for a declined release or with its checks off; one that cannot
- * update itself sets none and still shows the release with the commands.
+ * Who the sidebar and the desktop prompt for the server's newest release:
+ * nobody before its status is read; on a server from before the
+ * automatic-updates setting, everyone while it is behind; on one with it,
+ * super admins for the release in `prompt` only, until a cancel declines it.
  */
-export function serverPrompts(status: ServerUpdateStatus | null): boolean {
-  return !status?.auto_update || !!status.prompt || !status.capable
+export function serverPrompt(s: RootState, server: UpdateTarget): 'everyone' | 'super_admins' | null {
+  if (server.state !== 'available') return null
+  const status = s.serverUpdate
+  if (!status) return capability(s.capabilities).hasMethod('server.update_status') ? null : 'everyone'
+  if (!status.auto_update) return 'everyone'
+  const progress = s.serverUpdateProgress
+  const declined = progress?.phase === 'cancelled' && progress.version === status.prompt
+  return status.prompt === server.latest && !declined ? 'super_admins' : null
 }
 
 /** The actor of an update the server scheduled itself (internal/serverupdate). */
@@ -319,7 +329,8 @@ export function serverTarget(s: RootState, now: number): UpdateTarget {
         latest: target,
         by: progress.actor_id ?? '',
         byServer: progress.actor_id === serverActor,
-        rule: progress.rule ?? status?.pending?.rule,
+        // The setting can change while an update waits; the status says which one it applies under now.
+        rule: status?.pending?.version === target ? status.pending.rule : progress.rule,
         detail: progress.detail,
       }
     case 'preflight':
@@ -346,8 +357,10 @@ export function serverTarget(s: RootState, now: number): UpdateTarget {
   if (status?.pending && progress?.phase !== 'cancelled') {
     return { state: 'scheduled', latest: status.pending.version, by: status.pending.requested_by, byServer: status.pending.by_server, rule: status.pending.rule }
   }
-  if (isBehind && status?.phase === 'failed') return { state: 'failed', latest: target, error: lastError(s) }
-  if (isBehind && status?.phase === 'rolled_back') return { state: 'rolled_back', latest: target, error: lastError(s) }
+  // A prompt for another release outranks the outcome of the last attempt.
+  const settled = isBehind && !(status?.prompt && status.prompt !== status.to_version)
+  if (settled && status?.phase === 'failed') return { state: 'failed', latest: target, error: lastError(s) }
+  if (settled && status?.phase === 'rolled_back') return { state: 'rolled_back', latest: target, error: lastError(s) }
   if (s.serverChecking) return { state: 'checking', version: running }
   if (status?.channel_wait && latest) {
     return {

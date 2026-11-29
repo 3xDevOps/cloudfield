@@ -47,7 +47,7 @@ import { useStore } from '@/store'
 import { useCapability, useIsSuperAdmin } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 import type { UpdateKind } from '@/store/ui'
-import { checkForUpdates, clientTarget, serverPrompts, serverTarget, type UpdateTarget } from '@/store/updates'
+import { checkForUpdates, clientTarget, serverPrompt, serverTarget, type UpdateTarget } from '@/store/updates'
 
 /** A shell built by another release than the CLI serving it, in either
  * direction; a dev shell's "0.1.0" counts, two builds of one tag do not. */
@@ -193,16 +193,22 @@ export type UpdateNoticeLine = {
   title?: string
 }
 
-export function useUpdateNotice(includeDismissed = false): UpdateNoticeLine | null {
+/**
+ * The sidebar's update line. `settings` is the Settings › Server › Version
+ * line instead: dismissals do not count, the automatic-updates note has its
+ * own row there, and a newer server release is named whether or not the
+ * server prompts for it.
+ */
+export function useUpdateNotice(settings = false): UpdateNoticeLine | null {
   const caps = useCapability()
   const superAdmin = useIsSuperAdmin()
   const update = useStore((s) => s.update)
   const stored = useStore((s) => s.dismissedUpdates)
-  const dismissed = includeDismissed ? noneDismissed : stored
+  const dismissed = settings ? noneDismissed : stored
   const cliVersion = useStore((s) => s.capabilities?.version)
-  const autoUpdateNote = useStore((s) => s.serverUpdate?.auto_update_note)
-  const prompted = useStore((s) => serverPrompts(s.serverUpdate))
+  const autoUpdateNote = useStore((s) => !settings && s.serverUpdate?.auto_update_note)
   const { server, client } = useUpdateTargets()
+  const prompt = useStore((s) => (settings ? 'everyone' : serverPrompt(s, server)))
   const serves = caps.hasLocal('update.check')
   if (server.state === 'scheduled') {
     return { text: 'Server update scheduled', action: superAdmin, label: 'Details' }
@@ -224,9 +230,10 @@ export function useUpdateNotice(includeDismissed = false): UpdateNoticeLine | nu
       title: 'Automatic server updates are now a choice and start off. Choose off, when idle or as soon as released.',
     }
   }
-  // Only who can update the server is prompted to.
-  if (superAdmin && prompted && server.state === 'available' && dismissed.server !== server.latest) {
-    return { text: 'Server update available', action: true, title: `Server ${bareVersion(server.latest)} is available` }
+  if (server.state === 'available' && prompt && dismissed.server !== server.latest) {
+    const sentence = `Server ${bareVersion(server.latest)} is available`
+    if (superAdmin) return settings ? { text: sentence, action: true } : { text: 'Server update available', action: true, title: sentence }
+    if (prompt === 'everyone') return { text: `${sentence}, ask an admin`, action: true }
   }
   // A packaged CLI's notice is its app's own, outside the dashboard.
   if (serves && !update?.cli.packaged && client.state === 'failed') {
@@ -425,8 +432,19 @@ function ServerRow({ client, target }: { client: Api; target: UpdateTarget }) {
   const failedError = target.state === 'failed' || target.state === 'rolled_back' ? target.error : ''
   const NoticeIcon = failedError || error ? CircleAlert : ServerCog
   const scheduleError = target.state === 'available' ? status?.schedule_error : ''
+  // The server prompts for a newer release after an attempt at another one failed.
+  const lastAttempt =
+    target.state === 'available' && (status?.phase === 'failed' || status?.phase === 'rolled_back') && status.to_version && status.to_version !== latest
+      ? { version: status.to_version, outcome: status.phase === 'failed' ? 'failed' : 'was rolled back', error: status.error || status.last?.detail }
+      : null
   const notes = (
     <>
+      {lastAttempt && (
+        <div className="space-y-1">
+          <p className="text-muted">The last update, to {lastAttempt.version}, {lastAttempt.outcome}{lastAttempt.error ? ':' : '.'}</p>
+          {lastAttempt.error && <p className={cn(verbatim, 'text-state-failed')}>{lastAttempt.error}</p>}
+        </div>
+      )}
       {scheduleError && (
         <div className="space-y-1">
           <p className="text-muted">The server could not schedule it by itself:</p>

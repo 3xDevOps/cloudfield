@@ -236,9 +236,15 @@ test('the server updates before its clients, and only an admin can start it', as
   try {
     const bobPage = await bobContext.newPage()
     await open(bobPage, bob.url, false)
-    // Only who can update the server is prompted to.
-    await expect(footer(bobPage)).toBeVisible()
-    await expect(shell(bobPage).getByRole('status').filter({ hasText: /Server update available|Server .* is available/ })).toHaveCount(0)
+    // A server from before the automatic-updates setting tells members too.
+    const memberNotice = shell(bobPage).getByRole('status').filter({ hasText: /is available/ })
+    await expect(memberNotice).toHaveText(/^Server 0\.8\.0 is available, ask an admin\s*· Update$/)
+    await memberNotice.getByRole('button', { name: 'Update' }).click()
+
+    const memberRow = updates(bobPage).getByRole('status').filter({ hasText: 'Server v0.8.0 is available.' })
+    await expect(memberRow).toContainText('Ask an admin to run aether server update')
+    await expect(memberRow.getByRole('button', { name: 'Update when idle' })).toHaveCount(0)
+    await expect(memberRow.getByRole('button', { name: 'Update now' })).toHaveCount(0)
   } finally {
     await bobContext.close()
   }
