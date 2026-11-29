@@ -657,6 +657,28 @@ func TestAPersonsPromptCancelsAndWaitsStayOffTheWatchList(t *testing.T) {
 	}
 }
 
+// subscribeWaitChanges follows run.wait.changed; the func it returns counts
+// those published since, once none has arrived for a moment.
+func (h *waitHarness) subscribeWaitChanges(t *testing.T) func() int {
+	t.Helper()
+	sub, err := h.bus.Subscribe(h.ctx, events.SubscribeOptions{Filter: events.Filter{Types: []events.Type{events.TypeRunWaitChanged}}, Buffer: 64})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sub.Close() })
+	return func() int {
+		n := 0
+		for {
+			select {
+			case <-sub.Events():
+				n++
+			case <-time.After(200 * time.Millisecond):
+				return n
+			}
+		}
+	}
+}
+
 func TestRunWaitChangedIsPublished(t *testing.T) {
 	t.Parallel()
 	h := newWaitHarness(t)
@@ -784,6 +806,200 @@ func TestAFreshMergeQueueRemovalWaitsAMinute(t *testing.T) {
 	h.awaitWake(owner.ID)
 	if w := h.only(owner.ID); w.Outcome != "removed-from-queue" || w.Detail != "reason: manual" {
 		t.Fatalf("wait = %+v, want removed-from-queue once the removal stood", w)
+	}
+}
+
+// A merged wait records whether its pull request is queued and, while
+// GitHub says it can merge and it is not, since which read: the first that
+// said so, kept while every read since agrees and dropped once one does not.
+func TestAMergedWaitRecordsAPullRequestReadyAndNotQueued(t *testing.T) {
+	h, gh := newWaitPRHarness(t)
+	owner := h.run(h.ada, "Ship")
+	h.mustReport(owner, "pr:acme/app#7:merged")
+	if w := h.only(owner.ID); w.Observed.InMergeQueue == nil || *w.Observed.InMergeQueue || w.Observed.ReadySince != "" {
+		t.Fatalf("observed = %+v, want not queued and not ready while its checks block it", w.Observed)
+	}
+	gh.set(func(f *fakeGitHub) { f.canMerge = true })
+	h.clock.advance(2 * PRPollIdle)
+	h.settle()
+	first := h.only(owner.ID)
+	if first.Observed.ReadySince == "" || !strings.Contains(first.Summary, "last read as able to merge and not queued, since "+first.Observed.ReadySince) || first.State != protocol.WaitPending {
+		t.Fatalf("wait = %+v observed %+v, want pending, ready and not queued", first, first.Observed)
+	}
+	// GitHub's own answer decides: a suite still queued on the pull
+	// request's read does not restart the count while GitHub says it can
+	// merge.
+	gh.set(func(f *fakeGitHub) {
+		f.checks[shaOne] = append(f.checks[shaOne], fakeCheck{ID: 90, Name: "optional", Status: "in_progress"})
+	})
+	h.clock.advance(2 * PRPollIdle)
+	h.settle()
+	if w := h.only(owner.ID); w.Observed.ReadySince != first.Observed.ReadySince || w.SourceCheckedAt == first.SourceCheckedAt {
+		t.Fatalf("a pending check beside GitHub's yes: ready since %q read at %s, want %q still, read again", w.Observed.ReadySince, w.SourceCheckedAt, first.Observed.ReadySince)
+	}
+	// But while GitHub is computing it is the pull request's own read that
+	// says no.
+	gh.set(func(f *fakeGitHub) { f.computing = true })
+	h.clock.advance(2 * PRPollBusy)
+	h.settle()
+	if w := h.only(owner.ID); w.Observed.ReadySince != "" {
+		t.Fatalf("a pending check while GitHub computes: ready since %q, want none", w.Observed.ReadySince)
+	}
+	gh.set(func(f *fakeGitHub) {
+		f.computing = false
+		f.checks[shaOne] = f.checks[shaOne][:len(f.checks[shaOne])-1]
+	})
+	h.clock.advance(2 * PRPollIdle)
+	h.settle()
+	first = h.only(owner.ID)
+	// A draft marked ready between the two reads of one poll was a draft:
+	// the count starts over. So it does at a cancelled check GitHub has
+	// not judged yet.
+	gh.set(func(f *fakeGitHub) { f.draft = true })
+	h.clock.advance(2 * PRPollIdle)
+	h.settle()
+	if w := h.only(owner.ID); w.Observed.ReadySince == "" || w.Observed.ReadySince == first.Observed.ReadySince {
+		t.Fatalf("a draft a moment ago: ready since %q, want a later time than %q", w.Observed.ReadySince, first.Observed.ReadySince)
+	}
+	gh.set(func(f *fakeGitHub) {
+		f.draft, f.computing = false, true
+		f.checks[shaOne] = append(f.checks[shaOne], fakeCheck{ID: 91, Name: "rerun", Status: "completed", Conclusion: "cancelled", Completed: h.clock.now().UTC().Format(time.RFC3339)})
+	})
+	h.clock.advance(2 * PRPollIdle)
+	h.settle()
+	if w := h.only(owner.ID); w.Observed.ReadySince != "" {
+		t.Fatalf("a cancelled check while GitHub computes: ready since %q, want none", w.Observed.ReadySince)
+	}
+	gh.set(func(f *fakeGitHub) {
+		f.computing = false
+		f.checks[shaOne] = f.checks[shaOne][:len(f.checks[shaOne])-1]
+	})
+	h.clock.advance(2 * PRPollIdle)
+	h.settle()
+	first = h.only(owner.ID)
+	// GraphQL answering about another head than the pull request's read
+	// (a push between the two) proves nothing about this one.
+	gh.set(func(f *fakeGitHub) { f.queueHead = shaTwo })
+	h.clock.advance(2 * PRPollIdle)
+	h.settle()
+	if w := h.only(owner.ID); w.Observed.ReadySince != "" || w.Observed.QueueCheckedAt != first.Observed.QueueCheckedAt {
+		t.Fatalf("two heads in one poll: observed %+v, want not ready and no definite answer", w.Observed)
+	}
+	gh.set(func(f *fakeGitHub) { f.queueHead = "" })
+	h.clock.advance(2 * PRPollIdle)
+	h.settle()
+	first = h.only(owner.ID)
+	// A read that finds it as it was tells nobody: only when the queue was
+	// last read moves.
+	changes := h.subscribeWaitChanges(t)
+	h.clock.advance(2 * PRPollIdle)
+	h.settle()
+	if w := h.only(owner.ID); w.Observed.ReadySince != first.Observed.ReadySince || w.SourceCheckedAt == first.SourceCheckedAt ||
+		w.Observed.QueueCheckedAt == first.Observed.QueueCheckedAt {
+		t.Fatalf("a later read: ready since %q read at %s, want %q still, read again", w.Observed.ReadySince, w.SourceCheckedAt, first.Observed.ReadySince)
+	}
+	if n := changes(); n != 0 {
+		t.Fatalf("a read that found the pull request as it was published %d wait changes", n)
+	}
+	// A push while GitHub is still computing ends it: the new head's
+	// checks have not passed.
+	gh.set(func(f *fakeGitHub) { f.computing, f.head = true, shaTwo })
+	h.clock.advance(2 * PRPollIdle)
+	h.settle()
+	if w := h.only(owner.ID); w.Observed.ReadySince != "" {
+		t.Fatalf("a new head while GitHub computes: ready since %q, want none", w.Observed.ReadySince)
+	}
+	gh.set(func(f *fakeGitHub) { f.computing, f.head = false, shaOne })
+	h.clock.advance(2 * PRPollIdle)
+	h.settle()
+	first = h.only(owner.ID)
+	gh.set(func(f *fakeGitHub) { f.inQueue = true })
+	h.clock.advance(2 * PRPollIdle)
+	h.settle()
+	if w := h.only(owner.ID); w.Observed.ReadySince != "" || w.Observed.InMergeQueue == nil || !*w.Observed.InMergeQueue || strings.Contains(w.Summary, "can merge") {
+		t.Fatalf("queued: wait = %+v observed %+v, want it queued and no longer waiting on anyone", w, w.Observed)
+	}
+	// A read that learns nothing keeps what the last one said: GitHub still
+	// computing keeps both answers, and so does a queue it cannot read,
+	// with when the queue last answered.
+	gh.set(func(f *fakeGitHub) { f.inQueue = false })
+	h.clock.advance(2 * PRPollIdle)
+	h.settle()
+	again := h.only(owner.ID).Observed.ReadySince
+	if again == "" {
+		t.Fatal("unqueued again: not ready")
+	}
+	gh.set(func(f *fakeGitHub) { f.computing = true })
+	h.clock.advance(2 * PRPollIdle)
+	h.settle()
+	definite := h.only(owner.ID).Observed.QueueCheckedAt
+	h.clock.advance(2 * PRPollIdle)
+	h.settle()
+	computing := h.only(owner.ID)
+	if strings.Contains(computing.Summary, "can merge and is not queued") || !strings.Contains(computing.Summary, "last read as able to merge") {
+		t.Fatalf("GitHub computing: summary %q, want the kept answer worded as a past read", computing.Summary)
+	}
+	// GitHub computing is no definite answer: it admits no new stall.
+	if computing.Observed.ReadySince != again || computing.Observed.InMergeQueue == nil || *computing.Observed.InMergeQueue || computing.Observed.QueueCheckedAt != definite {
+		t.Fatalf("GitHub computing: observed %+v, want ready since %s and not queued still", computing.Observed, again)
+	}
+	// A suite still waiting, with a run or without, does not end that:
+	// GitHub said it can merge beside it.
+	gh.set(func(f *fakeGitHub) {
+		f.suites = []map[string]any{{"id": 9, "status": "queued", "conclusion": nil, "latest_check_runs_count": 0, "updated_at": h.clock.now().UTC().Format(time.RFC3339),
+			"app": map[string]string{"name": "GitHub Actions", "slug": "github-actions"}},
+			{"id": 10, "status": "queued", "conclusion": nil, "latest_check_runs_count": 1, "updated_at": h.clock.now().UTC().Format(time.RFC3339),
+				"app": map[string]string{"name": "Other CI", "slug": "other-ci"}}}
+	})
+	h.clock.advance(2 * PRPollIdle)
+	h.settle()
+	if w := h.only(owner.ID); w.Observed.ReadySince != again {
+		t.Fatalf("GitHub computing beside waiting suites: ready since %q, want %s still", w.Observed.ReadySince, again)
+	}
+	gh.set(func(f *fakeGitHub) { f.suites = nil })
+	gh.set(func(f *fakeGitHub) { f.computing, f.queueErr = false, "Resource not accessible by integration" })
+	h.clock.advance(2 * PRPollIdle)
+	h.settle()
+	if w := h.only(owner.ID); w.Observed.ReadySince != again || w.Observed.InMergeQueue == nil || *w.Observed.InMergeQueue ||
+		w.Observed.QueueCheckedAt != computing.Observed.QueueCheckedAt || w.SourceCheckedAt == computing.SourceCheckedAt || !strings.Contains(w.Summary, "can't read its merge queue") {
+		t.Fatalf("an unreadable queue: wait %+v observed %+v, want the last answers kept with when the queue gave them (%s)", w, w.Observed, computing.Observed.QueueCheckedAt)
+	}
+	gh.set(func(f *fakeGitHub) { f.queueErr, f.canMerge = "", false })
+	h.clock.advance(2 * PRPollIdle)
+	h.settle()
+	if w := h.only(owner.ID); w.Observed.ReadySince != "" {
+		t.Fatalf("no longer mergeable: ready since %q, want none", w.Observed.ReadySince)
+	}
+	gh.set(func(f *fakeGitHub) { f.canMerge, f.inQueue = true, true })
+	h.clock.advance(2 * PRPollIdle)
+	h.settle()
+	// Queued and removed since the wait began is the removal's to resolve:
+	// a removal seconds old at the next read, with the pull request clean.
+	before := h.only(owner.ID).SourceCheckedAt
+	gh.set(func(f *fakeGitHub) {
+		f.inQueue = false
+		f.queued = map[string]any{"__typename": "RemovedFromMergeQueueEvent", "createdAt": h.clock.now().Add(2 * PRPollIdle).UTC().Format(time.RFC3339), "reason": "manual"}
+	})
+	h.clock.advance(2 * PRPollIdle)
+	h.settle()
+	if w := h.only(owner.ID); w.State != protocol.WaitPending || w.SourceCheckedAt == before || w.Observed.ReadySince != "" ||
+		!strings.Contains(w.Summary, "in case it is queued again") {
+		t.Fatalf("just removed from the queue: wait %+v observed %+v, want it read again, pending, and not ready while the removal settles", w, w.Observed)
+	}
+	gh.set(func(f *fakeGitHub) {
+		f.queued, f.inQueue = map[string]any{"__typename": "AddedToMergeQueueEvent"}, true
+	})
+	h.clock.advance(2 * PRPollIdle)
+	h.settle()
+	// Out of the queue and mergeable again is a new wait for someone.
+	gh.set(func(f *fakeGitHub) { f.inQueue = false })
+	h.clock.advance(2 * PRPollIdle)
+	h.settle()
+	if w := h.only(owner.ID); w.Observed.ReadySince == "" || w.Observed.ReadySince == first.Observed.ReadySince {
+		t.Fatalf("unqueued again: ready since %q, want a later time than %q", w.Observed.ReadySince, first.Observed.ReadySince)
+	}
+	if len(h.inbox.messages(owner.ID)) != 0 {
+		t.Fatalf("the agent was woken %d times; a pull request nobody queued resolves nothing", len(h.inbox.messages(owner.ID)))
 	}
 }
 
@@ -1042,8 +1258,8 @@ func (mergedPR) Snapshot(_ context.Context, _ domain.MemberID, repo string, numb
 	return github.Snapshot{Repo: repo, Number: number, State: "closed", MergedAt: &at, HeadSHA: shaOne, URL: "https://github.com/acme/app/pull/7"}, nil
 }
 
-func (mergedPR) QueueRemoval(context.Context, domain.MemberID, string, int) (*github.QueueRemoval, error) {
-	return nil, nil
+func (mergedPR) MergeQueue(context.Context, domain.MemberID, string, int) (github.MergeQueue, error) {
+	return github.MergeQueue{}, nil
 }
 
 // A pull request that already merged resolves in the report, however
