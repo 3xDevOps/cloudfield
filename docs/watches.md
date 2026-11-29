@@ -474,7 +474,7 @@ session it woke and to super admins.
 | --- | --- |
 | `pending` | Read as above. A failing read keeps it pending: `consecutive_failures`, `last_error` and `last_error_at` record it, and it retries with backoff. |
 | `resolved` | A condition resolved; `outcome` says how. Wakes the session, or is returned in the report. |
-| `error` | The target can never be read: GitHub answers 404 or moved, the member has no usable GitHub login, or the session was deleted. `last_error` says which. Wakes the session, or is returned in the report. |
+| `error` | The target can never be read: GitHub says it moved; GitHub refuses it (HTTP 404 or 403) in the report that registers it or a retry of that report, or before any read of it succeeded; GitHub refuses it on reads in a row that span at least 15 seconds, counted per member and pull request across that member's waits and `pr` watches, with any other answer in between starting the count again; the member has no usable GitHub login; or the session was deleted. Any other refusal is a failing read, as above. `last_error` says which. Wakes the session, or is returned in the report. |
 | `expired` | Nothing resolved within 7 days. Wakes the run. |
 | `cancelled` | `ended_cause` says why: another condition of the same report resolved first, the session reported another outcome, a person sent a prompt, the session was relaunched or ended, or its member lost access. A report, prompt or relaunch cancels only conditions registered before it, so one the agent registers in answer stays; a prompt cancels them before it reaches the agent, and is refused if that fails. `run.wait.cancel` sets it to `cancelled` and `ended_by_member_id` to the member who cancelled. An undelivered wake is dropped with it. |
 
@@ -494,7 +494,15 @@ woken condition whose wake is still due is never purged.
 `run.get` and `run.list` return the session's latest report's conditions as
 `wait_conditions`, with `delivered_at`, `delivery_attempts` and
 `last_delivery_error`; other session responses leave them out. A failure to
-read them fails the request. What was read
+read them fails the request. `delivered_at` is when the message was written
+to the session's inbox, or when the report that registered the condition
+returned it, not when the agent was told: a sleeping session whose
+wake fails stays asleep with the message unread. `run.get` then carries
+`asleep_since`, the failure as `wake_error` and, from the first failed wake
+until one succeeds, `wake_error_since` (absent when the failures began
+before the server last started; a failure the earlier server could not
+write to disk is dated from the new server's first failure). The server keeps retrying the wake
+every 30 seconds and logs the first failure and the recovery. What was read
 with the owner's GitHub login (`observed`, `summary`, `detail`, a read
 `head_sha`, `last_error`) and the free text of `ended_cause` and
 `last_delivery_error` are returned only to the session's owner and admins;

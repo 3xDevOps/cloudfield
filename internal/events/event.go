@@ -286,12 +286,14 @@ func init() { registerPayload[RunEffortPayload](TypeRunEffort) }
 
 // RunSleepPayload reports a run's sleep state. A nil AsleepSince means the
 // run is awake; AsleepSaved means its VM was saved with every process, and
-// WakeError is the last wake's failure while it stays asleep.
+// WakeError is the last wake's failure while it stays asleep, and
+// WakeErrorSince when the wakes that failed without a break began.
 type RunSleepPayload struct {
-	AsleepSince *time.Time `json:"asleep_since,omitempty"`
-	AsleepSaved bool       `json:"asleep_saved,omitempty"`
-	Waking      bool       `json:"waking,omitempty"`
-	WakeError   string     `json:"wake_error,omitempty"`
+	AsleepSince    *time.Time `json:"asleep_since,omitempty"`
+	AsleepSaved    bool       `json:"asleep_saved,omitempty"`
+	Waking         bool       `json:"waking,omitempty"`
+	WakeError      string     `json:"wake_error,omitempty"`
+	WakeErrorSince *time.Time `json:"wake_error_since,omitempty"`
 }
 
 func (RunSleepPayload) EventType() Type { return TypeRunSleep }

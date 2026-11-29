@@ -68,7 +68,8 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 	late := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "wait broken: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn", domain.ActivityNeedsYou)
 	e.runs.mu.Lock()
 	unqueued := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "wait broken: a pull request this session waits on can merge and is not queued: merge or queue it", domain.ActivityNeedsYou)
-	e.runs.stalls = map[domain.RunID]domain.Stall{late.ID: domain.StallOwedWake, unqueued.ID: domain.StallReadyNotQueued}
+	behind := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it", domain.ActivityNeedsYou)
+	e.runs.stalls = map[domain.RunID]domain.Stall{late.ID: domain.StallOwedWake, unqueued.ID: domain.StallReadyNotQueued, behind.ID: domain.StallMessageBehindTurn}
 	e.runs.mu.Unlock()
 	disconnected := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "enhanced session ended: eof", domain.ActivityDisconnected)
 	blocked := newRun(e.member.ID, domain.LaunchTUI, domain.RunNeedsAttention, "blocked: no credentials", domain.ActivityNeedsYou)
@@ -122,6 +123,7 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 		stranded.ID:     {protocol.AttentionKindNeedsInput, "Wait broken: pr:o/r#12:checks resolved, but the agent was not woken · reply to continue"},
 		late.ID:         {protocol.AttentionKindNeedsInput, "Stalled: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn · reply to continue"},
 		unqueued.ID:     {protocol.AttentionKindNeedsInput, "Stalled: a pull request this session waits on can merge and is not queued: merge or queue it"},
+		behind.ID:       {protocol.AttentionKindNeedsInput, "Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it"},
 		disconnected.ID: {protocol.AttentionKindDisconnected, "Agent disconnected: eof"},
 		blocked.ID:      {protocol.AttentionKindBlocked, "Blocked: no credentials"},
 		failed.ID:       {protocol.AttentionKindFailed, "Agent reported failure; review the result. Session remains open for follow-up."},
