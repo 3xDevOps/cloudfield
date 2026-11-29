@@ -34,7 +34,12 @@ func inTime(ctx context.Context, o Op, in any, run func() (string, any, error)) 
 		return a.summary, a.out, a.err
 	case <-ctx.Done():
 	}
-	grace := time.NewTimer(answerGrace)
+	wait := answerGrace
+	if o.waits {
+		// A launch ended early still looks up what it started.
+		wait += replayWait
+	}
+	grace := time.NewTimer(wait)
 	defer grace.Stop()
 	select {
 	case a := <-done:

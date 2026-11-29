@@ -870,10 +870,10 @@ controls in the dashboard, or to a session you control, reaches the agent at onc
 about 45 seconds for the member in control to approve it. `aether_decide_approval` allows
 or denies a permission request once; it never picks an "always" option, so it
 cannot change what the agent may do next time. Any other tool call is cut off
-after 40 seconds, inside ChatGPT's wait, and, except for
-`aether_launch_session` and `aether_ask_assistant`, which end early by the
-rules below, answers within 2 seconds of that even when the server is still
-working on it: a read says
+after 40 seconds, inside ChatGPT's wait, and answers within 2 seconds of that
+even when the server is still working on it (7 seconds for
+`aether_launch_session` and `aether_ask_assistant`, whose own early answers
+below come first): a read says
 `<tool> was not answered in time ...; it changed nothing, so call it again
 shortly`, a write with an `idempotency_key` says to repeat the call with that
 key, and any other write says to check whether it took effect before calling it
