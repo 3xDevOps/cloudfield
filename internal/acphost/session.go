@@ -167,9 +167,10 @@ type State struct {
 	Compacting bool `json:"compacting,omitempty"`
 	// Closed is true once the agent connection ended or its input broke.
 	Closed bool `json:"-"`
-	// SubagentStreaming is true while a subagent's latest output is younger
-	// than the quiet time that ends an autonomous turn.
-	SubagentStreaming bool `json:"-"`
+	// SubagentWorking is true while a subagent's latest output is younger
+	// than the quiet time that ends an autonomous turn, or than the time a
+	// silent open tool call is given while one of a subagent's is open.
+	SubagentWorking bool `json:"-"`
 	// WakeupPending is true while a wakeup the agent set with ScheduleWakeup
 	// or CronCreate has yet to fire.
 	WakeupPending bool `json:"-"`
@@ -244,9 +245,12 @@ type Session struct {
 	lastUpdate time.Time
 	progressAt time.Time
 	subagentAt time.Time
-	openedAt   time.Time
-	turnAt     time.Time
-	compacting bool
+	// adoptedTurn marks an autonomous turn adopted while open: the tool
+	// calls it waits on are not known, so every update counts as its own.
+	adoptedTurn bool
+	openedAt    time.Time
+	turnAt      time.Time
+	compacting  bool
 	// quietAt is when the armed check of the autonomous turn's quiet fires.
 	quietAt time.Time
 	// owedUntil bounds the wait for the turn reporting back on a task the
@@ -549,7 +553,8 @@ func (s *Session) State() State {
 	st.LastProgress, st.OpenedAt, st.TurnStartedAt = s.progressAt, s.openedAt, s.turnAt
 	st.ToolsOpen, st.Compacting = s.proj.toolsOpen(), s.compacting
 	st.Closed = s.closingLocked()
-	st.SubagentStreaming = time.Since(s.subagentAt) < autonomousQuiet
+	quiet := time.Since(s.subagentAt)
+	st.SubagentWorking = quiet < autonomousQuiet || quiet < autonomousStale && s.proj.subagentToolOpen()
 	st.WakeupPending = s.wakeups.pending(time.Now())
 	info := s.conn.Info()
 	st.Steering, st.AuthMethods = info.Steering, info.AuthMethods
@@ -750,7 +755,7 @@ func (s *Session) update(parent string, raw json.RawMessage) {
 	s.proj.update(parent, raw)
 	// A background subagent's output is not the main agent working: it does
 	// not keep an autonomous turn open.
-	if main || s.proj.awaited(head.Meta.ClaudeCode.ParentToolUseID) {
+	if main || s.adoptedTurn || s.proj.awaited(head.Meta.ClaudeCode.ParentToolUseID) {
 		s.trackLocked(head)
 	}
 	s.settleLocked()

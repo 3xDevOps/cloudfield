@@ -599,6 +599,17 @@ func (p *projector) toolsAwaited() bool {
 	return false
 }
 
+// subagentToolOpen reports whether a tool call of a subagent is pending or
+// running, in whichever turn it started.
+func (p *projector) subagentToolOpen() bool {
+	for _, st := range p.tools {
+		if st.call.ParentID != "" && (st.call.Status == "pending" || st.call.Status == "in_progress") {
+			return true
+		}
+	}
+	return false
+}
+
 // toolsOpen reports whether a tool call of the current turn is pending or
 // running.
 func (p *projector) toolsOpen() bool {

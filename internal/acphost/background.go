@@ -454,7 +454,7 @@ func (s *Session) quietCheck() {
 func (s *Session) endAutonomousLocked(stop string) {
 	s.proj.endTurn()
 	s.emitLocked(Item{Kind: KindTurnEnd, StopReason: stop, Autonomous: true, Origin: s.origin})
-	s.autonomous, s.resulted, s.origin, s.compacting = false, false, "", false
+	s.autonomous, s.adoptedTurn, s.resulted, s.origin, s.compacting = false, false, false, "", false
 	// A prompt that stopped short before its background wait keeps its
 	// reason through the follow-ups.
 	if s.idleStop == "" || s.idleStop == "end_turn" {
