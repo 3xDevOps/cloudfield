@@ -481,6 +481,11 @@ func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, 
 			return nil, rpcError(err)
 		}
 	}
+	// A Standard session asks in its own terminal, where Cloudfield cannot
+	// answer, and would show no state to turn off.
+	if p.PermissionPrompts == protocol.PermissionPromptsAllow && mode != domain.LaunchACP {
+		return nil, invalidParams(fmt.Sprintf("permission_prompts allow needs an Enhanced session, where Cloudfield answers the agent's requests; this launch is %s", mode))
+	}
 	chosen, excluded := fallback.Select(ctx, s.cfg.Store, measured, member, domain.Account{Member: requested, Login: login}, p.Harness, workspaces, policy,
 		Launchable(s.cfg.Runs, payer, member, requested, p.Harness, mode, permission))
 	account = chosen.Member

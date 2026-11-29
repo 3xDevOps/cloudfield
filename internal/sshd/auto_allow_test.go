@@ -193,6 +193,11 @@ func TestAutoAllowNeedsTheAuthorityToAnswer(t *testing.T) {
 	if _, perr := e.srv.Local(e.member.ID).Call(t.Context(), protocol.MethodRunLaunch, background); perr == nil || perr.Code != protocol.CodeInvalidParams {
 		t.Fatalf("a background launch with permission_prompts = %v, want CodeInvalidParams", perr)
 	}
+	terminal, _ := json.Marshal(protocol.RunLaunchParams{WorkspaceID: string(e.ws.ID), Harness: "claude", Task: "t", Mode: string(domain.LaunchTUI), PermissionPrompts: protocol.PermissionPromptsAllow})
+	if _, perr := e.srv.Local(e.member.ID).Call(t.Context(), protocol.MethodRunLaunch, terminal); perr == nil || perr.Code != protocol.CodeInvalidParams ||
+		!strings.Contains(perr.Message, "needs an Enhanced session") {
+		t.Fatalf("a standard launch with permission_prompts allow = %v, want it refused", perr)
+	}
 }
 
 func TestOnlyADashboardSetsAutoAllowForAllSessions(t *testing.T) {
