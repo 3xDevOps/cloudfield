@@ -532,6 +532,7 @@ func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
 			out.AsleepSince, out.AsleepSaved, out.Waking, out.WakeError = &since, sleep.Saved, sleep.Waking, sleep.WakeError
 		}
 		out.Cause = string(s.cfg.Runs.Cause(run.ID, run.Activity))
+		out.Stalled = string(s.cfg.Runs.Stalled(run.ID, run.Activity))
 		out.Wait = s.cfg.Runs.Wait(run.ID, run.Activity)
 		if l, ok := s.cfg.Runs.Liveness(run.ID); ok {
 			out.Liveness = protocol.RunLivenessFromDomain(l)

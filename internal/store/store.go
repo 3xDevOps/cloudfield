@@ -164,6 +164,10 @@ type Store interface {
 	// UnfinishedChildren counts parent's attached children still queued,
 	// starting or not done, and their mail to parent unread since since.
 	UnfinishedChildren(ctx context.Context, parent domain.RunID, since time.Time) (unfinished, unread int, err error)
+	// OldestOwedMail returns the oldest mail to run that arrived after
+	// since and that no inbox read has returned, nil when there is none or
+	// run is protected.
+	OldestOwedMail(ctx context.Context, run domain.RunID, since time.Time) (*OwedMail, error)
 	// ChildSettings is member's subsession setting, which a subsession's
 	// usage move reads for the accounts its owner turned off.
 	ChildSettings(ctx context.Context, member domain.MemberID) (ChildSettings, error)

@@ -57,6 +57,9 @@ type Run struct {
 	// Cause comes from the scheduler: what chose Activity, as in the
 	// run.status event.
 	Cause string `json:"cause,omitempty"`
+	// Stalled comes from the scheduler too: the fact that makes a session
+	// stalled (domain.Stall), empty when it is not.
+	Stalled string `json:"stalled,omitempty"`
 	// Wait comes from the scheduler too: the evidence behind a reported wait
 	// the run shows, judged from the conditions the agent named.
 	Wait *domain.RunWait `json:"wait,omitempty"`

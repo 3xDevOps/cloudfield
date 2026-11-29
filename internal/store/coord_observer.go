@@ -2,7 +2,10 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
@@ -33,4 +36,44 @@ func (d *DB) ListUnackedRunMessageIDs(ctx context.Context, to domain.RunID, limi
 		ids = append(ids, id)
 	}
 	return ids, rows.Err()
+}
+
+// OwedMail is mail a parked run was to be woken by and has not been shown.
+// Attached marks a recipient that is an attached subsession, whose mail
+// waits while a member controls it.
+type OwedMail struct {
+	From      domain.RunID
+	Key       string
+	Body      string
+	CreatedAt time.Time
+	Attached  bool
+}
+
+// OldestOwedMail returns the oldest mail to run that arrived after since and
+// that no inbox read has returned, nil when there is none or run is
+// protected, which mail never wakes.
+func (d *DB) OldestOwedMail(ctx context.Context, run domain.RunID, since time.Time) (*OwedMail, error) {
+	var after int64
+	if !since.IsZero() {
+		var err error
+		if after, err = encodeTime(since); err != nil {
+			return nil, fmt.Errorf("store: owed mail: %w", err)
+		}
+	}
+	var m OwedMail
+	var created int64
+	err := d.db.QueryRowContext(ctx,
+		`SELECT m.from_run, m.idempotency_key, m.body, m.created_at,
+			EXISTS (SELECT 1 FROM run_children rc WHERE rc.run_id = m.to_run AND rc.detached = 0)
+		 FROM run_messages m JOIN runs r ON r.id = m.to_run
+		 WHERE m.to_run = ? AND r.protected = 0 AND m.created_at > ? AND m.delivered_at IS NULL AND m.acked_at IS NULL AND m.retired_at IS NULL
+		 ORDER BY m.created_at, m.rowid LIMIT 1`, run, after).Scan(&m.From, &m.Key, &m.Body, &created, &m.Attached)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: owed mail: %w", err)
+	}
+	m.CreatedAt = decodeTime(created)
+	return &m, nil
 }

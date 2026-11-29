@@ -141,6 +141,9 @@ type RunController interface {
 	// Cause is what chose activity for the live run; empty when unknown or
 	// when the run's activity has since changed.
 	Cause(run domain.RunID, activity domain.RunActivity) events.RunStatusCause
+	// Stalled names the fact that makes the live run stalled while it shows
+	// activity; empty when it is not.
+	Stalled(run domain.RunID, activity domain.RunActivity) domain.Stall
 	// Wait is the evidence behind the reported wait the live, unpaused run
 	// shows with activity; nil when it shows none.
 	Wait(run domain.RunID, activity domain.RunActivity) *domain.RunWait

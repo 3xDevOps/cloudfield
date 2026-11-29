@@ -161,6 +161,16 @@ const (
 	WaitBrokenReasonPrefix   = "wait broken: "
 )
 
+// Stall names the fact that makes a live run stalled: nothing but a person
+// moves it. Empty on a run that is not stalled.
+type Stall string
+
+const (
+	// StallOwedWake: mail the run was to be woken by sat unread and no turn
+	// started.
+	StallOwedWake Stall = "owed-wake"
+)
+
 // RunReview is whether the run's owner has dealt with the success its agent
 // reported: empty when no success awaits them.
 type RunReview string

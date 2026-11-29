@@ -2005,6 +2005,10 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	if sc.WakeError != "" {
 		wakeErr = errors.New(sc.WakeError)
 	}
+	var parkedSince time.Time
+	if !strings.HasPrefix(r.Reason, waitBrokenReasonPrefix) {
+		parkedSince = time.Now().UTC()
+	}
 	return &supervised{
 		runID: r.ID,
 		// Older sidecars have no workspace scope; the row is the source of truth.
@@ -2044,6 +2048,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		quietFrom:           time.Now().UTC(),
 		relaunchedAt:        relaunched,
 		turnStartedAt:       turnStarted,
+		parkedSince:         parkedSince,
 		betweenTurns:        sc.BetweenTurns,
 		paused:              sc.Paused,
 		diskHeld:            sc.DiskHeld,

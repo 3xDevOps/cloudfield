@@ -62,7 +62,7 @@ A live session carries a state that says what it is doing. The dashboard and
 | `waiting-tools` | Waiting for process | The agent waits on a background task it holds, or reported `waiting --for process`. |
 | `answered` | Answered | The agent reported `answered`: it replied or discussed, with nothing pending. Never needs you and sends no notification. |
 | `waiting` | Turn ended, or Stale wait for a stale wait (`cloudfield sessions`: Waiting) | The turn ended with no report (`turn ended without a report`), the session stalled, a turn was cancelled, or a wait on agents went stale (`no update for <duration>`). Nothing is asked of you. |
-| `needs-you` | Needs you | A person is needed: a `needs-input` or `blocked` report, an open permission request or question, a usage limit Cloudfield cannot continue from, an Enhanced turn that waits for a reply, or a [broken wait](#waits-cloudfield-can-check). |
+| `needs-you` | Needs you | A person is needed: a `needs-input` or `blocked` report, an open permission request or question, a usage limit Cloudfield cannot continue from, an Enhanced turn that waits for a reply, a [broken wait](#waits-cloudfield-can-check), or a [stalled session](#stalled). |
 | `finished` | Finished: review | An interactive session reported `success`. Asks nothing of you. |
 | `failed` | Failed | The session reported `failure`, or its turn failed. |
 | `disconnected` | Disconnected | The Enhanced session failed or ended while the session is open. |
@@ -95,7 +95,7 @@ evidence:
 | `system_fault` | A condition resolved, errored or expired, and its wake was not delivered within 5 minutes. | `Needs you`, reason `wait broken: <condition> resolved, but the agent was not woken`, and the delivery error. | Yes. The agent will not move on its own. Send it a message. |
 | `system_fault` | A pending condition's source went unread for an hour. | `Needs you`, reason `wait broken: cannot read <condition> for over 1h, so the agent will not be woken`. | Yes. |
 | `system_fault` | Every read of the session's conditions failed for an hour, counted from the first failure or from the wait's report if later. A read that succeeds starts the hour over, and so does a server restart. Before that the wait is `source_unknown`. | `Needs you`, reason `wait broken: cannot read this session's wait conditions for over 1h, so the agent will not be woken`, and the read error. | Yes. |
-| `unverified` | The agent named no condition, or only ones that left pending before its current turn or whose wake was delivered. Once delivered, including a condition that resolved inside the agent's own report, the session waits on its agent, not on the condition. | The state, as described above. It goes stale like a wait with no condition. | No. |
+| `unverified` | The agent named no condition, or only ones that left pending before its current turn or whose wake was delivered. Once delivered, including a condition that resolved inside the agent's own report, the session waits on its agent, not on the condition. | The state, as described above. It goes stale like a wait with no condition. | No, until the wake has sat unread for 10 minutes: then the session is [stalled](#stalled). |
 
 The dashboard words the same evidence as "Waiting on <condition> · checked
 2m ago", "Waiting on <condition>: status unknown since 01:10" or "Wait
@@ -140,6 +140,42 @@ Why: its subsessions are live or have unread mail for it.`
 
 An agent's `blocked` report reads `blocked: <summary>`, and its question reads
 `needs input: <question>`.
+
+### Stalled
+
+A session is **stalled** when the server holds a fact that says nothing but a
+person will move it. It is in **Needs you** with that fact as its reason, and
+its record, its `run.status` events and its `attention.list` item carry
+`stalled`, the name of the rule. A stalled session is never a guess: the
+quiet-turn timer keeps its own label, **Possibly stalled**, under Working
+([picking a stall threshold](#picking-a-stall-threshold)).
+
+| `stalled` | The fact | Reason | What to do |
+| --- | --- | --- | --- |
+| `owed-wake` | No turn is running. Mail arrived after the session's last turn started (a wait's result, a subsession's report, another session's message or question), no inbox read has returned it, and 10 minutes have passed since the later of its arrival and the end of that turn. | `wait broken: <condition> resolved: <outcome>; the agent was told at <time> and started no turn`, or `wait broken: mail from <session-id> has been unread since <time> and started no turn`. It names the oldest unread item. | Send the session a message: any prompt starts a turn, and the agent reads its inbox in it. |
+
+The reason carries the arrival time, not an age, so it does not change while
+the session is stalled and the need is announced once. Every surface shows
+the age from when the rule began to hold: the dashboard beside the reason,
+`attention.list` and the connector's `aether_needs_attention` as `since`. A
+stalled session's parent agent is told once, a minute later, through the
+notice for a stopped subsession ([teams.md](teams.md#subsessions)), with the
+reason in it.
+
+Never stalled: a session in a turn; a wait with a pending condition that is
+being read; a `failed` session; a paused session; a
+[protected](teams.md) session, which mail never wakes; an attached subsession
+while a member controls it, whose mail waits for them; and a session of an
+agent mail does not wake.
+
+Still invisible: a session that reported `waiting` with no `--until`
+condition. The server was not asked to watch anything, so it holds no fact
+about what that session waits for. It goes stale as described under
+[session activity](#session-activity) and asks nobody.
+
+The reason keeps the `wait broken: ` prefix so a dashboard, CLI or push from a
+release that does not know `stalled` treats it as a broken wait: reply to
+continue, `cloudfield wait` exits 5.
 
 ### Review
 
@@ -226,7 +262,7 @@ reported to its parent" in a muted check, and `cloudfield sessions` as
 | `failed`, result seen | No | No. |
 | Review ready, live or `completed` | No: Finished: review | Once per success, quietly: `Finished: review the result`, at normal urgency, never in the desktop badge. |
 | Review marked **Review later**, **Not yet** or complete | No | No. |
-| A broken wait (`wait-fault`) | Yes | Once: `Wait broken, send a message to continue: <condition> ...`. |
+| A broken wait (`wait-fault`), including a [stalled](#stalled) session | Yes | Once: `Wait broken, send a message to continue: <condition> ...`. |
 | `working` or any waiting state, including `turn cancelled` | No | No. |
 | Any state while the session is paused | No | Checked again on resume. |
 

@@ -580,6 +580,16 @@ type supervised struct {
 	// betweenTurns says an Enhanced agent works only on background tasks
 	// with no turn running, which settles a needs-input outcome's turn.
 	betweenTurns bool
+	// parkedSince is when the run last left running for needs-attention; a
+	// restart sets it to its own time unless the run already showed a
+	// broken wait. owedWake names the mail a parked run was to be woken by
+	// and was not, as refreshActivities last read it. stalled and
+	// stalledOver are the fact that made the run need a member and the raw
+	// reason that need replaced.
+	parkedSince time.Time
+	owedWake    string
+	stalled     domain.Stall
+	stalledOver string
 	// turnStartedAt is when the agent's last turn started; child mail a
 	// parent got before it is mail that turn could handle.
 	turnStartedAt time.Time

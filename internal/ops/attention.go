@@ -30,6 +30,7 @@ type attentionRow struct {
 	WorkspaceID string         `json:"workspace_id"`
 	Harness     string         `json:"harness"`
 	Since       string         `json:"since,omitempty"`
+	Stalled     string         `json:"stalled,omitempty"`
 	AnswerWith  string         `json:"answer_with"`
 	AnswerID    string         `json:"answer_id,omitempty"`
 	URL         string         `json:"url,omitempty"`
@@ -57,6 +58,10 @@ var attentionLabels = map[string]string{
 	protocol.AttentionKindFailed:        "The agent reported failure",
 }
 
+// stalledLabel replaces the kind's label on a stalled session's row: the
+// agent asked nothing, it stopped moving.
+const stalledLabel = "Stalled: the agent will not continue until someone acts"
+
 func attentionLabel(kind string) string {
 	return cmp.Or(attentionLabels[kind], kind)
 }
@@ -64,7 +69,10 @@ func attentionLabel(kind string) string {
 func attentionRowOf(it protocol.AttentionItem, l links) attentionRow {
 	text := &attentionText{Title: clip(it.Title, maxReport), Reason: clip(it.Reason, maxText)}
 	row := attentionRow{Kind: it.Kind, Reason: attentionLabel(it.Kind), RunID: it.RunID, WorkspaceID: it.WorkspaceID,
-		Harness: it.Harness, Since: it.Since, URL: l.run(it.RunID), Untrusted: text}
+		Harness: it.Harness, Since: it.Since, Stalled: it.Stalled, URL: l.run(it.RunID), Untrusted: text}
+	if it.Stalled != "" {
+		row.Reason = stalledLabel
+	}
 	switch {
 	case it.Request != nil:
 		row.AnswerID = it.Request.ID
