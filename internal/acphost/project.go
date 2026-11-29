@@ -572,6 +572,12 @@ func (p *projector) emitTool(st *toolState) {
 	p.emit(Item{Kind: KindToolCall, ToolCall: &snap, Truncated: st.truncated || cut})
 }
 
+// final reports whether the call completed or failed. A call announced
+// with no status is pending.
+func (st *toolState) final() bool {
+	return st.call.Status == string(acp.ToolCallStatusCompleted) || st.call.Status == string(acp.ToolCallStatusFailed)
+}
+
 // awaited reports whether tool call id of the current turn is pending or
 // running for the main agent: its own call, or a call of a subagent whose
 // launching call is awaited. A background subagent's launching call has
@@ -579,7 +585,7 @@ func (p *projector) emitTool(st *toolState) {
 func (p *projector) awaited(id string) bool {
 	for range len(p.tools) + 1 {
 		st := p.tools[id]
-		if st == nil || st.ended || (st.call.Status != "pending" && st.call.Status != "in_progress") {
+		if st == nil || st.ended || st.final() {
 			return false
 		}
 		if id = st.call.ParentID; id == "" {
@@ -609,10 +615,11 @@ func (p *projector) parentOf(id string) string {
 }
 
 // subagentToolOpen reports whether a tool call of a subagent is pending or
-// running, in whichever turn it started.
+// running, in whichever turn it started. A call whose end was lost counts
+// until the projector forgets it.
 func (p *projector) subagentToolOpen() bool {
 	for _, st := range p.tools {
-		if st.call.ParentID != "" && (st.call.Status == "pending" || st.call.Status == "in_progress") {
+		if st.call.ParentID != "" && !st.final() {
 			return true
 		}
 	}

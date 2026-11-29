@@ -422,7 +422,7 @@ func (s *Session) autonomousOverLocked() bool {
 		return false
 	}
 	limit := autonomousQuiet
-	if s.proj.toolsAwaited() {
+	if s.proj.toolsAwaited() || s.adoptedTurn && s.proj.toolsOpen() {
 		limit = autonomousStale
 	}
 	quiet := time.Since(s.lastUpdate)
