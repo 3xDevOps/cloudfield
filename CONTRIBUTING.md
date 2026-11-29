@@ -181,8 +181,9 @@ Docker and git) for server work that touches containers, git or storage, and
 change (Go, dashboard, scripts, desktop, Android, edge) to its suite.
 
 CI on a pull request runs only the fast jobs, and one that changes only
-`docs/` or root-level `*.md` files runs the public audit and nothing else. The
-merge queue runs the full suite on every change before it reaches `main`
+`docs/` or root-level `*.md` files runs the public audit and nothing else.
+Marking a pull request ready runs the integration and dashboard end-to-end
+suites once. The merge queue runs the full suite on every change before it reaches `main`
 ([How CI runs the suites](docs/testing.md#how-ci-runs-the-suites)). Inside an
 Cloudfield run, unset the session's `AETHER_*` variables before testing, or some
 tests fail
