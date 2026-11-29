@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -311,5 +312,56 @@ func TestARestartKeepsAMessageBehindATurnThroughItsStartNotice(t *testing.T) {
 	}
 	if after.StatusSeq != before.StatusSeq || after.Reason != before.Reason {
 		t.Fatalf("the parked turn's start notice replayed: %s %q seq %d, want %q seq %d still", after.Activity, after.Reason, after.StatusSeq, before.Reason, before.StatusSeq)
+	}
+}
+
+// On an Enhanced session the agent's own queue says what waits behind its
+// turn. A prompt the agent has taken still reads as queued in the store
+// until its turn's first update: it is that turn's prompt, not one behind
+// it, and interrupting the turn would cancel it.
+func TestAnEnhancedTurnIsNotBehindItsOwnPrompt(t *testing.T) {
+	t.Parallel()
+	var prompts *queuedPrompts
+	e, _ := newACPEnv(t, func(cfg *Config) {
+		prompts = &queuedPrompts{Store: cfg.Store}
+		cfg.Store = prompts
+		cfg.FirstEventGrace = time.Hour
+	})
+	run := e.launchACP(t, acpmock.PromptWait)
+	e.waitStoreStatus(t, run.ID, domain.RunRunning)
+	waitFor(t, "the turn to start", func() bool {
+		l, ok := e.sched.Liveness(run.ID)
+		return ok && l.Phase != domain.PhaseSetup && l.Phase != ""
+	})
+	quietFor(t, e)
+	if row := e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention); !strings.HasPrefix(row.Reason, stalledReasonPrefix) {
+		t.Fatalf("got %s %q, want the quiet turn parked", row.Activity, row.Reason)
+	}
+	e.sched.mu.Lock()
+	e.sched.runs[run.ID].parkedSince = time.Now().UTC().Add(-time.Hour)
+	e.sched.mu.Unlock()
+	prompts.since.Store(time.Now().UTC().Add(-31 * time.Minute).UnixNano())
+	row := func() *domain.Run {
+		t.Helper()
+		e.sched.refreshActivities(t.Context())
+		r, err := e.db.GetRun(t.Context(), run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if r := row(); r.NeedsAttention(false) || e.sched.Stalled(run.ID, r.Activity) != "" {
+		t.Fatalf("the turn's own prompt, still marked queued: %s %q, want the quiet turn and no need", r.Activity, r.Reason)
+	}
+	// A second prompt does queue behind the turn.
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptWait}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.mu.Lock()
+	e.sched.runs[run.ID].parkedSince = time.Now().UTC().Add(-time.Hour)
+	e.sched.mu.Unlock()
+	if r := row(); r.Activity != domain.ActivityNeedsYou || e.sched.Stalled(run.ID, r.Activity) != domain.StallMessageBehindTurn {
+		t.Fatalf("a prompt queued behind the quiet turn: %s %q stalled %q, want needs-you by %q", r.Activity, r.Reason,
+			e.sched.Stalled(run.ID, r.Activity), domain.StallMessageBehindTurn)
 	}
 }
