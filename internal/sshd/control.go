@@ -81,8 +81,13 @@ func (s *Server) serveControlFrame(ctx context.Context, member domain.MemberID, 
 		}
 	})
 	resp := s.handleRequest(context.WithValue(ctx, afterResponseKey{}, slot), member, line)
-	// Do not answer or restart for an update after channel/server teardown.
+	// Do not answer after channel/server teardown. An update that committed
+	// for a caller who has gone still restarts: it has replaced the binaries
+	// and closed the server to launches. A server that is stopping does not.
 	if ctx.Err() != nil {
+		if slot.fn != nil && s.authCtx().Err() == nil {
+			slot.fn()
+		}
 		return false
 	}
 	return respond(ch, resp, slot) == nil

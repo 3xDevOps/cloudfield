@@ -203,8 +203,16 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 		}
 		return nil, fmt.Errorf("%w: %s", ErrHeld, held)
 	}
-	// From here no launch or wake is admitted: the restart would cut it.
-	if busy := s.closeStarts(context.WithoutCancel(ctx), !scheduled); scheduled && holds(busy, rule) {
+	// From here no launch or wake is admitted: the restart would cut it. A
+	// scheduled update that a first look already holds back closes nothing.
+	var busy domain.ServerBusy
+	if scheduled {
+		busy = s.busyNow(ctx)
+	}
+	if !holds(busy, rule) {
+		busy = s.closeStarts(context.WithoutCancel(ctx), !scheduled)
+	}
+	if scheduled && holds(busy, rule) {
 		if err := unswap(s.cfg.StateDir, rec); err != nil {
 			return nil, s.undoFailed(ctx, pending, fmt.Errorf("a session started during the download, and undoing the swap failed: %w", err))
 		}
@@ -212,7 +220,7 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 		became := errBecameBusy
 		if rule == store.AutoUpdateAvailable {
 			s.mu.Lock()
-			pause := min(startingPause<<s.startingUndone, startingPauseMax)
+			pause := min(startingPause<<min(s.startingUndone, 4), startingPauseMax)
 			s.startingUndone++
 			s.startingUntil = s.cfg.Now().Add(pause)
 			s.mu.Unlock()

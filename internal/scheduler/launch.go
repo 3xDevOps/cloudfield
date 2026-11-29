@@ -275,6 +275,13 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	ctx = runtime.WithSteps(ctx)
 	var target *spareTarget
 	if sp == nil {
+		// Held from before the base is captured, so a server update waits
+		// for this launch or refuses it, and never cuts it.
+		admitted, err := s.admitStart(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer admitted()
 		ended := s.launchBegan(member)
 		defer func() { ended(made, target) }()
 	}
@@ -351,13 +358,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 			return nil, err
 		}
 		if spareable(run, opts, profile) {
-			admitted, admitErr := s.admitStart(ctx)
-			if admitErr != nil {
-				return nil, admitErr
-			}
-			claimed, claimErr := s.claimSpare(ctx, run, ws, actor, profile, opts)
-			admitted()
-			if claimed != nil || claimErr != nil {
+			if claimed, claimErr := s.claimSpare(ctx, run, ws, actor, profile, opts); claimed != nil || claimErr != nil {
 				if claimed != nil && !opts.Scheduled {
 					target = &spareTarget{workspace: workspace, harness: harness, permission: opts.Permission, limits: opts.Limits}
 				}
