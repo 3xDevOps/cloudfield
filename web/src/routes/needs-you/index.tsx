@@ -25,7 +25,7 @@ import { message } from '@/lib/format'
 import { useDelayed } from '@/lib/hooks'
 import { redirectRoute } from '@/lib/url-state'
 import { memberName } from '@/lib/member-name'
-import { needsYouConditions } from '@/lib/needs-you'
+import { needsYouConditions, openAction, replyAnswers, stallInReason, type PrimaryAction } from '@/lib/needs-you'
 import { groupOf, presentRun } from '@/lib/status'
 import type { AttentionItem, RoomPostResult, RunInputRespondResult } from '@/lib/types'
 import { targetRoute } from '@/routes/board/card-action'
@@ -255,13 +255,27 @@ function inline(item: AttentionItem, replies: boolean) {
   return undefined
 }
 
+/**
+ * A stalled row's action follows its item, as its words do, not the session this page last heard of:
+ * its `stalled`, else the rule its reason names by what to do. Only the mode comes from the session;
+ * the server never holds a Background session for owed-wake (failure-handling.md#stalled).
+ */
+function stalledAction(item: AttentionItem, run: RunRecord | undefined): PrimaryAction | undefined {
+  const rule = item.stalled ?? stallInReason(item.reason)
+  if (!rule) return undefined
+  if (run?.mode === 'headless' || !replyAnswers(rule)) return openAction
+  return run || rule === 'owed-wake' ? { kind: 'reply', label: 'Reply' } : openAction
+}
+
 function AttentionCard({ item }: { item: AttentionItem }) {
   const navigate = useStore((s) => s.navigate)
   const run = useStore((s) => s.runs[item.run_id])
   const openAction = useOpen(item, run)
   const [error, setError] = useState<string>()
   const condition = needsYouConditions.find((c) => c.id === item.kind)
-  const action = run && condition?.action(run)
+  const action = item.kind === 'needs-input' ? stalledAction(item, run) ?? (run && condition?.action(run)) : run && condition?.action(run)
+  // The words follow the button: a row that offers Open does not say to reply.
+  const reason = action?.kind === 'open' && (item.stalled || stallInReason(item.reason)) ? item.reason.replace(/ · reply to continue$/, '') : item.reason
   const viewer = useStore((s) => s.info?.member.id)
   // run.input.respond refuses while another member holds control: the request is theirs.
   // A sudo request is answered by the owner or an admin whoever holds control.
@@ -271,7 +285,7 @@ function AttentionCard({ item }: { item: AttentionItem }) {
   const answers = item.kind === 'permission' || item.kind === 'question'
   const Inline = holder && answers ? undefined : inline(item, action?.kind === 'reply')
   const raw = item.kind === 'permission' ? item.request?.title : item.message?.body ?? item.request?.title
-  const detail = raw && !item.reason.includes(raw) ? raw : undefined
+  const detail = raw && !reason.includes(raw) ? raw : undefined
   return (
     <li>
       <RequestCard
@@ -286,7 +300,7 @@ function AttentionCard({ item }: { item: AttentionItem }) {
         meta={item.since && <RelativeTime at={item.since} compact />}
         description={(
           <>
-            <span className="text-text">{item.reason}</span>
+            <span className="text-text">{reason}</span>
             {detail && (
               <Clamped className="mt-1.5 max-h-[5lh]"><CodeBlock className="whitespace-pre-wrap">{detail}</CodeBlock></Clamped>
             )}

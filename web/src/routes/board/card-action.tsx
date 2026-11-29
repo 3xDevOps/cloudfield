@@ -110,11 +110,13 @@ export function ReplyComposer({
   const sending = Boolean(reply?.sending)
   const error = reply?.error
   const leftOutside = useRef(false)
+  // A need can change under an open composer to one a message does not answer, which offers Open.
+  const replies = cardAction(card)?.kind !== 'open'
 
   const send = async () => {
     const reply = useReply.getState().reply
     const payload = reply?.text.trim()
-    if (!reply || reply.runId !== runId || !payload || reply.sending) return
+    if (!replies || !reply || reply.runId !== runId || !payload || reply.sending) return
     const request = reply.request?.payload === payload ? reply.request : { payload, key: crypto.randomUUID() }
     const attempt = ++sends
     saveReply({ request, sending: attempt, error: undefined })
@@ -182,11 +184,12 @@ export function ReplyComposer({
             {error}
           </p>
         )}
+        {!replies && <p role="status" className="text-ui-sm text-muted">A message no longer answers what this session needs. Open it instead.</p>}
         <div className="flex items-center justify-end gap-2">
           <Button type="button" variant="ghost" size="sm" onClick={onDone}>
             Cancel
           </Button>
-          <Button type="submit" size="sm" disabled={sending || !text.trim()}>
+          <Button type="submit" size="sm" disabled={!replies || sending || !text.trim()}>
             {sending ? 'Sending…' : 'Send'}
           </Button>
         </div>

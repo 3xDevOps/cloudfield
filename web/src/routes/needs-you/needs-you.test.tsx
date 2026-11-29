@@ -62,6 +62,28 @@ describe('Needs you cards', () => {
     expect(useStore.getState().runViewMemory.run_q).toBe('changes')
   })
 
+  it('offers what a stalled item\'s rule answers, and says to reply only beside Reply', async () => {
+    const cards = await showNeedsYou([{
+      ...base, kind: 'needs-input', run_id: 'run_q', title: 'wait for CI', stalled: 'message-behind-turn',
+      reason: 'Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it · reply to continue',
+    }, {
+      ...base, kind: 'needs-input', run_id: 'run_r', title: 'read the report', stalled: 'owed-wake',
+      reason: 'Stalled: a Cloudfield notice arrived at 2026-11-29 03:12 UTC and started no turn · reply to continue',
+    }, {
+      ...base, kind: 'needs-input', run_id: 'run_s', title: 'merge the fix', stalled: 'ready-not-queued',
+      reason: 'Stalled: a pull request this session waits on can merge and is not queued: merge or queue it',
+    }])
+    // The store still holds an older status for the first; the others are not loaded.
+    useStore.getState().upsertRun(run({ id: 'run_q', task: 'wait for CI', mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', stalled: 'owed-wake', reason: 'wait broken: a Cloudfield notice arrived at 2026-11-29 03:12 UTC and started no turn' }))
+    const behind = within(cards.getByLabelText('wait for CI'))
+    await waitFor(() => expect(behind.getByRole('button', { name: 'Open' })).toBeDefined())
+    expect(behind.queryByRole('button', { name: 'Reply…' })).toBeNull()
+    expect(behind.getByText('Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it')).toBeDefined()
+    expect(within(cards.getByLabelText('read the report')).getByRole('button', { name: 'Reply…' })).toBeDefined()
+    // The item does not say whether its session takes input.
+    expect(within(cards.getByLabelText('merge the fix')).getByRole('button', { name: 'Open' })).toBeDefined()
+  })
+
   it('reviews a permission in Chat and keeps the chosen tab', async () => {
     const cards = await showNeedsYou([{
       ...base, kind: 'permission', run_id: 'run_q', title: 'edit a file', reason: 'Permission requested',
