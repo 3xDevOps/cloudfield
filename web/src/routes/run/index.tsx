@@ -18,7 +18,7 @@ import { registerRoute, type RouteProps } from '@/routes/registry'
 import { FrameFocusContext, RunAgentContext, RunParamsContext } from '@/routes/run/agent-context'
 import { CapturesDialog } from '@/routes/run/captures'
 import { RawEventsDialog } from '@/routes/run/raw-events'
-import { CompletionPrompt } from '@/routes/run/completion-prompt'
+import { FinishBox } from '@/routes/run/finish-box'
 import { Composer } from '@/routes/run/composer'
 import { RunDetails } from '@/routes/run/details'
 import { RunHeader, type RunNavigation } from '@/routes/run/header'
@@ -428,7 +428,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
             </TabsContent>
           )}
         </div>
-        {view !== 'session' && <CompletionPrompt run={run} className="border-t border-seam p-2" />}
+        {view !== 'session' && <FinishBox run={run} className="border-t border-seam p-2" />}
         {docked && (
           <Composer
             run={run}
