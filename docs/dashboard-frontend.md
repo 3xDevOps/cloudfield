@@ -306,7 +306,12 @@ those created at the same instant keep the order the server inserted them,
 which it reports newest first. A `coord.message` event
 carries no body, so every held scope the message belongs to re-reads its
 newest page, a kept session list included: a view that mounts on one finds
-it current. A scope whose first read failed is held empty so it re-reads too.
+it current. A scope whose first read failed is held empty so it re-reads too,
+and so does a scope on screen whose first read has not answered yet: that
+answer may predate the message. Two reads of one list can then be in flight:
+a newest page that answers after one read later is dropped, rows and error
+alike, and so is an older page that answers after a newest page replaced the
+list, since its cursor continues rows the list no longer holds.
 A failed read records its error only while a view shows the list.
 `coord.message.acked` stamps the row. Both re-read the recipient session for its
 `unacked_messages`.
@@ -5945,7 +5950,17 @@ and applies again once there is room. Sections (`details.tsx`):
   descendant the store holds changes. A failed read shows the server's
   error with **Retry**.
 - **Agent messages**: the session-scoped agent mail, which the Chat view also
-  shows inline, with **Show older** and **Show all**. A failed read shows the
+  shows inline. Sent and received mail is one list, newest first: the newest
+  five, then **Show all** for every loaded message and **Show older** under
+  them for the next page. Chat keeps its own order, oldest first. Mail that
+  arrives while the top of the list is scrolled out of view above waits
+  behind **N new messages**, a button that stays at the top of the panel
+  while the section is in view, so the rows being read do not move; the
+  button shows the waiting mail and scrolls to it, and so does scrolling
+  back to the top of the list. While the top of the list is on screen, new
+  mail shows at once and the rows under it move down. A newest page that
+  shares no message with the list (over a page of mail missed at once)
+  replaces the list, waiting or not. A failed read shows the
   server's error with **Retry**, also when no message has been read yet.
 - **Notes**: a thread (`note-thread.tsx`) of teammates' `question` messages,
   human to human on the session, plus open `comment` messages too, unless
