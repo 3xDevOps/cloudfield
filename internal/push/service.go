@@ -41,6 +41,13 @@ const DefaultQuiet = time.Minute
 // its run, or telling the sink.
 const retry = time.Minute
 
+// stillOwedAfter is how long a request of a person stays unanswered before
+// it is announced once more.
+const stillOwedAfter = 30 * time.Minute
+
+// stillOwedLead starts the second announcement of a request.
+const stillOwedLead = "Still waiting for your answer: "
+
 var (
 	// ErrInvalid marks a subscription a browser could not have produced.
 	ErrInvalid = errors.New("push: invalid subscription")
@@ -51,6 +58,7 @@ var (
 // Store is the persistence the service reads and writes.
 type Store interface {
 	GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error)
+	NeedsYouSince(ctx context.Context, run domain.RunID) (time.Time, error)
 	GetWorkspace(ctx context.Context, id domain.WorkspaceID) (*domain.Workspace, error)
 	GetMember(ctx context.Context, id domain.MemberID) (*domain.Member, error)
 	ListMembers(ctx context.Context) ([]*domain.Member, error)
@@ -123,9 +131,11 @@ type Service struct {
 	client  *http.Client
 	quiet   time.Duration
 	now     func() time.Time
-	sink    Sink
-	sources map[string]DigestSource
-	cards   Cards
+	// stillOwed is stillOwedAfter, shorter in tests.
+	stillOwed time.Duration
+	sink      Sink
+	sources   map[string]DigestSource
+	cards     Cards
 	// recovered is Config.Recovered.
 	recovered <-chan struct{}
 	// started is when Start ran. A run standing in a need it entered before
@@ -199,14 +209,15 @@ func New(cfg Config) (*Service, error) {
 		cfg.Now = time.Now
 	}
 	return &Service{
-		store:   cfg.Store,
-		bus:     cfg.Bus,
-		runs:    cfg.Runs,
-		budgets: cfg.Budgets,
-		key:     key,
-		client:  cfg.Client,
-		quiet:   cfg.Quiet,
-		now:     cfg.Now,
+		store:     cfg.Store,
+		bus:       cfg.Bus,
+		runs:      cfg.Runs,
+		budgets:   cfg.Budgets,
+		key:       key,
+		client:    cfg.Client,
+		quiet:     cfg.Quiet,
+		now:       cfg.Now,
+		stillOwed: stillOwedAfter,
 
 		recovered: cfg.Recovered,
 		sink:      noSink{},
@@ -405,6 +416,9 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 				announced[n.key], shown = true, n.key
 			}
 		}
+		if n != nil && n.raiseIn > 0 && wake == nil {
+			wake = time.After(n.raiseIn)
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -595,6 +609,21 @@ func (s *Service) read(ctx context.Context, id domain.RunID) (*domain.Run, *need
 	reaches, err := s.reachesRun(ctx, n.member, run)
 	if err != nil || !reaches {
 		return run, nil, err
+	}
+	// A request still open stillOwed after the run began to wait for an
+	// answer is a need of its own, so it is announced once more.
+	if n.answer != "" {
+		spell, err := s.store.NeedsYouSince(ctx, id)
+		if err != nil {
+			return run, nil, err
+		}
+		if !spell.IsZero() {
+			if wait := run.NeededSince(spell).Add(s.stillOwed).Sub(s.now()); wait > 0 {
+				n.raiseIn = wait
+			} else {
+				n.key, n.body = n.key+"|still", stillOwedLead+n.body
+			}
+		}
 	}
 	return run, n, nil
 }

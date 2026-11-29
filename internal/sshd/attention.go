@@ -23,9 +23,12 @@ func init() {
 // attentionRun is what the dashboard's Needs you rows read about one run
 // (StateContext in web/src/lib/needs-you.ts), gathered on the server.
 type attentionRun struct {
-	run        *domain.Run
-	paused     bool
-	stalled    domain.Stall
+	run     *domain.Run
+	paused  bool
+	stalled domain.Stall
+	// needed is when the run began to need a member as it does now, zero
+	// when it is not in needs-you.
+	needed     time.Time
 	controller domain.MemberID
 	inputs     []domain.RunInputRequest
 	pending    []acphost.Request
@@ -128,6 +131,15 @@ func (s *Server) attentionRun(ctx context.Context, run *domain.Run) (*attentionR
 		r.inputs = s.cfg.Runs.PendingInputs(run.ID)
 		if run.ACP && len(r.inputs) > 0 {
 			r.pending = s.cfg.Runs.ACPPending(run.ID)
+		}
+	}
+	if run.Status.Live() && run.Activity == domain.ActivityNeedsYou {
+		spell, err := s.cfg.Store.NeedsYouSince(ctx, run.ID)
+		if err != nil {
+			return nil, err
+		}
+		if !spell.IsZero() {
+			r.needed = run.NeededSince(spell)
 		}
 	}
 	if s.cfg.Control != nil {
@@ -450,6 +462,9 @@ func (row attentionRow) item(r *attentionRun, viewer attentionViewer) protocol.A
 	item := protocol.AttentionItem{
 		Kind: row.kind, RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID),
 		Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusChangedAt),
+	}
+	if !r.needed.IsZero() {
+		item.Since = since(&r.needed)
 	}
 	row.fill(r, viewer, &item)
 	return item

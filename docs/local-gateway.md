@@ -641,6 +641,10 @@ methods ignore unknown params.
 
 Session snapshots carry `status_changed_at` (RFC 3339): when the session entered its
 current `status`, or its current `reason` while it is `needs-attention`. A
+permission request or question that opens during a running turn changes
+neither, so a session whose `state` is `needs-you` also carries
+`needs_you_since`: when it began to need a person as it does now. Show a
+need's age from it; `attention.list` uses it as the item's `since`. A
 same-status rewrite of the reason, such as retention expiry relabelling a
 finished session, leaves it alone. It is absent on a session whose status last
 changed before the server recorded it; a client then estimates from

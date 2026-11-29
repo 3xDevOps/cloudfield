@@ -38,8 +38,10 @@ const (
 // need is one reason a run waits on member. key identifies the standing
 // state, so the same one is announced once. since is when the run entered a
 // standing need, zero for a request. answer is the id of the request a
-// request need waits on.
+// request need waits on. raiseIn is how long until a request need is
+// announced once more, zero when it will not be.
 type need struct {
+	raiseIn time.Duration
 	key     string
 	body    string
 	urgency string

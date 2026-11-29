@@ -532,6 +532,12 @@ func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
 			since := sleep.AsleepSince.UTC().Format(time.RFC3339Nano)
 			out.AsleepSince, out.AsleepSaved, out.Waking, out.WakeError = &since, sleep.Saved, sleep.Waking, sleep.WakeError
 		}
+		if run.Status.Live() && run.Activity == domain.ActivityNeedsYou {
+			if spell, err := s.cfg.Store.NeedsYouSince(context.Background(), run.ID); err == nil && !spell.IsZero() {
+				since := run.NeededSince(spell).UTC().Format(time.RFC3339Nano)
+				out.NeedsYouSince = &since
+			}
+		}
 		out.Cause = string(s.cfg.Runs.Cause(run.ID, run.Activity))
 		// The row may be older than the scheduler's answer.
 		if strings.HasPrefix(run.Reason, domain.WaitBrokenReasonPrefix) {

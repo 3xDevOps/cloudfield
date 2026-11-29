@@ -271,6 +271,13 @@ func (d *DB) spellSince(ctx context.Context, run domain.RunID, in func(domain.Ru
 	return decodeTime(since), nil
 }
 
+// NeedsYouSince is when run's current unbroken needs-you state began, zero
+// when it is not in one. A request that opens during a running turn changes
+// the activity alone, which status_changed_at does not follow.
+func (d *DB) NeedsYouSince(ctx context.Context, run domain.RunID) (time.Time, error) {
+	return d.spellSince(ctx, run, func(activity domain.RunActivity, _ string) bool { return activity == domain.ActivityNeedsYou })
+}
+
 func (d *DB) listChildren(ctx context.Context, what, query string, args ...any) ([]*domain.ChildReservation, error) {
 	rows, err := d.db.QueryContext(ctx, query, args...)
 	if err != nil {
