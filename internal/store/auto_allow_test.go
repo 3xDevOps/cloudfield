@@ -298,7 +298,8 @@ func TestEndRunAutoAllowEndsOnlyTheChoiceItRead(t *testing.T) {
 
 // The off that ended a lost choice is replaced by nothing but a turn-on of
 // its session: not a handoff away and back, not the handoff that detaches a
-// subsession.
+// subsession, not an off or a clear that read the session before it was
+// written.
 func TestOnlyATurnOnReplacesASteerLostOff(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
@@ -341,7 +342,17 @@ func TestOnlyATurnOnReplacesASteerLostOff(t *testing.T) {
 	lost(parent, "handed to Bob and back")
 	lost(child, "a subsession the handoff detached")
 
-	on := AutoAllowRow{RunID: parent.ID, On: true, SetBy: ada.ID, SetAt: time.Now(), Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientCLI}
+	off := AutoAllowRow{RunID: parent.ID, SetBy: ada.ID, SetAt: time.Now(), Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientCLI}
+	if err := db.SetRunAutoAllow(ctx, off); !errors.Is(err, ErrConflict) {
+		t.Fatalf("an off over it = %v, want ErrConflict", err)
+	}
+	lost(parent, "after an off")
+	if err := db.ClearRunAutoAllow(ctx, parent.ID); !errors.Is(err, ErrConflict) {
+		t.Fatalf("clearing it = %v, want ErrConflict", err)
+	}
+	lost(parent, "after a clear")
+	on := off
+	on.On = true
 	if err := db.SetRunAutoAllow(ctx, on); err != nil {
 		t.Fatal(err)
 	}
