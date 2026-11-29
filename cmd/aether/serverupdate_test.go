@@ -307,6 +307,11 @@ func TestWaitingLine(t *testing.T) {
 			want: "waiting: 1 session is still working",
 		},
 		{
+			name: "a launching session is named once",
+			in:   &protocol.ServerUpdateWaiting{Runs: 2, Starting: 1},
+			want: "waiting: 1 session is still starting, 1 session is still working",
+		},
+		{
 			name: "sessions and shells",
 			in:   &protocol.ServerUpdateWaiting{Runs: 2, Shells: 3},
 			want: "waiting: 2 sessions are still working, 3 attached terminals are open",

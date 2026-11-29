@@ -13,7 +13,7 @@ pull request sessions are in
 | Any Go code | `make test` | Go |
 | The client (`cmd/aether`) or a package it is built from, tests included | `make vet-client`: `go vet` for Windows and macOS (amd64, no cgo), which code or a test built for those systems fails when it uses something only Linux has | Go |
 | Server code that touches containers, git, SSH or storage | `make test-integration` | Docker, git; root to match CI |
-| Dashboard components in `web/src` | `cd web && bun run typecheck && bun run test`, then `make public-audit` | Bun, Node 22+ |
+| Dashboard components in `web/src` | `cd web && bun run typecheck && bun run test`, then `make public-audit` | Bun, Node 22.22.2+, 24.15+ or 26+ |
 | Something a person clicks through in the dashboard | `make test-e2e` | Docker, git, Bun, Node 22+, Playwright's Chromium |
 | `scripts/`, the installers, `desktop/` | `make test-scripts` | sh, Node, OpenSSL 3, jq, Go |
 | `.github/workflows/` | `make lint-workflows` | ShellCheck |
@@ -62,6 +62,9 @@ When you write a test:
 - Open a database outside `internal/store` with `storetest.Open`
   (`internal/store/storetest`). It copies a database migrated once per test
   binary; migrating a fresh one costs seconds under the race detector.
+  In `internal/server`, every server a test starts with `New` opens its
+  database this way. `TestIntegrationEndToEnd` alone starts one on an empty
+  data directory and builds the schema.
 - Call `testhome.Isolate(t)` (`internal/testhome`) in any test that reads or
   writes the CLI's link config through `cli.Load`, `cli.Save` or a gateway
   handler. It sets `AETHER_CONFIG_DIR` and the platform home and config
@@ -822,18 +825,42 @@ bun run test                               # all of them
 bun run test src/routes/files/home.test.tsx
 ```
 
+Each test file runs in its own process. `bun run test` sets
+`NODE_COMPILE_CACHE`, so Node keeps the code it compiles in
+`web/node_modules/.cache/node-compile` and each process after the first reads
+jsdom, React and testing-library from there.
+
 jsdom has no layout, so `web/src/test/setup.ts` answers every media query
 with `false` and a component renders its widest layout. `atViewport`
 (`web/src/test/viewport.ts`) puts one test on one screen size. Real layout,
 hit testing and focus outlines belong to the
 [dashboard end-to-end suite](#the-dashboard-end-to-end-suite).
 
-A real xterm takes most of a run page's jsdom time: its DOM renderer adds a
-stylesheet of several hundred rules, and every `getComputedStyle` call, which
-testing-library makes for each role query and user-event for each pointer
-event, has to cascade it. A case that never reads the terminal passes `enabled: false` through a mock of `useXterm`, as
-`web/src/components/assistant/context.test.tsx` does for the whole file and
-`web/src/routes/run/frame.test.tsx` does per case.
+testing-library reads computed styles for each role query and user-event for
+each pointer event. A real xterm adds a stylesheet of several hundred rules
+for those reads to match, so a case that never reads the terminal may pass `enabled: false` through a mock of
+`useXterm`, as `web/src/components/assistant/context.test.tsx` does for the
+whole file and `web/src/routes/run/frame.test.tsx` does per case.
+
+A test must not count on how long a step takes. Wait with `waitFor` for what
+the page does next, such as the composer taking focus a frame after a draft
+arrives, or a view that React shows up to 300 ms after its placeholder.
+
+jsdom reads a style back as a browser serializes it: a number keeps six
+significant digits, a bold computed `font-weight` is `700`, and
+`translate(x, 0px)` is `translate(x)`. Compare with `toBeCloseTo`, or spy on
+the style setter when a value needs every digit, as
+`web/src/routes/terminal/history.test.tsx` does for a row two million pixels
+down.
+
+jsdom matches `:focus-visible` on every focused element, so a focus in a test
+always takes a component's keyboard-focus path, as the map's reveal of a card
+does in `web/src/routes/board/run-map.test.tsx`. What a pointer focus does
+belongs to the end-to-end suite.
+
+`web/src/test/jsdom.test.ts` fails if jsdom again keeps the stylesheet of a
+`<style>` whose parent was removed. xterm leaves one behind on every unmount,
+and kept sheets slow each later style read in the file.
 
 ## The dashboard end-to-end suite
 
@@ -844,13 +871,22 @@ Playwright is the runner.
 ```sh
 (cd web && bunx playwright install chromium)        # once, from the repo root
 make test-e2e                                        # builds dist/ first
-make test-e2e E2E_ARGS='--shard=1/2'                 # one of CI's two shards
+make test-e2e E2E_ARGS="'/web/e2e/[a-qs]'"           # CI's shard 1; '/web/e2e/[^a-qs]' is shard 2
 make test-e2e E2E_ARGS='--project=chromium run-files.spec.ts'
 cd web && bunx playwright test --project=mobile      # reuse the binaries already in dist/
 ```
 
 `make test-e2e` rebuilds the dashboard and binaries because the CLI serves
 the dashboard it embeds: a stale binary tests a stale dashboard.
+
+An argument that is not a flag is a regular expression matched against each
+spec file's path. CI's two `dashboard-e2e` jobs split the suite with one
+character class in `.github/workflows/ci-suite.yml`: shard 1 runs the files
+whose path under `web/e2e/` starts with a letter in the class, shard 2 runs
+every other file. A new spec is therefore always in exactly one shard. The
+class is chosen so both take the same time, about 12 minutes of tests each
+when it was set. The job log prints each test's time; when the two jobs
+drift apart, change the class in the workflow and in the command above.
 
 There are two projects. `chromium` runs every spec except
 `*.mobile.spec.ts` on a desktop viewport. `mobile` runs only those, as a
@@ -917,6 +953,32 @@ sudo env "PATH=$PATH" "HOME=$HOME" \
 - In CI each shard uploads `playwright-report-<shard>` and
   `playwright-results-<shard>` for seven days, on success and failure:
   `gh run download <session-id> -n playwright-report-1`.
+
+In CI (`CI` set) a failed test is retried once, on a new server and new
+gateways like any other test; locally nothing is retried. A test that failed
+and then passed is flaky, and the job stays green: a flaky test does not
+block a merge, and nothing reports it unless someone reads the job's
+annotations. They carry the failed attempt's error and a
+`Playwright Run Summary` notice that lists every flaky test; the report keeps
+both attempts. To read one run's annotations without opening it:
+
+```sh
+gh run view <run-id> --json jobs -q '.jobs[] | select(.name | test("dashboard-e2e")) | .databaseId'
+gh api repos/3xDevOps/cloudfield/check-runs/<job-id>/annotations -q '.[] | select(.annotation_level != "warning") | .title, .message'
+```
+
+To list the flaky tests of the last 20 merge queue runs:
+
+```sh
+gh run list --workflow ci.yml --event merge_group --limit 20 --json databaseId -q '.[].databaseId' |
+  while read -r run; do
+    gh run view "$run" --json jobs -q '.jobs[] | select(.name | test("dashboard-e2e")) | .databaseId' |
+      while read -r job; do
+        gh api "repos/3xDevOps/cloudfield/check-runs/$job/annotations" \
+          -q ".[] | select(.title | test(\"Run Summary\")) | select(.message | test(\"flaky\")) | \"run $run\", .message"
+      done
+  done
+```
 
 A new onboarding wizard step is one class in `web/e2e/pages/wizard.ts`: give
 it the `aria-label` of the step's `<section>`, add its label to `stepNames`
@@ -1183,7 +1245,7 @@ reaches a published image.
 | `integration (server-rest, browser)`, `integration (server-flows, scheduler, rest, agents, smoke)` | [Integration tests](#integration-tests), the [smoke tests](#real-agent-smoke-tests), [real agents against a mock model](#real-agents-against-a-mock-model) and [the browser companion](#the-browser-companion), on amd64 | See the table under Integration tests |
 | `arm64` | Standard and browser image builds, smoke tests and browser runtime tests on arm64 | Same commands on an arm64 host |
 | `dashboard` | `bun run typecheck` and `bun run test` | Same, from `web/` |
-| `dashboard-e2e` | [End-to-end suite](#the-dashboard-end-to-end-suite) in two shards | `make test-e2e E2E_ARGS='--shard=N/2'` |
+| `dashboard-e2e` | [End-to-end suite](#the-dashboard-end-to-end-suite) in two shards | `make test-e2e` with [one shard's filter](#the-dashboard-end-to-end-suite) |
 | `windows`, `windows-install` | [Windows](#windows); `windows` also scans `release-build`'s Windows binaries with Defender, and the `windows-install` install (zip) and update legs package and launch the Windows desktop zip on amd64 and arm64 | |
 | `release-build (binaries, desktop, android)` | `make release-binaries`, `cloudfield gui build` on Linux with and without Node on `PATH`, `make android` | `make release-binaries`, [Desktop shell](../CONTRIBUTING.md#desktop-shell), `make android` |
 | `edge-image` | [The edge image](#the-edge-image) and [qualification](#edge-upgrade-qualification) | |

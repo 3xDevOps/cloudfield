@@ -157,6 +157,8 @@ type Service struct {
 	// reopen admits starts again after an update that closed them and
 	// did not restart the server.
 	reopen func()
+	// closedAt is when the update being applied closed them.
+	closedAt time.Time
 	// phase and target are the update in progress in this process, and
 	// applyRule the automatic-updates setting it was decided under, "" for
 	// a member's.
@@ -172,6 +174,8 @@ type Service struct {
 	// those since this process started.
 	startingUntil  time.Time
 	startingUndone int
+	// startingFor is the release those belong to: the next one starts over.
+	startingFor string
 
 	// run is held by the one check that may write check; a channel
 	// server.update waits on it with its own context.
@@ -364,9 +368,9 @@ func (s *Service) Status(ctx context.Context, p protocol.ServerUpdateStatusParam
 			}
 		}
 		s.mu.Lock()
-		retry := s.startingUntil
+		retry, mine := s.startingUntil, s.startingFor == state.Pending.Version
 		s.mu.Unlock()
-		if rule == store.AutoUpdateAvailable && s.cfg.Now().Before(retry) {
+		if rule == store.AutoUpdateAvailable && mine && s.cfg.Now().Before(retry) {
 			if out.Waiting == nil {
 				out.Waiting = &protocol.ServerUpdateWaiting{}
 			}
@@ -381,7 +385,7 @@ func (s *Service) Status(ctx context.Context, p protocol.ServerUpdateStatusParam
 		out.AutoUpdateNote = protocol.AutoUpdateNoteDropped
 	}
 	failed := state.Last != nil && state.Last.Version == state.PromptedVersion && state.Last.Outcome != store.ServerUpdateApplied
-	if state.AutoUpdate == store.AutoUpdateOff && state.Pending == nil && out.UpdateAvailable && s.checks() && !failed &&
+	if state.AutoUpdate == store.AutoUpdateOff && state.Pending == nil && out.UpdateAvailable && s.checks() && !failed && s.incapableReason() == "" &&
 		state.PromptedVersion == out.LatestVersion && !refuses(state.Declined, check.latest()) {
 		out.Prompt = state.PromptedVersion
 	}

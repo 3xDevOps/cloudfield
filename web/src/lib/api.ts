@@ -19,6 +19,7 @@ import type {
   ChildSettingsParams,
   LaunchDefaultsResult,
   LaunchDefaultsSetParams,
+  PermissionPrompts,
   Connector,
   ConnectorCode,
   ConnectorList,
@@ -514,6 +515,9 @@ export function browserStreamURL(params: DevBrowserStreamRequest): string {
 }
 
 
+/** Cloudfield's Always allow, given with an answer: for this session and those under it, or for every session the caller launched and launches. */
+export type Always = 'session' | 'member'
+
 /** What `run.launch` takes. */
 export interface RunLaunchParams {
   /** A linear.app issue URL; the server links the run to it. */
@@ -525,6 +529,9 @@ export interface RunLaunchParams {
   model?: string
   effort?: string
   permission?: Permission
+  /** Sent only when the person changed it from their own setting, and only to a server with the auto-allow feature. */
+  permission_prompts?: 'ask' | 'allow'
+  client?: 'dashboard'
   account_member_id?: string
   /** One of the caller's own logins, `default` or `lgn-…`; absent lets the server choose. */
   login?: string
@@ -698,14 +705,22 @@ export const api = {
     }),
   roomImage: async (runID: string, messageID: string, index: number, signal?: AbortSignal): Promise<Blob> =>
     (await getResponse(`/run/${encodeURIComponent(runID)}/messages/${encodeURIComponent(messageID)}/attachments/${index}`, signal)).blob(),
-  runInputAnswer: (runID: string, requestID: string, optionID: string, lease: SessionLease, values?: Record<string, unknown>) =>
+  /** `always` goes only with a permission request's allow_once option, on a server with the auto-allow feature. */
+  runInputAnswer: (runID: string, requestID: string, optionID: string, lease: SessionLease, values?: Record<string, unknown>, always?: Always) =>
     call<unknown>('run.input.answer', {
       run_id: runID,
       request_id: requestID,
       option_id: optionID,
       ...(values ? { values } : {}),
+      ...(always ? { always, client: 'dashboard' } : {}),
       ...lease,
     }),
+  /** `was` is the session's own choice as this client last read it; the server refuses a call that would replace anything else. */
+  runAutoAllowSet: (runID: string, state: 'on' | 'off' | 'inherit', was: 'on' | 'off' | 'inherit') =>
+    call<{ run: Run }>('run.auto_allow.set', { run_id: runID, state, was, client: 'dashboard' }).then((r) => r.run),
+  /** `was` is the setting as this client last read it, refused like `runAutoAllowSet`'s. */
+  permissionPromptsSet: (state: PermissionPrompts['state'], was: PermissionPrompts['state']) =>
+    call<PermissionPrompts>('member.permission_prompts.set', { state, was, client: 'dashboard' }),
   runInputRespond: (runID: string, requestID: string, optionID: string, values?: Record<string, unknown>) =>
     call<RunInputRespondResult>('run.input.respond', { run_id: runID, request_id: requestID, option_id: optionID, ...(values ? { values } : {}) }),
   attentionList: () => call<{ items: AttentionItem[] }>('attention.list', {}),

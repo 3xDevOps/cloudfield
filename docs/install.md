@@ -1106,22 +1106,27 @@ time the new server takes to reconnect its sessions. During it:
 - The server waits for launches it has admitted, since a restart fails
   them, as it does for a wake or a reopen under way, and looks again once
   the release has downloaded. When one is starting then, the update is put
-  back and tried again 5 minutes later, doubling up to an hour while that
-  keeps happening.
+  back and tried again 5 minutes later, doubling up to an hour with each
+  attempt at that release put back since the server started.
   From that look until the new server is up, nothing is admitted: a
   launch, wake or reopen that arrives is refused with `scheduler: the
   server is restarting for an update, so nothing starts until it is back;
   try again in a minute`. A launch that may
   [wait for room](failure-handling.md#a-launch-that-waits-for-room) is
-  kept instead and starts on the updated server.
+  kept instead and starts on the updated server. It is kept once its base
+  is captured: a caller whose connection the restart closes first sends
+  it again.
+  A session that reaches its usage limit in that window is not moved to
+  another account: it stops at the limit with that refusal as the reason,
+  and nothing moves it afterwards by itself.
 - Every app and CLI older than the new server is refused until it updates
   ([Update a client](#update-a-client)).
 - A release that does not start is rolled back, which is up to three
   stops, and is not tried again. When that release changed the database,
   the rollback puts back the copy taken as the update began: everything
   the server stored since, including what sessions reported while the
-  release tried to start, is lost. Each start has 5 minutes from its
-  migration; the rollback's error gives the copy's time and how long ago
+  release tried to start, is lost. The release has 5 minutes from its first
+  migration to finish starting; the rollback's error gives the copy's time and how long ago
   that was.
 
 On the nightly channel a scheduled release is cut at most every 4 hours,
@@ -1141,7 +1146,7 @@ itself when idle no longer does.` with the command that chooses, and the
 dashboard shows a super admin *Auto-updates are now off* with the three
 choices. An update the server had scheduled itself is
 cancelled by the upgrade, the note says so, and the next check prompts for
-that release. The change itself leaves a member's scheduled update alone.
+that release when it is still above the running build. The change itself leaves a member's scheduled update alone.
 
 The server schedules nothing, and prompts for nothing, when:
 

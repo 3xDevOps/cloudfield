@@ -317,7 +317,7 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (woke, erro
 	entry.admitting = true
 	s.mu.Unlock()
 
-	release, err := s.reserveWake(ctx, entry.runID, cid)
+	release, err := s.reserveWake(ctx, entry.runID, cid, false)
 	if err == nil {
 		defer release()
 		defer s.needGuest(cid)()
@@ -555,7 +555,7 @@ func heldAwakeLocked(e *supervised) string {
 // run busy. A background shell nothing waits for, such
 // as a dev server, keeps only a container awake, since a VM's save keeps it.
 // Work the agent waits for keeps a VM awake too, as nothing would wake the
-// VM when it ends. So does a wakeup the agent set: its timer counts only time
+// VM when it ends, and so does a subagent that still works. So does a wakeup the agent set: its timer counts only time
 // the VM runs, so a save would make it fire late.
 func (s *Scheduler) sessionFacts(run domain.RunID, enhanced, saving bool, f idleFacts) idleFacts {
 	if enhanced {
@@ -564,7 +564,7 @@ func (s *Scheduler) sessionFacts(run domain.RunID, enhanced, saving bool, f idle
 		} else {
 			st := sess.State()
 			switch {
-			case st.TurnInFlight || st.Background || !saving && len(st.Tasks) > 0 || st.Queued > 0 || len(st.Pending) > 0 || st.ToolsOpen || st.Compacting:
+			case st.TurnInFlight || st.Background || st.SubagentWorking || !saving && len(st.Tasks) > 0 || st.Queued > 0 || len(st.Pending) > 0 || st.ToolsOpen || st.Compacting:
 				f.busy = "the agent is working"
 			case saving && st.WakeupPending:
 				f.busy = "a wakeup the agent set is pending"

@@ -34,6 +34,11 @@ function read(client: Api): Promise<void> {
   )
 }
 
+/** Reads the saved choices again, for a change made elsewhere such as the member's Always allow setting. */
+export function refreshLaunchDefaults(client: Api = api): Promise<void> {
+  return read(client)
+}
+
 /** The mode and model last chosen for `name`: saved on the server when it keeps them, else on this browser. */
 export function rememberedChoice(name: string, saved: LaunchDefaultsResult | null): { mode?: LaunchMode; model?: string } {
   if (!saved) return useStore.getState().launchDefaults[name] ?? {}

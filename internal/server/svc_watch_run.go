@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -54,14 +55,29 @@ func (w storeWaitConditions) RunWaits(ctx context.Context, run domain.RunID) ([]
 	}
 	out := make([]scheduler.WaitCondition, 0, len(waits))
 	for _, c := range waits {
-		out = append(out, scheduler.WaitCondition{
+		condition := scheduler.WaitCondition{
 			Spec: c.Spec, CreatedAt: c.CreatedAt, State: c.WaitState,
 			LastCheckedAt: timeOf(c.LastCheckAt), SourceCheckedAt: timeOf(c.SourceCheckedAt), NextCheckAt: timeOf(c.NextCheckAt),
 			ConsecutiveFailures: c.Failures, ResolvedAt: timeOf(c.ResolvedAt), DeliveredAt: timeOf(c.DeliveredAt),
 			LastDeliveryError: c.DeliveryError,
-		})
+		}
+		condition.ReadySince, condition.QueueCheckedAt = readySince(c.Observed)
+		out = append(out, condition)
 	}
 	return out, nil
+}
+
+// readySince is when a wait's observation first read its pull request as
+// able to merge and not queued, with when the merge queue last answered;
+// zero when the observation says no such thing, or does not decode.
+func readySince(observed json.RawMessage) (ready, queueChecked time.Time) {
+	var o protocol.WaitObserved
+	if json.Unmarshal(observed, &o) != nil || o.InMergeQueue == nil || *o.InMergeQueue {
+		return time.Time{}, time.Time{}
+	}
+	ready, _ = time.Parse(time.RFC3339, o.ReadySince)
+	queueChecked, _ = time.Parse(time.RFC3339, o.QueueCheckedAt)
+	return ready, queueChecked
 }
 
 func timeOf(t *time.Time) time.Time {

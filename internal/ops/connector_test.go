@@ -563,6 +563,24 @@ func TestConnectorReadTools(t *testing.T) {
 		!strings.Contains(late["untrusted"].(map[string]any)["reason"].(string), "mail from another session") {
 		t.Fatalf("a stalled session's row = %v, want its rule, since when, and the tool that prompts it", late)
 	}
+	// A rule this build does not know is not given another rule's words.
+	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{{
+		Kind: protocol.AttentionKindNeedsInput, RunID: "run-later", Stalled: "some-later-rule", Reason: "Stalled: something this build has no words for"}}})
+	_, out = run(t, cs, "aether_needs_attention", nil)
+	if later := out["items"].([]any)[0].(map[string]any); later["stalled"] != "some-later-rule" || later["reason"] != "Stalled: some-later-rule" ||
+		!strings.Contains(later["untrusted"].(map[string]any)["reason"].(string), "no words for") {
+		t.Fatalf("a row stalled by a later rule = %v, want its own rule named and the reason under untrusted", later)
+	}
+
+	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{
+		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-unqueued", Stalled: string(domain.StallReadyNotQueued), Reason: "Stalled: a pull request this session waits on can merge and is not queued: merge or queue it"},
+		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-newer", Stalled: "a-rule-this-build-does-not-know", Reason: "Stalled: something"},
+	}})
+	_, out = run(t, cs, "aether_needs_attention", nil)
+	if rows := out["items"].([]any); rows[0].(map[string]any)["reason"] != "Stalled: a pull request it waits on can merge and nobody queued or merged it" ||
+		rows[0].(map[string]any)["stalled"] != "ready-not-queued" || rows[1].(map[string]any)["reason"] != "Stalled: a-rule-this-build-does-not-know" {
+		t.Fatalf("stalled rows = %v, want each rule's own label and the name of one this build does not know", rows)
+	}
 
 	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: many[:2]})
 	if text, _ = run(t, cs, "aether_needs_attention", nil); text != "Nothing needs you. 2 finished sessions await review last; they are not blocking." {
@@ -943,8 +961,8 @@ func TestConnectorMessageNotSentFailsWithTheReason(t *testing.T) {
 	f.answers[protocol.MethodRunInject] = returns(protocol.RunRoomPostResult{Message: protocol.RoomMessage{ID: "msg-2", State: protocol.RoomMessageNotSent,
 		Failure: &protocol.RoomMessageFailure{Code: "unsupported_image", Message: "acphost: agent does not support image prompts"}}})
 	text, _, failed = try(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "see the screenshot"})
-	if !failed || !strings.Contains(text, "(unsupported_image; the error is under untrusted.failure); drop the images; send it again") || strings.Contains(text, "idempotency_key") {
-		t.Fatalf("a keyless message the session refused = %q, want the hint without a key the caller never passed", text)
+	if !failed || !strings.Contains(text, "(unsupported_image; the error is under untrusted.failure); drop the images; send it again; this refusal is stored under idempotency_key ") || strings.Contains(text, "new idempotency_key") {
+		t.Fatalf("a keyless message the session refused = %q, want the hint with the key it is stored under and no word of a new one", text)
 	}
 	refusedKey := f.acted().params
 	f.calls = nil

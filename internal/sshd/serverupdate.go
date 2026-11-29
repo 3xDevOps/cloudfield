@@ -5,11 +5,17 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"sync"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/serverupdate"
 )
+
+// updateResponseWait is how long a committed update waits for its response
+// to reach the caller before it restarts regardless.
+var updateResponseWait = 30 * time.Second
 
 func init() {
 	registerMethod(protocol.MethodServerUpdate, (*Server).serverUpdate)
@@ -85,9 +91,19 @@ func (s *Server) serverUpdate(ctx context.Context, member domain.MemberID, param
 		// The binaries are already swapped. Restarting here would drop
 		// this connection before the client could read the result, so it
 		// waits until the response line has been written.
-		if !deferUntilResponded(ctx, restart) {
+		// A caller that never reads its response must not hold back a
+		// committed update, which has closed the server to launches.
+		var once sync.Once
+		bounded := func() { once.Do(restart) }
+		if !deferUntilResponded(ctx, bounded) {
 			slog.Warn("sshd: server.update has no response hook; restarting immediately")
 			restart()
+		} else {
+			time.AfterFunc(updateResponseWait, func() {
+				if s.authCtx().Err() == nil {
+					bounded()
+				}
+			})
 		}
 	}
 	return res, nil

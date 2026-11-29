@@ -91,9 +91,10 @@ type sdkMessage struct {
 }
 
 type updateHead struct {
-	Kind   string `json:"sessionUpdate"`
-	Status string `json:"status"`
-	Meta   struct {
+	Kind       string `json:"sessionUpdate"`
+	Status     string `json:"status"`
+	ToolCallID string `json:"toolCallId"`
+	Meta       struct {
 		Origin *struct {
 			Kind string `json:"kind"`
 		} `json:"_claude/origin"`
@@ -421,7 +422,7 @@ func (s *Session) autonomousOverLocked() bool {
 		return false
 	}
 	limit := autonomousQuiet
-	if s.proj.toolsOpen() {
+	if s.proj.toolsAwaited() || s.adoptedTurn && s.proj.toolsOpen() {
 		limit = autonomousStale
 	}
 	quiet := time.Since(s.lastUpdate)
@@ -453,8 +454,11 @@ func (s *Session) quietCheck() {
 
 func (s *Session) endAutonomousLocked(stop string) {
 	s.proj.endTurn()
+	if s.steeredReset {
+		s.clearedLocked()
+	}
 	s.emitLocked(Item{Kind: KindTurnEnd, StopReason: stop, Autonomous: true, Origin: s.origin})
-	s.autonomous, s.resulted, s.origin, s.compacting = false, false, "", false
+	s.autonomous, s.adoptedTurn, s.resulted, s.origin, s.compacting = false, false, false, "", false
 	// A prompt that stopped short before its background wait keeps its
 	// reason through the follow-ups.
 	if s.idleStop == "" || s.idleStop == "end_turn" {

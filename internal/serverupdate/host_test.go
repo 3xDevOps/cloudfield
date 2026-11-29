@@ -230,3 +230,30 @@ func TestApplyRefusesOnAnIncapableServer(t *testing.T) {
 		t.Fatalf("aether-server = %q (%v), want it untouched", body, rerr)
 	}
 }
+
+func TestRetireKeepsAMembersReplacementWrittenAfterTheRead(t *testing.T) {
+	e := newEnv(t, false)
+	e.svc.incapable = noHost
+	ctx := t.Context()
+	read := store.PendingServerUpdate{Version: "v0.1.0", RequestedBy: "mem_a", RequestedAt: e.now}
+	replacement := store.PendingServerUpdate{Version: "v0.2.0", RequestedBy: "mem_b", RequestedAt: e.now.Add(time.Minute)}
+	if err := e.db.SetPendingServerUpdate(ctx, &read); err != nil {
+		t.Fatal(err)
+	}
+	e.svc.cfg.Store = &hookStore{Store: e.db, afterGet: func() {
+		if err := e.db.SetPendingServerUpdate(ctx, &replacement); err != nil {
+			t.Error(err)
+		}
+	}}
+	e.svc.Tick(ctx)
+	state, err := e.db.GetServerUpdate(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Pending == nil || state.Pending.Version != replacement.Version || state.Pending.RequestedBy != replacement.RequestedBy {
+		t.Fatalf("pending = %+v, want the member's replacement kept", state.Pending)
+	}
+	if state.Last != nil {
+		t.Fatalf("last = %+v, want nothing recorded for an update that was replaced", state.Last)
+	}
+}

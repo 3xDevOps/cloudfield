@@ -712,8 +712,8 @@ describe('the composer', () => {
     expect(fields(1)).toEqual([])
     act(() => state().upsertRun(run({ id: 'run_5', task: 'bump the lockfile' })))
     act(() => state().navigate('run', { runId: 'run_5', view: 'changes' }))
-    await settled()
-    expect(names()).toEqual(['bump the lockfile, Changes, tile 1 of 1'])
+    // React holds a view that suspends back until 300 ms after the last placeholder it showed.
+    await waitFor(() => expect(names()).toEqual(['bump the lockfile, Changes, tile 1 of 1']))
     expect(screen.queryByRole('textbox', { name: 'Message the agent' })).toBeNull()
   })
 })

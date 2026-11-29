@@ -310,8 +310,9 @@ func waitingLine(w *protocol.ServerUpdateWaiting, rule string) string {
 	if w.Starting > 0 {
 		parts = append(parts, plural(w.Starting, "session")+" still starting")
 	}
-	if w.Runs > 0 {
-		parts = append(parts, plural(w.Runs, "session")+" still working")
+	// A session that is starting is one of the runs too.
+	if working := w.Runs - w.Starting; working > 0 {
+		parts = append(parts, plural(working, "session")+" still working")
 	}
 	if w.Shells > 0 {
 		parts = append(parts, plural(w.Shells, "attached terminal")+" open")

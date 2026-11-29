@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 func TestServerUpdateStartsEmpty(t *testing.T) {
@@ -360,5 +362,57 @@ func TestAutoUpdateOffClearsTheServersPendingUpdate(t *testing.T) {
 		if err != nil || (got.Pending != nil) != kept {
 			t.Fatalf("after off: pending by %s = %+v, %v; want kept=%v", by, got.Pending, err, kept)
 		}
+	}
+}
+
+func TestRecordServerUpdateOutcomeClearsOnlyARequestNoLaterThanTheSwap(t *testing.T) {
+	t.Parallel()
+	swapped := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name      string
+		version   string
+		requested time.Time
+		swapped   time.Time
+		outcome   string
+		by        domain.MemberID
+		cleared   bool
+	}{
+		{"requested before the swap", "v0.2.0", swapped.Add(-time.Minute), swapped, ServerUpdateRolledBack, "mem_1", true},
+		{"requested at the swap", "v0.2.0", swapped, swapped, ServerUpdateRolledBack, "mem_1", true},
+		{"requested after the swap", "v0.2.0", swapped.Add(time.Minute), swapped, ServerUpdateRolledBack, "mem_1", false},
+		{"another version", "v0.3.0", swapped.Add(-time.Minute), swapped, ServerUpdateRolledBack, "mem_1", false},
+		{"no swap time", "v0.2.0", swapped, time.Time{}, ServerUpdateRolledBack, "mem_1", true},
+		{"another member's request, rolled back", "v0.2.0", swapped.Add(-time.Minute), swapped, ServerUpdateRolledBack, "server", false},
+		{"another member's request, applied", "v0.2.0", swapped.Add(-time.Minute), swapped, ServerUpdateApplied, "server", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			db := openTestDB(t)
+			ctx := t.Context()
+			pending := PendingServerUpdate{Version: tc.version, RequestedBy: "mem_1", RequestedAt: tc.requested}
+			if err := db.SetPendingServerUpdate(ctx, &pending); err != nil {
+				t.Fatal(err)
+			}
+			last := ServerUpdateAttempt{Version: "v0.2.0", Outcome: tc.outcome, Detail: "x", At: swapped.Add(time.Second)}
+			if err := db.RecordServerUpdateOutcome(ctx, last, tc.swapped, tc.by); err != nil {
+				t.Fatal(err)
+			}
+			got, err := db.GetServerUpdate(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Last == nil || got.Last.Outcome != tc.outcome {
+				t.Fatalf("last = %+v, want the %s outcome", got.Last, tc.outcome)
+			}
+			if tc.cleared {
+				if got.Pending != nil {
+					t.Fatalf("pending = %+v, want it cleared", got.Pending)
+				}
+				return
+			}
+			if got.Pending == nil || got.Pending.Version != pending.Version || got.Pending.RequestedBy != "mem_1" || !got.Pending.RequestedAt.Equal(tc.requested) {
+				t.Fatalf("pending = %+v, want %+v kept", got.Pending, pending)
+			}
+		})
 	}
 }

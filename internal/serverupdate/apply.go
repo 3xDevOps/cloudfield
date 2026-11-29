@@ -64,7 +64,7 @@ func (s *Service) Tick(ctx context.Context) {
 		return
 	}
 	s.mu.Lock()
-	paused := rule == store.AutoUpdateAvailable && s.cfg.Now().Before(s.startingUntil)
+	paused := rule == store.AutoUpdateAvailable && s.startingFor == state.Pending.Version && s.cfg.Now().Before(s.startingUntil)
 	s.mu.Unlock()
 	if paused || holds(s.busyNow(ctx), rule) {
 		return
@@ -229,6 +229,9 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 		became := errBecameBusy
 		if rule == store.AutoUpdateAvailable {
 			s.mu.Lock()
+			if s.startingFor != pending.Version {
+				s.startingFor, s.startingUndone = pending.Version, 0
+			}
 			pause := min(startingPause<<min(s.startingUndone, 4), startingPauseMax)
 			s.startingUndone++
 			s.startingUntil = s.cfg.Now().Add(pause)
@@ -305,10 +308,17 @@ func (s *Service) failOrRetry(ctx context.Context, pending store.PendingServerUp
 			return err
 		}
 	}
-	if scheduled && !errors.Is(err, errNotTaken) && s.stillPending(ctx, pending) {
-		if derr := s.decline(ctx, s.resolve(ctx, pending.Version)); derr != nil {
-			slog.Error("serverupdate: a failed scheduled update stays eligible", "version", pending.Version, "error", derr)
+	if scheduled && !errors.Is(err, errNotTaken) {
+		// Declined only while the row is still this update's, as one
+		// decision: a setting change that retired it declines nothing.
+		r := s.resolve(ctx, pending.Version)
+		s.decideMu.Lock()
+		if s.stillPendingLocked(ctx, pending) {
+			if _, derr := raiseDeclined(ctx, s.cfg.Store, r); derr != nil {
+				slog.Error("serverupdate: a failed scheduled update stays eligible", "version", pending.Version, "error", derr)
+			}
 		}
+		s.decideMu.Unlock()
 	}
 	return s.fail(ctx, pending, scheduled, err)
 }
@@ -529,17 +539,22 @@ func (s *Service) closeStarts(ctx context.Context, force bool) domain.ServerBusy
 	}
 	busy, reopen := s.cfg.CloseStarts(ctx, force)
 	s.mu.Lock()
-	s.reopen = reopen
+	s.reopen, s.closedAt = reopen, time.Now()
 	s.mu.Unlock()
 	return busy
 }
 
-// awaitStarts waits, up to startsBound, until no launch or wake admitted
-// before the update committed is still starting.
+// awaitStarts waits until no launch or wake admitted before the update
+// committed is still starting, and no longer than startsBound after
+// admission closed.
 func (s *Service) awaitStarts(ctx context.Context) {
-	deadline := time.Now().Add(startsBound)
+	s.mu.Lock()
+	deadline := s.closedAt.Add(startsBound)
+	s.mu.Unlock()
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
 	for busy := s.busyNow(ctx); busy.Starting > 0 || busy.Unknown; busy = s.busyNow(ctx) {
-		if time.Now().After(deadline) {
+		if !time.Now().Before(deadline) {
 			slog.Warn("serverupdate: restarting with a session still starting", "starting", busy.Starting, "waited", startsBound)
 			return
 		}

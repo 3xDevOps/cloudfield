@@ -138,6 +138,19 @@ func (s *Service) schedule(ctx context.Context) {
 	if !published() || selfupdate.Running().Build == 0 || s.incapableReason() != "" {
 		return
 	}
+	// The last update's outcome is recorded once the server serves: until
+	// then a release that was rolled back is not yet declined.
+	last, readErr := loadRecord(s.cfg.StateDir)
+	if readErr != nil {
+		slog.Warn("serverupdate: read the last update's record; scheduling nothing", "error", readErr)
+		s.checkMu.Lock()
+		s.scheduleError = "read the last update's record: " + readErr.Error()
+		s.checkMu.Unlock()
+		return
+	}
+	if last != nil && !last.Recorded {
+		return
+	}
 	s.checkMu.Lock()
 	st := s.check
 	s.checkMu.Unlock()
@@ -354,6 +367,14 @@ func (s *Service) stillTaken(ctx context.Context, pending store.PendingServerUpd
 		}
 		if refuses(state.Declined, m.Release()) {
 			return fmt.Errorf("%w: %w: %s was declined", ErrPreflight, errNotTaken, m.Version)
+		}
+		// The binaries may have been replaced on the host since it was scheduled.
+		stored, err := s.cfg.Store.ReleaseChannel(ctx)
+		if err != nil {
+			return retryable{err}
+		}
+		if !Offers(stored, selfupdate.Running(), m.Release()) {
+			return fmt.Errorf("%w: %w: %s is no longer offered to the running build", ErrPreflight, errNotTaken, m.Version)
 		}
 	}
 	return s.takenNow(ctx, m)

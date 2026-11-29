@@ -3,11 +3,13 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/mirror"
+	"github.com/3xDevOps/cloudfield/internal/profile"
 )
 
 // stubUpdates records how often the poll loop gave it a turn.
@@ -196,8 +198,10 @@ func TestLaunchHoldsItsAdmissionWhileItsBaseIsCaptured(t *testing.T) {
 	waitFor(t, "the first launch to stop starting", func() bool { return e.sched.Busy(t.Context()).Starting == 0 })
 
 	entered, release := make(chan struct{}), make(chan struct{})
+	// The spare made after the claim captures a base too.
+	var once sync.Once
 	e.sched.UseBaseCapture(baseCaptureFunc(func(ctx context.Context, ws domain.WorkspaceID, cached string) (mirror.CaptureResult, error) {
-		close(entered)
+		once.Do(func() { close(entered) })
 		<-release
 		return e.base.Capture(ctx, ws, cached)
 	}))
@@ -220,6 +224,48 @@ func TestLaunchHoldsItsAdmissionWhileItsBaseIsCaptured(t *testing.T) {
 	waitFor(t, "the launch to stop starting", func() bool { return e.sched.Busy(t.Context()).Starting == 0 })
 	if busy, reopen := e.closeStarts(t, false); busy.Starting != 0 || reopen == nil {
 		t.Fatalf("CloseStarts after the launch = %+v, reopen set %v; want it closed", busy, reopen != nil)
+	}
+}
+
+// A launch that already holds its admission when an update force-closes
+// starts is not refused; the next launch is, until starts reopen.
+func TestForcedCloseKeepsTheAdmissionAHeldLaunchHas(t *testing.T) {
+	t.Parallel()
+	e, _ := newSpareEnv(t)
+	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+	e.waitSpare(t)
+	waitFor(t, "the first launch to stop starting", func() bool { return e.sched.Busy(t.Context()).Starting == 0 })
+	// The spare no longer fits, so the launch reserves room after it.
+	if _, err := e.cfg.Profiles.(*profile.Service).Put(t.Context(), string(e.member.ID), "claude", []profile.File{{Path: "settings.json", Mode: 0o600, Content: []byte("{}")}}); err != nil {
+		t.Fatal(err)
+	}
+
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	e.sched.UseBaseCapture(baseCaptureFunc(func(ctx context.Context, ws domain.WorkspaceID, cached string) (mirror.CaptureResult, error) {
+		once.Do(func() { close(entered) })
+		<-release
+		return e.base.Capture(ctx, ws, cached)
+	}))
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong again", "claude", domain.LaunchACP, domain.LaunchOptions{})
+		done <- err
+	}()
+	<-entered
+	busy, reopen := e.closeStarts(t, true)
+	if busy.Starting < 1 || reopen == nil {
+		t.Fatalf("CloseStarts(force) = %+v, reopen set %v; want the launch reported and starts closed", busy, reopen != nil)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("a launch that held its admission when starts closed = %v, want it to succeed", err)
+	}
+	_, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong once more", "claude", domain.LaunchACP, domain.LaunchOptions{})
+	requireUpdating(t, "a new launch after starts closed", err)
+	reopen()
+	if _, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong once more", "claude", domain.LaunchACP, domain.LaunchOptions{}); err != nil {
+		t.Fatalf("a launch after starts reopened = %v", err)
 	}
 }
 
@@ -270,14 +316,25 @@ func TestCloseStartsRefusesEveryStartUntilReopened(t *testing.T) {
 		t.Fatalf("CloseStarts on an idle server = %+v, reopen set %v; want it closed", busy, reopen != nil)
 	}
 	starts := map[string]func() (func(), error){
-		"reserveLaunch": func() (func(), error) { return e.sched.reserveLaunch(ctx, "run-reserved", false, nil) },
-		"reserveWake":   func() (func(), error) { return e.sched.reserveWake(ctx, "run-reserved", "cid") },
-		"reserveBoot":   func() (func(), error) { return e.sched.reserveBoot(ctx, "run-reserved", "cid") },
-		"admitStart":    func() (func(), error) { return e.sched.admitStart(ctx) },
+		"reserveCapacity": func() (func(), error) { return e.sched.reserveCapacity(ctx) },
+		"reserveWake":     func() (func(), error) { return e.sched.reserveWake(ctx, "run-reserved", "cid", false) },
+		"reserveBoot":     func() (func(), error) { return e.sched.reserveBoot(ctx, "run-reserved", "cid") },
+		"admitStart":      func() (func(), error) { return e.sched.admitStart(ctx) },
 	}
 	for name, start := range starts {
 		_, err := start()
 		requireUpdating(t, name+" while closed", err)
+	}
+	// A launch or reopen that held its admission before the close keeps it.
+	for name, start := range map[string]func() (func(), error){
+		"reserveLaunch":           func() (func(), error) { return e.sched.reserveLaunch(ctx, "run-reserved", false, nil) },
+		"an admitted reserveWake": func() (func(), error) { return e.sched.reserveWake(ctx, "run-reserved", "cid", true) },
+	} {
+		release, err := start()
+		if err != nil {
+			t.Fatalf("%s while closed: %v", name, err)
+		}
+		release()
 	}
 
 	e.sched.countRefusal(ctx, &memoryClaim{op: opLaunch}, ErrCapacityUnknown)
@@ -357,8 +414,8 @@ func TestLaunchAndRelaunchAreRefusedWhileStartsAreClosed(t *testing.T) {
 	requireUpdating(t, "Launch while closed", err)
 	_, err = e.sched.Relaunch(ctx, closed.ID, e.member.ID)
 	requireUpdating(t, "Relaunch while closed", err)
-	if active, err := e.db.ListActiveRuns(ctx); err != nil || len(active) != 0 {
-		t.Fatalf("active sessions after the refusals = %v, %v; want none", active, err)
+	if active, listErr := e.db.ListActiveRuns(ctx); listErr != nil || len(active) != 0 {
+		t.Fatalf("active sessions after the refusals = %v, %v; want none", active, listErr)
 	}
 
 	reopen()

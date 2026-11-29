@@ -646,6 +646,19 @@ finished session, leaves it alone. It is absent on a session whose status last
 changed before the server recorded it; a client then estimates from
 `finished_at`, `started_at` or `created_at`.
 
+A session with a request of a person open (a permission request, a question,
+a form or an extension's dialog; not a Background session's question, which
+nobody can answer)
+carries `needs_you_since` (RFC 3339): when the oldest of them opened. A request that
+opens during a running turn does not move `status_changed_at`, and a quiet
+turn parked while it waits moves it later, so show a request's age from
+`needs_you_since`. `attention.list` gives a request item the opening of the
+request it shows as `since`; with several open that can be later than
+`needs_you_since`. It is absent while the session is paused. A session that needs a person with no request open (a question the agent reported, a terminal that waits for an answer) has none either: age that need from `status_changed_at`. A request keeps its time through a server restart; an Enhanced session's loses it, and counts from when the session reports the request again, only if the server stops again before the session has reported its open requests back, or the session takes more than two minutes to report them once it has begun. The field follows the requests the record lists, not `state`: a session shown `disconnected` carries it for as long as its request is still listed. `run.status` events do
+not carry the field: a client that follows events takes the time of the
+event that brought `state` to `needs-you`, and reads the session again on
+`run.input` when it needs the age of the request that is left.
+
 A live session (`running` or `needs-attention`) carries `state`: `working`,
 `waiting-agents`, `waiting-ci`, `waiting-tools`, `waiting`, `answered`,
 `needs-you`, `finished`, `failed` or `disconnected`
@@ -1264,11 +1277,30 @@ or `unsupported_image`; each change publishes `workspace.room_message`
 A message the server could not hand to the agent at all is `not_sent` with
 `failure.message` the real error and `failure.code`: `session_unavailable`
 (no running agent, or a mode switch in flight), `prompt_not_sent` (such as a
-sleeping session that failed to wake, or a Standard session with a request its
-agent reported still in `pending_inputs`), `unsupported_image`,
+sleeping session that failed to wake, a Standard session with a request its
+agent reported still in `pending_inputs`, or a caller that left or whose
+deadline passed before the write began), `unsupported_image`,
 `session_protected`, `steer_denied` or `access_revoked` (the sender lost
 **Steer** or membership before delivery), or `control_changed` (the session's
 control lease changed before delivery).
+A message is `uncertain` when the write to the agent began and the server
+cannot say that the agent has it: an Enhanced agent that did not answer a
+message added to its running turn within the server's limit (15 seconds from
+the start of the delivery, which include reading attachments), or whose
+connection closed while the server waited for it; a terminal write that
+failed part-way; or a server that stopped after it claimed the message.
+Nothing settles an `uncertain` message later, so a failure the server sees
+before the write does not leave one: it is stored `not_sent` with the error.
+A sleeping session that cannot be woken fails a `run.inject` that delivers
+at once, with the error and no stored message; a message delivered after
+its delay is stored `not_sent` for it, as above.
+`sent` is the server's handover: for an Enhanced agent that says nothing for
+1.5 seconds after a prompt that starts a turn it is recorded without the
+agent's word. A message the agent held behind its turn, or that waited for
+the agent to start, and whose agent then disconnected is `not_sent` with
+`agent_disconnected`, although the agent may have had it. A caller that leaves once the write
+to an Enhanced agent has begun does not cut it short; the write ends on the
+server's own limit.
 
 `run.inject` also accepts `attachments`, an ordered array of at most eight
 references returned by `terminal.image` or `terminal.file`. Text may be empty
@@ -1297,6 +1329,13 @@ change. The event's `actor_id` is the member who resolved the comment; the
 payload's `actor_id` stays its author. Activity reads "Alice completed a
 note" or "Alice deleted a note".
 
+`run.room.list` with `idempotency_key` returns the one message stored under the caller
+for that session under that key, or an empty list: the key is looked up
+under the caller alone, so a key another member used answers like one nobody
+did. The answer has `by_key: true`. `before` and `limit` are checked as always
+and then not used. A comment
+that was deleted answers without its text and attachments.
+
 ### Methods for an external assistant
 
 These serve a client with no dashboard and no stream, such as the
@@ -1306,12 +1345,14 @@ These serve a client with no dashboard and no stream, such as the
 | --- | --- | --- |
 | `attention.list` | `{"workspace_id":"..."}` (optional; omitted lists every workspace). View | `{"items":[AttentionItem]}`, oldest `since` first, `ready` items last: each session that waits on the caller, once, under the first **Needs you** row that holds, worded as the dashboard words it, then each reported success awaiting the caller's review |
 | `run.input.respond` | `{"run_id":"...","request_id":"...","option_id":"...","values":{...}}`; Steer | `{"status":"answered"}`, or `{"status":"already_answered"}` when an earlier answer won |
+| `run.report.get` | `{"run_id":"...","report_id":"..."}` (View); `report_id` is a success, failure or blocked report's `report_id` from the session's `workspace.timeline` entry | `{"report":{"id":"...","run_id":"...","outcome":"...","summary":"...","next_action":"...","body":"...","created_at":"..."}}`; `body` is absent for a report sent without one. A report of another session answers `-32000` exactly as an id that does not exist |
 
 An `AttentionItem` is `{kind, run_id, workspace_id, title,
 harness, reason, since}` plus what answering it needs. A
 [stalled](failure-handling.md#stalled) session's item is a `needs-input` one
-that also carries `stalled`, the rule's name (`owed-wake`); its reason starts
-`Stalled: ` and its `since` is when the rule began to hold. `kind` is one of
+that also carries `stalled`, the rule's name (`owed-wake` or
+`ready-not-queued`); its reason starts `Stalled: ` and its `since` is when
+the rule began to hold. `kind` is one of
 `permission`, `question`, `queued-message`, `room-question`,
 `disconnected`,
 `blocked`, `needs-input`, `ready` or `failed`. `ready` is a finished session
