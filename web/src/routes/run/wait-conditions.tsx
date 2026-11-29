@@ -95,7 +95,7 @@ function WaitRow({ wait, runID, mayCancel, client }: { wait: WaitCondition; runI
   const untold = Boolean(wait.delivered_at && asleepSince && Date.parse(wait.delivered_at) >= Date.parse(asleepSince))
   const delivery = wait.delivered_at
     ? untold
-      ? <>Written to the inbox <RelativeTime at={wait.delivered_at} />; the session has not started yet{wakeError && <>: {wakeError}{wakeErrorSince && <> (failing since <RelativeTime at={wakeErrorSince} />)</>}</>}</>
+      ? <>Written to the inbox <RelativeTime at={wait.delivered_at} />; the session has not started yet{wakeError && <>: <span className="block text-state-failed">{wakeError}</span>{wakeErrorSince && <span className="block text-muted">failing since <RelativeTime at={wakeErrorSince} /></span>}</>}</>
       : <>Delivered to the agent <RelativeTime at={wait.delivered_at} /></>
     : woke && (wait.last_delivery_error
       ? `Not delivered after ${attempts}: ${wait.last_delivery_error}`
