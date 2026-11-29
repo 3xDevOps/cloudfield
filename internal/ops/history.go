@@ -214,7 +214,8 @@ type storedItem struct {
 		Complete    bool              `json:"complete"`
 	} `json:"message"`
 
-	short bool
+	short       bool
+	attachments int
 }
 
 // said is whether it is a segment of a message the session's own agent
@@ -245,6 +246,10 @@ func itemsBefore(ctx context.Context, read Call, runID string, before int64, lim
 			return nil, res, fmt.Errorf("decode stored item %d: %w", f.Seq, err)
 		}
 		it.Seq, it.short = f.Seq, f.Truncated
+		if it.Message != nil {
+			// Only their count is used.
+			it.attachments, it.Message.Attachments = len(it.Message.Attachments), nil
+		}
 		items = append(items, it)
 	}
 	return items, res, nil
@@ -265,7 +270,7 @@ func segmentText(ctx context.Context, read Call, runID string, it storedItem) (t
 	if err := json.Unmarshal(res.Item, &whole); err != nil || whole.Message == nil {
 		return "", 0, false, fmt.Errorf("decode stored item %d: not the message it was listed as", it.Seq)
 	}
-	return whole.Message.Text, len(whole.Message.Attachments), whole.Truncated, nil
+	return whole.Message.Text, whole.attachments + len(whole.Message.Attachments), whole.Truncated, nil
 }
 
 // message is one row of the messages view: the text the agent streamed as
@@ -278,6 +283,10 @@ type message struct {
 	Cut         *cut   `json:"cut,omitempty"`
 	Partial     string `json:"partial,omitempty"`
 	Lost        string `json:"lost,omitempty"`
+	// NoticesAfter counts the server's notices between this message and
+	// the next, and Notice is the more that reads the newest of them.
+	NoticesAfter int    `json:"notices_after,omitempty"`
+	Notice       string `json:"notice,omitempty"`
 
 	stream string
 	last   int64
@@ -293,15 +302,44 @@ type message struct {
 	// noStart and noEnd are set when the page holds the message without
 	// its start or its end.
 	noStart, noEnd bool
+	// cutStored is set when the server stored a segment cut.
+	cutStored bool
+	// newer are the notices between the message and the next one, inside
+	// those between its segments, and older those met since its oldest
+	// segment: before the message, unless an older segment follows.
+	newer, inside, older notices
+}
+
+// notices are server notices a scan met: how many, and the newest.
+type notices struct {
+	count  int
+	newest int64
+}
+
+func (n *notices) met(seq int64) {
+	if n.count++; n.count == 1 {
+		n.newest = seq
+	}
+}
+
+// and is n with the older notices o.
+func (n notices) and(o notices) notices {
+	if n.count == 0 {
+		return o
+	}
+	return notices{n.count + o.count, n.newest}
 }
 
 func (m *message) add(it storedItem) {
 	m.Seq = it.Seq
+	// Notices met before this older segment lie inside the message.
+	m.inside, m.older = m.inside.and(m.older), notices{}
 	if it.short {
 		m.chars, m.exact = m.chars+historyText, false
 	} else {
 		m.chars += utf8.RuneCountInString(it.Message.Text)
-		m.Attachments += len(it.Message.Attachments)
+		m.Attachments += it.attachments
+		m.cutStored = m.cutStored || it.Truncated
 	}
 	m.segments, m.kept = append(m.segments, it), m.kept+keeps(it)
 	// A page shows a message from its start, so the newest segments go.
@@ -352,6 +390,9 @@ func (m *message) fill(ctx context.Context, read Call, runID string, budget int)
 		}
 	}
 	m.Text = b.String()
+	if after := m.newer.and(m.inside); after.count > 0 {
+		m.NoticesAfter, m.Notice = after.count, fmt.Sprintf("i%d.0", after.newest)
+	}
 	switch {
 	case m.noStart && m.noEnd:
 		m.Partial = middleOnly
@@ -391,7 +432,7 @@ func runePrefix(s string, n int) (string, int) {
 // which is marked partial.
 func messageHistory(ctx context.Context, read Call, r protocol.Run, before int64, limit int) (string, any, error) {
 	if !r.ACP {
-		return "", nil, invalid("session %s runs in a terminal, which stores no messages; read its terminal without view, or its reports with view reports", r.ID)
+		return "", nil, invalid("session %s runs in a terminal now, where the agent's messages are not stored and stored ones cannot be read; read its terminal without view, or its reports with view reports", r.ID)
 	}
 	// rows are newest first, as a backward scan meets them; cur is the one
 	// whose start the scan has not passed yet.
@@ -401,6 +442,8 @@ func messageHistory(ctx context.Context, read Call, r protocol.Run, before int64
 	// this one, zero for none.
 	low, next := max(before, 0), int64(0)
 	scanned, size, expired, firstText, done := 0, 0, false, true, false
+	// pending are the notices met since the last message began.
+	var pending notices
 	// deferred is set when the oldest message met goes to the next page.
 	deferred := false
 	// closed ends the open message: the scan has seen what precedes it.
@@ -408,15 +451,18 @@ func messageHistory(ctx context.Context, read Call, r protocol.Run, before int64
 		switch {
 		case cur == nil:
 			return
-		case cur.chars == 0 && cur.Attachments == 0:
+		case cur.chars == 0 && cur.Attachments == 0 && !cur.cutStored:
 			// A stream the agent opened and wrote nothing to.
 			next, rows = cur.Seq, rows[:len(rows)-1]
+			pending = cur.newer.and(cur.inside).and(cur.older)
 		case len(rows) > 1 && size+cur.chars > historyText:
 			// It does not fit: the next page starts with it.
 			next, rows, done, deferred = cur.last+1, rows[:len(rows)-1], true, true
+			pending = cur.newer
 		default:
 			size, next = size+cur.chars, cur.Seq
 			done = len(rows) == limit || size >= historyText
+			pending = cur.older
 		}
 		cur = nil
 	}
@@ -428,9 +474,9 @@ scan:
 			// returned as a part.
 			next = low
 			if cur != nil && len(rows) > 1 {
-				next, rows = cur.last+1, rows[:len(rows)-1]
+				next, rows, pending = cur.last+1, rows[:len(rows)-1], cur.newer
 			} else if cur != nil {
-				cur.noStart = true
+				cur.noStart, pending = true, cur.older
 			}
 			break
 		}
@@ -453,6 +499,7 @@ scan:
 				}
 				if it.said() {
 					cur = &message{At: it.Time, stream: it.stream(), last: it.Seq, exact: true}
+					cur.newer, pending = pending, notices{}
 					switch {
 					case it.Message.Complete:
 					case firstText:
@@ -469,6 +516,14 @@ scan:
 				if closed(); done {
 					break scan
 				}
+				// A message below a turn's start continues nothing above it.
+				firstText = false
+			case it.Kind == "turn_end":
+				firstText = false
+			case it.Kind == "notice" && cur != nil:
+				cur.older.met(it.Seq)
+			case it.Kind == "notice":
+				pending.met(it.Seq)
 			}
 		}
 		if len(items) == 0 || items[0].Seq <= res.OldestSeq {
@@ -501,6 +556,10 @@ scan:
 			summary = fmt.Sprintf("No agent message in the %d stored items read of session %s; older ones: before %d.", scanned, r.ID, next)
 		}
 	}
+	if pending.count > 0 {
+		// Notices older than every message of the page.
+		out["notices_older"] = pending.count
+	}
 	if expired {
 		out["truncated_before"], out["note"] = true, historyExpired
 	}
@@ -512,8 +571,8 @@ scan:
 // m<seq>.<offset>.<last> for a message, from that offset of its segment at
 // or after seq up to its last segment.
 func historyMore(ctx context.Context, read Call, r protocol.Run, more string) (string, any, error) {
-	bad := invalid("more %q is not a cut's more this session returned", more)
-	if !r.ACP || len(more) < 2 {
+	bad := invalid("more %q is not a cut's more this session returned", clip(more, 64))
+	if !r.ACP || len(more) < 2 || len(more) > 64 {
 		return "", nil, bad
 	}
 	var nums []int64

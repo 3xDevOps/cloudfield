@@ -498,6 +498,13 @@ on an answer to `more`, says the server stored that text cut and never kept
 the rest. A message the server sent shortened is read whole only when it is
 returned, so it has a page to itself.
 
+The server also writes notices into a session's history, such as a switch to
+the agent's terminal, where what the agent says is not stored. The messages
+view does not return them. A message followed by notices has `notices_after`,
+their count, and `notice`, a `more` that reads the newest one; `notices_older`
+counts those older than every message of the page. A newest message with
+`notices_after` may not be the last thing the agent said.
+
 In these reads a text returned short is marked:
 
 - A report cut at 600 characters has `cut`, which names the reports view. In

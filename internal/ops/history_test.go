@@ -272,6 +272,28 @@ func TestSessionHistoryMessagesMarkParts(t *testing.T) {
 		t.Fatalf("a message a restart cut off, with a later turn = %v, want it marked", rows)
 	}
 
+	// The same, read from a page that begins below the later turn: the cut
+	// message continues nothing on the newer page.
+	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "before": "4"})
+	if rows := messageRows(out); len(rows) != 1 || rows[0]["partial"] != interrupted {
+		t.Fatalf("a message a restart cut off, on a page of its own = %v, want it marked as never finished", rows)
+	}
+
+	// A switch to the agent's terminal and back: what the agent said there
+	// is not stored, and the notices that say so are counted.
+	notice := func(title string) map[string]any {
+		return map[string]any{"kind": "notice", "turn": 1, "notice": map[string]any{"severity": "info", "title": title}}
+	}
+	storedLog(f, stored(one(notice("Started")), said("a", "Deployed."), one(notice("Switched to Standard")), one(notice("Switched from Standard"))))
+	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	rows := messageRows(out)
+	if len(rows) != 1 || rows[0]["notices_after"] != float64(2) || rows[0]["notice"] != "i4.0" || out["notices_older"] != float64(1) {
+		t.Fatalf("a message with two notices after it and one before = %v, notices_older %v", rows, out["notices_older"])
+	}
+	if _, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "more": rows[0]["notice"]}); !strings.Contains(out["untrusted"].(map[string]any)["text"].(string), "Switched from Standard") {
+		t.Fatalf("a row's notice read with more = %v", out)
+	}
+
 	storedLog(f, []map[string]any{toolCall("t", "completed", "")})
 	text, out := run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
 	if rows, ok := out["untrusted"].(map[string]any)["messages"].([]any); !ok || len(rows) != 0 || text != "0 messages of session run-1's agent, oldest first." {
@@ -483,6 +505,14 @@ func TestSessionHistoryMessagesCountAttachments(t *testing.T) {
 	_, out := run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
 	if rows := messageRows(out); len(rows) != 1 || rows[0]["attachments"] != float64(1) || rows[0]["text"] != "" {
 		t.Fatalf("a message of one attachment = %v", rows)
+	}
+	// A link too long to store: the server kept an empty message marked cut.
+	gone := textItem("message", "assistant", "m3", "", "", true)
+	gone["truncated"] = true
+	storedLog(f, one(gone))
+	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	if rows := messageRows(out); len(rows) != 1 || rows[0]["lost"] != storedShort {
+		t.Fatalf("a message the server stored cut to nothing = %v, want it listed as lost", rows)
 	}
 	// A link too long for the wire, which the server sends without it.
 	long := textItem("message", "assistant", "m2", "", "", true)
