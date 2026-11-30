@@ -17,18 +17,20 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 	f.answers[protocol.MethodServerInfo] = returns(protocol.ServerInfoResult{DashboardURL: "https://aether.example", Member: protocol.Member{ID: "mem-me"}})
 	due := "2026-11-29T10:00:45Z"
 	kept := map[string]protocol.RoomMessage{
-		"sent":      {State: protocol.RoomMessageSent},
-		"queued":    {State: protocol.RoomMessageQueued, DeliverAfter: &due},
-		"refused":   {State: protocol.RoomMessageNotSent, Failure: &protocol.RoomMessageFailure{Code: "session_protected", Message: injection}},
-		"uncertain": {State: protocol.RoomMessageUncertain},
-		"denied":    {State: protocol.RoomMessageDenied, DeliverAfter: &due},
-		"cancelled": {State: protocol.RoomMessageCancelled},
-		"dropped":   {State: protocol.RoomMessageNotSent, DeliveredAt: &due, AgentDelivery: "queued", Failure: &protocol.RoomMessageFailure{Code: "agent_disconnected", Message: injection}},
-		"taken":     {State: protocol.RoomMessageUncertain, AgentDelivery: "delivered"},
-		"a-reply":   {State: protocol.RoomMessageSent, Kind: protocol.RoomMessageReply},
-		"a-notice":  {State: protocol.RoomMessageSent, Via: "agent mail"},
-		"held":      {State: protocol.RoomMessageSent, AgentDelivery: "queued"},
-		"behind":    {State: protocol.RoomMessageSent, AgentDelivery: "queued", BehindTurnSince: "2026-11-29T09:30:00Z"},
+		"sent":         {State: protocol.RoomMessageSent},
+		"queued":       {State: protocol.RoomMessageQueued, DeliverAfter: &due},
+		"refused":      {State: protocol.RoomMessageNotSent, Failure: &protocol.RoomMessageFailure{Code: "session_protected", Message: injection}},
+		"uncertain":    {State: protocol.RoomMessageUncertain},
+		"denied":       {State: protocol.RoomMessageDenied, DeliverAfter: &due},
+		"cancelled":    {State: protocol.RoomMessageCancelled},
+		"dropped":      {State: protocol.RoomMessageNotSent, DeliveredAt: &due, AgentDelivery: "queued", Failure: &protocol.RoomMessageFailure{Code: "agent_disconnected", Message: injection}},
+		"taken":        {State: protocol.RoomMessageUncertain, AgentDelivery: "delivered"},
+		"a-reply":      {State: protocol.RoomMessageSent, Kind: protocol.RoomMessageReply},
+		"a-notice":     {State: protocol.RoomMessageSent, Via: "agent mail"},
+		"held":         {State: protocol.RoomMessageSent, AgentDelivery: "queued"},
+		"behind":       {State: protocol.RoomMessageSent, AgentDelivery: "queued", BehindTurnSince: "2026-11-29T09:30:00Z", BehindTurnSteerable: true},
+		"stuck":        {State: protocol.RoomMessageSent, AgentDelivery: "queued", BehindTurnSince: "2026-11-29T09:30:00Z"},
+		"steer-failed": {State: protocol.RoomMessageUncertain, Failure: &protocol.RoomMessageFailure{Code: "write_uncertain", Message: "deliver now: " + injection}},
 	}
 	f.answers[protocol.MethodRunRoomList] = func(raw json.RawMessage) (any, error) {
 		var p protocol.RunRoomListParams
@@ -95,6 +97,14 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 	if text, _, m := status("behind"); m["behind_turn_since"] != "2026-11-29T09:30:00Z" ||
 		!strings.Contains(text, "queued behind a turn running since 2026-11-29T09:30:00Z") || !strings.Contains(text, "this idempotency_key and steer: true delivers it into that turn now") {
 		t.Fatalf("a message long queued behind a running turn = %q %v", text, m)
+	}
+	if text, _, m := status("stuck"); m["behind_turn_since"] != "2026-11-29T09:30:00Z" || strings.Contains(text, "steer: true") || !strings.Contains(text, "It is delivered when the turn ends.") {
+		t.Fatalf("a message long queued behind the turn of an agent without steering = %q %v", text, m)
+	}
+	text, out, m = status("steer-failed")
+	if m["state"] != "uncertain" || out["untrusted"].(map[string]any)["failure"].(map[string]any)["message"] != "deliver now: "+injection ||
+		strings.Contains(text, injection) || !strings.Contains(text, "Its steer into the running turn failed") {
+		t.Fatalf("a message whose deliver now steer failed = %q %v", text, out)
 	}
 	if text, _, m := status("a-reply"); m["state"] != keyTaken || m["kind"] != "reply" || !strings.Contains(text, "A message needs another key") {
 		t.Fatalf("a key used for a reply = %q %v", text, m)
@@ -191,17 +201,35 @@ func TestMessageWriteMatchesTheReadByKey(t *testing.T) {
 // says, as the read does, that the agent is not recorded to have taken it.
 func TestMessageQueuedForTheAgentSaysSo(t *testing.T) {
 	f := newFake(t)
-	f.answers[protocol.MethodRunInject] = returns(protocol.RunRoomPostResult{Message: protocol.RoomMessage{State: protocol.RoomMessageSent, Kind: protocol.RoomMessageSteerRequest, AgentDelivery: "queued"}})
 	cs := connectorSession(t, f, ScopeWrite)
-	text, out := run(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "hi", "idempotency_key": "k-held"})
-	if out["state"] != "sent" || out["agent_delivery"] != "queued" || !strings.Contains(text, "has not recorded taking it") || !strings.Contains(text, "idempotency_key and steer: true delivers it into that turn now") {
+	queued := protocol.RoomMessage{State: protocol.RoomMessageSent, Kind: protocol.RoomMessageSteerRequest, AgentDelivery: "queued"}
+	send := func(res protocol.RunRoomPostResult, steer bool) (string, map[string]any) {
+		t.Helper()
+		f.answers[protocol.MethodRunInject] = returns(res)
+		return run(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "hi", "idempotency_key": "k-held", "steer": steer})
+	}
+	steerable := queued
+	steerable.BehindTurnSteerable = true
+	if text, out := send(protocol.RunRoomPostResult{Message: steerable}, false); out["state"] != "sent" || out["agent_delivery"] != "queued" || !strings.Contains(text, "has not recorded taking it") || !strings.Contains(text, "idempotency_key and steer: true delivers it into that turn now") {
 		t.Fatalf("a message the agent holds behind its turn = %q %v", text, out)
 	}
-	// Repeated with steer, the message is still queued: an agent that cannot
-	// steer, or a server from before delivering a queued message now.
-	text, out = run(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "hi", "idempotency_key": "k-held", "steer": true})
-	if out["agent_delivery"] != "queued" || !strings.Contains(text, "was not delivered into a running turn") || strings.Contains(text, "steer: true") {
-		t.Fatalf("a repeat with steer of a message still queued = %q %v", text, out)
+	if text, _ := send(protocol.RunRoomPostResult{Message: queued}, false); strings.Contains(text, "steer: true") || !strings.Contains(text, "It is delivered when the running turn ends.") {
+		t.Fatalf("a message held behind the turn of an agent without steering = %q", text)
+	}
+	// A repeat with steer that sent nothing answers with the queued row and
+	// the server's reason, and does not invite sending it again.
+	reason := "scheduler: the prompt was not sent: acphost: the agent does not support adding a message to its running turn"
+	if text, out := send(protocol.RunRoomPostResult{Message: queued, NotDelivered: reason}, true); out["not_delivered"] != reason || !strings.Contains(text, "still queued") || !strings.Contains(text, reason) || !strings.Contains(text, "do not send it again") {
+		t.Fatalf("a repeat with steer refused before sending = %q %v", text, out)
+	}
+	// The turn ended as it was steered, so it started a turn of its own.
+	if text, _ := send(protocol.RunRoomPostResult{Message: queued, Outcome: "sent"}, true); strings.Contains(text, "waits for") || !strings.Contains(text, "started a turn of its own") {
+		t.Fatalf("a repeat with steer that started a turn = %q", text)
+	}
+	// Still queued with no outcome: the agent already took it, or a server
+	// from before delivering a queued message now.
+	if text, _ := send(protocol.RunRoomPostResult{Message: queued}, true); !strings.Contains(text, "did not deliver it into a running turn") || strings.Contains(text, "steer: true") {
+		t.Fatalf("a repeat with steer of a message still queued = %q", text)
 	}
 }
 

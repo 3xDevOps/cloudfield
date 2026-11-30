@@ -3,6 +3,7 @@ package ops
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -37,6 +38,12 @@ func neverReached(f *protocol.RoomMessageFailure) bool {
 		return true
 	}
 	return false
+}
+
+// deliverNowFailed reports the failure the server stores on a queued message
+// whose steer into the running turn, repeated by its sender, failed.
+func deliverNowFailed(f *protocol.RoomMessageFailure) bool {
+	return f != nil && f.Code == "write_uncertain" && strings.HasPrefix(f.Message, "deliver now:")
 }
 
 // writeOf is what a stored message's state says of the write that made it.
@@ -141,7 +148,12 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 			summary += " It is handed over and queued for the agent; the server has not recorded the agent taking it (agent_delivery queued)."
 		}
 		if m.BehindTurnSince != "" {
-			summary += fmt.Sprintf(" It is queued behind a turn running since %s. Repeating aether_message_session with this idempotency_key and steer: true delivers it into that turn now.", m.BehindTurnSince)
+			summary += fmt.Sprintf(" It is queued behind a turn running since %s.", m.BehindTurnSince)
+			if m.BehindTurnSteerable {
+				summary += " Repeating aether_message_session with this idempotency_key and steer: true delivers it into that turn now."
+			} else {
+				summary += " It is delivered when the turn ends."
+			}
 		}
 	case protocol.RoomMessageDenied:
 		summary += " The member in control of the session declined it; it was not delivered. Ask the user before sending it again, which takes a new idempotency_key."
@@ -165,9 +177,13 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 			break
 		}
 		summary += " The server could not confirm that the agent received it, or is delivering it right now: read this again shortly. If it stays uncertain, this record cannot say whether it was delivered. The session's history may: a notice that a steered message was stopped, or the agent acting on it; a prompt with its text alone does not, since the server records a prompt before the agent accepts it. Sending it again could deliver it twice: tell the user, and send it again only on their word."
+		if deliverNowFailed(m.Failure) {
+			summary += " Its steer into the running turn failed with the error under untrusted.failure."
+		}
 	}
-	// An uncertain message's stored failure only repeats that it is.
-	if m.Failure != nil && m.State != protocol.RoomMessageUncertain {
+	// An uncertain message's stored failure only repeats that it is, unless
+	// a deliver now steer failed with it.
+	if m.Failure != nil && (m.State != protocol.RoomMessageUncertain || deliverNowFailed(m.Failure)) {
 		m.Failure.Message = clip(m.Failure.Message, 1024)
 		untrusted["failure"] = m.Failure
 	}
