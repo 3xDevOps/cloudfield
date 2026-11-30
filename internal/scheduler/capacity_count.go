@@ -87,8 +87,11 @@ func (s *Scheduler) countCapacityEvents(ctx context.Context, counts store.Capaci
 		select {
 		case <-ctx.Done():
 			return
-		case now := <-vms.C:
+		case <-vms.C:
 			counted := s.VMs()
+			// When the VMs were counted, which a busy loop makes later than
+			// the tick: the time is written to that hour.
+			now := time.Now()
 			if sum, due := awake.add(counted, now); due {
 				countAwake(ctx, counts, sum, now)
 			}

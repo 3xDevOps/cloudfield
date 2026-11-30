@@ -1202,7 +1202,7 @@ holds the latest VM counts. A server start deletes counter rows older than
 `vm-time awake` is not logged, and `server.capacity` and
 `cloudfield-server status` do not list it with the counters:
 `server.capacity` gives it as `awake_vm_seconds_day` and
-`awake_vm_seconds_fortnight`. Divide another counter by that / 3600 for a
+`awake_vm_seconds_fortnight`. Divide another counter by that / 3600, when it is there, for a
 rate per hour of awake VM: the seconds frozen (`freeze thawed`) or the saves
 of working VMs (`save working`). A released dashboard lists `freeze thawed`
 under "All N counters".

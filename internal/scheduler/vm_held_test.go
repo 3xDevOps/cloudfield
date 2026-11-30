@@ -28,13 +28,13 @@ func TestHeldTellsABrakeFreezeForAnHourAfterItEnds(t *testing.T) {
 	}
 
 	e.sched.vmFreezes.mu.Lock()
-	e.sched.vmFreezes.since[vm] = time.Now().Add(-45 * time.Second)
+	e.sched.vmFreezes.since[vm] = time.Now().Add(-12*time.Minute - 5*time.Second)
 	e.sched.vmFreezes.mu.Unlock()
 	e.brake(fr, 4<<30)
 	if len(fr.Frozen()) != 0 {
 		t.Fatalf("still frozen: %v", fr.Frozen())
 	}
-	if want := []string{"This session's VM was frozen for 45 s, until 3 min ago: the server was running out of memory."}; !slices.Equal(e.heldIn(run, 3*time.Minute), want) {
+	if want := []string{"This session's VM was frozen for 12 min, until 3 min ago: the server was running out of memory."}; !slices.Equal(e.heldIn(run, 3*time.Minute), want) {
 		t.Fatalf("thawed: lines = %q, want %q", e.heldIn(run, 3*time.Minute), want)
 	}
 	if lines := e.heldIn(run, time.Hour); len(lines) != 0 {
@@ -46,7 +46,7 @@ func TestHeldTellsABrakeFreezeForAnHourAfterItEnds(t *testing.T) {
 			t.Fatal(err)
 		}
 		i := slices.IndexFunc(counts, func(c domain.CapacityCount) bool { return c.Kind == domain.CapacityFreeze && c.Op == opThawed })
-		return i >= 0 && counts[i].Count == 1 && counts[i].Waited == 45*time.Second
+		return i >= 0 && counts[i].Count == 1 && counts[i].Waited >= 12*time.Minute && counts[i].Waited < 13*time.Minute
 	})
 }
 
