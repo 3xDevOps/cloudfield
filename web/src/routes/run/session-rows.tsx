@@ -20,7 +20,6 @@ import type { RoomMessage } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { inputHint } from '@/lib/run-requests'
 import { useImplicitControl, type AgentTerminal } from '@/routes/run/agent-terminal'
-import { pillFor } from '@/routes/run/composer-state'
 import type { RunNavigation } from '@/routes/run/header'
 import { NoteMessage } from '@/routes/run/note-thread'
 import type { RunRoom } from '@/routes/run/room'
@@ -140,7 +139,7 @@ export interface RowContext {
   reveal: RunNavigation['reveal']
   /** How the viewer settles another member's queued message, when they may. */
   steer?: { decide: (messageID: string, approve: boolean) => Promise<void> } | { takeControl: () => void }
-  /** Sends the viewer's message queued behind the agent's turn into that turn, while the composer offers Steer. */
+  /** Sends the viewer's message queued behind the agent's turn into that turn, when the viewer may steer it now. */
   deliverNow?: (message: RoomMessage) => Promise<void>
 }
 
@@ -150,11 +149,13 @@ async function deliverQueued(runID: string, m: RoomMessage): Promise<void> {
   useStore.getState().setRoomActionError(m.id)
   try {
     const result = await api.runInject(runID, m.body, m.idempotency_key!, { steer: true, lease: sessionLease(useStore, runID), attachments: m.attachments })
-    // Only run.room.list sets behind_turn_since, so a message still queued keeps the one it had.
     const queued = agentQueued(result.message)
-    useStore.getState().upsertRoomMessage(queued ? { ...result.message, behind_turn_since: result.message.behind_turn_since ?? m.behind_turn_since } : result.message)
+    // With an outcome the turn ended as the steer arrived, so the turn the message waits behind may be another one.
+    const since = result.message.behind_turn_since ?? (result.outcome ? undefined : m.behind_turn_since)
+    useStore.getState().upsertRoomMessage(queued ? { ...result.message, behind_turn_since: since } : result.message)
+    if (result.not_delivered) useStore.getState().setRoomActionError(m.id, `Not delivered now: ${result.not_delivered}`)
     // An outcome means the steer reached the agent as its turn ended; the room event then reports the delivery.
-    if (!result.outcome && queued) useStore.getState().setRoomActionError(m.id, leftQueued)
+    else if (!result.outcome && queued) useStore.getState().setRoomActionError(m.id, leftQueued)
   } catch (err) {
     useStore.getState().setRoomActionError(m.id, errorSentence(err))
   }
@@ -165,18 +166,8 @@ export function useRowContext(run: RunRecord, agent: AgentTerminal, nav: RunNavi
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
   const maySteer = allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
   const control = useImplicitControl(run, agent)
-  const steerPill = useStore((s) => {
-    const session = s.acpSessions[run.id]
-    return session?.stream === 'live' && pillFor({
-      paused: s.pausedRuns[run.id] ?? run.paused ?? false,
-      turnRunning: session.state?.turn_in_flight ?? false,
-      backgroundWait: false,
-      steering: session.state?.steering ?? false,
-      queueHeld: false,
-      empty: false,
-    }) === 'steer'
-  })
-  const delivers = Boolean(room) && maySteer && control.canAct && steerPill
+  // The server refuses every steer on a protected session, an admin's too.
+  const delivers = Boolean(room) && maySteer && !run.protected && control.canAct
   // A lease the viewer holds from another device is theirs to move here.
   const free = useStore((s) => {
     const holder = run.controller_member_id ?? s.roomStatus[run.id]?.controller?.member_id
@@ -271,7 +262,7 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
   const steer = asking ? ctx.steer : undefined
   const { deliverNow } = ctx
   const queued = useStore((s) => (deliverNow && authorID === self
-    ? s.roomMessages[ctx.runID]?.find((m) => m.id === row.id && agentQueued(m) && m.idempotency_key)
+    ? s.roomMessages[ctx.runID]?.find((m) => m.id === row.id && agentQueued(m) && m.behind_turn_steerable && m.idempotency_key)
     : undefined))
   const refusal = useStore((s) => s.roomActionError[row.id])
   return (

@@ -368,7 +368,7 @@ describe('the Enhanced session view', () => {
 
   describe('a message queued behind the running turn', () => {
     const notes = `/home/alice/.aether/terminal-files/${'a'.repeat(32)}/notes.md`
-    const queued = roomMessage({ id: 'msg_q', kind: 'steer_request', body: 'and docs', state: 'sent', agent_delivery: 'queued', idempotency_key: 'key_q', attachments: [notes] })
+    const queued = roomMessage({ id: 'msg_q', kind: 'steer_request', body: 'and docs', state: 'sent', agent_delivery: 'queued', behind_turn_steerable: true, idempotency_key: 'key_q', attachments: [notes] })
     const steering = { has_control: true, control_generation: 4, state: state({ turn_in_flight: true, steering: true }) }
 
     async function openQueued(socket: Parameters<ScriptedSession['open']>[0] = steering, message = queued, over: Partial<Run> = {}) {
@@ -388,16 +388,14 @@ describe('the Enhanced session view', () => {
       expect(within(log).getByText('Queued')).toBeDefined()
     })
 
-    it('offers its sender Deliver now while the composer offers Steer', async () => {
+    it('offers its sender Deliver now on a message the agent can take into its turn', async () => {
       const log = await openQueued()
-      await userEvent.type(screen.getByRole('combobox', { name: 'Message the agent' }), 'x')
-      expect(screen.getByRole('button', { name: 'Steer' })).toBeDefined()
       expect(within(log).getByRole('button', { name: 'Deliver now' }).getAttribute('title')).toBe('Send this message into the running turn instead of after it')
     })
 
     it.each([
-      ['the agent cannot steer', { ...steering, state: state({ turn_in_flight: true, steering: false }) }, queued, {}],
-      ['no turn runs', { ...steering, state: state({ steering: true }) }, queued, {}],
+      ['the server does not say the agent can take it into the turn', steering, { ...queued, behind_turn_steerable: undefined }, {}],
+      ['the session is protected', steering, queued, { protected: true }],
       ['another member controls the session', { ...steering, has_control: false }, queued, { controller_member_id: bob.id }],
       ['another member sent it', steering, { ...queued, actor_id: bob.id }, {}],
       ['it is held for the controller instead', steering, { ...queued, state: 'queued' as const, agent_delivery: undefined, deliver_after: '2099-01-01T00:00:00Z' }, {}],
@@ -429,11 +427,13 @@ describe('the Enhanced session view', () => {
       expect(within(log).getByText(`Queued behind a turn running since ${clockTime(since)}`)).toBeDefined()
     })
 
-    it('claims nothing when the turn ended as the steer arrived', async () => {
-      const log = await openQueued()
+    it('claims nothing when the turn ended as the steer arrived, nor which turn it waits behind', async () => {
+      const since = '2026-08-14T09:50:00Z'
+      const log = await openQueued(steering, { ...queued, behind_turn_since: since })
       vi.mocked(api.runInject).mockResolvedValue({ message: queued, receipt: 'sent', outcome: 'queued' })
       await userEvent.click(within(log).getByRole('button', { name: 'Deliver now' }))
-      await waitFor(() => expect(within(log).getByRole('button', { name: 'Deliver now' })).toBeDefined())
+      await waitFor(() => expect(within(log).queryByText(/^Queued behind a turn/)).toBeNull())
+      expect(within(log).getByRole('button', { name: 'Deliver now' })).toBeDefined()
       expect(within(log).queryByRole('alert')).toBeNull()
       expect(within(log).getByText('Queued')).toBeDefined()
     })
@@ -448,13 +448,20 @@ describe('the Enhanced session view', () => {
       expect(within(log).queryByRole('button', { name: /Deliver/ })).toBeNull()
     })
 
-    it('shows the server refusal on the row and keeps the button', async () => {
+    it('shows why the server sent nothing on the row and keeps the button', async () => {
       const log = await openQueued()
-      const refusal = 'the queued message was not delivered into the running turn: prompt not sent: the session was saved; its queued messages wait for the agent to come back'
-      vi.mocked(api.runInject).mockRejectedValue(new ApiError(200, `collab: ${refusal}`, -32002))
+      const reason = 'only the member in control of the session can deliver a queued message into the running turn'
+      vi.mocked(api.runInject).mockResolvedValue({ message: queued, receipt: 'sent', not_delivered: reason })
       await userEvent.click(within(log).getByRole('button', { name: 'Deliver now' }))
-      expect((await within(log).findByRole('alert')).textContent).toBe(refusal)
+      expect((await within(log).findByRole('alert')).textContent).toBe(`Not delivered now: ${reason}`)
       expect(within(log).getByRole('button', { name: 'Deliver now' })).toBeDefined()
+    })
+
+    it('shows a failed call with its real error', async () => {
+      const log = await openQueued()
+      vi.mocked(api.runInject).mockRejectedValue(new ApiError(503, 'aether-server unreachable: dial unix /run/aether.sock: connect: connection refused'))
+      await userEvent.click(within(log).getByRole('button', { name: 'Deliver now' }))
+      expect((await within(log).findByRole('alert')).textContent).toBe('aether-server unreachable: dial unix /run/aether.sock: connect: connection refused')
     })
   })
 

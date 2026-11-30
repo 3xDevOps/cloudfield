@@ -891,8 +891,10 @@ export interface RoomMessage {
   decided_at?: string
   delivered_at?: string
   agent_delivery?: 'queued' | 'delivered'
-  /** When the agent's running turn began, on a steer queued behind it for ten minutes or more; only `run.room.list` sets it. */
+  /** When the agent's running turn began, on a steer queued behind it for ten minutes or more. */
   behind_turn_since?: string
+  /** Set on a steer the agent's session holds behind its running turn when the agent can take it into that turn. */
+  behind_turn_steerable?: boolean
   failure?: RoomMessageFailure
   /** Set only on a comment: who completed or deleted it, and when. */
   resolved_at?: string
@@ -930,6 +932,8 @@ export interface RoomPostResult {
   receipt?: RoomDeliveryReceipt
   /** What an enhanced run's agent did with a delivered steer. */
   outcome?: 'sent' | 'queued' | 'injected'
+  /** Why a repeat with steer of a queued message sent nothing; the message stays queued. */
+  not_delivered?: string
 }
 
 export interface RoomDecideResult {
