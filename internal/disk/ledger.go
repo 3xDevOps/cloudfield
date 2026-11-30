@@ -127,23 +127,24 @@ const DataFilesystem = "Cloudfield data filesystem"
 // finished or failed.
 //
 // Nobody reports how far a write has come, so the ledger reads it from the
-// filesystem: free space that has fallen since a booking counts as that
-// booking written, whoever wrote it, and a booking released with free space
-// where it was wrote nothing. Free space above what the filesystem had with
-// nothing booked written was freed by something else, and moves where every
-// booking held counts from.
+// filesystem: every fall in free space between two measurements was written
+// by the bookings held then, and a rise was freed by something else and
+// undoes no write. A booking wrote at most the falls measured while it was
+// held, so that is all its release takes out of the written count.
 type Ledger struct {
 	measure func() (Usage, error)
 	minFree int64
 	memory  uint64
 
 	mu sync.Mutex
-	// booked is the sum of the bookings held, and after the free space the
-	// data filesystem has once all of it is written.
-	booked uint64
-	after  uint64
-	// risen is all the free space that was ever freed by something else.
-	risen uint64
+	// booked is the sum of the bookings held, and written the part of it
+	// that measured falls in free space show as written.
+	booked  uint64
+	written uint64
+	// fell is every fall ever counted in written, and last the free space
+	// of the last measurement.
+	fell uint64
+	last uint64
 	// elsewhere is the part of booked that lands on other filesystems too.
 	elsewhere uint64
 }
@@ -177,16 +178,15 @@ func (l *Ledger) Booked() uint64 {
 	return l.left(data.FreeBytes)
 }
 
-// left is what the bookings have yet to take of free.
+// left is what the bookings have yet to take of free, the free space
+// measured now.
 func (l *Ledger) left(free uint64) uint64 {
-	if free <= l.after {
-		return 0
+	if free < l.last {
+		fall := min(l.last-free, l.booked-l.written)
+		l.written, l.fell = l.written+fall, l.fell+fall
 	}
-	if rise := free - l.after; rise > l.booked {
-		l.risen += rise - l.booked
-		l.after = free - l.booked
-	}
-	return free - l.after
+	l.last = free
+	return l.booked - l.written
 }
 
 // Book sets aside the n bytes the write named what is about to add, until
@@ -197,9 +197,9 @@ func (l *Ledger) left(free uint64) uint64 {
 func (l *Ledger) Book(class Class, n uint64, what string, also ...Measured) (release func(), err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	var data Usage
 	if l.minFree >= 0 {
-		if data, err = l.measure(); err != nil {
+		data, err := l.measure()
+		if err != nil {
 			return nil, fmt.Errorf("disk: measure %s: %w", DataFilesystem, err)
 		}
 		left := l.left(data.FreeBytes)
@@ -211,14 +211,13 @@ func (l *Ledger) Book(class Class, n uint64, what string, also ...Measured) (rel
 				return nil, err
 			}
 		}
-		l.after = data.FreeBytes - left - n
 	}
 	elsewhere := uint64(0)
 	if len(also) > 0 {
 		elsewhere = n
 	}
 	l.booked, l.elsewhere = l.booked+n, l.elsewhere+elsewhere
-	risen := l.risen
+	fell := l.fell
 	var once sync.Once
 	return func() {
 		once.Do(func() {
@@ -227,12 +226,13 @@ func (l *Ledger) Book(class Class, n uint64, what string, also ...Measured) (rel
 			if l.minFree >= 0 {
 				if now, err := l.measure(); err == nil {
 					l.left(now.FreeBytes)
-					// The write took at most what free space fell by, and
-					// leaves the rest of its booking free for good.
-					start := data.FreeBytes + l.risen - risen
-					l.after += n - min(n, start-min(start, now.FreeBytes))
+				} else {
+					// This booking may have written since the last
+					// measurement, so the next one counts no fall.
+					l.last = 0
 				}
 			}
+			l.written -= min(n, l.fell-fell, l.written)
 			l.booked, l.elsewhere = l.booked-n, l.elsewhere-elsewhere
 		})
 	}, nil

@@ -425,9 +425,13 @@ that of Docker's storage on every host.
 The server books what it is about to write to the data filesystem in one
 ledger and gives the booking back when the write ends, so writes that start
 together never count the same free space. Nothing reports how far a write
-has come, so free space that has fallen since a booking counts as that
-booking written: a save that has written half a VM's memory holds only the
-other half. A checkout disk books the clone of its repository and the copy
+has come, so a fall in free space counts as written by the bookings held
+while it fell: a save that has written half a VM's memory holds only the
+other half. A rise in free space was freed by something else, such as disk
+cleanup, and counts as no write undone. So anything else that takes free
+space while writes are booked makes them look further along than they are,
+and a write hidden by space freed at the same moment still counts as
+unwritten, until those bookings end. A checkout disk books the clone of its repository and the copy
 of that clone into the disk before it clones. Each kind of write must leave
 a line free, after what the writes under way have yet to take:
 
