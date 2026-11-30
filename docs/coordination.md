@@ -211,7 +211,7 @@ inbox whatever the status. A refused send names its reason:
 | `-32001` `session <to> is not an authorized peer of session <from>: its owner <id> is no longer a member; ...` | The sender session's owner was removed; no route applies. |
 | `-32001` `session <to> is not an authorized peer of session <from>: member <id> (<role>) may not message it: session is protected: ...; ...` | No parent, subsession or radar route, and the target is a protected session of another member. |
 | `-32001` `session <to> is not an authorized peer of session <from>: member <id> (<role>) may not message it: workspace restricts messaging others' runs ...; ...` | No parent, subsession or radar route, and the workspace's message-others policy is `admins-only`. |
-| `-32004` `session <to> has finished` | The target is no longer live. |
+| `-32004` `` session <to> has finished (<status>: <reason>) and reads no mail. Its work is on branch <branch>: its owner can reopen it with Relaunch or `cloudfield reopen <to>` while its sandbox is kept, or launch a session on that branch `` | The target is no longer live. Once its sandbox is gone, or for a session that keeps none, the message reads `...: it cannot be reopened, but its owner can launch a session on that branch`. For a subsession it ends `` ; its parent session fetches that work with `aether-internal subsession fetch --run-id <to>`, merges it and starts a new subsession ``. A session that never had a branch gets only the first sentence. |
 
 Denials end with ``run `aether-internal status` to list the sessions it can
 message``.
@@ -1393,7 +1393,8 @@ another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
 - `subsession list` returns each subsession's `state` (`queued`, `starting`,
   `working`, `waiting`, `needs-you`, `disconnected`, `finished`, `failed`,
   `ended`, `cancelled` or `refused`), its latest report, branch, the account it
-  runs on and its cost when metered. `error` is why it was refused, or why a
+  runs on and its cost when metered. `ended_at` is when its session ended,
+  whatever its state: it reads no mail since. `error` is why it was refused, or why a
   started subsession stopped, such as `enhanced session ended: the agent's ACP
   server exited with code 137`.
 - A subsession the server has no memory or disk for, or could not measure
@@ -1474,7 +1475,16 @@ ones are stopped first, and queued ones are cancelled. When a parent ends
 otherwise (failed, killed, interrupted or deleted), working subsessions are
 stopped and queued ones cancelled, and so is a subsession that already reported
 its result. Under a parent that completed but is not yet accepted, such a
-subsession stays under the parent and closes with it. A subsession's result is for its parent
+subsession stays under the parent and closes with it. A subsession that
+shows its reported success and sees no activity for 24 hours is closed as
+its owner's **Close** would close it, with its work committed and published
+and its sandbox kept for **Relaunch**; one that still runs or waits for
+something is not ([What stays after a session
+ends](failure-handling.md#what-stays-after-a-session-ends)). Its parent is
+not mailed, as it has the result: `subsession list` still shows it
+`finished` with its report and branch, now with its `ended_at`,
+`subsession fetch` still copies its branch, and a message to it is refused
+with `-32004` and what to do ([Wire v3](#wire-v3)). A subsession's result is for its parent
 alone, never shown to a person as needing review
 ([failure-handling.md](failure-handling.md#needs-you)). Their own subsessions follow. Pausing a
 parent does not pause its subsessions.
@@ -1825,8 +1835,8 @@ agent's serialized PTY input path and records the delivery separately.
 Active sessions and explicitly closed Standard sessions keep their
 socket, unread mailbox, and timeline entries through a server restart.
 Closed sessions retain their exact paused (or already exited) container, or
-their stopped VM's disks, with the checkout, row, and member account for `--run-container-ttl` (default
-30 days, or 7 for a container that stays frozen in memory).
+their stopped VM's disks, with the checkout, row, and member account for at most `--run-container-ttl` (default
+30 days, or 7 for a container that stays frozen in memory), and less once the server's disk is 85% full.
 The session's dashboard view, transcript, Changes and Captures remain available;
 retention does not grant live input or wake authority. Explicit Kill, Delete,
 and subsession cancellation still destroy the

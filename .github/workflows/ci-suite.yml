@@ -3,10 +3,16 @@ name: CI suite
 # Every job of CI beyond the pull request checks. ci.yml calls it once, so a
 # run that skips it (a pull request, or a push to main whose commit the merge
 # queue already passed) reports one skipped check rather than one per job.
-# The cache lanes each job owns are described at the top of ci.yml.
+# ci-ready.yml calls it with full false, which runs only the two integration
+# jobs and dashboard-e2e. The cache lanes each job owns are described at the
+# top of ci.yml.
 on:
   workflow_call:
     inputs:
+      full:
+        description: Whether to run every job, not only the integration and dashboard end-to-end jobs
+        type: boolean
+        required: true
       vm:
         description: Whether the change can affect the tests that boot VMs
         type: boolean
@@ -195,6 +201,7 @@ jobs:
   # except the images' own base layers and downloads. This
   # job owns the Linux arm64 Go cache.
   arm64:
+    if: ${{ inputs.full }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
@@ -270,13 +277,14 @@ jobs:
   # (ci-classify-areas.sh vm) or in the nightly run. A workflow of its own
   # so it can be started by hand on any branch.
   kvm:
-    if: ${{ inputs.vm }}
+    if: ${{ inputs.full && inputs.vm }}
     permissions:
       contents: read
     uses: ./.github/workflows/kvm.yml
 
   # A workflow of its own so it can be started by hand on any branch.
   edge-image:
+    if: ${{ inputs.full }}
     permissions:
       contents: read
     uses: ./.github/workflows/edge-image.yml
@@ -431,7 +439,7 @@ jobs:
   # strings. See docs/install.md.
   windows:
     needs: release-build
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && inputs.full }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -485,12 +493,14 @@ jobs:
   # Reuse the installer lanes so their verdict is part of CI and therefore
   # the exact-commit CI success required by release authorization.
   windows-install:
+    if: ${{ inputs.full }}
     uses: ./.github/workflows/windows-install.yml
 
   # `aether gui build` unpacks the desktop sources embedded in the CLI and
   # runs electron-builder, the way users build the desktop shell.
   release-build:
     name: release-build (binaries, desktop, android)
+    if: ${{ inputs.full }}
     runs-on: ubuntu-latest
     # A wedged Gradle daemon must not hold the runner for the six-hour default.
     timeout-minutes: 60

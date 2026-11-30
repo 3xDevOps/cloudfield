@@ -1,0 +1,42 @@
+{
+ "label": "duty-50-1",
+ "command": [
+  "python3",
+  "research/2026-11-29-session-cpu/scripts/duty.py",
+  "60",
+  "0.05",
+  "0.05"
+ ],
+ "exit": 0,
+ "nproc": 1,
+ "env": {
+  "GOCACHE": "/aether-cache/go-build"
+ },
+ "wall_s": 60.0,
+ "user_s": 26.9,
+ "sys_s": 0.0,
+ "cpu_over_wall": 0.45,
+ "max_rss_mib": 12,
+ "machine_stat_delta_s": {
+  "user": 20.44,
+  "nice": 0.0,
+  "system": 1.48,
+  "idle": 26.03,
+  "iowait": 0.12,
+  "irq": 0.0,
+  "softirq": 0.01,
+  "steal": 12.28
+ },
+ "psi_cpu_delta_s": {
+  "some": 9.77,
+  "full": 0.0
+ },
+ "psi_io_delta_s": {
+  "some": 0.46,
+  "full": 0.11
+ },
+ "psi_memory_delta_s": {
+  "some": 0.05,
+  "full": 0.02
+ }
+}
