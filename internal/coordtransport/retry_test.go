@@ -30,10 +30,6 @@ func socketPath(t *testing.T) string {
 // serveEach answers every connection with handle until the returned stop
 // is called. Stopping closes the listener but leaves the socket file, as a
 // stopped server does.
-//
-// A failed test prints when each connection was accepted, read and closed:
-// on Windows a client has sat out its whole read deadline on a connection
-// the handler had already returned from.
 func serveEach(t *testing.T, path string, handle func(net.Conn, string)) (stop func()) {
 	t.Helper()
 	ln, err := net.Listen("unix", path)
@@ -43,10 +39,10 @@ func serveEach(t *testing.T, path string, handle func(net.Conn, string)) (stop f
 	started := time.Now()
 	var mu sync.Mutex
 	var events []string
-	note := func(conn int32, what string, err error) {
+	note := func(who, what string, err error) {
 		mu.Lock()
 		defer mu.Unlock()
-		events = append(events, fmt.Sprintf("%9.4fs conn %d %s err=%v", time.Since(started).Seconds(), conn, what, err))
+		events = append(events, fmt.Sprintf("%9.4fs %s %s err=%v", time.Since(started).Seconds(), who, what, err))
 	}
 	t.Cleanup(func() {
 		if t.Failed() {
@@ -56,19 +52,21 @@ func serveEach(t *testing.T, path string, handle func(net.Conn, string)) (stop f
 		}
 	})
 	go func() {
-		for id := int32(1); ; id++ {
+		for id := 1; ; id++ {
 			conn, err := ln.Accept()
-			note(id, "accept", err)
 			if err != nil {
+				note("listener", "accept", err)
 				return
 			}
+			who := fmt.Sprintf("conn %d", id)
+			note(who, "accept", nil)
 			go func() {
 				line, err := protocol.ReadLine(bufio.NewReader(conn))
-				note(id, "read request", err)
+				note(who, "read request", err)
 				if err == nil {
 					handle(conn, string(line))
 				}
-				note(id, "close", conn.Close())
+				note(who, "close", conn.Close())
 			}()
 		}
 	}()
