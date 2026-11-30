@@ -265,7 +265,11 @@ func (s *Scheduler) wakeClaim(cid runtime.ID) *memoryClaim {
 func (s *Scheduler) reserve(ctx context.Context, claim *memoryClaim) (release func(), err error) {
 	defer func() { s.countRefusal(ctx, claim, err) }()
 	defer func() {
-		if errors.Is(err, ErrDiskFull) {
+		var short *disk.Shortage
+		switch {
+		case errors.As(err, &short) && short.Lacking() == 0:
+			err = fmt.Errorf("%w; nothing has to be freed for it now: writes under way hold the room until they end", err)
+		case errors.Is(err, ErrDiskFull):
 			err = fmt.Errorf("%w; %s", err, s.reclaimState())
 		}
 	}()

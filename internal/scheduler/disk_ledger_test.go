@@ -161,6 +161,35 @@ func TestAnotherFilesystemIsNotHeldToTheSaveBandOrToWritesOnTheDataFilesystem(t 
 	}
 }
 
+// A launch that only a write under way keeps out needs nothing freed, and
+// disk cleanup, which had nothing to free for it, is not blamed.
+func TestALaunchRefusedOnlyForBookedWritesSaysNothingHasToBeFreed(t *testing.T) {
+	t.Parallel()
+	var free atomic.Uint64
+	e, _ := newAdmissionEnv(t, nil)
+	setFreeBytes(e, &free)
+	// A 100 GiB disk on a 32 GiB host: a launch needs 16 GiB free.
+	useLedger(e.sched, 32<<30)
+	free.Store(17 << 30)
+	saved, err := e.sched.bookSave(2 << 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.sched.reserveLaunch(t.Context(), "", false, nil)
+	want := "scheduler: insufficient disk headroom: Cloudfield data filesystem has 18253611008 free bytes and 2147483648 bytes booked by writes under way; " +
+		"a launch needs 1073741824 bytes above the 16106127360 kept free (the 5368709120 reserve, 10737418240 for saving session VM memory): 1073741824 bytes short; " +
+		"nothing has to be freed for it now: writes under way hold the room until they end"
+	if !errors.Is(err, ErrDiskFull) || err.Error() != want {
+		t.Fatalf("a launch into room a save has booked:\n%v\nwant\n%s", err, want)
+	}
+	saved()
+	release, err := e.sched.reserveLaunch(t.Context(), "", false, nil)
+	if err != nil {
+		t.Fatalf("a launch once the save ended: %v", err)
+	}
+	release()
+}
+
 // A save books the memory its VM holds. With that unknown it would book
 // nothing and write anything, so it is not started, as the memory guard
 // starts none.
