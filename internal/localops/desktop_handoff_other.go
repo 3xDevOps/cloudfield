@@ -14,5 +14,6 @@ func waitForExit(int, time.Duration) error {
 	return errors.New("waiting for a process by handle is only implemented on Windows")
 }
 
-// renameBusy is false off Windows, where an open file never blocks a rename.
-func renameBusy(error) bool { return false }
+// fileBusy is false off Windows, where an open file never blocks a rename
+// or a write.
+func fileBusy(error) bool { return false }
