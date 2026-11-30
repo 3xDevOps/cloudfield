@@ -145,10 +145,10 @@ func TestAwakeVMTimeIsCountedFromTheVMTick(t *testing.T) {
 			countAwake(t.Context(), db, sum, start)
 		}
 	}
-	// A count five minutes late credits the VMs it finds with two ticks,
-	// not with the minutes nobody counted them in.
-	if sum, due := awake.add(domain.VMCounts{Awake: 10}, start.Add(6*time.Minute)); !due || sum != 10*2*vmCountEvery {
-		t.Fatalf("a late count: %v, due %v; want ten VMs for two ticks", sum, due)
+	// A count five minutes late credits the one VM that was there before
+	// it, not the ten it finds.
+	if sum, due := awake.add(domain.VMCounts{Awake: 10}, start.Add(6*time.Minute)); !due || sum != 5*time.Minute {
+		t.Fatalf("a late count: %v, due %v; want the one VM counted before it, for five minutes", sum, due)
 	}
 	counts, err := db.CapacityCounts(t.Context(), start.Add(-time.Hour))
 	if err != nil {

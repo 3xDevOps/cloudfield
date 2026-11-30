@@ -138,6 +138,7 @@ const opAwake = "awake"
 // awake or frozen, and is due once every vmCountKept.
 type awakeTime struct {
 	last, flushed time.Time
+	vms           int
 	sum           time.Duration
 }
 
@@ -145,10 +146,10 @@ func (a *awakeTime) add(c domain.VMCounts, now time.Time) (time.Duration, bool) 
 	if a.last.IsZero() {
 		a.flushed = now
 	} else {
-		// A count that came late says nothing of the VMs in between.
-		a.sum += time.Duration(c.Awake+c.Frozen) * min(now.Sub(a.last), 2*vmCountEvery)
+		// Only the VMs of both counts were there in between.
+		a.sum += time.Duration(min(a.vms, c.Awake+c.Frozen)) * now.Sub(a.last)
 	}
-	a.last = now
+	a.last, a.vms = now, c.Awake+c.Frozen
 	if a.sum == 0 || now.Sub(a.flushed) < vmCountKept {
 		return 0, false
 	}
