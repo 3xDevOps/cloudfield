@@ -102,6 +102,7 @@ twice more.
 Each subtest is one rule, and its failure names the rule and the bytes:
 
 - Free space never goes below the reserve.
+- No launch is refused for disk.
 - The disk guard pauses no working session for space the server could have
   released.
 - The reclaim ladder never starts a pass within five minutes of one that freed
@@ -117,12 +118,8 @@ Each subtest is one rule, and its failure names the rule and the bytes:
   and published is removed, every open session keeps its scratch, and the
   session that cannot be captured keeps its sandbox and shows its real error.
 
-A rule the server does not keep yet is a subtest skipped with the pull request
-that makes it true; that pull request removes the skip. Until then one more
-subtest fails when the scenario ends worse than it does today: more launches
-refused for disk, more writes below the reserve, or less free space at the
-lowest. A change to what sessions keep on disk, or to admission, reclaim, the
-disk guard, sleep, retention or the idle close, must keep this test passing.
+A change to what sessions keep on disk, or to admission, reclaim, the disk
+guard, sleep, retention or the idle close, must keep this test passing.
 
 It takes about ten seconds, and about a minute in `make test`, which runs it
 under the race detector:
