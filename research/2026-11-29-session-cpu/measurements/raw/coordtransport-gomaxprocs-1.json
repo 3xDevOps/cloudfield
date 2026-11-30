@@ -1,0 +1,42 @@
+{
+ "label": "coordtransport-gomaxprocs-1",
+ "command": [
+  "go",
+  "test",
+  "-count=1",
+  "./internal/coordtransport"
+ ],
+ "exit": 0,
+ "nproc": 1,
+ "env": {
+  "GOMAXPROCS": "1",
+  "GOCACHE": "/aether-cache/go-build"
+ },
+ "wall_s": 297.8,
+ "user_s": 0.8,
+ "sys_s": 0.6,
+ "cpu_over_wall": 0.0,
+ "max_rss_mib": 298,
+ "machine_stat_delta_s": {
+  "user": 4.65,
+  "nice": 0.0,
+  "system": 6.26,
+  "idle": 277.58,
+  "iowait": 3.09,
+  "irq": 0.0,
+  "softirq": 0.01,
+  "steal": 5.03
+ },
+ "psi_cpu_delta_s": {
+  "some": 7.35,
+  "full": 0.0
+ },
+ "psi_io_delta_s": {
+  "some": 3.49,
+  "full": 3.11
+ },
+ "psi_memory_delta_s": {
+  "some": 0.31,
+  "full": 0.26
+ }
+}

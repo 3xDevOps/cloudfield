@@ -14,7 +14,7 @@ export function RunRetention({ run, className = '' }: { run: Run; className?: st
       {until && (
         <p>
           {canReopenRun(run)
-            ? <>Relaunch is available until {until}, or sooner if the server runs low on disk. Then the sandbox is deleted, but the branch and chat history stay. Relaunching and closing it again sets a new date.</>
+            ? <>Relaunch is available until {until}, or sooner if the server needs the disk space. Then the sandbox is deleted, but the branch and chat history stay. Relaunching and closing it again sets a new date.</>
             : <>Runtime grace ends {until}.</>}
           {run.asleep_saved
             ? ' The saved session holds no memory, only disk.'

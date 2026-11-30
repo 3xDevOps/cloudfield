@@ -1,0 +1,51 @@
+{
+ "label": "scheduler-race-2",
+ "command": [
+  "go",
+  "test",
+  "-race",
+  "-gcflags=modernc.org/sqlite/...=-d=checkptr=0",
+  "-gcflags=modernc.org/libc/...=-d=checkptr=0",
+  "-gcflags=modernc.org/memory=-d=checkptr=0",
+  "-gcflags=modernc.org/mathutil=-d=checkptr=0",
+  "-count=1",
+  "-json",
+  "-parallel",
+  "16",
+  "-timeout",
+  "90m",
+  "./internal/scheduler"
+ ],
+ "exit": 0,
+ "nproc": 1,
+ "env": {
+  "GOCACHE": "/aether-cache/go-build"
+ },
+ "wall_s": 474.7,
+ "user_s": 178.3,
+ "sys_s": 14.9,
+ "cpu_over_wall": 0.41,
+ "max_rss_mib": 1668,
+ "machine_stat_delta_s": {
+  "user": 149.65,
+  "nice": 0.0,
+  "system": 22.99,
+  "idle": 61.75,
+  "iowait": 190.74,
+  "irq": 0.0,
+  "softirq": 0.05,
+  "steal": 50.08
+ },
+ "psi_cpu_delta_s": {
+  "some": 77.22,
+  "full": 0.0
+ },
+ "psi_io_delta_s": {
+  "some": 336.49,
+  "full": 191.62
+ },
+ "psi_memory_delta_s": {
+  "some": 1.15,
+  "full": 0.69
+ }
+}
