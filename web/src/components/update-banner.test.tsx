@@ -669,7 +669,7 @@ describe('the server update banner', () => {
       phase({ phase: 'preflight', version: 'v1.3.0', actor_id: 'server', rule: 'available' })
       phase({ phase: 'applying', version: 'v1.3.0', actor_id: 'server', rule: 'available' })
       expect(screen.getByText('Updating the server to v1.3.0…')).toBeTruthy()
-      const reason = 'a session was starting when the release had downloaded; the update is tried again in 5m0s'
+      const reason = 'a session was starting when the release had downloaded; the server tries again by itself'
       phase({ phase: 'scheduled', version: 'v1.3.0', actor_id: 'server', rule: 'available', detail: reason })
       expect(screen.getByText('Server v1.3.0 is scheduled.')).toBeTruthy()
       expect(screen.getByText('Scheduled by the server, applies as soon as no session is starting.')).toBeTruthy()

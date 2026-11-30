@@ -234,7 +234,8 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 		s.release()
 		became := errBecameBusy
 		if rule == store.AutoUpdateAvailable {
-			became = fmt.Errorf("%w in %s", errStarting, s.pause(pending))
+			s.pause(pending)
+			became = errStarting
 		}
 		// The feed said applying; this takes it back.
 		if s.stillPending(ctx, pending) {
@@ -271,9 +272,8 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 	}, nil
 }
 
-// pause holds back the next scheduled attempt at pending and returns for
-// how long.
-func (s *Service) pause(pending store.PendingServerUpdate) time.Duration {
+// pause holds back the next scheduled attempt at pending.
+func (s *Service) pause(pending store.PendingServerUpdate) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !sameRequest(s.pausedFor, pending) {
@@ -282,7 +282,6 @@ func (s *Service) pause(pending store.PendingServerUpdate) time.Duration {
 	pause := min(retryPause<<min(s.pauses, 4), retryPauseMax)
 	s.pauses++
 	s.pausedUntil = s.cfg.Now().Add(pause)
-	return pause
 }
 
 // errNoLongerPending is a scheduled update cancelled or replaced during
@@ -295,7 +294,7 @@ var errBecameBusy = errors.New("a session started while the release downloaded; 
 
 // errStarting is an update under AutoUpdateAvailable undone because a
 // session was starting once the release had downloaded.
-var errStarting = errors.New("a session was starting when the release had downloaded; the update is tried again")
+var errStarting = errors.New("a session was starting when the release had downloaded; the server tries again by itself")
 
 // retryable marks a failure of the network or the release host, or a
 // database copy with no room while other writes hold some, which a
@@ -313,7 +312,8 @@ func (r retryable) Unwrap() error { return r.error }
 func (s *Service) failOrRetry(ctx context.Context, pending store.PendingServerUpdate, scheduled bool, err error) error {
 	switch booked := bookedOnly(err); {
 	case booked && scheduled:
-		err = fmt.Errorf("%w; the server tries again by itself no sooner than %s from now", err, s.pause(pending))
+		s.pause(pending)
+		err = fmt.Errorf("%w; the server tries again by itself", err)
 		slog.Info("serverupdate: scheduled update waits for writes under way", "version", pending.Version, "error", err)
 		rule := s.rule(ctx, pending.RequestedBy)
 		s.release()

@@ -250,7 +250,7 @@ describe('serverTarget', () => {
 
   it('drops a take-back reason once the waiting update applies under another rule', () => {
     const s = store()
-    s.getState().applyServerUpdate({ phase: 'scheduled', version: 'v1.3.0', actor_id: 'server', rule: 'available', detail: 'a session was starting; the update is tried again in 5m0s' })
+    s.getState().applyServerUpdate({ phase: 'scheduled', version: 'v1.3.0', actor_id: 'server', rule: 'available', detail: 'a session was starting when the release had downloaded; the server tries again by itself' })
     s.getState().setServerUpdate(
       serverUpdateStatus({ update_available: true, auto_update: 'idle', pending: { version: 'v1.3.0', requested_by: 'server', requested_at: '2026-08-14T10:06:00Z', by_server: true, rule: 'idle' } }),
     )

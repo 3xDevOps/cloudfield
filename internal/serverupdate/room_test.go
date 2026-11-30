@@ -137,8 +137,8 @@ func TestAScheduledUpdateRefusedOnlyForBookedWritesWaitsForThem(t *testing.T) {
 				t.Fatalf("phase = %+v, want %s", p, want)
 			}
 		}
-		if p := e.phase(t); p.Phase != events.ServerUpdateScheduled || !strings.HasSuffix(p.Detail, "writes under way hold the room until they end; the server tries again by itself no sooner than "+pause.String()+" from now") {
-			t.Fatalf("phase = %+v, want the attempt taken back as scheduled, with the refusal and a next attempt no sooner than %s out", p, pause)
+		if p := e.phase(t); p.Phase != events.ServerUpdateScheduled || !strings.HasSuffix(p.Detail, "writes under way hold the room until they end; the server tries again by itself") {
+			t.Fatalf("phase = %+v, want the attempt taken back as scheduled, with the refusal", p)
 		}
 		if st := e.status(t); st.Waiting == nil || st.Waiting.RetryAt != e.now.Add(pause).UTC().Format(time.RFC3339) {
 			t.Fatalf("waiting = %+v, want the next attempt %s out", st.Waiting, pause)
