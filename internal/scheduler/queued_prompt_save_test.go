@@ -367,10 +367,10 @@ func TestAPromptQueuedBehindATurnIsReportedUnsentWhenNoAgentReopensAfterAFailedS
 	mr.saveMu.Lock()
 	mr.saveErr = errors.New("cannot save VM: the disk is full")
 	mr.saveMu.Unlock()
-	mr.acpRuntime.mu.Lock()
-	mr.acpRuntime.onAttach = func() error { return errors.New("the keeper does not answer") }
-	mr.acpRuntime.startErr = errors.New("the agent cannot start")
-	mr.acpRuntime.mu.Unlock()
+	mr.mu.Lock()
+	mr.onAttach = func() error { return errors.New("the keeper does not answer") }
+	mr.startErr = errors.New("the agent cannot start")
+	mr.mu.Unlock()
 	mr.setAvailable(3 << 30)
 	e.guard(t)
 	if e.asleep(run.ID) {
@@ -391,7 +391,7 @@ func startRoom(t *testing.T, e *testEnv, s *Scheduler, run domain.RunID) func(st
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := room.Start(t.Context()); err != nil {
+	if err = room.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = room.Close() })
@@ -482,8 +482,8 @@ func TestARoomMessageQueuedBehindATurnReachesTheAgentOnceAfterARestartWhileSaved
 	startRoom(t, e, s2, run.ID)
 	// The wake's reattach to the agent's keeper takes as long as the room's
 	// worker needs to look at the message again, as a slow guest's does.
-	mr.acpRuntime.mu.Lock()
-	mr.acpRuntime.onAttach = func() error {
+	mr.mu.Lock()
+	mr.onAttach = func() error {
 		for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 			if m, err := e.db.GetRoomMessage(t.Context(), id); err != nil || m.State != store.RoomMessageSent {
 				break
@@ -491,7 +491,7 @@ func TestARoomMessageQueuedBehindATurnReachesTheAgentOnceAfterARestartWhileSaved
 		}
 		return nil
 	}
-	mr.acpRuntime.mu.Unlock()
+	mr.mu.Unlock()
 	mr.setAvailable(wakeMemory)
 	if err := s2.WakeRun(t.Context(), run.ID, e.member.ID); err != nil {
 		t.Fatalf("wake after the restart: %v", err)
