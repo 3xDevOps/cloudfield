@@ -348,8 +348,11 @@ func (s *Service) takePending(ctx context.Context, pending store.PendingServerUp
 
 func (s *Service) stillPendingLocked(ctx context.Context, pending store.PendingServerUpdate) bool {
 	state, err := s.cfg.Store.GetServerUpdate(ctx)
-	return err == nil && state.Pending != nil && state.Pending.Version == pending.Version &&
-		state.Pending.RequestedBy == pending.RequestedBy && state.Pending.RequestedAt.Equal(pending.RequestedAt)
+	return err == nil && state.Pending != nil && sameRequest(*state.Pending, pending)
+}
+
+func sameRequest(a, b store.PendingServerUpdate) bool {
+	return a.Version == b.Version && a.RequestedBy == b.RequestedBy && a.RequestedAt.Equal(b.RequestedAt)
 }
 
 // stillTaken refuses, at its idle moment, a pending update whose release m

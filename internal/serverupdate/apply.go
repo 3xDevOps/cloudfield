@@ -66,7 +66,7 @@ func (s *Service) Tick(ctx context.Context) {
 		return
 	}
 	s.mu.Lock()
-	paused := s.pausedFor == state.Pending.Version && s.cfg.Now().Before(s.pausedUntil)
+	paused := sameRequest(s.pausedFor, *state.Pending) && s.cfg.Now().Before(s.pausedUntil)
 	s.mu.Unlock()
 	if paused || holds(s.busyNow(ctx), rule) {
 		return
@@ -234,7 +234,7 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 		s.release()
 		became := errBecameBusy
 		if rule == store.AutoUpdateAvailable {
-			became = fmt.Errorf("%w in %s", errStarting, s.pause(pending.Version))
+			became = fmt.Errorf("%w in %s", errStarting, s.pause(pending))
 		}
 		// The feed said applying; this takes it back.
 		if s.stillPending(ctx, pending) {
@@ -271,13 +271,13 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 	}, nil
 }
 
-// pause holds back the next scheduled attempt at version and returns for
+// pause holds back the next scheduled attempt at pending and returns for
 // how long.
-func (s *Service) pause(version string) time.Duration {
+func (s *Service) pause(pending store.PendingServerUpdate) time.Duration {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.pausedFor != version {
-		s.pausedFor, s.pauses = version, 0
+	if !sameRequest(s.pausedFor, pending) {
+		s.pausedFor, s.pauses = pending, 0
 	}
 	pause := min(retryPause<<min(s.pauses, 4), retryPauseMax)
 	s.pauses++
@@ -313,7 +313,7 @@ func (r retryable) Unwrap() error { return r.error }
 func (s *Service) failOrRetry(ctx context.Context, pending store.PendingServerUpdate, scheduled bool, err error) error {
 	switch booked := bookedOnly(err); {
 	case booked && scheduled:
-		err = fmt.Errorf("%w; the server tries again by itself in %s", err, s.pause(pending.Version))
+		err = fmt.Errorf("%w; the server tries again by itself in %s", err, s.pause(pending))
 		slog.Info("serverupdate: scheduled update waits for writes under way", "version", pending.Version, "error", err)
 		rule := s.rule(ctx, pending.RequestedBy)
 		s.release()
@@ -326,7 +326,7 @@ func (s *Service) failOrRetry(ctx context.Context, pending store.PendingServerUp
 		err = fmt.Errorf("%w; update again then", err)
 	case scheduled && errors.As(err, new(retryable)):
 		s.mu.Lock()
-		if s.retrying.Version != pending.Version || !s.retrying.RequestedAt.Equal(pending.RequestedAt) {
+		if !sameRequest(s.retrying, pending) {
 			s.retrying, s.retries = pending, 0
 		}
 		s.retries++

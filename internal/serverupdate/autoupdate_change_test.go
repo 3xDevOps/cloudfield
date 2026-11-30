@@ -193,6 +193,42 @@ func TestAvailableRulePausesAfterAStartingSessionUndidAnAttempt(t *testing.T) {
 	}
 }
 
+// The pause belongs to the request whose attempt was taken back: a member's
+// request for the same release is not held by the server's own pause.
+func TestPauseDoesNotHoldAMembersRequestForTheSameRelease(t *testing.T) {
+	e := autoEnv(t, selfupdate.ChannelNightly)
+	e.setAutoUpdate(t, store.AutoUpdateAvailable)
+	e.svc.checkAndSchedule(t.Context())
+	e.phase(t)
+	calls := 0
+	e.svc.cfg.Busy = func(context.Context) domain.ServerBusy {
+		calls++
+		if calls == 2 {
+			return domain.ServerBusy{Runs: 1, Starting: 1}
+		}
+		return domain.ServerBusy{}
+	}
+	e.svc.Tick(t.Context())
+	for range 3 {
+		e.phase(t)
+	}
+	if st := e.status(t); st.Waiting == nil || st.Waiting.RetryAt == "" {
+		t.Fatalf("waiting = %+v, want the server's own update paused", st.Waiting)
+	}
+	if _, _, err := e.svc.Update(t.Context(), "mem_a", protocol.ServerUpdateParams{Version: "v0.9.0-nightly.13", When: protocol.ServerUpdateIdle}); err != nil {
+		t.Fatal(err)
+	}
+	e.wantPending(t, "v0.9.0-nightly.13", "mem_a")
+	if st := e.status(t); st.Waiting != nil {
+		t.Fatalf("waiting = %+v, want nothing holding the member's update on an idle server", st.Waiting)
+	}
+	e.underSystemd = true
+	e.svc.Tick(t.Context())
+	if got := e.read(t, e.self); got != newServerBinary {
+		t.Fatalf("binary = %q, want the member's update applied at the next poll", got)
+	}
+}
+
 // The pause after an undone attempt is capped at retryPauseMax however
 // many attempts in a row a starting session has undone.
 func TestAvailableRulePauseStaysAtTheCapAfterManyUndoneAttempts(t *testing.T) {
@@ -208,9 +244,9 @@ func TestAvailableRulePauseStaysAtTheCapAfterManyUndoneAttempts(t *testing.T) {
 		}
 		return domain.ServerBusy{}
 	}
-	version := e.pending(t).Version
+	pending := *e.pending(t)
 	e.svc.mu.Lock()
-	e.svc.pauses, e.svc.pausedFor = 25, version
+	e.svc.pauses, e.svc.pausedFor = 25, pending
 	e.svc.mu.Unlock()
 	e.svc.Tick(t.Context())
 	e.svc.mu.Lock()
@@ -463,7 +499,7 @@ func TestAvailableRulePauseBelongsToItsRelease(t *testing.T) {
 		e.phase(t)
 		e.underSystemd = true
 		e.svc.mu.Lock()
-		e.svc.pauses, e.svc.pausedFor = 3, "v0.9.0-nightly.12"
+		e.svc.pauses, e.svc.pausedFor = 3, store.PendingServerUpdate{Version: "v0.9.0-nightly.12"}
 		e.svc.pausedUntil = e.now.Add(retryPauseMax)
 		e.svc.mu.Unlock()
 		return e

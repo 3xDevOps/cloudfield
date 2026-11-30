@@ -858,7 +858,7 @@ writes under way hold the room until they end; update again then` instead
 of naming bytes to free. A scheduled update refused that way stays
 scheduled, and its refusal ends `the server tries again by itself in
 5m0s`: the next try is 5 minutes later, doubling up to an hour with each
-attempt at that release taken back since the server started, as after a
+attempt at that pending update taken back since the server started, as after a
 session that was starting. Each such try shows the update as scheduled
 again, with the refusal as the reason, and logs it at `INFO`. When bytes
 must be freed, the number named is the least that makes room: with writes
@@ -1161,7 +1161,8 @@ time the new server takes to reconnect its sessions. During it:
   them, as it does for a wake or a reopen under way, and looks again once
   the release has downloaded. When one is starting then, the update is put
   back and tried again 5 minutes later, doubling up to an hour with each
-  attempt at that release put back since the server started.
+  attempt at that pending update put back since the server started. A
+  member's new request for the same release starts with no pause.
   From that look until the new server is up, nothing is admitted: a
   launch, wake or reopen that arrives is refused with `scheduler: the
   server is restarting for an update, so nothing starts until it is back;

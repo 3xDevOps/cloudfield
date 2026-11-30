@@ -181,8 +181,9 @@ type Service struct {
 	// those since this process started.
 	pausedUntil time.Time
 	pauses      int
-	// pausedFor is the release those belong to: the next one starts over.
-	pausedFor string
+	// pausedFor is the pending request those belong to: the next one
+	// starts over.
+	pausedFor store.PendingServerUpdate
 
 	// run is held by the one check that may write check; a channel
 	// server.update waits on it with its own context.
@@ -375,7 +376,7 @@ func (s *Service) Status(ctx context.Context, p protocol.ServerUpdateStatusParam
 			}
 		}
 		s.mu.Lock()
-		retry, mine := s.pausedUntil, s.pausedFor == state.Pending.Version
+		retry, mine := s.pausedUntil, sameRequest(s.pausedFor, *p)
 		s.mu.Unlock()
 		if mine && s.cfg.Now().Before(retry) {
 			if out.Waiting == nil {
