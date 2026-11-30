@@ -20,6 +20,10 @@ func TestSendWhoseSteerAnswersLateSubmitsTheTextOnce(t *testing.T) {
 	}
 	srv.SilentSteers()
 	err := c.Send(t.Context(), "steered")
+	// An answered request orders the reads below after everything Send wrote.
+	if _, _, readErr := c.LastMessage(t.Context(), c.Thread()); readErr != nil {
+		t.Fatal(readErr)
+	}
 	steers := texts(t, srv.Requests("turn/steer"))
 	starts := texts(t, srv.Requests("turn/start"))
 	got := 0
