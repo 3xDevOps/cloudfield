@@ -108,6 +108,12 @@ type Config struct {
 	// WaitConditions replaces the watch service as the reader of the
 	// conditions agents' waiting reports name, for tests.
 	WaitConditions scheduler.WaitConditions
+	// WakeSweep is how often the wake an idle Enhanced session is owed is
+	// retried, and WaitPoll how often a pull request an agent waits on is
+	// read, by a watch service that works four times as often, for tests.
+	// Zero keeps 30 seconds, and reads one to five minutes apart on a 15
+	// second tick.
+	WakeSweep, WaitPoll time.Duration
 	// StandardImage is the server-owned image used for all runs until member
 	// image selection is available. Empty uses DefaultStandardImage.
 	StandardImage string

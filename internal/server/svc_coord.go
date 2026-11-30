@@ -66,6 +66,7 @@ func init() {
 			Waker:             d.Runs,
 			ReminderAdmission: newCoordReminderAdmission(d),
 			HoldWake:          rooms.HoldWake,
+			WakeSweep:         d.Config.WakeSweep,
 		})
 		if err != nil {
 			return nil, err

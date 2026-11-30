@@ -81,7 +81,7 @@ func (s *Service) sweepEnhancedWakes() {
 	if s.cfg.Waker == nil || s.cfg.WakeAdmission == nil {
 		return
 	}
-	ticker := time.NewTicker(s.cfg.wakeSweep)
+	ticker := time.NewTicker(s.cfg.WakeSweep)
 	defer ticker.Stop()
 	for {
 		select {

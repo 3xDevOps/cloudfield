@@ -78,6 +78,9 @@ func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.
 	if checks.Pending > 0 {
 		wait = PRPollBusy
 	}
+	if s.waitPoll > 0 {
+		wait = s.waitPoll
+	}
 	r.next = now.Add(jitter(wait))
 	counts := checkCounts(r.observed.Checks)
 	switch w.Kind {

@@ -26,13 +26,17 @@ import (
 // inboxPrompt is in every prompt that tells an agent it has mail.
 const inboxPrompt = "unacknowledged inbox item"
 
-// wakeSweep is longer than the 30 seconds between the server's own retries
-// of a wake a session is owed.
-const wakeSweep = 40 * time.Second
+// wakeSweep is how often these servers retry a wake a session is owed, in
+// place of 30 seconds, and wakeQuiet five of those retries. waitPoll is how
+// often they read a pull request, in place of a minute.
+const (
+	wakeSweep = 2 * time.Second
+	wakeQuiet = 5 * wakeSweep
+	waitPoll  = 4 * time.Second
+)
 
-// wakeLimit covers a pull request read a minute away, the retry of a wake
-// 30 seconds away and the three minutes a wake may take.
-const wakeLimit = 6 * time.Minute
+// wakeLimit covers the three minutes a wake may take.
+const wakeLimit = 4 * time.Minute
 
 // stagedPR is a pull request source whose pull requests, named
 // "<owner>/<repo>#<n>", have one running check until pass, and are open
@@ -187,14 +191,14 @@ func (s *sleeper) prompts() int {
 }
 
 // woken waits for the wake to reach the model in the session's own
-// conversation, lets the server's next retry pass with the wake's mail still
-// unread, and then requires one prompt, an awake session and the one inbox
+// conversation, lets the server's next retries pass with the wake's mail
+// still unread, and then requires one prompt, an awake session and the one inbox
 // message saying what resolved.
 func (s *sleeper) woken(ctx context.Context, outcome string) {
 	s.t.Helper()
 	s.waitFor(ctx, s.t, "the agent's request carrying the wake", s.prompted)
 	run := domain.RunID(s.run.ID)
-	time.Sleep(wakeSweep)
+	time.Sleep(wakeQuiet)
 	// A retry that started the container again has finished before the count.
 	s.until(ctx, wakeLimit, "no wake in flight", func(r protocol.Run) bool { return !r.Waking })
 	// A session woken again and again never goes quiet.
@@ -204,9 +208,9 @@ func (s *sleeper) woken(ctx context.Context, outcome string) {
 	quiet, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
 	quiesce(quiet, s.t, s.srv.srv, run)
-	// The first wait began inside the wake's turn; a whole retry period
-	// passes with the session quiet before the count.
-	time.Sleep(wakeSweep)
+	// The first wait began inside the wake's turn; retries pass with the
+	// session quiet before the count.
+	time.Sleep(wakeQuiet)
 	s.until(ctx, wakeLimit, "no wake in flight", func(r protocol.Run) bool { return !r.Waking })
 	quiesce(quiet, s.t, s.srv.srv, run)
 	s.once(ctx)
@@ -235,7 +239,10 @@ func seen(r protocol.Run) string {
 	return string(raw)
 }
 
-func sleepy(cfg *Config) { cfg.PollInterval, cfg.RunSleepAfter = time.Second, 5*time.Second }
+func sleepy(cfg *Config) {
+	cfg.PollInterval, cfg.RunSleepAfter = time.Second, 5*time.Second
+	cfg.WakeSweep, cfg.WaitPoll = wakeSweep, waitPoll
+}
 
 // A Claude Code session reports waiting --until a pull request's checks,
 // another until another pull request merges, and both fall asleep. When the
@@ -289,7 +296,7 @@ func TestIntegrationRefusedWakeIsKept(t *testing.T) {
 	}
 	t.Logf("when the wake is first refused a person sees: %s", seen(refused))
 
-	time.Sleep(wakeSweep)
+	time.Sleep(wakeQuiet)
 	still := s.get(t)
 	if still.AsleepSince == nil || *still.AsleepSince != s.since || s.prompts() != 0 {
 		t.Fatalf("with no memory the session was prompted %d times, want it asleep and unprompted; a person sees: %s", s.prompts(), seen(still))
