@@ -73,7 +73,7 @@ func (d *Docker) Capacity(ctx context.Context) (HostCapacity, error) {
 		if filesystemErr != nil {
 			return HostCapacity{}, errors.New(dockerStorageError(root.name+" capacity", filesystemErr))
 		}
-		out.Filesystems = append(out.Filesystems, FilesystemCapacity{Name: root.name, TotalBytes: fs.TotalBytes, FreeBytes: fs.FreeBytes})
+		out.Filesystems = append(out.Filesystems, FilesystemCapacity{Name: root.name, TotalBytes: fs.TotalBytes, FreeBytes: fs.FreeBytes, Holds: ContainerStorage})
 	}
 	if goruntime.GOOS != "linux" {
 		return HostCapacity{}, errors.New("docker host memory capacity requires a verified local Linux host")
