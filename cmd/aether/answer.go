@@ -98,6 +98,9 @@ func needLines(it protocol.AttentionItem) []string {
 	}
 	lines := []string{head + ": " + printable(text)}
 	add := func(format string, a ...any) { lines = append(lines, "  "+fmt.Sprintf(format, a...)) }
+	if it.Since != "" {
+		add("since %s", printable(it.Since))
+	}
 	quoted := shellquote.Quote(id)
 	switch it.Kind {
 	case protocol.AttentionKindPermission, protocol.AttentionKindQuestion:

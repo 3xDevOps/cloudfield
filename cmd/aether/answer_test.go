@@ -114,8 +114,10 @@ func TestNeedLinesNameTheAnswer(t *testing.T) {
 	standard := protocol.AttentionItem{Kind: protocol.AttentionKindQuestion, RunID: "r2", Reason: "Question: answer in the terminal",
 		Request: &protocol.AttentionRequest{ID: "q-2", Kind: "question"}}
 	waiting := protocol.AttentionItem{Kind: protocol.AttentionKindNeedsInput, RunID: "r4", Reason: "which database?"}
+	stalled := protocol.AttentionItem{Kind: protocol.AttentionKindNeedsInput, RunID: "r5", Stalled: "owed-wake", Since: "2026-11-26T10:00:00Z",
+		Reason: "Stalled: mail from another session arrived at 09:50 and started no turn · reply to continue"}
 	var lines []string
-	for _, it := range []protocol.AttentionItem{permissionItem(), standard, waiting} {
+	for _, it := range []protocol.AttentionItem{permissionItem(), standard, waiting, stalled} {
 		lines = append(lines, needLines(it)...)
 	}
 	want := "r1 permission req-1: Run rm -rf build\n" +
@@ -124,7 +126,10 @@ func TestNeedLinesNameTheAnswer(t *testing.T) {
 		"r2 question q-2: Question: answer in the terminal\n" +
 		"  answer it in the session's terminal: aether attach r2\n" +
 		"r4 needs-input: which database?\n" +
-		"  aether message r4 \"<reply>\""
+		"  aether message r4 \"<reply>\"\n" +
+		"r5 needs-input: Stalled: mail from another session arrived at 09:50 and started no turn · reply to continue\n" +
+		"  since 2026-11-26T10:00:00Z\n" +
+		"  aether message r5 \"<reply>\""
 	if got := strings.Join(lines, "\n"); got != want {
 		t.Fatalf("need lines = %q\nwant %q", got, want)
 	}

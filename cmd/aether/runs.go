@@ -58,6 +58,10 @@ type runView struct {
 	Status      string `json:"status"`
 	State       string `json:"state"`
 	Reason      string `json:"reason,omitempty"`
+	// Stalled names the rule a stalled session is held by; NeedsYouSince
+	// is when the oldest request it waits on a person for opened.
+	Stalled       string  `json:"stalled,omitempty"`
+	NeedsYouSince *string `json:"needs_you_since,omitempty"`
 	// Wait is the evidence behind a reported wait; WaitText is its line.
 	Wait          *domain.RunWait `json:"wait,omitempty"`
 	WaitText      string          `json:"wait_text,omitempty"`
@@ -113,7 +117,7 @@ type runReport struct {
 func viewOf(r protocol.Run, workspace string, items []protocol.AttentionItem, reports map[string]runReport) runView {
 	v := runView{
 		ID: r.ID, WorkspaceID: r.WorkspaceID, Workspace: workspace, Status: displayStatus(r), State: r.Status,
-		Reason: r.Reason, Wait: r.Wait, WaitText: r.Wait.Text(time.Now()), Branch: r.Branch, PendingInputs: []pendingInput{},
+		Reason: r.Reason, Stalled: r.Stalled, NeedsYouSince: r.NeedsYouSince, Wait: r.Wait, WaitText: r.Wait.Text(time.Now()), Branch: r.Branch, PendingInputs: []pendingInput{},
 		PermissionPrompts: promptsLine(r),
 		AsleepSince:       r.AsleepSince, AsleepSaved: r.AsleepSaved, WakeError: r.WakeError, WakeErrorSince: r.WakeErrorSince,
 		Agent: r.Harness, Mode: modeName(r.Mode), Model: r.Model, Effort: r.Effort,
