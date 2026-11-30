@@ -35,8 +35,4 @@ func TestCPUUseIsWhatTheUnitWaited(t *testing.T) {
 	if err != nil || len(use) != 1 || a.Periods != 60 || a.Throttled != 12 || a.QuotaCores != 1.5 || a.PressureSomeUsec == nil || *a.PressureSomeUsec != 7000 {
 		t.Fatalf("CPU use = %+v, %v; want only run-a's counters", use, err)
 	}
-	stats, err := h.engine.stats(t.Context())
-	if err != nil || len(stats) == 0 || stats[0].CPUPeriods != 60 || stats[0].CPUThrottledPeriods != 12 {
-		t.Errorf("stats = %+v, %v; want run-a's periods", stats, err)
-	}
 }

@@ -131,13 +131,9 @@ func (e *engine) sample(ctx context.Context, key string) (*runtime.ContainerStat
 	if err != nil {
 		err = fmt.Errorf("vm runtime: host memory of VM %s: %w", key, err)
 	}
-	cpu, cpuErr := e.unitCPU(key)
-	if cpuErr != nil && !errors.Is(cpuErr, fs.ErrNotExist) {
-		err = errors.Join(err, fmt.Errorf("vm runtime: host CPU of VM %s: %w", key, cpuErr))
-	}
 	return &runtime.ContainerStat{
 		ID: idPrefix + key, CreationKey: cmp.Or(rec.CreationKey, key), Read: time.Now(),
-		CPUUsageNanos: g.CPUUsageNanos, CPULimitCores: cores, CPUPeriods: cpu.Periods, CPUThrottledPeriods: cpu.Throttled,
+		CPUUsageNanos: g.CPUUsageNanos, CPULimitCores: cores,
 		MemoryBytes: g.MemoryBytes, HostMemoryBytes: held, MemoryLimitBytes: g.MemoryLimitBytes, Pids: g.Pids, PidsLimit: g.PidsLimit,
 		NetRxBytes: counters["net0"].RxBytes, NetTxBytes: counters["net0"].TxBytes,
 		DiskReadBytes:  counters["root"].ReadBytes + counters["data"].ReadBytes,

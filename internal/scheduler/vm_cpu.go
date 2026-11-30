@@ -91,18 +91,19 @@ func (s *Scheduler) readVMCPU(ctx context.Context, source cpuUseRuntime, clock f
 	}
 }
 
-// Held is what held run's VM back for CPU over about the last minute; an
-// asleep VM's last minute awake is no longer news.
+// Held is what held run's VM back for CPU over about the last minute. It
+// says nothing of a VM that is asleep or paused, or that the watch has
+// stopped reading.
 func (s *Scheduler) Held(run domain.RunID) domain.RunHeld {
 	s.mu.Lock()
 	var id runtime.ID
-	if e := s.runs[run]; e != nil && e.asleepSince.IsZero() {
+	if e := s.runs[run]; e != nil && e.asleepSince.IsZero() && !e.paused {
 		id = e.containerID
 	}
 	s.mu.Unlock()
 	s.vmCPU.mu.Lock()
 	ring := s.vmCPU.rings[id]
-	if len(ring) < 2 {
+	if len(ring) < 2 || time.Since(ring[len(ring)-1].at) > 3*vmCPUCheck {
 		s.vmCPU.mu.Unlock()
 		return domain.RunHeld{}
 	}
@@ -125,7 +126,7 @@ func heldOver(first, last cpuReading) domain.RunHeld {
 		ThrottledPeriods: counterDelta(first.use.Throttled, last.use.Throttled),
 		LimitCPUs:        last.use.QuotaCores,
 	}
-	limited := held.Periods > 0 && held.ThrottledPeriods >= heldMinThrottled && float64(held.ThrottledPeriods) >= heldShare*float64(held.Periods)
+	limited := held.LimitCPUs > 0 && first.use.QuotaCores == held.LimitCPUs && held.Periods > 0 && held.ThrottledPeriods >= heldMinThrottled && float64(held.ThrottledPeriods) >= heldShare*float64(held.Periods)
 	if limited {
 		cpus := "CPUs"
 		if held.LimitCPUs == 1 {

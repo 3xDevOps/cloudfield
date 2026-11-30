@@ -86,6 +86,11 @@ func TestHeldForgetsAVMNoLongerRead(t *testing.T) {
 		t.Fatalf("an asleep VM: lines = %q", lines)
 	}
 	s.runs["run"].asleepSince = time.Time{}
+	s.runs["run"].paused = true
+	if lines := s.Held("run").Lines; len(lines) != 0 {
+		t.Fatalf("a paused VM: lines = %q", lines)
+	}
+	s.runs["run"].paused = false
 	rt.use = nil
 	s.readVMCPU(t.Context(), rt, func() time.Time { return start.Add(2 * time.Minute) })
 	if held := s.Held("run"); len(held.Lines) != 0 || len(s.vmCPU.rings) != 0 {
