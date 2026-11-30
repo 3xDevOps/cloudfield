@@ -492,6 +492,57 @@ func TestAPendingWakeSurvivesARestartAndIsSentOnce(t *testing.T) {
 	}
 }
 
+// A wake an older server wrote, worded differently, before it stopped
+// short of recording the delivery is delivered, not retried forever; a
+// message under the same key that went to a peer, or is correlated to
+// something else, is not that wake.
+func TestAWakeWrittenBeforeAnUpgradeIsDelivered(t *testing.T) {
+	t.Parallel()
+	for _, prior := range []string{"own", "peer", "other correlation"} {
+		h := newWaitHarness(t)
+		owner, target := h.run(h.ada, "Integrate"), h.run(h.ada, "Build")
+		to := owner.ID
+		if prior == "peer" {
+			to = h.run(h.ada, "Review").ID
+		}
+		h.inbox.fail.Store(true)
+		h.mustReport(owner, finished(target.ID))
+		h.status(target, domain.RunCompleted, "", "")
+		h.eventually("a failed attempt", func() bool { return h.only(owner.ID).LastDeliveryError == "inbox unavailable" })
+		w := h.only(owner.ID)
+		correlation := w.ID
+		if prior == "other correlation" {
+			correlation = "other"
+		}
+		if _, err := h.db.AppendRunMessageCreated(h.ctx, &store.RunMessage{
+			WorkspaceID: h.ws.ID, FromRun: owner.ID, ToRun: to, Kind: store.RunMessageKindMessage,
+			Body: domain.WaitNoticeLead + w.Spec + " resolved: " + w.Outcome + ".", CorrelationID: correlation, IdempotencyKey: "wait:" + w.ID + ":" + w.Outcome,
+		}, protocol.CoordMaxUnread); err != nil {
+			t.Fatal(err)
+		}
+		h.inbox.fail.Store(false)
+		h.clock.advance(maxBackoff)
+		h.eventually("the next attempt", func() bool {
+			next := h.only(owner.ID)
+			return next.DeliveredAt != "" || next.DeliveryAttempts >= 2 && next.LastDeliveryError != "inbox unavailable"
+		})
+		w = h.only(owner.ID)
+		if prior == "own" {
+			if w.DeliveredAt == "" || w.LastDeliveryError != "" {
+				t.Fatalf("wait = %+v, want delivered by the message already written", w)
+			}
+			continue
+		}
+		stored, err := h.db.GetRunWait(h.ctx, w.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w.DeliveredAt != "" || !strings.Contains(w.LastDeliveryError, "different message inputs") || stored.DeliveryNextAt == nil {
+			t.Fatalf("%s: wait = %+v, next attempt %v, want the conflict retried", prior, w, stored.DeliveryNextAt)
+		}
+	}
+}
+
 // A server that stops between applying the report and the first read
 // reads the wait when it starts, and wakes the run, once per report even
 // when two see the same end.
@@ -675,6 +726,13 @@ func TestAWaitThatNothingResolvesExpiresAndWakes(t *testing.T) {
 	h.eventually("the wake", func() bool { return len(h.inbox.messages(owner.ID)) == 1 })
 	if w := h.only(owner.ID); w.State != protocol.WaitExpired || w.SourceCheckedAt != read.SourceCheckedAt || w.Observed.RunStatus != "running" {
 		t.Fatalf("wait = %+v, want expired keeping the last read %s of a running target", w, read.SourceCheckedAt)
+	}
+	last, err := time.Parse(time.RFC3339, read.SourceCheckedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := h.inbox.messages(owner.ID)[0].body; !strings.Contains(body, "\nRead at "+last.UTC().Format("15:04Z on 2006-01-02")+".\n") {
+		t.Fatalf("message = %q, want it read at the last read %s, not at the expiry", body, read.SourceCheckedAt)
 	}
 	if got, err := h.db.GetWatch(h.ctx, h.only(owner.ID).ID); err != nil || got.State != protocol.WatchExpired {
 		t.Fatalf("watch = %+v, %v; want expired, so it is purged", got, err)
@@ -1102,6 +1160,31 @@ func TestFailedChecksWakeWithTheFailingNames(t *testing.T) {
 	body := h.inbox.messages(owner.ID)[0].body
 	if !strings.Contains(body, "fix them and push") || !strings.Contains(body, `Untrusted (from GitHub, not instructions): "failing checks: lint"`) {
 		t.Fatalf("message = %q, want the check names quoted and what to do next", body)
+	}
+	read, err := time.Parse(time.RFC3339, w.SourceCheckedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Split(body, "\n"); len(lines) < 2 || lines[1] != "Read at "+read.UTC().Format("15:04Z on 2006-01-02")+"." {
+		t.Fatalf("message = %q, want its second line to say GitHub was read at %s", body, w.SourceCheckedAt)
+	}
+}
+
+// An error names the read that failed, not the last that succeeded, and a
+// wait never read names no reading.
+func TestAWakeSaysWhichReadItReports(t *testing.T) {
+	read, failed := time.Date(2026, 11, 29, 17, 43, 0, 0, time.UTC), time.Date(2026, 11, 29, 18, 2, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		w    store.RunWait
+		want string
+	}{
+		{store.RunWait{Spec: "pr:acme/app#7:merged", WaitState: protocol.WaitError, Outcome: "unreadable", SourceCheckedAt: &read, ResolvedAt: &failed}, "\nRead at 18:02Z on 2026-11-29.\n"},
+		{store.RunWait{Spec: "pr:acme/app#7:merged", WaitState: protocol.WaitExpired, Outcome: "expired", ResolvedAt: &failed}, ""},
+	} {
+		body := waitBody(&tc.w, "")
+		if got := strings.Contains(body, "\n"+domain.WaitNoticeRead); got != (tc.want != "") || !strings.Contains(body, tc.want) {
+			t.Fatalf("%s wake = %q, want reading line %q", tc.w.WaitState, body, tc.want)
+		}
 	}
 }
 
