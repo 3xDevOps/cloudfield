@@ -613,6 +613,11 @@ type RunLaunchResult struct {
 	// same request with the same idempotency_key returns it again while it
 	// waits, and its session once it started.
 	Waiting *LaunchWaiting `json:"waiting,omitempty"`
+	// Limits are the launch's own limits as the session was given them.
+	// LimitsAsked is set when that is less than the launch asked for: only
+	// a super admin's launch may exceed the server's session limits.
+	Limits      *RunLimits `json:"limits,omitempty"`
+	LimitsAsked *RunLimits `json:"limits_asked,omitempty"`
 }
 
 const (

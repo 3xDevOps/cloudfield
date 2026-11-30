@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -12,6 +13,21 @@ import (
 
 func init() {
 	registerMethod(protocol.MethodServerRunLimits, (*Server).serverRunLimits)
+}
+
+// withinServerLimits lowers each field of a launch's own limits that is
+// above what a session with none gets. An unset field stays unset.
+func (s *Server) withinServerLimits(ctx context.Context, asked protocol.RunLimits) (protocol.RunLimits, error) {
+	saved, err := s.cfg.Store.ServerRunLimits(ctx)
+	if err != nil {
+		return protocol.RunLimits{}, fmt.Errorf("%s: read the server's session limits: %w", protocol.MethodRunLaunch, err)
+	}
+	auto := s.cfg.RunLimits
+	return protocol.RunLimits{
+		CPUs:        min(asked.CPUs, cmp.Or(saved.CPUs, auto.CPUs)),
+		MemoryBytes: min(asked.MemoryBytes, cmp.Or(saved.MemoryBytes, auto.MemoryBytes)),
+		Pids:        min(asked.Pids, cmp.Or(saved.Pids, auto.Pids)),
+	}, nil
 }
 
 func (s *Server) serverRunLimits(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {

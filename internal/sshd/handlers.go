@@ -250,9 +250,21 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	if permission == domain.PermissionDefault {
 		p.Permission = ""
 	}
+	var limitsAsked *protocol.RunLimits
 	if p.Limits != nil {
 		if err := scheduler.ValidateRunBudgets(p.Limits.CPUs, p.Limits.MemoryBytes, p.Limits.Pids); err != nil {
 			return nil, invalidParams(err.Error())
+		}
+		// A waiting launch keeps the limits its first try was given: the
+		// server's limits may have been lowered since.
+		if attemptOf(ctx) == nil && !s.superAdmin(ctx, member) {
+			given, err := s.withinServerLimits(ctx, *p.Limits)
+			if err != nil {
+				return nil, rpcError(err)
+			}
+			if given != *p.Limits {
+				limitsAsked, p.Limits = p.Limits, &given
+			}
 		}
 	}
 	// The idempotency fingerprint covers the link as the client sent it, so
@@ -374,7 +386,7 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 		return nil, perr
 	}
 	if waiting != nil {
-		return protocol.RunLaunchResult{Waiting: wireWaiting(waiting)}, nil
+		return protocol.RunLaunchResult{Waiting: wireWaiting(waiting), Limits: p.Limits, LimitsAsked: limitsAsked}, nil
 	}
 	// A run whose child-run choice was not recorded must not go on under the
 	// member setting it overrode, and must not survive to be launched again
@@ -385,7 +397,7 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 		}
 		return nil, &protocol.Error{Code: childrenErr.Code, Message: fmt.Sprintf("%s; session %s was stopped, so launch again", childrenErr.Message, run.ID)}
 	}
-	return protocol.RunLaunchResult{Run: s.runSnapshot(run), Replayed: replayed, SkippedFallbackAccounts: skipped}, nil
+	return protocol.RunLaunchResult{Run: s.runSnapshot(run), Replayed: replayed, SkippedFallbackAccounts: skipped, Limits: p.Limits, LimitsAsked: limitsAsked}, nil
 }
 
 // launchRun admits and starts p as member. attempt is the waiting launch it
