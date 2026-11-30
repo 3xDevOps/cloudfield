@@ -850,8 +850,12 @@ v0.8.7-beta.13 migrates the database, and its copy for a rollback (/var/lib/aeth
 The disk cleanup that runs when space is low stops at that same line, so it
 never makes the room for the copy: on a host at that line, free the
 database's size yourself.
-The server's own update records the refusal as the reason it failed, and
-tries the release again only when you ask it to.
+The check leaves out what the server's writes under way have yet to take, so
+a write that ends minutes later can refuse the copy. An update waiting for an
+idle moment is tried again at the next 2 polls that find the server idle
+(`--poll-interval`, 30 seconds by default); refused a third time, it records
+the refusal as the reason it failed, and the server tries the release again
+only when you ask it to.
 
 `sudo cloudfield-server update` prints each step as it runs, with how long it
 took. The database copy appears only when the release changes the schema, and
@@ -1202,7 +1206,7 @@ A member's scheduled update still applies.
 A server never schedules again a build a super admin turned down. Each of
 these records that build as declined in the database: `--cancel`, an update
 with `--allow-downgrade`, an update that failed (after 3 tries for a network
-error), and a server-scheduled update whose new binary failed its start and
+error or a database copy with no room), and a server-scheduled update whose new binary failed its start and
 rolled back. The server then schedules only a build above the declined one,
 so a rollback holds until a newer build ships. A super admin's own
 `cloudfield server update` ignores the mark, and so does `--version`. Recording

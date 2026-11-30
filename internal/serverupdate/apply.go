@@ -123,7 +123,8 @@ func (s *Service) busyNow(ctx context.Context) domain.ServerBusy {
 // which re-executes the server and never returns on success. The update is
 // pending until the swap is recorded, so a process that dies mid-download
 // retries it at the next idle moment; a scheduled update whose preflight
-// or download fails on the network is retried up to maxRetries polls, and
+// or download fails on the network, or whose database copy has no room, is
+// retried up to maxRetries polls, and
 // one that finds the server busy again after the download is undone and
 // waits for the next idle moment. Any other failure leaves the running
 // binaries untouched, clears the pending row, and is reported as `last` on
@@ -289,7 +290,8 @@ var errBecameBusy = errors.New("a session started while the release downloaded; 
 // session was starting once the release had downloaded.
 var errStarting = errors.New("a session was starting when the release had downloaded; the update is tried again")
 
-// retryable marks a failure of the network or the release host, which a
+// retryable marks a failure of the network or the release host, or a
+// database copy with no room while other writes hold some, which a
 // scheduled update retries at a later idle poll.
 type retryable struct{ error }
 
@@ -387,7 +389,7 @@ func swap(ctx context.Context, p Plan, tag string, m selfupdate.Manifest) (_ *sw
 		if p.Ledger != nil {
 			if unbook, err = bookSnapshot(p, tag, snap); err != nil {
 				unbook = func() {}
-				return nil, err
+				return nil, retryable{err}
 			}
 		}
 		rec.Database, rec.Snapshot, rec.SchemaBefore = p.Database, snap, schema

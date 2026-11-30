@@ -96,3 +96,42 @@ func TestAnUpdateThatKeepsTheSchemaBooksNothing(t *testing.T) {
 		t.Fatalf("an update that copies nothing, on a full filesystem: %v", err)
 	}
 }
+
+// The room the copy is checked against leaves out what writes under way
+// have yet to take, so a write that ends minutes later can refuse it. A
+// scheduled update refused that way stays pending for the next idle poll.
+func TestAScheduledUpdateRefusedForItsDatabaseCopyIsTriedAgain(t *testing.T) {
+	const total, memory = uint64(629e9), uint64(29 << 30)
+	line := disk.LinesFor(total, 0, memory).Reclaim
+	e := newEnv(t, false)
+	e.rel.SetStoreSchema(store.SchemaVersion() + 1)
+	ledger := disk.NewLedger(func() (disk.Usage, error) {
+		return disk.Usage{TotalBytes: total, FreeBytes: line + 8<<30}, nil
+	}, 0, memory)
+	e.svc.cfg.Ledger = ledger
+	if _, _, err := e.svc.Update(t.Context(), "mem_a",
+		protocol.ServerUpdateParams{Version: releaseTagUnderTest, When: protocol.ServerUpdateIdle}); err != nil {
+		t.Fatalf("schedule: %v", err)
+	}
+	written, err := ledger.Book(disk.Optional, 8<<30, "a cache publication")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	e.svc.Tick(t.Context())
+	e.untouched(t)
+	state, err := e.db.GetServerUpdate(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Pending == nil || state.Last != nil {
+		t.Fatalf("state = %+v, want the update still pending while another write holds the room", state)
+	}
+
+	written()
+	e.underSystemd = true
+	e.svc.Tick(t.Context())
+	if got := e.read(t, e.self); got != newServerBinary {
+		t.Fatalf("aether-server = %q, want the new binary once the write has ended", got)
+	}
+}
