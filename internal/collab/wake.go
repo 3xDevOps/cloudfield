@@ -133,13 +133,27 @@ func (s *Service) deliverWake(ctx context.Context, msg *store.RoomMessage, appro
 		if err != nil || current.State != store.RoomMessageQueued || wake == nil {
 			return err
 		}
-		typed, err := wake(wakeCtx, msg.RunID)
-		if err != nil {
-			return fmt.Errorf("%w: %w", ErrWakeNotTyped, err)
+		s.mu.Lock()
+		typed, tried := s.wakeTyped[msg.ID]
+		s.mu.Unlock()
+		if !tried {
+			if typed, err = wake(wakeCtx, msg.RunID); err != nil {
+				return fmt.Errorf("%w: %w", ErrWakeNotTyped, err)
+			}
 		}
 		// The line is in the terminal: a request cancelled since must not
 		// leave its notice queued, to be typed again.
 		claimed, err := s.cfg.Store.ClaimRoomMessage(context.WithoutCancel(ctx), msg.ID, s.now(), approver != "", string(approver))
+		s.mu.Lock()
+		if err != nil {
+			if s.wakeTyped == nil {
+				s.wakeTyped = map[string]bool{}
+			}
+			s.wakeTyped[msg.ID] = typed
+		} else {
+			delete(s.wakeTyped, msg.ID)
+		}
+		s.mu.Unlock()
 		if err != nil || !claimed {
 			return err
 		}
