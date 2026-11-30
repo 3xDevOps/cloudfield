@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -190,6 +191,68 @@ func TestLateSteerAnswerDoesNotAcceptTheNextTurn(t *testing.T) {
 		t.Fatalf("queued prompt reported %v, want the agent's refusal", err)
 	}
 	rec.waitIdle(t)
+}
+
+// The session that adopts a detached one's agent takes the prompts the
+// detached one had queued: with no turn running the first starts one, and
+// the rest follow in order. The detached session reports none of them.
+func TestRequeuedPromptsStartATurnAndFollowInOrder(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	var took []string
+	recorder := func(name string) func(*mockAgent, promptCall) (any, *acp.RequestError) {
+		return func(_ *mockAgent, call promptCall) (any, *acp.RequestError) {
+			mu.Lock()
+			took = append(took, name+": "+string(call.params.Prompt))
+			mu.Unlock()
+			if strings.Contains(string(call.params.Prompt), "first") {
+				<-call.ctx.Done()
+				return nil, acp.NewRequestCancelled(nil)
+			}
+			return map[string]any{"stopReason": "end_turn"}, nil
+		}
+	}
+	detachedAgent, adoptingAgent := newMockAgent(t, loadFixture(t, "claude")), newMockAgent(t, loadFixture(t, "claude"))
+	detachedAgent.onPrompt, adoptingAgent.onPrompt = recorder("detached"), recorder("adopting")
+	detached, _ := startMock(t, detachedAgent, Config{})
+	adopting, rec := startMock(t, adoptingAgent, Config{})
+	if _, err := detached.Prompt(context.Background(), textPrompt("first"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	second, third := make(deliveries, 2), make(deliveries, 2)
+	for _, p := range []struct {
+		text string
+		d    deliveries
+	}{{"second", second}, {"third", third}} {
+		if r, err := detached.Prompt(context.Background(), textPrompt(p.text), false, p.d.report); err != nil || r.Outcome != OutcomeQueued {
+			t.Fatalf("%s: %+v %v", p.text, r, err)
+		}
+	}
+	queued := detached.Detach()
+	if len(queued) != 2 || queued[0].Text() != "second" || queued[1].Text() != "third" {
+		t.Fatalf("Detach returned %d prompts, want second and third in order", len(queued))
+	}
+	_ = detachedAgent.stdout.Close()
+	<-detached.Done()
+	if !adopting.Requeue(queued) {
+		t.Fatal("a live session refused the requeued prompts")
+	}
+	if err := second.next(t); err != nil {
+		t.Fatalf("second: %v", err)
+	}
+	if err := third.next(t); err != nil {
+		t.Fatalf("third: %v", err)
+	}
+	rec.waitIdle(t)
+	second.none(t)
+	third.none(t)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(took) != 3 || !strings.HasPrefix(took[0], "detached: ") || !strings.Contains(took[0], "first") ||
+		!strings.HasPrefix(took[1], "adopting: ") || !strings.Contains(took[1], "second") ||
+		!strings.HasPrefix(took[2], "adopting: ") || !strings.Contains(took[2], "third") {
+		t.Fatalf("the agents took %q; want first on the detached one, then second and third on the adopting one", took)
+	}
 }
 
 func TestQueuedPromptReportsTheConnectionClosing(t *testing.T) {
