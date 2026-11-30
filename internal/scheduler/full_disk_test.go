@@ -890,8 +890,6 @@ func (h *fullDiskHost) log(when string) {
 		when, h.free(), h.launched, h.refused, passes, asked, h.holds, below, lowest.free)
 }
 
-const skipUntilFullness = "not true yet: waits for release by fullness and the 24 hour close of finished subsessions, pull request #1278 (branch feat/release-by-fullness)"
-
 func few(what []string) string {
 	return fmt.Sprintf("%d, the first:\n%s", len(what), strings.Join(what[:min(len(what), 3)], "\n"))
 }
@@ -914,14 +912,12 @@ func TestAFullDiskRecoversWithNobodyActing(t *testing.T) {
 	below, lowest := h.disk.writesBelow()
 
 	t.Run("free space never goes below the reserve", func(t *testing.T) {
-		t.Skip(skipUntilFullness)
 		if below > 0 {
 			t.Fatalf("free space never goes below the reserve of %d bytes: %d writes did; the lowest, %s on day %.2f, left %d free bytes", h.reserve, below, lowest.path, lowest.day, lowest.free)
 		}
 	})
 
 	t.Run("the disk guard pauses no working session for space the server could have released", func(t *testing.T) {
-		t.Skip(skipUntilFullness)
 		if len(h.pausedForReleasable) > 0 {
 			t.Fatalf("the disk guard pauses no working session for space the server could have released: of %d holds, %s", h.holds, few(h.pausedForReleasable))
 		}
@@ -947,25 +943,13 @@ func TestAFullDiskRecoversWithNobodyActing(t *testing.T) {
 	})
 
 	t.Run("no release step above the floor captures or publishes", func(t *testing.T) {
-		t.Skip(skipUntilFullness)
 		if len(published) > 0 {
 			t.Fatalf("a release above the floor's headroom publishes nothing, so it needs no disk: until %d days after the last launch the reclaim ladder captured evidence that was not stored yet or published a branch: %s",
 				simQuietDays, few(published))
 		}
 	})
 
-	// The incident as origin/main replays it. The change that makes a skipped
-	// rule true removes this with the skip.
-	t.Run("the host does no worse than before release by fullness", func(t *testing.T) {
-		const refused, writes, free = 17, 12, 16435380224
-		if h.refused > refused || below > writes || below > 0 && lowest.free < free {
-			t.Fatalf("until release by fullness the host does no worse than %d launches refused for disk and %d writes below the reserve of %d bytes, down to %d free: %d launches were refused and %d writes went below, the lowest, %s on day %.2f, to %d free bytes",
-				refused, writes, h.reserve, uint64(free), h.refused, below, lowest.path, lowest.day, lowest.free)
-		}
-	})
-
 	t.Run("the host returns under its tight mark once the load stops", func(t *testing.T) {
-		t.Skip(skipUntilFullness)
 		if mark := rested.TotalBytes / 100 * reclaimStartUsed; rested.UsedBytes >= mark {
 			t.Fatalf("after the load stops the host returns under its tight mark of %d%% used by itself: %d days after the last launch %d of %d bytes are used, %d over the mark, with %d bytes left in closed sessions' sandboxes, %d of saved memory and %d in finished subsessions' sandboxes",
 				reclaimStartUsed, simQuietDays, rested.UsedBytes, rested.TotalBytes, rested.UsedBytes-mark, closed, memory, finished)
