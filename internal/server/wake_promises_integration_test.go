@@ -197,7 +197,13 @@ func (s *sleeper) woken(ctx context.Context, outcome string) {
 	time.Sleep(wakeSweep)
 	// A retry that started the container again has finished before the count.
 	s.until(ctx, wakeLimit, "no wake in flight", func(r protocol.Run) bool { return !r.Waking })
-	quiesce(ctx, s.t, s.srv.srv, run)
+	// A session woken again and again never goes quiet.
+	if n := s.prompts(); n != 1 {
+		s.t.Fatalf("%s was prompted for its inbox %d times by one wake, want once\nsession items:\n%s", s.marker, n, s.items(s.t, 30))
+	}
+	quiet, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	quiesce(quiet, s.t, s.srv.srv, run)
 	s.once(ctx)
 	r := s.get(s.t)
 	if r.WakeError != "" {
