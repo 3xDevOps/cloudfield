@@ -4,6 +4,7 @@ package localops
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,19 +45,23 @@ func main() {
 	if err != nil {
 		t.Fatalf("locate Go for shortcut fixture: %v", err)
 	}
+	buildStart := time.Now()
 	buildCtx, cancelBuild := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancelBuild()
 	build := exec.CommandContext(buildCtx, goExe, "build", "-o", fixture, fixtureSource)
 	build.Dir = root
 	build.Env = append(os.Environ(), "GO111MODULE=off", "GOWORK=off")
 	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build shortcut fixture: %v\n%s", err, output)
+		t.Fatalf("build shortcut fixture after %s: %v\n%s", time.Since(buildStart), err, output)
 	}
+	t.Logf("built shortcut fixture in %s", time.Since(buildStart))
 
 	shortcut := filepath.Join(linkDir, "Aether & 日本.lnk")
+	writeStart := time.Now()
 	if err := writeShellLink(shortcut, fixture, workingDir); err != nil {
-		t.Fatalf("writeShellLink: %v", err)
+		t.Fatalf("writeShellLink after %s: %v", time.Since(writeStart), err)
 	}
+	t.Logf("wrote shortcut in %s", time.Since(writeStart))
 
 	powershell, err := exec.LookPath("powershell.exe")
 	if err != nil {
@@ -68,13 +73,22 @@ func main() {
 		t.Fatal(err)
 	}
 
+	launchStart := time.Now()
 	launchCtx, cancelLaunch := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancelLaunch()
 	launch := exec.CommandContext(launchCtx, powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-File", script, shortcut)
 	launch.Dir = launcherDir
 	launch.WaitDelay = 2 * time.Second
 	if output, err := launch.CombinedOutput(); err != nil {
-		t.Fatalf("launch shortcut through Start-Process: %v\n%s", err, output)
+		elapsed := time.Since(launchStart)
+		if ctxErr := launchCtx.Err(); ctxErr != nil {
+			err = fmt.Errorf("%w (%v)", err, ctxErr)
+		}
+		marker := "present"
+		if _, statErr := os.Stat(filepath.Join(workingDir, markerName)); statErr != nil {
+			marker = statErr.Error()
+		}
+		t.Fatalf("launch shortcut through Start-Process after %s: %v; fixture marker: %s\n%s", elapsed, err, marker, output)
 	}
 
 	contents, err := os.ReadFile(filepath.Join(workingDir, markerName))
