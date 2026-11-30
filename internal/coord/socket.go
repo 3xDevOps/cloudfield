@@ -526,7 +526,7 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 	}
 	switch req.Method {
 	case protocol.MethodCoordStatus:
-		result, rpcErr = s.Status(ctx, run)
+		result, rpcErr = s.ownStatus(ctx, run)
 	case protocol.MethodCoordHookStatus:
 		if !hookWaitRequest(req) {
 			result, rpcErr = s.commandHookStatus(ctx, run)

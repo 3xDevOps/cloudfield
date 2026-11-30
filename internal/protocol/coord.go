@@ -229,8 +229,8 @@ type CoordStatusResult struct {
 	UnreadMessageIDs []string       `json:"unread_message_ids,omitempty"`
 	WakeAdmitted     bool           `json:"wake_admitted,omitempty"`
 	Overlaps         []CoordOverlap `json:"overlaps,omitempty"`
-	// Held is run.held's lines for the caller's own VM.
-	Held []string `json:"held,omitempty"`
+	// VMHeldBack is run.held's lines for the caller's own VM.
+	VMHeldBack []string `json:"vm_held_back,omitempty"`
 }
 
 // CoordOverlap is one run whose edits overlap the caller's. Only

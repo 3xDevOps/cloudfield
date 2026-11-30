@@ -55,6 +55,16 @@ var coordinationCapabilities = []string{
 
 // Status answers coord.status for run: who it is, exactly the peers it
 // may message, and how many messages are waiting.
+// ownStatus is Status with what held the run's own VM back, for the
+// agent's status command. Hooks read Status and are not told.
+func (s *Service) ownStatus(ctx context.Context, run domain.RunID) (protocol.CoordStatusResult, *protocol.Error) {
+	status, rpcErr := s.Status(ctx, run)
+	if rpcErr == nil && s.cfg.Held != nil {
+		status.VMHeldBack = s.cfg.Held.Held(run).Lines
+	}
+	return status, rpcErr
+}
+
 func (s *Service) Status(ctx context.Context, run domain.RunID) (protocol.CoordStatusResult, *protocol.Error) {
 	const method = protocol.MethodCoordStatus
 	if !s.enterRun(run) {
@@ -80,17 +90,13 @@ func (s *Service) Status(ctx context.Context, run domain.RunID) (protocol.CoordS
 	if capabilities, rpcErr = s.memoryCapabilities(ctx, self, capabilities); rpcErr != nil {
 		return protocol.CoordStatusResult{}, rpcErr
 	}
-	var held []string
-	if s.cfg.Held != nil {
-		held = s.cfg.Held.Held(run).Lines
-	}
 	if s.cfg.Disabled {
 		task, taskBytes, taskTruncated := boundStatusText(self.Task)
 		return protocol.CoordStatusResult{
 			WireVersion: protocol.CoordWireVersion, RunID: string(self.ID),
 			WorkspaceID: string(self.WorkspaceID), MemberID: string(self.MemberID),
 			Task: task, TaskBytes: taskBytes, TaskTruncated: taskTruncated,
-			Peers: []protocol.CoordPeer{}, Capabilities: capabilities, Held: held,
+			Peers: []protocol.CoordPeer{}, Capabilities: capabilities,
 		}, nil
 	}
 
@@ -130,7 +136,7 @@ func (s *Service) Status(ctx context.Context, run domain.RunID) (protocol.CoordS
 		Task: task, TaskBytes: taskBytes, TaskTruncated: taskTruncated,
 		ParentRunID: parent, Peers: peers, PeerTotal: total,
 		PeersTruncated: total > len(peers), Unread: unread,
-		Capabilities: capabilities, Protected: self.Protected, Held: held,
+		Capabilities: capabilities, Protected: self.Protected,
 	}, nil
 }
 

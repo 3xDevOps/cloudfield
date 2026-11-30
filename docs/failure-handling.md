@@ -956,7 +956,7 @@ The guard freezes a VM for the length of its save too; that freeze has no
 line of its own. The server keeps these facts in memory only: after a
 restart it tells of a VM it finds frozen, and of no earlier freeze or save.
 
-The session's own agent reads the same lines as `held` in `aether-internal
+The session's own agent reads the same lines as `vm_held_back` in `aether-internal
 status` and `aether_status` ([coordination.md](coordination.md)), so it can
 tell a timeout the machine caused from one its work caused.
 

@@ -198,7 +198,7 @@ last_sent: your newest message to it, sent, held, delivered, acked or retired. U
 a peer's run_id with send --to or ask --to. A viewer-owned session has no peers;
 it can only reply to questions it was asked. status lists the most relevant
 peers; any other live session's run_id works with send --to and ask --to too.
-held, if present, says this session's VM was held back for CPU, frozen or saved.
+vm_held_back, if present, says this session's VM was held back for CPU, frozen or saved.
 `,
 	"skill": `usage: aether-internal skill [terminal|browser|git|subsessions]
        aether-internal skill --hooks
