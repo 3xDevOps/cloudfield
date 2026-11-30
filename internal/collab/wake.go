@@ -130,13 +130,18 @@ func (s *Service) deliverWake(ctx context.Context, msg *store.RoomMessage, appro
 	)
 	err := admit(func() error {
 		current, err := s.cfg.Store.GetRoomMessage(ctx, msg.ID)
+		if err == nil && current.State != store.RoomMessageQueued {
+			s.mu.Lock()
+			delete(s.wakeTyped, msg.ID)
+			s.mu.Unlock()
+		}
 		if err != nil || current.State != store.RoomMessageQueued || wake == nil {
 			return err
 		}
 		s.mu.Lock()
-		typed, tried := s.wakeTyped[msg.ID]
+		_, typed := s.wakeTyped[msg.ID]
 		s.mu.Unlock()
-		if !tried {
+		if !typed {
 			if typed, err = wake(wakeCtx, msg.RunID); err != nil {
 				return fmt.Errorf("%w: %w", ErrWakeNotTyped, err)
 			}
@@ -145,11 +150,11 @@ func (s *Service) deliverWake(ctx context.Context, msg *store.RoomMessage, appro
 		// leave its notice queued, to be typed again.
 		claimed, err := s.cfg.Store.ClaimRoomMessage(context.WithoutCancel(ctx), msg.ID, s.now(), approver != "", string(approver))
 		s.mu.Lock()
-		if err != nil {
+		if err != nil && typed {
 			if s.wakeTyped == nil {
-				s.wakeTyped = map[string]bool{}
+				s.wakeTyped = map[string]struct{}{}
 			}
-			s.wakeTyped[msg.ID] = typed
+			s.wakeTyped[msg.ID] = struct{}{}
 		} else {
 			delete(s.wakeTyped, msg.ID)
 		}

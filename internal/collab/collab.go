@@ -200,9 +200,9 @@ type Service struct {
 	// server process's.
 	bootAt time.Time
 	waker  Waker
-	// wakeTyped holds, by notice, what a wake typed whose notice the store
-	// then failed to claim: the next try claims it without typing again.
-	wakeTyped map[string]bool
+	// wakeTyped holds the notices whose line a wake typed and whose claim
+	// the store then failed: the next try claims one without typing again.
+	wakeTyped map[string]struct{}
 }
 
 // OverdueDeliveryError reports the latest overdue worker failure, kept after

@@ -71,4 +71,7 @@ func TestAWakeNoticeTypedWhoseClaimFailsOnceIsNotTypedAgain(t *testing.T) {
 		t.Fatalf("typed %q, want the line once; the claim failed %t, first sweep = %v, second sweep = %v",
 			lines, claims.failed.Load(), first, second)
 	}
+	if rows := f.room(t); len(rows) != 1 || rows[0].State != store.RoomMessageSent {
+		t.Fatalf("room = %+v; want the notice sent once its claim went through", rows)
+	}
 }
