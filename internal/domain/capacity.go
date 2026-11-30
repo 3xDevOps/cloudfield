@@ -124,3 +124,14 @@ func LastCapacityRefusal(counts []CapacityCount, ops ...string) *CapacityCount {
 	}
 	return last
 }
+
+// RunHeld is what held a session's VM back for CPU over Window: Lines are
+// the sentences a person and the session's agent read, none when nothing
+// did. WaitedPercent is nil without CPU pressure.
+type RunHeld struct {
+	Lines                     []string
+	Window                    time.Duration
+	Periods, ThrottledPeriods uint64
+	LimitCPUs                 float64
+	WaitedPercent             *float64
+}

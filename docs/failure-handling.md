@@ -918,6 +918,29 @@ Enhanced Claude Code session frees its memory on its own after
 in a VM. A closed session VM or Enhanced session frees it as soon as it is
 closed. Running work in a container is never stopped to make room.
 
+## A session held back for CPU
+
+The server reads each session VM's unit cgroup on the host
+(`/sys/fs/cgroup/aether.slice/aether-vm-<run id>.service/`: `cpu.stat`,
+`cpu.pressure`, `cpu.max`) every 10 seconds and keeps about a minute.
+`run.held` ([local-gateway.md](local-gateway.md)) answers with up to two
+lines. They say "this session's VM" because the unit also runs Cloud
+Hypervisor's and the file server's threads, and they never name another
+session.
+
+| Line | Shown when | What helps |
+| --- | --- | --- |
+| `This session's VM reached its limit of 2 CPUs in 120 of its last 600 periods. An admin sets the limit in Settings → Server → Session limits.` | The limit stopped the unit in at least 10 periods, and in at least 10% of them | A higher limit, which an admin sets |
+| `This session's VM waited for CPU in 38% of the last minute: the machine is busy.` | A thread of the unit waited for a CPU in at least 10% of the window | Nothing for this session while other work holds the server's CPUs: more vCPUs make it worse for the others |
+
+Time the limit stops the unit counts as waiting too, so with both lines the
+second ends at "the last minute.". A window other than a minute is given in
+seconds. There are no lines for a VM waiting on the model or on disk, for a
+frozen, paused, sleeping or stopped VM, in its first 30 seconds of readings, or for a
+session in a Docker container. The waiting line cannot tell other work from
+the VM's own threads queueing for fewer free CPUs than they number: two busy
+threads in one cgroup on a one-CPU host read as 100% waited.
+
 ## Capture an unresponsive host
 
 If the server stops answering while CPU and memory look free, capture evidence

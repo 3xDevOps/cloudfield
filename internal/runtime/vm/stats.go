@@ -145,6 +145,10 @@ func (e *engine) unitMemory(key string) (uint64, error) {
 	return sysstats.CgroupWorkingSet(filepath.Join(e.cgroupRoot, runtime.SessionSlice, unitName(key)))
 }
 
+func (e *engine) unitCPU(key string) (sysstats.CgroupCPUStat, error) {
+	return sysstats.CgroupCPU(filepath.Join(e.cgroupRoot, runtime.SessionSlice, unitName(key)))
+}
+
 func (e *engine) filesystem() (runtime.FilesystemCapacity, error) {
 	if err := os.MkdirAll(e.root, 0o700); err != nil {
 		return runtime.FilesystemCapacity{}, err
@@ -184,6 +188,36 @@ func (e *engine) memoryUse() (map[runtime.ID]uint64, error) {
 			n = uint64(unitMemoryMiB(rec)) << 20
 		}
 		use[runtime.ID(idPrefix+key)] = n
+	}
+	return use, errors.Join(errs...)
+}
+
+func (r *Runtime) CPUUse(context.Context) (map[runtime.ID]sysstats.CgroupCPUStat, error) {
+	return r.vms.cpuUse()
+}
+
+// cpuUse reads each running VM unit's CPU counters from its cgroup. A
+// frozen VM has none: it runs nothing.
+func (e *engine) cpuUse() (map[runtime.ID]sysstats.CgroupCPUStat, error) {
+	keys, err := e.keys()
+	if err != nil {
+		return nil, err
+	}
+	use := make(map[runtime.ID]sysstats.CgroupCPUStat, len(keys))
+	var errs []error
+	for _, key := range keys {
+		if e.frozen(key) {
+			continue
+		}
+		st, err := e.unitCPU(key)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("vm runtime: CPU of VM %s: %w", key, err))
+			continue
+		}
+		use[runtime.ID(idPrefix+key)] = st
 	}
 	return use, errors.Join(errs...)
 }

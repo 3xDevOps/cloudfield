@@ -96,6 +96,7 @@ func newScopeWorld(t *testing.T) *scopeWorld {
 		c.Services.Templates = tmpl
 		c.Services.Files = &fakeFiles{}
 		c.Services.Overlaps = &w.runOverlapsOf
+		c.Services.Held = heldLine("held")
 	})
 	e := w.e
 	signers := map[string]ssh.Signer{}
