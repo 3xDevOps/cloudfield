@@ -30,6 +30,9 @@ const (
 	// it now. The scheduler's behindTurnAfter, 30 minutes, is when a quiet
 	// turn holding a message needs a member.
 	QueuedBehindTurnAfter = 10 * time.Minute
+	// behindTurnTicks is how many worker ticks pass between looks for such
+	// steers: 30 seconds at the default interval.
+	behindTurnTicks = 30
 	// DefaultBodyLimit bounds one room message body in bytes.
 	DefaultBodyLimit = 64 << 10
 	// DefaultAttachmentLimit bounds the number of attachment references on
@@ -313,6 +316,7 @@ func (s *Service) Start(ctx context.Context) error {
 			}
 		}
 		undecided, settled, unsaved, told := false, map[string]bool{}, map[string]error{}, map[string]bool{}
+		ticks := 0
 		if s.cfg.Reattached != nil {
 			var err error
 			if undecided, err = s.settleAgentQueued(workerCtx, settled, unsaved); err != nil {
@@ -342,9 +346,13 @@ func (s *Service) Start(ctx context.Context) error {
 				if _, err := s.DeliverDue(workerCtx, store.MaxCollaborationPageSize); err != nil {
 					s.recordOverdueError(fmt.Errorf("periodic overdue delivery: %w", err))
 				}
-				var err error
-				if told, err = s.noticeBehindTurn(workerCtx, told); err != nil {
-					s.recordOverdueError(err)
+				// The query behind it has no index to use, so it runs once
+				// every behindTurnTicks ticks.
+				if ticks++; ticks%behindTurnTicks == 0 {
+					var err error
+					if told, err = s.noticeBehindTurn(workerCtx, told); err != nil {
+						s.recordOverdueError(err)
+					}
 				}
 			}
 		}

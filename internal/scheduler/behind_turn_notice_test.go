@@ -62,7 +62,7 @@ func TestAMessageLongQueuedBehindARunningTurnIsToldOnce(t *testing.T) {
 		t.Fatalf("QueuedBehindTurn = %v, %v; want the turn's start %v", since, ok, started)
 	}
 	want := "A message from Ada has been queued behind a turn running since " + started.UTC().Format("2006-01-02 15:04 UTC") + ". Deliver now sends it into the turn."
-	time.Sleep(50 * time.Millisecond)
+	time.Sleep(500 * time.Millisecond)
 	if notices := behindTurnNotices(t, e, run.ID); len(notices) != 1 || notices[0] != want {
 		t.Fatalf("notices = %q, want once %q", notices, want)
 	}
@@ -102,7 +102,7 @@ func TestNoBehindTurnNoticeWithoutARunningTurn(t *testing.T) {
 	if ok, err := e.db.MarkRoomMessageAgentQueued(t.Context(), msg.ID); err != nil || !ok {
 		t.Fatalf("mark queued = %v, %v", ok, err)
 	}
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(400 * time.Millisecond)
 	if _, ok := e.sched.QueuedBehindTurn(run.ID, msg.ID); ok {
 		t.Fatal("a message no turn holds reads as queued behind one")
 	}
