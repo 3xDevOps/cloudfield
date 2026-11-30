@@ -311,7 +311,7 @@ func printRunView(w io.Writer, v runView, items []protocol.AttentionItem, contro
 	if err := tw.Flush(); err != nil {
 		return err
 	}
-	return printNeeds(w, v.ID, items)
+	return printNeeds(w, v.ID, items, v.NeedsYouSince != nil)
 }
 
 func runShow(c *protocol.Client, w io.Writer, runID string, asJSON bool) error {
@@ -471,7 +471,7 @@ func renderRuns(w, stderr io.Writer, runs []protocol.Run, memberName func(string
 		if !onlyNeedsYou {
 			continue
 		}
-		if err := printNeeds(&needs, r.ID, items); err != nil {
+		if err := printNeeds(&needs, r.ID, items, r.NeedsYouSince != nil); err != nil {
 			return err
 		}
 		if waitsOnAnother(r, items) {

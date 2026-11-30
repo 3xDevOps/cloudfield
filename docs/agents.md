@@ -696,8 +696,10 @@ report, or it went silent) and a message continues it, 5 when its wait broke
 went unread for an hour), and 124 on
 timeout. `cloudfield sessions --needs-you` prints on stdout a table of the
 sessions waiting on a member, then on stderr what each needs from you, since
-when (`since <time>`: when a request opened, or when the server found a
-session [stalled](failure-handling.md#stalled)) and the command that answers
+when (`since <time>`: when a request or a teammate's message was sent, when
+the server found a session [stalled](failure-handling.md#stalled), else the
+session's last status change; a server older than v0.11.0-nightly.2 gets no
+time for a request) and the command that answers
 it, or that it waits on another member. `cloudfield
 sessions <session-id>` prints that for one session on stdout. With `--json` a
 session carries its `agent`, its `mode`
