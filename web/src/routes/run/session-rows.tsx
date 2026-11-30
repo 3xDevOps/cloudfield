@@ -150,9 +150,11 @@ async function deliverQueued(runID: string, m: RoomMessage): Promise<void> {
   useStore.getState().setRoomActionError(m.id)
   try {
     const result = await api.runInject(runID, m.body, m.idempotency_key!, { steer: true, lease: sessionLease(useStore, runID), attachments: m.attachments })
-    useStore.getState().upsertRoomMessage(result.message)
+    // Only run.room.list sets behind_turn_since, so a message still queued keeps the one it had.
+    const queued = agentQueued(result.message)
+    useStore.getState().upsertRoomMessage(queued ? { ...result.message, behind_turn_since: result.message.behind_turn_since ?? m.behind_turn_since } : result.message)
     // An outcome means the steer reached the agent as its turn ended; the room event then reports the delivery.
-    if (!result.outcome && agentQueued(result.message)) useStore.getState().setRoomActionError(m.id, leftQueued)
+    if (!result.outcome && queued) useStore.getState().setRoomActionError(m.id, leftQueued)
   } catch (err) {
     useStore.getState().setRoomActionError(m.id, errorSentence(err))
   }
@@ -245,7 +247,17 @@ function DeliverNowButton({ deliver }: { deliver: () => Promise<void> }) {
     setBusy(true)
     void deliver().finally(() => setBusy(false))
   }
-  return <RequestAction label={busy ? (late ? stillWaiting : 'Delivering…') : 'Deliver now'} disabled={busy} onClick={press} />
+  return (
+    <RequestActions className="@container w-full">
+      <RequestAction
+        label={busy ? (late ? stillWaiting : 'Delivering…') : 'Deliver now'}
+        title="Send this message into the running turn instead of after it"
+        className="min-w-52"
+        disabled={busy}
+        onClick={press}
+      />
+    </RequestActions>
+  )
 }
 
 function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }>; ctx: RowContext; name: (id: string) => string }) {
@@ -280,9 +292,8 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
           {author && <span aria-hidden className="-ml-1">·</span>}
           {row.delivery && (
             <>
-              <span className={cn(row.behindTurnSince ? 'min-w-0 text-right' : 'shrink-0', (row.delivery === 'Not sent' || row.delivery === 'Denied') && 'text-state-failed')}>
-                {row.delivery === 'Queued' && row.deliverAfter ? <DeliveryCountdown deliverAfter={row.deliverAfter} />
-                  : row.behindTurnSince ? `Queued behind a turn running since ${clockTime(row.behindTurnSince)}` : row.delivery}
+              <span className={cn('shrink-0', (row.delivery === 'Not sent' || row.delivery === 'Denied') && 'text-state-failed')}>
+                {row.delivery === 'Queued' && row.deliverAfter ? <DeliveryCountdown deliverAfter={row.deliverAfter} /> : row.delivery}
               </span>
               <span aria-hidden>·</span>
             </>
@@ -290,6 +301,7 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
           <span className="shrink-0 whitespace-nowrap"><RelativeTime at={row.at} /></span>
         </>
       }
+      status={row.behindTurnSince && `Queued behind a turn running since ${clockTime(row.behindTurnSince)}`}
     >
       {body}
       {row.failure && <span className="mt-1 block text-ui-sm text-muted">{row.failure}</span>}

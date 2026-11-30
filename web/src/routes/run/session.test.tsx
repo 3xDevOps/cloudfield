@@ -385,13 +385,14 @@ describe('the Enhanced session view', () => {
       const since = '2026-08-14T09:50:00Z'
       const log = await openQueued(steering, { ...queued, behind_turn_since: since })
       expect(within(log).getByText(`Queued behind a turn running since ${clockTime(since)}`)).toBeDefined()
+      expect(within(log).getByText('Queued')).toBeDefined()
     })
 
     it('offers its sender Deliver now while the composer offers Steer', async () => {
       const log = await openQueued()
       await userEvent.type(screen.getByRole('combobox', { name: 'Message the agent' }), 'x')
       expect(screen.getByRole('button', { name: 'Steer' })).toBeDefined()
-      expect(within(log).getByRole('button', { name: 'Deliver now' })).toBeDefined()
+      expect(within(log).getByRole('button', { name: 'Deliver now' }).getAttribute('title')).toBe('Send this message into the running turn instead of after it')
     })
 
     it.each([
@@ -418,12 +419,14 @@ describe('the Enhanced session view', () => {
       expect(within(log).queryByRole('alert')).toBeNull()
     })
 
-    it('says the server left it queued when the repeat changed nothing', async () => {
-      const log = await openQueued()
+    it('says the server left it queued when the repeat changed nothing, and keeps since when', async () => {
+      const since = '2026-08-14T09:50:00Z'
+      const log = await openQueued(steering, { ...queued, behind_turn_since: since })
       vi.mocked(api.runInject).mockResolvedValue({ message: queued, receipt: 'sent' })
       await userEvent.click(within(log).getByRole('button', { name: 'Deliver now' }))
       expect((await within(log).findByRole('alert')).textContent).toBe('The server left it queued.')
       expect(within(log).getByText('Queued')).toBeDefined()
+      expect(within(log).getByText(`Queued behind a turn running since ${clockTime(since)}`)).toBeDefined()
     })
 
     it('claims nothing when the turn ended as the steer arrived', async () => {
