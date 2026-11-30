@@ -140,6 +140,39 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 		s.mu.Unlock()
 		return Receipt{Outcome: OutcomeQueued}, nil
 	}
+	return s.steerLocked(ctx, blocks, tag, report(delivered, false), report(delivered, true), false)
+}
+
+// SteerQueued asks the agent to add the prompt queued under tag to the
+// running turn, taking it off the queue: nothing is sent unless it was still
+// queued, so it reaches the agent once, here or at the turn's end. Its
+// delivered callback reports it as for Prompt. Should the turn end before
+// the steer arrives, the prompt starts a turn or goes back to the front of
+// the queue. A steer that failed is not queued again: the agent may have it.
+func (s *Session) SteerQueued(ctx context.Context, tag string) (Receipt, error) {
+	s.mu.Lock()
+	if s.closingLocked() {
+		s.mu.Unlock()
+		return Receipt{}, ErrPromptUnsent
+	}
+	i := slices.IndexFunc(s.queue, func(q queuedPrompt) bool { return q.tag == tag })
+	if tag == "" || i < 0 {
+		s.mu.Unlock()
+		return Receipt{}, ErrNotQueued
+	}
+	if !s.conn.Info().Steering {
+		s.mu.Unlock()
+		return Receipt{}, ErrNoSteering
+	}
+	q := s.queue[i]
+	s.queue = slices.Delete(s.queue, i, i+1)
+	return s.steerLocked(ctx, q.blocks, tag, q.delivered, q.delivered, true)
+}
+
+// steerLocked sends blocks to the running turn and unlocks s.mu. now reports
+// a prompt the turn or a new turn took; later one that waits for the next
+// turn, at the front of the queue when front is set.
+func (s *Session) steerLocked(ctx context.Context, blocks []acp.ContentBlock, tag string, now, later func(error), front bool) (Receipt, error) {
 	if s.resets(blocks) {
 		s.clearedLocked()
 		s.steeredReset = true
@@ -168,8 +201,8 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 			s.acceptedLocked()
 		}
 		s.userMessageLocked(blocks)
-		if delivered != nil {
-			s.callback(func() { delivered(false, nil) })
+		if now != nil {
+			s.callback(func() { now(nil) })
 		}
 		s.mu.Unlock()
 		return Receipt{Outcome: OutcomeInjected}, nil
@@ -194,11 +227,16 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 		return Receipt{}, ErrPromptUnsent
 	}
 	if !s.turnActive && !s.autonomous {
-		ack := s.startTurnLocked(blocks, report(delivered, false), tag)
+		ack := s.startTurnLocked(blocks, now, tag)
 		s.mu.Unlock()
 		return awaitAccept(ctx, ack)
 	}
-	s.queue = append(s.queue, queuedPrompt{blocks, report(delivered, true), tag})
+	q := queuedPrompt{blocks, later, tag}
+	if front {
+		s.queue = slices.Insert(s.queue, 0, q)
+	} else {
+		s.queue = append(s.queue, q)
+	}
 	s.mu.Unlock()
 	return Receipt{Outcome: OutcomeQueued}, nil
 }

@@ -29,6 +29,14 @@ var ErrPromptUnsent = fmt.Errorf("%w; the prompt was not sent", ErrClosed)
 // was sent or queued.
 var ErrUnsupportedImage = errors.New("acphost: agent does not support image prompts")
 
+// ErrNotQueued means no prompt with the tag waits for a turn to end: the
+// agent already took it, or it was settled otherwise. Nothing was sent.
+var ErrNotQueued = errors.New("acphost: the message is no longer queued behind the turn")
+
+// ErrNoSteering means the agent cannot add input to a running turn; the
+// prompt stays queued.
+var ErrNoSteering = errors.New("acphost: the agent does not support adding a message to its running turn; the message stays queued until the turn ends")
+
 const subscriberBuffer = 1024
 
 // titleLookupPages bounds how far one title lookup follows session/list: every
