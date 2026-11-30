@@ -51,7 +51,8 @@ type ServerCapacityResult struct {
 // ServerCapacityDisk is a filesystem and the free space a launch leaves on
 // it, ReserveBytes: the reserve, and SaveBandBytes of it kept for saving
 // session VM memory. BookedBytes is what the server's writes under way,
-// such as a save of VM memory, have yet to take of FreeBytes.
+// such as a save of VM memory, have booked: the whole size of each until it
+// ends.
 type ServerCapacityDisk struct {
 	Name          string `json:"name"`
 	TotalBytes    uint64 `json:"total_bytes"`

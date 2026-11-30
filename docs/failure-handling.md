@@ -424,16 +424,15 @@ that of Docker's storage on every host.
 
 The server books what it is about to write to the data filesystem in one
 ledger and gives the booking back when the write ends, so writes that start
-together never count the same free space. Nothing reports how far a write
-has come, so a fall in free space counts as written by the bookings held
-while it fell: a save that has written half a VM's memory holds only the
-other half. A rise in free space was freed by something else, such as disk
-cleanup, and counts as no write undone. So anything else that takes free
-space while writes are booked makes them look further along than they are,
-and a write hidden by space freed at the same moment still counts as
-unwritten, until those bookings end. A checkout disk books the clone of its repository and the copy
+together never count the same free space. A booking counts at its full size
+from the moment it is made until its write ends, however much of it has
+been written: the ledger reads nothing from how free space moves. A write
+part-way has lowered free space and still holds its whole booking, so it is
+counted twice until it ends. The cost: near a line, a launch, a save or a
+wake can be refused while a large write is under way, and is admitted once
+that write ends. A checkout disk books the clone of its repository and the copy
 of that clone into the disk before it clones. Each kind of write must leave
-a line free, after what the writes under way have yet to take:
+a line free, above what is booked by writes under way:
 
 | Write | Leaves free |
 | --- | --- |
@@ -506,7 +505,7 @@ above, and after them every cache, image and scratch directory nobody uses:
 If that is not enough, the launch is refused:
 
 ```text
-scheduler: insufficient disk headroom: <filesystem> has <n> free bytes, <n> of them booked by writes under way; a launch needs <n> bytes above the <n> kept free (the <n> reserve, <n> for saving session VM memory): <n> bytes short; disk cleanup found nothing more to free at <time>, and runs again when a session closes, sleeps, wakes or is deleted, or 5m0s after that
+scheduler: insufficient disk headroom: <filesystem> has <n> free bytes and <n> bytes booked by writes under way; a launch needs <n> bytes above the <n> kept free (the <n> reserve, <n> for saving session VM memory): <n> bytes short; disk cleanup found nothing more to free at <time>, and runs again when a session closes, sleeps, wakes or is deleted, or 5m0s after that
 ```
 
 The end says what disk cleanup is doing: the above after a pass that freed
@@ -574,8 +573,8 @@ a Docker session is a bind mount and is not held to the reserve.
 Attaching, messaging, pulling, closing, killing and deleting sessions keep
 working below the reserve, and so does reopening a closed session whose container
 is still there. Waking a sleeping session, or starting a closed one's stopped
-container, creates no session disk, so it needs only 1 GiB free that no
-write under way has booked, not the reserve. With less it is refused with the
+container, creates no session disk, so it needs only 1 GiB free above what
+is booked by writes under way, not the reserve. With less it is refused with the
 error above, which then names nothing kept free. Waking a saved VM deletes
 its saved memory. Its next idle sleep, or the save after a wake that failed,
 writes that memory again only while the reserve stays free: a save without
@@ -877,7 +876,7 @@ take memory. A guest the brake froze cannot say whether it is busy, so a
 session saved after the brake froze it always wakes on its own, also when a
 launch or wake saved it to make room. It skips a
 VM whose memory is unknown or would not leave the data filesystem its
-reserve once every write under way has taken what it booked
+reserve above what is booked by writes under way
 ([Recover from disk pressure](#recover-from-disk-pressure)), and for 5
 minutes one whose save failed. A save waits for Cloud Hypervisor to finish
 writing the snapshot, for as long as writing the VM's memory at 20 MiB/s
@@ -1103,7 +1102,7 @@ memory   7.3 GiB available of 30.0 GiB; the server keeps 3.0 GiB, and a launch n
 stall    the running aether-server unit's cgroup over 60s, which refuses launches: 0.0%, limit 10%
 stall    the host over 10s, which saves session VMs once it lasts 30s: 0.1%, limit 60%
 disk     Cloudfield data filesystem: 122.6 GiB free of 500.0 GiB; the server keeps 50.0 GiB, 30.0 GiB of it for saving session VM memory, and a launch needs at least 1.0 GiB above that
-         (more while the running server's writes, such as a save of VM memory, have yet to take theirs; this command sees neither them nor the filesystems of the server's container or VM runtime, which the server also checks)
+         (more by what the running server's writes under way, such as a save of VM memory, have booked; this command sees neither that nor the filesystems of the server's container or VM runtime, which the server also checks)
 VMs      3 awake, 0 frozen by the memory brake, 2 asleep in memory, 4 asleep on disk, 0 asleep with nothing kept; 1 of closed sessions still in memory
          (counted by the server 12s ago, at 2026-11-27T23:00:00Z; a running server that can write counts at least every minute)
 last refused launch: 2026-11-27T22:10:03Z, session <run id>

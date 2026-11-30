@@ -47,8 +47,8 @@ type MachineStatus struct {
 
 // MachineFilesystem is a filesystem admission checks and the free space a
 // launch leaves on it: the reserve, SaveBandBytes of it for saving VM
-// memory, and BookedBytes, which the server's writes under way have yet to
-// take.
+// memory, and BookedBytes, which the server's writes under way have
+// booked.
 type MachineFilesystem struct {
 	Name          string
 	TotalBytes    uint64

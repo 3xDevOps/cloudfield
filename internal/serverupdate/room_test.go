@@ -49,7 +49,7 @@ func TestAMigratingUpdateWhoseDatabaseCopyDoesNotFitIsRefusedBeforeAnythingStops
 			}
 			for _, want := range []string{
 				releaseTagUnderTest + " migrates the database, and its copy for a rollback (" + snapshotPath(e.state) + ") does not fit",
-				"Cloudfield data filesystem has 56908316673 free bytes, 0 of them booked by writes under way; the database copy an update rolls back to needs ",
+				"Cloudfield data filesystem has 56908316673 free bytes and 0 bytes booked by writes under way; the database copy an update rolls back to needs ",
 				"Nothing was replaced or stopped. Free ",
 				"cloudfield delete <session-id>",
 			} {
@@ -97,9 +97,9 @@ func TestAnUpdateThatKeepsTheSchemaBooksNothing(t *testing.T) {
 	}
 }
 
-// The room the copy is checked against leaves out what writes under way
-// have yet to take, so a write that ends minutes later can refuse it. A
-// scheduled update refused that way stays pending for the next idle poll.
+// The copy must fit above what is booked by writes under way, so a write
+// that ends minutes later can refuse it. A scheduled update refused that
+// way stays pending for the next idle poll.
 func TestAScheduledUpdateRefusedForItsDatabaseCopyIsTriedAgain(t *testing.T) {
 	const total, memory = uint64(629e9), uint64(29 << 30)
 	line := disk.LinesFor(total, 0, memory).Reclaim

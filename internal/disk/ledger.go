@@ -92,7 +92,7 @@ type Shortage struct {
 	Class      Class
 	Need       uint64
 	Free       uint64
-	// Booked is what the writes under way have yet to take of Free.
+	// Booked is what the writes under way have booked on the filesystem.
 	Booked uint64
 	Lines  Lines
 }
@@ -114,7 +114,7 @@ func (e *Shortage) Error() string {
 		}
 		kept = fmt.Sprintf(" above the %d kept free (%s)", line, strings.Join(parts, ", "))
 	}
-	return fmt.Sprintf("%s has %d free bytes, %d of them booked by writes under way; %s needs %d bytes%s: %d bytes short",
+	return fmt.Sprintf("%s has %d free bytes and %d bytes booked by writes under way; %s needs %d bytes%s: %d bytes short",
 		e.Filesystem, e.Free, e.Booked, e.What, e.Need, kept, e.Short())
 }
 
@@ -124,27 +124,15 @@ const DataFilesystem = "Cloudfield data filesystem"
 // Ledger books the bytes the server's own writes are about to add to the
 // data filesystem, so writers that start together cannot each count the
 // same free space. A writer books before it writes and releases when it has
-// finished or failed.
-//
-// Nobody reports how far a write has come, so the ledger reads it from the
-// filesystem: every fall in free space between two measurements was written
-// by the bookings held then, and a rise was freed by something else and
-// undoes no write. A booking wrote at most the falls measured while it was
-// held, so that is all its release takes out of the written count.
+// finished or failed. A booking counts in full until its release, so a write
+// part-way is counted both in its booking and in the free space it took.
 type Ledger struct {
 	measure func() (Usage, error)
 	minFree int64
 	memory  uint64
 
-	mu sync.Mutex
-	// booked is the sum of the bookings held, and written the part of it
-	// that measured falls in free space show as written.
-	booked  uint64
-	written uint64
-	// fell is every fall ever counted in written, and last the free space
-	// of the last measurement.
-	fell uint64
-	last uint64
+	mu     sync.Mutex
+	booked uint64
 	// elsewhere is the part of booked that lands on other filesystems too.
 	elsewhere uint64
 }
@@ -166,34 +154,18 @@ func (l *Ledger) Lines(name string, total uint64) Lines {
 	return LinesFor(total, l.minFree, l.memory)
 }
 
-// Booked is what the writes under way have yet to take of the data
-// filesystem: all they booked when it cannot be measured.
+// Booked is the sum of the bookings held.
 func (l *Ledger) Booked() uint64 {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	data, err := l.measure()
-	if err != nil {
-		return l.booked
-	}
-	return l.left(data.FreeBytes)
-}
-
-// left is what the bookings have yet to take of free, the free space
-// measured now.
-func (l *Ledger) left(free uint64) uint64 {
-	if free < l.last {
-		fall := min(l.last-free, l.booked-l.written)
-		l.written, l.fell = l.written+fall, l.fell+fall
-	}
-	l.last = free
-	return l.booked - l.written
+	return l.booked
 }
 
 // Book sets aside the n bytes the write named what is about to add, until
 // release. It is refused with a *Shortage when the data filesystem's free
-// space, less what the writes under way have yet to take, would fall below
-// the line of class. also lists other filesystems the write lands on, which
-// must hold it and the other writes booked on them above their own lines.
+// space, less the bookings held, would fall below the line of class. also
+// lists other filesystems the write lands on, which must hold it and the
+// other writes booked on them above their own lines.
 func (l *Ledger) Book(class Class, n uint64, what string, also ...Measured) (release func(), err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -202,8 +174,7 @@ func (l *Ledger) Book(class Class, n uint64, what string, also ...Measured) (rel
 		if err != nil {
 			return nil, fmt.Errorf("disk: measure %s: %w", DataFilesystem, err)
 		}
-		left := l.left(data.FreeBytes)
-		if err = l.fits(class, n, what, Measured{Name: DataFilesystem, Usage: data}, left); err != nil {
+		if err = l.fits(class, n, what, Measured{Name: DataFilesystem, Usage: data}, l.booked); err != nil {
 			return nil, err
 		}
 		for _, fs := range also {
@@ -217,29 +188,18 @@ func (l *Ledger) Book(class Class, n uint64, what string, also ...Measured) (rel
 		elsewhere = n
 	}
 	l.booked, l.elsewhere = l.booked+n, l.elsewhere+elsewhere
-	fell := l.fell
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			l.mu.Lock()
 			defer l.mu.Unlock()
-			if l.minFree >= 0 {
-				if now, err := l.measure(); err == nil {
-					l.left(now.FreeBytes)
-				} else {
-					// This booking may have written since the last
-					// measurement, so the next one counts no fall.
-					l.last = 0
-				}
-			}
-			l.written -= min(n, l.fell-fell, l.written)
 			l.booked, l.elsewhere = l.booked-n, l.elsewhere-elsewhere
 		})
 	}, nil
 }
 
-// fits refuses n bytes of class on fs unless they fit above its line with
-// booked bytes of its free space still to be taken.
+// fits refuses n bytes of class on fs unless they fit above its line and
+// the booked bytes.
 func (l *Ledger) fits(class Class, n uint64, what string, fs Measured, booked uint64) error {
 	if fs.TotalBytes == 0 || fs.FreeBytes > fs.TotalBytes {
 		return fmt.Errorf("disk: %s disk measurement is invalid", fs.Name)

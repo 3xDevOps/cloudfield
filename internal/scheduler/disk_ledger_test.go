@@ -35,7 +35,7 @@ func TestInTheSaveBandALaunchIsRefusedAndAMemorySaveFits(t *testing.T) {
 		t.Fatalf("the finished save left %d bytes booked", booked)
 	}
 	_, err := e.sched.reserveLaunch(t.Context(), "", false, nil)
-	want := "scheduler: insufficient disk headroom: Cloudfield data filesystem has 8589934592 free bytes, 0 of them booked by writes under way; " +
+	want := "scheduler: insufficient disk headroom: Cloudfield data filesystem has 8589934592 free bytes and 0 bytes booked by writes under way; " +
 		"a launch needs 1073741824 bytes above the 16106127360 kept free (the 5368709120 reserve, 10737418240 for saving session VM memory): 8589934592 bytes short; " +
 		"disk cleanup found nothing more to free at "
 	if !errors.Is(err, ErrDiskFull) || !strings.HasPrefix(err.Error(), want) {
@@ -82,7 +82,7 @@ func TestBelowTheReserveNothingIsWrittenAndAWakeStillStarts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a wake with 1 GiB free, below the reserve: %v", err)
 	}
-	if _, err = e.sched.reserveWake(t.Context(), run, idle, false); !errors.Is(err, ErrDiskFull) || !strings.Contains(err.Error(), "1073741824 of them booked by writes under way; a wake needs 1073741824 bytes: 1073741824 bytes short") {
+	if _, err = e.sched.reserveWake(t.Context(), run, idle, false); !errors.Is(err, ErrDiskFull) || !strings.Contains(err.Error(), "free bytes and 1073741824 bytes booked by writes under way; a wake needs 1073741824 bytes: 1073741824 bytes short") {
 		t.Fatalf("a second wake into the 1 GiB the first booked: %v", err)
 	}
 	release()

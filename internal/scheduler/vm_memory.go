@@ -335,7 +335,7 @@ func (s *Scheduler) saveForMemory(ctx context.Context, working bool) bool {
 
 // saveFits reports whether the ledger admits c's saved memory on the data
 // filesystem, which holds the VMs' disks: above its reserve, in the room
-// kept for memory saves, once the writes under way have taken theirs. The
+// kept for memory saves, less what the writes under way have booked. The
 // save books it again as it starts. A VM whose memory is unknown does not
 // fit: its save could write anything. A closed one always does, as it is
 // stopped and writes nothing.

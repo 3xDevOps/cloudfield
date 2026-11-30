@@ -844,7 +844,7 @@ optional writes must
 ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)):
 
 ```
-v0.8.7-beta.13 migrates the database, and its copy for a rollback (/var/lib/aether/server-update/aether.db.pre-update) does not fit: Cloudfield data filesystem has <n> free bytes, <n> of them booked by writes under way; the database copy an update rolls back to needs <n> bytes above the <n> kept free (the <n> reserve, <n> for saving session VM memory, 4294967296 that keeps disk cleanup from starting): <n> bytes short. Nothing was replaced or stopped. Free <n> bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>) or with Free retained sandboxes in the dashboard, then update again
+v0.8.7-beta.13 migrates the database, and its copy for a rollback (/var/lib/aether/server-update/aether.db.pre-update) does not fit: Cloudfield data filesystem has <n> free bytes and <n> bytes booked by writes under way; the database copy an update rolls back to needs <n> bytes above the <n> kept free (the <n> reserve, <n> for saving session VM memory, 4294967296 that keeps disk cleanup from starting): <n> bytes short. Nothing was replaced or stopped. Free <n> bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>) or with Free retained sandboxes in the dashboard, then update again
 ```
 
 The disk cleanup that runs when space is low stops at that same line, so it
@@ -913,15 +913,15 @@ that time rolls back, and `cloudfield server update --status` gives
 Once this release has saved such a VM, a downgrade to `v0.10.0-nightly.5`
 or earlier wakes it with its processes still frozen.
 
-A VM fits when its memory leaves the data disk its reserve after every
-write under way has taken what it booked, the rule the memory guard saves by
+A VM fits when its memory leaves the data disk its reserve above what is
+booked by writes under way, the rule the memory guard saves by
 ([Recover from memory pressure](failure-handling.md#recover-from-memory-pressure)).
 One that does not fit stays paused and holds its memory, as does one whose
 memory the server cannot read or whose data disk it cannot measure. The
 server log names one that does not fit twice:
 
 ```
-scheduler: memory guard: skip a session VM run=<id> memory=<bytes> error="scheduler: no room on disk to save the VM's memory: Cloudfield data filesystem has <n> free bytes, <n> of them booked by writes under way; a memory save needs <n> bytes above the <n> kept free (the <n> reserve): <n> bytes short"
+scheduler: memory guard: skip a session VM run=<id> memory=<bytes> error="scheduler: no room on disk to save the VM's memory: Cloudfield data filesystem has <n> free bytes and <n> bytes booked by writes under way; a memory save needs <n> bytes above the <n> kept free (the <n> reserve): <n> bytes short"
 scheduler: save a sleeping session's VM; it stays running run=<id> error="its memory is unknown or does not fit on the data disk; the memory guard saves it once it fits and the host is short of memory, and a wake resumes it"
 ```
 

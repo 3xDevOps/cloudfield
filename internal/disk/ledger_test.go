@@ -60,12 +60,14 @@ func TestWritersThatFitAloneAndNotTogetherAreNotAllAdmitted(t *testing.T) {
 	var lowest atomic.Uint64
 	lowest.Store(fs.free.Load())
 	var admitted, refused atomic.Int32
-	var wg sync.WaitGroup
+	var wg, asked sync.WaitGroup
 	start := make(chan struct{})
+	asked.Add(6)
 	for range 6 {
 		wg.Go(func() {
 			<-start
 			release, err := ledger.Book(Optional, each, "a cache publication")
+			asked.Done()
 			var short *Shortage
 			if errors.As(err, &short) {
 				refused.Add(1)
@@ -76,6 +78,7 @@ func TestWritersThatFitAloneAndNotTogetherAreNotAllAdmitted(t *testing.T) {
 				return
 			}
 			admitted.Add(1)
+			asked.Wait()
 			for range each / gib {
 				free := fs.free.Add(^(gib - 1))
 				for low := lowest.Load(); free < low && !lowest.CompareAndSwap(low, free); low = lowest.Load() {
@@ -171,7 +174,7 @@ func TestARefusalSaysWhatIsFreeBookedKeptAndShort(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := ledger.Book(Growth, 2*gib, "a launch")
-	want := "Cloudfield data filesystem has 55834574848 free bytes, 2147483648 of them booked by writes under way; " +
+	want := "Cloudfield data filesystem has 55834574848 free bytes and 2147483648 bytes booked by writes under way; " +
 		"a launch needs 2147483648 bytes above the 52613349376 kept free (the 21474836480 reserve, 31138512896 for saving session VM memory): 1073741824 bytes short"
 	if err == nil || err.Error() != want {
 		t.Fatalf("refusal = %v\nwant      %s", err, want)
@@ -181,7 +184,7 @@ func TestARefusalSaysWhatIsFreeBookedKeptAndShort(t *testing.T) {
 		t.Fatalf("optional refusal = %v", err)
 	}
 	_, err = NewLedger(newFake(total, gib/2).measure, 0, memory).Book(Wake, gib, "a wake")
-	if err == nil || err.Error() != "Cloudfield data filesystem has 536870912 free bytes, 0 of them booked by writes under way; a wake needs 1073741824 bytes: 536870912 bytes short" {
+	if err == nil || err.Error() != "Cloudfield data filesystem has 536870912 free bytes and 0 bytes booked by writes under way; a wake needs 1073741824 bytes: 536870912 bytes short" {
 		t.Fatalf("wake refusal = %v", err)
 	}
 }
@@ -221,65 +224,6 @@ func TestANegativeReserveAdmitsEverythingAndAFailedMeasurementNothing(t *testing
 	}
 }
 
-// A write under way has taken part of the free space its whole booking
-// still stood for. Counted in both, seven memory saves that had written
-// their 28 GiB refused a wake with 21 GiB free.
-func TestAWriteUnderWayIsNotCountedInFreeSpaceAndInItsBookingToo(t *testing.T) {
-	const total, memory = uint64(629e9), 29 * gib
-	lines := LinesFor(total, 0, memory)
-	book := func(ledger *Ledger, class Class, n uint64, what string) error {
-		t.Helper()
-		_, err := ledger.Book(class, n, what)
-		return err
-	}
-
-	fs := newFake(total, lines.Growth)
-	ledger := NewLedger(fs.measure, 0, memory)
-	for range 7 {
-		if err := book(ledger, Save, 4*gib, "a memory save"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := book(ledger, Save, 2*gib, "a memory save"); err == nil {
-		t.Fatal("a save was admitted into room seven saves that have written nothing booked")
-	}
-	fs.free.Add(^(28*gib - 1))
-	if booked := ledger.Booked(); booked != 0 {
-		t.Fatalf("%d bytes count as booked once every save has written its memory", booked)
-	}
-	if err := book(ledger, Wake, gib, "a wake"); err != nil {
-		t.Fatalf("a wake with 21 GiB free, all of it written by the saves under way: %v", err)
-	}
-
-	fs = newFake(total, lines.Reclaim+47*gib)
-	ledger = NewLedger(fs.measure, 0, memory)
-	for range 10 {
-		if err := book(ledger, Save, 4*gib, "a memory save"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// Half written: 80 GiB free, 20 GiB of it still to be taken.
-	fs.free.Add(^(20*gib - 1))
-	err := book(ledger, Growth, 11*gib+1, "a launch")
-	var short *Shortage
-	if !errors.As(err, &short) || short.Booked != 20*gib || short.Short() != 1 {
-		t.Fatalf("a launch one byte past what the saves leave above the line: %v", err)
-	}
-	// A booking given back with nothing written leaves no trace: the room
-	// is there for the write it was asked for.
-	asked, err := ledger.Book(Growth, 11*gib, "a launch")
-	if err != nil {
-		t.Fatalf("a launch into the room the saves leave above the line: %v", err)
-	}
-	asked()
-	if booked := ledger.Booked(); booked != 20*gib {
-		t.Fatalf("%d bytes booked after a booking that wrote nothing was given back, want the 20 GiB the saves have yet to write", booked)
-	}
-	if err = book(ledger, Growth, 11*gib, "a launch"); err != nil {
-		t.Fatalf("a launch into room asked about and given back: %v", err)
-	}
-}
-
 // Saved memory lands on the data filesystem only, so another filesystem
 // keeps no room for it and counts no write booked there.
 func TestAnotherFilesystemKeepsNoSaveBandAndCountsOnlyTheStartsOnIt(t *testing.T) {
@@ -304,58 +248,5 @@ func TestAnotherFilesystemKeepsNoSaveBandAndCountsOnlyTheStartsOnIt(t *testing.T
 	first()
 	if _, err = ledger.Book(Growth, gib, "a launch", docker); err != nil {
 		t.Fatalf("a launch into the GiB a finished start gave back: %v", err)
-	}
-}
-
-// Disk cleanup frees space while writes are under way. A booking made after
-// the rise counts it, so the write that ends next must not count it again
-// as bytes it never wrote.
-func TestSpaceFreedWhileWritesOverlapIsNotCountedTwice(t *testing.T) {
-	const total, memory = uint64(629e9), 29 * gib
-	lines := LinesFor(total, 0, memory)
-	fs := newFake(total, lines.Reserve+10*gib)
-	ledger := NewLedger(fs.measure, 0, memory)
-
-	first, err := ledger.Book(Save, 4*gib, "a memory save")
-	if err != nil {
-		t.Fatal(err)
-	}
-	fs.free.Add(8 * gib)
-	second, err := ledger.Book(Save, 4*gib, "a memory save")
-	if err != nil {
-		t.Fatal(err)
-	}
-	fs.free.Add(^(4*gib - 1))
-	first()
-	if booked := ledger.Booked(); booked != 4*gib {
-		t.Fatalf("%d bytes booked once the first save has written and ended, want the 4 GiB the second has yet to write", booked)
-	}
-	_, err = ledger.Book(Save, 10*gib+1, "a memory save")
-	var short *Shortage
-	if !errors.As(err, &short) || short.Short() != 1 {
-		t.Fatalf("a save one byte past what the second save leaves above the reserve: %v", err)
-	}
-	fs.free.Add(^(4*gib - 1))
-	second()
-	if booked := ledger.Booked(); booked != 0 {
-		t.Fatalf("%d bytes stayed booked after both saves ended", booked)
-	}
-	if _, err = ledger.Book(Save, 10*gib, "a memory save"); err != nil {
-		t.Fatalf("a save into the 10 GiB left above the reserve: %v", err)
-	}
-
-	// A rise nobody measured before the write ends is seen at its release.
-	fs = newFake(total, lines.Reserve+10*gib)
-	ledger = NewLedger(fs.measure, 0, memory)
-	if first, err = ledger.Book(Save, 4*gib, "a memory save"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = ledger.Book(Save, 4*gib, "a memory save"); err != nil {
-		t.Fatal(err)
-	}
-	fs.free.Add(8 * gib)
-	first()
-	if booked := ledger.Booked(); booked != 4*gib {
-		t.Fatalf("%d bytes booked after a booking that wrote nothing was given back on a filesystem that had gained room, want 4 GiB", booked)
 	}
 }
