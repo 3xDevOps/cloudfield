@@ -172,9 +172,9 @@ function joinWords(words: string[]): string {
   return words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`
 }
 
-/** Free space on a track of the total, marked at the launch line: what the server keeps free plus what a launch needs. */
-function Room({ label, free, total, keep, need }: { label: string; free: number; total: number; keep: number; need: number }) {
-  const line = keep + need
+/** Free space on a track of the total, marked at the launch line: what the server keeps free, what its writes under way have yet to take, and what a launch needs. */
+function Room({ label, free, total, keep, booked = 0, need }: { label: string; free: number; total: number; keep: number; booked?: number; need: number }) {
+  const line = keep + booked + need
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <div className="relative">
@@ -191,7 +191,7 @@ function Room({ label, free, total, keep, need }: { label: string; free: number;
       </div>
       <p className="flex items-center gap-1 text-ui-xs text-muted tabular-nums">
         <span aria-hidden className="h-3 w-0.5 shrink-0 rounded-full bg-text" />
-        Launch line {gib(line)}: {gib(keep)} kept free plus at least {gib(need)} for the launch
+        Launch line {gib(line)}: {gib(keep)} kept free{booked > 0 && `, ${gib(booked)} that writes under way have yet to take,`} plus at least {gib(need)} for the launch
       </p>
     </div>
   )
@@ -251,15 +251,14 @@ function StallRow({ r }: { r: ServerCapacity }) {
 }
 
 function DiskRow({ disk: d, need }: { disk: ServerCapacityDisk; need: number }) {
-  const keep = d.reserve_bytes + d.booked_bytes
-  const fits = d.free_bytes >= keep + need
+  const fits = d.free_bytes >= d.reserve_bytes + d.booked_bytes + need
   return (
     <SettingRow
       label={`Disk: ${d.name}`}
       help={`${gib(d.free_bytes)} free of ${gib(d.total_bytes)}.${d.save_band_bytes > 0 ? ` ${gib(d.save_band_bytes)} of what is kept free is for saving session VM memory to disk.` : ''}${d.booked_bytes > 0 ? ` Writes under way have yet to take ${gib(d.booked_bytes)}, which raises the line until they end.` : ''}`}
       control={<Badge tone={fits ? 'done' : 'failed'}>{fits ? 'Launch fits' : 'Launch refused'}</Badge>}
     >
-      <Room label={`${d.name} free`} free={d.free_bytes} total={d.total_bytes} keep={keep} need={need} />
+      <Room label={`${d.name} free`} free={d.free_bytes} total={d.total_bytes} keep={d.reserve_bytes} booked={d.booked_bytes} need={need} />
     </SettingRow>
   )
 }
