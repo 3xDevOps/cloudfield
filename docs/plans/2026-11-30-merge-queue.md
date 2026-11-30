@@ -29,8 +29,9 @@ queue began to drop a failed entry alone, 163 pull requests merged:
   rest on the entry's own change or on infrastructure (one row per run in
   `evidence/failures-*.md`). 60 of the 204 runs that passed or failed on
   their own content failed only for intermittent or infrastructure causes.
-- 26 of the 38 intermittent tests and steps are already fixed on main. Runs
-  with a cause still open: 16 of 204 (0.078). That drop is the largest
+- When the window closed, 26 of the 38 intermittent tests and steps were
+  already fixed on main. Runs with a cause still open then: 16 of 204
+  (0.078). That drop is the largest
   saving, and it has already been made.
 - 40 of the 163 were queued more than once. In the whole window entries left
   the queue 48 times by hand (26 after a failed run), 12 times for a
@@ -47,7 +48,7 @@ hours: median 26 minutes, worst 52. That is too few to rank on.
 
 The savings below are from one model (`evidence/same-baseline.md`): the
 window's real arrivals and run lengths replayed under today's rule, with the
-failure rate still open on main (0.078). Its baseline is a median 134
+failure rate still open on main when the window closed (0.078). Its baseline is a median 134
 minutes from queued to merged, p90 562. Under the old rule the same model
 reproduces the real window to within 10% when replayed with the real
 failures. Each saving is minutes per merged
@@ -57,20 +58,23 @@ cost. They overlap and do not add.
 1. **Finish the intermittent failures. Median 1, mean 23.** Most pull
    requests gain nothing; the ones behind a failure gain hours. Under
    today's rule every failed run removes its entry and rebuilds the ones
-   behind it: about 249 queue minutes per failure across the queue. 12
-   intermittent tests or steps and 4 infrastructure causes are not fixed
-   (`evidence/intermittent-tests.md`). Cost: a small pull request each, no
+   behind it: about 249 queue minutes per failure across the queue. When
+   the window closed 12 intermittent tests or steps and 4 infrastructure
+   causes were not fixed (`evidence/intermittent-tests.md`). Cost: a small pull request each, no
    risk, no money; the Windows-only tests need a Windows machine to
    reproduce.
    **Status: under way.** Fixed on 2026-11-30, each at its root with a
-   forced reproduction: #1350 (`internal/slack` reconnect), #1355
-   (`internal/syncd` rename on Windows), #1358 (`internal/coordtransport`
-   cancel on Windows), #1357 (the phone tab bar sent a tap to the wrong tab
-   while loading: a fault in the product, which
-   `dialog-anchor.mobile.spec.ts` had caught), #1362 (the fixture's apt
-   security source), #1364, #1365 and #1366 (three tests that appeared
-   after the window; see the failure rate below). Not fixed: see "Left
-   alone" and the failure rate below.
+   forced reproduction. From the window's list: #1355 (`internal/syncd`
+   rename on Windows), #1358 (`internal/coordtransport` cancel on
+   Windows), #1357 (the phone tab bar sent a tap to the wrong tab while
+   loading: a fault in the product, which `dialog-anchor.mobile.spec.ts`
+   had caught) and #1362 (the fixture's apt security source). That leaves
+   9 of the 38 tests and steps and 3 infrastructure causes: "Still open
+   from change 1" and "Left alone" below. Seen in pull request runs, not
+   in the queue's records here: #1350 (`internal/slack` reconnect, run
+   46290664273) and #1365 (`internal/harness`, "Text file busy", run
+   46366479275). Seen in the queue after the window (the failure rate
+   below): #1364 and #1366, and by other sessions #1367 and #1372.
 2. **Take the two integration jobs and dashboard-e2e out of the queue run,
    once the ready run gates queueing. Median 14, mean 17** (median 16, mean
    26 counting the 7 of the 16 open failures that lie in those jobs). A
@@ -153,8 +157,8 @@ on one of these tests.
 
 ## Still open from change 1
 
-Not started, each seen in one or two queue runs of the window; the reading
-of each is in `evidence/intermittent-tests.md`:
+Not started unless said, each seen in one or two queue runs; the reading
+of those from the window is in `evidence/intermittent-tests.md`:
 
 - The Windows install step "desktop did not render onboarding" (runs
   46023657853, 46035370190) and the update step "the renamed app is
@@ -166,9 +170,10 @@ of each is in `evidence/intermittent-tests.md`:
   `watches-durability.spec.ts:132` (46051193542), `launch-defaults.spec.ts:40`
   (46163786859), `sleep.spec.ts:13` (46184101482) and
   `development-browser/browser.mobile.spec.ts:8` (46222967937).
-- `TestShellLinkLaunchesNativeConsumer` on Windows (46369264905): its launch
-  ran out the test's 30 seconds and the log cannot say where; the test now
-  reports that, so the next failure can be traced.
+- `TestShellLinkLaunchesNativeConsumer` on Windows, seen after the window
+  (46369264905): its launch ran out the test's 30 seconds and the log
+  cannot say where. #1384 makes the test report the timeout, each phase's
+  time and whether its fixture ran, so the next failure can be traced.
 
 ## Left alone, by decision on 2026-11-30
 
