@@ -4,6 +4,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -14,9 +15,9 @@ import (
 	"time"
 )
 
-// A mirror that accepts connections and never answers holds stock apt on one
-// file without limit, and apt fails over one file at a time. So apt gives up
-// on a mirror after 5 s, and the mirrors that serve InRelease now come first.
+// A mirror that accepts connections and never answers costs stock apt minutes
+// a file, and apt fails over one file at a time. So apt gives up on a mirror
+// after 5 s without data, and the mirrors that serve InRelease come first.
 const systemdImageDockerfile = `FROM ubuntu:24.04
 RUN printf 'Acquire::Retries "0";\nAcquire::http::Timeout "5";\n' > /etc/apt/apt.conf.d/99mirror-failover \
  && up='' down='' \
@@ -42,10 +43,12 @@ func TestDockerSystemdTmpfilesLeavesTheSharedHome(t *testing.T) {
 	d := newTestDocker(t)
 	image := fmt.Sprintf("aether-it-systemd:%d", os.Getpid())
 	build := exec.CommandContext(ctx, "docker", "build", "-t", image, "-")
+	// docker build runs buildx as a child that inherits the output pipes, so
+	// killing docker alone leaves CombinedOutput waiting on them.
 	build.WaitDelay = 10 * time.Second
 	build.Stdin = strings.NewReader(systemdImageDockerfile)
 	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build %s: %v (context: %v)\n%s", image, err, ctx.Err(), out)
+		t.Fatalf("build %s: %v\n%s", image, errors.Join(err, ctx.Err()), out)
 	}
 	t.Cleanup(func() { _ = exec.Command("docker", "image", "rm", "-f", image).Run() })
 
