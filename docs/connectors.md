@@ -391,13 +391,13 @@ The connector has these tools and no others:
 | `aether_launch_options` | What you can launch and on which account: workspaces, your accounts with their usage, each account's agents and modes, fallback, a workspace's templates, and an agent's models when asked for ([Launch options](#launch-options)) | `read` |
 | `aether_list_sessions`, `aether_get_session` | Your sessions (or everyone's with `mine: false`) with their last report, filtered by workspace, activity, what needs you, or words in the title, task, workspace name or branch; one session with what it waits on, its `wait_conditions`, its latest report and its pull request; `evidence: true` adds [progress evidence](#progress-evidence); with `idempotency_key`, only what became of your message to that session with that key | `read` |
 | `aether_session_history` | A page of a session's conversation (Enhanced) or terminal, with the session's newest reports, the same on every page; `limit` (default 20, at most 50) caps the page and the reports. `view: "reports"` returns only its reports, each summary and body whole; `view: "messages"` only its agent's own messages, each put together from its segments | `read` |
-| `aether_needs_attention` | What needs you, the dashboard's **Needs you** list, each item naming the tool that answers it; an item whose reason shows the start of its session's newest report and not all of it (the server cuts a blocked report's reason at 256 characters and the tool any reason at 600) has `cut`, which names the read that returns the report's summary whole, as `aether_get_session`'s `needs_you` does. The mark is a hint: a reason the server shortened to fewer than 120 characters, or whose report lies behind more than 100 newer timeline entries of its session, is cut and not marked | `read` |
+| `aether_needs_attention` | What needs you, the dashboard's **Needs you** list, each item naming the tool that answers it; an item whose reason shows the start of its session's newest report and not all of it (the server cuts a blocked report's reason at 256 characters and the tool any reason at 600) has `cut`, which names the read that returns the report's summary whole, as `aether_get_session`'s `needs_you` does. The mark is a hint: a reason the server shortened to fewer than 120 characters, or whose report lies behind more than 100 newer timeline entries of its session, is cut and not marked; a session the server ended names the dashboard, where opening it answers | `read` |
 | `aether_read_request` | A permission request too long for the list, a part at a time | `read` |
 | `aether_activity_summary` | What your sessions did today, yesterday or this week, in your time zone | `read` |
 | `aether_session_changes`, `aether_pr_status` | A session's commits, conflicts, changed files and optionally its diff, for its primary or an extra repo, paged; its pull request's checks, reviews, comments, merge state and head commit | `read` |
 | `aether_overlaps`, `aether_memory_search` | Pairs of active sessions touching the same files, each with its first three shared files and their count; the workspace's [team memory](memory.md), or with `id` one note with the notes that replaced it or that it replaced | `read` |
 | `aether_changes` | What changed since a cursor: session status, reports, agent mail, pull requests and lifecycle, oldest first, paged with `next_cursor` | `read` |
-| `search`, `fetch` | Find runs by text, in the shape ChatGPT deep research uses | `read` |
+| `search`, `fetch` | Find sessions by text, in the shape ChatGPT deep research uses | `read` |
 | `aether_watches` | Your [watches](watches.md), each with its state, conditions and last notice; with `watch_id`, one watch with its 10 newest notices and where each was delivered | `read` |
 | `aether_launch_session` | Start a session, from a task or a saved [template](teams.md#task-templates-and-schedules), on any account you may use, with a fallback policy and extra repositories | `write` |
 | `aether_message_session`, `aether_answer` | Message a session; answer an agent's or a teammate's question | `write` |
@@ -416,7 +416,7 @@ Things to ask:
 
 - "What needs me in Cloudfield?"
 - "What is the agent working on edge doing?"
-- "Launch a Claude run in api to fix the flaky login test."
+- "Launch a Claude session in api to fix the flaky login test."
 - "Which subscription has the most usage left? Launch the docs fix on it."
 - "What changed since I last asked?"
 - "What did my agents do today?"
@@ -578,7 +578,14 @@ as that member, to that session, with that key is the same message, and
 repeating that call delivers it at most once; a message you sent as another
 member, such as one since merged into yours, is not found. A
 `sent` message with `agent_delivery: "queued"` is handed over and queued for
-the agent; the server has not recorded the agent taking it. `deliver_after`
+the agent; the server has not recorded the agent taking it. When its agent
+can take it into the running turn, the answer says so: repeating the
+`aether_message_session` call with its key and `steer: true` delivers it there
+now, at most once
+([enhanced-sessions.md](enhanced-sessions.md#permissions-and-input)); a repeat
+that cannot answers that the message is still queued, with the server's
+reason under `not_delivered`. After ten minutes queued behind that turn the
+answer gives `behind_turn_since`, the turn's start. `deliver_after`
 is given for a `queued` message, `delivered_at` for a `sent` one, and
 `agent_delivery` for a `sent` one or an `uncertain` one the agent took. The
 record of an `uncertain` message cannot say whether it was delivered, unless

@@ -250,6 +250,20 @@ describe('saved launch draft', () => {
     expect(useStore.getState().waitingLaunches['run-w']?.state).toBe('waiting')
   })
 
+  it('says why a kept launch waits in the server\'s words when the server is restarting for an update', async () => {
+    const refusal = 'scheduler: the server is restarting for an update, so nothing starts until it is back; try again in a minute'
+    const message = vi.spyOn(toast, 'message')
+    useStore.setState({ info: { ...serverInfo, features: ['launch-wait'] } })
+    vi.mocked(api.runLaunchOrWait).mockResolvedValue({
+      waiting: { id: 'run-w', workspace_id: workspace.id, harness: 'claude', state: 'waiting', refusal, attempts: 0, passed: 0, created_at: '2026-11-27T22:00:00Z', expires_at: '2026-11-28T22:00:00Z' },
+    })
+    render(<PaletteDialogs />)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(message).toHaveBeenCalledWith('The launch waits and starts by itself.', { description: refusal }))
+    expect(message).not.toHaveBeenCalledWith(expect.stringContaining('no room'))
+  })
+
   it('sends a launch whose answer was lost again under the same key, and a refused one under a new key', async () => {
     useStore.setState({ info: { ...serverInfo, features: ['launch-wait'] } })
     const keys = () => vi.mocked(api.runLaunchOrWait).mock.calls.map(([params]) => params.idempotency_key)
@@ -621,6 +635,51 @@ describe('new run', () => {
     await userEvent.type(screen.getByLabelText('Task'), 'write the changelog')
     await userEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ limits: { memory_bytes: 1.5 * 2 ** 30, pids: 256 } })))
+  })
+
+  it('tells a member which typed limits are above the server limit, and still launches with them', async () => {
+    useStore.setState({ capabilities: { gateway: 'remote', methods: ['*'], ws: [] }, info: { ...serverInfo, features: ['launch-limits'], member: { ...alice, role: 'collaborator' } } })
+    await open()
+    await userEvent.click(screen.getByRole('button', { name: /Resource limits/ }))
+    expect(screen.getByText(/Caps this run only, up to the server limit\./)).toBeTruthy()
+    await userEvent.type(screen.getByLabelText('CPUs'), '64')
+    await userEvent.type(screen.getByLabelText('Memory (GiB)'), '32')
+    await userEvent.type(screen.getByLabelText('Processes'), '256')
+    expect(screen.getByText('This session gets 8 CPUs, not 64; 8 GiB memory, not 32: that is the server limit. A super admin can raise it in Settings → Server → Session limits.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Resource limits/ }).textContent).toContain('8 CPUs, 8 GiB memory, 256 processes')
+    await userEvent.type(screen.getByLabelText('Task'), 'write the changelog')
+    await userEvent.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ limits: { cpus: 64, memory_bytes: 32 * 2 ** 30, pids: 256 } })))
+  })
+
+  it('tells a super admin they may go above the server limit', async () => {
+    useStore.setState({ capabilities: { gateway: 'remote', methods: ['*'], ws: [] }, info: { ...serverInfo, features: ['launch-limits'] } })
+    await open()
+    await userEvent.click(screen.getByRole('button', { name: /Resource limits/ }))
+    await userEvent.type(screen.getByLabelText('CPUs'), '64')
+    expect(screen.getByText('Caps this run only. An empty field uses the server limit, shown in grey. As a super admin you may go above it.')).toBeTruthy()
+    expect(screen.queryByText(/that is the server limit/)).toBeNull()
+  })
+
+  it('says what the session was given when the server lowered its limits', async () => {
+    useStore.setState({ info: { ...serverInfo, features: ['launch-wait'] } })
+    const success = vi.spyOn(toast, 'success')
+    const note = vi.spyOn(toast, 'message')
+    vi.mocked(api.runLaunchOrWait)
+      .mockResolvedValueOnce({ run: run(), limits: { cpus: 8, pids: 256 }, limits_asked: { cpus: 64, pids: 256 } })
+      .mockResolvedValueOnce({
+        waiting: { id: 'run-w', workspace_id: workspace.id, harness: 'claude', state: 'waiting', refusal: 'scheduler: insufficient host memory headroom', attempts: 0, passed: 0, created_at: '2026-11-27T22:00:00Z', expires_at: '2026-11-28T22:00:00Z' },
+        limits: { memory_bytes: 8 * 2 ** 30 },
+        limits_asked: { memory_bytes: 32 * 2 ** 30 },
+      })
+    await open()
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(success).toHaveBeenCalledWith('Session launched within the server limit: 8 CPUs, not 64.'))
+    useStore.setState({ paletteDialog: 'launch' })
+    cleanup()
+    await open()
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(note).toHaveBeenCalledWith('The launch waits and starts by itself, within the server limit: 8 GiB memory, not 32.', { description: 'scheduler: insufficient host memory headroom' }))
   })
 
   const url = 'https://linear.app/acme/issue/ENG-123'

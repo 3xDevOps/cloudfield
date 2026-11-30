@@ -247,6 +247,21 @@ export function useHeldRuns(ids: string[]): void {
   useEffect(() => {
     if (!paged || missing.length === 0) return
     for (const id of missing) asked.set(id, snapshot)
-    readRunsByID(useStore, missing).catch((err: unknown) => toast.error(errorSentence(err)))
+    // An answer from before a change of access or identity would bring back what it removed, and
+    // one from before an open acknowledged meanwhile would bring back the unopened mark.
+    const { identityKey, openedSeq } = useStore.getState()
+    const same = current(useStore)
+    const stale = new AbortController()
+    const stop = useStore.subscribe((s) => {
+      if (!same() || s.identityKey !== identityKey) stale.abort()
+    })
+    readRunsByID(useStore, missing, api, stale.signal)
+      .then(() => {
+        if (stale.signal.aborted) return
+        const s = useStore.getState()
+        for (const id of missing) if (s.openedSeq[id] !== openedSeq[id]) s.applyFinishOpened(id)
+      })
+      .catch((err: unknown) => toast.error(errorSentence(err)))
+      .finally(stop)
   }, [paged, missing, snapshot])
 }

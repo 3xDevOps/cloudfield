@@ -4,7 +4,7 @@ import type { Capability } from '@/lib/capability'
 
 export type CategoryID = 'general' | 'launch' | 'agents' | 'connections' | 'notifications' | 'watches' | 'memory' | 'assistant' | 'children' | 'usage' | 'this-computer' | 'server' | 'machines' | 'remote-access'
 
-export type Gates = { cap: Capability; admin: boolean; superAdmin: boolean; assistant: boolean; onboarding: boolean; member: boolean; workspace: boolean }
+export type Gates = { cap: Capability; admin: boolean; superAdmin: boolean; assistant: boolean; onboarding: boolean; member: boolean; workspace: boolean; autoUpdate: boolean }
 
 export type Category = {
   id: CategoryID
@@ -73,6 +73,7 @@ export const entries: SettingEntry[] = [
   { id: 'danger-zone', category: 'this-computer', label: 'Clear local state', help: 'Forget every server, edge sign-in and device key on this computer.', keywords: 'reset logout disconnect clear forget danger', visible: (g) => g.cap.hasLocal('link.reset') },
   { id: 'version', category: 'server', label: 'Version', help: 'Server version and updates.', keywords: 'update upgrade release tailnet' },
   { id: 'release-channel', category: 'server', label: 'Release channel', help: 'Stable, Beta or Nightly: the releases the server and its apps follow.', keywords: 'update upgrade nightly beta stable channel promote', visible: (g) => g.cap.hasMethod('server.release_channel_set') },
+  { id: 'auto-update', category: 'server', label: 'Automatic updates', help: 'Whether the server installs a release by itself: off, when idle, or as soon as it is out.', keywords: 'update upgrade automatic auto idle restart nightly', visible: (g) => g.autoUpdate && g.cap.hasMethod('server.auto_update_set') },
   { id: 'disk', category: 'server', label: 'Disk and performance', help: 'CPU, memory, disk and Docker storage.', keywords: 'disk storage cpu memory insights system' },
   { id: 'run-limits', category: 'server', label: 'Session limits', help: 'Memory, CPU and process ceiling for every session.', keywords: 'memory cpu pids processes limit ceiling resources oom', visible: (g) => g.superAdmin && g.cap.hasMethod('server.run_limits') },
   { id: 'docker', category: 'server', label: 'Docker inside sessions', help: 'Lets agents build and run containers inside their sessions.', keywords: 'sysbox docker compose buildx container', visible: (g) => g.superAdmin && g.cap.hasMethod('server.sysbox.status') },

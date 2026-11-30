@@ -67,6 +67,10 @@ type acpDriver struct {
 	ops     map[domain.RunID]*opLock
 	waiters map[domain.RunID]*waiter
 	opening map[domain.RunID]*opening
+	// behind holds the prompts that waited for a turn to end when a save
+	// detached the run's session, until the session that adopts it takes
+	// them or the run has no agent to take them.
+	behind map[domain.RunID][]acphost.Queued
 }
 
 // opLock and waiter entries live only while someone holds or waits on them.
@@ -105,6 +109,7 @@ func newACPDriver(s *Scheduler) *acpDriver {
 		runs:    make(map[domain.RunID]*acpRun),
 		ops:     make(map[domain.RunID]*opLock),
 		waiters: make(map[domain.RunID]*waiter),
+		behind:  make(map[domain.RunID][]acphost.Queued),
 		opening: make(map[domain.RunID]*opening),
 	}
 }
@@ -180,7 +185,28 @@ func (d *acpDriver) Resume(ctx context.Context, entry *supervised, att runtime.A
 }
 
 func (d *acpDriver) Stop(ctx context.Context, run domain.RunID) error {
-	return errors.Join(d.stopAdapter(ctx, run), d.s.cfg.PTY.StopSession(ctx, ptyhost.RunSession(run)))
+	err := d.stopAdapter(ctx, run)
+	d.ended(run)
+	return errors.Join(err, d.s.cfg.PTY.StopSession(ctx, ptyhost.RunSession(run)))
+}
+
+// ended reports the prompts kept for run unsent: no session opens for it.
+func (d *acpDriver) ended(run domain.RunID) {
+	defer d.lockOp(run)()
+	d.unsentBehind(run)
+}
+
+// unsentBehind tells the senders of the prompts a save took off the run's
+// queue that no agent took them. The caller holds the run's op lock.
+func (d *acpDriver) unsentBehind(run domain.RunID) {
+	d.mu.Lock()
+	queued := d.behind[run]
+	delete(d.behind, run)
+	d.mu.Unlock()
+	for _, q := range queued {
+		q.Unsent()
+		d.notice(run, "error", "Message not delivered: agent connection closed", q.Text())
+	}
 }
 
 func (d *acpDriver) LastActivity(run domain.RunID) time.Time {
@@ -806,6 +832,26 @@ func (d *acpDriver) stopping(r *acpRun) bool {
 
 func (d *acpDriver) setRun(run domain.RunID, r *acpRun) {
 	d.mu.Lock()
+	if r.session != nil {
+		// Before the session is published, so they keep their place ahead
+		// of any prompt sent to it.
+		queued := d.behind[run]
+		delete(d.behind, run)
+		d.mu.Unlock()
+		if !r.session.Requeue(queued) {
+			// The agent went away while its session opened, and not every
+			// such end opens another.
+			for _, q := range queued {
+				q.Unsent()
+				const title = "Message not delivered: agent connection closed"
+				// Only a closed session has let go of the item log.
+				if errors.Is(r.session.Notice("error", title, q.Text()), acphost.ErrClosed) {
+					d.notice(run, "error", title, q.Text())
+				}
+			}
+		}
+		d.mu.Lock()
+	}
 	defer d.mu.Unlock()
 	d.runs[run] = r
 	if r.session != nil {
@@ -825,6 +871,7 @@ func (d *acpDriver) disconnected(entry *supervised, err error) {
 	slog.Warn("scheduler: enhanced session failed", "run", entry.runID, "error", err)
 	d.setRun(entry.runID, &acpRun{err: err})
 	d.notice(entry.runID, "error", "Enhanced agent failed", err.Error())
+	d.unsentBehind(entry.runID)
 }
 
 func (d *acpDriver) fail(entry *supervised, err error) {

@@ -567,11 +567,13 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
     set((s) => {
       const current = s.runs[runID]
       if (!current) return {}
+      // The server clears the unopened mark on archive; run.archived does not carry it.
       const next = {
         ...current,
         archived_at: archivedAt ?? undefined,
+        ...(archivedAt && { finish_unopened: false }),
       }
-      if (current.archived_at === next.archived_at) {
+      if (current.archived_at === next.archived_at && current.finish_unopened === next.finish_unopened) {
         return {}
       }
       return { runs: { ...s.runs, [runID]: next } }

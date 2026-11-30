@@ -250,14 +250,16 @@ func (s *Service) settleAgentQueued(ctx context.Context, settled map[string]bool
 	if err != nil {
 		return true, errors.Join(append(errs, fmt.Errorf("collab: list messages queued before the restart: %w", err))...)
 	}
-	undecided := false
+	// A run's later messages wait behind one left undecided, to keep their
+	// order.
+	undecided := map[domain.RunID]bool{}
 	for _, msg := range queued {
-		if settled[msg.ID] {
+		if settled[msg.ID] || undecided[msg.RunID] {
 			continue
 		}
 		delivered, state := s.cfg.Reattached(msg.RunID)
 		if state == Undecided {
-			undecided = true
+			undecided[msg.RunID] = true
 			continue
 		}
 		settled[msg.ID] = true
@@ -277,7 +279,7 @@ func (s *Service) settleAgentQueued(ctx context.Context, settled map[string]bool
 			errs = append(errs, err)
 		}
 	}
-	return undecided || len(unsaved) > 0, errors.Join(errs...)
+	return len(undecided) > 0 || len(unsaved) > 0, errors.Join(errs...)
 }
 
 // redeliver sends a steer that never reached the agent to its adopted

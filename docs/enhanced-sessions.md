@@ -278,7 +278,7 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
 
 A success or failure report from the agent does not close the session: the
 timeline shows **Done** or **Failed**, and you can keep sending messages.
-**Close** ends the session and keeps its sandbox for **Relaunch**, 30 days by
+**Close** ends the session and keeps its sandbox for **Relaunch**, at most 30 days by
 default (`--run-container-ttl`)
 ([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session)).
 
@@ -405,6 +405,35 @@ A message sent during a turn waits for it to end (**Queued**), or joins it with
 **Steer**. If the agent refuses it, the message reads `not_sent` with the agent's
 error. If the connection closes first, the transcript shows `Message not
 delivered: agent connection closed` and the message is not resent.
+
+Its sender can deliver a queued message into the running turn instead:
+**Deliver now** beside it in the dashboard, or the same `aether_message_session`
+call on a connector with the same `idempotency_key` and `steer: true`. Both
+repeat `run.inject` with the message's `idempotency_key` and `steer: true`.
+Nothing is sent unless the agent's session still holds the message queued, so
+the agent gets it once, in the turn or at its end. A room row the agent can
+take this way carries `behind_turn_steerable`. The repeat needs what a new
+steer needs now: **Steer** on the session, the session unprotected, and control
+of it, or no controller and being its owner. Like every `run.inject`, it first
+wakes a sleeping or saved session; a message kept while the VM was saved is
+then delivered into the turn of the agent that picks it up. A member without
+**Steer** is refused like any message to the session. Otherwise, when the
+session is protected or the member does not control it, the session is paused
+or has not come back from the wake yet, or the agent does not support
+steering, the call sends nothing: it returns the message as stored, still
+queued, with the reason in `not_delivered`. If the steer itself fails,
+the agent may have the message: it reads `uncertain` with the error and is not
+queued again. `cloudfield message` sends each call under a new key, so it
+cannot deliver a queued message now.
+
+A message still queued behind a running turn after ten minutes gets one notice
+in the session's history: `A message from <sender> has been queued behind a
+turn running since <YYYY-MM-DD HH:MM> UTC.`, followed by `Deliver now sends it
+into the turn.` when the agent supports steering and `It is delivered when the
+turn ends.` when it does not. Its row in `run.room.list` then carries
+`behind_turn_since`, the turn's start, and the dashboard reads **Queued behind
+a turn running since <time>** in your local time. A sender that is itself a
+session gets no mail about it.
 
 ### Always allow
 

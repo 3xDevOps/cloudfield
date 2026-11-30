@@ -79,6 +79,7 @@ func (s *Scheduler) countCapacityEvents(ctx context.Context, counts store.Capaci
 	// an earlier one left.
 	var recorded *domain.VMCounts
 	var recordedAt time.Time
+	var awake awakeTime
 	vms := time.NewTicker(vmCountEvery)
 	defer vms.Stop()
 	for {
@@ -86,8 +87,15 @@ func (s *Scheduler) countCapacityEvents(ctx context.Context, counts store.Capaci
 		select {
 		case <-ctx.Done():
 			return
-		case now := <-vms.C:
-			if counted := s.VMs(); recorded == nil || counted != *recorded || now.Sub(recordedAt) >= vmCountKept {
+		case <-vms.C:
+			counted := s.VMs()
+			// When the VMs were counted, which a busy loop makes later than
+			// the tick: the time is written to that hour.
+			now := time.Now()
+			if sum, due := awake.add(counted, now); due {
+				countAwake(ctx, counts, sum, now)
+			}
+			if recorded == nil || counted != *recorded || now.Sub(recordedAt) >= vmCountKept {
 				if err := counts.RecordVMCounts(ctx, counted, now); err != nil {
 					slog.Warn("scheduler: capacity: record the session VM counts", "error", err)
 				}
@@ -126,13 +134,50 @@ func (s *Scheduler) countCapacityEvents(ctx context.Context, counts store.Capaci
 	}
 }
 
+// opAwake counts the time session VMs were awake or frozen.
+const opAwake = "awake"
+
+// awakeTime adds up, between VM counts, the time the session VMs were
+// awake or frozen, and is due once every vmCountKept.
+type awakeTime struct {
+	last, flushed time.Time
+	vms           int
+	sum           time.Duration
+}
+
+func (a *awakeTime) add(c domain.VMCounts, now time.Time) (time.Duration, bool) {
+	if a.last.IsZero() {
+		a.flushed = now
+	} else {
+		// Only the VMs of both counts were there in between.
+		a.sum += time.Duration(min(a.vms, c.Awake+c.Frozen)) * now.Sub(a.last)
+	}
+	a.last, a.vms = now, c.Awake+c.Frozen
+	if a.sum == 0 || now.Sub(a.flushed) < vmCountKept {
+		return 0, false
+	}
+	sum := a.sum
+	a.sum, a.flushed = 0, now
+	return sum, true
+}
+
+// countAwake writes the awake time straight to its counter: through
+// countCapacity it would log a line every minute.
+func countAwake(ctx context.Context, counts store.CapacityStore, sum time.Duration, now time.Time) {
+	writeCtx, cancel := context.WithTimeout(ctx, capacityProbeTimeout)
+	defer cancel()
+	if err := counts.CountCapacityEvent(writeCtx, domain.CapacityEvent{At: now.UTC(), Kind: domain.CapacityVMTime, Op: opAwake, Waited: sum}); err != nil {
+		slog.Warn("scheduler: capacity: count the session VMs' awake time", "error", err)
+	}
+}
+
 // countRefusal counts the admission of claim that err refused. A refusal
 // that only says its caller gave up is not one.
 func (s *Scheduler) countRefusal(ctx context.Context, claim *memoryClaim, err error) {
 	e := domain.CapacityEvent{Kind: domain.CapacityRefusal, Op: claim.op, Run: claim.run}
 	var short *memoryShortage
 	switch {
-	case err == nil:
+	case err == nil, errors.Is(err, ErrServerUpdating):
 		return
 	case errors.As(err, &short):
 		e.Cause, e.AvailableBytes, e.FloorBytes = "memory", short.available, short.floor

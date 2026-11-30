@@ -226,7 +226,7 @@ browser-smoke:
 	$(BROWSER_RUN) --test /opt/aether-browser/companion.test.mjs
 
 test:
-	go test $(TEST_RACE)$(if $(TEST_RACE), $(SQLITE_NOCHECKPTR)) -parallel 16 -timeout 20m $(TEST_PKGS)
+	go test $(TEST_RACE)$(if $(TEST_RACE), $(SQLITE_NOCHECKPTR))$(if $(TEST_P), -p $(TEST_P)) -parallel 16 -timeout 20m $(TEST_PKGS)
 
 # internal/store under the race detector, as CI's store-tests job runs it.
 test-store:
@@ -249,8 +249,8 @@ agents-image:
 # Real Claude Code and Codex runs in AGENTS_IMAGE against a mock model. It
 # needs Docker and real git, and `make agents-image` first.
 test-agents:
-	AETHER_AGENTS_IMAGE='$(AGENTS_IMAGE)' go test $(if $(INTEGRATION_NORACE),,-race) -count=1 -timeout=15m -tags integration \
-		-run '^(TestIntegrationRealAgents|TestIntegrationSilentModelParksAsPossibleStall|TestIntegrationClaudeEnhancedSleepsAndWakes|TestIntegrationAlwaysAllowAnswersClaudeCodesPermissionRequests)$$' -v ./internal/server
+	AETHER_AGENTS_IMAGE='$(AGENTS_IMAGE)' go test $(if $(INTEGRATION_NORACE),,-race) -count=1 -timeout=40m -tags integration \
+		-run '^(TestIntegrationRealAgents|TestIntegrationSilentModelParksAsPossibleStall|TestIntegrationClaudeEnhancedSleepsAndWakes|TestIntegrationAlwaysAllowAnswersClaudeCodesPermissionRequests|TestIntegrationWaitWakesASleeper|TestIntegrationRefusedWakeIsKept|TestIntegrationClaudeQueuedMessage)$$' -v ./internal/server
 
 # The dashboard end-to-end suite drives the built SPA in a real browser
 # against a real `aether gui` gateway and a real aether-server, so it runs on

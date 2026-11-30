@@ -101,6 +101,7 @@ var attentionLabels = map[string]string{
 	protocol.AttentionKindNeedsInput:    "The agent needs your input",
 	protocol.AttentionKindReady:         "Finished: review the result. Not blocking; nothing waits on the user",
 	protocol.AttentionKindFailed:        "The agent reported failure",
+	protocol.AttentionKindEnded:         "The server ended the session before it finished; nobody has opened it since",
 }
 
 // stalledLabels replace the kind's label on a stalled session's row, by the

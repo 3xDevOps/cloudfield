@@ -378,6 +378,9 @@ type fakeRuns struct {
 	calls           []string
 	// revokes lists each RevokeAccount as owner:grantee.
 	revokes []string
+	// behind is what each message ID queued behind a running turn reports.
+	behind      map[string]acphost.Behind
+	behindReads int
 	// environmentReads lists the workspaces LoginPayer read.
 	environmentReads []domain.WorkspaceID
 	launchOptions    []domain.LaunchOptions
@@ -577,7 +580,7 @@ func (f *fakeRuns) LaunchWithOptions(ctx context.Context, workspace domain.Works
 	run := &domain.Run{
 		ID: "run_new", WorkspaceID: workspace, MemberID: member, AccountMemberID: account,
 		Task: task, Harness: harness, Mode: mode, Status: domain.RunQueued,
-		CreatedAt: time.Now().UTC(), Fallback: opts.Fallback,
+		CreatedAt: time.Now().UTC(), Fallback: opts.Fallback, Limits: opts.Limits,
 	}
 	if opts.RequestedAccount != account {
 		run.RequestedAccountMemberID = opts.RequestedAccount
@@ -1043,6 +1046,19 @@ func (f *fakeRuns) ProbeGitHubCLI(_ context.Context, member domain.MemberID) (do
 }
 
 func (f *fakeRuns) HoldShell() func() { return func() {} }
+
+// QueuedBehindTurn lists what a test set in behind, and counts the reads.
+func (f *fakeRuns) QueuedBehindTurn(domain.RunID) []acphost.Behind {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.behindReads++
+	var queue []acphost.Behind
+	for tag, b := range f.behind {
+		b.Tag = tag
+		queue = append(queue, b)
+	}
+	return queue
+}
 
 type testEnv struct {
 	srv   *Server

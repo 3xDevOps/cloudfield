@@ -24,6 +24,8 @@ type Services struct {
 	Disk DiskReader
 	// System reads live host and per-container resource usage.
 	System SystemReader
+	// Held reads what held a session's VM back for CPU.
+	Held HeldReader
 	// Files reads workspace trees and run checkouts without exposing host paths.
 	Files FileReader
 	// ServerUpdate replaces the server's own binaries and restarts ().

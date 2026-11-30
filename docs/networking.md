@@ -231,7 +231,7 @@ There are two dashboards, and they are independent.
 
 | | `cloudfield gui` | Server-hosted |
 | --- | --- | --- |
-| Sessions on | Your own machine, on `127.0.0.1` | The server |
+| Runs on | Your own machine, on `127.0.0.1` | The server |
 | Reaches the server | Over the same SSH link as the CLI | Directly, over HTTPS |
 | Works with | Every path above | Tailscale only |
 | Good for | Computers: has the directory picker and other local actions ([local-gateway.md](local-gateway.md)) | Phones and borrowed laptops: open a URL, already signed in |
@@ -333,7 +333,7 @@ within 2 minutes of another join it as one quiet summary, and
 [quiet hours](watches.md#notification-preferences) hold every push for a digest
 sent when they end. An [assistant card](watches.md#assistant-cards) is pushed with
 **Review…**, which opens the card where you approve it, and **Decline**,
-where the device shows them. Runs the
+where the device shows them. Sessions the
 [assistant](assistant.md#notifications) launched for you also notify you when
 they finish, through the [watch](watches.md#assistant-watches) it keeps on
 them.

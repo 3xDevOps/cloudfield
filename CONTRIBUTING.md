@@ -184,8 +184,8 @@ CI on a pull request runs only the fast jobs, and one that changes only
 `docs/` or root-level `*.md` files runs the public audit and nothing else.
 Marking a pull request ready runs the integration and dashboard end-to-end
 suites once. The merge queue runs the full suite on every change before it reaches `main`
-([How CI runs the suites](docs/testing.md#how-ci-runs-the-suites)). Inside an
-Cloudfield run, unset the session's `AETHER_*` variables before testing, or some
+([How CI runs the suites](docs/testing.md#how-ci-runs-the-suites)). Inside a
+Cloudfield session, unset its `AETHER_*` variables before testing, or some
 tests fail
 ([how](docs/testing.md#running-the-docker-suites-inside-a-session)).
 
@@ -287,7 +287,7 @@ checksums, and nothing installs them for you:
 
 ```sh
 gh run list --workflow ci.yml --event merge_group --commit "$(git rev-parse origin/main)" --status success --limit 1
-gh run download <session-id> --name binaries-go --dir aether-main
+gh run download <run-id> --name binaries-go --dir aether-main
 ```
 
 ## Go back to a release
@@ -485,9 +485,18 @@ has the local check and how to force the CI jobs on a branch.
 
 Commit messages, pull request titles and code style follow
 [AGENTS.md](AGENTS.md#commits). Update the guide in `docs/` that a change
-affects in the same pull request. An agent working inside a Cloudfield run ends
+affects in the same pull request. An agent working inside a Cloudfield session ends
 every pull request description with `Opened from Aether session <session id>`, using
 the `run_id` that `cloudfield-internal status` reports.
+
+A pull request description follows `.github/pull_request_template.md`: the
+goal in one sentence, `What it looks like` for a change to what a person
+sees, `Found on the way` for faults outside the goal that are the same on `main`, and one
+table line per review round
+([AGENTS.md](AGENTS.md#pull-request-descriptions)). What counts as a review
+finding, when review rounds end, and which changes get a security pass are in
+the merge gate
+([AGENTS.md](AGENTS.md#working-in-parallel-as-a-cloudfield-agent)).
 
 AI tools are welcome under the [AI contributions policy](AI_POLICY.md): you
 own what you submit, you add `This PR was made with the help of <name of
@@ -531,7 +540,7 @@ its own. That push session runs the full suite, except that it may run only `cha
 the queue session, when the newest merge queue session of the same commit
 succeeded ([How CI runs the suites](docs/testing.md#how-ci-runs-the-suites)).
 If you re-run that queue session after the push, re-run the whole push
-session too (`gh run rerun <session-id>`, not `--failed`): the check reads
+session too (`gh run rerun <run-id>`, not `--failed`): the check reads
 only the push session. From a `main` checkout with `gh` and
 `jq`:
 
@@ -568,7 +577,7 @@ installer too when OpenSSL 3 is present. Images carry Sigstore build
 attestations. Windows and macOS binaries are not code-signed.
 
 A failure before publishing leaves at most a draft: fix the cause and run
-`gh run rerun <session-id> --failed`. Published assets are never replaced, so a
+`gh run rerun <run-id> --failed`. Published assets are never replaced, so a
 bad published release needs a new tag.
 
 ### Promote
@@ -587,8 +596,19 @@ tag would refuse the same build), and calls `release-build.yml`, whose `release`
 annotated tag (`vX.Y.Z-beta.N` or `vX.Y.Z`, with a `build:` line) once
 every asset is built. `-f version=X.Y.Z` names another version, at least
 the current nightly base. A failed run is re-run with `gh run rerun
-<session-id> --failed`; a new dispatch of the same commit reuses a tag it
+<run-id> --failed`; a new dispatch of the same commit reuses a tag it
 left without a release.
+
+Promote a nightly to beta only after that nightly has run on a real server
+with real sessions for at least 6 hours. The workflow does not check this.
+Every Promote run waits for a required reviewer of the `release`
+environment; whoever approves one that promotes a nightly writes which server and since when (UTC) in the approval's
+comment, and does not approve without knowing both. Read a run's comments
+back with:
+
+```sh
+gh api repos/3xDevOps/cloudfield/actions/runs/<run-id>/approvals --jq '.[] | .state, .comment'
+```
 
 Promote runs only from `main`, and refuses a dispatcher or re-runner who is
 not a repository admin. An agent promotes by running that command on an

@@ -105,6 +105,7 @@ export type AttentionKind =
   | 'needs-input'
   | 'ready'
   | 'failed'
+  | 'ended'
 
 /** One session that waits on the caller, under the first Needs you row that holds for it. */
 export interface AttentionItem {
@@ -890,6 +891,10 @@ export interface RoomMessage {
   decided_at?: string
   delivered_at?: string
   agent_delivery?: 'queued' | 'delivered'
+  /** When the agent's running turn began, on a steer queued behind it for ten minutes or more. */
+  behind_turn_since?: string
+  /** Set on a steer the agent's session holds behind its running turn when the agent can take it into that turn. */
+  behind_turn_steerable?: boolean
   failure?: RoomMessageFailure
   /** Set only on a comment: who completed or deleted it, and when. */
   resolved_at?: string
@@ -927,6 +932,8 @@ export interface RoomPostResult {
   receipt?: RoomDeliveryReceipt
   /** What an enhanced run's agent did with a delivered steer. */
   outcome?: 'sent' | 'queued' | 'injected'
+  /** Why a repeat with steer of a queued message sent nothing; the message stays queued. */
+  not_delivered?: string
 }
 
 export interface RoomDecideResult {
@@ -2183,6 +2190,18 @@ export interface PendingServerUpdate {
   requested_at: string
   /** The server scheduled it itself, when its release check found a newer build on its channel. */
   by_server?: boolean
+  /** The automatic-updates setting a server-scheduled update applies under. */
+  rule?: AutoUpdate
+}
+
+/** When the server applies a release by itself: never, once idle, or as soon as its check finds one. */
+export type AutoUpdate = 'off' | 'idle' | 'available'
+
+/** server.auto_update_set. `retired` is the server's own pending update that turning the setting off cleared. */
+export interface ServerAutoUpdateSet {
+  auto_update: AutoUpdate
+  previous: AutoUpdate
+  retired?: string
 }
 
 /** What a pending update is still waiting for. Paused runs are reported
@@ -2191,6 +2210,10 @@ export interface ServerUpdateWaiting {
   runs: number
   paused: number
   shells: number
+  /** Launches, wakes and reopens not finished: all an update under "available" waits for. */
+  starting?: number
+  /** RFC3339 time an "available" update tries again after a starting session undid an attempt. */
+  retry_at?: string
 }
 
 /** The outcome of the last update the server tried. */
@@ -2199,6 +2222,8 @@ export interface ServerUpdateAttempt {
   outcome: 'applied' | 'failed'
   /** The real error behind a failed attempt. */
   detail?: string
+  /** The automatic-updates setting that applied an update the server scheduled itself. */
+  rule?: AutoUpdate
   at: string
 }
 
@@ -2211,6 +2236,12 @@ export interface ServerUpdateStatus {
   server_hotfix?: number
   /** The release channel the server follows; absent on servers from before channels. */
   channel?: ReleaseChannel
+  /** Absent on servers from before the setting, which update themselves when idle. */
+  auto_update?: AutoUpdate
+  /** A server that updated itself before the setting existed, until a super admin chooses: `dropped` when the upgrade cancelled the update it had scheduled. */
+  auto_update_note?: 'off' | 'dropped'
+  /** The release an "off" server asks its super admins to apply. */
+  prompt?: string
   /** The server has not chosen a channel yet and follows beta. */
   channel_pending?: boolean
   /** The running build is above the channel's: the server stays on it until the channel reaches it. */
@@ -2402,6 +2433,8 @@ export type ServerUpdatePhase =
   | 'failed'
   | 'rolled_back'
   | 'cancelled'
+  /** An "off" server's prompt for a release: no update is in progress. */
+  | 'available'
 
 /** The server.update event payload: one moment of a self-update. */
 export interface ServerUpdatePayload {
@@ -2411,6 +2444,8 @@ export interface ServerUpdatePayload {
   /** The real error behind a failed or rolled_back phase. */
   detail?: string
   from_version?: string
+  /** The automatic-updates setting behind a phase the server caused itself. */
+  rule?: AutoUpdate
 }
 
 
@@ -2849,3 +2884,6 @@ export interface LaunchWaiting {
 
 /** The `server.info` feature of a server that keeps launches with `wait`. */
 export const launchWaitFeature = 'launch-wait'
+
+/** The `server.info` feature of a server that holds a launch's limits to its own. */
+export const launchLimitsFeature = 'launch-limits'

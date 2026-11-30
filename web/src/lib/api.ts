@@ -126,7 +126,9 @@ import type {
   ServerEdge,
   ServerEdgeClaimCode,
   ServerInfo,
+  AutoUpdate,
   ReleaseChannel,
+  ServerAutoUpdateSet,
   ServerReleaseChannelSet,
   ServerUpdateResult,
   ServerUpdateStatus,
@@ -580,9 +582,10 @@ export const api = {
     call<{ run: Run; pull_requests?: RecordedPullRequest[] }>('run.get', { run_id: runID }),
   runLaunch: (params: RunLaunchParams) => call<{ run: Run }>('run.launch', params).then((r) => r.run),
   /** `runLaunch` on a server with the `launch-wait` feature: a launch it has
-   * no room for is kept, and the answer is `waiting` instead of `run`. */
+   * no room for is kept, and the answer is `waiting` instead of `run`.
+   * `limits_asked` is set when the server lowered `limits` to its own. */
   runLaunchOrWait: (params: RunLaunchParams) =>
-    call<{ run?: Run; waiting?: LaunchWaiting }>('run.launch', { ...params, wait: true }),
+    call<{ run?: Run; waiting?: LaunchWaiting; limits?: RunLimits; limits_asked?: RunLimits }>('run.launch', { ...params, wait: true }),
   launchWaitingList: (id?: string, signal?: AbortSignal) =>
     call<{ waiting: LaunchWaiting[] }>('launch.waiting.list', id ? { id } : {}, signal).then((r) => r.waiting),
   launchWaitingCancel: (id: string) => call<LaunchWaiting>('launch.waiting.cancel', { id }),
@@ -854,6 +857,9 @@ export const api = {
   /** Super admin: with `dryRun`, what moving to `channel` would do, saving nothing. */
   serverReleaseChannelSet: (channel: ReleaseChannel, dryRun = false) =>
     call<ServerReleaseChannelSet>('server.release_channel_set', { channel, ...(dryRun ? { dry_run: true } : {}) }),
+  /** Super admin: when the server applies a release by itself. */
+  serverAutoUpdateSet: (autoUpdate: AutoUpdate) =>
+    call<ServerAutoUpdateSet>('server.auto_update_set', { auto_update: autoUpdate }),
   /** Asks the server to update itself to the latest release now, at the
    * next idle moment, or to cancel the pending one. */
   serverUpdate: (when: ServerUpdateWhen) =>

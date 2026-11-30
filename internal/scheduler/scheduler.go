@@ -254,6 +254,9 @@ type Scheduler struct {
 	capacityReservations uint64
 	// memoryClaims is guarded by capacityGate.
 	memoryClaims []*memoryClaim
+	// startsClosed refuses every admission once a server update is
+	// committed (CloseStarts). Guarded by capacityGate.
+	startsClosed bool
 
 	// members is what the spare sessions follow of each member, and
 	// sparesLeft the spares whose removal failed, both guarded by mu.
@@ -292,6 +295,8 @@ type Scheduler struct {
 	vmBrakeTargets  []runtime.ID
 	// vmMemoryWaking holds, under mu, while a wake the guard started runs.
 	vmMemoryWaking bool
+	vmCPU          vmCPURings
+	vmFreezes      vmFreezes
 
 	mu   sync.Mutex
 	runs map[domain.RunID]*supervised
@@ -469,7 +474,11 @@ type supervised struct {
 	// memorySaved is the host memory of a working session VM the memory
 	// guard saved, which it wakes once that much is free again; zero for
 	// every other run.
-	memorySaved    uint64
+	memorySaved uint64
+	// memorySavedAt is when the memory guard, or an admission, last saved
+	// an open session's VM, and lastMemorySave that sleep, once it woke.
+	memorySavedAt  time.Time
+	lastMemorySave domain.HeldSpan
 	diskReleasedAt time.Time
 	killRequested  bool
 	killActor      domain.MemberID
@@ -994,11 +1003,17 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		defer close(memoryWatched)
 		s.watchVMMemory(watchCtx)
 	}()
+	cpuWatched := make(chan struct{})
+	go func() {
+		defer close(cpuWatched)
+		s.watchVMCPU(watchCtx)
+	}()
 	defer func() {
 		stopWatch()
 		<-watched
 		<-disksWatched
 		<-memoryWatched
+		<-cpuWatched
 	}()
 	interval := s.cfg.PollInterval
 	if interval > time.Minute {

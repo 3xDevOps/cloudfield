@@ -25,7 +25,7 @@ the server.
 
 The server must have tailnet sign-in on. `cloudfield-server setup` turns it on when
 you answer yes to its tailnet question ([install.md](install.md#first-boot)).
-The teammate joins your tailnet and sessions:
+The teammate joins your tailnet and runs:
 
 ```sh
 cloudfield link my-server
@@ -390,7 +390,7 @@ deploy key). A new mirror starts pending: verify it and adopt its first revision
 before the first session. While it is pending, `refresh`, `status` and every
 refused launch print the exact `aether workspace mirror adopt` command for the
 observed revision. Fast-forward updates apply on their own. If upstream
-rewrote history, the base stays put until an admin reviews the candidate and sessions
+rewrote history, the base stays put until an admin reviews the candidate and runs
 `cloudfield workspace mirror adopt --workspace myproject --generation <n> --commit
 <reviewed-sha> --yes`. `cloudfield workspace mirror status` shows where it stands.
 
@@ -826,7 +826,7 @@ counts as exhausted. The move picks an account with usage left as a launch
 does; when none has, it tries one whose usage cannot be read, in the same
 order, since the session would stop anyway. Your own account qualifies there only
 with a login, or an API key the agent signs in with in that mode:
-`ANTHROPIC_API_KEY` for Claude, `CODEX_API_KEY` for a Background Codex run
+`ANTHROPIC_API_KEY` for Claude, `CODEX_API_KEY` for a Background Codex session
 ([per-agent setup](harnesses.md#per-agent-setup)). An account the session already used is
 never tried again: your own, or a shared one whose login the server confirmed
 in the session's sandbox. A shared account whose login never reached the
@@ -907,7 +907,11 @@ dashboard, with its purpose, agent, model, account and state, and
 message, take over or stop it like any session. Its result reaches the parent's
 inbox, as does a notice when it has sat idle or waiting for over an hour, or
 stopped on an error such as a signed-out login for a minute, so the parent can
-wake or stop it. Its success or failure is for the parent
+wake or stop it. A subsession that reported success and saw no activity for
+24 hours is closed as your **Close** would close it: its work is committed
+and published, and **Relaunch** reopens it while its sandbox is kept
+([failure-handling.md](failure-handling.md#what-stays-after-a-session-ends)).
+Its success or failure is for the parent
 alone: it never shows as Needs you or Finished: review and never notifies
 you, though its requests of a person still do
 ([failure-handling.md](failure-handling.md#needs-you)). The agent commands are in

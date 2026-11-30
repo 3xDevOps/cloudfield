@@ -1,0 +1,41 @@
+{
+ "label": "build-cold",
+ "command": [
+  "go",
+  "build",
+  "-debug-actiongraph=/tmp/actiongraph-build.json",
+  "./..."
+ ],
+ "exit": 0,
+ "nproc": 1,
+ "env": {
+  "GOCACHE": "/aether-cache/go-build"
+ },
+ "wall_s": 151.2,
+ "user_s": 122.3,
+ "sys_s": 11.0,
+ "cpu_over_wall": 0.88,
+ "max_rss_mib": 844,
+ "machine_stat_delta_s": {
+  "user": 114.98,
+  "nice": 0.0,
+  "system": 11.71,
+  "idle": 0.48,
+  "iowait": 1.59,
+  "irq": 0.0,
+  "softirq": 0.16,
+  "steal": 21.1
+ },
+ "psi_cpu_delta_s": {
+  "some": 29.61,
+  "full": 0.0
+ },
+ "psi_io_delta_s": {
+  "some": 7.41,
+  "full": 1.62
+ },
+ "psi_memory_delta_s": {
+  "some": 0.2,
+  "full": 0.03
+ }
+}

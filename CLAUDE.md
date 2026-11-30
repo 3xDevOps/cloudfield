@@ -156,6 +156,32 @@ refactor(store): collapse sessions into workspaces
 feat(cli)!: drop the aether dash command
 ```
 
+## Pull request descriptions
+
+`.github/pull_request_template.md` holds the layout. `gh pr create --body-file`
+ignores it, so copy it and fill in the copy:
+`cp .github/pull_request_template.md /tmp/pr-body.md`.
+
+- The first line states the goal in one sentence. The change does not grow
+  past that goal. A diff over about 400 lines says, under the goal, why it
+  cannot be split.
+- A change to what a person sees has `## What it looks like` as its first
+  heading: dark-mode screenshots at desktop and phone width, before and
+  after where there was a before, shown inline; for a flow, one GIF of at
+  most 20 seconds recorded from the end-to-end spec that covers it; then two
+  lines of plain words on what a person can now do. A CLI change gets a
+  terminal transcript there instead. Test data only: no real names, hosts
+  or ids. The files live on a branch that holds nothing else, never on
+  `main`, and are linked by commit.
+  [docs/testing.md](docs/testing.md#pictures-for-a-pull-request) has the
+  commands.
+- A fault outside the goal that is the same on `main` is not fixed in this
+  pull request: open an issue (`gh issue create`) and list it under
+  `## Found on the way`.
+- `## Reviews` is a table with one line per review round: round, reviewer
+  and model, findings fixed, findings answered without a change. The answers
+  and their reasons go under the table.
+
 ## Working in parallel as a Cloudfield agent
 
 Many sessions share the same CI runners.
@@ -179,9 +205,28 @@ Many sessions share the same CI runners.
     did not write the change (a subagent is enough; give it the pull
     request, not the author's reasoning). Fix each real finding and answer
     the rest with a reason in the pull request description.
-  - When those fixes change behavior, another such reviewer checks them;
-    repeat until no finding blocks. A rebase or a wording-only fix needs
-    no new review.
+  - A finding is real only when it has all three: a failing scenario traced
+    in the code or text the pull request changes (the inputs, then the
+    wrong outcome); it is inside the pull request's stated goal, or is a
+    regression the pull request causes; a person, or an agent using the
+    product, would hit it. Style, hypotheticals and "could be stricter" are
+    not findings.
+  - Round 1 reviews the whole diff. When its fixes change behavior, another
+    such reviewer checks the fixes and what they touched, and so on: rounds
+    continue while one finds something real and end at the first that does
+    not. There is no fixed number. A rebase or a wording-only fix needs no
+    new review.
+  - Before a fourth round, stop and ask the person or lead who gave the
+    task. Four rounds usually mean the change is too large or a fix keeps
+    breaking something else, and the answer is often to split it.
+  - A change to authorization, to anything that answers for a person (such
+    as always allow), to message or wake delivery, or to stored data also
+    gets one security-minded pass by a fresh reviewer after the rounds end.
+    It is not a numbered round: write `security` in the table's Round
+    column. Its real findings are fixed, and a fix that changes behavior
+    gets a round like any other.
+  - The merge gate's reviewers do not review the pictures under
+    `What it looks like`; the design review below is separate.
   - `CI gate` green on the current head, and no failed `suite` job from
     marking it ready.
 

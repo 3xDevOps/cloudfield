@@ -236,6 +236,7 @@ export function serverUpdateStatus(
     server_version: 'v1.2.3',
     latest: 'v1.3.0',
     update_available: false,
+    auto_update: 'off',
     capable: true,
     ...over,
   }
@@ -945,6 +946,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
       running: { version: 'v1.2.3', build: 0 },
       wait: false,
     })),
+    serverAutoUpdateSet: vi.fn<Api['serverAutoUpdateSet']>(async (autoUpdate) => ({ auto_update: autoUpdate, previous: 'off' as const })),
     sysboxStatus: vi.fn(async () => ({ state: 'on' as const })),
     sysboxInstall: vi.fn(async () => ({ state: 'installing' as const })),
     serverUpdate: vi.fn(async () => ({

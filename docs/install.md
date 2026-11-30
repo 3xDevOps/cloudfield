@@ -16,7 +16,7 @@ container or [virtual machine](#hosts-for-vm-sessions). A
 client is any machine you work from: the `cloudfield` CLI, the desktop app and the
 Android app all connect to that server.
 
-| Component | Sessions on | What it is | Install it with |
+| Component | Runs on | What it is | Install it with |
 | --- | --- | --- | --- |
 | `cloudfield-server` | Linux, x64 and arm64 | The server. Needs Docker. | [The install script](#the-install-script), answering `server` |
 | `cloudfield` | Linux, macOS and Windows, x64 and arm64 | The CLI. `cloudfield gui` also serves the dashboard on your machine. | [The install script](#the-install-script) or the [Windows install script](#windows-install-script) |
@@ -600,7 +600,7 @@ after the key and value of `config set`.
 | `run-cpus`, `run-memory`, `run-pids` | 8 CPUs (at most the host's), 8 GiB, 4096 | Ceilings per session and member environment, not reservations. |
 | `min-free-disk` | `0` (5% of the filesystem, 5 to 20 GiB) | Free-space reserve below which new sessions are refused and a VM session's home takes no new space, and which a stopped session VM's cache write-back must leave free with 4 GiB more. Negative turns all three checks off. |
 | `checkout-ttl` | `72h` | How long a finished session's checkout is kept after the session ends. It also stays while the session's container is kept. Negative keeps it forever. |
-| `run-container-ttl` | `720h`; `168h` for a container that stays frozen in memory | How long a closed session's container or VM disks are kept so the session can be relaunched ([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session)). A relaunched session's clock restarts at its next close. |
+| `run-container-ttl` | `720h`; `168h` for a container that stays frozen in memory | The longest a closed session's container or VM disks are kept so the session can be relaunched ([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session)). They go sooner, the soonest to expire first, once the filesystem holding them is 85% full ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)). A relaunched session's clock restarts at its next close. |
 | `run-sleep-after` | `30m`; `5m` for session VMs | How long an idle Enhanced Claude Code session keeps its container running before Cloudfield stops it until its next use, and how long an idle session VM runs before Cloudfield saves it to disk ([Idle sleep](failure-handling.md#idle-sleep)). A value you set applies to both. `0` keeps every session awake. |
 | `browser-image` | `ghcr.io/3xdevops/aether-browser:<release>` | The image a session's **Browser** tab starts from. Set it and updates stop moving it. |
 | `conflict-coordination` | on | Let overlapping sessions message each other ([coordination.md](coordination.md)). |
@@ -774,7 +774,7 @@ variables. `<config dir>` is the directory that holds `config.json`.
 
 The sync daemon keeps a local clone current without `git fetch`: it fetches
 session branches as agents commit to them, and in a workspace without a source
-mirror it pushes your local base branch to the server. It is optional and sessions
+mirror it pushes your local base branch to the server. It is optional and runs
 once per clone.
 
 ```sh
@@ -814,7 +814,20 @@ Both check the signature, replace `aether-server` and the `aether` beside
 it, and restart the service. The old binaries stay as `aether-server.prev` and
 `aether.prev`, and the database is copied first when its schema changes. If
 the new server does not finish starting, it restores both and records why.
-Sessions keep going; `cloudfield attach` and `cloudfield sync --live` reconnect.
+Sessions keep going. An attached terminal's stream ends: the dashboard's
+terminals reconnect and `cloudfield attach` exits. `cloudfield sync --live`
+stops with `aether: event stream lost; stopping sync`.
+
+An update from a client or the dashboard admits no launch, wake or reopen
+from the moment it commits until the new server is up
+([Automatic updates](#automatic-updates) has the refusal), and waits up to
+2 minutes for the ones already starting before it restarts; one still
+starting then is cut. `sudo cloudfield-server update` restarts the service
+without that: a launch in flight ends `failed`.
+
+When a rollback puts the database copy back, the error it records says so:
+`database restored to the copy taken at <time>; everything the server
+stored in the <duration> since is lost, including what sessions reported`.
 
 `sudo cloudfield-server update` prints each step as it runs, with how long it
 took. The database copy appears only when the release changes the schema, and
@@ -1029,15 +1042,113 @@ CLI follows its own `config.json`, and `stable` when it has none
 
 ### Automatic updates
 
-On every channel, a server applies updates by itself when idle. Its check
-runs every 6 hours. When it finds a release on the server's channel above
-the running build, the server schedules it as `cloudfield server update --when
-idle` would, and applies it once no session is working, no terminal is
-attached and no SSH connection into a session is open. `server.update_status`
-marks that pending update `by_server`, and the timeline names `server` as
-its actor, not a member.
+A super admin chooses when the server applies a release by itself:
 
-The server schedules nothing when:
+| Setting | `--auto` | What the server does with a release its channel offers: a build above the running one, or the same build promoted to its channel |
+| --- | --- | --- |
+| Off (default) | `off` | Never applies it. It prompts its super admins, once per release. |
+| When the server is idle | `idle` | Schedules it as `cloudfield server update --when idle` would, and applies it once no session is working, no terminal is attached and no SSH connection into a session is open. |
+| As soon as a release is out | `available` | Schedules it and applies it whatever is running, waiting only for sessions that are still starting. |
+
+```sh
+cloudfield server update --auto idle
+```
+
+The dashboard has the same choice in **Settings › Server › Release
+channel › Automatic updates**
+([dashboard-frontend.md](dashboard-frontend.md)). `server.update_status`
+carries it as `auto_update`, and `cloudfield server update --status` prints
+`automatic updates  off`.
+
+The server's check runs every 6 hours on every setting.
+
+**Off.** The check's result is a prompt: *Server update to <tag> is
+available (automatic updates are off)* in every workspace's timeline,
+*Server update available* at the foot of a super admin's dashboard
+sidebar, whose **Update** opens **Update now** and **Update when idle**,
+`prompt` in `server.update_status`, and in `--status`:
+
+```
+v0.10.0-nightly.12 is out and automatic updates are off. a super admin applies it with:
+  cloudfield server update --version v0.10.0-nightly.12
+  cloudfield server update --version v0.10.0-nightly.12 --when idle
+```
+
+A server that cannot replace its own binaries, such as the unprivileged
+install, records no prompt: `--status` and the dashboard still show the
+release, with the commands to run on the host.
+
+A release prompts once. The prompt stays until that release is applied,
+a newer one replaces it, an update to it fails, or it is declined (below):
+by a rollback, or by cancelling an update scheduled for it. A prompt has
+no cancel of its own. Members who are not super admins get no sidebar prompt and no notification.
+
+**As soon as a release is out.** An update stops the server process and
+starts the new one; the previous version does not stay up meanwhile. Under
+the shipped unit that is the stop, systemd's 5-second `RestartSec`, and the
+time the new server takes to reconnect its sessions. During it:
+
+- Enhanced and Background agents keep working in their sandboxes; an
+  Enhanced turn keeps streaming once the server is back. The exception is
+  an agent the new server cannot reattach to, such as one in a sandbox
+  from before agent keepers. An Enhanced one has its turn interrupted and
+  its open permission requests dropped, and the session shows **Agent
+  restarted**
+  ([enhanced-sessions.md](enhanced-sessions.md#restarts-and-failures)); a
+  Background one can get its task sent again to a new session. A message
+  sent in the instant of the stop can end **Turn interrupted**: send it
+  again.
+- An attached terminal's stream ends. The dashboard's terminals reconnect;
+  `cloudfield attach` exits. The agent in it keeps running.
+- An SSH connection into a session is cut with `client_loop: send
+  disconnect: Broken pipe`, and what ran in it is gone. `cloudfield sync`
+  stops with `aether: event stream lost; stopping sync`.
+- The server waits for launches it has admitted, since a restart fails
+  them, as it does for a wake or a reopen under way, and looks again once
+  the release has downloaded. When one is starting then, the update is put
+  back and tried again 5 minutes later, doubling up to an hour with each
+  attempt at that release put back since the server started.
+  From that look until the new server is up, nothing is admitted: a
+  launch, wake or reopen that arrives is refused with `scheduler: the
+  server is restarting for an update, so nothing starts until it is back;
+  try again in a minute`. A launch that may
+  [wait for room](failure-handling.md#a-launch-that-waits-for-room) is
+  kept instead and starts on the updated server. It is kept once its base
+  is captured: a caller whose connection the restart closes first sends
+  it again.
+  A session that reaches its usage limit in that window is not moved to
+  another account: it stops at the limit with that refusal as the reason,
+  and nothing moves it afterwards by itself.
+- Every app and CLI older than the new server is refused until it updates
+  ([Update a client](#update-a-client)).
+- A release that does not start is rolled back, which is up to three
+  stops, and is not tried again. When that release changed the database,
+  the rollback puts back the copy taken as the update began: everything
+  the server stored since, including what sessions reported while the
+  release tried to start, is lost. The release has 5 minutes from its first
+  migration to finish starting; the rollback's error gives the copy's time and how long ago
+  that was.
+
+On the nightly channel a scheduled release is cut at most every 4 hours,
+so this setting can restart the server 6 times a day, and once more for
+each nightly an admin cuts by hand.
+
+`server.update_status` marks a pending update the server scheduled
+`by_server` with the `rule` it applies under, `idle` or `available`; `last`
+carries the `rule` of the previous one, and the timeline names `server` as
+the actor and the same `rule`. A member's own `--when idle` update always
+waits for an idle server.
+
+**Upgrading from a release where every server updated itself when idle.**
+The setting starts at Off. Until a super admin chooses, `--status` prints
+`automatic updates are now a choice and are off: a server that updated
+itself when idle no longer does.` with the command that chooses, and the
+dashboard shows a super admin *Auto-updates are now off* with the three
+choices. An update the server had scheduled itself is
+cancelled by the upgrade, the note says so, and the next check prompts for
+that release when it is still above the running build. The change itself leaves a member's scheduled update alone.
+
+The server schedules nothing, and prompts for nothing, when:
 
 - It has not chosen its channel yet, it runs a build from source (a version
   past a tag, or dirty), or it runs a release from before channels, which has
@@ -1056,16 +1167,20 @@ See it with any member's `cloudfield server update --status`. It prints the
 server's version, the latest release on its channel, `update available`,
 when the check ran and why it failed, and the phase of the current update.
 A server-scheduled update shows as `pending update: <tag>, requested by
-server at <time>`, and `waiting: 1 session is still working` says what holds
-it. `last attempt:` gives the outcome and error of the previous update. The
+server at <time> (automatic updates: idle)`, and `waiting: 1 session is
+still working`, or `waiting: 1 session is still starting` under
+`available`, says what holds it; after a starting session undid an attempt
+it reads `waiting: a session was starting when the release had downloaded;
+the next attempt is at <time>`. `last attempt:` gives the outcome and error of the previous update. The
 channel, `channel_wait`, `declined`, `decline_note` and `schedule_error` are
 in `server.update_status` ([local-gateway.md](local-gateway.md)), which the
 dashboard's Settings reads; `--status` does not print them.
 
 Turn it off with `AETHER_NO_UPDATE_CHECK=1` (any non-empty value) in
 `/etc/aether/aether-server.env`, then restart the server. That stops the
-release check and so these updates, including one the server scheduled
-earlier. A member's scheduled update still applies.
+release check on every setting: the server finds no release, so it prompts
+for none and schedules none, and one it scheduled earlier does not apply.
+A member's scheduled update still applies.
 
 A server never schedules again a build a super admin turned down. Each of
 these records that build as declined in the database: `--cancel`, an update
@@ -1241,7 +1356,7 @@ The server keeps all its state in `/var/lib/aether`, or the `data-dir` you set.
 | `signing-keys/` | Each member's private commit signing key, which no container mounts. Without a backup, each member runs `cloudfield github connect` again for a new key. |
 | `linear/` | Each member's personal Linear API key, `<member-id>.key`, readable only by the server's user and never mounted into a container ([linear.md](linear.md#where-the-key-is-stored)). Without a backup, each member saves a new key. |
 | `workspace-secrets/` | Secret workspace variables in plain text, readable only by the server's user. |
-| `mirrors/`, `profiles/` | Source mirror settings and deploy keys, and agent profile snapshots. |
+| `mirrors/` | Source mirror settings and deploy keys. |
 | `server-update/` | Update state, and the database copy taken before an update that changes its schema. |
 | `home-caches/`, `scratch/` | Package caches and each container's `/tmp`. Rebuildable; no backup needed. |
 | `vm/` | With `session-runtime vm`: each VM's disks, logs and saved memory in `<key>/`, and in `images/` the disks VMs boot from, package caches, and the environments members saved (`images/tags.json` and `images/bases/local-*/`). |
@@ -1249,7 +1364,7 @@ The server keeps all its state in `/var/lib/aether`, or the `data-dir` you set.
 
 The other directories hold internal server state. To recover a server, back
 up `aether.db`, `repos/`, `checkouts/*.diffsnap/`, `transcripts/`, `homes/`, `logins/`,
-`signing-keys/`, `linear/`, `profiles/`, `mirrors/` and `workspace-secrets/`. Each
+`signing-keys/`, `linear/`, `mirrors/` and `workspace-secrets/`. Each
 `<run-id>.diffsnap/` of an ended session reads its fork point from `repos/`,
 so back up and restore the two together. With
 `session-runtime vm`, also back up `vm/images/tags.json` and
@@ -1265,8 +1380,9 @@ server keeps those sessions' branches and history, and cannot reopen them.
 > ([security.md](security.md#github-credentials-and-signing-keys)).
 
 Recordings and diff history stay until you delete the session, so watch the disk.
-Keep the path short: one too deep for Unix sockets under `coord/` (about 100
-characters) logs `coordination unavailable for this session`. For agents you do
+Keep the path short: one too deep for Unix sockets under `coord/` (over 107
+bytes) fails the launch with `coord: socket path <path> is <n> bytes, over
+the 107-byte limit: use a shorter state directory`. For agents you do
 not trust, mount the data directory `nosuid,nodev` ([security.md](security.md)).
 
 ## Uninstalling
