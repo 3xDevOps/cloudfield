@@ -212,6 +212,9 @@ func TestSessionSetPermissionPrompts(t *testing.T) {
 	if line := promptsLine(protocol.Run{ID: "r1", AutoAllow: &protocol.AutoAllow{From: domain.AutoAllowMember, SetBy: "mem-ada", SetAt: "2026-11-29T10:00:00Z"}}); !strings.Contains(line, "in the dashboard under Settings > Launch") {
 		t.Fatalf("the member setting's line does not say where it is changed: %q", line)
 	}
+	if line := promptsLine(protocol.Run{ID: "r1", AutoAllowOff: domain.AutoAllowSession, AutoAllowLostBy: "mem-bob"}); line != "ask: always allow was turned off because mem-bob may no longer steer this session; aether session set r1 --permission-prompts allow turns it on" {
+		t.Fatalf("an ended choice = %q", line)
+	}
 }
 
 // An answer is an option's id, so one two options share is not sent; and a
