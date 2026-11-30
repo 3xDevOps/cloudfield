@@ -95,11 +95,11 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 	if text, _, m := status("held"); m["state"] != "sent" || m["agent_delivery"] != "queued" || m["behind_turn_since"] != nil || !strings.Contains(text, "has not recorded the agent taking it") || strings.Contains(text, "steer: true") {
 		t.Fatalf("a message the agent holds behind its turn = %q %v", text, m)
 	}
-	if text, _, m := status("steerable"); m["behind_turn_since"] != nil || strings.Contains(text, "running since") || !strings.Contains(text, "this idempotency_key and steer: true delivers it into that turn now") {
+	if text, _, m := status("steerable"); m["behind_turn_since"] != nil || strings.Contains(text, "running since") || !strings.Contains(text, "The member in control of the session can repeat aether_message_session with this idempotency_key and steer: true") {
 		t.Fatalf("a message queued behind the turn of an agent that steers = %q %v", text, m)
 	}
 	if text, _, m := status("behind"); m["behind_turn_since"] != "2026-11-29T09:30:00Z" ||
-		!strings.Contains(text, "queued behind a turn running since 2026-11-29T09:30:00Z") || !strings.Contains(text, "this idempotency_key and steer: true delivers it into that turn now") {
+		!strings.Contains(text, "queued behind a turn running since 2026-11-29T09:30:00Z") || !strings.Contains(text, "The member in control of the session can repeat aether_message_session with this idempotency_key and steer: true") {
 		t.Fatalf("a message long queued behind a running turn = %q %v", text, m)
 	}
 	if text, _, m := status("stuck"); m["behind_turn_since"] != "2026-11-29T09:30:00Z" || strings.Contains(text, "steer: true") || !strings.Contains(text, "It is delivered when the turn ends.") {
@@ -228,6 +228,11 @@ func TestMessageQueuedForTheAgentSaysSo(t *testing.T) {
 	// The turn ended as it was steered, so it started a turn of its own.
 	if text, _ := send(protocol.RunRoomPostResult{Message: queued, Outcome: "sent"}, true); strings.Contains(text, "waits for") || !strings.Contains(text, "started a turn of its own") {
 		t.Fatalf("a repeat with steer that started a turn = %q", text)
+	}
+	// The turn ended as it was steered and another turn runs: it went back
+	// to the front of the queue.
+	if text, _ := send(protocol.RunRoomPostResult{Message: queued, Outcome: "queued"}, true); !strings.Contains(text, "went back to the front of the queue behind the next turn") || strings.Contains(text, "aether_get_session") {
+		t.Fatalf("a repeat with steer put back in the queue = %q", text)
 	}
 	// Still queued with no outcome: the agent already took it, or a server
 	// from before delivering a queued message now.

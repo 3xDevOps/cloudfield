@@ -674,6 +674,8 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 		summary = fmt.Sprintf("Message to session %s is still queued for the agent behind its running turn (agent_delivery queued); it was not delivered into that turn now: %s. It is delivered when the turn ends; do not send it again.", in.RunID, res.NotDelivered)
 	case m.State == protocol.RoomMessageSent && m.AgentDelivery == "queued" && in.Steer && res.Outcome == "sent":
 		summary = fmt.Sprintf("Message to session %s is sent: the running turn ended as it was steered, so it started a turn of its own; the server has not yet recorded the agent taking it (agent_delivery queued). Do not send it again.", in.RunID)
+	case m.State == protocol.RoomMessageSent && m.AgentDelivery == "queued" && in.Steer && res.Outcome == "queued":
+		summary = fmt.Sprintf("Message to session %s is sent and queued for the agent (agent_delivery queued): the running turn ended as it was steered, and the message went back to the front of the queue behind the next turn. Do not send it again.", in.RunID)
 	case m.State == protocol.RoomMessageSent && m.AgentDelivery == "queued" && in.Steer:
 		summary = fmt.Sprintf("Message to session %s is sent and queued for the agent (agent_delivery queued): this call did not deliver it into a running turn. The agent may already be taking it, or this server cannot deliver a queued message now; aether_get_session with run_id and this idempotency_key says what became of it. Do not send it again.", in.RunID)
 	case m.State == protocol.RoomMessageSent && m.AgentDelivery == "queued" && m.BehindTurnSteerable:
