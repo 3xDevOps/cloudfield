@@ -1,6 +1,7 @@
 package disk
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -174,7 +175,8 @@ func (l *Ledger) Booked() uint64 {
 // release. It is refused with a *Shortage when the data filesystem's free
 // space, less the bookings held, would fall below the line of class. also
 // lists other filesystems the write lands on, which must hold it and the
-// other writes booked on them above their own lines.
+// other writes booked on them above their own lines. A filesystem that
+// lacks room is named ahead of one that only bookings hold.
 func (l *Ledger) Book(class Class, n uint64, what string, also ...Measured) (release func(), err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -183,13 +185,25 @@ func (l *Ledger) Book(class Class, n uint64, what string, also ...Measured) (rel
 		if err != nil {
 			return nil, fmt.Errorf("disk: measure %s: %w", DataFilesystem, err)
 		}
-		if err = l.fits(class, n, what, Measured{Name: DataFilesystem, Usage: data}, l.booked); err != nil {
-			return nil, err
-		}
-		for _, fs := range also {
-			if err = l.fits(class, n, what, fs, l.elsewhere); err != nil {
+		var held *Shortage
+		for i, fs := range append([]Measured{{Name: DataFilesystem, Usage: data}}, also...) {
+			booked := l.elsewhere
+			if i == 0 {
+				booked = l.booked
+			}
+			var short *Shortage
+			switch err = l.fits(class, n, what, fs, booked); {
+			case err == nil:
+			case errors.As(err, &short) && short.Lacking() == 0:
+				if held == nil {
+					held = short
+				}
+			default:
 				return nil, err
 			}
+		}
+		if held != nil {
+			return nil, held
 		}
 	}
 	elsewhere := uint64(0)

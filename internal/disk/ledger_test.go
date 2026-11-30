@@ -207,6 +207,24 @@ func TestAWriteMustFitEveryFilesystemItLandsOn(t *testing.T) {
 	}
 }
 
+func TestAFilesystemThatLacksRoomIsNamedAheadOfOneOnlyBookingsHold(t *testing.T) {
+	const total = 100 * gib
+	ledger := NewLedger(newFake(total, 7*gib).measure, 0, 0)
+	if _, err := ledger.Book(Save, 2*gib, "a save"); err != nil {
+		t.Fatal(err)
+	}
+	other := Measured{Name: "Docker data-root", Usage: Usage{TotalBytes: total, FreeBytes: 5*gib + gib/2}}
+	_, err := ledger.Book(Growth, gib, "a launch", other)
+	var short *Shortage
+	if !errors.As(err, &short) || short.Filesystem != "Docker data-root" || short.Lacking() != gib/2 {
+		t.Fatalf("a launch short on another filesystem while a save holds the data filesystem: %v", err)
+	}
+	other.FreeBytes = 6 * gib
+	if _, err = ledger.Book(Growth, gib, "a launch", other); !errors.As(err, &short) || short.Filesystem != DataFilesystem || short.Lacking() != 0 {
+		t.Fatalf("a launch only the save holds out: %v", err)
+	}
+}
+
 func TestANegativeReserveAdmitsEverythingAndAFailedMeasurementNothing(t *testing.T) {
 	release, err := NewLedger(nil, -1, 0).Book(Optional, 1<<60, "a cache publication")
 	if err != nil {

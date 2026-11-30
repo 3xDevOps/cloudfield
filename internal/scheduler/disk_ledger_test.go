@@ -178,7 +178,7 @@ func TestALaunchRefusedOnlyForBookedWritesSaysNothingHasToBeFreed(t *testing.T) 
 	_, err = e.sched.reserveLaunch(t.Context(), "", false, nil)
 	want := "scheduler: insufficient disk headroom: Cloudfield data filesystem has 18253611008 free bytes and 2147483648 bytes booked by writes under way; " +
 		"a launch needs 1073741824 bytes above the 16106127360 kept free (the 5368709120 reserve, 10737418240 for saving session VM memory): 1073741824 bytes short; " +
-		"nothing has to be freed for it now: writes under way hold the room until they end"
+		"no disk space has to be freed for it now: writes under way hold the room until they end"
 	if !errors.Is(err, ErrDiskFull) || err.Error() != want {
 		t.Fatalf("a launch into room a save has booked:\n%v\nwant\n%s", err, want)
 	}
@@ -188,6 +188,31 @@ func TestALaunchRefusedOnlyForBookedWritesSaysNothingHasToBeFreed(t *testing.T) 
 		t.Fatalf("a launch once the save ended: %v", err)
 	}
 	release()
+}
+
+// A filesystem really short of room outranks one that only writes under way
+// hold: the refusal names it, and promises nothing once those writes end.
+func TestALaunchShortOnOneFilesystemIsNotToldNothingHasToBeFreed(t *testing.T) {
+	t.Parallel()
+	var free atomic.Uint64
+	e, rt := newAdmissionEnv(t, nil)
+	setFreeBytes(e, &free)
+	useLedger(e.sched, 32<<30)
+	free.Store(17 << 30)
+	rt.host.Filesystems = []runtime.FilesystemCapacity{{Name: "Docker data-root", TotalBytes: 100 << 30, FreeBytes: 11 << 29}}
+	saved, err := e.sched.bookSave(2 << 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer saved()
+	_, err = e.sched.reserveLaunch(t.Context(), "", false, nil)
+	var short *disk.Shortage
+	if !errors.As(err, &short) || short.Filesystem != "Docker data-root" || short.Lacking() != 1<<29 {
+		t.Fatalf("a launch short on Docker's filesystem while a save holds the data filesystem: %v", err)
+	}
+	if !strings.Contains(err.Error(), "536870912 bytes short; disk cleanup ") || strings.Contains(err.Error(), "has to be freed") {
+		t.Fatalf("the refusal does not end with what disk cleanup is doing: %v", err)
+	}
 }
 
 // A save books the memory its VM holds. With that unknown it would book
