@@ -1107,6 +1107,9 @@ The server also keeps a durable audit history of:
 - account shares and revocations, member approvals, removals and role changes,
   device revocations, edge sign-in removals, member merge acceptances, and
   Slack link codes and unlinks, however they were made
+- [Always allow](enhanced-sessions.md#always-allow): `run.auto_allow.set`,
+  `member.permission_prompts.set`, an answer that turned it on and a launch with
+  `permission_prompts`, however they were made
 
 A connector whose refresh token lapsed after 30 days unused is deleted without
 an entry.
