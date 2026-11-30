@@ -1,0 +1,48 @@
+{
+ "label": "test-compile-race",
+ "command": [
+  "go",
+  "test",
+  "-race",
+  "-gcflags=modernc.org/sqlite/...=-d=checkptr=0",
+  "-gcflags=modernc.org/libc/...=-d=checkptr=0",
+  "-gcflags=modernc.org/memory=-d=checkptr=0",
+  "-gcflags=modernc.org/mathutil=-d=checkptr=0",
+  "-count=1",
+  "-run",
+  "^$",
+  "./..."
+ ],
+ "exit": 0,
+ "nproc": 1,
+ "env": {
+  "GOCACHE": "/aether-cache/go-build"
+ },
+ "wall_s": 442.6,
+ "user_s": 287.1,
+ "sys_s": 28.7,
+ "cpu_over_wall": 0.71,
+ "max_rss_mib": 1565,
+ "machine_stat_delta_s": {
+  "user": 268.98,
+  "nice": 0.0,
+  "system": 33.66,
+  "idle": 99.17,
+  "iowait": 5.4,
+  "irq": 0.0,
+  "softirq": 0.02,
+  "steal": 34.87
+ },
+ "psi_cpu_delta_s": {
+  "some": 39.73,
+  "full": 0.0
+ },
+ "psi_io_delta_s": {
+  "some": 10.94,
+  "full": 5.47
+ },
+ "psi_memory_delta_s": {
+  "some": 1.23,
+  "full": 1.0
+ }
+}
