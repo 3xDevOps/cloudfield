@@ -411,21 +411,27 @@ Its sender can deliver a queued message into the running turn instead:
 call on a connector with the same `idempotency_key` and `steer: true`. Both
 repeat `run.inject` with the message's `idempotency_key` and `steer: true`.
 Nothing is sent unless the agent's session still holds the message queued, so
-the agent gets it once, in the turn or at its end. The repeat needs what a new
+the agent gets it once, in the turn or at its end. A room row the agent can
+take this way carries `behind_turn_steerable`. The repeat needs what a new
 steer needs now: **Steer** on the session, the session unprotected, and control
-of it, or no controller and being its owner. Without them, or when the agent
-does not support steering, the session's VM is saved, or its agent is still
-starting, the call fails with the reason and the message stays queued. If the
-steer itself fails, the agent may have the message: it reads `uncertain` with
-the error and is not queued again. `cloudfield message` sends each call under
-a new key, so it cannot deliver a queued message now.
+of it, or no controller and being its owner. Like every `run.inject`, it first
+wakes a sleeping or saved session; a message kept while the VM was saved is
+then delivered into the turn of the agent that picks it up. Without what a
+steer needs, or when the agent does not support steering or has not come back
+from the wake yet, the call sends nothing: it returns the message as stored,
+still queued, with the reason in `not_delivered`. If the steer itself fails,
+the agent may have the message: it reads `uncertain` with the error and is not
+queued again. `cloudfield message` sends each call under a new key, so it
+cannot deliver a queued message now.
 
 A message still queued behind a running turn after ten minutes gets one notice
 in the session's history: `A message from <sender> has been queued behind a
-turn running since <YYYY-MM-DD HH:MM> UTC. Deliver now sends it into the
-turn.` Its row in `run.room.list` then carries `behind_turn_since`, the
-turn's start, and the dashboard reads **Queued behind a turn running since
-<time>** in your local time. A sender that is itself a session gets no mail about it.
+turn running since <YYYY-MM-DD HH:MM> UTC.`, followed by `Deliver now sends it
+into the turn.` when the agent supports steering and `It is delivered when the
+turn ends.` when it does not. Its row in `run.room.list` then carries
+`behind_turn_since`, the turn's start, and the dashboard reads **Queued behind
+a turn running since <time>** in your local time. A sender that is itself a
+session gets no mail about it.
 
 ### Always allow
 
