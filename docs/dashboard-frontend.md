@@ -8270,7 +8270,7 @@ Categories:
     at the launch line. A disk's line counts what is booked by the server's writes
     under way (`booked_bytes`), which the caption names apart from what is kept free, and the row says how much of what
     is kept free is the reserve and how much is for saving session VM memory (`save_band_bytes`). A disk with less free than what is
-    kept free plus a launch says how much to free and how, with **Free retained sandboxes…** under its meter for an admin on a server with `run.release`; other members are told to ask an admin. **Memory stall** shows the server's figure over 60
+    kept free plus a launch says how much to free and how: delete sessions, or free retained sandboxes in Settings › Server, the **Retained sandboxes** row. **Memory stall** shows the server's figure over 60
     seconds against the limit that refuses launches and the host's over 10
     seconds against the limit that saves session VMs, or `Not measured`
     with the reason. Each carries a `Launch fits` or `Launch refused` badge;

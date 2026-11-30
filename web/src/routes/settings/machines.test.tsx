@@ -40,14 +40,14 @@ function full(over: Partial<ServerCapacity> = {}): ServerCapacity {
   }
 }
 
-function seed(member = alice, methods = ['server.capacity']) {
+function seed(member = alice) {
   useStore.setState({
     ...useStore.getInitialState(),
     info: { ...serverInfo, member },
     connection: 'live',
     hydrated: true,
     runs: { run_1: toRecord(run({ id: 'run_1', title: 'Fix the login page' })) },
-    capabilities: { gateway: 'remote', methods, ws: [] },
+    capabilities: { gateway: 'remote', methods: ['server.capacity'], ws: [] },
   }, true)
 }
 
@@ -119,17 +119,15 @@ describe('Machines', () => {
   test('a disk short of room says how much to free, and bookings beside it promise nothing', async () => {
     const disk = { name: 'Cloudfield data filesystem', total_bytes: 586 * gib, free_bytes: 40 * gib, reserve_bytes: 49 * gib, save_band_bytes: 29 * gib, booked_bytes: 2 * gib }
     const docker = { name: 'Docker data-root', total_bytes: 100 * gib, free_bytes: 7 * gib, reserve_bytes: 5 * gib, booked_bytes: 2 * gib }
-    await show(full({ memory_available_bytes: 12 * gib, server_stall: 0, disks: [disk, docker], start_disk_bytes: gib }), alice, ['server.capacity', 'run.release'])
+    await show(full({ memory_available_bytes: 12 * gib, server_stall: 0, disks: [disk, docker], start_disk_bytes: gib }))
     expect(screen.getByText('Cloudfield data filesystem is under the launch line and Docker data-root is under the launch line only because of what writes under way have booked.')).toBeDefined()
     expect(screen.queryByText(/Nothing has to be freed now/)).toBeNull()
-    expect(screen.getByText("40.0 GiB free of 586.0 GiB. 49.0 GiB is kept free: the 20.0 GiB reserve and 29.0 GiB for saving session VM memory to disk. 2.0 GiB is booked by the server's writes under way, such as saving a session VM's memory, which raises the line until they end. Free at least 10.0 GiB: delete sessions you no longer need.")).toBeDefined()
+    expect(screen.getByText("40.0 GiB free of 586.0 GiB. 49.0 GiB is kept free: the 20.0 GiB reserve and 29.0 GiB for saving session VM memory to disk. 2.0 GiB is booked by the server's writes under way, such as saving a session VM's memory, which raises the line until they end. Free at least 10.0 GiB: delete sessions you no longer need, or free retained sandboxes in Settings › Server, the Retained sandboxes row.")).toBeDefined()
     expect(screen.getAllByText(/Free at least/)).toHaveLength(1)
-    fireEvent.click(screen.getByRole('button', { name: 'Free retained sandboxes…' }))
-    expect(useStore.getState().paletteDialog).toBe('release-finished')
-    cleanup()
-    await show(full({ disks: [disk], start_disk_bytes: gib }), bob, ['server.capacity', 'run.release'])
-    expect(screen.getByText(/Free at least 10.0 GiB: delete sessions you no longer need, or ask an admin to free retained sandboxes\.$/)).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Free retained sandboxes…' })).toBeNull()
+    cleanup()
+    await show(full({ disks: [disk], start_disk_bytes: gib }), bob)
+    expect(screen.getByText(/Free at least 10.0 GiB: delete sessions you no longer need, or free retained sandboxes in Settings › Server, the Retained sandboxes row\.$/)).toBeDefined()
   })
 
   test('shows each measurement error verbatim', async () => {

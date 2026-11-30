@@ -16,7 +16,6 @@ import type { ServerCapacity, ServerCapacityCount, ServerCapacityDisk, ServerCap
 import { cn } from '@/lib/utils'
 import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 import { useStore } from '@/store'
-import { useCapability, useIsAdmin } from '@/store/hooks'
 
 /** GiB, as `cloudfield-server status` prints it. */
 const gib = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)}\u00a0GiB`
@@ -262,21 +261,13 @@ function DiskRow({ disk: d, need }: { disk: ServerCapacityDisk; need: number }) 
   const booked = d.booked_bytes ?? 0
   const fits = d.free_bytes >= d.reserve_bytes + booked + need
   const lacking = d.reserve_bytes + need - d.free_bytes
-  const admin = useIsAdmin()
-  const canFree = useCapability().hasMethod('run.release') && admin
-  const openDialog = useStore((s) => s.openPaletteDialog)
   return (
     <SettingRow
       label={`Disk: ${d.name}`}
-      help={`${gib(d.free_bytes)} free of ${gib(d.total_bytes)}.${band > 0 ? ` ${gib(d.reserve_bytes)} is kept free: the ${gib(d.reserve_bytes - band)} reserve and ${gib(band)} for saving session VM memory to disk.` : ''}${booked > 0 ? ` ${gib(booked)} is booked by the server's writes under way, such as saving a session VM's memory, which raises the line until they end.` : ''}${lacking > 0 ? ` Free at least ${gib(lacking)}: delete sessions you no longer need${canFree ? '' : ', or ask an admin to free retained sandboxes'}.` : ''}`}
+      help={`${gib(d.free_bytes)} free of ${gib(d.total_bytes)}.${band > 0 ? ` ${gib(d.reserve_bytes)} is kept free: the ${gib(d.reserve_bytes - band)} reserve and ${gib(band)} for saving session VM memory to disk.` : ''}${booked > 0 ? ` ${gib(booked)} is booked by the server's writes under way, such as saving a session VM's memory, which raises the line until they end.` : ''}${lacking > 0 ? ` Free at least ${gib(lacking)}: delete sessions you no longer need, or free retained sandboxes in Settings › Server, the Retained sandboxes row.` : ''}`}
       control={<Badge tone={fits ? 'done' : 'failed'}>{fits ? 'Launch fits' : 'Launch refused'}</Badge>}
     >
       <Room label={`${d.name} free`} free={d.free_bytes} total={d.total_bytes} keep={d.reserve_bytes} booked={booked} need={need} />
-      {lacking > 0 && canFree && (
-        <Button size="sm" variant="secondary" className="self-start" onClick={() => openDialog('release-finished')}>
-          Free retained sandboxes…
-        </Button>
-      )}
     </SettingRow>
   )
 }
