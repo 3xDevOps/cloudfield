@@ -145,7 +145,8 @@ func (a *awakeTime) add(c domain.VMCounts, now time.Time) (time.Duration, bool) 
 	if a.last.IsZero() {
 		a.flushed = now
 	} else {
-		a.sum += time.Duration(c.Awake+c.Frozen) * now.Sub(a.last)
+		// A count that came late says nothing of the VMs in between.
+		a.sum += time.Duration(c.Awake+c.Frozen) * min(now.Sub(a.last), 2*vmCountEvery)
 	}
 	a.last = now
 	if a.sum == 0 || now.Sub(a.flushed) < vmCountKept {

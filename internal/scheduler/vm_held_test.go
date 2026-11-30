@@ -132,20 +132,29 @@ func TestAwakeVMTimeIsCountedFromTheVMTick(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	var awake awakeTime
 	start := time.Now()
-	for i, c := range []domain.VMCounts{{Awake: 2, Frozen: 1, Saved: 4}, {Awake: 2, Frozen: 1}, {Awake: 1, Paused: 3}} {
-		sum, due := awake.add(c, start.Add(time.Duration(i)*30*time.Second))
-		if due != (i == 2) {
+	for i := range 13 {
+		c := domain.VMCounts{Awake: 2, Frozen: 1, Saved: 4}
+		if i > 6 {
+			c = domain.VMCounts{Awake: 1, Paused: 3}
+		}
+		sum, due := awake.add(c, start.Add(time.Duration(i)*vmCountEvery))
+		if due != (i == 12) {
 			t.Fatalf("tick %d: due %v", i, due)
 		}
 		if due {
 			countAwake(t.Context(), db, sum, start)
 		}
 	}
+	// A count five minutes late credits the VMs it finds with two ticks,
+	// not with the minutes nobody counted them in.
+	if sum, due := awake.add(domain.VMCounts{Awake: 10}, start.Add(6*time.Minute)); !due || sum != 10*2*vmCountEvery {
+		t.Fatalf("a late count: %v, due %v; want ten VMs for two ticks", sum, due)
+	}
 	counts, err := db.CapacityCounts(t.Context(), start.Add(-time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(counts) != 1 || counts[0].Kind != domain.CapacityVMTime || counts[0].Op != opAwake || counts[0].Waited != 2*time.Minute {
-		t.Fatalf("counts = %+v, want vm-time awake 120 s: three VMs for 30 s, then one", counts)
+		t.Fatalf("counts = %+v, want vm-time awake 120 s: three VMs for 30 s, then one for 30 s", counts)
 	}
 }

@@ -65,7 +65,7 @@ func (s *Scheduler) thawedVM(id runtime.ID) {
 	}
 	s.vmFreezes.mu.Unlock()
 	if ok && !from.IsZero() {
-		s.countCapacity(domain.CapacityEvent{Kind: domain.CapacityFreeze, Op: opThawed, Waited: now.Sub(from)}, false)
+		s.countCapacity(domain.CapacityEvent{Kind: domain.CapacityFreeze, Op: opThawed, Waited: now.Sub(from).Round(time.Second)}, false)
 	}
 }
 
