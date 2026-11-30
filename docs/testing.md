@@ -46,6 +46,12 @@ over five minutes with it). In CI `make test` and `make test-store` run with
 `-race` on every event, pull requests included: a race that first showed in
 the merge queue failed every entry queued behind it.
 
+`make test TEST_P=4` passes `-p 4` to `go test`, which then tests four
+packages at a time instead of one per CPU; set it on a machine with one or
+two CPUs and memory to spare, where one measured run on one CPU took 1160 s
+instead of 1880 s under the race detector, kept the CPU full and used
+1.2 GiB more memory.
+
 `make test-store` runs `internal/store` alone under `-race` with the same
 `-gcflags`. CI runs it on every event as the `store-tests` job and leaves
 `internal/store` out of `build-and-test`'s `make test`.
@@ -54,6 +60,7 @@ the merge queue failed every entry queued behind it.
 make test                                   # everything
 make test TEST_PKGS=./internal/store        # only these packages
 make test TEST_SKIP=./internal/ptyhost      # everything but these
+make test TEST_P=4                          # four packages at a time
 go test -race ./internal/scheduler -run '^TestName$' -v
 ```
 
