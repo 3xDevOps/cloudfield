@@ -78,6 +78,10 @@ type Config struct {
 	// OnSpend reports the agent's running cost at each turn's end, and at
 	// once for a report with no turn open or a new session.
 	OnSpend func(Spend)
+	// OnCleared reports a prompt that asks the agent to start a new
+	// conversation under the same session ID, once it is sent, and after
+	// one was steered into a running turn, at every later turn's end.
+	OnCleared func()
 	// Cost is the running cost of session SessionID that the run was last
 	// charged up to. A restored total below it counts from zero.
 	Cost float64
@@ -167,6 +171,12 @@ type State struct {
 	Compacting bool `json:"compacting,omitempty"`
 	// Closed is true once the agent connection ended or its input broke.
 	Closed bool `json:"-"`
+	// Turn is the number of the last turn started.
+	Turn int64 `json:"-"`
+	// SubagentWorking is true while a subagent's latest output is younger
+	// than the quiet time that ends an autonomous turn, or than the time a
+	// silent open tool call is given while one of a subagent's is open.
+	SubagentWorking bool `json:"-"`
 	// WakeupPending is true while a wakeup the agent set with ScheduleWakeup
 	// or CronCreate has yet to fire.
 	WakeupPending bool `json:"-"`
@@ -220,6 +230,12 @@ type Session struct {
 	message  UserMessage
 	spend    Spend
 	spendDue bool
+	// openSeq is the log's last item when the session opened.
+	openSeq int64
+	// steeredReset reports a new conversation at every later turn's end of
+	// this opening: the agent may apply a steered reset once the running
+	// turn's tool calls return, or put it into the turn after.
+	steeredReset bool
 
 	// autonomous is a turn the agent runs with no prompt from the host;
 	// resulted says the agent reported its result, origin what started it.
@@ -240,9 +256,13 @@ type Session struct {
 	endedOrder []string
 	lastUpdate time.Time
 	progressAt time.Time
-	openedAt   time.Time
-	turnAt     time.Time
-	compacting bool
+	subagentAt time.Time
+	// adoptedTurn marks an autonomous turn adopted while open: the tool
+	// calls it waits on are not known, so every update counts as its own.
+	adoptedTurn bool
+	openedAt    time.Time
+	turnAt      time.Time
+	compacting  bool
 	// quietAt is when the armed check of the autonomous turn's quiet fires.
 	quietAt time.Time
 	// owedUntil bounds the wait for the turn reporting back on a task the
@@ -296,7 +316,7 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 	go s.notify.run()
 
 	last, _, openTurn := log.state()
-	s.turn = last.Turn
+	s.turn, s.openSeq = last.Turn, last.Seq
 	adopt := cfg.Adopt
 	if openTurn && adopt == nil {
 		s.mu.Lock()
@@ -463,6 +483,12 @@ func (s *Session) Info() AgentInfo { return s.conn.Info() }
 
 func (s *Session) Log() *Log { return s.log }
 
+// TurnStop is the stop reason the prompt turn numbered turn of this opening
+// of the session ended with; see turnStop.
+func (s *Session) TurnStop(turn int64) (reason string, ok bool) {
+	return turnStop(s.log, s.openSeq, turn)
+}
+
 // Done is closed once the agent connection ended, everything the agent sent
 // and the interruption (if any) are recorded, and every callback has run.
 func (s *Session) Done() <-chan struct{} { return s.done }
@@ -545,6 +571,9 @@ func (s *Session) State() State {
 	st.LastProgress, st.OpenedAt, st.TurnStartedAt = s.progressAt, s.openedAt, s.turnAt
 	st.ToolsOpen, st.Compacting = s.proj.toolsOpen(), s.compacting
 	st.Closed = s.closingLocked()
+	st.Turn = s.turn
+	quiet := time.Since(s.subagentAt)
+	st.SubagentWorking = quiet < autonomousQuiet || quiet < autonomousStale && s.proj.subagentToolOpen()
 	st.WakeupPending = s.wakeups.pending(time.Now())
 	info := s.conn.Info()
 	st.Steering, st.AuthMethods = info.Steering, info.AuthMethods
@@ -724,7 +753,13 @@ func (s *Session) update(parent string, raw json.RawMessage) {
 	defer s.mu.Unlock()
 	// A background subagent streams while the main agent has not yet taken
 	// the prompt.
-	main := parent == "" && head.Meta.ClaudeCode.ParentToolUseID == ""
+	launch := head.Meta.ClaudeCode.ParentToolUseID
+	// A later update of a subagent's tool call can omit the link. A new
+	// call that reuses the ID is the main agent's.
+	if launch == "" && head.Kind == "tool_call_update" {
+		launch = s.proj.parentOf(head.ToolCallID)
+	}
+	main := parent == "" && launch == ""
 	if main {
 		s.acceptedLocked()
 	}
@@ -734,13 +769,20 @@ func (s *Session) update(parent string, raw json.RawMessage) {
 	if !s.conn.replaying.Load() {
 		if head.progress() {
 			s.progressAt = time.Now()
+			if !main {
+				s.subagentAt = s.progressAt
+			}
 		}
 		if head.Kind == "compaction_update" {
 			s.compacting = head.Status == "in_progress"
 		}
 	}
 	s.proj.update(parent, raw)
-	s.trackLocked(head)
+	// A background subagent's output is not the main agent working: it does
+	// not keep an autonomous turn open.
+	if main || s.adoptedTurn || s.proj.awaited(launch) {
+		s.trackLocked(head)
+	}
 	s.settleLocked()
 }
 

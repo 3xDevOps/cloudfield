@@ -50,9 +50,13 @@ type Run struct {
 	// session, whose own setting can cover it while they still own it.
 	// AutoAllowOff is "session" or "parent" while that session's own "off"
 	// keeps this one asking whatever its owner's setting is.
-	AutoAllow    *AutoAllow `json:"auto_allow,omitempty"`
-	AutoAllowOff string     `json:"auto_allow_off,omitempty"`
-	LaunchedBy   string     `json:"launched_by,omitempty"`
+	// AutoAllowLostBy is the member whose choice the server turned off
+	// because they may no longer steer the session, while that off is
+	// the session's own.
+	AutoAllow       *AutoAllow `json:"auto_allow,omitempty"`
+	AutoAllowOff    string     `json:"auto_allow_off,omitempty"`
+	AutoAllowLostBy string     `json:"auto_allow_lost_by,omitempty"`
+	LaunchedBy      string     `json:"launched_by,omitempty"`
 	// Via is the connector client, such as ChatGPT, the run was launched
 	// through.
 	Via    string `json:"via,omitempty"`
@@ -65,6 +69,9 @@ type Run struct {
 	// Cause comes from the scheduler: what chose Activity, as in the
 	// run.status event.
 	Cause string `json:"cause,omitempty"`
+	// Stalled comes from the scheduler too: the fact that makes a session
+	// stalled (domain.Stall), empty when it is not.
+	Stalled string `json:"stalled,omitempty"`
 	// Wait comes from the scheduler too: the evidence behind a reported wait
 	// the run shows, judged from the conditions the agent named.
 	Wait *domain.RunWait `json:"wait,omitempty"`
@@ -84,12 +91,14 @@ type Run struct {
 	Paused bool `json:"paused"`
 	// AsleepSince is when idleness stopped the live session's container, or
 	// saved its VM, set while it sleeps; AsleepSaved while the saved VM
-	// keeps every process, Waking while a wake starts it, and WakeError is
-	// the last wake's failure.
-	AsleepSince *string `json:"asleep_since,omitempty"`
-	AsleepSaved bool    `json:"asleep_saved,omitempty"`
-	Waking      bool    `json:"waking,omitempty"`
-	WakeError   string  `json:"wake_error,omitempty"`
+	// keeps every process, Waking while a wake starts it, WakeError is the
+	// last wake's failure and WakeErrorSince when the wakes that failed
+	// without a break began.
+	AsleepSince    *string `json:"asleep_since,omitempty"`
+	AsleepSaved    bool    `json:"asleep_saved,omitempty"`
+	Waking         bool    `json:"waking,omitempty"`
+	WakeError      string  `json:"wake_error,omitempty"`
+	WakeErrorSince *string `json:"wake_error_since,omitempty"`
 	// Runtime retention is enriched from scheduler ownership, not run-row age.
 	ContainerRetainedUntil *string `json:"container_retained_until,omitempty"`
 	CleanupPending         bool    `json:"cleanup_pending,omitempty"`
@@ -114,14 +123,18 @@ type Run struct {
 	ArchivedAt     *string         `json:"archived_at,omitempty"`
 	// run.seen clears OutcomeUnseen for the owner and FinishUnopened for
 	// any member.
-	OutcomeUnseen     bool    `json:"outcome_unseen,omitempty"`
-	FinishUnopened    bool    `json:"finish_unopened,omitempty"`
-	Review            string  `json:"review,omitempty"`
-	ReviewChangedAt   *string `json:"review_changed_at,omitempty"`
-	CreatedAt         string  `json:"created_at"`
-	StartedAt         *string `json:"started_at"`
-	FinishedAt        *string `json:"finished_at"`
-	StatusChangedAt   *string `json:"status_changed_at,omitempty"`
+	OutcomeUnseen   bool    `json:"outcome_unseen,omitempty"`
+	FinishUnopened  bool    `json:"finish_unopened,omitempty"`
+	Review          string  `json:"review,omitempty"`
+	ReviewChangedAt *string `json:"review_changed_at,omitempty"`
+	CreatedAt       string  `json:"created_at"`
+	StartedAt       *string `json:"started_at"`
+	FinishedAt      *string `json:"finished_at"`
+	StatusChangedAt *string `json:"status_changed_at,omitempty"`
+	// NeedsYouSince is when the oldest request the run still waits on a
+	// person for opened. A request that opens during a running turn does
+	// not move status_changed_at.
+	NeedsYouSince     *string `json:"needs_you_since,omitempty"`
 	ProfileSnapshotID string  `json:"profile_snapshot_id,omitempty"`
 	// Always present, including zero; web clients keep it optional for older
 	// gateways.

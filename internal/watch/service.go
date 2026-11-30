@@ -54,6 +54,7 @@ type Store interface {
 	GetMember(ctx context.Context, id domain.MemberID) (*domain.Member, error)
 	GetWorkspace(ctx context.Context, id domain.WorkspaceID) (*domain.Workspace, error)
 	RunResumedSince(ctx context.Context, id domain.RunID, at time.Time) (bool, error)
+	RunStatusActor(ctx context.Context, run domain.RunID, status domain.RunStatus) (domain.MemberID, error)
 }
 
 // Runs is what the scheduler knows about a live run that its row does not.

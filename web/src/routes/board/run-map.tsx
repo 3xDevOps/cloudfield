@@ -156,14 +156,15 @@ function MapViewport({ layout, cards, scope, agentNames, actions, empty, partial
     const node = layout.nodes.find((entry) => entry.key === key)
     const element = canvas.current
     if (!node || !element) return false
+    // Focus before centring: keyboard focus pans the card into view from where it is still drawn, which would move the centred map.
+    const card = [...element.querySelectorAll<HTMLElement>('[data-map-node]')].find((el) => el.dataset.glideKey === `n:${key}`)
+    card?.querySelector<HTMLElement>('[data-card-open]')?.focus({ preventScroll: true })
     const zoom = camera.current.zoom < legibleZoom ? 1 : camera.current.zoom
     commit({
       x: element.clientWidth / 2 - (node.x + node.width / 2) * zoom,
       y: element.clientHeight / 2 - (node.y + node.height / 2) * zoom,
       zoom,
     })
-    const card = [...element.querySelectorAll<HTMLElement>('[data-map-node]')].find((el) => el.dataset.glideKey === `n:${key}`)
-    card?.querySelector<HTMLElement>('[data-card-open]')?.focus({ preventScroll: true })
     return true
   }, [commit, layout.nodes])
 

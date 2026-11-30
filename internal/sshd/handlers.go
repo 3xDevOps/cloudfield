@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -547,7 +548,7 @@ func (s *Server) runGet(ctx context.Context, member domain.MemberID, params json
 // protection or launch response must not erase input learned from the stream.
 func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
 	out := protocol.RunFromDomain(run)
-	out.AutoAllow, out.AutoAllowOff = s.runAutoAllow(context.Background(), run)
+	out.AutoAllow, out.AutoAllowOff, out.AutoAllowLostBy = s.runAutoAllow(context.Background(), run)
 	if run.AccountLogin.Added() {
 		logins, err := s.cfg.Store.ListAgentLogins(context.Background(), run.AccountMember(), run.Harness)
 		if err == nil {
@@ -561,13 +562,37 @@ func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
 		if sleep := s.cfg.Runs.Sleep(run.ID); sleep.AsleepSince != nil {
 			since := sleep.AsleepSince.UTC().Format(time.RFC3339Nano)
 			out.AsleepSince, out.AsleepSaved, out.Waking, out.WakeError = &since, sleep.Saved, sleep.Waking, sleep.WakeError
+			if sleep.WakeErrorSince != nil {
+				failing := sleep.WakeErrorSince.UTC().Format(time.RFC3339Nano)
+				out.WakeErrorSince = &failing
+			}
 		}
+		opened := s.cfg.Runs.InputOpened(run.ID)
 		out.Cause = string(s.cfg.Runs.Cause(run.ID, run.Activity))
+		// The row may be older than the scheduler's answer.
+		if strings.HasPrefix(run.Reason, domain.WaitBrokenReasonPrefix) {
+			out.Stalled = string(s.cfg.Runs.Stalled(run.ID, run.Activity))
+		}
 		out.Wait = s.cfg.Runs.Wait(run.ID, run.Activity)
 		if l, ok := s.cfg.Runs.Liveness(run.ID); ok {
 			out.Liveness = protocol.RunLivenessFromDomain(l)
 		}
 		out.PendingInputs = s.cfg.Runs.PendingInputs(run.ID)
+		// Only a request this record lists counts, and none while the
+		// session is paused, which needs nobody. A Background run has no
+		// terminal to answer a question in, so only its permission
+		// requests wait on a person.
+		var oldest time.Time
+		for _, request := range out.PendingInputs {
+			at, ok := opened[request]
+			if ok && !out.Paused && (request.Kind == "permission" || run.Mode != domain.LaunchHeadless) && (oldest.IsZero() || at.Before(oldest)) {
+				oldest = at
+			}
+		}
+		if !oldest.IsZero() {
+			since := oldest.UTC().Format(time.RFC3339Nano)
+			out.NeedsYouSince = &since
+		}
 		out.Switching = string(s.cfg.Runs.Switching(run.ID))
 		retention, err := s.cfg.Runs.Retention(run)
 		if retention.RetainedUntil != nil {

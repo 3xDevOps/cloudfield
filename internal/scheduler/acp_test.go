@@ -1178,6 +1178,55 @@ func TestACPSubscribeWithoutSessionWaitsForTheNext(t *testing.T) {
 	}
 }
 
+// The coordination service asks which turn of the agent a read happened in
+// and how that turn ended, and hears of a conversation cleared.
+func TestAgentTurnAndHowItEnded(t *testing.T) {
+	t.Parallel()
+	e, _ := newACPEnv(t)
+	run := e.launchClaudeACP(t, "say pong")
+	e.opened(t, run.ID)
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	if _, _, _, ok := e.sched.AgentTurn(run.ID); ok {
+		t.Fatal("a turn is in flight after the task's turn ended")
+	}
+	st := e.sched.acp.session(run.ID).State()
+	if reason, ok := e.sched.AgentTurnStop(run.ID, st.OpenedAt, st.Turn); !ok || reason != "end_turn" {
+		t.Fatalf("the task's turn stopped with %q, %t, want end_turn", reason, ok)
+	}
+	if _, ok := e.sched.AgentTurnStop(run.ID, st.OpenedAt.Add(time.Second), st.Turn); ok {
+		t.Fatal("a turn's end was told for another opening of the agent session")
+	}
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptWait}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	e.waitAgentWorking(t, run.ID)
+	opened, conversation, turn, ok := e.sched.AgentTurn(run.ID)
+	if !ok || turn != st.Turn+1 || !opened.Equal(st.OpenedAt) || conversation == "" || conversation != e.sched.AgentConversation(run.ID) {
+		t.Fatalf("the turn in flight = %v, %q, %d, %t, want turn %d of the session opened at %v in conversation %q",
+			opened, conversation, turn, ok, st.Turn+1, st.OpenedAt, e.sched.AgentConversation(run.ID))
+	}
+	if reason, ok := e.sched.AgentTurnStop(run.ID, opened, turn); ok {
+		t.Fatalf("a running turn stopped with %q", reason)
+	}
+	if err := e.interrupt(t, run); err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run.ID, "the cancelled turn", turnEnded("cancelled", 1))
+	if reason, ok := e.sched.AgentTurnStop(run.ID, opened, turn); !ok || reason != "cancelled" {
+		t.Fatalf("the cancelled turn stopped with %q, %t, want cancelled", reason, ok)
+	}
+	coord := &fakeCoordinator{root: t.TempDir()}
+	e.sched.UseCoordination(coord, t.TempDir(), true)
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "/clear"}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the clear told to the coordination service", func() bool {
+		coord.mu.Lock()
+		defer coord.mu.Unlock()
+		return slices.Equal(coord.cleared, []domain.RunID{run.ID})
+	})
+}
+
 func TestEnhancedRunIdleWakesMailAndBusyRefuses(t *testing.T) {
 	t.Parallel()
 	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))

@@ -255,6 +255,20 @@ type Scheduler struct {
 	// memoryClaims is guarded by capacityGate.
 	memoryClaims []*memoryClaim
 
+	// members is what the spare sessions follow of each member, and
+	// sparesLeft the spares whose removal failed, both guarded by mu.
+	members    map[domain.MemberID]*memberSpare
+	sparesLeft []domain.RunID
+	// sparesGoing is the spares being removed, each with the channel that
+	// closes once it is gone, guarded by mu.
+	sparesGoing map[*spare]<-chan struct{}
+	// spareVMs is the spares that may hold a VM, each with the channel that
+	// closes once it holds none, guarded by mu.
+	spareVMs map[*spare]chan struct{}
+	// sparesKept counts the spares members holds, for the memory brake,
+	// which reads it before it may take a lock.
+	sparesKept atomic.Int32
+
 	// vmDiskMu serializes the disk guard's checks. vmDiskBase is each VM's
 	// disk use when the filesystem first fell below the reserve, held while
 	// vmDiskLow until it recovers.
@@ -509,6 +523,8 @@ type supervised struct {
 	// restart need not reconstruct an old image/profile choice.
 	home            string
 	userReservation *credentialUserReservation
+	// spare is set while the run is a spare session no launch has claimed.
+	spare *spare
 	// exitObserved / exitCode are the durable Wait result, persisted
 	// before finalize so a crash can resume the original exit.
 	exitObserved bool
@@ -580,6 +596,31 @@ type supervised struct {
 	// betweenTurns says an Enhanced agent works only on background tasks
 	// with no turn running, which settles a needs-input outcome's turn.
 	betweenTurns bool
+	// parkedSince is when the run last left running for needs-attention; a
+	// restart sets it to its own time unless the run already showed a
+	// broken wait. owedWake names the mail a parked run was to be woken by
+	// and was not, as refreshActivities last read it. stalled and
+	// stalledOver are the fact that made the run need a member and the raw
+	// reason that need replaced.
+	parkedSince time.Time
+	owedWake    string
+	// behindTurn names what has waited behind the run's quiet turn, as
+	// refreshActivities last read it.
+	behindTurn string
+	// midTurn says the parked run's turn is still in progress (turnShown),
+	// as the last transition's raw reason had it.
+	midTurn     bool
+	stalled     domain.Stall
+	stalledOver string
+	// inputOpened is when each of pendingInputs opened: what a person's
+	// answer has been owed since.
+	inputOpened map[domain.RunInputRequest]time.Time
+	// inputRestored is inputOpened as a restart restored it for an Enhanced
+	// session, until inputRestoredUntil: adopted after the restart it
+	// reports no request, a turn start, then the same requests again, and
+	// they are not new.
+	inputRestored      map[domain.RunInputRequest]time.Time
+	inputRestoredUntil time.Time
 	// turnStartedAt is when the agent's last turn started; child mail a
 	// parent got before it is mail that turn could handle.
 	turnStartedAt time.Time
@@ -634,17 +675,20 @@ type supervised struct {
 	// because a move held the claim: nothing waits on the container until
 	// the move finalizes it or restarts supervision.
 	waitYielded bool
-	// asleepSince is when idleness stopped the container, zero while awake,
-	// and sleeping is set while the sleep is stopping it, until sleepDone
+	// asleepSince is when the sleep that stopped the container set sleeping,
+	// from which a delivery waits for a wake; zero while awake. sleeping is
+	// set while the sleep is stopping the container, until sleepDone
 	// closes. sleepGen counts sleeps and wakes: a Wait that began under
 	// another one ignores the exit it sees. waking is closed when the wake
-	// in flight settles, and wakeErr is the last wake's failure.
-	asleepSince time.Time
-	sleeping    bool
-	sleepDone   chan struct{}
-	sleepGen    uint64
-	waking      chan struct{}
-	wakeErr     error
+	// in flight settles, wakeErr is the last wake's failure and
+	// wakeErrSince when the wakes that failed without a break began.
+	asleepSince  time.Time
+	sleeping     bool
+	sleepDone    chan struct{}
+	sleepGen     uint64
+	waking       chan struct{}
+	wakeErr      error
+	wakeErrSince time.Time
 	// abortSleep, set while the sleep sweep saves a VM that still
 	// answers, makes it give up if its guest has yet to be paused.
 	// wakeWaits is set once a wake waits for the sleep, which a sleep that
@@ -924,6 +968,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		_ = limits.Close()
 		return recoveryError(err)
 	}
+	s.removeLeftoverSpares(ctx)
 	if err := s.recoverTerminals(ctx); err != nil {
 		_ = limits.Close()
 		return recoveryError(err)
@@ -978,6 +1023,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		case <-sweep.C:
 			s.checkStalls(ctx)
 			s.sleepIdle(ctx)
+			s.sweepSpares()
 			s.refreshActivities(ctx)
 			s.finishOverdueReports()
 			s.sweepRetained(ctx)
@@ -1246,5 +1292,6 @@ func (s *Scheduler) containerSpec(run *domain.Run, member *domain.Member, argv [
 		NestedDocker:      run.Permission != domain.PermissionIsolated,
 		Egress:            plan.Egress,
 		Sudo:              plan.Sudo,
+		CacheUnpublished:  run.Spare,
 	}
 }

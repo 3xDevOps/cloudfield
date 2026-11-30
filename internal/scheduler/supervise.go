@@ -175,6 +175,7 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 		reported = ""
 	}
 	failReason := entry.failReason
+	spare := entry.spare != nil
 	s.mu.Unlock()
 
 	var detail string
@@ -186,13 +187,17 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 	if !killed && (reported == domain.RunCompleted || (reported == "" && code == 0)) {
 		msg = "aether: "
 	}
-	committed, commitErr := s.commitAll(ctx, entry.runID, msg+taskLine(entry.task))
-	if commitErr != nil {
-		slog.Warn("scheduler: commit results", "run", entry.runID, "error", commitErr)
-	}
-	published, publishErr := s.cfg.Git.PublishRunBranch(ctx, entry.runID)
-	if publishErr != nil {
-		slog.Warn("scheduler: publish run branch", "run", entry.runID, "error", publishErr)
+	// A spare no launch claimed goes as it is: nothing of it is committed
+	// or published.
+	var committed, published string
+	if !spare {
+		var err error
+		if committed, err = s.commitAll(ctx, entry.runID, msg+taskLine(entry.task)); err != nil {
+			slog.Warn("scheduler: commit results", "run", entry.runID, "error", err)
+		}
+		if published, err = s.cfg.Git.PublishRunBranch(ctx, entry.runID); err != nil {
+			slog.Warn("scheduler: publish run branch", "run", entry.runID, "error", err)
+		}
 	}
 
 	// Serialize the terminal ownership handoff with Kill. Retention keeps
@@ -295,6 +300,9 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 	if cid != "" {
 		destroyErr = s.cfg.Runtime.Destroy(ctx, cid)
 	}
+	// Before the cache lock below, which another start of the member's may
+	// hold through a VM boot.
+	s.spareVMEnded(entry.runID)
 	if destroyErr != nil && !errors.Is(destroyErr, runtime.ErrNotFound) {
 		// Keep every ownership reference when destruction is uncertain. The
 		// expiry sweep will retry without allowing checkout/home/coordination
@@ -493,7 +501,8 @@ func (s *Scheduler) expireRetainedLocked(ctx context.Context, entry *supervised,
 	if s.cfg.RunContainerTTL >= 0 && deadline != nil && time.Now().UTC().Before(*deadline) {
 		reason = retainedUnavailableReason
 	}
-	if entry.reclaimed {
+	reclaimed := entry.reclaimed
+	if reclaimed {
 		reason = retainedReclaimedReason
 	}
 	identity := entry.evidenceIdentity
@@ -509,18 +518,22 @@ func (s *Scheduler) expireRetainedLocked(ctx context.Context, entry *supervised,
 		// is not eligible for terminal cleanup.
 		return retainedTransitionError()
 	}
-	if identity == "" {
-		identity = evidenceCommitIdentity(run.LastCommit, "", -1)
-	}
-	if err = s.captureRetained(ctx, entry, run.Status, identity); err != nil {
-		s.retainAfterEvidenceFailure(entry)
-		return err
-	}
-	// The capture may have noted on the reason what it could not keep, which
-	// the released reason below carries.
-	if run, err = s.cfg.Store.GetRun(ctx, entry.runID); err != nil {
-		s.recordCleanupError(entry, cleanupLookupError)
-		return fmt.Errorf("scheduler: load retained session: %w", err)
+	// Disk reclaim takes only a sandbox whose capture is made, and frees
+	// space without making one again: a capture can boot the VM.
+	if !reclaimed {
+		if identity == "" {
+			identity = evidenceCommitIdentity(run.LastCommit, "", -1)
+		}
+		if err = s.captureRetained(ctx, entry, run.Status, identity); err != nil {
+			s.retainAfterEvidenceFailure(entry)
+			return err
+		}
+		// The capture may have noted on the reason what it could not keep,
+		// which the released reason below carries.
+		if run, err = s.cfg.Store.GetRun(ctx, entry.runID); err != nil {
+			s.recordCleanupError(entry, cleanupLookupError)
+			return fmt.Errorf("scheduler: load retained session: %w", err)
+		}
 	}
 
 	if err := s.destroyDevelopmentContainer(ctx, entry.runID, cid); err != nil && !errors.Is(err, runtime.ErrNotFound) {
@@ -583,7 +596,7 @@ func (s *Scheduler) checkStalls(ctx context.Context) {
 	now := time.Now().UTC()
 	for _, e := range entries {
 		s.mu.Lock()
-		live := s.runs[e.runID] == e && !e.finalizing && !e.sleeping && e.asleepSince.IsZero()
+		live := s.runs[e.runID] == e && !e.finalizing && !e.sleeping && e.asleepSince.IsZero() && e.spare == nil
 		paused, status, started, acp := e.paused, e.status, e.startedAt, e.acp
 		if e.quietFrom.After(started) {
 			started = e.quietFrom

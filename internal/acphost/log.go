@@ -451,6 +451,33 @@ func LastItem(log *Log, kind Kind) Item {
 	}
 }
 
+// turnStop is the stop reason the prompt turn numbered turn ended with,
+// looked up after item since, ok false when the newest 2048 items of the log
+// hold no end of it there or the turn was the agent's own: the end of an
+// autonomous turn is the host's guess. A session opened on a log whose last
+// item has turn 0 numbers its turns from 1 again, and an item that could not
+// be appended is missing, so an earlier opening's turn of that number must
+// not answer.
+func turnStop(log *Log, since, turn int64) (reason string, ok bool) {
+	before := int64(math.MaxInt64)
+	for range 4 {
+		items, err := log.ReadBefore(before, 512)
+		if err != nil || len(items) == 0 {
+			return "", false
+		}
+		for i := len(items) - 1; i >= 0; i-- {
+			if items[i].Seq <= since {
+				return "", false
+			}
+			if items[i].Turn == turn && items[i].Kind == KindTurnEnd {
+				return items[i].StopReason, !items[i].Autonomous
+			}
+		}
+		before = items[0].Seq
+	}
+	return "", false
+}
+
 // LastMessage is the text of the main agent's last message in the log's
 // newest turn, empty when that turn has none or the log cannot be read.
 func LastMessage(log *Log) string {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -141,7 +143,16 @@ func (s *Server) applyAlways(ctx context.Context, member domain.MemberID, run do
 		note.always = true
 	}
 	if a.scope == protocol.AlwaysMember {
-		return s.setPermissionPrompts(ctx, member, true, domain.AutoAllowSourceCard, a.client)
+		if err := s.setPermissionPrompts(ctx, member, true, domain.AutoAllowSourceCard, a.client); err != nil {
+			return err
+		}
+		// Chosen on this session's card by its owner: where an off of its
+		// own, a parent's off or another person's choice still decides for
+		// it, the session itself is turned on by them.
+		now, err := s.cfg.Store.RunAutoAllow(ctx, run)
+		if err != nil || now.On && now.SetBy == member {
+			return err
+		}
 	}
 	return s.setRunAutoAllow(ctx, member, run, true, domain.AutoAllowSourceCard, a.client)
 }
@@ -155,15 +166,33 @@ func (s *Server) setRunAutoAllow(ctx context.Context, member domain.MemberID, ru
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
 			"session %s is not a running Enhanced session (%s, %s), so it has no permission requests Cloudfield answers", run, r.Mode, r.Status)}
 	}
+	// The end this turn-on replaces is on the timeline first: one that
+	// aether-server member role wrote has no note until a look publishes it.
+	if on {
+		if _, err = scheduler.AutoAllowNow(ctx, s.cfg.Store, s.cfg.Bus, run); err != nil {
+			return err
+		}
+	}
 	row := store.AutoAllowRow{RunID: run, On: on, SetBy: member, SetAt: time.Now(), Source: source, Client: client}
-	if err := s.cfg.Store.SetRunAutoAllow(ctx, row); err != nil {
+	if err = s.cfg.Store.SetRunAutoAllow(ctx, row); err != nil {
 		return err
 	}
 	word := "off: its permission requests wait for a person"
 	if on {
 		word = "on for this session and the sessions under it"
 	}
-	return s.noteAutoAllow(ctx, r, member, "turned Always allow "+word+" (from the "+clientWord(client)+")")
+	noteErr := s.noteAutoAllow(ctx, r, member, "turned Always allow "+word+" (from the "+clientWord(client)+")")
+	if !on {
+		return noteErr
+	}
+	below, err := s.cfg.Store.RunsBelow(ctx, run)
+	if err == nil {
+		err = scheduler.EndLostAutoAllowOn(ctx, s.cfg.Store, s.cfg.Bus, append([]domain.RunID{run}, below...))
+	}
+	if err = errors.Join(noteErr, err); err != nil {
+		return fmt.Errorf("turned Always allow on for session %s, but %w", run, err)
+	}
+	return nil
 }
 
 // setPermissionPrompts changes member's own setting and notes it on each
@@ -196,16 +225,31 @@ func (s *Server) setPermissionPrompts(ctx context.Context, member domain.MemberI
 		return err
 	}
 	word := "off for all their sessions"
+	var noteErr error
 	if on {
 		word = "on for all the sessions they launch"
-		if runs, err = covered(); err != nil {
-			return err
-		}
+		runs, noteErr = covered()
 	}
 	for _, r := range runs {
-		if err := s.noteAutoAllow(ctx, r, member, "turned Always allow "+word+" (from the "+clientWord(client)+")"); err != nil {
-			return err
+		if noteErr = s.noteAutoAllow(ctx, r, member, "turned Always allow "+word+" (from the "+clientWord(client)+")"); noteErr != nil {
+			break
 		}
+	}
+	if !on {
+		return noteErr
+	}
+	// Every session the setting may cover, closed ones too, which can be
+	// reopened.
+	own, err := s.cfg.Store.ListRunsByMember(ctx, member)
+	if err == nil {
+		ids := make([]domain.RunID, 0, len(own))
+		for _, r := range own {
+			ids = append(ids, r.ID)
+		}
+		err = scheduler.EndLostAutoAllowOn(ctx, s.cfg.Store, s.cfg.Bus, ids)
+	}
+	if err = errors.Join(noteErr, err); err != nil {
+		return fmt.Errorf("turned Always allow on for all your sessions, but %w", err)
 	}
 	return nil
 }
@@ -276,6 +320,11 @@ func (s *Server) runAutoAllowSet(ctx context.Context, member domain.MemberID, ra
 			if cerr := unchanged(); cerr != nil {
 				return cerr
 			}
+			// The off that ended a lost choice stays as it is: only a turn-on
+			// replaces it.
+			if lostBy, lerr := s.lostChoice(ctx, run); lerr != nil || lostBy != "" {
+				return lerr
+			}
 			return s.setRunAutoAllow(ctx, member, run, false, domain.AutoAllowSourceSettings, client)
 		}
 		if s.cfg.Control == nil {
@@ -305,13 +354,29 @@ func (s *Server) runAutoAllowSet(ctx context.Context, member domain.MemberID, ra
 			if cerr := unchanged(); cerr != nil {
 				return cerr
 			}
+			if lostBy, lerr := s.lostChoice(ctx, run); lerr != nil {
+				return lerr
+			} else if lostBy != "" {
+				return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
+					"%s: session %s asks because %s may no longer steer it; turn Always allow on for it, or leave it asking", protocol.MethodRunAutoAllowSet, run, lostBy)}
+			}
 			if cerr := s.cfg.Store.ClearRunAutoAllow(ctx, run); cerr != nil {
 				if errors.Is(cerr, store.ErrNotFound) {
 					return nil
 				}
 				return cerr
 			}
-			return s.noteAutoAllow(ctx, r, member, "removed this session's own Always allow choice (from the "+clientWord(client)+")")
+			// The choice it now follows is judged at once, whatever the
+			// session's status, before a right given back could arm it.
+			noteErr := s.noteAutoAllow(ctx, r, member, "removed this session's own Always allow choice (from the "+clientWord(client)+")")
+			below, berr := s.cfg.Store.RunsBelow(ctx, run)
+			if berr == nil {
+				berr = scheduler.EndLostAutoAllowOn(ctx, s.cfg.Store, s.cfg.Bus, append([]domain.RunID{run}, below...))
+			}
+			if jerr := errors.Join(noteErr, berr); jerr != nil {
+				return fmt.Errorf("removed session %s's own Always allow choice, but %w", run, jerr)
+			}
+			return nil
 		})
 	default:
 		return nil, invalidParams(fmt.Sprintf("state must be %q, %q or %q", protocol.AutoAllowOn, protocol.AutoAllowOff, protocol.AutoAllowInherit))
@@ -382,23 +447,57 @@ func (s *Server) permissionPrompts(ctx context.Context, member domain.MemberID) 
 	return out, err
 }
 
-// runAutoAllow is the choice that covers run, for its record: nil while it
-// asks, which includes a choice whose member may no longer steer the run,
-// and then off says whose "off" it is, the session's own or a parent's.
-// Whether a request is answered is decided when it arrives.
-func (s *Server) runAutoAllow(ctx context.Context, run *domain.Run) (on *protocol.AutoAllow, off string) {
-	if !run.ACP || run.Mode == domain.LaunchHeadless || !run.Status.Live() {
-		return nil, ""
+// lostChoice is the member whose choice run's own off ended because they
+// may no longer steer it, empty when run has no such off.
+func (s *Server) lostChoice(ctx context.Context, run domain.RunID) (domain.MemberID, error) {
+	a, err := s.cfg.Store.RunAutoAllow(ctx, run)
+	if err != nil || a.From != domain.AutoAllowSession || a.Source != domain.AutoAllowSourceSteerLost {
+		return "", err
 	}
-	a, err := s.cfg.Store.RunAutoAllow(ctx, run.ID)
+	return a.SetBy, nil
+}
+
+// endLostAutoAllow is scheduler.EndLostAutoAllow. Each change that can
+// take the right to steer away calls it holding authorizationMu, before it
+// returns, so the right given back finds no choice to bring back. The sweep
+// reaches workspaces the caller may not see, so its error names no session
+// and no store error; the server log has them.
+func (s *Server) endLostAutoAllow(ctx context.Context, method string) error {
+	if err := scheduler.EndLostAutoAllow(ctx, s.cfg.Store, s.cfg.Bus); err != nil {
+		slog.Error("sshd: ending Always allow choices whose member may no longer steer the session", "after", method, "error", err)
+		return errors.New("ending the Always allow choices it took away failed on some sessions, which the server log names; a running one ends at its next request or read, a closed one only at a later sweep while the right is still lost")
+	}
+	return nil
+}
+
+// runAutoAllow is the choice that covers run, for its record: nil while it
+// asks, and then off says whose "off" it is, the session's own or a
+// parent's, and lostBy whose choice ended because they may no longer
+// steer the session. Reading a live session ends such a choice, as a
+// request does, in any mode: a Standard session shows none, but can be
+// switched to Enhanced. Reading a session that is not running judges
+// nothing, but publishes the note of an end no look published yet.
+func (s *Server) runAutoAllow(ctx context.Context, run *domain.Run) (on *protocol.AutoAllow, off string, lostBy string) {
+	if !run.Status.Live() {
+		if err := scheduler.PublishLostNote(ctx, s.cfg.Store, s.cfg.Bus, run.ID); err != nil {
+			slog.Warn("sshd: publishing the end of the session's Always allow choice", "run", run.ID, "error", err)
+		}
+		return nil, "", ""
+	}
+	// A failed note comes with the choice it is about, which is shown; the
+	// next look publishes the note.
+	a, err := scheduler.AutoAllowNow(ctx, s.cfg.Store, s.cfg.Bus, run.ID)
 	if err != nil {
-		return nil, ""
+		slog.Warn("sshd: judging the session's Always allow choice for its record", "run", run.ID, "error", err)
+	}
+	if !run.ACP || run.Mode == domain.LaunchHeadless {
+		return nil, "", ""
 	}
 	if !a.On {
-		return nil, a.From
+		if a.From == domain.AutoAllowSession && a.Source == domain.AutoAllowSourceSteerLost {
+			lostBy = string(a.SetBy)
+		}
+		return nil, a.From, lostBy
 	}
-	if checkSteer(ctx, s.cfg.Store, a.SetBy, run.ID) != nil {
-		return nil, ""
-	}
-	return &protocol.AutoAllow{From: a.From, SetBy: string(a.SetBy), SetAt: a.SetAt.Format(time.RFC3339), Source: a.Source, Client: a.Client}, ""
+	return &protocol.AutoAllow{From: a.From, SetBy: string(a.SetBy), SetAt: a.SetAt.Format(time.RFC3339), Source: a.Source, Client: a.Client}, "", ""
 }

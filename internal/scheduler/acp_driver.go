@@ -202,7 +202,8 @@ func (d *acpDriver) Deliver(ctx context.Context, run *domain.Run, _ *domain.Memb
 }
 
 func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *domain.Run, prompt domain.AgentPrompt, steer bool, delivered func(error)) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, acpSteerTimeout)
+	deadline := time.Now().Add(acpSteerTimeout)
+	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	blocks := make([]acp.ContentBlock, 0, len(prompt.Attachments)+1)
 	if prompt.Text != "" || len(prompt.Attachments) == 0 {
@@ -235,6 +236,13 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 		block.Image.Uri = &uri
 		blocks = append(blocks, block)
 	}
+	if err := ctx.Err(); err != nil {
+		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
+	}
+	// The caller leaving must not cut short a write that has begun: nobody
+	// could then say whether the agent has the prompt.
+	ctx, cancelWrite := context.WithDeadline(context.WithoutCancel(ctx), deadline)
+	defer cancelWrite()
 	untitled := run.Task == "" && run.Title == ""
 	sent := time.Now().UTC()
 	instructions, settle := d.claimInstructions(run.ID, sess)
@@ -263,7 +271,10 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 	if err == nil {
 		d.continued(sess, run.ID)
 	}
-	if errors.Is(err, acphost.ErrClosed) {
+	// A closing session refuses a prompt before any of it is written. One
+	// that closes once it has the prompt may have handed it on, so that
+	// error stays unclassified and the message uncertain.
+	if errors.Is(err, acphost.ErrPromptUnsent) {
 		err = fmt.Errorf("%w: %w", ptyhost.ErrSessionEnded, err)
 	}
 	return receipt.Outcome, err
@@ -674,7 +685,12 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 		OnTitle:    func(title string) { d.s.setRunTitle(runID, title) },
 		Cost:       cost,
 		OnSpend:    func(sp acphost.Spend) { d.charge(entry, sp) },
-		Adopt:      adopt,
+		OnCleared: func() {
+			if c := d.s.coordinationSeam(); c != nil && c.enabled {
+				c.svc.ConversationCleared(runID)
+			}
+		},
+		Adopt: adopt,
 	})
 	if err != nil {
 		close(published)
@@ -706,45 +722,10 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 			}
 		}
 	}
-	var modelErr error
-	if run.Model != "" && adopt == nil {
-		if modelErr = sess.SetModel(ctx, run.Model); modelErr != nil {
-			reason := modelErr.Error()
-			// A one-shot run ends on the error below; a refused live
-			// session keeps the model it reports.
-			refused := !oneShot && acphost.Refused(modelErr)
-			running := sess.Model()
-			// Claude Code's adapter reports its default as "default".
-			if running == "default" || running == run.Model || domain.ValidModel(running) != nil {
-				running = ""
-			}
-			if refused {
-				on := "the agent's default model"
-				if running != "" {
-					on = strconv.Quote(running)
-				}
-				reason = fmt.Sprintf("The agent refused %q, so the session runs on %s: %v", run.Model, on, modelErr)
-			}
-			if err := sess.Notice("error", "Model not set", reason); err != nil {
-				slog.Warn("scheduler: record the model notice", "run", runID, "error", err)
-			}
-			if refused {
-				if changed, err := d.s.cfg.Store.RefuseRunModel(ctx, runID, run.Model, running, reason); err != nil {
-					slog.Warn("scheduler: record the refused model", "run", runID, "error", err)
-				} else if changed {
-					d.s.publish(ctx, events.Event{WorkspaceID: run.WorkspaceID, RunID: runID, Payload: events.RunModelPayload{Model: running}})
-				}
-			}
-		}
-	}
-	// After the model: the levels an agent offers can depend on it.
-	var effortErr error
-	if run.Effort != "" && !profile.ACPEffortArgs && adopt == nil {
-		if effortErr = sess.SetEffort(ctx, run.Effort); effortErr != nil {
-			if err := sess.Notice("error", "Effort not set", effortErr.Error()); err != nil {
-				slog.Warn("scheduler: record the effort notice", "run", runID, "error", err)
-			}
-		}
+	// An adopted session keeps the model and effort it had.
+	var modelErr, effortErr error
+	if adopt == nil {
+		modelErr, effortErr = d.setModelAndEffort(ctx, sess, run, profile, oneShot)
 	}
 	// Recorded once the session is set up: a restart that finds none opens
 	// the run's first session again.
@@ -772,12 +753,8 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 	if c != nil && c.enabled && !oneShot {
 		c.svc.EnhancedSessionOpened(runID)
 	}
-	if c != nil && c.enabled && coordDir != "" && fresh {
-		channel := "first message"
-		if systemPrompt != "" {
-			channel = "system prompt"
-		}
-		d.s.publishTimeline(ctx, run.WorkspaceID, runID, "", events.TimelineNote, "session instructions: "+channel)
+	if coordDir != "" && fresh {
+		d.noteInstructions(ctx, run, systemPrompt != "")
 	}
 	switch {
 	case oneShot && marked:

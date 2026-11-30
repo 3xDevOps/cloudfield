@@ -131,6 +131,9 @@ type Child struct {
 	// an error.
 	Error     string `json:"error,omitempty"`
 	CreatedAt string `json:"created_at"`
+	// EndedAt is when the child's session ended, whatever its state: it
+	// reads no mail since.
+	EndedAt string `json:"ended_at,omitempty"`
 	// CostUSD is nil when the run reported no cost.
 	CostUSD *float64 `json:"cost_usd,omitempty"`
 }

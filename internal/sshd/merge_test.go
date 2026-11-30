@@ -213,6 +213,10 @@ func TestMergeTailnetMemberWithEdgeMember(t *testing.T) {
 	if err != nil {
 		t.Fatalf("member.merge.accept: %v", err)
 	}
+	// Neither member's spare session, which nobody can stop, holds the merge up.
+	if calls := e.runs.Calls(); !slices.Contains(calls, "drop-spares:"+string(tina.ID)+":true") || !slices.Contains(calls, "drop-spares:"+gh.ID+":true") {
+		t.Fatalf("RunController calls = %v, want both members' spare sessions dropped and waited for", calls)
+	}
 	if res.Member.ID != string(tina.ID) || res.Merge.AbsorbedID != gh.ID || res.Merge.Discarded.DisplayName != "Octo Cat" ||
 		res.Merge.ConfirmedByKind != "ssh" || res.Merge.ArchivePath != filepath.Join(merged, res.Merge.ID) {
 		t.Fatalf("merge = %+v", res)
@@ -379,6 +383,79 @@ func TestMergeRefusals(t *testing.T) {
 	}
 	_, err = mergeAccept(admin, proposal, false)
 	wantRefusal(t, err, "is not open")
+}
+
+// A merge ends the Always allow choices of the member it absorbs, who may
+// steer nothing after it, before member.merge.accept returns. The absorbed
+// member's own setting ends on the sessions it covered too, so they do not
+// answer under the survivor's setting once they are the survivor's.
+func TestMergeEndsTheAbsorbedMembersAlwaysAllowChoices(t *testing.T) {
+	t.Parallel()
+	e, whois := mergeEnv(t, nil)
+	ctx := context.Background()
+	tina := addTailnetMember(t, e, "tina@example.com", domain.RoleCollaborator)
+	tc := tailnetDial(t, e, whois, tina.TailnetLogin)
+	admin := controlClient(t, e)
+	// A merge waits for its members' own sessions to stop.
+	_, zed := addMember(t, e, "Zed", domain.RoleCollaborator, false)
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: zed.ID, Task: "t", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+	if err := e.store.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.SetRunAutoAllow(ctx, store.AutoAllowRow{RunID: run.ID, On: true, SetBy: tina.ID, SetAt: time.Now(),
+		Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}); err != nil {
+		t.Fatal(err)
+	}
+	own := &domain.Run{WorkspaceID: e.ws.ID, MemberID: tina.ID, HomeMemberID: tina.ID, Task: "t", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunInterrupted}
+	if err := e.store.CreateRun(ctx, own); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []domain.MemberID{tina.ID, e.member.ID} {
+		if err := e.store.SetMemberAutoAllow(ctx, store.AutoAllowRow{SetBy: m, On: true, SetAt: time.Now(),
+			Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientDashboard}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	proposal := mustPropose(t, tc, mergeStart(t, admin), string(e.member.ID))
+	if _, err := mergeAccept(admin, proposal, true); err != nil {
+		t.Fatalf("member.merge.accept: %v", err)
+	}
+	if a, err := e.store.RunAutoAllow(ctx, run.ID); err != nil || a.On || a.From != domain.AutoAllowSession || a.SetBy != tina.ID || a.Source != domain.AutoAllowSourceSteerLost {
+		t.Fatalf("after Tina was merged into %s, before any read: %+v, %v", e.member.ID, a, err)
+	}
+	if a, err := e.store.RunAutoAllow(ctx, own.ID); err != nil || a.On || a.From != domain.AutoAllowSession || a.SetBy != tina.ID || a.Source != domain.AutoAllowSourceSteerLost {
+		t.Fatalf("Tina's own session her setting covered, now %s's whose setting is on: %+v, %v", e.member.ID, a, err)
+	}
+}
+
+// A merge hands the absorbed member's sessions to the survivor, whose
+// setting must not cover them unchosen: Tina's session that asked, closed
+// and reopened after the merge, still asks under the survivor's setting.
+func TestMergeKeepsTheAbsorbedMembersAskingSessionAsking(t *testing.T) {
+	t.Parallel()
+	e, whois := mergeEnv(t, nil)
+	ctx := context.Background()
+	tina := addTailnetMember(t, e, "tina@example.com", domain.RoleCollaborator)
+	tc := tailnetDial(t, e, whois, tina.TailnetLogin)
+	admin := controlClient(t, e)
+	own := &domain.Run{WorkspaceID: e.ws.ID, MemberID: tina.ID, HomeMemberID: tina.ID, Task: "t", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunInterrupted}
+	if err := e.store.CreateRun(ctx, own); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.SetMemberAutoAllow(ctx, store.AutoAllowRow{SetBy: e.member.ID, On: true, SetAt: time.Now(),
+		Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientDashboard}); err != nil {
+		t.Fatal(err)
+	}
+	proposal := mustPropose(t, tc, mergeStart(t, admin), string(e.member.ID))
+	if _, err := mergeAccept(admin, proposal, true); err != nil {
+		t.Fatalf("member.merge.accept: %v", err)
+	}
+	if _, err := e.store.UpdateRunStatus(ctx, own.ID, domain.RunRunning, "", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := scheduler.AutoAllowNow(ctx, e.store, e.bus, own.ID); err != nil || a.On || a.From != domain.AutoAllowSession || a.Source != domain.AutoAllowSourceHandoff {
+		t.Fatalf("Tina's session that asked, reopened as %s's whose setting is on: %+v, %v", e.member.ID, a, err)
+	}
 }
 
 // Merging the server's only super admin into a collaborator demotes it

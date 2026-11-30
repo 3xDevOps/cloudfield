@@ -13,7 +13,7 @@ pull request sessions are in
 | Any Go code | `make test` | Go |
 | The client (`cmd/aether`) or a package it is built from, tests included | `make vet-client`: `go vet` for Windows and macOS (amd64, no cgo), which code or a test built for those systems fails when it uses something only Linux has | Go |
 | Server code that touches containers, git, SSH or storage | `make test-integration` | Docker, git; root to match CI |
-| Dashboard components in `web/src` | `cd web && bun run typecheck && bun run test`, then `make public-audit` | Bun, Node 22+ |
+| Dashboard components in `web/src` | `cd web && bun run typecheck && bun run test`, then `make public-audit` | Bun, Node 22.22.2+, 24.15+ or 26+ |
 | Something a person clicks through in the dashboard | `make test-e2e` | Docker, git, Bun, Node 22+, Playwright's Chromium |
 | `scripts/`, the installers, `desktop/` | `make test-scripts` | sh, Node, OpenSSL 3, jq, Go |
 | `.github/workflows/` | `make lint-workflows` | ShellCheck |
@@ -62,6 +62,9 @@ When you write a test:
 - Open a database outside `internal/store` with `storetest.Open`
   (`internal/store/storetest`). It copies a database migrated once per test
   binary; migrating a fresh one costs seconds under the race detector.
+  In `internal/server`, every server a test starts with `New` opens its
+  database this way. `TestIntegrationEndToEnd` alone starts one on an empty
+  data directory and builds the schema.
 - Call `testhome.Isolate(t)` (`internal/testhome`) in any test that reads or
   writes the CLI's link config through `cli.Load`, `cli.Save` or a gateway
   handler. It sets `AETHER_CONFIG_DIR` and the platform home and config
@@ -152,15 +155,15 @@ checkout to the container user and an unprivileged process can only hand
 files to itself.
 
 `make test-integration` and `make test-agents` run with `-race`. A non-empty
-`INTEGRATION_NORACE` turns it off. CI runs the Docker suites in the merge
-queue and on `main` only, with `-race`.
+`INTEGRATION_NORACE` turns it off. CI runs the Docker suites with `-race`:
+once when a pull request is marked ready, in the merge queue and on `main`.
 
 CI splits the suite into two jobs. To repeat one that failed:
 
 | CI job | Variables |
 | --- | --- |
-| `integration (server-rest, browser)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SKIP_PATTERN='^TestIntegration(Chaos\|Coordination\|EndToEnd\|MultiMember\|ServerUpdate)'` with the [browser image](#the-browser-companion) variables, after `make browser-smoke` |
-| `integration (server-flows, scheduler, rest, agents, smoke)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(Chaos\|Coordination)'`, then the same with `'^TestIntegration(EndToEnd\|MultiMember\|ServerUpdate)'`, then `INTEGRATION_SKIP="./internal/harness ./internal/server" INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'`, then the [smoke tests](#real-agent-smoke-tests) and [`make test-agents`](#real-agents-against-a-mock-model) |
+| `integration (server-rest, browser)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SKIP_PATTERN='^TestIntegration(Chaos\|Coordination\|EndToEnd\|MultiMember\|ServerUpdate)'` with the [browser image](#the-browser-companion) variables, after `make browser-smoke`, then `INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(EndToEnd\|MultiMember\|ServerUpdate)'` |
+| `integration (server-flows, scheduler, rest, agents, smoke)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(Chaos\|Coordination)'`, then `INTEGRATION_SKIP="./internal/harness ./internal/server" INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'`, then the [smoke tests](#real-agent-smoke-tests) and [`make test-agents`](#real-agents-against-a-mock-model) |
 
 The merge queue and `main` run the Docker suites on amd64 and also run the
 `arm64` job: the standard-image and browser-image builds, the smoke tests,
@@ -213,7 +216,7 @@ script committed to the test repository).
 | `TestIntegrationChaos*` | The server killed mid-session, disk pressure, a stalled agent |
 | `TestIntegrationCoordination*` | Messages between sessions |
 | `TestIntegrationServerUpdate*` | `cloudfield-server update`: preflight, rollback, downgrade guards |
-| `TestIntegrationRestart*` | Enhanced sessions through server restarts and updates ([Restart acceptance](#restart-acceptance)) |
+| `TestIntegrationRestart*`, `TestIntegrationUpgradeFromReleaseMidTurn` | Sessions through server restarts and updates ([Restart acceptance](#restart-acceptance)) |
 | `TestIntegrationServerGateway` | The dashboard the server hosts on the tailnet |
 | `TestIntegrationConnectorFlows` | A ChatGPT connector, over OAuth and MCP, launching, messaging, answering and stopping enhanced sessions |
 | `TestIntegrationSeveralLogins*` | Several Claude Code logins through the built CLI: add a login on a terminal, launch, run out on cue, move to the added login, run out there too; and a member with one login, unchanged |
@@ -236,7 +239,10 @@ go test -tags integration -run '^TestIntegrationSeveralLogins' ./internal/server
 ## Restart acceptance
 
 `internal/server/restart_integration_test.go` checks that Enhanced sessions keep
-working through a server restart or update, in three sizes:
+working through a server restart or update; `restart_work_integration_test.go`
+checks Standard and Background sessions, and
+`upgrade_release_integration_test.go` an Enhanced session through an update
+from a published release:
 
 - `TestIntegrationRestartSmoke` runs in CI, in about 90 seconds. Two Enhanced
   sessions, A streaming a numbered line every 100 ms and B holding a permission
@@ -253,6 +259,51 @@ working through a server restart or update, in three sizes:
   `AETHER_RESTART_FULL=1`.
 - `TestIntegrationRestartAcceptance` is the full matrix for a release or an
   owner check; it skips unless `AETHER_RESTART_FULL=1`.
+- `TestIntegrationRestartWork` (`restart_work_integration_test.go`) runs in
+  CI. It stops the server with `SIGTERM` as an update does while a
+  Standard session has a terminal attached, a Background session writes a
+  line a second, `ssh` is connected into a session and a keyed
+  `run.launch` is held in the workspace setup script, starts the second
+  build, then repeats the stop onto the first build, as a rollback does.
+  Just before each stop the Standard agent acknowledges a typed line, and
+  before the first `ssh` answers. The server must exit 0 on each stop.
+  While it is down, the Background agent must keep writing and
+  `docker exec` into the Standard sandbox must work; the attached stream,
+  the member's connection and, at the first stop, `ssh` end, which only shows
+  that they end with the server process. Among other checks, it fails if
+  a sandbox's container ID or start time changes, the terminal does not
+  attach again, the Standard session is not running after the update, a
+  new `ssh` command fails after the update, the agent does not record
+  the three typed lines once each in order, either agent records a
+  second start, the Background agent's lines are not one unbroken count,
+  the Background session read once while its agent waits to exit is not
+  `running` or is not `completed` after, the held launch's session is not
+  `failed` once the second build is up, or the held launch asked again with
+  its key is not replayed as that one failed session. A launch the stop
+  catches before its session is recorded is not covered.
+- `TestIntegrationUpgradeFromReleaseMidTurn`
+  (`upgrade_release_integration_test.go`) updates a published release to
+  this build mid-turn; the tests above only swap two builds of the same
+  tree. The release starts on a fresh data directory, creates its own
+  database, and makes the test's key, the first to connect, its super
+  admin. It launches an Enhanced session whose agent streams 200 numbered
+  lines and waits after line 100. Once the release's log holds line 100
+  and the session is `running`, the test stops the release with `SIGTERM`,
+  which must exit 0, and starts this build on the same data directory.
+  When this build answers with its own version and the log still holds
+  100 lines and no turn end, the agent goes on. It fails if the container
+  ID or start time changes, the session is seen `interrupted` or `failed`
+  after the update, its log holds a notice, or the turn does not hold
+  lines 1 to 200 in order and then exactly one `end_turn`. The release's
+  own update path, the systemd stop and the staged trial and commit, is
+  not exercised. It skips unless `AETHER_UPGRADE_FROM` names the older
+  binary, which must be downloaded first (command below). Run so far only
+  from `v0.9.0-nightly.21`, here on plain Docker with `runc`; the
+  session-VM runtime and Sysbox are not covered.
+
+Every test here starts `aether-server` with `--config` naming an empty file,
+so a host's `/etc/aether/server.conf` does not apply, and with
+`AETHER_NO_UPDATE_CHECK=1`, so no build installs a release by itself.
 
 The full matrix builds `aether-server` twice (the second reports `v0.0.0-soak-b`), runs one as a
 child process against real Docker with a temporary data directory, and launches
@@ -303,6 +354,22 @@ sudo env "PATH=$PATH" "HOME=$HOME" AETHER_RESTART_FULL=1 make test-integration \
 ```
 
 Both use `busybox:1.36`, which must be pulled; the full matrix takes about four minutes.
+
+To update from a release, download its server binary into a new private
+directory, check it and name it. The chain stops before `sudo` if any step
+fails:
+
+```sh
+rel=$(mktemp -d) &&
+  gh release download v0.9.0-nightly.21 -R 3xDevOps/cloudfield -D "$rel" \
+    -p aether-server-linux-amd64 -p checksums.txt &&
+  (cd "$rel" && grep ' aether-server-linux-amd64$' checksums.txt | sha256sum -c -) &&
+  chmod +x "$rel/aether-server-linux-amd64" &&
+  sudo env "PATH=$PATH" "HOME=$HOME" \
+    AETHER_UPGRADE_FROM="$rel/aether-server-linux-amd64" make test-integration \
+    INTEGRATION_PKGS=./internal/server \
+    INTEGRATION_RUN='^TestIntegrationUpgradeFromReleaseMidTurn$'
+```
 
 ## Real-agent smoke tests
 
@@ -479,7 +546,8 @@ request.
 The **Agent pins** workflow (`.github/workflows/agent-pins.yml`) runs the
 script every Monday at 06:00 UTC and on `gh workflow run agent-pins.yml`, and
 opens or updates one pull request from `bot/agent-pins`. Pull request CI runs
-the unit tests; the merge queue runs the real-agent suite on the new versions.
+the unit tests on every push and the real-agent suite once, when the pull
+request opens; the merge queue runs that suite on the merge result.
 The workflow never replaces a pull request that carries a commit anyone else
 authored or committed, so push a fix for a failing bump to that branch.
 
@@ -873,18 +941,42 @@ bun run test                               # all of them
 bun run test src/routes/files/home.test.tsx
 ```
 
+Each test file runs in its own process. `bun run test` sets
+`NODE_COMPILE_CACHE`, so Node keeps the code it compiles in
+`web/node_modules/.cache/node-compile` and each process after the first reads
+jsdom, React and testing-library from there.
+
 jsdom has no layout, so `web/src/test/setup.ts` answers every media query
 with `false` and a component renders its widest layout. `atViewport`
 (`web/src/test/viewport.ts`) puts one test on one screen size. Real layout,
 hit testing and focus outlines belong to the
 [dashboard end-to-end suite](#the-dashboard-end-to-end-suite).
 
-A real xterm takes most of a run page's jsdom time: its DOM renderer adds a
-stylesheet of several hundred rules, and every `getComputedStyle` call, which
-testing-library makes for each role query and user-event for each pointer
-event, has to cascade it. A case that never reads the terminal passes `enabled: false` through a mock of `useXterm`, as
-`web/src/components/assistant/context.test.tsx` does for the whole file and
-`web/src/routes/run/frame.test.tsx` does per case.
+testing-library reads computed styles for each role query and user-event for
+each pointer event. A real xterm adds a stylesheet of several hundred rules
+for those reads to match, so a case that never reads the terminal may pass `enabled: false` through a mock of
+`useXterm`, as `web/src/components/assistant/context.test.tsx` does for the
+whole file and `web/src/routes/run/frame.test.tsx` does per case.
+
+A test must not count on how long a step takes. Wait with `waitFor` for what
+the page does next, such as the composer taking focus a frame after a draft
+arrives, or a view that React shows up to 300 ms after its placeholder.
+
+jsdom reads a style back as a browser serializes it: a number keeps six
+significant digits, a bold computed `font-weight` is `700`, and
+`translate(x, 0px)` is `translate(x)`. Compare with `toBeCloseTo`, or spy on
+the style setter when a value needs every digit, as
+`web/src/routes/terminal/history.test.tsx` does for a row two million pixels
+down.
+
+jsdom matches `:focus-visible` on every focused element, so a focus in a test
+always takes a component's keyboard-focus path, as the map's reveal of a card
+does in `web/src/routes/board/run-map.test.tsx`. What a pointer focus does
+belongs to the end-to-end suite.
+
+`web/src/test/jsdom.test.ts` fails if jsdom again keeps the stylesheet of a
+`<style>` whose parent was removed. xterm leaves one behind on every unmount,
+and kept sheets slow each later style read in the file.
 
 ## The dashboard end-to-end suite
 
@@ -895,13 +987,22 @@ Playwright is the runner.
 ```sh
 (cd web && bunx playwright install chromium)        # once, from the repo root
 make test-e2e                                        # builds dist/ first
-make test-e2e E2E_ARGS='--shard=1/2'                 # one of CI's two shards
+make test-e2e E2E_ARGS="'/web/e2e/[a-qs]'"           # CI's shard 1; '/web/e2e/[^a-qs]' is shard 2
 make test-e2e E2E_ARGS='--project=chromium run-files.spec.ts'
 cd web && bunx playwright test --project=mobile      # reuse the binaries already in dist/
 ```
 
 `make test-e2e` rebuilds the dashboard and binaries because the CLI serves
 the dashboard it embeds: a stale binary tests a stale dashboard.
+
+An argument that is not a flag is a regular expression matched against each
+spec file's path. CI's two `dashboard-e2e` jobs split the suite with one
+character class in `.github/workflows/ci-suite.yml`: shard 1 runs the files
+whose path under `web/e2e/` starts with a letter in the class, shard 2 runs
+every other file. A new spec is therefore always in exactly one shard. The
+class is chosen so both take the same time, about 12 minutes of tests each
+when it was set. The job log prints each test's time; when the two jobs
+drift apart, change the class in the workflow and in the command above.
 
 There are two projects. `chromium` runs every spec except
 `*.mobile.spec.ts` on a desktop viewport. `mobile` runs only those, as a
@@ -968,6 +1069,32 @@ sudo env "PATH=$PATH" "HOME=$HOME" \
 - In CI each shard uploads `playwright-report-<shard>` and
   `playwright-results-<shard>` for seven days, on success and failure:
   `gh run download <session-id> -n playwright-report-1`.
+
+In CI (`CI` set) a failed test is retried once, on a new server and new
+gateways like any other test; locally nothing is retried. A test that failed
+and then passed is flaky, and the job stays green: a flaky test does not
+block a merge, and nothing reports it unless someone reads the job's
+annotations. They carry the failed attempt's error and a
+`Playwright Run Summary` notice that lists every flaky test; the report keeps
+both attempts. To read one run's annotations without opening it:
+
+```sh
+gh run view <run-id> --json jobs -q '.jobs[] | select(.name | test("dashboard-e2e")) | .databaseId'
+gh api repos/3xDevOps/cloudfield/check-runs/<job-id>/annotations -q '.[] | select(.annotation_level != "warning") | .title, .message'
+```
+
+To list the flaky tests of the last 20 merge queue runs:
+
+```sh
+gh run list --workflow ci.yml --event merge_group --limit 20 --json databaseId -q '.[].databaseId' |
+  while read -r run; do
+    gh run view "$run" --json jobs -q '.jobs[] | select(.name | test("dashboard-e2e")) | .databaseId' |
+      while read -r job; do
+        gh api "repos/3xDevOps/cloudfield/check-runs/$job/annotations" \
+          -q ".[] | select(.title | test(\"Run Summary\")) | select(.message | test(\"flaky\")) | \"run $run\", .message"
+      done
+  done
+```
 
 A new onboarding wizard step is one class in `web/e2e/pages/wizard.ts`: give
 it the `aria-label` of the step's `<section>`, add its label to `stepNames`
@@ -1174,7 +1301,19 @@ branch and nightly on `main` at 08:00 UTC. A pull request, draft or ready, runs 
 `build-and-test`, `store-tests` and `dashboard`. Every other job lives in
 `.github/workflows/ci-suite.yml`, which `ci.yml` calls as the `suite` job, so
 a run that skips them shows one skipped `suite` check; in a run that calls it
-each job shows as `suite / <job>`. The merge queue runs every job, so the full
+each job shows as `suite / <job>`.
+
+The `CI ready` workflow (`.github/workflows/ci-ready.yml`) runs the two
+`integration` jobs and `dashboard-e2e` once per pull request: when it is
+marked ready, or opened ready. A push starts no run of it, so a draft does
+not pay for those jobs, and the author sees a failure before the pull request
+joins the merge queue. Its checks also show as `suite / <job>`. None is
+required, so read them before `gh pr merge`. It skips a pull request that
+`ci-classify-areas.sh` puts in neither the `go` nor the `web` area below. A
+later push neither cancels the run nor starts another; marking the pull
+request ready again does both.
+
+The merge queue runs every job, so the full
 suite runs once per change, on the merge result, before `main` moves. A
 pull request whose run fails there is removed from the queue, but not always
 at once: while it stays, the groups queued behind it are built on top of it
@@ -1190,8 +1329,14 @@ that run. The push runs every job when no such run exists, when a lookup
 fails, when the push touches 300 files or more (GitHub's compare limit), or
 when it changes a file a cache key hashes (`ci-classify-areas.sh caches`).
 Caches save only from runs on `main`, because a merge queue run's caches are
-scoped to its own queue branch; the nightly run refreshes them, so between
-nightly runs a session restores compiler caches up to a day old. It also
+scoped to its own queue branch. The Go compiler and test result cache that
+the Linux amd64 jobs restore is refreshed on every merge all the same: the
+queue run's `build-and-test` uploads it as an artifact named for its cache
+key, and the push that reuses the verdict downloads it in `changes`, saves it
+as a cache on `main` and deletes the ones it replaces. A failure there leaves
+the older cache in use and does not fail the push. Every other cache is
+refreshed by the nightly run and by a push that runs every job, so a session
+restores those up to a day old. The nightly run also
 tests `main` against the newest agent CLIs and the latest published release;
 its result gates nothing, so read a red nightly `CI gate` on the `main` tip
 yourself. A merge queue run re-run after its push reused it does not change
@@ -1213,7 +1358,14 @@ only when that run's `CI gate` passes. Each queue run's `changes` job first
 cancels the runs of groups the queue has discarded, so they stop holding
 runners. In the Docker-heavy jobs, the runner's Docker daemon and
 the buildx builders pull Docker Hub images through `mirror.gcr.io` and fall
-back to Docker Hub, so a Docker Hub outage alone does not fail them.
+back to Docker Hub, so a Docker Hub outage alone does not fail them. The
+merge queue jobs that install Ubuntu packages (`dashboard-e2e` and
+`release-build`) first run `.github/actions/apt-mirrors`. It asks
+`archive.ubuntu.com`, `azure.archive.ubuntu.com` and
+`mirrors.edge.kernel.org` for the release's `InRelease` file, 5 s each, and
+writes `/etc/apt/apt-mirrors.txt` with the ones that answered first, in that
+order. It also sets apt's timeout to 5 s with no retry of the same mirror, so
+a mirror that goes silent later costs 5 s a file before apt uses the next.
 
 Every job runs on a GitHub-hosted runner: `ubuntu-latest` and
 `ubuntu-24.04-arm` for the Linux jobs, `windows-latest` and `windows-11-arm`
@@ -1225,6 +1377,12 @@ collaborators are not asked). A fork can edit the workflows, so read its
 standard images without a build cache, so no cache another workflow wrote
 reaches a published image.
 
+The two `integration` jobs, `arm64` and `dashboard-e2e` delete about 22 GB of
+toolchains preinstalled on the runner (`.github/actions/free-disk`). The
+deletion runs as the systemd unit `free-disk` while the job restores its
+caches and builds its images. The step before the job's first test step waits
+for it, prints `df -h /` and fails the job if `rm` failed.
+
 | Job | Sessions | Locally |
 | --- | --- | --- |
 | `audit` | `scripts/public-audit.sh` | `make public-audit` |
@@ -1234,7 +1392,7 @@ reaches a published image.
 | `integration (server-rest, browser)`, `integration (server-flows, scheduler, rest, agents, smoke)` | [Integration tests](#integration-tests), the [smoke tests](#real-agent-smoke-tests), [real agents against a mock model](#real-agents-against-a-mock-model) and [the browser companion](#the-browser-companion), on amd64 | See the table under Integration tests |
 | `arm64` | Standard and browser image builds, smoke tests and browser runtime tests on arm64 | Same commands on an arm64 host |
 | `dashboard` | `bun run typecheck` and `bun run test` | Same, from `web/` |
-| `dashboard-e2e` | [End-to-end suite](#the-dashboard-end-to-end-suite) in two shards | `make test-e2e E2E_ARGS='--shard=N/2'` |
+| `dashboard-e2e` | [End-to-end suite](#the-dashboard-end-to-end-suite) in two shards | `make test-e2e` with [one shard's filter](#the-dashboard-end-to-end-suite) |
 | `windows`, `windows-install` | [Windows](#windows); `windows` also scans `release-build`'s Windows binaries with Defender, and the `windows-install` install (zip) and update legs package and launch the Windows desktop zip on amd64 and arm64 | |
 | `release-build (binaries, desktop, android)` | `make release-binaries`, `cloudfield gui build` on Linux with and without Node on `PATH`, `make android` | `make release-binaries`, [Desktop shell](../CONTRIBUTING.md#desktop-shell), `make android` |
 | `edge-image` | [The edge image](#the-edge-image) and [qualification](#edge-upgrade-qualification) | |

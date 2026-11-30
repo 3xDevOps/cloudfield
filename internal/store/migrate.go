@@ -2793,6 +2793,33 @@ CREATE TABLE member_auto_allow (
 	client    TEXT NOT NULL CHECK (client = 'dashboard')
 );
 `,
+	// v122: a spare session, made ahead of a launch and hidden from every
+	// member until a launch claims it. Reads of runs go through
+	// visible_runs, which names rowid because a view has none. A migration
+	// that rebuilds runs drops the view first and creates it again after:
+	// renaming a table checks every view.
+	`
+ALTER TABLE runs ADD COLUMN spare INTEGER NOT NULL DEFAULT 0;
+CREATE VIEW visible_runs AS SELECT rowid, * FROM runs WHERE spare = 0;
+`,
+	// v123: the off row that ends an Always allow choice whose chooser may
+	// no longer steer the session has source steer-lost
+	// (store/auto_allow.go). SQLite changes a CHECK only by rebuilding the
+	// table, which no other table references.
+	`
+CREATE TABLE run_auto_allow_v123 (
+	run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+	state  TEXT NOT NULL CHECK (state IN ('on', 'off')),
+	set_by TEXT NOT NULL,
+	set_at INTEGER NOT NULL,
+	source TEXT NOT NULL CHECK (source IN ('card', 'launch', 'settings', 'handoff', 'steer-lost')),
+	client TEXT NOT NULL CHECK (client IN ('dashboard', 'cli', 'connector', ''))
+);
+INSERT INTO run_auto_allow_v123 (run_id, state, set_by, set_at, source, client)
+SELECT run_id, state, set_by, set_at, source, client FROM run_auto_allow;
+DROP TABLE run_auto_allow;
+ALTER TABLE run_auto_allow_v123 RENAME TO run_auto_allow;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
