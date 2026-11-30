@@ -24,7 +24,8 @@ permissions:
 # The internal/server tests that three integration jobs take by name, as
 # alternatives after ^TestIntegration. integration-server-rest skips all
 # three lists and so runs every other test in the package, which is where a
-# test with a new name lands.
+# test with a new name lands. The table under "Integration tests" in
+# docs/testing.md spells the lists out: change both together.
 env:
   SERVER_CHAOS_TESTS: Chaos|Coordination
   SERVER_FLOW_TESTS: EndToEnd|MultiMember|ServerUpdate
@@ -35,9 +36,12 @@ jobs:
   # as each other. Each builds only the images its tests use, from the caches
   # runs on main write, and runs its steps even when an earlier one failed so
   # one run reports every failure. Tests run as root, like an installed
-  # server. internal/server runs in four processes, each test in exactly one:
+  # server. `make test-integration` runs internal/server in four processes,
+  # one per job and each test in exactly one:
   # TestIntegrationServerUpdateRollsBackAndCommits hangs for 120 s when it
-  # follows the chaos tests in one.
+  # follows the chaos tests in one. The four tests of `make test-agents` skip
+  # in integration-server-rest, which sets no AETHER_AGENTS_IMAGE, and run in
+  # a fifth process in integration-agents.
   # The browser image and the browser, runtime and server tests that use it,
   # with every server test no other job names.
   integration-server-rest:
