@@ -89,40 +89,45 @@ cost. They overlap and do not add.
 
 Both merged at 04:13Z and 04:16Z on 2026-11-30: the two integration jobs
 became four and the dashboard end-to-end shards three, so two queue runs
-now want 44 or more jobs against the limit of about 20. The first 11 queue
-runs after them, 04:16Z to 06:01Z (`evidence/after-22-jobs.md`):
+now want 44 or more jobs against the limit of about 20. The 31 queue runs
+that finished after them, 04:16Z to 09:55Z (`evidence/after-22-jobs.md`):
 
-| passing runs | run length, median (p90) | longest wait for a runner in a run, median (max) | job-minutes a run |
+| passing runs | run length, median (p90) | longest wait for a runner in a run, median (p90, max) | job-minutes a run |
 | --- | --- | --- | --- |
-| 14 before, after #1339 | 22.8 (32.6) | 4.4 (15.4) | 162 |
-| 7 since | 17.5 (30.0) | 0.1 (5.4) | 181 |
+| 14 before, after #1339 | 22.8 (32.6) | 4.4 (11.6, 15.4) | 162 |
+| 17 since | 19.1 (30.0) | 0.1 (0.2, 5.4) | 183 |
 
-The run is 5 minutes shorter where the VM tests do not run (they ended
-both runs of 28 and 30 minutes), and it costs 19 more job-minutes. The
-limit did not bite: no job waited more than 5.4 minutes. That says little
-about change 3, because these were quiet hours: at most two queue runs at
-a time and few pull request runs. What the extra jobs do when the pool is
-at its ceiling is not established; the same table over a busy day would
-show it.
+The run is about 4 minutes shorter (the VM tests end the longest ones, at
+about 30 minutes) and costs 21 more job-minutes. The limit did not bite:
+no job waited more than 5.4 minutes. That says little about change 3,
+because these hours were quiet: at most two queue runs at a time and few
+pull request runs. What the extra jobs do when the pool is at its ceiling
+is not established; the same table over a busy day would show it.
 
-## The failure rate since the window, to 08:21Z on 2026-11-30
+## The failure rate since the window, to 09:55Z on 2026-11-30
 
-31 queue runs finished after the window closed
-(`evidence/since-window.md`): 18 passed, 7 failed, 6 were cancelled. Of the
-cancelled, 1 had a failed job and 1 lost its entry when an end-to-end shard
-ran out its 40 minutes on a slow runner. So 9 of the 27 runs that passed or
-failed on their own content did not pass (0.33), none on a test its entry
-touched, against the 0.078 this page plans with. The count is small, but
-the rate is no longer 0.078: four of the five tests were added or changed
-after the window, and each new intermittent test undoes part of change 1.
+40 queue runs finished after the window closed
+(`evidence/since-window.md`): 26 passed, 7 failed, 7 were cancelled. Of the
+35 that passed or failed on their own content, 8 did not pass on a test
+their entry did not touch (0.23), against the 0.078 this page plans with:
+6 failed runs, 1 cancelled after a job failed, and 1 that lost its entry
+when an end-to-end shard ran out its 40 minutes on a slow runner. (A ninth
+failed `lint` on its entry's own change.) All 8 were in the 31 runs to
+08:21Z; the 9 runs since had none, after the fixes below merged.
+
+Two of the five tests were added after the window closed (#1299, #1310),
+and they account for 5 of the 8. Each new intermittent
+test undoes part of change 1, so the rate to plan with is whatever the
+newest tests make it, not 0.078: change 1 is a standing cost, not a list
+that ends.
 
 | test | failed in | status |
 | --- | --- | --- |
-| `TestIntegrationClaudeQueuedMessage` (added by #1299) | 3 of 31 runs: 46360352793, 46371683888, 46377927624 | fix in #1367, another session's |
+| `TestIntegrationClaudeQueuedMessage` (added by #1299) | 3 runs: 46360352793, 46371683888, 46377927624 | fixed, #1367 |
 | `TestAFullDiskRecoversWithNobodyActing` (added by #1310) | 2: 46353341024, 46365824179 | fixed, #1364 |
-| `web/src/routes/run/subsessions-notice.test.tsx` | 1: 46361701475 | fix in #1366 |
-| `TestShellLinkLaunchesNativeConsumer` (Windows) | 1: 46369264905 | open: the launch ran out its 30 seconds, where is not established |
-| `TestTheGuardDoesNotWaitForASpareWithNoVMYet` | 1: 46377927624 | open, being traced |
+| `web/src/routes/run/subsessions-notice.test.tsx` | 1: 46361701475 | fixed, #1366 |
+| `TestTheGuardDoesNotWaitForASpareWithNoVMYet` | 1: 46377927624 | fixed, #1372 |
+| `TestShellLinkLaunchesNativeConsumer` (Windows) | 1: 46369264905 | open: the launch ran out its 30 seconds; where is not established |
 | `suite / dashboard-e2e (3/3)` at its 40 minute limit, tests passing at a third of their usual pace | 1: 46375429310 | infrastructure; the same shard took 11 to 13 minutes in the runs beside it |
 
 Nothing merged between 06:32Z and 07:59Z: four runs in a row failed, each
