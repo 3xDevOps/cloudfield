@@ -105,8 +105,7 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 	if text, _, m := status("stuck"); m["behind_turn_since"] != "2026-11-29T09:30:00Z" || strings.Contains(text, "steer: true") || !strings.Contains(text, "It is delivered when the turn ends.") {
 		t.Fatalf("a message long queued behind the turn of an agent without steering = %q %v", text, m)
 	}
-	text, out, m = status("steer-failed")
-	if m["state"] != "uncertain" || out["untrusted"].(map[string]any)["failure"].(map[string]any)["message"] != "deliver now: "+injection ||
+	if text, out, m := status("steer-failed"); m["state"] != "uncertain" || out["untrusted"].(map[string]any)["failure"].(map[string]any)["message"] != "deliver now: "+injection ||
 		strings.Contains(text, injection) || !strings.Contains(text, "Its steer into the running turn failed") {
 		t.Fatalf("a message whose deliver now steer failed = %q %v", text, out)
 	}
