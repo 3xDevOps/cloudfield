@@ -2349,9 +2349,10 @@ export interface ServerCapacityDisk {
   free_bytes: number
   /** What a launch leaves free, `save_band_bytes` of it for saving session VM memory. */
   reserve_bytes: number
-  save_band_bytes: number
-  /** What the server's writes under way, such as a save of VM memory, have yet to take of `free_bytes`. */
-  booked_bytes: number
+  /** Absent from a server older than the save band. */
+  save_band_bytes?: number
+  /** What the server's writes under way, such as a save of VM memory, have yet to take of `free_bytes`. Absent from a server older than the ledger. */
+  booked_bytes?: number
 }
 
 export interface ServerCapacityRefusal {

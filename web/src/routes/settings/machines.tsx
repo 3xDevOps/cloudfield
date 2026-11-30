@@ -161,7 +161,7 @@ function refusalNow(r: ServerCapacity): string | null {
   const short: string[] = []
   if (!r.memory_error && r.memory_available_bytes < r.memory_floor_bytes + r.start_memory_bytes) short.push('memory is under the launch line')
   if (r.server_stall !== undefined && r.server_stall >= r.server_stall_limit) short.push("the server's memory stall is at its limit")
-  for (const d of r.disks) if (d.free_bytes < d.reserve_bytes + d.booked_bytes + r.start_disk_bytes) short.push(`${d.name} is under the launch line`)
+  for (const d of r.disks) if (d.free_bytes < d.reserve_bytes + (d.booked_bytes ?? 0) + r.start_disk_bytes) short.push(`${d.name} is under the launch line`)
   if (unmeasured.length === 0 && short.length === 0 && !r.disk_error) return null
   const lead = [unmeasured.length && `${joinWords(unmeasured)} could not be measured`, r.disk_error && r.disk_unchecked && 'the container or VM runtime could not be asked'].filter(Boolean).join(', and ')
   const why = [lead, joinWords(short)].filter(Boolean).join(', and ')
@@ -251,14 +251,16 @@ function StallRow({ r }: { r: ServerCapacity }) {
 }
 
 function DiskRow({ disk: d, need }: { disk: ServerCapacityDisk; need: number }) {
-  const fits = d.free_bytes >= d.reserve_bytes + d.booked_bytes + need
+  const band = d.save_band_bytes ?? 0
+  const booked = d.booked_bytes ?? 0
+  const fits = d.free_bytes >= d.reserve_bytes + booked + need
   return (
     <SettingRow
       label={`Disk: ${d.name}`}
-      help={`${gib(d.free_bytes)} free of ${gib(d.total_bytes)}.${d.save_band_bytes > 0 ? ` ${gib(d.save_band_bytes)} of what is kept free is for saving session VM memory to disk.` : ''}${d.booked_bytes > 0 ? ` Writes under way have yet to take ${gib(d.booked_bytes)}, which raises the line until they end.` : ''}`}
+      help={`${gib(d.free_bytes)} free of ${gib(d.total_bytes)}.${band > 0 ? ` ${gib(band)} of what is kept free is for saving session VM memory to disk.` : ''}${booked > 0 ? ` Writes under way have yet to take ${gib(booked)}, which raises the line until they end.` : ''}`}
       control={<Badge tone={fits ? 'done' : 'failed'}>{fits ? 'Launch fits' : 'Launch refused'}</Badge>}
     >
-      <Room label={`${d.name} free`} free={d.free_bytes} total={d.total_bytes} keep={d.reserve_bytes} booked={d.booked_bytes} need={need} />
+      <Room label={`${d.name} free`} free={d.free_bytes} total={d.total_bytes} keep={d.reserve_bytes} booked={booked} need={need} />
     </SettingRow>
   )
 }

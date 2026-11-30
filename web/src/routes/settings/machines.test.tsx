@@ -101,8 +101,8 @@ describe('Machines', () => {
 
   test('a disk says what is kept for memory saves and counts what writes under way have yet to take of it', async () => {
     const disk = { name: 'Cloudfield data filesystem', total_bytes: 586 * gib, free_bytes: 52 * gib, reserve_bytes: 49 * gib, save_band_bytes: 29 * gib, booked_bytes: 3 * gib }
-    // The writes are on the data filesystem, so Docker's keeps its own line.
-    const docker = { name: 'Docker data-root', total_bytes: 100 * gib, free_bytes: 7 * gib, reserve_bytes: 5 * gib, save_band_bytes: 0, booked_bytes: 0 }
+    // The writes are on the data filesystem, so Docker's keeps its own line. An older server sends neither figure.
+    const docker = { name: 'Docker data-root', total_bytes: 100 * gib, free_bytes: 7 * gib, reserve_bytes: 5 * gib }
     await show(full({ memory_available_bytes: 12 * gib, server_stall: 0, disks: [disk, docker], start_disk_bytes: gib }))
     expect(screen.getByText('Cloudfield data filesystem is under the launch line.')).toBeDefined()
     expect(screen.getByText('52.0 GiB free of 586.0 GiB. 29.0 GiB of what is kept free is for saving session VM memory to disk. Writes under way have yet to take 3.0 GiB, which raises the line until they end.')).toBeDefined()
@@ -113,6 +113,7 @@ describe('Machines', () => {
     cleanup()
     await show(full({ memory_available_bytes: 12 * gib, server_stall: 0, disks: [{ ...disk, booked_bytes: 2 * gib }, docker], start_disk_bytes: gib }))
     expect(screen.getByText("Memory and every disk are above the launch line, and the server's memory stall is under its limit.")).toBeDefined()
+    expect(screen.queryByText('Launch refused')).toBeNull()
   })
 
   test('shows each measurement error verbatim', async () => {
