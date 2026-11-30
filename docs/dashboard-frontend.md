@@ -8304,16 +8304,18 @@ Categories:
     are containers), the awake VM hours (`awake_vm_seconds_day` and
     `awake_vm_seconds_fortnight` / 3600) and, per awake VM hour, to two
     significant digits: the seconds frozen (`waited_seconds` of
-    `freeze thawed`; 3600 is frozen the whole hour), the saves of working
-    VMs (`save working`), and the saves with a background shell running
-    (`save background`, which only an Enhanced Claude Code session
-    reports), split by the idle sleep (`idle-sleep`) and by the
-    memory guard (`memory`). A column whose awake hours round to under one
-    says them under its first rate, and under the others for a screen reader
-    only. A column without the awake time (the field absent or 0: a server
-    before it, or no VM awake yet) reads `–` for the hours and shows totals
-    marked `total`; when neither column has it, the labels drop "per awake
-    VM hour". **All N counters** opens the raw counters. Nothing counted
+    `freeze thawed`), the saves of working VMs (`save working`), and the
+    saves with a background task the agent does not wait for, such as a
+    shell (`save background`, which only an Enhanced Claude Code session
+    reports), split by the idle sleep (`idle-sleep`) and by the memory
+    guard (`memory`). A column whose awake hours round to under one says
+    `rate from N h` under its first rate, and under the others for a screen
+    reader only. The fields are left out when zero, so beside a fortnight's
+    awake time a missing day reads `0 h` and plain zeros. Without the
+    fortnight's (a server before it, or no VM awake yet) both columns read
+    `–` for the hours and show totals marked `total`, and the labels drop
+    "per awake VM hour" and the frozen row's "3600 means frozen the whole
+    hour". **All N counters** opens the raw counters. Nothing counted
     reads `Nothing counted in 14 days`.
   - The page reads `server.capacity` again every 5 seconds while it is
     open, the tab is visible and the connection is live, and has

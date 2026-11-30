@@ -370,16 +370,16 @@ const awakeHours = (seconds: number | undefined) => (seconds !== undefined && se
 const below = 'block text-ui-xs whitespace-normal text-muted'
 
 /**
- * `amount` per awake VM hour, or the total, marked so, where the awake time is not known.
+ * `amount` per awake VM hour, or the total, marked so, where the awake time is not known, or plain where it is none.
  * Hours under one show under the column's first rate; the other rates carry them for a screen reader only.
  */
 function PerAwakeHour({ amount, hours, first = false }: { amount: number; hours: number | undefined; first?: boolean }) {
   if (hours === undefined) return <>{amount}<span className={below}>total</span></>
-  const shown = twoDigits.format(hours)
+  if (hours === 0) return <>{amount}</>
   return (
     <>
       {twoDigits.format(amount / hours)}
-      {Number(hours.toPrecision(2)) < 1 && <span className={cn(below, !first && 'sr-only')}>over {shown} h</span>}
+      {Number(hours.toPrecision(2)) < 1 && <span className={cn(below, !first && 'sr-only')}>rate from {twoDigits.format(hours)} h</span>}
     </>
   )
 }
@@ -398,17 +398,18 @@ function Counts({ day, fortnight, awakeDay, awakeFortnight }: { day: ServerCapac
       </SettingsSection>
     )
   }
-  const dayHours = awakeHours(awakeDay)
   const fortnightHours = awakeHours(awakeFortnight)
+  // The fields are left out when zero, so beside a fortnight's awake time a missing day is none.
+  const dayHours = awakeHours(awakeDay) ?? (fortnightHours === undefined ? undefined : 0)
   // A server whose sessions are containers never counts awake time, freezes or saves: it gets no VM rows.
   const vms = awakeDay !== undefined || awakeFortnight !== undefined || fortnight.some((c) => c.kind === 'freeze' || c.kind === 'save')
-  const rated = dayHours !== undefined || fortnightHours !== undefined
+  const rated = fortnightHours !== undefined
   const rate = (label: string) => (rated ? `${label} per awake VM hour` : label)
   const vmRows: CountRow[] = vms ? [
-    ['Awake VM hours', 'Session VMs awake or frozen, summed. Until it is known, the rows below show totals.', (_, hours) => (hours === undefined ? '–' : `${twoDigits.format(hours)} h`)],
-    [rate('Seconds frozen'), 'By the memory brake, until thawed or saved. 3600 means frozen the whole hour.', (counts, hours) => <PerAwakeHour amount={frozenSeconds(counts)} hours={hours} first />],
+    ['Awake VM hours', rated ? 'Session VMs awake or frozen, summed.' : 'Session VMs awake or frozen, summed. Until it is known, the rows below show totals.', (_, hours) => (hours === undefined ? '–' : `${twoDigits.format(hours)} h`)],
+    [rate('Seconds frozen'), rated ? 'By the memory brake, until thawed or saved. 3600 means frozen the whole hour.' : 'By the memory brake, until thawed or saved.', (counts, hours) => <PerAwakeHour amount={frozenSeconds(counts)} hours={hours} first />],
     [rate('Saves of working VMs'), 'By the memory guard or an admission short of memory.', (counts, hours) => <PerAwakeHour amount={counted(counts, saveOf('working'))} hours={hours} />],
-    [rated ? 'Saves with a background shell running, per awake VM hour' : 'Saves with a background shell running', 'Only a shell an Enhanced Claude Code agent started and does not wait for; other sessions are not counted. The VM wakes with it where it was.', (counts, hours) => <PerAwakeHour amount={counted(counts, saveOf('background'))} hours={hours} />],
+    [rated ? 'Saves with a background shell running, per awake VM hour' : 'Saves with a background shell running', 'Only a background task an Enhanced Claude Code agent does not wait for, such as a shell; other sessions are not counted. The VM wakes with it still running.', (counts, hours) => <PerAwakeHour amount={counted(counts, saveOf('background'))} hours={hours} />],
     ['Of these, by the idle sleep', null, (counts, hours) => <PerAwakeHour amount={counted(counts, saveOf('background', 'idle-sleep'))} hours={hours} />],
     ['Of these, by the memory guard', null, (counts, hours) => <PerAwakeHour amount={counted(counts, saveOf('background', 'memory'))} hours={hours} />],
   ] : []
