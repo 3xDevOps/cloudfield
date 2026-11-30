@@ -171,8 +171,9 @@ once when a pull request is marked ready, in the merge queue and on `main`.
 CI splits the suite into four jobs. Each test of `./internal/server` runs in
 exactly one step: three steps take tests by name, and the first server step
 of `integration (server-rest, server-chaos, browser)` skips those names, so
-it runs every other test in the package, a new one included. The name lists are the
-`SERVER_*_TESTS` variables at the top of `.github/workflows/ci-suite.yml`.
+it runs every other test in the package, a new one included. The name lists
+are the `SERVER_*_TESTS` variables at the top of
+`.github/workflows/ci-suite.yml`.
 To repeat a job that failed:
 
 | CI job | Variables |

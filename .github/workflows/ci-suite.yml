@@ -44,7 +44,7 @@ jobs:
   # in integration-server-rest, which sets no AETHER_AGENTS_IMAGE, and run in
   # a fifth process in integration-agents.
   # The browser image and the browser, runtime and server tests that use it,
-  # with every server test no other job names, then the server's chaos and
+  # with every server test no other step names, then the server's chaos and
   # coordination flows in a process of their own.
   integration-server-rest:
     name: integration (server-rest, server-chaos, browser)
@@ -190,13 +190,12 @@ jobs:
               INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'
 
   # Everything that runs on the standard image: the assistant's sign-in
-  # endpoints, the agent CLIs at
-  # today's vendor versions, which is what runs actually execute on, and the
-  # pinned agent CLIs in real runs against a mock model. The smoke image
-  # carries no credentials, which is what TestSmokeHeadlessNoLogin needs. The
-  # smoke and agents images build on the "default" builder, the one backed by
-  # the Docker daemon, because only that builder sees the standard image
-  # loaded here.
+  # endpoints, the agent CLIs at today's vendor versions, which is what runs
+  # actually execute on, and the pinned agent CLIs in real runs against a
+  # mock model. The smoke image carries no credentials, which is what
+  # TestSmokeHeadlessNoLogin needs. The smoke and agents images build on the
+  # "default" builder, the one backed by the Docker daemon, because only
+  # that builder sees the standard image loaded here.
   integration-agents:
     name: integration (agents, smoke)
     runs-on: ubuntu-latest
