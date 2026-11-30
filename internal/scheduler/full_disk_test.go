@@ -484,7 +484,7 @@ type fullDiskHost struct {
 	checks   int
 	hour     int
 	launched int
-	refused  int
+	refused  []string
 	// pausedForReleasable are the guard's holds while the server held space
 	// it could release.
 	pausedForReleasable []string
@@ -562,7 +562,7 @@ func (h *fullDiskHost) launch(parent *simSession, task string) *simSession {
 	}
 	run, err := h.e.sched.LaunchWithOptions(ctx, h.e.ws.ID, h.e.member.ID, h.e.member.ID, task, "fake", domain.LaunchACP, opts)
 	if errors.Is(err, ErrDiskFull) {
-		h.refused++
+		h.refused = append(h.refused, fmt.Sprintf("launch %d on day %.2f with %d free bytes: %v", h.launched, h.day(), h.free(), err))
 		return nil
 	}
 	if err != nil {
@@ -887,7 +887,7 @@ func (h *fullDiskHost) log(when string) {
 	passes, asked, _ := h.vms.ladder(h.began)
 	below, lowest := h.disk.writesBelow()
 	h.t.Logf("%s: %d free bytes, %d launches of which %d refused for disk, %d ladder passes and %d more asked of a spent one, %d guard holds, %d writes below the reserve to %d free bytes",
-		when, h.free(), h.launched, h.refused, passes, asked, h.holds, below, lowest.free)
+		when, h.free(), h.launched, len(h.refused), passes, asked, h.holds, below, lowest.free)
 }
 
 func few(what []string) string {
@@ -895,9 +895,7 @@ func few(what []string) string {
 }
 
 // The host's disk stays clean with nobody acting, through the days a
-// production host filled three times. Each subtest is one rule; one the
-// server does not keep yet is skipped and names the change that makes it
-// true, which removes the skip.
+// production host filled three times. Each subtest is one rule.
 func TestAFullDiskRecoversWithNobodyActing(t *testing.T) {
 	t.Parallel()
 	h := newFullDiskHost(t)
@@ -914,6 +912,12 @@ func TestAFullDiskRecoversWithNobodyActing(t *testing.T) {
 	t.Run("free space never goes below the reserve", func(t *testing.T) {
 		if below > 0 {
 			t.Fatalf("free space never goes below the reserve of %d bytes: %d writes did; the lowest, %s on day %.2f, left %d free bytes", h.reserve, below, lowest.path, lowest.day, lowest.free)
+		}
+	})
+
+	t.Run("no launch is refused for disk", func(t *testing.T) {
+		if len(h.refused) > 0 {
+			t.Fatalf("no launch is refused for disk: of %d launches, %s", h.launched, few(h.refused))
 		}
 	})
 
