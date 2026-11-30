@@ -4,8 +4,10 @@
 shipping, without one session starving the others on the machine, and
 without anyone having to think about CPU.
 
-**Status:** proposed 2026-11-29. Research and a plan; nothing is built and
-no product code changes. The owner asked for it on 2026-11-29, after the
+**Status:** proposed 2026-11-29; the owner decided on 2026-11-30
+([Decisions for the owner](#decisions-for-the-owner)): phase 1 and phase
+0.1 are built first, each as its own pull request. This document is
+research and a plan and changes no product code. The owner asked for it on 2026-11-29, after the
 session that relays his requests (his liaison) remarked that every session
 sandbox has one CPU and suggested four ways to give sessions more: "that
 sounds interesting but launch deep research agents to figure out if some of
@@ -685,30 +687,44 @@ wanting more at once while the machine has room.
 
 ## Decisions for the owner
 
+Varsh decided all seven on 2026-11-30: every recommendation stands. Each
+question keeps its recommendation; the line under it is the decision.
+
 1. **May anyone but an admin raise a session's CPU or memory?**
    Recommended: no. One number per server, set by an admin; the launch
    dialog's fields can only lower it (phase 1.2).
+   **Decided:** no. Only an admin may raise a session's CPU, memory or
+   process limits above the server's.
 2. **Why is the server at one CPU, and may sessions have two if the
    trial holds?** Only you know whether one was chosen after an
    incident. Recommended: allow the phase 2 trial; keep one if the
    reason was memory and memory has not changed.
+   **Decided:** a two-CPU trial is allowed later, after the host has
+   been read (phase 0.2 and 0.3).
 3. **Who reads the host (phase 0.2) and runs the three matched sessions
    (phase 0.3)?** No session can read the host. Recommended: you or your
    liaison's admin, before anything is built; it is an evening.
+   **Decided:** a person reads the host on the server, before anything
+   in phases 2 and 3 is built. Phase 1 does not wait for it (decision 5).
 4. **Run this repository's Go tests four packages at a time (phase
    0.1)?** Recommended: as an option, not the default. Without the race
    detector it is close to free; with it, it saves 12 of 31 minutes and costs
    1.2 GiB more memory and a full CPU while it runs.
+   **Decided:** as an option, not the default.
 5. **Build phase 1 before any trial?** Recommended: yes, the "held
    back, frozen, saved" lines first. Without them a trial cannot be
    judged and a slow session still cannot be told from a slow test.
+   **Decided:** yes, phase 1 is built before any trial.
 6. **How many members work on this server at once, and is fairness
    between them worth moving every VM's cgroup?** Your own sessions,
    leads and sub-sessions, would share one share. Recommended: not now;
    revisit if phase 1's figures show one member holding the CPU.
+   **Decided:** no fairness between members now.
 7. **Is the merge queue the next thing to look at?** Recommended: yes,
    as its own piece of work. No session CPU touches it, and in half of
    its failed runs a job failed that a session cannot run.
+   **Decided:** yes, the merge queue is looked at next, as its own piece
+   of work.
 
 ## Not established
 

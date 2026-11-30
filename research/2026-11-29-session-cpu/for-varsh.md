@@ -45,6 +45,10 @@ sizes; adding CPUs to a running VM; bursts on request; a build service.
 
 ## Decisions only you can make
 
+Decided on 2026-11-30: every recommendation below stands. The host read
+(3) comes before anything in phases 2 and 3 is built; phase 1 is built
+first (5).
+
 1. **May anyone but an admin raise a session's CPU or memory?** Today any
    member can, without limit. Recommended: no.
 2. **Why is the server at one CPU, and may sessions get two if the trial
