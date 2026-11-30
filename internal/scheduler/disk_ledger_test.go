@@ -158,3 +158,34 @@ func TestAnotherFilesystemIsNotHeldToTheSaveBandOrToWritesOnTheDataFilesystem(t 
 		t.Fatal("disk reclaim holds Docker's filesystem to the room kept for memory saves")
 	}
 }
+
+// A save books the memory its VM holds. With that unknown it would book
+// nothing and write anything, so it is not started, as the memory guard
+// starts none.
+func TestASleepIsNotSavedWhenTheMemoryItsVMHoldsIsUnknown(t *testing.T) {
+	t.Parallel()
+	e, mr := newMemoryEnv(t)
+	useLedger(e.sched, 32<<30)
+	idle := e.launchVM(t, mr, "say pong", 2<<30)
+	mr.memMu.Lock()
+	delete(mr.vm, idle)
+	mr.memMu.Unlock()
+	run := e.runOf(t, idle)
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run]
+	e.sched.mu.Unlock()
+	var err error
+	waitFor(t, "an idle sleep tried", func() bool {
+		err = e.sched.sleepLive(t.Context(), entry)
+		return !errors.Is(err, errStayAwake)
+	})
+	if err == nil || !strings.Contains(err.Error(), "the memory the VM holds could not be read") || mr.saveCount() != 0 {
+		t.Fatalf("a sleep of a VM whose memory is unknown reached the runtime, or gave no reason: %v", err)
+	}
+	if e.asleep(run) || containerState(e.container(t, run)) != "running" {
+		t.Fatal("a refused save did not leave the session awake and its VM running")
+	}
+	if booked := e.sched.cfg.Ledger.Booked(); booked != 0 {
+		t.Fatalf("the refused save left %d bytes booked", booked)
+	}
+}

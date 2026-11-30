@@ -89,8 +89,12 @@ func (b bookedSaver) Save(ctx context.Context, cid runtime.ID) error {
 }
 
 // bookSave books memory bytes of a VM's memory, which a save writes to the
-// data filesystem, until release.
+// data filesystem, until release. A save of unknown size is refused: it
+// could write anything.
 func (s *Scheduler) bookSave(memory uint64) (release func(), err error) {
+	if memory == 0 {
+		return nil, errors.New("scheduler: the memory the VM holds could not be read, so its save is not started")
+	}
 	if release, err = s.cfg.Ledger.Book(disk.Save, memory, "a memory save"); err != nil {
 		return nil, fmt.Errorf("scheduler: no room on disk to save the VM's memory: %w", err)
 	}

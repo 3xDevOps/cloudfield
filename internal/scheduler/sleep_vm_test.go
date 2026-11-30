@@ -71,6 +71,16 @@ func (r *saveRuntime) command(id runtime.ID) []string {
 
 func (r *saveRuntime) SavedMemory(runtime.ID) (uint64, error) { return 0, nil }
 
+func (r *saveRuntime) MemoryUse(context.Context) (map[runtime.ID]uint64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	use := map[runtime.ID]uint64{}
+	for id := range r.containers {
+		use[id] = 1 << 20
+	}
+	return use, nil
+}
+
 func (r *saveRuntime) Save(ctx context.Context, id runtime.ID) error {
 	if err := ctx.Err(); err != nil {
 		return err
