@@ -82,7 +82,7 @@ func TestCachePromotionKeepsTheReserveFree(t *testing.T) {
 	if snapshot, err = s.SnapshotCache(session); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.PromoteCache("pool1", snapshot); err == nil || !strings.Contains(err.Error(), "76235669504 of them booked by writes under way; a cache publication needs") {
+	if err = s.PromoteCache("pool1", snapshot); err == nil || !strings.Contains(err.Error(), "and 76235669504 bytes booked by writes under way; a cache publication needs") {
 		t.Errorf("promoting into room a memory save booked = %v, want it skipped with what is booked", err)
 	}
 	saving()
