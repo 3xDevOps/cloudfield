@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/disk"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/harness"
-	"github.com/3xDevOps/Aether/internal/memberhome"
-	"github.com/3xDevOps/Aether/internal/runtime"
-	"github.com/3xDevOps/Aether/internal/secretstore"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/secretstore"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func writeCacheFixture(t *testing.T, e *testEnv, member domain.MemberID, pool string, size int64) string {
@@ -165,7 +165,7 @@ func TestProtectedCacheTrimsOldestGoBuildEntriesToMemberCap(t *testing.T) {
 	oldest := write(filepath.Join(runs, "go-build", "ab", "oldest-d"), entry, 5*time.Hour)
 	older := write(filepath.Join(terminal, "go-build", "cd", "older-a"), entry, 4*time.Hour)
 	newer := write(filepath.Join(runs, "go-build", "ab", "newer-d"), entry, 3*time.Hour)
-	inUse := write(filepath.Join(runs, "go-build", "ab", "in-use-a"), entry, goBuildCacheInUseAge-time.Minute)
+	inUse := write(filepath.Join(runs, "go-build", "ab", "in-use-a"), entry, disk.GoBuildInUseAge-time.Minute)
 	other := write(filepath.Join(runs, "go-build", "ab", "other"), 0, 6*time.Hour)
 	e.sched.sweepCaches(t.Context(), false)
 	requireCacheExists(t, oldest, false)
@@ -267,8 +267,8 @@ func TestDeletedMemberImageFailureRetainsDiscoverableRetry(t *testing.T) {
 	path := writeCacheFixture(t, e, e.member.ID, "terminal", 4096)
 	tag := memberImageRepo(e.member.ID) + ":obsolete"
 	e.rt.images = map[string]string{tag: "image"}
-	e.rt.holdImage(tag, true)
-	if err := e.db.DeleteMember(t.Context(), e.member.ID); err != nil {
+	e.rt.removeImageErr = errors.New("test: daemon unreachable")
+	if err := e.db.DeleteMember(t.Context(), e.member.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	e.sched.sweepCaches(t.Context(), true)
@@ -277,7 +277,7 @@ func TestDeletedMemberImageFailureRetainsDiscoverableRetry(t *testing.T) {
 	if err != nil || info.CleanupError == "" || !e.rt.hasImage(tag) {
 		t.Fatalf("failed image retry lost: %+v, %v", info, err)
 	}
-	e.rt.holdImage(tag, false)
+	e.rt.removeImageErr = nil
 	e.sched.sweepCaches(t.Context(), false)
 	if e.rt.hasImage(tag) {
 		t.Fatal("normal maintenance did not retry removed-member image")
@@ -353,6 +353,34 @@ func (r *cacheImageRuntime) ImageCacheEnvironment(context.Context, string) (map[
 
 func (r *cacheImageRuntime) ImageUser(context.Context, string) (string, error) {
 	return r.user, nil
+}
+
+// slowWaitRuntime answers Wait later than a busy Docker daemon would.
+type slowWaitRuntime struct{ *cacheImageRuntime }
+
+func (r slowWaitRuntime) Wait(ctx context.Context, id runtime.ID) (runtime.ExitStatus, error) {
+	select {
+	case <-time.After(100 * time.Millisecond):
+	case <-ctx.Done():
+		return runtime.ExitStatus{}, ctx.Err()
+	}
+	return r.cacheImageRuntime.Wait(ctx, id)
+}
+
+func TestSlowRuntimeDoesNotKeepAStoppedTerminalsCache(t *testing.T) {
+	e := newTestEnv(t, nil)
+	e.sched.cfg.Runtime = slowWaitRuntime{&cacheImageRuntime{fakeRuntime: e.rt}}
+	if _, err := e.sched.EnsureTerminal(t.Context(), e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	terminal := writeCacheFixture(t, e, e.member.ID, "terminal", 4096)
+	e.sched.sweepCaches(t.Context(), true)
+	requireCacheExists(t, terminal, true)
+	if err := e.sched.StopTerminal(t.Context(), e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.sweepCaches(t.Context(), true)
+	requireCacheExists(t, terminal, false)
 }
 
 type cacheConfigReadFailure struct{ store.Store }
@@ -586,7 +614,7 @@ func TestMemberDeletionExcludesEnsureAcrossStoppedTerminalCallback(t *testing.T)
 			if err := e.sched.cfg.Homes.SetCacheCleanupError(e.member.ID, "terminal", ""); err != nil {
 				return err
 			}
-			if err := e.db.DeleteMember(t.Context(), e.member.ID); err != nil {
+			if err := e.db.DeleteMember(t.Context(), e.member.ID, ""); err != nil {
 				return err
 			}
 			return e.sched.cfg.Homes.Remove(t.Context(), e.member.ID)
@@ -684,5 +712,70 @@ func TestSweepRemovesUnusedStandardImages(t *testing.T) {
 	}
 	if e.rt.hasImage(old) {
 		t.Fatal("sweep kept an unused standard image tag")
+	}
+}
+
+func TestSweepRemovesUnusedBrowserImages(t *testing.T) {
+	e := newTestEnv(t, nil)
+	repo := "registry.example/aether-browser"
+	current, old, busy := repo+":v0.2.0", repo+":v0.1.0", repo+":v0.0.9"
+	e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = current, current
+	e.rt.images = map[string]string{current: "image", old: "image", busy: "image", "registry.example/other:v1": "image"}
+	e.rt.holdImage(busy, true)
+	e.sched.sweepCaches(t.Context(), false)
+	if !e.rt.hasImage(current) || !e.rt.hasImage(busy) || !e.rt.hasImage("registry.example/other:v1") {
+		t.Fatal("sweep removed a current, in-use or unrelated browser image")
+	}
+	if e.rt.hasImage(old) {
+		t.Fatal("sweep kept an unused browser image tag")
+	}
+}
+
+func TestSweepKeepsCustomAndLocalBrowserImages(t *testing.T) {
+	e := newTestEnv(t, nil)
+	e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = "custom.example/browser:v1", "aether/browser:test"
+	e.rt.images = map[string]string{"custom.example/browser:v1": "image", "custom.example/browser:v0": "image", "aether/browser:old": "image"}
+	e.sched.sweepCaches(t.Context(), false)
+	if len(e.rt.images) != 3 {
+		t.Fatalf("sweep removed a custom or locally built browser image: %v", e.rt.images)
+	}
+}
+
+func TestSweepKeepsPinnedBrowserImageRepo(t *testing.T) {
+	e := newTestEnv(t, nil)
+	repo := "registry.example/aether-browser"
+	def, old := repo+":v0.2.0", repo+":v0.1.0"
+	for _, pinned := range []string{"sha256:0123456789abcdef", repo + "@sha256:0123456789abcdef"} {
+		e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = pinned, def
+		e.rt.images = map[string]string{def: "image", old: "image"}
+		e.sched.sweepCaches(t.Context(), false)
+		if !e.rt.hasImage(old) || !e.rt.hasImage(def) {
+			t.Fatalf("sweep removed a browser tag while %s is pinned", pinned)
+		}
+	}
+}
+
+// Disk reclaim removes what closed and sleeping sessions keep, so a launch
+// the server tries again by itself measures once and reclaims nothing.
+func TestALaunchTriedAgainUnaskedReclaimsNoDisk(t *testing.T) {
+	e := newTestEnv(t, nil)
+	calls := 0
+	e.sched.cfg.filesystemCapacity = func(string) (disk.Usage, error) {
+		calls++
+		return disk.Usage{TotalBytes: 100 << 30, FreeBytes: 1}, nil
+	}
+	if _, err := e.sched.reserveLaunch(t.Context(), "", true, nil); !errors.Is(err, ErrDiskFull) {
+		t.Fatalf("a retry under disk pressure = %v, want the refusal", err)
+	}
+	if calls != 1 {
+		t.Fatalf("a retry measured the disk %d times, want once and no reclaim pass", calls)
+	}
+	// One that may reclaim says so when it does, and measures again.
+	calls, reclaims := 0, 0
+	if _, err := e.sched.reserveLaunch(t.Context(), "", true, func() { reclaims++ }); !errors.Is(err, ErrDiskFull) {
+		t.Fatalf("a retry that may reclaim, with nothing to reclaim = %v, want the refusal", err)
+	}
+	if reclaims != 1 || calls < 2 {
+		t.Fatalf("a retry that may reclaim reclaimed %d times and measured the disk %d times, want one reclaim and a fresh measurement", reclaims, calls)
 	}
 }

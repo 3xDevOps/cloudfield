@@ -1,3 +1,4 @@
+import type { Tone } from '@/components/ui/status-dot'
 import type { AssistantActionRecord, AssistantConfirmation } from '@/lib/assistant-types'
 import { routeFromQuery } from '@/lib/url-state'
 import type { SessionToolCall } from '@/lib/session-types'
@@ -7,7 +8,8 @@ import type { Route } from '@/store/ui'
 
 export type ActionState = 'approval' | 'running' | 'done' | 'unconfirmed' | 'failed' | 'declined' | 'expired' | 'withdrawn' | 'unfinished'
 
-export type Approval = 'approved' | 'auto-approved'
+/** How a call was allowed: by the member's click, by auto-approval, or by the approval rule named after `rule `. */
+export type Approval = 'approved' | 'auto-approved' | `rule ${string}`
 
 export interface ActionTarget {
   kind: 'run' | 'pr' | 'workspace' | 'environment' | 'watch' | 'preference' | 'link'
@@ -18,7 +20,6 @@ export interface ActionTarget {
 
 export interface AssistantAction {
   id: string
-  callID: string
   tool: string
   read: boolean
   at: string
@@ -179,7 +180,7 @@ function linkTarget(link: string): ActionTarget | undefined {
   return { kind: /\/pull\/\d+/.test(url.pathname) ? 'pr' : 'link', id: url.href, url: url.href }
 }
 
-export function runTarget(id: string): ActionTarget {
+function runTarget(id: string): ActionTarget {
   return { kind: 'run', id, route: { name: 'run', params: { runId: id } } }
 }
 
@@ -212,6 +213,14 @@ function errorText(result: unknown): string {
   return text(body.error) ?? text(record(body.error).message) ?? text(body.message) ?? JSON.stringify(result)
 }
 
+/** The summary line of a result written as that line then JSON, which `parsed` drops: a refusal's own words. */
+function summaryLine(raw: unknown, result: unknown): string | undefined {
+  if (typeof raw !== 'string' || typeof result === 'string') return undefined
+  const said = raw.trim()
+  const end = said.indexOf('\n')
+  return end > 0 && !/^[[{]/.test(said) ? said.slice(0, end) : undefined
+}
+
 function contentText(call: SessionToolCall): string | undefined {
   return (call.content ?? []).filter((c) => c.type === 'text' && c.text).map((c) => c.text).join('\n\n') || undefined
 }
@@ -222,20 +231,27 @@ function contentText(call: SessionToolCall): string | undefined {
  * error}` around the MCP result, and reports the call as a command, which
  * the step drops both of.
  */
-function callValues(call: SessionToolCall | undefined, entry: WorkItem): { input: Record<string, unknown>; result: unknown } {
-  if (!call) return { input: record(entry.input), result: parsed(entry.result) }
+function callValues(call: SessionToolCall | undefined, entry: WorkItem): { input: Record<string, unknown>; result: unknown; said?: string } {
+  if (!call) {
+    const result = parsed(entry.result)
+    return { input: record(entry.input), result, said: summaryLine(entry.result, result) }
+  }
   const raw = record(call.raw_input)
   const input = raw.server === 'aether' && 'arguments' in raw ? record(raw.arguments) : raw
   const out = record(call.raw_output)
   if (codexTool(call) && ('result' in out || 'error' in out)) {
     const mcp = record(out.result)
     const said = Array.isArray(mcp.content) ? mcp.content.map((c) => text(record(c).text)).filter(Boolean).join('\n\n') : undefined
-    return { input, result: out.error ? out.error : mcp.structuredContent ?? parsed(said) ?? out.result }
+    const result = out.error ? out.error : mcp.structuredContent ?? parsed(said) ?? out.result
+    return { input, result, said: out.error ? undefined : summaryLine(said, result) }
   }
-  return { input, result: parsed(contentText(call) ?? call.raw_output) }
+  const wrote = contentText(call) ?? call.raw_output
+  const result = parsed(wrote)
+  return { input, result, said: summaryLine(wrote, result) }
 }
 
 function recordApproval(saved: AssistantActionRecord): Approval | undefined {
+  if (saved.approval === 'rule') return `rule ${saved.rule_id ?? ''}`
   if (saved.approval === 'card' || saved.outcome === 'approved') return 'approved'
   if (saved.approval === 'auto' || saved.outcome === 'auto_approved') return 'auto-approved'
   return undefined
@@ -247,7 +263,12 @@ function recordApproval(saved: AssistantActionRecord): Approval | undefined {
  * expired card, a pending confirmation for the same method, and the
  * approval note written before the call ran.
  */
-export function actionOutcome(
+/** The error of a call that stopped waiting for its card, which then runs on the server if approved. */
+function stoppedWaiting(error: string | undefined): boolean {
+  return !!error && (error.includes('the turn ended before the member answered') || error.includes('context canceled'))
+}
+
+function actionOutcome(
   entry: Pick<WorkItem, 'status' | 'waiting'>,
   error: string | undefined,
   awaiting: boolean,
@@ -263,8 +284,9 @@ export function actionOutcome(
     case 'failed':
       return { state: 'failed', approval }
     case 'succeeded':
-      // The call can still fail after its method succeeded, as when GitHub refuses a merge it was asked for.
-      return { state: entry.status === 'failed' ? 'failed' : 'done', approval }
+      // The call can still fail after its method succeeded, as when GitHub refuses a merge it was asked for; one that only stopped
+      // waiting for its card, as Stop leaves it, ran on the server.
+      return { state: entry.status === 'failed' && !stoppedWaiting(error) ? 'failed' : 'done', approval }
   }
   if (entry.status === 'failed') {
     if (!saved && error?.includes('the member declined this action')) return { state: 'declined' }
@@ -277,7 +299,7 @@ export function actionOutcome(
 }
 
 /** Records are keyed by the id of the event their notice shows as, calls by their step id. */
-export interface TranscriptFacts {
+interface TranscriptFacts {
   records: Map<string, AssistantActionRecord>
   calls: Map<string, SessionToolCall>
 }
@@ -318,6 +340,8 @@ interface Draft {
   /** The id of the step block the call ran in. */
   block: string
   methods: string[]
+  /** The line a result opened with before its JSON. */
+  line?: string
   noted?: Approval
   saved?: AssistantActionRecord
 }
@@ -333,6 +357,22 @@ function prKey(pr: string | undefined): string | undefined {
 }
 
 /**
+ * A stop or close the tool refused until it is acknowledged never reached its
+ * method, so no record is its. The refusal is its text, or with close
+ * warnings the warnings alone, since a result's first line is dropped.
+ */
+function unacknowledged(d: Draft): boolean {
+  const { tool, input, result } = d.action
+  if (d.entry.status !== 'failed' || input.acknowledge === true || (tool !== 'aether_stop_session' && tool !== 'aether_mark_reviewed')) return false
+  if (Array.isArray(record(record(result).untrusted).warnings)) return true
+  // A result too large for its frame is dropped, usually with the input. Of a stop whose input still shows no outcome
+  // and no acknowledge that is the refusal, since it never runs so; without the input nothing is known.
+  if (result === undefined) return tool === 'aether_stop_session' && text(input.run_id) !== undefined && !text(input.outcome)
+  const said = errorText(result)
+  return said.includes('retry with acknowledge true') || said.includes('its close warnings could not be read, so nothing was ended')
+}
+
+/**
  * The call a note belongs to. A record carries no tool call id; it is written
  * while its call runs, so it follows the call's first appearance. It goes to
  * the call that already holds its action, else to an unclaimed call of its
@@ -343,7 +383,7 @@ function prKey(pr: string | undefined): string | undefined {
  * summary, so it goes to the one call that fits; with more, it stays a row.
  */
 function ownerOf(drafts: Draft[], note: Note, words: string): Draft | undefined {
-  const open = drafts.filter((d) => d.methods.includes(note.method) && !d.noted && !d.saved)
+  const open = drafts.filter((d) => d.methods.includes(note.method) && !d.noted && !d.saved && !unacknowledged(d))
   if (!note.saved) {
     const run = (d: Draft) => text(d.action.input.run_id)
     const fits = open.length > 1 ? open.filter((d) => run(d) && words.includes(run(d)!)) : open
@@ -379,7 +419,60 @@ function ownerOf(drafts: Draft[], note: Note, words: string): Draft | undefined 
       whole ? value === recorded[key] : !value || !recorded[key] || value === recorded[key])
   })
   const newest = fits.at(-1)?.block
-  return fits.find((d) => d.block === newest)
+  const inBlock = fits.filter((d) => d.block === newest)
+  // A failed stop whose input was dropped names no session: the call after it that names the record's session is the owner.
+  const first = inBlock[0]
+  const blank = first?.action.tool === 'aether_stop_session' && first.entry.status === 'failed' && !text(first.action.input.run_id)
+  const names = (d: Draft) => text(d.action.input.run_id)?.replace(/^run:/, '') === recorded.run_id
+  return (blank && recorded.run_id ? inBlock.find(names) : undefined) ?? first
+}
+
+const recordTone: Partial<Record<AssistantActionRecord['outcome'], Tone>> = {
+  approved: 'working', auto_approved: 'working', succeeded: 'done', failed: 'failed',
+}
+
+/**
+ * Keeps each unclaimed action's latest record in the place of its first,
+ * toned by its outcome: a call the server ran after its turn ended has no
+ * tool call to fold its records into, and its Done record replaces its
+ * Approved one. Cards placed after a dropped record move to the kept one.
+ */
+function latestRecords(rows: SessionRow[], records: Map<string, AssistantActionRecord>, groups: Map<string, ActionGroup[]>): SessionRow[] {
+  const latest = new Map<string, { id: string; text: string; detail?: string; tone?: Tone; failed: boolean }>()
+  const visit = (item: Step | SessionRow) => {
+    const saved = item.kind === 'event' ? records.get(item.id) : undefined
+    if (saved && item.kind === 'event') latest.set(saved.id, { id: item.id, text: item.text, detail: item.detail, tone: recordTone[saved.outcome] ?? item.tone, failed: saved.outcome === 'failed' })
+  }
+  for (const row of rows) {
+    if (row.kind === 'steps') row.steps.forEach(visit)
+    else visit(row)
+  }
+  if (latest.size === 0) return rows
+  // An action's kept record, by the row cards anchor to: its own, or the block it sits in.
+  const placed = new Map<string, string>()
+  const fold = <T extends Step | SessionRow>(item: T, anchor: string): T | undefined => {
+    const saved = item.kind === 'event' ? records.get(item.id) : undefined
+    if (!saved) return item
+    const kept = placed.get(saved.id)
+    if (kept !== undefined) {
+      const moved = groups.get(item.id)
+      if (moved && kept !== item.id) {
+        groups.set(kept, [...(groups.get(kept) ?? []), ...moved])
+        groups.delete(item.id)
+      }
+      return undefined
+    }
+    placed.set(saved.id, anchor)
+    const last = latest.get(saved.id)!
+    return { ...item, text: last.text, detail: last.detail, tone: last.tone, ...(last.failed ? { full: true as const } : {}) }
+  }
+  return rows.flatMap((row): SessionRow[] => {
+    if (row.kind !== 'steps') return [fold(row, row.id)].filter((r) => r !== undefined)
+    const steps = row.steps.flatMap((step) => fold(step, row.id) ?? [])
+    if (steps.length === row.steps.length && steps.every((step, i) => step === row.steps[i])) return [row]
+    // The block's counts follow the steps it keeps.
+    return steps.length ? [{ ...stepsBlock(row.id, steps, row.start, row.current), live: row.live }] : []
+  })
 }
 
 /**
@@ -396,17 +489,18 @@ export function assistantView(rows: SessionRow[], confirmations: AssistantConfir
   const drafts: Draft[] = []
   const toolOf = (step: Step) => step.kind === 'tool' ? aetherTool(step.entry.name) ?? codexTool(calls.get(step.entry.id)) : undefined
   const draft = (entry: WorkItem, tool: string, block: string): AssistantAction => {
+    const values = callValues(calls.get(entry.id), entry)
     const action: AssistantAction = {
       id: entry.id,
-      callID: entry.id.slice(entry.id.indexOf(':') + 1),
       tool,
       read: isRead(tool),
       at: entry.at,
       state: 'running',
-      ...callValues(calls.get(entry.id), entry),
+      input: values.input,
+      result: values.result,
       ...(entry.truncated && entry.seq !== undefined ? { seq: entry.seq } : {}),
     }
-    drafts.push({ action, entry, block, methods: toolMethod(tool, action.input) })
+    drafts.push({ action, entry, block, methods: toolMethod(tool, action.input), line: values.said })
     return action
   }
   const claim = (step: Step | SessionRow): boolean => {
@@ -465,8 +559,8 @@ export function assistantView(rows: SessionRow[], confirmations: AssistantConfir
     flush(true)
     if (!working && row.live) out.push({ kind: 'live', id: 'live', at: row.at, ...row.live })
   }
-  for (const { action, entry, methods, noted, saved } of drafts) {
-    const error = entry.status === 'failed' ? errorText(action.result) : undefined
+  for (const { action, entry, methods, noted, saved, line } of drafts) {
+    const error = entry.status === 'failed' ? (line ? `${line}\n${errorText(action.result)}` : errorText(action.result)) : undefined
     // A turn that ends shows its open calls as finished; the call's own status says whether it ever did.
     const status = calls.get(entry.id)?.status
     const cut = entry.status === 'done' && status !== undefined && status !== 'completed'
@@ -476,7 +570,7 @@ export function assistantView(rows: SessionRow[], confirmations: AssistantConfir
       : actionOutcome(entry, error, methods.some((method) => waitingMethods.has(method)), noted, saved))
     // GitHub's reply to the create was lost and no pull request was found after: it may exist or not.
     if (action.state === 'done' && action.tool === 'aether_pr_create' && record(action.result).write === 'pending') action.state = 'unconfirmed'
-    action.error = saved?.error ?? error
+    action.error = saved?.outcome === 'succeeded' && stoppedWaiting(error) ? undefined : saved?.error ?? error
     // The server creates a watch that cannot check its target, such as a pull request without GitHub connected, in state error.
     const watched = record(action.result)
     if (action.state === 'done' && action.tool === 'aether_watch' && watched.state === 'error') {
@@ -495,7 +589,7 @@ export function assistantView(rows: SessionRow[], confirmations: AssistantConfir
     if (row.kind === 'steps') return [{ ...row, live: said }]
     return said ? [{ ...row, ...said }] : []
   })
-  return { rows: shown, groups, actions }
+  return { rows: latestRecords(shown, records, groups), groups, actions }
 }
 
 export interface ActionNames {

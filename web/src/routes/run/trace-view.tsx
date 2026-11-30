@@ -14,6 +14,7 @@ import { useElementSize } from '@/lib/hooks'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import type { RunNavigation } from '@/routes/run/header'
+import { useLiveLaunches } from '@/routes/run/subagent-cards'
 import { stackedInset, trackGap, TraceAxisHeader, TraceGrid, TraceNowMarker, TraceStatsStrip, treeWidth } from '@/routes/run/trace-chrome'
 import { useTraceData } from '@/routes/run/trace-data'
 import { TraceDetail } from '@/routes/run/trace-detail'
@@ -21,6 +22,7 @@ import { TraceClock, TraceRowItem, type TraceGeometry } from '@/routes/run/trace
 import { useTraceAnnouncement } from '@/routes/run/trace-announce'
 import { useStore } from '@/store'
 import type { RunRecord } from '@/store/runs'
+import { SubsessionsNotice } from '@/routes/run/subsessions-notice'
 import { loadOlderItems } from '@/store/session-stream'
 import { findSpan, parentIDs, pathOf } from '@/store/trace'
 import { axisAt, axisMarks, withHeadroom } from '@/store/trace-axis'
@@ -28,7 +30,7 @@ import { emptyTraceView, type TraceView as TraceViewState } from '@/store/trace-
 import { flattenTrace, type TraceRow } from '@/store/trace-rows'
 
 /** Below this width the rows stack: the name line, then the bar on its own track. */
-export const stackBelow = 561
+const stackBelow = 561
 
 const zoomPad = 0.05
 const labelRoom = 40
@@ -39,6 +41,7 @@ const modeName = { tui: 'Standard', acp: 'Enhanced' }
 export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) {
   const data = useTraceData(run)
   const { root, stats, axis, now, nowA, live, session } = data
+  useLiveLaunches(run.id, true)
   const mobile = useIsMobile()
   const ui = useStore((s) => s.traceViews[run.id]) ?? emptyTraceView
   const setView = useCallback((patch: Partial<TraceViewState>) => useStore.getState().setTraceView(run.id, patch), [run.id])
@@ -306,6 +309,7 @@ export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) 
           onErrors={nextError}
         />
         <HistoryNotice run={run} paged={data.paged} />
+        <SubsessionsNotice run={run} className="border-b border-seam px-4" />
         <div className="relative flex min-h-0 flex-1 flex-col">
           <TraceAxisHeader
             marks={marks}

@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // An admin approves a device by its id alone, after member.device.list
@@ -19,6 +19,7 @@ import (
 func TestApproveDeviceByID(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
+	asSuperAdmin(t, e)
 	ctx := context.Background()
 	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleAdmin})
 	approveAsAdmin(t, e, e.refusedForApproval(t, octo, newSigner(t), "phone"))
@@ -77,8 +78,8 @@ func TestApproveDeviceByID(t *testing.T) {
 	}
 
 	for _, want := range []events.MemberDevicePayload{
-		{DeviceID: waiting.ID, Status: domain.DevicePending},
-		{DeviceID: waiting.ID, Status: domain.DeviceApproved},
+		{DeviceID: waiting.ID, Status: domain.DevicePending, MemberID: e.member.ID},
+		{DeviceID: waiting.ID, Status: domain.DeviceApproved, MemberID: m.ID},
 	} {
 		select {
 		case ev := <-sub.Events():

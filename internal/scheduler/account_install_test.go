@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // installAgent places an executable at rel in home, linked from
@@ -187,8 +187,8 @@ func TestSharedLaunchKeepsTheLaunchersInstallation(t *testing.T) {
 		t.Fatalf("owner Launch: %v", err)
 	}
 	spec := e.rt.byName(string(own.ID)).spec
-	if len(spec.Mounts) != 5 || spec.Mounts[0] != (runtime.Mount{HostPath: e.ownerHome, ContainerPath: "/root"}) {
-		t.Fatalf("own launch mounts = %+v, want only owner's home, its pinned logins and cache", spec.Mounts)
+	if len(spec.Mounts) != 6 || spec.Mounts[0] != (runtime.Mount{HostPath: e.ownerHome, ContainerPath: "/root"}) {
+		t.Fatalf("own launch mounts = %+v, want only owner's home, its pins and cache", spec.Mounts)
 	}
 	assertNoBorrowedPath(t, spec)
 }
@@ -226,7 +226,7 @@ func TestFallbackLaunchableRefusesABorrowedInstallation(t *testing.T) {
 	writeHomeFiles(t, linHome, ".claude/.credentials.json")
 	launchable := func(requested, account domain.MemberID) bool {
 		t.Helper()
-		ok, err := e.sched.FallbackLaunchable(t.Context(), e.member.ID, requested, account, "claude", domain.LaunchTUI)
+		ok, err := e.sched.FallbackLaunchable(t.Context(), e.member.ID, requested, domain.AccountOf(account), "claude", domain.LaunchTUI, "")
 		if err != nil {
 			t.Fatalf("FallbackLaunchable: %v", err)
 		}
@@ -269,13 +269,13 @@ func TestFallbackLaunchableRefusesALoginHeldUnderAnotherUser(t *testing.T) {
 	e.sched.credentialUsers[held] = struct{}{}
 	e.sched.credentialUsers[own] = struct{}{}
 	e.sched.mu.Unlock()
-	if ok, err := e.sched.FallbackLaunchable(t.Context(), e.member.ID, e.member.ID, e.owner.ID, "claude", domain.LaunchTUI); ok || err != nil {
+	if ok, err := e.sched.FallbackLaunchable(t.Context(), e.member.ID, e.member.ID, domain.AccountOf(e.owner.ID), "claude", domain.LaunchTUI, ""); ok || err != nil {
 		t.Fatalf("FallbackLaunchable = %v, %v; want the held login refused", ok, err)
 	}
 	e.sched.mu.Lock()
 	delete(e.sched.credentialUsers, held)
 	e.sched.mu.Unlock()
-	if ok, err := e.sched.FallbackLaunchable(t.Context(), e.member.ID, e.member.ID, e.owner.ID, "claude", domain.LaunchTUI); !ok || err != nil {
+	if ok, err := e.sched.FallbackLaunchable(t.Context(), e.member.ID, e.member.ID, domain.AccountOf(e.owner.ID), "claude", domain.LaunchTUI, ""); !ok || err != nil {
 		t.Fatalf("FallbackLaunchable = %v, %v; want the free login a fallback", ok, err)
 	}
 }

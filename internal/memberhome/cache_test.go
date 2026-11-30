@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 func newCacheManager(t *testing.T, remove func(context.Context, string) error) *Manager {
@@ -360,5 +360,32 @@ func TestCacheCleanupOperationsKeepIndependentDurableFailures(t *testing.T) {
 	info, err = restarted.ReadCache("member", CachePoolTerminal)
 	if err != nil || info.DataCleanupPending || info.CleanupError != "unrelated cleanup failed" {
 		t.Fatalf("data success cleared unrelated cause: %+v, %v", info, err)
+	}
+}
+
+// Removing an owner that is already gone changes nothing on disk: two
+// workers can share one key, and the second must not rewrite the metadata.
+func TestRemoveAbsentCacheOwnerWritesNothing(t *testing.T) {
+	manager := newCacheManager(t, nil)
+	if err := manager.AddCacheOwner("member", CachePoolTerminal, "updater"); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.RemoveCacheOwner("member", CachePoolTerminal, "updater"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(manager.CacheRoot(), "member", CachePoolTerminal, cacheMetadataName)
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = manager.RemoveCacheOwner("member", CachePoolTerminal, "updater"); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(before, after) {
+		t.Fatal("removing an absent owner rewrote the cache metadata")
 	}
 }

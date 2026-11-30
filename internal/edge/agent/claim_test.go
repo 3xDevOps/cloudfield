@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 )
 
 var testOwner = edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "1001", Login: "octo"}
@@ -538,7 +538,7 @@ func TestTransferTakesOnlyItsOwnAnswer(t *testing.T) {
 
 func issueFor(t *testing.T, a *Agent) string {
 	t.Helper()
-	code, _, err := a.state.IssueClaimCode(a.ServerID(), "", time.Now())
+	code, _, err := a.state.IssueClaimCode(a.serverID, "", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

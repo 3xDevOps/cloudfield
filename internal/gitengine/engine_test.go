@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 )
 
 // The scheduler's and sshd's consumer-side seam interfaces, copied verbatim
@@ -372,6 +372,29 @@ func TestMirrorFetchDeployKeySkipsDNSResolver(t *testing.T) {
 	}
 	if err := e.fetchMirror(t.Context(), t.TempDir(), req, "refs/aether/incoming/test"); err != nil {
 		t.Fatalf("deploy-key fetch: %v", err)
+	}
+}
+
+func TestMirrorFetchCancelEndsAHelperHoldingItsOutput(t *testing.T) {
+	e := newUnitEngine(t)
+	git := filepath.Join(t.TempDir(), "git")
+	if err := os.WriteFile(git, []byte("#!/bin/sh\nsleep 30 &\nwait\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e.cfg.GitPath = git
+	req := MirrorRequest{
+		SourceURL:      "ssh://deploy@github.example/aether.git",
+		Branch:         "main",
+		Auth:           domain.MirrorAuthDeployKey,
+		PrivateKeyPath: "/srv/key",
+		KnownHostsPath: "/srv/known_hosts",
+		FetchTimeout:   200 * time.Millisecond,
+	}
+	started := time.Now()
+	err := e.fetchMirror(t.Context(), t.TempDir(), req, "refs/aether/incoming/test")
+	kind, diagnostic := mirrorFetchProblem(err)
+	if took := time.Since(started); kind != MirrorErrorOffline || !strings.Contains(diagnostic, "deadline exceeded") || took > 5*time.Second {
+		t.Fatalf("fetch past its timeout = %v (%s: %s) after %s, want the deadline reported once it passes", err, kind, diagnostic, took)
 	}
 }
 

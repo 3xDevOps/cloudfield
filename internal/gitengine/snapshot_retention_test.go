@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 )
 
 func TestSnapshotHistorySurvivesCheckoutCleanupAndExplicitDeletion(t *testing.T) {
@@ -39,7 +39,7 @@ func TestSnapshotHistorySurvivesCheckoutCleanupAndExplicitDeletion(t *testing.T)
 		if _, err := e.CommitAll(ctx, "run1", fmt.Sprintf("version %d", i), domain.GitIdentity{}, nil); err != nil {
 			t.Fatal(err)
 		}
-		tree, err := e.writeSnapshotTree(ctx, "run1", checkout)
+		tree, err := e.writeSnapshotTreeLocked(ctx, "run1", checkout)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -168,7 +168,7 @@ func TestSnapshotHistoryMigratesLegacyAndDeduplicatesUnchangedTrees(t *testing.T
 	if err := e.ensureScratchGitDir(ctx, store, checkout); err != nil {
 		t.Fatal(err)
 	}
-	index, err := scratchIndex(store, checkout, "run1")
+	index, err := e.scratchIndex(store, checkout, "run1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +204,7 @@ func TestSnapshotHistoryMigratesLegacyAndDeduplicatesUnchangedTrees(t *testing.T
 		t.Fatal(err)
 	}
 	tree = strings.TrimSpace(tree)
-	unrecordedLocal, localErr := e.gitInput(ctx, store, gitEnv(), []byte("040000 tree "+tree+"\tunrecorded\n"), "mktree")
+	unrecordedLocal, localErr := e.gitInput(ctx, store, e.gitEnv(), []byte("040000 tree "+tree+"\tunrecorded\n"), "mktree")
 	if localErr != nil {
 		t.Fatal(localErr)
 	}
@@ -295,7 +295,7 @@ func TestSnapshotHistoryMigratesLegacyAndDeduplicatesUnchangedTrees(t *testing.T
 		}
 	}
 	for range 3 {
-		if _, err := e.writeSnapshotTree(ctx, "run1", checkout); err != nil {
+		if _, err := e.writeSnapshotTreeLocked(ctx, "run1", checkout); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -315,8 +315,8 @@ func TestSnapshotHistoryMigratesLegacyAndDeduplicatesUnchangedTrees(t *testing.T
 	if err := e.RemoveRunCheckout(ctx, "run1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(store, "objects", "info", "alternates")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("checkout alternate survived detachment: %v", err)
+	if got, _ := os.ReadFile(filepath.Join(store, "objects", "info", "alternates")); strings.Contains(string(got), checkout) {
+		t.Fatalf("checkout alternate survived detachment: %s", got)
 	}
 	patch, err = e.RunPatch(ctx, "run1", PatchRequest{From: borrowed, To: tree})
 	if err != nil || !strings.Contains(patch.Text, "-older") || !strings.Contains(patch.Text, "+legacy") {
@@ -421,7 +421,7 @@ func TestEvidenceCopyAndRangeReadersSurviveConcurrentSnapshots(t *testing.T) {
 						return
 					}
 				case 1:
-					_, err := e.writeSnapshotTree(ctx, "run1", checkout)
+					_, err := e.writeWatchSnapshot(ctx, "run1", checkout, "", nil)
 					if err != nil {
 						t.Error(err)
 						return
@@ -541,7 +541,7 @@ func TestSnapshotHistorySurvivesFormerCountAndAgeLimits(t *testing.T) {
 			if err := e.initSnapshotStore(ctx, "run1", checkout, store); err != nil {
 				t.Fatal(err)
 			}
-			blob, err := e.gitInput(ctx, store, gitEnv(), []byte("recorded\n"), "hash-object", "-w", "--stdin")
+			blob, err := e.gitInput(ctx, store, e.gitEnv(), []byte("recorded\n"), "hash-object", "-w", "--stdin")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -551,7 +551,7 @@ func TestSnapshotHistorySurvivesFormerCountAndAgeLimits(t *testing.T) {
 			for i := range 1025 {
 				fmt.Fprintf(&input, "100644 blob %s\tversion-%d.txt\n\n", strings.TrimSpace(blob), i)
 			}
-			out, err := e.gitInput(ctx, store, gitEnv(), []byte(input.String()), "mktree", "--batch")
+			out, err := e.gitInput(ctx, store, e.gitEnv(), []byte(input.String()), "mktree", "--batch")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -566,7 +566,7 @@ func TestSnapshotHistorySurvivesFormerCountAndAgeLimits(t *testing.T) {
 				fmt.Fprintf(&refs, "update %s%019d-%s %s\n", snapshotHistoryRoot, stamp+int64(i), tree, tree)
 			}
 			refs.WriteString("prepare\ncommit\n")
-			if _, err := e.gitInput(ctx, store, gitEnv(), []byte(refs.String()), "update-ref", "--stdin"); err != nil {
+			if _, err := e.gitInput(ctx, store, e.gitEnv(), []byte(refs.String()), "update-ref", "--stdin"); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := e.writeWatchSnapshot(ctx, "run1", checkout, "", nil); err != nil {
@@ -611,7 +611,7 @@ func TestSnapshotHistorySurvivesFormerByteLimit(t *testing.T) {
 		if err := errors.Join(copyErr, closeErr); err != nil {
 			t.Fatal(err)
 		}
-		tree, err := e.writeSnapshotTree(ctx, "run1", checkout)
+		tree, err := e.writeSnapshotTreeLocked(ctx, "run1", checkout)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -634,7 +634,7 @@ func TestSnapshotCheckoutCleanupWaitsForReadableHistoryLog(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte("keep until history is durable\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	tree, err := e.writeSnapshotTree(ctx, "run1", checkout)
+	tree, err := e.writeSnapshotTreeLocked(ctx, "run1", checkout)
 	if err != nil {
 		t.Fatal(err)
 	}

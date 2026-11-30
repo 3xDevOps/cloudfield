@@ -10,13 +10,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/coord"
-	"github.com/3xDevOps/Aether/internal/coordhooks"
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/harness"
-	"github.com/3xDevOps/Aether/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/coord"
+	"github.com/3xDevOps/cloudfield/internal/coordhooks"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/linear"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
 )
 
 // coAuthorsPath is where the run's co-author list appears inside its
@@ -30,7 +31,7 @@ var coAuthorInstruction = "Before each commit, read " + coAuthorsPath +
 	". It holds one Co-authored-by trailer per person other than the session owner who has steered this session," +
 	" and it changes while you work. End every commit message you write, and the description of any pull" +
 	" request you open, with exactly those lines. If the file is missing or empty, add nothing." +
-	" After those lines, end every pull request description with \"Opened from Aether run <run id>\", using the run_id" +
+	" After those lines, end every pull request description with \"Opened from Aether session <session id>\", using the run_id" +
 	" aether-internal status reports."
 
 // runInstructions are the rules a run's agent follows: its role card, with
@@ -45,7 +46,7 @@ func (s *Scheduler) runInstructions(g coordhooks.Guide) string {
 	if !c.enabled {
 		g.Role = ""
 	}
-	return coordhooks.RoleCard(g) + "\n\n" + coAuthorInstruction
+	return coordhooks.RoleCard(g) + "\n\n" + coordhooks.Named(coAuthorInstruction, g.CLI)
 }
 
 // briefedInstructions are the run instructions followed by the team memory
@@ -61,7 +62,7 @@ func (s *Scheduler) briefedInstructions(ctx context.Context, g coordhooks.Guide,
 	if text == "" || s.cfg.Memory == nil {
 		return text, nil
 	}
-	brief, err := s.cfg.Memory.Brief(ctx, workspace, owner, domain.RunID(g.RunID))
+	brief, err := s.cfg.Memory.Brief(ctx, workspace, owner, owner, domain.RunID(g.RunID))
 	if err != nil {
 		return "", fmt.Errorf("build the team memory brief: %w", err)
 	}
@@ -72,10 +73,10 @@ func (s *Scheduler) briefedInstructions(ctx context.Context, g coordhooks.Guide,
 }
 
 // runGuide is what a run's role card depends on: background marks a
-// headless run and wake a launch that Aether resumes when mail arrives while
-// it is idle.
-func (s *Scheduler) runGuide(ctx context.Context, run domain.RunID, background, wake bool) coordhooks.Guide {
-	g := coordhooks.Guide{RunID: string(run), Background: background, Wake: wake && !background}
+// headless run, wake a launch that Aether resumes when mail arrives while it
+// is idle, and cli the command name its container has.
+func (s *Scheduler) runGuide(ctx context.Context, run domain.RunID, background, wake bool, cli string) coordhooks.Guide {
+	g := coordhooks.Guide{RunID: string(run), Background: background, Wake: wake && !background, CLI: cli}
 	var r *domain.Run
 	if run != "" {
 		r, _ = s.cfg.Store.GetRun(ctx, run)
@@ -87,6 +88,7 @@ func (s *Scheduler) runGuide(ctx context.Context, run domain.RunID, background, 
 	}
 	if r != nil {
 		g.Parent = string(r.ParentRunID)
+		g.LinearIssue, g.LinearIssueURL, _ = linear.ParseIssueURL(r.LinearIssueURL)
 	}
 	return g
 }
@@ -95,11 +97,11 @@ func (s *Scheduler) runGuide(ctx context.Context, run domain.RunID, background, 
 // its system prompt, or none for a profile that has no place for them. A
 // member's own developer_instructions, which the launch's setting would
 // replace, come first.
-func (s *Scheduler) launchInstructions(ctx context.Context, run *domain.Run, profile harness.Profile, native harness.NativeLaunch) (string, error) {
+func (s *Scheduler) launchInstructions(ctx context.Context, run *domain.Run, profile harness.Profile, native harness.NativeLaunch, cli string) (string, error) {
 	if !profile.CarriesInstructions() {
 		return "", nil
 	}
-	text, err := s.briefedInstructions(ctx, s.runGuide(ctx, run.ID, run.Mode == domain.LaunchHeadless, native.IdleWake), run.Extras, run.WorkspaceID, run.MemberID)
+	text, err := s.briefedInstructions(ctx, s.runGuide(ctx, run.ID, run.Mode == domain.LaunchHeadless, native.IdleWake, cli), run.Extras, run.WorkspaceID, run.MemberID)
 	if err != nil {
 		return "", err
 	}

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 const (
@@ -39,7 +39,6 @@ type HandoffOutbox struct {
 	PublicationState string
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
-	PublishedAt      *time.Time
 }
 
 // HandoffOutboxStore is intentionally separate from Store so narrow in-memory
@@ -47,7 +46,6 @@ type HandoffOutbox struct {
 // present; production handoff requires the atomic transfer method below.
 type HandoffOutboxStore interface {
 	TransferRunWithHandoff(context.Context, *HandoffOutbox) error
-	CreateHandoffOutbox(context.Context, *HandoffOutbox) error
 	GetHandoffOutbox(context.Context, string) (*HandoffOutbox, error)
 	ListPendingHandoffOutbox(context.Context, int) ([]*HandoffOutbox, error)
 	SetHandoffEvidence(context.Context, string, string, string) error
@@ -95,45 +93,6 @@ func validateHandoffOutbox(h *HandoffOutbox) error {
 	return nil
 }
 
-func (d *DB) CreateHandoffOutbox(ctx context.Context, h *HandoffOutbox) error {
-	if err := validateHandoffOutbox(h); err != nil {
-		return err
-	}
-	now := h.CreatedAt
-	if now.IsZero() {
-		now = time.Now().UTC()
-	}
-	h.CreatedAt = now
-	if h.UpdatedAt.IsZero() {
-		h.UpdatedAt = now
-	}
-	created, err := encodeTime(h.CreatedAt)
-	if err != nil {
-		return err
-	}
-	updated, err := encodeTime(h.UpdatedAt)
-	if err != nil {
-		return err
-	}
-	published, err := encodeTimePtr(h.PublishedAt)
-	if err != nil {
-		return err
-	}
-	_, err = d.db.ExecContext(ctx, `INSERT INTO handoff_outbox
-		(id, workspace_id, run_id, actor_id, from_member_id, to_member_id,
-		 evidence_packet_id, evidence_state, timeline_state, coauthor_state,
-		 publication_state, created_at, updated_at, published_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT (id) DO NOTHING`,
-		h.ID, h.WorkspaceID, h.RunID, h.ActorID, h.FromMemberID, h.ToMemberID,
-		h.EvidencePacketID, h.EvidenceState, h.TimelineState, h.CoauthorState,
-		h.PublicationState, created, updated, published)
-	if err != nil {
-		return fmt.Errorf("store: create handoff outbox: %w", mapConstraint(err, ErrNotFound))
-	}
-	return nil
-}
-
 // TransferRunWithHandoff commits ownership and its pending publication
 // receipt in one transaction. A successful return means recovery can always
 // discover the transfer's operation identity.
@@ -157,10 +116,6 @@ func (d *DB) TransferRunWithHandoff(ctx context.Context, h *HandoffOutbox) error
 	if err != nil {
 		return err
 	}
-	published, err := encodeTimePtr(h.PublishedAt)
-	if err != nil {
-		return err
-	}
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("store: begin handoff transfer: %w", err)
@@ -171,6 +126,9 @@ func (d *DB) TransferRunWithHandoff(ctx context.Context, h *HandoffOutbox) error
 	if err != nil {
 		return fmt.Errorf("store: transfer session: %w", mapConstraint(err, ErrNotFound))
 	}
+	if _, err = tx.ExecContext(ctx, autoAllowOffDetached, h.RunID, h.ToMemberID, updated); err != nil {
+		return fmt.Errorf("store: transfer session: %w", err)
+	}
 	if _, err = tx.ExecContext(ctx, detachTransferred, h.RunID, h.ToMemberID); err != nil {
 		return fmt.Errorf("store: transfer session: %w", err)
 	}
@@ -178,17 +136,21 @@ func (d *DB) TransferRunWithHandoff(ctx context.Context, h *HandoffOutbox) error
 	if err != nil {
 		return fmt.Errorf("store: transfer session rows: %w", err)
 	}
+	if affected > 0 {
+		if _, err = tx.ExecContext(ctx, autoAllowOffAtHandoff, h.RunID, updated); err != nil {
+			return fmt.Errorf("store: transfer session: %w", err)
+		}
+	}
 	if affected == 0 {
 		var owner domain.MemberID
-		if queryErr := tx.QueryRowContext(ctx, `SELECT member_id FROM runs WHERE id = ?`, h.RunID).Scan(&owner); queryErr == nil && owner == h.ToMemberID {
+		if queryErr := tx.QueryRowContext(ctx, `SELECT member_id FROM visible_runs WHERE id = ?`, h.RunID).Scan(&owner); queryErr == nil && owner == h.ToMemberID {
 			var existing HandoffOutbox
 			var existingCreated, existingUpdated int64
-			var existingPublished *int64
 			queryErr = tx.QueryRowContext(ctx, `SELECT `+handoffOutboxCols+` FROM handoff_outbox WHERE id = ?`, h.ID).Scan(
 				&existing.ID, &existing.WorkspaceID, &existing.RunID, &existing.ActorID,
 				&existing.FromMemberID, &existing.ToMemberID, &existing.EvidencePacketID,
 				&existing.EvidenceState, &existing.TimelineState, &existing.CoauthorState,
-				&existing.PublicationState, &existingCreated, &existingUpdated, &existingPublished)
+				&existing.PublicationState, &existingCreated, &existingUpdated)
 			if queryErr == nil && existing.RunID == h.RunID && existing.FromMemberID == h.FromMemberID &&
 				existing.ToMemberID == h.ToMemberID {
 				if commitErr := tx.Commit(); commitErr != nil {
@@ -202,12 +164,12 @@ func (d *DB) TransferRunWithHandoff(ctx context.Context, h *HandoffOutbox) error
 	_, err = tx.ExecContext(ctx, `INSERT INTO handoff_outbox
 		(id, workspace_id, run_id, actor_id, from_member_id, to_member_id,
 		 evidence_packet_id, evidence_state, timeline_state, coauthor_state,
-		 publication_state, created_at, updated_at, published_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 publication_state, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO NOTHING`,
 		h.ID, h.WorkspaceID, h.RunID, h.ActorID, h.FromMemberID, h.ToMemberID,
 		h.EvidencePacketID, h.EvidenceState, h.TimelineState, h.CoauthorState,
-		h.PublicationState, created, updated, published)
+		h.PublicationState, created, updated)
 	if err != nil {
 		return fmt.Errorf("store: create handoff outbox: %w", mapConstraint(err, ErrNotFound))
 	}
@@ -220,21 +182,19 @@ func (d *DB) TransferRunWithHandoff(ctx context.Context, h *HandoffOutbox) error
 func scanHandoffOutbox(row interface{ Scan(...any) error }) (*HandoffOutbox, error) {
 	var h HandoffOutbox
 	var created, updated int64
-	var published *int64
 	if err := row.Scan(&h.ID, &h.WorkspaceID, &h.RunID, &h.ActorID, &h.FromMemberID, &h.ToMemberID,
 		&h.EvidencePacketID, &h.EvidenceState, &h.TimelineState, &h.CoauthorState,
-		&h.PublicationState, &created, &updated, &published); err != nil {
+		&h.PublicationState, &created, &updated); err != nil {
 		return nil, err
 	}
 	h.CreatedAt = decodeTime(created)
 	h.UpdatedAt = decodeTime(updated)
-	h.PublishedAt = decodeTimePtr(published)
 	return &h, nil
 }
 
 const handoffOutboxCols = `id, workspace_id, run_id, actor_id, from_member_id, to_member_id,
 	evidence_packet_id, evidence_state, timeline_state, coauthor_state,
-	publication_state, created_at, updated_at, published_at`
+	publication_state, created_at, updated_at`
 
 func (d *DB) GetHandoffOutbox(ctx context.Context, id string) (*HandoffOutbox, error) {
 	h, err := scanHandoffOutbox(d.db.QueryRowContext(ctx, `SELECT `+handoffOutboxCols+` FROM handoff_outbox WHERE id = ?`, id))
@@ -361,8 +321,8 @@ func (d *DB) MarkHandoffPublished(ctx context.Context, id string, at time.Time) 
 		return err
 	}
 	result, err := d.db.ExecContext(ctx, `UPDATE handoff_outbox
-		SET publication_state = ?, published_at = ?, updated_at = ?
-		WHERE id = ? AND publication_state = ?`, HandoffPublicationPublished, stamp, stamp, id, HandoffPublicationPending)
+		SET publication_state = ?, updated_at = ?
+		WHERE id = ? AND publication_state = ?`, HandoffPublicationPublished, stamp, id, HandoffPublicationPending)
 	if err != nil {
 		return fmt.Errorf("store: mark handoff publication: %w", err)
 	}

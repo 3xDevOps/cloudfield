@@ -9,7 +9,8 @@
 //
 // The same socket carries run.report, a harness lifecycle hook. Durable
 // outcomes use coord.report and remain available after the request
-// returns. Nothing here blocks, locks, or arbitrates. A send is authorized
+// returns. Nothing here locks or arbitrates, and the only thing unread mail
+// blocks is a success or failure report. A send is authorized
 // by the sender owner's message permission on any live run on the server,
 // including a parent or child; it is size-capped, rate-limited, depth-capped, and stamped into the
 // workspace timeline;
@@ -27,12 +28,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/evidence"
-	"github.com/3xDevOps/Aether/internal/overlap"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/evidence"
+	"github.com/3xDevOps/cloudfield/internal/overlap"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // DefaultGrace is how long a peer stays messageable after its overlap
@@ -123,6 +124,9 @@ type Config struct {
 	Dir string
 	// Store resolves runs and members.
 	Store Runs
+	// Self reads the row of the run that calls, which may be a spare
+	// session no member can see; Store.GetRun when unset.
+	Self func(context.Context, domain.RunID) (*domain.Run, error)
 	// RetainsContainer reports whether a terminal run's retained container
 	// is still valid and owns its coordination assets.
 	RetainsContainer func(context.Context, domain.RunID) bool
@@ -149,10 +153,18 @@ type Config struct {
 	WakeAdmission WakeAdmission
 	// Nil leaves the runs it wakes to read mail on their own.
 	Waker SessionWaker
-	// ReminderAdmission is WakeAdmission for a report reminder, which also
+	// ReminderAdmission is WakeAdmission for a report reminder and for a
+	// wake typed into a terminal (SessionWaker.TypedWake), which also
 	// refuses a run a member controls: the next prompt is theirs. Nil sends
 	// no reminders.
 	ReminderAdmission WakeAdmission
+	// HoldWake holds a typed wake for the member connected in control of
+	// run and shows it to them as notice, one notice per key. held reports
+	// a notice that stands, which TypeHeldWake or the member's dismissal
+	// ends, and settled that key's notice ended either way. With neither
+	// the wake is typed under ReminderAdmission, at once when nobody is
+	// connected in control. Nil leaves every such wake to that admission.
+	HoldWake func(ctx context.Context, run domain.RunID, key, notice string) (held, settled bool, err error)
 	// Waits judges a peer's reported wait (the scheduler); nil shows none.
 	Waits RunWaits
 	// Reports is where run.report lands: the scheduler. Leaving it unset
@@ -208,6 +220,7 @@ type Service struct {
 	requestBuckets    map[domain.RunID]*bucket
 	hookBuckets       map[domain.RunID]*bucket
 	lifecycleBuckets  map[domain.RunID]*bucket
+	turnBuckets       map[domain.RunID]*bucket
 	inboxWaiters      map[domain.RunID]*inboxWaiter
 	hookWaiters       map[domain.RunID]map[*hookWaiter]struct{}
 	inboxConsumers    map[domain.RunID]int
@@ -215,6 +228,7 @@ type Service struct {
 	enhancedWoken     map[domain.RunID]map[string]struct{}
 	enhancedOpens     map[domain.RunID]uint64
 	enhancedRefusals  map[domain.RunID]wakeRefusal
+	enhancedReads     map[domain.RunID]*turnRead
 	enhancedOverlaps  map[domain.RunID]string
 	enhancedWakeLocks map[domain.RunID]*sync.Mutex
 	enhancedSweeps    map[domain.RunID]struct{}
@@ -225,6 +239,11 @@ type Service struct {
 	outboxKick        chan struct{}
 	closed            bool
 	wg                sync.WaitGroup
+
+	// mailRefusals holds each run whose last success or failure report was
+	// refused for unread mail; true once it has called coord.inbox since.
+	// Guarded by mu.
+	mailRefusals map[domain.RunID]bool
 }
 
 // socketKey identifies one listener: a run and the wire-version socket
@@ -252,6 +271,9 @@ func New(cfg Config) (*Service, error) {
 	if cfg.Dir == "" || cfg.Store == nil || cfg.Mail == nil || cfg.Bus == nil || cfg.Peers == nil {
 		return nil, errors.New("coord: config: Dir, Store, Mail, Bus, and Peers are required")
 	}
+	if cfg.Self == nil {
+		cfg.Self = cfg.Store.GetRun
+	}
 	if cfg.Grace <= 0 {
 		cfg.Grace = DefaultGrace
 	}
@@ -277,13 +299,16 @@ func New(cfg Config) (*Service, error) {
 		requestBuckets:    make(map[domain.RunID]*bucket),
 		hookBuckets:       make(map[domain.RunID]*bucket),
 		lifecycleBuckets:  make(map[domain.RunID]*bucket),
+		turnBuckets:       make(map[domain.RunID]*bucket),
 		inboxWaiters:      make(map[domain.RunID]*inboxWaiter),
 		hookWaiters:       make(map[domain.RunID]map[*hookWaiter]struct{}),
 		inboxConsumers:    make(map[domain.RunID]int),
 		reportLocks:       make(map[domain.RunID]*sync.Mutex),
+		mailRefusals:      make(map[domain.RunID]bool),
 		enhancedWoken:     make(map[domain.RunID]map[string]struct{}),
 		enhancedOpens:     make(map[domain.RunID]uint64),
 		enhancedRefusals:  make(map[domain.RunID]wakeRefusal),
+		enhancedReads:     make(map[domain.RunID]*turnRead),
 		enhancedOverlaps:  make(map[domain.RunID]string),
 		enhancedWakeLocks: make(map[domain.RunID]*sync.Mutex),
 		enhancedSweeps:    make(map[domain.RunID]struct{}),
@@ -468,7 +493,7 @@ func (s *Service) wakeContext(parent context.Context, run domain.RunID, timeout 
 }
 
 func runClosing(method string) *protocol.Error {
-	return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": session is closing"}
+	return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + protocol.CoordRunClosingSuffix}
 }
 func (s *Service) isRunClosing(run domain.RunID) bool {
 	s.mu.Lock()

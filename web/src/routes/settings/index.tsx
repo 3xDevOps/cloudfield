@@ -11,13 +11,16 @@ import { prefersReducedMotion } from '@/lib/hooks'
 import { useKeybindings } from '@/lib/keybindings'
 import { surfaces } from '@/lib/surfaces'
 import { registerRoute, type RouteProps } from '@/routes/registry'
+import { AgentsSection } from '@/routes/settings/agents'
 import { AssistantSection } from '@/routes/settings/assistant'
 import { ChildRunsSection } from '@/routes/settings/children'
 import { ConnectorsSection } from '@/routes/settings/connectors'
 import { GeneralSections } from '@/routes/settings/general'
 import { GitHubSection } from '@/routes/settings/github'
 import { LaunchDefaultsSection } from '@/routes/settings/launch'
+import { LinearSection } from '@/routes/settings/linear'
 import { SettingsNav } from '@/routes/settings/nav'
+import { MachinesSection } from '@/routes/settings/machines'
 import { MemorySection } from '@/routes/settings/memory'
 import { NotificationSections } from '@/routes/settings/notifications'
 import { type CategoryID, categoryOf, visibleCategories, visibleEntries } from '@/routes/settings/registry'
@@ -27,12 +30,13 @@ import { ThisComputerSections } from '@/routes/settings/this-computer'
 import { UsageSection } from '@/routes/settings/usage'
 import { WatchesSection } from '@/routes/settings/watches'
 import { useStore } from '@/store'
-import { useCapability, useIsAdmin } from '@/store/hooks'
+import { useCapability, useIsAdmin, useIsSuperAdmin } from '@/store/hooks'
 
 const bodies: Record<CategoryID, (client: Api) => ReactNode> = {
   general: () => <GeneralSections />,
   launch: (client) => <LaunchDefaultsSection client={client} />,
-  connections: (client) => <><ConnectorsSection client={client} /><GitHubSection client={client} /></>,
+  agents: (client) => <AgentsSection client={client} />,
+  connections: (client) => <><ConnectorsSection client={client} /><LinearSection client={client} /><GitHubSection client={client} /></>,
   notifications: (client) => <NotificationSections client={client} />,
   watches: (client) => <WatchesSection client={client} />,
   memory: (client) => <MemorySection client={client} />,
@@ -41,6 +45,7 @@ const bodies: Record<CategoryID, (client: Api) => ReactNode> = {
   usage: (client) => <UsageSection client={client} />,
   'this-computer': (client) => <ThisComputerSections client={client} />,
   server: (client) => <ServerSection client={client} />,
+  machines: (client) => <MachinesSection client={client} />,
   'remote-access': (client) => <RemoteAccessSection client={client} />,
 }
 
@@ -58,13 +63,14 @@ export function SettingsRoute({ params, client = api }: RouteProps & { client?: 
   const phone = useIsMobile()
   const cap = useCapability()
   const admin = useIsAdmin()
+  const superAdmin = useIsSuperAdmin()
   const assistant = useAssistantAvailable()
   const member = useStore((s) => s.info?.member !== undefined)
   const workspace = useStore((s) => s.activeWorkspace !== '')
   const navigate = useStore((s) => s.navigate)
   const hydrated = useStore((s) => s.hydrated)
   const onboarding = surfaces(cap).some((surface) => surface.name === 'onboarding')
-  const shown = useMemo(() => visibleEntries({ cap, admin, assistant, onboarding, member, workspace }), [cap, admin, assistant, onboarding, member, workspace])
+  const shown = useMemo(() => visibleEntries({ cap, admin, superAdmin, assistant, onboarding, member, workspace }), [cap, admin, superAdmin, assistant, onboarding, member, workspace])
   const visible = visibleCategories(shown)
   const target = params.section
   const linked = target ? categoryOf(target, shown) : undefined

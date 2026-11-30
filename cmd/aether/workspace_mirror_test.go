@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func TestWorkspaceMirrorUsage(t *testing.T) {
@@ -87,7 +87,7 @@ func TestParseWorkspaceMirrorGuards(t *testing.T) {
 		t.Fatalf("adopt without confirmation = %v", err)
 	}
 	adopt, err := parseWorkspaceMirrorAdoptArgs([]string{"--workspace", "app", "--generation", "7", "--commit", commit, "--yes"})
-	if err != nil || adopt.generation != 7 || adopt.commit != commit || !adopt.yes {
+	if err != nil || adopt.generation != 7 || adopt.commit != commit {
 		t.Fatalf("adopt options = %+v, %v", adopt, err)
 	}
 	if _, err = parseWorkspaceMirrorAdoptArgs([]string{"--workspace", "app", "--generation", "7", "--yes"}); err == nil || !strings.Contains(err.Error(), "--commit is required") {
@@ -116,7 +116,7 @@ func TestParseWorkspaceMirrorGuards(t *testing.T) {
 		t.Fatalf("disable without confirmation = %v", disableGuardErr)
 	}
 	disable, err := parseWorkspaceMirrorDisableArgs([]string{"--workspace", "app", "--yes"})
-	if err != nil || disable.workspace != "app" || !disable.yes {
+	if err != nil || disable.workspace != "app" {
 		t.Fatalf("disable options = %+v, %v", disable, err)
 	}
 }
@@ -156,6 +156,30 @@ func TestPrintWorkspaceMirrorStates(t *testing.T) {
 	}
 	if strings.Contains(full.String(), "PRIVATE KEY") || strings.Contains(full.String(), "private-key") {
 		t.Fatalf("mirror output leaked private material: %q", full.String())
+	}
+}
+
+func TestPrintWorkspaceMirrorPendingNamesTheAdoptStep(t *testing.T) {
+	ws := protocol.Workspace{ID: "ws_1", Name: "app"}
+	observed := strings.Repeat("a", 40)
+	result := protocol.WorkspaceMirrorResult{Enabled: true, Branch: "dev", Status: "pending", Generation: 3, ObservedCommit: observed}
+	var out strings.Builder
+	if err := printWorkspaceMirror(&out, ws, result); err != nil {
+		t.Fatal(err)
+	}
+	want := "sessions cannot launch until an admin adopts revision " + observed + "\n" +
+		"check that it is the upstream commit you expect on dev, then run:\n" +
+		"  aether workspace mirror adopt --workspace ws_1 --generation 3 --commit " + observed + " --yes\n"
+	if !strings.HasSuffix(out.String(), want) {
+		t.Fatalf("pending output = %q, want suffix %q", out.String(), want)
+	}
+	result.ObservedCommit = ""
+	out.Reset()
+	if err := printWorkspaceMirror(&out, ws, result); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "adopt") {
+		t.Fatalf("pending output without a candidate = %q, want no adopt step", out.String())
 	}
 }
 

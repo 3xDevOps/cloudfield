@@ -23,6 +23,11 @@ const (
 	BinaryPath = "/opt/aether/aether-server"
 	// CLIPath is the staged coordination CLI path.
 	CLIPath = "/usr/local/bin/aether-internal"
+	// CloudfieldCLIPath is the same CLI under the new product name. A
+	// container made by an older server has only CLIPath, and member homes
+	// are shared across server versions, so the server's own execs and
+	// files written into homes call CLIPath.
+	CloudfieldCLIPath = "/usr/local/bin/cloudfield-internal"
 	// SudoPath mounts the same binary as the sudo shim of Default and
 	// Isolated runs, ahead of the image's /usr/bin/sudo on PATH.
 	SudoPath = "/usr/local/bin/sudo"
@@ -40,11 +45,23 @@ const (
 	// BackgroundEnv is "1" in a Background run's container, whose agent
 	// has no human to ask.
 	BackgroundEnv = "AETHER_BACKGROUND"
-	// WakeEnv is "1" in a Standard run whose loaded native integration
-	// resumes the idle agent when mail arrives.
+	// WakeEnv is "1" in a Standard run whose idle agent is resumed when mail
+	// arrives: by a native integration the launch loads, by Codex's
+	// app-server or by a line typed into its terminal.
 	WakeEnv = "AETHER_IDLE_WAKE"
 	// RoleCardEnv is "1" where the launch carries the agent's role card in
 	// context it keeps through compaction, so hooks and the MCP bridge do
 	// not repeat it.
 	RoleCardEnv = "AETHER_ROLE_CARD"
+	// HarnessEnv names the run's harness in its container.
+	HarnessEnv = "AETHER_HARNESS"
+	// SubsessionEnv is "1" in the container of a run another run started.
+	// Only there does the status reporter send the agent's last message
+	// with a turn end.
+	SubsessionEnv = "AETHER_SUBSESSION"
 )
+
+// SessionEnv are the variables the server sets for its own programs in a
+// session. Their readers take the CLOUDFIELD_ name first, so the server
+// empties that name wherever it builds a session's environment.
+var SessionEnv = [...]string{RunIDEnv, EnhancedEnv, ManagedHooksEnv, BackgroundEnv, WakeEnv, RoleCardEnv, HarnessEnv, SubsessionEnv}

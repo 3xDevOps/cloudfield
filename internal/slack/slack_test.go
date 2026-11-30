@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/push"
-	"github.com/3xDevOps/Aether/internal/sshd"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/push"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 var bg = context.Background()
@@ -102,7 +102,7 @@ func TestNeedShowsButtonsThenEditsAndClears(t *testing.T) {
 	if posts[0].Channel != "D1" || len(l.sections) != 2 || !strings.Contains(l.sections[0], "Fix auth") || l.sections[1] != "Run rm -rf build?" {
 		t.Fatalf("message = %+v %+v, want the title and the request", posts[0], l)
 	}
-	if want := fmt.Sprintf("<https://box.tail.ts.net/?run=%s|Open in Aether>", url.QueryEscape(string(run.ID))); !strings.Contains(l.context, want) {
+	if want := fmt.Sprintf("<https://box.tail.ts.net/?run=%s|Open in Cloudfield>", url.QueryEscape(string(run.ID))); !strings.Contains(l.context, want) {
 		t.Fatalf("context = %q, want it to contain %q", l.context, want)
 	}
 	if len(l.buttons) != 2 || l.buttons[0].label != "Allow" || l.buttons[1].label != "Reject" {
@@ -183,8 +183,22 @@ func TestNeedWithoutButtons(t *testing.T) {
 		t.Fatalf("shown request has %d characters, want at most %d", got, maxRequest+1)
 	}
 	l = layoutOf(t, posts[1])
-	if l.actions != 0 || !strings.Contains(l.context, "Answer it in the Aether dashboard") {
+	if l.actions != 0 || !strings.Contains(l.context, "Answer it in the Cloudfield dashboard") {
 		t.Fatalf("question with a schema = %+v, want no buttons and a pointer to the dashboard", l)
+	}
+}
+
+func TestStandardRequestPointsAtTheTerminal(t *testing.T) {
+	h := newHarness(t)
+	h.link()
+	run := h.newRun("Standard")
+	h.local.setItems(protocol.AttentionItem{Kind: protocol.AttentionKindQuestion, RunID: string(run.ID),
+		Request: &protocol.AttentionRequest{ID: "q1", Kind: protocol.AttentionKindQuestion}})
+
+	h.need(run, push.Need{Member: run.MemberID, Key: "k", Body: "Question: answer in the terminal", Answer: "q1"})
+	l := layoutOf(t, h.slack.waitPosts(1)[0])
+	if !strings.Contains(l.context, "Answer it in the session's terminal") || strings.Contains(l.context, "Reply in this thread") {
+		t.Fatalf("context = %q, want the terminal and no invitation to reply", l.context)
 	}
 }
 
@@ -229,6 +243,15 @@ func TestThreadReplyReachesRun(t *testing.T) {
 	posts = h.slack.posts()
 	if last := posts[len(posts)-1]; !strings.Contains(last.Text, "not linked") || len(h.local.calls(protocol.MethodRunInject)) != 1 {
 		t.Fatalf("unlinked user: reply %q, %d injects; want the not-linked message and no new inject", last.Text, len(h.local.calls(protocol.MethodRunInject)))
+	}
+
+	h.local.mu.Lock()
+	h.local.inject = `{"message":{"id":"m2","state":"not_sent","failure":{"code":"prompt_not_sent","message":"agent prompt was not sent: the agent is waiting for an answer in its terminal; answer it there, then send the message again"}}}`
+	h.local.mu.Unlock()
+	h.svc.handle(bg, eventEnvelope("e3", "Ev11", threadReply("U1", "use eu-west", ts)))
+	posts = h.slack.posts()
+	if last, want := posts[len(posts)-1], "The message is not sent: agent prompt was not sent: the agent is waiting for an answer in its terminal; answer it there, then send the message again."; last.Text != want {
+		t.Fatalf("refused reply = %q, want %q", last.Text, want)
 	}
 }
 
@@ -455,7 +478,7 @@ func TestNoticeIsANewMessageInTheLinkedDM(t *testing.T) {
 	if l.sections[0] != "*&lt;!channel&gt; aether*\nBudget warning: $8.50 of $10.00 spent" {
 		t.Fatalf("section = %q, want the escaped workspace and the line", l.sections[0])
 	}
-	if want := "<https://box.tail.ts.net/?page=workspace&id=" + string(h.ws.ID) + "|Open in Aether>"; l.context != want {
+	if want := "<https://box.tail.ts.net/?page=workspace&id=" + string(h.ws.ID) + "|Open in Cloudfield>"; l.context != want {
 		t.Fatalf("context = %q, want %q", l.context, want)
 	}
 }

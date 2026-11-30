@@ -14,11 +14,11 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/push"
-	"github.com/3xDevOps/Aether/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/push"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
 // serverWaits stands in for the run-wait condition store behind a real
@@ -62,7 +62,7 @@ func TestIntegrationAConditionDecidesWhetherAWaitNeedsYou(t *testing.T) {
 		t.Fatalf("server.New: %v", err)
 	}
 	keyPath, signer := writeClientKey(t)
-	member := &domain.Member{DisplayName: "Ada", PublicKey: string(ssh.MarshalAuthorizedKey(signer.PublicKey())), Color: "#e6194b", Role: domain.RoleAdmin}
+	member := &domain.Member{DisplayName: "Ada", PublicKey: string(ssh.MarshalAuthorizedKey(signer.PublicKey())), Color: "#e6194b", Role: domain.RoleSuperAdmin}
 	ws := &domain.Workspace{Name: "waits", BaseBranch: domain.DefaultBaseBranch}
 	if err = srv.Store().CreateMember(ctx, member); err != nil {
 		t.Fatal(err)

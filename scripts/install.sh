@@ -4,8 +4,8 @@
 # beyond curl and a sha256 tool; OpenSSL 3, when present, checks the
 # release signature.
 #
-#   curl -fsSL https://raw.githubusercontent.com/3xDevOps/Aether/main/scripts/install.sh | sh
-#   curl -fsSL https://raw.githubusercontent.com/3xDevOps/Aether/main/scripts/install.sh | sh -s -- --client
+#   curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --client
 #
 # Flags (or the matching environment variables):
 #   --version <tag>   AETHER_VERSION      release tag; default: the newest
@@ -22,16 +22,18 @@
 # picks what is installed and where: a client gets the CLI alone in
 # ~/.local/bin, which the desktop app can replace on update without sudo. It
 # then finishes that role's setup: `aether-server setup` on a server,
-# `aether gui build` on a client. Pass --role none to skip both.
+# `aether gui build` on a client, which then opens the app when run from a
+# terminal on the desktop. Pass --role none to skip both.
 
 set -eu
 
-REPO="${AETHER_REPO:-3xDevOps/Aether}"
-BASE_URL="${AETHER_BASE_URL:-https://github.com/${REPO}/releases/download}"
-VERSION="${AETHER_VERSION:-}"
-BIN_DIR="${AETHER_BIN_DIR:-}"
-COMPONENTS="${AETHER_COMPONENTS:-}"
-ROLE="${AETHER_ROLE:-}"
+# CLOUDFIELD_X wins over AETHER_X when it is not empty (internal/envname).
+REPO="${CLOUDFIELD_REPO:-${AETHER_REPO:-3xDevOps/cloudfield}}"
+BASE_URL="${CLOUDFIELD_BASE_URL:-${AETHER_BASE_URL:-https://github.com/${REPO}/releases/download}}"
+VERSION="${CLOUDFIELD_VERSION:-${AETHER_VERSION:-}}"
+BIN_DIR="${CLOUDFIELD_BIN_DIR:-${AETHER_BIN_DIR:-}}"
+COMPONENTS="${CLOUDFIELD_COMPONENTS:-${AETHER_COMPONENTS:-}}"
+ROLE="${CLOUDFIELD_ROLE:-${AETHER_ROLE:-}}"
 
 # An explicit component choice - a flag, or AETHER_COMPONENTS - also answers
 # the role question. The platform default must not: macOS gets the client
@@ -52,12 +54,12 @@ SYSTEM_BIN_DIR="${AETHER_SYSTEM_BIN_DIR:-/usr/local/bin}"
 USER_BIN_DIR="${HOME:-}/.local/bin"
 
 die() {
-	echo "aether install: $*" >&2
+	printf 'aether install: %s\n' "$*" >&2
 	exit 1
 }
 
 say() {
-	echo "aether install: $*"
+	printf 'aether install: %s\n' "$*"
 }
 
 while [ $# -gt 0 ]; do
@@ -150,7 +152,7 @@ aarch64 | arm64) arch="arm64" ;;
 esac
 
 if [ -z "$COMPONENTS" ]; then
-	# The server is Linux-only (v1 cut-line); elsewhere install the client.
+	# The server is Linux-only; elsewhere install the client.
 	if [ "$os" = "linux" ]; then COMPONENTS="both"; else COMPONENTS="client"; fi
 fi
 if [ "$COMPONENTS" != "client" ] && [ "$os" != "linux" ]; then
@@ -714,6 +716,30 @@ for name in $order; do
 done
 replacing=no staged=no
 
+# The same relative links internal/selfupdate's Link makes on update.
+for pair in aether:cloudfield aether-server:cloudfield-server; do
+	target="${pair%%:*}" link="${BIN_DIR}/${pair#*:}"
+	if [ ! -e "${BIN_DIR}/${target}" ] || [ -e "$link" ] || [ -L "$link" ]; then
+		continue
+	fi
+	if ! ln_err="$($sudo ln -sn "$target" "$link" 2>&1)"; then
+		say "warning: ${ln_err}; ${target} works as before"
+	fi
+done
+
+# The name of TARGET to print in a command run on this machine: its new
+# name when that is our link in BIN_DIR and the one the shell finds.
+command_name() {
+	link="${BIN_DIR}/$2"
+	if [ -L "$link" ] && [ "$link" -ef "${BIN_DIR}/$1" ] && [ "$(command -v "$2" 2>/dev/null)" = "$link" ]; then
+		echo "$2"
+		return
+	fi
+	echo "$1"
+}
+cli_name="$(command_name aether cloudfield)"
+server_name="$(command_name aether-server cloudfield-server)"
+
 # --- finish that role's setup ------------------------------------------
 
 setup_ran=no
@@ -740,7 +766,7 @@ run_server_setup() {
 	fi
 	if [ "$have_tty" = no ]; then
 		die "installed ${replaced}, but did not set up the server: aether-server setup asks questions and there is no terminal. Set it up with flags instead:
-  ${setup_sudo:+sudo }aether-server install --edge-url https://edge.onaether.dev --edge-access <account|approved-devices>"
+  ${setup_sudo:+sudo }${server_name} install --edge-url https://edge.cloudfield.ai --edge-access <account|approved-devices>"
 	fi
 	echo
 	say "running aether-server setup"
@@ -768,10 +794,86 @@ run_gui_build() {
 	fi
 	echo
 	say "building the desktop app - this downloads Electron and takes a few minutes"
-	run_interactive "${BIN_DIR}/aether" gui build || {
-		gui_failure="\`aether gui build\` exited ${interactive_status}; its error is above"
+	# A copy of its stdout keeps the launcher it prints for open_app. Where
+	# no FIFO can be made the build runs without one and the app is not
+	# opened.
+	build_status=0
+	if fifo_err="$(mkfifo "$tmp/gui-build.fifo" 2>&1)"; then
+		tee "$tmp/gui-build.out" <"$tmp/gui-build.fifo" &
+		tee_pid=$!
+		run_interactive "${BIN_DIR}/aether" gui build >"$tmp/gui-build.fifo" || build_status=$?
+		wait "$tee_pid" || true
+	else
+		run_interactive "${BIN_DIR}/aether" gui build || build_status=$?
+	fi
+	if [ "$build_status" -ne 0 ]; then
+		gui_failure="\`aether gui build\` exited ${build_status}; its error is above"
 		return 1
-	}
+	fi
+}
+
+# Opens the app through the launcher `gui build` printed, only when a person
+# at this machine's screen is running the installer as themselves. CI with a
+# terminal and a virtual display is still CI.
+app_opened=no
+open_failure=""
+open_app() {
+	[ "$have_tty" = yes ] && [ -z "${CI:-}" ] &&
+		[ -z "${SUDO_USER:-}${DOAS_USER:-}${PKEXEC_UID:-}" ] && [ "$(id -u)" -ne 0 ] || return 1
+	case "$os" in
+	linux)
+		[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || return 1
+		line=launcher
+		;;
+	darwin)
+		# Aqua is a GUI login; an SSH login is Background.
+		[ "$(launchctl managername 2>/dev/null)" = Aqua ] || return 1
+		# The bundle is the launcher Finder and Spotlight list.
+		line=installed
+		;;
+	esac
+	if [ ! -f "$tmp/gui-build.out" ]; then
+		open_failure="\`aether gui build\` ran without its output being read: ${fifo_err:-tee did not write $tmp/gui-build.out}"
+		return 1
+	fi
+	launcher="$(sed -n "s/^${line} //p" "$tmp/gui-build.out" | tail -n 1)"
+	case "$os:$launcher" in
+	linux:/*.desktop) ;;
+	darwin:/*.app) set -- open "$launcher" ;;
+	*)
+		open_failure="\`aether gui build\` printed no launcher"
+		return 1
+		;;
+	esac
+	if [ "$os" = linux ]; then
+		if command -v gio >/dev/null 2>&1; then
+			set -- gio launch "$launcher"
+		elif command -v gtk-launch >/dev/null 2>&1; then
+			# gtk-launch takes an ID, not a file; pin the data directory
+			# `gui build` wrote the entry under so no other one answers.
+			id="${launcher##*/}"
+			set -- env XDG_DATA_HOME="${launcher%/applications/*}" gtk-launch "${id%.desktop}"
+		else
+			open_failure="neither gio nor gtk-launch is installed"
+			return 1
+		fi
+	fi
+	launch="$*"
+	# The app is the launcher's child. In a session of its own, with none of
+	# these descriptors on the terminal, it outlives the terminal; an
+	# installer that leads its session, as under `ssh -t`, would otherwise
+	# take it down on exit. setsid runs in place, as its caller is not a
+	# process group leader, so the launcher's exit status is the one seen.
+	if [ "$os" = linux ] && command -v setsid >/dev/null 2>&1; then
+		set -- setsid "$@"
+	fi
+	open_status=0
+	"$@" </dev/null >/dev/null 2>"$tmp/open.err" 3<&- 4>&- || open_status=$?
+	if [ "$open_status" -ne 0 ]; then
+		open_failure="\`${launch}\` exited ${open_status}: $(cat "$tmp/open.err")"
+		return 1
+	fi
+	app_opened=yes
 }
 
 # --- PATH, and an older CLI that would shadow this one -----------------
@@ -818,8 +920,12 @@ check_path() {
 	if [ "$BIN_DIR" != "$SYSTEM_BIN_DIR" ] && [ "$COMPONENTS" != server ] &&
 		[ -e "${SYSTEM_BIN_DIR}/aether" ]; then
 		[ "$warned" = yes ] || echo
+		stale="${SYSTEM_BIN_DIR}/aether"
+		if [ -L "${SYSTEM_BIN_DIR}/cloudfield" ] && [ "${SYSTEM_BIN_DIR}/cloudfield" -ef "${SYSTEM_BIN_DIR}/aether" ]; then
+			stale="${stale} ${SYSTEM_BIN_DIR}/cloudfield"
+		fi
 		say "warning: an older ${SYSTEM_BIN_DIR}/aether would shadow ${BIN_DIR}/aether. Remove it:"
-		echo "  sudo rm -f ${SYSTEM_BIN_DIR}/aether"
+		echo "  sudo rm -f ${stale}"
 	fi
 }
 
@@ -833,6 +939,7 @@ server)
 client)
 	run_gui_build && gui_built=yes || true
 	check_path
+	[ "$gui_built" = no ] || open_app || true
 	;;
 *) check_path ;;
 esac
@@ -864,10 +971,10 @@ next_step() {
 
 link_steps() {
 	printf '  %s\n' "$1"
-	next_step "aether link $2" "on a tailnet: the server's tailnet name"
-	next_step "aether login" "otherwise, sign in to the edge, Aether's relay"
-	next_step "aether link --claim <code>" "with the claim link server setup printed"
-	next_step "aether link '<invite link>'" "or with an invite link from an admin"
+	next_step "$3 link $2" "on a tailnet: the server's tailnet name"
+	next_step "$3 login" "otherwise, sign in to the edge, Cloudfield's relay"
+	next_step "$3 link --claim <code>" "with the claim link server setup printed"
+	next_step "$3 link '<invite link>'" "or with an invite link from an admin"
 }
 
 echo
@@ -889,34 +996,41 @@ server)
 		if [ -n "$setup_sudo" ] || [ -n "${SUDO_USER:-}" ]; then
 			as_root="sudo "
 		fi
+		# systemctl enable refuses the cloudfield-server alias.
 		next_step "${as_root}systemctl daemon-reload && ${as_root}systemctl enable --now aether-server"
 	elif [ -f "$UNIT_PATH" ]; then
-		next_step "sudo aether-server update --version ${VERSION}" "restart the running server onto this binary"
+		next_step "sudo ${server_name} update --version ${VERSION}" "restart the running server onto this binary"
 	else
-		next_step "sudo aether-server setup" "config, systemd unit, and how to start it"
+		next_step "sudo ${server_name} setup" "config, systemd unit, and how to start it"
 	fi
-	link_steps "then, on your computer:" "<this-host>"
+	link_steps "then, on your computer:" "<this-host>" aether
 	;;
 client)
-	if [ "$gui_built" = yes ]; then
-		link_steps "open Aether from your applications to link your server, or in a terminal:" "<server-host>"
+	if [ "$app_opened" = yes ]; then
+		link_steps "Cloudfield is starting: link your server in its window, or in a terminal:" "<server-host>" "$cli_name"
+	elif [ "$gui_built" = yes ]; then
+		link_steps "open Cloudfield from your applications to link your server, or in a terminal:" "<server-host>" "$cli_name"
 	else
-		link_steps "link your server:" "<server-host>"
+		link_steps "link your server:" "<server-host>" "$cli_name"
 	fi
 	if [ "$gui_built" != yes ]; then
-		next_step "aether gui build" "the desktop app, or run \`aether gui\` for a browser tab"
+		next_step "${cli_name} gui build" "the desktop app, or run \`${cli_name} gui\` for a browser tab"
 	fi
 	if [ -n "$gui_failure" ]; then
 		echo
 		say "the aether CLI is installed in ${BIN_DIR}; the desktop app is not: ${gui_failure}"
 	fi
+	if [ -n "$open_failure" ]; then
+		echo
+		say "the desktop app is installed but did not open: ${open_failure}"
+	fi
 	;;
 *)
 	if [ "$COMPONENTS" != "client" ] && [ -f "$UNIT_PATH" ]; then
-		next_step "sudo aether-server update --version ${VERSION}" "restart the running server onto this binary"
+		next_step "sudo ${server_name} update --version ${VERSION}" "restart the running server onto this binary"
 	elif [ "$COMPONENTS" != "client" ]; then
-		next_step "sudo aether-server setup" "on the server box: config, systemd unit, activation line"
+		next_step "sudo ${server_name} setup" "on the server box: config, systemd unit, activation line"
 	fi
-	link_steps "then, on a client:" "<server>"
+	link_steps "then, on a client:" "<server>" aether
 	;;
 esac

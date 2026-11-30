@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/fallback"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/fallback"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func init() {
@@ -73,7 +73,7 @@ func (s *Server) accountShare(ctx context.Context, member domain.MemberID, raw j
 	if grantee == member {
 		return nil, invalidParams("cannot share an account with yourself")
 	}
-	target, err := s.cfg.Store.GetMember(ctx, grantee)
+	target, err := s.visibleMember(ctx, member, grantee)
 	if err != nil {
 		return nil, rpcError(err)
 	}
@@ -141,5 +141,6 @@ func (s *Server) accountRevoke(ctx context.Context, member domain.MemberID, raw 
 			}
 		}
 	}
+	s.cfg.Runs.RevokeAccount(member, grantee)
 	return struct{}{}, nil
 }

@@ -7,13 +7,14 @@ import (
 	"fmt"
 	"net"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/assistant/tools"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // Launch defaults over real control channels: each member reads and
@@ -68,7 +69,7 @@ func TestLaunchDefaultsBelongToTheCallerAndReportWhatTheyCannotUse(t *testing.T)
 		t.Fatalf("unknown = %+v, want the unlisted codex model ID and the opencode model, whose list was never read", got.Unknown)
 	}
 	saved := got
-	if after, err := children.ChildSettings(ctx, e.member.ID); err != nil || after != childSettings {
+	if after, err := children.ChildSettings(ctx, e.member.ID); err != nil || !reflect.DeepEqual(after, childSettings) {
 		t.Fatalf("child settings after launch.defaults.set = %+v, %v; want them untouched, %+v", after, err, childSettings)
 	}
 

@@ -15,11 +15,11 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/disk"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/gitengine"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // Exercise the SSH admission gate with real row and filesystem cleanup. The
@@ -201,7 +201,8 @@ func TestWorkspaceDeleteDuringGitTransportTargetsOnlyItsWorkspace(t *testing.T) 
 			if _, err := io.WriteString(stdin, "0000"); err != nil {
 				t.Fatal(err)
 			}
-			if err := stdin.Close(); err != nil {
+			// git exits on the flush, so the server's channel close can win.
+			if err := stdin.Close(); err != nil && !errors.Is(err, io.EOF) {
 				t.Fatal(err)
 			}
 			if _, err := io.Copy(io.Discard, stdout); err != nil {

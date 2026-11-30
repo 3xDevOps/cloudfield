@@ -7,16 +7,17 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func init() {
-	registerGuarded(protocol.MethodWorkspaceSettings, permissions.WorkspaceAdmin, nil, (*Server).workspaceSettings)
+	registerGuarded(protocol.MethodWorkspaceSettings, permissions.WorkspaceAdmin, workspaceTarget, (*Server).workspaceSettings)
 	registerGuarded(protocol.MethodWorkspaceOrigin, permissions.Push, workspaceTarget, (*Server).workspaceOrigin)
 	registerGuarded(protocol.MethodRunProtect, permissions.Protect, runTarget, (*Server).runProtect)
 }
@@ -41,11 +42,11 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	if cerr := permissions.Check(permissions.WorkspaceAdmin, actor, permissions.Target{}); cerr != nil {
-		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: protocol.MethodWorkspaceSettings + ": " + cerr.Error()}
+	id := domain.WorkspaceID(p.WorkspaceID)
+	if cerr := permissions.Check(permissions.WorkspaceAdmin, actor, permissions.Target{Workspace: id}); cerr != nil {
+		return nil, checkError(protocol.MethodWorkspaceSettings, cerr)
 	}
 
-	id := domain.WorkspaceID(p.WorkspaceID)
 	var workspaceRuns []*domain.Run
 	if s.cfg.Control != nil {
 		var listErr error
@@ -83,6 +84,9 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 				return nil, rpcError(updateErr)
 			}
 		}
+	}
+	if sweepErr := s.endLostAutoAllow(ctx, protocol.MethodWorkspaceSettings); sweepErr != nil {
+		return nil, rpcError(fmt.Errorf("%s: steer_others is changed, but %w", protocol.MethodWorkspaceSettings, sweepErr))
 	}
 	ws, err := s.cfg.Store.GetWorkspace(ctx, id)
 	if err != nil {
@@ -133,7 +137,11 @@ func (s *Server) workspaceOrigin(ctx context.Context, member domain.MemberID, pa
 	}
 	note := "workspace origin cleared"
 	if ws.Origin != "" {
-		note = "workspace origin set to " + ws.Origin
+		// Every reader of the workspace, and every agent that reads its timeline, sees this note.
+		note = "workspace origin set"
+		if shown := domain.OriginForNote(ws.Origin); shown != "" {
+			note += " to " + shown
+		}
 	}
 	_, _ = s.cfg.Bus.Publish(ctx, events.Event{
 		WorkspaceID: ws.ID,
@@ -174,8 +182,10 @@ func (s *Server) runProtect(ctx context.Context, member domain.MemberID, params 
 
 	if p.Protected {
 		if rooms := s.cfg.Services.Rooms; rooms != nil {
+			// Protect can fail after protecting, on a publication.
 			if protectErr := rooms.Protect(ctx, id, member); protectErr != nil {
-				return nil, collaborationRPCError(protectErr)
+				_, endErr := scheduler.AutoAllowNow(ctx, s.cfg.Store, s.cfg.Bus, id)
+				return nil, collaborationRPCError(errors.Join(protectErr, endErr))
 			}
 		} else {
 			update := func() error {
@@ -208,6 +218,11 @@ func (s *Server) runProtect(ctx context.Context, member domain.MemberID, params 
 		} else if updateErr := update(); updateErr != nil {
 			return nil, rpcError(updateErr)
 		}
+	}
+	// Protection takes the right to steer this session alone: every other
+	// session is judged by its own flag.
+	if _, endErr := scheduler.AutoAllowNow(ctx, s.cfg.Store, s.cfg.Bus, id); endErr != nil {
+		return nil, rpcError(fmt.Errorf("%s: session %s's protection is changed, but %w", protocol.MethodRunProtect, id, endErr))
 	}
 	run, err := s.cfg.Store.GetRun(ctx, id)
 	if err != nil {

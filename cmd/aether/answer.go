@@ -10,25 +10,25 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/shellquote"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
 func init() {
 	register(command{
 		name:  "answer",
-		short: "answer a session's question or permission request (aether sessions <session-id> lists them)",
-		usage: "aether answer <session-id> <request-id> <option-id> [--values <json>]\n" +
-			"aether answer <session-id> <question-id> <answer|->",
-		example: "aether answer run-d6ay38tj8j req-7 allow-1\n" +
-			"aether answer run-d6ay38tj8j q-1 \"use the staging database\"",
+		short: "answer a session's question or permission request (cloudfield sessions <session-id> lists them)",
+		usage: "cloudfield answer <session-id> <request-id> <option-id> [--values <json>] [--always]\n" +
+			"cloudfield answer <session-id> <question-id> <answer|->",
+		example: "cloudfield answer run-d6ay38tj8j req-7 allow-1\n" +
+			"cloudfield answer run-d6ay38tj8j q-1 \"use the staging database\"",
 		run: runAnswer,
 	})
 }
 
-const answerUsage = "usage: aether answer <session-id> <request-id> <option-id> [--values '<json object>']\n" +
-	"   or: aether answer <session-id> <question-id> \"<answer>\"|-   (a teammate's question)"
+const answerUsage = "usage: cloudfield answer <session-id> <request-id> <option-id> [--values '<json object>'] [--always]\n" +
+	"   or: cloudfield answer <session-id> <question-id> \"<answer>\"|-   (a teammate's question)"
 
 func runAnswer(args []string) error {
 	if len(args) < 3 || strings.HasPrefix(args[0], "-") || strings.HasPrefix(args[1], "-") {
@@ -36,6 +36,7 @@ func runAnswer(args []string) error {
 	}
 	fs := newFlagSet("answer")
 	values := fs.String("values", "", "form values for an agent's question that has a form, as a JSON object")
+	always := fs.Bool("always", false, "with a permission request's allow once option: also make Cloudfield answer every later permission request of this session and its subsessions, until aether session set <session-id> --permission-prompts ask")
 	if err := fs.Parse(args[3:]); err != nil {
 		return err
 	}
@@ -49,7 +50,7 @@ func runAnswer(args []string) error {
 		}
 	}
 	return withControl(func(c *protocol.Client) error {
-		return answer(c, os.Stdout, os.Stdin, args[0], args[1], args[2], form)
+		return answer(c, os.Stdout, os.Stdin, args[0], args[1], args[2], form, *always)
 	})
 }
 
@@ -105,13 +106,27 @@ func needLines(it protocol.AttentionItem) []string {
 		case it.Request == nil || len(it.Request.Options) == 0:
 			add("answer it in the session's terminal: aether attach %s", run)
 		case len(options) == 0:
-			add("it offers no allow once or reject once option, and aether answer never answers for always; decide it in the Aether dashboard")
+			add("it offers no allow once or reject once option, and aether answer never answers for always; decide it in the Cloudfield dashboard")
 		default:
 			if it.Request.URL != "" {
-				add("open %s, then:", it.Request.URL)
+				add("open %s, then:", printable(it.Request.URL))
 			}
 			for _, o := range options {
-				add("aether answer %s %s %s    # %s", run, quoted, shellquote.Quote(o.ID), printable(o.Label))
+				// A command is offered only for an id it carries unchanged.
+				if printable(o.ID) != o.ID {
+					add("the option %s has an id with control characters; decide it in the Cloudfield dashboard", printable(o.Label))
+					continue
+				}
+				add("aether answer %s %s %s    # %s", run, quoted, shellquote.Quote(printable(o.ID)), printable(o.Label))
+				// Only a server with Always allow says what kind of tool a request is for.
+				if o.Kind == "allow_once" && it.Kind == protocol.AttentionKindPermission && domain.AutoAllowToolKind(it.Request.ToolKind) {
+					// Line breaks and control characters print as spaces above.
+					if printable(text) != text {
+						add("the request has line breaks or control characters shown here as spaces; read it in the Cloudfield dashboard before allowing with --always")
+						continue
+					}
+					add("aether answer %s %s %s --always    # %s, and every later request to use a tool in this session and every subsession under it", run, quoted, shellquote.Quote(printable(o.ID)), printable(o.Label))
+				}
 			}
 			if len(it.Request.Schema) > 0 {
 				add("an option that accepts takes --values '<json object>' for the form %s", printable(string(it.Request.Schema)))
@@ -119,11 +134,16 @@ func needLines(it protocol.AttentionItem) []string {
 		}
 	case protocol.AttentionKindRoomQuestion:
 		if it.Message == nil {
-			add("open the session in the Aether dashboard")
+			add("open the session in the Cloudfield dashboard")
 			break
 		}
 		add("aether answer %s %s \"<answer>\"", run, quoted)
 	case protocol.AttentionKindNeedsInput, protocol.AttentionKindBlocked:
+		if it.Stalled == string(domain.StallMessageBehindTurn) {
+			// A message would wait behind the same turn.
+			add("aether interrupt %s", run)
+			break
+		}
 		add("aether message %s \"<reply>\"", run)
 	case protocol.AttentionKindReady:
 		add("aether publish %s", run)
@@ -133,7 +153,7 @@ func needLines(it protocol.AttentionItem) []string {
 		add("aether message %s \"<reply>\"", run)
 		add("aether close %s --outcome abandoned", run)
 	default:
-		add("open the session in the Aether dashboard")
+		add("open the session in the Cloudfield dashboard")
 	}
 	return lines
 }
@@ -164,10 +184,13 @@ func controlHeld(runID string, err error) error {
 	return fmt.Errorf("%s; ask the member in control to answer, or send your answer to the agent with aether message %s -", perr.Message, runID)
 }
 
-func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply string, values map[string]any) error {
+func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply string, values map[string]any, always bool) error {
 	r, err := getRun(c, runID)
 	if err != nil {
 		return err
+	}
+	if always && strings.HasPrefix(id, domain.SudoRequestPrefix) {
+		return fmt.Errorf("--always is for an agent's permission request; %s is a sudo request, which is asked every time", id)
 	}
 	// attention.list shows a sudo request only to those who may allow it,
 	// while anyone who can steer may deny it; the server says which.
@@ -199,6 +222,9 @@ func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply s
 	}
 	if values != nil && it.Kind != protocol.AttentionKindQuestion {
 		return fmt.Errorf("--values is for an agent's question; %s is a %s", id, it.Kind)
+	}
+	if always && it.Kind != protocol.AttentionKindPermission {
+		return fmt.Errorf("--always is for an agent's permission request; %s is a %s", id, it.Kind)
 	}
 	key := "cli-answer-" + id
 	switch it.Kind {
@@ -233,7 +259,7 @@ func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply s
 			for _, o := range options {
 				ids = append(ids, o.ID)
 			}
-			instead := "decide it in the Aether dashboard"
+			instead := "decide it in the Cloudfield dashboard"
 			if len(ids) > 0 {
 				instead = "pick one of " + strings.Join(ids, ", ") + ", or " + instead
 			}
@@ -244,16 +270,38 @@ func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply s
 			}
 			return fmt.Errorf("session %s's %s %s has no option %s: %s", r.ID, it.Kind, id, reply, instead)
 		}
+		// The answer is an option's id: one that two options share could be taken for the other.
+		if n := len(slices.DeleteFunc(slices.Clone(it.Request.Options), func(o protocol.AttentionOption) bool { return o.ID != picked.ID })); n != 1 {
+			return fmt.Errorf("session %s's %s %s has %d options with the id %s, so no answer can tell them apart; interrupt the turn and have the agent ask again", r.ID, it.Kind, id, n, printable(picked.ID))
+		}
+		params := protocol.RunInputRespondParams{RunID: r.ID, RequestID: id, OptionID: picked.ID, Values: values}
+		if always {
+			if picked.Kind != "allow_once" {
+				return fmt.Errorf("--always goes with the allow once option; %s is %s", printable(picked.ID), printable(picked.Label))
+			}
+			if err = needAutoAllow(c, "--always"); err != nil {
+				return err
+			}
+			if !domain.AutoAllowToolKind(it.Request.ToolKind) {
+				return fmt.Errorf("--always goes with a request to use a tool; %s is not one Cloudfield answers for you, such as a plan or other change of mode, which is asked every time", id)
+			}
+			params.Always = protocol.AlwaysSession
+		}
 		var res protocol.RunInputRespondResult
-		if err = c.Call(protocol.MethodRunInputRespond, protocol.RunInputRespondParams{RunID: r.ID, RequestID: id,
-			OptionID: picked.ID, Values: values}, &res); err != nil {
+		if err = c.Call(protocol.MethodRunInputRespond, params, &res); err != nil {
 			return controlHeld(r.ID, err)
 		}
 		if res.Status == protocol.RunInputRespondAlreadyAnswered {
 			_, err = fmt.Fprintf(w, "session %s %s %s: already answered\n", r.ID, it.Kind, id)
+			if err == nil && always {
+				_, err = fmt.Fprintf(w, "This call did not turn Always allow on: it goes with an answer you gave. aether sessions %s shows whether it is on; aether session set %s --permission-prompts allow turns it on\n", r.ID, r.ID)
+			}
 			return err
 		}
-		_, err = fmt.Fprintf(w, "session %s %s %s: answered %s (%s)\n", r.ID, it.Kind, id, picked.ID, printable(picked.Label))
+		if _, err = fmt.Fprintf(w, "session %s %s %s: answered %s (%s)\n", r.ID, it.Kind, id, picked.ID, printable(picked.Label)); err != nil || !always {
+			return err
+		}
+		_, err = fmt.Fprintf(w, "Cloudfield now allows requests to use a tool for you in this session and every subsession under it, replacing a subsession's own choice; sudo requests, plan approvals and questions still ask. aether session set %s --permission-prompts ask turns it off\n", r.ID)
 		return err
 	}
 	return fmt.Errorf("session %s's %s is not answered with aether answer:\n%s", r.ID, it.Kind, strings.Join(needLines(*it), "\n"))

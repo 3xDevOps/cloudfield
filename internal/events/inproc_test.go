@@ -5,10 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 var _ Bus = (*InProc)(nil)
@@ -546,6 +547,74 @@ func TestConcurrentPublishers(t *testing.T) {
 	}
 }
 
+// gatedLog holds its first n lookups until all n have read the log, so
+// every one of n concurrent publishers misses the event and races to
+// append it.
+type gatedLog struct {
+	*SQLiteLog
+	mu      sync.Mutex
+	pending int
+	open    chan struct{}
+}
+
+func (g *gatedLog) Get(ctx context.Context, id string) (Event, error) {
+	e, err := g.SQLiteLog.Get(ctx, id)
+	g.mu.Lock()
+	gated := g.pending > 0
+	if gated {
+		g.pending--
+		if g.pending == 0 {
+			close(g.open)
+		}
+	}
+	g.mu.Unlock()
+	if gated {
+		<-g.open
+	}
+	return e, err
+}
+
+func TestConcurrentDuplicatePublishesStoreOneEvent(t *testing.T) {
+	const publishers = 8
+	log := &gatedLog{SQLiteLog: newTestLog(t), pending: publishers, open: make(chan struct{})}
+	b := newTestBus(t, log)
+	ctx := context.Background()
+	sub, err := b.Subscribe(ctx, SubscribeOptions{})
+	if err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
+	defer sub.Close() //nolint:errcheck // test cleanup
+	e := statusEvent("w1", "r1", domain.RunRunning)
+	e.ID, e.Time = "coord-report:dup", time.Unix(0, 123).UTC()
+	got := make(chan Event, publishers)
+	errs := make(chan error, publishers)
+	for range publishers {
+		go func() {
+			published, pubErr := b.Publish(ctx, e)
+			errs <- pubErr
+			got <- published
+		}()
+	}
+	for range publishers {
+		if pubErr := <-errs; pubErr != nil {
+			t.Fatalf("publish: %v", pubErr)
+		}
+		if published := <-got; published.ID != e.ID || published.Seq != 1 {
+			t.Fatalf("publish result = %+v, want the one stored event", published)
+		}
+	}
+	collect(t, sub, 1)
+	select {
+	case duplicate := <-sub.Events():
+		t.Fatalf("duplicate publish fanned out: %+v", duplicate)
+	case <-time.After(50 * time.Millisecond):
+	}
+	stored, err := log.Read(ctx, Filter{}, 0, 0, 10)
+	if err != nil || len(stored) != 1 {
+		t.Fatalf("stored events = %d (err %v), want one", len(stored), err)
+	}
+}
+
 func TestEphemeralEventsReachLiveSubscribersOnly(t *testing.T) {
 	log := newTestLog(t)
 	b := newTestBus(t, log)
@@ -587,5 +656,29 @@ func TestEphemeralEventsReachLiveSubscribersOnly(t *testing.T) {
 		if e.Type == TypeTyping {
 			t.Fatalf("typing event was replayed: %+v", e)
 		}
+	}
+}
+
+// A spare session is unknown to everyone: nothing published about a hidden
+// run reaches a subscriber or the log, until it is shown.
+func TestAHiddenRunPublishesNothingUntilShown(t *testing.T) {
+	log := newTestLog(t)
+	b := newTestBus(t, log)
+	sub, err := b.Subscribe(context.Background(), SubscribeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Hide("run-spare")
+	publish(t, b, statusEvent("w1", "run-spare", domain.RunRunning))
+	seen := publish(t, b, statusEvent("w1", "run-other", domain.RunRunning))
+	b.Show("run-spare")
+	shown := publish(t, b, statusEvent("w1", "run-spare", domain.RunQueued))
+	got := collect(t, sub, 2)
+	if got[0].RunID != "run-other" || got[1].RunID != "run-spare" || got[1].Seq != shown.Seq || shown.Seq != seen.Seq+1 {
+		t.Fatalf("subscriber got %+v; want the other run's event, then the shown run's, with no sequence number spent on the hidden one", got)
+	}
+	logged, err := log.Read(context.Background(), Filter{}, 0, 0, 10)
+	if err != nil || len(logged) != 2 {
+		t.Fatalf("log holds %d events, %v; want the two that were published", len(logged), err)
 	}
 }

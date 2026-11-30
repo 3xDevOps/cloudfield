@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/gitengine"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 type evidenceTestStore struct {
@@ -589,7 +589,7 @@ func TestExpiredPacketsRemainVisibleAsMetadata(t *testing.T) {
 	if err != nil || got.ID != packet.ID {
 		t.Fatalf("expired get = %+v, %v, want metadata", got, err)
 	}
-	page, err := svc.List(context.Background(), "workspace-1", "run-1", "", 10)
+	page, err := svc.List(context.Background(), "workspace-1", "run-1", "", 10, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

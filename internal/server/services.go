@@ -4,17 +4,17 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/3xDevOps/Aether/internal/assistant"
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/evidence"
-	"github.com/3xDevOps/Aether/internal/gitengine"
-	"github.com/3xDevOps/Aether/internal/memory"
-	"github.com/3xDevOps/Aether/internal/ptyhost"
-	"github.com/3xDevOps/Aether/internal/runtime"
-	"github.com/3xDevOps/Aether/internal/scheduler"
-	"github.com/3xDevOps/Aether/internal/sshd"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/assistant"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/evidence"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/memory"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // Service is a long-lived background component owned by the server. Start
@@ -32,6 +32,10 @@ type Deps struct {
 	Config  Config
 	DataDir string
 	Store   store.Store
+	// Spares is Store reading spare sessions too, which no member can
+	// see: for a session's lookups of itself, and for the operator's
+	// pages, which account for every sandbox and file.
+	Spares  store.Store
 	Bus     events.Bus
 	Events  events.EventLog
 	Runs    *scheduler.Scheduler

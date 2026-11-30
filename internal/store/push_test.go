@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 func TestPushSubscriptions(t *testing.T) {
@@ -69,7 +69,7 @@ func TestPushSubscriptions(t *testing.T) {
 	if err := db.DeletePushSubscription(ctx, ada.ID, phone.Endpoint); err != nil {
 		t.Fatalf("DeletePushSubscription: %v", err)
 	}
-	if err := db.DeleteMember(ctx, ada.ID); err != nil {
+	if err := db.DeleteMember(ctx, ada.ID, ""); err != nil {
 		t.Fatalf("DeleteMember: %v", err)
 	}
 	if got, err := db.ListPushSubscriptions(ctx, ada.ID); err != nil || len(got) != 0 {

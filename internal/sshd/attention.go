@@ -8,12 +8,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/acphost"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/push"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/push"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func init() {
@@ -23,8 +23,13 @@ func init() {
 // attentionRun is what the dashboard's Needs you rows read about one run
 // (StateContext in web/src/lib/needs-you.ts), gathered on the server.
 type attentionRun struct {
-	run        *domain.Run
-	paused     bool
+	run     *domain.Run
+	paused  bool
+	stalled domain.Stall
+	// opened is when each of inputs opened, and asked the one the item
+	// being built carries.
+	opened     map[domain.RunInputRequest]time.Time
+	asked      *domain.RunInputRequest
 	controller domain.MemberID
 	inputs     []domain.RunInputRequest
 	pending    []acphost.Request
@@ -47,33 +52,39 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 	if perr != nil {
 		return nil, perr
 	}
-	caller, err := s.cfg.Store.GetMember(ctx, member)
+	actor, err := resolveActor(ctx, s.cfg.Store, member)
 	if err != nil {
 		return nil, rpcError(err)
 	}
 	var workspaces []*domain.Workspace
 	if p.WorkspaceID != "" {
+		if !actor.Reaches(domain.WorkspaceID(p.WorkspaceID)) {
+			return nil, rpcError(permissions.ErrNoAccess)
+		}
 		ws, getErr := s.cfg.Store.GetWorkspace(ctx, domain.WorkspaceID(p.WorkspaceID))
 		if getErr != nil {
 			return nil, rpcError(getErr)
 		}
 		workspaces = []*domain.Workspace{ws}
-	} else if workspaces, err = s.cfg.Store.ListWorkspaces(ctx); err != nil {
+	} else if workspaces, err = s.reachableWorkspaces(ctx, actor); err != nil {
 		return nil, rpcError(err)
 	}
-	names, err := s.memberNames(ctx)
+	names, err := s.memberNames(ctx, actor)
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	viewer := attentionViewer{id: member, admin: caller.Role == domain.RoleAdmin, name: names}
 	items := []protocol.AttentionItem{}
 	for _, ws := range workspaces {
-		runs, err := s.cfg.Store.ListRunsByWorkspace(ctx, ws.ID)
+		role, _ := actor.RoleIn(ws.ID)
+		viewer := attentionViewer{id: member, admin: role == domain.RoleAdmin, name: names}
+		// Only an open session, or a success its owner has still to
+		// review, can hold a row.
+		runs, err := s.cfg.Store.ListCurrentRuns(ctx, store.RunFilter{Workspace: ws.ID}, false, nil)
 		if err != nil {
 			return nil, rpcError(err)
 		}
 		for _, run := range runs {
-			if run.ArchivedAt != nil {
+			if run.ArchivedAt != nil || !reachesRun(actor, run) {
 				continue
 			}
 			r, err := s.attentionRun(ctx, run)
@@ -85,8 +96,15 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 			}
 		}
 	}
+	// A finished run asks nothing of anyone, so it follows every row that does.
 	slices.SortStableFunc(items, func(a, b protocol.AttentionItem) int {
-		return cmp.Or(compareSince(a.Since, b.Since), cmp.Compare(a.RunID, b.RunID))
+		finished := func(it protocol.AttentionItem) int {
+			if it.Kind == protocol.AttentionKindReady {
+				return 1
+			}
+			return 0
+		}
+		return cmp.Or(cmp.Compare(finished(a), finished(b)), compareSince(a.Since, b.Since), cmp.Compare(a.RunID, b.RunID))
 	})
 	return protocol.AttentionListResult{Items: items}, nil
 }
@@ -110,7 +128,9 @@ func (s *Server) attentionRun(ctx context.Context, run *domain.Run) (*attentionR
 	r := &attentionRun{run: run}
 	if !run.Status.Terminal() {
 		r.paused = s.cfg.Runs.Paused(run.ID)
+		r.stalled = s.cfg.Runs.Stalled(run.ID, run.Activity)
 		r.inputs = s.cfg.Runs.PendingInputs(run.ID)
+		r.opened = s.cfg.Runs.InputOpened(run.ID)
 		if run.ACP && len(r.inputs) > 0 {
 			r.pending = s.cfg.Runs.ACPPending(run.ID)
 		}
@@ -131,15 +151,22 @@ func (s *Server) attentionRun(ctx context.Context, run *domain.Run) (*attentionR
 }
 
 // memberNames is memberName in web/src/lib/member-name.ts: a merged-away
-// id names the member it became, marked merged; an unknown id names itself.
-func (s *Server) memberNames(ctx context.Context) (func(domain.MemberID) string, error) {
+// id names the member it became, marked merged; an unknown id, and one
+// actor does not see, names itself.
+func (s *Server) memberNames(ctx context.Context, actor permissions.Actor) (func(domain.MemberID) string, error) {
+	sees, err := s.visibleMembers(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
 	members, err := s.cfg.Store.ListMembers(ctx)
 	if err != nil {
 		return nil, err
 	}
 	display := make(map[domain.MemberID]string, len(members))
 	for _, m := range members {
-		display[m.ID] = m.DisplayName
+		if sees(m.ID) {
+			display[m.ID] = m.DisplayName
+		}
 	}
 	mergedInto := map[domain.MemberID]domain.MemberID{}
 	if ms, ok := s.cfg.Store.(store.MergeStore); ok {
@@ -190,7 +217,9 @@ func (r *attentionRun) live() bool {
 	return r.run.Status.Live()
 }
 
-// firstInput is the agent's own oldest request of one of kinds.
+// firstInput is the agent's own first request of one of kinds, in the order
+// push.needOf announces them: the Slack sink finds the request it announced
+// in this list by id.
 func (r *attentionRun) firstInput(kinds ...string) *domain.RunInputRequest {
 	for i := range r.inputs {
 		if r.inputs[i].SessionID != domain.SudoSessionID && slices.Contains(kinds, r.inputs[i].Kind) {
@@ -222,7 +251,7 @@ func (r *attentionRun) openRoomQuestions() []*store.RoomMessage {
 func (r *attentionRun) queuedMessages() []*store.RoomMessage {
 	var queued []*store.RoomMessage
 	for _, m := range r.open {
-		if m.Kind == store.RoomMessageSteerRequest && m.ActorID != r.controller {
+		if m.Kind == store.RoomMessageSteerRequest && (m.ActorID != r.controller || m.Via == domain.ViaAgentMail) {
 			queued = append(queued, m)
 		}
 	}
@@ -243,6 +272,7 @@ func since(t *time.Time) string {
 }
 
 func (r *attentionRun) request(input *domain.RunInputRequest) *protocol.AttentionRequest {
+	r.asked = input
 	out := &protocol.AttentionRequest{ID: input.ID, Kind: input.Kind}
 	if input.SessionID == domain.SudoSessionID {
 		out.Title = input.Title
@@ -256,7 +286,7 @@ func (r *attentionRun) request(input *domain.RunInputRequest) *protocol.Attentio
 		if pending.ID != input.ID {
 			continue
 		}
-		out.Title, out.Schema, out.URL = pending.Title, pending.Schema, pending.URL
+		out.Title, out.Schema, out.URL, out.ToolKind = pending.Title, pending.Schema, pending.URL, pending.ToolKind
 		for _, o := range pending.Options {
 			out.Options = append(out.Options, protocol.AttentionOption{ID: o.ID, Label: o.Name, Kind: o.Kind})
 		}
@@ -312,7 +342,10 @@ var attentionRows = []attentionRow{
 				sender = viewer.name(m.ActorID)
 			}
 			item.Reason, item.Since = sender+" sent a message, approve to deliver", since(&m.CreatedAt)
-			item.Message = &protocol.AttentionMessage{ID: m.ID, Body: m.Body, From: string(m.ActorID)}
+			if m.Via == domain.ViaAgentMail {
+				item.Reason = domain.AgentMailReason
+			}
+			item.Message = &protocol.AttentionMessage{ID: m.ID, Body: m.Body, From: string(m.ActorID), Via: m.Via}
 		},
 	},
 	{
@@ -367,6 +400,15 @@ var attentionRows = []attentionRow{
 			switch {
 			case turnCutShort(reason):
 				item.Reason = plainReason(reason) + " · reply to continue"
+			case (r.stalled == domain.StallMessageBehindTurn || r.stalled == domain.StallReadyNotQueued) && strings.HasPrefix(reason, waitBrokenPrefix):
+				// The reason says what to do, and it is not a reply: one
+				// would wait behind the same turn, and merging is not the
+				// agent's.
+				item.Stalled = string(r.stalled)
+				item.Reason = "Stalled: " + strings.TrimPrefix(reason, waitBrokenPrefix)
+			case r.stalled != "" && strings.HasPrefix(reason, waitBrokenPrefix):
+				item.Stalled = string(r.stalled)
+				item.Reason = "Stalled: " + strings.TrimPrefix(reason, waitBrokenPrefix) + " · reply to continue"
 			case strings.HasPrefix(reason, waitBrokenPrefix):
 				item.Reason = "Wait broken: " + strings.TrimPrefix(reason, waitBrokenPrefix) + " · reply to continue"
 			case strings.HasPrefix(reason, needsInputPrefix), strings.HasPrefix(reason, usageLimitPrefix):
@@ -381,12 +423,12 @@ var attentionRows = []attentionRow{
 		background: true,
 		completed:  true,
 		holds: func(r *attentionRun) bool {
-			return r.run.Review == domain.ReviewReady &&
+			return !r.run.OutcomeHeld() && r.run.Review == domain.ReviewReady &&
 				(r.run.Status == domain.RunCompleted || r.live() && r.run.Activity == domain.ActivityFinished)
 		},
 		resolvers: owner,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
-			item.Reason = "Your agent reports this task is finished"
+			item.Reason = "Finished: review the result"
 			if at := since(r.run.ReviewChangedAt); at != "" {
 				item.Since = at
 			}
@@ -395,8 +437,10 @@ var attentionRows = []attentionRow{
 	{
 		kind:       protocol.AttentionKindFailed,
 		background: true,
-		holds:      func(r *attentionRun) bool { return r.run.Activity == domain.ActivityFailed && r.run.OutcomeUnseen },
-		resolvers:  owner,
+		holds: func(r *attentionRun) bool {
+			return !r.run.OutcomeHeld() && r.run.Activity == domain.ActivityFailed && r.run.OutcomeUnseen
+		},
+		resolvers: owner,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
 			item.Reason = "Agent reported failure; review the result. Session remains open for follow-up."
 			if r.run.Reason != "" && r.run.Reason != "agent reported failure" {
@@ -421,7 +465,17 @@ func (row attentionRow) item(r *attentionRun, viewer attentionViewer) protocol.A
 		Kind: row.kind, RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID),
 		Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusChangedAt),
 	}
+	r.asked = nil
 	row.fill(r, viewer, &item)
+	// A request's age is its own: one that opens during a running turn
+	// moves no status.
+	// One whose time is not known says so, not the turn's start.
+	if item.Request != nil && r.asked != nil {
+		item.Since = ""
+		if at, ok := r.opened[*r.asked]; ok {
+			item.Since = since(&at)
+		}
+	}
 	return item
 }
 

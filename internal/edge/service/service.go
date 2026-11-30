@@ -12,20 +12,21 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
-	"net"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"golang.org/x/oauth2"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	edgestore "github.com/3xDevOps/Aether/internal/edge/store"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
 )
 
 // Config configures a Service. Client ids and secrets come from the
@@ -41,6 +42,17 @@ type Config struct {
 	RelayOrigin  string
 	// GitHub is the OAuth app people sign in with. It is required.
 	GitHub *OAuthApp
+	// MorePairs are further origin pairs the edge serves beside
+	// SigninOrigin and RelayOrigin, each with its own OAuth app. A
+	// request is served by the pair its host name belongs to, and no
+	// pair is preferred.
+	MorePairs []Pair
+	// Retiring marks pairs retiring, each by its relay origin.
+	Retiring []Retiring
+	// Retired are pairs taken out of service. New deletes the device
+	// tokens, sessions and device authorizations issued at their sign-in
+	// origins, and those with no recorded origin.
+	Retired []Retired
 	// Clock is time.Now when nil.
 	Clock func() time.Time
 	// OpenAIChallenge is the token the relay origin serves at
@@ -53,6 +65,11 @@ type Config struct {
 	// Reviewer, when set, is the reviewer account an app directory's
 	// reviewer signs in with at PathReviewerSignin. Nil serves 404 there.
 	Reviewer *ReviewerAccount
+	// RecordOrigins has the edge record which origin pair each server,
+	// device token, session and connector request is on, for aether-edge
+	// retiring. aether-edge serve sets it with --retiring-pairs; the edge
+	// records whenever Retired is set, whatever RecordOrigins says.
+	RecordOrigins bool
 }
 
 // OAuthApp is a GitHub OAuth app. AuthURL, TokenURL and APIURL, the base
@@ -64,6 +81,125 @@ type OAuthApp struct {
 	AuthURL      string
 	TokenURL     string
 	APIURL       string
+}
+
+// Pair is a sign-in origin and a relay origin the edge serves together,
+// with the OAuth app whose callback is on the sign-in origin.
+type Pair struct {
+	SigninOrigin string
+	RelayOrigin  string
+	GitHub       *OAuthApp
+}
+
+// Retiring marks the served pair whose relay origin is RelayOrigin
+// retiring, in favour of the served pair whose relay origin is
+// Replacement. Date, YYYY-MM-DD or empty, is only shown.
+type Retiring struct {
+	RelayOrigin, Replacement, Date string
+}
+
+// pair is a Pair as the Service serves it.
+type pair struct {
+	signin, relay         string
+	signinHost, relayHost string
+	oauth                 oauth2.Config
+	githubAPI             string
+	// deviceLogins counts device tokens issued on the sign-in origin.
+	deviceLogins atomic.Uint64
+	// retiring is set while the pair is retiring.
+	retiring *retiring
+}
+
+// retiring is a retiring pair's replacement, by both its origins.
+type retiring struct {
+	relay, signin, date string
+}
+
+type pairKey struct{}
+
+// signinOrigin is the sign-in origin of the pair Handler picked for the
+// request ctx belongs to, "" before a recording run started
+// (StartRecording) or when no pair was picked.
+func (s *Service) signinOrigin(ctx context.Context) string {
+	if p, ok := ctx.Value(pairKey{}).(*pair); ok && s.recording.Load() {
+		return p.signin
+	}
+	return ""
+}
+
+// CanonicalOrigin is a valid origin in the form every spelling of it
+// shares: lowercase, an IP address in its standard form, and no port when
+// it is the scheme's default.
+func CanonicalOrigin(origin string) string {
+	u, err := url.Parse(origin)
+	if err != nil {
+		return origin
+	}
+	return u.Scheme + "://" + canonicalHostPort(u)
+}
+
+// canonicalHostPort is u's host as CanonicalOrigin writes it, with its port
+// as a number unless it is the default of u's scheme.
+func canonicalHostPort(u *url.URL) string {
+	host := canonicalHost(u.Hostname())
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	p := u.Port()
+	if n, err := strconv.Atoi(p); err == nil {
+		p = strconv.Itoa(n)
+	}
+	if p != "" && (u.Scheme != "https" || p != "443") && (u.Scheme != "http" || p != "80") {
+		host += ":" + p
+	}
+	return host
+}
+
+// canonicalHost is a host name in lowercase, or an IP address in its
+// standard form.
+func canonicalHost(host string) string {
+	if a, err := netip.ParseAddr(host); err == nil {
+		return a.String()
+	}
+	return strings.ToLower(host)
+}
+
+// sameOrigin reports whether a and b, valid origins, name one origin.
+func sameOrigin(a, b string) bool {
+	return CanonicalOrigin(a) == CanonicalOrigin(b)
+}
+
+// pair is the pair Handler picked for r, or the first for a request
+// handed to a handler directly.
+func (s *Service) pair(r *http.Request) *pair {
+	if p, ok := r.Context().Value(pairKey{}).(*pair); ok {
+		return p
+	}
+	return s.pairs[0]
+}
+
+// newPair checks p; noApp is the error for a pair without an OAuth app.
+func newPair(p Pair, noApp string) (*pair, error) {
+	signin, err := edgeproto.Origin(p.SigninOrigin)
+	if err != nil {
+		return nil, fmt.Errorf("edge: sign-in origin: %w", err)
+	}
+	relay, err := edgeproto.Origin(p.RelayOrigin)
+	if err != nil {
+		return nil, fmt.Errorf("edge: relay origin: %w", err)
+	}
+	signinHost, relayHost := edgeproto.OriginHost(signin), edgeproto.OriginHost(relay)
+	if signinHost == relayHost {
+		return nil, fmt.Errorf("edge: the sign-in origin %s and the relay origin %s must have different host names", signin, relay)
+	}
+	if p.GitHub == nil {
+		return nil, errors.New(noApp)
+	}
+	return &pair{
+		signin: signin, relay: relay, signinHost: signinHost, relayHost: relayHost,
+		oauth:     githubConfig(*p.GitHub, signin),
+		githubAPI: strings.TrimSuffix(withDefault(p.GitHub.APIURL, "https://api.github.com"), "/"),
+	}, nil
 }
 
 // ServerLink is what the Service needs from the relay's live control
@@ -87,6 +223,9 @@ type ServerLink interface {
 	// Version is the protocol version negotiated with the claimed server
 	// serverID, 0 when it holds no control channel.
 	Version(serverID string) int
+	// Origin is the relay origin the claimed server serverID enrolled
+	// at, "" when it holds no control channel.
+	Origin(serverID string) string
 	// ReadMCPBody reads a connector request's body, or answers the
 	// request and returns false.
 	ReadMCPBody(w http.ResponseWriter, r *http.Request) ([]byte, bool)
@@ -98,24 +237,33 @@ type ServerLink interface {
 
 // Service is the edge's sign-in service.
 type Service struct {
-	signinOrigin string
-	relayOrigin  string
-	// signinHost and relayHost are the origins' host names, which pick
-	// the origin a request is for.
-	signinHost string
-	relayHost  string
-	now        func() time.Time
-	store      *edgestore.Store
-	key        ed25519.PrivateKey
-	link       ServerLink
-	oauth      oauth2.Config
-	githubAPI  string
-	pages      *template.Template
-	client     *http.Client
+	// pairs are the origin pairs served, the one Config names first.
+	// byHost holds each by the host names of both its origins, which
+	// pick the pair and the origin a request is for.
+	pairs  []*pair
+	byHost map[string]*pair
+	now    func() time.Time
+	store  *edgestore.Store
+	key    ed25519.PrivateKey
+	link   ServerLink
+	pages  *template.Template
+	client *http.Client
 	// githubErrors counts calls to GitHub that failed.
 	githubErrors    atomic.Uint64
 	openAIChallenge string
 	clientHosts     []string
+	recordOrigins   bool
+	// recording is set once StartRecording began a recording run.
+	recording atomic.Bool
+	// retired holds the hosts of the retired pairs by host name;
+	// retiredHosts lists them in the order Config names them.
+	retired      map[string]*retiredHost
+	retiredHosts []*retiredHost
+	// retiredPairs are the retired pairs, whose sign-ins StartRecording
+	// deletes.
+	retiredPairs []Retired
+	// notices are the unsigned notices of the retiring and retired pairs.
+	notices []edgeproto.Notice
 
 	signinLimit *limiter[netip.Prefix]
 	startLimit  *limiter[netip.Prefix]
@@ -147,17 +295,35 @@ type Service struct {
 // New opens the edge's store and signing key in cfg.DataDir, creating both
 // on first start.
 func New(cfg Config) (*Service, error) {
-	signin, err := edgeproto.Origin(cfg.SigninOrigin)
-	if err != nil {
-		return nil, fmt.Errorf("edge: sign-in origin: %w", err)
+	var pairs []*pair
+	byHost, byCanonicalHost := map[string]*pair{}, map[string]*pair{}
+	for i, cp := range append([]Pair{{cfg.SigninOrigin, cfg.RelayOrigin, cfg.GitHub}}, cfg.MorePairs...) {
+		noApp := "edge: no GitHub OAuth app is configured; set --github-client-id and its client secret"
+		if i > 0 {
+			noApp = "edge: no GitHub OAuth app is configured for " + cp.SigninOrigin
+		}
+		p, err := newPair(cp, noApp)
+		if err != nil {
+			return nil, err
+		}
+		for _, host := range []string{p.signinHost, p.relayHost} {
+			if other := byCanonicalHost[canonicalHost(host)]; other != nil {
+				return nil, fmt.Errorf("edge: the origin pairs %s %s and %s %s share the host name %s", other.signin, other.relay, p.signin, p.relay, canonicalHost(host))
+			}
+			byHost[host], byCanonicalHost[canonicalHost(host)] = p, p
+		}
+		pairs = append(pairs, p)
 	}
-	relayOrigin, err := edgeproto.Origin(cfg.RelayOrigin)
-	if err != nil {
-		return nil, fmt.Errorf("edge: relay origin: %w", err)
+	byRelay := map[string]*pair{}
+	for _, p := range pairs {
+		byRelay[p.relay] = p
 	}
-	signinHost, relayHost := hostname(signin), hostname(relayOrigin)
-	if signinHost == relayHost {
-		return nil, fmt.Errorf("edge: the sign-in origin %s and the relay origin %s must have different host names", signin, relayOrigin)
+	for _, r := range cfg.Retiring {
+		old, repl := byRelay[r.RelayOrigin], byRelay[r.Replacement]
+		if old == nil || repl == nil || old == repl {
+			return nil, fmt.Errorf("edge: retiring %s in favour of %s: both must be relay origins of two pairs this edge serves", r.RelayOrigin, r.Replacement)
+		}
+		old.retiring = &retiring{relay: repl.relay, signin: repl.signin, date: r.Date}
 	}
 	if cfg.DataDir == "" {
 		return nil, errors.New("edge: data directory is required")
@@ -167,14 +333,12 @@ func New(cfg Config) (*Service, error) {
 		now = time.Now
 	}
 	s := &Service{
-		signinOrigin: signin,
-		relayOrigin:  relayOrigin,
-		signinHost:   signinHost,
-		relayHost:    relayHost,
-		now:          now,
-		client:       &http.Client{Timeout: providerTimeout},
-		signinLimit:  newAddrLimiter(20, 6*time.Second, now),
-		startLimit:   newAddrLimiter(10, 30*time.Second, now),
+		pairs:       pairs,
+		byHost:      byHost,
+		now:         now,
+		client:      &http.Client{Timeout: providerTimeout},
+		signinLimit: newAddrLimiter(20, 6*time.Second, now),
+		startLimit:  newAddrLimiter(10, 30*time.Second, now),
 		// Four polls a second: twenty sign-ins at once behind one address.
 		pollLimit:         newAddrLimiter(30, 250*time.Millisecond, now),
 		codeLimit:         newAddrLimiter(10, 6*time.Second, now),
@@ -187,20 +351,21 @@ func New(cfg Config) (*Service, error) {
 		openAIChallenge:   cfg.OpenAIChallenge,
 		clientHosts:       cfg.ConnectorClientHosts,
 		reviewer:          cfg.Reviewer,
+		recordOrigins:     cfg.RecordOrigins || len(cfg.Retired) > 0,
 		reviewerChecks:    make(chan struct{}, reviewerMaxChecks),
 	}
 	s.tokenLimit.scale = func(k serverBlock) int { return edgeproto.RateLimitScale(k.block) }
 	if s.clientHosts == nil {
 		s.clientHosts = []string{"chatgpt.com", "claude.ai"}
 	}
-	if cfg.GitHub == nil {
-		return nil, errors.New("edge: no GitHub OAuth app is configured; set --github-client-id and its client secret")
-	}
-	s.oauth = githubConfig(*cfg.GitHub, signin)
-	s.githubAPI = strings.TrimSuffix(withDefault(cfg.GitHub.APIURL, "https://api.github.com"), "/")
+	var err error
 	if s.pages, err = parsePages(); err != nil {
 		return nil, err
 	}
+	if s.retiredPairs, err = s.newRetired(cfg.Retired); err != nil {
+		return nil, err
+	}
+	s.notices = noticesOf(pairs, s.retiredPairs)
 	if err = os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return nil, fmt.Errorf("edge: create data directory: %w", err)
 	}
@@ -218,8 +383,49 @@ func New(cfg Config) (*Service, error) {
 // a request.
 func (s *Service) SetLink(l ServerLink) { s.link = l }
 
-// Close closes the store.
-func (s *Service) Close() error { return s.store.Close() }
+// StartRecording, when the edge records origins, deletes the sign-ins of
+// the retired pairs and records the pairs it serves and the start of its
+// recording run, in one transaction. Call it once the edge's listeners are
+// bound, so a start that fails before it changes nothing. An edge with a
+// retired pair always records origins.
+func (s *Service) StartRecording(ctx context.Context) error {
+	if !s.recordOrigins {
+		return nil
+	}
+	run := edgestore.Run{Pairs: map[string]string{}, Retire: len(s.retiredPairs) > 0}
+	for _, p := range s.pairs {
+		run.Pairs[p.relay] = p.signin
+	}
+	if run.Retire {
+		pairings, err := s.store.Pairings(ctx)
+		if err != nil {
+			return err
+		}
+		if run.RetiredSignIns, err = s.retiredSignIns(ctx, s.retiredPairs, pairings); err != nil {
+			return err
+		}
+	}
+	n, err := s.store.RecordPairs(ctx, run, s.now())
+	if err != nil {
+		return err
+	}
+	if run.Retire {
+		slog.Info("edge: deleted the sign-ins of retired pairs and those with no recorded origin",
+			"devices", n.Devices, "sessions", n.Sessions, "authorizations", n.Authorizations)
+	}
+	s.recording.Store(true)
+	return nil
+}
+
+// Close records the end of a recording run StartRecording began and
+// closes the store.
+func (s *Service) Close() error {
+	var err error
+	if s.recording.Load() {
+		err = s.store.StopRecording(context.Background(), s.now())
+	}
+	return errors.Join(err, s.store.Close())
+}
 
 // Ping checks that the edge database answers a read.
 func (s *Service) Ping(ctx context.Context) error { return s.store.Ping(ctx) }
@@ -227,20 +433,38 @@ func (s *Service) Ping(ctx context.Context) error { return s.store.Ping(ctx) }
 // GitHubErrors counts calls to GitHub that failed since the edge started.
 func (s *Service) GitHubErrors() uint64 { return s.githubErrors.Load() }
 
-// hostname is origin's host name, lowercase, without a port.
-func hostname(origin string) string {
-	u, _ := url.Parse(origin) // origin is canonical
-	return u.Hostname()
+// DeviceLogins counts, by sign-in origin, device tokens issued since the
+// edge started.
+func (s *Service) DeviceLogins() map[string]uint64 {
+	out := make(map[string]uint64, len(s.pairs))
+	for _, p := range s.pairs {
+		out[p.signin] = p.deviceLogins.Load()
+	}
+	return out
 }
 
-// requestHost is the host name a request names, lowercase, without a
-// port.
-func requestHost(r *http.Request) string {
-	host := r.Host
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
+// noticesOf are the unsigned notices of the retiring pairs among pairs
+// and of the retired pairs.
+func noticesOf(pairs []*pair, retired []Retired) []edgeproto.Notice {
+	var out []edgeproto.Notice
+	for _, p := range pairs {
+		if p.retiring != nil {
+			out = append(out, edgeproto.Notice{State: edgeproto.NoticeRetiring, Origin: p.relay, Replacement: p.retiring.relay, Date: p.retiring.date})
+		}
 	}
-	return strings.ToLower(strings.TrimSuffix(strings.Trim(host, "[]"), "."))
+	for _, r := range retired {
+		out = append(out, edgeproto.Notice{State: edgeproto.NoticeRetired, Origin: r.RelayOrigin, Replacement: r.Replacement})
+	}
+	return out
+}
+
+// moreRelayOrigins are the relay origins of Config.MorePairs.
+func (s *Service) moreRelayOrigins() []string {
+	var out []string
+	for _, p := range s.pairs[1:] {
+		out = append(out, p.relay)
+	}
+	return out
 }
 
 // Handler serves both origins, picked by the request's host name: on the
@@ -249,13 +473,15 @@ func requestHost(r *http.Request) string {
 // the other is refused with 421 Misdirected Request naming the right
 // origin, so no signed-in page, cookie or API answer is served on the
 // relay host.
-// GET /healthz answers on any host. Call SetLink first.
+// GET /healthz answers on any host, and OPTIONS * on any host that is not
+// retired, for a server with DisableGeneralOptionsHandler set, which an
+// edge with a retired pair needs. Call SetLink first.
 func (s *Service) Handler() http.Handler {
 	pages := http.NewServeMux()
 	pages.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/servers", http.StatusSeeOther)
 	})
-	pages.HandleFunc("GET /edge.css", serveCSS)
+	registerAssets(pages)
 	pages.HandleFunc("GET /signin", s.signinPage)
 	pages.HandleFunc("GET "+signinPath, s.signinStart)
 	pages.HandleFunc("GET "+signinPath+"/callback", s.signinCallback)
@@ -289,7 +515,7 @@ func (s *Service) Handler() http.Handler {
 	join := http.NewServeMux()
 	join.HandleFunc("GET /join/{server_id}/{invitation_id}", s.joinPage)
 	join.HandleFunc("GET /join.js", serveJoinScript)
-	join.HandleFunc("GET /edge.css", serveCSS)
+	registerAssets(join)
 	joinPages := s.pageHeaders(pageCSP+"; script-src 'self'", join)
 
 	relay := http.NewServeMux()
@@ -307,29 +533,54 @@ func (s *Service) Handler() http.Handler {
 			_, _ = w.Write([]byte("ok\n"))
 			return
 		}
-		switch host := requestHost(r); host {
-		case s.signinHost:
+		host := edgeproto.RequestHost(r)
+		if h := s.retired[host]; h != nil {
+			s.serveRetired(w, r, h)
+			return
+		}
+		if r.Method == http.MethodOptions && r.RequestURI == "*" {
+			w.Header().Set("Content-Length", "0")
+			return
+		}
+		p := s.byHost[host]
+		if p == nil {
+			http.Error(w, fmt.Sprintf("this edge serves %s, not the host %q", s.originList(), host), http.StatusMisdirectedRequest)
+			return
+		}
+		r = r.WithContext(context.WithValue(r.Context(), pairKey{}, p))
+		if p.retiring != nil {
+			w.Header().Set(edgeproto.HeaderRetiring, edgeproto.FormatRetiring(p.retiring.relay, p.retiring.date))
+		}
+		if host == p.signinHost {
 			if routes(relay, r) {
-				misdirected(w, r, s.relayOrigin)
+				misdirected(w, r, p.relay)
 				return
 			}
 			signin.ServeHTTP(w, r)
-		case s.relayHost:
-			switch {
-			case routes(relay, r):
-				relay.ServeHTTP(w, r)
-			case routes(join, r):
-				joinPages.ServeHTTP(w, r)
-			case routes(api, r) || routes(pages, r):
-				misdirected(w, r, s.signinOrigin)
-			default:
-				http.NotFound(w, r)
-			}
+			return
+		}
+		switch {
+		case routes(relay, r):
+			relay.ServeHTTP(w, r)
+		case routes(join, r):
+			joinPages.ServeHTTP(w, r)
+		case routes(api, r) || routes(pages, r):
+			misdirected(w, r, p.signin)
 		default:
-			http.Error(w, fmt.Sprintf("this edge serves %s and %s, not the host %q", s.signinOrigin, s.relayOrigin, host),
-				http.StatusMisdirectedRequest)
+			http.NotFound(w, r)
 		}
 	})
+}
+
+// originList names every origin the edge serves: "a and b", or
+// "a, b, c and d".
+func (s *Service) originList() string {
+	var origins []string
+	for _, p := range s.pairs {
+		origins = append(origins, p.signin, p.relay)
+	}
+	last := len(origins) - 1
+	return strings.Join(origins[:last], ", ") + " and " + origins[last]
 }
 
 // misdirected refuses a request made on the wrong one of the edge's

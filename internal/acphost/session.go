@@ -4,20 +4,18 @@ package acphost
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
-	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // ErrClosed is returned once the agent connection has ended.
@@ -53,6 +51,11 @@ type Config struct {
 	// AutoAllow answers every permission request with allow_once, or else
 	// the first allow_* option.
 	AutoAllow bool
+	// AutoAnswer is asked about each permission request that offers
+	// allow_once: with ok, the request is answered allow_once without a
+	// person and recorded with the answer it returns. It must not say ok
+	// once cancelled is closed: the turn was cancelled.
+	AutoAnswer func(r Request, cancelled <-chan struct{}) (AutoAnswer, bool)
 	// SystemPrompt is sent as _meta.systemPrompt.append when the session is
 	// created or restored, for an agent that reads it.
 	SystemPrompt string
@@ -75,6 +78,10 @@ type Config struct {
 	// OnSpend reports the agent's running cost at each turn's end, and at
 	// once for a report with no turn open or a new session.
 	OnSpend func(Spend)
+	// OnCleared reports a prompt that asks the agent to start a new
+	// conversation under the same session ID, once it is sent, and after
+	// one was steered into a running turn, at every later turn's end.
+	OnCleared func()
 	// Cost is the running cost of session SessionID that the run was last
 	// charged up to. A restored total below it counts from zero.
 	Cost float64
@@ -83,6 +90,9 @@ type Config struct {
 	// Code titles a session at its first prompt, but its adapter sends
 	// session_info_update only when the turn ends.
 	TitleLookup time.Duration
+	// Adopt takes over the session an earlier server process opened through
+	// the agent's keeper instead of initializing the agent and opening one.
+	Adopt *Adoption
 }
 
 // TurnState is the session's execution state: working with reason "prompt"
@@ -106,6 +116,8 @@ type TurnState struct {
 	// its prompt reached the agent: the state's callback can run after the
 	// agent already acted on the prompt.
 	TurnStartedAt time.Time
+	// Turn is the number of the last turn started when the state was set.
+	Turn int64
 }
 
 // Receipt says what happened to a prompt.
@@ -159,6 +171,15 @@ type State struct {
 	Compacting bool `json:"compacting,omitempty"`
 	// Closed is true once the agent connection ended or its input broke.
 	Closed bool `json:"-"`
+	// Turn is the number of the last turn started.
+	Turn int64 `json:"-"`
+	// SubagentWorking is true while a subagent's latest output is younger
+	// than the quiet time that ends an autonomous turn, or than the time a
+	// silent open tool call is given while one of a subagent's is open.
+	SubagentWorking bool `json:"-"`
+	// WakeupPending is true while a wakeup the agent set with ScheduleWakeup
+	// or CronCreate has yet to fire.
+	WakeupPending bool `json:"-"`
 }
 
 // promptAcceptGrace is how long a prompt that starts a turn waits for the
@@ -166,41 +187,8 @@ type State struct {
 // streams an update well within it.
 const promptAcceptGrace = 1500 * time.Millisecond
 
-// turnAck resolves when the agent accepts a turn's prompt (its first update
-// or request) or answers it.
-type turnAck struct {
-	done      chan struct{}
-	err       error
-	delivered func(error)
-}
-
-func (s *Session) resolveLocked(a *turnAck, err error) {
-	select {
-	case <-a.done:
-		return
-	default:
-	}
-	if err != nil && s.closingLocked() {
-		err = ErrClosed
-	}
-	a.err = err
-	close(a.done)
-	if a.delivered == nil {
-		return
-	}
-	if err != nil && !errors.Is(err, ErrClosed) {
-		err = fmt.Errorf("acphost: %w: %w", domain.ErrPromptRefused, err)
-	}
-	s.callback(func() { a.delivered(err) })
-}
-
 func (s *Session) closingLocked() bool {
-	return s.closed || s.hostClosed || s.conn.closed() || s.conn.inputBroken()
-}
-
-type queuedPrompt struct {
-	blocks    []acp.ContentBlock
-	delivered func(error)
+	return s.closed || s.hostClosed || s.detached || s.conn.closed() || s.conn.inputBroken()
 }
 
 // Session ties an agent connection to its item log and viewers.
@@ -227,16 +215,27 @@ type Session struct {
 	subs       map[chan Item]struct{}
 	closed     bool
 	hostClosed bool
-	state      State
-	actAt      time.Time
-	actNext    *[2]string
-	actTimer   *time.Timer
+	// detached ends the session without recording its end: the agent keeps
+	// the turn, and the next server process adopts it. silent is set once
+	// a detached connection ended and what it delivered is recorded, and
+	// stops every item and callback after.
+	detached, silent bool
+	state            State
+	actAt            time.Time
+	actNext          *[2]string
+	actTimer         *time.Timer
 	// prompted is the latest prompt's text with whitespace collapsed;
 	// message is that prompt as the member wrote it.
 	prompted string
 	message  UserMessage
 	spend    Spend
 	spendDue bool
+	// openSeq is the log's last item when the session opened.
+	openSeq int64
+	// steeredReset reports a new conversation at every later turn's end of
+	// this opening: the agent may apply a steered reset once the running
+	// turn's tool calls return, or put it into the turn after.
+	steeredReset bool
 
 	// autonomous is a turn the agent runs with no prompt from the host;
 	// resulted says the agent reported its result, origin what started it.
@@ -248,15 +247,22 @@ type Session struct {
 	loggedOwed  bool
 	// taskCalls holds the last snapshot of each tool call whose task runs;
 	// endedTasks the status of tasks that ended before their tool call
-	// arrived, oldest first in endedOrder.
+	// arrived, oldest first in endedOrder. workflows holds the progress of
+	// workflow tasks that run, or ended before their tool call arrived.
 	taskCalls  map[string]ToolCall
+	workflows  map[string]*workflowState
+	wakeups    agentWakeups
 	endedTasks map[string]string
 	endedOrder []string
 	lastUpdate time.Time
 	progressAt time.Time
-	openedAt   time.Time
-	turnAt     time.Time
-	compacting bool
+	subagentAt time.Time
+	// adoptedTurn marks an autonomous turn adopted while open: the tool
+	// calls it waits on are not known, so every update counts as its own.
+	adoptedTurn bool
+	openedAt    time.Time
+	turnAt      time.Time
+	compacting  bool
 	// quietAt is when the armed check of the autonomous turn's quiet fires.
 	quietAt time.Time
 	// owedUntil bounds the wait for the turn reporting back on a task the
@@ -296,18 +302,23 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 		subs:       make(map[chan Item]struct{}),
 		tasks:      make(map[string]*liveTask),
 		taskCalls:  make(map[string]ToolCall),
+		workflows:  make(map[string]*workflowState),
 		endedTasks: make(map[string]string),
+		wakeups:    newAgentWakeups(),
 		spend:      Spend{Total: cfg.Cost},
 		openedAt:   time.Now(),
 	}
 	s.turnEnded = sync.NewCond(&s.mu)
 	s.ctx, s.stop = context.WithCancel(context.Background())
 	s.proj = newProjector(s.projectLocked, s.armFlush, s.activityLocked)
+	// An adapter an earlier server opened may not send assistant frames.
+	s.proj.framed = cfg.ClaudeCode && cfg.Adopt == nil
 	go s.notify.run()
 
 	last, _, openTurn := log.state()
-	s.turn = last.Turn
-	if openTurn {
+	s.turn, s.openSeq = last.Turn, last.Seq
+	adopt := cfg.Adopt
+	if openTurn && adopt == nil {
 		s.mu.Lock()
 		s.emitLocked(Item{Kind: KindNotice, Notice: &Notice{Severity: "error", Title: "Turn interrupted", Description: "The agent connection ended before the turn finished."}})
 		s.emitLocked(Item{Kind: KindTurnEnd, StopReason: "interrupted"})
@@ -321,17 +332,39 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 			s.notify.close(nil)
 			return nil, errors.Join(fmt.Errorf("acphost: scan running tasks: %w", err), log.Close())
 		}
+		wakeups, err := scanAgentWakeups(log)
+		if err != nil {
+			_ = w.Close()
+			s.stop()
+			s.notify.close(nil)
+			return nil, errors.Join(fmt.Errorf("acphost: scan the agent's wakeups: %w", err), log.Close())
+		}
 		s.mu.Lock()
+		s.wakeups = wakeups
 		for _, it := range running {
 			s.taskCalls[it.ToolCall.Task.ID] = *it.ToolCall
-			s.taskEndedLocked(it.ToolCall.Task.ID, "stopped")
+			if adopt == nil {
+				s.taskEndedLocked(it.ToolCall.Task.ID, "stopped")
+			}
 		}
-		s.interruptTasksLocked(LastItem(log, KindBackground))
+		if adopt != nil {
+			s.adoptTasksLocked(LastItem(log, KindBackground))
+		} else {
+			s.interruptTasksLocked(LastItem(log, KindBackground))
+		}
 		s.mu.Unlock()
 	}
 
+	var adopted chan struct{}
+	if adopt != nil {
+		// The keeper replays the agent's output at once; it waits for the
+		// adopted session's id, the agent's info and the pending request ids.
+		adopted = make(chan struct{})
+		r = gatedReader{open: adopted, r: r}
+	}
 	s.conn = newConn(r, w, s, cfg.Logger)
 	s.conn.autoAllow = cfg.AutoAllow
+	s.conn.autoAnswer = cfg.AutoAnswer
 	// With subagent sessions, Claude's adapter withholds the Agent and Task
 	// tool calls whose results background task tracking reads.
 	s.conn.childSessions = !cfg.ClaudeCode
@@ -344,15 +377,22 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 	if cfg.ClaudeCode {
 		// Claude's adapter forwards a subagent's text and thinking only when
 		// asked; they arrive stamped with the subagent's parent link.
-		s.conn.sessionMeta["claudeCode"] = map[string]any{"emitRawSDKMessages": claudeTaskFrames, "options": map[string]any{"forwardSubagentText": true}}
+		s.conn.sessionMeta["claudeCode"] = map[string]any{"emitRawSDKMessages": claudeFrames, "options": map[string]any{"forwardSubagentText": true}}
 	}
-	if err := s.open(ctx); err != nil {
+	open := s.open
+	if adopt != nil {
+		open = func(context.Context) error {
+			defer close(adopted)
+			return s.adopt(openTurn)
+		}
+	}
+	if err := open(ctx); err != nil {
 		_ = w.Close()
 		s.stop()
 		s.notify.close(nil)
 		return nil, errors.Join(err, log.Close())
 	}
-	if cfg.SessionID != "" {
+	if cfg.SessionID != "" && adopt == nil {
 		// The connection that held the restored session's turn and
 		// requests may have ended without reporting their end.
 		s.mu.Lock()
@@ -407,6 +447,20 @@ func (s *Session) open(ctx context.Context) error {
 			Description: fmt.Sprintf("Conversation %s could not be restored: %v", s.cfg.SessionID, restoreErr),
 		}})
 	}
+	s.sessionOptionsLocked(res)
+	return nil
+}
+
+// sessionOptionsLocked takes the agent's models, modes and options from its
+// session/new, session/resume or session/load result.
+func (s *Session) sessionOptionsLocked(res sessionResult) {
+	s.seedOptionsLocked(res)
+	s.publishOptionsLocked()
+}
+
+// seedOptionsLocked takes the option catalog from a session result without
+// recording it.
+func (s *Session) seedOptionsLocked(res sessionResult) {
 	s.options.model = legacyOptions(res.Models, "availableModels", "modelId", "currentModelId")
 	s.options.mode = legacyOptions(res.Modes, "availableModes", "id", "currentModeId")
 	// Resume/load may have already delivered config updates. If the response
@@ -419,8 +473,7 @@ func (s *Session) open(ctx context.Context) error {
 	if s.options.mode.current == "" {
 		s.options.mode.current = s.state.Mode
 	}
-	s.replaceOptionsLocked(options)
-	return nil
+	s.options.replace(options)
 }
 
 // SessionID is the agent session id to store for a later restore.
@@ -429,6 +482,12 @@ func (s *Session) SessionID() string { return s.conn.SessionID() }
 func (s *Session) Info() AgentInfo { return s.conn.Info() }
 
 func (s *Session) Log() *Log { return s.log }
+
+// TurnStop is the stop reason the prompt turn numbered turn of this opening
+// of the session ended with; see turnStop.
+func (s *Session) TurnStop(turn int64) (reason string, ok bool) {
+	return turnStop(s.log, s.openSeq, turn)
+}
 
 // Done is closed once the agent connection ended, everything the agent sent
 // and the interruption (if any) are recorded, and every callback has run.
@@ -441,372 +500,6 @@ func (s *Session) Close() error {
 	s.hostClosed = true
 	s.mu.Unlock()
 	return s.conn.Close()
-}
-
-// Prompt sends input to the agent. With no turn running it starts one and
-// returns once the agent accepted it; a refusal is an error. While a turn
-// runs, steer asks the agent to add the input to that turn if it advertises
-// steering; otherwise the input waits for the turn to end. delivered, if set,
-// is called once for a prompt that started, awaited or joined a turn, in the
-// order the agent took its prompts: with nil when the agent accepted it, or
-// with why it never did. queued says the prompt waited for a turn to end.
-func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer bool, delivered func(queued bool, err error)) (Receipt, error) {
-	if len(blocks) == 0 {
-		return Receipt{}, errors.New("acphost: empty prompt")
-	}
-	if err := s.validatePromptImages(blocks); err != nil {
-		return Receipt{}, err
-	}
-	s.mu.Lock()
-	if s.closingLocked() {
-		s.mu.Unlock()
-		return Receipt{}, ErrClosed
-	}
-	if !s.turnActive && !s.autonomous {
-		ack := s.startTurnLocked(blocks, report(delivered, false))
-		s.mu.Unlock()
-		return awaitAccept(ctx, ack)
-	}
-	if !steer || !s.conn.Info().Steering {
-		s.queue = append(s.queue, queuedPrompt{blocks, report(delivered, true)})
-		s.mu.Unlock()
-		return Receipt{Outcome: OutcomeQueued}, nil
-	}
-	starting := s.starting
-	s.mu.Unlock()
-
-	outcome, err := s.conn.steer(ctx, blocks)
-	if err != nil {
-		return Receipt{}, err
-	}
-	var cancelErr error
-	if outcome == "startedNewTurn" {
-		// The agent ignored idleBehavior promptRequired and ran the input as
-		// a turn of its own. ACP reports a turn's end only in the
-		// session/prompt response, so the host cannot see that turn end,
-		// and its next session/prompt would reach a busy agent. Stop it.
-		cancelErr = s.conn.cancel(ctx)
-	}
-	s.mu.Lock()
-	switch outcome {
-	case OutcomeInjected:
-		// The agent adds input only to a turn whose prompt it accepted. A
-		// later turn may have started while the steer was answered.
-		if starting != nil && s.starting == starting {
-			s.acceptedLocked()
-		}
-		s.userMessageLocked(blocks)
-		if delivered != nil {
-			s.callback(func() { delivered(false, nil) })
-		}
-		s.mu.Unlock()
-		return Receipt{Outcome: OutcomeInjected}, nil
-	case "startedNewTurn":
-		// The agent has the input; re-sending it would deliver it twice.
-		s.userMessageLocked(blocks)
-		s.emitLocked(Item{Kind: KindNotice, Notice: &Notice{
-			Severity:    "warning",
-			Title:       "Steered message stopped",
-			Description: "The agent started a turn of its own for this message instead of adding it to the running turn, so Aether cancelled that turn. The agent has the message; send a new prompt to continue.",
-		}})
-		s.mu.Unlock()
-		return Receipt{}, errors.Join(fmt.Errorf("acphost: %s: the agent answered startedNewTurn despite idleBehavior promptRequired; its turn was cancelled", methodSteering), cancelErr)
-	case "promptRequired":
-		// The turn ended before the steer reached the agent.
-	default:
-		s.mu.Unlock()
-		return Receipt{}, fmt.Errorf("acphost: %s: unknown outcome %q", methodSteering, outcome)
-	}
-	if s.closingLocked() {
-		s.mu.Unlock()
-		return Receipt{}, ErrClosed
-	}
-	if !s.turnActive && !s.autonomous {
-		ack := s.startTurnLocked(blocks, report(delivered, false))
-		s.mu.Unlock()
-		return awaitAccept(ctx, ack)
-	}
-	s.queue = append(s.queue, queuedPrompt{blocks, report(delivered, true)})
-	s.mu.Unlock()
-	return Receipt{Outcome: OutcomeQueued}, nil
-}
-
-func report(delivered func(queued bool, err error), queued bool) func(error) {
-	if delivered == nil {
-		return nil
-	}
-	return func(err error) { delivered(queued, err) }
-}
-
-// awaitAccept reports a turn's prompt sent once the agent accepted it, or
-// once promptAcceptGrace passed without a refusal.
-func awaitAccept(ctx context.Context, ack *turnAck) (Receipt, error) {
-	grace := time.NewTimer(promptAcceptGrace)
-	defer grace.Stop()
-	select {
-	case <-ack.done:
-		if errors.Is(ack.err, ErrClosed) {
-			return Receipt{}, ack.err
-		}
-		if ack.err != nil {
-			return Receipt{}, fmt.Errorf("acphost: %w: %w", domain.ErrPromptRefused, ack.err)
-		}
-	case <-grace.C:
-	case <-ctx.Done():
-		return Receipt{}, ctx.Err()
-	}
-	return Receipt{Outcome: OutcomeSent}, nil
-}
-
-// PromptIdle starts a turn only when no prompt or autonomous turn is running
-// or owed and no prompt is queued, and reports whether it did once the agent
-// accepted the prompt. delivered, if set, is called once for a prompt that
-// started a turn, as for Prompt.
-func (s *Session) PromptIdle(ctx context.Context, blocks []acp.ContentBlock, delivered func(error)) (bool, error) {
-	if err := s.validatePromptImages(blocks); err != nil {
-		return false, err
-	}
-	s.mu.Lock()
-	if s.closingLocked() {
-		s.mu.Unlock()
-		return false, ErrPromptUnsent
-	}
-	if s.turnActive || s.autonomous || s.owingLocked() || len(s.queue) > 0 {
-		s.mu.Unlock()
-		return false, nil
-	}
-	ack := s.startTurnLocked(blocks, delivered)
-	s.mu.Unlock()
-	if _, err := awaitAccept(ctx, ack); err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
-func (s *Session) validatePromptImages(blocks []acp.ContentBlock) error {
-	if !s.conn.Info().PromptImages {
-		for _, block := range blocks {
-			if block.Image != nil {
-				return ErrUnsupportedImage
-			}
-		}
-	}
-	return nil
-}
-
-func (s *Session) startTurnLocked(blocks []acp.ContentBlock, delivered func(error)) *turnAck {
-	// Before the turn is recorded: Cancel does not take mu, and a cancel
-	// sent after the turn shows in the log must wait for its prompt.
-	sent := s.conn.w.sendingPrompt()
-	ack := &turnAck{done: make(chan struct{}), delivered: delivered}
-	s.starting = ack
-	s.turn++
-	s.turnActive, s.holdIdle, s.owedUntil = true, false, time.Time{}
-	s.turnAt = time.Now()
-	s.emitLocked(Item{Kind: KindTurnStart})
-	s.relogTasksLocked()
-	s.userMessageLocked(blocks)
-	s.stateLocked(TurnState{Working: true, Reason: "prompt"})
-	if s.cfg.TitleLookup > 0 && s.proj.title == "" && s.conn.Info().List {
-		time.AfterFunc(s.cfg.TitleLookup, s.lookupTitle)
-	}
-	go s.runTurn(blocks, ack, sent)
-	return ack
-}
-
-// lookupTitle adopts the title session/list reports for this session. An
-// agent lists a session it has not titled under its latest prompt, which is
-// not a title.
-func (s *Session) lookupTitle() {
-	s.mu.Lock()
-	prompted := s.prompted
-	skip := s.closed || s.proj.title != "" || prompted == ""
-	s.mu.Unlock()
-	if skip {
-		return
-	}
-	var cursor string
-	for range titleLookupPages {
-		sessions, next, err := s.conn.listSessions(s.ctx, s.cfg.Cwd, cursor)
-		if err != nil {
-			if s.ctx.Err() == nil {
-				s.logger.Warn("acphost: look up the session title", "err", err)
-			}
-			return
-		}
-		i := slices.IndexFunc(sessions, func(listed SessionSummary) bool { return listed.SessionID == s.conn.SessionID() })
-		if i >= 0 {
-			title := strings.Join(strings.Fields(sessions[i].Title), " ")
-			s.mu.Lock()
-			if s.proj.title == "" && !strings.HasPrefix(prompted, strings.TrimSpace(strings.TrimSuffix(title, "…"))) {
-				s.proj.title = title
-				s.emitLocked(Item{Kind: KindSessionInfo, Title: title})
-			}
-			s.mu.Unlock()
-			return
-		}
-		if next == "" {
-			return
-		}
-		cursor = next
-	}
-}
-
-// acceptedLocked resolves the starting turn's prompt as accepted.
-func (s *Session) acceptedLocked() {
-	if s.starting != nil {
-		s.resolveLocked(s.starting, nil)
-		s.starting = nil
-	}
-}
-
-func (s *Session) userMessageLocked(blocks []acp.ContentBlock) {
-	s.proj.closeText()
-	var text strings.Builder
-	var attachments []Content
-	var forAgent []acp.ContentBlock
-	for _, b := range blocks {
-		if forAgentOnly(b) {
-			forAgent = append(forAgent, b)
-			continue
-		}
-		if b.Text != nil {
-			text.WriteString(b.Text.Text)
-		} else {
-			attachments = append(attachments, contentRef(b))
-		}
-	}
-	s.prompted = strings.Join(strings.Fields(text.String()), " ")
-	s.message = UserMessage{Turn: s.turn, MessageID: rand.Text(), Text: text.String(), Context: forAgent}
-	body, cut := cutTail(text.String(), maxTextSegment)
-	s.emitLocked(Item{Kind: KindMessage, Truncated: cut, Message: &Message{
-		Role: "user", MessageID: s.message.MessageID, Text: body, Attachments: attachments, Complete: true,
-	}})
-}
-
-// UserMessage is the latest prompt's text as the member wrote it, without
-// the blocks meant for the agent alone, which Context holds, and the turn
-// it was sent in.
-type UserMessage struct {
-	Turn      int64
-	MessageID string
-	Text      string
-	Context   []acp.ContentBlock
-}
-
-// CurrentPrompt is the latest prompt while the turn it started or joined
-// still runs; false during an autonomous turn, once the turn ended and on a
-// restored session before its first prompt.
-func (s *Session) CurrentPrompt() (UserMessage, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !s.turnActive || s.closingLocked() || s.message.MessageID == "" || s.message.Turn != s.turn {
-		return UserMessage{}, false
-	}
-	return s.message, true
-}
-
-// forAgentOnly reports a block annotated for the agent's audience alone,
-// which the transcript does not record.
-func forAgentOnly(b acp.ContentBlock) bool {
-	var a *acp.Annotations
-	switch {
-	case b.Text != nil:
-		a = b.Text.Annotations
-	case b.Resource != nil:
-		a = b.Resource.Annotations
-	}
-	return a != nil && len(a.Audience) > 0 && !slices.Contains(a.Audience, acp.RoleUser)
-}
-
-func (s *Session) runTurn(blocks []acp.ContentBlock, ack *turnAck, sent func()) {
-	stop, spent, err := s.conn.prompt(s.ctx, blocks)
-	sent()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.ended++
-	s.turnEnded.Broadcast()
-	if err != nil && s.conn.closed() {
-		// Record what the agent sent before it went away ahead of the
-		// interruption. Its answer barrier, released above, is among it.
-		s.mu.Unlock()
-		s.conn.delivered()
-		s.mu.Lock()
-	}
-	s.resolveLocked(ack, err)
-	if s.starting == ack {
-		s.starting = nil
-	}
-	if s.closed {
-		return
-	}
-	s.proj.endTurn()
-	s.compacting = false
-	reason := stop
-	var failed error
-	switch {
-	case err != nil && (s.conn.closed() || s.conn.inputBroken()):
-		reason = "interrupted"
-		s.emitLocked(Item{Kind: KindNotice, Notice: &Notice{Severity: "error", Title: "Turn interrupted", Description: err.Error()}})
-	case s.hostClosed && (err != nil || stop == "cancelled"):
-		// The agent answered its input closing; a restore must resume the
-		// turn, not take it as cancelled or failed.
-		reason = "interrupted"
-		s.emitLocked(Item{Kind: KindNotice, Notice: &Notice{Severity: "error", Title: "Turn interrupted", Description: "Aether closed the agent connection before the turn finished."}})
-	case err != nil:
-		reason, failed = "error", err
-		s.emitLocked(Item{Kind: KindNotice, Notice: &Notice{Severity: "error", Title: "Prompt failed", Description: err.Error()}})
-	}
-	if reason == "cancelled" {
-		s.endedInTurn = false
-		s.dismissLocked()
-	}
-	s.spend.InputTokens += spent.InputTokens
-	s.spend.OutputTokens += spent.OutputTokens
-	if err == nil && s.cfg.ClaudeCode && len(blocks) > 0 && blocks[0].Text != nil {
-		if words := strings.Fields(blocks[0].Text.Text); len(words) > 0 && slices.Contains(claudeCostResets, words[0]) {
-			s.reportSpendLocked()
-			s.spend, s.spendDue = Spend{FromZero: true}, true
-		}
-	}
-	s.emitLocked(Item{Kind: KindTurnEnd, StopReason: reason})
-	s.turnActive = false
-	if len(s.queue) > 0 && !s.closingLocked() {
-		next := s.queue[0]
-		s.queue = s.queue[1:]
-		s.startTurnLocked(next.blocks, next.delivered)
-		return
-	}
-	s.followUpLocked()
-	s.idleStop = reason
-	switch {
-	case failed != nil:
-		// Tasks still report back; the failure shows until the agent works
-		// again.
-		s.holdIdle, s.idleStop = true, ""
-		s.stateLocked(TurnState{Reason: reason, Failed: failed})
-	case reason == "interrupted":
-		s.stateLocked(TurnState{Reason: reason})
-	default:
-		s.settleLocked()
-	}
-}
-
-// promptAnswered returns once the turn whose session/prompt the agent just
-// answered has ended, so the updates the agent sends after its answer are
-// not taken for that turn.
-func (s *Session) promptAnswered() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.answers++
-	s.awaitTurnEndsLocked(s.answers)
-}
-
-// awaitTurnEndsLocked waits until the ends of the first n turns are recorded.
-func (s *Session) awaitTurnEndsLocked(n int64) {
-	for s.ended < n && !s.closed {
-		s.turnEnded.Wait()
-	}
 }
 
 // Cancel stops the running turn and answers every pending request
@@ -822,6 +515,12 @@ func (s *Session) Cancel(ctx context.Context) error {
 
 // Answer resolves a pending request with one of its option ids. Content is
 // the form answer for an accepted question and nil otherwise.
+// Replayed is closed once an adopted session's unanswered requests can be
+// answered again: the keeper has sent each one again, Adoption.ReplayWait
+// ran out, or they were cancelled. It is closed from the start for a
+// session that was not adopted.
+func (s *Session) Replayed() <-chan struct{} { return s.conn.replayDone() }
+
 func (s *Session) Answer(requestID, optionID string, content map[string]any) error {
 	return s.conn.answer(requestID, optionID, content)
 }
@@ -836,7 +535,7 @@ func (s *Session) Notice(severity, title, description string) error {
 func (s *Session) Record(n Notice) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
+	if s.closed || s.silent {
 		return ErrClosed
 	}
 	it := Item{Kind: KindNotice, Notice: &n, Turn: s.turn}
@@ -849,6 +548,14 @@ func (s *Session) Record(n Notice) error {
 
 func (s *Session) ListSessions(ctx context.Context, cwd, cursor string) ([]SessionSummary, string, error) {
 	return s.conn.listSessions(ctx, cwd, cursor)
+}
+
+// Turn is the number of the last turn started; the next prompt or
+// autonomous turn takes a higher one.
+func (s *Session) Turn() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.turn
 }
 
 func (s *Session) State() State {
@@ -864,6 +571,10 @@ func (s *Session) State() State {
 	st.LastProgress, st.OpenedAt, st.TurnStartedAt = s.progressAt, s.openedAt, s.turnAt
 	st.ToolsOpen, st.Compacting = s.proj.toolsOpen(), s.compacting
 	st.Closed = s.closingLocked()
+	st.Turn = s.turn
+	quiet := time.Since(s.subagentAt)
+	st.SubagentWorking = quiet < autonomousQuiet || quiet < autonomousStale && s.proj.subagentToolOpen()
+	st.WakeupPending = s.wakeups.pending(time.Now())
 	info := s.conn.Info()
 	st.Steering, st.AuthMethods = info.Steering, info.AuthMethods
 	st.PromptImages = info.PromptImages
@@ -914,7 +625,7 @@ func (s *Session) Subscribe(afterSeq int64) (SubscriptionReplay, <-chan Item, fu
 }
 
 func (s *Session) emitLocked(it Item) {
-	if s.closed {
+	if s.closed || s.silent {
 		return
 	}
 	switch it.Kind {
@@ -952,6 +663,7 @@ func (s *Session) emitLocked(it Item) {
 		}
 	case KindToolCall:
 		s.trackTaskCallLocked(&it)
+		s.wakeups.note(it.ToolCall, time.Now())
 	}
 	it.Turn = s.turn
 	s.appendLocked(it)
@@ -976,12 +688,12 @@ func (s *Session) fanoutLocked(it Item) {
 	}
 }
 
-func (s *Session) armFlush() {
-	time.AfterFunc(textFlushInterval, func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		s.proj.flushText()
-	})
+func (s *Session) armFlush() { time.AfterFunc(textFlushInterval, s.flushText) }
+
+func (s *Session) flushText() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.proj.flushText()
 }
 
 func (s *Session) activityLocked(kind, target string) {
@@ -1012,7 +724,11 @@ func (s *Session) flushActivity() {
 }
 
 // callback runs f after every earlier callback, outside the session lock.
-func (s *Session) callback(f func()) { s.notify.push(f) }
+func (s *Session) callback(f func()) {
+	if !s.silent {
+		s.notify.push(f)
+	}
+}
 
 func (s *Session) inputsLocked() {
 	if s.closed || s.cfg.OnInputs == nil {
@@ -1037,7 +753,13 @@ func (s *Session) update(parent string, raw json.RawMessage) {
 	defer s.mu.Unlock()
 	// A background subagent streams while the main agent has not yet taken
 	// the prompt.
-	main := parent == "" && head.Meta.ClaudeCode.ParentToolUseID == ""
+	launch := head.Meta.ClaudeCode.ParentToolUseID
+	// A later update of a subagent's tool call can omit the link. A new
+	// call that reuses the ID is the main agent's.
+	if launch == "" && head.Kind == "tool_call_update" {
+		launch = s.proj.parentOf(head.ToolCallID)
+	}
+	main := parent == "" && launch == ""
 	if main {
 		s.acceptedLocked()
 	}
@@ -1047,13 +769,20 @@ func (s *Session) update(parent string, raw json.RawMessage) {
 	if !s.conn.replaying.Load() {
 		if head.progress() {
 			s.progressAt = time.Now()
+			if !main {
+				s.subagentAt = s.progressAt
+			}
 		}
 		if head.Kind == "compaction_update" {
 			s.compacting = head.Status == "in_progress"
 		}
 	}
 	s.proj.update(parent, raw)
-	s.trackLocked(head)
+	// A background subagent's output is not the main agent working: it does
+	// not keep an autonomous turn open.
+	if main || s.adoptedTurn || s.proj.awaited(launch) {
+		s.trackLocked(head)
+	}
 	s.settleLocked()
 }
 
@@ -1080,6 +809,11 @@ func (s *Session) requestOpened(r Request) {
 func (s *Session) requestClosed(r Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.detached && r.Status == RequestCancelled {
+		// The connection ended under it; the agent still waits for the
+		// answer, which the next server process asks for.
+		return
+	}
 	s.emitLocked(Item{Kind: KindRequest, Request: &r})
 	s.inputsLocked()
 	// The agent resumes only after this returns; its quiet wait starts now.
@@ -1092,6 +826,9 @@ func (s *Session) requestClosed(r Request) {
 func (s *Session) watch() {
 	<-s.conn.Done()
 	s.conn.delivered()
+	s.mu.Lock()
+	s.silent = s.detached
+	s.mu.Unlock()
 	s.stop()
 	s.conn.drain()
 	s.mu.Lock()

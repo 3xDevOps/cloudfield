@@ -11,9 +11,9 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/3xDevOps/Aether/internal/coordhooks"
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/coordhooks"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // claudeWakeExit is the only exit code with which Claude Code's asyncRewake
@@ -119,7 +119,7 @@ func claudeWake(ctx context.Context, cfg Config, input hookEvent) (code int, err
 			notices := readHookNotices(record)
 			notices.Mail = ids
 			writeHookNotices(record, notices)
-			if _, err := io.WriteString(cfg.ErrOut, protocol.CoordInboxContext(len(ids))+protocol.CoordReportReminder); err != nil {
+			if _, err := io.WriteString(cfg.ErrOut, coordhooks.Named(protocol.CoordInboxContext(len(ids))+protocol.CoordReportReminder, cfg.cli)); err != nil {
 				return ExitFailure, fmt.Errorf("hook claude wake: write the inbox instruction: %w", err)
 			}
 			return claudeWakeExit, nil

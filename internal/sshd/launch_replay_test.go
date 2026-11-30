@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func TestRunLaunchReplaysAnIdempotencyKey(t *testing.T) {
@@ -191,5 +192,114 @@ func TestRunLaunchOutlivesItsCaller(t *testing.T) {
 	close(release)
 	if perr := <-done; perr != nil {
 		t.Fatalf("launch whose caller went away = %v, want the session", perr)
+	}
+}
+
+type reservedReceipts struct {
+	store.Store
+	reserved chan struct{}
+}
+
+func (r reservedReceipts) ReserveLaunchReceipt(ctx context.Context, member domain.MemberID, key, fingerprint string) error {
+	defer close(r.reserved)
+	return r.Store.ReserveLaunchReceipt(ctx, member, key, fingerprint)
+}
+
+// A launch whose caller goes away while it still waits to be admitted
+// starts nothing, then or later, and a retry with its key launches.
+func TestRunLaunchWaitingForAdmissionEndsWithItsCaller(t *testing.T) {
+	e := newTestEnv(t, nil)
+	e.runs.admitInto = e.store
+	reserved := make(chan struct{})
+	e.srv.cfg.Store = reservedReceipts{Store: e.store, reserved: reserved}
+	raw, err := json.Marshal(protocol.RunLaunchParams{WorkspaceID: string(e.ws.ID), Task: "queued", Harness: "claude", IdempotencyKey: "k-waiting"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	launches := func() int {
+		n := 0
+		for _, call := range e.runs.Calls() {
+			if strings.HasPrefix(call, "launch:") {
+				n++
+			}
+		}
+		return n
+	}
+	e.srv.authorizationMu.Lock()
+	admit := sync.OnceFunc(e.srv.authorizationMu.Unlock)
+	defer admit()
+	ctx, leave := context.WithCancel(t.Context())
+	done := make(chan *protocol.Error, 1)
+	go func() {
+		_, perr := e.srv.Local(e.member.ID).Call(ctx, protocol.MethodRunLaunch, raw)
+		done <- perr
+	}()
+	select {
+	case <-reserved:
+	case <-time.After(time.Second):
+		t.Fatal("launch did not reach its admission")
+	}
+	leave()
+	select {
+	case perr := <-done:
+		if perr == nil || !strings.Contains(perr.Message, "no session was started") {
+			t.Fatalf("launch whose caller left while it waited = %v, want it dropped", perr)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("launch kept waiting for admission after its caller left")
+	}
+	admit()
+	if n := launches(); n != 0 {
+		t.Fatalf("launches after the dropped one was let in = %d, want none", n)
+	}
+	e.srv.cfg.Store = e.store
+	again, perr := e.srv.Local(e.member.ID).Call(t.Context(), protocol.MethodRunLaunch, raw)
+	var result protocol.RunLaunchResult
+	if perr != nil || json.Unmarshal(again, &result) != nil || result.Replayed || launches() != 1 {
+		t.Fatalf("retry of the dropped launch = %s, %v after %d launches; want it to launch", again, perr, launches())
+	}
+}
+
+// A launch naming Default replays a key whether the receipt was recorded
+// with the tier omitted or, as servers before did, with "default".
+func TestRunLaunchReplaysDefaultTierEitherWay(t *testing.T) {
+	e := newTestEnv(t, nil)
+	e.runs.admitInto = e.store
+	launch := func(key, permission string) (protocol.RunLaunchResult, *protocol.Error) {
+		t.Helper()
+		raw, perr := callJSON(t, e, e.member.ID, protocol.MethodRunLaunch, protocol.RunLaunchParams{WorkspaceID: string(e.ws.ID), Task: "build it", Harness: "claude",
+			Permission: permission, IdempotencyKey: key})
+		var result protocol.RunLaunchResult
+		if perr == nil {
+			if err := json.Unmarshal(raw, &result); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return result, perr
+	}
+
+	first, perr := launch("k-omitted", "")
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	if again, perr := launch("k-omitted", "default"); perr != nil || !again.Replayed || again.Run.ID != first.Run.ID {
+		t.Fatalf("a Default retry of a launch that omitted its tier = %+v, %v", again, perr)
+	}
+
+	earlier, err := launchFingerprint(protocol.MethodRunLaunch, protocol.RunLaunchParams{WorkspaceID: string(e.ws.ID), Task: "build it", Harness: "claude", Permission: "default"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.ReserveLaunchReceipt(t.Context(), e.member.ID, "k-earlier", earlier); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.CompleteLaunchReceipt(t.Context(), e.member.ID, "k-earlier", domain.RunID(first.Run.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if again, perr := launch("k-earlier", "default"); perr != nil || !again.Replayed || again.Run.ID != first.Run.ID {
+		t.Fatalf("a Default retry of an earlier server's receipt = %+v, %v", again, perr)
+	}
+	if _, perr := launch("k-earlier", "root"); perr == nil || perr.Code != protocol.CodeConflict {
+		t.Fatalf("a root retry of a Default receipt = %v, want CodeConflict", perr)
 	}
 }

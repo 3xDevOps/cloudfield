@@ -7,7 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 const (
@@ -61,6 +61,12 @@ type Config struct {
 	// loses or changes its controller, including a reconnect window that
 	// runs out. It may be called when nothing changed.
 	OnHolderChange func(run domain.RunID)
+	// PersistSurface records a surface's holder and generation so a later
+	// server process can restore them with RestoreSurface. It is called
+	// under the surface's admission lock, before an acquisition takes effect
+	// and after a release, fence or expiry. It must be bounded and must not
+	// call back into the Service.
+	PersistSurface func(run domain.RunID, surface Surface, lease SurfaceLease) error
 }
 
 // Snapshot is a wire-safe description of the current controller. SessionID is
@@ -100,10 +106,13 @@ func (s Snapshot) RevocationReason() RevocationReason {
 }
 
 type lease struct {
-	memberID       domain.MemberID
-	sessionID      string
-	generation     uint64
-	connected      bool
+	memberID   domain.MemberID
+	sessionID  string
+	generation uint64
+	connected  bool
+	// restored marks a lease reinstated from an earlier server process until
+	// its holder is admitted again.
+	restored       bool
 	acquiredAt     time.Time
 	expiresAt      time.Time
 	revocation     atomic.Uint32
@@ -147,6 +156,7 @@ type Service struct {
 	reconnectWindow time.Duration
 	maxSessionBytes int
 	onHolderChange  func(domain.RunID)
+	persistSurface  func(domain.RunID, Surface, SurfaceLease) error
 	runs            map[domain.RunID]*runState
 	surfaces        map[surfaceKey]*surfaceState
 }
@@ -167,6 +177,7 @@ func New(cfg Config) *Service {
 		reconnectWindow: cfg.ReconnectWindow,
 		maxSessionBytes: cfg.MaxSessionIDBytes,
 		onHolderChange:  cfg.OnHolderChange,
+		persistSurface:  cfg.PersistSurface,
 		runs:            make(map[domain.RunID]*runState),
 		surfaces:        make(map[surfaceKey]*surfaceState),
 	}
@@ -342,6 +353,19 @@ func (s *Service) TryAdmitUnheld(run string, fn func() error) error {
 }
 
 func (s *Service) tryAdmit(run string, unheld bool, fn func() error) error {
+	if fn == nil {
+		return ErrInvalid
+	}
+	return s.TryAdmitSnapshot(run, func(_ Snapshot, held bool) error {
+		if unheld && held {
+			return ErrHeld
+		}
+		return fn()
+	})
+}
+
+// TryAdmitSnapshot is AdmitSnapshot without waiting for an in-flight action.
+func (s *Service) TryAdmitSnapshot(run string, fn func(Snapshot, bool) error) error {
 	if err := s.validateRun(run); err != nil {
 		return err
 	}
@@ -354,10 +378,10 @@ func (s *Service) tryAdmit(run string, unheld bool, fn func() error) error {
 	}
 	defer state.mu.Unlock()
 	s.expireLocked(state, s.now())
-	if unheld && state.current != nil {
-		return ErrHeld
+	if state.current == nil {
+		return fn(Snapshot{}, false)
 	}
-	return fn()
+	return fn(s.snapshotLocked(domain.RunID(run), state.current), true)
 }
 
 // AdmitSnapshot is Admit with the current controller snapshot supplied while

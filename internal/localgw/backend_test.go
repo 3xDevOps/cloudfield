@@ -16,11 +16,11 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/cli"
-	edgeclient "github.com/3xDevOps/Aether/internal/edge/client"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/testhome"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/testhome"
 )
 
 // TestRoundTripCancelUnblocks: a control call stuck on a peer that never
@@ -36,7 +36,7 @@ func TestRoundTripCancelUnblocks(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan *protocol.Error, 1)
 	go func() {
-		_, err := roundTrip(ctx, client, "server.status", nil)
+		_, _, err := roundTrip(ctx, client, "server.status", nil)
 		var perr *protocol.Error
 		if !errors.As(err, &perr) {
 			t.Errorf("roundTrip error = %v, want *protocol.Error", err)
@@ -230,6 +230,7 @@ func TestSSHBackendTransportFailureRetryPolicy(t *testing.T) {
 		{name: "pr_create_no_replay", method: protocol.MethodRunPRCreate, wantCalls: 1, wantError: true},
 		{name: "run_launch_no_replay", method: protocol.MethodRunLaunch, wantCalls: 1, wantError: true},
 		{name: "template_launch_no_replay", method: protocol.MethodTemplateLaunch, wantCalls: 1, wantError: true},
+		{name: "run_option_set_no_replay", method: protocol.MethodRunOptionSet, wantCalls: 1, wantError: true},
 		{name: "workspace_add_no_replay", method: protocol.MethodWorkspaceAdd, wantCalls: 1, wantError: true},
 		{name: "server_info_reconnects", method: protocol.MethodServerInfo, wantCalls: 2},
 		{name: "run_list_reconnects", method: protocol.MethodRunList, wantCalls: 2},

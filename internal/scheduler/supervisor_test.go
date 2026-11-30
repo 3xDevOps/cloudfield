@@ -1,7 +1,9 @@
 package scheduler
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -10,7 +12,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/shellquote"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
 // TestSupervisorSwapsItsChild drives the real supervisor script on a PTY
@@ -24,7 +26,7 @@ func TestSupervisorSwapsItsChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := startTestPTYProcess(t, supervisorCommand(next, state, []string{testBinary,
+	p := startTestPTYProcess(t, supervisorCommand(next, state, 0, []string{testBinary,
 		"-test.run=^TestSupervisorSignalChild$", "--", "harness"}))
 	defer func() {
 		_ = p.cmd.Process.Kill()
@@ -125,11 +127,66 @@ func TestSupervisorSignalChild(t *testing.T) {
 	}
 }
 
+// A VM that starts from its disk runs the agent's terminal on its
+// conversation as a next-command script, with its exports, under the
+// supervisor, and the new conversation the next-command file holds when the
+// resume fails as it starts.
+func TestSupervisorStartsANewConversationWhenTheResumeFailsAtOnce(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	next, state := filepath.Join(dir, "next-command"), filepath.Join(dir, "state")
+	env := map[string]string{"AGENT_SAYS": "a b"}
+	resume := nextCommand("", []string{"/bin/sh", "-c", `printf 'no-conversation-%s-%s\n' "$1" "$AGENT_SAYS"; exit 1`, "agent", "it's gone"}, env)
+	fresh := nextCommand("n1", []string{"/bin/sh", "-c", `printf 'agent-%s-%s\n' "$1" "$AGENT_SAYS"; read -r line`, "agent", "it's new"}, env)
+	if err := os.WriteFile(next, fresh, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := startTestPTYProcess(t, supervisorCommand(next, state, tuiSettle, []string{"/bin/sh", "-c", string(resume)}))
+	defer func() {
+		_ = p.cmd.Process.Kill()
+		_ = p.master.Close()
+	}()
+	p.waitForOutput(t, "no-conversation-it's gone-a b")
+	p.waitForOutput(t, "so it starts a new one")
+	p.waitForOutput(t, "agent-it's new-a b")
+	if got, _ := os.ReadFile(state); strings.TrimSpace(string(got)) != "n1 started" {
+		t.Fatalf("state after the new conversation started = %q", got)
+	}
+}
+
+// A state file from the container's previous start must not read as this
+// start's agent having exited.
+func TestSupervisorRecordsThatItsAgentExited(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	next, state := filepath.Join(dir, "next-command"), filepath.Join(dir, "state")
+	if err := os.WriteFile(state, []byte("exited 0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := startTestPTYProcess(t, supervisorCommand(next, state, 0, []string{"/bin/sh", "-c", "printf 'agent-%s\\n' up; read -r line; exit 3"}))
+	defer func() {
+		_ = p.cmd.Process.Kill()
+		_ = p.master.Close()
+	}()
+	p.waitForOutput(t, "agent-up")
+	if got, err := os.ReadFile(state); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("state while the agent runs = %q, err = %v; want none", got, err)
+	}
+	if _, err := p.master.Write([]byte("quit\n")); err != nil {
+		t.Fatal(err)
+	}
+	p.waitForOutput(t, "[aether] harness exited with code 3")
+	waitFor(t, "the agent's exit in the supervisor state", func() bool {
+		got, _ := os.ReadFile(state)
+		return string(got) == "exited 3\n"
+	})
+}
+
 func TestSupervisorIgnoresServedSwap(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	next, state, starts := filepath.Join(dir, "next-command"), filepath.Join(dir, "state"), filepath.Join(dir, "starts")
-	p := startTestPTYProcess(t, supervisorCommand(next, state, []string{"/bin/sh", "-c", "printf 'harness-%s\\n' ready; while :; do read -r line; done"}))
+	p := startTestPTYProcess(t, supervisorCommand(next, state, 0, []string{"/bin/sh", "-c", "printf 'harness-%s\\n' ready; while :; do read -r line; done"}))
 	defer func() {
 		_ = p.cmd.Process.Kill()
 		_ = p.master.Close()

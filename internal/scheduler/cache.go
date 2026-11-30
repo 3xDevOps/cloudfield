@@ -12,12 +12,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/disk"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/harness"
-	"github.com/3xDevOps/Aether/internal/memberhome"
-	"github.com/3xDevOps/Aether/internal/runtime"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 const (
@@ -25,8 +25,6 @@ const (
 	cacheTotalTarget uint64 = 16 << 30
 	cacheInactiveAge        = 7 * 24 * time.Hour
 	memberCacheCap   uint64 = 20 << 30
-	// Must exceed the longest go command by more than Go's hourly mtime refresh.
-	goBuildCacheInUseAge = 2 * time.Hour
 )
 
 // CacheRetentionInfo describes ownership, not a promise of physically freed
@@ -209,6 +207,19 @@ func (s *Scheduler) touchCache(member domain.MemberID, pool string) {
 	}
 }
 
+// vmImageSweeper is a runtime that keeps the disks VMs boot from.
+type vmImageSweeper interface {
+	SweepImages() error
+	DropKeptCheckoutDisks() error
+}
+
+// replacedContainerRemover is a runtime that keeps the Docker container a VM
+// replaced as a member's terminal. RemoveReplacedContainer reports whether it
+// removed the one created with key; with onlyStopped a running one stays.
+type replacedContainerRemover interface {
+	RemoveReplacedContainer(ctx context.Context, key string, onlyStopped bool) (bool, error)
+}
+
 // sweepCaches is shared by startup, the existing hourly maintenance and one
 // pressure retry. It never waits for a busy owner, kills idle work or prunes
 // unrelated runtime resources. Lock order is terminal -> cache -> short mu.
@@ -216,7 +227,12 @@ func (s *Scheduler) sweepCaches(ctx context.Context, pressure bool) {
 	if s.cfg.Homes == nil || ctx.Err() != nil {
 		return
 	}
-	s.sweepStandardImages(ctx)
+	s.sweepUnusedImages(ctx)
+	if vms, ok := s.cfg.Runtime.(vmImageSweeper); ok {
+		if err := vms.SweepImages(); err != nil {
+			slog.Warn("scheduler: delete unused VM disks", "error", err)
+		}
+	}
 	owners, err := s.cacheOwnershipSnapshot(ctx)
 	if err != nil {
 		slog.Warn("scheduler: cache cleanup ownership unavailable", "error", err)
@@ -387,7 +403,7 @@ func (s *Scheduler) sweepCaches(ctx context.Context, pressure bool) {
 	// Unlocked so a long trim never delays a launch: owners keep using the
 	// pools, and Go tolerates removal of entries older than the cutoff while
 	// it builds. Under the cap no Go build cache is walked.
-	cutoff := s.cfg.Now().Add(-goBuildCacheInUseAge)
+	cutoff := s.cfg.Now().Add(-disk.GoBuildInUseAge)
 	for member, pools := range trim {
 		if ctx.Err() != nil {
 			return
@@ -414,12 +430,17 @@ func (s *Scheduler) sweepCaches(ctx context.Context, pressure bool) {
 func (s *Scheduler) resolveCacheRuntimeOwners(ctx context.Context, info *memberhome.CacheInfo, owners *cacheOwnership) error {
 	member := info.Member
 	// A stopped kept terminal does not own the pool; only a running one does.
+	// Inspect reads the state directly, where a Wait probe would read a slow
+	// runtime's deadline as a running terminal. The bound only keeps a hung
+	// runtime from stalling the member's held locks; its error protects.
 	if cid, err := s.cfg.Runtime.FindByCreationKey(ctx, terminalCreationKey(member)); err == nil {
-		running, probeErr := s.terminalContainerRunning(ctx, cid, 50*time.Millisecond)
-		if probeErr != nil {
-			return probeErr
+		probeCtx, cancel := context.WithTimeout(ctx, s.cfg.ExitProbeTimeout)
+		state, inspectErr := s.cfg.Runtime.Inspect(probeCtx, cid)
+		cancel()
+		if inspectErr != nil && !errors.Is(inspectErr, runtime.ErrNotFound) {
+			return inspectErr
 		}
-		if running {
+		if inspectErr == nil && !state.Exited {
 			owners.terminal[member], owners.legacy[member] = true, true
 		}
 	} else if !errors.Is(err, runtime.ErrNotFound) {

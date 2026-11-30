@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // e2eRuntime is the fallback runtime.Runtime for hosts without a
@@ -31,6 +31,15 @@ type e2eRuntime struct {
 	containers map[runtime.ID]*e2eContainer
 	scripts    map[string]func(*e2eContainer)
 	images     map[string]struct{}
+	pauseHolds map[string]*e2ePauseHold
+}
+
+// e2ePauseHold keeps one container's Pause from returning, as a runtime
+// call that hangs does.
+type e2ePauseHold struct {
+	entered  chan struct{}
+	released chan struct{}
+	once     sync.Once
 }
 
 func newE2ERuntime() *e2eRuntime {
@@ -38,7 +47,18 @@ func newE2ERuntime() *e2eRuntime {
 		containers: make(map[runtime.ID]*e2eContainer),
 		scripts:    make(map[string]func(*e2eContainer)),
 		images:     make(map[string]struct{}),
+		pauseHolds: make(map[string]*e2ePauseHold),
 	}
+}
+
+// holdPause makes a Pause of the container created under key block until
+// release is called. entered closes once a Pause is blocked.
+func (r *e2eRuntime) holdPause(key string) (entered <-chan struct{}, release func()) {
+	hold := &e2ePauseHold{entered: make(chan struct{}), released: make(chan struct{})}
+	r.mu.Lock()
+	r.pauseHolds[key] = hold
+	r.mu.Unlock()
+	return hold.entered, sync.OnceFunc(func() { close(hold.released) })
 }
 
 // script replaces the default agent behaviour for the run whose launch
@@ -246,6 +266,13 @@ func (r *e2eRuntime) Pause(_ context.Context, id runtime.ID) error {
 	if err != nil {
 		return err
 	}
+	r.mu.Lock()
+	hold := r.pauseHolds[c.spec.CreationKey]
+	r.mu.Unlock()
+	if hold != nil {
+		hold.once.Do(func() { close(hold.entered) })
+		<-hold.released
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.state != "running" {
@@ -354,12 +381,18 @@ func (r *e2eRuntime) Inspect(_ context.Context, id runtime.ID) (runtime.Containe
 	for i, m := range c.spec.Mounts {
 		targets[i] = m.ContainerPath
 	}
-	return runtime.ContainerInfo{
+	info := runtime.ContainerInfo{
 		Image:        c.spec.Image,
 		User:         c.spec.User,
 		Env:          env,
 		MountTargets: targets,
-	}, nil
+	}
+	c.mu.Lock()
+	if c.exit != nil {
+		info.Exited, info.ExitCode = true, c.exit.Code
+	}
+	c.mu.Unlock()
+	return info, nil
 }
 
 func (r *e2eRuntime) FindByCreationKey(_ context.Context, key string) (runtime.ID, error) {
@@ -372,7 +405,7 @@ func (r *e2eRuntime) FindByCreationKey(_ context.Context, key string) (runtime.I
 	}
 	return "", runtime.ErrNotFound
 }
-func (r *e2eRuntime) Commit(_ context.Context, id runtime.ID, tag string) error {
+func (r *e2eRuntime) Commit(_ context.Context, id runtime.ID, tag string, _ map[string]string) error {
 	if _, err := r.get(id); err != nil {
 		return err
 	}
@@ -401,12 +434,44 @@ func (r *e2eRuntime) ListImageTags(_ context.Context, repo string) ([]string, er
 	return tags, nil
 }
 
+func (r *e2eRuntime) ImageLabels(_ context.Context, ref string) (map[string]string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.images[ref]; !ok {
+		return nil, fmt.Errorf("e2e runtime: image %q: %w", ref, runtime.ErrNotFound)
+	}
+	return nil, nil
+}
+
+func (r *e2eRuntime) TagImage(_ context.Context, source, target string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.images[source]; !ok {
+		return fmt.Errorf("e2e runtime: no such image %q", source)
+	}
+	r.images[target] = struct{}{}
+	return nil
+}
+
+func (r *e2eRuntime) ExportImage(_ context.Context, ref string) (io.ReadCloser, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.images[ref]; !ok {
+		return nil, fmt.Errorf("e2e runtime: no such image %q", ref)
+	}
+	return io.NopCloser(strings.NewReader("")), nil
+}
+
 // RemoveImage is idempotent, matching the Docker implementation.
 func (r *e2eRuntime) RemoveImage(_ context.Context, ref string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.images, ref)
 	return nil
+}
+
+func (r *e2eRuntime) ListUntaggedImages(context.Context, string) ([]string, error) {
+	return nil, nil
 }
 
 type e2eAttachment struct {

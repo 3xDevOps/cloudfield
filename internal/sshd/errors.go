@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/gitengine"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/ptyhost"
-	"github.com/3xDevOps/Aether/internal/scheduler"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 var (
@@ -61,11 +61,14 @@ func rpcError(err error) *protocol.Error {
 	if errors.As(err, &typed) && typed != nil {
 		return typed
 	}
+	if errors.Is(err, permissions.ErrNoAccess) {
+		return &protocol.Error{Code: protocol.CodeNotFound, Message: store.ErrNotFound.Error()}
+	}
 	code := protocol.CodeInternal
 	switch mirrorKind(err) {
 	case gitengine.MirrorErrorAuthFailed:
 		code = protocol.CodeDenied
-	case gitengine.MirrorErrorOffline, gitengine.MirrorErrorUnsupported:
+	case gitengine.MirrorErrorOffline:
 		code = protocol.CodeUnavailable
 	case gitengine.MirrorErrorSourceMissing:
 		code = protocol.CodeNotFound
@@ -81,6 +84,8 @@ func rpcError(err error) *protocol.Error {
 		switch {
 		case errors.Is(err, store.ErrNotFound):
 			code = protocol.CodeNotFound
+		case errors.Is(err, scheduler.ErrSignedOut), errors.Is(err, scheduler.ErrNoStartLogin), errors.Is(err, scheduler.ErrEnvironmentPays):
+			code = protocol.CodeInvalidState
 		case errors.Is(err, store.ErrConflict), errors.Is(err, store.ErrInUse),
 			errors.Is(err, scheduler.ErrRunShellTabLimit), errors.Is(err, scheduler.ErrAgentInstallRunning),
 			errors.Is(err, ptyhost.ErrSessionReplaced):
@@ -92,14 +97,14 @@ func rpcError(err error) *protocol.Error {
 			errors.Is(err, scheduler.ErrTerminalNotRunning), errors.Is(err, scheduler.ErrGitHubNotLoggedIn),
 			errors.Is(err, scheduler.ErrGitHubScopeMissing), errors.Is(err, scheduler.ErrGitHubCLIMissing),
 			errors.Is(err, scheduler.ErrGitHubCLIBroken), errors.Is(err, scheduler.ErrGitHubCLIOutdated),
-			errors.Is(err, scheduler.ErrNoLiveEnvironment):
+			errors.Is(err, scheduler.ErrNoLiveEnvironment), errors.Is(err, scheduler.ErrNoInterrupt):
 			code = protocol.CodeInvalidState
 		case errors.Is(err, errWriteDenied), errors.Is(err, errMemberRemoved),
 			errors.Is(err, errMemberPending), errors.Is(err, permissions.ErrDenied):
 			code = protocol.CodeDenied
 		case errors.Is(err, errNoSession), errors.Is(err, errSessionEnded), errors.Is(err, errDiskFull),
 			errors.Is(err, scheduler.ErrMemoryPressure), errors.Is(err, scheduler.ErrCapacityUnknown),
-			errors.Is(err, scheduler.ErrBrowserCPUCapacity):
+			errors.Is(err, scheduler.ErrBrowserCPUCapacity), errors.Is(err, scheduler.ErrLaunchesWaiting):
 			// Capacity refusals are retryable availability failures, not bad requests.
 			code = protocol.CodeUnavailable
 		}
@@ -142,6 +147,7 @@ func mirrorFailure(err error) *protocol.MirrorFailure {
 		failure.Kind = string(mirrorErr.Kind)
 		failure.BaseCommit = mirrorErr.Base
 		failure.ObservedCommit = mirrorErr.Observed
+		failure.AdoptCommand = mirrorErr.AdoptCommand()
 		if failure.Source == "" {
 			failure.Source = mirrorErr.SourceURL
 		}

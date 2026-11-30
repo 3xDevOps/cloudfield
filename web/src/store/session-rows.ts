@@ -26,7 +26,7 @@ export type SessionRow =
       /** Container paths of attached files that are not images. */
       files?: string[]
       authorID?: string
-      /** The connector client, such as ChatGPT, the author sent it through. */
+      /** The connector client, such as ChatGPT, the author sent it through, or `agent mail`. */
       via?: string
       delivery?: Delivery
       deliverAfter?: string
@@ -66,7 +66,7 @@ export type SessionRow =
       authorID?: string
       reply?: { authorID: string; body: string }
     }
-  | { kind: 'event'; id: string; at: string; text: string; detail?: string; tone?: Tone; report?: true }
+  | { kind: 'event'; id: string; at: string; text: string; detail?: string; tone?: Tone; report?: true; full?: true }
   | { kind: 'finished'; id: string; at: string; text: string; tone: Tone }
   | { kind: 'agent-message'; id: string; at: string; messageID: string }
 
@@ -132,7 +132,7 @@ function lookupTarget(call: SessionToolCall): string | undefined {
 
 const builtInKinds = new Set(['read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'switch_mode'])
 
-function toolResult(call: SessionToolCall): unknown {
+export function toolResult(call: SessionToolCall): unknown {
   const text = (call.content ?? []).filter((c) => c.type === 'text' && c.text).map((c) => c.text).join('\n\n')
   return text || call.raw_output
 }

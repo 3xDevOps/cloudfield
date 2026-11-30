@@ -13,15 +13,16 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/domain"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/memberhome"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/scheduler"
-	"github.com/3xDevOps/Aether/internal/signing"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/linear/api"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/signing"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // mergeEnv is a server under account access whose seeded run is
@@ -36,6 +37,7 @@ func mergeEnv(t *testing.T, mod func(*Config)) (*testEnv, *fakeWhoIs) {
 			mod(c)
 		}
 	})
+	asSuperAdmin(t, e)
 	if _, err := e.store.UpdateRunStatus(context.Background(), e.run.ID, domain.RunCompleted, "", "", nil, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +134,11 @@ func TestMergeTailnetMemberWithEdgeMember(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = signer.Close() })
 	merged := filepath.Join(t.TempDir(), "merged")
-	e, whois := mergeEnv(t, func(c *Config) { c.Homes, c.Signing, c.MergedDir = homes, signer, merged })
+	linearKeys := api.NewKeys(t.TempDir())
+	e, whois := mergeEnv(t, func(c *Config) {
+		c.Homes, c.Signing, c.MergedDir = homes, signer, merged
+		c.Services.Linear = &api.Service{Keys: linearKeys}
+	})
 	ctx := context.Background()
 	tina := addTailnetMember(t, e, "octo@example.com", domain.RoleCollaborator)
 	tailnet := tailnetDial(t, e, whois, tina.TailnetLogin)
@@ -151,6 +157,10 @@ func TestMergeTailnetMemberWithEdgeMember(t *testing.T) {
 	}
 	agentDir, err := signer.Serve(domain.MemberID(gh.ID))
 	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err = linearKeys.Put(domain.MemberID(gh.ID), "key-absorbed"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -203,9 +213,16 @@ func TestMergeTailnetMemberWithEdgeMember(t *testing.T) {
 	if err != nil {
 		t.Fatalf("member.merge.accept: %v", err)
 	}
+	// Neither member's spare session, which nobody can stop, holds the merge up.
+	if calls := e.runs.Calls(); !slices.Contains(calls, "drop-spares:"+string(tina.ID)+":true") || !slices.Contains(calls, "drop-spares:"+gh.ID+":true") {
+		t.Fatalf("RunController calls = %v, want both members' spare sessions dropped and waited for", calls)
+	}
 	if res.Member.ID != string(tina.ID) || res.Merge.AbsorbedID != gh.ID || res.Merge.Discarded.DisplayName != "Octo Cat" ||
 		res.Merge.ConfirmedByKind != "ssh" || res.Merge.ArchivePath != filepath.Join(merged, res.Merge.ID) {
 		t.Fatalf("merge = %+v", res)
+	}
+	if _, kerr := linearKeys.Get(domain.MemberID(gh.ID)); !errors.Is(kerr, api.ErrNotConnected) {
+		t.Fatalf("absorbed member's Linear key after the merge: %v, want it deleted", kerr)
 	}
 	if _, serr := os.Stat(agentDir); !errors.Is(serr, os.ErrNotExist) {
 		t.Fatalf("absorbed member's signing agent after the merge: stat = %v, want it stopped", serr)
@@ -250,6 +267,7 @@ func TestMergeTailnetMemberWithEdgeMember(t *testing.T) {
 	if err := tailnet.Call(protocol.MethodMemberMergeList, struct{}{}, &list); err != nil || len(list.Merges) != 1 || list.Merges[0].ID != res.Merge.ID {
 		t.Fatalf("member.merge.list = %+v, %v", list, err)
 	}
+	asSuperAdmin(t, e)
 	var audit protocol.AuditListResult
 	if err := controlClient(t, e).Call(protocol.MethodAuditList, protocol.AuditListParams{}, &audit); err != nil {
 		t.Fatal(err)
@@ -263,6 +281,28 @@ func TestMergeTailnetMemberWithEdgeMember(t *testing.T) {
 	refused, accepted := "error "+proposal.ID, "ok "+gh.ID
 	if want := []string{refused, accepted, accepted, refused, refused}; !slices.Equal(accepts, want) {
 		t.Fatalf("member.merge.accept audit entries = %q, want %q", accepts, want)
+	}
+}
+
+// A merge that cannot delete the absorbed member's Linear key still
+// commits, and says so once it has.
+func TestMergeReportsALinearKeyItCannotDelete(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	e, whois := mergeEnv(t, func(c *Config) { c.Services.Linear = &api.Service{Keys: api.NewKeys(dir)} })
+	tina := addTailnetMember(t, e, "tina@example.com", domain.RoleSuperAdmin)
+	tc := tailnetDial(t, e, whois, tina.TailnetLogin)
+	admin := controlClient(t, e)
+	if err := os.MkdirAll(filepath.Join(dir, string(tina.ID)+".key", "stuck"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	code := mergeStart(t, admin)
+	proposal := mustPropose(t, tc, code, string(e.member.ID))
+	_, err := mergeAccept(admin, proposal, false)
+	wantRefusal(t, err, "the absorbed member's Linear key was not deleted")
+	if _, gerr := e.store.GetMember(context.Background(), tina.ID); !errors.Is(gerr, store.ErrNotFound) {
+		t.Errorf("absorbed member after the merge: %v, want it merged away", gerr)
 	}
 }
 
@@ -303,7 +343,7 @@ func TestMergeRefusals(t *testing.T) {
 	e.runs.retentions = map[domain.RunID]scheduler.RetentionInfo{run.ID: {RetainedUntil: &until}}
 	e.runs.mu.Unlock()
 	wantRefusal(t, tc.Call(protocol.MethodMemberMergePreview, protocol.MemberMergePreviewParams{Code: code}, nil),
-		"finished sessions "+string(run.ID)+" still keep their containers")
+		"finished sessions "+string(run.ID)+" still keep their sandboxes")
 	e.runs.mu.Lock()
 	e.runs.retentions = nil
 	e.runs.mu.Unlock()
@@ -345,8 +385,81 @@ func TestMergeRefusals(t *testing.T) {
 	wantRefusal(t, err, "is not open")
 }
 
-// Merging the server's only admin into a collaborator demotes it unless
-// the admin side asks to keep it admin, and keep_admin counts only from
+// A merge ends the Always allow choices of the member it absorbs, who may
+// steer nothing after it, before member.merge.accept returns. The absorbed
+// member's own setting ends on the sessions it covered too, so they do not
+// answer under the survivor's setting once they are the survivor's.
+func TestMergeEndsTheAbsorbedMembersAlwaysAllowChoices(t *testing.T) {
+	t.Parallel()
+	e, whois := mergeEnv(t, nil)
+	ctx := context.Background()
+	tina := addTailnetMember(t, e, "tina@example.com", domain.RoleCollaborator)
+	tc := tailnetDial(t, e, whois, tina.TailnetLogin)
+	admin := controlClient(t, e)
+	// A merge waits for its members' own sessions to stop.
+	_, zed := addMember(t, e, "Zed", domain.RoleCollaborator, false)
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: zed.ID, Task: "t", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+	if err := e.store.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.SetRunAutoAllow(ctx, store.AutoAllowRow{RunID: run.ID, On: true, SetBy: tina.ID, SetAt: time.Now(),
+		Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}); err != nil {
+		t.Fatal(err)
+	}
+	own := &domain.Run{WorkspaceID: e.ws.ID, MemberID: tina.ID, HomeMemberID: tina.ID, Task: "t", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunInterrupted}
+	if err := e.store.CreateRun(ctx, own); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []domain.MemberID{tina.ID, e.member.ID} {
+		if err := e.store.SetMemberAutoAllow(ctx, store.AutoAllowRow{SetBy: m, On: true, SetAt: time.Now(),
+			Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientDashboard}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	proposal := mustPropose(t, tc, mergeStart(t, admin), string(e.member.ID))
+	if _, err := mergeAccept(admin, proposal, true); err != nil {
+		t.Fatalf("member.merge.accept: %v", err)
+	}
+	if a, err := e.store.RunAutoAllow(ctx, run.ID); err != nil || a.On || a.From != domain.AutoAllowSession || a.SetBy != tina.ID || a.Source != domain.AutoAllowSourceSteerLost {
+		t.Fatalf("after Tina was merged into %s, before any read: %+v, %v", e.member.ID, a, err)
+	}
+	if a, err := e.store.RunAutoAllow(ctx, own.ID); err != nil || a.On || a.From != domain.AutoAllowSession || a.SetBy != tina.ID || a.Source != domain.AutoAllowSourceSteerLost {
+		t.Fatalf("Tina's own session her setting covered, now %s's whose setting is on: %+v, %v", e.member.ID, a, err)
+	}
+}
+
+// A merge hands the absorbed member's sessions to the survivor, whose
+// setting must not cover them unchosen: Tina's session that asked, closed
+// and reopened after the merge, still asks under the survivor's setting.
+func TestMergeKeepsTheAbsorbedMembersAskingSessionAsking(t *testing.T) {
+	t.Parallel()
+	e, whois := mergeEnv(t, nil)
+	ctx := context.Background()
+	tina := addTailnetMember(t, e, "tina@example.com", domain.RoleCollaborator)
+	tc := tailnetDial(t, e, whois, tina.TailnetLogin)
+	admin := controlClient(t, e)
+	own := &domain.Run{WorkspaceID: e.ws.ID, MemberID: tina.ID, HomeMemberID: tina.ID, Task: "t", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunInterrupted}
+	if err := e.store.CreateRun(ctx, own); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.SetMemberAutoAllow(ctx, store.AutoAllowRow{SetBy: e.member.ID, On: true, SetAt: time.Now(),
+		Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientDashboard}); err != nil {
+		t.Fatal(err)
+	}
+	proposal := mustPropose(t, tc, mergeStart(t, admin), string(e.member.ID))
+	if _, err := mergeAccept(admin, proposal, true); err != nil {
+		t.Fatalf("member.merge.accept: %v", err)
+	}
+	if _, err := e.store.UpdateRunStatus(ctx, own.ID, domain.RunRunning, "", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := scheduler.AutoAllowNow(ctx, e.store, e.bus, own.ID); err != nil || a.On || a.From != domain.AutoAllowSession || a.Source != domain.AutoAllowSourceHandoff {
+		t.Fatalf("Tina's session that asked, reopened as %s's whose setting is on: %+v, %v", e.member.ID, a, err)
+	}
+}
+
+// Merging the server's only super admin into a collaborator demotes it
+// unless that side asks to keep its role, and keep_admin counts only from
 // that side. A merge that would leave the owner's GitHub account on a
 // member who is not an admin is refused.
 func TestMergeLastAdminNeedsKeepAdmin(t *testing.T) {
@@ -359,7 +472,7 @@ func TestMergeLastAdminNeedsKeepAdmin(t *testing.T) {
 
 	code := mergeStart(t, admin)
 	plan := mergePreview(t, tc, code)
-	if plan.Role != string(domain.RoleCollaborator) || plan.RoleWithKeepAdmin != string(domain.RoleAdmin) || !plan.KeepAdminRequired {
+	if plan.Role != string(domain.RoleCollaborator) || plan.RoleWithKeepAdmin != string(domain.RoleSuperAdmin) || !plan.KeepAdminRequired {
 		t.Fatalf("plan = %+v", plan)
 	}
 	_, err := mergePropose(tc, code, string(e.member.ID), plan.PlanDigest, true)
@@ -369,9 +482,9 @@ func TestMergeLastAdminNeedsKeepAdmin(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = mergeAccept(admin, proposal, false)
-	wantRefusal(t, err, "last admin")
+	wantRefusal(t, err, "last super admin")
 
-	_, _ = addMember(t, e, "Zed", domain.RoleAdmin, false)
+	_, _ = addMember(t, e, "Zed", domain.RoleSuperAdmin, false)
 	if err = identities(t, e).BindIdentity(ctx, &domain.Identity{Member: e.member.ID, Provider: octo.Provider, Subject: octo.Subject, Login: octo.Login}); err != nil {
 		t.Fatal(err)
 	}
@@ -392,10 +505,10 @@ func TestMergeLastAdminNeedsKeepAdmin(t *testing.T) {
 	_, err = mergeAccept(admin, proposal, false)
 	wantRefusal(t, err, "owns this server at its edge")
 	res, err := mergeAccept(admin, proposal, true)
-	if err != nil || res.Member.Role != string(domain.RoleAdmin) || res.Merge.RoleAfter != string(domain.RoleAdmin) {
+	if err != nil || res.Member.Role != string(domain.RoleSuperAdmin) || res.Merge.RoleAfter != string(domain.RoleSuperAdmin) {
 		t.Fatalf("keep_admin accept = %+v, %v", res, err)
 	}
-	if m := serverInfoMember(t, tailnetDial(t, e, whois, tina.TailnetLogin)); m.ID != string(e.member.ID) || m.Role != string(domain.RoleAdmin) {
+	if m := serverInfoMember(t, tailnetDial(t, e, whois, tina.TailnetLogin)); m.ID != string(e.member.ID) || m.Role != string(domain.RoleSuperAdmin) {
 		t.Fatalf("tailnet login now reaches the server as %+v", m)
 	}
 }
@@ -449,8 +562,9 @@ func TestInviteCodeDiesWithItsIssuersAdminRole(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "invites")
 	e := newTestEnv(t, func(c *Config) { c.InvitesDir = dir })
+	asSuperAdmin(t, e)
 	_, zed := addMember(t, e, "Zed", domain.RoleAdmin, false)
-	code, _, err := mintInvite(dir, time.Hour, zed.ID)
+	code, _, err := mintInvite(dir, time.Hour, zed.ID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -550,7 +664,7 @@ func TestInviteCodeFollowsAMergedIssuer(t *testing.T) {
 	e, _ := mergeEnv(t, nil)
 	ctx := context.Background()
 	ms := e.store.(store.MergeStore)
-	tina := addTailnetMember(t, e, "tina@example.com", domain.RoleAdmin)
+	tina := addTailnetMember(t, e, "tina@example.com", domain.RoleSuperAdmin)
 	now := time.Now().UTC()
 	if err := ms.CreateMergeCode(ctx, tina.ID, "code", now, now.Add(time.Minute)); err != nil {
 		t.Fatal(err)
@@ -567,7 +681,7 @@ func TestInviteCodeFollowsAMergedIssuer(t *testing.T) {
 	if _, err = ms.AcceptMerge(ctx, store.MergeAccept{ProposalID: pm.ProposalID, Caller: tina.ID, Digest: plan.Digest, Now: now}); err != nil {
 		t.Fatal(err)
 	}
-	if admin, err := e.srv.inviteIssuerAdmin(ctx, e.member.ID); err != nil || !admin {
+	if _, admin, err := e.srv.inviteIssuer(ctx, e.member.ID); err != nil || !admin {
 		t.Fatalf("issuer merged into an admin = %v, %v; want still an admin", admin, err)
 	}
 }
@@ -578,8 +692,8 @@ func TestDemotingMergeRevokesInviteCodes(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "invites")
 	e, whois := mergeEnv(t, func(c *Config) { c.InvitesDir = dir })
-	_, _ = addMember(t, e, "Zed", domain.RoleAdmin, false)
-	code, _, err := mintInvite(dir, time.Hour, e.member.ID)
+	_, _ = addMember(t, e, "Zed", domain.RoleSuperAdmin, false)
+	code, _, err := mintInvite(dir, time.Hour, e.member.ID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,11 +10,11 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // gatedEnv builds a test env whose fakePTY enforces the real write gate
@@ -224,7 +224,7 @@ func TestWorkspaceSettingsRechecksAdminAfterDemotion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if checkErr := permissions.Check(permissions.WorkspaceAdmin, actor, permissions.Target{}); checkErr != nil {
+	if checkErr := permissions.Check(permissions.WorkspaceAdmin, actor, permissions.Target{Workspace: e.ws.ID}); checkErr != nil {
 		t.Fatalf("pre-demotion workspace authorization = %v", checkErr)
 	}
 	member, err := e.store.GetMember(ctx, e.member.ID)

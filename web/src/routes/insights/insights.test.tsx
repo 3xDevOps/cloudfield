@@ -57,7 +57,7 @@ describe('insights page', () => {
     expect(completed.textContent).toBe('Sessions completed7 sessions1 session failed, 1 session abandoned')
     expect(completed.textContent).not.toContain('launched')
     const rate = within(mine).getByRole('article', { name: 'Success rate' })
-    expect(rate.textContent).toBe('Success rate33%3 of 9 sessions merged a pull request')
+    expect(rate.textContent).toBe('Success rate33%3 of 9 sessions merged a pull request or were marked complete')
     const used = within(mine).getByRole('article', { name: 'Total tokens used' })
     expect(within(used).getByText('129K tokens')).toBeDefined()
     expect(within(used).getByText('Claude Code used 77% of the 129K tokens')).toBeDefined()
@@ -104,11 +104,11 @@ describe('insights page', () => {
     const bars = Array.from(wed.children) as HTMLElement[]
     expect(bars).toHaveLength(3)
     const heights = bars.map((bar) => (bar.firstElementChild as HTMLElement).style.height)
-    expect(heights.map(parseFloat)).toEqual([100, (2 / 7) * 100, 0])
+    expect(heights.map(parseFloat)).toEqual([100, expect.closeTo((2 / 7) * 100, 3), 0])
     const done = Array.from(bars[0].firstElementChild!.children) as HTMLElement[]
     expect(done.map((d) => [d.dataset.member, d.style.backgroundColor, parseFloat(d.style.height)])).toEqual([
-      [alice.id, 'rgb(230, 25, 75)', (5 / 7) * 100],
-      ['mem_bob', 'rgb(60, 180, 75)', (2 / 7) * 100],
+      [alice.id, 'rgb(230, 25, 75)', expect.closeTo((5 / 7) * 100, 3)],
+      ['mem_bob', 'rgb(60, 180, 75)', expect.closeTo((2 / 7) * 100, 3)],
     ])
     const failed = Array.from(bars[1].firstElementChild!.children) as HTMLElement[]
     expect(failed.map((d) => [d.style.backgroundColor, parseFloat(d.style.height)])).toEqual([['rgb(230, 25, 75)', 50], ['rgb(60, 180, 75)', 50]])
@@ -251,7 +251,7 @@ describe('insights page', () => {
     const time = await screen.findByRole('region', { name: 'Time' })
     expect(within(time).getByText('21m')).toBeDefined()
     expect(within(time).getByText('1h 8m')).toBeDefined()
-    expect(within(time).getByText(/measured for 6 of 9 sessions; Aether records this from Oct 12, 2026 on\./)).toBeDefined()
+    expect(within(time).getByText(/measured for 6 of 9 sessions; Cloudfield records this from Oct 12, 2026 on\./)).toBeDefined()
   })
 
   it('shows the server error and retries', async () => {

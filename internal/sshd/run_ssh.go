@@ -20,16 +20,16 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/devexec"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/runtime"
-	"github.com/3xDevOps/Aether/internal/scheduler"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/devexec"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 const (
@@ -108,7 +108,7 @@ func (s *Server) serveRunSSH(ctx context.Context, member domain.MemberID, ch sub
 		return
 	}
 	run, principal, authority, err := s.developmentAuthority(ctx, member, req.RunID)
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, store.ErrNotFound) || errors.Is(err, permissions.ErrNoAccess) {
 		err = &protocol.Error{Code: protocol.CodeNotFound, Message: "session not found"}
 	}
 	if err != nil {
@@ -153,7 +153,7 @@ func (s *Server) serveRunSSH(ctx context.Context, member domain.MemberID, ch sub
 
 	connCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	c := &runSSHConn{s: s, svc: svc, run: run.ID, principal: principal, authorize: authorize, record: run, done: connCtx.Done()}
+	c := &runSSHConn{s: s, svc: svc, run: run.ID, principal: principal, authorize: authorize}
 	defer c.close()
 	s.spawn(func() { c.revalidate(connCtx, nested) })
 	// Every global request is refused, tcpip-forward included: no reverse
@@ -219,10 +219,6 @@ type runSSHConn struct {
 	run       domain.RunID
 	principal control.Principal
 	authorize func() error
-	// record is the run as the connection found it; done closes when the
-	// connection ends.
-	record *domain.Run
-	done   <-chan struct{}
 
 	mu       sync.Mutex
 	sessions int

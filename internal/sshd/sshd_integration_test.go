@@ -21,8 +21,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // writeClientKey writes an OpenSSH-format ed25519 private key for the ssh
@@ -118,7 +118,7 @@ func TestIntegrationUnknownKeyRejectedOverRealSSH(t *testing.T) {
 	if err := cmd.Run(); err == nil {
 		t.Fatal("ssh with an unregistered key succeeded")
 	}
-	if !strings.Contains(stderr.String(), "no Aether member for this key") {
+	if !strings.Contains(stderr.String(), "no Cloudfield member for this key") {
 		t.Errorf("stderr = %q, want the rejection banner", stderr.String())
 	}
 }

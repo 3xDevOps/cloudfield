@@ -10,16 +10,16 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/coord"
-	"github.com/3xDevOps/Aether/internal/coordhooks"
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/overlap"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
-	"github.com/3xDevOps/Aether/internal/store/storetest"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/coord"
+	"github.com/3xDevOps/cloudfield/internal/coordhooks"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/overlap"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 type hookPeers []overlap.Entry
@@ -78,7 +78,7 @@ func hookRun(t *testing.T, files []string, unread bool) (*coord.Service, *store.
 	}
 	admission := control.New(control.Config{})
 	service, err := coord.New(coord.Config{
-		Dir: filepath.Join(dir, "coord"), Store: db, Mail: db, Bus: bus, Peers: peers,
+		Dir: filepath.Join(dir, "coord"), Store: storetest.Unscoped{DB: db}, Mail: db, Bus: bus, Peers: peers,
 		WakeAdmission: func(_ context.Context, run domain.RunID, dispatch func() error) error {
 			return admission.Admit(string(run), dispatch)
 		},
@@ -507,11 +507,11 @@ func TestSessionStartAppendsTheMemoryBrief(t *testing.T) {
 		return response.Context
 	}
 	t.Setenv(coordtransport.RoleCardEnv, "")
-	if got := start(); !strings.HasPrefix(got, "You are Aether session run-1") || !strings.HasSuffix(got, "\n"+brief) {
+	if got := start(); !strings.HasPrefix(got, "You are Cloudfield session run-1") || !strings.HasSuffix(got, "\n"+brief) {
 		t.Fatalf("sessionStart must carry the role card, then the brief: %q", got)
 	}
 	briefErr.Store(&protocol.Error{Code: protocol.CodeInternal, Message: "memory.brief: database is locked"})
-	if got := start(); !strings.HasPrefix(got, "You are Aether session run-1") || !strings.HasSuffix(got, "\nTeam memory brief unavailable: memory.brief: database is locked [aether error -32603]") {
+	if got := start(); !strings.HasPrefix(got, "You are Cloudfield session run-1") || !strings.HasSuffix(got, "\nTeam memory brief unavailable: memory.brief: database is locked [aether error -32603]") {
 		t.Fatalf("a failed brief must keep the role card and show the error: %q", got)
 	}
 	t.Setenv(coordtransport.RoleCardEnv, "1")

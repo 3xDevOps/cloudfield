@@ -8,7 +8,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 const (
@@ -55,7 +55,6 @@ const (
 	MaxDevLogEntries        = 100
 	MaxDevArtifactPage      = 100
 	MaxDevTerminalDimension = 500
-	MaxDevViewportDimension = 4096
 )
 
 // DecodeDevAgentParams refuses a caller-supplied run identity, including an

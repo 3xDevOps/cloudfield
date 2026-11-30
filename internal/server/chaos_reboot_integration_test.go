@@ -16,9 +16,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store/storetest"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // chaosAgent is the deterministic agent for the reboot scenarios. It makes
@@ -434,7 +434,7 @@ func (e *chaosEnv) seedStore(t *testing.T) {
 		DisplayName: "Chaos Tester",
 		PublicKey:   string(ssh.MarshalAuthorizedKey(e.signer.PublicKey())),
 		Color:       "#e6194b",
-		Role:        domain.RoleAdmin,
+		Role:        domain.RoleSuperAdmin,
 	}
 	if err := db.CreateMember(e.ctx, member); err != nil {
 		t.Fatalf("seed member: %v", err)

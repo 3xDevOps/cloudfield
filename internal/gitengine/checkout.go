@@ -9,8 +9,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // Git config keys recorded in each run checkout at creation. They describe
@@ -38,6 +39,20 @@ type runMeta struct {
 	// created before it was recorded.
 	BaseBranch string             `json:"base_branch,omitempty"`
 	Workspace  domain.WorkspaceID `json:"workspace"`
+	// VM marks a checkout on a disk of its session's VM; Origin is the
+	// origin remote the VM sets on its first boot.
+	VM     bool   `json:"vm,omitempty"`
+	Origin string `json:"origin,omitempty"`
+	// Target is where the session sees a checkout in a VM, and FinalTree
+	// the tree its last commit recorded since the VM last started.
+	Target    string `json:"target,omitempty"`
+	FinalTree string `json:"final_tree,omitempty"`
+	// Spare marks the checkout of a spare session no launch has claimed:
+	// it is published to spareRef, and Branch is only its name in the
+	// checkout. Claim is the branch NameRunBranch makes for it, recorded
+	// before it is made.
+	Spare bool   `json:"spare,omitempty"`
+	Claim string `json:"claim,omitempty"`
 }
 
 func (e *Engine) runMetaPath(run domain.RunID) (string, error) {
@@ -127,6 +142,10 @@ func (e *Engine) CreateRunCheckout(ctx context.Context, ws domain.WorkspaceID, r
 // not exist inside the run container; an empty origin leaves that as git made
 // it.
 func (e *Engine) CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, task, origin string) (checkoutPath, branch string, err error) {
+	return e.createRunCheckout(ctx, ws, run, baseCommit, baseBranch, task, origin, false)
+}
+
+func (e *Engine) createRunCheckout(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, task, origin string, spare bool) (checkoutPath, branch string, err error) {
 	repo, err := e.existingRepoPath(ws)
 	if err != nil {
 		return "", "", err
@@ -148,13 +167,16 @@ func (e *Engine) CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID,
 	if resolved != baseCommit {
 		return "", "", fmt.Errorf("gitengine: base commit %q for branch %q is not a commit", baseCommit, baseBranch)
 	}
+	if e.cfg.VM != nil {
+		return e.createVMCheckout(ctx, repo, ws, run, checkoutPath, baseCommit, baseBranch, task, origin, spare)
+	}
 
 	if _, cloneErr := e.git(ctx, "", "clone", "--local", "--no-checkout", repo, checkoutPath); cloneErr != nil {
 		return "", "", cloneErr
 	}
 	cleanup := func() { _ = os.RemoveAll(checkoutPath) }
 
-	branch, err = e.uniqueRunBranch(ctx, repo, baseCommit, run, task)
+	branch, ref, err := e.reserveRunRef(ctx, repo, baseCommit, run, task, spare)
 	if err != nil {
 		cleanup()
 		return "", "", err
@@ -164,7 +186,7 @@ func (e *Engine) CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID,
 	// run of the same task onto the full-ID form forever.
 	cleanup = func() {
 		_ = os.RemoveAll(checkoutPath)
-		if _, delErr := e.git(ctx, repo, "update-ref", "-d", "refs/heads/"+branch, baseCommit); delErr != nil {
+		if _, delErr := e.git(ctx, repo, "update-ref", "-d", ref, baseCommit); delErr != nil {
 			slog.Warn("gitengine: release reserved run branch",
 				"run", run, "branch", branch, "error", delErr)
 		}
@@ -186,10 +208,12 @@ func (e *Engine) CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID,
 	if origin != "" {
 		if _, err := e.git(ctx, checkoutPath, "remote", "set-url", "origin", origin); err != nil {
 			cleanup()
-			return "", "", fmt.Errorf("gitengine: point session %s origin at %s: %w", run, origin, err)
+			// git repeats the origin in its arguments and its own message, and it may hold a
+			// credential: this error becomes the session's failure reason, which every reader sees.
+			return "", "", fmt.Errorf("gitengine: point session %s at its workspace's origin: %s", run, strings.ReplaceAll(err.Error(), origin, "<origin>"))
 		}
 	}
-	if err := e.writeRunMeta(run, runMeta{Base: baseCommit, Branch: branch, BaseBranch: baseBranch, Workspace: ws}); err != nil {
+	if err := e.writeRunMeta(run, runMeta{Base: baseCommit, Branch: branch, BaseBranch: baseBranch, Workspace: ws, Spare: spare}); err != nil {
 		cleanup()
 		return "", "", err
 	}
@@ -197,7 +221,7 @@ func (e *Engine) CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID,
 }
 
 // uniqueRunBranch picks and reserves the run's branch name: the readable
-// short form (aether/run-<slug>-<short-id>) unless that name is already
+// short form (cloudfield/run-<slug>-<short-id>) unless that name is already
 // claimed in the workspace, in which case the full run ID disambiguates
 // it. Two runs of the same task can only collide on the short ID, and the
 // full ID is unique by construction, so this terminates after one retry.
@@ -209,8 +233,16 @@ func (e *Engine) CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID,
 // git update-ref --create-reflog with an all-zero old value fails when
 // the ref already exists, which makes the claim atomic across concurrent
 // provisioning.
+//
+// A branch named cloudfield makes every cloudfield/run-* ref impossible,
+// because git stores refs/heads/cloudfield as a file where the directory
+// would go, so such a workspace keeps the aether/run- prefix.
 func (e *Engine) uniqueRunBranch(ctx context.Context, repo, base string, run domain.RunID, task string) (string, error) {
-	short := runBranch(task, shortID(run))
+	prefix, err := e.runPrefix(ctx, repo)
+	if err != nil {
+		return "", err
+	}
+	short := runBranch(prefix, task, shortID(run))
 	claimed, err := e.claimBranch(ctx, repo, short, base)
 	if err != nil {
 		return "", err
@@ -218,7 +250,7 @@ func (e *Engine) uniqueRunBranch(ctx context.Context, repo, base string, run dom
 	if claimed {
 		return short, nil
 	}
-	full := runBranch(task, string(run))
+	full := runBranch(prefix, task, string(run))
 	claimed, err = e.claimBranch(ctx, repo, full, base)
 	if err != nil {
 		return "", err
@@ -227,6 +259,15 @@ func (e *Engine) uniqueRunBranch(ctx context.Context, repo, base string, run dom
 		return "", fmt.Errorf("gitengine: branch %s already exists for session %s", full, run)
 	}
 	return full, nil
+}
+
+// runPrefix is the prefix of the session branches repo can hold.
+func (e *Engine) runPrefix(ctx context.Context, repo string) (string, error) {
+	blocked, err := e.branchExists(ctx, repo, "cloudfield")
+	if err != nil || !blocked {
+		return runBranchPrefix, err
+	}
+	return legacyRunBranchPrefix, nil
 }
 
 // claimBranch creates refs/heads/<branch> at base, reporting false when
@@ -251,7 +292,11 @@ func (e *Engine) claimBranch(ctx context.Context, repo, branch, base string) (bo
 // branchExists reports whether repo holds the exact branch ref. git
 // rev-parse exits 1 for an unknown ref, which is an answer, not a failure.
 func (e *Engine) branchExists(ctx context.Context, repo, branch string) (bool, error) {
-	_, err := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	return e.refExists(ctx, repo, "refs/heads/"+branch)
+}
+
+func (e *Engine) refExists(ctx context.Context, repo, ref string) (bool, error) {
+	_, err := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", ref)
 	if err == nil {
 		return true, nil
 	}
@@ -260,16 +305,6 @@ func (e *Engine) branchExists(ctx context.Context, repo, branch string) (bool, e
 		return false, nil
 	}
 	return false, err
-}
-
-// WorkspaceBranchExists reports whether the workspace bare repository
-// contains the exact branch ref.
-func (e *Engine) WorkspaceBranchExists(ctx context.Context, ws domain.WorkspaceID, branch string) (bool, error) {
-	repo, err := e.existingRepoPath(ws)
-	if err != nil {
-		return false, err
-	}
-	return e.branchExists(ctx, repo, branch)
 }
 
 // commitAll stages and commits everything in the run's checkout, authored
@@ -300,6 +335,9 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 	if err != nil {
 		return "", err
 	}
+	if e.IsVMCheckout(run) {
+		return e.vmCommit(ctx, run, message, author, signingKey)
+	}
 	if rmErr := os.Remove(filepath.Join(checkout, ".git", "info", "attributes")); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 		return "", fmt.Errorf("gitengine: drop checkout attributes override: %w", rmErr)
 	}
@@ -319,7 +357,7 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 	if err != nil {
 		return "", err
 	}
-	env := append(gitEnv(), "GIT_ATTR_SOURCE="+emptyTree)
+	env := append(e.gitEnv(), "GIT_ATTR_SOURCE="+emptyTree)
 	// core.fsmonitor in the checkout's config would be executed by commit;
 	// false disables it. Hooks likewise come from writable config.
 	neutral := []string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false"}
@@ -395,6 +433,9 @@ func (e *Engine) publishRunBranch(ctx context.Context, run domain.RunID) (commit
 	if err != nil {
 		return "", err
 	}
+	if meta.VM {
+		return e.publishVM(ctx, run, meta)
+	}
 	if nameErr := e.checkBranchName(ctx, meta.Branch); nameErr != nil {
 		return "", nameErr
 	}
@@ -403,13 +444,16 @@ func (e *Engine) publishRunBranch(ctx context.Context, run domain.RunID) (commit
 		return "", err
 	}
 
-	ref := "refs/heads/" + meta.Branch
-	before, _ := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", ref)
-	head, scratch, err := e.checkoutHeadSource(ctx, run, checkout, ref)
+	staged, ref, err := publishRefs(run, meta)
 	if err != nil {
 		return "", err
 	}
-	if _, fetchErr := e.git(ctx, repo, "fetch", "--quiet", scratch, "+"+ref+":"+ref); fetchErr != nil {
+	before, _ := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", ref)
+	head, scratch, err := e.checkoutHeadSource(ctx, run, checkout, staged)
+	if err != nil {
+		return "", err
+	}
+	if _, fetchErr := e.git(ctx, repo, "fetch", "--quiet", scratch, "+"+staged+":"+ref); fetchErr != nil {
 		return "", fmt.Errorf("gitengine: publish session branch %s: %w", run, fetchErr)
 	}
 	after, err := e.git(ctx, repo, "rev-parse", "--verify", ref)
@@ -438,6 +482,9 @@ func (e *Engine) removeRunCheckout(ctx context.Context, run domain.RunID) error 
 		return err
 	}
 	e.stopDiffWatch(run, true)
+	if e.IsVMCheckout(run) {
+		return e.removeVMCheckout(ctx, run, checkout, meta)
+	}
 	// Detach while source/evidence maintenance is excluded. Acquire this
 	// before the per-run snapshot lock, as CaptureEvidence does.
 	e.repoMaintenanceMu.Lock()

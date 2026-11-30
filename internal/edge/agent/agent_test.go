@@ -1,6 +1,7 @@
 package edgeagent
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -23,7 +24,7 @@ import (
 	"testing"
 	"time"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/coder/websocket"
 	"golang.org/x/crypto/ssh"
 )
@@ -42,9 +43,29 @@ type fakeEdge struct {
 	controls chan *edgeControl
 	data     chan *websocket.Conn
 	hellos   chan edgeproto.Hello
+	// version, when set, replaces edgeproto.Version in the challenge;
+	// relayOrigins is Ready.RelayOrigins.
+	version      int
+	relayOrigins []string
+	// refuseBadSignatures closes a connection whose enrollment signature
+	// does not verify with a policy violation, as a relay does, instead of
+	// failing the test.
+	refuseBadSignatures bool
+	// dropBadSignatures drops such a connection without a close frame;
+	// refusal, when set, refuses every enrollment with it as the relay's
+	// close reason.
+	dropBadSignatures bool
+	refusal           string
+	// readyKey, when set, is the edge key the ready names instead of pub;
+	// rawReady, when set, is sent instead of the ready.
+	readyKey ed25519.PublicKey
+	rawReady string
 
 	mu      sync.Mutex
 	tickets map[string]string
+	// notices, when set, gives each ready its Notices and their
+	// signature, from the hello's notice nonce.
+	notices func(serverID string, nonce []byte) (edgeproto.Notices, []byte)
 }
 
 type edgeControl struct {
@@ -102,7 +123,7 @@ func (e *fakeEdge) control(w http.ResponseWriter, r *http.Request) {
 	ctx := context.Background()
 	nonce := make([]byte, edgeproto.NonceSize)
 	_, _ = rand.Read(nonce)
-	writeMsg(e.t, c, edgeproto.Challenge{Version: edgeproto.Version, Nonce: nonce, Origin: e.origin})
+	writeMsg(e.t, c, edgeproto.Challenge{Version: cmp.Or(e.version, edgeproto.Version), Nonce: nonce, Origin: e.origin})
 	_, data, err := c.Read(ctx)
 	if err != nil {
 		return
@@ -124,10 +145,34 @@ func (e *fakeEdge) control(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := edgeproto.VerifyEnrollment(key, e.origin, nonce, hello.Signature)
 	if err != nil {
-		e.t.Errorf("enrollment signature: %v", err)
+		if !e.refuseBadSignatures {
+			e.t.Errorf("enrollment signature: %v", err)
+		}
+		if !e.dropBadSignatures {
+			_ = c.Close(websocket.StatusPolicyViolation, err.Error())
+		}
 		return
 	}
-	writeMsg(e.t, c, edgeproto.Ready{ServerID: id, State: e.state, EdgeKey: e.pub})
+	if e.refusal != "" {
+		_ = c.Close(websocket.StatusPolicyViolation, e.refusal)
+		return
+	}
+	e.mu.Lock()
+	notices := e.notices
+	e.mu.Unlock()
+	ready := edgeproto.Ready{ServerID: id, State: e.state, EdgeKey: e.pub, RelayOrigins: e.relayOrigins}
+	if e.readyKey != nil {
+		ready.EdgeKey = e.readyKey
+	}
+	if e.rawReady != "" {
+		_ = c.Write(ctx, websocket.MessageText, []byte(e.rawReady))
+		_, _, _ = c.Read(ctx)
+		return
+	}
+	if notices != nil {
+		ready.Notices, ready.NoticesSignature = notices(id, hello.NoticeNonce)
+	}
+	writeMsg(e.t, c, ready)
 	ec := &edgeControl{t: e.t, c: c, serverID: id, msgs: make(chan edgeproto.Message, 64)}
 	select {
 	case e.controls <- ec:
@@ -369,8 +414,8 @@ func TestEnrollPinsEdgeKeyPrivately(t *testing.T) {
 	a := newAgent(t, edge.srv.URL, dir, newFakeSSH())
 	run(t, a)
 	ec := edge.nextControl(t)
-	if ec.serverID != a.ServerID() {
-		t.Fatalf("edge derived %s, agent is %s", ec.serverID, a.ServerID())
+	if ec.serverID != a.serverID {
+		t.Fatalf("edge derived %s, agent is %s", ec.serverID, a.serverID)
 	}
 	expect[edgeproto.Directory](t, ec)
 	pinned, err := a.state.PinnedKey()
@@ -786,7 +831,7 @@ func TestLeaveUnenrollsAndForgetsTheOwner(t *testing.T) {
 	state := OpenState(dir)
 	setOwner(t, state, edge.pub, edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "1"})
 	a := newAgent(t, edge.srv.URL, dir, nil)
-	if _, _, err := state.IssueClaimCode(a.ServerID(), "", time.Now()); err != nil {
+	if _, _, err := state.IssueClaimCode(a.serverID, "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.Leave(context.Background()); err != nil {

@@ -12,8 +12,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	edgeclient "github.com/3xDevOps/Aether/internal/edge/client"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
+	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 )
 
 // edgeDomain is the domain of the logical host names git remotes use for
@@ -93,7 +93,7 @@ func DialLinked(ctx context.Context, cfg Config, user string) (*ssh.Client, erro
 }
 
 func dialDirect(ctx context.Context, cfg Config, user string, signer ssh.Signer) (*ssh.Client, error) {
-	nc, err := (&net.Dialer{Timeout: directTimeout}).DialContext(ctx, "tcp", cfg.Addr)
+	nc, err := (&net.Dialer{Timeout: directTimeout, Control: dialControl}).DialContext(ctx, "tcp", cfg.Addr)
 	if err != nil {
 		return nil, fmt.Errorf("dial %s: %w", cfg.Addr, err)
 	}

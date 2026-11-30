@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 var testMergePlan = protocol.MemberMergePlan{
@@ -101,5 +101,47 @@ func TestAcceptNamesTheProposal(t *testing.T) {
 	got, err := acceptDecision(*p, false, true, false, bufio.NewReader(strings.NewReader("")), &out)
 	if err != nil || got.PlanDigest != plan.PlanDigest {
 		t.Fatalf("accept --yes = %+v, %v; want the printed plan's digest", got, err)
+	}
+}
+
+// In an admin and super admin merge each side is asked about its own role:
+// the admin proposer keeping admin does not skip the super admin's question,
+// and the printed role follows both answers.
+func TestAcceptDecisionAsksEachSideAboutItsOwnRole(t *testing.T) {
+	plan := testMergePlan
+	plan.Minted.Role, plan.Proposer.Role = "super_admin", "admin"
+	plan.Role, plan.RoleWithKeepAdmin, plan.KeepAdminRequired = "admin", "super_admin", false
+	for _, tc := range []struct{ input, wantRole string }{{"y\ny\n", "super_admin"}, {"n\ny\n", "admin"}} {
+		p := protocol.MemberMergeProposal{ID: "mrp-1", MintedID: "m-admin", ProposerID: "m-gh", ProposerKeepAdmin: true, KeepSettingsOf: "m-admin", PlanDigest: "d", Plan: &plan}
+		var out strings.Builder
+		got, err := acceptDecision(p, false, false, true, bufio.NewReader(strings.NewReader(tc.input)), &out)
+		if err != nil || got.KeepAdmin != (tc.wantRole == "super_admin") {
+			t.Fatalf("input %q: accept = %+v, %v", tc.input, got, err)
+		}
+		for _, w := range []string{"keep it super_admin?", "the merged member will be " + tc.wantRole + "\n"} {
+			if !strings.Contains(out.String(), w) {
+				t.Errorf("input %q: output lacks %q:\n%s", tc.input, w, out.String())
+			}
+		}
+	}
+}
+
+func TestMergePlanNamesTheLoginsThatMove(t *testing.T) {
+	plan := testMergePlan
+	plan.Minted.Logins = []protocol.MergeLogin{{Agent: "claude", ID: "lgn-test1", Name: "work"}}
+	plan.Proposer.Logins = []protocol.MergeLogin{{Agent: "claude", ID: "lgn-test2", Name: "work"}, {Agent: "claude", ID: "lgn-test3", Name: "team"}}
+	var out strings.Builder
+	if _, err := mergeProposal(plan, "C", "m-admin", false, true, true, bufio.NewReader(strings.NewReader("")), &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"1. Ada (m-admin), admin\n   tailnet login: ada@\n   claude login work (lgn-test1)\n",
+		"2. Ada GH (m-gh), collaborator\n   claude login work (lgn-test2)\n   claude login team (lgn-test3)\n",
+		"its added logins move to m-admin, off for shares; one whose name m-admin already has is renamed to the first free of <name>-2, <name>-3, ...:\n" +
+			"  claude login work (lgn-test2)\n  claude login team (lgn-test3)\n",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("merge plan lacks %q:\n%s", want, out.String())
+		}
 	}
 }

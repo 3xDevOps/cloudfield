@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/agentstatus"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/harness"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // legalTransition encodes the run lifecycle table. Any state that holds a
@@ -63,6 +63,16 @@ const maxPublicRunStatusReason = 256
 
 func publicRunStatusReason(reason string) string {
 	reason = strings.TrimSpace(reason)
+	if base, note := withoutCleanupNote(reason); note != "" {
+		// Redaction and the length cap apply to the reason, never the note.
+		public := []rune(publicRunStatusReason(base))
+		if room := maxPublicRunStatusReason - len("; "+note); len(public) > room {
+			head := room * 2 / 5
+			tail := room - head - 5
+			public = append(append(public[:head:head], []rune(" ... ")...), public[len(public)-tail:]...)
+		}
+		return withCleanupNote(string(public), note)
+	}
 	for _, w := range waitingPrefixes {
 		if rest, ok := strings.CutPrefix(reason, w.prefix); ok {
 			reason = rest
@@ -118,6 +128,7 @@ func publicRunStatusReason(reason string) string {
 // paths, command output or credentials. The detailed error stays in server logs.
 const (
 	cleanupEvidenceError = "Evidence preservation failed; cleanup will retry"
+	cleanupKeptError     = "Evidence preservation failed; cleanup stopped retrying and keeps the sandbox until the session is deleted"
 	cleanupRuntimeError  = "Execution cleanup failed; cleanup will retry"
 	cleanupStateError    = "Cleanup state persistence failed; cleanup will retry"
 	cleanupLookupError   = "Execution ownership lookup failed; cleanup will retry"
@@ -126,7 +137,7 @@ const (
 
 func publicCleanupError(cause string) string {
 	switch cause {
-	case "", cleanupEvidenceError, cleanupRuntimeError, cleanupStateError, cleanupLookupError, cleanupUnknownError:
+	case "", cleanupEvidenceError, cleanupKeptError, cleanupRuntimeError, cleanupStateError, cleanupLookupError, cleanupUnknownError:
 		return cause
 	default:
 		return cleanupUnknownError
@@ -145,7 +156,7 @@ func (s *Scheduler) recordCleanupErrorLocked(entry *supervised, cause string) {
 	if entry == nil || s.runs[entry.runID] != entry {
 		return
 	}
-	cause = publicCleanupError(cause)
+	cause = entry.evidenceCause(publicCleanupError(cause))
 	changed := entry.cleanupError != cause
 	entry.cleanupError = cause
 	if err := s.persistRetainedSidecar(entry.sidecar()); err != nil {
@@ -306,12 +317,23 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 	if to.Terminal() && !from.Terminal() {
 		finishedAt = &now
 	}
-	d, err := s.activityLocked(ctx, run, s.runs[run], to, reason)
+	e := s.runs[run]
+	// A turn ends when the run parks, or when a turn shown on a parked run
+	// (turnShown) gives way to another reason, which keeps the status.
+	// Mail read as owed during the turn is not owed at its end.
+	// A transition that fails leaves both as they were.
+	unsettle := func() {}
+	if e != nil && (from != to || e.midTurn && !turnShown(reason)) {
+		oldParked, oldOwed, oldBehind := e.parkedSince, e.owedWake, e.behindTurn
+		e.parkedSince, e.owedWake, e.behindTurn = now, "", ""
+		unsettle = func() { e.parkedSince, e.owedWake, e.behindTurn = oldParked, oldOwed, oldBehind }
+	}
+	d, err := s.activityLocked(ctx, run, e, to, reason)
 	if err != nil {
+		unsettle()
 		return err
 	}
 	public, activity := d.reason, d.activity
-	e := s.runs[run]
 	// The child-runs reason Aether wrote stays its own while the run shows it.
 	var workersReason string
 	if e != nil {
@@ -322,10 +344,21 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 			workersReason = e.workersReason
 		}
 		// A stale marker is harmless: it only claims the reason it names.
-		if to.Live() && workersReason != e.workersReason {
+		// A stall's marker is written before the row that shows it and
+		// cleared after the row that ends it, so a crash between the two
+		// leaves a row recovery can read.
+		stalled, under := d.stalled, d.under
+		if d.stalled == "" {
+			stalled, under = e.stalled, e.stalledOver
+		}
+		if to.Live() && (workersReason != e.workersReason || stalled != e.stalled || under != e.stalledOver) {
 			next := e.sidecar()
-			next.WorkersReason = workersReason
+			next.WorkersReason, next.Stalled, next.StalledOver = workersReason, stalled, under
+			if d.stalled != "" {
+				next.StalledReason = public
+			}
 			if writeErr := s.writeSidecar(next); writeErr != nil {
+				unsettle()
 				return fmt.Errorf("scheduler: persist the subsessions reason: %w", writeErr)
 			}
 		}
@@ -339,18 +372,36 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 	}
 	stamp, err := write(ctx, run, to, public, activity, startedAt, finishedAt)
 	if err != nil {
+		unsettle()
 		return err
 	}
+	s.judgeExposed(ctx, run, to)
 	payload := events.RunStatusPayload{
-		From: from, To: to, Reason: public, Activity: activity, Cause: d.cause, Wait: d.wait, StatusSeq: stamp.StatusSeq,
+		From: from, To: to, Reason: public, Activity: activity, Cause: d.cause, Wait: d.wait, Stalled: d.stalled, StatusSeq: stamp.StatusSeq,
 		OutcomeUnseen: stamp.OutcomeUnseen, FinishUnopened: stamp.FinishUnopened,
 		Review: stamp.Review, ReviewChangedAt: stamp.ReviewChangedAt,
 	}
 	if e != nil {
 		payload.Reread = from == to && e.activity == activity && e.reason == public && e.cause == d.cause &&
 			d.wait != nil && sameWait(d.wait, e.wait)
+		// A state the rule does not replace, such as a disconnected agent,
+		// is one no wake reaches: what was read as owed before it is not
+		// owed the moment it ends, and the ten minutes run from its end.
+		if d.stalled == "" && (!owedWakeShows(activity) || e.stalled == "" && !owedWakeShows(e.activity)) {
+			e.parkedSince, e.owedWake = now, ""
+		}
 		e.status, e.reason, e.activity, e.cause, e.wait = to, public, activity, d.cause, d.wait
+		// The raw reason says so whatever the run shows: a parent's reads
+		// "waiting for 1 subsession", and an agent's summary is never raw.
+		e.midTurn = to == domain.RunNeedsAttention && turnShown(reason)
+		ended := e.stalled != "" && d.stalled == ""
+		e.stalled, e.stalledOver = d.stalled, d.under
 		e.workersReason = workersReason
+		if ended && to.Live() {
+			if err := s.writeSidecar(e.sidecar()); err != nil {
+				slog.Warn("scheduler: clear a stall's marker", "run", run, "error", err)
+			}
+		}
 		if startedAt != nil {
 			e.startedAt = now
 		}
@@ -413,46 +464,65 @@ type sidecar struct {
 	Mode            domain.LaunchMode `json:"mode,omitempty"`
 	AppServer       bool              `json:"app_server,omitempty"`
 	ServerTurn      bool              `json:"server_turn,omitempty"`
+	IdleWake        bool              `json:"idle_wake,omitempty"`
 	Paused          bool              `json:"paused"`
+	DiskHeld        bool              `json:"disk_held,omitempty"`
+	MemorySaved     uint64            `json:"memory_saved,omitempty"`
 	KillRequested   bool              `json:"kill_requested"`
 	Retained        bool              `json:"retained,omitempty"`
 	RetainedUntil   *time.Time        `json:"retained_until,omitempty"`
 	DestroyPending  bool              `json:"destroy_pending,omitempty"`
 	EvidencePending bool              `json:"evidence_pending,omitempty"`
+	CaptureAttempts int               `json:"capture_attempts,omitempty"`
+	CaptureRetryAt  time.Time         `json:"capture_retry_at,omitzero"`
+	CaptureWaived   bool              `json:"capture_waived,omitempty"`
 	CleanupError    string            `json:"cleanup_error,omitempty"`
 	RunUser         string            `json:"run_user,omitempty"`
 	Home            string            `json:"home,omitempty"`
 	// LoginMember is the account owner whose login paths the container
 	// mounts, empty when it mounts none.
 	LoginMember string `json:"login_member,omitempty"`
+	// LoginID is LoginMember's added login the container mounts.
+	LoginID domain.LoginID `json:"login_id,omitempty"`
 	// VerifiedLogins are the account owners whose own login the runtime
 	// confirmed in a container of this run.
-	VerifiedLogins      []domain.MemberID        `json:"verified_logins,omitempty"`
-	Reporter            harness.Reporter         `json:"reporter,omitempty"`
-	Egress              bool                     `json:"egress,omitempty"`
-	AgentState          agentstatus.State        `json:"agent_state,omitempty"`
-	AgentReason         string                   `json:"agent_reason,omitempty"`
-	AgentTools          bool                     `json:"agent_tools,omitempty"`
-	AgentUsageLimit     bool                     `json:"agent_usage_limit,omitempty"`
-	TurnStartedAt       *time.Time               `json:"turn_started_at,omitempty"`
-	BetweenTurns        bool                     `json:"between_turns,omitempty"`
-	PendingInputs       []domain.RunInputRequest `json:"pending_inputs,omitempty"`
-	InputStartedAt      *time.Time               `json:"input_started_at,omitempty"`
-	InputPublishPending bool                     `json:"input_publish_pending,omitempty"`
-	ReportedOutcome     domain.RunStatus         `json:"reported_outcome,omitempty"`
-	IdleReason          string                   `json:"blocked_reason,omitempty"`
-	IdleShown           bool                     `json:"blocked_shown,omitempty"`
-	IdleReportID        string                   `json:"blocked_report_id,omitempty"`
-	IdleReportAt        *time.Time               `json:"blocked_report_at,omitempty"`
-	WorkersReason       string                   `json:"workers_reason,omitempty"`
-	RelaunchedAt        *time.Time               `json:"relaunched_at,omitempty"`
-	ExitObserved        bool                     `json:"exit_observed"`
-	ExitCode            int                      `json:"exit_code"`
-	EvidenceIdentity    string                   `json:"evidence_identity,omitempty"`
-	BridgeDigest        string                   `json:"bridge_digest,omitempty"`
-	BridgePath          string                   `json:"bridge_path,omitempty"`
-	CoordDir            string                   `json:"coord_dir,omitempty"`
-	GitAuthorEmail      string                   `json:"git_author_email,omitempty"`
+	VerifiedLogins []domain.Account `json:"verified_logins,omitempty"`
+	// Restricted are the accounts the run left on a restriction message.
+	Restricted      []domain.MemberID        `json:"restricted,omitempty"`
+	Reporter        harness.Reporter         `json:"reporter,omitempty"`
+	Egress          bool                     `json:"egress,omitempty"`
+	AgentState      agentstatus.State        `json:"agent_state,omitempty"`
+	AgentReason     string                   `json:"agent_reason,omitempty"`
+	AgentTools      bool                     `json:"agent_tools,omitempty"`
+	AgentUsageLimit bool                     `json:"agent_usage_limit,omitempty"`
+	TurnStartedAt   *time.Time               `json:"turn_started_at,omitempty"`
+	BetweenTurns    bool                     `json:"between_turns,omitempty"`
+	PendingInputs   []domain.RunInputRequest `json:"pending_inputs,omitempty"`
+	// InputOpenedAt is when each of PendingInputs opened, in their order.
+	InputOpenedAt       []time.Time      `json:"input_opened_at,omitempty"`
+	InputStartedAt      *time.Time       `json:"input_started_at,omitempty"`
+	InputPublishPending bool             `json:"input_publish_pending,omitempty"`
+	ReportedOutcome     domain.RunStatus `json:"reported_outcome,omitempty"`
+	IdleReason          string           `json:"blocked_reason,omitempty"`
+	IdleShown           bool             `json:"blocked_shown,omitempty"`
+	IdleReportID        string           `json:"blocked_report_id,omitempty"`
+	IdleReportAt        *time.Time       `json:"blocked_report_at,omitempty"`
+	WorkersReason       string           `json:"workers_reason,omitempty"`
+	// Stalled names the fact that made the run need a member, and
+	// StalledOver is the raw reason its reason replaced.
+	Stalled domain.Stall `json:"stalled,omitempty"`
+	// StalledReason is the public reason the stall shows: the marker
+	// stands for a row with that reason and no other.
+	StalledReason    string     `json:"stalled_reason,omitempty"`
+	StalledOver      string     `json:"stalled_over,omitempty"`
+	RelaunchedAt     *time.Time `json:"relaunched_at,omitempty"`
+	ExitObserved     bool       `json:"exit_observed"`
+	ExitCode         int        `json:"exit_code"`
+	EvidenceIdentity string     `json:"evidence_identity,omitempty"`
+	BridgeDigest     string     `json:"bridge_digest,omitempty"`
+	BridgePath       string     `json:"bridge_path,omitempty"`
+	CoordDir         string     `json:"coord_dir,omitempty"`
+	GitAuthorEmail   string     `json:"git_author_email,omitempty"`
 	// AgentSessionID is the agent's own session, from the session host or
 	// the agent's status reports, and AgentCost that session's running cost
 	// as of the latest spend the run was charged. AgentExec is the managed
@@ -461,15 +531,28 @@ type sidecar struct {
 	AgentSessionID string                `json:"agent_session_id,omitempty"`
 	AgentCost      float64               `json:"agent_cost,omitempty"`
 	AgentExec      *runtime.ExecIdentity `json:"agent_exec,omitempty"`
-	Switch         *switchIntent         `json:"switch,omitempty"`
-	AccountSwap    *accountSwap          `json:"account_swap,omitempty"`
-	UsageLimit     string                `json:"usage_limit,omitempty"`
+	// AgentKeeper reattaches to the keeper AgentExec runs. An older server
+	// ignores it and stops AgentExec.
+	AgentKeeper *keeperRecord `json:"agent_keeper,omitempty"`
+	Switch      *switchIntent `json:"switch,omitempty"`
+	AccountSwap *accountSwap  `json:"account_swap,omitempty"`
+	UsageLimit  string        `json:"usage_limit,omitempty"`
+	// AsleepSince is when idleness stopped the container; WakeError is the
+	// last wake's failure.
+	AsleepSince *time.Time `json:"asleep_since,omitempty"`
+	AsleepSaved bool       `json:"asleep_saved,omitempty"`
+	WakeError   string     `json:"wake_error,omitempty"`
 }
 
 // sidecar snapshots the entry's durable state. Caller must hold s.mu.
 func (e *supervised) sidecar() sidecar {
+	var stalledReason string
+	if e.stalled != "" {
+		stalledReason = e.reason
+	}
 	var inputStartedAt *time.Time
 	pendingInputs := e.pendingInputs
+	var inputOpenedAt []time.Time
 	inputPublishPending := e.inputPublishPending
 	if (len(pendingInputs) != 0 || inputPublishPending) && !e.status.Terminal() && !e.exitObserved && !e.retained && !e.destroyPending {
 		started := e.startedAt
@@ -478,12 +561,22 @@ func (e *supervised) sidecar() sidecar {
 		pendingInputs = nil
 		inputPublishPending = false
 	}
+	for _, request := range pendingInputs {
+		inputOpenedAt = append(inputOpenedAt, e.inputOpened[request])
+	}
 	var swap *accountSwap
 	if e.accountSwap != nil {
 		copied := *e.accountSwap
 		swap = &copied
 	}
-	var relaunchedAt, idleReportAt, turnStartedAt *time.Time
+	var relaunchedAt, idleReportAt, turnStartedAt, asleepSince *time.Time
+	if t := e.asleepSince; !t.IsZero() {
+		asleepSince = &t
+	}
+	var wakeError string
+	if e.wakeErr != nil {
+		wakeError = e.wakeErr.Error()
+	}
 	if t := e.relaunchedAt; !t.IsZero() {
 		relaunchedAt = &t
 	}
@@ -500,17 +593,25 @@ func (e *supervised) sidecar() sidecar {
 		Mode:                e.launchMode,
 		AppServer:           e.appServer,
 		ServerTurn:          e.serverTurn,
+		IdleWake:            e.idleWake,
 		Paused:              e.paused,
+		DiskHeld:            e.diskHeld,
+		MemorySaved:         e.memorySaved,
 		KillRequested:       e.killRequested,
 		Retained:            e.retained,
 		RetainedUntil:       e.retainedUntil,
 		DestroyPending:      e.destroyPending,
 		EvidencePending:     e.evidencePending,
+		CaptureAttempts:     e.captureRetry.attempts,
+		CaptureRetryAt:      e.captureRetry.next,
+		CaptureWaived:       e.captureWaived,
 		CleanupError:        publicCleanupError(e.cleanupError),
 		RunUser:             e.runUser,
 		Home:                e.home,
 		LoginMember:         string(e.loginMember),
+		LoginID:             e.loginID,
 		VerifiedLogins:      e.verifiedLogins,
+		Restricted:          e.restricted,
 		Reporter:            e.reporter,
 		Egress:              e.egress,
 		AgentState:          e.agentReport.State,
@@ -520,6 +621,7 @@ func (e *supervised) sidecar() sidecar {
 		TurnStartedAt:       turnStartedAt,
 		BetweenTurns:        e.betweenTurns,
 		PendingInputs:       pendingInputs,
+		InputOpenedAt:       inputOpenedAt,
 		InputStartedAt:      inputStartedAt,
 		InputPublishPending: inputPublishPending,
 		ReportedOutcome:     e.reported,
@@ -528,6 +630,9 @@ func (e *supervised) sidecar() sidecar {
 		IdleReportID:        e.idleReportID,
 		IdleReportAt:        idleReportAt,
 		WorkersReason:       e.workersReason,
+		Stalled:             e.stalled,
+		StalledReason:       stalledReason,
+		StalledOver:         e.stalledOver,
 		RelaunchedAt:        relaunchedAt,
 		ExitObserved:        e.exitObserved,
 		ExitCode:            e.exitCode,
@@ -539,9 +644,13 @@ func (e *supervised) sidecar() sidecar {
 		AgentSessionID:      e.agentSessionID,
 		AgentCost:           e.agentCost,
 		AgentExec:           e.agentExec,
+		AgentKeeper:         e.agentKeeper,
 		Switch:              e.switchIntent,
 		AccountSwap:         swap,
 		UsageLimit:          e.usageLimit,
+		AsleepSince:         asleepSince,
+		AsleepSaved:         e.asleepSaved,
+		WakeError:           wakeError,
 	}
 }
 
@@ -674,6 +783,11 @@ func (s *Scheduler) removeSidecar(run domain.RunID) {
 	}
 	s.releaseCoordination(run)
 	s.removeScratch(string(run))
+	s.removeAccountConfig(run)
+	s.removeVMDatabases(run)
+	if s.ompFront != nil {
+		s.ompFront.Close(string(run))
+	}
 }
 
 const stoppedByParentReason = "stopped by parent session "

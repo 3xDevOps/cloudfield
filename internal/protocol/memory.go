@@ -3,7 +3,7 @@ package protocol
 import (
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // Team memory methods. See docs/plans/2026-10-19-team-memory.md. The run
@@ -37,15 +37,11 @@ const (
 )
 
 const (
-	MemoryMaxTitleBytes       = store.MemoryMaxTitleBytes
 	MemoryMaxBodyBytes        = 1 << 10
 	MemoryMaxFiles            = store.MemoryMaxFiles
 	MemoryMaxFileBytes        = 512
 	MemoryMaxAgentNotesPerRun = 20
 	MemoryMaxSimilar          = 3
-	MemoryPinWorkspaceBytes   = store.MemoryPinWorkspaceBytes
-	MemoryPinMemberBytes      = store.MemoryPinMemberBytes
-	MemoryPinLineOverhead     = store.MemoryPinLineOverhead
 	MemorySearchLimit         = 10
 	MemorySearchMaxLimit      = 100
 	MemoryBriefMaxBytes       = 3 << 10

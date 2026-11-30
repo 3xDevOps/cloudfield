@@ -24,6 +24,8 @@ export interface SectionLane extends LaneBase {
   open: boolean
   /** Runs in this section that ended before the window. */
   before: number
+  /** `before` is a lower bound: the server holds finished sessions of this section, with subsessions it has not counted, that were not read. */
+  beforeAtLeast: boolean
   member?: Member
 }
 
@@ -50,7 +52,7 @@ export interface RunLane extends LaneBase {
   card: BoardCard
   title: string
   segments: Segment[]
-  /** Set once the run ended, from its status: the viewer's state can read Ready for review instead. */
+  /** Set once the run ended, from its status: the viewer's state can read Finished: review instead. */
   outcome?: PresentationState
   start: number
   end: number
@@ -100,6 +102,8 @@ export interface LanesInput {
   /** Enhanced runs can show subagents. */
   canShowAgents: (card: BoardCard) => boolean
   archived: boolean
+  /** Finished rows in scope the server holds and `cards` leave out, and the viewer's own among them: each ended before any window read so far. */
+  unread: { rows: number; mine: number }
 }
 
 export interface LanesModel {
@@ -110,7 +114,7 @@ export interface LanesModel {
   inWindow: number
 }
 
-export const sectionOrder: RunGroup[] = ['needs-you', 'working', 'review', 'finished']
+const sectionOrder: RunGroup[] = ['needs-you', 'review', 'working', 'finished']
 const groupRank = Object.fromEntries(sectionOrder.map((group, i) => [group, i])) as Record<RunGroup, number>
 const familyChildrenOpen = 8
 const agentDepth = 4
@@ -206,6 +210,7 @@ const familyRank: Record<Tone, number> = {
   disconnected: 3,
   neutral: 3,
   done: 2,
+  held: 2,
   closed: 1,
 }
 const outcomeRank: Partial<Record<Tone, number>> = { failed: 3, done: 2, closed: 1 }
@@ -230,7 +235,7 @@ function childCounts(members: RunLane[]): string {
   return [
     counts.needsYou > 0 && `${counts.needsYou} needs you`,
     counts.working > 0 && `${counts.working} working`,
-    counts.done > 0 && `${counts.done} done`,
+    counts.done > 0 && `${counts.done} finished`,
     counts.failed > 0 && `${counts.failed} failed`,
   ].filter(Boolean).join(' · ')
 }
@@ -262,7 +267,7 @@ function agentLanes(run: RunLane, load: AgentLoad, now: number): Lane[] {
       end: parse(agent.settledAt) ?? (state === 'running' ? now : parse(agent.turnEndedAt) ?? now),
     })
     if (depth === agentDepth && agent.children.length > 0) {
-      out.push({ kind: 'note', key: `${key}:nested`, level: run.level + depth + 1, parentKey: key, runID, text: `Nested workflow · ${count(id)} agents`, retry: false })
+      out.push({ kind: 'note', key: `${key}:nested`, level: run.level + depth + 1, parentKey: key, runID, text: `Nested tree · ${count(id)} agents`, retry: false })
       return
     }
     for (const child of agent.children) walk(child, depth + 1, key)
@@ -280,19 +285,30 @@ export function buildLanes(input: LanesInput): LanesModel {
   const { window, open, ctx } = input
   const least = (window.end - window.start) / 300
   const all = units(input).sort(unitOrder)
-  const sections = new Map<string, { label: string; member?: Member; units: Unit[]; before: number; finished: boolean }>()
+  const { unread } = input
+  const sections = new Map<string, { label: string; member?: Member; units: Unit[]; before: number; atLeast: boolean; finished: boolean }>()
   const sectionKeys: string[] = []
   if (input.group === 'status') {
     for (const group of sectionOrder) {
-      sections.set(group, { label: group === 'finished' && input.archived ? 'Archived' : groupLabel[group], units: [], before: 0, finished: group === 'finished' })
+      const finished = group === 'finished'
+      sections.set(group, {
+        label: finished && input.archived ? 'Archived' : groupLabel[group], units: [], finished,
+        before: finished ? unread.rows : 0, atLeast: finished && unread.rows > 0,
+      })
       sectionKeys.push(group)
     }
   } else {
-    const owners = [...new Set(all.map(ownerKey))]
+    const viewer = unread.mine > 0 && ctx.viewerID ? [ctx.viewerID] : []
+    const owners = [...new Set([...all.map(ownerKey), ...viewer])]
     const name = (id: string) => ctx.members[id]?.display_name ?? id
     owners.sort((a, b) => Number(b === ctx.viewerID) - Number(a === ctx.viewerID) || name(a).localeCompare(name(b)))
     for (const id of owners) {
-      sections.set(id, { label: id === ctx.viewerID ? `${name(id)} (you)` : name(id), member: ctx.members[id], units: [], before: 0, finished: false })
+      const own = id === ctx.viewerID
+      sections.set(id, {
+        label: own ? `${name(id)} (you)` : name(id), member: ctx.members[id], units: [], finished: false,
+        // Rows the server left out are counted as the viewer's or not, never by which teammate owns them.
+        before: own ? unread.mine : 0, atLeast: own ? unread.mine > 0 : unread.rows > unread.mine,
+      })
       sectionKeys.push(id)
     }
   }
@@ -300,7 +316,7 @@ export function buildLanes(input: LanesInput): LanesModel {
   for (const unit of all) {
     const section = sections.get(input.group === 'status' ? unit.group : ownerKey(unit))!
     const shown = unit.members.filter((lane) => reaches(lane, window))
-    section.before += unit.members.filter((lane) => lane.end < window.start).length
+    section.before += unit.members.filter((lane) => lane.end < window.start).length + (unit.root.run.subsessionsLeft?.finished ?? 0)
     inWindow += shown.length
     if (shown.length > 0) section.units.push({ ...unit, members: shown })
   }
@@ -320,7 +336,8 @@ export function buildLanes(input: LanesInput): LanesModel {
     const key = `section:${id}`
     const count = section.units.reduce((n, unit) => n + unit.members.length, 0)
     const sectionOpen = open.get(key) ?? !section.finished
-    lanes.push({ kind: 'section', key, level: 1, label: section.label, count, open: sectionOpen, before: section.before, member: section.member })
+    // Like the sidebar and the board, a session counts with its subsessions as one.
+    lanes.push({ kind: 'section', key, level: 1, label: section.label, count: section.units.length, open: sectionOpen, before: section.before, beforeAtLeast: section.atLeast, member: section.member })
     if (!sectionOpen) {
       if (!section.finished || count === 0) continue
       const members = section.units.flatMap((unit) => unit.members)
@@ -361,7 +378,8 @@ export function buildLanes(input: LanesInput): LanesModel {
       })
       drawn.set(parent.card.run.id, familyKey)
       for (const lane of children) drawn.set(lane.card.run.id, familyKey)
-      for (const lane of familyOpen ? [parent, ...children] : needs) lanes.push(...withAgents({ ...lane, level: 3, parentKey: familyKey }))
+      const folded = unit.members.filter((lane) => needs.includes(lane) || lane.card.group === 'review')
+      for (const lane of familyOpen ? [parent, ...children] : folded) lanes.push(...withAgents({ ...lane, level: 3, parentKey: familyKey }))
     }
   }
   return { lanes, drawn, inWindow }

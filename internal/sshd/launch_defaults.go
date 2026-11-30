@@ -11,12 +11,12 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/fallback"
-	"github.com/3xDevOps/Aether/internal/harness"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/fallback"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func init() {
@@ -164,6 +164,18 @@ func validLaunchAgentName(name string) error {
 // against what a launch could use now. A choice that fails stays saved and
 // is reported, never rewritten.
 func (s *Server) launchDefaultsResult(ctx context.Context, member domain.MemberID) (protocol.LaunchDefaultsResult, *protocol.Error) {
+	out, perr := s.savedLaunchDefaults(ctx, member)
+	if perr != nil {
+		return out, perr
+	}
+	var err error
+	if out.PermissionPrompts, err = s.permissionPrompts(ctx, member); err != nil {
+		return out, rpcError(err)
+	}
+	return out, nil
+}
+
+func (s *Server) savedLaunchDefaults(ctx context.Context, member domain.MemberID) (protocol.LaunchDefaultsResult, *protocol.Error) {
 	saved, err := s.cfg.Store.LaunchDefaults(ctx, member)
 	if errors.Is(err, store.ErrNotFound) {
 		return protocol.LaunchDefaultsResult{}, nil
@@ -231,7 +243,7 @@ func (s *Server) launchDefaultsResult(ctx context.Context, member domain.MemberI
 	}
 	agents, err := s.ListAgents(ctx, member, account)
 	if err != nil {
-		reason := "Aether could not list the agents on this account to check it: " + rpcError(err).Message
+		reason := "Cloudfield could not list the agents on this account to check it: " + rpcError(err).Message
 		if saved.Agent != "" {
 			unknown("agent", saved.Agent, reason)
 		}
@@ -255,8 +267,14 @@ func (s *Server) launchDefaultsResult(ctx context.Context, member domain.MemberI
 			continue
 		}
 		i := slices.IndexFunc(agents, func(info protocol.AgentInfo) bool { return info.Name == name })
-		if login := agents[i].LoginFound; login != nil && !*login {
-			unknown("agents."+name, name, "no "+name+" login file was found on this account; it launches only if an API key in the environment signs it in")
+		if problem := agents[i].LoginProblem; problem != "" {
+			way := "aether agent login " + name
+			if agents[i].LoginCommand == "" {
+				way = "aether terminal"
+			}
+			unknown("agents."+name, name, name+"'s login on this account is signed out: "+problem+"; sign in with: "+way)
+		} else if login := agents[i].LoginFound; login != nil && !*login {
+			unknown("agents."+name, name, "no "+name+" login was found on this account; it launches only if an API key in the environment signs it in")
 		}
 		if a.Mode == domain.LaunchACP && !agents[i].EnhancedInstalled {
 			issue("agents."+name+".mode", string(a.Mode), name+"'s enhanced mode is not installed on this account; install it from the launch dialog")
@@ -270,7 +288,7 @@ func (s *Server) launchDefaultsResult(ctx context.Context, member domain.MemberI
 		}
 		models, known := s.cfg.Runs.CachedAgentModels(account, name)
 		if !known || (models.Source != protocol.ModelSourceAgent && models.Source != protocol.ModelSourceCache) {
-			unknown("agents."+name+".model", a.Model, "Aether has no current list of the models "+name+" offers on this account to check it against")
+			unknown("agents."+name+".model", a.Model, "Cloudfield has no current list of the models "+name+" offers on this account to check it against")
 			continue
 		}
 		if !slices.ContainsFunc(models.Models, func(m protocol.AgentModel) bool { return m.ID == a.Model }) {

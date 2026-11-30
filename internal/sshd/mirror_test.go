@@ -3,16 +3,17 @@ package sshd
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/gitengine"
-	mirrorservice "github.com/3xDevOps/Aether/internal/mirror"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	mirrorservice "github.com/3xDevOps/cloudfield/internal/mirror"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 type mirrorRPCFake struct {
@@ -78,6 +79,32 @@ func (f *mirrorRPCFake) Disable(_ context.Context, _ domain.WorkspaceID) (mirror
 func (f *mirrorRPCFake) Capture(context.Context, domain.WorkspaceID, string) (mirrorservice.CaptureResult, error) {
 	return mirrorservice.CaptureResult{}, errors.New("not used")
 }
+func (f *mirrorRPCFake) Warm(context.Context, domain.WorkspaceID) error { return nil }
+func (f *mirrorRPCFake) WarmAhead(context.Context, domain.WorkspaceID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "warm")
+	return f.refreshErr
+}
+
+func TestWorkspaceMirrorWarmIsForAMemberWhoMayLaunch(t *testing.T) {
+	fake := &mirrorRPCFake{}
+	e := newTestEnv(t, func(c *Config) { c.Services.Mirrors = fake })
+	params := protocol.WorkspaceMirrorParams{WorkspaceID: string(e.ws.ID)}
+	if _, perr := callJSON(t, e, e.member.ID, protocol.MethodWorkspaceMirrorWarm, params); perr != nil {
+		t.Fatal(perr)
+	}
+	fake.refreshErr = errors.New("gitengine: mirror offline")
+	if _, perr := callJSON(t, e, e.member.ID, protocol.MethodWorkspaceMirrorWarm, params); perr == nil || !strings.Contains(perr.Message, "mirror offline") {
+		t.Fatalf("warm of an unreachable source = %v, want its error", perr)
+	}
+	if _, perr := callJSON(t, e, "nobody", protocol.MethodWorkspaceMirrorWarm, params); perr == nil {
+		t.Fatal("a caller who is no member warmed a mirror")
+	}
+	if !slices.Equal(fake.calls, []string{"warm", "warm"}) {
+		t.Fatalf("calls = %v, want the member's two", fake.calls)
+	}
+}
 
 func mirrorRPCState(id domain.WorkspaceID) domain.WorkspaceMirror {
 	stamp := time.Date(2026, 9, 11, 12, 0, 0, 0, time.UTC)
@@ -138,7 +165,7 @@ func TestWorkspaceMirrorStatusReadAccess(t *testing.T) {
 				WorkspaceID: string(e.ws.ID), Generation: 7, ExpectedCommit: configured.ObservedCommit,
 			}, nil), "mirror adopt")
 
-			if err := e.store.DeleteMember(context.Background(), member.ID); err != nil {
+			if err := e.store.DeleteMember(context.Background(), member.ID, ""); err != nil {
 				t.Fatalf("delete member: %v", err)
 			}
 			wantDenied(t, client.Call(protocol.MethodWorkspaceMirrorStatus, params, nil), "revoked member mirror status")
@@ -180,10 +207,16 @@ func TestWorkspaceMirrorLifecycleAndSanitizedTimeline(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = sub.Close() })
 	client := controlClient(t, e)
-	var configured protocol.WorkspaceMirrorResult
-	if err := client.Call(protocol.MethodWorkspaceMirrorConfigure, protocol.WorkspaceMirrorConfigureParams{
+	configure := protocol.WorkspaceMirrorConfigureParams{
 		WorkspaceID: string(e.ws.ID), SourceURL: fake.result.Mirror.SourceURL, Branch: "main", Auth: "deploy-key", KnownHosts: "known",
-	}, &configured); err != nil {
+	}
+	// Deploy keys are server administration, beyond the workspace's admin.
+	if err := client.Call(protocol.MethodWorkspaceMirrorConfigure, configure, nil); err == nil || wireErrOf(t, err).Code != protocol.CodeDenied {
+		t.Fatalf("configure by the workspace's admin = %v, want denied", err)
+	}
+	asSuperAdmin(t, e)
+	var configured protocol.WorkspaceMirrorResult
+	if err := client.Call(protocol.MethodWorkspaceMirrorConfigure, configure, &configured); err != nil {
 		t.Fatalf("configure: %v", err)
 	}
 	if !configured.Enabled || configured.PublicKey == "" || configured.SourceURL != fake.result.Mirror.SourceURL || configured.Generation != 7 {
@@ -234,6 +267,7 @@ func TestWorkspaceMirrorInputValidation(t *testing.T) {
 	t.Parallel()
 	fake := &mirrorRPCFake{}
 	e := newTestEnv(t, func(c *Config) { c.Services.Mirrors = fake })
+	asSuperAdmin(t, e)
 	client := controlClient(t, e)
 	cases := []struct {
 		name   string

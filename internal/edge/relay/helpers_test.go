@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/coder/websocket"
 	"golang.org/x/crypto/ssh"
 )
@@ -31,11 +31,21 @@ type fakeDir struct {
 	ownerOf   map[string]edgeproto.Principal
 	policies  map[string]edgeproto.AccessPolicy
 	blocked   map[string]bool
-	members   map[string][]edgeproto.Account
 	dirs      map[string][]edgeproto.DirectoryEntry
 	dirWrites int
 	// admitHook, when set, runs once at the start of the next Admit.
 	admitHook func()
+	// replaceHook, when set, runs at the start of every ReplaceDirectory.
+	replaceHook func()
+	// admittedErr fails Admit and Admitted for a principal, as a store
+	// that cannot be read does.
+	admittedErr map[edgeproto.Principal]error
+	// admittedHook, when set, runs at the start of every Admitted.
+	admittedHook func()
+	// admits counts the Admit calls, which record the account's reach.
+	admits int
+	// admittedCalls counts the Admit and Admitted calls for a principal.
+	admittedCalls map[edgeproto.Principal]int
 	// authHook, when set, runs once at the start of the next Authenticate.
 	authHook   func()
 	unenrolled []string
@@ -46,6 +56,11 @@ type fakeDir struct {
 	// recordErr, when set, is what recording an owner fails with.
 	recordErr error
 	pending   map[string][]edgeproto.AccountDeleted
+	// enrollments are "<server id> <relay origin> <agent version>" for
+	// each Enroll and RecordClaim, and connectorUses "<server id>
+	// <relay origin>" for each ConnectorUsed.
+	enrollments   []string
+	connectorUses []string
 }
 
 type tokenEntry struct {
@@ -70,9 +85,9 @@ func (d *fakeDir) Authenticate(_ context.Context, token string) (edgeproto.Accou
 	return e.account, e.device, nil
 }
 
-// Admit reads members only, so a test can admit an account to a server
-// the relay itself must still refuse.
-func (d *fakeDir) Admit(_ context.Context, serverID string, a edgeproto.Account) error {
+// Admit admits as the edge's service does: the server's owner, and an
+// account its stored directory names.
+func (d *fakeDir) Admit(ctx context.Context, serverID string, a edgeproto.Account) error {
 	d.mu.Lock()
 	hook := d.admitHook
 	d.admitHook = nil
@@ -81,13 +96,34 @@ func (d *fakeDir) Admit(_ context.Context, serverID string, a edgeproto.Account)
 		hook()
 	}
 	d.mu.Lock()
+	d.admits++
+	d.mu.Unlock()
+	return d.Admitted(ctx, serverID, a)
+}
+
+func (d *fakeDir) Admitted(_ context.Context, serverID string, a edgeproto.Account) error {
+	d.mu.Lock()
+	hook := d.admittedHook
+	d.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	d.mu.Lock()
 	defer d.mu.Unlock()
-	members, ok := d.members[serverID]
-	if !ok {
+	d.admittedCalls[edgeproto.AccountPrincipal(a)]++
+	if err := d.admittedErr[edgeproto.AccountPrincipal(a)]; err != nil {
+		return err
+	}
+	entries, known := d.dirs[serverID]
+	if !known && !d.owners[serverID] {
 		return edgeproto.RefusalUnknownServer
 	}
-	for _, m := range members {
-		if sameAccount(m, a) {
+	if d.ownerOf[serverID] == edgeproto.AccountPrincipal(a) {
+		return nil
+	}
+	now := time.Now()
+	for _, e := range entries {
+		if e.Matches(a, now) {
 			return nil
 		}
 	}
@@ -116,9 +152,10 @@ func (d *fakeDir) AdmitClaim(_ context.Context, serverID string, _ edgeproto.Acc
 	return nil
 }
 
-func (d *fakeDir) Enroll(_ context.Context, serverID, _ string, policy edgeproto.AccessPolicy) (bool, error) {
+func (d *fakeDir) Enroll(_ context.Context, serverID, _ string, policy edgeproto.AccessPolicy, origin, agentVersion string) (bool, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.enrollments = append(d.enrollments, serverID+" "+origin+" "+agentVersion)
 	if d.blocked[serverID] {
 		return false, edgeproto.RefusalServerBlocked
 	}
@@ -128,9 +165,17 @@ func (d *fakeDir) Enroll(_ context.Context, serverID, _ string, policy edgeproto
 	return d.owners[serverID], nil
 }
 
-func (d *fakeDir) RecordClaim(_ context.Context, serverID, _ string, policy edgeproto.AccessPolicy, owner edgeproto.Account) error {
+func (d *fakeDir) ConnectorUsed(_ context.Context, serverID, origin string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.connectorUses = append(d.connectorUses, serverID+" "+origin)
+	return nil
+}
+
+func (d *fakeDir) RecordClaim(_ context.Context, serverID, _ string, policy edgeproto.AccessPolicy, owner edgeproto.Account, origin, agentVersion string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.enrollments = append(d.enrollments, serverID+" "+origin+" "+agentVersion)
 	if d.recordErr != nil {
 		return d.recordErr
 	}
@@ -185,6 +230,12 @@ func (d *fakeDir) owner(serverID string) (edgeproto.Principal, bool) {
 
 func (d *fakeDir) ReplaceDirectory(_ context.Context, serverID string, entries []edgeproto.DirectoryEntry) error {
 	d.mu.Lock()
+	hook := d.replaceHook
+	d.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.dirs[serverID] = entries
 	d.dirWrites++
@@ -198,10 +249,11 @@ func (d *fakeDir) Unenroll(_ context.Context, serverID string) error {
 	return nil
 }
 
+// addMember names a as a member in serverID's stored directory.
 func (d *fakeDir) addMember(serverID string, a edgeproto.Account) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.members[serverID] = append(d.members[serverID], a)
+	d.dirs[serverID] = append(d.dirs[serverID], edgeproto.DirectoryEntry{Kind: edgeproto.EntryMember, Provider: a.Provider, Subject: a.Subject, Role: "admin"})
 }
 
 type fakeEgress struct {
@@ -255,14 +307,14 @@ func newEnvWith(t *testing.T, budget int64, egress *fakeEgress) *env {
 	port := ts.Listener.Addr().(*net.TCPAddr).Port
 	e := &env{
 		dir: &fakeDir{
-			tokens:   map[string]tokenEntry{},
-			owners:   map[string]bool{},
-			ownerOf:  map[string]edgeproto.Principal{},
-			policies: map[string]edgeproto.AccessPolicy{},
-			blocked:  map[string]bool{},
-			members:  map[string][]edgeproto.Account{},
-			dirs:     map[string][]edgeproto.DirectoryEntry{},
-			pending:  map[string][]edgeproto.AccountDeleted{},
+			tokens:        map[string]tokenEntry{},
+			owners:        map[string]bool{},
+			ownerOf:       map[string]edgeproto.Principal{},
+			policies:      map[string]edgeproto.AccessPolicy{},
+			blocked:       map[string]bool{},
+			dirs:          map[string][]edgeproto.DirectoryEntry{},
+			admittedCalls: map[edgeproto.Principal]int{},
+			pending:       map[string][]edgeproto.AccountDeleted{},
 		},
 		egress:  egress,
 		edgeKey: key,
@@ -273,6 +325,7 @@ func newEnvWith(t *testing.T, budget int64, egress *fakeEgress) *env {
 		EdgeKey:      key,
 		Directory:    e.dir,
 		Egress:       e.egress,
+		Connectors:   e.dir,
 		EgressBudget: budget,
 	})
 	if err != nil {
@@ -321,14 +374,12 @@ func account(subject string) edgeproto.Account {
 
 // agent is a fake Aether server holding a control channel.
 type agent struct {
-	t      *testing.T
-	e      *env
-	signer ssh.Signer
-	id     string
-	ws     *websocket.Conn
-	ready  edgeproto.Ready
-	msgs   chan edgeproto.Message
-	data   chan net.Conn
+	e     *env
+	id    string
+	ws    *websocket.Conn
+	ready edgeproto.Ready
+	msgs  chan edgeproto.Message
+	data  chan net.Conn
 	// attach makes run answer every open by attaching a data socket.
 	attach bool
 	// err is what ended run, set before msgs closes.
@@ -404,7 +455,7 @@ func enrollAt(t *testing.T, e *env, signer ssh.Signer, version int) *agent {
 	if !ok {
 		t.Fatalf("got %T, want ready", m)
 	}
-	return &agent{t: t, e: e, signer: signer, id: ready.ServerID, ws: ws, ready: ready,
+	return &agent{e: e, id: ready.ServerID, ws: ws, ready: ready,
 		msgs: make(chan edgeproto.Message, 64), data: make(chan net.Conn, 64)}
 }
 
@@ -412,7 +463,12 @@ func enrollAt(t *testing.T, e *env, signer ssh.Signer, version int) *agent {
 // attaches every open.
 func claimedAgent(t *testing.T, e *env) *agent {
 	t.Helper()
-	signer := newSigner(t)
+	return claimedAgentWith(t, e, newSigner(t))
+}
+
+// claimedAgentWith is claimedAgent with the host key signer.
+func claimedAgentWith(t *testing.T, e *env, signer ssh.Signer) *agent {
+	t.Helper()
 	id := edgeproto.ServerID(signer.PublicKey())
 	e.dir.mu.Lock()
 	e.dir.owners[id] = true

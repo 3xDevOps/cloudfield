@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // Runs
@@ -48,7 +48,7 @@ func validateRun(r *domain.Run, op string) error {
 	return nil
 }
 func (d *DB) CreateRun(ctx context.Context, r *domain.Run) error {
-	return d.createRun(ctx, r, false)
+	return d.createRun(ctx, r, false, nil)
 }
 
 // CreateRunWithID is the reserved-ID variant used by child runs. It
@@ -58,10 +58,12 @@ func (d *DB) CreateRunWithID(ctx context.Context, r *domain.Run) error {
 	if r == nil || r.ID == "" {
 		return errors.New("store: create reserved session: id is required")
 	}
-	return d.createRun(ctx, r, true)
+	return d.createRun(ctx, r, true, nil)
 }
 
-func (d *DB) createRun(ctx context.Context, r *domain.Run, reserved bool) error {
+// createRun inserts r; also, when not nil, runs in the same transaction
+// after the row exists, and its error undoes the insert.
+func (d *DB) createRun(ctx context.Context, r *domain.Run, reserved bool, also func(*sql.Tx) error) error {
 	if err := validateRun(r, "create"); err != nil {
 		return err
 	}
@@ -108,21 +110,38 @@ func (d *DB) createRun(ctx context.Context, r *domain.Run, reserved bool) error 
 	if err != nil {
 		return fmt.Errorf("store: create session: fallback order: %w", err)
 	}
-	if _, err := d.db.ExecContext(ctx,
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: create session: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO runs (id, workspace_id, member_id, account_member_id, home_member_id, task, harness, mode, status,
 		                   reason, branch, worktree, protected, created_at, started_at,
 		                   finished_at, profile_snapshot_id, title, last_commit, last_commit_at,
 		                   harness_session_id, base_commit, base_branch, base_source, base_checked_at, acp,
-		                   status_changed_at, requested_account_member_id, fallback_disabled, fallback_order, model, effort, permission, via, cpu_limit, memory_limit_bytes, pids_limit)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		                   status_changed_at, requested_account_member_id, fallback_disabled, fallback_order, model, effort, permission, via, cpu_limit, memory_limit_bytes, pids_limit, linear_issue_url, account_login, account_login_per_use, spare)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, r.WorkspaceID, r.MemberID, r.AccountMemberID, r.HomeMemberID, r.Task, r.Harness, r.Mode, r.Status,
 		r.Reason, r.Branch, r.Worktree, r.Protected, createdAt, startedAt, finishedAt,
 		r.ProfileSnapshotID, r.Title, r.LastCommit, lastCommitAt, r.HarnessSessionID,
 		r.BaseCommit, r.BaseBranch, r.BaseSource, baseCheckedAt, r.ACP, createdAt,
 		r.RequestedAccountMemberID, r.Fallback.Disabled, fallbackOrder, r.Model, r.Effort, r.Permission, r.Via,
-		r.Limits.CPUs, r.Limits.MemoryBytes, r.Limits.Pids,
+		r.Limits.CPUs, r.Limits.MemoryBytes, r.Limits.Pids, r.LinearIssueURL, r.AccountLogin, r.AccountLoginPerUse, r.Spare,
 	); err != nil {
 		return fmt.Errorf("store: create session: %w", mapConstraint(err, ErrNotFound))
+	}
+	// Readers judge a run by every workspace it touches, so its extras must exist as soon as it does.
+	if err := upsertRunRepos(ctx, tx, domain.RunID(id), r.Extras); err != nil {
+		return fmt.Errorf("store: create session: %w", err)
+	}
+	if also != nil {
+		if err := also(tx); err != nil {
+			return fmt.Errorf("store: create session: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: create session: commit: %w", err)
 	}
 	r.ID, r.CreatedAt, r.StatusChangedAt = domain.RunID(id), ts, &ts
 	return nil
@@ -147,8 +166,8 @@ func scanRun(row interface{ Scan(...any) error }) (*domain.Run, error) {
 		&r.LastCommit, &lastCommitAt, &r.HarnessSessionID, &r.BaseCommit, &r.BaseBranch,
 		&r.BaseSource, &baseCheckedAt, &archivedAt, &r.OutcomeUnseen, &r.FinishUnopened, &statusChangedAt,
 		&r.Review, &reviewChangedAt, &r.ACP,
-		&r.RequestedAccountMemberID, &r.Fallback.Disabled, &fallbackOrder, &r.Model, &r.Effort, &r.Permission, &r.Via,
-		&r.Children, &r.ChildrenSetBy, &r.Limits.CPUs, &r.Limits.MemoryBytes, &r.Limits.Pids, &r.UnansweredQuestions,
+		&r.RequestedAccountMemberID, &r.Fallback.Disabled, &fallbackOrder, &r.Model, &r.RefusedModel, &r.ModelError, &r.Effort, &r.Permission, &r.Via,
+		&r.Children, &r.ChildrenSetBy, &r.Limits.CPUs, &r.Limits.MemoryBytes, &r.Limits.Pids, &r.LinearIssueURL, &r.AccountLogin, &r.AccountLoginPerUse, &r.Spare, &r.UnansweredQuestions,
 		&r.UnackedMessages, &oldestUnacked,
 		&r.ParentRunID, &r.RootRunID, &r.ChildPurpose, &r.Detached); err != nil {
 		return nil, err
@@ -176,22 +195,22 @@ const runCols = `runs.id, runs.workspace_id, runs.member_id, runs.account_member
 	runs.reason, runs.activity, runs.status_seq, runs.branch, runs.worktree, runs.protected, runs.created_at, runs.started_at, runs.finished_at, runs.profile_snapshot_id,
 	runs.title, runs.last_commit, runs.last_commit_at, runs.harness_session_id, runs.base_commit, runs.base_branch, runs.base_source,
 	runs.base_checked_at, runs.archived_at, runs.outcome_unseen, runs.finish_unopened, runs.status_changed_at,
-	runs.review, runs.review_changed_at, runs.acp, COALESCE(runs.requested_account_member_id, ''), runs.fallback_disabled, runs.fallback_order, runs.model, runs.effort, runs.permission, runs.via,
+	runs.review, runs.review_changed_at, runs.acp, COALESCE(runs.requested_account_member_id, ''), runs.fallback_disabled, runs.fallback_order, runs.model, runs.refused_model, runs.model_error, runs.effort, runs.permission, runs.via,
 	runs.children, runs.children_set_by,
-	runs.cpu_limit, runs.memory_limit_bytes, runs.pids_limit`
+	runs.cpu_limit, runs.memory_limit_bytes, runs.pids_limit, runs.linear_issue_url, runs.account_login, runs.account_login_per_use, runs.spare`
 
-// runSnapshotQuery returns one grouped query for a run snapshot. Questions
-// with a denied/cancelled state are not actionable, and a correlated reply
-// removes its question from the count. Keeping this in the run read means
-// list and single-run snapshots cannot disagree, without walking room history
-// once per run.
-func runSnapshotQuery(where string) string {
+// runSnapshotQuery returns one grouped query for a snapshot of the runs in
+// table, visible_runs or runs. Questions with a denied/cancelled state are
+// not actionable, and a correlated reply removes its question from the count.
+// Keeping this in the run read means list and single-run snapshots cannot
+// disagree, without walking room history once per run.
+func runSnapshotQuery(table, where string) string {
 	return `SELECT ` + runCols + `, COUNT(question.id),
 		(SELECT COUNT(*) FROM run_messages WHERE run_messages.to_run = runs.id AND ` + unreadMessage + `),
 		(SELECT MIN(created_at) FROM run_messages WHERE run_messages.to_run = runs.id AND ` + unreadMessage + `),
 		COALESCE(child.parent_run_id, ''), COALESCE(child.root_run_id, ''),
 		COALESCE(child.purpose, ''), COALESCE(child.detached, 0)
-		FROM runs
+		FROM ` + table + ` AS runs
 		LEFT JOIN run_children child ON child.run_id = runs.id
 		LEFT JOIN room_messages question
 			ON question.run_id = runs.id
@@ -208,9 +227,17 @@ func runSnapshotQuery(where string) string {
 		GROUP BY runs.id`
 }
 
+// runTable is the table d's run snapshot reads select from.
+func (d *DB) runTable() string {
+	if d.spares {
+		return "runs"
+	}
+	return "visible_runs"
+}
+
 func (d *DB) GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error) {
 	r, err := scanRun(d.db.QueryRowContext(ctx,
-		runSnapshotQuery(`runs.id = ?`), id))
+		runSnapshotQuery(d.runTable(), `runs.id = ?`), id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -225,12 +252,12 @@ func (d *DB) GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error) {
 
 func (d *DB) ListRunsByWorkspace(ctx context.Context, id domain.WorkspaceID) ([]*domain.Run, error) {
 	return d.listRuns(ctx, "list sessions by workspace",
-		runSnapshotQuery(`runs.workspace_id = ?`)+` ORDER BY runs.created_at, runs.rowid`, id)
+		runSnapshotQuery(d.runTable(), `runs.workspace_id = ?`)+` ORDER BY runs.created_at, runs.rowid`, id)
 }
 
 func (d *DB) ListRunsByMember(ctx context.Context, id domain.MemberID) ([]*domain.Run, error) {
 	return d.listRuns(ctx, "list sessions by member",
-		runSnapshotQuery(`runs.member_id = ?`)+` ORDER BY runs.created_at, runs.rowid`, id)
+		runSnapshotQuery(d.runTable(), `runs.member_id = ?`)+` ORDER BY runs.created_at, runs.rowid`, id)
 }
 
 // ListActiveRuns returns runs whose status is non-terminal. The status set
@@ -238,7 +265,7 @@ func (d *DB) ListRunsByMember(ctx context.Context, id domain.MemberID) ([]*domai
 func (d *DB) ListActiveRuns(ctx context.Context) ([]*domain.Run, error) {
 	placeholders, args := liveStatusArgs()
 	return d.listRuns(ctx, "list active sessions",
-		runSnapshotQuery(`runs.status IN (`+placeholders+`)`)+` ORDER BY runs.created_at, runs.rowid`, args...)
+		runSnapshotQuery(d.runTable(), `runs.status IN (`+placeholders+`)`)+` ORDER BY runs.created_at, runs.rowid`, args...)
 }
 
 // liveStatusArgs returns the SQL placeholders and arguments for every
@@ -256,8 +283,8 @@ func liveStatusArgs() (string, []any) {
 }
 
 // RunSummary is the slim view of a live run that coordination lists. Task
-// holds at most the requested prefix of the task in bytes; TaskBytes is the
-// full task's length.
+// holds at most the requested prefix of the task in bytes, or of the title
+// when the run was launched without a task; TaskBytes is its full length. Extras is the workspace of each extra repository.
 type RunSummary struct {
 	ID        domain.RunID
 	MemberID  domain.MemberID
@@ -267,28 +294,68 @@ type RunSummary struct {
 	Protected bool
 	Task      string
 	TaskBytes int
+	Extras    []domain.WorkspaceID
 }
 
 // ListLiveRunSummaries returns the non-terminal runs in workspace, most
-// recently created or status-changed first. It reads only the runs table.
+// recently created or status-changed first.
 func (d *DB) ListLiveRunSummaries(ctx context.Context, workspace domain.WorkspaceID, taskBytes int) ([]*RunSummary, error) {
 	placeholders, statuses := liveStatusArgs()
 	rows, err := d.db.QueryContext(ctx,
 		`SELECT id, member_id, status, activity, reason, protected,
-		     COALESCE(CAST(substr(CAST(task AS BLOB), 1, ?) AS TEXT), ''), length(CAST(task AS BLOB))
-		 FROM runs WHERE workspace_id = ? AND status IN (`+placeholders+`)
+		     COALESCE(CAST(substr(CAST(CASE WHEN task = '' THEN title ELSE task END AS BLOB), 1, ?) AS TEXT), ''),
+		     length(CAST(CASE WHEN task = '' THEN title ELSE task END AS BLOB))
+		 FROM visible_runs WHERE workspace_id = ? AND status IN (`+placeholders+`)
 		 ORDER BY max(COALESCE(status_changed_at, created_at), created_at) DESC, rowid DESC`,
 		append([]any{taskBytes, workspace}, statuses...)...)
 	if err != nil {
 		return nil, fmt.Errorf("store: list live session summaries: %w", err)
 	}
-	return collect(rows, func(row interface{ Scan(...any) error }) (*RunSummary, error) {
+	summaries, err := collect(rows, func(row interface{ Scan(...any) error }) (*RunSummary, error) {
 		var r RunSummary
 		return &r, row.Scan(&r.ID, &r.MemberID, &r.Status, &r.Activity, &r.Reason, &r.Protected, &r.Task, &r.TaskBytes)
 	})
+	if err != nil {
+		return nil, err
+	}
+	if len(summaries) == 0 {
+		return summaries, nil
+	}
+	byID := make(map[domain.RunID]*RunSummary, len(summaries))
+	ids := make([]any, 0, len(summaries))
+	for _, r := range summaries {
+		byID[r.ID] = r
+		ids = append(ids, r.ID)
+	}
+	// By ID, not status: a session that finished after the read above
+	// keeps its extra workspaces, so it is never listed without them.
+	extras, err := d.db.QueryContext(ctx,
+		`SELECT run_id, workspace_id FROM run_repos
+		 WHERE run_id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+`) ORDER BY run_id, position`, ids...)
+	if err != nil {
+		return nil, fmt.Errorf("store: list live session extra repos: %w", err)
+	}
+	defer extras.Close() //nolint:errcheck // read-only iteration
+	for extras.Next() {
+		var (
+			id domain.RunID
+			ws domain.WorkspaceID
+		)
+		if err := extras.Scan(&id, &ws); err != nil {
+			return nil, fmt.Errorf("store: scan live session extra repo: %w", err)
+		}
+		if r := byID[id]; r != nil {
+			r.Extras = append(r.Extras, ws)
+		}
+	}
+	if err := extras.Err(); err != nil {
+		return nil, fmt.Errorf("store: list live session extra repos: %w", err)
+	}
+	return summaries, nil
 }
 
-// UpdateRun writes a run snapshot back. It never writes home_member_id: the
+// UpdateRun writes a run snapshot back. It never writes linear_issue_url,
+// which is fixed at creation. It never writes home_member_id: the
 // home a run's container mounts is fixed when the row is created, and a
 // stale or hand-built snapshot must not be able to change or clear it. It
 // never writes archived_at, outcome_unseen or finish_unopened directly; a
@@ -377,6 +444,9 @@ func (d *DB) UpdateRun(ctx context.Context, r *domain.Run) error {
 	if err != nil {
 		return fmt.Errorf("store: update session: %w", mapConstraint(err, ErrNotFound))
 	}
+	if err := endAutoAllow(ctx, tx, r.ID, r.Status); err != nil {
+		return fmt.Errorf("store: update session: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("store: update session: commit: %w", err)
 	}
@@ -391,7 +461,7 @@ func recordTransition(ctx context.Context, tx *sql.Tx, id domain.RunID, status d
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO run_state_transitions (run_id, workspace_id, from_status, to_status, reason, activity, at)
 		 SELECT id, workspace_id, status, ?, ?, ?, CASE WHEN status = ? AND reason = ? THEN ? ELSE ? END
-		 FROM runs WHERE id = ? AND (status <> ? OR reason <> ? OR activity <> ?)`,
+		 FROM visible_runs WHERE id = ? AND (status <> ? OR reason <> ? OR activity <> ?)`,
 		status, reason, activity, status, reason, now, changed, id, status, reason, activity); err != nil {
 		return fmt.Errorf("record transition: %w", err)
 	}
@@ -574,6 +644,9 @@ func (d *DB) updateRunStatus(ctx context.Context, id domain.RunID, status domain
 	case err != nil:
 		return RunStatusStamp{}, fmt.Errorf("store: update session status: %w", err)
 	}
+	if err := endAutoAllow(ctx, tx, id, status); err != nil {
+		return RunStatusStamp{}, fmt.Errorf("store: update session status: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return RunStatusStamp{}, fmt.Errorf("store: update session status: commit: %w", err)
 	}
@@ -640,7 +713,13 @@ func (d *DB) TransferRun(ctx context.Context, id domain.RunID, to domain.MemberI
 		}
 		return fmt.Errorf("store: transfer session: %w", mapConstraint(err, ErrNotFound))
 	}
+	if _, err = tx.ExecContext(ctx, autoAllowOffDetached, id, to, time.Now().UnixNano()); err != nil {
+		return fmt.Errorf("store: transfer session: %w", err)
+	}
 	if _, err = tx.ExecContext(ctx, detachTransferred, id, to); err != nil {
+		return fmt.Errorf("store: transfer session: %w", err)
+	}
+	if _, err = tx.ExecContext(ctx, autoAllowOffAtHandoff, id, time.Now().UnixNano()); err != nil {
 		return fmt.Errorf("store: transfer session: %w", err)
 	}
 	if err = tx.Commit(); err != nil {
@@ -659,17 +738,42 @@ func (d *DB) SetRunMode(ctx context.Context, id domain.RunID, mode domain.Launch
 	return err
 }
 
-// SetRunModel updates only the run's agent model.
+// SetRunModel updates only the run's agent model, clearing a refusal.
 func (d *DB) SetRunModel(ctx context.Context, id domain.RunID, model string) error {
 	if err := domain.ValidModel(model); err != nil {
 		return fmt.Errorf("store: set session model: %w", err)
 	}
 	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
-		`UPDATE runs SET model = ? WHERE id = ?`, model, id))
+		`UPDATE runs SET model = ?, refused_model = '', model_error = '' WHERE id = ?`, model, id))
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		err = fmt.Errorf("store: set session model: %w", err)
 	}
 	return err
+}
+
+// maxModelError bounds the agent's error kept with a refused model.
+const maxModelError = 1024
+
+// RefuseRunModel records that the agent refused model and runs on running,
+// empty for its default, and reports whether it did; a run whose model changed
+// since keeps it.
+func (d *DB) RefuseRunModel(ctx context.Context, id domain.RunID, model, running, reason string) (bool, error) {
+	if err := domain.ValidModel(running); err != nil {
+		return false, fmt.Errorf("store: record the refused session model: %w", err)
+	}
+	if len(reason) > maxModelError {
+		reason = strings.ToValidUTF8(reason[:maxModelError], "")
+	}
+	res, err := d.db.ExecContext(ctx, `UPDATE runs SET model = ?, refused_model = ?, model_error = ? WHERE id = ? AND model = ?`,
+		running, model, reason, id, model)
+	if err != nil {
+		return false, fmt.Errorf("store: record the refused session model: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("store: record the refused session model: %w", err)
+	}
+	return n > 0, nil
 }
 
 // SetRunEffort updates only the run's effort level.
@@ -712,7 +816,7 @@ func (d *DB) SetRunArchived(ctx context.Context, id domain.RunID, at *time.Time)
 		var placeholders []string
 		args := []any{ts, id}
 		for _, s := range domain.AllRunStatuses {
-			if s.Final() {
+			if s.Archivable() {
 				placeholders = append(placeholders, "?")
 				args = append(args, s)
 			}

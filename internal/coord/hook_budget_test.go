@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/coordcli"
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/coordcli"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // outsideEnhancedRun keeps an AETHER_ENHANCED inherited from an Aether run
@@ -308,7 +308,7 @@ func TestHookStatusPreservesReadOnlyStatusAuthorization(t *testing.T) {
 	a, b := h.run(0), h.run(1)
 	h.peers.pair(a, b, "shared.go")
 	request := func(run domain.RunID, method string) protocol.Response {
-		return h.svc.handle(ctx, run, []byte(`{"jsonrpc":"2.0","id":1,"method":"`+method+`"}`))
+		return h.svc.handleParsed(ctx, run, protocol.Request{JSONRPC: "2.0", ID: json.RawMessage("1"), Method: method}, protocol.Response{})
 	}
 	if _, err := h.svc.Send(ctx, b, sendParams(a, "pending message")); err != nil {
 		t.Fatal(err)

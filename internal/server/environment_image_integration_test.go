@@ -15,11 +15,11 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/runtime"
-	"github.com/3xDevOps/Aether/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
 // imageAgentScript records whether a file installed outside $HOME in the
@@ -78,8 +78,12 @@ func TestIntegrationMemberEnvironmentImage(t *testing.T) {
 			t.Fatalf("seed member: %v", err)
 		}
 	}
+	ws.OwnerID = memberA.ID
 	if err = srv.Store().CreateWorkspace(ctx, ws); err != nil {
 		t.Fatalf("seed workspace: %v", err)
+	}
+	if err = srv.Store().GrantWorkspace(ctx, ws.ID, memberB.ID, memberA.ID); err != nil {
+		t.Fatalf("grant workspace: %v", err)
 	}
 
 	sub, err := srv.Bus().Subscribe(ctx, events.SubscribeOptions{Buffer: 4096})

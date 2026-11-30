@@ -10,17 +10,17 @@ import (
 	"os"
 	"strings"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/harness"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/profile"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/profile"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func init() {
-	registerGuarded(protocol.MethodProfilePush, permissions.Launch, nil, (*Server).profilePush)
+	registerGuarded(protocol.MethodProfilePush, permissions.Launch, profilePushTarget, (*Server).profilePush)
 	registerMethod(protocol.MethodProfileStatus, (*Server).profileStatus)
 	registerGuarded(protocol.MethodProfileRollback, permissions.Launch, nil, (*Server).profileRollback)
 }
@@ -33,8 +33,17 @@ type ProfileService interface {
 	Get(ctx context.Context, id domain.ProfileSnapshotID) (domain.ProfileSnapshot, []profile.File, error)
 	Latest(ctx context.Context, member, harness string) (domain.ProfileSnapshot, error)
 	List(ctx context.Context, member, harness string) ([]domain.ProfileSnapshot, error)
-	Rollback(ctx context.Context, member, harness string, id domain.ProfileSnapshotID) error
 	MaterializeRoot(ctx context.Context, id domain.ProfileSnapshotID, root *os.Root) error
+}
+
+// profilePushTarget checks profile.push in the workspace its timeline note
+// goes to, when it names one.
+func profilePushTarget(s *Server, ctx context.Context, params json.RawMessage) (permissions.Target, *protocol.Error) {
+	p, perr := decodeParams[protocol.ProfilePushParams](params)
+	if perr != nil || p.WorkspaceID == "" {
+		return permissions.Target{}, perr
+	}
+	return workspaceTarget(s, ctx, params)
 }
 
 func (s *Server) profilePush(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {

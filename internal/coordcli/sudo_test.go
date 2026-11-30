@@ -14,12 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/coord"
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store/storetest"
+	"github.com/3xDevOps/cloudfield/internal/coord"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 func TestParseSudo(t *testing.T) {
@@ -32,9 +32,9 @@ func TestParseSudo(t *testing.T) {
 		{args: []string{"-E", "-H", "--", "-x"}, want: protocol.RunSudoParams{Argv: []string{"-x"}}},
 		{args: []string{"-nEu", "postgres", "psql"}, want: protocol.RunSudoParams{User: "postgres", NonInteractive: true, Argv: []string{"psql"}}},
 		{args: []string{"-upostgres", "-", "x"}, want: protocol.RunSudoParams{User: "postgres", Argv: []string{"-", "x"}}},
-		{args: []string{"-i"}, err: "-i is not supported in an Aether Default session"},
-		{args: []string{"-Es", "id"}, err: "-s is not supported in an Aether Default session"},
-		{args: []string{"--preserve-env=PATH", "id"}, err: "--preserve-env is not supported in an Aether Default session"},
+		{args: []string{"-i"}, err: "-i is not supported in a Cloudfield Default session"},
+		{args: []string{"-Es", "id"}, err: "-s is not supported in a Cloudfield Default session"},
+		{args: []string{"--preserve-env=PATH", "id"}, err: "--preserve-env is not supported in a Cloudfield Default session"},
 		{args: []string{"-u"}, err: sudoUsage},
 		{args: []string{"-n"}, err: sudoUsage},
 		{args: nil, err: sudoUsage},
@@ -141,7 +141,7 @@ func TestSudoShimPrintsTheRefusal(t *testing.T) {
 		t.Fatalf("a terminal's stdin sent %q", stdin)
 	}
 	errOut.Reset()
-	if code := runSudo(t.Context(), socket, []string{"-v"}, nil, io.Discard, &errOut); code != 1 || errOut.String() != "sudo: -v is not supported in an Aether Default session\n" {
+	if code := runSudo(t.Context(), socket, []string{"-v"}, nil, io.Discard, &errOut); code != 1 || errOut.String() != "sudo: -v is not supported in a Cloudfield Default session\n" {
 		t.Fatalf("sudo -v = %d, stderr %q", code, errOut.String())
 	}
 }

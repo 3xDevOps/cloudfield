@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { api } from '@/lib/api'
 import { type Run } from '@/lib/types'
 import { RunMap } from '@/routes/board/run-map'
 import { type MapCard } from '@/routes/board/selectors'
@@ -36,8 +37,9 @@ function canvas() {
 
 function camera(): BoardMapViewport {
   const world = document.querySelector<HTMLElement>('[data-run-map-world]')!
-  const transform = /^translate\(([-\d.e+]+)px, ([-\d.e+]+)px\) scale\(([-\d.e+]+)\)$/.exec(world.style.transform)!
-  return { x: Number(transform[1]), y: Number(transform[2]), zoom: Number(transform[3]) }
+  // A style serializes `translate(x, 0px)` as `translate(x)`.
+  const transform = /^translate\(([-\d.e+]+)px(?:, ([-\d.e+]+)px)?\) scale\(([-\d.e+]+)\)$/.exec(world.style.transform)!
+  return { x: Number(transform[1]), y: Number(transform[2] ?? 0), zoom: Number(transform[3]) }
 }
 
 function expectCamera(expected: BoardMapViewport) {
@@ -241,7 +243,6 @@ it('reveals an offscreen card when its real control receives keyboard focus', ()
   render(<RunMap cards={[card()]} scope={workspace.id} agentNames={{}} />)
   expect(visibleCards()).toEqual([])
   const title = within(screen.getByRole('article')).getByRole('button', { name: run().task })
-  fireEvent.keyDown(document.body, { key: 'Tab' })
   act(() => title.focus())
   expect(document.activeElement).toBe(title)
   expectAllCardsInView()
@@ -383,6 +384,31 @@ it('folds a family to its parent, keeps the fold, and marks hidden child runs th
   fireEvent.click(expand)
   expect(screen.getAllByRole('article')).toHaveLength(3)
   expect(useStore.getState().boardMapFolded).toEqual({})
+})
+
+it('counts the subsessions a family does not hold, says the map is partial, and reads them from the family', async () => {
+  seedCamera({ x: 0, y: 0, zoom: 1 })
+  const cards = family()
+  cards[0].run.subsessionsLeft = { finished: 288, failed: 3, read: true }
+  const alone = card({ id: 'lead', task: 'port the ledger', created_at: at(9) })
+  alone.run.subsessionsLeft = { finished: 4, failed: 0, read: true }
+  const read = vi.spyOn(api, 'runList').mockResolvedValue({ runs: [] })
+  render(<RunMap cards={[...cards, alone]} partial failedLeft={3} scope={workspace.id} agentNames={{}} />)
+
+  expect(screen.getByRole('heading', { name: 'Sessions 4 shown' })).toBeDefined()
+  // No card failed, and the chip still counts the three the server holds.
+  fireEvent.click(screen.getByRole('button', { name: '3 failed' }))
+  expect(within(screen.getByRole('dialog', { name: 'Sessions that failed' })).getByText('3 more not loaded. Show older reads them.')).toBeDefined()
+  const unit = within(screen.getByRole('group', { name: 'Session with subsessions: coordinate checkout, 290 subsessions' }))
+  // The fold button counts what it folds, and says so beside the caption's 290: the two the map holds.
+  expect(unit.getByRole('button', { name: 'Collapse the subsessions of coordinate checkout' }).textContent).toBe('2 shown')
+  // A session whose subsessions are all unread is a family too, with nothing to fold.
+  const unread = within(screen.getByRole('group', { name: 'Session with subsessions: port the ledger, 4 subsessions' }))
+  expect(unread.queryByRole('button', { name: /subsessions of port the ledger/ })).toBeNull()
+  expect(unread.getByRole('button', { name: 'Show older (4)' })).toBeDefined()
+
+  fireEvent.click(unit.getByRole('button', { name: 'Show older (288)' }))
+  expect(read).toHaveBeenCalledExactlyOnceWith({ parents: ['root'], ancestors: true })
 })
 
 it('reveals a folded child run from the Needs you chip by unfolding its family and centring it', async () => {

@@ -1,11 +1,15 @@
 # Claude connector listing
 
 For the project's maintainers. Claude's connector directory is Anthropic's
-catalog of MCP servers that Claude users add with one click. Aether's listing
-points at the same URL as the [ChatGPT plugin](chatgpt-plugin.md),
-`https://edge.onaether.dev/mcp`, the project edge's universal connector URL
+catalog of MCP servers that Claude users add with one click. Cloudfield's
+listing points at the same URL as the [ChatGPT plugin](chatgpt-plugin.md),
+`https://edge.cloudfield.ai/mcp`, the project edge's universal connector URL
 ([connectors.md](connectors.md#the-universal-url)). This page covers the
 listing, Anthropic's requirements, testing and review.
+
+As of 2026-11-26 the listing uses `edge.cloudfield.ai`. The project edge
+still answers at `edge.onaether.dev`, and connectors added there keep
+working.
 
 Anthropic's sources, read 2026-10-26:
 [building](https://claude.com/docs/connectors/building),
@@ -17,17 +21,21 @@ Anthropic's sources, read 2026-10-26:
 [directory policy](https://support.claude.com/en/articles/13145358-anthropic-software-directory-policy).
 Recheck them before submitting; the quotes below are what they said then.
 
-## Requirements and where Aether stands
+## Requirements and where Cloudfield stands
 
-"Code" is origin/main at cabcf962; "live" is `curl` against
-`edge.onaether.dev` on 2026-10-26.
+"Code" is origin/main at cabcf962, except in the 401 and Resource rows, which
+are origin/main at 81d14a23, after address pairs (#970, e28e43ee2) and
+connectors at every relay address (#974, b42026e7b). "Live" is `curl`
+against the old address, `edge.onaether.dev`, on 2026-10-26. The edge serves
+the metadata in the host the request came in on (`internal/edge/service/universal.go`), so the values
+below name `edge.cloudfield.ai`; nobody has checked them live there yet.
 
-| Requirement | Anthropic | Aether |
+| Requirement | Anthropic | Cloudfield |
 | --- | --- | --- |
 | Transport | "Use Streamable HTTP, which the MCP specification defines for remote servers." ([building](https://claude.com/docs/connectors/building)) | Streamable HTTP at `/mcp` (live) |
-| IPv4 | "Connectors are IPv4-only, so a hostname that only publishes `AAAA` records can't be reached" ([troubleshooting](https://claude.com/docs/connectors/building/troubleshooting)) | `edge.onaether.dev` has an A record (live) |
-| 401 starts sign-in | "A `401` is required to start sign-in, and Claude ignores a `WWW-Authenticate` header on a `200` response" ([authentication](https://claude.com/docs/connectors/building/authentication)) | `401` with `WWW-Authenticate: Bearer resource_metadata="https://edge.onaether.dev/.well-known/oauth-protected-resource/mcp"` (live) |
-| Resource | "the document's `resource` field must equal the URL as the user enters it in Claude, including any path component" ([authentication](https://claude.com/docs/connectors/building/authentication)) | `"resource":"https://edge.onaether.dev/mcp"` (live) |
+| IPv4 | "Connectors are IPv4-only, so a hostname that only publishes `AAAA` records can't be reached" ([troubleshooting](https://claude.com/docs/connectors/building/troubleshooting)) | `edge.onaether.dev` had an A record (live); not checked for `edge.cloudfield.ai` |
+| 401 starts sign-in | "A `401` is required to start sign-in, and Claude ignores a `WWW-Authenticate` header on a `200` response" ([authentication](https://claude.com/docs/connectors/building/authentication)) | `401` with `WWW-Authenticate: Bearer resource_metadata="https://edge.cloudfield.ai/.well-known/oauth-protected-resource/mcp"` (code) |
+| Resource | "the document's `resource` field must equal the URL as the user enters it in Claude, including any path component" ([authentication](https://claude.com/docs/connectors/building/authentication)) | `"resource":"https://edge.cloudfield.ai/mcp"` (code; `TestConnectorAtEveryRelayOrigin`). A server older than v0.8.7 enrolled at the old address refuses it ([connectors.md](connectors.md#older-edge-address)) |
 | PKCE | "Your authorization server must support S256 PKCE." ([authentication](https://claude.com/docs/connectors/building/authentication)) | `code_challenge_methods_supported: ["S256"]` (live) |
 | CIMD | "Claude selects CIMD only when your authorization server metadata advertises both `"client_id_metadata_document_supported": true` and `"none"` in `token_endpoint_auth_methods_supported`" ([authentication](https://claude.com/docs/connectors/building/authentication)) | Both advertised, no registration endpoint (live). The listing's auth type is `oauth_cimd` |
 | Callback | "register exactly this redirect URI: `https://claude.ai/api/mcp/auth_callback`" ([authentication](https://claude.com/docs/connectors/building/authentication)) | Taken from Claude's client metadata document, which lists it; only `claude.ai` and `chatgpt.com` clients are accepted (code: `internal/connector/authorize.go`) |
@@ -107,13 +115,13 @@ directory connectors"
 **In Claude.** As a maintainer on the demo server:
 
 1. In claude.ai, **Customize → Connectors → Add custom connector**, URL
-   `https://edge.onaether.dev/mcp`, no advanced settings.
+   `https://edge.cloudfield.ai/mcp`, no advanced settings.
 2. **Connect**, sign in at the edge, pick the demo server, **Allow** with
    both scopes.
-3. Check the connector shows **Connected** and all 32 tools appear under
+3. Check the connector shows **Connected** and all 35 tools appear under
    **Tool permissions**, read tools without a confirmation prompt.
 4. Run every [example prompt](#the-listing) and each tool at least once
-   through **+ → Connectors**. Revoke the connector afterwards (`aether mcp
+   through **+ → Connectors**. Revoke the connector afterwards (`cloudfield mcp
    revoke <id>`).
 
 **MCP Inspector.** The Inspector's own OAuth client is not `claude.ai` or
@@ -124,10 +132,10 @@ test, run this on a machine no one else uses (`ps` shows the token in the
 Inspector's arguments), and revoke the connector when done:
 
 ```sh
-url=https://edge.onaether.dev/mcp
+url=https://edge.cloudfield.ai/mcp
 curl -si -X POST "$url" -H 'content-type: application/json' -d '{}' | grep -i www-authenticate
-curl -s https://edge.onaether.dev/.well-known/oauth-protected-resource/mcp
-curl -s https://edge.onaether.dev/.well-known/oauth-authorization-server/mcp
+curl -s https://edge.cloudfield.ai/.well-known/oauth-protected-resource/mcp
+curl -s https://edge.cloudfield.ai/.well-known/oauth-authorization-server/mcp
 
 verifier=$(openssl rand -base64 48 | tr -d '=+/\n' | cut -c1-64)
 challenge=$(printf %s "$verifier" | openssl dgst -sha256 -binary | openssl base64 | tr '+/' '-_' | tr -d '=\n')
@@ -171,16 +179,17 @@ rm -f "$tokens"
 Checklist:
 
 - [ ] Unauthenticated `POST /mcp` answers 401 with `resource_metadata`.
-- [ ] Both metadata documents match the [requirements](#requirements-and-where-aether-stands).
+- [ ] Both metadata documents match the
+  [requirements](#requirements-and-where-cloudfield-stands).
 - [ ] `tools/list` returns every tool with a `title` and `readOnlyHint`,
       `destructiveHint` and `openWorldHint`.
 - [ ] Each read tool returns a result with no generic error.
 - [ ] Each write and control tool, called on a throwaway demo session, does what
       its description says.
-- [ ] `aether mcp revoke <id>` on a second connector makes its next call
+- [ ] `cloudfield mcp revoke <id>` on a second connector makes its next call
       answer 401.
 - [ ] Last: reusing a rotated refresh token a minute later answers
-      `invalid_grant` and `aether mcp` no longer lists the connector.
+      `invalid_grant` and `cloudfield mcp` no longer lists the connector.
 
 ## Reviewer account
 
@@ -207,7 +216,7 @@ At [claude.ai/directory/manage](https://claude.ai/directory/manage), select
 `dist/aether-claude-connector/listing.json`:
 
 1. **Connection**: paste `server_url`. Leave **Users connect to different
-   URLs** unselected: Aether is a **Universal URL** listing.
+   URLs** unselected: Cloudfield is a **Universal URL** listing.
 2. **Tools**: check all tools synced with titles and annotations.
 3. **Listing**: copy the listing fields and upload `icon.png`.
 4. **Use cases**: copy `use_cases`, `prerequisites`, `access` and
@@ -237,7 +246,7 @@ data practices or endpoints.
 ## External prerequisites
 
 Nothing here is submitted or approved. "Merged" is origin/main; "deployed" is
-what `edge.onaether.dev` serves.
+what the project edge serves, checked at `edge.onaether.dev` on 2026-10-26.
 
 | Item | Merged | Deployed | Submitted | Approved |
 | --- | --- | --- | --- | --- |
@@ -248,7 +257,7 @@ what `edge.onaether.dev` serves.
 | Privacy policy hosted at a public URL | Draft in [legal/](legal/privacy-connectors.md) | No | No | No |
 | Terms hosted at a public URL | Draft in [legal/](legal/terms-connectors.md) | No | No | No |
 | Demo server with sample data | n/a | No | n/a | n/a |
-| Reviewer account that needs no email code | Built in Aether; not enabled on edge.onaether.dev: `aether-edge serve --reviewer-account-file` | No | No | No |
+| Reviewer account that needs no email code | Built in Cloudfield; not enabled on the project edge: `aether-edge serve --reviewer-account-file` | No | No | No |
 | Claude Code loopback redirects | No | No | n/a | n/a |
 | Live test from claude.ai through Anthropic's egress `160.79.104.0/21` | n/a | Not run | n/a | n/a |
 | Owner accepts the seven acknowledgments | n/a | n/a | No | No |

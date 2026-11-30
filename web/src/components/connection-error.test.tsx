@@ -7,7 +7,7 @@ describe('ConnectionError', () => {
 
     render(<ConnectionError kind="server" dead={false} error={null} onRetry={retry} />)
 
-    expect(screen.getByRole('heading', { name: 'Cannot reach your Aether server' })).toBeDefined()
+    expect(screen.getByRole('heading', { name: 'Cannot reach your Cloudfield server' })).toBeDefined()
     expect(screen.getByText(/server did not answer over SSH/i)).toBeDefined()
     screen.getByRole('button', { name: 'Retry connection' }).click()
     expect(retry).toHaveBeenCalledOnce()
@@ -158,6 +158,17 @@ describe('ConnectionError', () => {
         screen.getByRole('heading', { name: 'This computer is signed out of the edge' }),
       ).toBeDefined()
       expect(screen.getByText('aether login --edge https://edge.example.test')).toBeDefined()
+    })
+
+    it('names a retired edge address and keeps retry secondary', () => {
+      const text = 'edge.example.test refused: https://edge.example.test is retired; this edge is at https://new.example.test (HTTP 410)'
+      render(<ConnectionError kind="edge-refused" dead={false} error={text} edge="https://edge.example.test" retired onRetry={vi.fn()} />)
+
+      expect(screen.getByRole('heading', { name: 'edge.example.test says it is retired' })).toBeDefined()
+      expect(screen.getByText(/Confirm that address with whoever runs the edge/)).toBeDefined()
+      expect(screen.getByText('cloudfield login --edge <new address>')).toBeDefined()
+      expect(screen.getByText(text)).toBeDefined()
+      expect(screen.getByRole('button', { name: 'Retry connection' }).getAttribute('class')).not.toContain('bg-action ')
     })
 
     it('offers no retry to a revoked device, which a retry cannot fix', () => {

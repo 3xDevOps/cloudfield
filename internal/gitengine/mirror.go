@@ -1,6 +1,7 @@
 package gitengine
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -15,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // MirrorFetchFunc is a test-only transport seam. Production callers leave it
@@ -40,6 +41,8 @@ type MirrorRequest struct {
 	PrivateKeyPath string
 	KnownHostsPath string
 	GitHubToken    string `json:"-"`
+	// FetchTimeout bounds the upstream fetch alone; zero leaves it to ctx.
+	FetchTimeout time.Duration
 }
 
 // MirrorResult reports the upstream observation and refs accepted into the
@@ -72,7 +75,6 @@ const (
 	MirrorErrorDiverged       MirrorErrorKind = "diverged"
 	MirrorErrorCASConflict    MirrorErrorKind = "cas-conflict"
 	MirrorErrorNoCandidate    MirrorErrorKind = "no-candidate"
-	MirrorErrorUnsupported    MirrorErrorKind = "unsupported"
 	MirrorErrorFailed         MirrorErrorKind = "error"
 )
 
@@ -86,6 +88,7 @@ type MirrorError struct {
 	Branch      string
 	Base        string
 	Observed    string
+	Generation  int64
 	Cause       error
 }
 
@@ -106,7 +109,19 @@ func (e *MirrorError) Error() string {
 		_, diagnostic := mirrorFetchProblem(failure)
 		message += ": " + diagnostic
 	}
+	if adopt := e.AdoptCommand(); adopt != "" {
+		message += fmt.Sprintf(": revision %s is waiting for an admin to adopt it; check that it is the upstream commit you expect, then run: %s", e.Observed, adopt)
+	}
 	return message
+}
+
+// AdoptCommand is the CLI step that adopts the observed revision of a
+// pending generation, or empty when there is none to adopt.
+func (e *MirrorError) AdoptCommand() string {
+	if e == nil || e.Kind != MirrorErrorNoCandidate || e.WorkspaceID == "" || e.Generation <= 0 || e.Observed == "" || !domain.ValidMirrorSHA(e.Observed) {
+		return ""
+	}
+	return domain.MirrorAdoptCommand(e.WorkspaceID, e.Generation, e.Observed)
 }
 
 func (e *MirrorError) Unwrap() error { return e.Cause }
@@ -314,6 +329,9 @@ func (e *Engine) RefreshWorkspaceMirror(ctx context.Context, ws domain.Workspace
 			return result, mirrorErr(MirrorErrorCASConflict, ws, req, base, observed, err)
 		}
 		result.AcceptedCommit, result.BaseCommit, result.CandidateCommit = nextAccepted, nextBase, observed
+		if nextBase != base {
+			e.prepareCheckouts(ws, repo, nextBase)
+		}
 		if status == domain.MirrorStatusRewritten {
 			return result, mirrorErr(MirrorErrorRewritten, ws, req, base, observed, nil)
 		}
@@ -386,6 +404,9 @@ func (e *Engine) AdoptWorkspaceMirror(ctx context.Context, ws domain.WorkspaceID
 		}
 		result.AcceptedCommit, result.BaseCommit, result.CandidateCommit = candidate, candidate, candidate
 		result.Changed = base != candidate || accepted != candidate
+		if base != candidate {
+			e.prepareCheckouts(ws, repo, candidate)
+		}
 		return result, nil
 	}
 	return MirrorResult{WorkspaceID: ws, Generation: generation, CheckedAt: time.Now().UTC(), Status: domain.MirrorStatusError}, mirrorErr(MirrorErrorCASConflict, ws, MirrorRequest{Generation: generation}, "", "", nil)
@@ -487,6 +508,17 @@ func newIncomingRef() (string, error) {
 	return "refs/aether/incoming/" + hex.EncodeToString(buf[:]), nil
 }
 
+// isMirroredBase reports whether ref is the base branch a configured mirror
+// owns. It is a best-effort read: an unconfigured mirror or a missing key
+// returns false so non-mirrored workspaces are unaffected.
+func (e *Engine) isMirroredBase(ctx context.Context, repo, ref string) bool {
+	base, err := e.git(ctx, repo, "config", "--get", mirrorBaseConfig)
+	if err != nil {
+		return false
+	}
+	return strings.TrimSpace(base) == "refs/heads/"+ref
+}
+
 func (e *Engine) configuredMirror(ctx context.Context, repo string) (string, int64, error) {
 	base, err := e.git(ctx, repo, "config", "--get", mirrorBaseConfig)
 	if err != nil || base == "" {
@@ -515,11 +547,16 @@ func (e *Engine) fetchMirror(ctx context.Context, repo string, req MirrorRequest
 	if req.Auth == domain.MirrorAuthGitHub && (req.GitHubToken == "" || strings.ContainsAny(req.GitHubToken, "\x00\r\n\t ")) {
 		return &mirrorFetchFailure{err: errors.New("GitHub credential unavailable"), output: "authentication failed"}
 	}
+	if req.FetchTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, req.FetchTimeout)
+		defer cancel()
+	}
 	if e.cfg.MirrorFetch != nil {
 		return e.cfg.MirrorFetch(ctx, repo, req, incomingRef)
 	}
 	args := []string{"-C", repo, "-c", "safe.directory=*"}
-	env := gitEnv()
+	env := e.gitEnv()
 	if req.Auth == domain.MirrorAuthPublic || req.Auth == domain.MirrorAuthGitHub {
 		u, err := url.Parse(req.SourceURL)
 		if err != nil || u.Hostname() == "" {
@@ -566,8 +603,16 @@ func (e *Engine) fetchMirror(ctx context.Context, repo string, req MirrorRequest
 	args = append(args, "fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", req.SourceURL, "+refs/heads/"+req.Branch+":"+incomingRef)
 	cmd := exec.CommandContext(ctx, e.cfg.GitPath, args...)
 	cmd.Env = env
-	if out, err := cmd.CombinedOutput(); err != nil {
-		output := string(out)
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	// The fetch's transport helper outlives a killed git and keeps its
+	// output open, so the call would not return when ctx ends.
+	if err := runInProcessGroup(cmd); err != nil {
+		// A git ended by ctx reports its signal, not why it was sent.
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		output := out.String()
 		if req.Auth == domain.MirrorAuthGitHub {
 			output = redactMirrorGitHubCredential(output, req.GitHubToken)
 		}
@@ -771,7 +816,7 @@ func updateRefLine(ref, next, old string) string {
 func (e *Engine) runMirrorGit(ctx context.Context, repo, stdin string, args ...string) error {
 	argv := append([]string{"-C", repo, "-c", "safe.directory=*"}, args...)
 	cmd := exec.CommandContext(ctx, e.cfg.GitPath, argv...)
-	cmd.Env = gitEnv()
+	cmd.Env = e.gitEnv()
 	cmd.Stdin = strings.NewReader(stdin)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("update-ref: %w: %s", err, strings.TrimSpace(string(output)))

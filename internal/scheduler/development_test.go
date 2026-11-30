@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/browser"
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/browser"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func developmentFixture(t *testing.T) (*testEnv, *domain.Run) {
@@ -151,7 +151,7 @@ func TestDevelopmentOnAFinishedRunSaysTheEnvironmentIsGone(t *testing.T) {
 	c.exitNow(0)
 	e.waitStoreStatus(t, run.ID, domain.RunCompleted)
 	_, err := e.sched.CallDevelopment(t.Context(), run.ID, control.Principal{Kind: control.PrincipalMember, MemberID: e.member.ID}, protocol.MethodDevBrowserStatus, json.RawMessage(`{"run_id":"`+string(run.ID)+`"}`), func() error { return nil })
-	if !errors.Is(err, ErrNoLiveEnvironment) || err.Error() != "scheduler: the session has no live environment: the session is completed and its container is gone" {
+	if !errors.Is(err, ErrNoLiveEnvironment) || err.Error() != "scheduler: the session has no live environment: the session is completed and its sandbox is gone" {
 		t.Fatalf("browser status on a finished session: %v", err)
 	}
 }

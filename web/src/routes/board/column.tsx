@@ -26,6 +26,7 @@ export function Column({
   collapsible = false,
   actions,
   footer,
+  unread = 0,
   devices = [],
   merges = [],
 }: {
@@ -37,6 +38,8 @@ export function Column({
   collapsible?: boolean
   actions?: ReactNode
   footer?: ReactNode
+  /** Cards of this column the server has not been asked for: the header counts them, and `footer` reads them. */
+  unread?: number
   devices?: DeviceNeed[]
   merges?: MergeProposal[]
 }) {
@@ -51,7 +54,7 @@ export function Column({
   const heading = (
     <>
       <span className="truncate">{label}</span>{' '}
-      <CountBadge>{count}</CountBadge>
+      <CountBadge>{count + unread}</CountBadge>
     </>
   )
   const body = (
@@ -63,7 +66,7 @@ export function Column({
           <Skeleton className="h-25 rounded-panel bg-raised" />
         </div>
       )}
-      {count === 0 && placeholder === 'empty' && <p className="px-3 pb-3 text-ui text-muted">Nothing here.</p>}
+      {count + unread === 0 && placeholder === 'empty' && <p className="px-3 pb-3 text-ui text-muted">Nothing here.</p>}
       {footer}
     </>
   )

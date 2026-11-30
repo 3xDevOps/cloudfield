@@ -7,7 +7,7 @@ import { OnboardingRoute } from '@/routes/onboarding'
 import { AgentStep } from '@/routes/onboarding/agent-step'
 import { FirstRunStep } from '@/routes/onboarding/first-run-step'
 import { useStore } from '@/store'
-import { capability } from '@/store/hooks'
+import { capability } from '@/lib/capability'
 import {
   agentInfo,
   alice,
@@ -20,7 +20,7 @@ const localCaps: GatewayCapabilities = {
   gateway: 'local',
   methods: ['*'],
   ws: ['events', 'attach', 'terminal'],
-  local: ['link.status', 'link.repo', 'env.agents'],
+  local: ['link.status', 'link.repo'],
 }
 
 function seed(caps: GatewayCapabilities = localCaps) {

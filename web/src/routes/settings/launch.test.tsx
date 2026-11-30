@@ -15,8 +15,8 @@ const saved: LaunchDefaultsResult = {
   invalid: [{ field: 'account_member_id', value: bob.id, reason: `permission denied: member ${bob.id} has not shared their account with you` }],
 }
 
-function show(methods = ['*'], result: LaunchDefaultsResult = saved) {
-  useStore.setState({ ...useStore.getInitialState(), info: serverInfo, capabilities: { gateway: 'remote', methods, ws: [] } }, true)
+function show(methods = ['*'], result: LaunchDefaultsResult = saved, info = serverInfo) {
+  useStore.setState({ ...useStore.getInitialState(), info, capabilities: { gateway: 'remote', methods, ws: [] } }, true)
   useLaunchDefaults.setState({ result: null, error: null })
   const client = fakeApi()
   vi.mocked(client.launchDefaultsGet).mockResolvedValue(result)
@@ -75,6 +75,14 @@ describe('saved launch defaults settings', () => {
     }))
   })
 
+  it('names a saved fallback of your own account alone your logins only, not a move to your own account', async () => {
+    show(['*'], { revision: 2, defaults: { agent: 'claude', fallback: { policy: 'ordered', order: [alice.id] } } })
+    const fallback = await screen.findByRole('combobox', { name: 'Fallback' })
+    await waitFor(() => expect(fallback.textContent).toBe('Your logins only'))
+    expect(screen.getByText(/^A Claude Code launch moves only/).textContent).toBe("A Claude Code launch moves only between your own logins, never to another account; any other agent's launch does not move. Change it in the launch dialog under Options, then Save as my default.")
+    expect(screen.queryByText(/moves to Your own account/)).toBeNull()
+  })
+
   it('starts over when a different member signs in', async () => {
     const user = userEvent.setup()
     const client = show()
@@ -89,5 +97,30 @@ describe('saved launch defaults settings', () => {
     show(['*'], { revision: 0, defaults: {} })
     expect(await screen.findByText(/Nothing saved yet/)).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull()
+  })
+
+  it('turns Always allow in all my sessions on and off in one click, with when and how many sessions', async () => {
+    const auto = { ...serverInfo, features: ['auto-allow'] }
+    const client = show(['*'], { ...saved, permission_prompts: { state: 'allow', set_at: '2026-11-28T10:00:00Z', sessions: 3 } }, auto)
+    const toggle = await screen.findByRole('switch', { name: 'Always allow in all my sessions' })
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByText(/^On since .+ in your 3 running sessions and in every Enhanced session you launch/)).toBeDefined()
+    vi.mocked(client.permissionPromptsSet).mockResolvedValue({ state: 'ask', sessions: 3 })
+    vi.mocked(client.launchDefaultsGet).mockResolvedValue({ ...saved, permission_prompts: { state: 'ask', sessions: 3 } })
+    await userEvent.click(toggle)
+    expect(client.permissionPromptsSet).toHaveBeenCalledWith('ask', 'allow')
+    await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'))
+    vi.mocked(client.permissionPromptsSet).mockRejectedValue(new Error('member.permission_prompts.set: your setting is "allow" now, not "ask"; read it again'))
+    vi.mocked(client.launchDefaultsGet).mockResolvedValue({ ...saved, permission_prompts: { state: 'allow', set_at: '2026-11-28T10:00:00Z', sessions: 3 } })
+    await userEvent.click(toggle)
+    expect((await screen.findByRole('alert')).textContent).toBe('your setting is "allow" now, not "ask"; read it again')
+    // A refusal reads the setting again, so the switch shows what another tab chose.
+    await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'))
+  })
+
+  it('shows no Always allow setting on a server without auto-allow', async () => {
+    show(['*'], { ...saved, permission_prompts: { state: 'ask', sessions: 0 } })
+    expect(await screen.findByText(/Saved by the assistant/)).toBeDefined()
+    expect(screen.queryByRole('switch', { name: 'Always allow in all my sessions' })).toBeNull()
   })
 })

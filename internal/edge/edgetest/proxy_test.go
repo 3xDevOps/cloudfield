@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -17,8 +18,8 @@ import (
 	"github.com/coder/websocket"
 	"golang.org/x/crypto/ssh"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/edge/relay"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/edge/relay"
 )
 
 // proxy stands between the edge and everything that dials it. It passes
@@ -45,7 +46,9 @@ type proxy struct {
 }
 
 type controlLink struct {
-	serverID    string
+	serverID string
+	// host is the host the agent dialed, which picks the relay origin.
+	host        string
 	agent, edge *websocket.Conn
 }
 
@@ -86,6 +89,14 @@ func (p *proxy) handler(backAddr string) http.Handler {
 		if route != nil {
 			r.URL.Path = route(r.URL.Path)
 		}
+		// The transport may still be reading the request body when the
+		// edge's answer arrives; a server that is not full duplex closes
+		// the body once the answer starts, which fails that read and
+		// drops the connection mid-answer.
+		if err := http.NewResponseController(w).EnableFullDuplex(); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		rp.ServeHTTP(w, r)
 	})
 }
@@ -103,9 +114,15 @@ func (p *proxy) serveControl(w http.ResponseWriter, r *http.Request, backAddr st
 	// The edge picks the origin by host name, so the dial keeps the one
 	// the server named.
 	peer, _, _ := net.SplitHostPort(r.RemoteAddr)
-	edgeWS, _, err := websocket.Dial(ctx, "ws://"+backAddr+edgeproto.PathServerControl,
+	edgeWS, refused, err := websocket.Dial(ctx, "ws://"+backAddr+edgeproto.PathServerControl,
 		&websocket.DialOptions{CompressionMode: websocket.CompressionDisabled, Host: r.Host,
 			HTTPHeader: http.Header{relay.HeaderForwardedFor: {peer}}})
+	if err != nil && refused != nil && refused.StatusCode != http.StatusSwitchingProtocols {
+		maps.Copy(w.Header(), refused.Header)
+		w.WriteHeader(refused.StatusCode)
+		_, _ = io.Copy(w, refused.Body)
+		return
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
@@ -118,7 +135,7 @@ func (p *proxy) serveControl(w http.ResponseWriter, r *http.Request, backAddr st
 	for _, c := range []*websocket.Conn{edgeWS, agentWS} {
 		c.SetReadLimit(edgeproto.MaxControlMessageSize)
 	}
-	l := &controlLink{agent: agentWS, edge: edgeWS}
+	l := &controlLink{host: r.Host, agent: agentWS, edge: edgeWS}
 	p.mu.Lock()
 	p.links = append(p.links, l)
 	p.mu.Unlock()

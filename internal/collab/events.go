@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func (s *Service) publishProtected(ctx context.Context, run *domain.Run, actor domain.MemberID) error {
@@ -39,7 +39,12 @@ func (s *Service) publishMessage(ctx context.Context, msg *store.RoomMessage) er
 		v := msg.DecidedAt.UTC().Format(time.RFC3339Nano)
 		decidedAt = &v
 	}
-	_, err := s.cfg.Bus.Publish(ctx, events.Event{WorkspaceID: msg.WorkspaceID, RunID: msg.RunID, ActorID: msg.ActorID, Payload: events.RoomMessagePayload{MessageID: msg.ID, WorkspaceID: msg.WorkspaceID, RunID: msg.RunID, ActorID: msg.ActorID, Kind: string(msg.Kind), State: string(msg.State), DeliverAfter: deliverAfter, DecidedBy: msg.DecidedBy, DecidedAt: decidedAt, CorrelationID: msg.CorrelationID, AttachmentCount: len(msg.Attachments), HasAnchor: msg.Anchor != nil}})
+	// A resolution is the resolver's act, not a second post by the author.
+	actor := msg.ActorID
+	if msg.Resolution != "" {
+		actor = msg.ResolvedBy
+	}
+	_, err := s.cfg.Bus.Publish(ctx, events.Event{WorkspaceID: msg.WorkspaceID, RunID: msg.RunID, ActorID: actor, Payload: events.RoomMessagePayload{MessageID: msg.ID, WorkspaceID: msg.WorkspaceID, RunID: msg.RunID, ActorID: msg.ActorID, Kind: string(msg.Kind), State: string(msg.State), DeliverAfter: deliverAfter, DecidedBy: msg.DecidedBy, DecidedAt: decidedAt, CorrelationID: msg.CorrelationID, AttachmentCount: len(msg.Attachments), HasAnchor: msg.Anchor != nil, Resolution: string(msg.Resolution), Via: msg.Via}})
 	if err != nil {
 		return fmt.Errorf("collab: publish room message %q in state %q: %w", msg.ID, msg.State, err)
 	}

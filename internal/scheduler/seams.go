@@ -4,11 +4,11 @@ import (
 	"context"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/evidence"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/ptyhost"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/evidence"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // UseBaseCapture attaches the base-capture service, built after the scheduler.
@@ -40,13 +40,22 @@ type EvidencePurger interface {
 // TeamMemory builds the team memory brief a run launched in workspace by
 // member carries, leaving run out of it; empty when there is nothing to say.
 type TeamMemory interface {
-	Brief(ctx context.Context, workspace domain.WorkspaceID, member domain.MemberID, run domain.RunID) (string, error)
+	Brief(ctx context.Context, workspace domain.WorkspaceID, member, reader domain.MemberID, run domain.RunID) (string, error)
 }
 
 type GitEngine interface {
 	CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, task, origin string) (checkoutPath, branch string, err error)
-	WorkspaceBranchExists(ctx context.Context, ws domain.WorkspaceID, branch string) (bool, error)
-	WorkspaceBranchCommit(ctx context.Context, ws domain.WorkspaceID, branch string) (commit string, err error)
+	// CreateSpareCheckoutAt is CreateRunCheckoutAt for a spare session,
+	// which has no branch in the workspace's repository until a launch
+	// claims it.
+	CreateSpareCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, origin string) (checkoutPath, branch string, err error)
+	// NameRunBranch makes spare session run the branch a launch of task
+	// reserves and returns its name. The branch in the checkout is the
+	// caller's to rename.
+	NameRunBranch(ctx context.Context, run domain.RunID, task string) (branch string, err error)
+	// ReleaseSpareBranch deletes what spare session run holds in the
+	// repository of ws, the branch of a claim that did not finish included.
+	ReleaseSpareBranch(ctx context.Context, ws domain.WorkspaceID, run domain.RunID) error
 	CommitAll(ctx context.Context, run domain.RunID, message string, author domain.GitIdentity, signingKey []byte) (commit string, err error)
 	PublishRunBranch(ctx context.Context, run domain.RunID) (commit string, err error)
 	RemoveRunCheckout(ctx context.Context, run domain.RunID) error
@@ -54,6 +63,12 @@ type GitEngine interface {
 	StartDiffWatch(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID) error
 	StopDiffWatch(run domain.RunID)
 	LastFileChange(run domain.RunID) (time.Time, bool)
+	// IsVMCheckout reports a checkout on a disk of the session's VM, whose
+	// files the VM's own user already owns.
+	IsVMCheckout(run domain.RunID) bool
+	// HostCheckout reports a checkout that is a directory on the server and
+	// outlives the session's sandbox; false when that cannot be told.
+	HostCheckout(run domain.RunID) bool
 }
 
 type PTYHost interface {
@@ -66,7 +81,10 @@ type PTYHost interface {
 	StopSessionsWithPrefix(ctx context.Context, prefix string)
 	ActiveSessions(prefix string) []ptyhost.SessionKey
 	LastOutput(key ptyhost.SessionKey) (time.Time, bool)
+	LastInput(key ptyhost.SessionKey) (time.Time, bool)
+	Drafting(key ptyhost.SessionKey) time.Time
 	LastLine(ctx context.Context, run domain.RunID, wait time.Duration) (string, error)
 	Inject(ctx context.Context, key ptyhost.SessionKey, actorName, actorColor, message, submit string) error
+	InjectPasted(ctx context.Context, key ptyhost.SessionKey, actorName, actorColor, message, submit string) error
 	Annotate(ctx context.Context, key ptyhost.SessionKey, actorName, actorColor, message string) error
 }

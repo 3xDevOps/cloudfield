@@ -9,6 +9,7 @@ import { useStore } from '@/store'
 import { hydrate } from '@/store/sync'
 import { fakeApi, run } from '@/test/fixtures'
 import { toRecord } from '@/store/runs'
+import { emptyTiles } from '@/store/tiles'
 
 // jsdom has neither of the two browser APIs xterm and the dialogs reach for.
 Element.prototype.scrollIntoView = vi.fn()
@@ -35,6 +36,8 @@ beforeEach(async () => {
     paletteRunID: null,
     sidebarWidth: 280,
     runViewMemory: {},
+    savedRunViews: {},
+    tiles: emptyTiles(),
     navigate: realNavigate,
   })
   await hydrate(useStore, fakeApi())
@@ -81,7 +84,7 @@ describe('run view switch', () => {
 
     // Arrowing past a view must not open it: Changes and Browser fetch on mount.
     expect(useStore.getState().route.params.view).toBeUndefined()
-    fireEvent.mouseDown(within(strip).getByRole('tab', { name: 'Changes' }))
+    fireEvent.click(within(strip).getByRole('tab', { name: 'Changes' }))
     expect(useStore.getState().route.params).toEqual({ runId: active.id, view: 'changes' })
   })
 

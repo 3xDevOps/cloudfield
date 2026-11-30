@@ -10,11 +10,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/disk"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/evidence"
-	"github.com/3xDevOps/Aether/internal/scheduler"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/evidence"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 const storageEntryLimit = 50
@@ -80,7 +80,7 @@ type storageGauge struct {
 }
 
 func newStorageGauge(d Deps) *storageGauge {
-	g := &storageGauge{walks: disk.NewCache(d.DataDir, 0, storageEnricher(d)), store: d.Store}
+	g := &storageGauge{walks: disk.NewCache(d.DataDir, 0, storageEnricher(d)), store: d.Spares}
 	g.runtime, _ = d.Runtime.(containerSizer)
 	return g
 }
@@ -116,7 +116,7 @@ func storageEnricher(d Deps) func(*disk.Usage) {
 }
 
 // attributeContainers keeps run and environment containers, largest first.
-// Short-lived updater and verification containers have no durable owner.
+// Short-lived updater containers have no durable owner.
 func attributeContainers(ctx context.Context, db store.Store, sizes map[string]uint64) ([]disk.Container, string) {
 	var containers []disk.Container
 	var failure string
@@ -133,6 +133,10 @@ func attributeContainers(ctx context.Context, db store.Store, sizes map[string]u
 			failure = "Container owner lookup failed"
 			continue
 		}
+		// A spare session is in nobody's list, as it is in no session list.
+		if run.Spare {
+			continue
+		}
 		containers = append(containers, disk.Container{OwnerKind: "run", OwnerID: string(run.ID), MemberID: string(run.MemberID), Bytes: size})
 	}
 	slices.SortFunc(containers, func(a, b disk.Container) int {
@@ -142,7 +146,7 @@ func attributeContainers(ctx context.Context, db store.Store, sizes map[string]u
 }
 
 func attributeStorage(ctx context.Context, d Deps, u *disk.Usage, now time.Time) {
-	active, activeErr := d.Store.ListActiveRuns(ctx)
+	active, activeErr := d.Spares.ListActiveRuns(ctx)
 	inUse := make(map[string]bool, len(active))
 	for _, run := range active {
 		if run.Worktree != "" {
@@ -180,7 +184,7 @@ func attributeStorage(ctx context.Context, d Deps, u *disk.Usage, now time.Time)
 				e.Error = strings.Join(nonemptyStorageErrors(e.Error, "Cache retention lookup failed"), "; ")
 			}
 		case "home":
-			member, err := d.Store.GetMember(ctx, domain.MemberID(e.Key))
+			member, err := d.Spares.GetMember(ctx, domain.MemberID(e.Key))
 			if err != nil {
 				unknownStorageOwner(e, err)
 				continue
@@ -193,26 +197,74 @@ func attributeStorage(ctx context.Context, d Deps, u *disk.Usage, now time.Time)
 				e.Reason = "Environment /tmp; emptied each time the environment starts"
 				continue
 			}
-			run, err := d.Store.GetRun(ctx, domain.RunID(e.Key))
+			run, err := d.Spares.GetRun(ctx, domain.RunID(e.Key))
 			if err != nil {
 				unknownStorageOwner(e, err)
 				continue
 			}
+			if spareOwner(e, run) {
+				continue
+			}
 			e.OwnerKind, e.OwnerID = "run", string(run.ID)
-			e.Reason = "Session /tmp; removed when the session's container is removed"
+			e.Reason = "Session /tmp; removed when the session's sandbox is removed"
 		case "repo":
-			workspace, err := d.Store.GetWorkspace(ctx, domain.WorkspaceID(e.Key))
+			workspace, err := d.Spares.GetWorkspace(ctx, domain.WorkspaceID(e.Key))
 			if err != nil {
 				unknownStorageOwner(e, err)
 				continue
 			}
 			e.OwnerKind, e.OwnerID = "workspace", string(workspace.ID)
 			e.Reason = "Persistent repository, session branches and shared clone objects; no automatic expiry"
-		case "checkout", "snapshot", "transcript", "coord":
-			owner, _ := domain.ParentRun(domain.RunID(e.Key))
-			run, err := d.Store.GetRun(ctx, owner)
+		case "vm-image":
+			e.Reason = "Disks session VMs boot from, stored once and shared by every VM; cleanup deletes those no image tag or VM still uses"
+		case "vm-cache":
+			e.Reason = "Package cache new session VMs start from; rebuildable"
+		case "vm", "vm-state", "vm-db":
+			if strings.HasPrefix(e.Key, "dictation-") {
+				e.Reason = "Dictation engine VM disks; deleted after 10 minutes without a clip and when the server stops"
+				continue
+			}
+			if attributeMemberVM(ctx, d.Spares, e) {
+				continue
+			}
+			run, err := d.Spares.GetRun(ctx, domain.RunID(e.Key))
 			if err != nil {
 				unknownStorageOwner(e, err)
+				continue
+			}
+			if spareOwner(e, run) {
+				continue
+			}
+			e.OwnerKind, e.OwnerID = "run", string(run.ID)
+			switch e.Kind {
+			case "vm-state":
+				e.Reason = "Saved memory of a sleeping session VM; deleted when it wakes or its VM is deleted"
+				continue
+			case "vm-db":
+				e.Reason = "Agent databases of a session VM; deleted with the session's VM, kept across an account move"
+				continue
+			}
+			e.Reason = "Session VM disks; deleted with the session's VM"
+			if d.Runs == nil {
+				continue
+			}
+			until, reason, err := d.Runs.StorageRetention(ctx, run.ID)
+			if err != nil {
+				e.Error = "Session retention lookup failed"
+				continue
+			}
+			e.RetainedUntil = until
+			if reason != "" {
+				e.Reason = reason
+			}
+		case "checkout", "snapshot", "transcript", "coord":
+			owner, _ := domain.ParentRun(domain.RunID(e.Key))
+			run, err := d.Spares.GetRun(ctx, owner)
+			if err != nil {
+				unknownStorageOwner(e, err)
+				continue
+			}
+			if spareOwner(e, run) {
 				continue
 			}
 			e.OwnerKind, e.OwnerID = "run", string(run.ID)
@@ -284,7 +336,50 @@ func attributeStorage(ctx context.Context, d Deps, u *disk.Usage, now time.Time)
 			e.Reason = "Evidence owner is unknown; cleanup eligibility unknown"
 		}
 	}
-	attributeEvidence(ctx, d.Store, u, now)
+	attributeEvidence(ctx, d.Spares, u, now)
+}
+
+// memberVMs are the VMs that run for a member rather than a session, by the
+// prefix of their name; the member's ID follows, then, for the agent
+// updater, "-<agent>".
+var memberVMs = []struct{ prefix, reason string }{
+	{"terminal-", "Environment VM disks, with what the member installed; deleted when the environment is removed"},
+	{"assistant-install-", "VM that installs the assistant's agent; deleted when the install ends"},
+	{"assistant-", "Assistant VM disks; deleted when the member's assistant is removed"},
+	{"harness-update-", "Agent updater VM disks; deleted when the update ends"},
+}
+
+// attributeMemberVM gives a member VM's entry its member, reporting whether
+// the key names one. Member IDs may hold dashes, so the updater's member is
+// the longest prefix of the rest that is a member.
+func attributeMemberVM(ctx context.Context, db store.Store, e *disk.Entry) bool {
+	for _, kind := range memberVMs {
+		rest, ok := strings.CutPrefix(e.Key, kind.prefix)
+		if !ok {
+			continue
+		}
+		candidates := []string{rest}
+		if kind.prefix == "harness-update-" {
+			candidates = nil
+			for i := strings.LastIndex(rest, "-"); i > 0; i = strings.LastIndex(rest[:i], "-") {
+				candidates = append(candidates, rest[:i])
+			}
+		}
+		err := store.ErrNotFound
+		for _, id := range candidates {
+			var member *domain.Member
+			if member, err = db.GetMember(ctx, domain.MemberID(id)); err == nil {
+				e.OwnerKind, e.OwnerID, e.Reason = "member", string(member.ID), kind.reason
+				return true
+			}
+			if !errors.Is(err, store.ErrNotFound) {
+				break
+			}
+		}
+		unknownStorageOwner(e, err)
+		return true
+	}
+	return false
 }
 
 func nonemptyStorageErrors(values ...string) []string {
@@ -295,6 +390,17 @@ func nonemptyStorageErrors(values ...string) []string {
 		}
 	}
 	return out
+}
+
+// spareOwner attributes what a spare session holds to the member it is
+// kept for, as their terminal is: no member can open the session.
+func spareOwner(e *disk.Entry, run *domain.Run) bool {
+	if !run.Spare {
+		return false
+	}
+	e.OwnerKind, e.OwnerID = "member", string(run.MemberID)
+	e.Reason = "Spare session kept ready for the member's next launch; removed after 15 minutes without one"
+	return true
 }
 
 func unknownStorageOwner(e *disk.Entry, err error) {

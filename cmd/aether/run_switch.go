@@ -4,10 +4,10 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-const runSwitchUsage = "usage: aether session switch <session-id> --mode standard|enhanced"
+const runSwitchUsage = "usage: cloudfield session switch <session-id> --mode standard|enhanced"
 
 func runSwitch(args []string) error {
 	runID := args[0]

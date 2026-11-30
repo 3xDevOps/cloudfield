@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // ChildService is the optional child-run authority behind the run socket.
@@ -37,6 +37,13 @@ func (s *Service) handleChild(ctx context.Context, run domain.RunID, method stri
 		return nil, runClosing(method)
 	}
 	defer s.leaveRun(run)
+	self, rpcErr := s.resolveRun(ctx, method, run)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	if rpcErr := s.ownerReaches(ctx, method, self); rpcErr != nil {
+		return nil, rpcErr
+	}
 	if method == protocol.MethodChildStart {
 		lock := s.reportLock(run)
 		lock.Lock()

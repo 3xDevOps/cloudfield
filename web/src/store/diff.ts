@@ -62,7 +62,7 @@ export interface Checkpoint {
   snapshotError?: string
 }
 
-export function checkpointOf(snapshot: DiffSnapshot): Checkpoint {
+function checkpointOf(snapshot: DiffSnapshot): Checkpoint {
   const { additions, deletions } = diffTotals(snapshot.files)!
   return {
     time: snapshot.time,
@@ -177,6 +177,8 @@ export interface DiffSlice {
   changesOpen: Record<string, true>
   toggleChanges: (runID: string) => void
   overlaps: Record<string, OverlapPeer[]>
+  /** Per run, the distinct files it shares with its peers; absent from a server that does not count them. */
+  overlapFiles: Record<string, number>
   setDiff: (runID: string, patch: Partial<RunDiffState>) => void
   applyPatch: (patch: RunPatch, revision: number, from: string) => void
   applyCheckpoints: (runID: string, checkpoints: Checkpoint[], history: { more: boolean; before?: number }) => void
@@ -184,7 +186,7 @@ export interface DiffSlice {
   noteRepoDiff: (runID: string) => void
   refreshDiff: (runID: string) => void
   setOverlaps: (overlaps: Overlap[]) => void
-  applyOverlap: (runID: string, peers: OverlapPeer[]) => void
+  applyOverlap: (runID: string, peers: OverlapPeer[], fileCount?: number) => void
 }
 
 export const createDiffSlice: SliceCreator<DiffSlice> = (set, get) => ({
@@ -198,6 +200,7 @@ export const createDiffSlice: SliceCreator<DiffSlice> = (set, get) => ({
       return { changesOpen }
     }),
   overlaps: {},
+  overlapFiles: {},
   setDiff: (runID, patch) =>
     set((s) => ({
       diffs: { ...s.diffs, [runID]: { ...(s.diffs[runID] ?? initialDiff), ...patch } },
@@ -273,15 +276,19 @@ export const createDiffSlice: SliceCreator<DiffSlice> = (set, get) => ({
   setOverlaps: (overlaps) =>
     set(() => ({
       overlaps: Object.fromEntries(overlaps.map((o) => [o.run_id, o.with])),
+      overlapFiles: Object.fromEntries(overlaps.flatMap((o) => (o.file_count === undefined ? [] : [[o.run_id, o.file_count]]))),
     })),
-  applyOverlap: (runID, peers) =>
+  applyOverlap: (runID, peers, fileCount) =>
     set((s) => {
       const next = { ...s.overlaps }
+      const files = { ...s.overlapFiles }
       // The radar reports a cleared overlap as an empty peer list; keeping
       // the key would leave a chip on the card with nothing in it.
       if (peers.length === 0) delete next[runID]
       else next[runID] = peers
-      return { overlaps: next }
+      if (peers.length === 0 || fileCount === undefined) delete files[runID]
+      else files[runID] = fileCount
+      return { overlaps: next, overlapFiles: files }
     }),
 })
 

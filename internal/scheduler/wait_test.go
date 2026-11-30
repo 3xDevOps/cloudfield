@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/agentstatus"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // fakeWaits stands in for the run-wait condition store.
@@ -122,7 +122,7 @@ func TestClassifyWaitByItsConditions(t *testing.T) {
 			stranded: "cannot read " + checksSpec + " for over 1h, so the agent will not be woken"},
 	}
 	for _, tc := range cases {
-		wait, stranded := classifyWait(tc.conditions, time.Time{}, now)
+		wait, stranded, _ := classifyWait(tc.conditions, time.Time{}, now)
 		if wait.Kind != tc.kind || wait.Detail != tc.detail || wait.Error != tc.err || stranded != tc.stranded || (wait.VerifiedAt != nil) != tc.verified {
 			t.Errorf("%s: got %+v stranded %q, want %s %q error %q stranded %q verified %v", tc.name, wait, stranded, tc.kind, tc.detail, tc.err, tc.stranded, tc.verified)
 		}
@@ -141,13 +141,13 @@ func TestAnEarlierTurnsConditionBacksNoWait(t *testing.T) {
 	stranded := checking(now.Add(-30 * time.Minute))
 	stranded.State, stranded.ResolvedAt = waitResolved, now.Add(-25*time.Minute)
 	for name, conditions := range map[string][]WaitCondition{"woke the agent": {woke}, "never delivered": {stranded}} {
-		if wait, broken := classifyWait(conditions, turn, now); wait.Kind != domain.WaitUnverified || broken != "" {
+		if wait, broken, _ := classifyWait(conditions, turn, now); wait.Kind != domain.WaitUnverified || broken != "" {
 			t.Errorf("%s before the turn: got %+v stranded %q, want unverified", name, wait, broken)
 		}
 	}
 	pending := checking(now.Add(-30 * time.Second))
 	pending.CreatedAt = now.Add(-time.Hour)
-	if wait, _ := classifyWait([]WaitCondition{pending, stranded}, turn, now); wait.Kind != domain.WaitCondition {
+	if wait, _, _ := classifyWait([]WaitCondition{pending, stranded}, turn, now); wait.Kind != domain.WaitCondition {
 		t.Errorf("a condition still pending from an earlier turn: got %+v, want condition", wait)
 	}
 }
@@ -162,11 +162,11 @@ func TestADeliveredWakeBacksNoWait(t *testing.T) {
 	returned := checking(now.Add(-10 * time.Minute))
 	returned.State, returned.Summary = waitResolved, "merged"
 	returned.ResolvedAt, returned.DeliveredAt = now.Add(-10*time.Minute), now.Add(-10*time.Minute)
-	if wait, stranded := classifyWait([]WaitCondition{returned}, turn, now); wait.Kind != domain.WaitUnverified || stranded != "" {
+	if wait, stranded, _ := classifyWait([]WaitCondition{returned}, turn, now); wait.Kind != domain.WaitUnverified || stranded != "" {
 		t.Errorf("returned in the report: got %+v stranded %q, want unverified", wait, stranded)
 	}
 	pending := checking(now.Add(-30 * time.Second))
-	if wait, stranded := classifyWait([]WaitCondition{returned, pending}, turn, now); wait.Kind != domain.WaitCondition ||
+	if wait, stranded, _ := classifyWait([]WaitCondition{returned, pending}, turn, now); wait.Kind != domain.WaitCondition ||
 		wait.Detail != checksSpec+": open, 3 checks running" || stranded != "" {
 		t.Errorf("delivered beside a pending condition: got %+v stranded %q, want condition on the pending one", wait, stranded)
 	}
@@ -174,12 +174,12 @@ func TestADeliveredWakeBacksNoWait(t *testing.T) {
 	told.State, told.LastError = "error", "gh: pull request 582 not found"
 	inFlight := checking(now.Add(-time.Minute))
 	inFlight.State, inFlight.Summary, inFlight.ResolvedAt = waitResolved, "merged", now.Add(-time.Minute)
-	if wait, stranded := classifyWait([]WaitCondition{told, inFlight}, turn, now); wait.Kind != domain.WaitCondition ||
+	if wait, stranded, _ := classifyWait([]WaitCondition{told, inFlight}, turn, now); wait.Kind != domain.WaitCondition ||
 		wait.Detail != checksSpec+": resolved, waking the agent (merged)" || wait.Error != "" || stranded != "" {
 		t.Errorf("a wake in flight: got %+v stranded %q, want condition, waking the agent", wait, stranded)
 	}
 	wantStranded := checksSpec + " resolved, but the agent was not woken"
-	if wait, stranded := classifyWait([]WaitCondition{told, inFlight}, turn, now.Add(wakeGrace)); wait.Kind != domain.WaitFault || stranded != wantStranded {
+	if wait, stranded, _ := classifyWait([]WaitCondition{told, inFlight}, turn, now.Add(wakeGrace)); wait.Kind != domain.WaitFault || stranded != wantStranded {
 		t.Errorf("a wake undelivered past its grace: got %+v stranded %q, want fault stranded %q", wait, stranded, wantStranded)
 	}
 }
@@ -338,8 +338,8 @@ func TestAStrandedReasonIgnoresTheStoresOrder(t *testing.T) {
 	lost.Spec, lost.State, lost.ResolvedAt = "pr:o/b#2:checks", waitResolved, now.Add(-10*time.Minute)
 	unread := checking(now.Add(-2 * time.Hour))
 	unread.Spec, unread.LastError = "pr:o/a#1:checks", "gh: API rate limit exceeded"
-	_, forward := classifyWait([]WaitCondition{lost, unread}, time.Time{}, now)
-	_, backward := classifyWait([]WaitCondition{unread, lost}, time.Time{}, now)
+	_, forward, _ := classifyWait([]WaitCondition{lost, unread}, time.Time{}, now)
+	_, backward, _ := classifyWait([]WaitCondition{unread, lost}, time.Time{}, now)
 	if forward == "" || forward != backward {
 		t.Fatalf("stranded reads %q one way and %q the other", forward, backward)
 	}
@@ -719,5 +719,251 @@ func TestConditionEventsRaceTheStallSweep(t *testing.T) {
 	}
 	if got := e.sched.Wait(run.ID, domain.ActivityWaitingCI); got == nil || got.Kind != domain.WaitCondition {
 		t.Fatalf("after the race Wait = %+v", got)
+	}
+}
+
+// A merged wait whose pull request has been able to merge and not queued
+// for thirty minutes is stalled: its source is read and healthy, and nothing
+// will move it. A minute less, a queued one and a condition that is merely
+// pending are a healthy wait.
+func TestAPullRequestReadyAndNotQueuedStallsItsWait(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 29, 4, 0, 0, 0, time.UTC)
+	merged := func(ready time.Duration) WaitCondition {
+		c := checking(now.Add(-30 * time.Second))
+		c.Spec = "pr:acme/app#7:merged"
+		if ready > 0 {
+			c.ReadySince = now.Add(-ready)
+		}
+		return c
+	}
+	text := readyNotQueued
+	second := merged(time.Hour)
+	second.Spec = "pr:acme/app#8:merged"
+	for _, tc := range []struct {
+		name       string
+		conditions []WaitCondition
+		kind       domain.WaitEvidence
+		stranded   string
+		stall      domain.Stall
+	}{
+		{"pending, not ready", []WaitCondition{merged(0)}, domain.WaitCondition, "", ""},
+		{"ready for 29 minutes", []WaitCondition{merged(29 * time.Minute)}, domain.WaitCondition, "", ""},
+		{"ready for 30 minutes", []WaitCondition{merged(30 * time.Minute)}, domain.WaitCondition, text, domain.StallReadyNotQueued},
+		{"ready for hours", []WaitCondition{merged(5 * time.Hour)}, domain.WaitCondition, text, domain.StallReadyNotQueued},
+		// One reason however many pull requests stand ready, so ending one
+		// wait announces nothing new.
+		{"two ready pull requests", []WaitCondition{merged(time.Hour), second}, domain.WaitCondition, text, domain.StallReadyNotQueued},
+		// With something else that can wake it the wait is healthy, and
+		// shows no fault.
+		{"beside a condition that can still wake it", []WaitCondition{merged(time.Hour), checking(now.Add(-30 * time.Second))}, domain.WaitCondition, "", ""},
+	} {
+		wait, stranded, stall := classifyWait(tc.conditions, time.Time{}, now)
+		if wait.Kind != tc.kind || stranded != tc.stranded || stall != tc.stall {
+			t.Errorf("%s: kind %s stranded %q stall %q, want %s %q %q", tc.name, wait.Kind, stranded, stall, tc.kind, tc.stranded, tc.stall)
+		}
+	}
+	// One read that fails keeps the last observation, and the stall with it.
+	failing := merged(time.Hour)
+	failing.SourceCheckedAt, failing.LastError, failing.ConsecutiveFailures = now.Add(-6*time.Minute), "gh: 502 Bad Gateway", 1
+	if _, stranded, stall := classifyWait([]WaitCondition{failing}, time.Time{}, now); stranded != text || stall != domain.StallReadyNotQueued {
+		t.Errorf("a failed read: stranded %q stall %q, want the stall kept", stranded, stall)
+	}
+	// A source that stopped being read is no proof the pull request still
+	// stands ready: that is the broken wait it always was, by its own rule.
+	stale := merged(time.Hour)
+	stale.SourceCheckedAt, stale.LastError, stale.ConsecutiveFailures = now.Add(-2*time.Hour), "gh: API rate limit exceeded", 3
+	if _, stranded, stall := classifyWait([]WaitCondition{stale}, time.Time{}, now); stall != "" || !strings.Contains(stranded, "cannot read") {
+		t.Errorf("an unread source: stranded %q stall %q, want the unread-source fault and no stall", stranded, stall)
+	}
+}
+
+// The session shows it: Needs you with the rule's name, once, and back to
+// its wait when someone queues the pull request.
+func TestASessionWaitingOnAReadyPullRequestNeedsYou(t *testing.T) {
+	t.Parallel()
+	waits := &fakeWaits{}
+	var children *childStore
+	e := newReportingEnv(t, func(cfg *Config) {
+		children = &childStore{Store: cfg.Store}
+		cfg.Store = children
+		cfg.WaitConditions = waits
+		cfg.StallThreshold = time.Hour
+	})
+	ctx := t.Context()
+	run, _ := e.launchReporting(t)
+	e.waitStoreStatus(t, run.ID, domain.RunRunning)
+	pending := func(ready time.Duration) WaitCondition {
+		c := checking(time.Now())
+		c.Spec, c.QueueCheckedAt = "pr:acme/app#7:merged", c.SourceCheckedAt
+		if ready > 0 {
+			c.ReadySince = time.Now().Add(-ready)
+		}
+		return c
+	}
+	waits.set(nil, pending(0))
+	if err := e.sched.ReportWaiting(ctx, run.ID, "wait-merge", protocol.CoordWaitingForCI, "the merge of #7", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.ReportAgentState(ctx, run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle}); err != nil {
+		t.Fatal(err)
+	}
+	row := func() *domain.Run {
+		t.Helper()
+		e.sched.refreshActivities(ctx)
+		r, err := e.db.GetRun(ctx, run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
+	if r := row(); r.Activity != domain.ActivityWaitingCI || r.NeedsAttention(false) {
+		t.Fatalf("a pending merge: %s %q, want waiting for CI", r.Activity, r.Reason)
+	}
+	waits.set(nil, pending(29*time.Minute))
+	if r := row(); r.NeedsAttention(false) {
+		t.Fatalf("ready for 29 minutes: %s %q, want waiting still", r.Activity, r.Reason)
+	}
+	// A live subsession could still queue it.
+	children.workers.Store(1)
+	waits.set(nil, pending(time.Hour))
+	if r := row(); r.NeedsAttention(false) {
+		t.Fatalf("ready for an hour with a live subsession: %s %q, want waiting still", r.Activity, r.Reason)
+	}
+	children.workers.Store(0)
+	// A stall begins on fresh evidence only: not while the pull request's
+	// reads fail, and not while its queue has gone unread.
+	for what, stale := range map[string]func(*WaitCondition){
+		"a failing read":  func(c *WaitCondition) { c.LastError, c.ConsecutiveFailures = "gh: 502 Bad Gateway", 1 },
+		"an unread queue": func(c *WaitCondition) { c.QueueCheckedAt = c.QueueCheckedAt.Add(-time.Hour) },
+		"no read since the 30 minutes passed": func(c *WaitCondition) {
+			*c = checking(time.Now().Add(-90 * time.Second))
+			c.Spec, c.QueueCheckedAt, c.ReadySince = "pr:acme/app#7:merged", c.SourceCheckedAt, c.SourceCheckedAt.Add(-29*time.Minute)
+		},
+	} {
+		c := pending(time.Hour)
+		stale(&c)
+		waits.set(nil, c)
+		if r := row(); r.NeedsAttention(false) {
+			t.Fatalf("ready for an hour by old evidence (%s): %s %q, want waiting still", what, r.Activity, r.Reason)
+		}
+	}
+	waits.set(nil, pending(time.Hour))
+	stalled := row()
+	want := waitBrokenReasonPrefix + readyNotQueued
+	if stalled.Activity != domain.ActivityNeedsYou || stalled.Reason != want || e.sched.Stalled(run.ID, stalled.Activity) != domain.StallReadyNotQueued ||
+		e.sched.Cause(run.ID, stalled.Activity) != events.CauseWaitFault {
+		t.Fatalf("ready for an hour: %s %q stalled %q, want needs-you %q stalled %q", stalled.Activity, stalled.Reason,
+			e.sched.Stalled(run.ID, stalled.Activity), want, domain.StallReadyNotQueued)
+	}
+	if got := e.sched.Wait(run.ID, stalled.Activity); got != nil {
+		t.Fatalf("the stalled session shows the wait %+v, which every source read would publish again", got)
+	}
+	// Its source is read again every few minutes, and one read fails: the
+	// same stall, with nothing published.
+	sub := e.subscribe(t)
+	later := pending(2 * time.Hour)
+	later.SourceCheckedAt, later.LastCheckedAt, later.NextCheckAt = later.SourceCheckedAt.Add(5*time.Minute), later.LastCheckedAt.Add(5*time.Minute), later.NextCheckAt.Add(5*time.Minute)
+	later.QueueCheckedAt = later.SourceCheckedAt
+	failed := later
+	failed.LastError, failed.ConsecutiveFailures = "gh: 502 Bad Gateway", 1
+	blind := later
+	blind.QueueCheckedAt = blind.QueueCheckedAt.Add(-40 * time.Minute)
+	for _, read := range []WaitCondition{later, failed, blind, later} {
+		waits.set(nil, read)
+		e.sched.refreshActivities(ctx)
+		expectNoStatusEvent(t, sub, run.ID, "a later read of the same stall")
+	}
+	// Nor by a read of the conditions that fails.
+	waits.set(errors.New("store: database is locked"), later)
+	e.sched.refreshActivities(ctx)
+	expectNoStatusEvent(t, sub, run.ID, "the conditions unreadable for a moment")
+	waits.set(nil, later)
+	if r := row(); r.StatusSeq != stalled.StatusSeq || r.Reason != stalled.Reason {
+		t.Fatalf("later reads moved %q seq %d to %q seq %d", stalled.Reason, stalled.StatusSeq, r.Reason, r.StatusSeq)
+	}
+	// An hour with no definite answer from the queue is too long to go on
+	// saying it is not queued.
+	gone := later
+	gone.QueueCheckedAt = time.Now().Add(-61 * time.Minute)
+	waits.set(nil, gone)
+	if r := row(); r.NeedsAttention(false) {
+		t.Fatalf("the queue unread for an hour: %s %q, want its wait again", r.Activity, r.Reason)
+	}
+	waits.set(nil, pending(time.Hour))
+	if r := row(); !r.NeedsAttention(false) {
+		t.Fatalf("the queue read again: %s %q, want the stall", r.Activity, r.Reason)
+	}
+	// Someone queues it: the session waits on its condition again.
+	waits.set(nil, pending(0))
+	if r := row(); r.Activity != domain.ActivityWaitingCI || r.NeedsAttention(false) || e.sched.Stalled(run.ID, r.Activity) != "" {
+		t.Fatalf("queued: %s %q stalled %q, want waiting for CI again", r.Activity, r.Reason, e.sched.Stalled(run.ID, r.Activity))
+	}
+}
+
+// A session that waits on a process of its own is not flagged: the process
+// may be what queues the pull request, and the wait is what keeps a saved
+// session awake for it.
+func TestAReadyPullRequestDoesNotStallAWaitOnAProcess(t *testing.T) {
+	t.Parallel()
+	waits := &fakeWaits{}
+	e := newReportingEnv(t, func(cfg *Config) {
+		cfg.WaitConditions = waits
+		cfg.StallThreshold = time.Hour
+	})
+	ctx := t.Context()
+	run, _ := e.launchReporting(t)
+	e.waitStoreStatus(t, run.ID, domain.RunRunning)
+	ready := checking(time.Now())
+	ready.Spec, ready.QueueCheckedAt, ready.ReadySince = "pr:acme/app#7:merged", ready.SourceCheckedAt, time.Now().Add(-time.Hour)
+	// Beside a second condition nobody can read, the first is still one
+	// that can wake the agent, as it is without this rule.
+	unread := checking(time.Now().Add(-2 * time.Hour))
+	unread.Spec = "pr:acme/app#8:merged"
+	waits.set(nil, ready, unread)
+	if err := e.sched.ReportWaiting(ctx, run.ID, "wait-merge", protocol.CoordWaitingForProcess, "a script that queues #7", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.ReportAgentState(ctx, run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle}); err != nil {
+		t.Fatal(err)
+	}
+	e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
+	e.sched.refreshActivities(ctx)
+	r, err := e.db.GetRun(ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Activity != domain.ActivityWaitingTools || r.NeedsAttention(false) {
+		t.Fatalf("ready for an hour beside the session's own process: %s %q, want waiting for it still", r.Activity, r.Reason)
+	}
+}
+
+// Unread mail comes before a pull request nobody queued: the agent, once it
+// has a turn, can queue it itself.
+func TestUnreadMailShowsBeforeAPullRequestNobodyQueued(t *testing.T) {
+	t.Parallel()
+	waits := &fakeWaits{}
+	e := newOwedEnv(t, func(cfg *Config) { cfg.WaitConditions = waits })
+	ready := checking(time.Now())
+	ready.Spec, ready.QueueCheckedAt, ready.ReadySince = "pr:acme/app#7:merged", ready.SourceCheckedAt, time.Now().Add(-time.Hour)
+	waits.set(nil, ready)
+	if err := e.sched.ReportWaiting(t.Context(), e.run.ID, "wait-merge", protocol.CoordWaitingForCI, "the merge of #7", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	e.park(t)
+	e.parkedFor(time.Hour, 2*time.Hour)
+	if row := e.row(t); e.sched.Stalled(e.run.ID, row.Activity) != domain.StallReadyNotQueued {
+		t.Fatalf("ready and not queued: %s %q stalled %q", row.Activity, row.Reason, e.sched.Stalled(e.run.ID, row.Activity))
+	}
+	e.mail(t, e.peer.ID, "", "a question", 11*time.Minute)
+	if row := e.row(t); e.sched.Stalled(e.run.ID, row.Activity) != domain.StallOwedWake || !strings.Contains(row.Reason, "started no turn") {
+		t.Fatalf("with unread mail: %s %q stalled %q, want the owed wake", row.Activity, row.Reason, e.sched.Stalled(e.run.ID, row.Activity))
+	}
+	if _, _, _, err := e.db.DeliverRunMessages(t.Context(), e.run.ID, "", 10); err != nil {
+		t.Fatal(err)
+	}
+	if row := e.row(t); e.sched.Stalled(e.run.ID, row.Activity) != domain.StallReadyNotQueued {
+		t.Fatalf("the mail read: %s %q stalled %q, want ready and not queued again", row.Activity, row.Reason, e.sched.Stalled(e.run.ID, row.Activity))
 	}
 }

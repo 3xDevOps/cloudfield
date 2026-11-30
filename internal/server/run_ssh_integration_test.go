@@ -20,10 +20,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/cli"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // sshUser is one member's laptop: a linked aether CLI, a home with the ssh
@@ -321,6 +321,9 @@ echo 'f00dfeed: end'
 		Color: "#4363d8", Role: domain.RoleCollaborator,
 	}
 	if err = server.srv.Store().CreateMember(ctx, cy); err != nil {
+		t.Fatal(err)
+	}
+	if err = server.srv.Store().GrantWorkspace(ctx, e.ws.ID, cy.ID, e.ada.id); err != nil {
 		t.Fatal(err)
 	}
 	stranger := newSSHUser(t, aether, server.addr, cyKey)

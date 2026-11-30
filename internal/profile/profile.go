@@ -14,10 +14,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/harness"
-	"github.com/3xDevOps/Aether/internal/rootfs"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/rootfs"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // MaxFileBytes and MaxTotalBytes are the size caps a push must satisfy.
@@ -64,9 +64,7 @@ type File struct {
 	Content []byte
 }
 
-// Service is the transport-agnostic profile snapshot API. A Bus is not
-// wired here: Event requires WorkspaceID, and Put/Rollback have none, so
-// they skip publish rather than inventing a workspace.
+// Service is the transport-agnostic profile snapshot API.
 type Service struct {
 	store store.Store
 }

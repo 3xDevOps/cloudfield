@@ -8,7 +8,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 var (
@@ -42,6 +42,9 @@ var (
 // has a PublicKey, a TailnetLogin or an edge identity (IdentityStore), and
 // may have any of them.
 type Store interface {
+	WorkspaceAccessStore
+	AgentLoginStore
+
 	CreateWorkspace(ctx context.Context, w *domain.Workspace) error
 	GetWorkspace(ctx context.Context, id domain.WorkspaceID) (*domain.Workspace, error)
 	ListWorkspaces(ctx context.Context) ([]*domain.Workspace, error)
@@ -80,18 +83,37 @@ type Store interface {
 	GetMember(ctx context.Context, id domain.MemberID) (*domain.Member, error)
 	GetMemberByPublicKey(ctx context.Context, publicKey string) (*domain.Member, error)
 	GetMemberByTailnetLogin(ctx context.Context, login string) (*domain.Member, error)
-	// ApproveMember clears only the member's pending flag, leaving every
-	// other field untouched.
-	ApproveMember(ctx context.Context, id domain.MemberID) error
+	// ApproveMember clears only the member's pending flag on behalf of by:
+	// an approved super admin approves anyone, an approved admin a member
+	// below admin, and an empty by is the machine administrator. Both
+	// roles are read in the approving write, so a role change cannot land
+	// between check and approval; ErrConflict when by may not approve id.
+	ApproveMember(ctx context.Context, id, by domain.MemberID) error
 	// UpdateMemberImage sets only the member's saved environment image.
 	UpdateMemberImage(ctx context.Context, id domain.MemberID, image string) error
 	// UpdateMemberGitIdentity sets only the member's git author name and
 	// address. Either may be empty, restoring that half's fallback.
 	UpdateMemberGitIdentity(ctx context.Context, id domain.MemberID, name, email string) error
+	// UpdateMemberDisplayName and UpdateMemberColor set only that field.
+	UpdateMemberDisplayName(ctx context.Context, id domain.MemberID, name string) error
+	UpdateMemberColor(ctx context.Context, id domain.MemberID, color string) error
+	// SetMemberRole sets member id's role and returns the one it had, in
+	// one transaction: it refuses demoting the last approved super admin
+	// (ErrLastSuperAdmin) and demoting below admin a member who owns
+	// workspaces (*OwnsWorkspacesError). Demoting a super admin, or an
+	// admin below admin, revokes the invitations they created. by, the
+	// caller, must still be a super admin in that transaction; an empty by
+	// is the machine's administrator.
+	SetMemberRole(ctx context.Context, id domain.MemberID, role domain.Role, by domain.MemberID) (domain.Role, error)
 	// ListMembers returns every member but those a merge absorbed.
 	ListMembers(ctx context.Context) ([]*domain.Member, error)
 	UpdateMember(ctx context.Context, m *domain.Member) error
-	DeleteMember(ctx context.Context, id domain.MemberID) error
+	// DeleteMember refuses, in its own transaction, removing the last
+	// approved super admin (ErrLastSuperAdmin) or a member who owns
+	// workspaces (*OwnsWorkspacesError), and removal on behalf of by,
+	// unless empty, when by is no longer an approved super admin
+	// (ErrConflict).
+	DeleteMember(ctx context.Context, id, by domain.MemberID) error
 
 	// ShareAccount and RevokeAccountShare report whether the grant changed:
 	// false for one that already existed or was already absent.
@@ -106,10 +128,22 @@ type Store interface {
 	DeleteTerminal(ctx context.Context, member domain.MemberID) error
 
 	CreateRun(ctx context.Context, r *domain.Run) error
+	// ClaimSpareRun turns spare run r.ID into the queued run a launch of r
+	// would have created, and unhides it; ErrNotFound when r.ID is no spare.
+	ClaimSpareRun(ctx context.Context, r *domain.Run) error
 	GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error)
 	ListRunsByWorkspace(ctx context.Context, id domain.WorkspaceID) ([]*domain.Run, error)
 	ListRunsByMember(ctx context.Context, id domain.MemberID) ([]*domain.Run, error)
 	ListActiveRuns(ctx context.Context) ([]*domain.Run, error)
+	// ListSpareRuns lists every spare run, whatever its status.
+	ListSpareRuns(ctx context.Context) ([]*domain.Run, error)
+	ListCurrentRuns(ctx context.Context, f RunFilter, liveOnly bool, kept []domain.RunID) ([]*domain.Run, error)
+	ListFinishedRuns(ctx context.Context, f RunFilter, mine domain.MemberID, archived bool, before *RunCursor, limit int) (*FinishedRuns, error)
+	ListSubsessions(ctx context.Context, parents []domain.RunID, reach []domain.WorkspaceID, before *RunCursor, limit int) ([]*domain.Run, *RunCursor, error)
+	CountSubsessions(ctx context.Context, runs []domain.RunID, reach []domain.WorkspaceID) (map[domain.RunID]SubsessionCounts, error)
+	ListRunsByID(ctx context.Context, ids []domain.RunID) ([]*domain.Run, error)
+	SearchRuns(ctx context.Context, f RunFilter, words []string, limit int) ([]*domain.Run, error)
+	ListAncestors(ctx context.Context, runs []domain.RunID, reach []domain.WorkspaceID) ([]*domain.Run, error)
 	ListLiveRunSummaries(ctx context.Context, workspace domain.WorkspaceID, taskBytes int) ([]*RunSummary, error)
 	UpdateRun(ctx context.Context, r *domain.Run) error
 
@@ -135,6 +169,15 @@ type Store interface {
 	// UnfinishedChildren counts parent's attached children still queued,
 	// starting or not done, and their mail to parent unread since since.
 	UnfinishedChildren(ctx context.Context, parent domain.RunID, since time.Time) (unfinished, unread int, err error)
+	// OldestOwedMail returns the oldest mail to run that arrived after
+	// since and that no inbox read has returned, nil when there is none.
+	OldestOwedMail(ctx context.Context, run domain.RunID, since time.Time) (*OwedMail, error)
+	// OldestQueuedPrompt is when the oldest of the newest prompts still
+	// marked queued behind run's turn was queued, zero when none is.
+	OldestQueuedPrompt(ctx context.Context, run domain.RunID, newest int) (time.Time, error)
+	// ChildSettings is member's subsession setting, which a subsession's
+	// usage move reads for the accounts its owner turned off.
+	ChildSettings(ctx context.Context, member domain.MemberID) (ChildSettings, error)
 	// LastCoordReportAt is when run last reported an outcome of any kind,
 	// zero when it never did.
 	LastCoordReportAt(ctx context.Context, run domain.RunID) (time.Time, error)
@@ -151,9 +194,10 @@ type Store interface {
 	// (Run.HarnessSessionID), leaving every other field untouched.
 	SetRunAgentSession(ctx context.Context, id domain.RunID, session string) error
 	SetRunMode(ctx context.Context, id domain.RunID, mode domain.LaunchMode, acp bool) error
-	SetRunAccount(ctx context.Context, id domain.RunID, account domain.MemberID, reason string, at time.Time) (int, error)
+	SetRunAccount(ctx context.Context, id domain.RunID, account domain.Account, perUse bool, reason string, at time.Time) (int, error)
 	ListRunAccountSegments(ctx context.Context, id domain.RunID) ([]*RunAccountSegment, error)
 	SetRunModel(ctx context.Context, id domain.RunID, model string) error
+	RefuseRunModel(ctx context.Context, id domain.RunID, model, running, reason string) (bool, error)
 	SetRunEffort(ctx context.Context, id domain.RunID, effort string) error
 	// TransferRun reassigns only the run's owning member (handoff),
 	// leaving every other field untouched.
@@ -187,7 +231,6 @@ type Store interface {
 	SaveProfileSnapshot(ctx context.Context, s *domain.ProfileSnapshot, files []ProfileFile) error
 	SaveProfileSnapshotStaged(ctx context.Context, s *domain.ProfileSnapshot, files []ProfileFile) error
 	GetProfileSnapshot(ctx context.Context, id domain.ProfileSnapshotID) (*domain.ProfileSnapshot, error)
-	GetProfileSnapshotByDigest(ctx context.Context, member domain.MemberID, harness, digest string) (*domain.ProfileSnapshot, error)
 	ListProfileSnapshots(ctx context.Context, member domain.MemberID, harness string) ([]*domain.ProfileSnapshot, error)
 	GetProfileFiles(ctx context.Context, id domain.ProfileSnapshotID) ([]ProfileFile, error)
 	SetProfileHead(ctx context.Context, member domain.MemberID, harness string, id domain.ProfileSnapshotID) error
@@ -214,7 +257,11 @@ type Store interface {
 	InsightsStore
 	LaunchReceiptStore
 	LaunchDefaultsStore
+	AutoAllowStore
 	RunLimitStore
+	CloseCheckStore
+	CapacityStore
+	LaunchIntentStore
 
 	Close() error
 }

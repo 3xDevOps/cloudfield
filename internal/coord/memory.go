@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // isMemoryMethod is the run socket's team memory allowlist. Pinning,
@@ -51,6 +51,9 @@ func (s *Service) handleMemory(ctx context.Context, run domain.RunID, method str
 	}
 	if self.Status.Terminal() {
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": session has finished"}
+	}
+	if rpcErr := s.ownerReaches(ctx, method, self); rpcErr != nil {
+		return nil, rpcErr
 	}
 	// encoding/json matches field names case-insensitively, so every
 	// spelling of an identity field is refused before the service decodes.

@@ -3,7 +3,7 @@ package protocol
 import (
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // RoomMessageKind and RoomMessageState mirror the durable store vocabulary
@@ -25,6 +25,15 @@ const (
 	RoomMessageUncertain RoomMessageState = "uncertain"
 	RoomMessageDenied    RoomMessageState = "denied"
 	RoomMessageCancelled RoomMessageState = "cancelled"
+)
+
+// RoomResolution mirrors the durable store vocabulary for a completed or
+// deleted comment.
+type RoomResolution string
+
+const (
+	RoomResolutionDone    RoomResolution = "done"
+	RoomResolutionDeleted RoomResolution = "deleted"
 )
 
 // RoomMessageAnchor is a safe, bounded reference to a diff interval or
@@ -55,7 +64,8 @@ type RoomMessage struct {
 	// message was authored. It remains available after member removal.
 	ActorDisplayName string `json:"actor_display_name,omitempty"`
 	// Via is the connector client, such as ChatGPT, the actor posted
-	// through.
+	// through, or "agent mail" on the notice the server writes as the run's
+	// owner for a mail wake it holds for the member in control.
 	Via            string              `json:"via,omitempty"`
 	Body           string              `json:"body"`
 	Kind           RoomMessageKind     `json:"kind"`
@@ -70,6 +80,9 @@ type RoomMessage struct {
 	DeliveredAt    *string             `json:"delivered_at,omitempty"`
 	AgentDelivery  string              `json:"agent_delivery,omitempty"`
 	Failure        *RoomMessageFailure `json:"failure,omitempty"`
+	ResolvedAt     *string             `json:"resolved_at,omitempty"`
+	ResolvedBy     string              `json:"resolved_by,omitempty"`
+	Resolution     RoomResolution      `json:"resolution,omitempty"`
 	CreatedAt      string              `json:"created_at"`
 	UpdatedAt      string              `json:"updated_at"`
 }
@@ -148,6 +161,9 @@ type EvidencePacket struct {
 type RoomMessageListResult struct {
 	Messages   []RoomMessage `json:"messages"`
 	NextBefore string        `json:"next_before,omitempty"`
+	// ByKey is set on the answer to a lookup by idempotency key, so that a
+	// caller can tell it from the page a server without the lookup returns.
+	ByKey bool `json:"by_key,omitempty"`
 }
 
 type EvidencePacketListResult struct {
@@ -160,6 +176,7 @@ const (
 	MethodRunRoomStatus         = "run.room.status"
 	MethodRunRoomPost           = "run.room.post"
 	MethodRunRoomDecide         = "run.room.decide"
+	MethodRunRoomResolve        = "run.room.resolve"
 	MethodRunEvidenceList       = "run.evidence.list"
 	MethodRunEvidenceGet        = "run.evidence.get"
 	MethodRunEvidencePatch      = "run.evidence.patch"
@@ -167,7 +184,6 @@ const (
 )
 
 const (
-	CollaborationDefaultPageSize        = 50
 	CollaborationMaxPageSize            = 100
 	CollaborationMaxBodyBytes           = 64 << 10
 	CollaborationMaxIdempotencyKeyBytes = 256
@@ -181,6 +197,9 @@ type RunRoomListParams struct {
 	RunID       string `json:"run_id"`
 	Before      string `json:"before,omitempty"`
 	Limit       int    `json:"limit,omitempty"`
+	// IdempotencyKey asks for the one message the caller posted to the run
+	// under that key, or none; never another member's.
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
 }
 
 type RunRoomStatusParams struct {
@@ -238,6 +257,15 @@ type RunRoomPostResult struct {
 type RunRoomDecideResult struct {
 	Message RoomMessage `json:"message"`
 	Receipt string      `json:"receipt,omitempty"`
+}
+
+type RunRoomResolveParams struct {
+	MessageID string         `json:"message_id"`
+	Outcome   RoomResolution `json:"outcome"`
+}
+
+type RunRoomResolveResult struct {
+	Message RoomMessage `json:"message"`
 }
 
 type RunEvidenceListParams struct {
@@ -327,6 +355,7 @@ func RoomMessageFromStore(m *store.RoomMessage) RoomMessage {
 		DeliverAfter: collaborationTimePtr(m.DeliverAfter), DecidedBy: string(m.DecidedBy),
 		DecidedAt: collaborationTimePtr(m.DecidedAt), DeliveredAt: collaborationTimePtr(m.DeliveredAt),
 		AgentDelivery: string(m.AgentDelivery), Failure: roomMessageFailureFromStore(m.Failure),
+		ResolvedAt: collaborationTimePtr(m.ResolvedAt), ResolvedBy: string(m.ResolvedBy), Resolution: RoomResolution(m.Resolution),
 		CreatedAt: collaborationTime(m.CreatedAt), UpdatedAt: collaborationTime(m.UpdatedAt),
 	}
 }

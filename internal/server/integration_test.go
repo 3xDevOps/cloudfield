@@ -25,11 +25,12 @@ import (
 	"github.com/moby/moby/client"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/cli"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // agentScript is the deterministic e2e agent, committed to the seed repo
@@ -57,7 +58,11 @@ func TestIntegrationEndToEnd(t *testing.T) {
 
 	rt, _, verifyNoLeaks := pickRuntime(t)
 	// A not-yet-existing data dir proves first-run startup: New must create
-	// the directory itself before opening the store.
+	// the directory itself and build the schema in it, which store.Open
+	// does and the migrated copy every other test starts on does not.
+	prev := openStore
+	openStore = store.Open
+	t.Cleanup(func() { openStore = prev })
 	dataDir := filepath.Join(t.TempDir(), "data")
 	srv, err := New(ctx, Config{
 		DataDir: dataDir, Addr: "127.0.0.1:0", Runtime: rt,
@@ -72,7 +77,7 @@ func TestIntegrationEndToEnd(t *testing.T) {
 		DisplayName: "E2E Tester",
 		PublicKey:   string(ssh.MarshalAuthorizedKey(signer.PublicKey())),
 		Color:       "#e6194b",
-		Role:        domain.RoleAdmin,
+		Role:        domain.RoleSuperAdmin,
 	}
 	ws := &domain.Workspace{
 		Name:        "e2e",
@@ -130,7 +135,7 @@ func TestIntegrationEndToEnd(t *testing.T) {
 	if run.Status != string(domain.RunRunning) {
 		t.Fatalf("launched run status = %q, want running", run.Status)
 	}
-	if run.Branch == "" || !strings.HasPrefix(run.Branch, "aether/run-") {
+	if run.Branch == "" || !strings.HasPrefix(run.Branch, "cloudfield/run-") {
 		t.Fatalf("launched run branch = %q", run.Branch)
 	}
 	runID := domain.RunID(run.ID)

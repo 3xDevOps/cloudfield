@@ -16,10 +16,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
 )
 
 // multiAgentScript is the multi-member fake agent, committed to the seed
@@ -112,7 +112,7 @@ func TestIntegrationMultiMember(t *testing.T) {
 	var seen []events.Event
 
 	// Ada: the first tailnet identity to contact a fresh server bootstraps
-	// as the admin, with no key exchange at all.
+	// as the super admin, with no key exchange at all.
 	adaClient, err := dialNoAuth(addr, "ada", nil)
 	if err != nil {
 		t.Fatalf("ada tailnet dial: %v", err)
@@ -120,8 +120,8 @@ func TestIntegrationMultiMember(t *testing.T) {
 	t.Cleanup(func() { _ = adaClient.Close() })
 	adaCtrl := openControl(t, adaClient)
 	ada := memberInfo(t, adaCtrl)
-	if ada.Role != string(domain.RoleAdmin) || ada.Pending {
-		t.Fatalf("bootstrap member = %+v, want approved admin", ada)
+	if ada.Role != string(domain.RoleSuperAdmin) || ada.Pending {
+		t.Fatalf("bootstrap member = %+v, want approved super admin", ada)
 	}
 
 	// Bo: the second tailnet identity lands pending and is denied
@@ -196,6 +196,11 @@ func TestIntegrationMultiMember(t *testing.T) {
 		t.Fatalf("workspace.add: %v", err)
 	}
 	wsID := addedWS.Workspace.ID
+	if err := adaCtrl.Call(protocol.MethodWorkspaceAccessGrant, protocol.WorkspaceAccessGrantParams{
+		WorkspaceID: wsID, MemberIDs: []string{bo.ID, cam.ID},
+	}, nil); err != nil {
+		t.Fatalf("workspace.access.grant: %v", err)
+	}
 
 	// Cam seeds the base branch over the SSH git transport with their key.
 	seedDir := t.TempDir()
@@ -395,8 +400,10 @@ func TestIntegrationMultiMember(t *testing.T) {
 	// TUI clean exit enters the reusable login shell; prove it remains
 	// usable before explicitly closing the run.
 	camAtt.waitOutput(t, "[aether] harness exited with code 0")
-	if err := boCtrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
-		RunID: collab.ID, Message: "printf 'multimember-login-shell-ready\\n'", IdempotencyKey: "multimember-bo-login",
+	// Cam holds control, so this line is typed at once; Bo's "done" above
+	// already waited out collab.SteeringDelay.
+	if err := camCtrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
+		RunID: collab.ID, Message: "printf 'multimember-login-shell-%s\\n' ready", IdempotencyKey: "multimember-cam-login",
 	}, nil); err != nil {
 		t.Fatalf("run.inject login-shell probe: %v", err)
 	}
@@ -474,7 +481,7 @@ func registerMultiMemberScripts(rt *e2eRuntime) {
 			if !ok {
 				return
 			}
-			if line == "printf 'multimember-login-shell-ready\\n'" {
+			if line == "printf 'multimember-login-shell-%s\\n' ready" {
 				c.output("multimember-login-shell-ready\r\n")
 			}
 		}

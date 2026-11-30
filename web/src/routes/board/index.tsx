@@ -7,8 +7,10 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ViewHeader } from '@/components/view-header'
 import { clearDonePlan, releaseFinishedPlan } from '@/lib/commands'
+import { idleArchivePlan } from '@/lib/idle-archive'
 import { useDelayed } from '@/lib/hooks'
 import { useKeybindings } from '@/lib/keybindings'
+import { groupLabel } from '@/lib/status'
 import { BoardMap } from '@/routes/board/board-map'
 import { Column, type Placeholder } from '@/routes/board/column'
 import { DeviceCard } from '@/routes/board/device-card'
@@ -21,7 +23,8 @@ import { EmptyBoard } from '@/routes/board/empty-board'
 import { registerRoute } from '@/routes/registry'
 import { finishedRuns, useBoard, workspaceRuns, type BoardColumn } from '@/routes/board/selectors'
 import { useStore } from '@/store'
-import { useCapability, useDeviceNeeds, useIsAdmin, useSelf, useStateContext } from '@/store/hooks'
+import { useCapability, useDeviceNeeds, useIsWorkspaceAdmin, useSelf, useStateContext } from '@/store/hooks'
+import { useOlderRuns } from '@/store/run-history'
 import type { BoardView } from '@/store/ui'
 
 /** Three 200px columns, their two 8px gaps and the 16px page gutters. */
@@ -34,7 +37,7 @@ export function Board() {
   const view = useStore((s) => s.boardViews[s.activeWorkspace] ?? 'board')
   const setView = useStore((s) => s.setBoardView)
   const hydrated = useStore((s) => s.hydrated)
-  const error = useStore((s) => s.hydrationError)
+  const error = useStore((s) => (s.hydrated ? null : s.hydrationError))
   const dead = useStore((s) => s.streamDead)
   const { agents, error: agentsError } = useAgentList()
   const [showArchived, setShowArchived] = useState(false)
@@ -47,18 +50,21 @@ export function Board() {
     measure(node)
   }, [measure])
 
+  const olderFinished = useOlderRuns(activeWorkspace, false)
+  const olderArchived = useOlderRuns(activeWorkspace, true, showArchived)
+  const archivedCount = archivedCards.length + olderArchived.left
   useEffect(() => {
     setShowArchived(false)
   }, [activeWorkspace])
   useEffect(() => {
-    if (archivedCards.length === 0) setShowArchived(false)
-  }, [archivedCards.length])
+    if (archivedCount === 0) setShowArchived(false)
+  }, [archivedCount])
 
   const devices = useDeviceNeeds()
   const { toAccept, unplanned } = useOpenProposals()
   const mergeError = useStore((s) => s.mergeProposalsError)
   const merges = useMemo(() => [...toAccept, ...unplanned], [toAccept, unplanned])
-  const total = columns.reduce((n, c) => n + c.cards.length, 0) + archivedCards.length + devices.length + merges.length
+  const total = columns.reduce((n, c) => n + c.cards.length, 0) + olderFinished.left + archivedCount + devices.length + merges.length
   const unreachable = error !== null
   const loading = useDelayed(!hydrated && !unreachable && total === 0)
   const placeholder: Placeholder = loading ? 'skeleton' : hydrated ? 'empty' : 'none'
@@ -68,11 +74,16 @@ export function Board() {
   const layout: BoardView = view === 'map' || view === 'lanes' ? view : fits && view === 'board' ? 'board' : 'list'
   const cardsLaidOut = layout === 'board' || layout === 'list'
   const column = (key: BoardColumn['key']) => columns.find((c) => c.key === key)!
-  const finished = showArchived ? { ...column('finished'), cards: archivedCards } : column('finished')
+  // A list folds Finished, so the sessions awaiting review get a group of their own.
+  const listed = layout === 'list' && !showArchived
+  const review: BoardColumn = { key: 'review', label: groupLabel.review, cards: column('finished').cards.filter((card) => card.group === 'review') }
+  const finished = showArchived
+    ? { ...column('finished'), cards: archivedCards }
+    : listed ? { ...column('finished'), cards: column('finished').cards.filter((card) => card.group !== 'review') } : column('finished')
   const needsYou = column('needs-you').cards.length + devices.length + merges.length
 
   const captureLayout = useCardGlide(area, layout)
-  useMoveGlide(captureLayout, !cardsLaidOut || !hydrated ? [] : [column('needs-you'), column('working'), finished], [activeWorkspace, mineOnly, showArchived, layout].join(' '))
+  useMoveGlide(captureLayout, !cardsLaidOut || !hydrated ? [] : [column('needs-you'), ...(listed ? [review] : []), column('working'), finished], [activeWorkspace, mineOnly, showArchived, layout].join(' '))
   const choose = (value: string) => {
     const next = value as BoardView
     if (cardsLaidOut && (next === 'board' || next === 'list')) captureLayout()
@@ -115,10 +126,12 @@ export function Board() {
     const groups = (
       <>
         <Column column={column('needs-you')} devices={devices} merges={merges} placeholder={placeholder} agentNames={agentNames} listScroll={list} />
+        {listed && review.cards.length > 0 && <Column column={review} placeholder={placeholder} agentNames={agentNames} listScroll={list} />}
         <Column column={column('working')} placeholder={placeholder} agentNames={agentNames} listScroll={list} />
-        <Column
+        {(!listed || finished.cards.length > 0 || olderFinished.left > 0 || archivedCount > 0) && <Column
           column={finished}
           label={showArchived ? 'Archived' : undefined}
+          unread={(showArchived ? olderArchived : olderFinished).left}
           placeholder={placeholder}
           agentNames={agentNames}
           listScroll={list}
@@ -126,12 +139,13 @@ export function Board() {
           actions={!showArchived && <FinishedMenu />}
           footer={
             <FinishedFooter
-              archived={archivedCards.length}
+              archived={archivedCount}
+              older={showArchived ? olderArchived : olderFinished}
               showingArchived={showArchived}
               onToggleArchived={() => setShowArchived((shown) => !shown)}
             />
           }
-        />
+        />}
       </>
     )
     body = layout === 'board' ? (
@@ -202,21 +216,32 @@ function CardKeys({ card }: { card: Element }) {
   return null
 }
 
+/** `older` are the sessions of the list shown that the server has not been asked for yet. */
 function FinishedFooter({
   archived,
+  older,
   showingArchived,
   onToggleArchived,
 }: {
   archived: number
+  older: { left: number; reading: boolean; more: () => void }
   showingArchived: boolean
   onToggleArchived: () => void
 }) {
-  if (archived === 0 && !showingArchived) return null
+  const toggle = archived > 0 || showingArchived
+  if (!toggle && older.left === 0) return null
   return (
-    <div className="flex h-8 items-center px-3">
-      <Button variant="link" size="sm" aria-pressed={showingArchived} onClick={onToggleArchived}>
-        {showingArchived ? 'Back to Finished' : `Archived (${archived})`}
-      </Button>
+    <div className="flex h-8 items-center gap-3 px-3">
+      {older.left > 0 && (
+        <Button variant="link" size="sm" disabled={older.reading} onClick={older.more}>
+          Show older ({older.left})
+        </Button>
+      )}
+      {toggle && (
+        <Button variant="link" size="sm" aria-pressed={showingArchived} onClick={onToggleArchived}>
+          {showingArchived ? 'Back to Finished' : `Archived (${archived})`}
+        </Button>
+      )}
     </div>
   )
 }
@@ -224,11 +249,12 @@ function FinishedFooter({
 function FinishedMenu() {
   const ctx = useStateContext()
   const caps = useCapability()
-  const self = useSelf()
-  const admin = useIsAdmin()
   const activeWorkspace = useStore((s) => s.activeWorkspace)
+  const self = useSelf(activeWorkspace)
+  const admin = useIsWorkspaceAdmin(activeWorkspace)
   const openDialog = useStore((s) => s.openPaletteDialog)
-  const canArchive = clearDonePlan(finishedRuns(activeWorkspace, ctx), caps, self).eligible.length > 0
+  const canArchive = clearDonePlan(finishedRuns(activeWorkspace, ctx), caps, self).eligible.length > 0 ||
+    idleArchivePlan(workspaceRuns(activeWorkspace, ctx), ctx, caps, self).done.length > 0
   const canFree = admin && releaseFinishedPlan(workspaceRuns(activeWorkspace, ctx), caps, self).eligible.length > 0
   if (!canArchive && !canFree) return null
 
@@ -240,8 +266,8 @@ function FinishedMenu() {
         </Button>
       </MenuTrigger>
       <MenuContent align="end">
-        {canArchive && <MenuItem onSelect={() => openDialog('clear-done')}>Archive closed sessions…</MenuItem>}
-        {canFree && <MenuItem onSelect={() => openDialog('release-finished')}>Free retained containers…</MenuItem>}
+        {canArchive && <MenuItem onSelect={() => openDialog('clear-done')}>Archive finished sessions…</MenuItem>}
+        {canFree && <MenuItem onSelect={() => openDialog('release-finished')}>Free retained sandboxes…</MenuItem>}
       </MenuContent>
     </Menu>
   )

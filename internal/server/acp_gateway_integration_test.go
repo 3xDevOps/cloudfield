@@ -18,14 +18,14 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
-	"github.com/3xDevOps/Aether/internal/acphost"
-	"github.com/3xDevOps/Aether/internal/acphost/acpmock"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/scheduler"
-	"github.com/3xDevOps/Aether/internal/servergw"
-	"github.com/3xDevOps/Aether/internal/sshd"
-	"github.com/3xDevOps/Aether/internal/webgate"
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/servergw"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/webgate"
 )
 
 // enhancedServer's "fake" agent serves ACP through the acpmock agent seeded
@@ -130,6 +130,9 @@ func TestIntegrationEnhancedRunGateway(t *testing.T) {
 		t.Fatalf("run.launch status %d", status)
 	}
 	runID := launched.Run.ID
+	// A stream opened while the agent still starts ends once it has, for the
+	// viewer to subscribe again.
+	waitTurns(ctx, t, env.srv, domain.RunID(runID), 1)
 
 	stream := dialWS(t, ctx, web, "/ws/acp/"+runID)
 	defer func() { _ = stream.CloseNow() }()
@@ -230,9 +233,23 @@ func TestIntegrationEnhancedRunGateway(t *testing.T) {
 	}
 	next("the follow-up answer on the same stream", func() bool { return strings.Count(said.String(), "pong") == 2 })
 	waitTurns(ctx, t, env.srv, domain.RunID(runID), 3)
-	continued, err := env.srv.Store().GetRun(ctx, domain.RunID(runID))
-	if err != nil {
-		t.Fatal(err)
+	// The turn log can count the follow-up's end before the run row records
+	// it; until then the row still shows the reported failure. The follow-up
+	// ends without a report, and that end replaces the failure.
+	var continued *domain.Run
+	for {
+		var err error
+		if continued, err = env.srv.Store().GetRun(ctx, domain.RunID(runID)); err != nil {
+			t.Fatal(err)
+		}
+		if continued.Reason == "turn ended without a report" {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("the follow-up's end never replaced the reported failure: %+v", continued)
+		case <-time.After(20 * time.Millisecond):
+		}
 	}
 	if original.HarnessSessionID == "" || continued.HarnessSessionID != original.HarnessSessionID ||
 		continued.OutcomeUnseen || continued.FinishedAt != nil {

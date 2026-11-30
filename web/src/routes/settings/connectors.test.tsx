@@ -107,7 +107,7 @@ it('tells an admin to update a server too old for connectors', async () => {
   expect(screen.queryByRole('button', { name: 'Get a code' })).toBeNull()
 })
 
-it('reconnects on the connector’s own tab with a code, revoking it only once its replacement calls Aether, from a server that lists no client_id', async () => {
+it('reconnects on the connector’s own tab with a code, revoking it only once its replacement calls Cloudfield, from a server that lists no client_id', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.parse('2026-10-25T12:00:00Z') })
   const older = { ...claude, client_id: undefined }
   const replacement = { ...older, id: 'con-claude00002', last_used_at: '2026-10-25T12:00:05Z' }
@@ -202,7 +202,7 @@ it('reconnects a connector on the server’s own URL there with a code, even whe
   })
   fireEvent.click(await screen.findByRole('button', { name: 'Reconnect Claude (claude.ai)' }))
   const dialog = await screen.findByRole('alertdialog')
-  expect(dialog.textContent).toContain('This gets a new code. Connect Aether again in Claude and paste the code; you can choose other scopes. Once the new connection calls Aether, this connector is revoked.')
+  expect(dialog.textContent).toContain('This gets a new code. Connect Aether again in Claude and paste the code; you can choose other scopes. Once the new connection calls Cloudfield, this connector is revoked.')
   fireEvent.click(within(dialog).getByRole('button', { name: 'Reconnect' }))
   expect(await screen.findByText('ABCD-EFGH')).toBeTruthy()
   const panel = screen.getByRole('tabpanel', { name: 'Claude' })
@@ -223,12 +223,88 @@ it('reconnects a connector on the server’s own URL there with a code, even whe
   expect(within(panel).getByText(own)).toBeTruthy()
 })
 
+const other = 'https://edge.other.example/mcp'
+const twoAddresses = { ...signedIn, universal_urls: [universal, other] }
+
+it('treats a connector at the edge’s other address as on the universal URL: no move, and a reconnect signs in there', async () => {
+  const client = show({ connectorList: vi.fn().mockResolvedValue({ connectors: [{ ...claude, resource: other }], ...twoAddresses }) })
+  expect(await screen.findByText('Universal URL')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Move Claude (claude.ai) to the universal URL' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Reconnect Claude (claude.ai)' }))
+  const dialog = await screen.findByRole('alertdialog')
+  expect(dialog.textContent).toContain('Connect Aether again in Claude and sign in')
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Reconnect' }))
+  const panel = await screen.findByRole('tabpanel', { name: 'Claude' })
+  expect(await within(panel).findByText(other)).toBeTruthy()
+  expect(within(panel).getByText(/No code is needed/)).toBeTruthy()
+  expect(within(panel).queryByText(/This is this server’s own URL/)).toBeNull()
+  expect(client.connectorCode).not.toHaveBeenCalled()
+})
+
+it('finds a new connector that connected at the edge’s other address', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.parse('2026-10-25T12:00:00Z') })
+  show({
+    connectorList: vi.fn().mockResolvedValueOnce({ connectors: [], ...twoAddresses }).mockResolvedValueOnce({ connectors: [], ...twoAddresses })
+      .mockResolvedValue({ connectors: [{ ...chatgpt, resource: other }], ...twoAddresses }),
+  })
+  await screen.findByText('No connectors yet')
+  fireEvent.click(screen.getByRole('button', { name: 'Watch for the connection' }))
+  expect(await screen.findByText('Waiting for ChatGPT to connect…')).toBeTruthy()
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(await screen.findByText('ChatGPT (chatgpt.com) connected')).toBeTruthy()
+})
+
+const ownOld = { ...chatgpt, resource: own }
+const atOtherBefore = { ...chatgpt, id: 'con-otherbefore', resource: other, last_used_at: '2026-10-25T11:00:00Z' }
+const atOtherAdded = { ...chatgpt, id: 'con-otheradded1', resource: other, last_used_at: '2026-10-25T12:00:05Z' }
+const appearsAtOther = () => vi.fn().mockResolvedValueOnce({ connectors: [ownOld, atOtherBefore], ...twoAddresses }).mockResolvedValueOnce({ connectors: [ownOld, atOtherBefore], ...twoAddresses })
+  .mockResolvedValue({ connectors: [ownOld, atOtherBefore, atOtherAdded], ...twoAddresses })
+
+it('moves an own-URL connector to a replacement at the edge’s other address, leaving the one already there', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.parse('2026-10-25T12:00:00Z') })
+  const client = show({ connectorList: appearsAtOther() })
+  fireEvent.click(await screen.findByRole('button', { name: 'Move ChatGPT (chatgpt.com) to the universal URL' }))
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Move' }))
+  expect(await screen.findByText('Waiting for ChatGPT to connect…')).toBeTruthy()
+  await vi.advanceTimersByTimeAsync(6000)
+  await waitFor(() => expect(client.connectorRevoke).toHaveBeenCalledWith(ownOld.id))
+  expect(client.connectorRevoke).toHaveBeenCalledTimes(1)
+})
+
+it('does not take a connector at the edge’s other address for the reconnect of an own-URL one', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.parse('2026-10-25T12:00:00Z') })
+  const client = show({
+    connectorList: appearsAtOther(),
+    connectorCode: vi.fn(async () => ({ url: universal, code: 'ABCD-EFGH', expires_at: '2026-10-25T12:10:00Z' })),
+  })
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Reconnect ChatGPT (chatgpt.com)' }))[0])
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Reconnect' }))
+  expect(await screen.findByText('ABCD-EFGH')).toBeTruthy()
+  await vi.advanceTimersByTimeAsync(9000)
+  expect(screen.getByText('Waiting for ChatGPT to connect…')).toBeTruthy()
+  expect(client.connectorRevoke).not.toHaveBeenCalled()
+})
+
+it('does not call the universal URL of another address the server’s own URL when it needs a code', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.parse('2026-10-25T12:00:00Z') })
+  show({
+    connectorList: vi.fn().mockResolvedValue({ connectors: [{ ...claude, resource: other }], url: own, universal_url: universal, universal_urls: [universal, other] }),
+    connectorCode: vi.fn(async () => ({ url: own, code: 'ABCD-EFGH', expires_at: '2026-10-25T12:10:00Z' })),
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'Reconnect Claude (claude.ai)' }))
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Reconnect' }))
+  expect(await screen.findByText('ABCD-EFGH')).toBeTruthy()
+  const panel = screen.getByRole('tabpanel', { name: 'Claude' })
+  expect(within(panel).getByText(other)).toBeTruthy()
+  expect(within(panel).queryByText(/This is this server’s own URL/)).toBeNull()
+})
+
 async function move(name: string) {
   fireEvent.click(await screen.findByRole('button', { name: `Move ${name} to the universal URL` }))
   fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Move' }))
 }
 
-it('moves a connector on the server’s own URL to the universal URL, revoking it only once its replacement calls Aether', async () => {
+it('moves a connector on the server’s own URL to the universal URL, revoking it only once its replacement calls Cloudfield', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.parse('2026-10-25T12:00:00Z') })
   const old = { ...chatgpt, resource: own }
   const added = { ...chatgpt, id: 'con-universal01', resource: universal }
@@ -241,11 +317,11 @@ it('moves a connector on the server’s own URL to the universal URL, revoking i
   expect(await screen.findByText(own)).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Move ChatGPT (chatgpt.com) to the universal URL' }))
   const dialog = await screen.findByRole('alertdialog')
-  expect(dialog.textContent).toContain(`Add Aether again in ChatGPT with ${universal} and sign in. Once the new connection calls Aether, this connector is revoked`)
+  expect(dialog.textContent).toContain(`Add Aether again in ChatGPT with ${universal} and sign in. Once the new connection calls Cloudfield, this connector is revoked`)
   fireEvent.click(within(dialog).getByRole('button', { name: 'Move' }))
   expect(await screen.findByText('Waiting for ChatGPT to connect…')).toBeTruthy()
   await vi.advanceTimersByTimeAsync(6000)
-  expect(await screen.findByText('Waiting for ChatGPT (chatgpt.com) to call Aether, then revoking ChatGPT (chatgpt.com)…')).toBeTruthy()
+  expect(await screen.findByText('Waiting for ChatGPT (chatgpt.com) to call Cloudfield, then revoking ChatGPT (chatgpt.com)…')).toBeTruthy()
   expect(client.connectorRevoke).not.toHaveBeenCalled()
   await vi.advanceTimersByTimeAsync(3000)
   await waitFor(() => expect(client.connectorRevoke).toHaveBeenCalledWith('con-7k2m9q4xbd'))
@@ -417,7 +493,7 @@ it('retries a move for its own app and still takes a replacement that appeared b
   expect(await screen.findByText('Waiting for ChatGPT to connect…')).toBeTruthy()
   connectors = [old, added]
   await vi.advanceTimersByTimeAsync(600_000)
-  expect((await screen.findByRole('alert')).textContent).toContain('ChatGPT (chatgpt.com) has not called Aether yet')
+  expect((await screen.findByRole('alert')).textContent).toContain('ChatGPT (chatgpt.com) has not called Cloudfield yet')
   fireEvent.mouseDown(screen.getByRole('tab', { name: 'Claude' }))
   expect(screen.getByRole('tab', { name: 'Claude' }).getAttribute('aria-selected')).toBe('true')
   fireEvent.click(screen.getByRole('button', { name: 'Watch for the connection' }))
@@ -426,4 +502,222 @@ it('retries a move for its own app and still takes a replacement that appeared b
   connectors = [old, { ...added, last_used_at: '2026-10-25T12:11:00Z' }]
   await vi.advanceTimersByTimeAsync(3000)
   await waitFor(() => expect(client.connectorRevoke).toHaveBeenCalledWith('con-7k2m9q4xbd'))
+})
+
+const oldUniversal = 'https://relay-old.example.test/mcp'
+const newUniversal = 'https://relay-new.example.test/mcp'
+const oldOwn = 'https://relay-old.example.test/mcp/srv'
+const newOwn = 'https://relay-new.example.test/mcp/srv'
+const movedEdge = { url: newUniversal, universal_url: newUniversal, universal_urls: [oldUniversal, newUniversal], sign_in: true }
+// notice is a connector notice as the server sends it: JSON leaves out an empty url and date.
+const notice = (json: string) => JSON.parse(json) as Connector['notice']
+
+it('shows no address notice for a connector the edge says nothing about', async () => {
+  show({ connectorList: vi.fn().mockResolvedValue({ connectors: [{ ...claude, resource: newUniversal }], ...movedEdge }) })
+  expect(await screen.findByText('Universal URL')).toBeTruthy()
+  expect(screen.queryByText(/This address is retir/)).toBeNull()
+})
+
+it('shows where to add a connector at a retiring address again, and leaves the revoke to the member', async () => {
+  const old: Connector = { ...claude, resource: oldUniversal, notice: notice(`{"state":"retiring","url":"${newUniversal}","date":"2027-03-01"}`) }
+  const client = show({ connectorList: vi.fn().mockResolvedValue({ connectors: [old], ...movedEdge }) })
+  const callout = (await screen.findByText('This address is retiring on 2027-03-01')).closest('[data-slot=callout]')
+  expect(callout?.textContent).toContain('Add it again in Claude at this URL and check that it works, then remove the old connector in Claude and select Revoke on this row. Its consent page is where you choose its scopes.')
+  expect(callout?.textContent).not.toContain('asks for a code')
+  expect(within(callout as HTMLElement).getByText(newUniversal)).toBeTruthy()
+  expect(screen.getByText(oldUniversal).closest('span')?.textContent).toBe(`Added at ${oldUniversal}`)
+  expect(screen.queryByRole('button', { name: /^(Move|Reconnect) Claude/ })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Revoke Claude (claude.ai)' })).toBeTruthy()
+  expect(client.connectorRevoke).not.toHaveBeenCalled()
+})
+
+it('says the new own URL asks for a code while the universal URL takes the sign-in', async () => {
+  const old: Connector = { ...chatgpt, resource: oldOwn, notice: notice(`{"state":"retiring","url":"${newOwn}"}`) }
+  show({ connectorList: vi.fn().mockResolvedValue({ connectors: [old], ...movedEdge }) })
+  const callout = (await screen.findByText('This address is retiring')).closest('[data-slot=callout]')
+  expect(callout?.textContent).toContain('select Revoke on this row. Its page asks for a code; run aether mcp code to get one.')
+  expect(within(callout as HTMLElement).getByText(newOwn)).toBeTruthy()
+})
+
+it('tells the member to add a connector at a retired address again and revoke it', async () => {
+  const old: Connector = { ...claude, resource: oldUniversal, notice: notice(`{"state":"retired","url":"${newUniversal}"}`) }
+  show({ connectorList: vi.fn().mockResolvedValue({ connectors: [old], ...movedEdge, universal_urls: [newUniversal] }) })
+  const callout = (await screen.findByText('This address is retired')).closest('[data-slot=callout]')
+  expect(callout?.textContent).toContain('This connector no longer works. Add it again in Claude at this URL, then remove the old connector in Claude and select Revoke on this row.')
+  expect(within(callout as HTMLElement).getByText(newUniversal)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /^(Move|Reconnect) Claude/ })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Revoke Claude (claude.ai)' })).toBeTruthy()
+})
+
+it('says to ask the admin while no new address is named', async () => {
+  const old: Connector = { ...claude, resource: oldUniversal, notice: notice('{"state":"retiring","date":"2027-03-01"}') }
+  show({ connectorList: vi.fn().mockResolvedValue({ connectors: [old], url: oldUniversal, universal_url: oldUniversal, universal_urls: [oldUniversal], sign_in: true }) })
+  const callout = (await screen.findByText('This address is retiring on 2027-03-01')).closest('[data-slot=callout]')
+  expect(callout?.textContent).toBe('This address is retiring on 2027-03-01It keeps working until the address is retired. Ask this server’s admin where to add it again.')
+  expect(screen.queryByRole('button', { name: /^(Move|Reconnect) Claude/ })).toBeNull()
+})
+
+it('keeps the code a revoke at the old own URL asks for, with no date', async () => {
+  const old: Connector = { ...chatgpt, resource: oldOwn, notice: notice('{"state":"retiring"}') }
+  show({ connectorList: vi.fn().mockResolvedValue({ connectors: [old], url: oldUniversal, universal_url: oldUniversal, universal_urls: [oldUniversal], sign_in: true }) })
+  const callout = (await screen.findByText('This address is retiring')).closest('[data-slot=callout]')
+  expect(callout?.textContent).toBe('This address is retiringIt keeps working until the address is retired. Ask this server’s admin where to add it again.')
+  fireEvent.click(screen.getByRole('button', { name: 'Revoke ChatGPT (chatgpt.com)' }))
+  expect((await screen.findByRole('alertdialog')).textContent).toContain('ChatGPT asks you to connect again with a new code.')
+})
+
+it('leaves the code to the setup above when the server takes no sign-in', async () => {
+  const old: Connector = { ...chatgpt, resource: oldOwn, notice: notice(`{"state":"retiring","url":"${newOwn}"}`) }
+  show({ connectorList: vi.fn().mockResolvedValue({ connectors: [old], url: newOwn }) })
+  const callout = (await screen.findByText('This address is retiring')).closest('[data-slot=callout]')
+  expect(callout?.textContent).not.toContain('asks for a code')
+})
+
+it('stops a move without revoking when the old connector’s address becomes retiring', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.parse('2026-11-26T12:00:00Z') })
+  const old: Connector = { ...chatgpt, resource: own }
+  const added: Connector = { ...chatgpt, id: 'con-newone0001', resource: universal, last_used_at: '2026-11-26T12:00:05Z' }
+  const client = show({
+    connectorList: vi.fn().mockResolvedValueOnce({ connectors: [old], ...signedIn }).mockResolvedValueOnce({ connectors: [old], ...signedIn })
+      .mockResolvedValue({ connectors: [{ ...old, notice: notice(`{"state":"retiring","url":"${universal}"}`) }, added], ...signedIn }),
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'Move ChatGPT (chatgpt.com) to the universal URL' }))
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Move' }))
+  expect(await screen.findByText('Waiting for ChatGPT to connect…')).toBeTruthy()
+  await vi.advanceTimersByTimeAsync(3000)
+  expect((await screen.findByRole('alert')).textContent).toContain('The edge now says the address ChatGPT (chatgpt.com) was added at is retiring, so ChatGPT (chatgpt.com) was not revoked. Follow the steps on its row in this list.')
+  await vi.advanceTimersByTimeAsync(6000)
+  expect(client.connectorRevoke).not.toHaveBeenCalled()
+})
+
+it('stops a reconnect without revoking when its replacement is at a retiring address', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.parse('2026-11-26T12:00:00Z') })
+  const replacement: Connector = { ...claude, id: 'con-claude00009', resource: universal, last_used_at: '2026-11-26T12:00:05Z',
+    notice: notice(`{"state":"retiring","url":"${newUniversal}"}`) }
+  const client = show({
+    connectorList: vi.fn().mockResolvedValueOnce({ connectors: [{ ...claude, resource: universal }], ...signedIn })
+      .mockResolvedValueOnce({ connectors: [{ ...claude, resource: universal }], ...signedIn })
+      .mockResolvedValue({ connectors: [{ ...claude, resource: universal }, replacement], ...signedIn }),
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'Reconnect Claude (claude.ai)' }))
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Reconnect' }))
+  expect(await screen.findByText('Waiting for Claude to connect…')).toBeTruthy()
+  await vi.advanceTimersByTimeAsync(3000)
+  expect((await screen.findByRole('alert')).textContent).toContain('The edge says the address the new Claude connector was added at is retiring, so Claude (claude.ai) was not revoked. Follow the steps on the new connector’s row in this list.')
+  await vi.advanceTimersByTimeAsync(6000)
+  expect(client.connectorRevoke).not.toHaveBeenCalled()
+})
+
+it('refuses to start a move of a connector whose address became retiring', async () => {
+  const old: Connector = { ...chatgpt, resource: own }
+  const client = show({
+    connectorList: vi.fn().mockResolvedValueOnce({ connectors: [old], ...signedIn })
+      .mockResolvedValue({ connectors: [{ ...old, notice: notice('{"state":"retiring"}') }], ...signedIn }),
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'Move ChatGPT (chatgpt.com) to the universal URL' }))
+  const dialog = await screen.findByRole('alertdialog')
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Move' }))
+  expect((await within(dialog).findByRole('alert')).textContent).toContain('was not revoked. Follow the steps on its row in this list.')
+  expect(client.connectorCode).not.toHaveBeenCalled()
+})
+
+it('stops the running watch when a new code is refused because the old connector’s address became retiring', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.parse('2026-10-25T12:00:00Z') })
+  const old: Connector = { ...chatgpt, resource: own }
+  const client = show({
+    connectorList: vi.fn().mockResolvedValueOnce({ connectors: [old], url: own }).mockResolvedValueOnce({ connectors: [old], url: own })
+      .mockResolvedValue({ connectors: [{ ...old, notice: notice('{"state":"retiring"}') }], url: own }),
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'Reconnect ChatGPT (chatgpt.com)' }))
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Reconnect' }))
+  expect(await screen.findByText('Waiting for ChatGPT to connect…')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'New code' }))
+  expect((await screen.findByRole('alert')).textContent).toContain('so ChatGPT (chatgpt.com) was not revoked.')
+  expect(screen.queryByText('Waiting for ChatGPT to connect…')).toBeNull()
+  expect(client.connectorCode).toHaveBeenCalledTimes(1)
+  expect(client.connectorRevoke).not.toHaveBeenCalled()
+})
+
+it('refuses to start a move when a connector added meanwhile is at a retiring address', async () => {
+  const old: Connector = { ...chatgpt, resource: own }
+  const meanwhile: Connector = { ...chatgpt, id: 'con-meanwhile01', resource: universal, notice: notice(`{"state":"retiring","url":"${newUniversal}"}`) }
+  const client = show({
+    connectorList: vi.fn().mockResolvedValueOnce({ connectors: [old], ...signedIn })
+      .mockResolvedValue({ connectors: [old, meanwhile], ...signedIn }),
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'Move ChatGPT (chatgpt.com) to the universal URL' }))
+  const dialog = await screen.findByRole('alertdialog')
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Move' }))
+  expect((await within(dialog).findByRole('alert')).textContent).toContain('the new ChatGPT connector was added at is retiring, so ChatGPT (chatgpt.com) was not revoked. Follow the steps on the new connector’s row')
+  expect(client.connectorRevoke).not.toHaveBeenCalled()
+})
+
+it('tells the member to revoke a connector at a retired address with no new URL', async () => {
+  const old: Connector = { ...claude, resource: oldUniversal, notice: notice('{"state":"retired"}') }
+  show({ connectorList: vi.fn().mockResolvedValue({ connectors: [old], url: oldUniversal, universal_url: oldUniversal, universal_urls: [oldUniversal], sign_in: true }) })
+  const callout = (await screen.findByText('This address is retired')).closest('[data-slot=callout]')
+  expect(callout?.textContent).toBe('This address is retiredThis connector no longer works. Revoke it, and remove the old connector in Claude.')
+})
+
+it('does not restart a move whose watch stopped on a notice while its new code was on the way', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.parse('2026-10-25T12:00:00Z') })
+  const old: Connector = { ...chatgpt, resource: own }
+  let reply: (code: { url: string; code: string; expires_at: string }) => void = () => {}
+  const client = show({
+    connectorList: vi.fn().mockResolvedValueOnce({ connectors: [old], url: own }).mockResolvedValueOnce({ connectors: [old], url: own })
+      .mockResolvedValueOnce({ connectors: [old], url: own })
+      .mockResolvedValue({ connectors: [{ ...old, notice: notice('{"state":"retiring"}') }], url: own }),
+    connectorCode: vi.fn().mockResolvedValueOnce({ url: own, code: 'ABCD-EFGH', expires_at: '2026-10-25T12:10:00Z' })
+      .mockImplementationOnce(() => new Promise((resolve) => { reply = resolve })),
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'Reconnect ChatGPT (chatgpt.com)' }))
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Reconnect' }))
+  expect(await screen.findByText('Waiting for ChatGPT to connect…')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'New code' }))
+  await waitFor(() => expect(client.connectorCode).toHaveBeenCalledTimes(2))
+  await vi.advanceTimersByTimeAsync(3000)
+  expect((await screen.findByRole('alert')).textContent).toContain('so ChatGPT (chatgpt.com) was not revoked.')
+  await act(async () => reply({ url: own, code: 'WXYZ-WXYZ', expires_at: '2026-10-25T12:10:00Z' }))
+  expect(screen.queryByText('WXYZ-WXYZ')).toBeNull()
+  expect(screen.queryByText('Waiting for ChatGPT to connect…')).toBeNull()
+  expect(client.connectorRevoke).not.toHaveBeenCalled()
+})
+
+it('keeps a running code watch when a move it does not belong to is refused', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.parse('2026-10-25T12:00:00Z') })
+  const old: Connector = { ...claude, resource: own }
+  show({
+    connectorList: vi.fn().mockResolvedValueOnce({ connectors: [old], url: own }).mockResolvedValueOnce({ connectors: [old], url: own })
+      .mockResolvedValue({ connectors: [{ ...old, notice: notice('{"state":"retiring"}') }], url: own }),
+  })
+  await screen.findByText('Claude (claude.ai)')
+  fireEvent.click(screen.getByRole('button', { name: 'Get a code' }))
+  expect(await screen.findByText('ABCD-EFGH')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Reconnect Claude (claude.ai)' }))
+  const dialog = await screen.findByRole('alertdialog')
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Reconnect' }))
+  expect((await within(dialog).findByRole('alert')).textContent).toContain('was not revoked.')
+  expect(screen.getByText('ABCD-EFGH')).toBeTruthy()
+  expect(screen.getByText('Waiting for ChatGPT to connect…')).toBeTruthy()
+})
+
+it('starts a move when the only noticed connector was already listed, or belongs to another app', async () => {
+  const old: Connector = { ...chatgpt, resource: own }
+  const listed: Connector = { ...chatgpt, id: 'con-listedold01', resource: universal, notice: notice(`{"state":"retiring","url":"${newUniversal}"}`) }
+  const otherApp: Connector = { ...claude, id: 'con-otherapp001', resource: universal, notice: notice(`{"state":"retiring","url":"${newUniversal}"}`) }
+  const client = show({
+    connectorList: vi.fn().mockResolvedValueOnce({ connectors: [old, listed], ...signedIn })
+      .mockResolvedValue({ connectors: [old, listed, otherApp], ...signedIn }),
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'Move ChatGPT (chatgpt.com) to the universal URL' }))
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Move' }))
+  expect(await screen.findByText('Waiting for ChatGPT to connect…')).toBeTruthy()
+  expect(client.connectorRevoke).not.toHaveBeenCalled()
+})
+
+it('says a retired connector’s calls already fail when revoking it', async () => {
+  const old: Connector = { ...claude, resource: oldUniversal, notice: notice('{"state":"retired"}') }
+  show({ connectorList: vi.fn().mockResolvedValue({ connectors: [old], url: oldUniversal, universal_url: oldUniversal, universal_urls: [oldUniversal], sign_in: true }) })
+  fireEvent.click(await screen.findByRole('button', { name: 'Revoke Claude (claude.ai)' }))
+  expect((await screen.findByRole('alertdialog')).textContent).toContain('Its address is retired, so its calls already fail there. Removing it in Claude does not revoke it here.')
 })

@@ -38,7 +38,7 @@ func ValidReviewerLogin(login string) bool {
 // earlier version stored, with the reason.
 func CheckProvider(p string) error {
 	if p != ProviderGitHub {
-		return fmt.Errorf("edgeproto: sign-in provider %q is not supported: Aether signs in with GitHub only", p)
+		return fmt.Errorf("edgeproto: sign-in provider %q is not supported: Cloudfield signs in with GitHub only", p)
 	}
 	return nil
 }
@@ -176,20 +176,6 @@ type Device struct {
 	Label string `json:"label"`
 	Key   string `json:"key"`
 }
-
-// DeviceStatus is where a device stands at a server, as servers report it
-// to clients.
-type DeviceStatus string
-
-const (
-	// DeviceStatusRegistered is a device admitted under PolicyAccount on
-	// first connection, never approved by a person. Under
-	// PolicyApprovedDevices it is refused until someone approves it.
-	DeviceStatusRegistered DeviceStatus = "registered"
-	DeviceStatusApproved   DeviceStatus = "approved"
-	DeviceStatusPending    DeviceStatus = "pending"
-	DeviceStatusRevoked    DeviceStatus = "revoked"
-)
 
 // ParseDeviceKey parses a device key: one Ed25519 authorized_keys line with
 // no options.

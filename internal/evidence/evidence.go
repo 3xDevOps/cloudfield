@@ -20,11 +20,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/gitengine"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/ctxlock"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 const (
@@ -186,7 +187,7 @@ type Config struct {
 	// AuthorizationMu is the shared credential-bearing admission gate used
 	// by account, membership, role, and workspace policy mutations.
 	// Explicit captures require it; trusted lifecycle captures do not.
-	AuthorizationMu *sync.Mutex
+	AuthorizationMu *ctxlock.Mutex
 }
 
 // Request describes one evidence capture. Objective and provenance are bounded
@@ -232,7 +233,7 @@ type Service struct {
 	retention       time.Duration
 	now             func() time.Time
 	fs              FileSystem
-	authorizationMu *sync.Mutex
+	authorizationMu *ctxlock.Mutex
 
 	mu      sync.Mutex
 	locks   map[domain.RunID]*sync.Mutex
@@ -301,6 +302,7 @@ func (s *Service) Capture(ctx context.Context, req Request) (protocol.EvidencePa
 // caller's checkout cleanup. cleanup is called only after Git retention,
 // transcript staging, and metadata persistence have all succeeded, or after
 // req.Uncaptured accepted a checkout Git refused; that returns no packet.
+// cleanup outlives ctx's cancellation and must bound its own work.
 func (s *Service) CaptureBeforeCleanup(ctx context.Context, req Request, cleanup func(context.Context) error) (protocol.EvidencePacket, error) {
 	if err := validateRequest(req); err != nil {
 		return protocol.EvidencePacket{}, err
@@ -318,10 +320,7 @@ func (s *Service) CaptureBeforeCleanup(ctx context.Context, req Request, cleanup
 		}
 	}
 	if cleanup != nil {
-		cleanupCtx, cancel := s.cleanupContext(ctx)
-		err := cleanup(cleanupCtx)
-		cancel()
-		if err != nil {
+		if err := cleanup(context.WithoutCancel(ctx)); err != nil {
 			return packet, fmt.Errorf("evidence: cleanup session %s: %w", req.RunID, err)
 		}
 	}

@@ -20,10 +20,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/cli"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/webgate"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/webgate"
 )
 
 const closeTimeout = 5 * time.Second
@@ -49,7 +49,7 @@ type Config struct {
 	// CLI is the saved link config the /local/v1 verbs operate on.
 	CLI cli.Config
 	// Update nil installs selfupdate.DefaultChecker().
-	Update *selfupdate.Checker
+	Update cli.ReleaseChecker
 	// Supervised marks a gateway the desktop shell spawned: update.apply
 	// exits the process because the shell restarts it.
 	Supervised bool
@@ -227,6 +227,7 @@ func (g *Gateway) requestExit(code int) {
 func (g *Gateway) Close() error {
 	g.cancel()
 	g.local.forward.Close()
+	g.local.notices.CloseIdleConnections()
 	backendErr := g.cfg.Backend.Close()
 	serveErr := g.core.Close()
 	// Wait even if never served: a rebuild's outcome must be recorded by

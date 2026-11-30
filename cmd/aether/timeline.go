@@ -8,12 +8,13 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode"
 
 	"golang.org/x/term"
 
-	"github.com/3xDevOps/Aether/internal/attribution"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/attribution"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // timelinePageSize is how much history one request asks for; the command
@@ -24,8 +25,8 @@ func init() {
 	register(command{
 		name:    "timeline",
 		short:   "show a workspace's history, filterable and exportable as JSONL",
-		usage:   "aether timeline [<session-id>] [--workspace <name>] [--member <member>] [--type <types>] [--limit <n>] [--jsonl]",
-		example: "aether timeline run-d6ay38tj8j --limit 50",
+		usage:   "cloudfield timeline [<session-id>] [--workspace <name>] [--member <member>] [--type <types>] [--limit <n>] [--jsonl]",
+		example: "cloudfield timeline run-d6ay38tj8j --limit 50",
 		flags:   true,
 		run:     runTimeline,
 	})
@@ -49,7 +50,7 @@ func runTimeline(args []string) error {
 	positional = append(positional, fs.Args()...)
 	switch {
 	case len(positional) > 1, len(positional) == 1 && *run != "":
-		return errors.New("usage: aether timeline [<session-id>] [flags]; name the session once, as an argument or with --run")
+		return errors.New("usage: cloudfield timeline [<session-id>] [flags]; name the session once, as an argument or with --run")
 	case len(positional) == 1:
 		*run = positional[0]
 	}
@@ -167,12 +168,12 @@ func printTimeline(c *protocol.Client, params protocol.WorkspaceTimelineParams, 
 	return tw.Flush()
 }
 
-// printable neutralizes control characters (the class internal/sshd's
-// hasControlChars guards against) so agent-authored event text cannot
-// drive the operator's terminal or break the table.
+// printable neutralizes control characters so agent-authored text cannot
+// drive the operator's terminal or break a table. That includes C1
+// (U+0080-U+009F), which some terminals act on when it arrives as UTF-8.
 func printable(s string) string {
 	return strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f {
+		if unicode.IsControl(r) {
 			return ' '
 		}
 		return r

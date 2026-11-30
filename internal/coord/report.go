@@ -9,11 +9,11 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/3xDevOps/Aether/internal/agentstatus"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // maxReportReason bounds the user-visible reason a report carries. It is
@@ -28,7 +28,7 @@ const maxReportReason = 256
 // per turn, or "".
 type ReportSink interface {
 	ReportAgentState(ctx context.Context, run domain.RunID, report agentstatus.Report) error
-	HoldTurnEnd(ctx context.Context, run domain.RunID) (string, error)
+	HoldTurnEnd(ctx context.Context, run domain.RunID, message string) (string, error)
 }
 
 // OutcomeSink receives an ordinary run's published coord.report. Success and
@@ -171,7 +171,11 @@ func (s *Service) reportState(ctx context.Context, run domain.RunID, p protocol.
 		nextAction = "answer the agent's question"
 		err = s.cfg.Outcomes.ReportNeedsInput(ctx, run, id, reportText(summary), receipt.CreatedAt)
 	case protocol.CoordOutcomeAnswered:
-		err = s.cfg.Outcomes.ReportAnswered(ctx, run, id, reportReason(summary), receipt.CreatedAt)
+		// A retry of a report that took effect may arrive in a later turn,
+		// where the scheduler would take it for that turn's.
+		if !receipt.Applied {
+			err = s.cfg.Outcomes.ReportAnswered(ctx, run, id, reportReason(summary), receipt.CreatedAt)
+		}
 	default:
 		err = s.cfg.Outcomes.ReportWaiting(ctx, run, id, p.WaitingFor, reportReason(summary), receipt.CreatedAt)
 	}
@@ -194,7 +198,7 @@ func (s *Service) reportState(ctx context.Context, run domain.RunID, p protocol.
 	var resolved []protocol.WaitCondition
 	switch {
 	case len(specs) > 0:
-		nextAction = "end your turn; Aether wakes you when " + strings.Join(receipt.Until, " or ") + " resolves, or when mail or a prompt arrives"
+		nextAction = "end your turn; Cloudfield wakes you when " + strings.Join(receipt.Until, " or ") + " resolves, or when mail or a prompt arrives"
 		resolved, err = s.cfg.Until.SettleRunWaits(ctx, run)
 		if err != nil {
 			slog.Warn("coord: read the run's new wait conditions; the background reads them", "run", run, "error", err)
@@ -292,7 +296,8 @@ func (s *Service) Report(ctx context.Context, run domain.RunID, p protocol.RunRe
 	}
 	report := agentstatus.Report{State: state, Reason: reportReason(p.Reason), InputUpdates: p.InputUpdates, SessionID: p.SessionID,
 		UsageLimit: p.UsageLimit && state == agentstatus.Idle, Tools: p.Tools && state == agentstatus.Working, Subagent: p.Subagent,
-		TurnStart: p.TurnStart && state == agentstatus.Working}
+		TurnStart: p.TurnStart && state == agentstatus.Working, LastMessage: p.LastMessage,
+		SessionEnd: p.SessionEnd && state == agentstatus.Idle}
 	if report.SessionID != "" && !domain.ValidAgentSessionID(report.SessionID) {
 		slog.Warn("coord: run.report carries an unusable agent conversation id; ignoring it", "run", run, "bytes", len(report.SessionID))
 		report.SessionID = ""
@@ -300,7 +305,7 @@ func (s *Service) Report(ctx context.Context, run domain.RunID, p protocol.RunRe
 	if p.Stop && state == agentstatus.Idle && !report.UsageLimit {
 		// A failed check lets the turn end: a stop Aether cannot judge is
 		// not worth keeping an agent from stopping.
-		reminder, err := s.cfg.Reports.HoldTurnEnd(ctx, run)
+		reminder, err := s.cfg.Reports.HoldTurnEnd(ctx, run, report.LastMessage)
 		if err != nil {
 			slog.Warn("coord: check the ending turn's report", "run", run, "error", err)
 		}
@@ -336,4 +341,40 @@ func reportText(text string) string {
 		return ' '
 	}, text)
 	return strings.Join(strings.Fields(text), " ")
+}
+
+// refuseUnreadMail refuses a report while mail no inbox read has returned
+// waits. One coord.inbox call after a refusal lets the next report through
+// whatever arrived since, so a session is never trapped; a store error lets
+// the report through.
+func (s *Service) refuseUnreadMail(ctx context.Context, run domain.RunID) *protocol.Error {
+	unread, err := s.cfg.Mail.CountUndeliveredRunMessages(ctx, run)
+	var senders []domain.RunID
+	if err == nil && unread > 0 {
+		senders, err = s.cfg.Mail.UndeliveredRunMessageSenders(ctx, run, 5)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err != nil || unread == 0 || s.mailRefusals[run] {
+		delete(s.mailRefusals, run)
+		return nil
+	}
+	s.mailRefusals[run] = false
+	from := make([]string, len(senders))
+	for i, sender := range senders {
+		from[i] = string(sender)
+	}
+	noun := "messages"
+	if unread == 1 {
+		noun = "message"
+	}
+	return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
+		"%s: %d unread %s (from %s). Run aether-internal inbox, handle them, then report again.",
+		protocol.MethodCoordReport, unread, noun, strings.Join(from, ", "))}
+}
+
+func (s *Service) forgetMailRefusal(run domain.RunID) {
+	s.mu.Lock()
+	delete(s.mailRefusals, run)
+	s.mu.Unlock()
 }

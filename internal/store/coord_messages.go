@@ -5,14 +5,16 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 var ErrInvalidCursor = errors.New("invalid page cursor")
 
 type RunMessageHistoryStore interface {
 	ListRunMessages(context.Context, RunMessageFilter) (*RunMessagePage, error)
+	GetRunCoordReport(ctx context.Context, run domain.RunID, id string) (*CoordReport, error)
 }
 
 type RunMessageFilter struct {
@@ -21,6 +23,11 @@ type RunMessageFilter struct {
 	CorrelationID string
 	Before        string
 	Limit         int
+	// ReportBodies loads each report's body, not only its size.
+	ReportBodies bool
+	// Shows, when set, keeps a page to the messages it accepts: the page is
+	// filled with them, and its cursor points at the last one.
+	Shows func(*ListedRunMessage) bool
 }
 
 // ListedRunMessage.Report is set when the message forwards the sender's
@@ -28,6 +35,9 @@ type RunMessageFilter struct {
 type ListedRunMessage struct {
 	RunMessage
 	Report *CoordReport
+	// ReportBodyBytes is the size of Report's body, which Report carries
+	// only where the filter asked for bodies.
+	ReportBodyBytes int
 }
 
 type RunMessagePage struct {
@@ -42,12 +52,13 @@ func (d *DB) ListRunMessages(ctx context.Context, f RunMessageFilter) (*RunMessa
 	limit := normalizeCollaborationLimit(f.Limit)
 	query := `SELECT m.rowid, m.id, m.workspace_id, m.from_run, m.to_run, m.body, m.kind,
 			m.correlation_id, m.idempotency_key, m.delivery_token, m.created_at, m.delivered_at,
-			m.acked_at, m.retired_at, report.outcome, report.summary, report.next_action
+			m.acked_at, m.retired_at, report.outcome, report.summary, report.next_action,
+			length(CAST(report.body AS BLOB)), CASE WHEN ? THEN report.body ELSE '' END
 		FROM run_messages m
 		LEFT JOIN coord_reports report ON m.kind = 'message'
 			AND report.id = m.correlation_id AND report.run_id = m.from_run
 		WHERE `
-	args := []any{f.WorkspaceID}
+	args := []any{f.ReportBodies, f.WorkspaceID}
 	if f.RunID != "" {
 		// Unary + keeps SQLite off the workspace index, which would walk the
 		// workspace's whole history, so it reads the run's from/to indexes.
@@ -60,35 +71,50 @@ func (d *DB) ListRunMessages(ctx context.Context, f RunMessageFilter) (*RunMessa
 		query += ` AND m.correlation_id = ?`
 		args = append(args, f.CorrelationID)
 	}
+	const after = ` AND (m.created_at, m.rowid) < (?, ?)`
+	var before string
+	var beforeArgs []any
 	if beforeAt, beforeRowid, ok := decodeMessageCursor(f.Before); ok {
-		query += ` AND (m.created_at, m.rowid) < (?, ?)`
-		args = append(args, beforeAt, beforeRowid)
+		before, beforeArgs = after, []any{beforeAt, beforeRowid}
 	} else if f.Before != "" {
 		// A cursor issued before cursors carried the rowid holds the message ID.
 		beforeAt, beforeID, ok := decodeEvidenceCursor(f.Before)
 		if !ok {
 			return nil, fmt.Errorf("store: list session messages: %w %q", ErrInvalidCursor, f.Before)
 		}
-		query += ` AND (m.created_at, m.rowid) < (?, (SELECT rowid FROM run_messages WHERE id = ?))`
-		args = append(args, beforeAt.UnixNano(), beforeID)
+		before = ` AND (m.created_at, m.rowid) < (?, (SELECT rowid FROM run_messages WHERE id = ?))`
+		beforeArgs = []any{beforeAt.UnixNano(), beforeID}
 	}
-	query += ` ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?`
-	args = append(args, limit+1)
-	rows, err := d.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("store: list session messages: %w", err)
+	page := &RunMessagePage{}
+	var lastRowid int64
+	for {
+		rows, err := d.db.QueryContext(ctx, query+before+` ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?`,
+			slices.Concat(args, beforeArgs, []any{limit + 1})...)
+		if err != nil {
+			return nil, fmt.Errorf("store: list session messages: %w", err)
+		}
+		var rowids []int64
+		items, err := collect(rows, scanWithRowid(scanListedRunMessage, &rowids))
+		if err != nil {
+			return nil, fmt.Errorf("store: list session messages: %w", err)
+		}
+		for i, item := range items {
+			if f.Shows != nil && !f.Shows(item) {
+				continue
+			}
+			if len(page.Items) == limit {
+				page.NextBefore = encodeMessageCursor(page.Items[limit-1].CreatedAt, lastRowid)
+				return page, nil
+			}
+			page.Items = append(page.Items, item)
+			lastRowid = rowids[i]
+		}
+		if len(items) <= limit {
+			return page, nil
+		}
+		last := len(items) - 1
+		before, beforeArgs = after, []any{items[last].CreatedAt.UnixNano(), rowids[last]}
 	}
-	var rowids []int64
-	items, err := collect(rows, scanWithRowid(scanListedRunMessage, &rowids))
-	if err != nil {
-		return nil, fmt.Errorf("store: list session messages: %w", err)
-	}
-	page := &RunMessagePage{Items: items}
-	if len(items) > limit {
-		page.Items = items[:limit]
-		page.NextBefore = encodeMessageCursor(page.Items[limit-1].CreatedAt, rowids[limit-1])
-	}
-	return page, nil
 }
 
 func (d *DB) LastSentRunMessages(ctx context.Context, from domain.RunID) (map[domain.RunID]*RunMessage, error) {
@@ -116,11 +142,13 @@ func scanListedRunMessage(row interface{ Scan(...any) error }) (*ListedRunMessag
 		createdAt                       int64
 		deliveredAt, ackedAt, retiredAt *int64
 		outcome, summary, nextAction    sql.NullString
+		reportBody                      sql.NullString
+		reportBodyBytes                 sql.NullInt64
 	)
 	if err := row.Scan(&m.ID, &m.WorkspaceID, &m.FromRun, &m.ToRun, &m.Body,
 		&m.Kind, &m.CorrelationID, &m.IdempotencyKey, &m.DeliveryToken,
 		&createdAt, &deliveredAt, &ackedAt, &retiredAt,
-		&outcome, &summary, &nextAction); err != nil {
+		&outcome, &summary, &nextAction, &reportBodyBytes, &reportBody); err != nil {
 		return nil, err
 	}
 	m.CreatedAt = decodeTime(createdAt)
@@ -130,8 +158,9 @@ func scanListedRunMessage(row interface{ Scan(...any) error }) (*ListedRunMessag
 	if outcome.Valid {
 		m.Report = &CoordReport{
 			ID: m.CorrelationID, RunID: m.FromRun, Outcome: CoordOutcome(outcome.String),
-			Summary: summary.String, NextAction: nextAction.String,
+			Summary: summary.String, NextAction: nextAction.String, Body: reportBody.String,
 		}
+		m.ReportBodyBytes = int(reportBodyBytes.Int64)
 	}
 	return &m, nil
 }

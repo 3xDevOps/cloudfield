@@ -10,11 +10,12 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-const memberMergeUsage = "usage: aether member merge start | aether member merge <code> [--keep <member-id>] [--keep-admin] [--yes] |\n" +
-	"       aether member merge accept [<proposal-id>] [--keep-admin] [--yes] | aether member merge cancel"
+const memberMergeUsage = "usage: cloudfield member merge start | cloudfield member merge <code> [--keep <member-id>] [--keep-admin] [--yes] |\n" +
+	"       cloudfield member merge accept [<proposal-id>] [--keep-admin] [--yes] | cloudfield member merge cancel"
 
 // memberMerge mints a merge code on one sign-in, proposes a merge with it
 // from the other, and accepts or cancels it.
@@ -109,8 +110,8 @@ func mergeProposal(plan protocol.MemberMergePlan, code, keep string, keepAdmin, 
 	if err := printMergeChoice(out, plan, keep); err != nil {
 		return params, err
 	}
-	if plan.RoleWithKeepAdmin != "" && plan.Proposer.Role == "admin" && !keepAdmin && !yes {
-		params.KeepAdmin = askKeepAdmin(out, in, plan)
+	if plan.RoleWithKeepAdmin != "" && domain.Role(plan.Proposer.Role).Admin() && !keepAdmin && !yes {
+		params.KeepAdmin = askKeepAdmin(out, in, plan, plan.Proposer.Role)
 	}
 	if !yes {
 		_, _ = fmt.Fprint(out, "discard these settings and merge? [y/N]: ")
@@ -193,12 +194,23 @@ func acceptDecision(p protocol.MemberMergeProposal, keepAdmin, yes, interactive 
 	if !interactive && !yes {
 		return params, fmt.Errorf("aether member merge accept: no terminal to ask on; pass --yes to accept the plan above: aether member merge accept %s --yes", p.ID)
 	}
-	if plan.RoleWithKeepAdmin != "" && plan.Minted.Role == "admin" && !keepAdmin && !yes && !p.ProposerKeepAdmin {
-		params.KeepAdmin = askKeepAdmin(out, in, plan)
+	if domain.Role(plan.Minted.Role).Admin() && !keepAdmin && !yes {
+		params.KeepAdmin = askKeepAdmin(out, in, plan, plan.Minted.Role)
 	}
-	role := plan.Role
-	if plan.RoleWithKeepAdmin != "" && (params.KeepAdmin || (p.ProposerKeepAdmin && plan.Proposer.Role == "admin")) {
-		role = plan.RoleWithKeepAdmin
+	// As store.MergePlan.Role: each side's keep flag lifts the result only
+	// to that side's own admin or super admin role.
+	rank := map[string]int{"viewer": 0, "collaborator": 1, "admin": 2, "super_admin": 3}
+	role := plan.Minted.Role
+	if rank[plan.Proposer.Role] < rank[role] {
+		role = plan.Proposer.Role
+	}
+	for _, side := range []struct {
+		keep bool
+		role string
+	}{{params.KeepAdmin, plan.Minted.Role}, {p.ProposerKeepAdmin, plan.Proposer.Role}} {
+		if side.keep && domain.Role(side.role).Admin() && rank[side.role] > rank[role] {
+			role = side.role
+		}
 	}
 	_, _ = fmt.Fprintf(out, "\nthe merged member will be %s\n", role)
 	if !yes {
@@ -210,12 +222,12 @@ func acceptDecision(p protocol.MemberMergeProposal, keepAdmin, yes, interactive 
 	return params, nil
 }
 
-func askKeepAdmin(out io.Writer, in *bufio.Reader, plan protocol.MemberMergePlan) bool {
+func askKeepAdmin(out io.Writer, in *bufio.Reader, plan protocol.MemberMergePlan, own string) bool {
 	_, _ = fmt.Fprintf(out, "\nthe merged member will be %s, the lower of the two roles", plan.Role)
 	if plan.KeepAdminRequired {
 		_, _ = fmt.Fprint(out, ", which leaves the server without an admin")
 	}
-	_, _ = fmt.Fprintf(out, ". keep it %s? every sign-in above then reaches the server as admin [y/N]: ", plan.RoleWithKeepAdmin)
+	_, _ = fmt.Fprintf(out, ". keep it %s? every sign-in above then reaches the server as %s [y/N]: ", own, own)
 	return yesAnswer(in)
 }
 
@@ -240,6 +252,9 @@ func printMergePlan(out io.Writer, plan protocol.MemberMergePlan) {
 		for _, d := range m.Devices {
 			_, _ = fmt.Fprintf(out, "   device %q: %s\n", d.Label, d.Status)
 		}
+		for _, l := range m.Logins {
+			_, _ = fmt.Fprintf(out, "   %s login %s (%s)\n", l.Agent, l.Name, l.ID)
+		}
 		_, _ = fmt.Fprintf(out, "   %d sessions, %d schedules\n", m.Runs, m.Schedules)
 	}
 	_, _ = fmt.Fprintf(out, "\nthe merged member signs in with: %s, as %s\n", strings.Join(plan.SignIns, ", "), plan.Role)
@@ -253,6 +268,16 @@ func printMergeChoice(out io.Writer, plan protocol.MemberMergePlan, keep string)
 		if c.KeepSettingsOf == keep {
 			_, _ = fmt.Fprintf(out, "\nkeeping %s; member %s is absorbed and these of its settings are discarded:\n", keep, c.AbsorbedID)
 			printDiscarded(out, c.Discarded)
+			absorbed := plan.Minted
+			if c.AbsorbedID == plan.Proposer.ID {
+				absorbed = plan.Proposer
+			}
+			if len(absorbed.Logins) > 0 {
+				_, _ = fmt.Fprintf(out, "its added logins move to %s, off for shares; one whose name %s already has is renamed to the first free of <name>-2, <name>-3, ...:\n", keep, keep)
+				for _, l := range absorbed.Logins {
+					_, _ = fmt.Fprintf(out, "  %s login %s (%s)\n", l.Agent, l.Name, l.ID)
+				}
+			}
 			return nil
 		}
 	}

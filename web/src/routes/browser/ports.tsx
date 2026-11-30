@@ -18,7 +18,7 @@ const pollEvery = 3000
 
 const nothingListening = 'Nothing in this session is listening on a port yet. Start a server in the Terminal, or ask the agent to, and it appears here.'
 
-export interface Ports {
+interface Ports {
   /** Null until a read answers, and again after one fails. */
   list: DevPort[] | null
   error: string
@@ -129,7 +129,7 @@ function PortList({ runID, ports, available, onOpen }: {
             </>
           ) : detail.kind === 'command' ? (
             <>
-              This dashboard is served by your Aether server, which cannot open a port on your computer. Run this there, then open localhost:{detail.port}.
+              This dashboard is served by your Cloudfield server, which cannot open a port on your computer. Run this there, then open localhost:{detail.port}.
               <span className="mt-1 block">
                 <span className="inline-flex max-w-full items-center gap-1">
                   <Code ref={command}>{forwardCommand(runID, detail.port)}</Code>
@@ -163,7 +163,7 @@ export function PortsControl({ runID, ports, available, onOpen }: {
           {count > 0 && <span className="tabular-nums">{count}</span>}
         </Button>
       </PopoverTrigger>
-      <PopoverContent data-browser align="end" className="flex w-80 flex-col gap-2">
+      <PopoverContent data-browser={runID} align="end" className="flex w-80 flex-col gap-2">
         <SectionLabel>Listening in this session</SectionLabel>
         {ports.error ? <p role="alert" className="break-words text-state-failed">{ports.error}</p>
           : !ports.list ? <Spinner label="Reading the session’s ports" />

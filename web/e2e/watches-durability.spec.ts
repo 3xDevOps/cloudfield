@@ -104,27 +104,26 @@ test('a watch survives a server crash without repeating a notice and notices the
   await alice.api.rpc('run.inject', { run_id: runID, message: 'ask permission', idempotency_key: `crash-1-${runID}` })
   await expect.poll(async () => (await needs(alice, watch.id)).length, { timeout: 60_000 }).toBe(1)
 
-  // The crash ends the turn, so the permission request is gone and the run
-  // waits for a message: one new need, and nothing for the state the run
-  // was in before the scheduler reconciled it.
+  // The agent outlives the crash under its keeper, so the permission request
+  // stays open: the restarted server must not notice the same need again.
   await aether.server.restart()
   await expect.poll(async () => {
     try {
-      return (await needs(alice, watch.id)).length
+      return (await alice.api.rpc<WatchGet>('watch.get', { watch_id: watch.id })).watch.state
     } catch {
-      return -1
+      return ''
     }
-  }, { timeout: 60_000, message: 'the restarted server notices the interrupted turn' }).toBe(2)
-  const afterCrash = await settledNeeds(alice, watch.id)
-  expect(afterCrash.map((n) => n.body)).toEqual(['Turn interrupted, send a message to continue', 'Permission requested: rm -rf build'])
-  expect((await alice.api.rpc<WatchGet>('watch.get', { watch_id: watch.id })).watch.state).toBe('active')
+  }, { timeout: 60_000, message: 'the restarted server serves the watch' }).toBe('active')
+  await allow(page, alice, runID)
+  await expect.poll(async () => (await alice.api.rpc<WatchGet>('watch.get', { watch_id: watch.id })).watch.observed.need ?? '').toBe('')
+  expect((await settledNeeds(alice, watch.id)).map((n) => n.body)).toEqual(['Permission requested: rm -rf build'])
 
   await alice.api.rpc('run.inject', { run_id: runID, message: 'ask permission', idempotency_key: `crash-2-${runID}` })
-  await expect.poll(async () => (await needs(alice, watch.id)).length, { timeout: 60_000 }).toBe(3)
-  expect(await settledNeeds(alice, watch.id)).toHaveLength(3)
+  await expect.poll(async () => (await needs(alice, watch.id)).length, { timeout: 60_000 }).toBe(2)
+  expect(await settledNeeds(alice, watch.id)).toHaveLength(2)
 
   await page.goto(`${alice.url}&page=settings&id=watches&watch=${watch.id}`)
-  await expect(page.getByRole('dialog').getByRole('region', { name: 'Notifications' }).getByRole('list', { name: 'Delivery' })).toHaveCount(3)
+  await expect(page.getByRole('dialog').getByRole('region', { name: 'Notifications' }).getByRole('list', { name: 'Delivery' })).toHaveCount(2)
   await testInfo.attach('watch after a server crash', { body: await page.screenshot(), contentType: 'image/png' })
 })
 
@@ -154,16 +153,18 @@ test('quiet hours hold a push and release it, and a removed member hears nothing
   await page.getByRole('checkbox', { name: 'Quiet hours' }).click()
   const now = new Date()
   await page.getByLabel('From').fill(hhmm(new Date(now.getTime() - 60 * 60_000)))
-  await page.getByLabel('Until').fill(hhmm(new Date(now.getTime() + 2 * 60_000)))
+  // Quiet hours end on a whole minute, and the need must be held before
+  // they do: 90 s ahead leaves it at least 30 s.
+  await page.getByLabel('Until').fill(hhmm(new Date(now.getTime() + 90_000)))
   await page.getByLabel('Time zone').fill('UTC')
-  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await page.getByRole('button', { name: 'Save quiet hours' }).click()
   await expect.poll(async () => (await bob.api.rpc<{ quiet_hours?: { tz: string } }>('notify.prefs.get')).quiet_hours?.tz).toBe('UTC')
   await testInfo.attach('quiet hours', { body: await page.screenshot(), contentType: 'image/png' })
 
   const { watch, receipt } = await bob.api.rpc<{ watch: { id: string }; receipt: string }>('watch.create', { target: { kind: 'run', run_id: runID } })
   expect(receipt).toContain('Push: 1 device.')
   await alice.api.rpc('run.inject', { run_id: runID, message: 'ask permission', idempotency_key: `quiet-${runID}` })
-  await expect.poll(async () => (await needs(bob, watch.id)).length, { timeout: 60_000 }).toBe(1)
+  await expect.poll(async () => (await needs(bob, watch.id)).length, { timeout: 25_000, message: 'the need is raised before quiet hours end' }).toBe(1)
   const push = async () => (await needs(bob, watch.id))[0].deliveries.find((d) => d.channel === 'push')!
   expect(await push()).toMatchObject({ status: 'held_quiet_hours', detail: expect.stringMatching(/^Until \d\d:\d\d UTC$/) })
   await page.goto(`${bob.url}&page=settings&id=watches&watch=${watch.id}`)

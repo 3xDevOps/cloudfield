@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/quota"
-	"github.com/3xDevOps/Aether/internal/store/storetest"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/quota"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // usageByName answers each account's Claude quota from its display name; an
@@ -59,6 +59,7 @@ func TestSelect(t *testing.T) {
 		order     []string
 		disabled  bool
 		revoke    string
+		outside   string
 		failing   string
 		modelOnly []string
 		used      map[string]float64
@@ -73,6 +74,8 @@ func TestSelect(t *testing.T) {
 		{name: "explicit order excludes unlisted accounts", requested: "Ada", order: []string{"Ada", "Dee", "Cy"},
 			used: map[string]float64{"Ada": 99, "Lena": 0, "Bo": 0, "Cy": 96, "Dee": 0}, want: "Ada"},
 		{name: "revoked share is skipped", requested: "Ada", revoke: "Bo",
+			used: map[string]float64{"Ada": 100, "Lena": 60, "Bo": 0, "Cy": 70}, want: "Lena"},
+		{name: "an owner without the workspace is skipped", requested: "Ada", outside: "Bo",
 			used: map[string]float64{"Ada": 100, "Lena": 60, "Bo": 0, "Cy": 70}, want: "Lena"},
 		{name: "unreadable requested stays", requested: "Ada", used: map[string]float64{"Bo": 0}, want: "Ada"},
 		{name: "agent without quota stays", requested: "Ada", harness: "opencode",
@@ -106,6 +109,18 @@ func TestSelect(t *testing.T) {
 				}
 				ids[name], names[m.ID] = m.ID, name
 			}
+			ws := &domain.Workspace{Name: "app"}
+			if wsErr := db.CreateWorkspace(ctx, ws); wsErr != nil {
+				t.Fatal(wsErr)
+			}
+			for name, id := range ids {
+				if name == tc.outside {
+					continue
+				}
+				if grantErr := db.GrantWorkspace(ctx, ws.ID, id, ""); grantErr != nil {
+					t.Fatal(grantErr)
+				}
+			}
 			launcher := ids["Lena"]
 			for _, owner := range []string{"Ada", "Bo", "Cy"} {
 				if _, shareErr := db.ShareAccount(ctx, ids[owner], launcher); shareErr != nil {
@@ -131,7 +146,7 @@ func TestSelect(t *testing.T) {
 			for _, name := range tc.modelOnly {
 				usage.modelOnly[name] = true
 			}
-			measured, err := Measure(ctx, db, usage, launcher, string(ids[tc.requested]), harness, policy)
+			measured, err := Measure(ctx, db, usage, launcher, domain.AccountOf(ids[tc.requested]), harness, policy)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -143,17 +158,17 @@ func TestSelect(t *testing.T) {
 			}
 			var launchable Launchable
 			if tc.failing != "" {
-				launchable = func(_ context.Context, account domain.MemberID) (bool, error) {
-					if account == ids[tc.failing] {
+				launchable = func(_ context.Context, account domain.Account) (bool, error) {
+					if account.Member == ids[tc.failing] {
 						return false, errors.New("read the installation: input/output error")
 					}
 					return true, nil
 				}
 			}
-			got, excluded := Select(ctx, db, measured, launcher, ids[tc.requested], policy, launchable)
-			if got != ids[tc.want] || (excluded != nil) != (tc.failing != "") ||
+			got, excluded := Select(ctx, db, measured, launcher, domain.AccountOf(ids[tc.requested]), harness, []domain.WorkspaceID{ws.ID}, policy, launchable)
+			if got != domain.AccountOf(ids[tc.want]) || (excluded != nil) != (tc.failing != "") ||
 				(excluded != nil && !strings.Contains(excluded.Error(), "input/output error")) {
-				t.Fatalf("Select = %s, excluded %v; want %s", names[got], excluded, tc.want)
+				t.Fatalf("Select = %s, excluded %v; want %s", names[got.Member], excluded, tc.want)
 			}
 			skipped := Skipped(excluded)
 			if tc.failing != "" && (len(skipped) != 1 || skipped[0].AccountMemberID != string(ids[tc.failing]) ||
@@ -167,8 +182,8 @@ func TestSelect(t *testing.T) {
 func TestSkippedGivesFixedReasons(t *testing.T) {
 	t.Parallel()
 	excluded := errors.Join(
-		&Skip{Account: "mem-a", Reason: ReasonAccess, Err: errors.New("get member mem-b: database is locked")},
-		&Skip{Account: "mem-c", Reason: ReasonAgent, Err: errors.New("open /var/lib/aether/memberhome/mem-c/.claude: permission denied")},
+		&Skip{Account: domain.AccountOf("mem-a"), Reason: ReasonAccess, Err: errors.New("get member mem-b: database is locked")},
+		&Skip{Account: domain.AccountOf("mem-c"), Reason: ReasonAgent, Err: errors.New("open /var/lib/aether/memberhome/mem-c/.claude: permission denied")},
 		errors.New("list fallback accounts: database is locked"))
 	got := Skipped(excluded)
 	want := []protocol.SkippedAccount{{AccountMemberID: "mem-a", Error: ReasonAccess}, {AccountMemberID: "mem-c", Error: ReasonAgent}, {Error: ReasonList}}
@@ -237,9 +252,9 @@ func TestMeasureNextTriesUnknownUsageLast(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			used := make([]domain.MemberID, 0, len(tc.used))
+			used := make([]domain.Account, 0, len(tc.used))
 			for _, name := range tc.used {
-				used = append(used, ids[name])
+				used = append(used, domain.AccountOf(ids[name]))
 			}
 			usage := usageByName{t: t, names: names, used: tc.quota, modelOnly: map[string]bool{}, failing: map[string]bool{}, reset: future}
 			for _, name := range tc.modelOnly {
@@ -252,13 +267,45 @@ func TestMeasureNextTriesUnknownUsageLast(t *testing.T) {
 			if harness == "" {
 				harness = "claude"
 			}
-			measured, err := MeasureNext(ctx, db, usage, launcher, ids["Ada"], used, harness, policy)
+			measured, err := MeasureNext(ctx, db, usage, launcher, domain.AccountOf(ids["Ada"]), used, harness, policy)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got, excluded := Select(ctx, db, measured, launcher, ids["Ada"], policy, nil); got != ids[tc.want] || excluded != nil {
-				t.Fatalf("Select = %s, excluded %v; want %s", names[got], excluded, tc.want)
+			if got, excluded := Select(ctx, db, measured, launcher, domain.AccountOf(ids["Ada"]), harness, nil, policy, nil); got != domain.AccountOf(ids[tc.want]) || excluded != nil {
+				t.Fatalf("Select = %s, excluded %v; want %s", names[got.Member], excluded, tc.want)
 			}
 		})
+	}
+}
+
+// An account that was not shared with the launcher answers the same whether
+// its owner exists, is pending or does not exist.
+func TestResolveLaunchAccountWithoutAShareRevealsNoOwner(t *testing.T) {
+	ctx := context.Background()
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "fallback.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	member := func(name string, pending bool) domain.MemberID {
+		m := &domain.Member{DisplayName: name, TailnetLogin: strings.ToLower(name) + "@example.com", Color: "#3cb44b",
+			Role: domain.RoleCollaborator, Pending: pending}
+		if err := db.CreateMember(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+		return m.ID
+	}
+	launcher, owner, pending := member("Lena", false), member("Ada", false), member("Pia", true)
+	for _, id := range []domain.MemberID{owner, pending, "mem-doesnotexist"} {
+		want := "permission denied: member " + string(id) + " has not shared their account with you"
+		if _, err := ResolveLaunchAccount(ctx, db, launcher, string(id)); err == nil || err.Error() != want {
+			t.Errorf("ResolveLaunchAccount(%s) = %v, want %q", id, err, want)
+		}
+	}
+	if _, err := db.ShareAccount(ctx, pending, launcher); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResolveLaunchAccount(ctx, db, launcher, string(pending)); err == nil || !strings.Contains(err.Error(), "pending admin approval") {
+		t.Errorf("ResolveLaunchAccount(shared pending) = %v, want the pending refusal", err)
 	}
 }

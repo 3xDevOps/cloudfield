@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func TestServerRequiresUpdateSubcommand(t *testing.T) {
@@ -19,7 +19,7 @@ func TestServerRequiresUpdateSubcommand(t *testing.T) {
 		if err == nil {
 			t.Fatalf("runServer(%v) succeeded, want a usage error", args)
 		}
-		if got := err.Error(); got != "usage: aether server <update>" {
+		if got := err.Error(); got != "usage: cloudfield server <update>" {
 			t.Fatalf("runServer(%v) error = %q, want the exact usage line", args, got)
 		}
 	}

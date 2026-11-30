@@ -8,8 +8,8 @@ import (
 	"os"
 	"os/signal"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/sysbox"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/sysbox"
 )
 
 // Seams for setup_test.go and install_test.go: nothing else installs a
@@ -54,7 +54,7 @@ func installSysbox(w io.Writer) {
 
 func sysboxCmd(args []string) error {
 	if len(args) != 1 {
-		return errors.New("usage: aether-server sysbox status | install")
+		return errors.New("usage: cloudfield-server sysbox status | install")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()

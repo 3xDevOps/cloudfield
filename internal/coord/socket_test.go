@@ -12,12 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 func (h *coordHarness) dial(t *testing.T, run domain.RunID) *protocol.Client {
@@ -112,6 +113,16 @@ func TestCoordinationSocketRoundTrip(t *testing.T) {
 	var rpcErr *protocol.Error
 	if !errors.As(err, &rpcErr) || rpcErr.Code != protocol.CodeMethodNotFound {
 		t.Fatalf("run.kill over the coordination socket = %v, want method not found", err)
+	}
+	// A member's Linear key stays out of reach of their sessions' agents.
+	for _, method := range []string{
+		protocol.MethodLinearStatus, protocol.MethodLinearConnect, protocol.MethodLinearDisconnect,
+		protocol.MethodLinearTeams, protocol.MethodLinearIssues, protocol.MethodLinearIssue,
+	} {
+		err = clientA.Call(method, nil, nil)
+		if !errors.As(err, &rpcErr) || rpcErr.Code != protocol.CodeMethodNotFound {
+			t.Fatalf("%s over the coordination socket = %v, want method not found", method, err)
+		}
 	}
 
 	select {
@@ -380,7 +391,7 @@ func (h *coordHarness) restart(t *testing.T, disabled bool, opts ...func(*Config
 	t.Helper()
 	svcCfg := Config{
 		Dir:      filepath.Join(h.dir, "coord"),
-		Store:    h.db,
+		Store:    storetest.Unscoped{DB: h.db},
 		Mail:     h.db,
 		Bus:      h.bus,
 		Peers:    h.peers,

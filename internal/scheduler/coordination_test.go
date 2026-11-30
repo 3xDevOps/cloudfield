@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/coordhooks"
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/harness"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/coordhooks"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // fakeCoordinator stands in for *coord.Service: it owns a directory per run
@@ -40,6 +40,7 @@ type fakeCoordinator struct {
 	idleWakes      []domain.RunID
 	provisional    []provisionalCall
 	opened         []domain.RunID
+	cleared        []domain.RunID
 	coAuthors      map[domain.RunID][]string
 	coAuthorWrites map[domain.RunID]int
 }
@@ -123,6 +124,12 @@ func (f *fakeCoordinator) EnhancedSessionOpened(run domain.RunID) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.opened = append(f.opened, run)
+}
+
+func (f *fakeCoordinator) ConversationCleared(run domain.RunID) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.cleared = append(f.cleared, run)
 }
 
 func (f *fakeCoordinator) RemindReport(ctx context.Context, run domain.RunID, prompt string) error {
@@ -223,6 +230,9 @@ func TestRunCarriesCoordinationAssets(t *testing.T) {
 	}
 	if cli.HostPath != bin.HostPath {
 		t.Fatalf("CLI mount source = %q, want staged bridge source %q", cli.HostPath, bin.HostPath)
+	}
+	if cloudfield, found := mountFor(container.spec, coordtransport.CloudfieldCLIPath); !found || cloudfield.HostPath != cli.HostPath || cloudfield.ReadOnly != cli.ReadOnly || cloudfield.Kind != cli.Kind {
+		t.Fatalf("cloudfield CLI mount = %+v, want %+v at %s", cloudfield, cli, coordtransport.CloudfieldCLIPath)
 	}
 	dir, ok := mountFor(container.spec, coordtransport.MountDir)
 	if !ok || !dir.ReadOnly {
@@ -529,7 +539,7 @@ func TestDisabledCoordinationKeepsTasklessDiscoveryWithoutLifecycleHooks(t *test
 			}
 			// Instructions are still launch-scoped; no fake user task or
 			// lifecycle callback may be substituted to get them delivered.
-			card := e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID)})
+			card := e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), CLI: coordhooks.NewCLI})
 			if strings.Contains(card, "--outcome") {
 				t.Fatalf("instructions without lifecycle reporting carry the report rule: %q", card)
 			}
@@ -577,7 +587,8 @@ func TestEveryLaunchCarriesTheRoleCard(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				g := coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive}
+				// The container it creates has the new command name.
+				g := coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, CLI: coordhooks.NewCLI}
 				if tc.mode == domain.LaunchHeadless {
 					g.Role, g.Background = coordhooks.RoleBackground, true
 				}
@@ -592,9 +603,7 @@ func TestEveryLaunchCarriesTheRoleCard(t *testing.T) {
 					t.Fatalf("%s = %q in a %s launch", coordtransport.BackgroundEnv, env[coordtransport.BackgroundEnv], tc.mode)
 				}
 				g.Wake = env[coordtransport.WakeEnv] == "1"
-				// The server wakes a terminal attached to its app-server, with or
-				// without a task.
-				native := profile.Capabilities.IdleWake && tc.mode == domain.LaunchTUI && (tc.task != "" || profile.Capabilities.Steer)
+				native := profile.Capabilities.IdleWake && tc.mode == domain.LaunchTUI
 				if g.Wake != native {
 					t.Fatalf("%s = %q, want it only on a native launch (%v)", coordtransport.WakeEnv, env[coordtransport.WakeEnv], native)
 				}
@@ -605,7 +614,7 @@ func TestEveryLaunchCarriesTheRoleCard(t *testing.T) {
 						}
 						return
 					}
-					if want := withInstructions(tc.task, e.sched.runInstructions(coordhooks.Guide{Role: g.Role, Background: g.Background})); !strings.Contains(command, want) {
+					if want := withInstructions(tc.task, e.sched.runInstructions(coordhooks.Guide{Role: g.Role, Background: g.Background, CLI: g.CLI})); !strings.Contains(command, want) {
 						t.Fatalf("command %q lacks the task with the role card", command)
 					}
 					return
@@ -614,7 +623,7 @@ func TestEveryLaunchCarriesTheRoleCard(t *testing.T) {
 					t.Fatalf("a launch carrying the card in its system prompt lacks %s", coordtransport.RoleCardEnv)
 				}
 				card := e.sched.runInstructions(g)
-				if !strings.Contains(card, string(run.ID)) || !strings.Contains(card, "waiting") || !strings.Contains(card, coordhooks.PeerRule) {
+				if !strings.Contains(card, string(run.ID)) || !strings.Contains(card, "waiting") || !strings.Contains(card, coordhooks.Named(coordhooks.PeerRule, g.CLI)) {
 					t.Fatalf("role card %q lacks the session, the waiting outcome or the peer rule", card)
 				}
 				if strings.Contains(card, "- waiting:") != g.Wake || strings.Contains(card, "- needs-input:") == g.Background {
@@ -696,13 +705,18 @@ func TestOpenCodeDiscoveryReferencesOnlyProvisionedAssets(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			spec := e.rt.byName(string(run.ID)).spec
+			body, wantPlugins := []byte(e.rt.byName(string(run.ID)).spec.Env["OPENCODE_CONFIG_CONTENT"]), 0
+			if enabled {
+				// The launch wrapper exports this file to OpenCode 1; it adds
+				// the reporter and the mailbox plugin.
+				body, wantPlugins = coord.file(run.ID, "opencode-native-v1.json"), 2
+			}
 			var config struct {
 				Plugins      []string `json:"plugin"`
 				Instructions []string `json:"instructions"`
 				Permission   string   `json:"permission"`
 			}
-			if err := json.Unmarshal([]byte(spec.Env["OPENCODE_CONFIG_CONTENT"]), &config); err != nil {
+			if err := json.Unmarshal(body, &config); err != nil {
 				t.Fatal(err)
 			}
 			if config.Permission != "allow" {
@@ -711,12 +725,8 @@ func TestOpenCodeDiscoveryReferencesOnlyProvisionedAssets(t *testing.T) {
 			if len(config.Instructions) != 1 {
 				t.Fatalf("instruction files = %v", config.Instructions)
 			}
-			wantPlugins := 0
-			if enabled {
-				wantPlugins = 1
-			}
 			if len(config.Plugins) != wantPlugins {
-				t.Fatalf("status plugins = %v with policy enabled=%v", config.Plugins, enabled)
+				t.Fatalf("plugins = %v with policy enabled=%v", config.Plugins, enabled)
 			}
 			for _, path := range append(config.Instructions, config.Plugins...) {
 				path = strings.TrimPrefix(path, "file://")

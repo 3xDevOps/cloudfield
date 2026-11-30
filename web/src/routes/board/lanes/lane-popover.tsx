@@ -1,13 +1,16 @@
-import { useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { toast } from 'sonner'
 import { useShallow } from 'zustand/react/shallow'
 import { MessageRow, Participants } from '@/components/messages/message-row'
 import { Button } from '@/components/ui/button'
 import { PopoverContent } from '@/components/ui/popover'
 import { api } from '@/lib/api'
-import { clockTime, elapsed } from '@/lib/format'
+import { clockTime, elapsed, errorSentence } from '@/lib/format'
 import { stateName, stateWords } from '@/lib/status'
+import { overlapFileCount } from '@/lib/types'
 import { CardActionButton, cardAction } from '@/routes/board/card-action'
 import type { LaneEdge } from '@/routes/board/lanes/edges'
+import type { Conversation } from '@/routes/board/lanes/mail'
 import type { FamilyLane, RunLane } from '@/routes/board/lanes/model'
 import { segmentLabel } from '@/routes/board/lanes/segments'
 import { useStore } from '@/store'
@@ -50,6 +53,11 @@ export function RunPopover({ lane, at, agentName, now, onReply, onAgents }: {
   const navigate = useStore((s) => s.navigate)
   const snapshot = useStore((s) => s.diffs[run.id]?.snapshots[0])
   const overlaps = useStore((s) => s.overlaps[run.id])
+  const overlapFiles = useStore((s) => s.overlapFiles[run.id])
+  // The server sends no distinct count to a reader who cannot reach one of the peers: the largest of the others' counts is then
+  // a lower bound, and marked as one. A server from before counts sends every path.
+  const sharedFiles = overlapFiles
+    ?? (overlaps?.some((peer) => peer.file_count !== undefined) ? `${Math.max(...overlaps.map(overlapFileCount))}+` : new Set(overlaps?.flatMap((peer) => peer.files)).size)
   const totals = diffTotals(snapshot?.files)
   const action = cardAction(card)
   const segment = at === undefined ? undefined : lane.segments.find((s) => at >= s.start && at <= s.end)
@@ -66,7 +74,7 @@ export function RunPopover({ lane, at, agentName, now, onReply, onAgents }: {
           card.next,
           run.branch && `${run.branch}${totals ? ` +${totals.additions} −${totals.deletions}` : ''}`,
           pending > 0 && `${pending} ${pending === 1 ? 'input' : 'inputs'} waiting`,
-          overlaps !== undefined && overlaps.length > 0 && `Overlaps ${overlaps.length} ${overlaps.length === 1 ? 'session' : 'sessions'} on ${new Set(overlaps.flatMap((o) => o.files)).size} files`,
+          overlaps !== undefined && overlaps.length > 0 && `Overlaps ${overlaps.length} ${overlaps.length === 1 ? 'session' : 'sessions'} on ${sharedFiles} files`,
           segment && (segment.state === 'unloaded'
             ? `History before ${clockTime(iso(segment.end), now)} not loaded`
             : `${segmentLabel[segment.state]} ${clockTime(iso(segment.start), now)}–${clockTime(iso(segment.end), now)}`),
@@ -149,6 +157,26 @@ export function LaneLinks({ edges, now, onPick }: { edges: LaneEdge[]; now: numb
   )
 }
 
+/** Every file two sessions share, read when their overlap is opened: the store holds only the first few. */
+function OverlapFiles({ edge }: { edge: LaneEdge }) {
+  const [files, setFiles] = useState(edge.files ?? [])
+  const unlisted = (edge.fileCount ?? 0) > (edge.files?.length ?? 0)
+  useEffect(() => {
+    if (!unlisted) return
+    let current = true
+    api.runOverlapFiles(edge.from.run, edge.to.run).then(
+      (all) => {
+        if (current && all.length > 0) setFiles(all)
+      },
+      (err: unknown) => toast.error(errorSentence(err)),
+    )
+    return () => {
+      current = false
+    }
+  }, [edge.from.run, edge.to.run, unlisted])
+  return <div className="max-h-64 overflow-y-auto"><Facts items={files} /></div>
+}
+
 export function EdgePopover({ edge, now }: { edge: LaneEdge; now: number }) {
   return (
     <>
@@ -157,20 +185,27 @@ export function EdgePopover({ edge, now }: { edge: LaneEdge; now: number }) {
         <Participants from={edge.from.run} to={edge.to.run} />
       </div>
       {edge.messages && <MessageThread messages={edge.messages} />}
-      {edge.kind === 'overlap' && <Facts items={edge.files ?? []} />}
+      {edge.kind === 'overlap' && <OverlapFiles edge={edge} />}
     </>
   )
 }
 
 /** Escape returns focus to the lane; a click elsewhere leaves it where the click put it. */
-export function LanePopoverContent({ label, children, returnFocus }: { label: string; children: ReactNode; returnFocus: () => void }) {
+export function LanePopoverContent({ label, children, returnFocus, keep }: {
+  label: string
+  children: ReactNode
+  returnFocus: () => void
+  /** Whether a press outside belongs to something that replaces this popover itself. */
+  keep: (target: Element) => boolean
+}) {
   const leftOutside = useRef(false)
   return (
     <PopoverContent
       aria-label={label}
       className="w-[min(340px,calc(100vw-16px))]"
-      onInteractOutside={() => {
-        leftOutside.current = true
+      onInteractOutside={(event) => {
+        if (event.target instanceof Element && keep(event.target)) event.preventDefault()
+        else leftOutside.current = true
       }}
       onCloseAutoFocus={(event) => {
         event.preventDefault()
@@ -179,5 +214,40 @@ export function LanePopoverContent({ label, children, returnFocus }: { label: st
     >
       {children}
     </PopoverContent>
+  )
+}
+
+export function LaneConversations({ conversations, lane, nameOf, now, onPick, onJump }: {
+  conversations: Conversation[]
+  lane: string
+  nameOf: (c: Pick<Conversation, 'lane' | 'run'>) => string
+  now: number
+  onPick: (edge: LaneEdge) => void
+  onJump: (lane: string) => void
+}) {
+  if (conversations.length === 0) return null
+  return (
+    <section aria-label="Messages" className="mt-3 border-t border-seam pt-2">
+      <Header>Messages with {conversations.length} {conversations.length === 1 ? 'session' : 'sessions'}</Header>
+      <ul className="mt-1 flex flex-col gap-2">
+        {conversations.map((c) => (
+          <li key={c.run} className="min-w-0">
+            {c.lane
+              ? <Button variant="link" size="sm" className="max-w-full truncate" onClick={() => onJump(c.lane)}>{nameOf(c)}</Button>
+              : <p className="truncate text-ui-sm">{nameOf(c)} <span className="text-muted">(outside this view)</span></p>}
+            <p className="text-ui-xs text-muted tabular-nums">{[c.sent > 0 && `→ sent ${c.sent}`, c.received > 0 && `← received ${c.received}`].filter(Boolean).join(' · ')}</p>
+            <ul className="flex flex-col">
+              {c.edges.map((edge) => (
+                <li key={edge.key}>
+                  <Button variant="link" size="sm" className="text-muted" onClick={() => onPick(edge)}>
+                    {edge.from.lane === lane ? '→' : '←'} {edgeHead(edge, now)}{!edge.messages?.acked && ' · not acknowledged'}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }

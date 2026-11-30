@@ -5,8 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func attention(ctx context.Context, read Call, workspaceID string) ([]protocol.AttentionItem, error) {
@@ -22,16 +27,59 @@ func attention(ctx context.Context, read Call, workspaceID string) ([]protocol.A
 // fixed label for the kind; what the agent or teammate wrote, the server's
 // reason included, is under untrusted.
 type attentionRow struct {
-	Kind        string         `json:"kind"`
-	Reason      string         `json:"reason"`
-	RunID       string         `json:"run_id"`
-	WorkspaceID string         `json:"workspace_id"`
-	Harness     string         `json:"harness"`
-	Since       string         `json:"since,omitempty"`
-	AnswerWith  string         `json:"answer_with"`
-	AnswerID    string         `json:"answer_id,omitempty"`
-	URL         string         `json:"url,omitempty"`
-	Untrusted   *attentionText `json:"untrusted"`
+	Kind        string `json:"kind"`
+	Reason      string `json:"reason"`
+	RunID       string `json:"run_id"`
+	WorkspaceID string `json:"workspace_id"`
+	Harness     string `json:"harness"`
+	Since       string `json:"since,omitempty"`
+	Stalled     string `json:"stalled,omitempty"`
+	AnswerWith  string `json:"answer_with"`
+	AnswerID    string `json:"answer_id,omitempty"`
+	URL         string `json:"url,omitempty"`
+	// Cut says where the whole report is, when untrusted.reason is a report
+	// the server cut.
+	Cut       string         `json:"cut,omitempty"`
+	Untrusted *attentionText `json:"untrusted"`
+}
+
+// reportStart is how much of a report's summary a reason must show to be
+// taken for that report. The server cuts the reason a blocked report puts
+// on its session at 256 characters, label included, and this tool cuts any
+// reason at 600; neither is marked in the reason itself.
+const reportStart = 120
+
+// reportCut reports whether reason shows the start of a report's summary
+// and not all of it. A reason the server wrote itself, or rewrote, shows
+// neither and is not marked.
+func reportCut(reason, summary string) bool {
+	// The server turns a report's control characters into spaces.
+	flat := func(s string) string {
+		return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
+	}
+	shown, whole := flat(reason), flat(summary)
+	start := []rune(whole)
+	if len(start) <= reportStart {
+		return false
+	}
+	return strings.Contains(shown, string(start[:reportStart])) && !strings.Contains(shown, whole)
+}
+
+// cutOf is the cut mark of an item whose reason is its session's own, not a
+// request's or a teammate's message: where the whole report is when the
+// reason is the cut start of the session's newest report. The reports are
+// read only for a reason long enough to be one. The mark is a hint beside
+// an unchanged reason: when the reports cannot be read there is none, since
+// not knowing is not a cut.
+func cutOf(ctx context.Context, read Call, it protocol.AttentionItem, row attentionRow) string {
+	if it.Request != nil || it.Message != nil || utf8.RuneCountInString(row.Untrusted.Reason) < reportStart {
+		return ""
+	}
+	reps, err := reports(ctx, read, it.WorkspaceID, it.RunID)
+	if err != nil || len(reps) == 0 || !reportCut(row.Untrusted.Reason, reps[0].Summary) {
+		return ""
+	}
+	return wholeIn
 }
 
 type attentionText struct {
@@ -51,8 +99,17 @@ var attentionLabels = map[string]string{
 	protocol.AttentionKindDisconnected:  "Agent disconnected",
 	protocol.AttentionKindBlocked:       "The agent reports it is blocked",
 	protocol.AttentionKindNeedsInput:    "The agent needs your input",
-	protocol.AttentionKindReady:         "The agent reports the task finished",
+	protocol.AttentionKindReady:         "Finished: review the result. Not blocking; nothing waits on the user",
 	protocol.AttentionKindFailed:        "The agent reported failure",
+}
+
+// stalledLabels replace the kind's label on a stalled session's row, by the
+// rule that holds: the agent asked nothing. A rule with no label here is
+// named by its value, never by another rule's words.
+var stalledLabels = map[string]string{
+	string(domain.StallOwedWake):          "Stalled: unread mail started no turn",
+	string(domain.StallReadyNotQueued):    "Stalled: a pull request it waits on can merge and nobody queued or merged it",
+	string(domain.StallMessageBehindTurn): "Stalled: a message waits behind a turn that shows no progress",
 }
 
 func attentionLabel(kind string) string {
@@ -62,7 +119,10 @@ func attentionLabel(kind string) string {
 func attentionRowOf(it protocol.AttentionItem, l links) attentionRow {
 	text := &attentionText{Title: clip(it.Title, maxReport), Reason: clip(it.Reason, maxText)}
 	row := attentionRow{Kind: it.Kind, Reason: attentionLabel(it.Kind), RunID: it.RunID, WorkspaceID: it.WorkspaceID,
-		Harness: it.Harness, Since: it.Since, URL: l.run(it.RunID), Untrusted: text}
+		Harness: it.Harness, Since: it.Since, Stalled: it.Stalled, URL: l.run(it.RunID), Untrusted: text}
+	if it.Stalled != "" {
+		row.Reason = cmp.Or(stalledLabels[it.Stalled], "Stalled: "+it.Stalled)
+	}
 	switch {
 	case it.Request != nil:
 		row.AnswerID = it.Request.ID
@@ -71,23 +131,26 @@ func attentionRowOf(it protocol.AttentionItem, l links) attentionRow {
 	case it.Message != nil:
 		row.AnswerID = it.Message.ID
 		text.Text = clip(it.Message.Body, maxText)
+		if it.Message.Via == domain.ViaAgentMail {
+			row.Reason = domain.AgentMailReason
+		}
 	}
 	row.AnswerWith = answerWith(it)
 	return row
 }
 
 func answerWith(it protocol.AttentionItem) string {
-	const dashboard = "the session in the Aether dashboard"
+	const dashboard = "the session in the Cloudfield dashboard"
 	switch it.Kind {
 	case protocol.AttentionKindPermission:
 		if it.Request != nil && len(it.Request.Options) > 0 {
 			return "aether_decide_approval"
 		}
-		return "the session's terminal in the Aether dashboard"
+		return "the session's terminal in the Cloudfield dashboard"
 	case protocol.AttentionKindQuestion:
 		switch {
 		case it.Request == nil || len(it.Request.Options) == 0:
-			return "the session's terminal in the Aether dashboard"
+			return "the session's terminal in the Cloudfield dashboard"
 		case it.Request.URL != "":
 			return "open untrusted.link_url, then aether_answer with an option"
 		}
@@ -98,6 +161,10 @@ func answerWith(it protocol.AttentionItem) string {
 		}
 		return dashboard
 	case protocol.AttentionKindNeedsInput, protocol.AttentionKindBlocked:
+		if it.Stalled == string(domain.StallMessageBehindTurn) {
+			// A message would wait behind the same turn.
+			return dashboard + " (interrupt its turn)"
+		}
 		return "aether_message_session"
 	case protocol.AttentionKindReady:
 		return "aether_pr_status, then aether_mark_reviewed or aether_stop_session with outcome"
@@ -105,6 +172,16 @@ func answerWith(it protocol.AttentionItem) string {
 		return "aether_get_session, then aether_message_session or aether_stop_session with outcome"
 	}
 	return dashboard
+}
+
+func rank(it protocol.AttentionItem) int {
+	switch it.Kind {
+	case protocol.AttentionKindPermission, protocol.AttentionKindQuestion, protocol.AttentionKindQueuedMessage, protocol.AttentionKindRoomQuestion:
+		return 0
+	case protocol.AttentionKindReady:
+		return 2
+	}
+	return 1
 }
 
 func needsAttention(ctx context.Context, c calls, in workspaceFilterInput) (string, any, error) {
@@ -116,17 +193,38 @@ func needsAttention(ctx context.Context, c calls, in workspaceFilterInput) (stri
 	if err != nil {
 		return "", nil, err
 	}
+	// A request blocks its agent and a sudo request expires in minutes, so
+	// past the cap it must not fall behind other items; a finished session
+	// blocks nothing, so it comes last.
+	slices.SortStableFunc(items, func(a, b protocol.AttentionItem) int {
+		return cmp.Compare(rank(a), rank(b))
+	})
 	rows := make([]attentionRow, 0, min(len(items), maxAttention))
 	for _, it := range items[:min(len(items), maxAttention)] {
-		rows = append(rows, attentionRowOf(it, l))
+		row := attentionRowOf(it, l)
+		row.Cut = cutOf(ctx, c.read, it, row)
+		rows = append(rows, row)
 	}
 	out := map[string]any{"items": rows}
+	finished := 0
+	for _, it := range items {
+		if it.Kind == protocol.AttentionKindReady {
+			finished++
+		}
+	}
+	text := fmt.Sprintf("%d items need you, pending requests first, then oldest first.", len(items)-finished)
+	if finished == len(items) {
+		text = "Nothing needs you."
+	}
+	if finished > 0 {
+		text += fmt.Sprintf(" %d finished sessions await review last; they are not blocking.", finished)
+	}
 	switch {
 	case len(items) == 0:
 		return "Nothing needs you.", out, nil
 	case len(items) > len(rows):
 		out["total"], out["truncated"] = len(items), true
-		return fmt.Sprintf("%d of %d items that need you, oldest first.", len(rows), len(items)), out, nil
+		return fmt.Sprintf("Showing %d of %d items. ", len(rows), len(items)) + text, out, nil
 	}
-	return fmt.Sprintf("%d items need you, oldest first.", len(rows)), out, nil
+	return text, out, nil
 }

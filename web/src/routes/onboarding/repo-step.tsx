@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/permissions'
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { message } from '@/lib/format'
 import { shellQuote } from '@/lib/shell'
@@ -13,7 +14,8 @@ import { desktopBridge } from '@/components/shell/window-bar'
 import type { Api } from '@/lib/api'
 import type { LinkStatus, Workspace } from '@/lib/types'
 import { useStore } from '@/store'
-import { useSelfRole, type Capability } from '@/store/hooks'
+import type { Capability } from '@/lib/capability'
+import { useSelfRole } from '@/store/hooks'
 import type { OnboardingRepo } from '@/store/ui'
 import { actionRow, pane } from '@/routes/onboarding/layout'
 
@@ -153,7 +155,7 @@ export function RepoStep({
   // to seed - not always `main`.
   const branch = workspace?.base_branch ?? 'main'
   const pushCmd = `git push -u aether ${shellQuote(branch)}`
-  const canWrite = role === 'admin' || role === 'collaborator'
+  const canWrite = isAdminRole(role) || role === 'collaborator'
   const canPush = caps.hasLocal('repo.push') && canWrite && !mirrored && !sourcePending
   const pushAllowed = useRef(canPush)
   pushAllowed.current = canPush
@@ -319,7 +321,7 @@ export function RepoStep({
 
   return (
     <section aria-label="Local repository" className="flex min-w-0 flex-col gap-3 self-stretch">
-      {mirrored && <p className="text-ui text-muted">This workspace has a server-owned source. Link the clone to pull session branches; {role === 'admin' ? 'use the Repository page to verify or adopt the base instead of pushing it.' : 'ask an administrator to verify or adopt the base on the Repository page instead of pushing it.'}</p>}
+      {mirrored && <p className="text-ui text-muted">This workspace has a server-owned source. Link the clone to pull session branches; {role === 'admin' ? 'use the workspace settings page to verify or adopt the base instead of pushing it.' : 'ask an administrator to verify or adopt the base on the workspace settings page instead of pushing it.'}</p>}
       {sourcePending && <p className="text-ui text-muted">Source ownership is unconfirmed. You can link the clone, but base pushes are unavailable until local-only ownership is confirmed.</p>}
       {remembered && !connected && <p className="text-ui text-muted">The saved connection is not confirmed as this gateway's current clone. Link the intended repository again. Each server profile keeps one current clone, not one per workspace.</p>}
       {!connected && (
@@ -466,7 +468,7 @@ export function RepoStep({
             <div className="flex flex-col gap-2 rounded-panel bg-state-needs-you-soft px-3 py-2" aria-live="polite">
               <p className="text-ui">
                 Your clone and the workspace have both moved on:{' '}
-                {commits(pushed.ahead)} here, {pushed.behind} there. Aether
+                {commits(pushed.ahead)} here, {pushed.behind} there. Cloudfield
                 never force-pushes.
               </p>
               <p className="text-ui-sm text-muted">

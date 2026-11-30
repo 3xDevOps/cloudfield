@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/coder/websocket"
 )
 
@@ -80,6 +80,10 @@ func (r *Relay) refusal(err error) (int, string) {
 	case errors.As(err, &ref):
 		r.countRefusal(string(ref))
 		return ref.Status(), string(ref)
+	}
+	if errors.Is(err, errUnchecked) {
+		r.countRefusal("internal error")
+		return http.StatusServiceUnavailable, errUnchecked.Error()
 	}
 	r.countRefusal("internal error")
 	slog.Error("relay: connection failed", "error", err)
@@ -208,6 +212,9 @@ func (sc *spliceConn) Close() error {
 	if errors.As(context.Cause(sc.c.ctx), &ref) {
 		return sc.ws.Close(websocket.StatusPolicyViolation, closeReason(ref))
 	}
+	if errors.Is(context.Cause(sc.c.ctx), errUnchecked) {
+		return sc.ws.Close(websocket.StatusInternalError, closeReason(errUnchecked))
+	}
 	return sc.ws.Close(websocket.StatusNormalClosure, "")
 }
 
@@ -229,24 +236,6 @@ func (r *Relay) register(kind, serverID string, account edgeproto.Account, devic
 	c.ticketHash = edgeproto.HashToken(ticket)
 	now := time.Now()
 	msg := edgeproto.Open{ConnID: c.id, Ticket: ticket, Kind: kind}
-	if kind != edgeproto.KindHTTP {
-		grant, err := edgeproto.SignGrant(r.key, edgeproto.Grant{
-			Issuer:      r.origin,
-			ServerID:    serverID,
-			ConnID:      c.id,
-			Kind:        kind,
-			Account:     account,
-			DeviceID:    device.ID,
-			DeviceKey:   device.Key,
-			DeviceLabel: device.Label,
-			IssuedAt:    now,
-			ExpiresAt:   now.Add(edgeproto.GrantTTL),
-		})
-		if err != nil {
-			return nil, edgeproto.Open{}, err
-		}
-		msg.Grant = grant
-	}
 	if addr.IsValid() {
 		msg.ClientAddr = addr.String()
 	}
@@ -267,6 +256,25 @@ func (r *Relay) register(kind, serverID string, account edgeproto.Account, devic
 		}
 	}
 	r.mu.Unlock()
+	if err == nil && kind != edgeproto.KindHTTP {
+		// The issuer is the origin the server enrolled at, which it checks
+		// every grant against, not the one the client came in on.
+		msg.Grant, err = edgeproto.SignGrant(r.key, edgeproto.Grant{
+			Issuer:      reg.origin,
+			ServerID:    serverID,
+			ConnID:      c.id,
+			Kind:        kind,
+			Account:     account,
+			DeviceID:    device.ID,
+			DeviceKey:   device.Key,
+			DeviceLabel: device.Label,
+			IssuedAt:    now,
+			ExpiresAt:   now.Add(edgeproto.GrantTTL),
+		})
+		if err != nil {
+			r.drop(c)
+		}
+	}
 	if err != nil {
 		c.cancel(err)
 		return nil, edgeproto.Open{}, err
@@ -278,11 +286,24 @@ func (r *Relay) register(kind, serverID string, account edgeproto.Account, devic
 // Revoking a device deletes its token and then closes the device's
 // connections in r.conns. c is in r.conns already, so a revocation that
 // raced serveConnect's token check is caught by that close or by this
-// check.
+// check; a directory or an owner that changed since serveConnect admitted
+// an ssh connection is caught by revoke or by the second check here.
 func (r *Relay) attachDevice(ctx context.Context, c *relayConn, msg edgeproto.Open, token string) (net.Conn, error) {
 	actx, cancel := context.WithTimeout(ctx, directoryTimeout)
 	_, _, err := r.dir.Authenticate(actx, token)
 	cancel()
+	if err == nil && c.kind == edgeproto.KindSSH {
+		actx, cancel = context.WithTimeout(ctx, directoryTimeout)
+		refusal, checkErr := r.admitted(actx, c)
+		cancel()
+		if err = refusal; checkErr != nil {
+			err = errUnchecked
+			// A client that went away is no fault of the store's.
+			if ctx.Err() == nil {
+				slog.Warn("relay: access of an opening connection not checked; refusing it", "server", c.serverID, "conn", c.id, "error", checkErr)
+			}
+		}
+	}
 	if err != nil {
 		c.cancel(err)
 		r.drop(c)

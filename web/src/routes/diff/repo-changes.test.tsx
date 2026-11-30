@@ -8,6 +8,7 @@ import { useStore } from '@/store'
 import { initialDiff } from '@/store/diff'
 import { toRecord } from '@/store/runs'
 import { alice, run, serverInfo, workspace } from '@/test/fixtures'
+import { RouteParams } from '@/test/route-params'
 
 vi.mock('@/lib/api', async () => {
   const { fakeApi } = await import('@/test/fixtures')
@@ -52,7 +53,7 @@ beforeEach(() => {
   }))
 })
 
-const renderDiff = () => render(<ChangesView runID={multi.id} agent={agent} agentName="Claude Code" />)
+const renderDiff = () => render(<ChangesView runID={multi.id} agent={agent} agentName="Claude Code" />, { wrapper: RouteParams })
 
 it('shows no repo selector for a single-repo run', () => {
   seed()
@@ -116,6 +117,21 @@ it('groups every repo\'s changes under All repos and opens a file in its repo', 
   expect(within(screen.getByRole('region', { name: 'main-repo' })).getByText('1 file')).toBeTruthy()
   fireEvent.click(docsSection.getByRole('button', { name: /guide\.md/ }))
   expect(useStore.getState().route.params).toEqual({ runId: multi.id, view: 'changes', file: 'guide.md', repo: docs.id })
+})
+
+it('scrolls a file opened in a cached repo below the toolbar measured after mount', async () => {
+  seed({ repo: 'all' })
+  renderDiff()
+  const docsSection = within(await screen.findByRole('region', { name: 'docs-site' }))
+  await docsSection.findByText('2 files')
+  const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    return { top: 0, height: this.classList.contains('sticky') ? 40 : 0 } as DOMRect
+  })
+  const scrollTo = vi.fn()
+  Element.prototype.scrollTo = scrollTo
+  fireEvent.click(docsSection.getByRole('button', { name: /index\.md/ }))
+  await waitFor(() => expect(scrollTo).toHaveBeenCalledWith({ top: -40 }))
+  rect.mockRestore()
 })
 
 it('keeps the selected repo in the address', () => {

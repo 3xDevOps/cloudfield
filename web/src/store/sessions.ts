@@ -27,9 +27,9 @@ import { stepsBlock, type WorkItem } from '@/store/session-steps'
 import type { SliceCreator } from '@/store/slice'
 import { indexItems, localItem, noAgents, replaceAgentItem, trimAgents, type AgentIndex } from '@/store/subagents'
 
-export type { Delivery, SessionRow }
+export type { SessionRow }
 
-export const sessionEventTypes = ['run.agent', 'workspace.timeline', 'run.status']
+const sessionEventTypes = ['run.agent', 'workspace.timeline', 'run.status', 'run.review']
 
 const residentEvents = 2000
 const pageSize = 1000
@@ -55,6 +55,7 @@ export interface AcpSession {
   stateSeq: number
   pending: SessionRequest[]
   live: boolean
+  starting: boolean
   stream: StreamState
   streamError?: string
   control?: ControlMetadata
@@ -74,6 +75,8 @@ export interface SessionsSlice {
   appendSessionEvent: (event: Event) => void
 
   acpSessions: Record<string, AcpSession>
+  /** Runs whose open session's agent has not started yet. */
+  startingRuns: Record<string, true>
   /** A person's open or shut choice per row, block or step; a row without one follows its default. */
   expandedRows: Record<string, Record<string, boolean>>
   /** Runs whose Session timeline leaves out messages between agents. */
@@ -94,7 +97,7 @@ export interface SessionsSlice {
   toggleAgentMessages: (runID: string) => void
 }
 
-export const residentSessions = 3
+const residentSessions = 3
 export const keptItems = 200
 
 let touches = 0
@@ -121,6 +124,7 @@ const emptySession: AcpSession = {
   stateSeq: 0,
   pending: [],
   live: false,
+  starting: false,
   stream: 'connecting',
   olderLoading: false,
   touched: 0,
@@ -179,6 +183,15 @@ function advance(session: AcpSession, items: SessionItem[]): Pick<AcpSession, 's
   return { state, pending }
 }
 
+/** Keeps `startingRuns` to the runs whose live stream last said the agent has not started. */
+function patchStarting(s: SessionsSlice, runID: string, patch: Partial<AcpSession>): Pick<SessionsSlice, 'acpSessions' | 'startingRuns'> {
+  const next = patchSession(s, runID, patch)
+  const { starting, stream } = next.acpSessions[runID]!
+  const { [runID]: was, ...rest } = s.startingRuns
+  const now = starting && stream === 'live'
+  return { ...next, startingRuns: now === Boolean(was) ? s.startingRuns : now ? { ...rest, [runID]: true } : rest }
+}
+
 function patchSession(s: SessionsSlice, runID: string, patch: Partial<AcpSession>): Pick<SessionsSlice, 'acpSessions'> {
   return { acpSessions: { ...s.acpSessions, [runID]: { ...(s.acpSessions[runID] ?? emptySession), ...patch } } }
 }
@@ -221,6 +234,7 @@ export const createSessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
   },
 
   acpSessions: {},
+  startingRuns: {},
   expandedRows: {},
   hiddenAgentMessages: {},
   acpAck: (runID, ack) =>
@@ -230,7 +244,7 @@ export const createSessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
       const base = restart
         ? { turns: [], agents: noAgents, seq: 0, oldestSeq: 0, more: (ack.oldest_seq ?? 0) > 1, historyGeneration: held.historyGeneration + 1, olderLoading: false, olderError: undefined }
         : {}
-      return patchSession(s, runID, { ...base, truncatedBefore: ack.truncated_before ?? (ack.epoch === held.epoch && held.truncatedBefore), epoch: ack.epoch, live: ack.live, state: ack.state ?? null, stateSeq: ack.seq, pending: ack.state?.pending ?? [] })
+      return patchStarting(s, runID, { ...base, truncatedBefore: ack.truncated_before ?? (ack.epoch === held.epoch && held.truncatedBefore), epoch: ack.epoch, live: ack.live, starting: !ack.live && (ack.starting ?? false), state: ack.state ?? null, stateSeq: ack.seq, pending: ack.state?.pending ?? [] })
     }),
   acpFrames: (runID, frames) =>
     set((s) => {
@@ -293,7 +307,7 @@ export const createSessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
       const session = s.acpSessions[runID]
       return session ? patchSession(s, runID, { turns: replaceItem(session.turns, localItem(session.agents, item)), agents: replaceAgentItem(session.agents, item) }) : {}
     }),
-  acpStream: (runID, stream, error) => set((s) => patchSession(s, runID, { stream, streamError: error })),
+  acpStream: (runID, stream, error) => set((s) => patchStarting(s, runID, { stream, streamError: error })),
   acpControl: (runID, control, error) => set((s) => patchSession(s, runID, { control, controlError: error })),
   acpTakeover: (runID, takeover, error) => set((s) => patchSession(s, runID, { takeover, takeoverError: error })),
   touchAcpSession: (runID, open) =>
@@ -394,7 +408,7 @@ export function roomFiles(m: Pick<RoomMessage, 'attachments'>): string[] | undef
   return files?.length ? files : undefined
 }
 
-export interface SessionSources {
+interface SessionSources {
   run: RunRecord
   events: Event[]
   room: RoomMessage[]
@@ -423,6 +437,12 @@ export interface TimelinePayload {
   message?: string
   outcome?: string
   summary?: string
+}
+
+/** Only Not yet leaves a row: complete closes the session, which says so, and later changes nothing. */
+function reviewRow(event: Event, name: (id: string) => string): SessionRow | null {
+  if ((event.payload as { review?: string } | undefined)?.review !== '') return null
+  return { kind: 'event', id: event.id, at: event.time, text: `${event.actor_id ? name(event.actor_id) : 'The owner'} said the task is not finished yet` }
 }
 
 function timelineRow(event: Event, name: (id: string) => string): SessionRow | null {
@@ -514,7 +534,7 @@ export function rowsForRun({ run, events, room, memberName, paused }: SessionSou
       }
       return
     }
-    const row = event.type === 'run.status' ? statusRow(event) : timelineRow(event, memberName)
+    const row = event.type === 'run.status' ? statusRow(event) : event.type === 'run.review' ? reviewRow(event, memberName) : timelineRow(event, memberName)
     if (!row || steers.some((steer) => sameSteer(row, steer))) return
     if (row.kind === 'finished') finished = true
     items.push({ at: event.time, order, row })
@@ -528,8 +548,6 @@ export function rowsForRun({ run, events, room, memberName, paused }: SessionSou
       items.push({ at: m.created_at, order, row: {
         ...base, kind: 'user', authorID: m.actor_id, via: m.via, body: m.body, images: roomImages(m), files: roomFiles(m), ...deliveryOf(m),
       } })
-    } else if (m.kind === 'comment') {
-      items.push({ at: m.created_at, order, row: { ...base, kind: 'note', authorID: m.actor_id, authorName: m.actor_display_name, via: m.via, body: m.body, pending: isProvisional(m) } })
     } else if (m.kind === 'question' && m.actor_id === run.member_id) {
       items.push({ at: m.created_at, order, row: { ...base, kind: 'note', authorID: m.actor_id, authorName: m.actor_display_name, via: m.via, body: m.body, question: true, pending: isProvisional(m) } })
     } else if (m.kind === 'question') {

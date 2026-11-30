@@ -23,7 +23,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 )
 
 // fakeProvider is GitHub's OAuth and user API. It checks the PKCE
@@ -103,6 +103,7 @@ func (p *fakeProvider) app() *OAuthApp {
 type fakeLink struct {
 	mu       sync.Mutex
 	servers  map[string]string
+	enrolled map[string]string
 	revoked  []string
 	unenroll []string
 	deleted  []deletion
@@ -151,6 +152,20 @@ func (l *fakeLink) Version(serverID string) int {
 	return 0
 }
 
+// Origin is the origin enrolled names for a connected server, testRelay
+// when it names none.
+func (l *fakeLink) Origin(serverID string) string {
+	if !l.Online(serverID) {
+		return ""
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if o := l.enrolled[serverID]; o != "" {
+		return o
+	}
+	return testRelay
+}
+
 func (l *fakeLink) ReadMCPBody(_ http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	body, err := io.ReadAll(r.Body)
 	return body, err == nil
@@ -192,7 +207,6 @@ const (
 
 type harness struct {
 	svc      *Service
-	ts       *httptest.Server
 	provider *fakeProvider
 	link     *fakeLink
 	clock    *fakeClock
@@ -202,7 +216,9 @@ type harness struct {
 	client *http.Client
 }
 
-func newHarness(t *testing.T) *harness {
+// newHarness starts an edge on testSignin and testRelay; each configure
+// then edits its Config.
+func newHarness(t *testing.T, configure ...func(*Config, *fakeProvider)) *harness {
 	t.Helper()
 	provider := newFakeProvider(t)
 	ts := httptest.NewUnstartedServer(nil)
@@ -210,13 +226,17 @@ func newHarness(t *testing.T) *harness {
 	t.Cleanup(ts.Close)
 	clock := &fakeClock{t: time.Date(2026, 9, 27, 12, 0, 0, 0, time.UTC)}
 	dataDir := t.TempDir()
-	svc, err := New(Config{
+	cfg := Config{
 		DataDir:      dataDir,
 		SigninOrigin: testSignin,
 		RelayOrigin:  testRelay,
 		GitHub:       provider.app(),
 		Clock:        clock.Now,
-	})
+	}
+	for _, f := range configure {
+		f(&cfg, provider)
+	}
+	svc, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +249,7 @@ func newHarness(t *testing.T) *harness {
 	transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, ts.Listener.Addr().String())
 	}
-	return &harness{svc: svc, ts: ts, provider: provider, link: link, clock: clock, dataDir: dataDir,
+	return &harness{svc: svc, provider: provider, link: link, clock: clock, dataDir: dataDir,
 		client: &http.Client{Transport: transport}}
 }
 
@@ -241,7 +261,7 @@ func (h *harness) claim(t *testing.T, id, name string, owner edgeproto.Account) 
 	if _, err := h.svc.store.SignIn(ctx, owner, h.clock.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.svc.RecordClaim(ctx, id, name, edgeproto.PolicyAccount, owner); err != nil {
+	if err := h.svc.RecordClaim(ctx, id, name, edgeproto.PolicyAccount, owner, testRelay, "v1.0.0"); err != nil {
 		t.Fatal(err)
 	}
 }

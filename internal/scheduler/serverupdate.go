@@ -4,7 +4,7 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // UpdateTicker is the poll loop's view of the server self-update service
@@ -64,6 +64,7 @@ func (s *Scheduler) Busy(ctx context.Context) domain.ServerBusy {
 	out.Shells = s.shells
 	for _, r := range active {
 		switch {
+		case r.Spare:
 		case s.runs[r.ID] != nil && s.runs[r.ID].paused:
 			out.Paused++
 		default:

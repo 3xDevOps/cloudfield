@@ -11,27 +11,31 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/singleflight"
 
-	"github.com/3xDevOps/Aether/internal/acphost"
-	"github.com/3xDevOps/Aether/internal/agentstatus"
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/disk"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/harness"
-	"github.com/3xDevOps/Aether/internal/memberhome"
-	"github.com/3xDevOps/Aether/internal/mirror"
-	"github.com/3xDevOps/Aether/internal/profile"
-	"github.com/3xDevOps/Aether/internal/runtime"
-	"github.com/3xDevOps/Aether/internal/secretstore"
-	"github.com/3xDevOps/Aether/internal/signing"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/ctxlock"
+	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/mirror"
+	"github.com/3xDevOps/cloudfield/internal/ompbroker"
+	"github.com/3xDevOps/cloudfield/internal/profile"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/secretstore"
+	"github.com/3xDevOps/cloudfield/internal/signing"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 var ErrInvalidTransition = errors.New("scheduler: invalid session state transition")
@@ -87,6 +91,10 @@ type Config struct {
 	// callers may omit it to use StateDir.
 	DataDir string
 	Homes   *memberhome.Manager
+	// Logins keeps members' added logins; nil keeps none.
+	Logins *memberhome.Logins
+	// OMPBrokers run omp's auth broker for session VMs; nil in Docker.
+	OMPBrokers *ompbroker.Manager
 	// Signing holds members' commit signing keys and serves each member's
 	// agent into their containers; nil leaves commits unsigned.
 	Signing *signing.Service
@@ -116,9 +124,19 @@ type Config struct {
 	PollInterval         time.Duration
 	StopGrace            time.Duration // default 10s
 	CheckoutTTL          time.Duration // default 72h; negative disables GC
-	RunContainerTTL      time.Duration // default 1h; negative destroys on close/completion
-	// ExitProbeTimeout bounds recovery's startup probe of whether a container
-	// exited before attach.
+	RunContainerTTL      time.Duration // default 720h, 168h for a container kept frozen; negative destroys on close/completion
+	// RunSleepAfter is how long an Enhanced session of an agent with
+	// harness.Capabilities.Sleep stays idle before its
+	// container is stopped; zero keeps every session awake. VMSleepAfter is
+	// the same for any Standard or Enhanced session VM, which a sleep saves
+	// with every process.
+	RunSleepAfter time.Duration
+	VMSleepAfter  time.Duration
+	// DefaultBrowserImage is this build's browser image; its repository is
+	// swept of unused tags.
+	DefaultBrowserImage string
+	// ExitProbeTimeout bounds the Wait probes that tell a running terminal or
+	// usage-moved container from an exited one.
 	ExitProbeTimeout time.Duration
 	// Now defaults to time.Now; tests set it to control the second-granularity
 	// saved-environment image tag.
@@ -148,13 +166,20 @@ type Config struct {
 	// HarnessUpdateDisabled stops pre-launch updates of shipped harnesses
 	// installed in the member home.
 	HarnessUpdateDisabled bool
-	// Test-only overrides of the matching default* constants.
+	// Test-only overrides: turnTail of defaultTurnTail,
+	// harnessUpdateContext of context.WithTimeout for a harness update, and
+	// hostMemory of the memory guard's /proc/meminfo read.
+	sleepAnyAgent        bool
 	turnTail             time.Duration
-	harnessUpdateTimeout time.Duration
+	harnessUpdateContext func(context.Context, time.Duration) (context.Context, context.CancelFunc)
 	filesystemCapacity   func(string) (disk.Usage, error)
+	hostMemory           func() (total, available uint64, err error)
 }
 
-const DefaultRunContainerTTL = 7 * 24 * time.Hour
+const (
+	DefaultRunContainerTTL = 30 * 24 * time.Hour
+	defaultFrozenTTL       = 7 * 24 * time.Hour
+)
 
 // DefaultServerBinary is the running server binary, /proc/self/exe rather
 // than os.Args[0].
@@ -185,16 +210,28 @@ func defaultHarnesses() map[string]HarnessSpec {
 
 // Scheduler is the run lifecycle engine behind the sshd.RunController seam.
 type Scheduler struct {
-	cfg       Config
+	cfg Config
+	// frozenTTL is RunContainerTTL for a closed session's container that
+	// stays frozen with its memory.
+	frozenTTL time.Duration
 	harnesses map[string]HarnessSpec
+	// ompFront serves session VMs' omp logins; nil without session VMs.
+	ompFront *ompbroker.Front
 
-	// oom is touched only by the sweep loop in Start.
 	oom oomWatcher
 
 	// recoveryReady closes after startup reconciliation; room delivery waits
 	// for it so overdue steers cannot claim before recovered PTYs are injectable.
 	recoveryReady     chan struct{}
 	recoveryReadyOnce sync.Once
+	// retainedListed is set once a pass over the terminal sidecars has read
+	// every one, so every retained container is in runs. Until then
+	// retainedUnread holds the latest pass's first sidecar it could not
+	// settle, with why.
+	retainedListed atomic.Bool
+	retainedUnread atomic.Value
+	// recovering is set while Start recovers runs.
+	recovering atomic.Bool
 	// superCtx bounds every supervision goroutine; cancelling it never stops a
 	// container.
 	superCtx    context.Context
@@ -202,12 +239,70 @@ type Scheduler struct {
 	wg          sync.WaitGroup
 
 	// capacityGate protects admission probes/accounting, never lifecycle state.
-	capacityGate         chan struct{}
-	reclaimMu            sync.Mutex
+	capacityGate chan struct{}
+	// capacityCounts carries capacity events to countCapacityEvents.
+	capacityCounts chan capacityCount
+	reclaimMu      sync.Mutex
+	// reclaimSpent is the last pass that ran the whole ladder and left the
+	// filesystem short. Guarded by reclaimMu.
+	reclaimSpent reclaimPass
+	// reclaimSweptAt is when reclaim last swept caches, images and scratch
+	// above the low watermark. Guarded by reclaimMu.
+	reclaimSweptAt       time.Time
+	idleCloseMu          sync.Mutex
+	pressureSkipLog      sync.Once
 	capacityReservations uint64
+	// memoryClaims is guarded by capacityGate.
+	memoryClaims []*memoryClaim
+
+	// members is what the spare sessions follow of each member, and
+	// sparesLeft the spares whose removal failed, both guarded by mu.
+	members    map[domain.MemberID]*memberSpare
+	sparesLeft []domain.RunID
+	// sparesGoing is the spares being removed, each with the channel that
+	// closes once it is gone, guarded by mu.
+	sparesGoing map[*spare]<-chan struct{}
+	// spareVMs is the spares that may hold a VM, each with the channel that
+	// closes once it holds none, guarded by mu.
+	spareVMs map[*spare]chan struct{}
+	// sparesKept counts the spares members holds, for the memory brake,
+	// which reads it before it may take a lock.
+	sparesKept atomic.Int32
+
+	// vmDiskMu serializes the disk guard's checks. vmDiskBase is each VM's
+	// disk use when the filesystem first fell below the reserve, held while
+	// vmDiskLow until it recovers.
+	vmDiskMu   sync.Mutex
+	vmDiskLow  bool
+	vmDiskBase map[runtime.ID]int64
+
+	// vmMemoryMu serializes the memory guard's checks. vmMemoryLow holds
+	// from the host falling short of memory until it has its stop level
+	// free again, and vmMemoryStallSince is when the host's memory stall
+	// last rose to its limit, zero below it.
+	vmMemoryMu         sync.Mutex
+	vmMemoryLow        bool
+	vmMemoryStallSince time.Time
+	// vmMemoryBraked holds from the brake's first freeze until every VM
+	// runs again, and vmBrakeTargets are the VMs its next check freezes;
+	// only the brake's own goroutine touches them.
+	vmMemoryBraked bool
+	// vmFreezeCounted is set once that freeze was counted.
+	vmFreezeCounted bool
+	vmBrakeTargets  []runtime.ID
+	// vmMemoryWaking holds, under mu, while a wake the guard started runs.
+	vmMemoryWaking bool
 
 	mu   sync.Mutex
 	runs map[domain.RunID]*supervised
+	// guestsNeeded counts, by VM, the recoveries that need its guest to
+	// answer, which keeps the memory brake off it.
+	guestsNeeded map[runtime.ID]int
+	// loginRefusals are the sign-in refusals agents gave on an account.
+	loginRefusals map[loginKey]loginRefusal
+	// loginSignIns are the sign-ins of new logins, from agent.login.add
+	// until their result is collected.
+	loginSignIns map[domain.LoginID]*loginSignIn
 	// retentionPublished tracks only nonempty runtime metadata under mu.
 	retentionPublished map[domain.RunID]events.RunRetentionPayload
 	// archiveMu serializes SetArchived against Relaunch restoring an archived run.
@@ -232,10 +327,29 @@ type Scheduler struct {
 	terminalLocks         map[domain.MemberID]*sync.Mutex
 	assistantLocks        map[domain.MemberID]*sync.Mutex
 	assistantLoginLocks   map[domain.MemberID]*sync.Mutex
+	loginLocks            map[domain.MemberID]*sync.Mutex
 	terminals             map[domain.MemberID]*terminalSupervision
 	credentialUsers       map[*credentialUserReservation]struct{}
-	titleMu               sync.Mutex
-	titleUpdates          map[domain.RunID]*pendingRunTitle
+	// unstartableImages maps a saved environment image that failed to start
+	// a session container to the cause. Guarded by mu.
+	unstartableImages map[string]string
+	// evidenceUnavailable holds the cleanup note of active runs whose
+	// capture found the checkout gone or gave up on its VM, for the reason
+	// they are interrupted with. Guarded by mu.
+	evidenceUnavailable map[domain.RunID]string
+	// cleanupRetries backs off checkout cleanups that failed. Guarded by mu.
+	cleanupRetries map[domain.RunID]cleanupRetry
+	// captureBoots backs off boots of stopped VMs to capture their work.
+	// Guarded by mu. captureBootGate lets one such boot run at a time; a
+	// waiter can leave on its context.
+	captureBoots    map[domain.RunID]cleanupRetry
+	captureBootGate chan struct{}
+	// checkoutSweepGate lets one checkout sweep run at a time, so no checkout
+	// is retried before its backoff is recorded. A waiter can leave on its
+	// context.
+	checkoutSweepGate chan struct{}
+	titleMu           sync.Mutex
+	titleUpdates      map[domain.RunID]*pendingRunTitle
 	// coordination is nil when new containers get no coordination assets.
 	coordination *coordination
 	// waits is nil when runs register no wait conditions.
@@ -289,6 +403,14 @@ type credentialUserReservation struct {
 // always wins: a reservation that only mounts a login from home never blocks
 // a container whose home it is, while the owner's live containers and other
 // runs on the same login block a run on that login with another mapping.
+// holder names the reservation's owner in a conflict; the caller holds s.mu.
+func (r *credentialUserReservation) holder() string {
+	if r.run != nil && r.run.destroyPending {
+		return "session " + string(r.run.runID) + " (cleanup pending)"
+	}
+	return r.owner
+}
+
 func (r *credentialUserReservation) blocks(home, login domain.MemberID, user string) bool {
 	if r.user == user {
 		return false
@@ -311,9 +433,17 @@ type supervised struct {
 	// loginMember is the account owner whose login paths the container
 	// mounts; empty when none.
 	loginMember domain.MemberID
+	// loginID is loginMember's added login the container mounts; empty for
+	// their default login.
+	loginID domain.LoginID
+	// account is the run's account and login the container was planned on.
+	account domain.Account
 	// verifiedLogins are the account owners whose own login a container of
 	// this run was started with, as the runtime confirmed at start.
-	verifiedLogins []domain.MemberID
+	verifiedLogins []domain.Account
+	// restricted are the accounts this run left on a restriction message,
+	// whose logins it does not move to again.
+	restricted []domain.MemberID
 	// reporter is recovered from the sidecar, since only the launch or mode
 	// switch knew which command the container runs.
 	reporter harness.Reporter
@@ -335,9 +465,19 @@ type supervised struct {
 	quietFrom         time.Time // a resume or restart; the stall clock starts no earlier
 	stallTurnAt       time.Time // when the Enhanced turn the last stall parked started
 	paused            bool
-	killRequested     bool
-	killActor         domain.MemberID
-	killBy            domain.RunID // the parent that stopped this child run
+	diskHeld          bool // the pause is the disk guard's, which ends it
+	// memorySaved is the host memory of a working session VM the memory
+	// guard saved, which it wakes once that much is free again; zero for
+	// every other run.
+	memorySaved    uint64
+	diskReleasedAt time.Time
+	killRequested  bool
+	killActor      domain.MemberID
+	killBy         domain.RunID // the parent that stopped this child run
+	// diskRetries counts the guard's failed resumes of this hold, and
+	// diskRetryAt is when it tries next. A restart forgets both.
+	diskRetries int
+	diskRetryAt time.Time
 	// agentReport is the last native execution report, independent of outcome
 	// presentation. Input deltas are never retained or replayed.
 	agentReport agentstatus.Report
@@ -375,7 +515,7 @@ type supervised struct {
 	// lifecycleMu serializes close, relaunch, expiry and steering admission for
 	// this container. It is separate from Scheduler.mu: runtime and git calls
 	// must not run under the scheduler lock.
-	lifecycleMu sync.Mutex
+	lifecycleMu ctxlock.Mutex
 	// runUser is the resolved "uid:gid" for the container and ownership pass;
 	// empty means root (no ownership pass).
 	runUser string
@@ -383,6 +523,8 @@ type supervised struct {
 	// restart need not reconstruct an old image/profile choice.
 	home            string
 	userReservation *credentialUserReservation
+	// spare is set while the run is a spare session no launch has claimed.
+	spare *spare
 	// exitObserved / exitCode are the durable Wait result, persisted
 	// before finalize so a crash can resume the original exit.
 	exitObserved bool
@@ -405,15 +547,29 @@ type supervised struct {
 	agentCost      float64
 	sessionMu      sync.Mutex
 	agentExec      *runtime.ExecIdentity
+	// agentKeeper is how to reattach to the keeper agentExec runs, nil for
+	// an adapter an older server ran without one.
+	agentKeeper *keeperRecord
+	// keeperDelivered are the tags of requests a server process before this
+	// one left with the agent, once this one reattached to its keeper.
+	keeperDelivered []string
+	keeperAdopted   bool
+	// resuming is set while Resume reconnects to the agent's keeper.
+	resuming bool
 	// spendMu orders charge calls; uncharged holds the tokens of a spend
 	// whose publish failed.
 	spendMu   sync.Mutex
 	uncharged events.RunCostPayload
 	// appServer marks a Standard run whose terminal is attached to the
-	// agent's app-server (appServerDriver). serverTurn marks a turn mail
-	// started there, which does not answer a shown question.
+	// agent's app-server (appServerDriver). serverTurn marks a turn mail or
+	// a report reminder started there, which does not answer a shown question.
 	appServer  bool
 	serverTurn bool
+	// idleWake marks a Standard run whose terminal loads an idle wake
+	// (harness.NativeLaunch.IdleWake).
+	idleWake bool
+	// harness is the run's agent, which names how its idle wake arrives.
+	harness string
 	// switching is the mode a mode switch is moving the run to, empty when
 	// none is in flight. The switch holds lifecycleMu throughout.
 	switching    domain.LaunchMode
@@ -440,19 +596,55 @@ type supervised struct {
 	// betweenTurns says an Enhanced agent works only on background tasks
 	// with no turn running, which settles a needs-input outcome's turn.
 	betweenTurns bool
+	// parkedSince is when the run last left running for needs-attention; a
+	// restart sets it to its own time unless the run already showed a
+	// broken wait. owedWake names the mail a parked run was to be woken by
+	// and was not, as refreshActivities last read it. stalled and
+	// stalledOver are the fact that made the run need a member and the raw
+	// reason that need replaced.
+	parkedSince time.Time
+	owedWake    string
+	// behindTurn names what has waited behind the run's quiet turn, as
+	// refreshActivities last read it.
+	behindTurn string
+	// midTurn says the parked run's turn is still in progress (turnShown),
+	// as the last transition's raw reason had it.
+	midTurn     bool
+	stalled     domain.Stall
+	stalledOver string
+	// inputOpened is when each of pendingInputs opened: what a person's
+	// answer has been owed since.
+	inputOpened map[domain.RunInputRequest]time.Time
+	// inputRestored is inputOpened as a restart restored it for an Enhanced
+	// session, until inputRestoredUntil: adopted after the restart it
+	// reports no request, a turn start, then the same requests again, and
+	// they are not new.
+	inputRestored      map[domain.RunInputRequest]time.Time
+	inputRestoredUntil time.Time
 	// turnStartedAt is when the agent's last turn started; child mail a
 	// parent got before it is mail that turn could handle.
 	turnStartedAt time.Time
 	// reportAsked is the turnStartedAt of the last turn whose end was held
 	// for a missing report (HoldTurnEnd), and stopHeld marks a Standard run
-	// whose held stop no idle report has followed yet.
+	// whose held stop no idle report has followed yet. heldMessage is the
+	// agent's last message at that stop, until a turn starts.
 	reportAsked time.Time
 	stopHeld    bool
+	heldMessage string
 	// relaunchedAt is when the last relaunch reopened the run; a report
 	// finalized before it belongs to the launch that relaunch ended.
 	relaunchedAt time.Time
 	// sessionLostAt is when the agent last lost the run's Enhanced session.
 	sessionLostAt time.Time
+	// authLostAt is when the agent last refused a turn for want of a sign-in,
+	// authStamp the account's login files at its last restart for one,
+	// authReread whether a changed login already earned a second restart
+	// since, and authRefused that refusal until the restarted session shows
+	// it.
+	authLostAt  time.Time
+	authStamp   string
+	authReread  bool
+	authRefused error
 	// usageLimit is the agent's usage-limit message its headless output
 	// carried, and accountSwap the move to another account in progress.
 	usageLimit  string
@@ -468,10 +660,71 @@ type supervised struct {
 	// reclaimed is set once disk reclaim picks the retained container, and
 	// stays through a failed removal so the retry says why.
 	reclaimed bool
+	// captureRetry backs off the periodic tries at the evidence capture this
+	// session's sandbox is kept for, and ends them once spent. captureWaived
+	// is set once the sandbox may go without that capture: it was given up,
+	// and the checkout is on the server or a delete's own try at it failed.
+	// The sidecar keeps both across a restart; a relaunch clears them.
+	captureRetry  cleanupRetry
+	captureWaived bool
+	// relaunching counts the Relaunch calls under way, whose capacity
+	// reservation may run a disk reclaim that must leave this run's
+	// container.
+	relaunching int
 	// waitYielded is set when the wait for the container's exit returned
 	// because a move held the claim: nothing waits on the container until
 	// the move finalizes it or restarts supervision.
 	waitYielded bool
+	// asleepSince is when the sleep that stopped the container set sleeping,
+	// from which a delivery waits for a wake; zero while awake. sleeping is
+	// set while the sleep is stopping the container, until sleepDone
+	// closes. sleepGen counts sleeps and wakes: a Wait that began under
+	// another one ignores the exit it sees. waking is closed when the wake
+	// in flight settles, wakeErr is the last wake's failure and
+	// wakeErrSince when the wakes that failed without a break began.
+	asleepSince  time.Time
+	sleeping     bool
+	sleepDone    chan struct{}
+	sleepGen     uint64
+	waking       chan struct{}
+	wakeErr      error
+	wakeErrSince time.Time
+	// abortSleep, set while the sleep sweep saves a VM that still
+	// answers, makes it give up if its guest has yet to be paused.
+	// wakeWaits is set once a wake waits for the sleep, which a sleep that
+	// has yet to set abortSleep reads instead.
+	abortSleep context.CancelFunc
+	wakeWaits  bool
+	// asleepSaved is set while a sleeping VM holds its saved memory, which
+	// a wake restores with every process. asleepRunning is set while a
+	// sleeping VM recovery did not save still runs, so a wake only resumes
+	// it. saveFailedAt is the last failed save, which the sleep sweep waits
+	// a full sleep delay after.
+	// memorySaving counts the saves running that sleeping does not mark: one
+	// the memory guard or an admission started, also once heldSave stopped
+	// waiting for it, and the save again after a failed wake.
+	asleepSaved   bool
+	asleepRunning bool
+	saveFailedAt  time.Time
+	memorySaving  int
+	// frozenNotedAt is when the timeline last said the memory brake froze
+	// the session's VM. frozenSave is set while the memory guard saves the
+	// VM frozen, and admitting while a wake holding the lifecycle lock
+	// waits on admission; both keep the brake from thawing it.
+	frozenNotedAt time.Time
+	frozenSave    bool
+	admitting     bool
+	// awake counts callers the container must not stop under: a delivery,
+	// an exec or a browser operation in flight.
+	awake int
+	// browserLeft marks a browser companion a sleep could not remove,
+	// which the next Browser call removes before it acts.
+	browserLeft bool
+	// typedAt, browsedAt and execAt are when a member last typed in the
+	// composer, used the development browser, and had an exec running.
+	typedAt   time.Time
+	browsedAt time.Time
+	execAt    time.Time
 }
 
 type pendingRun struct {
@@ -601,8 +854,9 @@ func New(cfg Config) (*Scheduler, error) {
 	if cfg.CheckoutTTL == 0 {
 		cfg.CheckoutTTL = 72 * time.Hour
 	}
+	frozenTTL := cfg.RunContainerTTL
 	if cfg.RunContainerTTL == 0 {
-		cfg.RunContainerTTL = DefaultRunContainerTTL
+		cfg.RunContainerTTL, frozenTTL = DefaultRunContainerTTL, defaultFrozenTTL
 	}
 	if cfg.ExitProbeTimeout <= 0 {
 		cfg.ExitProbeTimeout = defaultExitProbeTimeout
@@ -638,21 +892,34 @@ func New(cfg Config) (*Scheduler, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Scheduler{
 		cfg:                  cfg,
+		frozenTTL:            frozenTTL,
 		harnesses:            harnesses,
 		capacityGate:         make(chan struct{}, 1),
+		capacityCounts:       make(chan capacityCount, capacityCountBacklog),
+		checkoutSweepGate:    make(chan struct{}, 1),
+		captureBootGate:      make(chan struct{}, 1),
 		superCtx:             ctx,
 		superCancel:          cancel,
 		recoveryReady:        make(chan struct{}),
 		sudoWait:             sudoTimeout,
 		runs:                 make(map[domain.RunID]*supervised),
+		guestsNeeded:         make(map[runtime.ID]int),
 		runShellLocks:        make(map[domain.RunID]*sync.Mutex),
 		runShellReservations: make(map[string]*shellTabState),
 		terminalLocks:        make(map[domain.MemberID]*sync.Mutex),
 		terminals:            make(map[domain.MemberID]*terminalSupervision),
 		credentialUsers:      make(map[*credentialUserReservation]struct{}),
+		unstartableImages:    make(map[string]string),
 	}
 	s.acp = newACPDriver(s)
 	s.appServer = newAppServerDriver(s)
+	// vm-single held launch records that servers before omp's broker and
+	// seeded VM state wrote; nothing reads them now.
+	if err := os.RemoveAll(filepath.Join(cfg.StateDir, "vm-single")); err != nil {
+		slog.Warn("scheduler: remove the old one-VM-session records", "error", err)
+	}
+	s.useOMPBroker(cfg.OMPBrokers)
+	s.wg.Go(func() { s.countCapacityEvents(ctx, cfg.Store) })
 	return s, nil
 }
 
@@ -666,6 +933,18 @@ func (s *Scheduler) RecoveryReady() <-chan struct{} {
 }
 
 func (s *Scheduler) Start(ctx context.Context) error {
+	s.recovering.Store(true)
+	defer s.recovering.Store(false)
+	watchCtx, stopWatch := context.WithCancel(ctx)
+	brakeWatched := make(chan struct{})
+	go func() {
+		defer close(brakeWatched)
+		s.watchVMBrake(watchCtx)
+	}()
+	defer func() {
+		stopWatch()
+		<-brakeWatched
+	}()
 	// Subscribed before recovery, so a usage limit published meanwhile
 	// waits for the run recovery brings back.
 	var (
@@ -689,6 +968,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		_ = limits.Close()
 		return recoveryError(err)
 	}
+	s.removeLeftoverSpares(ctx)
 	if err := s.recoverTerminals(ctx); err != nil {
 		_ = limits.Close()
 		return recoveryError(err)
@@ -698,15 +978,27 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		return recoveryError(err)
 	}
 	s.recoveryReadyOnce.Do(func() { close(s.recoveryReady) })
-	watchCtx, stopWatch := context.WithCancel(ctx)
+	s.recovering.Store(false)
 	watched := make(chan struct{})
 	go func() {
 		defer close(watched)
 		s.watchUsageLimits(watchCtx, limits, start)
 	}()
+	disksWatched := make(chan struct{})
+	go func() {
+		defer close(disksWatched)
+		s.watchVMDisks(watchCtx)
+	}()
+	memoryWatched := make(chan struct{})
+	go func() {
+		defer close(memoryWatched)
+		s.watchVMMemory(watchCtx)
+	}()
 	defer func() {
 		stopWatch()
 		<-watched
+		<-disksWatched
+		<-memoryWatched
 	}()
 	interval := s.cfg.PollInterval
 	if interval > time.Minute {
@@ -715,9 +1007,10 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	sweep := time.NewTicker(interval)
 	defer sweep.Stop()
 	if s.cfg.CheckoutTTL > 0 {
-		s.sweepCheckouts(ctx, time.Now().UTC().Add(-s.cfg.CheckoutTTL))
+		s.trySweepCheckouts(ctx, time.Now().UTC().Add(-s.cfg.CheckoutTTL))
 	}
 	s.sweepCaches(ctx, false)
+	s.sweepBrowsers(ctx)
 	gc := time.NewTicker(time.Hour)
 	defer gc.Stop()
 	for {
@@ -729,22 +1022,27 @@ func (s *Scheduler) Start(ctx context.Context) error {
 			return nil
 		case <-sweep.C:
 			s.checkStalls(ctx)
+			s.sleepIdle(ctx)
+			s.sweepSpares()
 			s.refreshActivities(ctx)
 			s.finishOverdueReports()
 			s.sweepRetained(ctx)
 			s.drainEvidencePublications(ctx)
 			s.tickUpdates(ctx)
 			s.checkOOMKills(ctx)
+			s.leaveRevokedAccounts(ctx, nil)
 			if s.reclaimMu.TryLock() {
 				s.reclaimDiskLocked(ctx, "")
 				s.reclaimMu.Unlock()
 			}
 		case <-gc.C:
 			if s.cfg.CheckoutTTL > 0 {
-				s.sweepCheckouts(ctx, time.Now().UTC().Add(-s.cfg.CheckoutTTL))
+				s.trySweepCheckouts(ctx, time.Now().UTC().Add(-s.cfg.CheckoutTTL))
 			}
 			s.cleanupTerminalSidecars(ctx)
+			s.goCloseIdleRuns()
 			s.sweepScratch(ctx)
+			s.sweepBrowsers(ctx)
 			s.sweepCaches(ctx, false)
 		}
 	}
@@ -772,7 +1070,7 @@ func (s *Scheduler) Close() error {
 	s.acp.shutdown()
 	s.appServer.shutdown()
 	s.flushPendingRunTitles()
-	return s.DetachDevelopmentTerminals(context.Background())
+	return s.DetachDevelopmentTerminals()
 }
 
 func (s *Scheduler) ContainerAddr(ctx context.Context, run domain.RunID) (string, error) {
@@ -780,7 +1078,7 @@ func (s *Scheduler) ContainerAddr(ctx context.Context, run domain.RunID) (string
 	entry := s.runs[run]
 	if entry == nil {
 		s.mu.Unlock()
-		return "", errors.New("session has no live container")
+		return "", errors.New("session has no live sandbox")
 	}
 	containerID := entry.containerID
 	s.mu.Unlock()
@@ -952,7 +1250,7 @@ func (s *Scheduler) containerSpec(run *domain.Run, member *domain.Member, argv [
 	env[coordtransport.RunIDEnv] = string(run.ID)
 	env["AETHER_WORKSPACE_ID"] = string(run.WorkspaceID)
 	env["AETHER_ACCOUNT_MEMBER_ID"] = string(run.AccountMember())
-	env["AETHER_HARNESS"] = run.Harness
+	env[coordtransport.HarnessEnv] = run.Harness
 	identity := member.GitIdentity()
 	env["GIT_AUTHOR_NAME"] = identity.Name
 	env["GIT_COMMITTER_NAME"] = identity.Name
@@ -984,6 +1282,7 @@ func (s *Scheduler) containerSpec(run *domain.Run, member *domain.Member, argv [
 		Command:           argv,
 		TTY:               true,
 		Mounts:            plan.Mounts,
+		Programs:          plan.Programs,
 		ExtraWorktrees:    plan.Worktrees,
 		User:              plan.User,
 		CPULimit:          limits.CPUs,
@@ -993,5 +1292,6 @@ func (s *Scheduler) containerSpec(run *domain.Run, member *domain.Member, argv [
 		NestedDocker:      run.Permission != domain.PermissionIsolated,
 		Egress:            plan.Egress,
 		Sudo:              plan.Sudo,
+		CacheUnpublished:  run.Spare,
 	}
 }

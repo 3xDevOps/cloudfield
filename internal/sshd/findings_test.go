@@ -14,9 +14,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // scriptedSub is a hand-driven events.Subscription: the test controls
@@ -353,7 +353,7 @@ func TestRemovedMemberLosesAccess(t *testing.T) {
 		t.Fatalf("server.info before removal: %v", cerr)
 	}
 
-	if derr := e.store.DeleteMember(context.Background(), ghost.ID); derr != nil {
+	if derr := e.store.DeleteMember(context.Background(), ghost.ID, ""); derr != nil {
 		t.Fatalf("delete member: %v", derr)
 	}
 

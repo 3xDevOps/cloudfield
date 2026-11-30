@@ -11,11 +11,11 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/3xDevOps/Aether/internal/serversetup"
-	"github.com/3xDevOps/Aether/internal/slack"
+	"github.com/3xDevOps/cloudfield/internal/serversetup"
+	"github.com/3xDevOps/cloudfield/internal/slack"
 )
 
-const slackUsage = "usage: aether-server slack <setup|remove> [--config <file>]"
+const slackUsage = "usage: cloudfield-server slack <setup|remove> [--config <file>]"
 
 func slackCmd(args []string) error {
 	if len(args) == 0 {

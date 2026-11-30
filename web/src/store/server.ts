@@ -1,3 +1,4 @@
+import { clearLaunchDraft, launchDraftLinkStatusPending, readLaunchDraft } from '@/components/launch/draft'
 import { bareVersion } from '@/lib/format'
 import { compareVersions } from '@/lib/version'
 import type { ConnectionState } from '@/lib/stream'
@@ -11,6 +12,8 @@ import type {
   ServerUpdateStatus,
 } from '@/lib/types'
 import type { SliceCreator } from '@/store/slice'
+import { emptyTiles, routeTiles, viewContext } from '@/store/tiles'
+import { historyBudget } from '@/store/lanes'
 
 /** Which hop is down when the app cannot reach its data.
  * `network`: this machine has no usable network at all - DNS is dead, or
@@ -155,6 +158,8 @@ export interface ServerSlice {
   /** Highest event sequence applied; the cursor a reconnect replays from. */
   lastSeq: number
   hydrated: boolean
+  /** When the painted snapshot was saved (ms) while no live hydration has replaced it; null otherwise. */
+  staleSince: number | null
   hydrationError: string | null
   /** The stream stopped for good - a dead token - and nothing retries. */
   streamDead: boolean
@@ -169,6 +174,8 @@ export interface ServerSlice {
   /** The approval code a device-pending refusal carried, which the server
    * sends only when nobody can approve the device in the app. */
   approvalCode: string | null
+  /** The edge's own text when the address dialed refused as retired. */
+  retiredText: string | null
   /** The last server.update_status answer; null until the update banner
    * host reads it, and on a server too old to serve the method. */
   serverUpdate: ServerUpdateStatus | null
@@ -195,7 +202,7 @@ export interface ServerSlice {
   resetSeq: () => void
   setHydrated: (hydrated: boolean, error?: string | null) => void
   setStreamDead: () => void
-  setUnreachable: (kind: UnreachableKind | null, approvalCode?: string, at?: Partial<EdgePath>) => void
+  setUnreachable: (kind: UnreachableKind | null, approvalCode?: string, at?: Partial<EdgePath>, retiredText?: string) => void
   setServerUpdate: (status: ServerUpdateStatus) => void
   /** Records a failed status read, keeping the last good answer. */
   setServerUpdateFailed: (detail: string) => void
@@ -213,11 +220,13 @@ export const createServerSlice: SliceCreator<ServerSlice> = (set) => {
       connection: 'connecting',
       lastSeq: 0,
       hydrated: false,
+      staleSince: null,
       hydrationError: null,
       streamDead: false,
       unreachable: null,
       unreachableAt: null,
       approvalCode: null,
+      retiredText: null,
     })
   return {
     info: null,
@@ -228,11 +237,13 @@ export const createServerSlice: SliceCreator<ServerSlice> = (set) => {
     terminalCacheEpoch: 0,
     lastSeq: 0,
     hydrated: false,
+    staleSince: null,
     hydrationError: null,
     streamDead: false,
     unreachable: null,
     unreachableAt: null,
     approvalCode: null,
+    retiredText: null,
     serverUpdate: null,
     serverUpdateError: null,
     serverUpdateProgress: null,
@@ -240,8 +251,47 @@ export const createServerSlice: SliceCreator<ServerSlice> = (set) => {
     agentList: null,
     setAgentList: (identity, agents) => set({ agentList: { identity, agents } }),
     setInfo: (info) => set({ info }),
-    setIdentityKey: (identityKey) => set((s) => ({ identityKey, launchDefaults: s.savedLaunchDefaults[identityKey] ?? {} })),
-    setCapabilities: (capabilities) => set({ capabilities }),
+    // Text shared to the last member's launch form is not the next member's.
+    setIdentityKey: (identityKey) => set((s) => {
+      if (s.identityKey === identityKey) return { identityKey }
+      const edgeLinked = Boolean(s.linkStatus?.edge_url)
+      const linkStatusPending = s.capabilities === null || (s.capabilities.local?.includes('link.status') && !s.linkStatus)
+      const restored = readLaunchDraft(identityKey, !edgeLinked && !linkStatusPending)
+      const storageError = edgeLinked ? clearLaunchDraft(identityKey) : null
+      const inMemoryDraft = s.identityKey === null ? s.launchDraft : null
+      const runViewMemory = s.savedRunViews[identityKey] ?? {}
+      const saved = s.savedTiles[identityKey] ?? emptyTiles()
+      const tiles = s.route.name === 'run' && s.route.params.runId
+        ? routeTiles(saved, s.route.params, { ...viewContext(s), memory: runViewMemory })
+        : saved
+      return {
+        identityKey,
+        launchDefaults: s.savedLaunchDefaults[identityKey] ?? {},
+        runViewMemory,
+        tiles,
+        savedTiles: { ...s.savedTiles, [identityKey]: tiles },
+        paletteLaunchTask: '',
+        paletteLaunchLinear: null,
+        launchDraft: inMemoryDraft ?? restored.draft,
+        launchDraftError: inMemoryDraft ? null : storageError
+          ? `Could not remove launch draft from this browser: ${storageError}`
+          : linkStatusPending ? launchDraftLinkStatusPending : restored.error,
+      }
+    }),
+    setCapabilities: (capabilities) => set((s) => {
+      if (s.launchDraftError !== launchDraftLinkStatusPending || !s.identityKey || capabilities === null) return { capabilities }
+      if (capabilities.local?.includes('link.status') && !s.linkStatus) return { capabilities }
+      if (s.paletteDialog === 'launch' || s.launchDraft) return { capabilities }
+      if (s.linkStatus?.edge_url) {
+        const error = clearLaunchDraft(s.identityKey)
+        return {
+          capabilities,
+          launchDraftError: error ? `Could not remove launch draft from this browser: ${error}` : null,
+        }
+      }
+      const restored = readLaunchDraft(s.identityKey)
+      return { capabilities, launchDraft: restored.draft, launchDraftError: restored.error }
+    }),
     setConnection: (connection) => set({ connection }),
     noteSeq: (seq) =>
       set((s) => (seq > s.lastSeq ? { lastSeq: seq } : {})),
@@ -251,13 +301,19 @@ export const createServerSlice: SliceCreator<ServerSlice> = (set) => {
         terminalCacheEpoch: s.terminalCacheEpoch + 1,
         sessionLogs: {},
         laneHistory: {},
+        laneBudget: historyBudget,
         traceLogs: {},
       })),
     setHydrated: (hydrated, error = null) =>
-      set({ hydrated, hydrationError: error }),
+      set({ hydrated, hydrationError: error, ...(hydrated ? {} : { staleSince: null }) }),
     setStreamDead: () => set({ streamDead: true }),
-    setUnreachable: (unreachable, approvalCode, at) =>
-      set({ unreachable, unreachableAt: unreachable ? at ?? null : null, approvalCode: approvalCode ?? null }),
+    setUnreachable: (unreachable, approvalCode, at, retiredText) =>
+      set({
+        unreachable,
+        unreachableAt: unreachable ? at ?? null : null,
+        approvalCode: approvalCode ?? null,
+        retiredText: (unreachable && retiredText) || null,
+      }),
     setServerUpdate: (serverUpdate) =>
       set((s) => ({
         serverUpdate,

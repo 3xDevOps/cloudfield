@@ -16,15 +16,18 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"golang.org/x/crypto/acme"
 	"golang.org/x/crypto/acme/autocert"
 
-	"github.com/3xDevOps/Aether/internal/edge/relay"
-	edge "github.com/3xDevOps/Aether/internal/edge/service"
-	"github.com/3xDevOps/Aether/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/edge/relay"
+	edge "github.com/3xDevOps/cloudfield/internal/edge/service"
+	"github.com/3xDevOps/cloudfield/internal/envname"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 )
 
 // shutdownTimeout bounds a clean stop: drain to every server, then the
@@ -36,15 +39,18 @@ const shutdownTimeout = 20 * time.Second
 var commands = map[string]func(args []string) error{
 	"version":     func(args []string) error { return versionCmd(args, os.Stdout) },
 	"serve":       serve,
-	"healthcheck": func(args []string) error { return healthcheck(args, os.Getenv, os.Stdout) },
-	"servers":     func(args []string) error { return servers(args, os.Getenv, os.Stdout) },
-	"accounts":    func(args []string) error { return accounts(args, os.Getenv, os.Stdout) },
-	"schema":      func(args []string) error { return schemaCmd(args, os.Getenv, os.Stdout) },
-	"backup":      func(args []string) error { return backupCmd(args, os.Getenv, os.Stdout, os.Stderr) },
-	"restore":     func(args []string) error { return restoreCmd(args, os.Getenv, os.Stdout) },
+	"healthcheck": func(args []string) error { return healthcheck(args, envname.Getenv, os.Stdout) },
+	"servers":     func(args []string) error { return servers(args, envname.Getenv, os.Stdout) },
+	"accounts":    func(args []string) error { return accounts(args, envname.Getenv, os.Stdout) },
+	"retiring":    func(args []string) error { return retiring(args, envname.Getenv, os.Stdout) },
+	"schema":      func(args []string) error { return schemaCmd(args, envname.Getenv, os.Stdout) },
+	"backup":      func(args []string) error { return backupCmd(args, envname.Getenv, os.Stdout, os.Stderr) },
+	"restore":     func(args []string) error { return restoreCmd(args, envname.Getenv, os.Stdout) },
 	"reviewer":    func(args []string) error { return reviewerCmd(args, os.Stdout) },
 	"release-check": func(args []string) error {
-		return releaseCheck(args, selfupdate.FetchManifest, os.Stdout)
+		return releaseCheck(args, func(ctx context.Context, tag string) (selfupdate.Manifest, []byte, []byte, error) {
+			return selfupdate.FetchSignedManifestFrom(ctx, "https://github.com/"+selfupdate.Repo, tag)
+		}, os.Stdout)
 	},
 }
 
@@ -87,6 +93,7 @@ commands:
   healthcheck    exit 0 when the edge on this machine answers (--ready: is ready), 1 with the reason
   servers        list, remove, block and unblock servers
   accounts       list, block, unblock and delete accounts
+  retiring       who the edge last saw on each origin pair: retiring [--origin <relay origin>] [--json]
   schema         print the database's schema version and compat floor [--json]
   backup         copy the database while the edge runs: backup [--with-key] <file|dir|->
   restore        replace the database of a stopped edge: restore [--key <file>] <file>
@@ -97,8 +104,11 @@ commands:
 }
 
 func serve(args []string) (err error) {
-	o, err := parseOptions(args, os.Getenv)
+	o, err := parseOptions(args, envname.Getenv)
 	if err != nil {
+		return err
+	}
+	if err = olderImageServes(o, envname.Legacy); err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -125,7 +135,8 @@ func serve(args []string) (err error) {
 
 	svc, err := edge.New(edge.Config{
 		DataDir: o.dataDir, SigninOrigin: o.signinOrigin, RelayOrigin: o.relayOrigin,
-		GitHub: o.github, OpenAIChallenge: o.openAIChallenge, Reviewer: o.reviewer,
+		GitHub: o.github, MorePairs: o.morePairs, Retiring: o.retiring, Retired: o.retired, OpenAIChallenge: o.openAIChallenge, Reviewer: o.reviewer,
+		RecordOrigins: len(o.retiring) > 0,
 	})
 	if err != nil {
 		return err
@@ -141,14 +152,7 @@ func serve(args []string) (err error) {
 	}
 	svc.SetLink(rl)
 
-	// No read or write timeout: relayed streams are long-lived WebSockets.
-	web := &http.Server{
-		Handler:           svc.Handler(),
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       2 * time.Minute,
-		MaxHeaderBytes:    64 << 10,
-		ErrorLog:          slog.NewLogLogger(slog.Default().Handler(), slog.LevelWarn),
-	}
+	web := webServer(o, svc.Handler())
 	var listener listenerState
 	metrics := &http.Server{Handler: metricsHandler(svc, rl, &listener), ReadHeaderTimeout: 10 * time.Second}
 
@@ -158,7 +162,8 @@ func serve(args []string) (err error) {
 		return fmt.Errorf("metrics listener: %w", err)
 	}
 
-	var public net.Listener
+	var public, edgeLn net.Listener
+	var serveEdge func() error
 	switch {
 	case o.devListen != "":
 		var ln net.Listener
@@ -166,7 +171,7 @@ func serve(args []string) (err error) {
 			return fmt.Errorf("development listener: %w", err)
 		}
 		slog.Warn("aether-edge: development mode: plain HTTP, no certificates", "listen", ln.Addr())
-		go func() { errc <- listener.serve("edge", web, ln) }()
+		edgeLn, serveEdge = ln, func() error { return listener.serve("edge", web, ln) }
 	case o.proxyListen != "":
 		var ln net.Listener
 		if ln, err = net.Listen("tcp", o.proxyListen); err != nil {
@@ -179,7 +184,7 @@ func serve(args []string) (err error) {
 		}
 		slog.Info("aether-edge: behind a reverse proxy: plain HTTP, client addresses from "+relay.HeaderForwardedFor,
 			"listen", ln.Addr(), "proxies", proxies)
-		go func() { errc <- listener.serve("edge", web, ln) }()
+		edgeLn, serveEdge = ln, func() error { return listener.serve("edge", web, ln) }
 	default:
 		tlsConfig := edgeTLS(o)
 		if public, err = net.Listen("tcp", o.listen); errors.Is(err, fs.ErrPermission) {
@@ -188,12 +193,28 @@ func serve(args []string) (err error) {
 		} else if err != nil {
 			return fmt.Errorf("public listener: %w", err)
 		}
-		go func() { errc <- listener.serve("edge", web, tls.NewListener(rl.Listener(public), tlsConfig)) }()
+		edgeLn, serveEdge = public, func() error { return listener.serve("edge", web, tls.NewListener(rl.Listener(public), tlsConfig)) }
 	}
+	// Recording begins with the listeners bound and before the first
+	// request, so every request it records falls in a recorded run, and a
+	// start that fails to bind records no period.
+	if err = svc.StartRecording(context.Background()); err != nil {
+		return errors.Join(err, edgeLn.Close(), metricsLn.Close())
+	}
+	go func() { errc <- serveEdge() }()
 	// The metrics listener serves /healthz, so it answers only once the
 	// edge's own listener is up.
 	go func() { errc <- serveHTTP("metrics", metrics, metricsLn) }()
 	slog.Info("aether-edge: serving", "signin", o.signinOrigin, "relay", o.relayOrigin, "metrics", metricsLn.Addr())
+	for _, p := range o.morePairs {
+		slog.Info("aether-edge: serving", "signin", p.SigninOrigin, "relay", p.RelayOrigin)
+	}
+	for _, r := range o.retiring {
+		slog.Info("aether-edge: retiring", "relay", r.RelayOrigin, "replacement", r.Replacement, "date", r.Date)
+	}
+	for _, r := range o.retired {
+		slog.Info("aether-edge: retired", "signin", r.SigninOrigin, "relay", r.RelayOrigin, "replacement", r.Replacement)
+	}
 	if o.reviewer != nil {
 		slog.Warn("aether-edge: reviewer account on", "login", o.reviewer.Login, "server", o.reviewer.ServerID,
 			"signin", o.signinOrigin+edge.PathReviewerSignin)
@@ -218,19 +239,102 @@ func serve(args []string) (err error) {
 	return errors.Join(err, web.Shutdown(shutdownCtx), metrics.Shutdown(shutdownCtx))
 }
 
-// edgeTLS obtains certificates for exactly the edge's two host names with
+// webServer is the edge's HTTP server for handler. It has no read or
+// write timeout: relayed streams are long-lived WebSockets.
+func webServer(o options, handler http.Handler) *http.Server {
+	return &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    64 << 10,
+		// net/http answers OPTIONS * itself, on any host, before Handler.
+		DisableGeneralOptionsHandler: len(o.retired) > 0,
+		ErrorLog:                     slog.NewLogLogger(slog.Default().Handler(), slog.LevelWarn),
+	}
+}
+
+// edgeTLS obtains certificates for exactly the edge's host names with
 // TLS-ALPN-01.
 func edgeTLS(o options) *tls.Config {
+	cache := autocert.DirCache(filepath.Join(o.dataDir, "acme"))
 	m := &autocert.Manager{
 		Prompt:     autocert.AcceptTOS,
-		Cache:      autocert.DirCache(filepath.Join(o.dataDir, "acme")),
-		HostPolicy: autocert.HostWhitelist(host(o.signinOrigin), host(o.relayOrigin)),
+		Cache:      cache,
+		HostPolicy: autocert.HostWhitelist(certHosts(o)...),
 		Email:      o.acmeEmail,
 		Client:     &acme.Client{DirectoryURL: o.acmeDirectory},
 	}
 	cfg := m.TLSConfig()
 	cfg.MinVersion = tls.VersionTLS12
+	cfg.GetCertificate = retiredCertificates(o, cache, time.Now, cfg.GetCertificate)
 	return cfg
+}
+
+// certHosts are the host names of the served pairs, which the edge
+// obtains certificates for.
+func certHosts(o options) []string {
+	hosts := []string{host(o.signinOrigin), host(o.relayOrigin)}
+	for _, p := range o.morePairs {
+		hosts = append(hosts, host(p.SigninOrigin), host(p.RelayOrigin))
+	}
+	return hosts
+}
+
+// retiredCertRetry is the least time before a retired host's certificate
+// that the cache did not hold, or that expired, is read again.
+const retiredCertRetry = 5 * time.Minute
+
+// retiredCertificates answers a handshake for a retired pair's host
+// with a certificate from cache that is valid at now and that the client
+// supports, and fails it when there is none; any other host goes to next.
+// A retired host never reaches the autocert manager, which would order a
+// certificate for it, as it does for a key type it has none of. A
+// certificate read from cache stays in memory until it expires; a missing
+// or expired one is read again after retiredCertRetry, so handshakes do not
+// each read the disk.
+func retiredCertificates(o options, cache autocert.Cache, now func() time.Time,
+	next func(*tls.ClientHelloInfo) (*tls.Certificate, error)) func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	retired := map[string]bool{}
+	for _, r := range o.retired {
+		retired[host(r.SigninOrigin)], retired[host(r.RelayOrigin)] = true, true
+	}
+	type loaded struct {
+		cert *tls.Certificate
+		at   time.Time
+	}
+	var mu sync.Mutex
+	certs := map[string]loaded{}
+	load := func(key string) *tls.Certificate {
+		mu.Lock()
+		defer mu.Unlock()
+		if l, ok := certs[key]; ok && (now().Sub(l.at) < retiredCertRetry || l.cert != nil && now().Before(l.cert.Leaf.NotAfter)) {
+			return l.cert
+		}
+		l := loaded{at: now()}
+		if data, err := cache.Get(context.Background(), key); err == nil {
+			if cert, err := tls.X509KeyPair(data, data); err == nil && cert.Leaf != nil {
+				l.cert = &cert
+			}
+		}
+		certs[key] = l
+		return l.cert
+	}
+	return func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+		name := strings.TrimSuffix(strings.ToLower(hello.ServerName), ".")
+		if !retired[name] {
+			return next(hello)
+		}
+		for _, key := range []string{name, name + "+rsa"} {
+			cert := load(key)
+			if cert == nil || now().Before(cert.Leaf.NotBefore) || !now().Before(cert.Leaf.NotAfter) {
+				continue
+			}
+			if hello.SupportsCertificate(cert) == nil {
+				return cert, nil
+			}
+		}
+		return nil, fmt.Errorf("%s is the host of a retired pair and the ACME cache holds no unexpired certificate for it that the client supports; the edge orders none", name)
+	}
 }
 
 func serveHTTP(name string, srv *http.Server, ln net.Listener) error {

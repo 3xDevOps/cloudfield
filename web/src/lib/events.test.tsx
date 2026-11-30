@@ -3,6 +3,7 @@ import { describeEvent } from '@/components/event-words'
 import { FeedEntry } from '@/components/feed-entry'
 import { typeLabel } from '@/lib/events'
 import type { Event } from '@/lib/types'
+import { EventRow } from '@/routes/activity/event-row'
 import { useStore } from '@/store'
 import { alice, bob, run } from '@/test/fixtures'
 
@@ -26,6 +27,39 @@ beforeEach(() => {
 describe('event words', () => {
   it('keeps an unknown reason exactly as the server wrote it', () => {
     expect(words('run.status', { to: 'failed', reason: 'disk quota exceeded' })).toContain('disk quota exceeded')
+  })
+
+  it('names who completed or deleted a note, not its author', () => {
+    const note = { kind: 'comment', actor_id: bob.id }
+    expect(words('workspace.room_message', note, bob.id)).toBe("You added a note")
+    expect(words('workspace.room_message', { ...note, resolution: 'done' }, alice.id)).toBe(`${alice.display_name} completed a note`)
+    expect(words('workspace.room_message', { ...note, resolution: 'deleted' }, alice.id)).toBe(`${alice.display_name} deleted a note`)
+  })
+
+  it('does not name or picture the owner a held mail wake is written as', () => {
+    const wake = { kind: 'steer_request', actor_id: alice.id, via: 'agent mail' }
+    expect(words('workspace.room_message', { ...wake, state: 'queued' })).toBe('A line telling the agent to read its inbox is waiting for the member in control')
+    expect(words('workspace.room_message', { ...wake, state: 'denied' })).toBe('A line telling the agent to read its inbox was dismissed')
+    expect(words('workspace.room_message', { ...wake, via: undefined, state: 'denied' })).toBe(`A message from ${alice.display_name} was declined`)
+
+    const row = (payload: unknown) => render(<EventRow event={{ ...event('workspace.room_message', payload), run_id: 'run_planner' }} raw={false} />).container
+    const mail = row({ ...wake, state: 'queued' })
+    expect(mail.querySelector('[data-slot=agent-glyph]')).not.toBeNull()
+    expect(mail.querySelector('[data-slot=avatar]')).toBeNull()
+    expect(row({ ...wake, via: undefined, state: 'queued' }).querySelector('[data-slot=avatar]')).not.toBeNull()
+  })
+
+  it('names both logins when a session moves between logins, and nothing new between default logins', () => {
+    expect(words('run.account', { account_member_id: alice.id, previous_account_member_id: bob.id }))
+      .toBe(`Moved from your account to ${alice.display_name}'s account`)
+    expect(words('run.account', { account_member_id: alice.id, previous_account_member_id: bob.id, login: 'default', previous_login: 'default' }))
+      .toBe(`Moved from your account to ${alice.display_name}'s account`)
+    expect(words('run.account', { account_member_id: bob.id, previous_account_member_id: bob.id, login: 'lgn-console0001', previous_login: '', login_name: 'console', previous_login_name: '', per_use: true }))
+      .toBe('Moved from login default to login consolePer use · yoursBilled per use to your account, login console')
+    expect(words('run.account', { account_member_id: alice.id, previous_account_member_id: alice.id, login: 'lgn-console0001', previous_login: '', login_name: 'console', previous_login_name: '', per_use: true }))
+      .toBe(`Moved from login default to login consolePer use · ${alice.display_name}'sBilled per use to ${alice.display_name}'s account, login console`)
+    expect(words('run.account', { account_member_id: alice.id, previous_account_member_id: bob.id, login: 'lgn-work0000001', previous_login: '', login_name: 'work', previous_login_name: '' }))
+      .toBe(`Moved from your account, login default to ${alice.display_name}'s account, login work`)
   })
 })
 

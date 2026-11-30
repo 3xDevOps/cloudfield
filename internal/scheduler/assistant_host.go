@@ -8,10 +8,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/harness"
-	"github.com/3xDevOps/Aether/internal/ptyhost"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // AssistantLaunch is how the assistant starts agent's ACP server: the
@@ -161,8 +161,10 @@ func (s *Scheduler) freshAssistantContainer(ctx context.Context, member domain.M
 	case len(running) > 0:
 		return "", fmt.Errorf("scheduler: a sign-in for the assistant is running (%s); finish it first", running[0])
 	}
-	release, err := s.tryReserveCapacity(ctx)
+	claim := &memoryClaim{bytes: startupMemoryBytes, op: opStart}
+	release, err := s.tryReserveCapacity(ctx, claim)
 	if err != nil {
+		s.countRefusal(ctx, claim, err)
 		return "", err
 	}
 	defer release()
@@ -196,7 +198,7 @@ func (s *Scheduler) freshAssistantContainer(ctx context.Context, member domain.M
 		return s.createAssistantContainer(ctx, member)
 	}
 	if len(removed) > 0 {
-		return "", fmt.Errorf("scheduler: the assistant's sign-in held what Aether does not keep, and it was removed: %s. Retry starts with the rest; if the agent then reports no sign-in, sign in for the assistant again", strings.Join(removed, "; "))
+		return "", fmt.Errorf("scheduler: the assistant's sign-in held what Cloudfield does not keep, and it was removed: %s. Retry starts with the rest; if the agent then reports no sign-in, sign in for the assistant again", strings.Join(removed, "; "))
 	}
 	if err = s.verifyAssistantSignIn(ctx, member, agent); err != nil {
 		return "", err

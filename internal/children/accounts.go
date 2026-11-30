@@ -1,13 +1,16 @@
 package children
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/fallback"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/fallback"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 const (
@@ -15,6 +18,7 @@ const (
 	choiceExhausted    = "exhausted"
 	choiceNotInstalled = "not-installed"
 	choiceNotSignedIn  = "not-signed-in"
+	choiceOff          = "off"
 )
 
 var modeNames = map[string]domain.LaunchMode{
@@ -32,16 +36,98 @@ func modeName(m domain.LaunchMode) string {
 	return "standard"
 }
 
-// choices lists what the policy lets a child run, each with its state.
+// choices lists what the policy lets a child run, each with its state: every
+// agent on the owner's own account and on each account shared with the owner
+// whose owner reaches the parent's workspaces.
 func (s *Service) choices(ctx context.Context, p *policy) ([]protocol.ChildChoice, error) {
+	accounts, err := s.sharedAccounts(ctx, p.owner)
+	if err != nil {
+		return nil, err
+	}
+	var out []protocol.ChildChoice
+	for _, account := range accounts {
+		if _, err := s.cfg.Authorize(ctx, s.cfg.Store, p.owner, string(account), p.workspaces()); errors.Is(err, permissions.ErrDenied) || errors.Is(err, permissions.ErrNoAccess) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		list, err := s.agentChoices(ctx, p.owner, account)
+		if err != nil {
+			return nil, err
+		}
+		for i, c := range list {
+			switch {
+			case c.Status == choiceNotInstalled:
+				continue
+			case p.settings.Off.Covers(c.Harness, account):
+				list[i].Status, list[i].Detail = choiceOff, offDetail(p.settings.Off, c.Harness, account, c.AccountName)
+				continue
+			}
+			keeps, err := s.keepsLogins(ctx, account, c.Harness)
+			if err != nil {
+				return nil, err
+			}
+			start := domain.AccountOf(account)
+			// The listing reads the account's default login's files. Where the
+			// account's owner keeps logins, a subsession is judged as dispatch
+			// judges it: by the login it starts from, which signs in, and the
+			// login a spent one gives way to.
+			if keeps {
+				var inherited domain.LoginID
+				if account == p.parent.AccountMember() && c.Harness == p.parent.Harness && p.parent.HomeMember() == p.owner {
+					inherited = cmp.Or(p.parent.AccountLogin, domain.DefaultLogin)
+				}
+				login, loginErr := s.cfg.Runs.ChildLogin(ctx, p.parent.WorkspaceID, p.owner, account, inherited, c.Harness, p.parent.Mode, p.parent.Permission)
+				if loginErr != nil {
+					list[i].Status, list[i].Detail = choiceNotSignedIn, loginErr.Error()
+					continue
+				}
+				list[i].Status, list[i].Detail, start.Login = choiceReady, "", login
+			}
+			if list[i].Status != choiceReady {
+				continue
+			}
+			used, ok := s.usedPercent(ctx, p.owner, start, c.Harness)
+			if keeps {
+				used, ok = s.dispatchUsed(ctx, p, start, c.Harness, p.parent.Mode)
+			}
+			if ok && used >= fallback.ExhaustedPercent {
+				list[i].Status, list[i].Detail = choiceExhausted, fmt.Sprintf("%s's %s usage is at %.0f%%", c.AccountName, c.Harness, used)
+			}
+		}
+		out = append(out, list...)
+	}
+	return out, nil
+}
+
+func (s *Service) sharedAccounts(ctx context.Context, member domain.MemberID) ([]domain.MemberID, error) {
+	sharers, err := s.cfg.Store.ListAccountOwners(ctx, member)
+	if err != nil {
+		return nil, err
+	}
+	accounts := []domain.MemberID{member}
+	for _, m := range sharers {
+		accounts = append(accounts, m.ID)
+	}
+	return accounts, nil
+}
+
+// offDetail names the command that turns harness back on for account: the
+// agent's own entry when it is off everywhere, else the account's.
+func offDetail(off domain.ChildChoicesOff, harness string, account domain.MemberID, accountName string) string {
+	on := "aether subsessions on --agent " + harness
+	if !off.Covers(harness, "") {
+		on += " --account " + string(account)
+	}
+	return fmt.Sprintf("%s on %s's account is off for subsessions in the owner's settings (Subsession agents in the launch panel, or %s)", harness, accountName, on)
+}
+
+// agentChoices lists every agent on account, which the caller authorized.
+func (s *Service) agentChoices(ctx context.Context, owner, account domain.MemberID) ([]protocol.ChildChoice, error) {
 	if s.cfg.Agents == nil || s.cfg.Agents() == nil {
 		return nil, fmt.Errorf("agent listing is unavailable")
 	}
-	return s.agentChoices(ctx, p, p.owner)
-}
-
-func (s *Service) agentChoices(ctx context.Context, p *policy, account domain.MemberID) ([]protocol.ChildChoice, error) {
-	agents, err := s.cfg.Agents().ListAgents(ctx, p.owner, account)
+	agents, err := s.cfg.Agents().ListAgents(ctx, owner, account)
 	if err != nil {
 		return nil, err
 	}
@@ -51,9 +137,12 @@ func (s *Service) agentChoices(ctx context.Context, p *policy, account domain.Me
 	}
 	out := make([]protocol.ChildChoice, 0, len(agents))
 	for _, a := range agents {
-		c := protocol.ChildChoice{AccountMemberID: string(account), AccountName: name, Harness: a.Name, Status: choiceReady}
+		c := protocol.ChildChoice{AccountMemberID: string(account), AccountName: name, Harness: a.Name, DisplayName: a.DisplayName, Status: choiceReady}
 		c.Modes = []string{"standard", "background"}
 		c.DefaultMode = "standard"
+		if s.cfg.Runs.WakeRefusal(a.Name, domain.LaunchTUI) != nil {
+			c.Modes, c.DefaultMode = []string{"background"}, "background"
+		}
 		if a.EnhancedInstalled {
 			c.Modes = append([]string{"enhanced"}, c.Modes...)
 			c.DefaultMode = "enhanced"
@@ -62,27 +151,63 @@ func (s *Service) agentChoices(ctx context.Context, p *policy, account domain.Me
 		case !a.Installed:
 			c.Status = choiceNotInstalled
 			c.Detail = fmt.Sprintf("%s is not installed in %s's environment; they run aether agent add %s", a.Name, name, a.Name)
+		case a.OwnAccountOnly:
+			c.Status = choiceNotInstalled
+			c.Detail = fmt.Sprintf("%s is your own agent definition, which runs only on your own account", a.Name)
+		case a.Unavailable != "":
+			c.Status = choiceNotSignedIn
+			c.Detail = a.Unavailable
 		case a.LoginMissing || (a.LoginFound != nil && !*a.LoginFound):
 			c.Status = choiceNotSignedIn
 			c.Detail = fmt.Sprintf("%s is not signed in to %s; they sign in with aether agent login %s", name, a.Name, a.Name)
-		default:
-			if used, ok := s.usedPercent(ctx, p.owner, account, a.Name); ok && used >= fallback.ExhaustedPercent {
-				c.Status = choiceExhausted
-				c.Detail = fmt.Sprintf("%s's %s usage is at %.0f%%", name, a.Name, used)
-			}
+		case a.LoginProblem != "":
+			c.Detail = fmt.Sprintf("%s's %s login may be signed out: %s", name, a.Name, a.LoginProblem)
 		}
 		out = append(out, c)
 	}
 	return out, nil
 }
 
-// usedPercent is the account's quota use for harness, when readable.
-func (s *Service) usedPercent(ctx context.Context, owner, account domain.MemberID, harness string) (float64, bool) {
-	measured, err := fallback.Measure(ctx, s.cfg.Store, s.cfg.Usage, owner, string(account), harness, domain.AccountFallback{})
+// usedPercent is login's quota use for harness, when readable.
+func (s *Service) usedPercent(ctx context.Context, owner domain.MemberID, login domain.Account, harness string) (float64, bool) {
+	measured, err := fallback.Measure(ctx, s.cfg.Store, s.cfg.Usage, owner, login, harness, domain.AccountFallback{})
 	if err != nil {
 		return 0, false
 	}
-	used, ok := measured[account]
+	used, ok := measured[login]
+	return used, ok
+}
+
+// keepsLogins reports whether account's owner keeps login rows of harness.
+func (s *Service) keepsLogins(ctx context.Context, account domain.MemberID, harness string) (bool, error) {
+	rows, err := s.cfg.Store.ListAgentLogins(ctx, account, harness)
+	return len(rows) > 0, err
+}
+
+// dispatchUsed is the quota use, when readable, of the login dispatch runs
+// a subsession of p's owner on when it starts from start: start, or another
+// login of its account that start gives way to.
+func (s *Service) dispatchUsed(ctx context.Context, p *policy, start domain.Account, harness string, mode domain.LaunchMode) (float64, bool) {
+	unknown, err := s.cfg.Runs.LoginUsageUnknown(ctx, p.owner, start, harness)
+	if err != nil {
+		return 0, false
+	}
+	payer, err := s.cfg.Runs.LoginPayer(ctx, p.parent.WorkspaceID, p.owner, harness, mode)
+	if err != nil {
+		return 0, false
+	}
+	policy := domain.AccountFallback{Disabled: p.parent.Fallback.Disabled, Order: []domain.MemberID{start.Member}}
+	measured, err := fallback.MeasureStart(ctx, s.cfg.Store, s.cfg.Usage, p.owner, start, harness, policy, unknown && payer == "")
+	if err != nil {
+		return 0, false
+	}
+	chosen, _ := fallback.Select(ctx, s.cfg.Store, measured, p.owner, start, harness, p.workspaces(), policy, func(ctx context.Context, login domain.Account) (bool, error) {
+		if payer != "" && login.Login.Added() {
+			return false, nil
+		}
+		return s.cfg.Runs.FallbackLaunchable(ctx, p.owner, start.Member, login, harness, mode, p.parent.Permission)
+	})
+	used, ok := measured[chosen]
 	return used, ok
 }
 
@@ -98,6 +223,7 @@ func (s *Service) memberName(ctx context.Context, id domain.MemberID) (string, e
 type launchSpec struct {
 	harness  string
 	account  domain.MemberID
+	login    domain.LoginID
 	mode     domain.LaunchMode
 	model    string
 	fallback domain.AccountFallback
@@ -116,25 +242,57 @@ func (s *Service) choose(ctx context.Context, p *policy, req protocol.ChildStart
 	if err := domain.ValidModel(req.Model); err != nil {
 		return launchSpec{}, invalid("%s", err.Error())
 	}
-	if req.AccountMemberID != "" && domain.MemberID(req.AccountMemberID) != p.owner {
-		return launchSpec{}, denied("subsessions use the owner's own %s account", req.Harness)
+	account := p.owner
+	var login domain.LoginID
+	switch {
+	case req.AccountMemberID != "":
+		account = domain.MemberID(req.AccountMemberID)
+	case req.Harness == p.parent.Harness && p.parent.HomeMember() == p.owner:
+		account, login = p.parent.AccountMember(), cmp.Or(p.parent.AccountLogin, domain.DefaultLogin)
 	}
-	spec := launchSpec{harness: req.Harness, account: p.owner, mode: mode, model: req.Model, fallback: p.parent.Fallback}
-	choices, err := s.choices(ctx, p)
+	if err := s.admit(ctx, p, account); err != nil {
+		return launchSpec{}, rpcErr(protocol.MethodChildStart, err)
+	}
+	if p.settings.Off.Covers(req.Harness, account) {
+		name, err := s.memberName(ctx, account)
+		if err != nil {
+			return launchSpec{}, rpcErr(protocol.MethodChildStart, err)
+		}
+		return launchSpec{}, denied("%s; aether-internal subsession options lists the agents and accounts that are on", offDetail(p.settings.Off, req.Harness, account, name))
+	}
+	choices, err := s.agentChoices(ctx, p.owner, account)
+	if err != nil {
+		return launchSpec{}, rpcErr(protocol.MethodChildStart, err)
+	}
+	keeps, err := s.keepsLogins(ctx, account, req.Harness)
 	if err != nil {
 		return launchSpec{}, rpcErr(protocol.MethodChildStart, err)
 	}
 	for _, c := range choices {
-		if c.Harness == req.Harness && (c.Status == choiceNotInstalled || c.Status == choiceNotSignedIn) {
-			return launchSpec{}, denied("%s", c.Detail)
+		if c.Harness != req.Harness || (c.Status != choiceNotInstalled && c.Status != choiceNotSignedIn) || (keeps && c.Status == choiceNotSignedIn) {
+			continue
 		}
+		return launchSpec{}, denied("%s", c.Detail)
 	}
+	spec := launchSpec{harness: req.Harness, account: account, login: login, mode: mode, model: req.Model, fallback: p.parent.Fallback}
 	defaultMode, err := s.cfg.Runs.DefaultMode(ctx, p.owner, spec.account, spec.harness)
 	if err != nil {
 		return launchSpec{}, invalid("agent %q: %s; aether-internal subsession options lists the agents", req.Harness, err.Error())
 	}
 	if spec.mode == "" {
 		spec.mode = defaultMode
+		if s.cfg.Runs.WakeRefusal(spec.harness, spec.mode) != nil {
+			spec.mode = domain.LaunchHeadless
+		}
+	} else if refusal := s.cfg.Runs.WakeRefusal(spec.harness, spec.mode); refusal != nil {
+		return launchSpec{}, denied("%s", refusal.Error())
+	}
+	// Where the account's owner keeps logins, the default login's files
+	// decide nothing: a subsession is refused only when no login serves it.
+	if keeps {
+		if _, err := s.cfg.Runs.ChildLogin(ctx, p.parent.WorkspaceID, p.owner, account, login, req.Harness, spec.mode, p.parent.Permission); err != nil {
+			return launchSpec{}, denied("%s", err.Error())
+		}
 	}
 	return spec, nil
 }

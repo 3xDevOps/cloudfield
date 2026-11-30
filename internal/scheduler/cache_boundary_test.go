@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/disk"
-	"github.com/3xDevOps/Aether/internal/memberhome"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 func TestCachePartialRemovalRetriesBelowTargetsAfterRestart(t *testing.T) {
@@ -112,14 +112,17 @@ func TestOpenTerminalDoesNotPinExitedUpdater(t *testing.T) {
 	if err := e.rt.Stop(t.Context(), cid, 0); err != nil {
 		t.Fatal(err)
 	}
-	failure := &destroyFailureRuntime{Runtime: e.rt, destroyErr: errors.New("destroy failed")}
-	e.sched.cfg.Runtime = failure
+	e.rt.mu.Lock()
+	e.rt.destroyErr = errors.New("destroy failed")
+	e.rt.mu.Unlock()
 	e.sched.sweepCaches(t.Context(), false)
 	info, cacheErr := e.sched.cfg.Homes.ReadCache(e.member.ID, "terminal")
 	if cacheErr != nil || len(info.Owners) != 1 {
 		t.Fatalf("failed updater retry key lost: %+v, %v", info, cacheErr)
 	}
-	failure.destroyErr = nil
+	e.rt.mu.Lock()
+	e.rt.destroyErr = nil
+	e.rt.mu.Unlock()
 	e.sched.sweepCaches(t.Context(), false)
 	if _, err := e.rt.FindByCreationKey(t.Context(), key); !errors.Is(err, runtime.ErrNotFound) {
 		t.Fatalf("exited updater retained: %v", err)

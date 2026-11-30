@@ -7,6 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // replayBatch is how many events a replaying subscription reads from the
@@ -24,6 +26,32 @@ type InProc struct {
 	seq    uint64
 	subs   map[*inprocSub]struct{}
 	closed bool
+	hidden map[domain.RunID]struct{}
+}
+
+// Hide drops every event published about run until Show: a spare session is
+// unknown to members and to the services that follow the bus, and nothing
+// about it is logged for a later replay.
+func (b *InProc) Hide(run domain.RunID) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.hidden == nil {
+		b.hidden = make(map[domain.RunID]struct{})
+	}
+	b.hidden[run] = struct{}{}
+}
+
+func (b *InProc) Show(run domain.RunID) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.hidden, run)
+}
+
+func (b *InProc) hides(run domain.RunID) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	_, hidden := b.hidden[run]
+	return run != "" && hidden
 }
 
 // NewInProc builds an in-process bus. log may be nil, in which case
@@ -47,7 +75,9 @@ func NewInProc(ctx context.Context, log EventLog) (*InProc, error) {
 // event that live subscribers saw. Sequence assignment, the log write, and
 // fan-out happen under one lock, so concurrent publishes (and Subscribe)
 // serialize on the disk write - a deliberate trade for a gapless, ordered
-// cursor.
+// cursor. A caller-supplied ID is looked up before taking the lock; a
+// duplicate that races past that lookup fails the log's unique ID and is
+// reconciled the same way.
 func (b *InProc) Publish(ctx context.Context, e Event) (Event, error) {
 	if e.Payload == nil {
 		return Event{}, ErrNoPayload
@@ -55,16 +85,24 @@ func (b *InProc) Publish(ctx context.Context, e Event) (Event, error) {
 	if e.WorkspaceID == "" {
 		return Event{}, ErrNoWorkspace
 	}
+	if b.hides(e.RunID) {
+		return e, nil
+	}
 	if e.Type == "" {
 		e.Type = e.Payload.EventType()
 	} else if e.Type != e.Payload.EventType() {
 		return Event{}, fmt.Errorf("events: type %q does not match payload type %q", e.Type, e.Payload.EventType())
 	}
-	if e.ID == "" {
-		e.ID = newEventID()
-	}
 	if e.Time.IsZero() {
 		e.Time = time.Now().UTC()
+	}
+	_, ephemeral := e.Payload.(Ephemeral)
+	lookupErr := ErrEventNotFound
+	var existing Event
+	if e.ID == "" {
+		e.ID = newEventID()
+	} else if lookup, ok := b.log.(EventLogByID); ok && !ephemeral {
+		existing, lookupErr = lookup.Get(ctx, e.ID)
 	}
 
 	b.mu.Lock()
@@ -72,7 +110,7 @@ func (b *InProc) Publish(ctx context.Context, e Event) (Event, error) {
 	if b.closed {
 		return Event{}, ErrBusClosed
 	}
-	if _, ok := e.Payload.(Ephemeral); ok {
+	if ephemeral {
 		for s := range b.subs {
 			if s.filter.Matches(e) {
 				s.enqueue(e)
@@ -80,19 +118,14 @@ func (b *InProc) Publish(ctx context.Context, e Event) (Event, error) {
 		}
 		return e, nil
 	}
-	if e.ID != "" && b.log != nil {
-		if lookup, ok := b.log.(EventLogByID); ok {
-			existing, err := lookup.Get(ctx, e.ID)
-			switch {
-			case err == nil:
-				if !sameEvent(existing, e) {
-					return Event{}, ErrEventIDConflict
-				}
-				return existing, nil
-			case !errors.Is(err, ErrEventNotFound):
-				return Event{}, fmt.Errorf("events: look up event %s: %w", e.ID, err)
-			}
+	switch {
+	case lookupErr == nil:
+		if !sameEvent(existing, e) {
+			return Event{}, ErrEventIDConflict
 		}
+		return existing, nil
+	case !errors.Is(lookupErr, ErrEventNotFound):
+		return Event{}, fmt.Errorf("events: look up event %s: %w", e.ID, lookupErr)
 	}
 	e.Seq = b.seq + 1
 	if b.log != nil {

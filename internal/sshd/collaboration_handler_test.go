@@ -5,17 +5,19 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/collab"
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/evidence"
-	"github.com/3xDevOps/Aether/internal/gitengine"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/collab"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/evidence"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 type handlerRoomService struct {
@@ -31,6 +33,11 @@ type handlerRoomService struct {
 	denyID            string
 	denySession       string
 	denyGeneration    uint64
+	resolveResult     *store.RoomMessage
+	resolveErr        error
+	resolveID         string
+	resolveBy         domain.MemberID
+	resolveOutcome    store.RoomResolution
 	protectRun        domain.RunID
 }
 
@@ -61,6 +68,12 @@ func (f *handlerRoomService) Deny(_ context.Context, id string, _ domain.MemberI
 	f.denySession = session
 	f.denyGeneration = generation
 	return f.denyResult, nil
+}
+func (f *handlerRoomService) Resolve(_ context.Context, id string, by domain.MemberID, outcome store.RoomResolution) (*store.RoomMessage, error) {
+	f.resolveID = id
+	f.resolveBy = by
+	f.resolveOutcome = outcome
+	return f.resolveResult, f.resolveErr
 }
 func (f *handlerRoomService) Protect(_ context.Context, run domain.RunID, _ domain.MemberID) error {
 	f.protectRun = run
@@ -102,6 +115,10 @@ func (f *persistentRoomService) Deny(ctx context.Context, id string, _ domain.Me
 	return f.db.GetRoomMessage(ctx, id)
 }
 
+func (f *persistentRoomService) Resolve(ctx context.Context, id string, by domain.MemberID, outcome store.RoomResolution) (*store.RoomMessage, error) {
+	return f.db.ResolveRoomMessage(ctx, id, outcome, by, time.Now().UTC())
+}
+
 func (f *persistentRoomService) Protect(ctx context.Context, run domain.RunID, _ domain.MemberID) error {
 	return f.db.SetRunProtected(ctx, run, true)
 }
@@ -116,8 +133,10 @@ type handlerEvidenceService struct {
 	captureSeen bool
 }
 
-func (f *handlerEvidenceService) List(context.Context, domain.WorkspaceID, domain.RunID, string, int) (protocol.EvidencePacketListResult, error) {
-	return f.list, nil
+func (f *handlerEvidenceService) List(_ context.Context, _ domain.WorkspaceID, _ domain.RunID, _ string, _ int, shows func(domain.RunID) bool) (protocol.EvidencePacketListResult, error) {
+	out := f.list
+	out.Packets = slices.DeleteFunc(slices.Clone(out.Packets), func(p protocol.EvidencePacket) bool { return !shows(domain.RunID(p.RunID)) })
+	return out, nil
 }
 
 func (f *handlerEvidenceService) Get(context.Context, domain.WorkspaceID, string) (protocol.EvidencePacket, error) {
@@ -240,6 +259,48 @@ func TestRoomHandlersPermissionsBoundsAndMutations(t *testing.T) {
 	}
 	if rooms.denyID != queued.ID || rooms.denySession != "controller-tab" || rooms.denyGeneration != 7 {
 		t.Fatalf("deny service decision=%q/%q/%d", rooms.denyID, rooms.denySession, rooms.denyGeneration)
+	}
+}
+
+func TestRoomResolveHandlerRoutesValidatesAndGuardsMembership(t *testing.T) {
+	e := newTestEnv(t, nil)
+	msg := handlerRoomMessage("room-note", e.ws.ID, e.run.ID, e.member.ID)
+	msg.Kind = store.RoomMessageComment
+	if err := e.store.CreateRoomMessage(context.Background(), msg); err != nil {
+		t.Fatalf("create comment: %v", err)
+	}
+	rooms := &handlerRoomService{resolveResult: handlerRoomMessage("room-note", e.ws.ID, e.run.ID, e.member.ID)}
+	rooms.resolveResult.Resolution = store.RoomResolutionDone
+	e.srv.cfg.Services.Rooms = rooms
+
+	var resolved protocol.RunRoomResolveResult
+	if err := handlerCallJSON(t, e, e.member.ID, protocol.MethodRunRoomResolve, protocol.RunRoomResolveParams{
+		MessageID: msg.ID, Outcome: protocol.RoomResolutionDone,
+	}, &resolved); err != nil {
+		t.Fatalf("resolve room message: %v", err)
+	}
+	if rooms.resolveID != msg.ID || rooms.resolveBy != e.member.ID || rooms.resolveOutcome != store.RoomResolutionDone ||
+		resolved.Message.Resolution != protocol.RoomResolutionDone {
+		t.Fatalf("resolve = %+v, service call id=%q by=%q outcome=%q", resolved, rooms.resolveID, rooms.resolveBy, rooms.resolveOutcome)
+	}
+
+	if err := handlerCallJSON(t, e, e.member.ID, protocol.MethodRunRoomResolve, protocol.RunRoomResolveParams{
+		MessageID: msg.ID, Outcome: "archived",
+	}, nil); err == nil {
+		t.Fatal("invalid outcome succeeded")
+	}
+	if err := handlerCallJSON(t, e, e.member.ID, protocol.MethodRunRoomResolve, protocol.RunRoomResolveParams{
+		Outcome: protocol.RoomResolutionDone,
+	}, nil); err == nil {
+		t.Fatal("missing message_id succeeded")
+	}
+
+	// The View guard fences out a pending member before the service runs.
+	_, pending := addMember(t, e, "Pending", domain.RoleCollaborator, true)
+	if err := handlerCallJSON(t, e, pending.ID, protocol.MethodRunRoomResolve, protocol.RunRoomResolveParams{
+		MessageID: msg.ID, Outcome: protocol.RoomResolutionDone,
+	}, nil); err == nil {
+		t.Fatal("pending member resolve succeeded")
 	}
 }
 
@@ -401,5 +462,101 @@ func TestHandoffTransientEvidenceRetriesAndPublishesOneRoomRecord(t *testing.T) 
 	}
 	if !strings.Contains(page.Items[0].Body, "handoff-packet") {
 		t.Fatalf("handoff room record = %q, want packet attribution", page.Items[0].Body)
+	}
+}
+
+// The member who asked for a held mail wake reads the refusal on its card.
+func TestAMailWakeRefusedOverADraftTellsTheMemberWhatToDo(t *testing.T) {
+	refused := fmt.Errorf("%w: scheduler: %w", collab.ErrWakeNotTyped, domain.ErrWakeDraft)
+	want := "collab: the line was not typed and stays queued: scheduler: typed wake held: the terminal may have text that was not sent; send it with Enter and the line is typed after that"
+	if got := collaborationRPCError(refused); got.Code != protocol.CodeUnavailable || got.Message != want {
+		t.Fatalf("refusal = %+v, want %q", got, want)
+	}
+	held := fmt.Errorf("%w: scheduler: %w: the terminal printed 120ms ago", collab.ErrWakeNotTyped, domain.ErrWakeHeld)
+	if got := collaborationRPCError(held); got.Code != protocol.CodeUnavailable || got.Message != held.Error() {
+		t.Fatalf("another refusal = %+v, want the server's error %q", got, held)
+	}
+}
+
+// run.room.list with an idempotency key answers what became of the caller's
+// own message under that key. Another member's key, a key of another
+// session and a key nobody used all answer alike, with no message, and a
+// member who may not view the session is refused.
+func TestRoomListByIdempotencyKeyFindsOnlyTheCallersMessage(t *testing.T) {
+	e := newTestEnv(t, nil)
+	e.srv.cfg.Services.Rooms = &handlerRoomService{}
+	_, vera := addMember(t, e, "Vera", domain.RoleViewer, false)
+	mine := handlerRoomMessage("room-mine", e.ws.ID, e.run.ID, e.member.ID)
+	mine.IdempotencyKey = "key-1"
+	if err := e.store.CreateRoomMessage(t.Context(), mine); err != nil {
+		t.Fatal(err)
+	}
+	lookup := func(member domain.MemberID, run domain.RunID, key string) (protocol.RoomMessageListResult, error) {
+		var res protocol.RoomMessageListResult
+		err := handlerCallJSON(t, e, member, protocol.MethodRunRoomList, protocol.RunRoomListParams{
+			WorkspaceID: string(e.ws.ID), RunID: string(run), IdempotencyKey: key}, &res)
+		return res, err
+	}
+	got, err := lookup(e.member.ID, e.run.ID, "key-1")
+	if err != nil || !got.ByKey || len(got.Messages) != 1 || got.Messages[0].ID != mine.ID || got.Messages[0].ActorID != string(e.member.ID) || got.Messages[0].State != protocol.RoomMessageQueued {
+		t.Fatalf("the sender's lookup = %+v, %v, want their message", got, err)
+	}
+	theirs, err := lookup(vera.ID, e.run.ID, "key-1")
+	unused, unusedErr := lookup(vera.ID, e.run.ID, "never-used")
+	if err != nil || unusedErr != nil || theirs.Messages == nil || len(theirs.Messages) != 0 || len(unused.Messages) != 0 {
+		t.Fatalf("another member's lookup of the key = %+v, %v; of an unused key = %+v, %v; want both empty", theirs, err, unused, unusedErr)
+	}
+	a, _ := json.Marshal(theirs)
+	b, _ := json.Marshal(unused)
+	if string(a) != string(b) {
+		t.Fatalf("another member's key answers %s, an unused key %s: they must not differ", a, b)
+	}
+	if _, err := lookup(e.member.ID, e.run.ID, strings.Repeat("k", protocol.CollaborationMaxIdempotencyKeyBytes+1)); err == nil {
+		t.Fatal("an over-long key was looked up")
+	}
+	if _, err := lookup(e.member.ID, "run-nope", "key-1"); err == nil {
+		t.Fatal("a lookup in a session that does not exist succeeded")
+	}
+	// The same key in another session of the caller's is another message.
+	other := createRunWithStatus(t, e, domain.RunRunning)
+	if got, err := lookup(e.member.ID, other.ID, "key-1"); err != nil || len(got.Messages) != 0 {
+		t.Fatalf("the key in another session = %+v, %v, want none", got, err)
+	}
+}
+
+// A member who lost access to the workspace can no longer read what became
+// of a message they sent a session in it: the lookup is refused like one in
+// a session that does not exist.
+func TestRoomListByIdempotencyKeyNeedsViewOfTheSession(t *testing.T) {
+	e := newAccessEnv(t, nil)
+	e.srv.cfg.Services.Rooms = &handlerRoomService{}
+	ctx := context.Background()
+	if err := e.db.GrantWorkspace(ctx, e.wsA.ID, e.u.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	run := &domain.Run{WorkspaceID: e.wsA.ID, MemberID: e.u.ID, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/run-t"}
+	if err := e.db.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	mine := handlerRoomMessage("room-u", e.wsA.ID, run.ID, e.u.ID)
+	mine.IdempotencyKey = "key-u"
+	if err := e.db.CreateRoomMessage(ctx, mine); err != nil {
+		t.Fatal(err)
+	}
+	params := protocol.RunRoomListParams{WorkspaceID: string(e.wsA.ID), RunID: string(run.ID), IdempotencyKey: "key-u"}
+	var res protocol.RoomMessageListResult
+	if err := handlerCallJSON(t, e.testEnv, e.u.ID, protocol.MethodRunRoomList, params, &res); err != nil || len(res.Messages) != 1 {
+		t.Fatalf("the sender's lookup while they have access = %+v, %v", res, err)
+	}
+	if err := handlerCallJSON(t, e.testEnv, e.v.ID, protocol.MethodRunRoomList, params, nil); err == nil {
+		t.Fatal("a member never granted the workspace looked a key up in its session")
+	}
+	if err := e.db.RevokeWorkspaceGrant(ctx, e.wsA.ID, e.u.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	err := handlerCallJSON(t, e.testEnv, e.u.ID, protocol.MethodRunRoomList, params, nil)
+	missing := handlerCallJSON(t, e.testEnv, e.u.ID, protocol.MethodRunRoomList, protocol.RunRoomListParams{WorkspaceID: string(e.wsA.ID), RunID: "run-nope", IdempotencyKey: "key-u"}, nil)
+	if err == nil || missing == nil || err.Error() != strings.ReplaceAll(missing.Error(), "run-nope", string(run.ID)) {
+		t.Fatalf("after access was revoked the lookup answered %v; of a session that does not exist %v; want the same refusal", err, missing)
 	}
 }

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func memoryControl(t *testing.T, method string, result any) (*protocol.Client, *fakeReply) {
@@ -91,7 +91,7 @@ func TestParseMemoryRejectsBadInputBeforeAnyRPC(t *testing.T) {
 		args []string
 		want string
 	}{
-		{nil, "usage: aether memory"},
+		{nil, "usage: cloudfield memory"},
 		{[]string{"forget"}, `unknown memory command "forget"`},
 		{[]string{"add", "no kind"}, "--kind is required"},
 		{[]string{"add", "--kind", "gotcha"}, "the note text is required"},

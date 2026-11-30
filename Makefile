@@ -5,7 +5,7 @@
 # release` also builds the dashboard, which needs Bun and Node, and the
 # Android APK, which needs Docker.
 
-MODULE  := github.com/3xDevOps/Aether
+MODULE  := github.com/3xDevOps/cloudfield
 # Both reach shell command lines - the linker flags here, the Windows resource
 # arguments in `release` - and a git tag may legally contain a quote, a
 # semicolon or a $. CI builds a pull request's own head with its own tags, so
@@ -13,11 +13,21 @@ MODULE  := github.com/3xDevOps/Aether
 # executing. Anything left empty falls back below.
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null | tr -cd 'A-Za-z0-9.+_-')
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null | tr -cd 'A-Za-z0-9')
+# The release's signed build and hotfix numbers, taken only from the make
+# command line (make RELEASE_BUILD=412 RELEASE_HOTFIX=0), never from the
+# environment. Unset is 0; anything but one run of digits stops the build
+# before it reaches a shell.
+nodigits = $(subst 0,,$(subst 1,,$(subst 2,,$(subst 3,,$(subst 4,,$(subst 5,,$(subst 6,,$(subst 7,,$(subst 8,,$(subst 9,,$(1)))))))))))
+release_number = $(if $(filter command line,$(origin $(1))),$(if $(and $(filter 1,$(words $($(1)))),$(if $(call nodigits,$($(1))),,1)),$($(1)),$(error $(1) must be a non-negative integer)),0)
+BUILD_NUMBER  := $(call release_number,RELEASE_BUILD)
+HOTFIX_NUMBER := $(call release_number,RELEASE_HOTFIX)
 VERSION := $(or $(VERSION),dev)
 COMMIT  := $(or $(COMMIT),unknown)
 LDFLAGS := -s -w \
 	-X $(MODULE)/internal/version.Version=$(VERSION) \
-	-X $(MODULE)/internal/version.Commit=$(COMMIT)
+	-X $(MODULE)/internal/version.Commit=$(COMMIT) \
+	-X $(MODULE)/internal/version.Build=$(BUILD_NUMBER) \
+	-X $(MODULE)/internal/version.Hotfix=$(HOTFIX_NUMBER)
 
 DIST := dist
 BUN  := bun
@@ -61,18 +71,25 @@ INTEGRATION_PKGS = $(filter-out $(INTEGRATION_SKIP),$(shell \
   grep -rl --include='*_test.go' -E '^//go:build .*integration' . \
   | xargs -n1 dirname | sed -e 's|^\./||' -e 's|^|./|' | sort -u))
 
-# Every package, minus TEST_SKIP. Assigned lazily - only `test` reads it. CI
-# shards the unit tests by setting TEST_PKGS or TEST_SKIP.
+# Every package, minus TEST_SKIP. Assigned lazily - only `test` reads it.
 TEST_PKGS = $(filter-out $(TEST_SKIP),$(shell go list ./... | sed 's|^$(MODULE)|.|'))
 
-# Race detector for `test`. The SQLite driver is transpiled C, which the
-# detector slows ten to twenty times, so a pull request in CI sets this empty
-# and the merge queue and main keep -race. -parallel 16 lets the tests that
+# Race detector for `test`, which CI runs with it on every event. The SQLite driver is
+# transpiled C, which the detector slows ten to twenty times; set this empty
+# for a quick local pass. -parallel 16 lets the tests that
 # wait on a timer or a socket overlap instead of queueing behind GOMAXPROCS.
 TEST_RACE ?= -race
 
-# Release matrix. The server and the edge are Linux-only by design (see the
-# v1 cut-line); the CLI additionally ships for macOS and Windows clients.
+# Turns off checkptr, which -race turns on, for the SQLite library's packages
+# only; every other package keeps it, a new modernc.org one included.
+SQLITE_NOCHECKPTR = \
+	-gcflags='modernc.org/sqlite/...=-d=checkptr=0' \
+	-gcflags='modernc.org/libc/...=-d=checkptr=0' \
+	-gcflags='modernc.org/memory=-d=checkptr=0' \
+	-gcflags='modernc.org/mathutil=-d=checkptr=0'
+
+# Release matrix. The server and the edge are Linux-only by design; the CLI
+# additionally ships for macOS and Windows clients.
 SERVER_PLATFORMS := linux/amd64 linux/arm64
 EDGE_PLATFORMS   := linux/amd64 linux/arm64
 CLI_PLATFORMS    := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64
@@ -120,12 +137,15 @@ ANDROID_RUN = docker run --rm \
 # Android installs an update only when its versionCode is above the installed
 # one, so the number has to rise with every release. A commit count does not,
 # across branches: a hotfix tagged off a shorter branch scores below the
-# release it fixes. scripts/android-version-code.sh derives it from the tag
-# instead and carries the formula and its ceilings. An unsigned or debug APK
-# can never install over a release, so an untagged tree builds code 1 rather
-# than failing; a signed build refuses a tag the script cannot parse, in the
-# recipe below. Assigned lazily - only `android` reads it.
-ANDROID_VERSION_CODE = $(or $(shell sh scripts/android-version-code.sh '$(VERSION)' 2>/dev/null),1)
+# release it fixes. scripts/android-version-code.sh derives it from the tag,
+# or from RELEASE_BUILD and RELEASE_HOTFIX when either is set, and carries
+# the formulas and their ceilings. An unsigned or debug APK can never install
+# over a release, so an untagged tree builds code 1 rather than failing; a
+# signed build, or one given a build, refuses a tag or build the script
+# cannot use, in the recipe below. Assigned lazily - only `android` reads it.
+ANDROID_BUILD_ARGS = $(if $(filter-out 0,$(BUILD_NUMBER) $(HOTFIX_NUMBER)),'$(BUILD_NUMBER)' '$(HOTFIX_NUMBER)')
+ANDROID_CODE_ARGS = '$(VERSION)' $(ANDROID_BUILD_ARGS)
+ANDROID_VERSION_CODE = $(or $(shell sh scripts/android-version-code.sh $(ANDROID_CODE_ARGS) 2>/dev/null),1)
 
 # versionName is a label Android never compares, but Play prints it in the
 # store listing and Android prints it in the phone's app info, where the tag's
@@ -149,8 +169,8 @@ ANDROID_JNILIBS  := android/app/src/main/jniLibs
 # crashes running Next's TypeScript step, so Next runs on Node like the CI
 # dashboard job: the Bun binary is copied out of its image into the Node one.
 # Their module and build caches live outside the tree, like Gradle's.
-ANDROID_GO_VERSION  := 1.26.10
-ANDROID_GO_IMAGE    := golang:$(ANDROID_GO_VERSION)@sha256:24a707af49702fa44f02785475d02fb752f6982d3e9c0afb7696e1f0204e7ce9
+ANDROID_GO_VERSION  := 1.26.11
+ANDROID_GO_IMAGE    := golang:$(ANDROID_GO_VERSION)@sha256:6e59e17a20f13c102e49d82dffab66d41cffe6c266b225d82794328aea859ab5
 ANDROID_BUN_VERSION := 1.3.14
 ANDROID_BUN_IMAGE   := oven/bun:$(ANDROID_BUN_VERSION)@sha256:e10577f0db68676a7024391c6e5cb4b879ebd17188ab750cf10024a6d700e5c4
 ANDROID_NODE_IMAGE  := node:22@sha256:0e5f906573693feaa1e21057ebdcfdb5bd5021f050b2dc7c9deceb629c7da2a8
@@ -179,9 +199,13 @@ ANDROID_AAB   := aether-android-unsigned.aab
 ANDROID_BUILT := app-release-unsigned.apk
 endif
 
-.PHONY: all build chatgpt-plugin claude-connector agents-image browser-image browser-smoke edge-image test test-agents test-integration test-e2e test-edge-upgrade test-scripts test-native-hooks vet lint lint-workflows vulncheck fmt-check public-audit dashboard android android-cli android-debug release release-binaries deploy clean
+.PHONY: all build proto chatgpt-plugin claude-connector agents-image browser-image browser-smoke edge-image test test-store test-agents test-integration test-e2e test-edge-upgrade test-scripts test-native-hooks vet lint vet-client lint-workflows vulncheck fmt-check public-audit dashboard android android-cli android-debug release release-binaries deploy clean
 
 all: build
+
+# The guest kernel and the tests that boot VMs, in a file of their own so
+# CI's vm area (scripts/ci-classify-areas.sh) can name them.
+include vm.mk
 
 build: dashboard
 	CGO_ENABLED=0 go build -ldflags '$(LDFLAGS)' -o $(DIST)/ ./cmd/aether-server ./cmd/aether ./cmd/aether-edge
@@ -191,7 +215,8 @@ browser-image:
 
 edge-image:
 	docker build --tag '$(EDGE_IMAGE)' --file images/edge/Dockerfile \
-		--build-arg VERSION='$(VERSION)' --build-arg COMMIT='$(COMMIT)' .
+		--build-arg VERSION='$(VERSION)' --build-arg COMMIT='$(COMMIT)' \
+		--build-arg RELEASE_BUILD='$(BUILD_NUMBER)' --build-arg RELEASE_HOTFIX='$(HOTFIX_NUMBER)' .
 
 # A working Ubuntu kernel/user-namespace AppArmor policy is a prerequisite;
 # sandbox failures fail this gate, never trigger an unconfined fallback.
@@ -201,7 +226,11 @@ browser-smoke:
 	$(BROWSER_RUN) --test /opt/aether-browser/companion.test.mjs
 
 test:
-	go test $(TEST_RACE) -parallel 16 $(TEST_PKGS)
+	go test $(TEST_RACE)$(if $(TEST_RACE), $(SQLITE_NOCHECKPTR)) -parallel 16 -timeout 20m $(TEST_PKGS)
+
+# internal/store under the race detector, as CI's store-tests job runs it.
+test-store:
+	go test -race $(SQLITE_NOCHECKPTR) -parallel 16 -timeout 20m ./internal/store
 
 # The `integration`-tagged tests (real Docker, real git), in the packages that
 # carry them - the unit tests are `make test`'s job. CI shards it with
@@ -221,7 +250,7 @@ agents-image:
 # needs Docker and real git, and `make agents-image` first.
 test-agents:
 	AETHER_AGENTS_IMAGE='$(AGENTS_IMAGE)' go test $(if $(INTEGRATION_NORACE),,-race) -count=1 -timeout=15m -tags integration \
-		-run '^(TestIntegrationRealAgents|TestIntegrationSilentModelParksAsPossibleStall)$$' -v ./internal/server
+		-run '^(TestIntegrationRealAgents|TestIntegrationSilentModelParksAsPossibleStall|TestIntegrationClaudeEnhancedSleepsAndWakes|TestIntegrationAlwaysAllowAnswersClaudeCodesPermissionRequests)$$' -v ./internal/server
 
 # The dashboard end-to-end suite drives the built SPA in a real browser
 # against a real `aether gui` gateway and a real aether-server, so it runs on
@@ -236,7 +265,7 @@ test-e2e: build
 # tree (docs/testing.md, "Edge upgrade qualification"). It needs root,
 # Docker with Compose and buildx, jq, curl, and git history with tags.
 test-edge-upgrade:
-	go test -count=1 -timeout=17m -tags edgeupgrade -run '^TestEdgeUpgrade$$' -v ./internal/edge/edgetest/
+	go test -count=1 -timeout=25m -tags edgeupgrade -run '^TestEdgeUpgrade$$' -v ./internal/edge/edgetest/
 
 # The shell scripts in scripts/ have hermetic tests of their own: every
 # external command they call is stubbed, so nothing here touches the network,
@@ -248,15 +277,25 @@ test-scripts:
 	sh scripts/install-sysbox-test.sh
 	sh scripts/deploy-test.sh
 	sh scripts/publish-release-test.sh
+	sh scripts/publish-pointer-test.sh
+	sh scripts/promote-plan-test.sh
+	sh scripts/nightly-plan-test.sh
+	sh scripts/nightly-prune-test.sh
+	sh scripts/create-release-tag-test.sh
+	sh scripts/release-tag-commit-test.sh
+	sh scripts/edge-attestation-test.sh
+	sh scripts/edge-channel-takes-test.sh
+	sh scripts/require-admin-test.sh
 	sh scripts/release-ci-check-test.sh
+	sh scripts/release-hotfix-test.sh
+	sh scripts/release-tag-path-test.sh
 	sh scripts/android-version-code-test.sh
 	sh scripts/android-verify-signature-test.sh
 	sh scripts/ci-classify-areas-test.sh
-	sh scripts/ci-classify-changes-test.sh
-	sh scripts/ci-classify-desktop-test.sh
-	sh scripts/ci-classify-edge-test.sh
-	sh scripts/ci-classify-platform-test.sh
+	sh scripts/ci-queue-verdict-test.sh
+	sh scripts/ci-reap-queue-runs-test.sh
 	sh scripts/edge-go-version-test.sh
+	sh scripts/bump-agent-pins-test.sh
 	sh scripts/edge-nginx-test.sh
 	sh scripts/edge-update-test.sh
 	sh scripts/chatgpt-plugin-test.sh
@@ -269,6 +308,7 @@ test-native-hooks:
 vet:
 	go vet ./...
 	go vet -tags edgeupgrade ./internal/edge/edgetest/
+	go vet -tags kvm $(KVM_PKGS)
 
 # golangci-lint cannot decode export data produced by a Go newer than the one
 # that built it, so on a host whose default Go is ahead of go.mod's toolchain
@@ -287,6 +327,22 @@ lint:
 		--schema "file://$$(go env GOMODCACHE)/$(GOLANGCI_LINT_MODULE)/jsonschema/golangci.next.jsonschema.json"
 	$(GOLANGCI_LINT) run
 	$(GOLANGCI_LINT) run --build-tags edgeupgrade ./internal/edge/edgetest/
+	$(GOLANGCI_LINT) run --build-tags kvm $(KVM_PKGS)
+	$(MAKE) vet-client
+
+# The client ships for Windows and macOS too. Before the merge queue, whose
+# Windows job vets and tests it there and whose release build compiles it
+# for both, nothing type-checks it or its tests for either: a test that
+# builds on Linux alone fails the Windows job for every entry queued behind
+# it. The packages are listed for the system they are vetted for, under the
+# toolchain go.mod pins, as the linter runs, and without cgo, as the release
+# is built. Only the system changes: a file for one of the arm64 builds alone
+# is first compiled by the queue's release build.
+vet-client:
+	set -e; for os in windows darwin; do \
+		pkgs=$$(GOOS=$$os CGO_ENABLED=0 GOTOOLCHAIN=$(GO_TOOLCHAIN) go list -deps -f '{{if .Module}}{{if .Module.Main}}{{.ImportPath}}{{end}}{{end}}' ./cmd/aether); \
+		GOOS=$$os CGO_ENABLED=0 GOTOOLCHAIN=$(GO_TOOLCHAIN) go vet $$pkgs; \
+	done
 
 lint-workflows:
 	@command -v shellcheck >/dev/null 2>&1 || { \
@@ -300,6 +356,14 @@ lint-workflows:
 # non-zero until upstream ships a fix. See docs/security.md.
 vulncheck:
 	go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
+
+# The VM helper's API code (internal/guest/guestpb). buf compiles the .proto
+# in Go, so this needs no protoc; every tool is pinned here.
+BUF_TEMPLATE = {"version":"v2","plugins":[ \
+  {"local":["go","run","google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.11"],"out":"internal/guest/guestpb","opt":"paths=source_relative"}, \
+  {"local":["go","run","google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2"],"out":"internal/guest/guestpb","opt":"paths=source_relative"}]}
+proto:
+	go run github.com/bufbuild/buf/cmd/buf@v1.75.0 generate --template '$(BUF_TEMPLATE)' internal/guest/guestpb
 
 fmt-check:
 	@out=$$(gofmt -l .); if [ -n "$$out" ]; then echo "gofmt needed on:"; echo "$$out"; exit 1; fi
@@ -323,7 +387,7 @@ android: android-cli
 		echo 'make android: ANDROID_KEYSTORE_FILE does not name a file: $(ANDROID_KEYSTORE_FILE)' >&2; \
 		exit 1; \
 	fi
-	@[ -z '$(ANDROID_SIGNING)' ] || sh scripts/android-version-code.sh '$(VERSION)' >/dev/null
+	@[ -z '$(ANDROID_SIGNING)$(ANDROID_BUILD_ARGS)' ] || sh scripts/android-version-code.sh $(ANDROID_CODE_ARGS) >/dev/null
 	$(ANDROID_RUN) $(ANDROID_SIGNING) $(ANDROID_IMAGE) \
 		./gradlew --console=plain test assembleRelease bundleRelease \
 			'-PaetherVersionName=$(ANDROID_VERSION_NAME)' -PaetherVersionCode=$(ANDROID_VERSION_CODE)

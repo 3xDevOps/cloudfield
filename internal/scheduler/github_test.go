@@ -15,8 +15,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/runtime"
-	"github.com/3xDevOps/Aether/internal/signing"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/signing"
 )
 
 const ghStatusLoggedIn = `{"hosts":{"github.com":[{"state":"success","active":true,"login":"octocat","scopes":"gist, read:org, repo, admin:ssh_signing_key"}]}}`
@@ -340,7 +340,7 @@ func TestConnectGitHubRefusesAKeyTheAccountDoesNotList(t *testing.T) {
 		t.Fatalf("EnsureTerminal: %v", err)
 	}
 	_, err := e.sched.ConnectGitHub(t.Context(), e.member.ID)
-	if err == nil || !strings.Contains(err.Error(), "does not include the signing key Aether generated") {
+	if err == nil || !strings.Contains(err.Error(), "does not include the signing key Cloudfield generated") {
 		t.Fatalf("ConnectGitHub error = %v, want the signing key mismatch", err)
 	}
 	fingerprint, ferr := signingFingerprint(homeKeyMaterial(t, e))
@@ -548,7 +548,7 @@ func TestConnectGitHubKeepsASavedEnvironmentOnOffer(t *testing.T) {
 	if err := e.db.UpdateMemberImage(t.Context(), e.member.ID, "aether/member-test:1"); err != nil {
 		t.Fatalf("UpdateMemberImage: %v", err)
 	}
-	if err := e.rt.Commit(t.Context(), "c-saved", "aether/member-test:1"); err != nil {
+	if err := e.rt.Commit(t.Context(), "c-saved", "aether/member-test:1", nil); err != nil {
 		t.Fatalf("seed the saved image: %v", err)
 	}
 	e.rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {

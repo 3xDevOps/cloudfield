@@ -11,6 +11,7 @@ import type {
   SysboxStatus,
 } from '@/lib/types'
 import type { SliceCreator } from '@/store/slice'
+import { routeTiles, tilesAfter } from '@/store/tiles'
 import type { RootState } from '@/store'
 
 export type Theme = 'light' | 'dark' | 'system'
@@ -109,7 +110,13 @@ export function onboardingStepIndex(step: OnboardingStep): number {
 
 export const minSidebarWidth = 220
 export const maxSidebarWidth = 400
-export const defaultSidebarWidth = 260
+const defaultSidebarWidth = 260
+export const minLaunchWidth = 360
+export const maxLaunchWidth = 720
+const defaultLaunchWidth = 416
+export const minRunDetailsWidth = 320
+export const maxRunDetailsWidth = 560
+const defaultRunDetailsWidth = 320
 
 export type LaunchDefaults = Record<string, { mode: LaunchMode; model?: string; at: number }>
 
@@ -118,10 +125,26 @@ function savedLaunch(s: RootState, next: LaunchDefaults): Pick<UiSlice, 'launchD
   return { launchDefaults: next, savedLaunchDefaults: s.identityKey ? { ...s.savedLaunchDefaults, [s.identityKey]: next } : s.savedLaunchDefaults }
 }
 
+const rememberedRuns = 200
+
+/** `runViewMemory` with `view` as `runId`'s newest entry, the oldest dropped past the bound, saved under the signed-in member. */
+function rememberedView(s: RootState, runId: string, view: RunView): Pick<UiSlice, 'runViewMemory' | 'savedRunViews'> {
+  const { [runId]: _, ...others } = s.runViewMemory
+  const next = Object.fromEntries([...Object.entries(others), [runId, view] as const].slice(-rememberedRuns))
+  return { runViewMemory: next, savedRunViews: s.identityKey ? { ...s.savedRunViews, [s.identityKey]: next } : s.savedRunViews }
+}
+
+/** `remember: false` shows a run view a member did not pick, such as a Needs you target, without making the run reopen on it. */
+export interface NavigateOptions {
+  remember?: boolean
+}
+
 export interface UiSlice {
   theme: Theme
   textSize: TextSize
   sidebarWidth: number
+  launchWidth: number
+  runDetailsWidth: number
   sidebarCollapsed: boolean
   sidebarDrawerOpen: boolean
   /** Mounted pages showing their own filled action in their header. */
@@ -129,6 +152,9 @@ export interface UiSlice {
   terminalDockHeight: number
   /** Zoom level shared by every terminal, in pixels. */
   terminalFontSize: number
+  /** On a phone, size terminal text so the whole grid fits the pane's width.
+   * Choosing a size turns it off. */
+  terminalFitWidth: boolean
   /** Off makes character shortcuts (`n`, `?`, `g b`) inert, for speech
    * input that types words the dashboard would read as commands. */
   singleKeyShortcuts: boolean
@@ -159,15 +185,13 @@ export interface UiSlice {
   /** Each member's `launchDefaults` on this browser, by identity key, so another member never launches with them. */
   savedLaunchDefaults: Record<string, LaunchDefaults>
   route: Route
-  /** The view each run was last shown in during this visit; never persisted. */
+  /** The view the signed-in member last chose for each run, oldest first. */
   runViewMemory: Record<string, RunView>
+  /** Each member's `runViewMemory` on this browser, by identity key. */
+  savedRunViews: Record<string, Record<string, RunView>>
   detailsOpen: boolean
-  /** Whether a run's Workflow rail is open on a wide window. */
+  /** Whether a run's Session tree rail is open on a wide window. */
   workflowOpen: boolean
-  /** Whether a run's Browser sits beside its other views on a wide window. */
-  browserBeside: boolean
-  /** Null until the divider is moved: half the run's frame. */
-  browserBesideWidth: number | null
   /** The viewport preset each run's Browser was given; without one it follows
    * its pane. Never persisted. */
   browserPresets: Record<string, string>
@@ -190,10 +214,13 @@ export interface UiSlice {
   setTheme: (theme: Theme) => void
   setTextSize: (size: TextSize) => void
   setSidebarWidth: (width: number) => void
+  setLaunchWidth: (width: number) => void
+  setRunDetailsWidth: (width: number) => void
   setSidebarDrawerOpen: (open: boolean) => void
   holdHeaderPrimary: () => () => void
   setTerminalDockHeight: (height: number) => void
   setTerminalFontSize: (size: number) => void
+  fitTerminalWidth: () => void
   setSingleKeyShortcuts: (on: boolean) => void
   setDiffWrap: (wrap: boolean) => void
   toggleSidebar: () => void
@@ -212,7 +239,8 @@ export interface UiSlice {
   setBoardMapFolded: (runKey: string, folded: boolean) => void
   rememberLaunch: (agent: string, mode: LaunchMode, model?: string) => void
   setLaunchDefault: (agent: string, mode: LaunchMode) => void
-  navigate: (name: string, params?: Record<string, string>) => void
+  rememberRunView: (runId: string, view: RunView) => void
+  navigate: (name: string, params?: Record<string, string>, options?: NavigateOptions) => void
   dismissUpdate: (kind: UpdateKind, version: string) => void
   clearDismissedUpdates: () => void
   dismissSysboxNudge: () => void
@@ -223,8 +251,6 @@ export interface UiSlice {
   setProfileOpen: (open: boolean) => void
   setDetailsOpen: (open: boolean) => void
   setWorkflowOpen: (open: boolean) => void
-  setBrowserBeside: (beside: boolean) => void
-  setBrowserBesideWidth: (width: number) => void
   setBrowserPreset: (runID: string, preset: string | null) => void
   requestBrowser: (runID: string, address: string | null) => void
 }
@@ -237,14 +263,17 @@ function withEntry(record: Record<string, string>, key: string, value: string | 
 }
 
 export const createUiSlice: SliceCreator<UiSlice> = (set) => ({
-  theme: 'system',
+  theme: 'dark',
   textSize: 'default',
   sidebarWidth: defaultSidebarWidth,
+  launchWidth: defaultLaunchWidth,
+  runDetailsWidth: defaultRunDetailsWidth,
   sidebarCollapsed: false,
   sidebarDrawerOpen: false,
   headerPrimaries: 0,
   terminalDockHeight: 280,
   terminalFontSize: defaultTerminalFontSize,
+  terminalFitWidth: true,
   singleKeyShortcuts: true,
   diffWrap: null,
   onboarded: false,
@@ -265,10 +294,9 @@ export const createUiSlice: SliceCreator<UiSlice> = (set) => ({
   savedLaunchDefaults: {},
   route: initialRoute(),
   runViewMemory: {},
+  savedRunViews: {},
   detailsOpen: true,
   workflowOpen: false,
-  browserBeside: false,
-  browserBesideWidth: null,
   browserPresets: {},
   browserRequests: {},
   dismissedUpdates: { cli: '', server: '', shell: '' },
@@ -284,8 +312,11 @@ export const createUiSlice: SliceCreator<UiSlice> = (set) => ({
     set({
       sidebarWidth: Math.min(maxSidebarWidth, Math.max(minSidebarWidth, width)),
     }),
+  setLaunchWidth: (width) => set({ launchWidth: Math.min(maxLaunchWidth, Math.max(minLaunchWidth, width)) }),
+  setRunDetailsWidth: (width) => set({ runDetailsWidth: Math.min(maxRunDetailsWidth, Math.max(minRunDetailsWidth, width)) }),
   setTerminalDockHeight: (height) => set({ terminalDockHeight: clampDockHeight(height) }),
-  setTerminalFontSize: (size) => set({ terminalFontSize: clampTerminalFontSize(size) }),
+  setTerminalFontSize: (size) => set({ terminalFontSize: clampTerminalFontSize(size), terminalFitWidth: false }),
+  fitTerminalWidth: () => set({ terminalFitWidth: true }),
   setSingleKeyShortcuts: (singleKeyShortcuts) => set({ singleKeyShortcuts }),
   setDiffWrap: (diffWrap) => set({ diffWrap }),
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
@@ -344,11 +375,13 @@ export const createUiSlice: SliceCreator<UiSlice> = (set) => ({
   // Keeps `at`, which ranks the agent the launch dialog preselects.
   setLaunchDefault: (agent, mode) =>
     set((s) => savedLaunch(s, { ...s.launchDefaults, [agent]: { ...s.launchDefaults[agent], mode, at: s.launchDefaults[agent]?.at ?? 0 } })),
-  navigate: (name, params = {}) => {
+  rememberRunView: (runId, view) => set((s) => rememberedView(s, runId, view)),
+  navigate: (name, params = {}, options) => {
     set((s) => ({
       route: { name, params },
-      ...(name === 'run' && params.runId && isRunView(params.view)
-        ? { runViewMemory: { ...s.runViewMemory, [params.runId]: params.view } }
+      ...(name === 'run' && params.runId ? tilesAfter(s, (layout, ctx) => routeTiles(layout, params, ctx)) : {}),
+      ...(name === 'run' && params.runId && isRunView(params.view) && options?.remember !== false
+        ? rememberedView(s, params.runId, params.view)
         : {}),
       ...(s.route.name === 'onboarding' && name !== 'onboarding'
         ? { onboarded: true, onboardingStep: s.onboardingFurthest }
@@ -370,8 +403,6 @@ export const createUiSlice: SliceCreator<UiSlice> = (set) => ({
   setProfileOpen: (profileOpen) => set({ profileOpen }),
   setDetailsOpen: (detailsOpen) => set({ detailsOpen }),
   setWorkflowOpen: (workflowOpen) => set({ workflowOpen }),
-  setBrowserBeside: (browserBeside) => set({ browserBeside }),
-  setBrowserBesideWidth: (browserBesideWidth) => set({ browserBesideWidth }),
   setBrowserPreset: (runID, preset) => set((s) => ({ browserPresets: withEntry(s.browserPresets, runID, preset) })),
   requestBrowser: (runID, address) => set((s) => ({ browserRequests: withEntry(s.browserRequests, runID, address) })),
 })

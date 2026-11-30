@@ -11,27 +11,27 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/Aether/internal/acphost"
-	"github.com/3xDevOps/Aether/internal/acphost/acpmock"
-	"github.com/3xDevOps/Aether/internal/agentstatus"
-	"github.com/3xDevOps/Aether/internal/coordhooks"
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/coordhooks"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // installed puts the agent and its ACP server in the member's home, where a
 // background launch looks for them.
-func newBackgroundEnv(t *testing.T, agent string, installed bool) (*testEnv, *acpRuntime) {
+func newBackgroundEnv(t *testing.T, agent string, installed bool, opts ...func(*Config)) (*testEnv, *acpRuntime) {
 	t.Helper()
-	e, rt := newACPEnv(t, func(cfg *Config) {
+	e, rt := newACPEnv(t, append([]func(*Config){func(cfg *Config) {
 		cfg.Harnesses[agent] = HarnessSpec{
 			TUIArgs:      []string{"fake-agent", "{task}"},
 			HeadlessArgs: []string{"fake-agent", "-p", "{task}"},
 			ACPArgs:      []string{"acp-mock"},
 		}
-	})
+	}}, opts...)...)
 	if installed {
 		home, err := e.cfg.Homes.Path(e.member.ID)
 		if err != nil {
@@ -79,11 +79,14 @@ func (e *testEnv) launchBackground(t *testing.T, agent, task string) *domain.Run
 func TestBackgroundRunOverACPFinishesOnEndTurn(t *testing.T) {
 	t.Parallel()
 	e, rt := newBackgroundEnv(t, enhancedAgent, true)
+	// The run ends by itself, and its container is destroyed with it.
+	started := make(chan *fakeContainer, 1)
+	e.rt.startHook = func(c *fakeContainer) { started <- c }
 	run := e.launchBackground(t, enhancedAgent, "say pong")
 	if !run.ACP {
 		t.Fatal("a background session of an agent with an installed ACP server is not driven over ACP")
 	}
-	c := e.rt.byName(string(run.ID))
+	c := <-started
 	cmd := strings.Join(c.spec.Command, " ")
 	if !strings.Contains(cmd, "aether-run-supervisor") || strings.Contains(cmd, "fake-agent") {
 		t.Fatalf("container command %q, want the supervisor's login shell only", cmd)
@@ -180,7 +183,7 @@ func TestBackgroundRunOverACPFailsWhenItsSettingIsRefused(t *testing.T) {
 
 func TestBackgroundRunOverACPContinuesAfterRestart(t *testing.T) {
 	t.Parallel()
-	e, _ := newBackgroundEnv(t, enhancedAgent, true)
+	e, rt := newBackgroundEnv(t, enhancedAgent, true)
 	run := e.launchBackground(t, enhancedAgent, acpmock.PromptWait)
 	waitFor(t, "the turn", func() bool {
 		return e.sched.acp.session(run.ID) != nil && e.sched.acp.session(run.ID).State().TurnInFlight
@@ -188,6 +191,7 @@ func TestBackgroundRunOverACPContinuesAfterRestart(t *testing.T) {
 	if err := e.sched.Close(); err != nil {
 		t.Fatal(err)
 	}
+	rt.dropAdapters(t)
 
 	cfg := e.cfg
 	cfg.PTY = newFakePTY()
@@ -221,6 +225,7 @@ func TestBackgroundRunOverACPResendsTaskToANewSession(t *testing.T) {
 	if err := e.sched.Close(); err != nil {
 		t.Fatal(err)
 	}
+	rt.dropAdapters(t)
 	rt.fixture.Initialize = json.RawMessage(`{"protocolVersion":1,"agentCapabilities":{}}`)
 
 	cfg := e.cfg
@@ -408,7 +413,7 @@ func TestEnhancedClaudeRunRestoredWithATaskPendingIsInterrupted(t *testing.T) {
 	delay := acpmock.BackgroundDelay
 	acpmock.BackgroundDelay = time.Hour
 	t.Cleanup(func() { acpmock.BackgroundDelay = delay })
-	e, _ := newACPEnv(t)
+	e, rt := newACPEnv(t)
 	run := e.launchClaudeACP(t, acpmock.PromptBackground)
 	waitFor(t, "the turn to end with background work pending", func() bool {
 		sess := e.sched.acp.session(run.ID)
@@ -421,6 +426,7 @@ func TestEnhancedClaudeRunRestoredWithATaskPendingIsInterrupted(t *testing.T) {
 	if err := e.sched.Close(); err != nil {
 		t.Fatal(err)
 	}
+	rt.dropAdapters(t)
 
 	cfg := e.cfg
 	cfg.PTY = newFakePTY()

@@ -7,11 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/netip"
 	"time"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/coder/websocket"
 )
 
@@ -28,8 +29,10 @@ var (
 
 // registration is one authenticated control channel.
 type registration struct {
-	id     string
-	name   string
+	id   string
+	name string
+	// origin is the relay origin the server enrolled at.
+	origin string
 	policy edgeproto.AccessPolicy
 	addr   netip.Prefix
 	ws     *websocket.Conn
@@ -46,7 +49,11 @@ type registration struct {
 	// message before it, and reg is in Relay.servers sooner, so send
 	// waits for it.
 	ready chan struct{}
-	// claimed, directory and hasDirectory are guarded by Relay.mu.
+	// unenrolled is set once the edge removes the server, before it
+	// tells the server.
+	unenrolled bool
+	// claimed, unenrolled, directory and hasDirectory are guarded by
+	// Relay.mu.
 	// directory is the latest directory an unclaimed server pushed: it
 	// pushes one as it accepts a claim, which may arrive before the edge
 	// recorded the claim.
@@ -132,7 +139,7 @@ func (r *Relay) serveControl(w http.ResponseWriter, req *http.Request) {
 	}
 	defer func() { _ = ws.CloseNow() }()
 	ws.SetReadLimit(edgeproto.MaxControlMessageSize)
-	reg, err := r.enroll(ws, edgeproto.RateLimitKey(remote.Addr()))
+	reg, err := r.enroll(ws, edgeproto.RateLimitKey(remote.Addr()), r.originOf(req))
 	if err != nil {
 		r.countRefusal("enrollment refused")
 		slog.Info("relay: enrollment refused", "client", remote, "error", err)
@@ -142,8 +149,9 @@ func (r *Relay) serveControl(w http.ResponseWriter, req *http.Request) {
 	r.serveRegistration(reg)
 }
 
-// enroll runs the challenge and hello exchange and registers the server.
-func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix) (*registration, error) {
+// enroll runs the challenge and hello exchange and registers the server,
+// which dialed origin.
+func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix, origin string) (*registration, error) {
 	ctx, cancel := context.WithTimeoutCause(r.ctx, handshakeTimeout, errHandshakeTimeout)
 	defer cancel()
 	// The handshake's I/O is not bound to ctx, which would drop the socket
@@ -154,7 +162,7 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix) (*registration, er
 	defer stop()
 	nonce := make([]byte, edgeproto.NonceSize)
 	_, _ = rand.Read(nonce) // crypto/rand.Read never returns an error.
-	if err := writeControl(context.Background(), ws, edgeproto.Challenge{Version: edgeproto.Version, Nonce: nonce, Origin: r.origin}); err != nil {
+	if err := writeControl(context.Background(), ws, edgeproto.Challenge{Version: edgeproto.Version, Nonce: nonce, Origin: origin}); err != nil {
 		return nil, fmt.Errorf("relay: send challenge: %w", cmp.Or(context.Cause(ctx), err))
 	}
 	m, err := readControl(context.Background(), ws)
@@ -175,7 +183,7 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix) (*registration, er
 	if err != nil {
 		return nil, err
 	}
-	id, err := edgeproto.VerifyEnrollment(hostKey, r.origin, nonce, hello.Signature)
+	id, err := edgeproto.VerifyEnrollment(hostKey, origin, nonce, hello.Signature)
 	if err != nil {
 		return nil, err
 	}
@@ -183,7 +191,7 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix) (*registration, er
 	if err != nil {
 		return nil, err
 	}
-	claimed, err := r.dir.Enroll(ctx, id, hello.Name, policy)
+	claimed, err := r.dir.Enroll(ctx, id, hello.Name, policy, origin, hello.AgentVersion)
 	var refusal edgeproto.Refusal
 	if errors.As(err, &refusal) {
 		return nil, refusal
@@ -192,7 +200,7 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix) (*registration, er
 		return nil, fmt.Errorf("relay: claim state of %s: %w", id, err)
 	}
 
-	reg := &registration{id: id, name: hello.Name, policy: policy, version: version, agentVersion: hello.AgentVersion, addr: addr, ws: ws,
+	reg := &registration{id: id, name: hello.Name, origin: origin, policy: policy, version: version, agentVersion: hello.AgentVersion, addr: addr, ws: ws,
 		claimed: claimed, turn: make(chan struct{}, 1), ready: make(chan struct{})}
 	reg.ctx, reg.cancel = context.WithCancelCause(r.ctx)
 	r.mu.Lock()
@@ -208,21 +216,32 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix) (*registration, er
 	}
 	old := r.servers[id]
 	r.servers[id] = reg
+	if a := r.away[id]; a != nil {
+		close(a.back)
+		delete(r.away, id)
+	}
 	r.mu.Unlock()
 	if old != nil {
 		old.cancel(errReplaced)
+	}
+	if !claimed {
+		// `aether-edge servers remove` forgets a server without telling
+		// the relay, which learns it here.
+		r.revokeSoon(id)
 	}
 
 	state := edgeproto.StateUnclaimed
 	if claimed {
 		state = edgeproto.StateClaimed
 	}
-	if err := reg.write(edgeproto.Ready{ServerID: id, State: state, EdgeKey: r.pub}); err != nil {
+	notices, noticesSig := r.signNotices(id, origin, hello.NoticeNonce)
+	if err := reg.write(edgeproto.Ready{ServerID: id, State: state, EdgeKey: r.pub, RelayOrigins: r.announced,
+		Notices: notices, NoticesSignature: noticesSig}); err != nil {
 		r.unregister(reg, err)
 		return nil, err
 	}
 	close(reg.ready)
-	slog.Info("relay: server enrolled", "server", id, "state", state, "protocol", version, "agent_version", hello.AgentVersion)
+	slog.Info("relay: server enrolled", "server", id, "state", state, "protocol", version, "agent_version", hello.AgentVersion, "origin", origin)
 	return reg, nil
 }
 
@@ -258,11 +277,57 @@ func (r *Relay) admitUnclaimedLocked(addr netip.Prefix, serverID string) error {
 
 func (r *Relay) unregister(reg *registration, cause error) {
 	reg.cancel(cause)
+	now := time.Now()
 	r.mu.Lock()
-	if r.servers[reg.id] == reg {
-		delete(r.servers, reg.id)
+	defer r.mu.Unlock()
+	if r.servers[reg.id] != reg {
+		return
 	}
-	r.mu.Unlock()
+	delete(r.servers, reg.id)
+	if !returns(reg) {
+		return
+	}
+	for id, a := range r.away {
+		if now.Sub(a.since) >= r.returnWait {
+			delete(r.away, id)
+		}
+	}
+	if r.away[reg.id] == nil {
+		r.away[reg.id] = &absence{since: now, back: make(chan struct{})}
+	}
+}
+
+// returns reports whether requests wait for the server of reg, which
+// ended, to enroll again: it was claimed and did not leave the edge.
+// Relay.mu guards claimed and unenrolled.
+func returns(reg *registration) bool {
+	return reg.claimed && !reg.unenrolled && !errors.Is(context.Cause(reg.ctx), errUnenrolled)
+}
+
+// awayLocked returns serverID's absence within returnWait of its start,
+// or nil. A claimed registration that ended but is not unregistered yet
+// starts one, which unregister keeps.
+func (r *Relay) awayLocked(serverID string, now time.Time) *absence {
+	a := r.away[serverID]
+	if a == nil {
+		reg := r.servers[serverID]
+		if reg == nil || reg.ctx.Err() == nil || !returns(reg) {
+			return nil
+		}
+		a = &absence{since: now, back: make(chan struct{})}
+		r.away[serverID] = a
+	}
+	if now.Sub(a.since) >= r.returnWait {
+		return nil
+	}
+	return a
+}
+
+// absence is a claimed server's time away from the edge, from when its
+// control channel ended; back is closed when it enrolls again.
+type absence struct {
+	since time.Time
+	back  chan struct{}
 }
 
 // serveRegistration reads the server's messages until the control channel
@@ -358,7 +423,7 @@ func (r *Relay) handle(reg *registration, m edgeproto.Message) error {
 		if !r.claimed(reg) {
 			return nil
 		}
-		return r.recordOwner(reg, func(ctx context.Context) error { return r.dir.DropOwner(ctx, reg.id) })
+		return r.ownerChanged(reg, r.recordOwner(reg, func(ctx context.Context) error { return r.dir.DropOwner(ctx, reg.id) }))
 	case edgeproto.AccountDeletionApplied:
 		r.deletionApplied(reg, edgeproto.AccountDeleted(m))
 		return nil
@@ -397,8 +462,20 @@ func (r *Relay) claimReported(reg *registration, m edgeproto.Claimed) error {
 		return reportRefused("the owner is not the account connection %s was opened for", m.ConnID)
 	}
 	return r.recordOwner(reg, func(ctx context.Context) error {
-		return r.dir.RecordClaim(ctx, reg.id, reg.name, reg.policy, g.account)
+		return r.dir.RecordClaim(ctx, reg.id, reg.name, reg.policy, g.account, reg.origin, reg.agentVersion)
 	})
+}
+
+// ownerChanged runs after a transfer or an ownerless report was recorded,
+// err being nil. A directory no longer ends the owner's connections, so a
+// former owner's end here unless the directory names them. The pass asks
+// the store about every connection, so it runs beside the control
+// channel's reader.
+func (r *Relay) ownerChanged(reg *registration, err error) error {
+	if err == nil {
+		r.revokeSoon(reg.id)
+	}
+	return err
 }
 
 // transferReported records the owner a server reported after an admin
@@ -413,6 +490,7 @@ func (r *Relay) transferReported(reg *registration, m edgeproto.OwnerTransferred
 	if err != nil {
 		res.Error = err.Error()
 	}
+	_ = r.ownerChanged(reg, err)
 	return reg.send(res)
 }
 
@@ -434,6 +512,9 @@ func (r *Relay) recordOwner(reg *registration, record func(ctx context.Context) 
 	r.mu.Lock()
 	if !reg.claimed {
 		reg.claimed = true
+		// A server removed and claimed again within the hour is a new
+		// row that its earlier marks would keep unrecorded.
+		maps.DeleteFunc(r.connectorUsed, func(u connectorUse, _ time.Time) bool { return u.serverID == reg.id })
 		if reg.hasDirectory {
 			r.queueDirectoryLocked(reg, reg.directory)
 			reg.directory, reg.hasDirectory = nil, false
@@ -544,22 +625,89 @@ func (r *Relay) storeDirectory(reg *registration, entries []edgeproto.DirectoryE
 	if err := r.dir.ReplaceDirectory(ctx, reg.id, entries); err != nil {
 		return fmt.Errorf("relay: store directory of %s: %w", reg.id, err)
 	}
-	now := time.Now()
-	// A claim connection is admitted by the server's claim code, not by
-	// the directory, which may predate the claim it makes; an http
-	// connection by nothing the edge holds.
-	r.closeConns(func(c *relayConn) bool {
-		if c.serverID != reg.id || c.kind != edgeproto.KindSSH {
-			return false
-		}
-		for _, e := range entries {
-			if e.Matches(c.account, now) {
-				return false
-			}
-		}
-		return true
-	}, edgeproto.RefusalNotMember)
+	r.revoke(reg.id)
 	return nil
+}
+
+// errUnchecked ends a connection whose access the edge could not check.
+var errUnchecked = errors.New("the edge could not check this connection's access; connect again")
+
+// revoke ends the ssh connections to serverID of accounts the edge would
+// not admit now, by the test that admits a new one: a directory that does
+// not name the owner does not end the owner's, and a connection admitted
+// under an earlier claim of the server ends once its account is neither
+// named nor the owner. A connection the edge cannot get an answer for ends
+// too. A claim connection is admitted by the server's claim code and an
+// http connection by nothing the edge holds. The pass outlives the control
+// channel that caused it, as the connections do, and has directoryTimeout
+// for all of them: past it the rest end unchecked.
+func (r *Relay) revoke(serverID string) {
+	r.mu.Lock()
+	var conns []*relayConn
+	for _, c := range r.conns {
+		if c.serverID == serverID && c.kind == edgeproto.KindSSH {
+			conns = append(conns, c)
+		}
+	}
+	r.mu.Unlock()
+	ctx, cancel := context.WithTimeout(r.ctx, directoryTimeout)
+	defer cancel()
+	var unchecked int
+	var first error
+	for _, c := range conns {
+		refusal, err := r.admitted(ctx, c)
+		switch {
+		case err != nil:
+			c.cancel(errUnchecked)
+			if unchecked++; first == nil {
+				first = err
+			}
+		case refusal != nil:
+			c.cancel(refusal)
+		}
+	}
+	// A relay that is stopping ends its connections itself.
+	if unchecked > 0 && r.ctx.Err() == nil {
+		slog.Warn("relay: access of relayed connections not checked; closed them", "server", serverID, "connections", unchecked, "error", first)
+	}
+}
+
+// revokeSoon runs revoke beside its caller. A server has one such pass at
+// a time: asked for again while it runs, it runs once more when it ends,
+// so reports cannot pile passes up.
+func (r *Relay) revokeSoon(serverID string) {
+	r.mu.Lock()
+	if _, running := r.revoking[serverID]; running {
+		r.revoking[serverID] = true
+		r.mu.Unlock()
+		return
+	}
+	r.revoking[serverID] = false
+	r.mu.Unlock()
+	go func() {
+		for {
+			r.revoke(serverID)
+			r.mu.Lock()
+			if !r.revoking[serverID] {
+				delete(r.revoking, serverID)
+				r.mu.Unlock()
+				return
+			}
+			r.revoking[serverID] = false
+			r.mu.Unlock()
+		}
+	}()
+}
+
+// admitted asks whether the edge would admit c's account to c's server
+// now: refusal is why not, and err is set when it could not tell.
+func (r *Relay) admitted(ctx context.Context, c *relayConn) (refusal, err error) {
+	err = r.dir.Admitted(ctx, c.serverID, c.account)
+	var ref edgeproto.Refusal
+	if errors.As(err, &ref) {
+		return ref, nil
+	}
+	return nil, err
 }
 
 func (r *Relay) leave(reg *registration) error {

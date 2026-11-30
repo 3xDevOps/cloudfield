@@ -2,13 +2,11 @@ package store
 
 import (
 	"context"
-	"database/sql"
-	"net/url"
 	"path/filepath"
 	"slices"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // A connector authorized before consent-time scopes keeps every scope it
@@ -17,21 +15,7 @@ func TestConnectorScopesMigrationFromV77(t *testing.T) {
 	t.Parallel()
 	const previous = 77
 	path := filepath.Join(t.TempDir(), "aether.db")
-	raw, err := sql.Open("sqlite", "file:"+url.PathEscape(path)+"?_pragma=foreign_keys(1)&_pragma=synchronous(OFF)")
-	if err != nil {
-		t.Fatalf("open raw: %v", err)
-	}
-	if _, execErr := raw.Exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)`); execErr != nil {
-		t.Fatalf("create schema_migrations: %v", execErr)
-	}
-	for v := 1; v <= previous; v++ {
-		if _, execErr := raw.Exec(migrations[v-1]); execErr != nil {
-			t.Fatalf("apply v%d: %v", v, execErr)
-		}
-		if _, execErr := raw.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, 0)`, v); execErr != nil {
-			t.Fatalf("record v%d: %v", v, execErr)
-		}
-	}
+	raw := openLegacy(t, path, previous)
 	if _, execErr := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, color, role, created_at)
 			VALUES ('m1', 'Ada', ?, '#e6194b', 'admin', 1);

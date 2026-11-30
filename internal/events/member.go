@@ -1,6 +1,6 @@
 package events
 
-import "github.com/3xDevOps/Aether/internal/domain"
+import "github.com/3xDevOps/cloudfield/internal/domain"
 
 // TypeMemberChanged reports a change to a member's display name. Members are
 // server-wide and the timeline is per workspace, so it is published once per
@@ -13,6 +13,8 @@ type MemberChangedPayload struct {
 }
 
 func (MemberChangedPayload) EventType() Type { return TypeMemberChanged }
+
+func (p MemberChangedPayload) NamedMembers() []domain.MemberID { return []domain.MemberID{p.MemberID} }
 
 func init() { registerPayload[MemberChangedPayload](TypeMemberChanged) }
 
@@ -28,5 +30,9 @@ type MemberMergedPayload struct {
 }
 
 func (MemberMergedPayload) EventType() Type { return TypeMemberMerged }
+
+func (p MemberMergedPayload) NamedMembers() []domain.MemberID {
+	return []domain.MemberID{p.SurvivorID, p.AbsorbedID}
+}
 
 func init() { registerPayload[MemberMergedPayload](TypeMemberMerged) }

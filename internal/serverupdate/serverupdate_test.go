@@ -15,13 +15,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/selfupdate/releasetest"
-	"github.com/3xDevOps/Aether/internal/store"
-	"github.com/3xDevOps/Aether/internal/store/storetest"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // env is one service under test with everything the real one talks to
@@ -196,6 +196,14 @@ func newTestBus(t *testing.T) *events.InProc {
 
 func newEnv(t *testing.T, poison bool) *env {
 	t.Helper()
+	return newEnvStartedAs(t, poison, "aether-server", "")
+}
+
+// newEnvStartedAs is newEnv for a server started by the name start, which
+// is a link made by selfupdate.Link unless it is aether-server, on a host
+// whose unit directory is unitDir.
+func newEnvStartedAs(t *testing.T, poison bool, start, unitDir string) *env {
+	t.Helper()
 	dir := t.TempDir()
 	e := &env{
 		dir:     dir,
@@ -216,6 +224,11 @@ func newEnv(t *testing.T, poison bool) *env {
 	for _, path := range []string{e.self, e.sibling} {
 		if err := os.WriteFile(path, []byte("the old binary"), 0o755); err != nil {
 			t.Fatalf("write %s: %v", path, err)
+		}
+	}
+	if start != "aether-server" {
+		if err := selfupdate.Link(dir); err != nil {
+			t.Fatal(err)
 		}
 	}
 	db, err := storetest.Open(filepath.Join(dir, "aether.db"))
@@ -250,8 +263,9 @@ func newEnv(t *testing.T, poison bool) *env {
 		Store:      db,
 		Bus:        bus,
 		Checker:    selfupdate.NewChecker(e.release.URL, time.Hour),
-		Executable: e.self,
+		Executable: filepath.Join(dir, start),
 		Host: Host{
+			UnitDir: unitDir,
 			Exec: func(path string, argv, environ []string) error {
 				e.execs <- execCall{path: path, argv: argv, env: environ}
 				// The real syscall.Exec never returns on success.
@@ -713,7 +727,7 @@ func TestIncapableServerRefusesAndNamesTheManualCommands(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(e.dir, 0o755) })
 
-	if e.svc.Capable() {
+	if e.svc.incapableReason() == "" {
 		t.Fatal("a read-only binary directory must report incapable")
 	}
 	_, _, err := e.svc.Update(t.Context(), "mem_a",

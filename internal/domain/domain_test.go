@@ -252,3 +252,66 @@ func TestNormalizeOrigin(t *testing.T) {
 		}
 	}
 }
+
+func TestASubsessionOutcomeIsForItsParentOnly(t *testing.T) {
+	t.Parallel()
+	success := &Run{ParentRunID: "run-parent", Status: RunNeedsAttention, Activity: ActivityFinished, Review: ReviewReady}
+	failed := &Run{ParentRunID: "run-parent", Status: RunNeedsAttention, Activity: ActivityFailed, OutcomeUnseen: true}
+	asks := &Run{ParentRunID: "run-parent", Status: RunNeedsAttention, Activity: ActivityNeedsYou}
+	completed := &Run{ParentRunID: "run-parent", Status: RunCompleted, Review: ReviewReady}
+	for name, r := range map[string]*Run{"success": success, "failure": failed, "completed": completed} {
+		if !r.OutcomeHeld() || r.NeedsAttention(false) || r.AwaitsReview(false) {
+			t.Errorf("a subsession's %s is held = %v, needs attention = %v, awaits review = %v; want held only", name, r.OutcomeHeld(), r.NeedsAttention(false), r.AwaitsReview(false))
+		}
+	}
+	if !asks.NeedsAttention(false) {
+		t.Error("a subsession that asks a person needs them")
+	}
+	detached := *failed
+	detached.Detached = true
+	if detached.OutcomeHeld() || !detached.NeedsAttention(false) {
+		t.Error("a detached subsession is a session of its own")
+	}
+	top := *success
+	top.ParentRunID = ""
+	if !top.AwaitsReview(false) {
+		t.Error("a top-level success awaits review")
+	}
+}
+
+func TestLoginNamesCannotLookLikeLoginIDs(t *testing.T) {
+	for _, name := range []string{"lgn-abc", "lgn-"} {
+		if err := ValidateLoginName(name); err == nil {
+			t.Errorf("ValidateLoginName(%q) = nil; want it refused", name)
+		}
+	}
+	for _, name := range []string{"work", "lgn", "my-lgn-2"} {
+		if err := ValidateLoginName(name); err != nil {
+			t.Errorf("ValidateLoginName(%q) = %v", name, err)
+		}
+	}
+}
+
+func TestOriginForNote(t *testing.T) {
+	shown := []string{"", "https://github.com/acme/shop.git", "http://git.example.test:8080/shop", "/srv/git/shop.git", "git://git.example.test/shop.git"}
+	hidden := []string{
+		"https://ada:not-a-real-value@git.example.test/acme/shop.git",
+		"https://not-a-real-value@git.example.test/acme/shop",
+		"https://ada:not/a-real-value@git.example.test/acme/shop.git",
+		"https://git.example.test/shop.git?access_token=not-a-real-value",
+		"https://git.example.test/shop.git#not-a-real-value",
+		"ssh://not-a-real-value@git.example.test/acme/shop.git",
+		"ssh://ada:not-a-real-value@git.example.test/acme/shop.git",
+		"not-a-real-value@git.example.test:acme/shop.git",
+	}
+	for _, origin := range shown {
+		if got := OriginForNote(origin); got != origin {
+			t.Errorf("OriginForNote(%q) = %q, want it shown", origin, got)
+		}
+	}
+	for _, origin := range hidden {
+		if got := OriginForNote(origin); got != "" {
+			t.Errorf("OriginForNote(%q) = %q, want nothing shown", origin, got)
+		}
+	}
+}

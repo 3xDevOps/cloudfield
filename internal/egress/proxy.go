@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 type Network interface {
@@ -136,7 +136,7 @@ func (p *Proxy) listen(gateway netip.Addr) (netip.AddrPort, error) {
 	}
 	ln, err := net.Listen("tcp", addr.String())
 	if err != nil {
-		return netip.AddrPort{}, fmt.Errorf("egress: listen on the %s gateway: %w", runtime.EgressNetwork, err)
+		return netip.AddrPort{}, fmt.Errorf("egress: listen on %s: %w", addr, err)
 	}
 	if p.server != nil {
 		// The network was recreated on another subnet, which only happens

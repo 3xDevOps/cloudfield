@@ -2,19 +2,25 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 const (
-	scratchDirName     = "scratch"
-	terminalScratchTag = "terminal-"
+	scratchDirName       = "scratch"
+	accountConfigDirName = "account-config"
+	// accountConfigVolume, in a run's account config directory, marks one a
+	// session's mounts came through a volume of.
+	accountConfigVolume = "volume"
+	terminalScratchTag  = "terminal-"
 	// A directory is planned before its owner is registered.
 	scratchOrphanAge = time.Hour
 )
@@ -63,14 +69,25 @@ func (s *Scheduler) removeScratch(name string) {
 	}
 }
 
-// sweepScratch removes scratch directories whose run or terminal no longer
-// has a container to own them.
+// sweepScratch removes scratch, account config and VM database directories
+// whose run or terminal no longer has a container to own them.
 func (s *Scheduler) sweepScratch(ctx context.Context) {
-	entries, err := os.ReadDir(s.scratchRoot())
+	scratch, err := readRoot(s.scratchRoot())
 	if err != nil {
-		if !os.IsNotExist(err) {
-			slog.Warn("scheduler: list scratch directories", "error", err)
-		}
+		slog.Warn("scheduler: list scratch directories", "error", err)
+		return
+	}
+	configs, err := readRoot(s.accountConfigRoot())
+	if err != nil {
+		slog.Warn("scheduler: list account config directories", "error", err)
+		return
+	}
+	databases, err := readRoot(s.vmDatabasesRoot())
+	if err != nil {
+		slog.Warn("scheduler: list VM database directories", "error", err)
+		return
+	}
+	if len(scratch) == 0 && len(configs) == 0 && len(databases) == 0 {
 		return
 	}
 	active, err := s.cfg.Store.ListActiveRuns(ctx)
@@ -93,13 +110,16 @@ func (s *Scheduler) sweepScratch(ctx context.Context) {
 		owned[terminalScratchName(member)] = true
 	}
 	s.mu.Unlock()
-	for _, entry := range entries {
-		name := entry.Name()
-		if owned[name] {
-			continue
+	orphan := func(entry os.DirEntry) bool {
+		if owned[entry.Name()] {
+			return false
 		}
 		info, err := entry.Info()
-		if err != nil || time.Since(info.ModTime()) < scratchOrphanAge {
+		return err == nil && time.Since(info.ModTime()) >= scratchOrphanAge
+	}
+	for _, entry := range scratch {
+		name := entry.Name()
+		if !orphan(entry) {
 			continue
 		}
 		if member, ok := strings.CutPrefix(name, terminalScratchTag); ok {
@@ -110,6 +130,59 @@ func (s *Scheduler) sweepScratch(ctx context.Context) {
 			continue
 		}
 		s.removeScratch(name)
+	}
+	for _, entry := range configs {
+		if !orphan(entry) {
+			continue
+		}
+		if _, err := os.Stat(s.sidecarPath(domain.RunID(entry.Name()))); err == nil {
+			continue
+		}
+		s.removeAccountConfig(domain.RunID(entry.Name()))
+	}
+	for _, entry := range databases {
+		if !orphan(entry) {
+			continue
+		}
+		if _, err := os.Stat(s.sidecarPath(domain.RunID(entry.Name()))); err == nil {
+			continue
+		}
+		s.removeVMDatabases(domain.RunID(entry.Name()))
+	}
+}
+
+// readRoot lists dir, which may not exist yet.
+func readRoot(dir string) ([]os.DirEntry, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return entries, err
+}
+
+func (s *Scheduler) accountConfigRoot() string {
+	return filepath.Join(s.cfg.StateDir, accountConfigDirName)
+}
+
+// removeAccountConfig removes a run's account config directory and the
+// volume a session on an added login mounted it through, when it marked
+// one. A directory whose volume stays is kept, so the orphan sweep tries
+// both again.
+func (s *Scheduler) removeAccountConfig(run domain.RunID) {
+	dir := filepath.Join(s.accountConfigRoot(), string(run))
+	if remover, ok := s.cfg.Runtime.(subpathVolumeRemover); ok {
+		if _, err := os.Lstat(filepath.Join(dir, accountConfigVolume)); err == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			err = remover.RemoveSubpathVolume(ctx, dir)
+			cancel()
+			if err != nil {
+				slog.Warn("scheduler: remove account config volume", "run", run, "error", err)
+				return
+			}
+		}
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		slog.Warn("scheduler: remove account config directory", "run", run, "error", err)
 	}
 }
 

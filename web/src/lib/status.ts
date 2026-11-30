@@ -4,6 +4,7 @@ import {
   isPaused,
   memberName,
   needsYou,
+  outcomeHeld,
   waitingOn,
   type NeedsYouCondition,
   type StateContext,
@@ -26,9 +27,13 @@ type Outcome = 'completed' | 'merged' | 'closed' | 'interrupted'
  * A live run's state, a finished run's outcome, or Paused. `stalled` is the wire's `waiting` parked by a
  * stall whose reason names the turn's phase: the turn may still be in flight, so it did not end.
  */
-export type PresentationState = LiveState | Outcome | 'paused' | 'stalled'
+/** `reported` is a subsession's success, which is for its parent agent only (outcomeHeld). */
+export type PresentationState = LiveState | Outcome | 'paused' | 'stalled' | 'reported'
 
 export type RunGroup = 'needs-you' | 'working' | 'review' | 'finished'
+
+/** The run's `cause` from the server, or `agent-start` while the open session's agent has not started. */
+export type StateCause = RunStatusCause | 'agent-start'
 
 export interface RunPresentation {
   state: PresentationState
@@ -36,8 +41,8 @@ export interface RunPresentation {
   /** What happens next, or what the viewer can do; absent when nothing is to say. */
   next?: string
   needsYou?: NeedsYouCondition
-  /** What chose the server's state, from the run's `cause`; absent once the run is not live. */
-  cause?: RunStatusCause
+  /** What chose the state; absent once the run is not live. */
+  cause?: StateCause
   /** What Aether verified about the wait the server's state shows. */
   wait?: RunWait
 }
@@ -55,7 +60,7 @@ export function possiblyStalled(run: Pick<RunRecord, 'status' | 'reason'>): bool
 const liveActivities = new Set<string>(['working', 'waiting-agents', 'waiting-ci', 'waiting-tools', 'answered', 'needs-you', 'failed', 'disconnected'])
 
 /**
- * A live run's state from its wire status and activity. A reported success reads Ready for review.
+ * A live run's state from its wire status and activity. A reported success reads Finished: review.
  * A parked run with no known state, or the `idle` older servers wrote, ended its turn without a
  * report; a running one this dashboard cannot read is shown as Running.
  */
@@ -64,6 +69,14 @@ export function liveStateOf(status: 'running' | 'needs-attention', state: string
   if (state === 'idle' || state === 'waiting') return 'ended'
   if (state && liveActivities.has(state)) return state as LiveState
   return status === 'needs-attention' ? 'ended' : 'running'
+}
+
+/**
+ * A reported success a member answered Not yet: the session reads idle until the agent reports success again.
+ * The wire omits an empty review; its change time tells Not yet from an older server that sends neither.
+ */
+export function notFinishedYet(run: Pick<RunRecord, 'status' | 'state' | 'review' | 'review_changed_at'>): boolean {
+  return !isTerminal(run.status) && run.state === 'finished' && !run.review && Boolean(run.review_changed_at)
 }
 
 const stateReasons: Record<LiveState, string> = {
@@ -95,6 +108,7 @@ const stateNext: Partial<Record<PresentationState, string>> = {
 function liveState(run: RunRecord, ctx: StateContext): Omit<RunPresentation, 'needsYou'> {
   if (run.status === 'queued') return { state: 'working', reason: 'Queued' }
   if (run.status === 'provisioning') return { state: 'working', reason: 'Starting' }
+  if (run.status === 'running' && ctx.startingRuns[run.id]) return { state: 'working', reason: 'Starting', next: 'A message you send now is delivered when the agent is ready.', cause: 'agent-start' }
   const state = liveStateOf(run.status as 'running' | 'needs-attention', run.state)
   const waiter = waitingOn(run, ctx)
   if (waiter !== undefined) {
@@ -103,6 +117,7 @@ function liveState(run: RunRecord, ctx: StateContext): Omit<RunPresentation, 'ne
   if (state === 'working' && run.toolActivity) {
     return { state, reason: `${run.toolActivity.verb} ${run.toolActivity.target}`.trimEnd() }
   }
+  if (notFinishedYet(run)) return { state: 'answered', reason: 'Not finished yet' }
   const reason = run.reason && run.reason !== 'agent resumed' ? plainReason(run.reason) : stateReasons[state]
   if (possiblyStalled(run)) return { state: 'stalled', reason, next: stateNext.stalled }
   if (state === 'failed') return { state, reason: `${reason}. Session remains open for follow-up.` }
@@ -124,7 +139,7 @@ export function outcomeState(status: RunStatus): PresentationState | undefined {
   return outcomes[status]
 }
 
-function finishedReason(run: RunRecord): string {
+export function finishedReason(run: RunRecord): string {
   switch (run.status) {
     case 'merged':
       return 'Merged'
@@ -147,7 +162,7 @@ export function presentRun(run: RunRecord, ctx: StateContext): RunPresentation {
     (shown.state === liveStateOf(run.status as 'running' | 'needs-attention', run.state) || shown.state === 'stalled')
   const own = served && waitingOn(run, ctx) === undefined
   const wait = run.wait && (own || (served && shown.needsYou !== undefined))
-  return { ...shown, ...(own && run.cause && { cause: run.cause }), ...(wait && { wait: run.wait }) }
+  return { ...(own && run.cause && { cause: run.cause }), ...shown, ...(wait && { wait: run.wait }) }
 }
 
 function presentation(run: RunRecord, ctx: StateContext): RunPresentation {
@@ -156,6 +171,7 @@ function presentation(run: RunRecord, ctx: StateContext): RunPresentation {
     return { state: condition.state, reason: condition.reason(run, ctx), next: stateNext[condition.state], needsYou: condition }
   }
   if (awaitsCompletion(run) && !isPaused(run, ctx)) {
+    if (outcomeHeld(run)) return { state: 'reported', reason: stateLabel.reported }
     const reason = run.reason && !isTerminal(run.status) ? plainReason(run.reason) : stateReasons.ready
     return { state: 'ready', reason, next: stateNext.ready }
   }
@@ -187,7 +203,7 @@ export function waitLine(wait: RunWait | undefined, state: PresentationState, no
 const staleWait = /^No update for ([^\s:]+)(?:: (.*))?$/s
 
 /**
- * A state's words: what the run waits on when the reason names it ("Waiting for 2 child runs",
+ * A state's words: what the run waits on when the reason names it ("Waiting for 2 subsessions",
  * "Waiting for Ada") and no checked wait says more, else the state's label, and the detail after
  * it. Given `since`, a CI wait's detail starts with how long it has run, for a surface that prints
  * no age of its own, unless it went stale.
@@ -209,10 +225,11 @@ export function stateWords(
   const label = stateName(shown)
   // A stale wait's reason already says how long nothing happened.
   const ran = since && shown.state === 'waiting-ci' && !stale ? compactAge(since, now) : undefined
-  return { label, detail: [ran, reason].filter(Boolean).join(' · ') || undefined }
+  return { label, detail: [ran, reason !== label && reason].filter(Boolean).join(' · ') || undefined }
 }
 
 export function stateName({ state, cause }: Pick<RunPresentation, 'state' | 'cause'>): string {
+  if (cause === 'agent-start') return 'Starting'
   return state === 'ended' && cause === 'wait-expired' ? 'Stale wait' : stateLabel[state]
 }
 
@@ -234,6 +251,7 @@ const causeWords: Record<string, string> = {
   'tasks-held': 'it holds background tasks',
   human: 'a request waits on a person',
   disconnect: 'the agent exited',
+  'agent-start': 'the session opened before its agent started',
 }
 
 /**
@@ -250,7 +268,7 @@ export function stateTitle(shown: Pick<RunPresentation, 'state' | 'reason' | 'ne
   const read = wait?.verified_at && wait.kind !== 'unverified' ? `Last read ${new Date(wait.verified_at).toLocaleString()}.` : undefined
   const summary = waitLine(wait, shown.state, now) && shown.state !== 'needs-you' ? stateDetail(shown) : undefined
   const reported = summary ? `The agent reported: ${summary.replace(/\.$/, '')}.` : undefined
-  const unverified = wait?.kind === 'unverified' ? 'Not verified: the wait names no condition Aether can check.' : undefined
+  const unverified = wait?.kind === 'unverified' ? 'Not verified: the wait names no condition Cloudfield can check.' : undefined
   const why = shown.cause ? `Why: ${causeWords[shown.cause] ?? shown.cause}.` : undefined
   return [`${head}${said}`, read, reported, unverified, shown.next, why].filter(Boolean).join(' ')
 }
@@ -262,7 +280,7 @@ export function groupOf({ state, needsYou }: Pick<RunPresentation, 'state' | 'ne
   return finishedStates.has(state) ? 'finished' : 'working'
 }
 
-const finishedStates = new Set<PresentationState>(['completed', 'merged', 'closed', 'interrupted', 'failed'])
+const finishedStates = new Set<PresentationState>(['completed', 'reported', 'merged', 'closed', 'interrupted', 'failed'])
 
 /** A run that ended without its work done, which counts and sorts as failed. */
 export function endedBadly(state: PresentationState): boolean {
@@ -300,10 +318,11 @@ export const stateLabel: Record<PresentationState, string> = {
   waiting: 'Waiting',
   answered: 'Answered',
   'needs-you': 'Needs you',
-  ready: 'Ready for review',
+  ready: 'Finished: review',
   failed: 'Failed',
   disconnected: 'Disconnected',
   completed: 'Completed',
+  reported: 'Finished: reported to its parent',
   merged: 'Merged',
   closed: 'Closed',
   interrupted: 'Interrupted',
@@ -326,6 +345,7 @@ export const stateTone: Record<PresentationState, Tone> = {
   failed: 'failed',
   disconnected: 'disconnected',
   completed: 'done',
+  reported: 'held',
   merged: 'done',
   closed: 'closed',
   interrupted: 'interrupted',
@@ -337,6 +357,6 @@ export const stateTone: Record<PresentationState, Tone> = {
 export const groupLabel: Record<RunGroup, string> = {
   'needs-you': 'Needs you',
   working: 'Working',
-  review: 'Ready for review',
+  review: 'Finished: review',
   finished: 'Finished',
 }

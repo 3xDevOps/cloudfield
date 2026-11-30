@@ -79,6 +79,20 @@ describe('disk usage', () => {
   })
 })
 
+describe('a failure without a JSON body', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('reads as the status, with the reason phrase only when HTTP/1.1 sent one', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('too large', { status: 431 })))
+    await expect(api.serverInfo()).rejects.toThrow(/: 431$/)
+
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 502, statusText: 'Bad Gateway' })))
+    await expect(api.serverInfo()).rejects.toThrow(/: 502 Bad Gateway$/)
+  })
+})
+
 describe('environment terminal methods', () => {
   beforeEach(() => {
     window.sessionStorage.setItem('aether.token', 'tok_terminal')
@@ -142,30 +156,56 @@ describe('environment terminal methods', () => {
   })
 })
 
-describe('local setup methods', () => {
+describe('linear methods', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('posts the key to linear.connect and unwraps the lists', async () => {
+    const fetchSpy = fakeFetch({ teams: [{ key: 'ENG', name: 'Engineering' }], issues: [] })
+    vi.stubGlobal('fetch', fetchSpy)
+
+    await api.linearConnect('lin_api_x')
+    expect(fetchSpy.mock.calls[0][0]).toBe('/api/v1/linear.connect')
+    expect(fetchSpy.mock.calls[0][1]?.body).toBe(JSON.stringify({ api_key: 'lin_api_x' }))
+    expect(await api.linearTeams()).toEqual([{ key: 'ENG', name: 'Engineering' }])
+    expect(await api.linearIssues({ team: 'ENG', query: 'x' })).toEqual([])
+    expect(fetchSpy.mock.calls[2][1]?.body).toBe(JSON.stringify({ team: 'ENG', query: 'x' }))
+  })
+})
+
+describe('Claude Code login methods', () => {
   beforeEach(() => {
-    window.sessionStorage.setItem('aether.token', 'tok_stored')
+    window.sessionStorage.setItem('aether.token', 'tok_logins')
   })
   afterEach(() => {
     vi.unstubAllGlobals()
     window.sessionStorage.clear()
   })
 
-  it('reads the detected agents over the local gateway', async () => {
-    const fetchSpy = fakeFetch({
-      agents: [{ name: 'claude', installed: true }],
-      searched: ['/usr/local/bin'],
-      repo_path: '/src/repo',
-    })
+  it('posts each agent.login method with the server\'s field names and opens the sign-in terminal by login id', async () => {
+    const fetchSpy = fakeFetch({ agent: 'claude', logins: [], login_id: 'lgn-new00000001' })
     vi.stubGlobal('fetch', fetchSpy)
 
-    const detected = await api.envAgents()
+    await api.agentLoginList('claude')
+    await api.agentLoginAdd('claude', 'work')
+    await api.agentLoginResult('claude', 'lgn-new00000001')
+    await api.agentLoginRename('claude', 'lgn-new00000001', 'office')
+    await api.agentLoginRemove('claude', 'lgn-new00000001')
+    await api.agentLoginOrder('claude', ['lgn-new00000001', 'default'])
+    await api.agentLoginAutomatic('claude', 'default', false)
+    await api.agentLoginShare('claude', 'default', false)
 
-    expect(fetchSpy.mock.calls[0][0]).toBe('/local/v1/env.agents')
-    expect(detected).toEqual({
-      agents: [{ name: 'claude', installed: true }],
-      searched: ['/usr/local/bin'],
-      repo_path: '/src/repo',
-    })
+    expect(fetchSpy.mock.calls.map(([path, init]) => [path, JSON.parse(init?.body as string)])).toEqual([
+      ['/api/v1/agent.login.list', { agent: 'claude' }],
+      ['/api/v1/agent.login.add', { agent: 'claude', name: 'work' }],
+      ['/api/v1/agent.login.result', { agent: 'claude', login_id: 'lgn-new00000001' }],
+      ['/api/v1/agent.login.rename', { agent: 'claude', login_id: 'lgn-new00000001', name: 'office' }],
+      ['/api/v1/agent.login.remove', { agent: 'claude', login_id: 'lgn-new00000001' }],
+      ['/api/v1/agent.login.order', { agent: 'claude', login_ids: ['lgn-new00000001', 'default'] }],
+      ['/api/v1/agent.login.automatic', { agent: 'claude', login_id: 'default', automatic: false }],
+      ['/api/v1/agent.login.share', { agent: 'claude', login_id: 'default', shared: false }],
+    ])
+    expect(api.agentLoginSocket('lgn-new00000001')).toContain('/ws/terminal?agent_login=lgn-new00000001&token=tok_logins')
   })
 })

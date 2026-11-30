@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	edgestore "github.com/3xDevOps/Aether/internal/edge/store"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -129,6 +129,16 @@ func (s *Service) pendingDevice(r *http.Request, v visitor) (edgestore.DeviceAut
 		return edgestore.DeviceAuth{}, "", pageErr(http.StatusNotFound,
 			"no sign-in is waiting for code %s; codes expire after %s, so run aether login again", code, deviceCodeTTL)
 	}
+	if p := s.pair(r); err == nil && !startedAt(a, p) && sameOrigin(a.SigninOrigin, p.signin) {
+		return edgestore.DeviceAuth{}, "", pageErr(http.StatusForbidden,
+			"code %s is for a sign-in started for the relay origin %s, which this sign-in origin no longer signs devices in for; "+
+				"start it again with: cloudfield login --edge %s", code, a.RelayOrigin, p.relay)
+	}
+	if p := s.pair(r); err == nil && !startedAt(a, p) {
+		return edgestore.DeviceAuth{}, "", pageErr(http.StatusForbidden,
+			"code %s is for a sign-in started at %s, not at %s for %s; enter it at %s/device",
+			code, startedWhere(a), p.signin, p.relay, a.SigninOrigin)
+	}
 	return a, code, err
 }
 
@@ -214,11 +224,12 @@ func (s *Service) joinPage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s.render(w, http.StatusOK, "join", s.view(nil, "Join an Aether server", struct {
+	relay := s.pair(r).relay
+	s.render(w, http.StatusOK, "join", s.view(nil, "Join a Cloudfield server", struct {
 		App  template.URL
 		Link string
 	}{
-		App:  template.URL("aether://join?edge=" + url.QueryEscape(s.relayOrigin) + "&server=" + server + "&invitation=" + invitation),
-		Link: s.relayOrigin + "/join/" + server + "/" + invitation,
+		App:  template.URL("aether://join?edge=" + url.QueryEscape(relay) + "&server=" + server + "&invitation=" + invitation),
+		Link: relay + "/join/" + server + "/" + invitation,
 	}))
 }

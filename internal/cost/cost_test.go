@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/store"
-	"github.com/3xDevOps/Aether/internal/store/storetest"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // TestRollUpAttributesPerMemberAndKeepsUnmeteredOut proves the rollup
@@ -25,7 +25,7 @@ func TestRollUpAttributesPerMemberAndKeepsUnmeteredOut(t *testing.T) {
 		// A PTY-only run: never measured, so it adds a run and nothing else.
 		{RunID: "r4", MemberID: "bob"},
 	}
-	rep := Roll("ws1", records)
+	rep := Roll(records)
 
 	if rep.Total.Runs != 4 || rep.Total.Metered != 3 || rep.Total.Unmetered != 1 {
 		t.Fatalf("total run counts = %+v, want 4 runs / 3 metered / 1 unmetered", rep.Total)
@@ -52,7 +52,7 @@ func TestRollUpAttributesPerMemberAndKeepsUnmeteredOut(t *testing.T) {
 	}
 
 	// An empty workspace is not advisory: nothing is missing.
-	if empty := Roll("ws2", nil); empty.Total.Runs != 0 || empty.Total.Advisory() {
+	if empty := Roll(nil); empty.Total.Runs != 0 || empty.Total.Advisory() {
 		t.Fatalf("empty rollup = %+v, want zero and not advisory", empty.Total)
 	}
 }
@@ -224,7 +224,7 @@ func TestBudgetStateTransitions(t *testing.T) {
 // workspace over it - the state is a floor and says so.
 func TestUnmeteredSpendNeverCountsTowardTheCap(t *testing.T) {
 	budget := &store.WorkspaceBudget{WorkspaceID: "ws1", LimitUSD: 10}
-	spend := Roll("ws1", []*store.RunCost{
+	spend := Roll([]*store.RunCost{
 		{RunID: "r1", MemberID: "ada", CostUSD: 9, Metered: true},
 		{RunID: "r2", MemberID: "ada"},
 		{RunID: "r3", MemberID: "ada"},
@@ -253,7 +253,7 @@ func TestDeletedRunSpendStillCountsAgainstTheBudget(t *testing.T) {
 		t.Fatalf("NewInProc: %v", err)
 	}
 	defer func() { _ = bus.Close() }()
-	svc, err := New(Config{Store: db, Bus: bus})
+	svc, err := New(Config{Store: storetest.Unscoped{DB: db}, Bus: bus})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -447,7 +447,7 @@ func TestCostStaysWithTheAccountThatSpentIt(t *testing.T) {
 		if err = db.CreateRun(ctx, run); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = db.SetRunAccount(ctx, run.ID, grace.ID, "usage limit", moved); err != nil {
+		if _, err = db.SetRunAccount(ctx, run.ID, domain.AccountOf(grace.ID), false, "usage limit", moved); err != nil {
 			t.Fatal(err)
 		}
 		runs = append(runs, run)
@@ -534,7 +534,7 @@ func TestIncrementsAddUpPerAccount(t *testing.T) {
 	}
 	svc.handle(ctx, events.Event{WorkspaceID: ws.ID, RunID: run.ID, Payload: events.RunStatusPayload{From: domain.RunRunning, To: domain.RunCompleted}})
 	moved := time.Now().UTC().Add(time.Minute)
-	if _, err = db.SetRunAccount(ctx, run.ID, grace.ID, "usage limit", moved); err != nil {
+	if _, err = db.SetRunAccount(ctx, run.ID, domain.AccountOf(grace.ID), false, "usage limit", moved); err != nil {
 		t.Fatal(err)
 	}
 	spend := func(at time.Time, in, out int64, usd float64) {

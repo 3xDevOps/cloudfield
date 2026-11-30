@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/disk"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/evidence"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/runtime"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/evidence"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func TestServerDiskDurableOwnershipAndPrivacy(t *testing.T) {
@@ -106,7 +106,7 @@ func TestServerDiskDurableOwnershipAndPrivacy(t *testing.T) {
 			continue
 		}
 		cachePools[entry.Pool] = true
-		if entry.OwnerKind != "member" || entry.OwnerID != string(admin.ID) || entry.Bytes != 5 || entry.ReclaimableBytes != nil || entry.Reason == "" {
+		if entry.OwnerKind != "member" || entry.OwnerID != string(admin.ID) || entry.Bytes != 5 || entry.Reason == "" {
 			t.Fatalf("cache pool attribution: %+v", entry)
 		}
 		if entry.Error == "" || entry.RetainedUntil != "" {
@@ -130,9 +130,6 @@ func TestServerDiskDurableOwnershipAndPrivacy(t *testing.T) {
 			for _, entry := range result.Entries {
 				if entry.OwnerID == string(runs[i].ID) && entry.Kind == kind {
 					found = true
-					if entry.ReclaimableBytes != nil {
-						t.Errorf("%s/%s: %+v", tc.name, kind, entry)
-					}
 					if kind != "checkout" {
 						if entry.RetainedUntil != "" || entry.Error != "" {
 							t.Errorf("history inherited compute expiry or uncertainty: %+v", entry)
@@ -209,7 +206,7 @@ func TestServerDiskBoundsLargestUnknownOwners(t *testing.T) {
 			t.Fatal("inventory is not largest first")
 		}
 		previous = entry.Bytes
-		if entry.Kind == "checkout" && (entry.OwnerID != "" || entry.ReclaimableBytes != nil || !strings.Contains(entry.Reason, "No durable owner")) {
+		if entry.Kind == "checkout" && (entry.OwnerID != "" || !strings.Contains(entry.Reason, "No durable owner")) {
 			t.Fatalf("unknown storage given deletion authority: %+v", entry)
 		}
 	}
@@ -226,7 +223,7 @@ func TestHistoryRetentionIsIndependentOfCheckout(t *testing.T) {
 	if err := s.db.CreateRun(t.Context(), run); err != nil {
 		t.Fatal(err)
 	}
-	deps := Deps{Store: s.db, Runs: s.sched, DataDir: root, Config: Config{CheckoutTTL: time.Hour}}
+	deps := Deps{Store: s.db, Spares: s.db.WithSpares(), Runs: s.sched, DataDir: root, Config: Config{CheckoutTTL: time.Hour}}
 	for _, checkout := range []string{filepath.Join(root, "checkouts", string(run.ID)), ""} {
 		run.Worktree = checkout
 		if err := s.db.UpdateRun(t.Context(), run); err != nil {
@@ -238,7 +235,7 @@ func TestHistoryRetentionIsIndependentOfCheckout(t *testing.T) {
 		}}
 		attributeStorage(t.Context(), deps, &u, now)
 		for _, entry := range u.Entries {
-			if entry.OwnerKind != "run" || entry.OwnerID != string(run.ID) || entry.RetainedUntil != nil || entry.ReclaimableBytes != nil || entry.Error != "" {
+			if entry.OwnerKind != "run" || entry.OwnerID != string(run.ID) || entry.RetainedUntil != nil || entry.Error != "" {
 				t.Fatalf("history inherited checkout cleanup policy: %+v", entry)
 			}
 		}
@@ -267,13 +264,18 @@ func TestServerDiskAttributesContainerSizes(t *testing.T) {
 	if err := s.db.CreateRun(t.Context(), run); err != nil {
 		t.Fatal(err)
 	}
+	spare := &domain.Run{WorkspaceID: workspace.ID, MemberID: admin.ID, Harness: "fake", Mode: domain.LaunchACP, Status: domain.RunRunning, Spare: true}
+	if err := s.db.CreateRun(t.Context(), spare); err != nil {
+		t.Fatal(err)
+	}
 	var calls atomic.Int32
 	rt := sizedRuntime{calls: &calls, release: make(chan struct{}), sizes: map[string]uint64{
 		"terminal:" + string(admin.ID):       2 << 20,
 		string(run.ID):                       47 << 30,
+		string(spare.ID):                     3 << 20,
 		"harness-update-" + string(admin.ID): 5,
 	}}
-	gauge := newStorageGauge(Deps{Store: s.db, Runtime: rt, DataDir: root})
+	gauge := newStorageGauge(Deps{Store: s.db, Spares: s.db.WithSpares(), Runtime: rt, DataDir: root})
 	read := func() disk.Usage {
 		t.Helper()
 		u, err := gauge.Usage(t.Context())

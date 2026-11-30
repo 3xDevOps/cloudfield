@@ -17,16 +17,17 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/Aether/internal/acphost/acpmock"
-	"github.com/3xDevOps/Aether/internal/agentstatus"
-	"github.com/3xDevOps/Aether/internal/disk"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/fallback"
-	"github.com/3xDevOps/Aether/internal/quota"
-	"github.com/3xDevOps/Aether/internal/runtime"
-	"github.com/3xDevOps/Aether/internal/secretstore"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/ctxlock"
+	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/fallback"
+	"github.com/3xDevOps/cloudfield/internal/quota"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/secretstore"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // claudeUsage reports each account's used share of its Claude five-hour
@@ -76,6 +77,9 @@ func newFallbackEnv(t *testing.T, mutate func(*Config)) (*shareEnv, *acpRuntime,
 	rt := newACPRuntime(t)
 	e := newShareEnv(t, func(cfg *Config) {
 		cfg.Runtime = rt
+		// The updater creates its container from a goroutine of its own,
+		// which would land among the creates these tests count or time.
+		cfg.HarnessUpdateDisabled = true
 		mutate(cfg)
 	})
 	rt.images = e.rt.images
@@ -87,7 +91,7 @@ func newFallbackEnv(t *testing.T, mutate func(*Config)) (*shareEnv, *acpRuntime,
 	notes := &roomNotes{}
 	e.sched.UseUsageFallback(UsageFallback{
 		Usage:           claudeUsage{e.owner.ID: 10},
-		AuthorizationMu: &sync.Mutex{},
+		AuthorizationMu: &ctxlock.Mutex{},
 		Note:            notes.post,
 	})
 	return e, rt, notes
@@ -183,7 +187,7 @@ func (unreadableUsage) Read(context.Context, domain.MemberID, bool) ([]quota.Pro
 func TestEnhancedRunContinuesOnAnAccountWithUnknownUsage(t *testing.T) {
 	t.Parallel()
 	e, _, notes := newFallbackEnv(t, enhancedClaude)
-	e.sched.UseUsageFallback(UsageFallback{Usage: unreadableUsage{}, AuthorizationMu: &sync.Mutex{}, Note: notes.post})
+	e.sched.UseUsageFallback(UsageFallback{Usage: unreadableUsage{}, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
 	e.share(t)
 	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "claude", domain.LaunchACP)
 	if err != nil {
@@ -220,7 +224,7 @@ func TestUnknownUsageOwnAccountNeedsALoginOrKey(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			e, rt, notes := newFallbackEnv(t, enhancedClaude)
-			e.sched.UseUsageFallback(UsageFallback{Usage: unreadableUsage{}, AuthorizationMu: &sync.Mutex{}, Note: notes.post})
+			e.sched.UseUsageFallback(UsageFallback{Usage: unreadableUsage{}, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
 			// An empty workspace value masks a key the test process exports.
 			secrets := map[string]string{"ANTHROPIC_API_KEY": ""}
 			maps.Copy(secrets, tc.secrets)
@@ -257,7 +261,7 @@ func TestUnknownUsageOwnAccountNeedsALoginOrKey(t *testing.T) {
 			}
 			_, _ = e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptUsageLimit}, false, nil)
 			if tc.moves {
-				continued := continuationPrompt("Grace", "Ada")
+				continued := usageMove.continuation("Grace", "Ada")
 				waitFor(t, "the continuation prompt on Ada's account", func() bool {
 					execs := rt.all()
 					prompts := execs[len(execs)-1].wire.prompts(t)
@@ -299,7 +303,7 @@ func TestUnknownUsageCodexIgnoresKeysItDoesNotSignInWith(t *testing.T) {
 				cfg.Harnesses["codex"] = HarnessSpec{HeadlessArgs: []string{"fake-agent", "-p", "{task}"}, ACPArgs: []string{"acp-mock"}}
 			})
 			writeHomeFiles(t, e.ownerHome, ".codex/auth.json")
-			e.sched.UseUsageFallback(UsageFallback{Usage: unreadableUsage{}, AuthorizationMu: &sync.Mutex{}, Note: notes.post})
+			e.sched.UseUsageFallback(UsageFallback{Usage: unreadableUsage{}, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
 			e.sched.cfg.Secrets = secretstore.New(t.TempDir())
 			if err := e.sched.cfg.Secrets.Put(e.ws.ID, map[string]string{key: "sk-test"}); err != nil {
 				t.Fatal(err)
@@ -411,6 +415,40 @@ func TestHandedOffRunMovesOnlyToAccountsSharedWithItsHome(t *testing.T) {
 	}
 }
 
+// A subsession never moves onto an account its owner turned its agent off
+// on, even one turned off after it started.
+func TestSubsessionMovesOnlyToAccountsItsOwnerLeftOn(t *testing.T) {
+	t.Parallel()
+	e, _, notes := newFallbackEnv(t, enhancedClaude)
+	e.share(t)
+	parent := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "parent", Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning}
+	if err := e.db.CreateRun(t.Context(), parent); err != nil {
+		t.Fatal(err)
+	}
+	reserved, _, err := e.db.ReserveChild(t.Context(), &domain.ChildReservation{ParentRunID: parent.ID, RootRunID: parent.ID, TreeKey: string(parent.ID),
+		WorkspaceID: e.ws.ID, OwnerID: e.member.ID, AccountID: e.member.ID, Harness: "claude", Mode: domain.LaunchACP, Purpose: "review", Task: "t", IdempotencyKey: "k", RequestHash: "h"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "claude", domain.LaunchACP, domain.LaunchOptions{ReservedRunID: reserved.RunID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
+	if err = e.db.PutChildSettings(t.Context(), e.member.ID, store.ChildSettings{Enabled: true, Off: domain.ChildChoicesOff{{Harness: "claude", Account: e.owner.ID}}}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptUsageLimit}, false, nil)
+	var got *domain.Run
+	waitFor(t, "the usage limit's outcome", func() bool {
+		got, err = e.db.GetRun(t.Context(), run.ID)
+		return err == nil && (strings.HasPrefix(got.Reason, "Usage limit reached") || got.AccountMember() != e.member.ID)
+	})
+	if !strings.HasPrefix(got.Reason, "Usage limit reached on Ada's account; ") || got.AccountMember() != e.member.ID || len(notes.all()) != 0 {
+		t.Fatalf("subsession = reason %q account %s notes %v; want it kept off Grace's account, which its owner turned off", got.Reason, got.AccountMember(), notes.all())
+	}
+}
+
 // A container that exits while the move waits to choose an account is
 // finalized when the run stays where it is, not left live with nothing
 // supervising it.
@@ -430,7 +468,7 @@ func TestRunThatExitsDuringAFailedMoveIsFinalizedAfterAProbeError(t *testing.T) 
 func testExitDuringFailedMove(t *testing.T, probeFails bool) {
 	t.Helper()
 	e, _, _ := newFallbackEnv(t, enhancedClaude)
-	mu := &sync.Mutex{}
+	mu := &ctxlock.Mutex{}
 	e.sched.UseUsageFallback(UsageFallback{Usage: claudeUsage{}, AuthorizationMu: mu})
 	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "claude", domain.LaunchACP)
 	if err != nil {
@@ -505,7 +543,7 @@ func TestEnhancedRunMovesAgainOnASecondLimit(t *testing.T) {
 	if _, err = e.db.ShareAccount(t.Context(), lin.ID, e.member.ID); err != nil {
 		t.Fatal(err)
 	}
-	e.sched.UseUsageFallback(UsageFallback{Usage: claudeUsage{e.owner.ID: 10, lin.ID: 20}, AuthorizationMu: &sync.Mutex{}, Note: notes.post})
+	e.sched.UseUsageFallback(UsageFallback{Usage: claudeUsage{e.owner.ID: 10, lin.ID: 20}, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
 	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "claude", domain.LaunchACP)
 	if err != nil {
 		t.Fatal(err)
@@ -514,7 +552,7 @@ func TestEnhancedRunMovesAgainOnASecondLimit(t *testing.T) {
 	_, _ = e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptUsageLimit}, false, nil)
 	e.assertMovedToOwner(t, run.ID, notes)
 	waitFor(t, "the moved session", func() bool {
-		_, err := e.sched.acp.live(run.ID)
+		_, err := e.sched.acp.live(t.Context(), run.ID)
 		sc, scErr := e.sched.readSidecar(run.ID)
 		return err == nil && scErr == nil && sc.AccountSwap == nil
 	})
@@ -546,7 +584,7 @@ func TestUnconfirmedSharedLoginDoesNotUseUpTheAccount(t *testing.T) {
 	if _, err = e.db.ShareAccount(t.Context(), lin.ID, e.member.ID); err != nil {
 		t.Fatal(err)
 	}
-	e.sched.UseUsageFallback(UsageFallback{Usage: claudeUsage{e.owner.ID: 10, lin.ID: 20}, AuthorizationMu: &sync.Mutex{}, Note: notes.post})
+	e.sched.UseUsageFallback(UsageFallback{Usage: claudeUsage{e.owner.ID: 10, lin.ID: 20}, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
 	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "claude", domain.LaunchACP)
 	if err != nil {
 		t.Fatal(err)
@@ -557,7 +595,7 @@ func TestUnconfirmedSharedLoginDoesNotUseUpTheAccount(t *testing.T) {
 		waitFor(t, "the move to "+string(account), func() bool {
 			row, rowErr := e.db.GetRun(t.Context(), run.ID)
 			sc, scErr := e.sched.readSidecar(run.ID)
-			_, liveErr := e.sched.acp.live(run.ID)
+			_, liveErr := e.sched.acp.live(t.Context(), run.ID)
 			return rowErr == nil && scErr == nil && liveErr == nil && row.AccountMemberID == account && sc.AccountSwap == nil
 		})
 	}
@@ -582,7 +620,7 @@ func TestUnconfirmedSharedLoginDoesNotUseUpTheAccount(t *testing.T) {
 		t.Fatalf("the container back on Grace's account = account %q, mounts %+v; want only Grace's login", spec.Env["AETHER_ACCOUNT_MEMBER_ID"], spec.Mounts)
 	}
 	sc, err := e.sched.readSidecar(run.ID)
-	if err != nil || sc.LoginMember != string(e.owner.ID) || !slices.Equal(sc.VerifiedLogins, []domain.MemberID{lin.ID, e.owner.ID}) {
+	if err != nil || sc.LoginMember != string(e.owner.ID) || !slices.Equal(sc.VerifiedLogins, []domain.Account{domain.AccountOf(lin.ID), domain.AccountOf(e.owner.ID)}) {
 		t.Fatalf("sidecar = login %q verified %v, %v; want Grace's login, Lin and Grace confirmed", sc.LoginMember, sc.VerifiedLogins, err)
 	}
 
@@ -614,7 +652,7 @@ func TestHeadlessRunContinuesOnAFallbackAccount(t *testing.T) {
 			t.Parallel()
 			e, _, notes := newFallbackEnv(t, func(cfg *Config) { delete(cfg.Harnesses, "claude") })
 			e.share(t)
-			mu := &sync.Mutex{}
+			mu := &ctxlock.Mutex{}
 			seam := UsageFallback{Usage: claudeUsage{e.owner.ID: 10}, AuthorizationMu: mu, Note: notes.post}
 			e.sched.UseUsageFallback(seam)
 			var locked atomic.Bool
@@ -832,7 +870,7 @@ func TestBackgroundRunMovedToAnAccountThatRefusesItsModelEnds(t *testing.T) {
 	})
 	e.share(t)
 	writeHomeFiles(t, e.ownerHome, ".codex/auth.json")
-	e.sched.UseUsageFallback(UsageFallback{Usage: codexUsage{}, AuthorizationMu: &sync.Mutex{}, Note: notes.post})
+	e.sched.UseUsageFallback(UsageFallback{Usage: codexUsage{}, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
 	e.rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
 		c, err := e.rt.get(id)
 		if err != nil {
@@ -891,7 +929,7 @@ func TestRestartSettlesAnInterruptedAccountMove(t *testing.T) {
 			if err = e.sched.Close(); err != nil {
 				t.Fatal(err)
 			}
-			if _, err = e.db.SetRunAccount(t.Context(), run.ID, e.owner.ID, usageLimitSegment, time.Now()); err != nil {
+			if _, err = e.db.SetRunAccount(t.Context(), run.ID, domain.AccountOf(e.owner.ID), false, usageLimitSegment, time.Now()); err != nil {
 				t.Fatal(err)
 			}
 			sc, err := e.sched.readSidecar(run.ID)
@@ -988,7 +1026,7 @@ func TestMoveDecidesOnTheRunAsItIsWhenItRecords(t *testing.T) {
 					panic(err)
 				}
 			}}
-			e.sched.UseUsageFallback(UsageFallback{Usage: usage, AuthorizationMu: &sync.Mutex{}, Note: notes.post})
+			e.sched.UseUsageFallback(UsageFallback{Usage: usage, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
 			_, _ = e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptUsageLimit}, false, nil)
 
 			want := domain.RunNeedsAttention
@@ -1024,7 +1062,7 @@ func TestShutdownDuringAMoveLeavesTheRunForRecovery(t *testing.T) {
 				}()
 				<-e.sched.superCtx.Done()
 			}}
-			e.sched.UseUsageFallback(UsageFallback{Usage: usage, AuthorizationMu: &sync.Mutex{}, Note: notes.post})
+			e.sched.UseUsageFallback(UsageFallback{Usage: usage, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
 			startScheduler(t, e.sched)
 			run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchHeadless)
 			if err != nil {
@@ -1059,7 +1097,7 @@ func TestShutdownDuringAMoveLeavesTheRunForRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = s2.Close() })
-			s2.UseUsageFallback(UsageFallback{Usage: claudeUsage{e.owner.ID: 10}, AuthorizationMu: &sync.Mutex{}, Note: notes.post})
+			s2.UseUsageFallback(UsageFallback{Usage: claudeUsage{e.owner.ID: 10}, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
 			startScheduler(t, s2)
 			e.assertMovedToOwner(t, run.ID, notes)
 		})
@@ -1084,7 +1122,7 @@ func TestMoveThatCannotRemoveTheOldContainerKeepsIt(t *testing.T) {
 	_, _ = e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptUsageLimit}, false, nil)
 
 	got := e.waitStoreStatus(t, run.ID, domain.RunFailed)
-	if got.Reason != "Usage limit reached on Ada's account; continuing on Grace's account failed: remove the container on Ada's account: daemon busy" {
+	if got.Reason != "Usage limit reached on Ada's account; continuing on Grace's account failed: remove the sandbox on Ada's account: daemon busy" {
 		t.Fatalf("reason %q", got.Reason)
 	}
 	waitFor(t, "the old container kept for cleanup", func() bool {
@@ -1117,7 +1155,7 @@ func TestRestartResumesALiveRunsMove(t *testing.T) {
 					close(stopped)
 				}()
 				<-e.sched.superCtx.Done()
-			}}, AuthorizationMu: &sync.Mutex{}, Note: notes.post})
+			}}, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
 			startScheduler(t, e.sched)
 			var run *domain.Run
 			var err error
@@ -1162,7 +1200,7 @@ func TestRestartResumesALiveRunsMove(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = s2.Close() })
-			s2.UseUsageFallback(UsageFallback{Usage: claudeUsage{e.owner.ID: 10}, AuthorizationMu: &sync.Mutex{}, Note: notes.post})
+			s2.UseUsageFallback(UsageFallback{Usage: claudeUsage{e.owner.ID: 10}, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
 			startScheduler(t, s2)
 			e.assertMovedToOwner(t, run.ID, notes)
 		})
@@ -1271,7 +1309,7 @@ func TestDuplicateLimitDuringAMoveKeepsTheMark(t *testing.T) {
 			close(stopped)
 		}()
 		<-e.sched.superCtx.Done()
-	}}, AuthorizationMu: &sync.Mutex{}, Note: notes.post})
+	}}, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
 	startScheduler(t, e.sched)
 	var err error
 	run, err = e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchTUI)
@@ -1432,13 +1470,13 @@ func TestStartStoppedDuringTheEventLogReadIsClean(t *testing.T) {
 
 // Each stop reason names why no account took the run.
 func TestNoFallbackReason(t *testing.T) {
-	ada, grace := domain.MemberID("ada"), domain.MemberID("grace")
+	ada, grace := domain.AccountOf("ada"), domain.AccountOf("grace")
 	for _, tc := range []struct {
 		harness  string
 		measured fallback.Measured
 		want     string
 	}{
-		{"opencode", fallback.Measured{ada: 100}, "Aether cannot read opencode's usage, so its sessions do not move to another account"},
+		{"opencode", fallback.Measured{ada: 100}, "Cloudfield cannot read opencode's usage, so its sessions do not move to another account"},
 		{"claude", fallback.Measured{ada: 100}, "no other account is shared to fall back on"},
 		{"claude", fallback.Measured{ada: 100, grace: 97}, "no fallback has usage left"},
 		{"claude", fallback.Measured{ada: 100, grace: fallback.Unknown}, "no account that may have usage left can run claude here"},
@@ -1446,5 +1484,103 @@ func TestNoFallbackReason(t *testing.T) {
 		if got := noFallbackReason("Ada", tc.harness, tc.measured, ada); got != "Usage limit reached on Ada's account; "+tc.want {
 			t.Errorf("%s %v: %q, want the reason to end %q", tc.harness, tc.measured, got, tc.want)
 		}
+	}
+}
+
+// A move records its target only while the run's members may still use
+// that login: Grace turning her default login off for shares after the move
+// chose it, while the old container goes, fails the move, and the run stays
+// recorded on the account it ran on. Turning it automatic off governs the
+// next choice, not the move in flight, which carries on.
+func TestMoveIsNotRecordedOnALoginTurnedOffMeanwhile(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		turn  func(db store.Store, owner domain.MemberID) error
+		moves bool
+	}{
+		{name: "off for shares", turn: func(db store.Store, owner domain.MemberID) error {
+			return db.SetAgentLoginShared(context.Background(), owner, "claude", domain.DefaultLogin, false)
+		}},
+		{name: "automatic off", moves: true, turn: func(db store.Store, owner domain.MemberID) error {
+			return db.SetAgentLoginAutomatic(context.Background(), owner, "claude", domain.DefaultLogin, false)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e, _, notes := newFallbackEnv(t, enhancedClaude)
+			e.share(t)
+			if _, err := e.db.AddAgentLogin(t.Context(), domain.AgentLogin{MemberID: e.owner.ID, Agent: "claude", ID: "lgn-work000000", Name: "work", Shared: true, CreatedAt: time.Now()}, ""); err != nil {
+				t.Fatal(err)
+			}
+			run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "claude", domain.LaunchACP)
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
+			var turnedOff atomic.Bool
+			old := e.rt.byName(string(run.ID)).id
+			e.rt.mu.Lock()
+			e.rt.destroyHook = func(id runtime.ID) {
+				if id == old && turnedOff.CompareAndSwap(false, true) {
+					if setErr := tc.turn(e.db, e.owner.ID); setErr != nil {
+						panic(setErr)
+					}
+				}
+			}
+			e.rt.mu.Unlock()
+			_, _ = e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptUsageLimit}, false, nil)
+			if tc.moves {
+				e.assertMovedToOwner(t, run.ID, notes)
+				if !turnedOff.Load() {
+					t.Fatal("the switch was not turned while the old container went")
+				}
+				return
+			}
+			waitFor(t, "the move to give up", func() bool {
+				row, getErr := e.db.GetRun(t.Context(), run.ID)
+				if getErr == nil && row.Status.Terminal() && !strings.Contains(row.Reason, "not shared with you") {
+					t.Fatalf("run %s (%q), hook ran %v; want the move refused for the login", row.Status, row.Reason, turnedOff.Load())
+				}
+				return turnedOff.Load() && getErr == nil && strings.Contains(row.Reason, "not shared with you")
+			})
+			got, err := e.db.GetRun(t.Context(), run.ID)
+			if err != nil || got.AccountMemberID != e.member.ID || len(notes.all()) != 0 {
+				t.Fatalf("run %s on %s (%q), notes %v, %v; want it left on Ada's account", got.Status, got.AccountMemberID, got.Reason, notes.all(), err)
+			}
+			if segments, err := e.db.ListRunAccountSegments(t.Context(), run.ID); err != nil || len(segments) != 0 {
+				t.Fatalf("segments = %+v, %v; want no move recorded", segments, err)
+			}
+		})
+	}
+}
+
+// A move onto the home's own default login, whose kind cannot be read
+// beside an added login, is recorded: whether it is billed per use is read
+// before the old container goes, and an unreadable kind is not.
+func TestAMoveOntoAnUnreadableDefaultLoginIsRecorded(t *testing.T) {
+	t.Parallel()
+	e, _, notes := newFallbackEnv(t, enhancedClaude)
+	e.share(t)
+	e.sched.UseUsageFallback(UsageFallback{Usage: claudeUsage{e.owner.ID: 100}, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
+	if _, err := e.db.AddAgentLogin(t.Context(), domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: "lgn-work000000", Name: "work", Shared: true, CreatedAt: time.Now()}, ""); err != nil {
+		t.Fatal(err)
+	}
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.owner.ID, "", "claude", domain.LaunchACP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
+	writeHomeFile(t, e.adaHome, ".claude.json", `{"primaryApiKey":"test-not-a-key-of-ada"`)
+	_, _ = e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptUsageLimit}, false, nil)
+	waitFor(t, "the move to Ada's account", func() bool {
+		row, getErr := e.db.GetRun(t.Context(), run.ID)
+		if getErr == nil && row.Status.Terminal() {
+			t.Fatalf("run %s (%q); want it moved to Ada's default login", row.Status, row.Reason)
+		}
+		return getErr == nil && row.AccountMemberID == e.member.ID
+	})
+	if got, err := e.db.GetRun(t.Context(), run.ID); err != nil || got.AccountLoginPerUse {
+		t.Fatalf("moved run marked billed per use %v, %v; want not", got.AccountLoginPerUse, err)
 	}
 }

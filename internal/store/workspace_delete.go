@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // CheckWorkspaceDeletion checks durable work that can launch without a run row.
@@ -20,7 +20,7 @@ func (d *DB) CheckWorkspaceDeletion(ctx context.Context, id domain.WorkspaceID) 
 		extra   []any
 	}{
 		{`SELECT EXISTS (SELECT 1 FROM schedules s JOIN templates t ON t.id = s.template_id WHERE t.workspace_id = ?)`, "remove workspace schedules before deleting the workspace", nil},
-		{`SELECT EXISTS (SELECT 1 FROM run_repos rr JOIN runs r ON r.id = rr.run_id WHERE rr.workspace_id = ? AND r.status IN (` + placeholders + `))`, "workspace is an extra repository of an unfinished session", liveArgs},
+		{`SELECT EXISTS (SELECT 1 FROM run_repos rr JOIN visible_runs r ON r.id = rr.run_id WHERE rr.workspace_id = ? AND r.status IN (` + placeholders + `))`, "workspace is an extra repository of an unfinished session", liveArgs},
 	}
 	for _, check := range checks {
 		var blocked bool
@@ -45,7 +45,6 @@ func (d *DB) DeleteWorkspace(ctx context.Context, id domain.WorkspaceID) error {
 		`DELETE FROM templates WHERE workspace_id = ?`,
 		`DELETE FROM coord_audit_publications WHERE workspace_id = ?`,
 		`DELETE FROM events WHERE workspace_id = ?`,
-		`DELETE FROM run_repos WHERE workspace_id = ?`,
 	} {
 		if _, err = tx.ExecContext(ctx, query, id); err != nil {
 			return fmt.Errorf("store: delete workspace data: %w", mapConstraint(err, ErrInUse))

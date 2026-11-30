@@ -16,12 +16,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/memberhome"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func init() {
@@ -160,7 +160,7 @@ func (s *Server) refuseRetainedRuns(ctx context.Context, ms store.MergeStore, a,
 		return nil
 	}
 	return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-		"stop these first, then merge: finished sessions %s still keep their containers, which mount the members' agent logins; merge once the server releases them, or delete the sessions (aether delete <session-id>)",
+		"stop these first, then merge: finished sessions %s still keep their sandboxes, which mount the members' agent logins; merge once the server releases them, or delete the sessions (aether delete <session-id>)",
 		strings.Join(kept, ", "))}
 }
 
@@ -218,7 +218,7 @@ func (s *Server) memberMergePending(ctx context.Context, member domain.MemberID,
 	return out, nil
 }
 
-// memberMergeAccept merges under registerMu, so the last-admin check
+// memberMergeAccept merges under registerMu, so the last-super-admin check
 // holds, and authorizationMu, so no run or terminal is admitted for
 // either member while their rows move. Nothing changes, no terminal stops
 // and no lease is fenced, until the proposal is the caller's to accept as
@@ -243,11 +243,19 @@ func (s *Server) memberMergeAccept(ctx context.Context, member domain.MemberID, 
 	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, rpcError(err)
 	}
+	policy := string(s.cfg.EdgeAccess)
+	// Before the locks: this waits for the spares' sandboxes to go. The
+	// proposal is read again under them.
+	if pending, err := ms.PendingMerges(ctx, member, policy, time.Now()); err == nil {
+		if pm, refusal := acceptable(pending, p, member); refusal == nil {
+			s.cfg.Runs.DropSpares(ctx, pm.Minted, true)
+			s.cfg.Runs.DropSpares(ctx, pm.Proposer, true)
+		}
+	}
 	s.registerMu.Lock()
 	defer s.registerMu.Unlock()
 	s.authorizationMu.Lock()
 	defer s.authorizationMu.Unlock()
-	policy := string(s.cfg.EdgeAccess)
 	pending, err := ms.PendingMerges(ctx, member, policy, time.Now())
 	if err != nil {
 		return nil, rpcError(err)
@@ -351,7 +359,7 @@ func (s *Server) memberMergeAccept(ctx context.Context, member domain.MemberID, 
 		}
 	}
 	s.publishDroppedDevices(ctx, member, ids, before)
-	if err := s.afterMerge(ctx, member, merge, devs); err != nil {
+	if err := errors.Join(s.afterMerge(ctx, member, merge, devs), s.endLostAutoAllow(ctx, protocol.MethodMemberMergeAccept)); err != nil {
 		return nil, rpcError(fmt.Errorf("member.merge.accept: the members are merged, but %w", err))
 	}
 	return s.mergeResult(ctx, merge)
@@ -390,11 +398,24 @@ func (s *Server) afterMerge(ctx context.Context, caller domain.MemberID, merge *
 	if err := s.removeAssistant(ctx, merge.AbsorbedID); err != nil {
 		slog.Warn("sshd: absorbed member's assistant cleanup failed", "merge", merge.ID, "error", err)
 	}
+	linearErr := s.disconnectLinear(merge.AbsorbedID)
+	// The merge gave the survivor the absorbed member's added logins; their
+	// directories follow, here or at the next start.
+	if signIns := s.cfg.LoginSignIns; signIns != nil {
+		if err := signIns.EndLoginSignIns(ctx, merge.AbsorbedID); err != nil {
+			slog.Warn("sshd: end the absorbed member's sign-ins", "merge", merge.ID, "error", err)
+		}
+		if err := signIns.ReconcileLogins(ctx, merge.AbsorbedID); err != nil {
+			slog.Warn("sshd: move the absorbed member's logins; the next start moves them", "merge", merge.ID, "error", err)
+		}
+	}
+	s.cfg.Runs.ForgetOMPAccount(ctx, merge.AbsorbedID)
 	var agentErr error
 	if s.cfg.Signing != nil {
 		agentErr = s.cfg.Signing.StopAgent(merge.AbsorbedID)
 	}
 	s.notifyDirectory()
+	s.accessChanged()
 	ev := events.Event{WorkspaceID: events.ServerScope, ActorID: merge.SurvivorID,
 		Payload: events.MemberMergedPayload{MergeID: merge.ID, SurvivorID: merge.SurvivorID, AbsorbedID: merge.AbsorbedID}}
 	// The merge is committed, so a failed publish is logged, not returned,
@@ -407,10 +428,14 @@ func (s *Server) afterMerge(ctx context.Context, caller domain.MemberID, merge *
 	}
 	slog.Info("sshd: members merged", "merge", merge.ID, "survivor", merge.SurvivorID, "absorbed", merge.AbsorbedID,
 		"role", merge.RoleAfter, "confirmed_by", merge.ConfirmedByKind, "archive", merge.ArchivePath)
+	var errs []error
 	if agentErr != nil {
-		return fmt.Errorf("the absorbed member's signing agent was not stopped: %w", agentErr)
+		errs = append(errs, fmt.Errorf("the absorbed member's signing agent was not stopped: %w", agentErr))
 	}
-	return nil
+	if linearErr != nil {
+		errs = append(errs, fmt.Errorf("the absorbed member's Linear key was not deleted: %w", linearErr))
+	}
+	return errors.Join(errs...)
 }
 
 func (s *Server) memberMergeCancel(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
@@ -590,7 +615,7 @@ func (s *Server) memberMergeList(ctx context.Context, member domain.MemberID, _ 
 		return nil, rpcError(err)
 	}
 	survivor := member
-	if caller.Role == domain.RoleAdmin {
+	if caller.Role == domain.RoleSuperAdmin {
 		survivor = ""
 	}
 	merges, err := ms.ListMerges(ctx, survivor)
@@ -643,7 +668,7 @@ func (s *Server) planToWire(plan *store.MergePlan) (protocol.MemberMergePlan, *p
 	}
 	if keep := plan.Role(true, true); keep != role {
 		out.RoleWithKeepAdmin = string(keep)
-		out.KeepAdminRequired = plan.LeavesNoAdmin(role)
+		out.KeepAdminRequired = plan.LeavesNoSuperAdmin(role)
 	}
 	for _, side := range []store.MergeSnapshot{plan.Minted, plan.Proposer} {
 		m := side.Member
@@ -672,7 +697,18 @@ func snapshotToWire(snap store.MergeSnapshot, home, full bool) protocol.MergeMem
 	m := snap.Member
 	out := protocol.MergeMember{ID: string(m.ID), DisplayName: m.DisplayName, Role: string(m.Role), TailnetLogin: m.TailnetLogin,
 		Identities: []protocol.MergeIdentity{}, Devices: []protocol.MergeDevice{}, Runs: snap.Runs, Schedules: snap.Schedules,
-		Settings: settingsToWire(snap.Settings, home, full)}
+		Settings: settingsToWire(snap.Settings, home, full), OwnedWorkspaces: []string{}, GrantedWorkspaces: []string{}, Logins: []protocol.MergeLogin{}}
+	for _, l := range snap.Logins {
+		if l.ID.Added() {
+			out.Logins = append(out.Logins, protocol.MergeLogin{Agent: l.Agent, ID: string(l.ID), Name: l.Name})
+		}
+	}
+	for _, w := range snap.OwnedWorkspaces {
+		out.OwnedWorkspaces = append(out.OwnedWorkspaces, string(w))
+	}
+	for _, w := range snap.GrantedWorkspaces {
+		out.GrantedWorkspaces = append(out.GrantedWorkspaces, string(w))
+	}
 	if m.PublicKey != "" {
 		out.PublicKeyFingerprint = fingerprintOf(m.PublicKey)
 	}

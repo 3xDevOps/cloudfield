@@ -1,6 +1,6 @@
 package events
 
-import "github.com/3xDevOps/Aether/internal/domain"
+import "github.com/3xDevOps/cloudfield/internal/domain"
 
 const (
 	TypeCoordMessage      Type = "coord.message"
@@ -19,6 +19,13 @@ type CoordMessagePayload struct {
 }
 
 func (CoordMessagePayload) EventType() Type { return TypeCoordMessage }
+
+func (p CoordMessagePayload) NamedRuns() []domain.RunID {
+	if p.ToRunID == "" {
+		return nil
+	}
+	return []domain.RunID{p.ToRunID}
+}
 
 type CoordMessageAckedPayload struct {
 	MessageID string       `json:"message_id"`

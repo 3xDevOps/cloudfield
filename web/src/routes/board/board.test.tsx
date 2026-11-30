@@ -5,8 +5,10 @@ import { PaletteDialogs } from '@/components/palette/dialogs'
 import { api, ApiError } from '@/lib/api'
 import type { Event, GatewayCapabilities, Run, TimelinePage } from '@/lib/types'
 import { Board } from '@/routes/board'
+import { useReply } from '@/routes/board/card-action'
 import { virtualizeAbove } from '@/routes/board/card-list'
 import { EdgePopover } from '@/routes/board/lanes/lane-popover'
+import { liveMailMs } from '@/routes/board/lanes/live-mail'
 import { useBoard } from '@/routes/board/selectors'
 import '@/routes/diff/conflict-chips'
 import { useStore } from '@/store'
@@ -22,6 +24,8 @@ import {
   pendingDevice,
   roomMessage,
   run,
+  runHistory,
+  runsLeft,
   serverInfo,
   workspace,
 } from '@/test/fixtures'
@@ -69,6 +73,7 @@ function seed(runs: Run[], { active = workspace.id, self = alice } = {}) {
     roomStatus: {},
     diffs: {},
     overlaps: {},
+    runsLeft: {},
     mineOnly: false,
     boardViews: {},
     boardMapAllWorkspaces: false,
@@ -200,6 +205,14 @@ describe('board columns', () => {
     expect(cardOf('still going').queryByText('+13')).toBeNull()
   })
 
+  it('marks a protected session card with a lock and no other', () => {
+    seed([working, run({ ...queued, protected: true })])
+    renderBoard()
+    const lock = { name: 'Protected: only its owner or an admin can steer, message or close it' }
+    expect(cardOf('not started').getByRole('img', lock)).toBeDefined()
+    expect(cardOf('still going').queryByRole('img', lock)).toBeNull()
+  })
+
   it('opens the run from anywhere on the card', () => {
     seed([working])
     renderBoard()
@@ -306,7 +319,7 @@ describe('Needs you actions', () => {
     renderBoard()
 
     fireEvent.click(cardOf('still going').getByRole('button', { name: 'Open terminal' }))
-    expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: working.id } })
+    expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: working.id, view: 'terminal' } })
   })
 
   it('opens the changes of an unreviewed failure', () => {
@@ -348,6 +361,25 @@ describe('Needs you actions', () => {
     expect(composer.getByRole('textbox')).toHaveProperty('value', 'hello')
   })
 
+  it('keeps the draft and shows the reason when the server does not send a reply', async () => {
+    seed([stopped])
+    const moving = 'ptyhost: no terminal for session: scheduler: the session is moving to another account or login; send the message when it finishes'
+    vi.mocked(api.runInject).mockResolvedValueOnce({
+      message: roomMessage({ kind: 'steer_request', state: 'not_sent', failure: { code: 'session_unavailable', message: moving } }),
+      receipt: 'not_sent',
+    })
+    renderBoard()
+
+    fireEvent.click(cardOf('waiting on you').getByRole('button', { name: 'Reply' }))
+    const composer = within(await screen.findByRole('dialog'))
+    await userEvent.type(composer.getByRole('textbox'), 'hello')
+    fireEvent.click(composer.getByRole('button', { name: 'Send' }))
+
+    expect(await composer.findByRole('alert')).toHaveProperty('textContent', `Message not sent: ${moving}`)
+    expect(composer.getByRole('textbox')).toHaveProperty('value', 'hello')
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
   it('keeps an open reply and its draft while its group starts and stops virtualizing', async () => {
     sizedViewport(600, 100)
     const others = Array.from({ length: virtualizeAbove - 1 }, (_, i) => run({ ...stopped, id: `run_wait_${i}`, task: `ask ${i}` }))
@@ -382,6 +414,30 @@ describe('Needs you actions', () => {
     expect(composer.getByRole('button', { name: 'Sending…' })).toHaveProperty('disabled', true)
     await act(async () => fail(new Error('session is not running')))
     expect(await composer.findByRole('alert')).toHaveProperty('textContent', 'Send failed: session is not running')
+    expect(composer.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', false)
+  })
+
+  it('stops an open reply from sending once the session\'s need is one a message does not answer', async () => {
+    const owed = run({ id: 'run_owed', task: 'read the report', status: 'needs-attention', state: 'needs-you', cause: 'wait-fault', stalled: 'owed-wake', reason: 'wait broken: a Cloudfield notice arrived at 2026-11-29 03:12 UTC and started no turn', status_seq: 2 })
+    seed([owed])
+    renderBoard()
+    fireEvent.click(cardOf('read the report').getByRole('button', { name: 'Reply' }))
+    const composer = within(await screen.findByRole('dialog'))
+    await userEvent.type(composer.getByRole('textbox'), 'go on')
+    act(() => useStore.getState().applyRunStatus('run_owed', { to: 'needs-attention', state: 'needs-you', cause: 'stall', stalled: 'message-behind-turn', reason: 'wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it', status_seq: 3 }, '2026-11-29T03:45:00Z'))
+    expect(composer.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', true)
+    expect(composer.getByText('A message no longer answers what this session needs. Open it instead.')).toBeDefined()
+    fireEvent.submit(composer.getByRole('textbox').closest('form')!)
+    expect(api.runInject).not.toHaveBeenCalled()
+  })
+
+  it('leaves an open reply sendable when a need other than a stall takes the card, as before stalls', async () => {
+    seed([stopped])
+    renderBoard()
+    fireEvent.click(cardOf('waiting on you').getByRole('button', { name: 'Reply' }))
+    const composer = within(await screen.findByRole('dialog'))
+    await userEvent.type(composer.getByRole('textbox'), 'port 8080')
+    act(() => useStore.getState().applyRunInput('run_stopped', [{ id: 'permission_1', session_id: 'session_1', kind: 'permission' }]))
     expect(composer.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', false)
   })
 
@@ -476,6 +532,33 @@ describe('Needs you actions', () => {
 })
 
 describe('Finished footer', () => {
+  // The store holds a page of finished sessions; the footer counts the rest and reads them on request.
+  it('offers the finished and archived sessions the server has not been asked for', async () => {
+    seed([merged])
+    const left = runsLeft({ finished: 7, finishedMine: 2, archived: 4, archivedMine: 1, before: '1.run_x' })
+    act(() => useStore.setState({ runsLeft: { [workspace.id]: left } }))
+    const older = { ...merged, id: 'run_older', title: 'landed last month' }
+    const filed = { ...archivedMerged, id: 'run_filed', title: 'filed last year' }
+    vi.mocked(api.runList).mockImplementation(async (params = {}) => ({
+      runs: [params.archived ? filed : older],
+      history: [runHistory({ finished: 8, finished_mine: 3, archived: 4, archived_mine: 1 })],
+    }))
+    renderBoard()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show older (7)' }))
+    expect(api.runList).toHaveBeenLastCalledWith({ workspace_id: workspace.id, archived: false, top_level: true, ancestors: true, before: '1.run_x' })
+    expect(await column('Finished').findByText('landed last month')).toBeDefined()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Show older (6)' })).toBeDefined())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Archived (4)' }))
+    expect(api.runList).toHaveBeenLastCalledWith({ workspace_id: workspace.id, archived: true, top_level: true, ancestors: true })
+    expect(await screen.findByText('filed last year')).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Show older (3)' })).toBeDefined()
+
+    act(() => useStore.setState({ mineOnly: true }))
+    expect(screen.queryByRole('button', { name: /Show older/ })).toBeNull()
+  })
+
   it('keeps old archived runs reachable through the Finished toggle', () => {
     seed([merged, archivedMerged])
     renderBoard()
@@ -490,35 +573,39 @@ describe('Finished footer', () => {
     expect(column('Finished').getByText('landed already')).toBeDefined()
   })
 
-  it('archives closed runs through the shared confirmation', async () => {
-    seed([merged, run({ ...merged, id: 'run_open', task: 'not closed', status: 'completed' })], { self: bob })
+  it('archives finished runs through the shared confirmation, keeping a completed one that still holds work', async () => {
+    seed([merged, run({ ...merged, id: 'run_open', task: 'still open', status: 'completed' })], { self: bob })
     useStore.setState({ members: { [alice.id]: alice, [bob.id]: { ...bob, role: 'admin' } } })
+    vi.mocked(api.runCloseCheck).mockResolvedValueOnce([
+      { run_id: 'run_open', warnings: [{ kind: 'pull_request', detail: 'Pull request acme/shop#42 was open, not merged', url: 'https://github.com/acme/shop/pull/42', number: 42 }] },
+    ])
     renderBoard()
 
     await userEvent.click(screen.getByRole('button', { name: 'More finished-session actions' }))
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'Archive closed sessions…' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Archive finished sessions…' }))
     const dialog = within(await screen.findByRole('dialog'))
-    expect(dialog.getByText(/1 session stays: completed but not yet closed/)).toBeDefined()
+    expect(await dialog.findByRole('link', { name: 'acme/shop#42' })).toBeDefined()
+    expect(within(dialog.getByRole('list', { name: 'Sessions to archive' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual([expect.stringMatching(/^landed alreadyMerged · /)])
     fireEvent.click(dialog.getByRole('button', { name: 'Archive 1' }))
 
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Archived 1 session'))
     expect(api.runArchive).toHaveBeenCalledWith(merged.id, true)
   })
 
-  it('offers Free retained containers to admins only', async () => {
+  it('offers Free retained sandboxes to admins only', async () => {
     const retained = run({ ...merged, reason: 'closed; retained container' })
     seed([run({ ...retained, member_id: bob.id })], { self: bob })
     const { unmount } = renderBoard()
     await userEvent.click(screen.getByRole('button', { name: 'More finished-session actions' }))
-    expect(await screen.findByRole('menuitem', { name: 'Archive closed sessions…' })).toBeDefined()
-    expect(screen.queryByRole('menuitem', { name: 'Free retained containers…' })).toBeNull()
+    expect(await screen.findByRole('menuitem', { name: 'Archive finished sessions…' })).toBeDefined()
+    expect(screen.queryByRole('menuitem', { name: 'Free retained sandboxes…' })).toBeNull()
     await userEvent.keyboard('{Escape}')
     unmount()
 
     seed([retained])
     renderBoard()
     await userEvent.click(screen.getByRole('button', { name: 'More finished-session actions' }))
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'Free retained containers…' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Free retained sandboxes…' }))
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Free 1' }))
     await waitFor(() => expect(api.runRelease).toHaveBeenCalledWith(retained.id))
   })
@@ -658,7 +745,7 @@ describe('empty board', () => {
     seed([])
     renderBoard()
 
-    expect(await screen.findByText('A session is one agent working on its own branch in its own container.')).toBeDefined()
+    expect(await screen.findByText('A session is one agent working on its own branch in its own sandbox, a container or virtual machine on the server.')).toBeDefined()
     fireEvent.click(screen.getByRole('button', { name: 'New session' }))
     expect(useStore.getState().paletteDialog).toBe('launch')
   })
@@ -708,6 +795,20 @@ describe('map view', () => {
     expect(screen.queryByRole('button', { name: 'other workspace' })).toBeNull()
     expect(useStore.getState().activeWorkspace).toBe(workspace.id)
   })
+  it('offers no older subsessions under a session from outside the scope, whose finished ones it never shows', async () => {
+    const theirs = run({ ...working, id: 'run_theirs', task: 'teammate lead', member_id: bob.id, controller_member_id: alice.id, pending_inputs: [{ id: 'p', session_id: 's', kind: 'permission' }] })
+    seed([working, theirs])
+    useStore.setState((s) => ({ mineOnly: true, runs: { ...s.runs, run_theirs: { ...s.runs.run_theirs, subsessionsLeft: { finished: 300, failed: 0, read: false } } } }))
+    const read = vi.spyOn(api, 'runList').mockResolvedValue({ runs: [] })
+    renderBoard()
+    await userEvent.click(screen.getByRole('tab', { name: 'Map' }))
+
+    expect(within(screen.getByRole('region', { name: 'Needs you elsewhere' })).getByRole('button', { name: 'teammate lead' })).toBeDefined()
+    expect(screen.getByRole('heading', { name: 'Sessions 2' })).toBeDefined()
+    expect(screen.queryByRole('button', { name: /^Show older/ })).toBeNull()
+    expect(read).not.toHaveBeenCalled()
+  })
+
   it('shows a waiting device above the map', async () => {
     seed([working])
     useStore.setState({ devices: [pendingDevice()] })
@@ -736,7 +837,7 @@ describe('lanes view', () => {
     expect(items[2]).toBe('Working, 1 session')
     expect(items[4]).toBe('Finished, 0 sessions, 1 ended before this window')
     await waitFor(() => expect(api.workspaceTimeline).toHaveBeenCalledWith(expect.objectContaining({
-      workspace_id: workspace.id, types: ['run.status', 'coord.message', 'coord.message.acked'], newest: true,
+      workspace_id: workspace.id, types: ['run.status', 'coord.message', 'coord.message.acked'], no_rereads: true, newest: true,
     })))
   })
 
@@ -759,6 +860,86 @@ describe('lanes view', () => {
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: stopped.id } })
   })
 
+  it('marks agent mail on both lanes, joins its marks with a quiet line, and draws its link for the focused lane, with words for screen readers', async () => {
+    seed([stopped, working])
+    const sent: Event = {
+      id: 'evt_mail', seq: 1, time: new Date(Date.now() - 10 * 60_000).toISOString(), workspace_id: workspace.id, run_id: working.id, actor_id: '',
+      type: 'coord.message', payload: { message_id: 'm1', workspace_id: workspace.id, from_run_id: working.id, to_run_id: stopped.id, kind: 'question' },
+    }
+    vi.mocked(api.workspaceTimeline).mockResolvedValueOnce({ events: [sent], next_seq: 0, more: false })
+    const tree = await openLanes()
+    await waitFor(() => expect(document.querySelectorAll('[data-lane-mail] [data-mail]')).toHaveLength(2))
+    expect(document.querySelector('[data-lane-mail] [data-mail="sent"] title')?.textContent).toMatch(/^Message from still going to waiting on you · .* · 1 not acknowledged$/)
+    expect(document.querySelectorAll('[data-lane-hairlines] [data-hairline]')).toHaveLength(1)
+    expect(document.querySelector('[data-lane-hairlines]')?.getAttribute('class')).toContain('text-series-5/45')
+    expect(document.querySelectorAll('[data-lane-edges] [data-edge="message"]')).toHaveLength(0)
+    expect(document.querySelectorAll('path[data-mail-control]')).toHaveLength(0)
+    const lane = within(tree).getByRole('treeitem', { name: /^still going/ })
+    expect(lane.getAttribute('aria-label')).toMatch(/messages: sent 1 to waiting on you, 1 not acknowledged$/)
+    act(() => lane.focus())
+    await waitFor(() => expect(document.querySelectorAll('[data-lane-edges] [data-edge="message"]')).toHaveLength(1))
+    expect(document.querySelector('[data-lane-hairlines]')?.getAttribute('class')).toContain('text-seam')
+    expect(document.querySelectorAll('[data-lane-mail] [data-mail]')).toHaveLength(0)
+    const link = document.querySelector('path[data-mail-control]')!
+    expect(link.querySelector('title')?.textContent).toMatch(/^Message from still going to waiting on you/)
+    expect(screen.getByText('↔ 1')).toBeDefined()
+    expect(screen.getByText('→1')).toBeDefined()
+    await userEvent.keyboard('{Enter}')
+    const dialog = await screen.findByRole('dialog', { name: /^still going/ })
+    const messages = within(dialog).getByRole('region', { name: 'Messages' })
+    expect(within(messages).getByText('Messages with 1 session')).toBeDefined()
+    expect(within(messages).getByRole('button', { name: /^→ Agent message · .* · not acknowledged$/ })).toBeDefined()
+    await userEvent.click(within(messages).getByRole('button', { name: 'waiting on you' }))
+    await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toMatch(/^waiting on you.*received 1 from still going/))
+  })
+
+  it('draws an arrow only for mail that arrives while the view is open, not a replay, then leaves its marks', async () => {
+    seed([stopped, working])
+    const mail = (seq: number, id: string, minutesAgo: number): Event => ({
+      id: `evt_${id}`, seq, time: new Date(Date.now() - minutesAgo * 60_000).toISOString(), workspace_id: workspace.id, run_id: working.id, actor_id: '',
+      type: 'coord.message', payload: { message_id: id, workspace_id: workspace.id, from_run_id: working.id, to_run_id: stopped.id, kind: 'question' },
+    })
+    vi.mocked(api.workspaceTimeline).mockResolvedValueOnce({ events: [mail(1, 'm1', 50)], next_seq: 0, more: false })
+    await openLanes()
+    await waitFor(() => expect(document.querySelectorAll('[data-lane-mail] [data-mail]')).toHaveLength(2))
+    expect(document.querySelector('[data-mail-live]')).toBeNull()
+    act(() => useStore.getState().appendLaneEvent(mail(2, 'replayed', 20)))
+    expect(document.querySelector('[data-mail-live]')).toBeNull()
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      act(() => useStore.getState().appendLaneEvent(mail(3, 'm2', 0.5)))
+      const arrow = document.querySelector<HTMLElement>('[data-mail-live]')!
+      expect(arrow.className).toContain('animate-mail-live')
+      expect(arrow.querySelector('.motion-safe\\:animate-mail-travel')).not.toBeNull()
+      act(() => vi.advanceTimersByTime(1500))
+      expect(screen.getByText('New message from still going to waiting on you')).toBeDefined()
+      act(() => vi.advanceTimersByTime(liveMailMs))
+      expect(document.querySelector('[data-mail-live]')).toBeNull()
+      expect(document.querySelectorAll('[data-lane-mail] [data-mail]')).toHaveLength(6)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('shows a live arrow without travel or fade under reduced motion', async () => {
+    const media = vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query: string) => ({ matches: query.includes('prefers-reduced-motion'), addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList,
+    )
+    try {
+      seed([stopped, working])
+      await openLanes()
+      act(() => useStore.getState().appendLaneEvent({
+        id: 'evt_live', seq: 5, time: new Date().toISOString(), workspace_id: workspace.id, run_id: working.id, actor_id: '',
+        type: 'coord.message', payload: { message_id: 'live', workspace_id: workspace.id, from_run_id: working.id, to_run_id: stopped.id, kind: 'message' },
+      }))
+      const arrow = document.querySelector<HTMLElement>('[data-mail-live]')!
+      expect(arrow.className).not.toContain('animate-mail-live')
+      expect(arrow.querySelectorAll('span.rounded-full')).toHaveLength(0)
+    } finally {
+      media.mockRestore()
+    }
+  })
+
   it('keeps the reply composer open after Reply in a lane popover', async () => {
     seed([stopped, working])
     const tree = await openLanes()
@@ -769,7 +950,28 @@ describe('lanes view', () => {
     const composer = await screen.findByRole('dialog', { name: /^Reply to / })
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
     expect(composer.isConnected).toBe(true)
-    expect(document.activeElement).toBe(within(composer).getByRole('textbox', { name: 'Message to the agent' }))
+    const box = within(composer).getByRole('textbox', { name: 'Message to the agent' })
+    expect(document.activeElement).toBe(box)
+    await userEvent.type(box, 'use the staging IdP')
+    expect((box as HTMLTextAreaElement).value).toBe('use the staging IdP')
+    expect(within(composer).getByRole('button', { name: 'Send' }).hasAttribute('disabled')).toBe(false)
+    await userEvent.click(within(composer).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /^Reply to / })).toBeNull())
+    expect(useReply.getState().reply).toBeNull()
+  })
+
+  it("never shows or sends another session's draft in a lane's reply composer", async () => {
+    seed([stopped, working])
+    act(() => useReply.setState({ reply: { runId: working.id, text: 'draft for still going' } }))
+    const tree = await openLanes()
+    act(() => within(tree).getAllByRole('treeitem')[1].focus())
+    await userEvent.keyboard('r')
+    const composer = await screen.findByRole('dialog', { name: /^Reply to / })
+    const box = within(composer).getByRole('textbox', { name: 'Message to the agent' }) as HTMLTextAreaElement
+    expect(box.value).toBe('')
+    await userEvent.type(box, 'use the mock')
+    await userEvent.click(within(composer).getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(api.runInject).toHaveBeenCalledWith(stopped.id, 'use the mock', expect.any(String)))
   })
 
   it('groups a run with its child runs under one lane', async () => {
@@ -800,7 +1002,7 @@ describe('lanes view', () => {
       id: `m_${run_id}`, workspace_id: workspace.id, from_run_id: run_id!, to_run_id: 'c', kind: 'message' as const, body: `from ${run_id}`, created_at: '2026-08-14T10:30:00Z',
     }] })
     vi.mocked(api.coordMessagesList).mockImplementationOnce(sent).mockImplementationOnce(sent)
-    render(<EdgePopover edge={{ key: 'mail', kind: 'message', from: { lane: 'a', run: 'a', t: 0 }, to: { lane: 'c', run: 'c', t: 0 }, messages: { ids: ['m_a', 'm_b'], senders: ['a', 'b'], acked: false } }} now={Date.now()} />)
+    render(<EdgePopover edge={{ key: 'mail', kind: 'message', from: { lane: 'a', run: 'a', t: 0 }, to: { lane: 'c', run: 'c', t: 0 }, messages: { ids: ['m_a', 'm_b'], senders: ['a', 'b'], acked: false, items: [{ from: 'a', to: 'c', acked: false }, { from: 'b', to: 'c', acked: false }] } }} now={Date.now()} />)
     expect(await screen.findByText('from a')).toBeDefined()
     expect(await screen.findByText('from b')).toBeDefined()
   })
@@ -820,6 +1022,167 @@ describe('lanes view', () => {
     expect(alert.textContent).toContain('timeline unavailable')
     await userEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  })
+
+  it('reads on past a page the server filtered empty, to the history before it', async () => {
+    seed([working])
+    const first = Date.now() - 20 * 60_000
+    const mail = (seq: number, time: number): Event => ({
+      id: `evt_${seq}`, seq, time: new Date(time).toISOString(), workspace_id: workspace.id,
+      run_id: working.id, actor_id: '', type: 'coord.message', payload: {},
+    })
+    vi.mocked(api.workspaceTimeline)
+      .mockResolvedValueOnce({ events: [mail(900, first)], next_seq: 0, more: true, older_seq: 500 })
+      .mockResolvedValueOnce({ events: [], next_seq: 0, more: true, older_seq: 100 })
+      .mockResolvedValueOnce({ events: [mail(1, first - 24 * 60 * 60_000)], next_seq: 0, more: false })
+    await openLanes()
+    await waitFor(() => expect(api.workspaceTimeline).toHaveBeenCalledTimes(3))
+    expect(vi.mocked(api.workspaceTimeline).mock.calls.map(([query]) => query.before_seq)).toEqual([undefined, 500, 100])
+    await waitFor(() => expect(useStore.getState().laneHistory[workspace.id]).toMatchObject({ floor: -Infinity, loading: false, capped: false }))
+    expect(useStore.getState().laneHistory[workspace.id].events.map((event) => event.seq)).toEqual([1, 900])
+  })
+
+  it('counts the stretch a page read with nothing to show as loaded, and stops there', async () => {
+    seed([working])
+    const now = Date.now()
+    const mail: Event = {
+      id: 'evt_900', seq: 900, time: new Date(now - 60_000).toISOString(), workspace_id: workspace.id,
+      run_id: working.id, actor_id: '', type: 'coord.message', payload: {},
+    }
+    const reached = now - 3 * 24 * 60 * 60_000
+    vi.mocked(api.workspaceTimeline).mockResolvedValueOnce({ events: [mail], next_seq: 0, more: true, older_seq: 500, older_time: new Date(reached).toISOString() })
+    await openLanes()
+    await waitFor(() => expect(useStore.getState().laneHistory[workspace.id]).toMatchObject({ floor: reached, loading: false }))
+    expect(api.workspaceTimeline).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps only the newest of a page that its budget has room for', async () => {
+    seed([working])
+    const start = Date.now() - 30 * 60_000
+    const mail = (seq: number): Event => ({
+      id: `evt_${seq}`, seq, time: new Date(start + seq).toISOString(), workspace_id: workspace.id,
+      run_id: working.id, actor_id: '', type: 'coord.message', payload: {},
+    })
+    const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => mail(from + i))
+    vi.mocked(api.workspaceTimeline)
+      .mockResolvedValueOnce({ events: range(1001, historyBudget + 500), next_seq: 0, more: true, older_seq: 1001 })
+      .mockResolvedValueOnce({ events: range(1, 1000), next_seq: 0, more: false })
+    await openLanes()
+    expect(await screen.findByText('Older history not loaded')).toBeDefined()
+    expect(vi.mocked(api.workspaceTimeline).mock.calls.map(([query]) => query.limit)).toEqual([1000, 1000])
+    const history = useStore.getState().laneHistory[workspace.id]
+    expect(history.events).toHaveLength(historyBudget)
+    expect(history).toMatchObject({ olderSeq: 501, floor: Date.parse(mail(501).time) })
+    expect(history.events[0].seq).toBe(501)
+  })
+
+  it('offers Load more beside a capped history, shows the read running, and reads on from where it stopped', async () => {
+    seed([working])
+    const start = Date.now() - 30 * 60_000
+    const mail = (seq: number): Event => ({
+      id: `evt_${seq}`, seq, time: new Date(start + seq).toISOString(), workspace_id: workspace.id,
+      run_id: working.id, actor_id: '', type: 'coord.message', payload: {},
+    })
+    const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => mail(from + i))
+    let older!: (page: TimelinePage) => void
+    vi.mocked(api.workspaceTimeline)
+      .mockResolvedValueOnce({ events: range(1001, historyBudget + 1000), next_seq: 0, more: true, older_seq: 1001 })
+      .mockImplementationOnce(() => new Promise((resolve) => { older = resolve }))
+    await openLanes()
+    expect(await screen.findByText('Older history not loaded')).toBeDefined()
+    expect(api.workspaceTimeline).toHaveBeenCalledTimes(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    expect(useStore.getState().laneBudget).toBe(historyBudget + 10_000)
+    // While the read runs the control stays, says so, and cannot start a second read.
+    expect((await screen.findByRole('button', { name: 'Loading…' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByText('Older history not loaded')).toBeDefined()
+    expect(api.workspaceTimeline).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(api.workspaceTimeline).mock.calls[1][0]).toMatchObject({ before_seq: 1001 })
+    await act(async () => older({ events: range(1, 1000), next_seq: 0, more: false }))
+    await waitFor(() => expect(useStore.getState().laneHistory[workspace.id]).toMatchObject({ floor: -Infinity, capped: false, loading: false }))
+    expect(useStore.getState().laneHistory[workspace.id].events).toHaveLength(historyBudget + 1000)
+    expect(screen.queryByText('Older history not loaded')).toBeNull()
+  })
+
+  it('shows a failed Load more read with the server message and reads on from Retry', async () => {
+    seed([working])
+    const start = Date.now() - 30 * 60_000
+    const mail = (seq: number): Event => ({
+      id: `evt_${seq}`, seq, time: new Date(start + seq).toISOString(), workspace_id: workspace.id,
+      run_id: working.id, actor_id: '', type: 'coord.message', payload: {},
+    })
+    const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => mail(from + i))
+    vi.mocked(api.workspaceTimeline)
+      .mockResolvedValueOnce({ events: range(1001, historyBudget + 1000), next_seq: 0, more: true, older_seq: 1001 })
+      .mockRejectedValueOnce(new ApiError(503, 'server did not answer workspace.timeline within 1m0s'))
+      .mockResolvedValueOnce({ events: range(1, 1000), next_seq: 0, more: false })
+    await openLanes()
+    await userEvent.click(await screen.findByRole('button', { name: 'Load more' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('server did not answer workspace.timeline within 1m0s')
+    await userEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(useStore.getState().laneHistory[workspace.id]).toMatchObject({ floor: -Infinity, error: null }))
+    expect(vi.mocked(api.workspaceTimeline).mock.calls[2][0]).toMatchObject({ before_seq: 1001 })
+    expect(useStore.getState().laneHistory[workspace.id].events).toHaveLength(historyBudget + 1000)
+  })
+
+  it('offers Load more only for history the window lacks and only where no read has failed', async () => {
+    seed([working])
+    await openLanes()
+    await waitFor(() => expect(useStore.getState().laneHistory[workspace.id]?.loading).toBe(false))
+    const hour = 60 * 60_000
+    // Capped, but held back to three hours ago: the 1h window lacks nothing.
+    act(() => useStore.getState().setLaneHistory(workspace.id, { capped: true, floor: Date.now() - 3 * hour, olderSeq: 10 }))
+    expect(screen.queryByText('Older history not loaded')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
+    act(() => useStore.getState().setLaneHistory(workspace.id, { floor: Date.now() - 10 * 60_000 }))
+    expect(screen.getByRole('button', { name: 'Load more' })).toBeDefined()
+    // A failed read is Retry's to repeat; Load more would raise the budget and read nothing.
+    act(() => useStore.getState().setLaneHistory(workspace.id, { error: 'server did not answer workspace.timeline within 1m0s' }))
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeDefined()
+  })
+
+  it('keeps none of a page that live events left no room for', async () => {
+    seed([working])
+    const start = Date.now() - 30 * 60_000
+    const mail = (seq: number): Event => ({
+      id: `evt_${seq}`, seq, time: new Date(start + seq).toISOString(), workspace_id: workspace.id,
+      run_id: working.id, actor_id: '', type: 'coord.message', payload: {},
+    })
+    const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => mail(from + i))
+    let older!: (page: TimelinePage) => void
+    vi.mocked(api.workspaceTimeline)
+      .mockResolvedValueOnce({ events: range(1001, historyBudget + 999), next_seq: 0, more: true, older_seq: 1001 })
+      .mockImplementationOnce(() => new Promise((resolve) => { older = resolve }))
+    await openLanes()
+    await waitFor(() => expect(api.workspaceTimeline).toHaveBeenCalledTimes(2))
+    act(() => useStore.getState().appendLaneEvent(mail(historyBudget + 1000)))
+    await act(async () => older({ events: range(991, 1000), next_seq: 0, more: true, older_seq: 991 }))
+    expect(await screen.findByText('Older history not loaded')).toBeDefined()
+    const history = useStore.getState().laneHistory[workspace.id]
+    expect(history.events).toHaveLength(historyBudget)
+    expect(history.events[0].seq).toBe(1001)
+    expect(history.floor).toBe(Date.parse(mail(1001).time))
+  })
+
+  it('reads history again when the signed-in member changed during a read, and does not stay loading', async () => {
+    seed([working])
+    let first!: (page: TimelinePage) => void
+    vi.mocked(api.workspaceTimeline)
+      .mockImplementationOnce(() => new Promise((resolve) => { first = resolve }))
+      .mockResolvedValueOnce({ events: [], next_seq: 0, more: false })
+    await openLanes()
+    await waitFor(() => expect(api.workspaceTimeline).toHaveBeenCalledTimes(1))
+    // Another member signs in on this dashboard while the page is on its way.
+    const before = useStore.getState().identityKey
+    onTestFinished(() => { useStore.setState({ identityKey: before }) })
+    act(() => useStore.setState({ identityKey: 'another member' }))
+    await act(async () => first({ events: [], next_seq: 0, more: false }))
+    // The page was read for the member before: it is not kept, and the view reads for the new one.
+    await waitFor(() => expect(api.workspaceTimeline).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(useStore.getState().laneHistory[workspace.id]).toMatchObject({ loading: false, floor: -Infinity }))
+    expect(screen.queryByText('Loading history…')).toBeNull()
   })
 
   it('drops an older history page read while live events trimmed held history, so no gap reads as loaded', async () => {

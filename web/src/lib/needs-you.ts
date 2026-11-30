@@ -1,8 +1,11 @@
+import { isAdminRole } from '@/lib/permissions'
 import { memberName as storeMemberName } from '@/lib/member-name'
 import { needsInputPrefix, plainReason } from '@/lib/reasons'
 import { isSudo } from '@/lib/run-requests'
 import type {
   Device,
+  EdgeNotice,
+  EdgePending,
   Member,
   RoomMessage,
   RoomStatusResult,
@@ -10,7 +13,7 @@ import type {
   ServerEdge,
   Workspace,
 } from '@/lib/types'
-import { queuedSteers, unansweredQuestions } from '@/store/collaboration'
+import { agentMailVia, heldFor, unansweredQuestions } from '@/store/collaboration'
 import { isTerminal, type RunRecord } from '@/store/runs'
 
 export interface StateContext {
@@ -23,6 +26,8 @@ export interface StateContext {
   roomMessages: Record<string, RoomMessage[]>
   roomStatus: Record<string, RoomStatusResult | undefined>
   pausedRuns: Record<string, boolean>
+  /** Runs whose open session's agent has not started yet. */
+  startingRuns: Record<string, true>
   now: number
 }
 
@@ -37,7 +42,6 @@ export type NeedsYouID =
   | 'disconnected'
   | 'blocked'
   | 'needs-input'
-  | 'ready'
   | 'failed'
 
 export interface PrimaryAction {
@@ -48,7 +52,7 @@ export interface PrimaryAction {
 export const openAction: PrimaryAction = { kind: 'open', label: 'Open' }
 
 /** How a row in Needs you is labelled: a request, or a run that needs intervention. */
-export type AttentionState = 'needs-you' | 'ready' | 'failed' | 'disconnected'
+export type AttentionState = 'needs-you' | 'failed' | 'disconnected'
 
 export interface NeedsYouCondition {
   id: NeedsYouID
@@ -92,7 +96,7 @@ function condition(spec: Spec): NeedsYouCondition {
     since: (run, ctx) => spec.since?.(run, ctx) ?? run.stateChangedAt,
     applies: (run, ctx) => {
       if (!ctx.viewerID || !holds(run, ctx)) return false
-      if (spec.admins && ctx.viewerRole === 'admin') return true
+      if (spec.admins && isAdminRole(ctx.workspaces[run.workspace_id]?.role ?? ctx.viewerRole)) return true
       return spec.resolvers(run, ctx).includes(ctx.viewerID)
     },
     waitsOn: (run, ctx) =>
@@ -100,7 +104,7 @@ function condition(spec: Spec): NeedsYouCondition {
   }
 }
 
-export function isEnhanced(run: Pick<Run, 'acp'>): boolean {
+function isEnhanced(run: Pick<Run, 'acp'>): boolean {
   return run.acp === true
 }
 
@@ -115,7 +119,7 @@ export function awaitingReview(run: Pick<Run, 'status' | 'outcome_unseen' | 'sta
     (run.status === 'completed' || run.status === 'failed' || run.state === 'finished' || run.state === 'failed')
 }
 
-/** A reported success the owner has not answered, or answered Not yet. */
+/** A reported success the owner has not answered, or put off for later. */
 export function awaitsCompletion(run: Pick<Run, 'status' | 'state' | 'review'>): boolean {
   return (run.review === 'ready' || run.review === 'later') &&
     (run.status === 'completed' || (isLive(run) && run.state === 'finished'))
@@ -123,6 +127,11 @@ export function awaitsCompletion(run: Pick<Run, 'status' | 'state' | 'review'>):
 
 export function isPaused(run: RunRecord, ctx: Pick<StateContext, 'pausedRuns'>): boolean {
   return !isTerminal(run.status) && (ctx.pausedRuns[run.id] ?? run.paused) === true
+}
+
+/** A subsession's reported outcome is for its parent agent only, never a person; a detached one is a session of its own. Mirrors domain.Run.OutcomeHeld. */
+export function outcomeHeld(run: Pick<Run, 'parent_run_id' | 'detached'>): boolean {
+  return Boolean(run.parent_run_id) && run.detached !== true
 }
 
 // Room status loads only while the run is open; an older gateway's snapshot has no controller.
@@ -147,23 +156,46 @@ function openRoomQuestions(run: RunRecord, ctx: StateContext): RoomMessage[] {
 }
 
 function queuedMessages(run: RunRecord, ctx: StateContext): RoomMessage[] {
-  const holder = controller(run, ctx)
-  return queuedSteers(ctx.roomMessages[run.id] ?? []).filter(
-    (message) => message.actor_id !== holder,
-  )
+  return heldFor(ctx.roomMessages[run.id] ?? [], controller(run, ctx))
 }
 
 const blockedPrefix = 'blocked: '
-// Mirrors usageLimitReason in internal/scheduler/usage_fallback.go.
+// Mirrors usageLimitReason in internal/scheduler/usage_fallback.go, and
+// revokedReason and loginRevokedReason in internal/scheduler/account_revoke.go.
 const usageLimitPrefix = 'Usage limit reached on '
+const revokedPrefixes = ['account share revoked: ', 'login share revoked: ']
 
 const asks = (run: RunRecord) => run.reason?.startsWith(needsInputPrefix) === true
-const usageLimited = (run: RunRecord) => run.reason?.startsWith(usageLimitPrefix) === true
+const leftAccount = (run: RunRecord) => run.reason?.startsWith(usageLimitPrefix) === true || revokedPrefixes.some((prefix) => run.reason?.startsWith(prefix))
 // Mirrors acpInterruptedReason and acpStoppedReason in internal/scheduler/acp_turn.go.
 const turnCutShort = (run: RunRecord) => run.reason === 'turn interrupted' || run.reason?.startsWith('turn ended: ') === true
 // Mirrors waitBrokenReasonPrefix in internal/scheduler/wait.go.
 const waitBrokenPrefix = 'wait broken: '
 const waitBroken = (run: RunRecord) => run.reason?.startsWith(waitBrokenPrefix) === true
+// Mirrors domain.InterruptOrWait and stallReadyNotQueued: these reasons end with what to do.
+const stallSuffixes: [string, string][] = [[': interrupt the turn, or wait for it', 'message-behind-turn'], [': merge or queue it', 'ready-not-queued']]
+
+/** The stalled rule a broken wait's reason names by what to do; attention.list words it "Stalled: " or "Wait broken: ". */
+export function stallInReason(reason: string): string | undefined {
+  if (!/^(wait broken|Wait broken|Stalled): /.test(reason)) return undefined
+  const words = reason.replace(/ · reply to continue$/, '')
+  return stallSuffixes.find(([suffix]) => words.endsWith(suffix))?.[1]
+}
+
+/** Whether a message answers a stalled rule (failure-handling.md#stalled): behind a turn with no progress it queues too, and an unknown rule may be another such. */
+export const replyAnswers = (stalled: string) => stalled === 'owed-wake' || stalled === 'ready-not-queued'
+const stallOf = (run: RunRecord) => run.stalled || (run.reason ? stallInReason(run.reason) : undefined)
+
+/** The run waits in Needs you on a stalled rule a message does not answer. */
+export function replyRefused(run: RunRecord): boolean {
+  const stalled = run.state === 'needs-you' ? stallOf(run) : undefined
+  return stalled !== undefined && !replyAnswers(stalled)
+}
+
+/** A needs-input run's action as it is without a stall. */
+export function plainNeedsInputAction(run: RunRecord): PrimaryAction {
+  return (asks(run) || turnCutShort(run) || waitBroken(run)) && run.mode !== 'headless' ? { kind: 'reply', label: 'Reply' } : openAction
+}
 
 // Checked in order; the specific requests precede the agent's own `needs-you`.
 export const needsYouConditions: NeedsYouCondition[] = [
@@ -204,6 +236,8 @@ export const needsYouConditions: NeedsYouCondition[] = [
     resolvers: (run, ctx) => [controller(run, ctx)],
     reason: (run, ctx) => {
       const message = queuedMessages(run, ctx)[0]
+      // Mirrors domain.AgentMailReason.
+      if (message?.via === agentMailVia) return 'The agent has unread mail. Cloudfield will type a line telling it to read its inbox.'
       const sender = message ? message.actor_display_name ?? memberName(message.actor_id, ctx) : 'A teammate'
       return `${sender} sent a message, approve to deliver`
     },
@@ -257,32 +291,25 @@ export const needsYouConditions: NeedsYouCondition[] = [
     resolvers: (run) => [run.member_id],
     reason: (run) => {
       if (turnCutShort(run)) return `${plainReason(run.reason!)} · reply to continue`
+      const stalled = stallOf(run)
+      // Only owed-wake's reason leaves out what to do, and a Background session takes no reply.
+      if (stalled) return `Stalled: ${waitBroken(run) ? run.reason!.slice(waitBrokenPrefix.length) : run.reason ?? ''}${stalled === 'owed-wake' && run.mode !== 'headless' ? ' · reply to continue' : ''}`
       if (waitBroken(run)) return `Wait broken: ${run.reason!.slice(waitBrokenPrefix.length)} · reply to continue`
-      return asks(run) || usageLimited(run) ? plainReason(run.reason!) : 'Open the session to see its request'
+      return asks(run) || leftAccount(run) ? plainReason(run.reason!) : 'Open the session to see its request'
     },
     // A Background run takes no input.
-    action: (run) =>
-      (asks(run) || turnCutShort(run) || waitBroken(run)) && run.mode !== 'headless' ? { kind: 'reply', label: 'Reply' } : openAction,
-  }),
-  condition({
-    id: 'ready',
-    state: 'ready',
-    target: 'run',
-    background: true,
-    completed: true,
-    // Leaves Needs you only on Mark complete or Not yet; opening the run does not answer it.
-    holds: (run) => run.review === 'ready' && awaitsCompletion(run),
-    resolvers: (run) => [run.member_id],
-    reason: () => 'Your agent reports this task is finished',
-    action: () => ({ kind: 'open', label: 'Review' }),
-    since: (run) => run.review_changed_at,
+    action: (run) => {
+      const stalled = stallOf(run)
+      if (!stalled) return plainNeedsInputAction(run)
+      return replyAnswers(stalled) && run.mode !== 'headless' ? { kind: 'reply', label: 'Reply' } : openAction
+    },
   }),
   condition({
     id: 'failed',
     state: 'failed',
     target: 'changes',
     background: true,
-    holds: (run) => run.state === 'failed' && run.outcome_unseen === true,
+    holds: (run) => run.state === 'failed' && run.outcome_unseen === true && !outcomeHeld(run),
     resolvers: (run) => [run.member_id],
     action: () => ({ kind: 'open', label: 'Review' }),
     reason: (run) =>
@@ -321,7 +348,7 @@ export function deviceNeeds(
   viewer: Pick<StateContext, 'viewerID' | 'viewerRole'>,
   accessPolicy: ServerEdge['access_policy'] | undefined,
 ): DeviceNeed[] {
-  const admin = viewer.viewerRole === 'admin'
+  const admin = isAdminRole(viewer.viewerRole)
   const waiting = (device: Device) =>
     admin
       ? device.status === 'pending' || (device.status === 'registered' && accessPolicy === 'approved-devices')
@@ -345,4 +372,77 @@ export function deviceNeeds(
       }
     })
     .sort((a, b) => a.waitingSince.localeCompare(b.waitingSince) || a.device.id.localeCompare(b.device.id))
+}
+
+export interface EdgeNeed {
+  /** The address the server is enrolled at. */
+  edgeURL: string
+  /** What the edge signed about edgeURL, if anything. */
+  notice?: EdgeNotice
+  /** What it signed about the address a restart applies, when that one is leaving too; this need is then about it. */
+  pending?: EdgePending
+  state: 'retiring' | 'retired'
+  reason: string
+  /** What notice says of edgeURL, for the members' row. */
+  noticeReason?: string
+  /** Run on the server's host, then restart; no command when the replacement is not a bare https origin. */
+  move?: string
+  /** The same for pending's replacement. */
+  moveOn?: string
+  restart: string
+}
+
+const dnsLabel = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
+const octet = '(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+const ipv4 = new RegExp(`^${octet}(?:\\.${octet}){3}$`)
+const trailingIPv4 = new RegExp(`^(.*:)${octet}(?:\\.${octet}){3}$`)
+
+function dnsName(host: string): boolean {
+  return host.length <= 253 && host.split('.').every((l) => dnsLabel.test(l))
+}
+
+/** Lowercase IPv6 without a zone: eight groups, or fewer around one `::`; the last two may be an IPv4 address. */
+function ipv6(host: string): boolean {
+  const v4 = trailingIPv4.exec(host)
+  const halves = (v4 ? `${v4[1]}0:0` : host).split('::')
+  if (halves.length > 2) return false
+  const groups = halves.flatMap((h) => (h === '' ? [] : h.split(':')))
+  return groups.every((g) => /^[0-9a-f]{1,4}$/.test(g)) && (halves.length === 2 ? groups.length <= 7 : groups.length === 8)
+}
+
+/** `value` is `https://` with a lowercase DNS name, an IPv4 address or a bracketed IPv6 address, and an optional port from 1 to 65535 without a leading zero, as the server writes an origin: nothing a shell or a reader could take for more. */
+export function bareOrigin(value: string): boolean {
+  const match = /^https:\/\/(\[([^\]]*)\]|[^:/[\]]+)(?::([1-9][0-9]{0,4}))?$/.exec(value)
+  if (!match || (match[3] !== undefined && Number(match[3]) > 65535)) return false
+  return match[2] !== undefined ? ipv6(match[2]) : ipv4.test(match[1]) || dnsName(match[1])
+}
+
+/** Brackets are shell glob characters, so an IPv6 address is quoted. */
+function moveCommand(origin: string): string {
+  return `sudo cloudfield-server edge move ${origin.includes('[') ? `'${origin}'` : origin}`
+}
+
+function leaving(state: 'retiring' | 'retired', date?: string): string {
+  return state === 'retired' ? 'is retired' : date ? `is retiring on ${date}` : 'is retiring'
+}
+
+/** What the server's pinned edge key signed about the address the server is enrolled at, or about the one a restart applies. */
+export function edgeNotice(edge: ServerEdge | null): EdgeNeed | undefined {
+  const notice = edge?.notice
+  const pending = edge?.pending
+  if (!edge?.edge_url || (!notice && !pending)) return undefined
+  const noticeReason = notice && `${edge.edge_url} ${leaving(notice.state, notice.date)}`
+  const pendingReason = pending && (pending.edge_url
+    ? `${pending.edge_url}, which edge-url names for the next restart, ${leaving(pending.state, pending.date)}`
+    : `The address edge-url names for the next restart ${leaving(pending.state, pending.date)}`)
+  return {
+    edgeURL: edge.edge_url,
+    ...(notice && { notice, noticeReason }),
+    ...(pending && { pending }),
+    state: pending?.state ?? notice!.state,
+    reason: pendingReason ?? noticeReason!,
+    ...(notice && bareOrigin(notice.replacement) && { move: moveCommand(notice.replacement) }),
+    ...(pending?.replacement && bareOrigin(pending.replacement) && { moveOn: moveCommand(pending.replacement) }),
+    restart: 'sudo systemctl restart aether-server',
+  }
 }

@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/browser"
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/browser"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // ErrBrowserInspectUnsupported means the run's companion was created from an
@@ -58,7 +58,10 @@ func (s *Scheduler) bindBrowserInput(id domain.RunID, status browser.Status, cli
 		if err != nil && manager.InputSessionGone(ctx, status) {
 			return nil
 		}
-		return err
+		if err != nil {
+			return fmt.Errorf("session %s browser companion %s: release held input: %w", id, status.ContainerID, err)
+		}
+		return nil
 	})
 }
 

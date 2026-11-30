@@ -12,7 +12,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 )
 
 // connectTimeout bounds the relayed connection's opening: the edge answers
@@ -65,6 +65,9 @@ func (c *Client) dial(ctx context.Context, op, serverID, path string) (net.Conn,
 		HTTPClient: &http.Client{Transport: transport, CheckRedirect: noRedirect},
 		HTTPHeader: header,
 	})
+	if resp != nil {
+		c.observe(resp)
+	}
 	if err != nil {
 		if resp == nil || resp.StatusCode == http.StatusSwitchingProtocols {
 			return nil, fmt.Errorf("%s: %s: %w", op, c.host, err)

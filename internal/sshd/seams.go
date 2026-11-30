@@ -4,19 +4,28 @@ import (
 	"context"
 	"errors"
 	"io"
+	"time"
 
-	"github.com/3xDevOps/Aether/internal/acphost"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/ptyhost"
-	"github.com/3xDevOps/Aether/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
 // GitTransport is the SSH server's view of the git engine (*gitengine.Engine).
 type GitTransport interface {
 	UploadPack(ctx context.Context, ws domain.WorkspaceID, stdin io.Reader, stdout, stderr io.Writer) (exitCode int, err error)
 	ReceivePack(ctx context.Context, ws domain.WorkspaceID, stdin io.Reader, stdout, stderr io.Writer) (exitCode int, err error)
+}
+
+// VMSync serves the live overlay of a checkout that lives in its session's
+// VM. A GitTransport that has no such checkouts does not implement it.
+type VMSync interface {
+	VMSyncRoot(run domain.RunID) (string, bool)
+	ServeVMSync(ctx context.Context, run domain.RunID, stream io.ReadWriteCloser) error
 }
 
 // PTYAttacher is the SSH server's view of the PTY host (*ptyhost.Host).
@@ -55,7 +64,7 @@ func launchWithOptions(ctx context.Context, runs RunController, workspace domain
 	if launcher, ok := runs.(RunLauncherWithOptions); ok {
 		return launcher.LaunchWithOptions(ctx, workspace, member, account, task, harness, mode, opts)
 	}
-	if opts.CachedBase != "" || opts.Model != "" || opts.Effort != "" || len(opts.ExtraWorkspaces) > 0 || opts.Limits != (domain.RunLimits{}) || (opts.Permission != "" && opts.Permission != domain.PermissionDefault) {
+	if opts.Intent || opts.Base != nil || opts.CachedBase != "" || opts.Model != "" || opts.Effort != "" || len(opts.ExtraWorkspaces) > 0 || opts.Limits != (domain.RunLimits{}) || opts.LinearIssueURL != "" || (opts.Permission != "" && opts.Permission != domain.PermissionDefault) {
 		return nil, errLaunchOptionsUnsupported
 	}
 	return runs.Launch(ctx, workspace, member, account, task, harness, mode)
@@ -63,6 +72,13 @@ func launchWithOptions(ctx context.Context, runs RunController, workspace domain
 
 // RunController is the SSH server's view of the scheduler (*scheduler.Scheduler).
 type RunController interface {
+	// Machine measures the machine as admission and the guards do, and VMs
+	// counts its session VMs.
+	Machine(ctx context.Context) scheduler.MachineStatus
+	VMs() domain.VMCounts
+	// CaptureLaunchBase captures a workspace's base now, for a launch that
+	// starts from it once the server has room.
+	CaptureLaunchBase(ctx context.Context, workspace domain.WorkspaceID, cached string) (domain.LaunchBase, error)
 	Launch(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode) (*domain.Run, error)
 	// CheckSharedLaunch reports whether member's launch of harness on
 	// account would be refused over the harness or the account owner's
@@ -71,7 +87,23 @@ type RunController interface {
 	// FallbackLaunchable reports whether member's launch of harness in mode
 	// on account can stand in for one on requested as a usage fallback,
 	// which never borrows the owner's installation.
-	FallbackLaunchable(ctx context.Context, member, requested, account domain.MemberID, harness string, mode domain.LaunchMode) (bool, error)
+	// StartLogin is the login a launch by member on account starts from
+	// when it names none.
+	StartLogin(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, harness string, mode domain.LaunchMode, permission domain.Permission) (domain.LoginID, error)
+	// LoginPayer is what signs the agent in, in a session in home's home,
+	// whatever added login it mounts: a workspace variable or home's agent
+	// settings. A launch then chooses between no logins. Empty when nothing
+	// does.
+	LoginPayer(ctx context.Context, workspace domain.WorkspaceID, home domain.MemberID, harness string, mode domain.LaunchMode) (string, error)
+	// LoginUsageUnknown reports whether a launch in home's home that names
+	// no login counts the usage of login, its start, as unknown: billed per
+	// use, or a default login whose kind cannot be read.
+	LoginUsageUnknown(ctx context.Context, home domain.MemberID, login domain.Account, harness string) (bool, error)
+	FallbackLaunchable(ctx context.Context, member, requested domain.MemberID, account domain.Account, harness string, mode domain.LaunchMode, permission domain.Permission) (bool, error)
+	// LoginProblem is why agent's login in account's home cannot sign it
+	// in for a launch by member, empty when the server knows of none, and
+	// whether a launch is refused over it.
+	LoginProblem(member, account domain.MemberID, agent string, profile harness.Profile) (problem string, blocks bool, err error)
 	// DefaultMode is the mode member's launch of harness on account starts
 	// in when it names none: Enhanced where the agent's ACP server is
 	// installed, else Standard.
@@ -85,6 +117,9 @@ type RunController interface {
 	ContainerAddr(ctx context.Context, run domain.RunID) (string, error)
 	TerminalContainerAddr(ctx context.Context, member domain.MemberID) (string, error)
 	Kill(ctx context.Context, run domain.RunID, actor domain.MemberID) error
+	// RevokeAccount starts moving grantee's live runs on owner's account,
+	// whose share was just removed, to another account, or stopping them.
+	RevokeAccount(owner, grantee domain.MemberID)
 	Release(ctx context.Context, run domain.RunID, actor domain.MemberID) error
 	DeleteRun(ctx context.Context, run domain.RunID, actor domain.MemberID) error
 	Pause(ctx context.Context, run domain.RunID, actor domain.MemberID) error
@@ -92,15 +127,35 @@ type RunController interface {
 	// Paused reports whether the run's container is currently frozen;
 	// unknown or finished runs report false.
 	Paused(run domain.RunID) bool
+	// Sleep is the live run's idle sleep; a run that is awake has none.
+	Sleep(run domain.RunID) scheduler.SleepState
+	// WakeRun starts a sleeping run's container and restores its agent,
+	// returning once it can take input or with the wake's error.
+	WakeRun(ctx context.Context, run domain.RunID, actor domain.MemberID) error
+	// SettleSleep waits for a sleep of the run that is under way to finish.
+	SettleSleep(ctx context.Context, run domain.RunID) error
+	// HoldRunAwake wakes a sleeping run and keeps it awake until release,
+	// which counts as the run's last activity.
+	HoldRunAwake(ctx context.Context, run domain.RunID) (release func(), err error)
+	// NoteTyping records a member typing in the run's composer.
+	NoteTyping(run domain.RunID)
 	// Cause is what chose activity for the live run; empty when unknown or
 	// when the run's activity has since changed.
 	Cause(run domain.RunID, activity domain.RunActivity) events.RunStatusCause
+	// InputOpened is when each of the run's pending requests opened.
+	InputOpened(run domain.RunID) map[domain.RunInputRequest]time.Time
+	// Stalled names the fact that makes the live run stalled while it shows
+	// activity; empty when it is not.
+	Stalled(run domain.RunID, activity domain.RunActivity) domain.Stall
 	// Wait is the evidence behind the reported wait the live, unpaused run
 	// shows with activity; nil when it shows none.
 	Wait(run domain.RunID, activity domain.RunActivity) *domain.RunWait
 	// Liveness is the live or provisioning Enhanced run's turn phase, last
 	// agent progress and connection state; ok is false for any other run.
 	Liveness(run domain.RunID) (domain.RunLiveness, bool)
+	// Owned lists the runs the scheduler holds runtime state for, finished
+	// ones included: Retention says what each still keeps.
+	Owned() ([]domain.RunID, error)
 	// Retention reads current runtime ownership without probing or mutating it.
 	Retention(run *domain.Run) (scheduler.RetentionInfo, error)
 	// PendingInputs returns an independent snapshot of unresolved requests;
@@ -112,6 +167,9 @@ type RunController interface {
 	// ACPPending lists an enhanced run's open requests with their options;
 	// nil without a live session.
 	ACPPending(run domain.RunID) []acphost.Request
+	// ACPPendingReplayed is ACPPending once a session a restart reattached
+	// has its unanswered requests pending again.
+	ACPPendingReplayed(ctx context.Context, run domain.RunID) ([]acphost.Request, error)
 	// ACPAnswer resolves a pending request of an enhanced run's agent; the
 	// first answer wins. values is the form answer for an accepted question.
 	ACPAnswer(run domain.RunID, requestID, optionID string, values map[string]any) error
@@ -119,7 +177,17 @@ type RunController interface {
 	// decision wins, and a later one is scheduler.ErrSudoNotPending.
 	DecideSudo(ctx context.Context, run domain.RunID, request string, allow bool, member domain.MemberID) error
 	ACPCancel(ctx context.Context, run domain.RunID) error
+	// Interrupt asks run's agent to stop the turn it is in, or returns
+	// scheduler.ErrNoInterrupt for an agent that takes none from outside
+	// its terminal. stopped waits for the agent's answer.
+	Interrupt(ctx context.Context, run *domain.Run, actor domain.MemberID) (stopped func() error, err error)
 	ACPSetOption(ctx context.Context, run domain.RunID, optionID string, value any) error
+	// ACPSetModelEffort sets an enhanced run's model, then its effort, by
+	// value, and returns the two as the agent then reports them; an empty
+	// one is left as it is. What it set is recorded on the timeline with
+	// actor. scheduler.ErrNoSuchOption refuses one the run's agent has no
+	// option for.
+	ACPSetModelEffort(ctx context.Context, run *domain.Run, actor domain.MemberID, model, effort string) (nowModel, nowEffort string, err error)
 	// ACPHistory reads up to limit items before beforeSeq, oldest first;
 	// zero reads from the newest.
 	ACPHistory(run domain.RunID, beforeSeq int64, limit int) (acphost.HistoryPage, error)
@@ -147,8 +215,6 @@ type RunController interface {
 	// RefreshMemberCoAuthors rewrites the co-author list of every live run
 	// that credits member, after their git identity changed.
 	RefreshMemberCoAuthors(ctx context.Context, member domain.MemberID)
-	EnsureRunShellTab(ctx context.Context, run domain.RunID, tab string, cols, rows uint) error
-	EnsureRunShellTabReserved(ctx context.Context, run domain.RunID, tab string, cols, rows uint) (ptyhost.ShellTabReservation, error)
 	EnsureTerminal(ctx context.Context, member domain.MemberID) (*domain.Terminal, error)
 	EnsureTerminalTab(ctx context.Context, member domain.MemberID, tab string, cols, rows uint) error
 	// StartAssistantLogin runs agent's sign-in for the member's assistant
@@ -160,8 +226,15 @@ type RunController interface {
 	// WithStoppedTerminal excludes terminal recreation through afterStop.
 	// The callback may lock member caches but must not reenter terminal lifecycle.
 	WithStoppedTerminal(ctx context.Context, member domain.MemberID, afterStop func() error) error
+	// ForgetOMPAccount stops the omp auth broker of a member who was removed
+	// or merged into another.
+	ForgetOMPAccount(ctx context.Context, member domain.MemberID)
 	TerminalStatus(ctx context.Context, member domain.MemberID) (domain.TerminalStatus, error)
 	ExecTerminal(ctx context.Context, member domain.MemberID, command string) (int, string, string, error)
+	// DropSpares removes the spare session kept ready for member's next
+	// launch, which no member can see or stop; with wait it returns once
+	// the spare's sandbox is gone.
+	DropSpares(ctx context.Context, member domain.MemberID, wait bool)
 	SaveEnvironment(ctx context.Context, member domain.MemberID) (string, error)
 	ResetEnvironment(ctx context.Context, member domain.MemberID) error
 	// InstallAgent returns the end of the install command's output and its

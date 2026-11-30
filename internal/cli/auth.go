@@ -11,7 +11,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // discoveredKeys are the private-key files tried, in order, when no key
@@ -32,7 +32,7 @@ type Auth struct {
 	// mention the way back to automatic discovery.
 	explicit bool
 	// banners collects what the server said during the handshake. The
-	// client otherwise drops them, and "no Aether member for this key"
+	// client otherwise drops them, and "no Cloudfield member for this key"
 	// is the one line that explains most rejected keys.
 	banners []string
 }

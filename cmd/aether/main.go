@@ -12,27 +12,42 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/3xDevOps/Aether/docs"
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/version"
+	"github.com/3xDevOps/cloudfield/docs"
+	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
 func main() {
 	selfupdate.RemoveOld()
 	useResolvConfEnv()
-	if err := dispatch(os.Args[1:]); err != nil {
+	err := dispatch(os.Args[1:])
+	var silent exitCode
+	if err != nil && !errors.As(err, &silent) {
 		fmt.Fprintln(os.Stderr, "aether:", err)
 		if output := setupOutput(err); output != "" {
 			fmt.Fprintf(os.Stderr, "setup script output:\n%s\n", strings.TrimRight(output, "\n"))
 		}
+	}
+	printRetiring(os.Stderr, edgeclient.Seen())
+	if err != nil {
 		code := 1
 		var status *exitStatusError
-		if errors.As(err, &status) {
+		switch {
+		case errors.As(err, &status):
 			code = status.code
+		case errors.As(err, &silent):
+			code = int(silent)
 		}
 		os.Exit(code)
 	}
 }
+
+// exitCode ends the run with a status whose reason the command already
+// printed, such as a remote command's own.
+type exitCode int
+
+func (c exitCode) Error() string { return fmt.Sprintf("exit status %d", int(c)) }
 
 type exitStatusError struct {
 	code int
@@ -51,8 +66,8 @@ func init() {
 	register(command{
 		name:    "version",
 		short:   "print the version",
-		usage:   "aether version",
-		example: "aether version",
+		usage:   "cloudfield version",
+		example: "cloudfield version",
 		run: func([]string) error {
 			_, err := fmt.Println("aether", version.String())
 			return err
@@ -85,7 +100,7 @@ func dispatch(args []string) error {
 	case errors.Is(err, flag.ErrHelp), slices.ContainsFunc(args[1:], isHelpFlag):
 		return writeHelp(os.Stdout, c, helpFlags.Name(), helpFlags)
 	case err != nil:
-		return fmt.Errorf("%w; see aether %s --help", err, helpFlags.Name())
+		return fmt.Errorf("%w; see cloudfield %s --help", err, helpFlags.Name())
 	}
 	return nil
 }
@@ -114,7 +129,7 @@ func helpCmd(args []string) error {
 }
 
 // Only a help flag right after the command's literal words asks for help:
-// a later one can belong to a run, as in aether ssh <run-id> ls --help.
+// a later one can belong to a run, as in cloudfield ssh <run-id> ls --help.
 func helpPath(c command, args []string) (string, bool) {
 	path := c.name
 	for _, arg := range args {
@@ -134,7 +149,7 @@ func linesFor(text, path string) []string {
 	match := false
 	for _, line := range strings.Split(text, "\n") {
 		if !strings.HasPrefix(line, " ") {
-			rest, ok := strings.CutPrefix(line, "aether "+path)
+			rest, ok := strings.CutPrefix(line, "cloudfield "+path)
 			match = ok && (rest == "" || rest[0] == ' ')
 		}
 		if match {
@@ -169,6 +184,9 @@ func writeHelp(w io.Writer, c command, path string, flags *flag.FlagSet) error {
 	if examples := linesFor(c.example, path); len(examples) > 0 {
 		b.WriteString("\nexample:\n  " + strings.Join(examples, "\n  ") + "\n")
 	}
+	if guide := c.guides[path]; guide != "" {
+		b.WriteString("\nGuide: " + guide + "\n")
+	}
 	_, err := io.WriteString(w, b.String())
 	return err
 }
@@ -192,7 +210,7 @@ func parseLeadingArg(fs *flag.FlagSet, args []string) (string, error) {
 }
 
 func printHelp(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "usage: aether <command> [args]")
+	_, _ = fmt.Fprintln(w, "usage: cloudfield <command> [args]")
 	_, _ = fmt.Fprintln(w)
 	_, _ = fmt.Fprintln(w, "commands:")
 	sorted := slices.SortedFunc(slices.Values(commands), func(a, b command) int { return strings.Compare(a.name, b.name) })
@@ -202,6 +220,6 @@ func printHelp(w io.Writer) {
 	}
 	_ = tw.Flush()
 	_, _ = fmt.Fprintln(w)
-	_, _ = fmt.Fprintln(w, "start: aether status shows what is set up and the next step; aether <command> --help explains a command")
-	_, _ = fmt.Fprintln(w, "coding agents: aether help agents, or https://github.com/3xDevOps/Aether/blob/main/docs/agents.md")
+	_, _ = fmt.Fprintln(w, "start: cloudfield status shows what is set up and the next step; cloudfield <command> --help explains a command")
+	_, _ = fmt.Fprintln(w, "coding agents: cloudfield help agents, or https://github.com/3xDevOps/cloudfield/blob/main/docs/agents.md")
 }

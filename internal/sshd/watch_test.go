@@ -5,10 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
-	"github.com/3xDevOps/Aether/internal/watch"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/watch"
 )
 
 // The watch methods over a real control channel against the real service:
@@ -18,7 +17,7 @@ func TestWatchesBelongToTheirCreator(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, func(c *Config) {
 		svc, err := watch.New(watch.Config{
-			Store: c.Store.(*store.DB), Bus: c.Bus, Runs: c.Runs,
+			Store: c.Store.(watch.Store), Bus: c.Bus, Runs: c.Runs,
 		})
 		if err != nil {
 			t.Fatalf("watch.New: %v", err)

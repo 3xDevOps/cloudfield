@@ -1,5 +1,7 @@
 import { actionSummary, aetherTool, assistantView, launchLine, readSummary, type AssistantAction } from '@/lib/assistant-actions'
 import type { AssistantActionRecord } from '@/lib/assistant-types'
+import type { SessionToolCall } from '@/lib/session-types'
+import { stateLine } from '@/components/assistant/action-card'
 import type { SessionRow } from '@/store/session-rows'
 import { stepsBlock, type WorkItem } from '@/store/session-steps'
 
@@ -50,6 +52,76 @@ describe('assistantView', () => {
       ['done', 'auto-approved', undefined],
     ])
     expect(view.rows.map((row) => row.id)).toEqual(['ev:8'])
+  })
+
+  it('keeps the approval rule that passed a call once the call is done', () => {
+    const message = { id: '1:t1', name: 'mcp__aether__aether_message_session', status: 'done' as const, input: { run_id: 'r2' } }
+    const notice = (seq: number, action: AssistantActionRecord): SessionRow => ({ kind: 'event', id: `ev:${seq}`, at, text: action.summary })
+    const record = (over: Partial<AssistantActionRecord>): AssistantActionRecord => ({ id: 'a1', method: 'run.inject', summary: 'Message', target: { run_id: 'r2' }, outcome: 'auto_approved', approval: 'rule', rule_id: 'rule-7k2m', created_at: at, ...over })
+    const records = new Map([['ev:9', record({})], ['ev:10', record({ outcome: 'succeeded' })]])
+    const view = assistantView([block(message), ...[...records].map(([id, r]) => notice(Number(id.slice(3)), r))], [], { records, calls: new Map() })
+    expect(view.actions.map((a) => [a.state, a.approval])).toEqual([['done', 'rule rule-7k2m']])
+    expect(stateLine(view.actions[0]!, false)).toBe('Done · approved by your rule rule-7k2m')
+  })
+
+  it('gives the record of an acknowledged kill to that call, not to the refused one before it', () => {
+    const refused = { id: '1:t0', name: 'aether_stop_session', status: 'failed' as const, input: { run_id: 'r1' }, result: 'killing session r1 ends it for good: a live session normally ends abandoned; tell the user, and retry with acknowledge true only if they want it killed, not parked' }
+    const retry = { id: '1:t1', name: 'aether_stop_session', status: 'done' as const, input: { run_id: 'r1', acknowledge: true } }
+    const notice = (seq: number, action: AssistantActionRecord): SessionRow => ({ kind: 'event', id: `ev:${seq}`, at, text: action.summary })
+    const record = (over: Partial<AssistantActionRecord>): AssistantActionRecord => ({ id: 'a1', method: 'run.kill', summary: 'Kill r1', target: { run_id: 'r1' }, outcome: 'approved', approval: 'card', created_at: at, ...over })
+    const records = new Map([['ev:9', record({})], ['ev:10', record({ outcome: 'succeeded' })]])
+    const view = assistantView([block(refused, retry), ...[...records].map(([id, r]) => notice(Number(id.slice(3)), r))], [], { records, calls: new Map() })
+    expect(view.actions.map((a) => [a.state, a.approval])).toEqual([['failed', undefined], ['done', 'approved']])
+    expect(view.actions[0]!.error).toContain('retry with acknowledge true')
+
+    // With close warnings the result is the refusal, then the warnings as JSON.
+    const warned = { ...refused, result: 'killing session r1 ends it for good: a live session normally ends abandoned; killing session r1 has warnings (pull_request), listed under untrusted.warnings; show them to the user, then retry with acknowledge true to kill it anyway\n{"untrusted":{"warnings":[{"kind":"pull_request","detail":"open"}]}}' }
+    const withWarnings = assistantView([block(warned, retry), ...[...records].map(([id, r]) => notice(Number(id.slice(3)), r))], [], { records, calls: new Map() })
+    expect(withWarnings.actions.map((a) => [a.state, a.approval])).toEqual([['failed', undefined], ['done', 'approved']])
+    // The refused card keeps the refusal's own words, which come before the warnings.
+    expect(withWarnings.actions[0]!.error).toBe(warned.result)
+    // A refusal whose warnings were too many for its frame arrives with no result at all.
+    const dropped = { id: '1:t0', name: 'aether_stop_session', status: 'failed' as const, input: { run_id: 'r1' } }
+    expect(assistantView([block(dropped, retry), ...[...records].map(([id, r]) => notice(Number(id.slice(3)), r))], [], { records, calls: new Map() }).actions.map((a) => [a.state, a.approval])).toEqual([['failed', undefined], ['done', 'approved']])
+    // With the input dropped too, nothing says the call was unacknowledged: an acknowledged kill that failed keeps its record.
+    const blank = { id: '1:t0', name: 'aether_stop_session', status: 'failed' as const, input: {} }
+    const failedKill = new Map([['ev:9', record({ outcome: 'failed', error: 'refused' })]])
+    expect(assistantView([block(blank), notice(9, failedKill.get('ev:9')!)], [], { records: failedKill, calls: new Map() }).actions.map((a) => [a.state, a.approval])).toEqual([['failed', 'approved']])
+    // Before an acknowledged retry in the same block, that call names no session and the retry does: the record is the retry's.
+    expect(assistantView([block(blank, retry), ...[...records].map(([id, r]) => notice(Number(id.slice(3)), r))], [], { records, calls: new Map() }).actions.map((a) => [a.state, a.approval])).toEqual([['failed', undefined], ['done', 'approved']])
+    // Any other tool keeps the old order: the oldest open call of the block takes the record, whatever its input names.
+    const cutMessage = { id: '1:t0', name: 'aether_message_session', status: 'failed' as const, input: {} }
+    const namedMessage = { id: '1:t1', name: 'aether_message_session', status: 'failed' as const, input: { run_id: 'r1' } }
+    const firstDeclined = new Map([['ev:9', record({ method: 'run.inject', outcome: 'declined', approval: undefined })]])
+    expect(assistantView([block(cutMessage, namedMessage), notice(9, firstDeclined.get('ev:9')!)], [], { records: firstDeclined, calls: new Map() }).actions.map((a) => a.state)).toEqual(['declined', 'failed'])
+    // A close with an outcome can run unacknowledged, so one declined with no result keeps its record.
+    const closed = { ...dropped, input: { run_id: 'r1', outcome: 'merged' } }
+    const declinedClose = new Map([['ev:9', record({ method: 'run.close', outcome: 'declined', approval: undefined })]])
+    expect(assistantView([block(closed), notice(9, declinedClose.get('ev:9')!)], [], { records: declinedClose, calls: new Map() }).actions.map((a) => a.state)).toEqual(['declined'])
+    // A refusal for warnings that could not be read is one too.
+    const unread = { ...refused, result: 'killing session r1 ends it for good: a live session normally ends abandoned; its close warnings could not be read, so nothing was ended: store busy' }
+    expect(assistantView([block(unread, retry), ...[...records].map(([id, r]) => notice(Number(id.slice(3)), r))], [], { records, calls: new Map() }).actions.map((a) => [a.state, a.approval])).toEqual([['failed', undefined], ['done', 'approved']])
+
+    // Codex wraps the same text in its MCP result, and a failure of two lines that are not a line and JSON stays as it is.
+    const codex: SessionToolCall = { id: '1:t0', title: 'mcp.aether.aether_stop_session', status: 'failed', raw_input: { server: 'aether', tool: 'aether_stop_session', arguments: { run_id: 'r1' } }, raw_output: { result: { content: [{ type: 'text', text: warned.result }] } } }
+    const viaCodex = assistantView([block({ id: '1:t0', name: 'execute', status: 'failed' })], [], { records: new Map(), calls: new Map([['1:t0', codex]]) })
+    expect(viaCodex.actions[0]!.error).toBe(warned.result)
+    // Codex can also report the refusal as its error; the acknowledged retry still owns the record.
+    const asError: SessionToolCall = { ...codex, raw_output: { result: null, error: { message: refused.result } } }
+    const again: SessionToolCall = { ...codex, id: '1:t1', status: 'completed', raw_input: { server: 'aether', tool: 'aether_stop_session', arguments: { run_id: 'r1', acknowledge: true } }, raw_output: { result: { content: [{ type: 'text', text: '{}' }] }, error: null } }
+    const both = assistantView([block({ id: '1:t0', name: 'execute', status: 'failed' }, { id: '1:t1', name: 'execute', status: 'done' }), ...[...records].map(([id, r]) => notice(Number(id.slice(3)), r))], [],
+      { records, calls: new Map([['1:t0', asError], ['1:t1', again]]) })
+    expect(both.actions.map((a) => [a.state, a.approval])).toEqual([['failed', undefined], ['done', 'approved']])
+    const twoLines = { ...refused, result: 'command failed\n[exit status 1]' }
+    expect(assistantView([block(twoLines)], []).actions[0]!.error).toBe('command failed\n[exit status 1]')
+
+    // A kill an older server ran with no refusal and the member declined keeps its record, and so does another tool's failure.
+    const declined = { ...refused, result: 'run.kill was not approved: the member declined this action' }
+    const old = new Map([['ev:9', record({ outcome: 'declined', approval: undefined })]])
+    expect(assistantView([block(declined), notice(9, old.get('ev:9')!)], [], { records: old, calls: new Map() }).actions.map((a) => a.state)).toEqual(['declined'])
+    const merge = { id: '1:t0', name: 'aether_pr_merge', status: 'failed' as const, input: { run_id: 'r1' }, result: 'Required status check "retry with acknowledge true" is failing' }
+    const merged = new Map([['ev:9', record({ method: 'run.pr.merge', outcome: 'failed', error: 'refused' })]])
+    expect(assistantView([block(merge), notice(9, merged.get('ev:9')!)], [], { records: merged, calls: new Map() }).actions.map((a) => [a.state, a.approval])).toEqual([['failed', 'approved']])
   })
 
   it('keeps a block that holds no Aether call as it was, and drops one that held only calls', () => {
@@ -267,4 +339,34 @@ describe('launchLine', () => {
     const [launched] = assistantView([block({ id: '1:t0', name: 'aether_launch_session', input: { workspace_id: 'ws1', harness: 'claude', model: 'opus', task: 'x' }, result: { run_id: 'r1' } })], []).actions
     expect(launchLine(launched!, names)).toBe('session · api · Claude Code opus')
   })
+})
+
+describe('a call the server ran after its turn ended', () => {
+  it('shows one row that its Done record replaces, toned done', () => {
+    const when = '2026-11-03T12:00:00Z'
+    const record = (outcome: 'approved' | 'succeeded') => ({ id: 'A1', method: 'memory.add', summary: 'Remember x', target: {}, outcome, approval: 'card' as const, confirmation_id: 'c1', created_at: when })
+    const rows = [
+      { kind: 'event' as const, id: 'ev:1', at: when, text: 'Approved: Remember x', detail: 'memory.add runs now' },
+      { kind: 'event' as const, id: 'ev:2', at: when, text: 'Done: Remember x', detail: '' },
+    ]
+    const view = assistantView(rows, [], { records: new Map([['ev:1', record('approved')], ['ev:2', record('succeeded')]]), calls: new Map() })
+    expect(view.rows).toEqual([{ kind: 'event', id: 'ev:1', at: when, text: 'Done: Remember x', detail: '', tone: 'done' }])
+  })
+})
+
+it('shows a failed record whole, which the reason needs', () => {
+  const when = '2026-11-03T12:00:00Z'
+  const failed = { id: 'F1', method: 'run.kill', summary: 'Stop r1', target: {}, outcome: 'failed' as const, confirmation_id: 'c1', created_at: when }
+  const rows = [{ kind: 'event' as const, id: 'ev:1', at: when, text: 'Failed: Stop r1', detail: 'You approved: a\nIt now reads: b' }]
+  const view = assistantView(rows, [], { records: new Map([['ev:1', failed]]), calls: new Map() })
+  expect(view.rows).toEqual([{ ...rows[0], tone: 'failed', full: true }])
+})
+
+it('shows a call that stopped waiting, then ran on the server, as done', () => {
+  const stop = { id: '1:t0', name: 'mcp__aether__aether_stop_session', status: 'failed' as const, input: { run_id: 'r1' },
+    result: 'run.kill was not approved: the turn ended before the member answered; the card stays open, and approving it runs the call on the server' }
+  const done: AssistantActionRecord = { id: 'a1', method: 'run.kill', summary: 'Done: stop', target: { run_id: 'r1' }, outcome: 'succeeded', approval: 'card', confirmation_id: 'c1', created_at: at }
+  const records = new Map([['ev:9', done]])
+  const view = assistantView([block(stop), { kind: 'event', id: 'ev:9', at, text: 'Done: stop' }], [], { records, calls: new Map() })
+  expect(view.actions.map((a) => [a.state, a.error])).toEqual([['done', undefined]])
 })

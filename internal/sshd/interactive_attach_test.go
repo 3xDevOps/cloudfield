@@ -12,10 +12,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 )
 
 // interactiveTestPTY supplies the live read-only transition that the real
@@ -400,6 +400,7 @@ func TestInteractiveAttachLaterGrantRevocationContinuesWatching(t *testing.T) {
 
 func TestInteractiveAttachRevocationPreservesObserving(t *testing.T) {
 	e := controlAttachEnv(t)
+	asSuperAdmin(t, e)
 	collabSigner, collab := addMember(t, e, "Interactive collaborator", domain.RoleCollaborator, false)
 	interactive := &interactiveTestPTY{fakePTY: e.pty}
 	e.srv.cfg.PTY = interactive

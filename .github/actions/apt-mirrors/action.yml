@@ -1,0 +1,28 @@
+name: Ubuntu mirrors for apt
+description: >
+  Write the runner's apt mirror list with the mirrors that answer now first,
+  and make apt give up on a silent mirror after 5 s without retrying it.
+  Each mirror gets its own priority because apt reads one suite's files from
+  one mirror only when priorities differ. mirrors.edge.kernel.org is last
+  because it trails the others by about 20 hours.
+runs:
+  using: composite
+  steps:
+    # apt fails over one file at a time, so a mirror that accepts connections
+    # and never answers costs its timeout on every file. The runner image
+    # sets a 15 s timeout and one retry in zz-retries; this file sorts after
+    # it.
+    - shell: bash
+      run: |
+        . /etc/os-release
+        up='' down=''
+        for mirror in https://archive.ubuntu.com/ubuntu/ https://azure.archive.ubuntu.com/ubuntu/ https://mirrors.edge.kernel.org/ubuntu/; do
+          if curl -fsS -o /dev/null --max-time 5 "${mirror}dists/$VERSION_CODENAME/InRelease"; then
+            up="$up$mirror"$'\n'
+          else
+            echo "::warning::$mirror did not serve dists/$VERSION_CODENAME/InRelease within 5 s; apt tries it last"
+            down="$down$mirror"$'\n'
+          fi
+        done
+        printf '%s%s' "$up" "$down" | awk '{ print $0 "\tpriority:" NR }' | sudo tee /etc/apt/apt-mirrors.txt
+        printf 'Acquire::Retries "0";\nAcquire::http::Timeout "5";\nAcquire::https::Timeout "5";\n' | sudo tee /etc/apt/apt.conf.d/zzz-mirror-failover

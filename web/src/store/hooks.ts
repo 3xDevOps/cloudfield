@@ -1,10 +1,12 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { useShallow } from 'zustand/react/shallow'
+import { capability, type Capability } from '@/lib/capability'
 import { useClock } from '@/lib/clock'
 import { deviceNeeds, type DeviceNeed, type StateContext } from '@/lib/needs-you'
+import { isAdminRole } from '@/lib/permissions'
 import { isSudo } from '@/lib/run-requests'
-import { presentRun, type PresentationState, type RunPresentation } from '@/lib/status'
-import type { GatewayCapabilities, Member, Run, RunStatusCause, RunWait } from '@/lib/types'
+import { presentRun, type PresentationState, type RunPresentation, type StateCause } from '@/lib/status'
+import type { Member, Run, RunWait, ServerInfo } from '@/lib/types'
 import { unansweredQuestions } from '@/store/collaboration'
 import { runPeople, runWatchers } from '@/store/presence'
 import type { RunRecord } from '@/store/runs'
@@ -55,13 +57,6 @@ export function useSidebarGroups(): SidebarGroup[] {
   return useMemo(() => sidebarGroups({ workspace, mineOnly, ctx }, devices), [workspace, mineOnly, ctx, devices])
 }
 
-export function useNeedsYouCount(workspace?: string): number {
-  const counts = useNeedsYouByWorkspace()
-  return workspace === undefined
-    ? Object.values(counts).reduce((total, n) => total + n, 0)
-    : counts[workspace] ?? 0
-}
-
 export function useNeedsYouByWorkspace(): Record<string, number> {
   const ctx = useStateContext()
   return useMemo(() => needsYouByWorkspace(ctx), [ctx])
@@ -74,7 +69,7 @@ export function useRunPresentation(run: RunRecord): RunPresentation {
     return JSON.stringify([shown.state, shown.reason, shown.next, shown.cause, shown.wait])
   })
   return useMemo(() => {
-    const [state, reason, next, cause, wait] = JSON.parse(key) as [PresentationState, string, string | undefined, RunStatusCause | undefined, RunWait | undefined]
+    const [state, reason, next, cause, wait] = JSON.parse(key) as [PresentationState, string, string | undefined, StateCause | undefined, RunWait | undefined]
     return { state, reason, ...(next !== undefined && { next }), ...(cause !== undefined && { cause }), ...(wait && { wait }) }
   }, [key])
 }
@@ -142,60 +137,12 @@ export function useListedRuns(workspace: string): RunRow[] {
   return useMemo(() => listedRuns(workspace, ctx), [workspace, ctx])
 }
 
-export interface Capability {
-  hasMethod: (method: string) => boolean
-  hasLocal: (verb: string) => boolean
-  hasWS: (name: string) => boolean
-}
-
-/** For a gateway whose /capabilities did not answer: the read-and-steer set
- * every gateway serves, so an unknown gateway degrades to monitoring. */
-const LEGACY_REMOTE_METHODS: Record<string, true> = {
-  'server.info': true,
-  'workspace.list': true,
-  'workspace.get': true,
-  'member.list': true,
-  'run.launch': true,
-  'run.list': true,
-  'run.get': true,
-  'run.kill': true,
-  'run.pause': true,
-  'run.resume': true,
-  'run.inject': true,
-  'run.close': true,
-  'run.handoff': true,
-  'presence.roster': true,
-  'presence.heartbeat': true,
-  'presence.typing': true,
-  'workspace.timeline': true,
-  'cost.report': true,
-  'budget.get': true,
-  'run.overlaps': true,
-  'template.list': true,
-  'template.launch': true,
-}
-
-/** Null means a legacy remote monitor that predates /capabilities: the
- * fallback allowlist, both sockets, no local verbs. "*" means every method. */
-export function capability(caps: GatewayCapabilities | null): Capability {
-  if (caps === null) {
-    return {
-      hasMethod: (method) => LEGACY_REMOTE_METHODS[method] === true,
-      hasLocal: () => false,
-      hasWS: (name) => name === 'events' || name === 'attach',
-    }
-  }
-  const every = caps.methods.includes('*')
-  return {
-    hasMethod: (method) => every || caps.methods.includes(method),
-    hasLocal: (verb) => (caps.local ?? []).includes(verb),
-    hasWS: (name) => caps.ws.includes(name),
-  }
-}
+const workspaceAccessFeature = 'workspace-access'
 
 export function useCapability(): Capability {
   const caps = useStore((s) => s.capabilities)
-  return useMemo(() => capability(caps), [caps])
+  const linearConnected = useStore((s) => s.linear?.connected === true)
+  return useMemo(() => ({ ...capability(caps), linearConnected }), [caps, linearConnected])
 }
 
 /** Null before hydration. An admin affordance needs this as well as the
@@ -204,10 +151,10 @@ export function useSelfRole(): Member['role'] | null {
   return useStore((s) => s.info?.member.role ?? null)
 }
 
-/** Both null before hydration. */
-export function useSelf(): { id: string | null; role: Member['role'] | null } {
+/** Both null before hydration. With a workspace, the role is the caller's there, which is what allowed() must be asked. */
+export function useSelf(workspaceID?: string | null): { id: string | null; role: Member['role'] | null } {
   const id = useStore((s) => s.info?.member.id ?? null)
-  const role = useStore((s) => s.info?.member.role ?? null)
+  const role = useWorkspaceRole(workspaceID)
   return useMemo(() => ({ id, role }), [id, role])
 }
 
@@ -220,13 +167,73 @@ export function useIdentityKnown(): boolean {
   return useStore((s) => s.identityKey !== null || s.hydrated)
 }
 
-/** Whether the caller holds the admin role. False until hydrated. */
+/** Whether the caller is an admin or a super admin: may create workspaces and invite. False until hydrated. */
 export function useIsAdmin(): boolean {
-  return useStore((s) => s.info?.member.role === 'admin')
+  return useStore((s) => isAdminRole(s.info?.member.role))
+}
+
+/**
+ * Whether the caller administers the server itself: a super admin, or an admin
+ * of a server that predates workspace-scoped access, which reports its
+ * administrator as admin. False until hydrated.
+ */
+/** Whether the server scopes access by workspace; older servers do not. */
+export function useWorkspaceAccessServer(): boolean {
+  return useStore((s) => !!s.info?.features?.includes(workspaceAccessFeature))
+}
+
+/** Whether the server keeps added logins: it serves agent.login.* and honours login on run.launch. */
+export function useLoginsServer(): boolean {
+  return useStore((s) => !!s.info?.features?.includes('logins'))
+}
+
+/** Whether the server adds a login billed per use with Use for shares off; an older one adds every login shared. */
+export function usePerUseUnsharedServer(): boolean {
+  return useStore((s) => !!s.info?.features?.includes('logins-per-use-unshared'))
+}
+
+export function useIsSuperAdmin(): boolean {
+  return useStore((s) => administersServer(s.info))
+}
+
+/** useIsSuperAdmin outside a component. */
+export function administersServer(info: ServerInfo | null | undefined): boolean {
+  const role = info?.member.role
+  return role === 'super_admin' || (role === 'admin' && !info?.features?.includes(workspaceAccessFeature))
+}
+
+/**
+ * The caller's role in one workspace, as workspace.list reports it. A server
+ * that does not report one leaves the server role, which is the old rule.
+ */
+export function useWorkspaceRole(workspaceID: string | null | undefined): Member['role'] | null {
+  return useStore((s) => (workspaceID ? s.workspaces[workspaceID]?.role : undefined) ?? s.info?.member.role ?? null)
+}
+
+/** Whether the caller administers this workspace: its owner, or a super admin. */
+export function useIsWorkspaceAdmin(workspaceID: string | null | undefined): boolean {
+  return isAdminRole(useWorkspaceRole(workspaceID))
 }
 
 /** While `shown`, the phone top bar shrinks New run to an icon, so the page's own action stays the one filled button. */
 export function useHeaderPrimary(shown: boolean) {
   const hold = useStore((s) => s.holdHeaderPrimary)
   useEffect(() => (shown ? hold() : undefined), [shown, hold])
+}
+
+/** A saved snapshot is on screen: what it shows may be answered already, so nothing may act on it. */
+export function useStale(): boolean {
+  return useStore((s) => s.staleSince !== null)
+}
+
+function subscribeResize(notify: () => void) {
+  window.addEventListener('resize', notify)
+  return () => window.removeEventListener('resize', notify)
+}
+
+/** The width of `main` with nothing docked beside it. */
+export function useMainWidth(): number {
+  const sidebar = useStore((s) => (s.sidebarCollapsed ? 0 : s.sidebarWidth))
+  const innerWidth = useSyncExternalStore(subscribeResize, () => window.innerWidth)
+  return innerWidth - sidebar
 }

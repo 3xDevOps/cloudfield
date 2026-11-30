@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/gitengine"
-	"github.com/3xDevOps/Aether/internal/store"
-	"github.com/3xDevOps/Aether/internal/store/storetest"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 const testSHA = "0123456789abcdef0123456789abcdef01234567"
@@ -868,6 +868,8 @@ type mirrorTestGit struct {
 	refreshBlock         chan struct{}
 	refreshEntered       chan struct{}
 	refreshCalls         int
+	refreshCtxErr        error
+	refreshFetchTimeout  time.Duration
 	adoptCalls           int
 	branchCommit         string
 	disableErr           error
@@ -905,6 +907,8 @@ func (g *mirrorTestGit) RefreshWorkspaceMirror(ctx context.Context, ws domain.Wo
 	g.mu.Lock()
 	g.calls = append(g.calls, "refresh")
 	g.refreshCalls++
+	g.refreshCtxErr = ctx.Err()
+	g.refreshFetchTimeout = req.FetchTimeout
 	entered, block, ferr, refreshResult := g.refreshEntered, g.refreshBlock, g.refreshErr, g.refreshResult
 	g.mu.Unlock()
 	if entered != nil {

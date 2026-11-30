@@ -14,13 +14,13 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/coord"
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/overlap"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/coord"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/overlap"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // TestCoordWireV3ErrorsGolden pins testdata/coord-v3/errors.ndjson to the
@@ -180,7 +180,8 @@ func (f *wireRuns) GetRun(_ context.Context, id domain.RunID) (*domain.Run, erro
 }
 
 func (f *wireRuns) GetMember(_ context.Context, id domain.MemberID) (*domain.Member, error) {
-	return &domain.Member{ID: id, Role: domain.RoleCollaborator}, nil
+	return &domain.Member{ID: id, Role: domain.RoleCollaborator,
+		Access: domain.WorkspaceAccess{Granted: map[domain.WorkspaceID]bool{"ws_01": true}}}, nil
 }
 
 func (f *wireRuns) GetWorkspace(_ context.Context, id domain.WorkspaceID) (*domain.Workspace, error) {
@@ -218,6 +219,10 @@ func (fullMail) AppendRunMessage(context.Context, *store.RunMessage, int) error 
 }
 
 func (fullMail) CountUnackedRunMessages(context.Context, domain.RunID) (int, error) { return 0, nil }
+
+func (fullMail) CountUndeliveredRunMessages(context.Context, domain.RunID) (int, error) {
+	return 0, nil
+}
 
 func (fullMail) DeliverRunMessages(context.Context, domain.RunID, string, int) ([]*store.RunMessage, string, bool, error) {
 	return nil, "", false, nil

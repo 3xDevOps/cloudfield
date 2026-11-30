@@ -16,9 +16,9 @@ import (
 	"slices"
 	"strings"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	edgestore "github.com/3xDevOps/Aether/internal/edge/store"
-	"github.com/3xDevOps/Aether/internal/selfupdate"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 )
 
 const upgradePath = "packaging/edge/upgrade.json"
@@ -118,6 +118,15 @@ func readUpgrade(root string) (upgrade, error) {
 	if u.ManualSteps == nil {
 		u.ManualSteps = []selfupdate.ManualStep{}
 	}
+	boundaries := []string{u.MinUpgradeFrom}
+	for _, step := range u.ManualSteps {
+		boundaries = append(boundaries, step.Since)
+	}
+	for _, tag := range boundaries {
+		if selfupdate.TagChannel(tag) == selfupdate.ChannelNightly {
+			return upgrade{}, fmt.Errorf("%s names the nightly %s as min_upgrade_from or a step's since; name the first beta or stable release that carries the change: nightlies are pruned, and an edge cannot order itself against one", upgradePath, tag)
+		}
+	}
 	var stale []string
 	record := func(field string, recorded, actual any) {
 		if recorded != actual {
@@ -139,7 +148,7 @@ func readUpgrade(root string) (upgrade, error) {
 		record("the SHA-256 of "+name, u.Files[name], hex.EncodeToString(sum[:]))
 	}
 	if len(stale) > 0 {
-		return upgrade{}, fmt.Errorf("%s is out of date: %s; decide whether upgrading across this change needs a manual step or a higher min_upgrade_from (docs/install.md, Edge upgrade record), then record the new values",
+		return upgrade{}, fmt.Errorf("%s is out of date: %s; decide whether upgrading across this change needs a manual step or a higher min_upgrade_from (CONTRIBUTING.md, Edge releases and the signing key), then record the new values",
 			upgradePath, strings.Join(stale, "; "))
 	}
 	return u, nil

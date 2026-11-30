@@ -1,22 +1,27 @@
 package edgeagent
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
+	crand "crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/version"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
+	"github.com/3xDevOps/cloudfield/internal/version"
 	"github.com/coder/websocket"
 )
 
@@ -45,6 +50,12 @@ type session struct {
 	c        *websocket.Conn
 	edgeKey  ed25519.PublicKey
 	protocol int
+	// origins are the relay origins requests relayed on the session may
+	// come in on: the one the server dialed, then those Ready announced.
+	origins []string
+	// announced are the relay origins Ready listed, as it listed them:
+	// nil when it sent no list, empty when none it listed is usable.
+	announced []string
 	// since is when the session enrolled.
 	since time.Time
 	// beats holds the latest answered ping recordBeats has not written.
@@ -69,33 +80,96 @@ func (s *session) send(m edgeproto.Message) error {
 	return nil
 }
 
+// DialError is a WebSocket upgrade the edge, or something in between,
+// answered with Status instead of 101. Message is the error text its
+// body carried, and for a redirect the Location it named, with control
+// characters replaced and at most maxDialMessage bytes long.
+type DialError struct {
+	URL     string
+	Status  int
+	Message string
+}
+
+func (e *DialError) Error() string {
+	status := fmt.Sprintf("%d %s", e.Status, http.StatusText(e.Status))
+	if e.Message == "" {
+		return fmt.Sprintf("dial %s: %s", e.URL, status)
+	}
+	return fmt.Sprintf("dial %s: %s: %s", e.URL, status, e.Message)
+}
+
+// errNoAnswer is a dial nothing answered: no connection could be made, or
+// no handshake came in time. A TLS or protocol failure is an answer.
+var errNoAnswer = errors.New("no answer")
+
+type noAnswer struct{ error }
+
+func (noAnswer) Is(target error) bool { return target == errNoAnswer }
+
+func (n noAnswer) Unwrap() error { return n.error }
+
+// errNoReady is an enrollment the edge refused after the hello for its
+// signature, or dropped without a ready. Any other refusal, a ready that
+// does not decode, a timeout or a cancellation is not one.
+var errNoReady = errors.New("no ready")
+
+type noReady struct{ error }
+
+func (noReady) Is(target error) bool { return target == errNoReady }
+
+func (n noReady) Unwrap() error { return n.error }
+
+// noRedirect keeps every dial and probe on the origin it named.
+var noRedirect = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
 // dial opens a WebSocket that lives until ctx is done or the returned
 // cancel is called. Only the handshake is bounded by timeout: net/http ties
 // an upgraded connection to its request's context, so a WithTimeout context
-// would close the connection when the timer fired. The zero DialOptions
-// client is http.DefaultClient, which honours HTTPS_PROXY.
+// would close the connection when the timer fired. The client honours
+// HTTPS_PROXY and follows no redirect; a refused upgrade is a *DialError.
 func dial(ctx context.Context, url string, header http.Header, timeout time.Duration) (*websocket.Conn, context.CancelFunc, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	timer := time.AfterFunc(timeout, cancel)
-	c, resp, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: header})
-	if !timer.Stop() {
-		if c != nil {
-			_ = c.CloseNow()
-		}
-		cancel()
-		return nil, nil, fmt.Errorf("dial %s: no handshake within %s", url, timeout)
+	c, resp, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: header, HTTPClient: noRedirect})
+	expired := !timer.Stop()
+	if err == nil && expired {
+		_ = c.CloseNow()
 	}
-	if err != nil {
+	if err != nil || expired {
 		cancel()
-		if resp != nil && resp.Body != nil {
-			var body edgeproto.ErrorBody
-			if json.NewDecoder(resp.Body).Decode(&body) == nil && body.Error != "" {
-				return nil, nil, fmt.Errorf("dial %s: %s: %s", url, resp.Status, body.Error)
-			}
-		}
-		return nil, nil, fmt.Errorf("dial %s: %w", url, err)
+		return nil, nil, dialFailure(url, resp, err, expired, timeout)
 	}
 	return c, cancel, nil
+}
+
+// dialFailure is the error of a dial to url that failed with err, or
+// whose timer expired. A response that arrived is an answer, whenever the
+// timer fired: a refused upgrade is a *DialError, a failed one an error.
+func dialFailure(url string, resp *http.Response, err error, expired bool, timeout time.Duration) error {
+	if resp != nil && resp.StatusCode != http.StatusSwitchingProtocols {
+		var body edgeproto.ErrorBody
+		if resp.Body != nil {
+			_ = json.NewDecoder(resp.Body).Decode(&body)
+		}
+		msg := body.Error
+		if loc := resp.Header.Get("Location"); loc != "" && resp.StatusCode/100 == 3 {
+			msg = strings.TrimSpace(msg + " Location: " + loc)
+		}
+		return &DialError{URL: url, Status: resp.StatusCode, Message: printableText(msg, maxDialMessage)}
+	}
+	if resp != nil {
+		if err == nil {
+			err = fmt.Errorf("the upgrade completed after %s", timeout)
+		}
+		return fmt.Errorf("dial %s: %w", url, err)
+	}
+	if expired {
+		return noAnswer{fmt.Errorf("dial %s: no handshake within %s", url, timeout)}
+	}
+	if op := (*net.OpError)(nil); errors.As(err, &op) && op.Op == "dial" {
+		return noAnswer{fmt.Errorf("dial %s: %w", url, err)}
+	}
+	return fmt.Errorf("dial %s: %w", url, err)
 }
 
 func readMessage(ctx context.Context, c *websocket.Conn, timeout time.Duration) (edgeproto.Message, error) {
@@ -119,43 +193,62 @@ func readMessage(ctx context.Context, c *websocket.Conn, timeout time.Duration) 
 	}
 }
 
-// enroll dials the control endpoint and answers the challenge. It returns
-// the enrolled connection, the edge's ready and the protocol version the
-// hello named once the edge key matches the pinned one, pinning it on
-// first enrollment.
-func (a *Agent) enroll(ctx context.Context) (*websocket.Conn, context.CancelFunc, edgeproto.Ready, int, error) {
-	c, cancel, err := dial(ctx, a.origin+edgeproto.PathServerControl, nil, handshakeTimeout)
+// enrollment is what one enrollment proved.
+type enrollment struct {
+	ready    edgeproto.Ready
+	protocol int
+	// notices are ready's notices when their signature verified against
+	// the pinned key for this server, the origin it dialed and the nonce
+	// it drew for this enrollment; nil otherwise.
+	notices []edgeproto.Notice
+	// pinned is set when this enrollment pinned the edge key, so its
+	// notices are trusted on first use, as the pin is.
+	pinned bool
+	// pin is the pin the notices were verified under, its file held open
+	// until the enrollment's owner calls pin.close.
+	pin pin
+}
+
+// enroll dials the control endpoint at origin and answers the challenge.
+// It returns the enrolled connection and what the enrollment proved once
+// the edge key matches the pinned one, pinning it on first enrollment.
+// With only set, it neither pins nor names a pin, and refuses unless only
+// is still the pin file in place and its key the one the edge presents.
+func (a *Agent) enroll(ctx context.Context, origin string, only *pin) (*websocket.Conn, context.CancelFunc, enrollment, error) {
+	c, cancel, err := dial(ctx, origin+edgeproto.PathServerControl, nil, handshakeTimeout)
 	if err != nil {
-		return nil, nil, edgeproto.Ready{}, 0, err
+		return nil, nil, enrollment{}, err
 	}
 	c.SetReadLimit(edgeproto.MaxControlMessageSize)
-	ready, protocol, err := a.handshake(ctx, c)
+	e, err := a.handshake(ctx, c, origin, only)
 	if err != nil {
 		_ = c.Close(websocket.StatusPolicyViolation, truncate(err.Error(), 120))
 		cancel()
-		return nil, nil, edgeproto.Ready{}, 0, err
+		return nil, nil, enrollment{}, err
 	}
-	return c, cancel, ready, protocol, nil
+	return c, cancel, e, nil
 }
 
-func (a *Agent) handshake(ctx context.Context, c *websocket.Conn) (edgeproto.Ready, int, error) {
+func (a *Agent) handshake(ctx context.Context, c *websocket.Conn, origin string, only *pin) (enrollment, error) {
 	m, err := readMessage(ctx, c, handshakeTimeout)
 	if err != nil {
-		return edgeproto.Ready{}, 0, fmt.Errorf("read challenge: %w", err)
+		return enrollment{}, fmt.Errorf("read challenge: %w", err)
 	}
 	ch, ok := m.(edgeproto.Challenge)
 	if !ok {
-		return edgeproto.Ready{}, 0, fmt.Errorf("edge sent %T, want a challenge", m)
+		return enrollment{}, fmt.Errorf("edge sent %T, want a challenge", m)
 	}
 	if err = edgeproto.CheckVersion(ch.Version); err != nil {
-		return edgeproto.Ready{}, 0, fmt.Errorf("edge speaks protocol %d: %w", ch.Version, err)
+		return enrollment{}, fmt.Errorf("edge speaks protocol %d: %w", ch.Version, err)
 	}
 	// The signature names the origin this server dialed, never ch.Origin:
 	// a challenge relayed from another edge must not enroll there.
-	sig, err := edgeproto.SignEnrollment(a.cfg.HostKey, a.origin, ch.Nonce)
+	sig, err := edgeproto.SignEnrollment(a.cfg.HostKey, origin, ch.Nonce)
 	if err != nil {
-		return edgeproto.Ready{}, 0, err
+		return enrollment{}, err
 	}
+	noticeNonce := make([]byte, edgeproto.NonceSize)
+	_, _ = crand.Read(noticeNonce) // crypto/rand.Read never returns an error.
 	protocol := min(edgeproto.Version, ch.Version)
 	hello, err := edgeproto.EncodeControl(edgeproto.Hello{
 		Version:      protocol,
@@ -164,60 +257,102 @@ func (a *Agent) handshake(ctx context.Context, c *websocket.Conn) (edgeproto.Rea
 		AgentVersion: version.Version,
 		Name:         a.name,
 		AccessPolicy: a.policy,
+		NoticeNonce:  noticeNonce,
 	})
 	if err != nil {
-		return edgeproto.Ready{}, 0, err
+		return enrollment{}, err
 	}
 	wctx, cancel := context.WithTimeout(ctx, writeTimeout)
 	err = c.Write(wctx, websocket.MessageText, hello)
 	cancel()
 	if err != nil {
-		return edgeproto.Ready{}, 0, fmt.Errorf("send hello: %w", err)
+		return enrollment{}, fmt.Errorf("send hello: %w", err)
 	}
 	m, err = readMessage(ctx, c, handshakeTimeout)
+	var closed websocket.CloseError
+	refusedSignature := errors.As(err, &closed) && closed.Code == websocket.StatusPolicyViolation &&
+		strings.HasPrefix(closed.Reason, edgeproto.ErrEnrollmentSignature.Error()+": ")
+	// A bare EOF is the one ambiguous case: an edge that drops the
+	// connection without a close frame may have refused the signature.
+	if err != nil && ctx.Err() == nil && (refusedSignature || websocket.CloseStatus(err) == -1 && errors.Is(err, io.EOF)) {
+		return enrollment{}, fmt.Errorf("read ready: %w", noReady{err})
+	}
 	if err != nil {
-		return edgeproto.Ready{}, 0, fmt.Errorf("read ready: %w", err)
+		return enrollment{}, fmt.Errorf("read ready: %w", err)
 	}
 	ready, ok := m.(edgeproto.Ready)
 	if !ok {
-		return edgeproto.Ready{}, 0, fmt.Errorf("edge sent %T, want ready", m)
+		return enrollment{}, fmt.Errorf("edge sent %T, want ready", m)
 	}
 	if ready.ServerID != a.serverID {
-		return edgeproto.Ready{}, 0, fmt.Errorf("edge enrolled server %s, this server is %s", ready.ServerID, a.serverID)
+		return enrollment{}, fmt.Errorf("edge enrolled server %s, this server is %s", ready.ServerID, a.serverID)
 	}
-	pinned, err := a.state.PinnedKey()
+	if only != nil {
+		if err = a.state.stillPinned(*only); err != nil {
+			return enrollment{}, err
+		}
+		if !only.Key.Equal(ready.EdgeKey) {
+			return enrollment{}, pinMismatch(only.Key, ready.EdgeKey)
+		}
+		e := enrollment{ready: ready, protocol: protocol}
+		if edgeproto.VerifyNotices(ready.EdgeKey, a.serverID, origin, noticeNonce, ready.Notices, ready.NoticesSignature) == nil {
+			e.notices = ready.Notices
+		}
+		return e, nil
+	}
+	cur, err := a.state.PinnedKey()
 	if err != nil {
-		return edgeproto.Ready{}, 0, err
+		return enrollment{}, err
 	}
-	switch {
-	case pinned == nil:
-		if err := a.state.refuseEarlierPins(); err != nil {
-			return edgeproto.Ready{}, 0, err
+	if cur == nil {
+		if err = a.state.refuseEarlierPins(); err != nil {
+			return enrollment{}, err
 		}
-		if err := a.state.Pin(ready.EdgeKey); err != nil {
-			return edgeproto.Ready{}, 0, err
-		}
-		slog.Info("edge: pinned edge key", "edge", a.origin, "fingerprint", edgeproto.EdgeKeyFingerprint(ready.EdgeKey))
-	case !bytes.Equal(pinned, ready.EdgeKey):
-		return edgeproto.Ready{}, 0, pinMismatch(pinned, ready.EdgeKey)
 	}
-	return ready, protocol, nil
+	e := enrollment{ready: ready, protocol: protocol}
+	if e.pin, e.pinned, err = a.state.pinFirst(ready.EdgeKey); err != nil {
+		return enrollment{}, err
+	}
+	if e.pinned {
+		slog.Info("edge: pinned edge key", "edge", origin, "fingerprint", edgeproto.EdgeKeyFingerprint(ready.EdgeKey))
+	}
+	if edgeproto.VerifyNotices(ready.EdgeKey, a.serverID, origin, noticeNonce, ready.Notices, ready.NoticesSignature) == nil {
+		e.notices = ready.Notices
+	}
+	return e, nil
 }
 
 // session runs one control connection until it ends and returns how long
 // it stayed enrolled with an accepted edge key.
 func (a *Agent) session(ctx context.Context) (time.Duration, error) {
-	c, cancel, ready, protocol, err := a.enroll(ctx)
+	c, cancel, e, err := a.enroll(ctx, a.origin, nil)
 	if err != nil {
 		return 0, err
 	}
+	defer e.pin.close()
+	ready, protocol := e.ready, e.protocol
 	defer cancel()
 	defer c.CloseNow() //nolint:errcheck // the close error of a dead session is not actionable
 	start := time.Now()
-	s := &session{c: c, edgeKey: ready.EdgeKey, protocol: protocol, since: start, beats: make(chan time.Time, 1),
+	origins := []string{a.origin}
+	for _, o := range ready.RelayOrigins {
+		if !slices.Contains(origins, o) {
+			origins = append(origins, o)
+		}
+	}
+	s := &session{c: c, edgeKey: ready.EdgeKey, protocol: protocol, origins: origins, announced: ready.RelayOrigins, since: start, beats: make(chan time.Time, 1),
 		transfers: map[string]chan edgeproto.OwnerTransferResult{}}
 	if err = a.setEdgeState(ready.State); err != nil {
 		return time.Since(start), err
+	}
+	if err = a.state.writeNotices(e.pin, StoredNotices{ServerID: a.serverID, Received: start, FirstUse: e.pinned, Notices: e.notices}); err != nil {
+		return time.Since(start), err
+	}
+	if stored, serr := a.state.Notices(a.serverID); serr == nil && !stored.Received.Before(start) {
+		if n, ok := stored.For(a.origin); ok {
+			slog.Warn("edge: "+NoticeLine(n, "sudo cloudfield-server edge move "+shellquote.Quote(n.Replacement)+
+				" (with the service's --config <file>, if it has one) if edge-url there still names "+a.origin), "edge", a.origin, "replacement", n.Replacement, "date", n.Date, "first_use", e.pinned)
+		}
 	}
 	if err = a.reconcileOwner(s, ready.State); err != nil {
 		return time.Since(start), err
@@ -238,7 +373,7 @@ func (a *Agent) session(ctx context.Context) (time.Duration, error) {
 		a.recordBeats(sctx, s)
 		close(recorded)
 	}()
-	err = a.serve(sctx, s)
+	err = a.serve(ctx, sctx, s)
 	// The disconnected status the caller writes must land after the last
 	// heartbeat.
 	stop()
@@ -357,6 +492,40 @@ func (a *Agent) EdgeVersion() int {
 	return a.live.protocol
 }
 
+// RelayOrigins are the relay origins connector requests may come in on:
+// those the enrolled control connection announced, from
+// edgeproto.VersionRelayOrigin, else only the one the server dialed.
+func (a *Agent) RelayOrigins() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.live == nil || a.live.protocol < edgeproto.VersionRelayOrigin {
+		return []string{a.origin}
+	}
+	return slices.Clone(a.live.origins)
+}
+
+// ConnectorOrigins are the relay origins the edge announced on the live
+// control connection, none when every one it listed is unusable here, or
+// the one the server dialed when it sent no list, read with its version
+// and the edge's state in one snapshot: none unless the connection is up
+// at edgeproto.VersionRelayOrigin or later and the edge reports the
+// server claimed, since the relay refuses every other connection to it.
+func (a *Agent) ConnectorOrigins() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	switch {
+	case a.live == nil || a.live.protocol < edgeproto.VersionRelayOrigin || a.edgeState != edgeproto.StateClaimed:
+		return nil
+	case a.live.announced != nil:
+		return slices.Clone(a.live.announced)
+	}
+	return []string{a.origin}
+}
+
+// Notices are the verified notices of the server's latest enrollment at
+// the edge holding the pinned key.
+func (a *Agent) Notices() (StoredNotices, error) { return a.state.Notices(a.serverID) }
+
 // EdgeKey is the key of the edge the control connection is enrolled
 // with, nil while there is none.
 func (a *Agent) EdgeKey() ed25519.PublicKey {
@@ -437,11 +606,18 @@ func (a *Agent) pushDirectory(ctx context.Context, s *session) {
 	}
 }
 
-func (a *Agent) serve(ctx context.Context, s *session) error {
+func (a *Agent) serve(run, ctx context.Context, s *session) error {
 	for {
 		m, err := readMessage(ctx, s.c, a.idleTimeout)
 		if err != nil {
 			return fmt.Errorf("control connection: %w", err)
+		}
+		// Ending run closes the relayed connections, and the edge can send
+		// an open in their place before ctx, derived from run, ends. Their
+		// slots free only as they finish closing, so an answer could refuse
+		// it as over the limit; unanswered, the edge holds it.
+		if err := run.Err(); err != nil {
+			return fmt.Errorf("control connection: server stopping: %w", err)
 		}
 		switch m := m.(type) {
 		case edgeproto.Ping:
@@ -481,10 +657,11 @@ func (a *Agent) serve(ctx context.Context, s *session) error {
 // Leave tells the edge the operator removed this server, then forgets the
 // owner and the claim code. The pinned edge key is kept.
 func (a *Agent) Leave(ctx context.Context) error {
-	c, cancel, _, _, err := a.enroll(ctx)
+	c, cancel, e, err := a.enroll(ctx, a.origin, nil)
 	if err != nil {
 		return fmt.Errorf("edgeagent: leave %s: %w", a.origin, err)
 	}
+	e.pin.close()
 	defer cancel()
 	s := &session{c: c}
 	if err := s.send(edgeproto.Unenroll{}); err != nil {
@@ -493,6 +670,25 @@ func (a *Agent) Leave(ctx context.Context) error {
 	}
 	_ = c.Close(websocket.StatusNormalClosure, "")
 	return errors.Join(a.setEdgeState(edgeproto.StateUnclaimed), a.state.ClearOwner(), a.state.RemoveClaimCode())
+}
+
+// maxDialMessage bounds the refusal text a DialError keeps.
+const maxDialMessage = 1024
+
+// printableText is s from another party, safe to print, log and store:
+// invalid UTF-8, control and format characters (bidi overrides among
+// them) and line and paragraph separators replaced, at most n bytes.
+func printableText(s string, n int) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
+			return '?'
+		}
+		return r
+	}, strings.ToValidUTF8(s, "?"))
+	if len(s) > n {
+		s = strings.ToValidUTF8(s[:n-len("...")], "") + "..."
+	}
+	return s
 }
 
 func truncate(s string, n int) string {

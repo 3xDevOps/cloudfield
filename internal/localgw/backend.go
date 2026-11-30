@@ -12,20 +12,24 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/cli"
-	edgeclient "github.com/3xDevOps/Aether/internal/edge/client"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/webgate"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/webgate"
 )
 
 // sshBackend proxies the Backend surface onto one lazily dialed SSH connection.
-// Each call and stream opens its own channel. mu guards the fields and is
+// Each stream opens its own channel; calls share control channels, one call
+// at a time on each. mu guards the fields and is
 // never held across network I/O: a dial through an edge can take most of a
 // minute, and every request, Relink and Close would queue behind it.
 type sshBackend struct {
 	mu   sync.Mutex
 	cfg  cli.Config
 	conn *cli.Conn
+	// idle holds conn's control channels whose last call got its answer.
+	// Opening one costs two round trips to the server before the call's own.
+	idle []*protocol.Client
 	// dialing is the dial every caller without a connection waits on.
 	dialing *dialAttempt
 	closed  bool
@@ -59,13 +63,15 @@ const dialTimeout = 90 * time.Second
 // intervals pass without a byte from the server; a keepalive is sent only
 // after an interval without one, so an idle phone's radio can sleep.
 // keepaliveTimeout bounds the probe of a connection a stream failed to
-// open on. Variables so a test can shorten them.
+// open on. Both leave a server stalled by memory pressure on a saturated
+// host time to answer: tearing down a live connection ends every stream.
+// Variables so a test can shorten them.
 var (
 	keepaliveInterval = 30 * time.Second
-	keepaliveTimeout  = 10 * time.Second
+	keepaliveTimeout  = 60 * time.Second
 )
 
-const keepaliveCount = 3
+const keepaliveCount = 10
 
 var (
 	errClosed   = errors.New("the gateway is closing")
@@ -111,6 +117,7 @@ func (b *sshBackend) swap(conn *cli.Conn) *cli.Conn {
 	}
 	old := b.conn
 	b.conn = conn
+	b.idle = nil
 	if conn != nil {
 		go b.keepalive(conn)
 	}
@@ -218,6 +225,7 @@ func (b *sshBackend) invalidate(conn *cli.Conn) {
 	cached := b.conn == conn
 	if cached {
 		b.conn = nil
+		b.idle = nil
 	}
 	b.mu.Unlock()
 	if cached {
@@ -267,20 +275,72 @@ func callBound(method string) time.Duration {
 	switch method {
 	case protocol.MethodAgentInstall:
 		return protocol.AgentInstallTimeout + callTimeout
+	case protocol.MethodEnvSave:
+		return protocol.EnvSaveCheckTimeout + callTimeout
 	case protocol.MethodAssistantStart, protocol.MethodAssistantPrompt:
 		return protocol.AssistantStartTimeout + callTimeout
 	case protocol.MethodHomeUpload, protocol.MethodHomeDownload, protocol.MethodTerminalFile, protocol.MethodWorkspaceImport, protocol.MethodFilesUpload:
 		return transferTimeout
 	case protocol.MethodTerminalExec:
 		return protocol.TerminalExecTimeout + callTimeout
+	case protocol.MethodDictationTranscribe:
+		return protocol.DictationTimeout + callTimeout
+	case protocol.MethodAgentLoginResult:
+		return protocol.AgentLoginSignInOpenWithin + protocol.AgentLoginSignInProvision + protocol.AgentLoginSignInTimeout + callTimeout
 	}
 	return callTimeout
 }
 
-// roundTrip runs one call on its own channel. Cancellation and the watchdog
-// close only that channel, to unblock the pending read. Their errors are
+// maxIdleControls is how many answered control channels a connection keeps
+// for its next calls: the browser sends at most six requests at a time.
+const maxIdleControls = 8
+
+// keptFresh is how recently the server must have sent a byte for a call to
+// go on a kept channel. Opening a channel proves the connection answers
+// before the call's watchdog starts; a kept channel has only this, so a
+// link that dies inside the window fails the call at its watchdog. The
+// window covers calls that follow an answer, as a page's reads do. On a
+// quieter connection the call opens its own channel, which waits out a
+// dead link until the keepalive drops it and the call is redialed. A
+// variable so a test can shorten it.
+var keptFresh = time.Second
+
+// idleControl takes one of conn's answered control channels, nil when it
+// has none or conn has been quiet.
+func (b *sshBackend) idleControl(conn *cli.Conn) *protocol.Client {
+	if time.Since(conn.LastRead()) > keptFresh {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.conn != conn || len(b.idle) == 0 {
+		return nil
+	}
+	client := b.idle[len(b.idle)-1]
+	b.idle = b.idle[:len(b.idle)-1]
+	return client
+}
+
+// keepControl hands back a channel whose call was answered, closing it when
+// conn is no longer the cached connection or already holds enough.
+func (b *sshBackend) keepControl(conn *cli.Conn, client *protocol.Client) {
+	b.mu.Lock()
+	keep := b.conn == conn && len(b.idle) < maxIdleControls
+	if keep {
+		b.idle = append(b.idle, client)
+	}
+	b.mu.Unlock()
+	if !keep {
+		_ = client.Close()
+	}
+}
+
+// roundTrip runs one call alone on its channel. Cancellation and the watchdog
+// close the channel, to unblock the pending read. Their errors are
 // coded so Call does not repeat a call the server may still be running.
-func roundTrip(ctx context.Context, client *protocol.Client, method string, params json.RawMessage) (json.RawMessage, error) {
+// answered reports that the server's response was read, which leaves the
+// channel open and ready for another call; otherwise it is closed.
+func roundTrip(ctx context.Context, client *protocol.Client, method string, params json.RawMessage) (result json.RawMessage, answered bool, err error) {
 	var callParams any
 	if len(params) > 0 {
 		callParams = params
@@ -300,34 +360,62 @@ func roundTrip(ctx context.Context, client *protocol.Client, method string, para
 	defer watchdog.Stop()
 	select {
 	case out := <-done:
+		var refused *protocol.Error
+		if out.err == nil || errors.As(out.err, &refused) {
+			return out.result, true, out.err
+		}
 		_ = client.Close()
-		return out.result, out.err
+		return nil, false, out.err
 	case <-ctx.Done():
 		_ = client.Close()
-		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "request cancelled"}
+		return nil, false, &protocol.Error{Code: protocol.CodeUnavailable, Message: "request cancelled"}
 	case <-watchdog.C:
 		_ = client.Close()
-		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf("server did not answer %s within %v", method, bound)}
+		return nil, false, &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf("server did not answer %s within %v", method, bound)}
 	}
 }
 
 // callOnce drops the connection on transport failures so the next attempt
 // redials; server refusals, cancellations and timeouts leave it alone.
-func (b *sshBackend) callOnce(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
+// With reuse the call goes on an idle control channel when there is one. An
+// idle channel can have ended under a live connection, so a transport
+// failure on one is sent again on a new channel before it counts against
+// the connection. That second send is the call's one replay: when it fails
+// too, the error is final and Call does not send a third.
+func (b *sshBackend) callOnce(ctx context.Context, method string, params json.RawMessage, reuse bool) (json.RawMessage, error) {
 	conn, cfg, err := b.live(ctx)
 	if err != nil {
 		return nil, err
+	}
+	var perr *protocol.Error
+	resent := false
+	if reuse {
+		if client := b.idleControl(conn); client != nil {
+			resent = true
+			result, answered, cerr := roundTrip(ctx, client, method, params)
+			if answered {
+				b.keepControl(conn, client)
+			}
+			if answered || errors.As(cerr, &perr) {
+				return result, cerr
+			}
+			if ctx.Err() != nil {
+				return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "request cancelled"}
+			}
+		}
 	}
 	client, err := conn.Control()
 	if err != nil {
 		b.invalidate(conn)
 		return nil, endToEnd(cfg, err)
 	}
-	result, err := roundTrip(ctx, client, method, params)
+	result, answered, err := roundTrip(ctx, client, method, params)
+	if answered {
+		b.keepControl(conn, client)
+	}
 	if err == nil {
 		return result, nil
 	}
-	var perr *protocol.Error
 	if errors.As(err, &perr) {
 		return nil, err
 	}
@@ -336,9 +424,44 @@ func (b *sshBackend) callOnce(ctx context.Context, method string, params json.Ra
 	silent := b.silent == conn
 	b.mu.Unlock()
 	if silent {
-		return nil, endToEnd(cfg, fmt.Errorf("%w: %w", errSilent, err))
+		err = fmt.Errorf("%w: %w", errSilent, err)
+	}
+	if resent {
+		return nil, unreachableError(endToEnd(cfg, err))
 	}
 	return nil, endToEnd(cfg, err)
+}
+
+// keptReads holds the methods that may ride a kept channel: reads the
+// dashboard makes as a page loads, which change nothing on the server. On
+// a link that dies or a server that stalls, a call on a kept channel fails
+// at its watchdog with its outcome unknown, where one that opens a channel
+// waits or is redialed; a write must keep the second behaviour.
+var keptReads = map[string]bool{
+	protocol.MethodServerInfo:         true,
+	protocol.MethodWorkspaceList:      true,
+	protocol.MethodMemberList:         true,
+	protocol.MethodRunList:            true,
+	protocol.MethodRunOverlaps:        true,
+	protocol.MethodMemberDeviceList:   true,
+	protocol.MethodWatchList:          true,
+	protocol.MethodMemberMergePending: true,
+	protocol.MethodServerEdge:         true,
+	protocol.MethodLinearStatus:       true,
+	protocol.MethodAgentList:          true,
+	protocol.MethodBudgetGet:          true,
+	protocol.MethodPresenceRoster:     true,
+	protocol.MethodLaunchDefaultsGet:  true,
+	protocol.MethodAssistantStatus:    true,
+	protocol.MethodServerSysboxStatus: true,
+	protocol.MethodWorkspaceTimeline:  true,
+	protocol.MethodRunGet:             true,
+	protocol.MethodRunChildren:        true,
+	protocol.MethodCoordMessagesList:  true,
+	protocol.MethodRunRoomList:        true,
+	protocol.MethodRunRoomStatus:      true,
+	protocol.MethodRunACPHistory:      true,
+	protocol.MethodChangesList:        true,
 }
 
 // noReplay holds the methods unsafe to run twice: a second run creates a
@@ -355,14 +478,28 @@ var noReplay = map[string]bool{
 	protocol.MethodRunModeSwitch:   true,
 	protocol.MethodRunInputAnswer:  true,
 	protocol.MethodRunInputRespond: true,
-	protocol.MethodRunACPCancel:    true,
-	protocol.MethodTemplateLaunch:  true,
-	protocol.MethodTemplateDelete:  true,
-	protocol.MethodScheduleDelete:  true,
+	// A replay would undo a choice made for a session under it since.
+	protocol.MethodRunAutoAllowSet:      true,
+	protocol.MethodPermissionPromptsSet: true,
+	protocol.MethodRunACPCancel:         true,
+	protocol.MethodRunInterrupt:         true,
+	protocol.MethodRunOptionSet:         true,
+	protocol.MethodTemplateLaunch:       true,
+	protocol.MethodTemplateDelete:       true,
+	protocol.MethodScheduleDelete:       true,
+
+	protocol.MethodDictationTranscribe: true,
 
 	protocol.MethodPreferenceAdd:    true,
 	protocol.MethodPreferenceUpdate: true,
 	protocol.MethodPreferenceDelete: true,
+
+	protocol.MethodAgentLoginAdd:       true,
+	protocol.MethodAgentLoginRename:    true,
+	protocol.MethodAgentLoginRemove:    true,
+	protocol.MethodAgentLoginOrder:     true,
+	protocol.MethodAgentLoginAutomatic: true,
+	protocol.MethodAgentLoginShare:     true,
 
 	protocol.MethodWorkspaceAdd:             true,
 	protocol.MethodWorkspaceDelete:          true,
@@ -408,11 +545,13 @@ var noReplay = map[string]bool{
 	protocol.MethodTerminalFile:  true,
 	protocol.MethodEnvSave:       true,
 
-	protocol.MethodAssistantStart:   true,
-	protocol.MethodAssistantPrompt:  true,
-	protocol.MethodAssistantAnswer:  true,
-	protocol.MethodAssistantConfirm: true,
-	protocol.MethodAssistantReset:   true,
+	protocol.MethodAssistantStart:       true,
+	protocol.MethodAssistantPrompt:      true,
+	protocol.MethodAssistantAnswer:      true,
+	protocol.MethodAssistantConfirm:     true,
+	protocol.MethodAssistantQueueRemove: true,
+	protocol.MethodAssistantReset:       true,
+	protocol.MethodAssistantRuleRevoke:  true,
 
 	protocol.MethodPushUnsubscribe:   true,
 	protocol.MethodPushTest:          true,
@@ -428,7 +567,8 @@ var noReplay = map[string]bool{
 // Call redials and retries once on a transport failure, except for methods
 // that may have committed a mutation before the response was lost.
 func (b *sshBackend) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
-	result, err := b.callOnce(ctx, method, params)
+	replaySafe := !noReplay[method] && !strings.HasPrefix(method, "dev.") && !strings.HasPrefix(method, "run.git.") && !strings.HasPrefix(method, "run.pr.")
+	result, err := b.callOnce(ctx, method, params, replaySafe && keptReads[method])
 	if err == nil {
 		return result, nil
 	}
@@ -436,10 +576,11 @@ func (b *sshBackend) Call(ctx context.Context, method string, params json.RawMes
 	if errors.As(err, &perr) {
 		return nil, perr
 	}
-	if noReplay[method] || strings.HasPrefix(method, "dev.") || strings.HasPrefix(method, "run.git.") || strings.HasPrefix(method, "run.pr.") {
+	if !replaySafe {
 		return nil, unreachableError(err)
 	}
-	result, err = b.callOnce(ctx, method, params)
+	// The replay is the second send, so it takes no kept channel that could ask for a third.
+	result, err = b.callOnce(ctx, method, params, false)
 	if err == nil {
 		return result, nil
 	}
@@ -458,9 +599,10 @@ func (b *sshBackend) alive(conn *cli.Conn) bool {
 	return conn.Ping(ctx) == nil || conn.LastRead().After(start)
 }
 
-// stream opens one subsystem channel. Errors the server answered pass through
-// (attach/sync ack refusals are untyped, hence the keepalive probe); only a
-// dead connection is invalidated, redialed and retried once.
+// stream opens one subsystem channel. Errors the server answered (attach/sync
+// ack refusals are untyped, hence the keepalive probe) and any error once ctx
+// ends pass through; only a dead connection is invalidated, redialed and
+// retried once.
 func stream[T any](ctx context.Context, b *sshBackend, open func(*cli.Conn) (T, error)) (T, error) {
 	conn, _, err := b.live(ctx)
 	if err != nil {
@@ -469,7 +611,7 @@ func stream[T any](ctx context.Context, b *sshBackend, open func(*cli.Conn) (T, 
 	}
 	out, oerr := open(conn)
 	var perr *protocol.Error
-	if oerr == nil || errors.As(oerr, &perr) || b.alive(conn) {
+	if oerr == nil || errors.As(oerr, &perr) || ctx.Err() != nil || b.alive(conn) {
 		return out, oerr
 	}
 	b.invalidate(conn)

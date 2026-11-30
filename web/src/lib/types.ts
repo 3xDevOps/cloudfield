@@ -2,6 +2,7 @@
 
 import type { RunChildrenSetting } from '@/lib/child-types'
 import type { DevArtifact } from '@/lib/development-types'
+import type { AutoAllowFrom } from '@/lib/session-types'
 export * from '@/lib/development-types'
 export * from '@/lib/run-repository-types'
 export * from '@/lib/child-types'
@@ -70,7 +71,7 @@ export type RunActivity =
   | 'failed'
   | 'disconnected'
 
-/** `ready` awaits the owner's Mark complete; `later` is their Not yet. */
+/** `ready` awaits the owner's Mark complete; `later` is their Review later. Not yet clears it to `''`. */
 export type RunReview = '' | 'ready' | 'later' | 'accepted'
 
 export interface RunInputRequest {
@@ -81,10 +82,53 @@ export interface RunInputRequest {
   title?: string
 }
 
-export type WaitConditionKind = 'pr_merged' | 'pr_checks' | 'run_finished'
+/** A pending request as attention.list carries it; a Standard session's has no options. */
+export interface AttentionRequest {
+  id: string
+  kind: string
+  title?: string
+  options?: { id: string; label: string; kind?: string }[]
+  schema?: unknown
+  url?: string
+  /** The ACP kind of the tool call a permission request is about, such as `execute` or `switch_mode`; absent from older servers. */
+  tool_kind?: string
+}
+
+/** In the order the server checks a session, as internal/protocol/attention.go lists them. */
+export type AttentionKind =
+  | 'permission'
+  | 'question'
+  | 'queued-message'
+  | 'room-question'
+  | 'disconnected'
+  | 'blocked'
+  | 'needs-input'
+  | 'ready'
+  | 'failed'
+
+/** One session that waits on the caller, under the first Needs you row that holds for it. */
+export interface AttentionItem {
+  kind: AttentionKind
+  run_id: string
+  workspace_id: string
+  title: string
+  harness: string
+  reason: string
+  since?: string
+  /** The rule that holds a stalled session, on its `needs-input` item. */
+  stalled?: string
+  request?: AttentionRequest
+  message?: { id: string; body: string; from?: string }
+}
+
+export interface RunInputRespondResult {
+  status: 'answered' | 'already_answered'
+}
+
+type WaitConditionKind = 'pr_merged' | 'pr_checks' | 'run_finished'
 export type WaitState = 'pending' | 'resolved' | 'cancelled' | 'superseded' | 'expired' | 'error'
 
-export interface WaitChecks {
+interface WaitChecks {
   passed: number
   failed: number
   pending: number
@@ -92,12 +136,40 @@ export interface WaitChecks {
   required_only: boolean
 }
 
-export interface WaitObserved {
+interface WaitObserved {
   pr_state?: string
   head_sha?: string
   merged_at?: string
   checks?: WaitChecks
   run_status?: string
+}
+
+export type CloseWarningKind = 'protected' | 'pull_request' | 'unmerged_work' | 'messages' | 'awaited' | 'subsessions' | 'cleanup_pending'
+
+export type CloseOutcome = 'merged' | 'abandoned' | 'completed'
+
+/** One thing closing a run would affect, from `run.close_check`; `subsession` names the subsession closing with it that the warning is about. */
+export interface CloseWarning {
+  kind: CloseWarningKind
+  detail: string
+  url?: string
+  count?: number
+  run_ids?: string[]
+  subsession?: string
+  /** On a pull_request warning: its number and when Aether last observed it. */
+  number?: number
+  observed_at?: string
+}
+
+/** A run's close warnings, or the error reading them. */
+export interface RunCloseCheck {
+  run_id: string
+  warnings: CloseWarning[]
+  /** A merged pull request of the run's own repository holds its last commit; absent from older servers. */
+  merged_pull_request?: boolean
+  /** When the run's status, reason or activity last changed; absent from older servers. */
+  idle_since?: string
+  error?: { code: number; message: string }
 }
 
 /** One condition a run registered with `report --outcome waiting --until`. */
@@ -135,14 +207,32 @@ export interface WaitCondition {
   ended_by_member_id?: string
 }
 
+/** Why a session's permission requests are answered without a person; `set_at` is RFC 3339. */
+export interface AutoAllow {
+  from: AutoAllowFrom
+  set_by: string
+  set_at: string
+  source: 'card' | 'launch' | 'settings'
+  client: 'dashboard' | 'cli' | 'connector'
+}
+
 export interface Run {
   id: string
+  /** Identifier of the Linear issue the run works on, such as ENG-123. */
+  linear_issue?: string
+  linear_issue_url?: string
   workspace_id: string
   member_id: string
   /** Account backing the run; absent on servers predating account sharing. */
   account_member_id?: string
   /** The account the launcher chose, present only when usage fallback moved the run to `account_member_id`. */
   requested_account_member_id?: string
+  /** The account's login the run is on; empty or `default` is the default login. */
+  account_login?: string
+  /** That login's name; empty for the default login. */
+  account_login_name?: string
+  /** The run is on a login billed per use: a Console login, or a default login kept as an API key or a Console profile or signed in by `~/.claude/settings.json`. */
+  account_login_per_use?: boolean
   /** The run's fallback order; absent means automatic, or a server too old to say. */
   fallback_account_member_ids?: string[]
   no_fallback?: boolean
@@ -156,6 +246,10 @@ export interface Run {
   /** The run's own child-run setting; absent follows the owner's. */
   children?: RunChildrenSetting
   task: string
+  /** Set on a `run.list` row whose `task` is only the task's start: its whole length in bytes. `run.get` has the whole task. */
+  task_bytes?: number
+  /** Set on a `run.list` row with finished subsessions; see `RunSubsessions`. */
+  subsessions?: RunSubsessions
   /** Latest terminal title, omitted by older servers and for empty titles. */
   title?: string
   harness: string
@@ -164,6 +258,14 @@ export interface Run {
   effort?: string
   /** Omitted by servers from before permission tiers, whose runs ran as root. */
   permission?: Permission
+  /** Set while Always allow answers the session's agent permission requests; absent while it asks and on older servers. */
+  auto_allow?: AutoAllow
+  /** `session` or `parent` while that session's own "off" keeps this one asking whatever its owner's setting is. */
+  auto_allow_off?: 'session' | 'parent'
+  /** The member whose Always allow choice the server ended because they could no longer steer the session; the session's own `off` stands for it. */
+  auto_allow_lost_by?: string
+  /** The member who launched the session; empty on sessions from before launchers were recorded. */
+  launched_by?: string
   /** The connector client, such as ChatGPT, the run was launched through. */
   via?: string
   /** The server drives the agent over ACP, so /ws/acp streams its session: every acp run and an ACP-driven headless run. */
@@ -173,6 +275,8 @@ export interface Run {
   state?: RunActivity | ''
   /** What chose `state`; absent on a run that is not live and from older servers. */
   cause?: RunStatusCause
+  /** The rule that holds a stalled run in Needs you, such as `owed-wake`; absent otherwise and from older servers. */
+  stalled?: string
   /** A live Enhanced run's turn, read from its agent session when the run was fetched; not pushed. */
   liveness?: RunLiveness
   /** Set while `state` is a wait the agent reported. */
@@ -201,6 +305,16 @@ export interface Run {
   reason?: string
   /** Decorated by the gateway from the scheduler; absent on legacy servers. */
   paused?: boolean
+  /** When idleness stopped the live session's container or saved its VM; absent while it is awake. */
+  asleep_since?: string
+  /** The sleeping session's VM was saved with every process, which a wake restores. */
+  asleep_saved?: boolean
+  /** A wake is starting the sleeping container. */
+  waking?: boolean
+  /** The last wake's failure while the session stays asleep. */
+  wake_error?: string
+  /** When the wakes that failed without a break began. */
+  wake_error_since?: string
   /** Exact runtime grace deadline; files and results have separate lifetimes. */
   container_retained_until?: string
   cleanup_pending?: boolean
@@ -223,6 +337,18 @@ export interface Run {
   repos?: RunRepo[]
 }
 
+/** A run's pull request as the server last recorded it; `run.get` lists them newest first. */
+export interface RecordedPullRequest {
+  /** The `repos[].workspace_id` that owns it; absent for the run's own repository. */
+  repo?: string
+  repository: string
+  number: number
+  url: string
+  state: string
+  merged_at?: string
+  checked_at: string
+}
+
 export interface RunRepo {
   workspace_id: string
   name: string
@@ -240,6 +366,23 @@ export interface Workspace {
   /** The upstream git URL a run checkout's `origin` remote points at;
    * absent until a clone with an origin is linked. */
   origin?: string
+  /** The admin who owns the workspace; absent from a server older than workspace access. */
+  owner_member_id?: string
+  /** The caller's role in this workspace; absent from a server older than workspace access. */
+  role?: Member['role']
+}
+
+/** workspace.access.list: the owner and every member granted the workspace. */
+export interface WorkspaceAccess {
+  workspace_id: string
+  owner_member_id: string
+  grants: WorkspaceGrant[]
+}
+
+export interface WorkspaceGrant {
+  member_id: string
+  granted_by?: string
+  created_at: string
 }
 
 /** `value` is absent for a secret: the server never returns one. */
@@ -264,7 +407,7 @@ export interface Member {
   id: string
   display_name: string
   color: string
-  role: 'viewer' | 'collaborator' | 'admin'
+  role: 'viewer' | 'collaborator' | 'admin' | 'super_admin'
   pending?: boolean
   /** The name commits made in this member's runs are authored as; absent
    * until the member sets one, when the server falls back. */
@@ -278,6 +421,25 @@ export interface AccountAccess {
   accounts: Member[]
   /** Members the caller has allowed to use their account. */
   shared_with: Member[]
+}
+
+/** One of the member's own logins of an agent, from agent.login.list. Only Claude Code has added logins. */
+export interface AgentLogin {
+  /** `default`, the login in the member's home, or an added login's `lgn-…` id. */
+  id: string
+  name: string
+  /** `api_key` is the default login's only; absent when no login is found. */
+  kind?: 'subscription' | 'console' | 'api_key'
+  plan?: string
+  email?: string
+  organization_id?: string
+  organization_name?: string
+  /** Billed per use: a Console login, or a default login kept as an API key. */
+  per_use?: boolean
+  automatic: boolean
+  /** Whether the owner's account shares reach this login. */
+  shared: boolean
+  position: number
 }
 export type UsageProviderName = 'claude' | 'codex'
 
@@ -310,6 +472,7 @@ export interface UsageProvider {
 /** account.usage: read-only subscription quota measurements. */
 export interface UsageResult {
   account_member_id: string
+  login?: string
   providers: UsageProvider[]
 }
 
@@ -369,7 +532,7 @@ export interface InsightsRun {
   pr_state: string
 }
 
-export interface InsightsCostAgent {
+interface InsightsCostAgent {
   harness: string
   metered_runs: number
   unmetered_runs: number
@@ -384,7 +547,7 @@ export interface InsightsCost extends Omit<InsightsCostAgent, 'harness'> {
   by_agent: InsightsCostAgent[]
 }
 
-/** Finished work with a merged pull request, out of all that finished. */
+/** Finished work with a merged pull request or marked complete, out of all that finished. */
 export interface InsightsSuccessCount {
   succeeded: number
   finished: number
@@ -396,13 +559,13 @@ export interface InsightsOutcome {
   abandoned: number
 }
 
-export interface InsightsOutcomeBucket {
+interface InsightsOutcomeBucket {
   /** A local date, YYYY-MM-DD, as in the series. */
   start: string
   runs: InsightsOutcome
 }
 
-export interface InsightsMemberOutcome {
+interface InsightsMemberOutcome {
   member_id: string
   display_name: string
   /** The member's profile color. */
@@ -543,6 +706,9 @@ export interface ServerInfo {
   time: string
   member: Member
   tailnet_hostname?: string
+  /** The server release's signed build and hotfix; absent for a release from before channels. */
+  build?: number
+  hotfix?: number
   /** Absent on servers that predate feature advertising. */
   features?: string[]
   tailnet_identity_auth?: boolean
@@ -570,6 +736,10 @@ export interface DiskUsage {
   other_bytes?: number
   /** Included in worktree_bytes, not an additional category. */
   snapshot_bytes?: number
+  /** Session VM disks and saved states; absent on a server that runs no VMs. */
+  vm_bytes?: number
+  /** Saved memory of sleeping session VMs, included in vm_bytes. */
+  vm_state_bytes?: number
   warnings?: string[]
   docker?: DockerDiskUsage
   entries?: DiskEntry[]
@@ -610,7 +780,6 @@ export interface DiskEntry {
   owner_id?: string
   pool?: string
   bytes: number
-  reclaimable_bytes?: number
   retained_until?: string
   reason: string
   error?: string
@@ -699,13 +868,15 @@ export interface RoomMessageFailure {
   retryable?: boolean
 }
 
+export type RoomResolution = 'done' | 'deleted'
+
 export interface RoomMessage {
   id: string
   workspace_id: string
   run_id: string
   actor_id: string
   actor_display_name?: string
-  /** The connector client, such as ChatGPT, the actor posted through. */
+  /** The connector client, such as ChatGPT, the actor posted through, or `agent mail` on the server's notice of a held mail wake. */
   via?: string
   kind: RoomMessageKind
   body: string
@@ -720,6 +891,10 @@ export interface RoomMessage {
   delivered_at?: string
   agent_delivery?: 'queued' | 'delivered'
   failure?: RoomMessageFailure
+  /** Set only on a comment: who completed or deleted it, and when. */
+  resolved_at?: string
+  resolved_by?: string
+  resolution?: RoomResolution
   created_at: string
   updated_at: string
 }
@@ -757,6 +932,10 @@ export interface RoomPostResult {
 export interface RoomDecideResult {
   message: RoomMessage
   receipt?: RoomDeliveryReceipt
+}
+
+export interface RoomResolveResult {
+  message: RoomMessage
 }
 
 export type RoomDeliveryReceipt = 'sent' | 'not_sent' | 'uncertain'
@@ -837,6 +1016,7 @@ export interface RunStatusPayload {
   reason?: string
   state?: RunActivity | ''
   cause?: RunStatusCause
+  stalled?: string
   /** Only a newer read of the wait's sources; history leaves it out. */
   reread?: boolean
   wait?: RunWait
@@ -889,6 +1069,13 @@ export interface RunModelPayload {
 export interface RunEffortPayload {
   effort: string
 }
+export interface RunSleepPayload {
+  asleep_since?: string
+  asleep_saved?: boolean
+  waking?: boolean
+  wake_error?: string
+  wake_error_since?: string
+}
 export interface RunProtectedPayload {
   protected: boolean
 }
@@ -902,6 +1089,14 @@ export interface RunAccountPayload {
   account_member_id: string
   previous_account_member_id: string
   requested_account_member_id?: string
+  /** Login ids; empty or `default` is the default login. */
+  login?: string
+  previous_login?: string
+  /** Login names; empty for the default login. */
+  login_name?: string
+  previous_login_name?: string
+  /** The login that now pays is billed per use. */
+  per_use?: boolean
 }
 /** Null means the run was restored. */
 export interface RunArchivedPayload {
@@ -924,6 +1119,10 @@ export interface RunMessage {
   outcome?: string
   summary?: string
   next_action?: string
+  /** Size of the body a report carries beside its summary; unset for none. */
+  report_body_bytes?: number
+  /** That body, when the list was asked for report bodies. */
+  report_body?: string
 }
 
 export interface CoordMessagesListResult {
@@ -989,6 +1188,8 @@ export interface TimelinePage {
   next_seq: number
   more: boolean
   older_seq?: number
+  /** When the event at `older_seq` happened: the page covers everything after it, shown or filtered out. */
+  older_time?: string
 }
 
 export interface TimelineQuery {
@@ -1000,6 +1201,8 @@ export interface TimelineQuery {
   newest?: boolean
   before_seq?: number
   limit?: number
+  /** Leaves out `run.status` rereads. A server that predates the field returns them. */
+  no_rereads?: boolean
 }
 
 /** One file in a `run.diff` snapshot. */
@@ -1033,23 +1236,86 @@ export interface RunDiffPayload {
   snapshot_error?: string
 }
 
-/** One other active run touching files a run also touches. */
+/**
+ * One other active run touching files a run also touches. `files` are the
+ * first shared paths and `file_count` counts them all; a server from before
+ * the count sends every path and no count.
+ */
 export interface OverlapPeer {
   run_id: string
   member_id: string
   files: string[]
+  file_count?: number
 }
 
-/** One run's whole overlap set, as `run.overlaps` reports it. */
+/** One run's whole overlap set, as `run.overlaps` reports it; `file_count` is the distinct files it shares. */
 export interface Overlap {
   run_id: string
+  file_count?: number
   with: OverlapPeer[]
 }
 
 /** The `run.overlap` event: the envelope run's overlaps at the moment they
  * changed, without the member ids the RPC result carries. */
 export interface OverlapPayload {
-  with?: { run_id: string; files: string[] }[]
+  with?: { run_id: string; files: string[]; file_count?: number }[]
+  file_count?: number
+}
+
+/** The files two runs share: the count when the server sends one, else the paths it sent. */
+export function overlapFileCount(peer: Pick<OverlapPeer, 'files' | 'file_count'>): number {
+  return peer.file_count ?? peer.files.length
+}
+
+/**
+ * The finished subsessions a list shows under a session, at any depth, as
+ * the server counts them; `failed` are those that ended failed or
+ * interrupted. `next_before` continues them past the page a `parents` read
+ * answered.
+ */
+export interface RunSubsessions {
+  finished: number
+  failed: number
+  next_before?: string
+}
+
+/** The params of `run.list`; see `RunListParams` in internal/protocol/wire.go. */
+export interface RunListParams {
+  workspace_id?: string
+  active_only?: boolean
+  archived?: boolean
+  query?: string
+  before?: string
+  ids?: string[]
+  top_level?: boolean
+  parents?: string[]
+  ancestors?: boolean
+}
+
+/**
+ * One workspace's finished sessions as a `run.list` answer left them:
+ * `finished` and `archived` count the rows of each list, and `failed` and
+ * `archived_failed` the sessions of each that ended failed or interrupted,
+ * subsessions included even when `top_level` leaves them out of the rows.
+ */
+export interface RunHistory {
+  workspace_id: string
+  /** Continues past the page answered; absent when nothing older is left. */
+  next_before?: string
+  finished: number
+  finished_mine: number
+  archived: number
+  archived_mine: number
+  failed: number
+  failed_mine: number
+  archived_failed: number
+  archived_failed_mine: number
+}
+
+/** `history` is absent from a server that answers every session. */
+export interface RunListResult {
+  runs: Run[]
+  history?: RunHistory[]
 }
 
 /** GET /api/v1/run/<id>/patch - the run's diff against its fork point. */
@@ -1136,12 +1402,6 @@ export interface Schedule {
   next_fire_at?: string | null
 }
 
-/** Addresses a workspace by exactly one of id or name. */
-export interface WorkspaceSelector {
-  id?: string
-  name?: string
-}
-
 /** The wire names of Standard, Enhanced and Background. */
 export type LaunchMode = 'tui' | 'acp' | 'headless'
 
@@ -1164,8 +1424,12 @@ export interface AgentInfo {
   enhanced_installed?: boolean
   /** The command the agent runs; a member's agent may name it differently from the agent. */
   executable?: string
-  /** Whether a login file exists in the home the launch signs in with. Absent when the agent declares none. */
+  /** Whether a login exists in the home the launch signs in with: a login file, or on the member's own account a login the agent keeps elsewhere. Absent when the agent declares none. */
   login_found?: boolean
+  /** Why the account's login cannot sign the agent in: its login file, or the agent's refusal of a turn. Shown verbatim. */
+  login_problem?: string
+  /** Whether the server refuses a launch over login_problem, unless a workspace variable signs the agent in. */
+  login_blocks_launch?: boolean
   /** The launch mode the agent starts in unless asked otherwise. */
   default_mode?: 'tui' | 'acp'
   /** Whether the agent prefers Enhanced, installed yet or not. */
@@ -1194,11 +1458,11 @@ export interface AgentModel {
   description?: string
 }
 
-/** agent.models: `error` is the last failed discovery, even when `models` holds an older or fallback list. */
+/** agent.models: `error` is the last failed discovery, even when `models` holds an older list. */
 export interface AgentModelsResult {
   models: AgentModel[]
   default_label?: string
-  source: 'agent' | 'cache' | 'fallback' | 'none'
+  source: 'agent' | 'cache' | 'none'
   fetched_at?: string
   error?: string
 }
@@ -1279,9 +1543,18 @@ export interface EdgeLogin {
   error?: string
 }
 
+/** edge.status's `retiring`: what an edge address says of itself, that it
+ * is retiring or, as a refusal, retired, and the address to use instead.
+ * Nothing authenticates it. */
+export interface EdgeStatusNotice {
+  state: 'retiring' | 'retired'
+  replacement: string
+  date?: string
+}
+
 /** edge.status: every edge this machine is signed in to. */
 export interface EdgeStatus {
-  edges: { edge: string; signin_origin?: string; account?: EdgeAccount; error?: string }[]
+  edges: { edge: string; signin_origin?: string; account?: EdgeAccount; error?: string; retiring?: EdgeStatusNotice }[]
   login?: EdgeLogin
 }
 
@@ -1381,6 +1654,35 @@ export interface ServerEdge {
   owner: { provider: string; login: string } | null
   connected: boolean
   claimed: boolean
+  /** What the pinned edge key signed about edge_url; absent when it said nothing. */
+  notice?: EdgeNotice
+  /** What it signed about the edge-url a restart applies, when that address is leaving too. */
+  pending?: EdgePending
+}
+
+/** The edge-url the server's options file names for the next restart is itself retiring or retired. */
+export interface EdgePending {
+  state: 'retiring' | 'retired'
+  /** YYYY-MM-DD, text for people. */
+  date?: string
+  /** Super admins only: that edge-url, the address the edge names for it, and whether the notice came on first use. */
+  edge_url?: string
+  replacement?: string
+  first_use?: boolean
+}
+
+/** The server's edge address is retiring or retired; `replacement` is the address of the same edge to move to. */
+export interface EdgeNotice {
+  state: 'retiring' | 'retired'
+  replacement: string
+  /** YYYY-MM-DD, text for people. */
+  date?: string
+  /** Came with the connection that pinned the edge key: trusted on first use only. */
+  first_use?: boolean
+  /** The server's options file names another edge-url than edge_url: moved, not yet restarted. */
+  restart_pending?: boolean
+  /** Super admins only: that edge-url, canonical. */
+  moved_to?: string
 }
 
 /** server.edge.claimcode: a claim code bound to the calling admin. */
@@ -1443,6 +1745,8 @@ export interface Invitation {
   login?: string
   email?: string
   role?: Member['role']
+  /** Workspaces the invitation grants on joining. */
+  workspace_ids?: string[]
   member_id?: string
   created_by: string
   created_at: string
@@ -1513,6 +1817,15 @@ export interface MergeMember {
   runs: number
   schedules: number
   settings: MergeSettings
+  /** The member's added logins; absent from a server without them. */
+  logins?: MergeLogin[]
+}
+
+/** An added login a merge moves: the absorbed member's go to the survivor. */
+export interface MergeLogin {
+  agent: string
+  id: string
+  name: string
 }
 
 /** Keeping `keep_settings_of`'s settings absorbs `absorbed_id` and
@@ -1790,6 +2103,11 @@ export interface UpdateStatus {
   cli: UpdateCheck
   /** Empty when the server did not answer; server_error then says why. */
   server_version: string
+  /** The signed builds of this CLI and of the server; absent for a release from before channels. */
+  cli_build?: number
+  cli_hotfix?: number
+  server_build?: number
+  server_hotfix?: number
   server_behind: boolean
   /** The CLI half is still answered in full when the SSH hop is down. */
   server_error?: string
@@ -1863,6 +2181,8 @@ export interface PendingServerUpdate {
   version: string
   requested_by: string
   requested_at: string
+  /** The server scheduled it itself, when its release check found a newer build on its channel. */
+  by_server?: boolean
 }
 
 /** What a pending update is still waiting for. Paused runs are reported
@@ -1886,6 +2206,25 @@ export interface ServerUpdateAttempt {
  * `manual_commands` says what to run on the server host. */
 export interface ServerUpdateStatus {
   server_version: string
+  /** Builds are the signed (build, hotfix) of a release, absent for one from before channels. */
+  server_build?: number
+  server_hotfix?: number
+  /** The release channel the server follows; absent on servers from before channels. */
+  channel?: ReleaseChannel
+  /** The server has not chosen a channel yet and follows beta. */
+  channel_pending?: boolean
+  /** The running build is above the channel's: the server stays on it until the channel reaches it. */
+  channel_wait?: boolean
+  /** Why the server last failed to schedule the newest release itself, such as its preflight. */
+  schedule_error?: string
+  /** The last cancel's `not_declined`: the build could not be recorded as declined. */
+  decline_note?: string
+  /** The newest release of each channel whose signed pointer the last check verified. Absent from an older server, and after a restart until the first check. */
+  channel_pointers?: Partial<Record<ReleaseChannel, ChannelPointer>>
+  /** The newest release on `channel`; empty until a check on it has run. */
+  latest_channel?: string
+  latest_build?: number
+  latest_hotfix?: number
   latest?: string
   update_available: boolean
   capable: boolean
@@ -1908,6 +2247,43 @@ export interface ServerUpdateStatus {
   error?: string
   from_version?: string
   to_version?: string
+}
+
+/** A verified channel pointer: the release it names and when it was signed. */
+export interface ChannelPointer {
+  version: string
+  build?: number
+  hotfix?: number
+  /** RFC3339 UTC. */
+  published_at: string
+}
+
+export type ReleaseChannel = 'stable' | 'beta' | 'nightly'
+
+/** A release and its place in the release order; build 0 is a release from before channels. */
+export interface ReleaseBuild {
+  version: string
+  channel?: string
+  build: number
+  hotfix?: number
+}
+
+/** server.release_channel_set. With `dry_run` it saves nothing and says what saving would do. */
+export interface ServerReleaseChannelSet {
+  channel: ReleaseChannel
+  previous: ReleaseChannel
+  saved: boolean
+  running: ReleaseBuild
+  /** The newest release on `channel`; absent when it could not be read, and `target_error` says why. */
+  target?: ReleaseBuild
+  target_error?: string
+  /** `running` is above `target`: the server stays on its build until the channel reaches it. */
+  wait: boolean
+  /** The pending update the change retires because the new channel does not take its release. */
+  retired?: string
+  /** A pending update left in place because its manifest could not be fetched to check it; `kept_error` is that error. */
+  kept?: string
+  kept_error?: string
 }
 
 /** server.sysbox.status and server.sysbox.install: whether runs can use
@@ -1936,6 +2312,69 @@ export interface ServerRunLimits {
   effective: RunLimits
 }
 
+/** server.capacity, from internal/protocol/capacity.go: the one machine the
+ * server runs on. A failed measurement leaves its figures zero and sets its
+ * error. */
+export interface ServerCapacity {
+  memory_total_bytes: number
+  memory_available_bytes: number
+  /** Under it a launch is refused and session VMs are frozen and saved; a
+   * launch needs at least `start_memory_bytes` above it. */
+  memory_floor_bytes: number
+  start_memory_bytes: number
+  memory_error?: string
+  /** Percent of the last 60 s the server's cgroup stalled on memory. */
+  server_stall?: number
+  server_stall_limit: number
+  /** Percent of the last 10 s every task on the host stalled on memory. */
+  host_stall?: number
+  host_stall_limit: number
+  stall_error?: string
+  disks: ServerCapacityDisk[]
+  start_disk_bytes: number
+  disk_error?: string
+  /** The disk check is off: `disks` is empty and no launch is refused for disk. `disk_error` can still say the runtime could not be asked. */
+  disk_unchecked?: boolean
+  /** Of open sessions: `awake` includes one a member paused; `stopped` is asleep with nothing kept: stopped, or still being saved. `closed` are VMs of closed sessions that can still hold memory. */
+  vms: { awake: number; frozen: number; paused: number; saved: number; stopped: number; closed: number }
+  last_launch_refusal?: ServerCapacityRefusal
+  last_wake_refusal?: ServerCapacityRefusal
+  day: ServerCapacityCount[]
+  fortnight: ServerCapacityCount[]
+}
+
+export interface ServerCapacityDisk {
+  name: string
+  total_bytes: number
+  free_bytes: number
+  reserve_bytes: number
+}
+
+export interface ServerCapacityRefusal {
+  at: string
+  op: string
+  cause: string
+  text: string
+  /** Present for a super admin only. */
+  run_id?: string
+}
+
+/** One counter, summed over whole UTC hours; the byte and second fields are sums over its `count` events. */
+export interface ServerCapacityCount {
+  kind: 'refusal' | 'wait' | 'wait-end' | 'freeze' | 'save'
+  op?: string
+  cause?: string
+  count: number
+  available_bytes?: number
+  floor_bytes?: number
+  used_bytes?: number
+  idle_hour_bytes?: number
+  vm_bytes?: number
+  waited_seconds?: number
+  max_waited_seconds?: number
+  last_at: string
+}
+
 /** When an update applies: immediately, at the next idle moment, or never
  * (which clears the pending one). */
 export type ServerUpdateWhen = 'now' | 'idle' | 'cancel'
@@ -1947,6 +2386,8 @@ export interface ServerUpdateResult {
   version?: string
   requested_by?: string
   requested_at?: string
+  /** On a cancel: the release's build could not be recorded as declined, so the server may schedule it again by itself. */
+  not_declined?: string
 }
 
 /** How far one update has got. `restarting` is the last frame the socket
@@ -1972,23 +2413,6 @@ export interface ServerUpdatePayload {
   from_version?: string
 }
 
-
-/** env.agents: one setup-capable agent's local availability. */
-export interface LocalAgentStatus {
-  name: string
-  installed: boolean
-}
-
-/** env.agents. `repo_path` is set when the link config knows exactly one repository folder. */
-export interface EnvAgentsResult {
-  agents: LocalAgentStatus[]
-  /** The folders the gateway looked in, so an empty result can say where. */
-  searched: string[]
-  /** Why the login shell could not be asked for its PATH; set only when
-   * the probe failed and just the standard folders were checked. */
-  warning?: string
-  repo_path?: string
-}
 
 export interface AssistantNoticePayload {
   member_id: string
@@ -2047,7 +2471,10 @@ export interface SystemContainer {
   /** Absent or 0 is unlimited. */
   cpu_limit_cores?: number
   cpu_throttled_percent?: number
+  /** What runs inside the sandbox uses; `memory_limit_bytes` caps this. */
   memory_bytes: number
+  /** What a sandbox's VM holds of the host's memory, its kernel and file cache included. Absent for a Docker container, whose `memory_bytes` is already that, or when the VM's cgroup could not be read. */
+  host_memory_bytes?: number
   memory_limit_bytes: number
   pids: number
   pids_limit: number
@@ -2112,18 +2539,37 @@ export interface Connector {
   scopes: string[]
   created_at: string
   last_used_at?: string
+  /** Set when the server's edge says the address of `resource` is retiring or retired. */
+  notice?: ConnectorNotice
+}
+
+/**
+ * What the server's edge says about the address a connector was added at:
+ * `retiring` still works, `retired` no longer does. `url` is the
+ * connector's path at the address the edge names instead, absent while
+ * the server does not take connectors there or the notice came with the
+ * edge's pin; `date`, YYYY-MM-DD, is text for people.
+ */
+export interface ConnectorNotice {
+  state: 'retiring' | 'retired'
+  url?: string
+  date?: string
 }
 
 /**
  * connector.list: the member's connectors and how they add one. `url` is
  * the URL to add; `universal_url` the edge's one URL for every server,
  * which differs from `url` until the member links a GitHub account;
- * `sign_in` means the consent page takes the edge sign-in, no code.
+ * `universal_urls` that URL at every address of the edge, `universal_url`
+ * among them; `sign_in` means the consent page takes the edge sign-in,
+ * no code. `url` and `universal_url` avoid an address the edge names as
+ * retiring or retired when it takes connectors at the replacement.
  */
 export interface ConnectorList {
   connectors: Connector[]
   url?: string
   universal_url?: string
+  universal_urls?: string[]
   sign_in?: boolean
 }
 
@@ -2165,16 +2611,18 @@ export interface WatchObserved {
   review_state?: string
 }
 
-export type WatchDeliveryChannel = 'push' | 'in_app' | 'assistant'
+export type WatchDeliveryChannel = 'push' | 'in_app' | 'assistant' | 'relay'
 
 /** pending: not sent yet, with why in detail. cleared: dropped unsent because its need was resolved first or its watch stayed paused. withdrawn: delivered, then replaced on the devices because its need ended. */
-export type WatchDeliveryStatus = 'pending' | 'delivered' | 'no_destination' | 'disabled' | 'held_quiet_hours' | 'failed' | 'cleared' | 'withdrawn' | 'skipped'
+export type WatchDeliveryStatus = 'pending' | 'delivered' | 'no_destination' | 'disabled' | 'held_quiet_hours' | 'batched' | 'failed' | 'cleared' | 'withdrawn' | 'skipped'
 
 export interface WatchDelivery {
   channel: WatchDeliveryChannel
   status: WatchDeliveryStatus
   detail?: string
   at: string
+  /** The session a relay row writes to. */
+  run_id?: string
 }
 
 export interface WatchNotification {
@@ -2207,6 +2655,8 @@ export interface Watch {
   observed: WatchObserved
   last_notification?: WatchNotification
   link: string
+  /** Sessions each notice is written into. */
+  relay_to?: string[]
 }
 
 export interface WatchCreateParams {
@@ -2245,17 +2695,30 @@ export interface WatchGetResult {
 
 export type QuietHours = { start: string; end: string; tz: string }
 
+/** blockers: only what needs you at once, the rest in a daily digest; batched: the rest every 30 minutes; all: everything at once. */
+export type NotifyLevel = 'blockers' | 'batched' | 'all'
+
+/** When the blockers level sends its daily digest: HH:MM in an IANA zone, UTC when empty. */
+export interface NotifyDigest {
+  at: string
+  tz: string
+}
+
 export interface NotifyPrefs {
   /** Watch notices to Web Push devices. */
   push: boolean
+  level: NotifyLevel
+  digest: NotifyDigest
   quiet_hours?: QuietHours
   /** Read-only: where notices go now. */
   destinations: { push_devices: number }
 }
 
-/** notify.prefs.set replaces quiet_hours and keeps push as it is when push is left out. */
+/** notify.prefs.set replaces quiet_hours and keeps push, level and digest as they are when left out. */
 export interface NotifyPrefsSetParams {
   push?: boolean
+  level?: NotifyLevel
+  digest?: NotifyDigest
   quiet_hours?: QuietHours
 }
 
@@ -2325,3 +2788,64 @@ export interface PreferenceResult {
 export interface PreferenceDeleteResult {
   deleted: Preference
 }
+
+/** The Linear issue a launch links its session to. */
+export interface LinearLink {
+  identifier: string
+  url: string
+}
+
+export interface LinearStatus {
+  connected: boolean
+  name?: string
+  organization?: string
+  url_key?: string
+  /** Set by the dashboard, never the server: linear.status failed. With connected true a key is saved and the read failed; without, nothing says a key exists. */
+  error?: string
+  /** Set by the dashboard with a saved key: Linear refused it, as opposed to Linear being unreachable. */
+  refused?: boolean
+}
+
+export interface LinearTeam {
+  key: string
+  name: string
+}
+
+export interface LinearState {
+  name: string
+  type?: 'backlog' | 'unstarted' | 'started' | 'completed' | 'canceled' | string
+  color?: string
+}
+
+/** `team`, `assignee` and `updated_at` are absent from a `linear.issue` read. */
+export interface LinearIssue {
+  identifier: string
+  title: string
+  url: string
+  state: LinearState
+  team?: LinearTeam
+  assignee?: { name: string }
+  updated_at?: string
+}
+
+/** A launch the server keeps because it has no memory or disk for it. It is
+ * not a session until `state` is `started`, when `id` is its session's. */
+export interface LaunchWaiting {
+  id: string
+  workspace_id: string
+  harness: string
+  task?: string
+  state: 'waiting' | 'starting' | 'started' | 'cancelled' | 'expired' | 'refused'
+  /** The server's last refusal, or why a launch that did not start ended. */
+  refusal: string
+  attempts: number
+  /** Launches the server admitted while this one waited. */
+  passed: number
+  idempotency_key?: string
+  created_at: string
+  expires_at: string
+  ended_at?: string
+}
+
+/** The `server.info` feature of a server that keeps launches with `wait`. */
+export const launchWaitFeature = 'launch-wait'

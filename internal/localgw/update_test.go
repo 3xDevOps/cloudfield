@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/cli"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/selfupdate/releasetest"
-	"github.com/3xDevOps/Aether/internal/version"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
+	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
 // The update verbs run against a build one release behind the stub
@@ -45,9 +45,11 @@ func pinVersion(t *testing.T) {
 // stubApply replaces the binary-swapping call for one test.
 func stubApply(t *testing.T, fn func(context.Context, string, string) ([]string, error)) {
 	t.Helper()
-	old := applyUpdate
-	t.Cleanup(func() { applyUpdate = old })
+	old, oldLink, oldUnit := applyUpdate, linkBinaries, restartUnit
+	t.Cleanup(func() { applyUpdate, linkBinaries, restartUnit = old, oldLink, oldUnit })
 	applyUpdate = fn
+	linkBinaries = func([]string) error { return nil }
+	restartUnit = func() string { return "aether-server" }
 }
 
 // updateGateway builds a gateway whose release check is stubbed.

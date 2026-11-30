@@ -8,12 +8,12 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/evidence"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/evidence"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func (s *Scheduler) retainDevelopmentArtifacts(ctx context.Context, id domain.RunID, principal control.Principal, raw json.RawMessage, authorize func() error) (any, error) {
@@ -45,8 +45,8 @@ func (s *Scheduler) retainDevelopmentArtifacts(ctx context.Context, id domain.Ru
 			return err
 		}
 		return permissions.Check(permissions.Steer,
-			permissions.Actor{ID: member.ID, Role: member.Role},
-			permissions.Target{Workspace: run.WorkspaceID, Owner: run.MemberID, Protected: run.Protected, SteerOthers: workspace.SteerOthers})
+			permissions.ActorOf(member),
+			permissions.Target{Workspace: run.WorkspaceID, Extra: run.ExtraWorkspaces(), Owner: run.MemberID, Protected: run.Protected, SteerOthers: workspace.SteerOthers})
 	}
 	if err := currentAuthority(); err != nil {
 		return nil, err

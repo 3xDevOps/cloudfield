@@ -6,16 +6,16 @@ import (
 	"errors"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/gitengine"
-	mirrorservice "github.com/3xDevOps/Aether/internal/mirror"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	mirrorservice "github.com/3xDevOps/cloudfield/internal/mirror"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func init() {
-	registerGuarded(protocol.MethodWorkspaceImport, permissions.WorkspaceAdmin, nil, (*Server).workspaceImport)
+	registerGuarded(protocol.MethodWorkspaceImport, permissions.CreateWorkspace, nil, (*Server).workspaceImport)
 }
 
 // workspaceImport creates exactly one workspace per request. Once creation has
@@ -47,8 +47,13 @@ func (s *Server) workspaceImport(ctx context.Context, member domain.MemberID, pa
 	}
 	s.authorizationMu.Lock()
 	defer s.authorizationMu.Unlock()
-	if adminErr := s.requireAdmin(ctx, member, protocol.MethodWorkspaceImport); adminErr != nil {
+	if adminErr := s.requireIn(ctx, member, permissions.CreateWorkspace, "", protocol.MethodWorkspaceImport); adminErr != nil {
 		return nil, adminErr
+	}
+	if auth == domain.MirrorAuthDeployKey {
+		if adminErr := s.requireSuperAdmin(ctx, member, protocol.MethodWorkspaceImport+" with a deploy key"); adminErr != nil {
+			return nil, adminErr
+		}
 	}
 	request := mirrorservice.ConfigureRequest{
 		SourceURL: p.SourceURL, Branch: p.BaseBranch, Auth: auth, KnownHosts: p.KnownHosts,
@@ -68,7 +73,7 @@ func (s *Server) workspaceImport(ctx context.Context, member domain.MemberID, pa
 	}
 	workspace, perr := s.createWorkspace(ctx, protocol.WorkspaceAddParams{
 		Name: p.Name, Environment: p.Environment, BaseBranch: p.BaseBranch,
-	}, domain.NormalizeOrigin(p.Origin))
+	}, domain.NormalizeOrigin(p.Origin), member)
 	if perr != nil {
 		return nil, perr
 	}

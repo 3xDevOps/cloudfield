@@ -28,9 +28,13 @@ func TestHotReadsUseTheirIndexes(t *testing.T) {
 		return strings.Join(steps, "; ")
 	}
 	for query, want := range map[string][]string{
-		runSnapshotQuery(`runs.id = ?`): {
+		runSnapshotQuery("visible_runs", `runs.id = ?`): {
+			"SEARCH runs USING INDEX sqlite_autoindex_runs_1 (id=?)",
 			"SEARCH question USING INDEX idx_room_messages_run_kind (run_id=? AND kind=?)",
 			"SEARCH reply USING COVERING INDEX idx_room_messages_run_kind (run_id=? AND kind=? AND correlation_id=?)",
+		},
+		latestRunDiffQuery: {
+			"SEARCH events USING INDEX idx_events_run_type (run_id=? AND type=?)",
 		},
 		dueSteerRequestsQuery + ` AND (created_at, rowid) < (?, ?) ORDER BY created_at DESC, rowid DESC LIMIT ?`: {
 			"SEARCH room_messages USING INDEX idx_room_messages_queued_steer (workspace_id=? AND created_at<?)",

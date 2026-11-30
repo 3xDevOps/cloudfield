@@ -28,10 +28,10 @@ import (
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/overlay"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/overlay"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // hostileSync is a client that speaks the aether-sync wire protocol by
@@ -480,7 +480,7 @@ func TestSyncRevokesStreamWhenMemberIsRemoved(t *testing.T) {
 		t.Fatalf("scan while authorized: %v", serr)
 	}
 
-	if err := e.store.DeleteMember(context.Background(), cm.ID); err != nil {
+	if err := e.store.DeleteMember(context.Background(), cm.ID, ""); err != nil {
 		t.Fatalf("delete member: %v", err)
 	}
 

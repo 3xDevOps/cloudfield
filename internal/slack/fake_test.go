@@ -17,12 +17,12 @@ import (
 	"github.com/coder/websocket"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/push"
-	"github.com/3xDevOps/Aether/internal/sshd"
-	"github.com/3xDevOps/Aether/internal/store"
-	"github.com/3xDevOps/Aether/internal/store/storetest"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/push"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 func eventually(t *testing.T, what string, ok func() bool) {
@@ -221,10 +221,11 @@ type localCall struct {
 
 // fakeLocal is both Config.Local and the Caller it returns.
 type fakeLocal struct {
-	mu    sync.Mutex
-	err   error
-	items []protocol.AttentionItem
-	log   []localCall
+	mu     sync.Mutex
+	err    error
+	items  []protocol.AttentionItem
+	inject string
+	log    []localCall
 }
 
 func (l *fakeLocal) open(_ context.Context, _ sshd.ConnectorGrant, _ string) (Caller, error) {
@@ -259,6 +260,9 @@ func (l *fakeLocal) Call(_ context.Context, method string, params json.RawMessag
 		raw, _ := json.Marshal(protocol.AttentionListResult{Items: l.items})
 		return raw, nil
 	case protocol.MethodRunInject:
+		if l.inject != "" {
+			return json.RawMessage(l.inject), nil
+		}
 		return json.RawMessage(`{"message":{"id":"m1","state":"sent"}}`), nil
 	case protocol.MethodRunInputRespond:
 		return json.RawMessage(`{"status":"answered"}`), nil

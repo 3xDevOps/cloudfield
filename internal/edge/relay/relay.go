@@ -6,18 +6,21 @@
 package relay
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/coder/websocket"
 )
 
@@ -32,6 +35,9 @@ type Directory interface {
 	// serverID, edgeproto.RefusalUnknownServer when serverID is not
 	// claimed, and edgeproto.RefusalNotMember otherwise.
 	Admit(ctx context.Context, serverID string, account edgeproto.Account) error
+	// Admitted answers as Admit does and records nothing: the relay asks
+	// it about connections that are already open.
+	Admitted(ctx context.Context, serverID string, account edgeproto.Account) error
 	// Known returns nil when serverID is claimed at this edge, and
 	// edgeproto.RefusalUnknownServer otherwise.
 	Known(ctx context.Context, serverID string) error
@@ -40,11 +46,12 @@ type Directory interface {
 	// limit per account, per address or per server, and
 	// edgeproto.RefusalClaimed when serverID has an owner.
 	AdmitClaim(ctx context.Context, serverID string, account edgeproto.Account, addr netip.Addr) error
-	// Enroll reports whether serverID is claimed, and records name and
-	// policy, from its hello, for a server that is. It returns
+	// Enroll reports whether serverID is claimed, and records name,
+	// policy and agentVersion, from its hello, and origin, the relay
+	// origin it enrolled at, for a server that is. It returns
 	// edgeproto.RefusalServerBlocked for a server id the operator
 	// blocked.
-	Enroll(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy) (claimed bool, err error)
+	Enroll(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, origin, agentVersion string) (claimed bool, err error)
 	// ReplaceDirectory stores the directory a claimed server pushed.
 	ReplaceDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry) error
 	// Unenroll forgets serverID after its operator ran
@@ -52,9 +59,9 @@ type Directory interface {
 	Unenroll(ctx context.Context, serverID string) error
 	// RecordClaim records owner as the owner of serverID, which has none,
 	// after serverID reported that a claim connection the relay opened
-	// for owner presented its claim code. name and policy are from its
-	// hello.
-	RecordClaim(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, owner edgeproto.Account) error
+	// for owner presented its claim code. name, policy and agentVersion
+	// are from its hello, and origin the relay origin it enrolled at.
+	RecordClaim(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, owner edgeproto.Account, origin, agentVersion string) error
 	// TransferOwner records owner as the owner of the claimed server
 	// serverID, which reported the transfer.
 	TransferOwner(ctx context.Context, serverID string, owner edgeproto.Principal) error
@@ -67,6 +74,12 @@ type Directory interface {
 	DeletionApplied(ctx context.Context, serverID string, d edgeproto.AccountDeleted) error
 }
 
+// ConnectorRecorder records that the claimed server serverID got a
+// connector request through the relay origin origin.
+type ConnectorRecorder interface {
+	ConnectorUsed(ctx context.Context, serverID, origin string) error
+}
+
 // EgressStore persists the monthly egress counter so the budget survives
 // a restart. A month is "2006-01" in UTC.
 type EgressStore interface {
@@ -77,18 +90,30 @@ type EgressStore interface {
 // Config configures a Relay.
 type Config struct {
 	// Origin is the edge's relay origin. Servers sign it to enroll, and
-	// grants name it as their issuer.
-	Origin string
+	// grants name it as their issuer. MoreOrigins are further relay
+	// origins of the same edge, each on its own host name: a server
+	// enrolls at the origin whose host it dialed, and every grant for it
+	// names that origin, whichever origin the client came in on.
+	Origin      string
+	MoreOrigins []string
+	// Notices go into every Ready to a server that sent a notice nonce,
+	// signed for it. Each names two of the relay origins.
+	Notices []edgeproto.Notice
 	// EdgeKey signs grants. Servers pin its public half.
 	EdgeKey   ed25519.PrivateKey
 	Directory Directory
 	Egress    EgressStore
+	// Connectors, when set, records connector requests at most once a
+	// connectorUseInterval per server and relay origin.
+	Connectors ConnectorRecorder
 	// EgressBudget is how many bytes the relay sends in a calendar month
 	// (UTC) before it throttles every splice. Zero means no budget.
 	EgressBudget int64
 	// DirectoryInterval overrides the least time between two stores of
 	// one server's directory. Zero keeps the default.
 	DirectoryInterval time.Duration
+	// ReturnWait overrides edgeproto.HTTPReturnWait. Zero keeps it.
+	ReturnWait time.Duration
 }
 
 const (
@@ -131,18 +156,25 @@ const (
 // Relay is the edge relay. Register its HTTP endpoints on the edge's mux
 // and serve the edge's HTTPS on Listener.
 type Relay struct {
-	origin  string
-	key     ed25519.PrivateKey
-	pub     ed25519.PublicKey
-	dir     Directory
-	store   EgressStore
-	budget  int64
-	ctx     context.Context
-	stop    context.CancelCauseFunc
-	flushed chan struct{}
+	origin string
+	// origins holds each relay origin by host name. announced lists them
+	// for Ready, nil while the edge has one.
+	origins   map[string]string
+	announced []string
+	notices   []edgeproto.Notice
+	key       ed25519.PrivateKey
+	pub       ed25519.PublicKey
+	dir       Directory
+	store     EgressStore
+	budget    int64
+	ctx       context.Context
+	stop      context.CancelCauseFunc
+	flushed   chan struct{}
 
 	// Durations, rates and limits that tests shorten.
 	attachDeadline     time.Duration
+	httpConnWait       time.Duration
+	returnWait         time.Duration
 	unclaimedTTL       time.Duration
 	pingInterval       time.Duration
 	idleTimeout        time.Duration
@@ -155,12 +187,36 @@ type Relay struct {
 	closing bool
 	servers map[string]*registration
 	conns   map[string]*relayConn
+	// httpWaiting counts, per server id, the requests waiting for one of
+	// its http connections or for it to enroll again.
+	httpWaiting map[string]int
+	// httpLimited holds, per server id, when a request to it was last
+	// refused with errHTTPLimit, for httpLimitQuiet.
+	httpLimited map[string]time.Time
+	// away holds, per claimed server whose control channel ended within
+	// returnWait, when it ended and a channel closed when the server
+	// enrolls again.
+	away map[string]*absence
 	// claims holds, by connection id, the claim connections a server may
 	// still report as claimed.
 	claims map[string]claimGrant
 	// directories holds, per server id, the directory waiting to be
 	// stored.
 	directories map[string]*directoryWrite
+	// revoking holds the servers with a pass over their connections
+	// running; true when another was asked for meanwhile.
+	revoking map[string]bool
+	// connectors records connector requests, and connectorUsed holds,
+	// for each server and relay origin, when one was last recorded, is
+	// being recorded, or may next be tried after a failure, less
+	// connectorUseInterval. connectorPruneAt is the size at which expired
+	// entries are next dropped.
+	connectors       ConnectorRecorder
+	connectorUsed    map[connectorUse]time.Time
+	connectorPruneAt int
+	// recording holds the connector writes under way, which Shutdown
+	// waits for before the store behind connectors closes.
+	recording sync.WaitGroup
 
 	addrMu    sync.Mutex
 	addrConns map[netip.Prefix]int
@@ -174,19 +230,52 @@ type Relay struct {
 	flushMu sync.Mutex // serializes saves and month changes
 	// ended and endedBytes are the month that ended and what it is still
 	// owed, guarded by flushMu.
-	ended       string
-	endedBytes  int64
-	egress      egressMeter
-	bytes       atomic.Uint64
-	refusalsMu  sync.Mutex
-	refusalsMap map[string]uint64
+	ended      string
+	endedBytes int64
+	egress     egressMeter
+	bytes      atomic.Uint64
+	// refusalsMu guards refusalsMap and connectorMap.
+	refusalsMu   sync.Mutex
+	refusalsMap  map[string]uint64
+	connectorMap map[ConnectorKey]uint64
 }
 
 // New returns a relay and starts its egress accounting.
 func New(ctx context.Context, cfg Config) (*Relay, error) {
-	origin, err := edgeproto.Origin(cfg.Origin)
-	if err != nil {
-		return nil, fmt.Errorf("relay: %w", err)
+	origins := map[string]string{}
+	var announced []string
+	for _, o := range append([]string{cfg.Origin}, cfg.MoreOrigins...) {
+		c, err := edgeproto.Origin(o)
+		if err != nil {
+			return nil, fmt.Errorf("relay: %w", err)
+		}
+		host := edgeproto.OriginHost(c)
+		if origins[host] != "" {
+			return nil, fmt.Errorf("relay: relay origins %s and %s share the host name %s", origins[host], c, host)
+		}
+		origins[host] = c
+		announced = append(announced, c)
+	}
+	if len(announced) > edgeproto.MaxRelayOrigins {
+		return nil, fmt.Errorf("relay: %d relay origins, limit %d", len(announced), edgeproto.MaxRelayOrigins)
+	}
+	if len(cfg.Notices) > edgeproto.MaxRelayOrigins {
+		return nil, fmt.Errorf("relay: %d notices, limit %d", len(cfg.Notices), edgeproto.MaxRelayOrigins)
+	}
+	for _, n := range cfg.Notices {
+		if !edgeproto.NoticeOrigin(n.Origin) || !edgeproto.NoticeOrigin(n.Replacement) {
+			return nil, fmt.Errorf("relay: the notice for %s names %s; a notice names origins of at most 267 bytes without a leading zero in the port", n.Origin, n.Replacement)
+		}
+		if n.State == edgeproto.NoticeRetired && (slices.Contains(announced, n.Origin) || !slices.Contains(announced, n.Replacement)) {
+			return nil, fmt.Errorf("relay: the retired notice for %s names %s: %s must not be a relay origin of this edge, and %s must be one", n.Origin, n.Replacement, n.Origin, n.Replacement)
+		}
+		if n.State != edgeproto.NoticeRetired && (!slices.Contains(announced, n.Origin) || !slices.Contains(announced, n.Replacement)) {
+			return nil, fmt.Errorf("relay: the notice for %s names %s, and both must be relay origins of this edge", n.Origin, n.Replacement)
+		}
+	}
+	origin := announced[0]
+	if len(announced) == 1 {
+		announced = nil
 	}
 	switch {
 	case len(cfg.EdgeKey) != ed25519.PrivateKeySize:
@@ -203,6 +292,9 @@ func New(ctx context.Context, cfg Config) (*Relay, error) {
 	}
 	r := &Relay{
 		origin:             origin,
+		origins:            origins,
+		announced:          announced,
+		notices:            cfg.Notices,
 		key:                cfg.EdgeKey,
 		pub:                cfg.EdgeKey.Public().(ed25519.PublicKey),
 		dir:                cfg.Directory,
@@ -210,6 +302,8 @@ func New(ctx context.Context, cfg Config) (*Relay, error) {
 		budget:             cfg.EgressBudget,
 		flushed:            make(chan struct{}),
 		attachDeadline:     edgeproto.AttachDeadline,
+		httpConnWait:       edgeproto.HTTPConnWait,
+		returnWait:         cmp.Or(cfg.ReturnWait, edgeproto.HTTPReturnWait),
 		unclaimedTTL:       edgeproto.UnclaimedTTL,
 		pingInterval:       edgeproto.PingInterval,
 		idleTimeout:        edgeproto.ControlIdleTimeout,
@@ -219,16 +313,25 @@ func New(ctx context.Context, cfg Config) (*Relay, error) {
 		maxConnsPerAddress: maxConnsPerAddress,
 		servers:            map[string]*registration{},
 		conns:              map[string]*relayConn{},
+		httpWaiting:        map[string]int{},
+		httpLimited:        map[string]time.Time{},
+		away:               map[string]*absence{},
 		claims:             map[string]claimGrant{},
 		directories:        map[string]*directoryWrite{},
+		revoking:           map[string]bool{},
+		connectors:         cfg.Connectors,
+		connectorUsed:      map[connectorUse]time.Time{},
+		connectorPruneAt:   connectorPruneMin,
 		addrConns:          map[netip.Prefix]int{},
 		refusalsMap:        map[string]uint64{},
+		connectorMap:       map[ConnectorKey]uint64{},
 	}
 	if cfg.DirectoryInterval > 0 {
 		r.directoryInterval = cfg.DirectoryInterval
 	}
 	r.http = &http.Transport{
 		DialContext:         r.dialHTTP,
+		MaxConnsPerHost:     edgeproto.MaxHTTPConnsPerServer,
 		MaxIdleConnsPerHost: edgeproto.MaxHTTPConnsPerServer,
 		IdleConnTimeout:     edgeproto.HTTPIdleTimeout,
 		DisableCompression:  true,
@@ -237,6 +340,17 @@ func New(ctx context.Context, cfg Config) (*Relay, error) {
 	r.ctx, r.stop = context.WithCancelCause(context.Background())
 	go r.flushLoop()
 	return r, nil
+}
+
+// signNotices returns the relay's notices and their signature for the
+// server serverID, which dialed origin and sent nonce in its hello;
+// nothing when the nonce is not NonceSize bytes, as from a server that
+// does not know notices.
+func (r *Relay) signNotices(serverID, origin string, nonce []byte) (edgeproto.Notices, []byte) {
+	if len(nonce) != edgeproto.NonceSize {
+		return nil, nil
+	}
+	return r.notices, edgeproto.SignNotices(r.key, serverID, origin, nonce, r.notices)
 }
 
 // Register adds the control, data, connect, claim and MCP endpoints to
@@ -259,6 +373,29 @@ func (r *Relay) Register(mux *http.ServeMux) {
 // compressing attacker-influenced data beside secrets is how CRIME works.
 var acceptOptions = &websocket.AcceptOptions{CompressionMode: websocket.CompressionDisabled}
 
+// originOf is the relay origin req came in on. A host that names none of
+// them gets Origin: the edge's handler refuses such a host before it
+// reaches the relay.
+func (r *Relay) originOf(req *http.Request) string {
+	if o, ok := r.origins[edgeproto.RequestHost(req)]; ok {
+		return o
+	}
+	return r.origin
+}
+
+// Origin is the relay origin the claimed server serverID enrolled at,
+// which its grants and connector assertions must name, "" when it holds
+// no control channel.
+func (r *Relay) Origin(serverID string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	reg := r.servers[serverID]
+	if reg == nil || !reg.claimed || reg.ctx.Err() != nil {
+		return ""
+	}
+	return reg.origin
+}
+
 // Online reports whether serverID is claimed and holds a control channel.
 func (r *Relay) Online(serverID string) bool {
 	r.mu.Lock()
@@ -277,6 +414,9 @@ type Metrics struct {
 	ServersByProtocol map[int]int
 	// Draining is set once Shutdown started.
 	Draining bool
+	// MCPWaiting counts connector requests waiting for a connection of
+	// their server or for it to enroll again.
+	MCPWaiting int
 	// Splices counts attached connections.
 	Splices int
 	// BytesRelayed counts bytes sent to either side since the relay
@@ -286,15 +426,32 @@ type Metrics struct {
 	Throttled       bool
 	// Refusals counts refused connections and enrollments by reason.
 	Refusals map[string]uint64
+	// ServersByOrigin counts servers holding a control channel by the
+	// relay origin they enrolled at, every relay origin included.
+	// ConnectorRequests counts connector requests since the relay
+	// started by the relay origin they came in on and the protocol
+	// version of the server they were for, 0 when it was not connected.
+	ServersByOrigin   map[string]int
+	ConnectorRequests map[ConnectorKey]uint64
+}
+
+// ConnectorKey is a ConnectorRequests counter.
+type ConnectorKey struct {
+	Origin   string
+	Protocol int
 }
 
 // Metrics returns the relay's counters.
 func (r *Relay) Metrics() Metrics {
-	m := Metrics{ServersByProtocol: map[int]int{}}
+	m := Metrics{ServersByProtocol: map[int]int{}, ServersByOrigin: map[string]int{}}
+	for _, o := range r.origins {
+		m.ServersByOrigin[o] = 0
+	}
 	r.mu.Lock()
 	m.Draining = r.closing
 	for _, reg := range r.servers {
 		m.ServersByProtocol[reg.version]++
+		m.ServersByOrigin[reg.origin]++
 		if reg.claimed {
 			m.Servers++
 		} else {
@@ -306,15 +463,16 @@ func (r *Relay) Metrics() Metrics {
 			m.Splices++
 		}
 	}
+	for _, n := range r.httpWaiting {
+		m.MCPWaiting += n
+	}
 	r.mu.Unlock()
 	m.BytesRelayed = r.bytes.Load()
 	m.EgressThisMonth = r.egress.usage()
 	m.Throttled = r.throttled()
 	r.refusalsMu.Lock()
-	m.Refusals = make(map[string]uint64, len(r.refusalsMap))
-	for k, v := range r.refusalsMap {
-		m.Refusals[k] = v
-	}
+	m.Refusals = maps.Clone(r.refusalsMap)
+	m.ConnectorRequests = maps.Clone(r.connectorMap)
 	r.refusalsMu.Unlock()
 	return m
 }
@@ -367,6 +525,13 @@ func (r *Relay) CloseServer(serverID string) {
 func (r *Relay) Unenroll(serverID string) {
 	r.mu.Lock()
 	reg := r.servers[serverID]
+	if reg != nil {
+		reg.unenrolled = true
+	}
+	if a := r.away[serverID]; a != nil {
+		close(a.back)
+		delete(r.away, serverID)
+	}
 	r.mu.Unlock()
 	if reg != nil {
 		if err := reg.send(edgeproto.Unenroll{}); err != nil {
@@ -415,6 +580,7 @@ func (r *Relay) Shutdown(ctx context.Context) error {
 	drain := edgeproto.Drain{RetryAfterMS: drainRetryAfter.Milliseconds(), JitterMS: drainJitter.Milliseconds()}
 	var wg sync.WaitGroup
 	wg.Go(func() { r.closeSplices(ctx) })
+	wg.Go(r.recording.Wait)
 	for _, reg := range regs {
 		wg.Go(func() {
 			if err := reg.sendWithin(ctx, drain); err != nil {

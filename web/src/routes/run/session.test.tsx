@@ -167,6 +167,36 @@ describe('the Enhanced session view', () => {
     expect(within(log).getByText('Exit code 0')).toBeDefined()
   })
 
+  it('stands a skeleton in for the conversation until its replay lands', async () => {
+    open()
+    act(() => useStore.getState().upsertRoomMessage(roomMessage({ kind: 'steer_request', body: 'Round the totals' })))
+    expect(await screen.findByText('Loading the conversation…')).toBeDefined()
+    expect(screen.queryByRole('region', { name: 'Session overview' })).toBeNull()
+    expect(screen.queryByText('Round the totals')).toBeNull()
+
+    acpSocket().open({}, [item('turn_start', 1), say(1, 'user', 'Round the totals'), say(1, 'assistant', 'Rounded.')])
+    const log = await screen.findByRole('log', { name: 'Chat' })
+    expect(await within(log).findByText('Rounded.')).toBeDefined()
+    expect(screen.queryByText('Loading the conversation…')).toBeNull()
+  })
+
+  it('shows the overview, not a skeleton, while the session switches mode', async () => {
+    open({ switching: 'tui' })
+    expect(await screen.findByRole('region', { name: 'Session overview' })).toBeDefined()
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)))
+    expect(screen.queryByText('Loading the conversation…')).toBeNull()
+  })
+
+  it('keeps the overview while an empty session reconnects', async () => {
+    open()
+    acpSocket().open({ state: undefined })
+    expect(await screen.findByRole('region', { name: 'Session overview' })).toBeDefined()
+    act(() => useStore.getState().acpStream('run_1', 'connecting'))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)))
+    expect(screen.getByRole('region', { name: 'Session overview' })).toBeDefined()
+    expect(screen.queryByText('Loading the conversation…')).toBeNull()
+  })
+
   it('carries the live turn in its block header and shuts the block when the turn ends', async () => {
     open()
     const session = acpSocket().open({ has_control: true, control_generation: 4 }, [
@@ -184,6 +214,53 @@ describe('the Enhanced session view', () => {
     await waitFor(() => expect(within(log).getByRole('button', { name: /^Ran 1 command/ }).getAttribute('aria-expanded')).toBe('false'))
     expect(within(log).getByText('All green.')).toBeDefined()
     expect(within(log).queryByText('Check the module first.')).toBeNull()
+  })
+
+  describe('after input on an earlier block and a scroll away from the end', () => {
+    async function scrolledAfter(input: (header: HTMLElement) => Promise<void>) {
+      SizedObserver.viewport = 120
+      open()
+      const session = acpSocket().open({}, [
+        item('turn_start', 1),
+        say(1, 'user', 'Round the totals'),
+        tool(1, 'x1', 'execute', 'npm test', 'completed'),
+        ...['All green.', 'Totals round to cents.', 'Nothing else changed.'].map((text) => say(1, 'assistant', text)),
+        item('turn_end', 1, { stop_reason: 'end_turn' }),
+        item('turn_start', 2),
+        say(2, 'user', 'Now the build'),
+        tool(2, 'b1', 'execute', 'npm run build', 'in_progress'),
+      ])
+      const log = await screen.findByRole('log', { name: 'Chat' })
+      // jsdom has no scrollHeight; eight 24px rows under a 120px viewport end at 72.
+      log.scrollTop = 72
+      fireEvent.scroll(log)
+      const live = await within(log).findByRole('button', { name: /^Running npm run build, Ran 1 command/ })
+      expect(live.getAttribute('aria-expanded')).toBe('true')
+      await input(within(log).getByRole('button', { name: /^Ran 1 command/ }))
+      log.scrollTop = 0
+      fireEvent.scroll(log)
+      session.items(tool(2, 'b1', 'execute', 'npm run build', 'completed'), item('turn_end', 2, { stop_reason: 'end_turn' }))
+      await waitFor(() => expect(within(log).getAllByRole('button', { name: /^Ran 1 command/ })).toHaveLength(2))
+      return within(log).getAllByRole('button', { name: /^Ran 1 command/ })[1]!
+    }
+
+    it.each([
+      ['Enter', async (header: HTMLElement) => {
+        act(() => header.focus())
+        await userEvent.keyboard('{Enter}')
+      }],
+      ['a click', (header: HTMLElement) => userEvent.click(header)],
+    ])('shuts the finished turn\'s block when %s opened the earlier one', async (_, input) => {
+      expect((await scrolledAfter(input)).getAttribute('aria-expanded')).toBe('false')
+    })
+
+    it('holds the finished turn\'s block open when Tab moved focus first', async () => {
+      const block = await scrolledAfter(async (header) => {
+        act(() => header.focus())
+        await userEvent.tab()
+      })
+      expect(block.getAttribute('aria-expanded')).toBe('true')
+    })
   })
 
   it('folds a block over 40 steps to its first and last steps until asked', async () => {
@@ -250,7 +327,7 @@ describe('the Enhanced session view', () => {
     const allow = within(card).getByRole('button', { name: 'Allow' })
     expect(allow).toHaveProperty('disabled', false)
     await userEvent.click(allow)
-    expect(api.runInputAnswer).toHaveBeenCalledWith('run_1', 'req_1', 'allow', expect.objectContaining({ control_generation: 4 }), undefined)
+    expect(api.runInputAnswer).toHaveBeenCalledWith('run_1', 'req_1', 'allow', expect.objectContaining({ control_generation: 4 }), undefined, undefined)
     session.items({ ...say(1, 'assistant', 'Live output after the gap'), seq: 21 })
     expect(await within(log).findByText('Live output after the gap')).toBeDefined()
     expect(within(log).getAllByText('Current retained response')).toHaveLength(1)
@@ -344,19 +421,49 @@ describe('the Enhanced session view', () => {
     expect(log.scrollTo).toHaveBeenLastCalledWith({ top: log.scrollTop, behavior: 'instant' })
   })
 
+  it('returns to a session at the row heights it measured, and measures again when its rows changed', async () => {
+    const top = async (text: string) => {
+      const log = await screen.findByRole('log', { name: 'Chat' })
+      return (await within(log).findByText(text)).closest<HTMLElement>('[role=article]')!.parentElement!.style.top
+    }
+    open()
+    acpSocket().open({}, [
+      item('turn_start', 1), say(1, 'user', 'Round the totals'), ...Array.from({ length: 6 }, (_, n) => say(1, 'assistant', `Reply ${n}`)),
+      item('turn_end', 1, { stop_reason: 'end_turn' }),
+    ])
+    const measured = await top('Reply 5')
+
+    cleanup()
+    // Rows report no size from here on, so a row's place can only come from what was kept.
+    vi.stubGlobal('ResizeObserver', class extends SizedObserver {
+      observe(target: Element) {
+        if ((target as HTMLElement).style.overflowY) super.observe(target)
+      }
+    })
+    open()
+    expect(await top('Reply 5')).toBe(measured)
+
+    cleanup()
+    act(() => useStore.getState().upsertRoomMessage(roomMessage({ id: 'msg_late', kind: 'steer_request', body: 'one more row', agent_delivery: 'queued', created_at: '2026-10-06T11:00:00Z' })))
+    open()
+    expect(await top('one more row')).toBeDefined()
+    expect(await top('Reply 5')).not.toBe(measured)
+  })
+
   it('scrolls to a turn’s prompt another view asks for after a room message took its row', async () => {
     SizedObserver.viewport = 240
     const [start, prompt] = [item('turn_start', 1), say(1, 'user', 'Round the totals')]
+    // Stubbed before the view mounts: its last scroll to the end can run before the log is found.
+    vi.spyOn(Element.prototype, 'scrollTo').mockImplementation(function (this: Element, to: ScrollToOptions) {
+      this.scrollTop = to.top ?? this.scrollTop
+      fireEvent.scroll(this)
+    } as typeof Element.prototype.scrollTo)
     open()
     acpSocket().open({}, [
       start, prompt, ...Array.from({ length: 40 }, (_, n) => say(1, 'assistant', `Reply ${n}`)),
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
     const log = await screen.findByRole('log', { name: 'Chat' })
-    log.scrollTo = ((to: ScrollToOptions) => {
-      log.scrollTop = to.top ?? log.scrollTop
-      fireEvent.scroll(log)
-    }) as typeof log.scrollTo
     act(() => useStore.getState().upsertRoomMessage(roomMessage({ id: 'msg_first', kind: 'steer_request', body: 'Round the totals', agent_delivery: 'delivered', created_at: prompt.time })))
     expect(await within(log).findByText('Reply 39')).toBeDefined()
     expect(within(log).queryByText('Round the totals')).toBeNull()
@@ -417,19 +524,93 @@ describe('the Enhanced session view', () => {
     ])
     const card = await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })
     expect(screen.getByText('Answer the request above to continue.')).toBeDefined()
-    expect(within(card).getAllByRole('radio').map((r) => r.textContent)).toEqual(['Just once', 'Always'])
+    expect(within(card).getAllByRole('radio').map((r) => r.textContent)).toEqual(['Just once', "Agent's own rule"])
     expect(within(card).getAllByRole('button').map((b) => [b.textContent, b.getAttribute('aria-keyshortcuts')])).toEqual([['Reject2', '2'], ['Allow1', '1']])
     act(() => card.focus())
     await userEvent.keyboard('1')
     await waitFor(() => expect(api.runInputAnswer).toHaveBeenCalledWith(
-      'run_1', 'req_1', 'allow', { control_session_id: expect.stringMatching(/^acp-/), control_generation: 4 }, undefined,
+      'run_1', 'req_1', 'allow', { control_session_id: expect.stringMatching(/^acp-/), control_generation: 4 }, undefined, undefined,
     ))
     await userEvent.click(within(card).getByRole('button', { name: 'Reject' }))
-    expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'reject', expect.anything(), undefined)
-    await userEvent.click(within(card).getByRole('radio', { name: 'Always' }))
-    expect(within(card).getByText('The agent remembers this and stops asking.')).toBeDefined()
+    expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'reject', expect.anything(), undefined, undefined)
+    await userEvent.click(within(card).getByRole('radio', { name: "Agent's own rule" }))
+    expect(within(card).getByText(/saves a rule for requests like this one/)).toBeDefined()
     await userEvent.click(await within(card).findByRole('button', { name: 'Always Allow' }))
-    expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'always', expect.anything(), undefined)
+    expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'always', expect.anything(), undefined, undefined)
+  })
+
+  describe('Always allow', () => {
+    const autoInfo = { ...serverInfo, features: [...(serverInfo.features ?? []), 'auto-allow'] }
+    function openRequest(over: Partial<Run> = {}, request: typeof permission & { tool_kind?: string } = { ...permission, tool_kind: 'execute' }, kind = 'execute') {
+      useStore.setState({ info: autoInfo })
+      open({ launched_by: alice.id, ...over })
+      acpSocket().open({ has_control: true, control_generation: 4, state: state({ turn_in_flight: true, pending: [request] }) }, [
+        item('turn_start', 1),
+        tool(1, 'x1', kind, 'rm -rf build', 'pending'),
+        item('request', 1, { request }),
+      ])
+    }
+
+    it('offers both choices beside the answers, without digits, and answers allow_once with always', async () => {
+      vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'ask', sessions: 4 } })
+      vi.mocked(api.runGet).mockResolvedValue(run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow: { from: 'session', set_by: alice.id, set_at: '2026-11-29T10:00:00Z', source: 'card', client: 'dashboard' } }))
+      openRequest()
+      const card = await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })
+      const always = within(card).getByRole('group', { name: 'Always allow' })
+      expect(within(always).getAllByRole('button').map((b) => [b.textContent, b.getAttribute('aria-keyshortcuts')])).toEqual([
+        ['Always allow in this session', null],
+        ['Always allow in all my sessions', null],
+      ])
+      expect(await within(card).findByText('Allows this and every later tool request in your 4 running Enhanced sessions, and in Enhanced sessions you launch from now on. Turn it off in Settings > Launch.')).toBeDefined()
+      expect(within(card).getByText(/^Allows this and every later tool request in this session and its subsessions/)).toBeDefined()
+      expect(within(card).getByText('Sudo requests, plan approvals, questions and link requests still ask you.')).toBeDefined()
+      act(() => card.focus())
+      await userEvent.keyboard('1')
+      await waitFor(() => expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'allow', expect.anything(), undefined, undefined))
+      await userEvent.click(within(always).getByRole('button', { name: 'Always allow in this session' }))
+      await waitFor(() => expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'allow', expect.anything(), undefined, 'session'))
+      await waitFor(() => expect(useStore.getState().runs.run_1?.auto_allow?.from).toBe('session'))
+      await userEvent.click(within(always).getByRole('button', { name: 'Always allow in all my sessions' }))
+      await waitFor(() => expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'allow', expect.anything(), undefined, 'member'))
+    })
+
+    it('shows the server\'s refusal as it is', async () => {
+      vi.mocked(api.runInputAnswer).mockRejectedValue(new Error('run.input.answer: always goes only with a pending permission request\'s allow_once option'))
+      openRequest()
+      const card = await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })
+      await userEvent.click(within(card).getByRole('button', { name: 'Always allow in this session' }))
+      expect((await within(card).findByRole('alert')).textContent).toContain('always goes only with a pending permission request\'s allow_once option')
+    })
+
+    it('offers all my sessions only to the member who launched and owns the session', async () => {
+      openRequest({ launched_by: '' })
+      const card = await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })
+      expect(within(card).getByRole('button', { name: 'Always allow in this session' })).toBeDefined()
+      expect(within(card).queryByRole('button', { name: 'Always allow in all my sessions' })).toBeNull()
+    })
+
+    it('offers neither on a request whose tool kind the server does not name', async () => {
+      openRequest({}, permission)
+      const card = await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })
+      expect(within(card).queryByRole('group', { name: 'Always allow' })).toBeNull()
+    })
+
+    it('offers neither on a change of mode', async () => {
+      openRequest({}, { ...permission, tool_kind: 'switch_mode' }, 'switch_mode')
+      const card = await screen.findByRole('group', { name: /wants to change how it works/ })
+      expect(within(card).queryByRole('group', { name: 'Always allow' })).toBeNull()
+    })
+
+    it('offers neither on a server without the feature', async () => {
+      open({ launched_by: alice.id })
+      acpSocket().open({ has_control: true, control_generation: 4, state: state({ turn_in_flight: true, pending: [permission] }) }, [
+        item('turn_start', 1),
+        tool(1, 'x1', 'execute', 'rm -rf build', 'pending'),
+        item('request', 1, { request: permission }),
+      ])
+      const card = await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })
+      expect(within(card).queryByRole('group', { name: 'Always allow' })).toBeNull()
+    })
   })
 
   it('previews an edit with its files, finds a subagent\'s call, and steps between queued requests', async () => {
@@ -460,6 +641,35 @@ describe('the Enhanced session view', () => {
     expect(await screen.findByRole('group', { name: /Round the totals wants to edit 4 files/ })).toBeDefined()
     await waitFor(() => expect(screen.queryByRole('group', { name: /run a command/ })).toBeNull())
     expect(screen.queryByText(/of 2/)).toBeNull()
+  })
+
+  it('starts on the request a Needs you card named, and says when it has ended', async () => {
+    const edit = { ...permission, id: 'req_e', title: 'Edit totals.go', tool_call_id: 'e1' }
+    useStore.getState().upsertRun(run({ mode: 'acp', acp: true }))
+    useStore.setState({ route: { name: 'run', params: { runId: 'run_1', view: 'session', request: permission.id } } })
+    const View = lookupRoute('run')!
+    render(<View params={{ runId: 'run_1', view: 'session' }} />)
+    acpSocket().open({ has_control: true, control_generation: 4, state: state({ turn_in_flight: true, pending: [edit, permission] }) }, [
+      item('turn_start', 1),
+      tool(1, 'e1', 'edit', 'Edit totals.go', 'pending', { tool_name: 'Edit' }),
+      tool(1, 'x1', 'execute', 'rm -rf build', 'pending', { tool_name: 'Bash' }),
+    ])
+    const card = await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })
+    expect(within(card).getByText('2 of 2')).toBeDefined()
+    expect(screen.queryByText('The request you opened from Needs you is no longer waiting.')).toBeNull()
+  })
+
+  it('says the request a Needs you card named is no longer waiting', async () => {
+    useStore.getState().upsertRun(run({ mode: 'acp', acp: true }))
+    useStore.setState({ route: { name: 'run', params: { runId: 'run_1', view: 'session', request: 'req_gone' } } })
+    const View = lookupRoute('run')!
+    render(<View params={{ runId: 'run_1', view: 'session' }} />)
+    acpSocket().open({ has_control: true, control_generation: 4, state: state({ turn_in_flight: true, pending: [permission] }) }, [
+      item('turn_start', 1),
+      tool(1, 'x1', 'execute', 'rm -rf build', 'pending', { tool_name: 'Bash' }),
+    ])
+    expect(await screen.findByText('The request you opened from Needs you is no longer waiting.')).toBeDefined()
+    expect(await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })).toBeDefined()
   })
 
   it('previews an edit the session log keeps cut once its read returns it still cut', async () => {
@@ -523,7 +733,7 @@ describe('the Enhanced session view', () => {
     const needs = within(within(await screen.findByRole('dialog', { name: 'Session details' })).getByRole('region', { name: 'Needs you' }))
     expect(needs.queryByRole('generic', { name: /Allow this command\?/ })).toBeNull()
     fireEvent.click(needs.getByRole('button', { name: '1 request, shown below the timeline' }))
-    await waitFor(() => expect(document.activeElement?.id).toBe('session-request-docked'))
+    await waitFor(() => expect(document.activeElement?.id).toBe('session-request-docked-run_1'))
   })
 
   it('sends a form answer with its values', async () => {
@@ -532,7 +742,7 @@ describe('the Enhanced session view', () => {
     acpSocket().open({ has_control: true, control_generation: 2, state: state({ turn_in_flight: true, pending: [question] }) }, [item('turn_start', 1), item('request', 1, { request: question })])
     await userEvent.type(await screen.findByRole('textbox', { name: 'Database' }), 'postgres')
     await userEvent.click(screen.getByRole('button', { name: 'Accept' }))
-    expect(api.runInputAnswer).toHaveBeenCalledWith('run_1', 'req_2', 'accept', expect.anything(), { db: 'postgres' })
+    expect(api.runInputAnswer).toHaveBeenCalledWith('run_1', 'req_2', 'accept', expect.anything(), { db: 'postgres' }, undefined)
   })
 
   const waitingItems = () => [
@@ -632,6 +842,40 @@ describe('the Enhanced session view', () => {
     expect(screen.queryByRole('button', { name: 'Compact' })).toBeNull()
   })
 
+  it('sets the effort from the model picker, which stays open beside the Send arrow', async () => {
+    const answer = Promise.withResolvers<unknown>()
+    vi.mocked(api.runACPSetOption).mockImplementationOnce(() => answer.promise)
+    open()
+    acpSocket().open({ has_control: true, control_generation: 4, state: state({ config_options: [
+      { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'fable', options: [{ value: 'fable', name: 'Fable 5.2' }] },
+      { id: 'effort', name: 'Effort', category: 'thought_level', type: 'select', currentValue: 'high', options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }] },
+    ] }) })
+    await userEvent.click(await screen.findByRole('button', { name: 'Model: Fable 5.2, Effort: High' }))
+    await userEvent.click(screen.getByRole('radio', { name: 'Low' }))
+    expect(api.runACPSetOption).toHaveBeenCalledExactlyOnceWith('run_1', 'effort', 'low', expect.objectContaining({ control_generation: 4 }))
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDefined()
+    expect(screen.getByRole('radiogroup', { name: 'Effort' })).toBeDefined()
+    answer.resolve({})
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Model/ }).getAttribute('aria-busy')).toBeNull())
+    expect(screen.getByRole('radiogroup', { name: 'Effort' })).toBeDefined()
+  })
+
+  it('drops an effort picked behind one the agent refuses, and keeps the refusal', async () => {
+    const answer = Promise.withResolvers<unknown>()
+    vi.mocked(api.runACPSetOption).mockReset().mockImplementationOnce(() => answer.promise)
+    open()
+    acpSocket().open({ has_control: true, control_generation: 4, state: state({ config_options: [
+      { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'fable', options: [{ value: 'fable', name: 'Fable 5.2' }] },
+      { id: 'effort', name: 'Effort', category: 'thought_level', type: 'select', currentValue: 'high', options: [{ value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }] },
+    ] }) })
+    await userEvent.click(await screen.findByRole('button', { name: 'Model: Fable 5.2, Effort: High' }))
+    await userEvent.click(screen.getByRole('radio', { name: 'Low' }))
+    await userEvent.click(screen.getByRole('radio', { name: 'Medium' }))
+    answer.reject(new Error('Invalid value for config option effort: low'))
+    expect((await screen.findByRole('alert')).textContent).toContain('Invalid value for config option effort: low')
+    expect(api.runACPSetOption).toHaveBeenCalledOnce()
+  })
+
   it('offers no Cancel on an interrupt the server has not answered', async () => {
     vi.mocked(api.runACPCancel).mockImplementationOnce(() => new Promise(() => {}))
     open()
@@ -700,7 +944,7 @@ describe('the Enhanced session view', () => {
     const enabled = screen.getByRole('button', { name: 'Accept' }) as HTMLButtonElement
     expect(enabled.disabled).toBe(false)
     await userEvent.click(enabled)
-    expect(api.runInputAnswer).toHaveBeenCalledWith('run_1', 'req_3', 'accept', expect.anything(), { db: 'sqlite' })
+    expect(api.runInputAnswer).toHaveBeenCalledWith('run_1', 'req_3', 'accept', expect.anything(), { db: 'sqlite' }, undefined)
   })
 
   it('leaves a closed turn\'s rows alone while the next turn streams', async () => {
@@ -740,7 +984,9 @@ describe('the Enhanced session view', () => {
     expect(await screen.findByText(/stderr: boom/, { selector: 'pre' })).toBeDefined()
     expect(screen.getByRole('button', { name: 'Retry Enhanced' })).toBeDefined()
     await userEvent.click(screen.getByRole('button', { name: 'Open in Standard' }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Start a Standard session' }))
+    const start = await screen.findByRole<HTMLButtonElement>('button', { name: 'Start a Standard session' })
+    await waitFor(() => expect(start.disabled).toBe(false))
+    await userEvent.click(start)
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ mode: 'tui', model: 'opus', effort: 'high' })))
   })
 })
@@ -749,6 +995,10 @@ describe('the Enhanced composer draft', () => {
   const View = lookupRoute('run')!
   const lease = { has_control: true, control_generation: 4, state: state({ prompt_images: true }) }
   const box = () => screen.findByRole('combobox', { name: 'Message the agent' })
+  const reconnecting = 'Reconnecting to the agent…'
+  const waits = () => screen.queryAllByRole('status').filter((el) => el.textContent === reconnecting)
+  const drop = (stream: 'reconnecting' | 'live') => act(() => useStore.getState().acpStream('run_1', stream))
+  const strip = 'Answer the request above to continue.'
   const prompt = 'Round the totals\n  then update the docs'
   const sent = { message: roomMessage({ id: 'm', kind: 'steer_request' }) }
   let show: (runID: string) => void
@@ -764,6 +1014,37 @@ describe('the Enhanced composer draft', () => {
     acpSocket().open(lease)
     return view
   }
+
+  it('keeps the focused box and what is typed when the session falls asleep and wakes, whichever of the stream and the event comes first', async () => {
+    const ack = (live: boolean) => act(() => useStore.getState().acpAck('run_1', { ok: true, seq: 0, replay: 0, epoch: 0, live, has_control: true, state: live ? state() : undefined }))
+    const asleep = (since?: string) => act(() => useStore.getState().patchRun('run_1', { asleep_since: since }))
+    open()
+    acpSocket().open(lease)
+    const field = await box()
+    await userEvent.type(field, 'Round')
+    const steps = [
+      () => ack(false),
+      () => asleep('2026-11-11T09:00:00Z'),
+      () => asleep(),
+      () => drop('reconnecting'),
+      () => ack(true),
+      () => drop('live'),
+      () => drop('reconnecting'),
+      () => ack(false),
+      () => drop('live'),
+    ]
+    for (const [at, step] of steps.entries()) {
+      step()
+      expect(document.activeElement).toBe(field)
+      await userEvent.keyboard(String(at))
+    }
+    expect(field).toHaveProperty('value', 'Round012345678')
+    const refusal = 'scheduler: the Enhanced agent is not running'
+    vi.mocked(api.runInject).mockClear().mockRejectedValueOnce(new Error(refusal))
+    await userEvent.keyboard('{Enter}')
+    expect((await screen.findByRole('alert')).textContent).toContain(refusal)
+    expect(field).toHaveProperty('value', 'Round012345678')
+  })
 
   it('keeps each run\'s unsent prompt and images while another run or page is shown, until the prompt is sent', async () => {
     let uploaded = (_: { path: string }) => {}
@@ -835,6 +1116,26 @@ describe('the Enhanced composer draft', () => {
     act(() => settle.reject(new Error('acphost: agent connection closed')))
     expect((await screen.findByRole('alert')).textContent).toContain('acphost: agent connection closed')
     expect(await box()).toMatchObject({ value: 'Update the docs', readOnly: false })
+  })
+
+  it('refuses an image only when a live agent says it takes none', async () => {
+    const ack = (live: boolean) => act(() => useStore.getState().acpAck('run_1', { ok: true, seq: 0, replay: 0, epoch: 0, live, has_control: true, state: live ? state() : undefined }))
+    const unsupported = 'This agent does not support image prompts.'
+    open()
+    acpSocket().open(lease)
+    await userEvent.type(await box(), 'Round the totals')
+    await userEvent.upload(screen.getByLabelText('Choose files to attach'), new File(['png'], 'totals.png', { type: 'image/png' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', false))
+    ack(false)
+    expect(screen.queryByText(unsupported)).toBeNull()
+    const refusal = 'scheduler: the Enhanced agent is not running'
+    vi.mocked(api.runInject).mockClear().mockRejectedValueOnce(new Error(refusal))
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect((await screen.findByRole('alert')).textContent).toContain(refusal)
+    expect(vi.mocked(api.runInject).mock.calls[0]![3]).toMatchObject({ attachments: ['/home/alice/.aether/uploads/image.png'] })
+    ack(true)
+    expect(screen.getByText(unsupported)).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', true)
   })
 
   it('waits for an upload that outlives its composer, so a resent prompt keeps its attachment and key', async () => {
@@ -927,6 +1228,117 @@ describe('the Enhanced composer draft', () => {
     expect(screen.getByRole('option', { name: /\/help/ })).toBeDefined()
   })
 
+  it.each(['reconnecting', 'offline'] as const)('keeps the message box and its focus while the stream is %s, and sends nothing until it is live', async (down) => {
+    vi.mocked(api.runInject).mockClear().mockResolvedValue(sent)
+    open()
+    expect((await box()).getAttribute('placeholder')).toBe('Connecting to the agent…')
+    acpSocket().open(lease)
+    const field = await box()
+    const placeholder = 'Message the agent, / for commands, @ for files'
+    await waitFor(() => expect(field.getAttribute('placeholder')).toBe(placeholder))
+    const footer = screen.getByRole('button', { name: 'Send' }).closest('div')!.parentElement!
+    const footerElements = footer.querySelectorAll('*').length
+    await userEvent.type(field, 'Round')
+    act(() => useStore.getState().acpStream('run_1', down))
+    expect(document.activeElement).toBe(field)
+    expect(field.getAttribute('placeholder')).toBe(reconnecting)
+    await userEvent.keyboard(' the totals')
+    expect(field).toHaveProperty('value', 'Round the totals')
+    expect(waits()).toHaveLength(1)
+    expect(waits()[0]!.className).toBe('sr-only')
+    expect(footer.contains(waits()[0]!)).toBe(false)
+    const why = document.getElementById(field.getAttribute('aria-describedby')!)!
+    expect(why.textContent).toBe(reconnecting)
+    expect(why.className).not.toContain('sr-only')
+    expect(footer.querySelectorAll('*')).toHaveLength(footerElements)
+    expect(screen.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', true)
+    await userEvent.hover(screen.getByRole('button', { name: 'Send' }).parentElement!)
+    expect((await screen.findByRole('tooltip')).textContent).toContain(reconnecting)
+    await userEvent.unhover(screen.getByRole('button', { name: 'Send' }).parentElement!)
+    expect(screen.getByLabelText('Choose files to attach')).toHaveProperty('disabled', true)
+    await userEvent.keyboard('{Enter}{Control>}{Shift>}{Enter}{/Shift}{/Control}')
+    expect(api.runInject).not.toHaveBeenCalled()
+    expect(field).toHaveProperty('value', 'Round the totals')
+    act(() => useStore.getState().acpStream('run_1', 'live'))
+    expect(waits()).toHaveLength(0)
+    expect(why.className).toBe('sr-only')
+    expect(field.getAttribute('placeholder')).toBe(placeholder)
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() => expect(api.runInject).toHaveBeenCalledWith('run_1', 'Round the totals', expect.any(String), expect.anything()))
+  })
+
+  it('says once why sending waits for an empty, blank and image-only draft, and keeps the running turn\'s pill', async () => {
+    vi.mocked(api.uploadTerminalImage).mockReset().mockResolvedValue({ path: '/home/alice/totals.png' })
+    open()
+    acpSocket().open({ ...lease, state: state({ prompt_images: true, turn_in_flight: true, steering: true }) }, [item('turn_start', 1)])
+    const field = await box()
+    drop('reconnecting')
+    expect(waits()).toHaveLength(1)
+    expect(document.getElementById(field.getAttribute('aria-describedby')!)!.className).toBe('sr-only')
+    expect(screen.getByRole('button', { name: 'Interrupt the agent' })).toHaveProperty('disabled', true)
+    await userEvent.type(field, '   ')
+    expect(waits()).toHaveLength(1)
+    drop('live')
+    await userEvent.clear(field)
+    await userEvent.upload(screen.getByLabelText('Choose files to attach'), new File(['png'], 'totals.png', { type: 'image/png' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Steer' })).toHaveProperty('disabled', false))
+    drop('reconnecting')
+    expect(waits()).toHaveLength(1)
+    expect(screen.getByRole('button', { name: 'Steer' })).toHaveProperty('disabled', true)
+  })
+
+  it('keeps the closed strip of a session that waits on a request through a reconnect', async () => {
+    open()
+    acpSocket().open({ ...lease, state: state({ turn_in_flight: true, pending: [permission] }) }, [item('turn_start', 1)])
+    expect(await screen.findByText(strip)).toBeDefined()
+    for (const stream of ['reconnecting', 'live'] as const) {
+      drop(stream)
+      expect(screen.getByText(strip)).toBeDefined()
+      expect(screen.queryByRole('combobox', { name: 'Message the agent' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Interrupt the agent' })).toHaveProperty('disabled', stream !== 'live')
+      expect(waits()).toHaveLength(stream === 'live' ? 0 : 1)
+    }
+  })
+
+  it('opens a session that waits on a request with the closed strip', async () => {
+    useStore.getState().acpAck('run_1', { ok: true, seq: 0, replay: 0, epoch: 0, live: true, has_control: false, state: state({ pending: [permission] }) })
+    open()
+    expect(useStore.getState().acpSessions.run_1!.stream).not.toBe('live')
+    expect(screen.getByText(strip)).toBeDefined()
+    expect(screen.queryByRole('combobox', { name: 'Message the agent' })).toBeNull()
+  })
+
+  it('keeps a watcher\'s Send arrow while a turn runs through a reconnect', async () => {
+    vi.spyOn(api, 'runRoomStatus').mockResolvedValue(occupiedRoom)
+    open({ member_id: bob.id, controller_member_id: bob.id })
+    acpSocket().open({ has_control: false, state: state({ turn_in_flight: true, steering: true }) }, [item('turn_start', 1)])
+    const field = await box()
+    const pills = () => ['Send', 'Interrupt the agent', 'Steer'].filter((name) => screen.queryByRole('button', { name }))
+    expect(pills()).toEqual(['Send'])
+    drop('reconnecting')
+    expect(pills()).toEqual(['Send'])
+    await userEvent.type(field, 'Check the totals')
+    expect(pills()).toEqual(['Send'])
+    expect(screen.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', true)
+    drop('live')
+    expect(screen.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', false)
+  })
+
+  it.each([
+    ['Stop waiting for background work', state({ background: true, tasks: [{ id: 'bg1', holds: true }] }), ''],
+    ['Queue', state({ turn_in_flight: true }), 'Then the docs'],
+  ])('keeps the controller\'s %s pill, disabled, through a reconnect', async (name, session, draft) => {
+    open()
+    acpSocket().open({ ...lease, state: session })
+    if (draft) await userEvent.type(await box(), draft)
+    const pill = () => screen.getByRole('button', { name })
+    await waitFor(() => expect(pill()).toHaveProperty('disabled', false))
+    drop('reconnecting')
+    expect(pill()).toHaveProperty('disabled', true)
+    drop('live')
+    expect(pill()).toHaveProperty('disabled', false)
+  })
+
   it('keeps the draft through the run\'s views, a reconnect, an event-log restart and a switch to Standard', async () => {
     const view = open()
     acpSocket().open(lease)
@@ -935,7 +1347,7 @@ describe('the Enhanced composer draft', () => {
     view.rerender(<View params={{ runId: 'run_1', view: 'session', focus: 'composer' }} />)
     expect(await box()).toHaveProperty('value', prompt)
     act(() => useStore.getState().acpStream('run_1', 'reconnecting'))
-    expect(screen.getByText('Connecting to the agent…')).toBeDefined()
+    expect(await box()).toHaveProperty('value', prompt)
     act(() => useStore.getState().acpStream('run_1', 'live'))
     expect(await box()).toHaveProperty('value', prompt)
     act(() => useStore.getState().resetSeq())
@@ -951,13 +1363,16 @@ describe('Enhanced multiplayer controls', () => {
     vi.spyOn(api, 'runRoomStatus').mockResolvedValue(occupiedRoom)
     open()
     const session = acpSocket().open({ has_control: true, control_generation: 4 })
-    const controller = within(await screen.findByRole('group', { name: 'Session controller' }))
-    expect(controller.getByRole('img', { name: alice.display_name })).toBeDefined()
-    expect(controller.queryByRole('img', { name: bob.display_name })).toBeNull()
-    expect(controller.getByText(/Alice.*You control/)).toBeDefined()
+    const controls = within(await screen.findByRole('group', { name: 'Multiplayer controls' }))
+    const mine = within(await controls.findByRole('button', { name: 'You control' }))
+    expect(mine.getByRole('img', { name: alice.display_name })).toBeDefined()
+    expect(mine.getByText('You control')).toBeDefined()
+    expect(controls.queryByRole('group', { name: 'Session controller' })).toBeNull()
     session.send({ type: 'control', has_control: false, control_generation: 4, revocation_reason: 'takeover' })
-    expect(await controller.findByRole('img', { name: bob.display_name })).toBeDefined()
+    const controller = within(await controls.findByRole('group', { name: 'Session controller' }))
+    expect(controller.getByRole('img', { name: bob.display_name })).toBeDefined()
     expect(controller.queryByRole('img', { name: alice.display_name })).toBeNull()
+    expect(controls.queryByRole('button', { name: 'You control' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Take control' })).toBeDefined()
   })
 
@@ -969,14 +1384,16 @@ describe('Enhanced multiplayer controls', () => {
     open()
     acpSocket().open({ has_control: false })
     const controls = within(await screen.findByRole('group', { name: 'Multiplayer controls' }))
-    expect(await controls.findByText(`${alice.display_name} · You control in another tab since ${clockTime(acquired)}`)).toBeDefined()
+    expect(await controls.findByText(`You control in another tab since ${clockTime(acquired)}`)).toBeDefined()
+    expect(within(controls.getByRole('group', { name: 'Session controller' })).getByRole('img', { name: alice.display_name })).toBeDefined()
   })
 
   it('releases the acknowledged lease without closing the session and remains reachable on Terminal', async () => {
     const view = open()
     const session = acpSocket().open({ has_control: true, control_generation: 4 })
     const controls = await screen.findByRole('group', { name: 'Multiplayer controls' })
-    await userEvent.click(within(controls).getByRole('button', { name: 'Release' }))
+    await userEvent.click(within(controls).getByRole('button', { name: 'You control' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Release' }))
     const request = session.socket.frames().at(-1) as { request_id: number }
     expect(request).toMatchObject({ type: 'control', write: false, control_generation: 4 })
     session.send({ type: 'control', request_id: request.request_id, ok: true, has_control: false, control_generation: 4 })
@@ -986,6 +1403,17 @@ describe('Enhanced multiplayer controls', () => {
     expect(screen.getByText('No agent terminal')).toBeDefined()
     expect(within(screen.getByRole('group', { name: 'Multiplayer controls' })).getByRole('button', { name: 'Take control' })).toBeDefined()
     expect(session.socket.closed).toBe(false)
+  })
+
+  it('shows the holder a teammate holding to request control, until the request is up for review', async () => {
+    open()
+    const session = acpSocket().open({ has_control: true, control_generation: 4 })
+    await screen.findByRole('button', { name: 'You control' })
+    receiveTakeover(session, 'holding')
+    expect(await screen.findByRole('progressbar', { name: 'A teammate is holding to request control' })).toBeDefined()
+    receiveTakeover(session, 'review')
+    await screen.findByRole('alertdialog', { name: 'Session control requested' })
+    expect(screen.queryByRole('progressbar', { name: 'A teammate is holding to request control' })).toBeNull()
   })
 
   it.each([false, true])('lets a collaborator send without taking the lease (pending request: %s)', async (pending) => {
@@ -1038,7 +1466,7 @@ describe('Enhanced multiplayer controls', () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(2999) })
       expect(session.socket.frames()).not.toContainEqual(expect.objectContaining({ action: 'confirm' }))
       expect(session.socket.frames()).not.toContainEqual(expect.objectContaining({ action: 'cancel' }))
-      expect(screen.queryByRole('button', { name: 'Release' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'You control' })).toBeNull()
       await act(async () => { await vi.advanceTimersByTimeAsync(41) })
       expect(session.socket.frames().at(-1)).toMatchObject({ type: 'takeover', action: 'confirm', takeover_id: start.takeover_id })
       fireEvent.keyUp(button, { key: ' ' })
@@ -1047,7 +1475,7 @@ describe('Enhanced multiplayer controls', () => {
       expect(useStore.getState().acpSessions.run_1?.control?.has_control).toBe(false)
       session.send({ type: 'control', ok: true, has_control: true, control_generation: 5 })
       receiveTakeover(session, 'granted', request)
-      expect(screen.getByRole('button', { name: 'Release' })).toBeDefined()
+      expect(screen.getByRole('button', { name: 'You control' })).toBeDefined()
       expect(session.socket.frames()).not.toContainEqual(expect.objectContaining({ action: 'cancel' }))
       expect(session.socket.frames()).not.toContainEqual(expect.objectContaining({ type: 'control', write: true }))
     } finally {
@@ -1073,7 +1501,7 @@ describe('Enhanced multiplayer controls', () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
       expect(session.socket.frames()).toContainEqual(expect.objectContaining({ type: 'takeover', action: 'cancel', takeover_id: start.takeover_id }))
       expect(session.socket.frames()).not.toContainEqual(expect.objectContaining({ action: 'confirm' }))
-      expect(screen.queryByRole('button', { name: 'Release' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'You control' })).toBeNull()
     } finally {
       await cleanupSessionView()
       vi.useRealTimers()
@@ -1093,8 +1521,8 @@ describe('Enhanced multiplayer controls', () => {
     receiveTakeover(session, decision === 'accept' ? 'granted' : 'denied')
     if (decision === 'accept') session.send({ type: 'control', has_control: false, control_generation: 4, revocation_reason: 'takeover' })
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-    expect(Boolean(screen.queryByRole('button', { name: 'Release' }))).toBe(decision === 'deny')
-    expect(within(screen.getByRole('group', { name: 'Multiplayer controls' })).queryByRole('alert')).toBeNull()
+    expect(Boolean(screen.queryByRole('button', { name: 'You control' }))).toBe(decision === 'deny')
+    expect(screen.queryByRole('alert')).toBeNull()
     if (decision === 'deny') await waitFor(() => expect(document.activeElement).toBe(box))
   })
 })

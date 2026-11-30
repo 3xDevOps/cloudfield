@@ -3,6 +3,7 @@ import { api, ApiError, type Api, type ApiErrorData } from '@/lib/api'
 import { edgeHost, errorSentence } from '@/lib/format'
 import { watchPush } from '@/lib/push'
 import { backoff, connectEvents, onWake } from '@/lib/stream'
+import { allowSnapshot, clearSnapshot, paintSnapshot, refuseSnapshot, saveSnapshot } from '@/lib/snapshot-cache'
 import { redirectRoute } from '@/lib/url-state'
 import type {
   CoordMessageAckedPayload,
@@ -19,6 +20,7 @@ import type {
   RunControllerPayload,
   RunDiffPayload,
   RunEffortPayload,
+  RunSleepPayload,
   RunInputPayload,
   RunPRPayload,
   RunModelPayload,
@@ -35,18 +37,25 @@ import { applyAssistantNotice, noteServerTime } from '@/store/assistant-notice'
 import { batchNotifications } from '@/store/batch'
 import { diffSnapshot } from '@/store/diff'
 import { coalesce } from '@/store/coalesce'
+import { tileList } from '@/store/tiles'
+import { keepsLaunches, launchUnsettled, loadWaitingLaunches, refreshWaitingLaunches } from '@/store/waiting-launches'
 import { isProvisional } from '@/store/collaboration'
 import { loadDevices } from '@/store/devices'
 import { applyWatchChanged } from '@/store/watch-notice'
 import { loadWatches } from '@/store/watches'
 import { loadMergeProposals } from '@/store/members'
 import { loadEdge } from '@/store/edge'
+import { loadLinear } from '@/store/linear'
 import { pausedFromTimeline } from '@/store/board'
+import { isReread } from '@/lib/events'
+import { laneEventTypes } from '@/store/lanes'
 import { scheduleBudgetRead, type BudgetPayload } from '@/store/cost'
 import { touchChildren } from '@/store/child-touches'
-import { inMessageScope, loadMessagePage } from '@/store/messages'
+import { readRunList, readRunsByID, rereadRuns, watchActiveHistory } from '@/store/run-history'
+import { inMessageScope, loadMessagePage, unreadMessageScopes } from '@/store/messages'
 import { watchOutcomeSeen } from '@/store/outcome-seen'
 import { serverUpdateApplying, type UnreachableKind } from '@/store/server'
+import { historyBudget } from '@/store/lanes'
 
 /**
  * The local gateway reports a dead transport as 503 with the failing hop in the
@@ -117,8 +126,16 @@ function edgeHop(detail: string, refusal: EdgeRefusal | undefined, store: RootSt
 function noteUnreachable(store: RootStore, client: Api, err: unknown, signal: AbortSignal | undefined): void {
   if (signal?.aborted) return
   const data = err instanceof ApiError ? err.data : undefined
-  recordUnreachable(store, client, classifyUnreachable(err, store), data?.refusal?.approval_code, measuredAt(store, data))
+  recordUnreachable(store, client, classifyUnreachable(err, store), data?.refusal?.approval_code, measuredAt(store, data), retiredText(data))
 }
+
+/** The edge's own text when the address dialed refused as retired. */
+function retiredText(data: ApiErrorData | undefined): string | undefined {
+  return data?.retired ? data.refusal?.refusal : undefined
+}
+
+/** The kinds that refuse this member or device access, not just a route to it. */
+const accessRefusals: ReadonlySet<UnreachableKind> = new Set(['refused', 'signed-out', 'not-member', 'device-revoked', 'device-pending'])
 
 /** A failure measured on another server than the linked one means the
  * gateway followed a re-link (`aether link --from-edge`) without telling
@@ -130,8 +147,10 @@ function recordUnreachable(
   kind: UnreachableKind | null,
   approvalCode: string | undefined,
   at: Partial<EdgePath> | undefined,
+  retiredText?: string,
 ): void {
-  store.getState().setUnreachable(kind, approvalCode, at)
+  if (kind && accessRefusals.has(kind)) refuseSnapshot(store)
+  store.getState().setUnreachable(kind, approvalCode, at, retiredText)
   const linked = store.getState().linkStatus?.server_id
   if (!at?.server_id || !linked || at.server_id === linked) return
   if (!store.getState().capabilities?.local?.includes('link.status')) return
@@ -142,7 +161,7 @@ function recordUnreachable(
       if (status.server_id === s.linkStatus?.server_id) return
       s.setLinkStatus(status)
       s.reconnect()
-      if (status.server_id === at.server_id) s.setUnreachable(kind, approvalCode, at)
+      if (status.server_id === at.server_id) s.setUnreachable(kind, approvalCode, at, retiredText)
     })
     .catch(ignore)
 }
@@ -161,6 +180,59 @@ function refusalKind(err: ApiError, store: RootStore): UnreachableKind | null {
   return classifyUnreachable(err, store)
 }
 
+/**
+ * Reads the session an event names before the event is applied to it: one
+ * the store does not hold, and with `held` one it holds too, for an event
+ * whose payload does not carry the change. False means the read failed or
+ * its connection is gone, so the event is left for the stream to recover.
+ * `gone` passes a session the server no longer has: a delete in flight
+ * publishes a session's last events before `run.deleted`.
+ */
+async function readRun(store: RootStore, client: Api, runID: string, signal: AbortSignal | undefined, { gone = false, held = false } = {}): Promise<boolean> {
+  if (!held && store.getState().runs[runID]) return true
+  try {
+    await readRunsByID(store, [runID], client, signal)
+  } catch (err) {
+    if (gone && err instanceof ApiError && err.status === 404) return true
+    noteUnreachable(store, client, err, signal)
+    return false
+  }
+  return !signal?.aborted
+}
+
+/**
+ * Reads a held session's Always allow state again where no event carries it: the session's record has it only while it runs,
+ * and only while the member who chose it may steer. A failed read is retried like any other.
+ */
+async function readAutoAllow(store: RootStore, client: Api, runID: string, signal: AbortSignal | undefined): Promise<boolean> {
+  if (!store.getState().info?.features?.includes('auto-allow') || !store.getState().runs[runID]) return true
+  try {
+    const fresh = await client.runGet(runID)
+    const current = store.getState().runs[runID]
+    if (current && !signal?.aborted) store.getState().upsertRun({ ...current, auto_allow: fresh.auto_allow, auto_allow_off: fresh.auto_allow_off, auto_allow_lost_by: fresh.auto_allow_lost_by })
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return true
+    noteUnreachable(store, client, err, signal)
+    return false
+  }
+  return !signal?.aborted
+}
+
+/**
+ * Reads the Always allow state of the running Enhanced sessions that use workspace `ws` again: who may steer them
+ * follows the workspace's steer-others rule and each member's access to it, and no event about either names a session.
+ */
+async function readAutoAllowIn(store: RootStore, client: Api, ws: string, signal: AbortSignal | undefined): Promise<boolean> {
+  const ids = Object.values(store.getState().runs)
+    .filter((r) => r.acp && r.mode !== 'headless' && (r.status === 'running' || r.status === 'needs-attention')
+      && (r.workspace_id === ws || r.repos?.some((repo) => repo.workspace_id === ws)))
+    .map((r) => r.id)
+  for (const id of ids) {
+    if (!(await readAutoAllow(store, client, id, signal))) return false
+  }
+  return true
+}
+
 /** False means the fetch failed or its owner was disposed. */
 export async function hydrate(
   store: RootStore,
@@ -169,15 +241,17 @@ export async function hydrate(
 ): Promise<boolean> {
   if (signal?.aborted) return false
   const s = store.getState()
+  // A painted snapshot is not a first load: selection and onboarding still apply.
+  const first = !s.hydrated || s.staleSince !== null
   try {
     const memberRead = client.memberList()
-    const [info, workspaces, members, keptMembers, runs, overlaps, capabilities] =
+    const [info, workspaces, members, keptMembers, { runs, history, archived }, overlaps, capabilities] =
       await Promise.all([
         client.serverInfo(),
         client.workspaceListFull(),
         memberRead,
         s.readMembers(memberRead),
-        client.runList(),
+        readRunList(store, client),
         // An unreachable conflict radar leaves the chips off; it must not fail hydration.
         client.runOverlaps().catch(() => []),
         // A legacy remote monitor does not serve the endpoint; null keeps the
@@ -194,7 +268,7 @@ export async function hydrate(
     if (signal?.aborted) return false
     const origin = typeof window === 'undefined' ? '' : window.location.origin
     const incomingIdentity = `${origin}\u0000${info.tailnet_hostname ?? ''}\u0000${info.member.id}`
-    if (!s.hydrated && capabilities?.local?.includes('workspace.selection')) {
+    if (first && capabilities?.local?.includes('workspace.selection')) {
       try {
         const saved = await client.localWorkspaceSelection()
         if (signal?.aborted) return false
@@ -212,18 +286,36 @@ export async function hydrate(
     const previousIdentity = store.getState().identityKey
     const identityChanged = Boolean(previousIdentity) && previousIdentity !== incomingIdentity
     if (identityChanged) {
+      clearSnapshot()
       // Reconnects retain drafts; a different authenticated owner must not.
       store.getState().resetFiles()
       store.getState().resetNotes()
       store.getState().resetAssistant()
-      store.setState({ invitations: null, revokingInvitations: [], agentModels: {}, mergedInto: {}, deletingRuns: {}, laneHistory: {}, watches: {}, watchNotices: {}, watchesFor: null })
+      store.getState().setLinear(null)
+      store.setState({ invitations: null, revokingInvitations: [], agentModels: {}, mergedInto: {}, deletingRuns: {}, laneHistory: {}, laneBudget: historyBudget, watches: {}, watchNotices: {}, watchesFor: null, closeConfirmation: null, waitingLaunches: {}, ownLaunches: [] })
     }
+    s.setCapabilities(capabilities)
+    // Resolve Edge before restoring drafts: another app can serve script on
+    // the gateway's loopback port after the local GUI exits.
+    if (capabilities?.local?.includes('link.status')) {
+      try {
+        const linkStatus = await client.localLinkStatus()
+        if (signal?.aborted) return false
+        s.setLinkStatus(linkStatus)
+        if (first && (linkStatus.linked === true || linkStatus.server_configured === true) && !store.getState().onboardingWorkspace) s.setOnboarded(true)
+      } catch {
+        ignore()
+      }
+    }
+    // A Lanes view may have started a read for the member before, while the link status was awaited:
+    // its history goes with that identity, so the view reads for this one without waiting for it.
+    if (identityChanged) store.setState({ laneHistory: {} })
     s.setIdentityKey(incomingIdentity)
     noteServerTime(store, info.time)
     s.setInfo(info)
     s.setWorkspaces(workspaces)
     s.setMemberList(identityChanged ? members : keptMembers)
-    s.setRuns(runs.filter((run) => !store.getState().deletedWorkspaceIDs.has(run.workspace_id)))
+    s.setRuns(runs.filter((run) => !store.getState().deletedWorkspaceIDs.has(run.workspace_id)), history, archived)
     // The snapshot is authoritative for the paused badge; runs without the
     // wire field (a legacy gateway) stay unknown.
     s.seedPaused(
@@ -235,33 +327,35 @@ export async function hydrate(
     )
     s.setOverlaps(overlaps)
     if (signal?.aborted) return false
-    s.setCapabilities(capabilities)
-    // Device cards are an extra; their failure must not fail hydration.
-    await loadDevices(store, client).catch(ignore)
-    await loadWatches(store, client).catch(ignore)
-    await loadMergeProposals(store, client)
-    await loadEdge(store, client).catch(ignore)
+    // These reads are extras; a failure must not fail hydration.
+    await Promise.all([
+      loadDevices(store, client).catch(ignore),
+      loadWatches(store, client).catch(ignore),
+      loadMergeProposals(store, client),
+      loadEdge(store, client).catch(ignore),
+    ])
+    // Only the nav entry and the header link follow it, so a slow Linear must not hold hydration.
+    void loadLinear(store, client).catch(ignore)
     if (signal?.aborted) return false
-    // Nothing else fetches linkStatus before settings or onboarding opens, so
-    // without this a linked machine launches looking unlinked. Must not fail hydration.
-    if (store.getState().capabilities?.local?.includes('link.status')) {
-      try {
-        const linkStatus = await client.localLinkStatus()
-        if (signal?.aborted) return false
-        s.setLinkStatus(linkStatus)
-        if (!s.hydrated && (linkStatus.linked === true || linkStatus.server_configured === true) && !store.getState().onboardingWorkspace) s.setOnboarded(true)
-      } catch {
-        ignore()
-      }
-    }
+    // A tab or a link may name a launch waiting for room, which is no session
+    // yet: read before the tabs of unknown sessions are closed.
+    const shown = store.getState()
+    const unknown = [...tileList(shown.tiles.root).flatMap((tile) => tile.tabs.map((tab) => tab.runId)), shown.route.params.runId]
+      .filter((id) => id && !shown.runs[id])
+    // A failed read leaves a link where it points: its page shows the error and asks again.
+    const launchesRead = await loadWaitingLaunches(store, client, [...new Set(unknown)], signal).then(() => true, () => false)
     if (signal?.aborted) return false
     s.setHydrated(true)
+    store.setState({ staleSince: null })
+    // Without that read a waiting launch's tab cannot be told from a deleted session's.
+    if (launchesRead) s.pruneTiles()
     const current = store.getState()
     const linked = current.route.params.runId
-    const unknownLink = !s.hydrated && current.route === s.route && !!linked && !current.runs[linked]
+    const unknownLink = first && current.route === s.route && !!linked && !current.runs[linked] &&
+      launchesRead && !current.waitingLaunches[linked]
     if (
-      !s.hydrated &&
-      (s.route.name === 'board' || unknownLink) &&
+      first &&
+      (s.route.name === 'board' || s.route.name === 'needs-you' || unknownLink) &&
       current.route === s.route &&
       !current.onboarded &&
       (capabilities?.local?.includes('link.status') === true ||
@@ -275,9 +369,19 @@ export async function hydrate(
     }
     else if (unknownLink) redirectRoute(store, { name: 'board', params: {} })
     s.setUnreachable(null)
+    allowSnapshot(store)
+    saveSnapshot(store)
     return true
   } catch (err) {
     if (signal?.aborted) return false
+    const refusedAccess = err instanceof ApiError && (err.status === 401 || err.status === 403)
+    if (refusedAccess) refuseSnapshot(store)
+    if (refusedAccess && store.getState().staleSince !== null) {
+      // Access was withdrawn since the snapshot was saved: show none of it.
+      s.setHydrated(false, err.message)
+      noteUnreachable(store, client, err, signal)
+      return false
+    }
     // A failed re-hydration keeps existing data. Once the token is known dead,
     // its recorded recovery hint beats this raw failure.
     if (!store.getState().streamDead) {
@@ -395,7 +499,7 @@ export async function applyEvent(
   // No workspace.created event exists; without this a new workspace's runs
   // would be stored but rendered nowhere. Device events carry the server
   // scope, which names no workspace.
-  if (ev.type !== 'workspace.deleted' && ev.type !== 'member.device' && ev.type !== 'member.merged' && ev.workspace_id && !store.getState().workspaces[ev.workspace_id]) {
+  if (ev.type !== 'workspace.deleted' && ev.type !== 'member.device' && ev.type !== 'member.merged' && ev.type !== 'member.access' && ev.workspace_id && !store.getState().workspaces[ev.workspace_id]) {
     await client
       .workspaceListFull()
       .then(store.getState().setWorkspaces)
@@ -408,13 +512,33 @@ export async function applyEvent(
   }
 
   switch (ev.type) {
-    case 'workspace.deleted': {
+    case 'workspace.deleted':
+    case 'workspace.access':
+    case 'member.access': {
+      const { identityKey } = store.getState()
+      const stale = () => signal?.aborted || store.getState().identityKey !== identityKey
       try {
-        store.getState().setWorkspaces(await client.workspaceListFull())
+        const list = await client.workspaceListFull()
+        if (stale()) return false
+        store.getState().setWorkspaces(list)
+        // Losing a workspace drops its runs; regaining one must bring them back.
+        if (ev.type === 'member.access') {
+          const [{ runs, history, archived }, info] = await Promise.all([readRunList(store, client), client.serverInfo()])
+          if (stale()) return false
+          store.getState().setInfo(info)
+          store.getState().setRuns(runs, history, archived)
+        }
+        // Who a member sees follows workspace access.
+        const members = await store.getState().readMembers(client.memberList())
+        if (stale()) return false
+        store.getState().setMemberList(members)
       } catch (err) {
         noteUnreachable(store, client, err, signal)
         return false
       }
+      // A grant, a revocation or a new owner can give or take a teammate's right to steer the sessions there,
+      // and with it whether the Always allow they chose answers.
+      if (ev.type === 'workspace.access' && !(await readAutoAllowIn(store, client, ev.workspace_id, signal))) return false
       break
     }
     case 'assistant.notice':
@@ -423,9 +547,12 @@ export async function applyEvent(
     case 'watch.changed':
       void applyWatchChanged(store, client, ev)
       break
-    case 'run.deleted':
+    case 'run.deleted': {
+      const held = store.getState().runs[ev.run_id] ?? store.getState().deletingRuns[ev.run_id]
       store.getState().removeRun(ev.run_id)
+      if (store.getState().runsPaged && (!held || held.subsessionsLeft)) store.setState({ runsStale: true })
       break
+    }
     case 'member.changed': {
       const p = ev.payload as { member_id: string; display_name: string }
       await store.getState().readMembers(client.memberList()).then(store.getState().setMemberList).catch(ignore)
@@ -444,32 +571,17 @@ export async function applyEvent(
       break
     case 'run.status': {
       const p = ev.payload as RunStatusPayload
-      if (!store.getState().runs[ev.run_id]) {
-        try {
-          store.getState().upsertRun(await client.runGet(ev.run_id))
-        } catch (err) {
-          // A live delete publishes its final status before run.deleted, so
-          // the local removal can make this status fetch return 404.
-          if (!(err instanceof ApiError && err.status === 404)) {
-            noteUnreachable(store, client, err, signal)
-            return false
-          }
-        }
-      }
+      if (!(await readRun(store, client, ev.run_id, signal, { gone: true }))) return false
+      const was = store.getState().runs[ev.run_id]?.status
       store.getState().applyRunStatus(ev.run_id, p, ev.time)
+      // A session's record carries its Always allow state only while it runs, and this event does not:
+      // read it again when the session starts or stops running, or the page would say "Asks you" while requests are answered.
+      const live = (status?: string) => status === 'running' || status === 'needs-attention'
+      if (live(was) !== live(p.to) && !(await readAutoAllow(store, client, ev.run_id, signal))) return false
       break
     }
     case 'run.retention': {
-      if (!store.getState().runs[ev.run_id]) {
-        try {
-          store.getState().upsertRun(await client.runGet(ev.run_id))
-        } catch (err) {
-          if (!(err instanceof ApiError && err.status === 404)) {
-            noteUnreachable(store, client, err, signal)
-            return false
-          }
-        }
-      }
+      if (!(await readRun(store, client, ev.run_id, signal, { gone: true }))) return false
       const current = store.getState().runs[ev.run_id]
       const p = ev.payload as RunRetentionPayload
       if (current) store.getState().upsertRun({
@@ -491,86 +603,48 @@ export async function applyEvent(
       store.getState().applyFinishOpened(ev.run_id)
       break
     case 'run.input': {
-      if (!store.getState().runs[ev.run_id]) {
-        try {
-          store.getState().upsertRun(await client.runGet(ev.run_id))
-        } catch (err) {
-          if (!(err instanceof ApiError && err.status === 404)) {
-            noteUnreachable(store, client, err, signal)
-            return false
-          }
-        }
-      }
+      if (!(await readRun(store, client, ev.run_id, signal, { gone: true }))) return false
       const p = ev.payload as RunInputPayload
       store.getState().applyRunInput(ev.run_id, p.pending_inputs)
       break
     }
     case 'run.title': {
       const p = ev.payload as RunTitlePayload
-      if (!store.getState().runs[ev.run_id]) {
-        try {
-          store.getState().upsertRun(await client.runGet(ev.run_id))
-        } catch (err) {
-          noteUnreachable(store, client, err, signal)
-          return false
-        }
-      }
+      if (!(await readRun(store, client, ev.run_id, signal))) return false
       store.getState().applyRunTitle(ev.run_id, p.title)
       break
     }
     case 'run.model': {
       const p = ev.payload as RunModelPayload
-      if (!store.getState().runs[ev.run_id]) {
-        try {
-          store.getState().upsertRun(await client.runGet(ev.run_id))
-        } catch (err) {
-          noteUnreachable(store, client, err, signal)
-          return false
-        }
-      }
+      if (!(await readRun(store, client, ev.run_id, signal))) return false
       store.getState().applyRunModel(ev.run_id, p.model)
       break
     }
     case 'run.effort': {
       const p = ev.payload as RunEffortPayload
-      if (!store.getState().runs[ev.run_id]) {
-        try {
-          store.getState().upsertRun(await client.runGet(ev.run_id))
-        } catch (err) {
-          noteUnreachable(store, client, err, signal)
-          return false
-        }
-      }
+      if (!(await readRun(store, client, ev.run_id, signal))) return false
       store.getState().applyRunEffort(ev.run_id, p.effort)
+      break
+    }
+    case 'run.sleep': {
+      // A run this client has not loaded arrives with its sleep in its snapshot.
+      const p = ev.payload as RunSleepPayload
+      store.getState().patchRun(ev.run_id, { asleep_since: p.asleep_since, asleep_saved: p.asleep_saved, waking: p.waking, wake_error: p.wake_error, wake_error_since: p.wake_error_since })
       break
     }
     case 'run.protected': {
       const p = ev.payload as RunProtectedPayload
-      if (!store.getState().runs[ev.run_id]) {
-        try {
-          store.getState().upsertRun(await client.runGet(ev.run_id))
-        } catch (err) {
-          noteUnreachable(store, client, err, signal)
-          return false
-        }
-      }
+      if (!(await readRun(store, client, ev.run_id, signal))) return false
       store.getState().applyRunProtected(ev.run_id, p.protected)
+      // Protecting a session takes the right to steer from the teammate whose Always allow choice covered it, and unprotecting gives it back.
+      if (!(await readAutoAllow(store, client, ev.run_id, signal))) return false
       break
     }
     case 'run.mode':
     case 'run.wait.changed':
     case 'run.children': {
       if (ev.type === 'run.children') touchChildren(ev.run_id)
-      try {
-        const run = await client.runGet(ev.run_id)
-        if (signal?.aborted) return false
-        store.getState().upsertRun(run)
-      } catch (err) {
-        if (!(err instanceof ApiError && err.status === 404)) {
-          noteUnreachable(store, client, err, signal)
-          return false
-        }
-      }
+      if (!(await readRun(store, client, ev.run_id, signal, { gone: true, held: true }))) return false
       break
     }
     case 'run.controller': {
@@ -581,19 +655,14 @@ export async function applyEvent(
     }
     case 'run.account': {
       const p = ev.payload as RunAccountPayload
-      store.getState().applyRunAccount(ev.run_id, p.account_member_id, p.requested_account_member_id)
+      store.getState().applyRunAccount(ev.run_id, p)
       break
     }
     case 'run.archived': {
       const p = ev.payload as RunArchivedPayload
-      if (!store.getState().runs[ev.run_id]) {
-        try {
-          store.getState().upsertRun(await client.runGet(ev.run_id))
-        } catch (err) {
-          noteUnreachable(store, client, err, signal)
-          return false
-        }
-      }
+      const held = store.getState().runs[ev.run_id]
+      if (store.getState().runsPaged && (!held || held.subsessionsLeft)) store.setState({ runsStale: true })
+      else if (!(await readRun(store, client, ev.run_id, signal))) return false
       store.getState().applyRunArchived(ev.run_id, p.archived_at)
       break
     }
@@ -631,14 +700,7 @@ export async function applyEvent(
     }
     case 'git.branch': {
       const p = ev.payload as GitBranchPayload
-      if (!store.getState().runs[ev.run_id]) {
-        try {
-          store.getState().upsertRun(await client.runGet(ev.run_id))
-        } catch (err) {
-          noteUnreachable(store, client, err, signal)
-          return false
-        }
-      }
+      if (!(await readRun(store, client, ev.run_id, signal))) return false
       if (p.commit && !p.repo) store.getState().applyLastCommit(ev.run_id, p.commit, ev.time)
       store.getState().bumpWorkflowSignal('gitSeq', ev.run_id)
       break
@@ -659,6 +721,7 @@ export async function applyEvent(
           ...peer,
           member_id: s.runs[peer.run_id]?.member_id ?? '',
         })),
+        p.file_count,
       )
       break
     }
@@ -669,13 +732,35 @@ export async function applyEvent(
       if (paused !== null && ev.run_id) store.getState().setPaused(ev.run_id, paused)
       // A handoff publishes no run.status event, so the new owner arrives
       // with nothing else to carry it: re-read the run.
-      const kind = (ev.payload as { kind?: string } | null)?.kind
-      if (kind === 'handoff' && ev.run_id) {
-        try {
-          store.getState().upsertRun(await client.runGet(ev.run_id))
-        } catch (err) {
-          noteUnreachable(store, client, err, signal)
-          return false
+      const { kind, message } = (ev.payload as { kind?: string; message?: string } | null) ?? {}
+      // Nor does an Always allow change: its note is the only signal. An automatic answer's note changes nothing on the run.
+      // The sessions under it follow either change and get no entry of their own.
+      if (kind === 'handoff' && ev.run_id && !(await readRun(store, client, ev.run_id, signal, { held: true }))) return false
+      const automatic = kind === 'note' && !!message?.startsWith('allowed automatically')
+      // An automatic answer on a session this page shows as asking means the page is behind: the right to steer of whoever
+      // chose it came back, which no event says.
+      if (automatic && ev.run_id && store.getState().runs[ev.run_id] && !store.getState().runs[ev.run_id].auto_allow
+        && !(await readAutoAllow(store, client, ev.run_id, signal))) return false
+      // The workspace's steer-others rule decides who may steer, and so whether a teammate's Always allow answers; its change
+      // is only this note. The workspace is read again too, for the controls that follow the rule.
+      if (kind === 'note' && !ev.run_id && ev.workspace_id && message?.startsWith('workspace settings: steer_others set to')) {
+        const { identityKey } = store.getState()
+        const list = await client.workspaceListFull().catch(() => undefined)
+        if (signal?.aborted || store.getState().identityKey !== identityKey) return false
+        if (list) store.getState().setWorkspaces(list)
+        if (!(await readAutoAllowIn(store, client, ev.workspace_id, signal))) return false
+      }
+      const changed = kind === 'handoff' || (kind === 'note' && !!message?.includes('Always allow') && !automatic)
+      if (changed && ev.run_id && store.getState().runs[ev.run_id]) {
+        const all = Object.values(store.getState().runs)
+        const ids = [ev.run_id]
+        // Every level under it: the ids list grows as it is walked.
+        for (const id of ids) ids.push(...all.filter((r) => r.parent_run_id === id && !ids.includes(r.id)).map((r) => r.id))
+        // A finished session's record never carries the state: only the running ones are read again.
+        const running = new Set(all.filter((r) => r.status === 'running' || r.status === 'needs-attention').map((r) => r.id))
+        // The handoff's own session was read above.
+        for (const id of ids.filter((id) => (id === ev.run_id ? kind !== 'handoff' : running.has(id)))) {
+          if (!(await readRun(store, client, id, signal, { gone: true, held: true }))) return false
         }
       }
       break
@@ -685,26 +770,23 @@ export async function applyEvent(
       // server-computed attention count even for a room never opened.
       const runID = ev.run_id
       const workspaceID = ev.workspace_id
-      const payload = (ev.payload ?? {}) as { kind?: string; message_id?: string; state?: string }
+      const payload = (ev.payload ?? {}) as { kind?: string; message_id?: string; state?: string; resolution?: string }
       store.getState().clearTyping(runID, ev.actor_id)
-      if (
-        runID &&
-        (payload.kind === 'question' || payload.kind === 'reply')
-      ) {
-        try {
-          store.getState().upsertRun(await client.runGet(runID))
-        } catch (err) {
-          // Left unresolved so the stream recovers; else the attention badge stays stale.
-          noteUnreachable(store, client, err, signal)
-          return false
-        }
+      store.getState().noteRoomEvent()
+      // A failed read leaves the event for the stream to recover; else the attention badge stays stale.
+      if (runID && (payload.kind === 'question' || payload.kind === 'reply') && !(await readRun(store, client, runID, signal, { held: true }))) return false
+      // A deleted comment is excluded from the server's list, so a page
+      // reconcile would never remove the cached row; drop it directly.
+      if (runID && payload.resolution === 'deleted' && payload.message_id) {
+        store.getState().dropRoomMessage(runID, payload.message_id)
+        break
       }
       const held = runID
         ? store.getState().roomMessages[runID]?.find((message) => message.id === payload.message_id)
         : undefined
       // A steer request's agent delivery changes without its state, and the
       // payload does not carry it.
-      const current = held !== undefined && held.kind !== 'steer_request' && held.state === payload.state
+      const current = held !== undefined && held.kind !== 'steer_request' && held.state === payload.state && (held.resolution ?? '') === (payload.resolution ?? '')
       if (runID && workspaceID && store.getState().roomMessages[runID] && !current) {
         await reconcileRoomHistory(store, client, workspaceID, runID, payload.message_id)
           .then(() => store.getState().setRoomError(runID))
@@ -718,11 +800,11 @@ export async function applyEvent(
       break
     }
     case 'coord.message': {
-      // The event carries no body: every loaded list the message belongs to
-      // re-reads its newest page.
+      // The event carries no body: every list the message belongs to, loaded
+      // or still on its first read, re-reads its newest page.
       const p = ev.payload as CoordMessagePayload
-      const scopes = Object.values(store.getState().messageLists)
-        .map((list) => list.scope)
+      const state = store.getState()
+      const scopes = [...Object.values(state.messageLists).map((list) => list.scope), ...unreadMessageScopes(state)]
         .filter((scope) => inMessageScope(scope, p))
       await Promise.all(scopes.map((scope) => loadMessagePage(store, client, scope)))
       break
@@ -805,6 +887,9 @@ async function probeGateway(
  * time in sequence order. A reconnect with no cursor re-fetches.
  */
 const mergePollMs = 5000
+const waitingLaunchPollMs = 5000
+const waitingLaunchListMs = 60_000
+const saveDebounceMs = 10_000
 
 export function connect(store: RootStore, client: Api = api): () => void {
   const lifecycle = new AbortController()
@@ -820,19 +905,22 @@ export function connect(store: RootStore, client: Api = api): () => void {
   const stopSelection = store.subscribe((state, previous) => {
     // The gateway keys the selection by the server's answer, so an unlinked
     // gateway, hydrated only for onboarding, has nowhere to save it.
-    if (!state.hydrated || !state.info || !state.capabilities?.local?.includes('workspace.selection')) return
+    // Painting fills the store without the member having chosen anything.
+    if (!state.hydrated || (state.staleSince !== null && !previous.hydrated) || !state.info || !state.capabilities?.local?.includes('workspace.selection')) return
     if (state.activeWorkspace === previous.activeWorkspace && previous.hydrated) return
     const workspace = state.activeWorkspace
     selectionWrite = selectionWrite
       .then(() => client.localWorkspaceSelection(workspace))
       .then(() => {})
       .catch((err: unknown) => {
-        if (!signal.aborted) {
-          store.getState().setHydrated(true, err instanceof Error ? err.message : String(err))
-        }
+        // A toast, not the banner's error: no retry of the connection clears this.
+        if (!signal.aborted) toast.error(errorSentence(err))
       })
   })
 
+  const stopHistory = watchActiveHistory(store, client, signal)
+
+  paintSnapshot(store)
   const stopOutcomeSeen = watchOutcomeSeen(store, client)
   const stopPush = watchPush(store, client)
 
@@ -842,15 +930,46 @@ export function connect(store: RootStore, client: Api = api): () => void {
       const ev = queue.shift() as Event
       if (await applyEvent(store, ev, client, signal)) continue
       // The event named something we could not fetch. A fresh snapshot is the
-      // repair; the rest of the queue waits for it.
+      // repair; the rest of the queue waits for it. The snapshot does not
+      // carry lane history, which now lacks this event if it is one Lanes
+      // holds: its workspace's goes, and a mounted Lanes view reads it again.
+      if (signal.aborted) return
+      if (laneEventTypes.includes(ev.type) && !isReread(ev) && store.getState().laneHistory[ev.workspace_id]) {
+        store.setState((s) => {
+          const { [ev.workspace_id]: _incomplete, ...laneHistory } = s.laneHistory
+          return { laneHistory }
+        })
+      }
       void load()
       return
     }
+    // Once per burst, and inside it: the events that arrive meanwhile queue behind this drain.
+    if (signal.aborted || hydrating || !store.getState().runsStale) return
+    await rereadRuns(store, client, signal).catch((err: unknown) => {
+      noteUnreachable(store, client, err, signal)
+      void load()
+    })
   })
 
   const pump = () => {
     chain = chain.then(drain).catch(ignore)
+    chain = chain.then(scheduleSave)
   }
+
+  // A long live session would otherwise save once, at its first load.
+  let saveTimer: ReturnType<typeof setTimeout> | null = null
+  const saveNow = () => {
+    if (!signal.aborted && store.getState().staleSince === null) saveSnapshot(store)
+  }
+  const scheduleSave = () => {
+    if (saveTimer) clearTimeout(saveTimer)
+    saveTimer = setTimeout(saveNow, saveDebounceMs)
+  }
+  const onHide = () => {
+    if (document.visibilityState === 'hidden') saveNow()
+  }
+  document.addEventListener('visibilitychange', onHide)
+  window.addEventListener('pagehide', saveNow)
 
   const load = async () => {
     if (signal.aborted || hydrating || store.getState().streamDead) return
@@ -920,10 +1039,13 @@ export function connect(store: RootStore, client: Api = api): () => void {
         if (signal.aborted) return
         const s = store.getState()
         const refusal = data?.refusal
-        recordUnreachable(store, client, kind === 'server' ? edgeHop(detail, refusal, store) ?? kind : kind, refusal?.approval_code, measuredAt(store, data))
+        const hop = kind === 'server' ? edgeHop(detail, refusal, store) ?? kind : kind
+        recordUnreachable(store, client, hop, refusal?.approval_code, measuredAt(store, data), retiredText(data))
         // A refused subscribe never goes live, so nothing else records this.
         // A dead token already recorded is more precise than a dead hop.
-        if (!s.hydrated && !s.streamDead) s.setHydrated(false, detail)
+        // A painted snapshot stays on screen with the error written beside
+        // it, unless access itself was refused.
+        if (!s.streamDead && (!s.hydrated || s.staleSince !== null)) s.setHydrated(s.hydrated && !accessRefusals.has(hop), detail)
       },
       onUpgradeRequired: (required) => store.getState().setUpdateRequired(required),
       afterSeq: () => store.getState().lastSeq,
@@ -940,12 +1062,30 @@ export function connect(store: RootStore, client: Api = api): () => void {
       coalesce(store, 'devices', () => loadDevices(store, client).catch(ignore))
       coalesce(store, 'watches', () => loadWatches(store, client).catch(ignore))
       coalesce(store, 'merges', () => loadMergeProposals(store, client))
+      coalesce(store, 'edge', () => loadEdge(store, client).catch(ignore))
       return
     }
     clearTimeout(retryTimer)
     retryTimer = null
     attempts = 0
     void load()
+  })
+
+  // A waiting launch publishes no event either: while the store holds one whose
+  // ending it has not seen it is asked after, and once a minute the list is
+  // read for one made from another device or the command line.
+  let launchTicks = 0
+  const launchTimer = setInterval(() => {
+    const s = store.getState()
+    launchTicks = (launchTicks + 1) % (waitingLaunchListMs / waitingLaunchPollMs)
+    if (keepsLaunches(s) && (launchTicks === 0 || Object.values(s.waitingLaunches).some(launchUnsettled))) {
+      refreshWaitingLaunches(store, client, signal)
+    }
+  }, waitingLaunchPollMs)
+
+  // server.edge answers a super admin with more than a member; watchEdge drops the answer when the role changes.
+  const stopRole = store.subscribe((state, previous) => {
+    if (!signal.aborted && state.info?.member.role !== previous.info?.member.role) coalesce(store, 'edge', () => loadEdge(store, client).catch(ignore))
   })
 
   // Proposing and cancelling a merge publish no event, so while a code or proposal is open it is polled.
@@ -961,6 +1101,7 @@ export function connect(store: RootStore, client: Api = api): () => void {
     if (probe && 'rejected' in probe) {
       // Every reconnect would carry the same rejected credential, so the
       // stream is never opened.
+      refuseSnapshot(store)
       store.getState().setStreamDead()
       store.getState().setConnection('offline')
       store.getState().setHydrated(false, probe.rejected)
@@ -970,15 +1111,23 @@ export function connect(store: RootStore, client: Api = api): () => void {
       // The handshake status never reaches the stream code, so this stays the
       // reason while the stream keeps retrying.
       const { refused } = probe
-      recordUnreachable(store, client, refusalKind(refused, store), refused.data?.refusal?.approval_code, measuredAt(store, refused.data))
+      const kind = refusalKind(refused, store)
+      recordUnreachable(store, client, kind, refused.data?.refusal?.approval_code, measuredAt(store, refused.data), retiredText(refused.data))
       // The client prefixes its own request path; the gateway's words are
       // what the page shows.
-      store.getState().setHydrated(false, refused.message.replace(/^[^\s:]+: /, ''))
+      // An unreachable server keeps a painted snapshot on screen; an access
+      // refusal must not show data the member may no longer read.
+      const keep = refused.status === 503 && store.getState().staleSince !== null && !(kind && accessRefusals.has(kind))
+      store.getState().setHydrated(keep, refused.message.replace(/^[^\s:]+: /, ''))
+      if (!keep) clearSnapshot()
     } else if (probe) {
       store.getState().setCapabilities(probe.unlinked.capabilities)
       store.getState().setLinkStatus(probe.unlinked.status)
       store.getState().setConnection('offline')
+      clearSnapshot()
       store.getState().setHydrated(true)
+      // The painted records belong to a server this gateway no longer links.
+      store.setState({ staleSince: null, info: null, identityKey: null, runs: {}, workspaces: {} })
       store.getState().setUnreachable(null)
       redirectRoute(store, { name: 'onboarding', params: {} })
       return
@@ -989,8 +1138,14 @@ export function connect(store: RootStore, client: Api = api): () => void {
   return () => {
     lifecycle.abort()
     stopWake()
+    stopRole()
+    document.removeEventListener('visibilitychange', onHide)
+    window.removeEventListener('pagehide', saveNow)
+    if (saveTimer) clearTimeout(saveTimer)
     clearInterval(mergeTimer)
+    clearInterval(launchTimer)
     stopSelection()
+    stopHistory()
     stopOutcomeSeen()
     stopPush()
     if (retryTimer) clearTimeout(retryTimer)
