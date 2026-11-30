@@ -143,7 +143,7 @@ function Machine({ result: r, readAt, failed, reading, refresh, live }: { result
         <RefusalRow what="launch" refusal={r.last_launch_refusal} />
         <RefusalRow what="wake" refusal={r.last_wake_refusal} />
       </SettingsSection>
-      <Counts day={r.day} fortnight={r.fortnight} />
+      <Counts day={r.day} fortnight={r.fortnight} awakeDay={r.awake_vm_seconds_day} awakeFortnight={r.awake_vm_seconds_fortnight} />
     </>
   )
 }
@@ -362,7 +362,35 @@ const number = 'w-20 px-3 text-right whitespace-nowrap tabular-nums'
 
 const counterName = (c: ServerCapacityCount) => [c.kind, c.op, c.cause].filter(Boolean).join(' ')
 
-function Counts({ day, fortnight }: { day: ServerCapacityCount[]; fortnight: ServerCapacityCount[] }) {
+const twoDigits = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 2 })
+
+/** Awake VM hours, or nothing when the server has not counted any: one before it counted them, or with no VM awake yet. */
+const awakeHours = (seconds: number | undefined) => (seconds !== undefined && seconds > 0 ? seconds / 3600 : undefined)
+
+function AwakeHours({ seconds }: { seconds: number | undefined }) {
+  const hours = awakeHours(seconds)
+  return hours === undefined ? <span className="whitespace-normal text-muted">Not known yet</span> : <>{twoDigits.format(hours)} h</>
+}
+
+/** `amount` per awake VM hour; a plain count when the awake time is not known, and the hours beside a rate over less than one. */
+function PerAwakeHour({ amount, seconds }: { amount: number; seconds: number | undefined }) {
+  const hours = awakeHours(seconds)
+  if (hours === undefined) {
+    return <>{amount}<span className="block text-ui-xs whitespace-normal text-muted">a count</span></>
+  }
+  return (
+    <>
+      {twoDigits.format(amount / hours)}
+      {hours < 1 && <span className="block text-ui-xs whitespace-normal text-muted">over {twoDigits.format(hours)} h</span>}
+    </>
+  )
+}
+
+const frozenSeconds = (counts: ServerCapacityCount[]) =>
+  counts.filter((c) => c.kind === 'freeze' && c.op === 'thawed').reduce((sum, c) => sum + (c.waited_seconds ?? 0), 0)
+const saveOf = (op: string, cause?: string) => (c: ServerCapacityCount) => c.kind === 'save' && c.op === op && (cause === undefined || c.cause === cause)
+
+function Counts({ day, fortnight, awakeDay, awakeFortnight }: { day: ServerCapacityCount[]; fortnight: ServerCapacityCount[]; awakeDay?: number; awakeFortnight?: number }) {
   if (fortnight.length === 0) {
     return (
       <SettingsSection title="Last 24 hours and 14 days, in whole UTC hours">
@@ -370,7 +398,7 @@ function Counts({ day, fortnight }: { day: ServerCapacityCount[]; fortnight: Ser
       </SettingsSection>
     )
   }
-  const rows: [string, string | null, (counts: ServerCapacityCount[]) => string][] = [
+  const rows: [string, string | null, (counts: ServerCapacityCount[], awake: number | undefined) => ReactNode][] = [
     ['Launches refused', "A waiting subsession's retries count each time.", (counts) => String(counted(counts, launchRefusal))],
     ['Subsessions that waited for room', null, (counts) => String(counted(counts, (c) => c.kind === 'wait'))],
     ['Mean wait before a start', 'Waits that ended in a start.', (counts) => waits(counts, 'mean')],
@@ -378,13 +406,19 @@ function Counts({ day, fortnight }: { day: ServerCapacityCount[]; fortnight: Ser
     ['Share of used memory held by sessions idle over an hour or closed', 'At memory and stall refusals.', idleShare],
     ['Wakes refused', null, (counts) => String(counted(counts, (c) => refusalOf('wake')(c) || refusalOf('wake-auto')(c)))],
     ['Of these, tried by the server itself', null, (counts) => String(counted(counts, refusalOf('wake-auto')))],
+    ['Awake VM hours', 'Session VMs awake or frozen, summed over the VMs. Not known on a server that does not count it or before a VM was awake; the rows below are then counts.', (_, awake) => <AwakeHours seconds={awake} />],
+    ['Seconds frozen per awake VM hour', 'By the memory brake, until thawed or saved.', (counts, awake) => <PerAwakeHour amount={frozenSeconds(counts)} seconds={awake} />],
+    ['Saves of working VMs per awake VM hour', 'By the memory guard or an admission short of memory.', (counts, awake) => <PerAwakeHour amount={counted(counts, saveOf('working'))} seconds={awake} />],
+    ['Saves with a live background task per awake VM hour', null, (counts, awake) => <PerAwakeHour amount={counted(counts, saveOf('background'))} seconds={awake} />],
+    ['Of these, by the idle sleep', null, (counts, awake) => <PerAwakeHour amount={counted(counts, saveOf('background', 'idle-sleep'))} seconds={awake} />],
+    ['Of these, for memory', null, (counts, awake) => <PerAwakeHour amount={counted(counts, saveOf('background', 'memory'))} seconds={awake} />],
   ]
   const byName = new Map(day.map((c) => [counterName(c), c]))
   return (
     <SettingsSection title="Last 24 hours and 14 days, in whole UTC hours">
       <div className="min-w-0 overflow-x-auto">
         <table className="w-full text-ui">
-          <caption className="sr-only">Refusals and waits over the last 24 hours and 14 days</caption>
+          <caption className="sr-only">Refusals, waits, freezes and saves over the last 24 hours and 14 days</caption>
           <thead className="text-ui-sm">
             <tr className="border-b border-seam">
               <th className="px-4 py-1.5 text-left font-normal text-muted" scope="col"><span className="sr-only">What</span></th>
@@ -399,8 +433,8 @@ function Counts({ day, fortnight }: { day: ServerCapacityCount[]; fortnight: Ser
                   <span className="text-text">{label}</span>
                   {help && <span className="block text-ui-sm text-muted">{help}</span>}
                 </th>
-                <td className={cn(number, 'py-2 align-top')}>{value(day)}</td>
-                <td className={cn(number, 'py-2 pr-4 align-top')}>{value(fortnight)}</td>
+                <td className={cn(number, 'py-2 align-top')}>{value(day, awakeDay)}</td>
+                <td className={cn(number, 'py-2 pr-4 align-top')}>{value(fortnight, awakeFortnight)}</td>
               </tr>
             ))}
           </tbody>
