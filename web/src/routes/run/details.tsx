@@ -241,6 +241,10 @@ const heldLabel = (
   </span>
 )
 
+// AbortSignal.any is missing on older Android WebViews; there a read is bounded by nothing but closing Details.
+const heldSignal = (stop: AbortSignal) =>
+  typeof AbortSignal.any === 'function' ? AbortSignal.any([stop, AbortSignal.timeout(heldPollMs)]) : stop
+
 /** The server's own sentences on what held the session's VM back for CPU or memory, re-read while the session runs. */
 export function Held({ run }: { run: RunRecord }) {
   const live = useCapability().hasMethod('run.held') && !isTerminal(run.status)
@@ -255,7 +259,7 @@ function HeldLines({ runID }: { runID: string }) {
     let timer: number | undefined
     const read = () => {
       // A stalled call must not end the reads, so each is bounded by the interval.
-      api.runHeld(runID, AbortSignal.any([stop.signal, AbortSignal.timeout(heldPollMs)])).then(
+      api.runHeld(runID, heldSignal(stop.signal)).then(
         (answer) => {
           if (stop.signal.aborted) return
           setHeld({ lines: answer.lines })
@@ -268,7 +272,7 @@ function HeldLines({ runID }: { runID: string }) {
             setHeld({ lines: [], absent: true })
             return
           }
-          setHeld((last) => ({ lines: last?.lines ?? [], error: message(err) }))
+          setHeld((last) => ({ lines: last?.lines ?? [], error: err instanceof ApiError ? message(err) : `run.held: ${message(err)}` }))
           timer = window.setTimeout(read, heldPollMs)
         },
       )
@@ -282,10 +286,10 @@ function HeldLines({ runID }: { runID: string }) {
   if (!held || held.absent) return null
   if (held.lines.length === 0 && !held.error) return null
   return (
-    <Row label={heldLabel}>
+    <Row label={held.lines.length > 0 ? heldLabel : 'Held back'}>
       <span className="flex flex-col gap-1.5">
         {held.lines.map((line) => <span key={line}>{line}</span>)}
-        {held.error && <span className="text-muted">{held.error}</span>}
+        {held.error && <span className="text-muted">{held.lines.length > 0 ? `Could not refresh: ${held.error}` : held.error}</span>}
       </span>
     </Row>
   )

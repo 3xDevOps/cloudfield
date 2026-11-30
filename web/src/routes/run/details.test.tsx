@@ -102,11 +102,30 @@ describe('what held the session back', () => {
   })
 
   it('keeps the last lines beside the error of a failed read', async () => {
-    vi.mocked(api.runHeld).mockResolvedValueOnce({ lines: [busy] }).mockRejectedValue(new Error('run.held: connection refused'))
-    await mount()
+    vi.mocked(api.runHeld).mockResolvedValueOnce({ lines: [busy] }).mockRejectedValue(new ApiError(503, 'run.held: connection refused', -32004))
+    const view = await mount()
     await act(async () => vi.advanceTimersByTime(heldPollMs))
     expect(screen.getByText(busy)).toBeDefined()
-    expect(screen.getByText('run.held: connection refused')).toBeDefined()
+    expect(screen.getByText('Could not refresh: run.held: connection refused')).toBeDefined()
+    expect(view.container.querySelector('dt svg')).not.toBeNull()
+  })
+
+  it('names the call in an error that does not, such as a timeout', async () => {
+    vi.mocked(api.runHeld).mockRejectedValue(Object.assign(new Error('signal timed out'), { name: 'TimeoutError' }))
+    await mount()
+    expect(screen.getByText('run.held: signal timed out')).toBeDefined()
+  })
+
+  it('still reads where AbortSignal.any is missing', async () => {
+    const any = Object.getOwnPropertyDescriptor(AbortSignal, 'any')!
+    Object.defineProperty(AbortSignal, 'any', { value: undefined, configurable: true })
+    vi.mocked(api.runHeld).mockResolvedValue({ lines: [busy] })
+    try {
+      await mount()
+      expect(screen.getByText(busy)).toBeDefined()
+    } finally {
+      Object.defineProperty(AbortSignal, 'any', any)
+    }
   })
 
   it('takes method not found from an older server as not offered, and stops asking', async () => {
@@ -144,9 +163,10 @@ describe('what held the session back', () => {
   })
 
   it('shows the real error when the call fails', async () => {
-    vi.mocked(api.runHeld).mockRejectedValue(new Error('run.held: the server was not started with a scheduler'))
-    await mount()
+    vi.mocked(api.runHeld).mockRejectedValue(new ApiError(503, 'run.held: the server was not started with a scheduler', -32004))
+    const view = await mount()
     expect(screen.getByText('Held back')).toBeDefined()
     expect(screen.getByText('run.held: the server was not started with a scheduler')).toBeDefined()
+    expect(view.container.querySelector('dt svg')).toBeNull()
   })
 })

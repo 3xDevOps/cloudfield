@@ -75,10 +75,15 @@ test('a session\'s details show what held its VM back, re-read every 10 s, and t
   await testInfo.attach('details-held', { body: await page.screenshot(), contentType: 'image/png' })
 
   held.answer = { error: 'run.held: the server was not started with a scheduler' }
-  await expect(facts.getByText('run.held: the server was not started with a scheduler', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await expect(facts.getByText('Could not refresh: run.held: the server was not started with a scheduler', { exact: true })).toBeVisible({ timeout: 15_000 })
   await expect(facts.getByText(frozen, { exact: true })).toBeVisible()
   await testInfo.attach('details-error', { body: await page.screenshot(), contentType: 'image/png' })
 
   held.answer = { lines: [] }
   await expect(facts.getByText('Held back', { exact: true })).toHaveCount(0, { timeout: 15_000 })
+
+  held.answer = { error: 'run.held: the server was not started with a scheduler' }
+  await expect(facts.getByText('run.held: the server was not started with a scheduler', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await expect(facts.locator('dt', { hasText: 'Held back' }).locator('svg')).toHaveCount(0)
+  await testInfo.attach('details-error-only', { body: await page.screenshot(), contentType: 'image/png' })
 })
