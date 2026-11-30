@@ -272,27 +272,47 @@ func TestAPromptQueuedBehindATurnStartsTheTurnOfAVMStartedFromItsDisk(t *testing
 
 func TestAPromptQueuedBehindATurnIsReportedUnsentWhenAKillCannotWakeTheSavedVM(t *testing.T) {
 	t.Parallel()
-	const want = "queued behind the turn of a killed VM"
-	// An agent that cannot restore its conversation in a new process keeps
-	// a saved state it cannot restore, so the wake fails.
-	e, mr := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime { return mr }, func(cfg *Config) { cfg.sleepAnyAgent = false })
-	run, cid, told := e.queueBehindTheTurn(t, mr, want)
-	mr.setAvailable(3 << 30)
-	e.guard(t)
-	if !mr.isSaved(cid) {
-		t.Fatal("the guard did not save the working VM")
+	// A run whose finish evidence cannot be captured is kept for a retry,
+	// and its driver is not stopped.
+	for _, evidenceFails := range []bool{false, true} {
+		t.Run(fmt.Sprintf("evidence fails %v", evidenceFails), func(t *testing.T) {
+			t.Parallel()
+			const want = "queued behind the turn of a killed VM"
+			// An agent that cannot restore its conversation in a new process
+			// keeps a saved state it cannot restore, so the wake fails.
+			e, mr := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime { return mr }, func(cfg *Config) { cfg.sleepAnyAgent = false })
+			capture := newSchedulerEvidenceCapture(e.ws.ID)
+			e.sched.UseEvidence(capture)
+			run, cid, told := e.queueBehindTheTurn(t, mr, want)
+			mr.setAvailable(3 << 30)
+			e.guard(t)
+			if !mr.isSaved(cid) {
+				t.Fatal("the guard did not save the working VM")
+			}
+			mr.saveMu.Lock()
+			mr.restoreErr = errors.New("restore: monitor exited")
+			mr.saveMu.Unlock()
+			if evidenceFails {
+				capture.mu.Lock()
+				capture.failures = 1
+				capture.mu.Unlock()
+			}
+			if err := e.sched.Kill(t.Context(), run.ID, e.member.ID); err != nil {
+				t.Fatalf("Kill of a VM that cannot wake: %v", err)
+			}
+			waitFor(t, "the session ended", func() bool {
+				got, _ := e.db.GetRun(t.Context(), run.ID)
+				return got.Status.Terminal()
+			})
+			if evidenceFails {
+				waitFor(t, "the session kept for its evidence", func() bool {
+					sc, err := e.sched.readSidecar(run.ID)
+					return err == nil && sc.Retained
+				})
+			}
+			reportedUnsent(t, e.sched, mr.acpRuntime, run.ID, want, told)
+		})
 	}
-	mr.saveMu.Lock()
-	mr.restoreErr = errors.New("restore: monitor exited")
-	mr.saveMu.Unlock()
-	if err := e.sched.Kill(t.Context(), run.ID, e.member.ID); err != nil {
-		t.Fatalf("Kill of a VM that cannot wake: %v", err)
-	}
-	waitFor(t, "the session ended", func() bool {
-		got, _ := e.db.GetRun(t.Context(), run.ID)
-		return got.Status.Terminal()
-	})
-	reportedUnsent(t, e.sched, mr.acpRuntime, run.ID, want, told)
 }
 
 // A save that fails leaves the VM awake, and the server reopens its agent;

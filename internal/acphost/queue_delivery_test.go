@@ -255,6 +255,39 @@ func TestRequeuedPromptsStartATurnAndFollowInOrder(t *testing.T) {
 	}
 }
 
+// A session whose agent went away takes no requeued prompt, and reports
+// none: its caller tells their senders.
+func TestAClosedSessionRefusesRequeuedPrompts(t *testing.T) {
+	t.Parallel()
+	detachedAgent, closedAgent := newMockAgent(t, loadFixture(t, "claude")), newMockAgent(t, loadFixture(t, "claude"))
+	detachedAgent.onPrompt = func(_ *mockAgent, call promptCall) (any, *acp.RequestError) {
+		<-call.ctx.Done()
+		return nil, acp.NewRequestCancelled(nil)
+	}
+	detached, _ := startMock(t, detachedAgent, Config{})
+	closed, _ := startMock(t, closedAgent, Config{})
+	if _, err := detached.Prompt(context.Background(), textPrompt("first"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	kept := make(deliveries, 1)
+	if r, err := detached.Prompt(context.Background(), textPrompt("kept"), false, kept.report); err != nil || r.Outcome != OutcomeQueued {
+		t.Fatalf("kept: %+v %v", r, err)
+	}
+	queued := detached.Detach()
+	_ = closedAgent.stdout.Close()
+	<-closed.Done()
+	if closed.Requeue(queued) {
+		t.Fatal("a closed session took the requeued prompts")
+	}
+	if st := closed.State(); st.Queued != 0 || st.TurnInFlight {
+		t.Fatalf("the closed session after the refusal: %+v", st)
+	}
+	kept.none(t)
+	if closedAgent.called(acp.AgentMethodSessionPrompt) {
+		t.Fatal("the closed session's agent was prompted")
+	}
+}
+
 func TestQueuedPromptReportsTheConnectionClosing(t *testing.T) {
 	m := newMockAgent(t, loadFixture(t, "codex"))
 	started := make(chan struct{})
