@@ -8306,7 +8306,8 @@ Categories:
     significant digits: the seconds frozen (`waited_seconds` of
     `freeze thawed`; 3600 is frozen the whole hour), the saves of working
     VMs (`save working`), and the saves with a background shell running
-    (`save background`), split by the idle sleep (`idle-sleep`) and by the
+    (`save background`, which only an Enhanced Claude Code session
+    reports), split by the idle sleep (`idle-sleep`) and by the
     memory guard (`memory`). A column whose awake hours round to under one
     says them under its first rate, and under the others for a screen reader
     only. A column without the awake time (the field absent or 0: a server

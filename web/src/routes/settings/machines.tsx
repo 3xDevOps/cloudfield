@@ -408,7 +408,7 @@ function Counts({ day, fortnight, awakeDay, awakeFortnight }: { day: ServerCapac
     ['Awake VM hours', 'Session VMs awake or frozen, summed. Until it is known, the rows below show totals.', (_, hours) => (hours === undefined ? '–' : `${twoDigits.format(hours)} h`)],
     [rate('Seconds frozen'), 'By the memory brake, until thawed or saved. 3600 means frozen the whole hour.', (counts, hours) => <PerAwakeHour amount={frozenSeconds(counts)} hours={hours} first />],
     [rate('Saves of working VMs'), 'By the memory guard or an admission short of memory.', (counts, hours) => <PerAwakeHour amount={counted(counts, saveOf('working'))} hours={hours} />],
-    [rated ? 'Saves with a background shell running, per awake VM hour' : 'Saves with a background shell running', 'Only a shell the agent started and does not wait for; the VM wakes with it where it was.', (counts, hours) => <PerAwakeHour amount={counted(counts, saveOf('background'))} hours={hours} />],
+    [rated ? 'Saves with a background shell running, per awake VM hour' : 'Saves with a background shell running', 'Only a shell an Enhanced Claude Code agent started and does not wait for; other sessions are not counted. The VM wakes with it where it was.', (counts, hours) => <PerAwakeHour amount={counted(counts, saveOf('background'))} hours={hours} />],
     ['Of these, by the idle sleep', null, (counts, hours) => <PerAwakeHour amount={counted(counts, saveOf('background', 'idle-sleep'))} hours={hours} />],
     ['Of these, by the memory guard', null, (counts, hours) => <PerAwakeHour amount={counted(counts, saveOf('background', 'memory'))} hours={hours} />],
   ] : []
