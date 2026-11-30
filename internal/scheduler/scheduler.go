@@ -254,6 +254,9 @@ type Scheduler struct {
 	capacityReservations uint64
 	// memoryClaims is guarded by capacityGate.
 	memoryClaims []*memoryClaim
+	// startsClosed refuses every admission once a server update is
+	// committed (CloseStarts). Guarded by capacityGate.
+	startsClosed bool
 
 	// members is what the spare sessions follow of each member, and
 	// sparesLeft the spares whose removal failed, both guarded by mu.

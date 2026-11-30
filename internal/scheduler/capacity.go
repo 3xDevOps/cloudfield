@@ -133,6 +133,9 @@ type memoryClaim struct {
 	held     uint64
 	grew     time.Time
 	released bool
+	// admitted marks the reservation of a start that already holds an
+	// admission (admitStart): closing starts does not refuse it.
+	admitted bool
 }
 
 // memoryShortage is a memory refusal that saving idle VMs can lift: the
@@ -187,15 +190,15 @@ func (s *Scheduler) reserveLaunch(ctx context.Context, run domain.RunID, retry b
 	if retry {
 		op = opLaunchRetry
 	}
-	return s.reserve(ctx, &memoryClaim{bytes: startupMemoryBytes, op: op, run: run, reclaim: reclaim})
+	return s.reserve(ctx, &memoryClaim{bytes: startupMemoryBytes, op: op, run: run, reclaim: reclaim, admitted: true})
 }
 
 // reserveWake admits the wake of a sleeping container: a saved VM must fit
 // the memory its restore loads back, and the disk needs startupDiskBytes
 // free but not the reserve.
-func (s *Scheduler) reserveWake(ctx context.Context, run domain.RunID, cid runtime.ID) (func(), error) {
+func (s *Scheduler) reserveWake(ctx context.Context, run domain.RunID, cid runtime.ID, admitted bool) (func(), error) {
 	claim := s.wakeClaim(cid)
-	claim.op, claim.run = opWake, run
+	claim.op, claim.run, claim.admitted = opWake, run, admitted
 	if ctx.Value(autoWake{}) != nil {
 		claim.op = opWakeAuto
 	}
@@ -217,6 +220,9 @@ func (s *Scheduler) reserveBoot(ctx context.Context, run domain.RunID, cid runti
 		return nil, fmt.Errorf("%w: waiting for capacity probe: %w", ErrCapacityUnknown, probeCtx.Err())
 	}
 	defer func() { <-s.capacityGate }()
+	if s.startsClosed {
+		return nil, ErrServerUpdating
+	}
 	available, floor, err := s.hostMemory()
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCapacityUnknown, err)
@@ -388,6 +394,9 @@ func (s *Scheduler) tryReserveCapacity(ctx context.Context, claim *memoryClaim) 
 		return nil, fmt.Errorf("%w: waiting for capacity probe: %w", ErrCapacityUnknown, probeCtx.Err())
 	}
 	defer func() { <-s.capacityGate }()
+	if s.startsClosed && !claim.admitted {
+		return nil, ErrServerUpdating
+	}
 	if err := probeCtx.Err(); err != nil {
 		return nil, fmt.Errorf("%w: capacity probe: %w", ErrCapacityUnknown, err)
 	}

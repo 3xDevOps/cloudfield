@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 func TestServerUpdateStartsEmpty(t *testing.T) {
@@ -246,6 +248,170 @@ func TestReleaseChannelOfADatabaseWhoseFirstRunWasInterrupted(t *testing.T) {
 				if err != nil || got != tc.want {
 					t.Fatalf("channel = %q, %v; want %q", got, err, tc.want)
 				}
+			}
+		})
+	}
+}
+
+// A server from before automatic updates were a choice updated itself when
+// idle. The upgrade turns that off, keeps a note for its admins until one
+// chooses, and drops the update the server had scheduled itself, never a
+// member's. That holds whether or not the database carries the marker of
+// one this migrator created. A database with no member yet is a new server
+// and gets no note.
+func TestAutoUpdateMigration(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fresh := openTestDB(t)
+	got, err := fresh.GetServerUpdate(ctx)
+	if err != nil || got.AutoUpdate != AutoUpdateOff || got.AutoUpdateNote != 0 {
+		t.Fatalf("new database = %+v, %v; want automatic updates off and no note", got, err)
+	}
+
+	type server struct {
+		pendingBy string
+		marked    bool
+		member    bool
+		note      int
+	}
+	for _, sv := range []server{
+		{pendingBy: "server", marked: true, member: true, note: AutoUpdateNoteDropped},
+		{pendingBy: "server", member: true, note: AutoUpdateNoteDropped},
+		{pendingBy: "mem_a", marked: true, member: true, note: AutoUpdateNoteOff},
+		{marked: true, member: true, note: AutoUpdateNoteOff},
+		{member: true, note: AutoUpdateNoteOff},
+		{marked: true},
+	} {
+		path := filepath.Join(t.TempDir(), "aether.db")
+		raw := openLegacy(t, path, 123)
+		if sv.marked {
+			if _, err = raw.ExecContext(ctx, newDatabaseMarker); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if sv.member {
+			if _, err = raw.ExecContext(ctx, `INSERT INTO members (id, display_name, color, role, created_at) VALUES ('mem_a', 'A', '#e6194b', 'super_admin', 1)`); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if sv.pendingBy != "" {
+			if _, err = raw.ExecContext(ctx, `INSERT INTO server_update_state (id, pending_version, pending_requested_by, pending_requested_at)
+				VALUES (1, 'v0.9.0-nightly.13', ?, 1) ON CONFLICT (id) DO UPDATE SET
+				pending_version = excluded.pending_version, pending_requested_by = excluded.pending_requested_by,
+				pending_requested_at = excluded.pending_requested_at`, sv.pendingBy); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_ = raw.Close()
+		db, oerr := Open(path)
+		if oerr != nil {
+			t.Fatal(oerr)
+		}
+		got, err = db.GetServerUpdate(ctx)
+		if err != nil || got.AutoUpdate != AutoUpdateOff || got.AutoUpdateNote != sv.note {
+			t.Fatalf("%+v = %+v, %v; want off with note %d", sv, got, err, sv.note)
+		}
+		if kept := got.Pending != nil; kept != (sv.pendingBy == "mem_a") {
+			t.Fatalf("%+v: pending = %+v", sv, got.Pending)
+		}
+		if err = db.SetAutoUpdate(ctx, "nightly"); err == nil {
+			t.Fatal("an unknown automatic-updates value was stored")
+		}
+		if err = db.SetAutoUpdate(ctx, AutoUpdateAvailable); err != nil {
+			t.Fatal(err)
+		}
+		if err = db.SetPromptedServerUpdate(ctx, "v0.9.0-nightly.14"); err != nil {
+			t.Fatal(err)
+		}
+		if err = db.SetLastServerUpdate(ctx, ServerUpdateAttempt{Version: "v0.9.0-nightly.13", Outcome: ServerUpdateApplied, Rule: AutoUpdateAvailable, At: time.Unix(5, 0)}); err != nil {
+			t.Fatal(err)
+		}
+		got, err = db.GetServerUpdate(ctx)
+		if err != nil || got.AutoUpdate != AutoUpdateAvailable || got.AutoUpdateNote != 0 || got.PromptedVersion != "v0.9.0-nightly.14" || got.Last == nil || got.Last.Rule != AutoUpdateAvailable {
+			t.Fatalf("after choosing = %+v, %v; want available, no note, the prompted release and the last rule", got, err)
+		}
+		_ = db.Close()
+	}
+}
+
+// Turning automatic updates off clears the server's own pending update in
+// the same write, and never a member's.
+func TestAutoUpdateOffClearsTheServersPendingUpdate(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db := openTestDB(t)
+	at := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	for _, pending := range []PendingServerUpdate{
+		{Version: "v0.9.0-nightly.13", RequestedBy: "server", RequestedAt: at},
+		{Version: "v0.9.0-nightly.13", RequestedBy: "mem_a", RequestedAt: at},
+	} {
+		by, kept := pending.RequestedBy, pending.RequestedBy == "mem_a"
+		if err := db.SetPendingServerUpdate(ctx, &pending); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.SetAutoUpdate(ctx, AutoUpdateIdle); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := db.GetServerUpdate(ctx); err != nil || got.Pending == nil {
+			t.Fatalf("after idle: %+v, %v; want the pending update by %s kept", got, err, by)
+		}
+		if err := db.SetAutoUpdate(ctx, AutoUpdateOff); err != nil {
+			t.Fatal(err)
+		}
+		got, err := db.GetServerUpdate(ctx)
+		if err != nil || (got.Pending != nil) != kept {
+			t.Fatalf("after off: pending by %s = %+v, %v; want kept=%v", by, got.Pending, err, kept)
+		}
+	}
+}
+
+func TestRecordServerUpdateOutcomeClearsOnlyARequestNoLaterThanTheSwap(t *testing.T) {
+	t.Parallel()
+	swapped := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name      string
+		version   string
+		requested time.Time
+		swapped   time.Time
+		outcome   string
+		by        domain.MemberID
+		cleared   bool
+	}{
+		{"requested before the swap", "v0.2.0", swapped.Add(-time.Minute), swapped, ServerUpdateRolledBack, "mem_1", true},
+		{"requested at the swap", "v0.2.0", swapped, swapped, ServerUpdateRolledBack, "mem_1", true},
+		{"requested after the swap", "v0.2.0", swapped.Add(time.Minute), swapped, ServerUpdateRolledBack, "mem_1", false},
+		{"another version", "v0.3.0", swapped.Add(-time.Minute), swapped, ServerUpdateRolledBack, "mem_1", false},
+		{"no swap time", "v0.2.0", swapped, time.Time{}, ServerUpdateRolledBack, "mem_1", true},
+		{"another member's request, rolled back", "v0.2.0", swapped.Add(-time.Minute), swapped, ServerUpdateRolledBack, "server", false},
+		{"another member's request, applied", "v0.2.0", swapped.Add(-time.Minute), swapped, ServerUpdateApplied, "server", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			db := openTestDB(t)
+			ctx := t.Context()
+			pending := PendingServerUpdate{Version: tc.version, RequestedBy: "mem_1", RequestedAt: tc.requested}
+			if err := db.SetPendingServerUpdate(ctx, &pending); err != nil {
+				t.Fatal(err)
+			}
+			last := ServerUpdateAttempt{Version: "v0.2.0", Outcome: tc.outcome, Detail: "x", At: swapped.Add(time.Second)}
+			if err := db.RecordServerUpdateOutcome(ctx, last, tc.swapped, tc.by); err != nil {
+				t.Fatal(err)
+			}
+			got, err := db.GetServerUpdate(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Last == nil || got.Last.Outcome != tc.outcome {
+				t.Fatalf("last = %+v, want the %s outcome", got.Last, tc.outcome)
+			}
+			if tc.cleared {
+				if got.Pending != nil {
+					t.Fatalf("pending = %+v, want it cleared", got.Pending)
+				}
+				return
+			}
+			if got.Pending == nil || got.Pending.Version != pending.Version || got.Pending.RequestedBy != "mem_1" || !got.Pending.RequestedAt.Equal(tc.requested) {
+				t.Fatalf("pending = %+v, want %+v kept", got.Pending, pending)
 			}
 		})
 	}

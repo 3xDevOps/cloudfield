@@ -417,27 +417,37 @@ Every launch checks that the Cloudfield data filesystem and Docker's storage
 keep a reserve free: by default the larger of 5 GiB and 5% of the filesystem,
 capped at 20 GiB, plus 1 GiB for this launch and each one already starting.
 Cloudfield frees space on its own, on every poll and before refusing a
-launch. When a filesystem is 85% full it removes, at most every 5 minutes,
-what nobody loses: unused standard and browser images, caches over their
-budget or unused for long, and leftover scratch directories, until it is at
-most 80% full. Those are the marks and the period of Kubernetes' image
-garbage collection. When free space drops below the reserve plus 4 GiB it
+launch. When a filesystem is 85% full it removes, at most every 5 minutes
+and in this order, until it is at most 80% full:
+
+- What nobody loses: unused standard and browser images, caches over their
+  budget or unused for long, and leftover scratch directories.
+- The prepared checkout disks kept for the next launch
+  ([Checkouts](vm-guest.md#checkouts)), which that launch rebuilds.
+- Containers and VM disks of closed sessions, the soonest to expire first. A
+  closed session's work is already on its branch, so how full the disk is
+  decides how long **Relaunch** lasts, and `--run-container-ttl` is only
+  the longest. The timeline notes `Removed this closed session's container
+  early because the server's disk was over 85% full; the session can no
+  longer be reopened, and its branch and history are kept`. A closed session
+  whose evidence capture is not made yet is left out: that capture can boot
+  its VM, which only its own tries do ([What stays after a session
+  ends](#what-stays-after-a-session-ends)).
+
+Those are the marks and the period of Kubernetes' image garbage collection.
+Releasing a closed session's sandbox only deletes it: no memory is saved,
+no VM boots and no evidence is captured, so it needs no free space to make
+some. Prepared disks and sandboxes go only for a filesystem that holds
+them: a VM's disks are not on Docker's storage, nor a container's on the
+session VMs' disks, so neither is removed for the other, and the data
+filesystem counts for both. When free space drops below the reserve plus 4 GiB, Cloudfield
 first removes every [spare session](enhanced-sessions.md#spare-sessions),
-then deletes the prepared checkout disks kept for the next launch
-([Checkouts](vm-guest.md#checkouts)), which that launch rebuilds. It then
-frees what sessions and members would lose, in this order, until it is back
+then frees the same prepared disks and closed sessions' sandboxes without
+waiting for the 5 minutes, noting `... because disk space was low; ...`. It then frees
+what open sessions and members would lose, in this order, until it is back
 above, and after them every cache, image and scratch directory nobody uses:
 
-1. Containers and VM disks of closed sessions, the soonest to expire first.
-   They go first because a closed session's work is already on its branch,
-   while everything below belongs to a session that is still open. The
-   timeline notes `Removed this closed session's container early because
-   disk space was low; the session can no longer be reopened, and its branch
-   and history are kept`. A closed session whose evidence capture failed is
-   left out while that capture waits for its next try. [What stays after a
-   session ends](#what-stays-after-a-session-ends) says which sessions stay
-   left out once Cloudfield gives the capture up.
-2. The saved memory of sleeping Enhanced session VMs whose agent restores
+1. The saved memory of sleeping Enhanced session VMs whose agent restores
    its conversation, the longest asleep first
    ([Sessions in VMs](#sessions-in-vms)). The timeline notes `Deleted this
    sleeping session's saved memory because disk space was low; it starts
@@ -446,11 +456,11 @@ above, and after them every cache, image and scratch directory nobody uses:
    Standard ones among them, keep theirs, and so do sessions the memory
    guard saved while their agent worked ([Recover from memory
    pressure](#recover-from-memory-pressure)).
-3. Checkouts of every finished session, whatever their age. Skipped when
+2. Checkouts of every finished session, whatever their age. Skipped when
    `--checkout-ttl` is negative.
-4. Other members' stopped environments. Anything they installed and
+3. Other members' stopped environments. Anything they installed and
    did not save with `cloudfield env save` is lost; their homes are kept.
-5. With `session-runtime vm`, the environment containers the server stopped
+4. With `session-runtime vm`, the environment containers the server stopped
    in Docker when it started with `vm` ([Sessions in virtual
    machines](environments.md#sessions-in-virtual-machines)), one member's at
    a time; one that is still running is kept. What the member installed in
@@ -471,9 +481,9 @@ A pass that ran that whole order and left the filesystem below found
 nothing more to free. Cloudfield does not run it again until what it reads
 of the sessions changes or 5 minutes pass: a session or an environment
 terminal starts or is removed, a session closes or is relaunched, is saved
-to disk or woken from it, or a failed evidence capture comes due. Launches
-and wakes refused meanwhile wait for a pass under way and share its result
-instead of each running their own.
+to disk or woken from it, or a closed session's evidence capture is made.
+Launches and wakes refused meanwhile wait for a pass under way and share its
+result instead of each running their own.
 
 With `session-runtime vm`, a session's disks are sparse files that grow as
 it writes, so a running session can take the filesystem below the reserve.
@@ -970,7 +980,7 @@ that copy is lost.
 
    ```text
    update            rolled_back v0.8.0 -> v0.9.0
-   error             v0.9.0 started 2 times without finishing its boot: store: apply migration 91: ...; database restored to its snapshot of 2026-10-16T09:12:03Z; changes made after it are lost
+   error             v0.9.0 started 2 times without finishing its boot: store: apply migration 91: ...; database restored to the copy taken at 2026-10-16T09:12:03Z; everything the server stored in the 14s since is lost, including what sessions reported
    ```
 
 2. Fix the cause the error names.
@@ -1687,8 +1697,9 @@ next wake starts the agent and restores its conversation.
 
 | Action | Container | Checkout | Reopen |
 | --- | --- | --- | --- |
-| **Close** (`cloudfield close <session-id> --outcome merged` or `abandoned`) | Paused for the close's commit, then stopped with only its disks kept, a VM's cache disk excepted ([environments.md](environments.md#sessions-in-virtual-machines)), for `--run-container-ttl` (30 days). A Standard or mode-switched session's container on a Docker host stays paused with its memory instead, kept 7 days by default ([Relaunching a closed session](#relaunching-a-closed-session)). | Kept while the container is kept. Removed after that, but no sooner than `--checkout-ttl` (72 hours) after the session ended: at 30 days with the defaults. | Yes, until the deadline: **Relaunch** or `cloudfield reopen <session-id>` ([Relaunching a closed session](#relaunching-a-closed-session)). The deadline is cleared while the session is live; the next close sets a new one. |
+| **Close** (`cloudfield close <session-id> --outcome merged` or `abandoned`) | Paused for the close's commit, then stopped with only its disks kept, a VM's cache disk excepted ([environments.md](environments.md#sessions-in-virtual-machines)), until the server's disk is 85% full ([Recover from disk pressure](#recover-from-disk-pressure)) and at most for `--run-container-ttl` (30 days). A Standard or mode-switched session's container on a Docker host stays paused with its memory instead, kept 7 days by default ([Relaunching a closed session](#relaunching-a-closed-session)). | Kept while the container is kept. Removed after that, but no sooner than `--checkout-ttl` (72 hours) after the session ended: at 30 days with the defaults, or sooner when the container goes early. | Yes, until the deadline or the container goes: **Relaunch** or `cloudfield reopen <session-id>` ([Relaunching a closed session](#relaunching-a-closed-session)). The deadline is cleared while the session is live; the next close sets a new one. |
 | No activity for 7 days in a live session, `needs-attention` included | As **Close**, with the outcome `completed`. Its timeline notes `Closed after 7 days without activity`. Only activity counts: a question waiting for an answer, a pause or a turn that made no progress does not keep it open, while an open exec or port forward, a change of mode or account, and a session the memory guard saved while it worked do. A sleeping session's 7 days run from its sleep; an awake one's restart with the server. A sleeping session VM is woken first to commit; while admission refuses the wake, it stays open until the next hourly check. | As **Close**. | As **Close**. Once its container is gone, launch a new session on its branch. |
+| No activity for 24 hours in a subsession that shows its reported success (`agent reported success`), still attached to its parent | As **Close**, with the outcome `completed`. Its timeline notes `Closed 24 hours after it reported success, with no activity since`. Its result already reached its parent, and its sandbox holds disk until it closes. Anything a close would cut short keeps it open: a request waiting for an answer, a turn, a queued message, an open tool call, a background task, a wakeup the agent set, an open exec or port forward, a change of mode or account, and a session the memory guard saved while it worked. A later turn, question or `waiting` report replaces the success it shows, so the 7 days above apply instead. A sleeping session's 24 hours run from its sleep: a session VM saved to disk runs nothing, so a background shell it was saved with, such as a dev server, does not keep it open. It is woken first to commit, as above. | As **Close**. | As **Close**. Its parent's mail to it is refused with `-32004` ([coordination.md](coordination.md#subsessions)). |
 | A Background session finishes | Removed at once. | Kept for `--checkout-ttl` (72 hours) after the session ends. | No. |
 | **Kill run** (`cloudfield kill <session-id>`) | Stopped and removed. | Kept for `--checkout-ttl` after the session ends. | No. |
 | **Free sandbox…** | Removed. History stays. | Kept until `--checkout-ttl` after the session ended. | No. |
@@ -1705,12 +1716,13 @@ removed. The sweep reads only this server's journals under
 another server on the same Docker daemon started, is left alone.
 
 The session branch is published before a checkout is removed, so cleanup never
-loses committed work. When disk runs low, Cloudfield removes both sooner
+loses committed work. Once the disk is 85% full Cloudfield removes the
+container sooner, and below the reserve the checkout too
 ([Recover from disk pressure](#recover-from-disk-pressure)). Relaunching uses
 the same container or VM disks and checkout
 ([Relaunching a closed session](#relaunching-a-closed-session)). When
 retention ends, a closed session's reason reads `retained container expired` or
-`retained container unavailable`; when low disk space removes the container
+`retained container unavailable`; when a filling disk removes the container
 early it reads `retained container reclaimed for disk space`.
 
 Cloudfield captures evidence before it removes a container or checkout. A
@@ -1728,11 +1740,11 @@ failure the periodic tries stop:
 
 - A checkout that is a directory on the server outlives the container and is
   captured again before checkout cleanup removes it, so the container is
-  removed without an evidence packet when its retention ends or disk runs
-  low. The timeline notes `Stopped capturing this session's final
+  removed without an evidence packet when its retention ends or the disk
+  fills. The timeline notes `Stopped capturing this session's final
   state after 6 tries. ... Last error: <error>`.
 - A checkout on a disk of the session's VM has no other copy, so the VM
-  stays, also past its retention and when disk runs low. The timeline notes
+  stays, also past its retention and when the disk fills. The timeline notes
   `Kept this session's sandbox: its final state could not be captured
   in 6 tries, ... Last error: <error>`, and the session shows `Evidence
   preservation failed; cleanup stopped retrying and keeps the sandbox until
@@ -1823,8 +1835,9 @@ and includes any Docker error.
 **Relaunch**, or `cloudfield reopen <session-id>`, brings a closed session
 back until its deadline, 30 days after the close by default
 (`--run-container-ttl`). The closed session shows the deadline under its
-header and beside the **Relaunch** button. After it, or sooner when disk
-runs low ([Recover from disk pressure](#recover-from-disk-pressure)), the
+header and beside the **Relaunch** button. After it, or sooner once the
+server's disk is 85% full
+([Recover from disk pressure](#recover-from-disk-pressure)), the
 session's container or VM disks are deleted: its work is on its branch, and
 its transcript stays readable.
 
@@ -1887,7 +1900,7 @@ sudo systemctl restart aether-server
 | `--stream-quiet-grace` | `5m` | How long an Enhanced turn with no tool running may go without agent progress before it parks as stalled. At most `--stall-threshold`. | As above. |
 | `--poll-interval` | `30s` | How often stalls, retention and disk are checked. Values above `1m` act as `1m`. | Keep it at a third of the threshold or less. |
 | `--checkout-ttl` | `72h` | How long a finished session's checkout is kept after the session ends. It also stays while the session's container is kept. Negative keeps every checkout, and disk cleanup leaves them alone. | Lower on a small disk. |
-| `--run-container-ttl` | `720h`; `168h` for a container that stays frozen in memory | How long a closed session's container or VM disks are kept for reopening ([Relaunching a closed session](#relaunching-a-closed-session)). A value you set applies to every closed session. Negative removes them at once. | Lower when paused containers hold too much memory, or closed sessions too much disk. |
+| `--run-container-ttl` | `720h`; `168h` for a container that stays frozen in memory | The longest a closed session's container or VM disks are kept for reopening ([Relaunching a closed session](#relaunching-a-closed-session)). A value you set applies to every closed session. Negative removes them at once. | Lower when paused containers hold too much memory, or closed sessions too much disk. |
 | `--run-sleep-after` | `30m`; `5m` for session VMs | How long an idle Enhanced session of an agent that can restore its conversation keeps its container running, and how long any idle session VM runs before it is saved ([Idle sleep](#idle-sleep)). `0` keeps every session awake. | Lower on a host short of memory; `0` when processes in idle sessions must keep running. |
 | `--min-free-disk` | automatic | The free-space reserve per filesystem, in bytes. Negative turns the disk check off; the memory check stays. | See below. |
 | `--run-cpus` | 8, or the host's CPU count if lower | CPU ceiling per session and environment. | Lower to share a small host. |

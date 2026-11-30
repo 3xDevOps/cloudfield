@@ -2820,7 +2820,24 @@ SELECT run_id, state, set_by, set_at, source, client FROM run_auto_allow;
 DROP TABLE run_auto_allow;
 ALTER TABLE run_auto_allow_v123 RENAME TO run_auto_allow;
 `,
-	// v124: what a waiting launch's own limits were held to when it was
+	// v124: when the server applies a release by itself (store/serverupdate.go).
+	`
+ALTER TABLE server_update_state ADD COLUMN auto_update TEXT NOT NULL DEFAULT '';
+ALTER TABLE server_update_state ADD COLUMN auto_update_note INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE server_update_state ADD COLUMN prompted_version TEXT NOT NULL DEFAULT '';
+ALTER TABLE server_update_state ADD COLUMN last_rule TEXT NOT NULL DEFAULT '';
+-- A server that has members updated itself when idle until now. It keeps a
+-- note for its admins, 2 when the update it had scheduled itself is dropped
+-- with the change. A new database has no members yet and gets neither.
+INSERT INTO server_update_state (id, auto_update_note)
+	SELECT 1, 1 WHERE EXISTS (SELECT 1 FROM members)
+	ON CONFLICT (id) DO UPDATE SET
+	  auto_update_note = CASE WHEN pending_requested_by = 'server' THEN 2 ELSE 1 END;
+UPDATE server_update_state SET
+	  pending_version = '', pending_requested_by = '', pending_requested_at = 0
+	WHERE pending_requested_by = 'server';
+`,
+	// v125: what a waiting launch's own limits were held to when it was
 	// accepted, as JSON; empty on a launch that waited before this.
 	`
 ALTER TABLE launch_intents ADD COLUMN limits TEXT NOT NULL DEFAULT '';
