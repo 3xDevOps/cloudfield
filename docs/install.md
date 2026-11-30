@@ -1226,7 +1226,8 @@ server at <time> (automatic updates: idle)`, and `waiting: 1 session is
 still working`, or `waiting: 1 session is still starting` under
 `available`, says what holds it; after the server took an attempt back, for
 a starting session or for room that writes under way have booked, it adds
-`the server took the last attempt back and tries again at <time>`, for a
+`the server took the last attempt back and tries again no earlier than
+<time>`, for a
 member's update too. `last attempt:` gives the outcome and error of the previous update. The
 channel, `channel_wait`, `declined`, `decline_note` and `schedule_error` are
 in `server.update_status` ([local-gateway.md](local-gateway.md)), which the

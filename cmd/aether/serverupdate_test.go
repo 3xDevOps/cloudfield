@@ -292,7 +292,7 @@ func TestParseServerUpdateAllowDowngrade(t *testing.T) {
 
 func TestWaitingLine(t *testing.T) {
 	const retryAt = "2026-11-30T12:05:00Z"
-	tookBack := "the server took the last attempt back and tries again at " + shortTime(retryAt)
+	tookBack := "the server took the last attempt back and tries again no earlier than " + shortTime(retryAt)
 	for _, tc := range []struct {
 		name string
 		rule string

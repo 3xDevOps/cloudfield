@@ -317,7 +317,7 @@ func waitingLine(w *protocol.ServerUpdateWaiting, rule string) string {
 		}
 	}
 	if w.RetryAt != "" {
-		parts = append(parts, "the server took the last attempt back and tries again at "+shortTime(w.RetryAt))
+		parts = append(parts, "the server took the last attempt back and tries again no earlier than "+shortTime(w.RetryAt))
 	}
 	if len(parts) == 0 {
 		if available {
