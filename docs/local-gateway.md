@@ -607,6 +607,18 @@ account means listing the candidates failed); `error` is a fixed reason, such
 as `the account's agent could not be checked`, and the server log has the
 detail. A replay does not repeat them.
 
+`run.launch` takes optional `limits` `{cpus, memory_bytes, pids}` for this
+session alone. A field above the server's session limit
+(`server.run_limits`, `effective`) is lowered to it unless a super admin
+launches; a lower or unset field is kept. The result says what the session
+was given in `limits`, and, when a field was lowered, what was asked in
+`limits_asked`. A launch that waits for room keeps the limits it was
+given when it was accepted, whatever the server's limits are when it
+starts; its unset fields follow the server's limits then. The
+`idempotency_key` covers `limits` as sent. A server that does this lists
+the `launch-limits` feature in `server.info`; an older one gives a launch
+the limits it asks for.
+
 `run.launch` takes an optional `wait`. Without it a launch the server has
 no memory or disk for is refused with `-32004` and the refusal text, as
 before. With `"wait": true` the server keeps it: the result has no `run`

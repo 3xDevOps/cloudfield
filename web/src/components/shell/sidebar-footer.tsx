@@ -32,12 +32,14 @@ export function UpdateNotice() {
   const open = useStore((s) => s.setUpdatesOpen)
   if (!notice) return null
   return (
-    <p role="status" title={notice.text} className="flex min-w-0 items-baseline gap-1 px-4 py-1 text-ui-sm text-muted">
-      <span className="min-w-0 truncate">{notice.text}</span>
+    <p role="status" title={notice.title ?? notice.text} className="flex min-w-0 items-baseline gap-1 px-4 py-1 text-ui-sm text-muted">
+      {/* The tooltip is hover only: a screen reader reads the whole sentence instead. */}
+      <span aria-hidden={notice.title ? true : undefined} className="min-w-0 truncate">{notice.text}</span>
+      {notice.title && <span className="sr-only">{notice.title}</span>}
       {notice.action && (
         <span className="shrink-0">
           {'· '}
-          <Button variant="link" onClick={() => open(true)}>Update</Button>
+          <Button variant="link" onClick={() => open(true)}>{notice.label ?? 'Update'}</Button>
         </span>
       )}
     </p>
