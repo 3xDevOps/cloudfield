@@ -137,8 +137,17 @@ const (
 // merge and is not queued: what unsticks it is not a message to the agent.
 const MergeOrQueueIt = ": merge or queue it"
 
+// InterruptOrWait ends the reason of a run with a message behind a turn that
+// shows no progress: what unsticks it is not a message, which would wait
+// behind the same turn.
+const InterruptOrWait = ": interrupt the turn, or wait for it"
+
 // WaitNoticeLead starts the mail that tells a run its wait resolved.
 const WaitNoticeLead = "Cloudfield: your wait "
+
+// WaitNoticeRead starts that mail's second line, which says when Cloudfield
+// took the reading it reports.
+const WaitNoticeRead = "Read at "
 
 // NeedsInputReasonPrefix starts the reason of a run that asked its owner a
 // question.
@@ -179,6 +188,9 @@ const (
 	// StallReadyNotQueued: the run waits for a pull request to merge that
 	// GitHub says can merge and that nobody queued or merged.
 	StallReadyNotQueued Stall = "ready-not-queued"
+	// StallMessageBehindTurn: a message for the run has waited behind a
+	// turn that shows no progress.
+	StallMessageBehindTurn Stall = "message-behind-turn"
 )
 
 // RunReview is whether the run's owner has dealt with the success its agent

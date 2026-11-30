@@ -209,7 +209,7 @@ func TestConnectorScopes(t *testing.T) {
 	for name, args := range map[string]map[string]any{
 		"aether_launch_session":  {"workspace_id": e.ws.ID, "harness": "claude", "task": "t"},
 		"aether_message_session": {"run_id": "run-1", "message": "m"},
-		"aether_stop_session":    {"run_id": "run-1"},
+		"aether_stop_session":    {"run_id": "run-1", "acknowledge": true},
 		"aether_answer":          {"run_id": "run-1", "answer_id": "q-1", "answer": "a"},
 	} {
 		res, err := reader.session.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
@@ -716,7 +716,7 @@ type connection struct {
 // The connector's tools by scope.
 var (
 	readTools = []string{"aether_list_workspaces", "aether_list_sessions", "aether_get_session", "aether_session_history",
-		"aether_needs_attention", "aether_activity_summary", "aether_session_changes",
+		"aether_needs_attention", "aether_read_request", "aether_activity_summary", "aether_session_changes",
 		"aether_pr_status", "aether_overlaps", "aether_memory_search", "search", "fetch", "aether_launch_options", "aether_changes", "aether_watches"}
 	writeTools = []string{"aether_launch_session", "aether_message_session", "aether_answer", "aether_pause_session",
 		"aether_resume_session", "aether_mark_reviewed", "aether_session_lifecycle", "aether_memory_add", "aether_memory_pin",

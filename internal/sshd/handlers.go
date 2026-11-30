@@ -548,7 +548,7 @@ func (s *Server) runGet(ctx context.Context, member domain.MemberID, params json
 // protection or launch response must not erase input learned from the stream.
 func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
 	out := protocol.RunFromDomain(run)
-	out.AutoAllow, out.AutoAllowOff = s.runAutoAllow(context.Background(), run)
+	out.AutoAllow, out.AutoAllowOff, out.AutoAllowLostBy = s.runAutoAllow(context.Background(), run)
 	if run.AccountLogin.Added() {
 		logins, err := s.cfg.Store.ListAgentLogins(context.Background(), run.AccountMember(), run.Harness)
 		if err == nil {
@@ -562,6 +562,10 @@ func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
 		if sleep := s.cfg.Runs.Sleep(run.ID); sleep.AsleepSince != nil {
 			since := sleep.AsleepSince.UTC().Format(time.RFC3339Nano)
 			out.AsleepSince, out.AsleepSaved, out.Waking, out.WakeError = &since, sleep.Saved, sleep.Waking, sleep.WakeError
+			if sleep.WakeErrorSince != nil {
+				failing := sleep.WakeErrorSince.UTC().Format(time.RFC3339Nano)
+				out.WakeErrorSince = &failing
+			}
 		}
 		opened := s.cfg.Runs.InputOpened(run.ID)
 		out.Cause = string(s.cfg.Runs.Cause(run.ID, run.Activity))

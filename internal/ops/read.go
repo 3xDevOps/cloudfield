@@ -96,7 +96,10 @@ var readOps = []Op{
 		offer(TierRead).calling(protocol.MethodRunGet, protocol.MethodWorkspaceTimeline, protocol.MethodRunACPHistory, protocol.MethodRunACPItem, protocol.MethodTerminalHistory, protocol.MethodRunReportGet),
 	opOf("aether_needs_attention", "What needs me", ScopeRead, true, nextWorkspaces,
 		"Use this when the user asks what needs them; each item names the tool that answers it."+untrustedRule, needsAttention).
-		offer(TierRead).calling(protocol.MethodServerInfo, protocol.MethodAttentionList),
+		offer(TierRead).calling(protocol.MethodServerInfo, protocol.MethodAttentionList, protocol.MethodWorkspaceTimeline),
+	opOf("aether_read_request", "Read a long request", ScopeRead, true, nextAttention,
+		"Use this when aether_decide_approval says a permission request is longer than shown: read every part to the user."+untrustedRule, readRequest).
+		calling(protocol.MethodAttentionList),
 	opOf("aether_activity_summary", "Activity summary", ScopeRead, true, "",
 		"Use this when the user asks what their agents did in a period."+untrustedRule, activitySummary).
 		enum("period", "today", "yesterday", "week").
@@ -447,7 +450,11 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 	for _, it := range items {
 		if it.RunID == r.ID {
 			if it.Kind != protocol.AttentionKindReady {
-				out["needs_you"] = attentionRowOf(it, l)
+				row := attentionRowOf(it, l)
+				if it.Request == nil && it.Message == nil && len(reps) > 0 && reportCut(row.Untrusted.Reason, reps[0].Summary) {
+					row.Cut = wholeIn
+				}
+				out["needs_you"] = row
 			}
 			summary += " " + attentionLabel(it.Kind) + "."
 		}

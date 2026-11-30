@@ -50,9 +50,13 @@ type Run struct {
 	// session, whose own setting can cover it while they still own it.
 	// AutoAllowOff is "session" or "parent" while that session's own "off"
 	// keeps this one asking whatever its owner's setting is.
-	AutoAllow    *AutoAllow `json:"auto_allow,omitempty"`
-	AutoAllowOff string     `json:"auto_allow_off,omitempty"`
-	LaunchedBy   string     `json:"launched_by,omitempty"`
+	// AutoAllowLostBy is the member whose choice the server turned off
+	// because they may no longer steer the session, while that off is
+	// the session's own.
+	AutoAllow       *AutoAllow `json:"auto_allow,omitempty"`
+	AutoAllowOff    string     `json:"auto_allow_off,omitempty"`
+	AutoAllowLostBy string     `json:"auto_allow_lost_by,omitempty"`
+	LaunchedBy      string     `json:"launched_by,omitempty"`
 	// Via is the connector client, such as ChatGPT, the run was launched
 	// through.
 	Via    string `json:"via,omitempty"`
@@ -87,12 +91,14 @@ type Run struct {
 	Paused bool `json:"paused"`
 	// AsleepSince is when idleness stopped the live session's container, or
 	// saved its VM, set while it sleeps; AsleepSaved while the saved VM
-	// keeps every process, Waking while a wake starts it, and WakeError is
-	// the last wake's failure.
-	AsleepSince *string `json:"asleep_since,omitempty"`
-	AsleepSaved bool    `json:"asleep_saved,omitempty"`
-	Waking      bool    `json:"waking,omitempty"`
-	WakeError   string  `json:"wake_error,omitempty"`
+	// keeps every process, Waking while a wake starts it, WakeError is the
+	// last wake's failure and WakeErrorSince when the wakes that failed
+	// without a break began.
+	AsleepSince    *string `json:"asleep_since,omitempty"`
+	AsleepSaved    bool    `json:"asleep_saved,omitempty"`
+	Waking         bool    `json:"waking,omitempty"`
+	WakeError      string  `json:"wake_error,omitempty"`
+	WakeErrorSince *string `json:"wake_error_since,omitempty"`
 	// Runtime retention is enriched from scheduler ownership, not run-row age.
 	ContainerRetainedUntil *string `json:"container_retained_until,omitempty"`
 	CleanupPending         bool    `json:"cleanup_pending,omitempty"`

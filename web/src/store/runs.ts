@@ -44,6 +44,7 @@ export function toRecord(snapshot: Run, previous?: RunRecord): RunRecord {
         reason: previous.reason,
         state: previous.state,
         cause: previous.cause,
+        stalled: previous.stalled,
         wait: previous.wait,
         status_seq: previous.status_seq,
         outcome_unseen: previous.outcome_unseen,
@@ -56,6 +57,7 @@ export function toRecord(snapshot: Run, previous?: RunRecord): RunRecord {
         // Read when the status changed, since a snapshot carries them only while the session runs.
         auto_allow: previous.auto_allow,
         auto_allow_off: previous.auto_allow_off,
+        auto_allow_lost_by: previous.auto_allow_lost_by,
       }
     : previous && snapshot.status_seq === previous.status_seq
       // Only a status change sets an outcome flag; a read from before the owner opened the run must not set it again.
@@ -422,7 +424,7 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
         deletingRuns: pruneRuns(s.deletingRuns, other),
       }
     }),
-  applyRunStatus: (runID, { to, reason, state, cause, wait, status_seq, outcome_unseen = false, finish_unopened = false, review = '', review_changed_at }, time) =>
+  applyRunStatus: (runID, { to, reason, state, cause, stalled, wait, status_seq, outcome_unseen = false, finish_unopened = false, review = '', review_changed_at }, time) =>
     set((s) => {
       const current = s.runs[runID]
       if (!current || status_seq <= current.status_seq) return {}
@@ -435,6 +437,7 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
         reason,
         state,
         cause,
+        stalled,
         wait,
         status_seq,
         stateChangedAt: timed ? time : current.stateChangedAt,

@@ -357,6 +357,9 @@ func (s *Server) memberRemove(ctx context.Context, member domain.MemberID, param
 	s.closeMemberConns(id)
 	s.notifyDirectory()
 	s.publishDroppedDevices(ctx, member, ids, devs)
+	if err := s.endLostAutoAllow(ctx, protocol.MethodMemberRemove); err != nil {
+		return nil, rpcError(fmt.Errorf("member.remove: the member is removed, but %w", errors.Join(err, keyErr, linearErr)))
+	}
 	if keyErr != nil {
 		return nil, rpcError(fmt.Errorf("member.remove: the member is removed, but its signing key is not: %w", keyErr))
 	}

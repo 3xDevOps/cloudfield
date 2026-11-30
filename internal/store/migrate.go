@@ -2802,7 +2802,25 @@ CREATE TABLE member_auto_allow (
 ALTER TABLE runs ADD COLUMN spare INTEGER NOT NULL DEFAULT 0;
 CREATE VIEW visible_runs AS SELECT rowid, * FROM runs WHERE spare = 0;
 `,
-	// v123: when the server applies a release by itself (store/serverupdate.go).
+	// v123: the off row that ends an Always allow choice whose chooser may
+	// no longer steer the session has source steer-lost
+	// (store/auto_allow.go). SQLite changes a CHECK only by rebuilding the
+	// table, which no other table references.
+	`
+CREATE TABLE run_auto_allow_v123 (
+	run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+	state  TEXT NOT NULL CHECK (state IN ('on', 'off')),
+	set_by TEXT NOT NULL,
+	set_at INTEGER NOT NULL,
+	source TEXT NOT NULL CHECK (source IN ('card', 'launch', 'settings', 'handoff', 'steer-lost')),
+	client TEXT NOT NULL CHECK (client IN ('dashboard', 'cli', 'connector', ''))
+);
+INSERT INTO run_auto_allow_v123 (run_id, state, set_by, set_at, source, client)
+SELECT run_id, state, set_by, set_at, source, client FROM run_auto_allow;
+DROP TABLE run_auto_allow;
+ALTER TABLE run_auto_allow_v123 RENAME TO run_auto_allow;
+`,
+	// v124: when the server applies a release by itself (store/serverupdate.go).
 	`
 ALTER TABLE server_update_state ADD COLUMN auto_update TEXT NOT NULL DEFAULT '';
 ALTER TABLE server_update_state ADD COLUMN auto_update_note INTEGER NOT NULL DEFAULT 0;

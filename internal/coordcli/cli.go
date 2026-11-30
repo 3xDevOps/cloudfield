@@ -390,6 +390,9 @@ const skillBootstrap = `Inspect current state and messages:
   aether-internal --help
 Status is a bounded summary, not the full task. Its capabilities describe
 current authority; help describes syntax, not permission.
+A shell command that changes directory and then removes by a relative path,
+such as cd <dir> && rm -rf *, can wait for a person to approve it (Claude
+Code asks before it): remove by absolute path instead.
 `
 
 const skillWorkflow = `Coordination and completion:

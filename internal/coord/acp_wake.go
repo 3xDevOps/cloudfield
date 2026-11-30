@@ -27,6 +27,8 @@ const wakeSweepInterval = 30 * time.Second
 // such as for busy run control, which announces no release.
 var enhancedWakeRetries = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}
 
+const maxWaitNotices = 4
+
 // SessionWaker prompts the agent sessions the server drives itself.
 type SessionWaker interface {
 	// Wakeable reports whether run's session takes a prompt now: an
@@ -225,6 +227,16 @@ func (s *Service) wakeEnhanced(run domain.RunID) (retry bool) {
 		var prompt strings.Builder
 		if len(ids) > 0 && !reading {
 			prompt.WriteString(protocol.CoordInboxContext(len(ids)))
+			// A typed wake is one line.
+			if waits, ok := s.cfg.Mail.(store.UnackedWaitNoticesStore); ok && !typed {
+				notices, listErr := waits.ListUnackedWaitNotices(ctx, run, maxWaitNotices)
+				if listErr != nil {
+					slog.Warn("coord: enhanced wake: list wait notices", "run", run, "error", listErr)
+				}
+				for _, n := range notices {
+					prompt.WriteString(protocol.CoordWaitContext(n.Wait, n.Read, s.now().Sub(n.CreatedAt)))
+				}
+			}
 		}
 		// The turn may have ended while admission waited.
 		steers := s.cfg.Waker.InTurn(run)

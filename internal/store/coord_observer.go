@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -93,4 +95,70 @@ func (d *DB) OldestOwedMail(ctx context.Context, run domain.RunID, since time.Ti
 		m.NoticeTypedAt = decodeTime(typed)
 	}
 	return &m, nil
+}
+
+// WaitNotice is an unacknowledged wake of one of a run's own waits: its
+// spec and state, without the outcome, which can carry a member's name,
+// its "Read at" line and when it was written.
+type WaitNotice struct {
+	Wait, Read string
+	CreatedAt  time.Time
+}
+
+// UnackedWaitNoticesStore is an optional, read-only mailbox observation
+// seam, as UnackedRunMessageIDsStore is.
+type UnackedWaitNoticesStore interface {
+	ListUnackedWaitNotices(context.Context, domain.RunID, int) ([]WaitNotice, error)
+}
+
+var _ UnackedWaitNoticesStore = (*DB)(nil)
+
+func (d *DB) ListUnackedWaitNotices(ctx context.Context, to domain.RunID, limit int) ([]WaitNotice, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT body, created_at FROM run_messages
+		WHERE to_run = ?1 AND from_run = ?1 AND idempotency_key LIKE 'wait:%' AND body LIKE ?3 AND `+unreadMessage+`
+		ORDER BY created_at DESC, rowid DESC LIMIT ?2`, to, limit, domain.WaitNoticeLead+"%")
+	if err != nil {
+		return nil, fmt.Errorf("store: unacknowledged wait notices of %s: %w", to, err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only rows
+	var out []WaitNotice
+	for rows.Next() {
+		var body string
+		var created int64
+		if err := rows.Scan(&body, &created); err != nil {
+			return nil, fmt.Errorf("store: unacknowledged wait notices of %s: %w", to, err)
+		}
+		first, rest, _ := strings.Cut(body, "\n")
+		wait, ok := strings.CutPrefix(first, domain.WaitNoticeLead)
+		if !ok {
+			continue
+		}
+		n := WaitNotice{CreatedAt: decodeTime(created)}
+		n.Wait, _, _ = strings.Cut(strings.TrimSuffix(wait, "."), ": ")
+		if read, _, _ := strings.Cut(rest, "\n"); strings.HasPrefix(read, domain.WaitNoticeRead) {
+			n.Read = read
+		}
+		out = append(out, n)
+	}
+	slices.Reverse(out)
+	return out, rows.Err()
+}
+
+// OldestQueuedPrompt is when the oldest of the newest prompts still marked
+// queued behind run's turn was queued, zero when none is. A prompt the
+// agent has taken keeps its mark until its turn's first update, so the
+// caller asks for as many as the agent's queue holds.
+func (d *DB) OldestQueuedPrompt(ctx context.Context, run domain.RunID, newest int) (time.Time, error) {
+	var queued sql.NullInt64
+	err := d.db.QueryRowContext(ctx,
+		`SELECT MIN(at) FROM (SELECT updated_at AS at FROM room_messages WHERE run_id = ? AND state = ? AND agent_delivery = ?
+		  ORDER BY updated_at DESC LIMIT ?)`,
+		run, RoomMessageSent, AgentQueued, newest).Scan(&queued)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("store: queued prompts: %w", err)
+	}
+	if !queued.Valid {
+		return time.Time{}, nil
+	}
+	return decodeTime(queued.Int64), nil
 }

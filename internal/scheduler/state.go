@@ -324,9 +324,9 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 	// A transition that fails leaves both as they were.
 	unsettle := func() {}
 	if e != nil && (from != to || e.midTurn && !turnShown(reason)) {
-		oldParked, oldOwed := e.parkedSince, e.owedWake
-		e.parkedSince, e.owedWake = now, ""
-		unsettle = func() { e.parkedSince, e.owedWake = oldParked, oldOwed }
+		oldParked, oldOwed, oldBehind := e.parkedSince, e.owedWake, e.behindTurn
+		e.parkedSince, e.owedWake, e.behindTurn = now, "", ""
+		unsettle = func() { e.parkedSince, e.owedWake, e.behindTurn = oldParked, oldOwed, oldBehind }
 	}
 	d, err := s.activityLocked(ctx, run, e, to, reason)
 	if err != nil {
@@ -375,6 +375,7 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 		unsettle()
 		return err
 	}
+	s.judgeExposed(ctx, run, to)
 	payload := events.RunStatusPayload{
 		From: from, To: to, Reason: public, Activity: activity, Cause: d.cause, Wait: d.wait, Stalled: d.stalled, StatusSeq: stamp.StatusSeq,
 		OutcomeUnseen: stamp.OutcomeUnseen, FinishUnopened: stamp.FinishUnopened,
