@@ -1809,6 +1809,66 @@ func TestSteersQueuedBeforeTheRestartSettleByTheAgentsKeeper(t *testing.T) {
 	}
 }
 
+// A run that reattaches between two of its messages in one pass of the
+// worker still gets them again in the order they were sent.
+func TestSteersQueuedBeforeTheRestartAreSentAgainInOrder(t *testing.T) {
+	st, clock, ws, _, other, run := setupCollab(t)
+	for _, id := range []string{"first", "second"} {
+		st.messages[id] = &store.RoomMessage{
+			ID: id, WorkspaceID: ws.ID, RunID: run.ID, ActorID: other.ID,
+			Kind: store.RoomMessageSteerRequest, Body: id,
+			State: store.RoomMessageSent, AgentDelivery: store.AgentQueued, CreatedAt: clock.Now(), UpdatedAt: clock.Now(),
+		}
+		clock.Add(time.Second)
+	}
+	ready := make(chan struct{})
+	close(ready)
+	var mu sync.Mutex
+	var sent []string
+	var asked atomic.Int32
+	service, err := New(Config{
+		Store: st, Runs: st, Workspaces: st, Now: clock.Now, Ready: ready, WorkerInterval: 10 * time.Millisecond,
+		Inject: func(_ context.Context, _ domain.RunID, _ domain.MemberID, prompt domain.AgentPrompt, _ bool, delivered func(error)) (string, error) {
+			mu.Lock()
+			sent = append(sent, prompt.Text)
+			mu.Unlock()
+			go delivered(nil)
+			return acphost.OutcomeQueued, nil
+		},
+		Reattached: func(domain.RunID) ([]string, Reattach) {
+			if asked.Add(1) == 1 {
+				return nil, Undecided
+			}
+			return nil, Adopted
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := service.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+	for _, id := range []string{"first", "second"} {
+		var got *store.RoomMessage
+		deadline := time.Now().Add(2 * time.Second)
+		for got, _ = st.GetRoomMessage(ctx, id); got.AgentDelivery != store.AgentDelivered && time.Now().Before(deadline); got, _ = st.GetRoomMessage(ctx, id) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if got.AgentDelivery != store.AgentDelivered {
+			t.Fatalf("%s after the reattach: %+v", id, got)
+		}
+	}
+	time.Sleep(100 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(sent, []string{"first", "second"}) {
+		t.Fatalf("sent again %q, want first then second, each once", sent)
+	}
+}
+
 func TestSteerSettlementsThatFailedToSaveAreSavedAgain(t *testing.T) {
 	st, clock, ws, _, other, run := setupCollab(t)
 	restored := &domain.Run{ID: "restored", WorkspaceID: ws.ID, MemberID: run.MemberID, Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning}

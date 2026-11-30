@@ -193,6 +193,8 @@ type coordEnv struct {
 	usage        fallback.QuotaReader
 	// tune adjusts the server's config before it starts.
 	tune func(*Config)
+	// prepare sets a built server up before it runs.
+	prepare func(*Server)
 
 	ws  *domain.Workspace
 	ada coordMember
@@ -305,6 +307,9 @@ func (e *coordEnv) start(ctx context.Context, t *testing.T, disabled bool) *coor
 	srv, err := New(ctx, cfg)
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
+	}
+	if e.prepare != nil {
+		e.prepare(srv)
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)

@@ -1,6 +1,6 @@
 name: CI ready
 
-# The two integration jobs and dashboard-e2e of ci-suite.yml, once per pull
+# The four integration jobs and dashboard-e2e of ci-suite.yml, once per pull
 # request: when it is marked ready, or opened ready. A push starts no run
 # here, so drafts do not pay for these jobs and the author still sees a
 # failure before the pull request joins the merge queue. No check here is

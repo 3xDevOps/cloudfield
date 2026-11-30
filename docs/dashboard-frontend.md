@@ -875,7 +875,7 @@ launch sessions (`useAssistantAvailable`); the same check gates every entry poin
   `/ws/terminal?assistant_login=<agent>`; `failed`
   shows the server's error above the transcript with **Retry**
   (`assistant.start`). Otherwise the transcript (`role="log"`), which reuses
-  the session Session's `TimelineRow` and `useFlatRows`, with the Session's
+  the Chat view's `TimelineRow` and `useFlatRows`, with its
   open blocks, and the constant row context id `assistant`, and the composer (Enter sends, Shift+Enter inserts a
   newline, `Mod+Enter` also sends; **Stop** replaces **Send** while a turn
   runs and reads **Stopping…** while `assistant.cancel` is in flight, so a
@@ -1735,8 +1735,7 @@ Removal also repairs the selection and open route before any refresh awaits.
   likewise skips an unknown session, and on a known one replaces
   `account_member_id` and `requested_account_member_id` with the payload's, so
   the header names the new account at once. `run.children` re-reads its session,
-  which carries the session's own subsession setting, `child_refused` and
-  `detached`.
+  which carries the session's own subsession setting and `detached`.
   `run.retention` also fetches an unknown session, then replaces only its runtime
   deadline and cleanup metadata. It does not re-fetch known sessions or change
   `finished_at`, `stateChangedAt`, the business status, `outcome_unseen` or
@@ -1905,8 +1904,8 @@ is hidden. A group of more than 60 cards renders only the cards its scroll
 shows (`card-list.tsx`, virtua).
 
 In a flat session list (`run-list.tsx`) a root lists its subsessions
-under it with a toggle naming the count (**Show 2 subsessions
-**). Subsessions start shown, and a folded one that needs you still shows. Nested rows add the model to the
+under it with a toggle naming the count (**Show 2
+subsessions**). Subsessions start shown, and a folded one that needs you still shows. Nested rows add the model to the
 agent. **All workspaces** leaves out the finished subsessions the sidebar
 does (`withoutSettled`), from its rows and its count, except one with
 sessions under it.
@@ -1987,7 +1986,7 @@ scope, read or not. **Show older (n)** reads the next 100 of the n rows the
 dashboard has not read, or of the archived ones while they are shown.
 **Archived (n)** swaps Finished for archived sessions in
 scope (Mine applies); **Back to Finished** returns. Archived sessions have no
-automatic deletion countdown. **More finished-run actions** (`…`, in the Finished
+automatic deletion countdown. **More finished-session actions** (`…`, in the Finished
 heading, only when it has an item) holds **Archive finished sessions…** and, for
 admins, **Free retained sandboxes…**. Both open the
 store-hosted confirmations (`src/components/palette/clear-done-dialog.tsx`,
@@ -2486,7 +2485,7 @@ a `run.review` event under the same `status_seq` rule.
 **Review** is the owner's answer to a reported success
 ([failure-handling.md](failure-handling.md#review)). `run.review` with
 `action` `complete` closes a live session as `completed` (or records it on a
-`completed` run) and sets `review` to `accepted`; `later` sets it to `later`
+`completed` session) and sets `review` to `accepted`; `later` sets it to `later`
 and leaves the session where it is; `not-yet` clears it on a live session. All
 return `{"run": Run}` and need the same
 permission as `run.close`.
@@ -2542,8 +2541,7 @@ they come from the room, which the session's `state` does not cover, so push and
 | `interrupted`, or `failed` without `outcome_unseen`, unopened (labelled Interrupted or Failed) | owner | Ended by a server restart before it finished · open it to see where it stopped / Ended: … before it finished · …, `Ended: failed` for no reason, with **Open** |
 
 Failed and Disconnected rows show their reason in full-contrast text, as a
-Needs you row does. A control hold waits since the attempt's
-`takeover_since`.
+Needs you row does.
 
 A device waiting for approval is not a session, so `deviceNeeds` in the same
 file turns it into a card for an admin, and a member's own pending device
@@ -2852,9 +2850,9 @@ It is reached from the workspace switcher, `g` then `l` and the palette's
 `src/lib/commands.ts` holds the commands as data: an id, label, icon,
 capability gate, optional confirmation and call. Session verbs (`runCommands`):
 **Pause session** / **Resume session**, **Send a message to the agent…**, **Forward a
-port…** (local gateway), **Close session…**, **Kill run**, **Delete run**, **Free
-sandbox…**, **Archive run** / **Restore run**, **Protect run** /
-**Unprotect run**, **Relaunch**, **Pull branch** (local gateway), **Export
+port…** (local gateway), **Close session…**, **Kill session**, **Delete session**, **Free
+sandbox…**, **Archive session** / **Restore session**, **Protect session** /
+**Unprotect session**, **Relaunch**, **Pull branch** (local gateway), **Export
 session** and **Hand off to <member>**. Export session
 (`src/lib/session-export.ts`) is offered to anyone who can view the session,
 in every status. It reads `run.get`, then every page of `run.acp.history`
@@ -3264,10 +3262,10 @@ every device.", "Saves the fallback …" with only the caller's own account,
 and "; not the login" while the **Login** field shows, since the login is
 not saved; with several logins it names the move switch instead (see
 **Login** below). It saves the fallback list as the session sends
-it, without the selected account. **Session**, **Default mode** and **Set up** on
+it, without the selected account. **Run**, **Default mode** and **Set up** on
 Agents, and the onboarding wizard, save their agent and mode the same way
 (`rememberChoice`); **Default mode** leaves the preselected agent alone.
-Agents reads the saved choices too, and its **Default mode** and **Session** use
+Agents reads the saved choices too, and its **Default mode** and **Run** use
 the saved mode, else this browser's. Saves
 run one at a time, each from the last one's answer; a save after the
 signed-in member changes is refused, and a failed save reads the choices
@@ -3805,7 +3803,7 @@ The actions, in order:
    card and sidebar row show, performed inside the frame: **Reply** opens Chat
    with its composer focused, in whichever tile or tab holds the session's
    Chat, and is absent on Chat while a request card waits there, **Open terminal** switches to Terminal and asks for the
-   lease, **Answer** focuses the docked request on Session or reveals the
+   lease, **Answer** focuses the docked request on Chat or reveals the
    question's card in Details, **Review message** (**Agent mail** for a held typed wake) reveals the queued message's
    card in Details, and **Review** opens Changes for a finish. On the Terminal view there is no terminal action in
    the header; the toolbar has **Take control**. Session rows and Details cards
@@ -3817,7 +3815,7 @@ The actions, in order:
    which the composer replaces, then **Hand off…**, **Leave a comment…**,
    the mode switch, **Open in editor…**, **Captures…** and
    **Raw events…**, then **Close
-   session…**, **Kill run** and **Delete run** after a separator. Kill, Delete
+   session…**, **Kill session** and **Delete session** after a separator. Kill, Delete
    and **Free sandbox…** confirm first. Where the server offers
    `run.children.allow`, the owner of a live session also gets
    **Allow subsessions** (`run.children.allow` `on`), and the owner or an
@@ -3924,7 +3922,7 @@ Chat, Trace and Changes. It shows the controller and every watcher
 with their member name and `Avatar`, protection and the
 `ControlButton`, with **Release** on the button. A local lease acknowledgement takes precedence
 over polled controller metadata; the controller's name remains visible
-beside **You control** or **You control in another session since <time>**.
+beside **You control** or **You control in another tab since <time>**.
 That text appears when `run.room.status` names your member with a
 `control_session_id` other than this tab's: another tab, device or
 `cloudfield attach`, held since the lease's `acquired_at`.
@@ -4028,7 +4026,7 @@ from `next_seq`, which a backward page sets to the head. The list is
 are in [Session control](terminal.md#session-control). A refused send or image upload
 shows the error above the textarea (`role="alert"`, **Dismiss**); Details
 shows only the failures of its own actions. Details' **Agent messages**
-section ends with **Hide from Session** (**Show in Session** once hidden),
+section ends with **Hide from Chat** (**Show in Chat** once hidden),
 which drops those messages from the timeline; the choice is per session, in
 `hiddenAgentMessages`, until the page reloads. `Esc` in an empty composer focuses the list's
 viewport; the next `Esc` is the session's `leave-run`.
@@ -4490,7 +4488,7 @@ reported, and the window grew since, used splits into **Earlier context** and
 **Latest turn**; after a compaction or once that turn is trimmed it is one
 **Used** row. Pointing at a legend row or a cell dims the other cells and
 swaps the headline and footer to that row; touch and a single category skip
-this. **Session cost** shows only when the agent reported one. The single
+this. **Conversation cost** shows only when the agent reported one. The single
 `role="meter"` is the headline inside the popover. **Compact** appears only when
 the agent advertises `/compact`; it puts `/compact ` in the message box and
 focuses it, so **Send** (or the pill's steer and queue rules) still decides
@@ -4767,8 +4765,8 @@ view already holds; nothing new is read from the agent:
 | Subsession | its `started_at`, else `created_at` | `finished_at`, else now |
 
 A subagent whose launch is not held starts at its first held item and sits
-in that item's turn, or under the session when that turn is not held either. A session's subsessions
-sessions join the Workers group as spans from their creation
+in that item's turn, or under the session when that turn is not held either. A session's
+subsessions join the Subsessions group as spans from their creation
 (or start) to their end, drawn failed or stopped by their status; they come
 from the sessions the dashboard already holds, so a new subsession appears at once.
 
@@ -4825,8 +4823,8 @@ The details open beside the bar, or as a bottom sheet on a phone: the kind
 ("Tool call · Bash", "Turn 4 · autonomous"), state, duration, start and
 end ("+43s", the clock time in its tooltip), exit code, spans below, files
 changed, context window, the command and the stop reason or exit code of a
-failure. **Open subagent**, **Show in Session** (switches views and scrolls
-the Session to that row, opening its block of steps and any fold that hides
+failure. **Open subagent**, **Show in Chat** (switches views and scrolls
+the Chat to that row, opening its block of steps and any fold that hides
 the step; for a wait still open, focuses the docked request), **Open subsession**, **Zoom to this span** and **Copy command** act on it.
 
 While earlier history is not held, the view reads up to 5 older pages
@@ -5550,7 +5548,7 @@ both what it renders and the overlap set the conflict chips read.
   An open editor's text is sent in place of the pinned text; an empty one
   leaves the pinned text as it is. A sent or queued review clears the comments
   it carried, except one changed while the request was out, and leaves "Sent 2
-  comments to <agent>." with **Open the session**; the receipt reads the room
+  comments to <agent>." with **Open the chat**; the receipt reads the room
   message from the store, so a later denial or failed delivery replaces it. A
   send the server refuses, cannot deliver or cannot vouch for keeps every
   comment and shows the server's error in the bar, beside the reason when the
@@ -5586,7 +5584,7 @@ both what it renders and the overlap set the conflict chips read.
   conclusion and link, or the comment with its author, lines, commit and
   diff hunk. The server returns no log for a check, so none is sent; the
   link is what the agent reads it from. The row then shows the receipt, "Sent
-  1 check to Claude Code." with **Open the session**, or the server's error
+  1 check to Claude Code." with **Open the chat**, or the server's error
   with the button still there. One send is out at a time: the other rows'
   buttons are disabled from the click until the server answers, including
   while the owner's tab is taking control, and a send whose control never
@@ -5780,7 +5778,7 @@ dev.browser.status: scheduler: the session has no live environment: the session 
   820 × 1180, **Phone** 390 × 844. In a pane narrower than 480px the same
   choices head the **Browser actions** menu instead.
 - **Browser actions**: **New page**, **Screenshot**, **Release control**
-  while this tab drives, **Close page…** and **Reset session…**.
+  while this tab drives, **Close page…** and **Reset browser…**.
 - Who is driving, when it is not nobody; see Control below.
 
 A second page or a popup adds a `tablist` named "Pages" under the toolbar;
@@ -5965,7 +5963,7 @@ address-bar shortcut uses the same record with an empty address.
 
 Switching to another session view or closing the dashboard detaches observation
 only. The app, pages and login continue according to the session's lifetime.
-**Close page…** and **Reset session…** take the lease like any other action
+**Close page…** and **Reset browser…** take the lease like any other action
 and then confirm in the shared `AlertDialog`. Close removes the selected page
 for everyone while leaving the other pages and the session; Reset destroys
 shared pages, cookies and logins. Each confirmation captures the session and
@@ -7025,7 +7023,7 @@ Home listing from the store (`refreshHome`), so each open folder is reread;
 watches the home: a file an agent writes shows after a refresh.
 
 A name is typed where the entry sits. **New file** and **New folder** open
-the folder and put `NameRow` first among its subsessions, with the entry's
+the folder and put `NameRow` first among its children, with the entry's
 icon; **Rename**, or F2 on a focused row, replaces the row's label with a
 field holding the name, its stem selected. Enter commits, and a new file
 then opens in the editor. Escape or leaving the field cancels. A name is one
@@ -8304,7 +8302,16 @@ Categories:
   answers `server.run_limits`: CPUs, memory in GiB and processes, empty
   meaning the flag or automatic value shown in grey, and **Save**. The launch
   dialog reads the same method for the grey values and sends a
-  session's own `limits` under **Resource limits**.
+  session's own `limits` under **Resource limits**. A server whose
+  `server.info` lists `launch-limits` holds a non-super-admin's `limits` to
+  its own, field by field; on such a server, for a member a typed value above the grey one turns the help line into `This session gets
+  8 CPUs, not 64: that is the server limit. A super admin can raise it in
+  Settings → Server → Session limits.`, naming each such field, and the
+  section's header shows what the session gets; Launch stays enabled. A super admin's help line adds `As a super admin you may go
+  above it.` When the `run.launch` result carries `limits_asked`, the toast
+  reads `Session launched within the server limit: 8 CPUs, not 64.` (a
+  waiting launch appends the same clause), built from the result's `limits`
+  and `limits_asked`, not from the form.
 - **Docker inside sessions**, a row in **Server › Admin**, for admins when the
   server answers `server.sysbox.status` (`src/lib/use-sysbox.ts`). States:
   **On**, **Off** with **Install**, `Unavailable on this host` plus the
@@ -8507,7 +8514,7 @@ desktop/CLI handoff. Each step's action row holds its filled button, so on a
 phone the top bar's **New session** is an icon throughout onboarding.
 
 Each step is a file: `connect-step.tsx` (with `edge-link.tsx`),
-`repository-step.tsx`, `agent-step.tsx` and `first-session-step.tsx`, all built on
+`repository-step.tsx`, `agent-step.tsx` and `first-run-step.tsx`, all built on
 `Step` from `layout.tsx`, which draws the step's `<section aria-label>`, its
 title and lead line, and the sticky action row. Git identity is
 `git-identity.tsx`, a form rather than a step. The shared

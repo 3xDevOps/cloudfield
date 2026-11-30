@@ -582,9 +582,10 @@ export const api = {
     call<{ run: Run; pull_requests?: RecordedPullRequest[] }>('run.get', { run_id: runID }),
   runLaunch: (params: RunLaunchParams) => call<{ run: Run }>('run.launch', params).then((r) => r.run),
   /** `runLaunch` on a server with the `launch-wait` feature: a launch it has
-   * no room for is kept, and the answer is `waiting` instead of `run`. */
+   * no room for is kept, and the answer is `waiting` instead of `run`.
+   * `limits_asked` is set when the server lowered `limits` to its own. */
   runLaunchOrWait: (params: RunLaunchParams) =>
-    call<{ run?: Run; waiting?: LaunchWaiting }>('run.launch', { ...params, wait: true }),
+    call<{ run?: Run; waiting?: LaunchWaiting; limits?: RunLimits; limits_asked?: RunLimits }>('run.launch', { ...params, wait: true }),
   launchWaitingList: (id?: string, signal?: AbortSignal) =>
     call<{ waiting: LaunchWaiting[] }>('launch.waiting.list', id ? { id } : {}, signal).then((r) => r.waiting),
   launchWaitingCancel: (id: string) => call<LaunchWaiting>('launch.waiting.cancel', { id }),
