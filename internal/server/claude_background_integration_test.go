@@ -27,7 +27,7 @@ func TestIntegrationClaudeQueuedMessage(t *testing.T) {
 	defer cancel()
 	r := startRealAgents(ctx, t, nil)
 	a := &realAgentRun{srv: r.srv, ctrl: r.ctrl, model: r.model, workspace: string(r.e.ws.ID), agent: "claude", mode: domain.LaunchACP, marker: "queued"}
-	latch, first := "/tmp/queued-release", a.marker+"/first"
+	latch, first, finished := "/tmp/queued-release", a.marker+"/first", a.marker+"/work-finished"
 	r.model.script(first,
 		step{command: "until [ -e " + latch + " ]; do sleep 1; done; touch " + latch + "-done", background: true},
 		step{command: reportCommand("answered", first)})
@@ -56,8 +56,10 @@ func TestIntegrationClaudeQueuedMessage(t *testing.T) {
 	}
 	run := domain.RunID(a.run.ID)
 	whileRunning, afterEnd := a.marker+"/while-running", a.marker+"/after-it-ended"
-	// Its report follows the command's end, which only its own release allows.
-	post(whileRunning, step{command: "touch " + latch + "; until [ -e " + latch + "-done ]; do sleep 1; done"})
+	// The same shell reports once the command has run to its end, which only
+	// this release allows; a wait cut short reports nothing.
+	post(whileRunning, step{command: "touch " + latch + "; until [ -e " + latch + "-done ]; do sleep 1; done; " + reportCommand("answered", finished)})
+	reported(finished)
 	reported(whileRunning)
 	post(afterEnd, step{command: "true"})
 	reported(afterEnd)
@@ -85,9 +87,7 @@ func TestIntegrationClaudeQueuedMessage(t *testing.T) {
 			continue
 		}
 		for _, turn := range posts {
-			if strings.Contains(it.Message.Text, said(turn)) {
-				got[turn]++
-			}
+			got[turn] += strings.Count(it.Message.Text, said(turn))
 		}
 		if got[behind] > 0 && behindAt < 0 {
 			behindAt = i
