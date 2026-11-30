@@ -451,6 +451,33 @@ func LastItem(log *Log, kind Kind) Item {
 	}
 }
 
+// turnStop is the stop reason the prompt turn numbered turn ended with,
+// looked up after item since, ok false when the newest 2048 items of the log
+// hold no end of it there or the turn was the agent's own: the end of an
+// autonomous turn is the host's guess. A session opened on a log whose last
+// item has turn 0 numbers its turns from 1 again, and an item that could not
+// be appended is missing, so an earlier opening's turn of that number must
+// not answer.
+func turnStop(log *Log, since, turn int64) (reason string, ok bool) {
+	before := int64(math.MaxInt64)
+	for range 4 {
+		items, err := log.ReadBefore(before, 512)
+		if err != nil || len(items) == 0 {
+			return "", false
+		}
+		for i := len(items) - 1; i >= 0; i-- {
+			if items[i].Seq <= since {
+				return "", false
+			}
+			if items[i].Turn == turn && items[i].Kind == KindTurnEnd {
+				return items[i].StopReason, !items[i].Autonomous
+			}
+		}
+		before = items[0].Seq
+	}
+	return "", false
+}
+
 // LastMessage is the text of the main agent's last message in the log's
 // newest turn, empty when that turn has none or the log cannot be read.
 func LastMessage(log *Log) string {
@@ -539,6 +566,43 @@ func PendingRequests(log *Log) []Request {
 	}
 	slices.Reverse(pending)
 	return pending
+}
+
+// LoggedRequestRPCs are the agent's JSON-RPC ids of the requests an adopted
+// session's keeper can send again and a person has a say in: every request
+// of the log's last turn, and every request since its last reset that was
+// not answered automatically, whose answer may not have reached the keeper
+// however many turns ago it was given. An id an earlier agent process used
+// counts too, so a later request of the same id waits for a person. ok is
+// false when the log could not be read that far or holds a request with no
+// id.
+func LoggedRequestRPCs(log *Log) (ids map[string]bool, ok bool) {
+	ids = map[string]bool{}
+	lastTurn := true
+	for before := int64(math.MaxInt64); ; {
+		items, err := log.ReadBefore(before, 512)
+		if err != nil {
+			return ids, false
+		}
+		if len(items) == 0 {
+			return ids, true
+		}
+		for i := len(items) - 1; i >= 0; i-- {
+			switch it := items[i]; {
+			case it.Kind == KindReset:
+				return ids, true
+			case it.Kind == KindTurnStart:
+				lastTurn = false
+			case it.Kind != KindRequest:
+			case it.Request.RPCID == "":
+				// It cannot be told from a request sent again.
+				return ids, false
+			case lastTurn || it.Request.Auto == nil:
+				ids[it.Request.RPCID] = true
+			}
+		}
+		before = items[0].Seq
+	}
 }
 
 // Answered reports whether the agent answered a prompt since the log's last

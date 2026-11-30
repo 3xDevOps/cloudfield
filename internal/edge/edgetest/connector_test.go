@@ -121,12 +121,14 @@ func (launcher) DefaultMode(context.Context, domain.MemberID, domain.MemberID, s
 func (launcher) LoginProblem(domain.MemberID, domain.MemberID, string, agentharness.Profile) (string, bool, error) {
 	return "", false, nil
 }
-func (launcher) PendingInputs(domain.RunID) []domain.RunInputRequest          { return nil }
-func (launcher) Cause(domain.RunID, domain.RunActivity) events.RunStatusCause { return "" }
-func (launcher) Wait(domain.RunID, domain.RunActivity) *domain.RunWait        { return nil }
-func (launcher) Liveness(domain.RunID) (domain.RunLiveness, bool)             { return domain.RunLiveness{}, false }
-func (launcher) Switching(domain.RunID) domain.LaunchMode                     { return "" }
-func (launcher) Owned() ([]domain.RunID, error)                               { return nil, nil }
+func (launcher) PendingInputs(domain.RunID) []domain.RunInputRequest           { return nil }
+func (launcher) Cause(domain.RunID, domain.RunActivity) events.RunStatusCause  { return "" }
+func (launcher) Stalled(domain.RunID, domain.RunActivity) domain.Stall         { return "" }
+func (launcher) InputOpened(domain.RunID) map[domain.RunInputRequest]time.Time { return nil }
+func (launcher) Wait(domain.RunID, domain.RunActivity) *domain.RunWait         { return nil }
+func (launcher) Liveness(domain.RunID) (domain.RunLiveness, bool)              { return domain.RunLiveness{}, false }
+func (launcher) Switching(domain.RunID) domain.LaunchMode                      { return "" }
+func (launcher) Owned() ([]domain.RunID, error)                                { return nil, nil }
 func (launcher) Retention(*domain.Run) (scheduler.RetentionInfo, error) {
 	return scheduler.RetentionInfo{}, nil
 }
@@ -304,8 +306,8 @@ func TestConnectorThroughTheEdge(t *testing.T) {
 				}
 				names = append(names, tool.Name)
 			}
-			if len(names) != 34 {
-				t.Fatalf("tools = %v, want all 34", names)
+			if len(names) != 35 {
+				t.Fatalf("tools = %v, want all 35", names)
 			}
 			const task = "fix the flaky login test"
 			if out := callTool(t, session, "aether_list_sessions", map[string]any{"mine": true}); strings.Contains(out, task) {

@@ -31,6 +31,7 @@ var ErrSudoNotPending = errors.New("no such sudo request waits: it was decided, 
 // Scheduler.mu, so a request missing from the set has its decision sent.
 type sudoRequest struct {
 	input    domain.RunInputRequest
+	opened   time.Time
 	command  string
 	decision chan sudoDecision
 }
@@ -111,6 +112,8 @@ func (s *Scheduler) awaitSudo(ctx context.Context, entry *supervised, p protocol
 		s.mu.Unlock()
 		return fmt.Errorf("%w: session %s", ErrNoLiveEnvironment, entry.runID)
 	}
+	// Stamped where it joins the set, so the order and the ages agree.
+	req.opened = time.Now().UTC()
 	entry.sudo = append(entry.sudo, req)
 	err := s.sudoChangedLocked(ctx, entry)
 	s.mu.Unlock()

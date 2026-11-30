@@ -113,6 +113,40 @@ describe('messages slice', () => {
     expect(store.getState().messageLists[`workspace:${workspace.id}`].nextBefore).toBe('cursor-new')
   })
 
+  it('drops an older page that answers after the list it continued was replaced', async () => {
+    const store = createRootStore()
+    store.getState().setMessagePage(runScope, [runMessage({ id: 'c', created_at: '2026-10-05T10:02:00Z' })], 'before-c')
+    let answer!: (page: { messages: RunMessage[] }) => void
+    const client = fakeApi({ coordMessagesList: vi.fn(() => new Promise<{ messages: RunMessage[] }>((resolve) => { answer = resolve })) })
+    const older = loadMessagePage(store, client, runScope, true)
+    // A newest page with nothing in common with the list replaces it, and its cursor.
+    store.getState().setMessagePage(runScope, [runMessage({ id: 'z', created_at: '2026-10-05T11:00:00Z' })], 'before-z')
+    answer({ messages: [runMessage({ id: 'a' })] })
+    await older
+    expect(ids(scopeMessages(store.getState(), runScope))).toEqual(['z'])
+    expect(store.getState().messageLists['run:run_1'].nextBefore).toBe('before-z')
+  })
+
+  it('ignores a newest page, or its failure, that answers after one read later', async () => {
+    const store = createRootStore()
+    const fresh = { messages: [runMessage({ id: 'z', created_at: '2026-10-05T11:00:00Z' })], next_before: 'before-z' }
+    for (const settle of [
+      (answer: PromiseWithResolvers<{ messages: RunMessage[]; next_before?: string }>) => answer.resolve({ messages: [runMessage({ id: 'a' })], next_before: 'before-a' }),
+      (answer: PromiseWithResolvers<{ messages: RunMessage[]; next_before?: string }>) => answer.reject(new Error('coord.messages.list: server unreachable')),
+    ]) {
+      const slow = Promise.withResolvers<{ messages: RunMessage[]; next_before?: string }>()
+      const client = fakeApi({ coordMessagesList: vi.fn().mockReturnValueOnce(slow.promise).mockResolvedValueOnce(fresh) })
+      const view = renderHook(() => useMessageList(store, client, threadScope))
+      await loadMessagePage(store, client, threadScope)
+      settle(slow)
+      await new Promise((resolve) => setTimeout(resolve))
+      expect(ids(scopeMessages(store.getState(), threadScope))).toEqual(['z'])
+      expect(store.getState().messageLists['thread:corr-1'].nextBefore).toBe('before-z')
+      expect(store.getState().messageErrors['thread:corr-1']).toBeUndefined()
+      view.unmount()
+    }
+  })
+
   it('keeps an acknowledgement a stale list read does not know about', () => {
     const store = createRootStore()
     store.getState().setMessagePage(threadScope, [runMessage()], undefined)
@@ -186,6 +220,27 @@ describe('agent message events', () => {
     const acked = { message_id: 'msg-2', to_run_id: 'run_1', acked_at: '2026-10-05T10:01:00Z' }
     expect(await applyEvent(store, messageEvent(9, acked, 'coord.message.acked'), client)).toBe(true)
     expect(store.getState().runMessages['msg-2'].acked_at).toBe('2026-10-05T10:01:00Z')
+  })
+
+  it('re-reads a list still on its first read, so mail sent after that read was answered is not missed', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    let answerFirst!: (page: { messages: RunMessage[] }) => void
+    const list = vi.fn()
+      .mockImplementationOnce(() => new Promise((resolve) => { answerFirst = resolve }))
+      .mockResolvedValueOnce({ messages: [runMessage({ id: 'msg-2', created_at: '2026-10-05T10:01:00Z' }), runMessage()] })
+    const client = fakeApi({ coordMessagesList: list })
+    renderHook(() => useMessageList(store, client, runScope))
+    expect(list).toHaveBeenCalledTimes(1)
+
+    const payload = { message_id: 'msg-2', workspace_id: workspace.id, from_run_id: 'run_worker', to_run_id: 'run_1', kind: 'message' }
+    expect(await applyEvent(store, messageEvent(8, payload), client)).toBe(true)
+    expect(ids(scopeMessages(store.getState(), runScope))).toEqual(['msg-1', 'msg-2'])
+
+    // The first read was answered before msg-2 was stored.
+    answerFirst({ messages: [runMessage()] })
+    await new Promise((resolve) => setTimeout(resolve))
+    expect(ids(scopeMessages(store.getState(), runScope))).toEqual(['msg-1', 'msg-2'])
   })
 
   it('records no error for a kept list whose re-read fails off screen', async () => {

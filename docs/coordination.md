@@ -353,8 +353,9 @@ it types one line that points at the inbox, never a message:
    arriving after their last hook waits for the next supported boundary, an
    explicit inbox read, or the typed line below.
 4. **A Standard Codex run is prompted through its app-server.** The server
-   prompts the session with the inbox notice, as a new turn when it is idle
-   and as a steer mid-turn, with or without a task. A working session also
+   prompts the session with the inbox notice and the wait lines of item 5,
+   as a new turn when it is idle and as a steer mid-turn, with or without a
+   task. A working session also
    hears once about each new set of overlapping edits, as the hooks below
    announce them. Mail that a `cloudfield-internal inbox --wait` is waiting for
    goes to that call instead. Cloudfield loads no Codex hooks; see
@@ -362,7 +363,14 @@ it types one line that points at the inbox, never a message:
 5. **An Enhanced session is prompted by the server.** When mail arrives or a
    turn ends with mail unread, and the agent is idle with nothing
    queued, the server sends one `session/prompt` carrying the inbox
-   instruction, under the same admission as a native wake. Each set of new
+   instruction, under the same admission as a native wake. For each of the
+   session's own unacknowledged [wait](watches.md) wakes, the newest 4, the prompt
+   adds `Your wait pr:acme/app#7:checks resolved. Read at 17:43Z on
+   2026-11-29.`, and once that wake's message is more than 5 minutes old,
+   `Its wake was written 62 min ago; read the target again before acting.`
+   The outcome
+   stays in the message. Typed lines and hook-driven sessions get only the
+   inbox instruction. Each set of new
    unread messages starts at most one such turn. Hooks stay silent in these sessions
    (`AETHER_ENHANCED=1`); see [enhanced-sessions.md](enhanced-sessions.md#mail).
 6. **A Standard Copilot, Gemini or Cursor session gets one typed line.** These
@@ -382,6 +390,23 @@ A session owes a wake while it has unread mail that no wake has yet started a tu
 does not settle it. The server retries an owed wake when mail arrives, a turn
 ends, a paused session resumes, protection or control changes, and at least every
 30 seconds, until a turn starts or the mail is acknowledged.
+
+An Enhanced session is not woken for mail its agent already read: a
+`coord.inbox` read that began and was answered during one turn settles the
+wake for the batch it returned once that turn ends with `end_turn`. The mail
+stays unacknowledged until the agent's next read, which acknowledges it with
+the saved token. The wake stays
+owed when the turn was cancelled, failed or stopped on a limit, when the read
+happened outside a turn or was answered after its turn, when the agent
+session was opened again before the turn ended, when the agent has started a
+new conversation since, for the rest of an agent session's opening once a
+reset was steered into a running turn, while the inbox holds its maximum of 100
+unacknowledged messages, and after a server restart. Claude Code's `/clear`,
+`/reset` and `/new` start a new conversation; a command of another agent that
+does so under the same session ID is not recognised. The server cannot tell
+who made the read: one by a subagent, a command left running in the
+background or a person in the session's terminal during the turn counts as
+the agent's.
 
 See [per-agent setup and limits](harnesses.md#incoming-coordination-hooks).
 All integrations add only a trusted instruction to read the inbox. They
@@ -1427,7 +1452,7 @@ until a person presses **Retry Enhanced**), a turn `failed` (such as `enhanced
 turn failed: ... Authentication required`) other than by its own failure
 report, or a turn was cut short (`turn interrupted`, `turn ended: <reason>`,
 `Usage limit reached on ...`, or the agent's own usage-limit message when
-Cloudfield did not move the session), or its wait broke (`wait broken: ...`). A permission prompt or question waiting for a
+Cloudfield did not move the session), or its wait broke or it [stalled](failure-handling.md#stalled) (`wait broken: ...`). For a subsession stalled on a pull request that can merge and that nobody queued, the message says to merge or queue it, not to wake the subsession. A permission prompt or question waiting for a
 person sends nothing, nor does a subsession whose result already reached its
 parent. New work starts a new spell. A subsession a person paused sends none. A subsession's
 `needs-input` question goes to its owner, and the parent is told in its inbox
@@ -1496,7 +1521,11 @@ outcome`. The body is stored with the report and read through the parent's inbox
 dashboard a report with a body has a **Full report** button on its row under
 Agent messages, which opens the body in place; whoever may see that message may
 open it. `coord.messages.list` gives each report's `report_body_bytes`, and the
-body itself as `report_body` when called with `report_bodies`. Nothing is
+body itself as `report_body` when called with `report_bodies`. Whoever may view
+the reporting session also reads it with `run.report.get` and, through a
+[connector](connectors.md), `aether_session_history` with `view: "reports"`;
+that rule looks at the reporting session alone, where the message list also
+needs the session the report went to. Nothing is
 redacted from a summary or a body: write no secret into either. A report's body counts toward the 16 KiB of an inbox batch, so a report
 with a long body is read in a batch of its own. A parent whose command or bridge predates report bodies gets the body after
 the summary in `body`, which it shows. A server older than report bodies stores the report without the
@@ -1669,8 +1698,8 @@ People read reports from the CLI too: `cloudfield timeline` prints one as
 `cloudfield wait <session-id>` returns on a terminal report and on a needs-input or
 blocked one, exits 4 on an answered
 one, keeps waiting on a waiting one, and exits 5 when a condition the wait
-named resolved but its wake never reached the agent, or its source went
-unread for an hour
+named resolved but its wake never reached the agent, its source went
+unread for an hour, or the session [stalled](failure-handling.md#stalled)
 ([exit codes](quickstart.md#from-a-script-or-agent)).
 
 Before accepting `coord.report`, Cloudfield captures evidence for the session.

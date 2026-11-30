@@ -170,7 +170,7 @@ func (d *DB) SearchRuns(ctx context.Context, f RunFilter, words []string, limit 
 		query = append(query, word)
 	}
 	rows, err := d.db.QueryContext(ctx,
-		`SELECT id FROM (SELECT r.id AS id, r.created_at AS at, `+hits+` AS hits FROM runs r WHERE `+where+`)
+		`SELECT id FROM (SELECT r.id AS id, r.created_at AS at, `+hits+` AS hits FROM visible_runs r WHERE `+where+`)
 		 WHERE hits > 0 ORDER BY hits DESC, at DESC, id LIMIT ?`,
 		append(append(query, args...), limit)...)
 	if err != nil {
@@ -227,7 +227,7 @@ const (
 )
 
 // parentReached is runReached for the run under alias p.
-const parentReached = `EXISTS (SELECT 1 FROM runs r WHERE r.id = p.id AND ` + runReached + `)`
+const parentReached = `EXISTS (SELECT 1 FROM visible_runs r WHERE r.id = p.id AND ` + runReached + `)`
 
 // under holds when a list shows the run under alias r below its parent
 // under p, joined by c: r is attached, the two sit in the same list,
@@ -245,17 +245,17 @@ func under(reach []any) string {
 // listedUnder holds for the run under alias r that a list shows below
 // another.
 func listedUnder(reach []any) string {
-	return `EXISTS (SELECT 1 FROM run_children c JOIN runs p ON p.id = c.parent_run_id WHERE c.run_id = r.id AND ` + under(reach) + `)`
+	return `EXISTS (SELECT 1 FROM run_children c JOIN visible_runs p ON p.id = c.parent_run_id WHERE c.run_id = r.id AND ` + under(reach) + `)`
 }
 
 // below pairs each run of a JSON array of IDs, as root, with every run
 // listed under it at any depth. Its args are the array, then reach twice.
 func below(reach []any) string {
 	return `WITH RECURSIVE below(root, id) AS (
-		SELECT p.id, r.id FROM runs p JOIN run_children c ON c.parent_run_id = p.id JOIN runs r ON r.id = c.run_id
+		SELECT p.id, r.id FROM visible_runs p JOIN run_children c ON c.parent_run_id = p.id JOIN visible_runs r ON r.id = c.run_id
 			WHERE p.id IN (SELECT value FROM json_each(?)) AND ` + under(reach) + `
 		UNION
-		SELECT b.root, r.id FROM below b JOIN runs p ON p.id = b.id JOIN run_children c ON c.parent_run_id = p.id JOIN runs r ON r.id = c.run_id
+		SELECT b.root, r.id FROM below b JOIN visible_runs p ON p.id = b.id JOIN run_children c ON c.parent_run_id = p.id JOIN visible_runs r ON r.id = c.run_id
 			WHERE ` + under(reach) + `)`
 }
 
@@ -280,11 +280,11 @@ func (d *DB) ListAncestors(ctx context.Context, runs []domain.RunID, reach []dom
 	if err != nil {
 		return nil, fmt.Errorf("store: list parent sessions: %w", err)
 	}
-	return d.listRuns(ctx, "list parent sessions", runSnapshotQuery(`runs.id IN (WITH RECURSIVE above(id) AS (
-		SELECT p.id FROM runs r JOIN run_children c ON c.run_id = r.id JOIN runs p ON p.id = c.parent_run_id
+	return d.listRuns(ctx, "list parent sessions", runSnapshotQuery("visible_runs", `runs.id IN (WITH RECURSIVE above(id) AS (
+		SELECT p.id FROM visible_runs r JOIN run_children c ON c.run_id = r.id JOIN visible_runs p ON p.id = c.parent_run_id
 			WHERE r.id IN (SELECT value FROM json_each(?)) AND `+under(bound)+`
 		UNION
-		SELECT p.id FROM above a JOIN runs r ON r.id = a.id JOIN run_children c ON c.run_id = r.id JOIN runs p ON p.id = c.parent_run_id
+		SELECT p.id FROM above a JOIN visible_runs r ON r.id = a.id JOIN run_children c ON c.run_id = r.id JOIN visible_runs p ON p.id = c.parent_run_id
 			WHERE `+under(bound)+`) SELECT id FROM above)`), args...)
 }
 
@@ -330,7 +330,7 @@ func (d *DB) ListCurrentRuns(ctx context.Context, f RunFilter, liveOnly bool, ke
 		args = append(args, domain.RunCompleted, domain.ReviewReady, domain.ReviewLater, string(ids))
 	}
 	return d.listRuns(ctx, "list current sessions",
-		runSnapshotQuery(`runs.id IN (SELECT r.id FROM runs r WHERE `+where+`))`)+
+		runSnapshotQuery("visible_runs", `runs.id IN (SELECT r.id FROM visible_runs r WHERE `+where+`))`)+
 			` ORDER BY runs.created_at, runs.rowid`, args...)
 }
 
@@ -385,7 +385,7 @@ func (d *DB) finishedPage(ctx context.Context, what, with, where string, args []
 	}
 	sorted := strings.Join(order.columns(), ` DESC, `) + ` DESC`
 	runs, err := d.listRuns(ctx, what,
-		runSnapshotQuery(`runs.id IN (`+with+` SELECT r.id FROM runs r WHERE `+where+` ORDER BY `+sorted+` LIMIT ?)`)+
+		runSnapshotQuery("visible_runs", `runs.id IN (`+with+` SELECT r.id FROM visible_runs r WHERE `+where+` ORDER BY `+sorted+` LIMIT ?)`)+
 			` ORDER BY `+strings.ReplaceAll(sorted, `r.`, `runs.`),
 		append(args, limit+1)...)
 	if err != nil || len(runs) <= limit {
@@ -402,7 +402,7 @@ func (d *DB) CountSubsessions(ctx context.Context, runs []domain.RunID, reach []
 		return nil, fmt.Errorf("store: count subsessions: %w", err)
 	}
 	rows, err := d.db.QueryContext(ctx,
-		with+` SELECT b.root, COUNT(*), COALESCE(SUM(`+endedBadly+`), 0) FROM below b JOIN runs r ON r.id = b.id
+		with+` SELECT b.root, COUNT(*), COALESCE(SUM(`+endedBadly+`), 0) FROM below b JOIN visible_runs r ON r.id = b.id
 		 WHERE `+where+` GROUP BY b.root`,
 		args...)
 	if err != nil {
@@ -455,7 +455,7 @@ func (d *DB) countFinishedRuns(ctx context.Context, f RunFilter, member domain.M
 	}
 	rows, err := d.db.QueryContext(ctx,
 		`SELECT r.workspace_id, r.archived_at IS NOT NULL, r.member_id = ?, `+endedBadly+`, `+listed+`, COUNT(*), COALESCE(SUM(`+past+`), 0)
-		 FROM runs r WHERE `+where+` AND r.status IN (`+terminalStatuses+`) GROUP BY 1, 2, 3, 4, 5`,
+		 FROM visible_runs r WHERE `+where+` AND r.status IN (`+terminalStatuses+`) GROUP BY 1, 2, 3, 4, 5`,
 		append(args, kept...)...)
 	if err != nil {
 		return nil, fmt.Errorf("store: count finished sessions: %w", err)
@@ -506,5 +506,5 @@ func (d *DB) ListRunsByID(ctx context.Context, ids []domain.RunID) ([]*domain.Ru
 		return nil, fmt.Errorf("store: list sessions by id: %w", err)
 	}
 	return d.listRuns(ctx, "list sessions by id",
-		runSnapshotQuery(`runs.id IN (SELECT value FROM json_each(?))`), string(encoded))
+		runSnapshotQuery("visible_runs", `runs.id IN (SELECT value FROM json_each(?))`), string(encoded))
 }

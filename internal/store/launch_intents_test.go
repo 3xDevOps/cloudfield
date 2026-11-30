@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -31,7 +32,7 @@ func TestALaunchIntentKeepsItsRequestAndIsOneToItsKey(t *testing.T) {
 	ctx := t.Context()
 	w, m := mustCreateWorkspace(t, db), mustCreateMember(t, db)
 	in := waitingIntent(t, db, w, m, "k-1")
-	got, err := db.GetLaunchIntent(ctx, in.ID)
+	got, err := db.LaunchIntentRequest(ctx, in.ID)
 	if err != nil || got.State != domain.IntentWaiting || got.Base != in.Base || string(got.Params) != `{"task":"wait"}` || got.Via != "chatgpt" || got.Refusal != "no room" || got.IdempotencyKey != "k-1" {
 		t.Fatalf("stored intent = %+v, %v", got, err)
 	}
@@ -59,6 +60,51 @@ func TestALaunchIntentKeepsItsRequestAndIsOneToItsKey(t *testing.T) {
 	}
 }
 
+// A coarse clock gives launches made one after another the same time; they
+// keep the order they were made in, so none starts before one made earlier.
+func TestLaunchIntentsMadeAtTheSameInstantKeepTheirOrder(t *testing.T) {
+	db := openTestDB(t)
+	ctx := t.Context()
+	w, m := mustCreateWorkspace(t, db), mustCreateMember(t, db)
+	at := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	var made []domain.RunID
+	for range 8 {
+		in, _, err := db.CreateLaunchIntent(ctx, &domain.LaunchIntent{MemberID: m.ID, WorkspaceID: w.ID, Method: "run.launch", Params: []byte(`{}`), CreatedAt: at}, 8, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		made = append(made, in.ID)
+	}
+	list, err := db.LaunchIntents(ctx, "", time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed []domain.RunID
+	for _, in := range list {
+		listed = append(listed, in.ID)
+	}
+	if !slices.Equal(listed, made) {
+		t.Fatalf("waiting intents made at one instant = %v, want them as made: %v", listed, made)
+	}
+	for _, id := range made {
+		if err := db.EndLaunchIntent(ctx, id, domain.IntentCancelled, "cancelled", at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 8 {
+		in, existing, err := db.CreateLaunchIntent(ctx, &domain.LaunchIntent{MemberID: m.ID, WorkspaceID: w.ID, IdempotencyKey: "k-1", Method: "run.launch", Params: []byte(`{}`), CreatedAt: at}, 8, 100)
+		if err != nil || existing {
+			t.Fatalf("CreateLaunchIntent = %+v, existing %v, %v", in, existing, err)
+		}
+		if by, err := db.LaunchIntentByKey(ctx, m.ID, "k-1"); err != nil || by.ID != in.ID {
+			t.Fatalf("LaunchIntentByKey = %+v, %v; want the one made last, %s", by, err, in.ID)
+		}
+		if err := db.EndLaunchIntent(ctx, in.ID, domain.IntentCancelled, "cancelled", at); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // The session of an intent and the intent's start are one write: a session
 // exists exactly when its intent is started, and never for one a cancel
 // reached first.
@@ -80,7 +126,7 @@ func TestAnIntentsSessionAndItsStartAreOneWrite(t *testing.T) {
 	if err := db.CreateRunForIntent(ctx, intentRun(in)); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := db.GetLaunchIntent(ctx, in.ID)
+	got, _ := db.LaunchIntentRequest(ctx, in.ID)
 	if run, err := db.GetRun(ctx, in.ID); err != nil || run.MemberID != m.ID || got.State != domain.IntentStarted || got.Attempts != 1 {
 		t.Fatalf("after the start: session %+v, %v, intent %+v", run, err, got)
 	}
@@ -213,7 +259,7 @@ func TestAStartIsItsCurrentMembersAndItsReceiptIsBoundLater(t *testing.T) {
 	if err := db.CreateRunForIntent(ctx, intentRun(in)); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := db.GetLaunchIntent(ctx, in.ID); err != nil || got.State != domain.IntentStarted || got.Task != "" || len(got.Params) != 0 {
+	if got, err := db.LaunchIntentRequest(ctx, in.ID); err != nil || got.State != domain.IntentStarted || got.Task != "" || len(got.Params) != 0 {
 		t.Fatalf("the started intent = %+v, %v; want it started and keeping neither task nor request", got, err)
 	}
 	if run, _, err := db.LaunchReceipt(ctx, m.ID, "k-1"); err != nil || run != "" {
@@ -224,6 +270,20 @@ func TestAStartIsItsCurrentMembersAndItsReceiptIsBoundLater(t *testing.T) {
 	}
 	if run, _, err := db.LaunchReceipt(ctx, m.ID, "k-1"); err != nil || run != in.ID {
 		t.Fatalf("the receipt once settled = %q, %v; want the session %s", run, err, in.ID)
+	}
+}
+
+// Reading an intent, as a list or a cancel does, leaves its stored request
+// on disk; only the read an attempt makes brings it.
+func TestOnlyAnAttemptsReadCarriesTheStoredRequest(t *testing.T) {
+	db := openTestDB(t)
+	ctx := t.Context()
+	in := waitingIntent(t, db, mustCreateWorkspace(t, db), mustCreateMember(t, db), "k-1")
+	if got, err := db.GetLaunchIntent(ctx, in.ID); err != nil || len(got.Params) != 0 || got.Task != "wait" || got.IdempotencyKey != "k-1" {
+		t.Fatalf("GetLaunchIntent = %+v, %v; want the intent without its request", got, err)
+	}
+	if got, err := db.LaunchIntentRequest(ctx, in.ID); err != nil || string(got.Params) != `{"task":"wait"}` {
+		t.Fatalf("LaunchIntentRequest = %+v, %v; want its request", got, err)
 	}
 }
 
@@ -257,7 +317,7 @@ func TestWaitingIntentsCountTheLaunchesThatPassedThem(t *testing.T) {
 	if err := db.EndLaunchIntent(ctx, claimed.ID, domain.IntentCancelled, "cancelled", now); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := db.GetLaunchIntent(ctx, claimed.ID); string(got.Params) != "" || got.Harness != "claude" || got.Task != "wait" {
+	if got, _ := db.LaunchIntentRequest(ctx, claimed.ID); string(got.Params) != "" || got.Harness != "claude" || got.Task != "wait" {
 		t.Fatalf("ended intent = %+v, want its request dropped and its agent and task kept", got)
 	}
 	if list, err := db.LaunchIntents(ctx, m.ID, now.Add(-time.Hour)); err != nil || len(list) != 1 || list[0].ID != claimed.ID {
