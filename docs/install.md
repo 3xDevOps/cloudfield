@@ -850,10 +850,12 @@ v0.8.7-beta.13 migrates the database, and its copy for a rollback (/var/lib/aeth
 The disk cleanup that runs when space is low stops at that same line, so it
 never makes the room for the copy: on a host at that line, free the
 database's size yourself.
-The check leaves out what the server's writes under way have yet to take, so
-a write that ends minutes later can refuse the copy. An update waiting for an
-idle moment is tried again at the next 2 polls that find the server idle
-(`--poll-interval`, 30 seconds by default); refused a third time, it records
+The copy must also fit above what is booked by the server's writes under
+way, each at its full size until it ends, so a large write can refuse the
+copy until it ends. A scheduled update is tried again at the next 2 polls
+that would apply it (`--poll-interval`, 30 seconds by default): under the
+`idle` rule those that find the server idle, under `available` those that
+find no session starting. Refused a third time, it records
 the refusal as the reason it failed, and the server tries the release again
 only when you ask it to.
 
