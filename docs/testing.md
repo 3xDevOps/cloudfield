@@ -84,8 +84,8 @@ When you write a test:
 
 `TestAFullDiskRecoversWithNobodyActing` in
 `internal/scheduler/full_disk_test.go` runs with `make test`. It guarantees
-that the server keeps its data filesystem from filling, and empties it again,
-with nobody closing, deleting or resuming anything.
+that the server keeps its data filesystem from filling, and frees space again
+once the load stops, with nobody closing, deleting or resuming anything.
 
 It drives the real scheduler (launch admission, the reclaim ladder, the disk
 guard, the sleep sweep, the idle close and evidence capture) on the fake VM
@@ -109,11 +109,17 @@ Each subtest is one rule, and its failure names the rule and the bytes:
   nothing unless something outside it changed. The subtest fails too when the
   scenario never asks the ladder again after such a pass.
 - A release step makes no runtime call but a stop or a removal: it creates,
-  starts, saves, restores and boots no sandbox, runs nothing in one, and
-  commits, tags and exports no image.
+  starts, pauses, resumes, saves, restores and boots no sandbox, attaches to
+  none, runs nothing in one, changes no sandbox's command, and commits, tags
+  and exports no image.
+- At its floor the server holds nothing it may release: no closed session's
+  sandbox, no sleeping session's saved memory, and no sandbox of a subsession
+  that reported success over 24 hours before.
 - Until the filesystem is at its floor, a release step captures no evidence
   that is not stored yet and publishes no branch.
-- Once the launches stop, the filesystem returns under 85% used.
+- Once the launches stop, the filesystem gains free space and is under 85%
+  used, and no subsession that reported success over 24 hours before is
+  still open.
 - Nothing irreplaceable is destroyed: no sandbox whose work was not committed
   and published is removed, every open session keeps its scratch, and the
   session that cannot be captured keeps its sandbox and shows its real error.
