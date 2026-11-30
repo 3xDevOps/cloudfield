@@ -261,20 +261,21 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
   const asking = other && row.deliverAfter !== undefined
   const steer = asking ? ctx.steer : undefined
   const { deliverNow } = ctx
-  const queued = useStore((s) => (deliverNow && authorID === self
-    ? s.roomMessages[ctx.runID]?.find((m) => m.id === row.id && agentQueued(m) && m.behind_turn_steerable && m.idempotency_key)
-    : undefined))
+  const held = useStore((s) => (authorID === self ? s.roomMessages[ctx.runID]?.find((m) => m.id === row.id && agentQueued(m)) : undefined))
+  const queued = deliverNow && held?.behind_turn_steerable && held.idempotency_key ? held : undefined
   const refusal = useStore((s) => s.roomActionError[row.id])
+  // A repeat that sent nothing can also clear behind_turn_steerable, so its reason outlives the button.
+  const shownRefusal = refusal && ((authorID && steer) || held) ? refusal : undefined
   return (
     <MessageRow
       author={author}
       border={other ? { color, ...(asking && { from: row.at, until: row.deliverAfter }) } : undefined}
-      actions={((authorID && steer) || queued) && (
+      actions={((authorID && steer) || queued || shownRefusal) && (
         <>
           {authorID && steer
             ? <><Avatar name={name(authorID)} color={color} size="header" /><SteerDecision steer={steer} id={row.id} /></>
-            : <DeliverNowButton deliver={() => deliverNow!(queued!)} />}
-          {refusal && <p role="alert" className="basis-full text-right text-ui-sm text-state-failed">{refusal}</p>}
+            : queued && <DeliverNowButton deliver={() => deliverNow!(queued)} />}
+          {shownRefusal && <p role="alert" className="basis-full text-right text-ui-sm text-state-failed">{shownRefusal}</p>}
         </>
       )}
       attachments={row.images?.length || row.files?.length ? <MessageAttachments runID={ctx.runID} images={row.images} files={row.files} /> : undefined}

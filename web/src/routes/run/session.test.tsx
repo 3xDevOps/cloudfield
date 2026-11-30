@@ -457,6 +457,15 @@ describe('the Enhanced session view', () => {
       expect(within(log).getByRole('button', { name: 'Deliver now' })).toBeDefined()
     })
 
+    it('keeps why the server sent nothing when the row comes back no longer steerable', async () => {
+      const log = await openQueued()
+      const reason = 'prompt not sent: the session is paused; the message is delivered after it resumes and the turn ends'
+      vi.mocked(api.runInject).mockResolvedValue({ message: { ...queued, behind_turn_steerable: undefined }, receipt: 'sent', not_delivered: reason })
+      await userEvent.click(within(log).getByRole('button', { name: 'Deliver now' }))
+      expect((await within(log).findByRole('alert')).textContent).toBe(`Not delivered now: ${reason}`)
+      expect(within(log).queryByRole('button', { name: /Deliver/ })).toBeNull()
+    })
+
     it('shows a failed call with its real error', async () => {
       const log = await openQueued()
       vi.mocked(api.runInject).mockRejectedValue(new ApiError(503, 'aether-server unreachable: dial unix /run/aether.sock: connect: connection refused'))
