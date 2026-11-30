@@ -180,3 +180,62 @@ func TestSessionVMsAreCountedByWhatTheyHold(t *testing.T) {
 		t.Fatalf("machine memory = %+v, want what admission reads", m)
 	}
 }
+
+// launchWithAgentShell launches a Claude session whose agent leaves a
+// background shell running past its turn: a live task it does not wait for.
+func (e *testEnv) launchWithAgentShell(t *testing.T) domain.RunID {
+	t.Helper()
+	run := e.launchClaudeACP(t, acpmock.PromptDevServer)
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	if tasks := e.sched.acp.session(run.ID).State().Tasks; len(tasks) != 1 {
+		t.Fatalf("live tasks after the turn = %+v, want the shell", tasks)
+	}
+	e.waitIdle(t, run.ID)
+	return run.ID
+}
+
+// The idle sleep's save is counted only for a VM whose agent had a live
+// background task. One with no task is saved first, so the queue would
+// have counted it before the other.
+func TestAnIdleSaveIsCountedOnlyWithALiveAgentTask(t *testing.T) {
+	t.Parallel()
+	e, _, sr := newSaveEnv(t, false)
+	quiet := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, quiet.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.waitIdle(t, quiet.ID)
+	e.sleepRun(t, quiet.ID)
+	shell := e.launchWithAgentShell(t)
+	e.sleepRun(t, shell)
+	if !sr.isSaved(e.cid(t, quiet.ID)) || !sr.isSaved(e.cid(t, shell)) {
+		t.Fatal("the idle sleep did not save both VMs")
+	}
+	if saved := e.counted(t, domain.CapacitySave, opBackground, causeIdleSleep); saved.LastRun != shell {
+		t.Fatalf("counted save = %+v, want the session with the live task", saved)
+	}
+}
+
+// The memory guard's save of a VM whose agent had a live background task
+// is counted with the guard's cause, beside its own save counter.
+func TestAGuardSaveWithALiveAgentTaskIsCounted(t *testing.T) {
+	t.Parallel()
+	e, mr := newMemoryEnv(t)
+	run := e.launchWithAgentShell(t)
+	vm := e.cid(t, run)
+	waitFor(t, "the open letting go of the guest", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		return e.sched.guestsNeeded[vm] == 0
+	})
+	mr.memMu.Lock()
+	mr.vm[vm] = 6 << 30
+	mr.memMu.Unlock()
+	mr.setAvailable(3 << 30)
+	e.guard(t)
+	if !mr.isSaved(vm) {
+		t.Fatal("the guard did not save the VM")
+	}
+	if saved := e.counted(t, domain.CapacitySave, opBackground, causeMemory); saved.LastRun != run {
+		t.Fatalf("counted save = %+v, want the session with the live task", saved)
+	}
+	e.counted(t, domain.CapacitySave, "idle", "")
+}

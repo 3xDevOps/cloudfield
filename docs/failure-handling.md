@@ -1197,6 +1197,7 @@ holds the latest VM counts. A server start deletes counter rows older than
 | `freeze` | The memory brake froze at least one session VM, once each time it engages | | |
 | `freeze` | A session VM's brake freeze ended, thawed or saved; `waited_seconds` is how long it was frozen, to the nearest second, and for one that ended in a save until the save was done | `thawed` | |
 | `save` | The memory guard, or an admission short of memory, saved a session VM to disk | `idle`, `working`, `closed` (a closed session's VM, stopped and not saved). `working` is the agent's state when the guard listed the VMs it could save: a VM whose agent was idle then but whose guest was busy, or that was frozen, wakes as a working one yet counts `idle` | |
+| `save` | A session VM was saved to disk while its agent had a live background task: by the idle sleep, or by the memory guard or an admission short of memory, which also count it above | `background` | `idle-sleep`, `memory` |
 | `vm-time` | Written about once a minute while session VMs are awake | `awake`: `waited_seconds` is the time session VMs were awake or frozen, summed over the VMs, counted every 5 seconds as the fewer of that count and the one before | |
 
 `vm-time awake` is not logged, and `server.capacity` and
@@ -1204,7 +1205,8 @@ holds the latest VM counts. A server start deletes counter rows older than
 `server.capacity` gives it as `awake_vm_seconds_day` and
 `awake_vm_seconds_fortnight`. Divide another counter by that / 3600, when it is there, for a
 rate per hour of awake VM: the seconds frozen (`freeze thawed`) or the saves
-of working VMs (`save working`). A released dashboard lists `freeze thawed`
+of working VMs (`save working`), or the saves with a live background task
+(`save background`). A released dashboard lists `freeze thawed`
 under "All N counters".
 
 Each row holds the `count` and the sum of each event's figures, in bytes:
@@ -1239,6 +1241,13 @@ What the counts are not:
   that ask while a wake runs share it and its counter.
 - A waiting subsession's refusals are counted as `refusal` too (`launch`,
   then `launch-retry`), beside its `wait`.
+- `save background` reads the agent's tasks as the save begins and counts
+  only a save that succeeded. Only an Enhanced Claude Code session reports
+  its tasks; a Standard session, or a dev server run in a terminal, is never
+  counted. A task the agent waits for, such as a subagent or a workflow,
+  keeps the VM awake, so the tasks counted are ones it does not wait for: a
+  background shell, which may be a finished-soon check or an idle dev
+  server alike.
 - A disk refusal's figures are in its text. A refusal for browser CPU is
   not counted.
 - An event whose end falls in a server restart, such as a waiting

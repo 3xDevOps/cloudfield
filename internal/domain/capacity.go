@@ -15,7 +15,8 @@ const (
 	// CapacityFreeze is the memory brake freezing the session VMs.
 	CapacityFreeze = "freeze"
 	// CapacitySave is the memory guard, or an admission short of memory,
-	// saving a session VM to disk.
+	// saving a session VM to disk, and, as op background, the idle sleep
+	// too.
 	CapacitySave = "save"
 	// CapacityVMTime is the time session VMs were awake or frozen, Waited
 	// summed over the VMs.

@@ -21,6 +21,14 @@ const (
 	opStart       = "start"
 )
 
+// A save of a session VM while a background task of its agent was alive,
+// by the idle sleep or the memory guard.
+const (
+	opBackground   = "background"
+	causeIdleSleep = "idle-sleep"
+	causeMemory    = "memory"
+)
+
 // autoWake marks the context of a wake nobody asked for: the memory guard
 // waking a VM it saved while it worked, and the sweep waking a session idle
 // for days to close it. Their refusals are counted apart.
@@ -205,6 +213,25 @@ func (s *Scheduler) countSave(c memoryCandidate, available, floor uint64) {
 		op = "idle"
 	}
 	s.countCapacity(domain.CapacityEvent{Kind: domain.CapacitySave, Op: op, Run: c.e.runID, AvailableBytes: available, FloorBytes: floor, VMBytes: c.memory}, false)
+}
+
+// countBackgroundSave counts e's VM, once saved, by the cause of its save
+// when tasks says a background task of its agent was alive as it began.
+// Caller holds e.lifecycleMu.
+func (s *Scheduler) countBackgroundSave(e *supervised, cause string, tasks bool) {
+	s.mu.Lock()
+	saved := !e.asleepSince.IsZero() && e.asleepSaved
+	s.mu.Unlock()
+	if saved && tasks {
+		s.countCapacity(domain.CapacityEvent{Kind: domain.CapacitySave, Op: opBackground, Cause: cause, Run: e.runID}, false)
+	}
+}
+
+// agentTasksAlive reports whether run's agent has a live background task.
+// Only an Enhanced session's agent reports its tasks.
+func (s *Scheduler) agentTasksAlive(run domain.RunID) bool {
+	sess := s.acp.session(run)
+	return sess != nil && len(sess.State().Tasks) > 0
 }
 
 // passWaitingLaunches counts the launch of run against every launch that

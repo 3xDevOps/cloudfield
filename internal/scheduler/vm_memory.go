@@ -454,6 +454,7 @@ func (s *Scheduler) saveCandidate(ctx context.Context, c memoryCandidate, workin
 		slog.Warn("scheduler: memory guard: save a session VM", "run", c.e.runID, "error", err)
 		return false
 	}
+	defer s.countBackgroundSave(c.e, causeMemory, s.agentTasksAlive(c.e.runID))
 	if !working {
 		return s.savedForMemory(ctx, c.e, s.saveLive(ctx, c.e, saver), memorySavedIdleNote)
 	}
