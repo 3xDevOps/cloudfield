@@ -55,11 +55,12 @@ func TestEnhancedRunRoomMessageStaysQueuedUntilTheAgentTakesIt(t *testing.T) {
 	if _, err := rt.all()[0].Stop(t.Context(), 0); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{waiting, lost} {
-		settles(id, func(m *store.RoomMessage) bool {
-			return m.State == store.RoomMessageNotSent && m.Failure != nil && m.Failure.Code == "agent_disconnected"
-		})
-	}
+	settles(waiting, func(m *store.RoomMessage) bool {
+		return m.State == store.RoomMessageUncertain && m.AgentDelivery == "" && m.Failure != nil && m.Failure.Code == "agent_disconnected"
+	})
+	settles(lost, func(m *store.RoomMessage) bool {
+		return m.State == store.RoomMessageNotSent && m.Failure != nil && m.Failure.Code == "agent_disconnected"
+	})
 }
 
 // The agent keeps running under its keeper, so a message queued behind its

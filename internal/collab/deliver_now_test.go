@@ -110,3 +110,33 @@ func TestDeliverNowNeedsTheStoredMessagesTextAndAttachments(t *testing.T) {
 		t.Fatalf("the repeat with the stored text = %+v, %v after %d steers; want it steered once", got, err, steers)
 	}
 }
+
+// Deliver now and the session both report a prompt written to an agent that
+// then disconnected; whichever comes second leaves the row uncertain.
+func TestAnUnacceptedPromptStaysUncertainAfterDeliverNowSaidSo(t *testing.T) {
+	t.Parallel()
+	st, clock, ws, owner, _, run := setupCollab(t)
+	var delivered func(error)
+	service, err := New(Config{
+		Store: st, Runs: st, Workspaces: st, Now: clock.Now,
+		Inject: func(_ context.Context, _ domain.RunID, _ domain.MemberID, _ domain.AgentPrompt, _ bool, report func(error)) (string, error) {
+			delivered = report
+			return acphost.OutcomeQueued, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := service.Post(context.Background(), MessageInput{WorkspaceID: ws.ID, RunID: run.ID, ActorID: owner.ID, Kind: store.RoomMessageSteerRequest, Body: "now", IdempotencyKey: "k"})
+	if err != nil || first.Message.AgentDelivery != store.AgentQueued {
+		t.Fatalf("first send = %+v, %v; want queued", first, err)
+	}
+	if changed, markErr := st.MarkRoomMessageAgentUncertain(context.Background(), first.Message.ID, &store.RoomMessageFailure{Code: "write_uncertain", Message: "deliver now: closed"}); markErr != nil || !changed {
+		t.Fatalf("mark uncertain = %v, %v", changed, markErr)
+	}
+	delivered(acphost.ErrPromptUnaccepted)
+	m, err := st.GetRoomMessage(context.Background(), first.Message.ID)
+	if err != nil || m.State != store.RoomMessageUncertain {
+		t.Fatalf("row = %+v (failure %+v), %v; want it still uncertain", m, m.Failure, err)
+	}
+}
