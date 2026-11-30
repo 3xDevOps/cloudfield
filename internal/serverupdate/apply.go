@@ -72,7 +72,7 @@ func (s *Service) Tick(ctx context.Context) {
 	}
 	restart, err := s.apply(ctx, *state.Pending, false, true, rule)
 	if err != nil {
-		if !errors.Is(err, ErrBusy) && !errors.Is(err, ErrHeld) && !errors.Is(err, errBecameBusy) && !errors.Is(err, errStarting) && !errors.Is(err, errNoLongerPending) {
+		if !errors.Is(err, ErrBusy) && !errors.Is(err, ErrHeld) && !errors.Is(err, errBecameBusy) && !errors.Is(err, errStarting) && !errors.Is(err, errNoLongerPending) && !bookedOnly(err) {
 			slog.Error("serverupdate: scheduled update failed", "version", state.Pending.Version, "error", err)
 		}
 		return
@@ -300,11 +300,11 @@ func (r retryable) Unwrap() error { return r.error }
 // failOrRetry records err, except that a scheduled update whose failure is
 // retryable stays pending for the next idle poll, up to maxRetries times. A
 // database copy refused only for what writes under way have booked counts
-// toward none of them: the room is held until they end, not missing.
+// toward none of them: the room is held until they end, not missing. Its
+// attempt is taken back on the feed as scheduled, with the refusal.
 func (s *Service) failOrRetry(ctx context.Context, pending store.PendingServerUpdate, scheduled bool, err error) error {
 	if scheduled && errors.As(err, new(retryable)) {
-		var short *disk.Shortage
-		booked := errors.As(err, &short) && short.Lacking() == 0
+		booked := bookedOnly(err)
 		s.mu.Lock()
 		if s.retrying.Version != pending.Version || !s.retrying.RequestedAt.Equal(pending.RequestedAt) {
 			s.retrying, s.retries = pending, 0
@@ -314,6 +314,16 @@ func (s *Service) failOrRetry(ctx context.Context, pending store.PendingServerUp
 		}
 		again := s.retries < maxRetries
 		s.mu.Unlock()
+		if again && booked {
+			slog.Info("serverupdate: scheduled update waits for writes under way; retrying at the next idle poll", "version", pending.Version, "error", err)
+			rule := s.rule(ctx, pending.RequestedBy)
+			s.release()
+			// The feed said applying; this takes it back.
+			if s.stillPending(ctx, pending) {
+				s.publishRule(ctx, pending.RequestedBy, events.ServerUpdateScheduled, pending.Version, err.Error(), rule)
+			}
+			return err
+		}
 		if again {
 			slog.Warn("serverupdate: scheduled update failed; retrying at the next idle poll", "version", pending.Version, "error", err)
 			s.release()
@@ -333,6 +343,13 @@ func (s *Service) failOrRetry(ctx context.Context, pending store.PendingServerUp
 		s.decideMu.Unlock()
 	}
 	return s.fail(ctx, pending, scheduled, err)
+}
+
+// bookedOnly reports whether err is a write refused only for what writes
+// under way have booked: it would fit once they end.
+func bookedOnly(err error) bool {
+	var short *disk.Shortage
+	return errors.As(err, &short) && short.Lacking() == 0
 }
 
 // ensureSettled refuses while the last update's trial has not committed:
@@ -433,7 +450,7 @@ func bookSnapshot(p Plan, tag, snap, after string) (func(), error) {
 	release, err := p.Ledger.Book(disk.Optional, size, "the database copy an update rolls back to")
 	var short *disk.Shortage
 	switch {
-	case errors.As(err, &short) && short.Lacking() == 0:
+	case bookedOnly(err):
 		return nil, fmt.Errorf("%s migrates the database, and its copy for a rollback (%s) does not fit: %w. %s. Nothing has to be freed for it now: writes under way hold the room until they end; update again then",
 			tag, snap, err, after)
 	case errors.As(err, &short):

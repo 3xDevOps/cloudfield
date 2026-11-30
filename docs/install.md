@@ -857,7 +857,9 @@ nothing booked, the refusal ends `Nothing has to be freed for it now:
 writes under way hold the room until they end; update again then` instead
 of naming bytes to free, and a scheduled
 update stays scheduled and is tried at each poll that would apply it
-(`--poll-interval`, 30 seconds by default) until those writes end. A scheduled update
+(`--poll-interval`, 30 seconds by default) until those writes end. Each
+such try shows the update as scheduled again, with the refusal as the
+reason, and logs it at `INFO`. A scheduled update
 whose copy needs space freed is tried again at the next 2 such polls: under
 the `idle` rule those that find the server idle, under `available` those
 that find no session starting. Refused a third time, it records the refusal

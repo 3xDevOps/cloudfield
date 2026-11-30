@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -100,7 +101,8 @@ func TestAnUpdateThatKeepsTheSchemaBooksNothing(t *testing.T) {
 // The copy must fit above what is booked by writes under way, so a write
 // that ends minutes later can refuse it. Nothing has to be freed for it
 // then, so the refusal asks for nothing, and a scheduled update stays
-// pending however many polls the write lasts.
+// pending however many polls the write lasts, each taking back on the feed
+// the attempt it announced.
 func TestAScheduledUpdateRefusedOnlyForBookedWritesWaitsForThem(t *testing.T) {
 	const total, memory = uint64(629e9), uint64(29 << 30)
 	line := disk.LinesFor(total, 0, memory).Reclaim
@@ -123,8 +125,18 @@ func TestAScheduledUpdateRefusedOnlyForBookedWritesWaitsForThem(t *testing.T) {
 		t.Fatalf("schedule: %v", err)
 	}
 
+	for p := e.phase(t); p.Phase != events.ServerUpdateScheduled; p = e.phase(t) {
+	}
 	for range maxRetries + 2 {
 		e.svc.Tick(t.Context())
+		for _, want := range []events.ServerUpdatePhase{events.ServerUpdatePreflight, events.ServerUpdateApplying} {
+			if p := e.phase(t); p.Phase != want {
+				t.Fatalf("phase = %+v, want %s", p, want)
+			}
+		}
+		if p := e.phase(t); p.Phase != events.ServerUpdateScheduled || !strings.Contains(p.Detail, "writes under way hold the room until they end") {
+			t.Fatalf("phase = %+v, want the attempt taken back as scheduled, with the refusal", p)
+		}
 	}
 	e.untouched(t)
 	state, err := e.db.GetServerUpdate(t.Context())
