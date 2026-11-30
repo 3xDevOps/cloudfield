@@ -417,6 +417,30 @@ describe('Needs you actions', () => {
     expect(composer.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', false)
   })
 
+  it('stops an open reply from sending once the session\'s need is one a message does not answer', async () => {
+    const owed = run({ id: 'run_owed', task: 'read the report', status: 'needs-attention', state: 'needs-you', cause: 'wait-fault', stalled: 'owed-wake', reason: 'wait broken: a Cloudfield notice arrived at 2026-11-29 03:12 UTC and started no turn', status_seq: 2 })
+    seed([owed])
+    renderBoard()
+    fireEvent.click(cardOf('read the report').getByRole('button', { name: 'Reply' }))
+    const composer = within(await screen.findByRole('dialog'))
+    await userEvent.type(composer.getByRole('textbox'), 'go on')
+    act(() => useStore.getState().applyRunStatus('run_owed', { to: 'needs-attention', state: 'needs-you', cause: 'stall', stalled: 'message-behind-turn', reason: 'wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it', status_seq: 3 }, '2026-11-29T03:45:00Z'))
+    expect(composer.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', true)
+    expect(composer.getByText('A message no longer answers what this session needs. Open it instead.')).toBeDefined()
+    fireEvent.submit(composer.getByRole('textbox').closest('form')!)
+    expect(api.runInject).not.toHaveBeenCalled()
+  })
+
+  it('leaves an open reply sendable when a need other than a stall takes the card, as before stalls', async () => {
+    seed([stopped])
+    renderBoard()
+    fireEvent.click(cardOf('waiting on you').getByRole('button', { name: 'Reply' }))
+    const composer = within(await screen.findByRole('dialog'))
+    await userEvent.type(composer.getByRole('textbox'), 'port 8080')
+    act(() => useStore.getState().applyRunInput('run_stopped', [{ id: 'permission_1', session_id: 'session_1', kind: 'permission' }]))
+    expect(composer.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', false)
+  })
+
   it('lets a send close only the reply it was sent from', async () => {
     seed([stopped])
     let deliver!: () => void

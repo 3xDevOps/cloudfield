@@ -149,7 +149,8 @@ func (s *Scheduler) VMs() domain.VMCounts {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, e := range s.runs {
-		if _, vm := s.saver(e.containerID); !vm {
+		// A spare is in no count a member reads.
+		if _, vm := s.saver(e.containerID); !vm || e.spare != nil {
 			continue
 		}
 		switch {

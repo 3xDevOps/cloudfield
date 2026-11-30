@@ -19,7 +19,7 @@ import (
 
 // fakeReply is one served method: what it answers and the params of the last
 // request it received. byParams, when set, answers each request from its
-// params instead of result.
+// params instead of result, and fails it when that is a *protocol.Error.
 type fakeReply struct {
 	mu       sync.Mutex
 	result   any
@@ -76,7 +76,11 @@ func serveFakeControl(server io.ReadWriteCloser, replies map[string]*fakeReply) 
 				if reply.byParams != nil {
 					result = reply.byParams(req.Params)
 				}
-				resp.Result, _ = json.Marshal(result)
+				if e, ok := result.(*protocol.Error); ok {
+					resp.Error = e
+				} else {
+					resp.Result, _ = json.Marshal(result)
+				}
 			}
 			reply.mu.Unlock()
 		}

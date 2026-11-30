@@ -59,6 +59,10 @@ func (s *Scheduler) createCheckouts(ctx context.Context, run *domain.Run, ws *do
 	errs := make([]error, 1+len(run.Extras))
 	var wg sync.WaitGroup
 	wg.Go(func() {
+		if run.Spare {
+			checkout, branch, errs[0] = s.cfg.Git.CreateSpareCheckoutAt(ctx, ws.ID, run.ID, run.BaseCommit, run.BaseBranch, ws.Origin)
+			return
+		}
 		checkout, branch, errs[0] = s.cfg.Git.CreateRunCheckoutAt(ctx, ws.ID, run.ID, run.BaseCommit, run.BaseBranch, run.Task, ws.Origin)
 	})
 	for i := range run.Extras {

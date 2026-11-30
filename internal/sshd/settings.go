@@ -12,6 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -83,6 +84,9 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 				return nil, rpcError(updateErr)
 			}
 		}
+	}
+	if sweepErr := s.endLostAutoAllow(ctx, protocol.MethodWorkspaceSettings); sweepErr != nil {
+		return nil, rpcError(fmt.Errorf("%s: steer_others is changed, but %w", protocol.MethodWorkspaceSettings, sweepErr))
 	}
 	ws, err := s.cfg.Store.GetWorkspace(ctx, id)
 	if err != nil {
@@ -178,8 +182,10 @@ func (s *Server) runProtect(ctx context.Context, member domain.MemberID, params 
 
 	if p.Protected {
 		if rooms := s.cfg.Services.Rooms; rooms != nil {
+			// Protect can fail after protecting, on a publication.
 			if protectErr := rooms.Protect(ctx, id, member); protectErr != nil {
-				return nil, collaborationRPCError(protectErr)
+				_, endErr := scheduler.AutoAllowNow(ctx, s.cfg.Store, s.cfg.Bus, id)
+				return nil, collaborationRPCError(errors.Join(protectErr, endErr))
 			}
 		} else {
 			update := func() error {
@@ -212,6 +218,11 @@ func (s *Server) runProtect(ctx context.Context, member domain.MemberID, params 
 		} else if updateErr := update(); updateErr != nil {
 			return nil, rpcError(updateErr)
 		}
+	}
+	// Protection takes the right to steer this session alone: every other
+	// session is judged by its own flag.
+	if _, endErr := scheduler.AutoAllowNow(ctx, s.cfg.Store, s.cfg.Bus, id); endErr != nil {
+		return nil, rpcError(fmt.Errorf("%s: session %s's protection is changed, but %w", protocol.MethodRunProtect, id, endErr))
 	}
 	run, err := s.cfg.Store.GetRun(ctx, id)
 	if err != nil {

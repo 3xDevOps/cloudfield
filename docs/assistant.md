@@ -186,9 +186,9 @@ you run.
 | Launch a session | Start a session with a workspace, agent and task | Yes |
 | Message a session | Send a message to a session's agent | Yes |
 | Watch | Watch a session or pull request, change or pause a watch | No; Yes, even with auto-approval, when the watch relays notices into sessions (`relay_to`), except to pause it |
-| Stop or close a session | Stop a session, or close it as merged or abandoned | Yes |
+| Kill or close a session | Kill a session, which removes its sandbox for good, or close it as merged or abandoned | Yes |
 | Save your environment | Save it as the image new sessions and terminals start from | Yes |
-| Session lifecycle | Relaunch a stopped session, switch its mode, protect or archive it, hand it to a teammate | Yes |
+| Session lifecycle | Relaunch a closed session that kept its sandbox, switch its mode, protect or archive it, hand it to a teammate | Yes |
 | Open and merge | Open or merge a session's pull request | Yes |
 | Team memory | Add a note, pin or unpin one; it cannot remove notes | Yes |
 
@@ -465,7 +465,11 @@ the panel header lists the conversation's actions, newest first.
 
 **Settings → Assistant → Let the assistant act without asking** lets the
 assistant launch sessions, message and stop your own sessions and save your environment
-without a card. It is off by default and applies only to your assistant. While
+without a card. A kill the assistant asks for without `acknowledge` is still
+refused by the tool with what it loses, and its instructions are to tell you
+and repeat it only if you want the session killed; a kill it sends with
+`acknowledge` runs as any confirmed call does, without a card where auto-approval covers it ([connectors.md](connectors.md#writes)).
+It is off by default and applies only to your assistant. While
 it is on, the panel says **Acts without asking**. The dashboard asks you to
 confirm before turning it on. The CLI does not ask:
 

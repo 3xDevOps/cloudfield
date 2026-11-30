@@ -3,6 +3,7 @@ package codexapp_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/codexapp"
 	"github.com/3xDevOps/cloudfield/internal/codexapp/codexmock"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 type statusChange struct {
@@ -327,4 +329,22 @@ func texts(t *testing.T, params []json.RawMessage) []string {
 		out = append(out, p.Input[0].Text)
 	}
 	return out
+}
+
+// A caller that left before the turn is sent has had nothing sent, and the
+// error says so: the message is then stored not sent, not uncertain.
+func TestSendForACallerThatLeftSendsNothingAndIsNotSent(t *testing.T) {
+	srv := codexmock.New()
+	c, _ := dial(t, srv, "")
+	srv.StartThread("main", false, "")
+	waitThread(t, c)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	err := c.Send(ctx, "too late")
+	if !errors.Is(err, domain.ErrPromptNotSent) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("Send for a caller that left = %v, want the prompt not sent with the cause", err)
+	}
+	if got := len(srv.Requests("turn/start")) + len(srv.Requests("turn/steer")); got != 0 {
+		t.Fatalf("%d turns reached the app-server, want none", got)
+	}
 }

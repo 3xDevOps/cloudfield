@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils'
 import { runLabel, stateName, toneOf } from '@/lib/status'
 import { historyDepth, redirectRoute, sessionEntry } from '@/lib/url-state'
 import { modeLabel } from '@/routes/run/agent-name'
+import { useAutoAllowSupported } from '@/routes/run/auto-allow-status'
 import { RunLinearIssue } from '@/routes/run/linear-issue'
 import type { RunNavigation } from '@/routes/run/header'
 import { runViewIcon } from '@/routes/run/view-icons'
@@ -60,6 +61,7 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
   const shown = useRunPresentation(run)
   const assistant = useAssistantAvailable()
   // Chat shows an open request's own card, whose answer is the screen's one filled button.
+  const autoAllow = useAutoAllowSupported()
   const asking = useStore((s) => (s.acpSessions[run.id]?.pending.length ?? 0) > 0)
   const totals = useStore(useShallow((s) => {
     const snapshot = s.diffs[run.id]?.snapshots[0] ?? s.diffs[run.id]?.persisted
@@ -95,7 +97,7 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
             <StatusDot tone={toneOf(shown)} pulse={shown.state === 'working'} />
             <span className={keyboard ? 'whitespace-nowrap max-[399px]:sr-only' : 'min-w-0 truncate'}>
               <span role="status">{state}</span>
-              {!keyboard && <span> · {agentName} · {modeLabel[run.mode] ?? run.mode}</span>}
+              {!keyboard && <span>{autoAllow && run.auto_allow && ' · Always allow on'} · {agentName} · {modeLabel[run.mode] ?? run.mode}</span>}
             </span>
             {!keyboard && <RunLinearIssue run={run} compact className="coarse:h-auto coarse:px-0" />}
           </p>

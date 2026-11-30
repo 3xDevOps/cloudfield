@@ -257,7 +257,8 @@ func waitRun(c *protocol.Client, w, stderr io.Writer, runIDs []string, asJSON bo
 // shares; one parked with nothing pending waits for a message, which is not a
 // request for a person. Waiting on agents, CI or a process keeps the wait going. A wait
 // whose condition resolved but whose wake never reached the agent, or whose
-// source went unread for an hour, is broken.
+// source went unread for an hour, is broken, as is a run whose unread mail
+// started no turn.
 func waitOutcome(r protocol.Run, items []protocol.AttentionItem) (int, bool) {
 	status := domain.RunStatus(r.Status)
 	switch {

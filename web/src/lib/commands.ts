@@ -474,7 +474,9 @@ export function runCommands(ctx: RunCommandContext): Command[] {
       done: 'Killed',
       confirm: {
         title: 'Kill this session?',
-        body: 'The agent stops immediately. Work already committed to the session branch stays.',
+        // A session that is still starting cannot be closed, and a Background session keeps no sandbox.
+        body: 'The agent stops immediately and the session normally ends as abandoned. Its sandbox is removed and the session cannot be reopened; work already committed to the session branch stays.' +
+          (run.status === 'running' && (run.mode === 'tui' || run.mode === 'acp') ? ' Close session ends it too and can keep the sandbox for a later relaunch.' : ''),
         action: 'Kill session',
         stopsChildren: true,
       },
@@ -668,7 +670,7 @@ export function closeCommand(runID: string, outcome: 'merged' | 'abandoned'): Co
 }
 
 /** A run whose agent reported success and that its owner has not marked complete. A subsession finishes by reporting to its parent agent, so it has none of this. */
-function completable(run: RunRecord): boolean {
+export function completable(run: RunRecord): boolean {
   if (outcomeHeld(run)) return false
   return awaitsCompletion(run) || ((run.status === 'running' || run.status === 'needs-attention') && run.state === 'finished' && run.review === undefined && !run.review_changed_at)
 }
