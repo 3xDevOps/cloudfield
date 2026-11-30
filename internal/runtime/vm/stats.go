@@ -131,9 +131,13 @@ func (e *engine) sample(ctx context.Context, key string) (*runtime.ContainerStat
 	if err != nil {
 		err = fmt.Errorf("vm runtime: host memory of VM %s: %w", key, err)
 	}
+	cpu, cpuErr := e.unitCPU(key)
+	if cpuErr != nil && !errors.Is(cpuErr, fs.ErrNotExist) {
+		err = errors.Join(err, fmt.Errorf("vm runtime: host CPU of VM %s: %w", key, cpuErr))
+	}
 	return &runtime.ContainerStat{
 		ID: idPrefix + key, CreationKey: cmp.Or(rec.CreationKey, key), Read: time.Now(),
-		CPUUsageNanos: g.CPUUsageNanos, CPULimitCores: cores,
+		CPUUsageNanos: g.CPUUsageNanos, CPULimitCores: cores, CPUPeriods: cpu.Periods, CPUThrottledPeriods: cpu.Throttled,
 		MemoryBytes: g.MemoryBytes, HostMemoryBytes: held, MemoryLimitBytes: g.MemoryLimitBytes, Pids: g.Pids, PidsLimit: g.PidsLimit,
 		NetRxBytes: counters["net0"].RxBytes, NetTxBytes: counters["net0"].TxBytes,
 		DiskReadBytes:  counters["root"].ReadBytes + counters["data"].ReadBytes,
@@ -143,6 +147,10 @@ func (e *engine) sample(ctx context.Context, key string) (*runtime.ContainerStat
 
 func (e *engine) unitMemory(key string) (uint64, error) {
 	return sysstats.CgroupWorkingSet(filepath.Join(e.cgroupRoot, runtime.SessionSlice, unitName(key)))
+}
+
+func (e *engine) unitCPU(key string) (sysstats.CgroupCPUStat, error) {
+	return sysstats.CgroupCPU(filepath.Join(e.cgroupRoot, runtime.SessionSlice, unitName(key)))
 }
 
 func (e *engine) filesystem() (runtime.FilesystemCapacity, error) {
@@ -184,6 +192,36 @@ func (e *engine) memoryUse() (map[runtime.ID]uint64, error) {
 			n = uint64(unitMemoryMiB(rec)) << 20
 		}
 		use[runtime.ID(idPrefix+key)] = n
+	}
+	return use, errors.Join(errs...)
+}
+
+func (r *Runtime) CPUUse(context.Context) (map[runtime.ID]sysstats.CgroupCPUStat, error) {
+	return r.vms.cpuUse()
+}
+
+// cpuUse reads each running VM unit's CPU counters from its cgroup. A
+// frozen VM has none: it runs nothing.
+func (e *engine) cpuUse() (map[runtime.ID]sysstats.CgroupCPUStat, error) {
+	keys, err := e.keys()
+	if err != nil {
+		return nil, err
+	}
+	use := make(map[runtime.ID]sysstats.CgroupCPUStat, len(keys))
+	var errs []error
+	for _, key := range keys {
+		if e.frozen(key) {
+			continue
+		}
+		st, err := e.unitCPU(key)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("vm runtime: CPU of VM %s: %w", key, err))
+			continue
+		}
+		use[runtime.ID(idPrefix+key)] = st
 	}
 	return use, errors.Join(errs...)
 }

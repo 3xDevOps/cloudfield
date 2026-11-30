@@ -1,0 +1,94 @@
+package scheduler
+
+import (
+	"context"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/sysstats"
+)
+
+type cpuRuntime struct {
+	runtime.Runtime
+	use map[runtime.ID]sysstats.CgroupCPUStat
+}
+
+func (r *cpuRuntime) CPUUse(context.Context) (map[runtime.ID]sysstats.CgroupCPUStat, error) {
+	return r.use, nil
+}
+
+// heldAfter reads VM vm-a every 10 s for span, each reading adding to its
+// counters the periods, throttled periods and microseconds waited of one
+// step, and returns the lines its session then shows.
+func heldAfter(t *testing.T, span time.Duration, periods, throttled uint64, waited float64) []string {
+	t.Helper()
+	rt := &cpuRuntime{}
+	s := &Scheduler{cfg: Config{Runtime: rt}, runs: map[domain.RunID]*supervised{"run": {runID: "run", containerID: "vm-a"}}}
+	start := time.Now()
+	use := sysstats.CgroupCPUStat{Periods: 1000, Throttled: 50, PressureSomeUsec: new(float64), QuotaCores: 2}
+	for at := time.Duration(0); at <= span; at += vmCPUCheck {
+		pressure := *use.PressureSomeUsec
+		use.PressureSomeUsec = &pressure
+		rt.use = map[runtime.ID]sysstats.CgroupCPUStat{"vm-a": use}
+		s.readVMCPU(t.Context(), rt, start.Add(at))
+		use.Periods += periods
+		use.Throttled += throttled
+		*use.PressureSomeUsec += waited
+	}
+	return s.Held("run").Lines
+}
+
+func TestHeldSaysOnlyWhatTheVMsOwnCountersShow(t *testing.T) {
+	t.Parallel()
+	const limit = "This session's VM reached its limit of 2 CPUs in 120 of its last 600 periods. An admin sets the limit in Settings → Server → Session limits."
+	for _, c := range []struct {
+		name               string
+		span               time.Duration
+		periods, throttled uint64
+		waited             float64
+		want               []string
+	}{
+		{"idle, waiting on the model or on disk", time.Minute, 0, 0, 0, nil},
+		{"a burst below the share", time.Minute, 100, 9, 500_000, nil},
+		{"held by its quota only", time.Minute, 100, 20, 500_000, []string{limit}},
+		{"held by a busy machine only", time.Minute, 0, 0, 3_800_000,
+			[]string{"This session's VM waited for CPU in 38% of the last minute: the machine is busy."}},
+		{"held by both", time.Minute, 100, 20, 3_800_000,
+			[]string{limit, "This session's VM waited for CPU in 38% of the last minute."}},
+		{"a shorter window", 40 * time.Second, 0, 0, 3_800_000,
+			[]string{"This session's VM waited for CPU in 38% of the last 40 seconds: the machine is busy."}},
+		{"sampled under 30 s", 20 * time.Second, 100, 100, 10_000_000, nil},
+	} {
+		if got := heldAfter(t, c.span, c.periods, c.throttled, c.waited); !slices.Equal(got, c.want) {
+			t.Errorf("%s: lines = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestHeldForgetsAVMNoLongerRead(t *testing.T) {
+	t.Parallel()
+	rt := &cpuRuntime{}
+	s := &Scheduler{cfg: Config{Runtime: rt}, runs: map[domain.RunID]*supervised{"run": {runID: "run", containerID: "vm-a"}}}
+	start := time.Now()
+	for i, waited := range []float64{0, 60_000_000} {
+		w := waited
+		rt.use = map[runtime.ID]sysstats.CgroupCPUStat{"vm-a": {PressureSomeUsec: &w}}
+		s.readVMCPU(t.Context(), rt, start.Add(time.Duration(i)*time.Minute))
+	}
+	if len(s.Held("run").Lines) != 1 {
+		t.Fatalf("lines = %q, want the waiting line", s.Held("run").Lines)
+	}
+	s.runs["run"].asleepSince = start
+	if lines := s.Held("run").Lines; len(lines) != 0 {
+		t.Fatalf("an asleep VM: lines = %q", lines)
+	}
+	s.runs["run"].asleepSince = time.Time{}
+	rt.use = nil
+	s.readVMCPU(t.Context(), rt, start.Add(2*time.Minute))
+	if held := s.Held("run"); len(held.Lines) != 0 || len(s.vmCPU.rings) != 0 {
+		t.Fatalf("a VM gone, frozen or stopped: held = %+v, rings = %v", held, s.vmCPU.rings)
+	}
+}

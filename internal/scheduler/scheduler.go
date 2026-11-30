@@ -295,6 +295,7 @@ type Scheduler struct {
 	vmBrakeTargets  []runtime.ID
 	// vmMemoryWaking holds, under mu, while a wake the guard started runs.
 	vmMemoryWaking bool
+	vmCPU          vmCPURings
 
 	mu   sync.Mutex
 	runs map[domain.RunID]*supervised
@@ -997,11 +998,17 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		defer close(memoryWatched)
 		s.watchVMMemory(watchCtx)
 	}()
+	cpuWatched := make(chan struct{})
+	go func() {
+		defer close(cpuWatched)
+		s.watchVMCPU(watchCtx)
+	}()
 	defer func() {
 		stopWatch()
 		<-watched
 		<-disksWatched
 		<-memoryWatched
+		<-cpuWatched
 	}()
 	interval := s.cfg.PollInterval
 	if interval > time.Minute {
