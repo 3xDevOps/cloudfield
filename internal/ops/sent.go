@@ -46,8 +46,8 @@ func deliverNowFailed(f *protocol.RoomMessageFailure) bool {
 	return f != nil && f.Code == "write_uncertain" && strings.HasPrefix(f.Message, "deliver now:")
 }
 
-// agentGone reports the failure of a message written to an agent that
-// disconnected before taking it.
+// agentGone reports the failure of a message whose agent disconnected
+// before the server confirmed it took the message.
 func agentGone(f *protocol.RoomMessageFailure) bool {
 	return f != nil && f.Code == "agent_disconnected"
 }
@@ -188,7 +188,7 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 			summary += " Its steer into the running turn failed with the error under untrusted.failure."
 		}
 		if agentGone(m.Failure) {
-			summary += " It was written to the agent, which disconnected before taking it (under untrusted.failure)."
+			summary += " The agent disconnected before the server confirmed it took the message; it may have it (the error is under untrusted.failure)."
 		}
 	}
 	// An uncertain message's stored failure only repeats that it is, unless

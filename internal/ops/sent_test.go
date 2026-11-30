@@ -111,8 +111,8 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 		t.Fatalf("a message whose deliver now steer failed = %q %v", text, out)
 	}
 	if text, out, m := status("agent-gone"); m["state"] != "uncertain" || m["write"] != "unknown" || out["untrusted"].(map[string]any)["failure"].(map[string]any)["code"] != "agent_disconnected" ||
-		strings.Contains(text, injection) || !strings.Contains(text, "disconnected before taking it") {
-		t.Fatalf("a message written to an agent that disconnected = %q %v", text, out)
+		strings.Contains(text, injection) || !strings.Contains(text, "disconnected before the server confirmed it took the message") {
+		t.Fatalf("a message whose agent disconnected unconfirmed = %q %v", text, out)
 	}
 	if text, _, m := status("a-reply"); m["state"] != keyTaken || m["kind"] != "reply" || !strings.Contains(text, "A message needs another key") {
 		t.Fatalf("a key used for a reply = %q %v", text, m)
