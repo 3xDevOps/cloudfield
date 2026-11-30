@@ -231,7 +231,7 @@ func TestMessageQueuedForTheAgentSaysSo(t *testing.T) {
 	}
 	// The turn ended as it was steered and another turn runs: it went back
 	// to the front of the queue.
-	if text, _ := send(protocol.RunRoomPostResult{Message: queued, Outcome: "queued"}, true); !strings.Contains(text, "went back to the front of the queue behind the next turn") || strings.Contains(text, "aether_get_session") {
+	if text, _ := send(protocol.RunRoomPostResult{Message: queued, Outcome: "queued"}, true); !strings.Contains(text, "was not added to a running turn and waits for the agent to take it") || strings.Contains(text, "aether_get_session") {
 		t.Fatalf("a repeat with steer put back in the queue = %q", text)
 	}
 	// Still queued with no outcome: the agent already took it, or a server
