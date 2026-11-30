@@ -86,6 +86,9 @@ type Config struct {
 	Head     func(ctx context.Context) (uint64, error)
 	Debounce time.Duration
 	Tick     time.Duration
+	// WaitPoll replaces PRPollBusy and PRPollIdle between the reads of a
+	// pull request a run waits on, for tests.
+	WaitPoll time.Duration
 	// Now replaces time.Now, for tests.
 	Now func() time.Time
 
@@ -104,6 +107,7 @@ type Service struct {
 	head     func(ctx context.Context) (uint64, error)
 	debounce time.Duration
 	tick     time.Duration
+	waitPoll time.Duration
 	now      func() time.Time
 	pr       PRSource
 	notifier RunNotifier
@@ -150,7 +154,7 @@ func New(cfg Config) (*Service, error) {
 	}
 	return &Service{
 		store: cfg.Store, bus: cfg.Bus, runs: cfg.Runs, push: cfg.Push, head: cfg.Head, recovered: cfg.Recovered,
-		debounce: cfg.Debounce, tick: cfg.Tick, now: cfg.Now, kick: make(chan struct{}, 1),
+		debounce: cfg.Debounce, tick: cfg.Tick, waitPoll: cfg.WaitPoll, now: cfg.Now, kick: make(chan struct{}, 1),
 		transcribing: map[domain.MemberID]bool{},
 	}, nil
 }

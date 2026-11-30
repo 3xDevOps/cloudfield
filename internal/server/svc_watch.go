@@ -25,6 +25,8 @@ func init() {
 			Bus:       d.Bus,
 			Runs:      d.Runs,
 			Recovered: d.Runs.RecoveryReady(),
+			Tick:      d.Config.WaitPoll / 4,
+			WaitPoll:  d.Config.WaitPoll,
 		}
 		p, pushing := d.SSH.Services.Push.(*push.Service)
 		if pushing {

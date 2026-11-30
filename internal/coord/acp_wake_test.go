@@ -640,7 +640,7 @@ func TestEnhancedWakeSweepLandsAWakeItsRetriesGaveUpOn(t *testing.T) {
 	attempts := 0
 	h := newHarness(t, 2, func(c *Config) {
 		c.Waker = waker
-		c.wakeSweep = 100 * time.Millisecond
+		c.WakeSweep = 100 * time.Millisecond
 		c.WakeAdmission = func(_ context.Context, _ domain.RunID, dispatch func() error) error {
 			mu.Lock()
 			defer mu.Unlock()
@@ -678,7 +678,7 @@ func TestEnhancedWakeSweepPassesARunWhoseAdmissionWaits(t *testing.T) {
 	var blocked, open domain.RunID
 	h := newHarness(t, 3, func(c *Config) {
 		c.Waker = waker
-		c.wakeSweep = 50 * time.Millisecond
+		c.WakeSweep = 50 * time.Millisecond
 		c.WakeAdmission = func(ctx context.Context, run domain.RunID, dispatch func() error) error {
 			if run == blocked {
 				<-ctx.Done()
@@ -727,7 +727,7 @@ func TestEnhancedWakeRetriesWhenProtectionIsLifted(t *testing.T) {
 	refused := make(chan struct{}, 16)
 	h := newHarness(t, 2, func(c *Config) {
 		c.Waker = waker
-		c.wakeSweep = time.Hour
+		c.WakeSweep = time.Hour
 		c.WakeAdmission = func(_ context.Context, _ domain.RunID, dispatch func() error) error {
 			if protected.Load() {
 				refused <- struct{}{}

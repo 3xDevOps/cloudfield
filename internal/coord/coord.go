@@ -196,12 +196,12 @@ type Config struct {
 	Disabled bool
 	// Grace overrides DefaultGrace.
 	Grace time.Duration
+	// WakeSweep overrides wakeSweepInterval, for tests.
+	WakeSweep time.Duration
 	// now overrides the clock in tests.
 	now func() time.Time
 	// idle overrides idleTimeout in tests.
 	idle time.Duration
-	// wakeSweep overrides wakeSweepInterval in tests.
-	wakeSweep time.Duration
 }
 
 // Service is the coordination mailbox plus the per-run socket listeners.
@@ -286,8 +286,8 @@ func New(cfg Config) (*Service, error) {
 	if cfg.idle <= 0 {
 		cfg.idle = idleTimeout
 	}
-	if cfg.wakeSweep <= 0 {
-		cfg.wakeSweep = wakeSweepInterval
+	if cfg.WakeSweep <= 0 {
+		cfg.WakeSweep = wakeSweepInterval
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Service{

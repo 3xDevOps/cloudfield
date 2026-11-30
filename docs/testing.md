@@ -528,12 +528,16 @@ a pull request's checks and one another's merge, read from a stand-in pull
 request source, and fall asleep. When the first condition resolves its
 session must be started and the model must receive the inbox prompt, once,
 with one inbox message naming the outcome, while the other session stays
-asleep until its own resolves. The count is taken after the woken session
-has been quiet for longer than the server's 30 second wake retry.
+asleep until its own resolves. These servers retry an owed wake every 2
+seconds instead of 30 and read a pull request every 4 seconds instead of
+every minute (`Config.WakeSweep`, `Config.WaitPoll`); the count is taken
+after the woken session has been quiet through five retries.
 `TestIntegrationRefusedWakeIsKept` resolves the condition while the runtime
 reports no available memory: the wake is refused with `scheduler:
 insufficient host memory headroom`, the session stays asleep, and once
-memory is back the server wakes it once without being asked.
+memory is back the server wakes it once without being asked. Memory stays
+short for 20 seconds, past the last of the retries a refused wake gets 1, 2,
+4 and 8 seconds apart, so only the periodic retry can land the wake.
 `TestIntegrationClaudeQueuedMessage` ends a turn with a shell command
 running in the background until a file exists. Only the turn of a plain
 message sent then creates the file, so the agent must take that message
