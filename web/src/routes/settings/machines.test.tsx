@@ -105,7 +105,7 @@ describe('Machines', () => {
     const docker = { name: 'Docker data-root', total_bytes: 100 * gib, free_bytes: 7 * gib, reserve_bytes: 5 * gib }
     await show(full({ memory_available_bytes: 12 * gib, server_stall: 0, disks: [disk, docker], start_disk_bytes: gib }))
     expect(screen.getByText('Cloudfield data filesystem is under the launch line only because of what writes under way have booked. Nothing has to be freed now; launch again once they end.')).toBeDefined()
-    expect(screen.getByText("52.0 GiB free of 586.0 GiB. 49.0 GiB is kept free: the 20.0 GiB reserve and 29.0 GiB for saving session VM memory to disk. 3.0 GiB is booked by the server's writes under way, such as saving a session VM's memory, which raises the line until they end.")).toBeDefined()
+    expect(screen.getByText("52.0 GiB free of 586.0 GiB. 49.0 GiB is kept free: the 20.0 GiB reserve and 29.0 GiB for saving session VM memory to disk. 3.0 GiB is booked by the server's writes under way, such as a session that is starting, which raises the line until they end.")).toBeDefined()
     expect(screen.getByRole('meter', { name: 'Cloudfield data filesystem free' }).getAttribute('aria-valuetext')).toBe('52.0\u00a0GiB free of 586.0\u00a0GiB; the launch line is 53.0\u00a0GiB')
     expect(screen.getByText('Launch line 53.0 GiB: 49.0 GiB kept free, 3.0 GiB booked by writes under way, plus at least 1.0 GiB for the launch')).toBeDefined()
     expect(screen.getByText('Launch line 6.0 GiB: 5.0 GiB kept free plus at least 1.0 GiB for the launch')).toBeDefined()
@@ -122,12 +122,12 @@ describe('Machines', () => {
     await show(full({ memory_available_bytes: 12 * gib, server_stall: 0, disks: [disk, docker], start_disk_bytes: gib }))
     expect(screen.getByText('Cloudfield data filesystem is under the launch line and Docker data-root is under the launch line only because of what writes under way have booked.')).toBeDefined()
     expect(screen.queryByText(/Nothing has to be freed now/)).toBeNull()
-    expect(screen.getByText("40.0 GiB free of 586.0 GiB. 49.0 GiB is kept free: the 20.0 GiB reserve and 29.0 GiB for saving session VM memory to disk. 2.0 GiB is booked by the server's writes under way, such as saving a session VM's memory, which raises the line until they end. Free at least 10.0 GiB: delete sessions you no longer need, or free retained sandboxes in Settings › Server, the Retained sandboxes row.")).toBeDefined()
+    expect(screen.getByText("40.0 GiB free of 586.0 GiB. 49.0 GiB is kept free: the 20.0 GiB reserve and 29.0 GiB for saving session VM memory to disk. 2.0 GiB is booked by the server's writes under way, such as a session that is starting, which raises the line until they end. Free at least 10.0 GiB: delete sessions you no longer need, or an admin frees retained sandboxes in Settings › Server, the Retained sandboxes row.")).toBeDefined()
     expect(screen.getAllByText(/Free at least/)).toHaveLength(1)
     expect(screen.queryByRole('button', { name: 'Free retained sandboxes…' })).toBeNull()
     cleanup()
     await show(full({ disks: [disk], start_disk_bytes: gib }), bob)
-    expect(screen.getByText(/Free at least 10.0 GiB: delete sessions you no longer need, or free retained sandboxes in Settings › Server, the Retained sandboxes row\.$/)).toBeDefined()
+    expect(screen.getByText(/Free at least 10.0 GiB: delete sessions you no longer need, or an admin frees retained sandboxes in Settings › Server, the Retained sandboxes row\.$/)).toBeDefined()
   })
 
   test('shows each measurement error verbatim', async () => {
