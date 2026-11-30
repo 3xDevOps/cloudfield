@@ -50,6 +50,7 @@ func init() {
 			// agent's own status reports land on it.
 			Reports:     d.Runs,
 			Waits:       d.Runs,
+			Held:        d.Runs,
 			Outcomes:    d.Runs,
 			Sudo:        d.Runs,
 			Development: d.Runs,
