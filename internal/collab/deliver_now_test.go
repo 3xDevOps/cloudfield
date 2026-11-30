@@ -99,10 +99,10 @@ func TestDeliverNowNeedsTheStoredMessagesTextAndAttachments(t *testing.T) {
 	} {
 		repeat := in
 		differ(&repeat)
-		got, err := service.Post(context.Background(), repeat)
-		if err != nil || got.Message.ID != first.Message.ID || got.Message.Body != in.Body || got.Message.AgentDelivery != store.AgentQueued ||
+		got, postErr := service.Post(context.Background(), repeat)
+		if postErr != nil || got.Message.ID != first.Message.ID || got.Message.Body != in.Body || got.Message.AgentDelivery != store.AgentQueued ||
 			got.Outcome != "" || !strings.Contains(got.NotDelivered, "differ from the stored message") || steers != 0 {
-			t.Fatalf("a repeat with other %s = %+v, %v after %d steers; want the queued row, why nothing was delivered, and no steer", name, got, err, steers)
+			t.Fatalf("a repeat with other %s = %+v, %v after %d steers; want the queued row, why nothing was delivered, and no steer", name, got, postErr, steers)
 		}
 	}
 	got, err := service.Post(context.Background(), in)
