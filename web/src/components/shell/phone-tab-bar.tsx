@@ -106,14 +106,18 @@ export function PhoneTabBar() {
     <nav ref={bar} aria-label="Main navigation" hidden={hidden || route === 'run'} className="shrink-0 border-t border-seam bg-chrome pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]">
       <ul
         className="flex items-stretch px-1"
-        // Tabs come and go as the member loads, and a browser sends a tap's click to whatever is under the finger when it lifts.
+        // Tabs come and go as the member loads, and a touch's click goes to the tab under the finger when it lifts, not the one it pressed.
         onPointerDownCapture={(event) => {
-          pressed.current = (event.target as Element).closest('button')
+          pressed.current = event.pointerType === 'touch' ? (event.target as Element).closest('button') : null
+        }}
+        onPointerCancelCapture={() => {
+          pressed.current = null
         }}
         onClickCapture={(event) => {
           const from = pressed.current
           pressed.current = null
-          if (from === null || event.detail === 0 || (event.target as Element).closest('button') === from) return
+          const to = (event.target as Element).closest('button')
+          if (from === null || to === null || to === from || event.detail === 0) return
           event.stopPropagation()
           from.click()
         }}

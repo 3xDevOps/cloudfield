@@ -20,8 +20,12 @@ function tabAt(fraction: number) {
   return tabs[Math.floor(fraction * tabs.length)]
 }
 
+function press(tab: Element) {
+  fireEvent.pointerDown(tab, { pointerType: 'touch' })
+}
+
 function tap(tab: HTMLElement) {
-  fireEvent.pointerDown(tab)
+  press(tab)
   fireEvent.click(tab, { detail: 1 })
 }
 
@@ -44,7 +48,7 @@ describe('phone tab bar', () => {
     const point = 0.37
     const pressed = tabAt(point)
     expect(pressed.textContent).toBe('New')
-    fireEvent.pointerDown(pressed)
+    press(pressed)
     act(() => useStore.setState({ capabilities: everything, linkStatus: linked }))
     const lifted = tabAt(point)
     expect(lifted.textContent).toBe('Sessions')
@@ -58,7 +62,7 @@ describe('phone tab bar', () => {
     const point = 0.7
     const pressed = tabAt(point)
     expect(pressed.textContent).toBe('New')
-    fireEvent.pointerDown(pressed)
+    press(pressed)
     setRole('collaborator')
     const lifted = tabAt(point)
     expect(lifted.textContent).toBe('Assistant')
@@ -70,7 +74,7 @@ describe('phone tab bar', () => {
     useStore.setState({ capabilities: everything, linkStatus: linked })
     render(<PhoneTabBar />)
     const point = 0.62
-    fireEvent.pointerDown(tabAt(point))
+    press(tabAt(point))
     setRole('viewer')
     const lifted = tabAt(point)
     expect(lifted.textContent).toBe('Sessions')
@@ -97,8 +101,41 @@ describe('phone tab bar', () => {
   it('runs the keyboard’s tab after a tap that never lifted', () => {
     useStore.setState({ capabilities: everything, linkStatus: linked })
     render(<PhoneTabBar />)
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'New session' }))
+    press(screen.getByRole('button', { name: 'New session' }))
     fireEvent.click(screen.getByRole('button', { name: 'Sessions' }), { detail: 0 })
     expect(done()).toEqual({ ...nothing, route: 'sessions' })
+  })
+
+  it('runs nothing when a press slides off its tab and the click lands on the row', () => {
+    useStore.setState({ capabilities: everything, linkStatus: linked })
+    render(<PhoneTabBar />)
+    const row = screen.getByRole('list')
+    press(screen.getByRole('button', { name: 'New session' }))
+    fireEvent.click(row, { detail: 1 })
+    expect(done()).toEqual(nothing)
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'New session' }), { pointerType: 'mouse' })
+    fireEvent.click(row, { detail: 1 })
+    expect(done()).toEqual(nothing)
+  })
+
+  it('leaves a mouse click to the tab it lands on', () => {
+    useStore.setState({ capabilities: everything, linkStatus: linked })
+    render(<PhoneTabBar />)
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'New session' }), { pointerType: 'mouse' })
+    fireEvent.click(screen.getByRole('button', { name: 'Sessions' }), { detail: 1 })
+    expect(done()).toEqual({ ...nothing, route: 'sessions' })
+  })
+
+  it('forgets a press once its tap is done or cancelled', () => {
+    useStore.setState({ capabilities: everything, linkStatus: linked })
+    render(<PhoneTabBar />)
+    const fresh = screen.getByRole('button', { name: 'New session' })
+    press(fresh)
+    fireEvent.pointerCancel(fresh, { pointerType: 'touch' })
+    fireEvent.click(screen.getByRole('button', { name: 'More pages' }), { detail: 1 })
+    expect(done()).toEqual({ ...nothing, more: true })
+    tap(fresh)
+    fireEvent.click(screen.getByRole('button', { name: 'Sessions' }), { detail: 1 })
+    expect(done()).toEqual({ ...nothing, route: 'sessions', dialog: 'launch', more: true })
   })
 })
