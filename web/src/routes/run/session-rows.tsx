@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useMemo, useRef } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
 import { MessageRow as AgentMessage } from '@/components/messages/message-row'
 import { MessageAttachments } from '@/components/messages/message-images'
@@ -11,12 +11,15 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter, StaleReason } from '@/components/ui/request-choice'
 import { AssistantRow, EventRow, LiveActivityRow, MessageRow } from '@/components/ui/timeline'
+import { api } from '@/lib/api'
+import { clockTime, errorSentence } from '@/lib/format'
 import { playEntrance, type Entrance } from '@/lib/motion'
 import { memberName, resolveMember } from '@/lib/member-name'
 import { allowed } from '@/lib/permissions'
+import type { RoomMessage } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { inputHint } from '@/lib/run-requests'
-import type { AgentTerminal } from '@/routes/run/agent-terminal'
+import { useImplicitControl, type AgentTerminal } from '@/routes/run/agent-terminal'
 import type { RunNavigation } from '@/routes/run/header'
 import { NoteMessage } from '@/routes/run/note-thread'
 import type { RunRoom } from '@/routes/run/room'
@@ -26,8 +29,11 @@ import { SubagentGroup } from '@/routes/run/subagent-cards'
 import { useStore } from '@/store'
 import { agentMailVia } from '@/store/collaboration'
 import { useSelf } from '@/store/hooks'
+import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 import type { RunRecord } from '@/store/runs'
 import type { SessionRow } from '@/store/session-rows'
+import { sessionLease } from '@/store/session-stream'
+import { agentQueued } from '@/store/sessions'
 import type { Step, StepsRow, WorkItem } from '@/store/session-steps'
 
 export type FlatRow =
@@ -133,11 +139,35 @@ export interface RowContext {
   reveal: RunNavigation['reveal']
   /** How the viewer settles another member's queued message, when they may. */
   steer?: { decide: (messageID: string, approve: boolean) => Promise<void> } | { takeControl: () => void }
+  /** Sends the viewer's message queued behind the agent's turn into that turn, when the viewer may steer it now. */
+  deliverNow?: (message: RoomMessage) => Promise<void>
+}
+
+const leftQueued = 'The server left it queued.'
+
+async function deliverQueued(runID: string, m: RoomMessage): Promise<void> {
+  useStore.getState().setRoomActionError(m.id)
+  try {
+    const result = await api.runInject(runID, m.body, m.idempotency_key!, { steer: true, lease: sessionLease(useStore, runID), attachments: m.attachments })
+    const queued = agentQueued(result.message)
+    // With an outcome the turn ended as the steer arrived, so the turn the message waits behind may be another one.
+    const since = result.message.behind_turn_since ?? (result.outcome ? undefined : m.behind_turn_since)
+    useStore.getState().upsertRoomMessage(queued ? { ...result.message, behind_turn_since: since } : result.message)
+    if (result.not_delivered) useStore.getState().setRoomActionError(m.id, `Not delivered now: ${result.not_delivered}`)
+    // An outcome means the steer reached the agent as its turn ended; the room event then reports the delivery.
+    else if (!result.outcome && queued) useStore.getState().setRoomActionError(m.id, leftQueued)
+  } catch (err) {
+    useStore.getState().setRoomActionError(m.id, errorSentence(err))
+  }
 }
 
 export function useRowContext(run: RunRecord, agent: AgentTerminal, nav: RunNavigation, room?: RunRoom): RowContext {
   const self = useSelf(run.workspace_id)
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
+  const maySteer = allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
+  const control = useImplicitControl(run, agent)
+  // The server refuses every steer on a protected session, an admin's too.
+  const delivers = Boolean(room) && maySteer && !run.protected && control.canAct
   // A lease the viewer holds from another device is theirs to move here.
   const free = useStore((s) => {
     const holder = run.controller_member_id ?? s.roomStatus[run.id]?.controller?.member_id
@@ -147,7 +177,7 @@ export function useRowContext(run: RunRecord, agent: AgentTerminal, nav: RunNavi
   latest.current = { agent, nav, room }
   const steer = !room ? undefined
     : agent.localControl ? 'decide'
-      : free && agent.steerable && !agent.controlUnavailable && allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers }) ? 'take-control'
+      : free && agent.steerable && !agent.controlUnavailable && maySteer ? 'take-control'
         : undefined
   return useMemo(() => ({
     runID: run.id,
@@ -163,7 +193,8 @@ export function useRowContext(run: RunRecord, agent: AgentTerminal, nav: RunNavi
     steer: steer === 'decide' ? { decide: (id, approve) => latest.current.room!.decide(id, approve ? 'approve' : 'deny') }
       : steer === 'take-control' ? { takeControl: () => latest.current.agent.session.takeControl() }
         : undefined,
-  }), [run.id, run.task, run.member_id, agent.hasAgentTerminal, steer])
+    deliverNow: delivers ? (m) => deliverQueued(run.id, m) : undefined,
+  }), [run.id, run.task, run.member_id, agent.hasAgentTerminal, steer, delivers])
 }
 
 function MailRow({ messageID, runID }: { messageID: string; runID: string }) {
@@ -200,6 +231,26 @@ function MailWakeRow({ row, ctx }: { row: Extract<SessionRow, { kind: 'user' }>;
   )
 }
 
+function DeliverNowButton({ deliver }: { deliver: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false)
+  const late = usePastDeadline(busy)
+  const press = () => {
+    setBusy(true)
+    void deliver().finally(() => setBusy(false))
+  }
+  return (
+    <RequestActions>
+      <RequestAction
+        label={busy ? (late ? stillWaiting : 'Delivering…') : 'Deliver now'}
+        title="Send this message into the running turn instead of after it"
+        className="min-w-52"
+        disabled={busy}
+        onClick={press}
+      />
+    </RequestActions>
+  )
+}
+
 function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }>; ctx: RowContext; name: (id: string) => string }) {
   const self = useStore((s) => s.info?.member.id)
   const body = row.body.startsWith(`${ctx.task}\n\n`) ? ctx.task : row.body
@@ -209,16 +260,22 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
   const other = authorID !== undefined && authorID !== self
   const asking = other && row.deliverAfter !== undefined
   const steer = asking ? ctx.steer : undefined
+  const { deliverNow } = ctx
+  const held = useStore((s) => (authorID === self ? s.roomMessages[ctx.runID]?.find((m) => m.id === row.id && agentQueued(m)) : undefined))
+  const queued = deliverNow && held?.behind_turn_steerable && held.idempotency_key ? held : undefined
   const refusal = useStore((s) => s.roomActionError[row.id])
+  // A repeat that sent nothing can also clear behind_turn_steerable, so its reason outlives the button.
+  const shownRefusal = refusal && ((authorID && steer) || held) ? refusal : undefined
   return (
     <MessageRow
       author={author}
       border={other ? { color, ...(asking && { from: row.at, until: row.deliverAfter }) } : undefined}
-      actions={authorID && steer && (
+      actions={((authorID && steer) || queued || shownRefusal) && (
         <>
-          <Avatar name={name(authorID)} color={color} size="header" />
-          <SteerDecision steer={steer} id={row.id} />
-          {refusal && <p role="alert" className="basis-full text-right text-ui-sm text-state-failed">{refusal}</p>}
+          {authorID && steer
+            ? <><Avatar name={name(authorID)} color={color} size="header" /><SteerDecision steer={steer} id={row.id} /></>
+            : queued && <DeliverNowButton deliver={() => deliverNow!(queued)} />}
+          {shownRefusal && <p role="alert" className="basis-full text-right text-ui-sm text-state-failed">{shownRefusal}</p>}
         </>
       )}
       attachments={row.images?.length || row.files?.length ? <MessageAttachments runID={ctx.runID} images={row.images} files={row.files} /> : undefined}
@@ -236,6 +293,7 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
           <span className="shrink-0 whitespace-nowrap"><RelativeTime at={row.at} /></span>
         </>
       }
+      status={row.behindTurnSince && `Queued behind a turn running since ${clockTime(row.behindTurnSince)}`}
     >
       {body}
       {row.failure && <span className="mt-1 block text-ui-sm text-muted">{row.failure}</span>}

@@ -1316,6 +1316,25 @@ carries `agent_delivery: "queued"` until the agent takes it
 server then could not hand it over, `session_unavailable`, `prompt_not_sent`
 or `unsupported_image`; each change publishes `workspace.room_message`
 ([enhanced-sessions.md](enhanced-sessions.md#permissions-and-input)).
+Repeating `run.inject` with that message's `idempotency_key` and `steer: true`
+takes it off the agent's queue and adds it to the running turn. The result is
+the message: `agent_delivery: "delivered"` with `outcome` `injected` when the
+agent took it; still `"queued"` with `outcome` `sent` or `queued` when the turn
+ended as the steer arrived, and the message starts or waits for the next turn;
+unchanged with no `outcome` when the agent no longer held it queued; or
+`uncertain` with `failure.code` `write_uncertain` and the error when the steer
+failed. A member without **Steer** on the session is denied (`-32001`) by the
+route's guard before the repeat is looked at, as for any `run.inject`. A
+repeat that sends nothing because its text or attachments differ from the
+stored message, the session is protected, the member does not control it, the
+session is paused, still waking or starting, or the agent does not support
+steering returns the message as stored, still queued, with the reason in
+`not_delivered`. A server from before this returns the message
+unchanged, without `not_delivered`.
+`run.room.list` and the `run.inject` result give a message queued behind a
+running turn `behind_turn_steerable` when its agent can take it into the turn
+this way, and `behind_turn_since`, the turn's start, once it has waited there
+ten minutes.
 A message the server could not hand to the agent at all is `not_sent` with
 `failure.message` the real error and `failure.code`: `session_unavailable`
 (no running agent, or a mode switch in flight), `prompt_not_sent` (such as a

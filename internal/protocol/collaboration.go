@@ -85,6 +85,16 @@ type RoomMessage struct {
 	Resolution     RoomResolution      `json:"resolution,omitempty"`
 	CreatedAt      string              `json:"created_at"`
 	UpdatedAt      string              `json:"updated_at"`
+
+	// BehindTurnSince is when the agent's running turn started, on a steer
+	// queued behind it (agent_delivery queued) for ten minutes or more.
+	// Repeating run.inject with its idempotency_key and steer delivers it
+	// into that turn now when behind_turn_steerable is set.
+	BehindTurnSince string `json:"behind_turn_since,omitempty"`
+	// BehindTurnSteerable is set on a steer queued behind the agent's
+	// running turn, whatever its age, when the agent can take it into that
+	// turn: only then does that repeat of run.inject deliver it now.
+	BehindTurnSteerable bool `json:"behind_turn_steerable,omitempty"`
 }
 
 type EvidenceTrigger string
@@ -252,6 +262,9 @@ type RunRoomPostResult struct {
 	// Outcome is what an enhanced run's agent did with a delivered steer:
 	// sent, queued or injected.
 	Outcome string `json:"outcome,omitempty"`
+	// NotDelivered is why a repeat of run.inject with steer sent nothing
+	// into the running turn: the message is returned as stored.
+	NotDelivered string `json:"not_delivered,omitempty"`
 }
 
 type RunRoomDecideResult struct {

@@ -30,6 +30,7 @@ export type SessionRow =
       via?: string
       delivery?: Delivery
       deliverAfter?: string
+      behindTurnSince?: string
       failure?: string
       /** The session item's row id, when a room message's id replaced it. */
       itemID?: string

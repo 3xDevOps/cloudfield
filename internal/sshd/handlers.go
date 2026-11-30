@@ -755,7 +755,11 @@ func (s *Server) runInject(ctx context.Context, member domain.MemberID, params j
 	if err != nil {
 		return nil, collaborationRPCError(err)
 	}
-	return roomMutationResult(result), nil
+	out := roomMutationResult(result)
+	marked := []protocol.RoomMessage{out.Message}
+	s.markBehindTurn(marked, time.Now())
+	out.Message = marked[0]
+	return out, nil
 }
 
 func (s *Server) runClose(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {

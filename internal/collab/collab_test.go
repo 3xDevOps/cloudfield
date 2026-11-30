@@ -238,6 +238,16 @@ func (s *collabStore) MarkRoomMessageAgentQueued(_ context.Context, id string) (
 	m.AgentDelivery = store.AgentQueued
 	return true, nil
 }
+func (s *collabStore) MarkRoomMessageAgentUncertain(_ context.Context, id string, failure *store.RoomMessageFailure) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := s.messages[id]
+	if m == nil || m.State != store.RoomMessageSent || m.AgentDelivery != store.AgentQueued {
+		return false, nil
+	}
+	m.State, m.AgentDelivery, m.Failure = store.RoomMessageUncertain, "", failure
+	return true, nil
+}
 func (s *collabStore) SettleRoomMessageAgentDelivery(_ context.Context, id string, failure *store.RoomMessageFailure) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

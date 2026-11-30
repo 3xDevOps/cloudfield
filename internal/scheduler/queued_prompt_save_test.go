@@ -381,13 +381,17 @@ func TestAPromptQueuedBehindATurnIsReportedUnsentWhenNoAgentReopensAfterAFailedS
 
 // startRoom starts the room service of s's server process, its worker
 // checking every few milliseconds, and returns a poster of steers to run.
-func startRoom(t *testing.T, e *testEnv, s *Scheduler, run domain.RunID) func(string) string {
+func startRoom(t *testing.T, e *testEnv, s *Scheduler, run domain.RunID, opts ...func(*collab.Config)) func(string) string {
 	t.Helper()
 	ctl := control.New(control.Config{})
-	room, err := collab.New(collab.Config{
+	cfg := collab.Config{
 		Store: e.db, Runs: storetest.Unscoped{DB: e.db}, Workspaces: e.db, Bus: e.bus, Control: ctl, Inject: s.Inject,
 		Ready: s.RecoveryReady(), Reattached: s.Reattached, WorkerInterval: 5 * time.Millisecond,
-	})
+	}
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	room, err := collab.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
