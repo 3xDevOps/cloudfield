@@ -1507,6 +1507,12 @@ merge queue jobs that install Ubuntu packages (`dashboard-e2e` and
 writes `/etc/apt/apt-mirrors.txt` with the ones that answered first, in that
 order. It also sets apt's timeout to 5 s with no retry of the same mirror, so
 a mirror that goes silent later costs 5 s a file before apt uses the next.
+`TestDockerSystemdTmpfilesLeavesTheSharedHome` in `internal/runtime` installs
+packages while it builds its own image, so its Dockerfile sets the same apt
+timeout and orders the same three mirrors by asking each for `InRelease` with
+`/usr/lib/apt/apt-helper download-file`. That build reaches the mirrors over
+http, where a silent one costs 10 s a file. The test fails after 3 minutes
+with the build's output instead of running into `go test`'s limit.
 
 Every job runs on a GitHub-hosted runner: `ubuntu-latest` and
 `ubuntu-24.04-arm` for the Linux jobs, `windows-latest` and `windows-11-arm`
