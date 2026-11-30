@@ -856,13 +856,7 @@ func (s *Session) watch() {
 		if queued.delivered != nil {
 			s.callback(func() { queued.delivered(ErrClosed) })
 		}
-		var text strings.Builder
-		for _, b := range queued.blocks {
-			if b.Text != nil {
-				text.WriteString(b.Text.Text)
-			}
-		}
-		body, _ := cutTail(text.String(), maxTextSegment)
+		body, _ := cutTail(blocksText(queued.blocks), maxTextSegment)
 		s.emitLocked(Item{Kind: KindNotice, Notice: &Notice{Severity: "error", Title: "Message not delivered: agent connection closed", Description: body}})
 	}
 	if s.cfg.OnInputs != nil {
