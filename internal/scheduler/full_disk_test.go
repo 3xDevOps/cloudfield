@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -262,21 +261,6 @@ func (r *diskVMs) ladder(began time.Time) (passes, asked int, repeats []string) 
 		prev = read
 	}
 	return passes, asked, repeats
-}
-
-func (r *diskVMs) Exec(ctx context.Context, id runtime.ID, argv []string, workDir string) (int, string, string, error) {
-	r.byReclaimLadder(&r.ran, fmt.Sprintf("exec of %q in %s", argv, id))
-	return r.checkoutVMs.Exec(ctx, id, argv, workDir)
-}
-
-func (r *diskVMs) ExportImage(ctx context.Context, ref string) (io.ReadCloser, error) {
-	r.byReclaimLadder(&r.ran, "export of image "+ref)
-	return r.checkoutVMs.ExportImage(ctx, ref)
-}
-
-func (r *diskVMs) TagImage(ctx context.Context, source, target string) error {
-	r.byReclaimLadder(&r.ran, "tag of image "+source+" as "+target)
-	return r.checkoutVMs.TagImage(ctx, source, target)
 }
 
 type ladderGit struct {
@@ -900,11 +884,13 @@ func TestAFullDiskRecoversWithNobodyActing(t *testing.T) {
 	t.Parallel()
 	h := newFullDiskHost(t)
 	h.load()
+	loaded := h.free()
 	h.quiet()
 	rested := h.disk.usage()
 	closed, memory, finished := h.releasable()
 	_, _, published, _ := h.vms.recorded()
 	h.pinned()
+	floorClosed, floorMemory, floorFinished := h.releasable()
 	passes, asked, repeats := h.vms.ladder(h.began)
 	released, ran, _, lost := h.vms.recorded()
 	below, lowest := h.disk.writesBelow()
@@ -946,6 +932,13 @@ func TestAFullDiskRecoversWithNobodyActing(t *testing.T) {
 		}
 	})
 
+	t.Run("the host at its floor holds nothing the server could release", func(t *testing.T) {
+		if floorClosed+floorMemory+floorFinished > 0 {
+			t.Fatalf("at its floor the reclaim ladder releases all it may: with %d free bytes (reserve %d) the server still holds %d bytes in closed sessions' sandboxes, %d of sleeping sessions' saved memory and %d in sandboxes of subsessions that reported success over %s before",
+				h.free(), h.reserve, floorClosed, floorMemory, floorFinished, simFinishedAfter)
+		}
+	})
+
 	t.Run("no release step above the floor captures or publishes", func(t *testing.T) {
 		if len(published) > 0 {
 			t.Fatalf("a release above the floor's headroom publishes nothing, so it needs no disk: until %d days after the last launch the reclaim ladder captured evidence that was not stored yet or published a branch: %s",
@@ -953,9 +946,13 @@ func TestAFullDiskRecoversWithNobodyActing(t *testing.T) {
 		}
 	})
 
-	t.Run("the host returns under its tight mark once the load stops", func(t *testing.T) {
+	t.Run("the host frees space under its tight mark once the load stops", func(t *testing.T) {
+		if finished > 0 || rested.FreeBytes <= loaded {
+			t.Fatalf("after the load stops the idle close leaves no subsession open that reported success over %s before, and the host gains free space: %d days after the last launch %d bytes are free, against %d at the last launch, and such subsessions' sandboxes hold %d bytes",
+				simFinishedAfter, simQuietDays, rested.FreeBytes, loaded, finished)
+		}
 		if mark := rested.TotalBytes / 100 * reclaimStartUsed; rested.UsedBytes >= mark {
-			t.Fatalf("after the load stops the host returns under its tight mark of %d%% used by itself: %d days after the last launch %d of %d bytes are used, %d over the mark, with %d bytes left in closed sessions' sandboxes, %d of saved memory and %d in finished subsessions' sandboxes",
+			t.Fatalf("after the load stops the host is under its tight mark of %d%% used by itself: %d days after the last launch %d of %d bytes are used, %d over the mark, with %d bytes left in closed sessions' sandboxes, %d of saved memory and %d in finished subsessions' sandboxes",
 				reclaimStartUsed, simQuietDays, rested.UsedBytes, rested.TotalBytes, rested.UsedBytes-mark, closed, memory, finished)
 		}
 	})
