@@ -43,6 +43,7 @@ import { isProvisional } from '@/store/collaboration'
 import { loadDevices } from '@/store/devices'
 import { applyWatchChanged } from '@/store/watch-notice'
 import { loadWatches } from '@/store/watches'
+import { readServerStatus, serverStatusPending } from '@/store/updates'
 import { loadMergeProposals } from '@/store/members'
 import { loadEdge } from '@/store/edge'
 import { loadLinear } from '@/store/linear'
@@ -697,7 +698,14 @@ export async function applyEvent(
       store.getState().applyAgentEvent(ev.run_id, (ev.payload ?? {}) as AgentPayload, ev.time)
       break
     case 'server.update': {
-      store.getState().applyServerUpdate(ev.payload as ServerUpdatePayload)
+      const p = ev.payload as ServerUpdatePayload
+      store.getState().applyServerUpdate(p)
+      // A prompt, and the retry time of an attempt taken back, are in the
+      // status only. A read already out asks again, since this frame came
+      // after it; the frame arrives once per workspace.
+      if ((p.phase === 'available' || (p.phase === 'scheduled' && p.detail)) && !serverStatusPending(store)) {
+        void readServerStatus(store, client)
+      }
       break
     }
     case 'git.branch': {
