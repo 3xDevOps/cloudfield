@@ -980,7 +980,7 @@ that copy is lost.
 
    ```text
    update            rolled_back v0.8.0 -> v0.9.0
-   error             v0.9.0 started 2 times without finishing its boot: store: apply migration 91: ...; database restored to its snapshot of 2026-10-16T09:12:03Z; changes made after it are lost
+   error             v0.9.0 started 2 times without finishing its boot: store: apply migration 91: ...; database restored to the copy taken at 2026-10-16T09:12:03Z; everything the server stored in the 14s since is lost, including what sessions reported
    ```
 
 2. Fix the cause the error names.

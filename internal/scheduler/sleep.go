@@ -346,7 +346,7 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (woke, erro
 	entry.admitting = true
 	s.mu.Unlock()
 
-	release, err := s.reserveWake(ctx, entry.runID, cid)
+	release, err := s.reserveWake(ctx, entry.runID, cid, false)
 	if err == nil {
 		defer release()
 		defer s.needGuest(cid)()
