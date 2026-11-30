@@ -244,27 +244,31 @@ const heldLabel = (
 /** The server's own sentences on what held the session's VM back for CPU or memory, re-read while the session runs. */
 export function Held({ run }: { run: RunRecord }) {
   const live = useCapability().hasMethod('run.held') && !isTerminal(run.status)
-  const [held, setHeld] = useState<{ runID: string; lines: string[]; error?: string; absent?: boolean }>()
+  // Mounted only while it may ask, so a finished session drops what it read.
+  return live ? <HeldLines key={run.id} runID={run.id} /> : null
+}
+
+function HeldLines({ runID }: { runID: string }) {
+  const [held, setHeld] = useState<{ lines: string[]; error?: string; absent?: boolean }>()
   useEffect(() => {
-    if (!live) return
     const stop = new AbortController()
     let timer: number | undefined
     const read = () => {
       // A stalled call must not end the reads, so each is bounded by the interval.
-      api.runHeld(run.id, AbortSignal.any([stop.signal, AbortSignal.timeout(heldPollMs)])).then(
+      api.runHeld(runID, AbortSignal.any([stop.signal, AbortSignal.timeout(heldPollMs)])).then(
         (answer) => {
           if (stop.signal.aborted) return
-          setHeld({ runID: run.id, lines: answer.lines })
+          setHeld({ lines: answer.lines })
           timer = window.setTimeout(read, heldPollMs)
         },
         (err) => {
           if (stop.signal.aborted) return
           // The web gateway lists every method, so an older server is found out only by asking.
           if (err instanceof ApiError && err.code === codeMethodNotFound) {
-            setHeld({ runID: run.id, lines: [], absent: true })
+            setHeld({ lines: [], absent: true })
             return
           }
-          setHeld((last) => ({ runID: run.id, lines: last?.runID === run.id ? last.lines : [], error: message(err) }))
+          setHeld((last) => ({ lines: last?.lines ?? [], error: message(err) }))
           timer = window.setTimeout(read, heldPollMs)
         },
       )
@@ -274,8 +278,8 @@ export function Held({ run }: { run: RunRecord }) {
       stop.abort()
       window.clearTimeout(timer)
     }
-  }, [live, run.id])
-  if (!live || held?.runID !== run.id || held.absent) return null
+  }, [runID])
+  if (!held || held.absent) return null
   if (held.lines.length === 0 && !held.error) return null
   return (
     <Row label={heldLabel}>

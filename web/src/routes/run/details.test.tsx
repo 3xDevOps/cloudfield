@@ -130,6 +130,19 @@ describe('what held the session back', () => {
     expect(signal?.aborted).toBe(true)
   })
 
+  it('drops what it read once the session finishes, so a reopened session never shows the old lines', async () => {
+    vi.mocked(api.runHeld).mockResolvedValueOnce({ lines: [busy] })
+    const view = await mount()
+    expect(screen.getByText(busy)).toBeDefined()
+    view.rerender(<dl><Held run={toRecord(run({ status: 'completed' }))} /></dl>)
+    expect(screen.queryByText(busy)).toBeNull()
+    vi.mocked(api.runHeld).mockImplementation(() => new Promise(() => {}))
+    view.rerender(<dl><Held run={running} /></dl>)
+    await act(async () => {})
+    expect(api.runHeld).toHaveBeenCalledTimes(2)
+    expect(screen.queryByText(busy)).toBeNull()
+  })
+
   it('shows the real error when the call fails', async () => {
     vi.mocked(api.runHeld).mockRejectedValue(new Error('run.held: the server was not started with a scheduler'))
     await mount()
