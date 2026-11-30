@@ -722,7 +722,7 @@ checks the feature before it sends either.
 | `run.input.respond` or `run.input.answer` with `"always":"session"` | Answers the request, then turns auto-allow on for the session and the sessions under it |
 | The same with `"always":"member"` | Answers, then turns the caller's own setting on: every session they launched and own, and every one they launch later. When something else still decides for that session (its own `off`, a parent's, or another member's choice), also turns the session itself on, as `"always":"session"` does: it covers the sessions under it and replaces their own choices, and turning the setting off later does not turn it off |
 | `run.auto_allow.set` `{"run_id":"...","state":"on"\|"off"\|"inherit","was":"on"\|"off"\|"inherit"}`; Steer | Sets the session's own choice, or with `inherit`, which only the session's owner may send, removes it so the session follows its parent or its owner's setting. Returns `{"run": Run}` |
-| `member.permission_prompts.set` `{"state":"ask"\|"allow","was":"ask"\|"allow","client":"dashboard"}`; Launch | Sets the caller's own setting. Turning it on removes the `off` the caller set on their running sessions, each of which gets a note; an `off` on a session that is not running stays, and so does one that ended a choice of theirs when they could no longer steer the session. Returns `{"state","set_at","sessions"}`; `sessions` counts the caller's running Enhanced sessions turning it on covers |
+| `member.permission_prompts.set` `{"state":"ask"\|"allow","was":"ask"\|"allow","client":"dashboard"}`; Launch | Sets the caller's own setting. Turning it on removes the `off` the caller set on their running top-level sessions; an `off` on a subsession or on a session that is not running stays, and so does one a handoff set or one that ended a choice of theirs when they could no longer steer the session. Each running Enhanced session the setting then decides for gets a note, and turning it off notes each one it decided for. Returns `{"state","set_at","sessions"}`; `sessions` counts the caller's running Enhanced sessions turning it on covers |
 | `run.launch` with `"permission_prompts":"allow"\|"ask"` | Records the choice on the new session. Omitted, the session follows the launcher's setting |
 
 - `always` goes only with the `allow_once` option of a pending agent
@@ -759,9 +759,10 @@ checks the feature before it sends either.
 
 Which choice covers a session is resolved when a request arrives: the
 nearest choice from the session up its attached parents, else the setting of
-the member who launched and owns it. `run.auto_allow.set` on a session
-removes the choices of the sessions under it, except the `off` that ended a
-choice there because its member may no longer steer it (below). A handoff sets the session to
+the member who launched and owns it and every session above it.
+`run.auto_allow.set` with `on` or `off` removes the choices of the sessions
+under it, except the `off` that ended a choice there because its member may
+no longer steer it (below); `inherit` removes only the session's own. A handoff sets the session to
 `off`, and the subsessions it leaves with the old owner too. A merge sets
 every session of the absorbed member with no choice of its own to `off`, so
 the survivor's setting covers none of them unchosen. Closing a
@@ -807,9 +808,11 @@ it: an `off` sent on it changes nothing, and `inherit` is `-32002`.
 launched it, empty on a
 session from before launchers were recorded, which no member setting covers.
 `launch.defaults.get` returns the caller's setting as `permission_prompts`.
-Each change is a `note` on the session's timeline, and so is each automatic
-answer, which is not given when its note cannot be written, with the request's title: the command or the tool call as the card
-shows it. A handoff's own timeline entry stands for the `off` it sets, and
+Each change is a `note` on the session's timeline, written after the change
+is saved, so a call that returns a note error still took effect. So is each
+automatic answer, which is not given when its note cannot be written, with
+the request's title as the agent sent it, or `Permission requested` when it
+sent none. A handoff's own timeline entry stands for the `off` it sets, and
 a change on a session for the choices it removes below it. An answer with
 `always`, a launch with `permission_prompts` and the two set methods are in
 the audit history. The answered request item in the
