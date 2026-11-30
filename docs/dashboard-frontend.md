@@ -8299,16 +8299,21 @@ Categories:
     room, the mean and the longest wait that ended in a start, the share of
     the memory in use at memory and stall refusals that sessions idle over
     an hour or closed held, wakes refused (`wake` and `wake-auto`) and how
-    many of those the server tried by itself. Then the awake VM hours
-    (`awake_vm_seconds_day` and `awake_vm_seconds_fortnight` / 3600) and,
-    per awake VM hour, to two significant digits: the seconds frozen
-    (`waited_seconds` of `freeze thawed`), the saves of working VMs
-    (`save working`), and the saves with a live background task
-    (`save background`), split by the idle sleep (`idle-sleep`) and for
-    memory (`memory`). A rate over less than one awake VM hour says the
-    hours under it. Where the field is absent or 0 (a server before it, or
-    no VM awake yet) the hours read `Not known yet` and the rows show plain
-    counts, marked `a count`. **All N counters** opens the raw counters. Nothing counted reads `Nothing counted in 14 days`.
+    many of those the server tried by itself. Then, unless the server
+    gives no awake time and counted no freeze or save (one whose sessions
+    are containers), the awake VM hours (`awake_vm_seconds_day` and
+    `awake_vm_seconds_fortnight` / 3600) and, per awake VM hour, to two
+    significant digits: the seconds frozen (`waited_seconds` of
+    `freeze thawed`; 3600 is frozen the whole hour), the saves of working
+    VMs (`save working`), and the saves with a background shell running
+    (`save background`), split by the idle sleep (`idle-sleep`) and by the
+    memory guard (`memory`). A column whose awake hours round to under one
+    says them under its first rate, and under the others for a screen reader
+    only. A column without the awake time (the field absent or 0: a server
+    before it, or no VM awake yet) reads `–` for the hours and shows totals
+    marked `total`; when neither column has it, the labels drop "per awake
+    VM hour". **All N counters** opens the raw counters. Nothing counted
+    reads `Nothing counted in 14 days`.
   - The page reads `server.capacity` again every 5 seconds while it is
     open, the tab is visible and the connection is live, and has
     **Refresh**. After a failed read it asks less often, up to once a

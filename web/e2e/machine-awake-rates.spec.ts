@@ -9,8 +9,11 @@ import { seedWorkspace } from './harness/setup'
 const gib = 2 ** 30
 const at = '2026-11-30T10:00:00Z'
 
-async function plant(page: Page, awake: { day?: number; fortnight?: number }) {
-  const vm = [
+const refusal = { kind: 'refusal', op: 'launch', cause: 'memory', count: 2, used_bytes: 10 * gib, idle_hour_bytes: 2 * gib, last_at: at }
+
+async function plant(page: Page, awake: { day?: number; fortnight?: number }, containers = false) {
+  await page.unroute('**/api/v1/server.capacity')
+  const vm = containers ? [refusal] : [
     { kind: 'freeze', op: 'thawed', count: 3, waited_seconds: 90, last_at: at },
     { kind: 'save', op: 'working', count: 4, last_at: at },
     { kind: 'save', op: 'background', cause: 'idle-sleep', count: 6, last_at: at },
@@ -33,7 +36,7 @@ const reveal = (page: Page, label: string) =>
 const cells = (page: Page, label: string) =>
   page.getByRole('table').first().getByRole('row').filter({ has: page.getByRole('rowheader', { name: new RegExp(`^${label}`) }) }).getByRole('cell')
 
-test('an admin sees freezes and saves per awake VM hour, and plain counts before the awake time is known', async ({ page, aether }, testInfo) => {
+test('an admin sees freezes and saves per awake VM hour, totals before the awake time is known, and no VM rows on a container server', async ({ page, aether }, testInfo) => {
   const alice = await aether.member('alice')
   await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
   await plant(page, { day: 1_440, fortnight: 360_000 })
@@ -42,16 +45,28 @@ test('an admin sees freezes and saves per awake VM hour, and plain counts before
 
   await expect(cells(page, 'Awake VM hours')).toHaveText(['0.4 h', '100 h'])
   await expect(cells(page, 'Seconds frozen per awake VM hour')).toHaveText(['230over 0.4 h', '0.9'])
-  await expect(cells(page, 'Saves of working VMs per awake VM hour')).toHaveText(['10over 0.4 h', '0.04'])
-  await expect(cells(page, 'Saves with a live background task per awake VM hour')).toHaveText(['0over 0.4 h', '0.08'])
+  await expect(cells(page, 'Saves with a background shell running, per awake VM hour')).toHaveText(['0over 0.4 h', '0.08'])
   await reveal(page, 'Awake VM hours')
   await testInfo.attach('machines-rates', { body: await page.screenshot(), contentType: 'image/png' })
 
-  await page.unroute('**/api/v1/server.capacity')
+  await plant(page, { day: 0, fortnight: 360_000 })
+  await page.reload()
+  await expect(cells(page, 'Awake VM hours')).toHaveText(['–', '100 h'])
+  await expect(cells(page, 'Seconds frozen per awake VM hour')).toHaveText(['90total', '0.9'])
+  await reveal(page, 'Awake VM hours')
+  await testInfo.attach('machines-mixed', { body: await page.screenshot(), contentType: 'image/png' })
+
   await plant(page, {})
   await page.reload()
-  await expect(cells(page, 'Awake VM hours')).toHaveText(['Not known yet', 'Not known yet'])
-  await expect(cells(page, 'Seconds frozen per awake VM hour')).toHaveText(['90a count', '90a count'])
+  await expect(cells(page, 'Awake VM hours')).toHaveText(['–', '–'])
+  await expect(cells(page, 'Seconds frozen')).toHaveText(['90total', '90total'])
   await reveal(page, 'Awake VM hours')
-  await testInfo.attach('machines-counts', { body: await page.screenshot(), contentType: 'image/png' })
+  await testInfo.attach('machines-totals', { body: await page.screenshot(), contentType: 'image/png' })
+
+  await plant(page, {}, true)
+  await page.reload()
+  await expect(cells(page, 'Launches refused')).toHaveText(['2', '2'])
+  await expect(page.getByRole('rowheader', { name: /^Awake VM hours/ })).toHaveCount(0)
+  await reveal(page, 'Launches refused')
+  await testInfo.attach('machines-containers', { body: await page.screenshot(), contentType: 'image/png' })
 })

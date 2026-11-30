@@ -367,24 +367,24 @@ const twoDigits = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 2
 /** Awake VM hours, or nothing when the server has not counted any: one before it counted them, or with no VM awake yet. */
 const awakeHours = (seconds: number | undefined) => (seconds !== undefined && seconds > 0 ? seconds / 3600 : undefined)
 
-function AwakeHours({ seconds }: { seconds: number | undefined }) {
-  const hours = awakeHours(seconds)
-  return hours === undefined ? <span className="whitespace-normal text-muted">Not known yet</span> : <>{twoDigits.format(hours)} h</>
-}
+const below = 'block text-ui-xs whitespace-normal text-muted'
 
-/** `amount` per awake VM hour; a plain count when the awake time is not known, and the hours beside a rate over less than one. */
-function PerAwakeHour({ amount, seconds }: { amount: number; seconds: number | undefined }) {
-  const hours = awakeHours(seconds)
-  if (hours === undefined) {
-    return <>{amount}<span className="block text-ui-xs whitespace-normal text-muted">a count</span></>
-  }
+/**
+ * `amount` per awake VM hour, or the total, marked so, where the awake time is not known.
+ * Hours under one show under the column's first rate; the other rates carry them for a screen reader only.
+ */
+function PerAwakeHour({ amount, hours, first = false }: { amount: number; hours: number | undefined; first?: boolean }) {
+  if (hours === undefined) return <>{amount}<span className={below}>total</span></>
+  const shown = twoDigits.format(hours)
   return (
     <>
       {twoDigits.format(amount / hours)}
-      {hours < 1 && <span className="block text-ui-xs whitespace-normal text-muted">over {twoDigits.format(hours)} h</span>}
+      {Number(hours.toPrecision(2)) < 1 && <span className={cn(below, !first && 'sr-only')}>over {shown} h</span>}
     </>
   )
 }
+
+type CountRow = [label: string, help: string | null, value: (counts: ServerCapacityCount[], hours: number | undefined) => ReactNode]
 
 const frozenSeconds = (counts: ServerCapacityCount[]) =>
   counts.filter((c) => c.kind === 'freeze' && c.op === 'thawed').reduce((sum, c) => sum + (c.waited_seconds ?? 0), 0)
@@ -398,7 +398,21 @@ function Counts({ day, fortnight, awakeDay, awakeFortnight }: { day: ServerCapac
       </SettingsSection>
     )
   }
-  const rows: [string, string | null, (counts: ServerCapacityCount[], awake: number | undefined) => ReactNode][] = [
+  const dayHours = awakeHours(awakeDay)
+  const fortnightHours = awakeHours(awakeFortnight)
+  // A server whose sessions are containers never counts awake time, freezes or saves: it gets no VM rows.
+  const vms = awakeDay !== undefined || awakeFortnight !== undefined || fortnight.some((c) => c.kind === 'freeze' || c.kind === 'save')
+  const rated = dayHours !== undefined || fortnightHours !== undefined
+  const rate = (label: string) => (rated ? `${label} per awake VM hour` : label)
+  const vmRows: CountRow[] = vms ? [
+    ['Awake VM hours', 'Session VMs awake or frozen, summed. Until it is known, the rows below show totals.', (_, hours) => (hours === undefined ? '–' : `${twoDigits.format(hours)} h`)],
+    [rate('Seconds frozen'), 'By the memory brake, until thawed or saved. 3600 means frozen the whole hour.', (counts, hours) => <PerAwakeHour amount={frozenSeconds(counts)} hours={hours} first />],
+    [rate('Saves of working VMs'), 'By the memory guard or an admission short of memory.', (counts, hours) => <PerAwakeHour amount={counted(counts, saveOf('working'))} hours={hours} />],
+    [rated ? 'Saves with a background shell running, per awake VM hour' : 'Saves with a background shell running', 'Only a shell the agent started and does not wait for; the VM wakes with it where it was.', (counts, hours) => <PerAwakeHour amount={counted(counts, saveOf('background'))} hours={hours} />],
+    ['Of these, by the idle sleep', null, (counts, hours) => <PerAwakeHour amount={counted(counts, saveOf('background', 'idle-sleep'))} hours={hours} />],
+    ['Of these, by the memory guard', null, (counts, hours) => <PerAwakeHour amount={counted(counts, saveOf('background', 'memory'))} hours={hours} />],
+  ] : []
+  const rows: CountRow[] = [
     ['Launches refused', "A waiting subsession's retries count each time.", (counts) => String(counted(counts, launchRefusal))],
     ['Subsessions that waited for room', null, (counts) => String(counted(counts, (c) => c.kind === 'wait'))],
     ['Mean wait before a start', 'Waits that ended in a start.', (counts) => waits(counts, 'mean')],
@@ -406,12 +420,7 @@ function Counts({ day, fortnight, awakeDay, awakeFortnight }: { day: ServerCapac
     ['Share of used memory held by sessions idle over an hour or closed', 'At memory and stall refusals.', idleShare],
     ['Wakes refused', null, (counts) => String(counted(counts, (c) => refusalOf('wake')(c) || refusalOf('wake-auto')(c)))],
     ['Of these, tried by the server itself', null, (counts) => String(counted(counts, refusalOf('wake-auto')))],
-    ['Awake VM hours', 'Session VMs awake or frozen, summed over the VMs. Not known on a server that does not count it or before a VM was awake; the rows below are then counts.', (_, awake) => <AwakeHours seconds={awake} />],
-    ['Seconds frozen per awake VM hour', 'By the memory brake, until thawed or saved.', (counts, awake) => <PerAwakeHour amount={frozenSeconds(counts)} seconds={awake} />],
-    ['Saves of working VMs per awake VM hour', 'By the memory guard or an admission short of memory.', (counts, awake) => <PerAwakeHour amount={counted(counts, saveOf('working'))} seconds={awake} />],
-    ['Saves with a live background task per awake VM hour', null, (counts, awake) => <PerAwakeHour amount={counted(counts, saveOf('background'))} seconds={awake} />],
-    ['Of these, by the idle sleep', null, (counts, awake) => <PerAwakeHour amount={counted(counts, saveOf('background', 'idle-sleep'))} seconds={awake} />],
-    ['Of these, for memory', null, (counts, awake) => <PerAwakeHour amount={counted(counts, saveOf('background', 'memory'))} seconds={awake} />],
+    ...vmRows,
   ]
   const byName = new Map(day.map((c) => [counterName(c), c]))
   return (
@@ -433,8 +442,8 @@ function Counts({ day, fortnight, awakeDay, awakeFortnight }: { day: ServerCapac
                   <span className="text-text">{label}</span>
                   {help && <span className="block text-ui-sm text-muted">{help}</span>}
                 </th>
-                <td className={cn(number, 'py-2 align-top')}>{value(day, awakeDay)}</td>
-                <td className={cn(number, 'py-2 pr-4 align-top')}>{value(fortnight, awakeFortnight)}</td>
+                <td className={cn(number, 'py-2 align-top')}>{value(day, dayHours)}</td>
+                <td className={cn(number, 'py-2 pr-4 align-top')}>{value(fortnight, fortnightHours)}</td>
               </tr>
             ))}
           </tbody>
