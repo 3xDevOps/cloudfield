@@ -46,6 +46,11 @@ export function limitsText(limits: RunLimits): string {
 }
 
 /** Each field of `asked` above `limit`, as "8 CPUs, not 64". */
+/** `asked` with each field above `limit` lowered to it. */
+export function heldLimits(asked: RunLimits, limit: RunLimits): RunLimits {
+  return Object.fromEntries((['cpus', 'memory_bytes', 'pids'] as const).filter((key) => asked[key] !== undefined).map((key) => [key, Math.min(asked[key] ?? 0, limit[key] ?? Infinity)]))
+}
+
 export function loweredText(asked: RunLimits, limit: RunLimits): string {
   return (['cpus', 'memory_bytes', 'pids'] as const)
     .filter((key) => (asked[key] ?? 0) > (limit[key] ?? Infinity))

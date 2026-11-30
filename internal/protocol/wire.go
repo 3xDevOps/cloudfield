@@ -436,6 +436,11 @@ const FeatureLoginsPerUseUnshared = "logins-per-use-unshared"
 // param.
 const FeatureLaunchWait = "launch-wait"
 
+// FeatureLaunchLimits marks a server that holds a launch's own limits to
+// its session limits unless a super admin launches. An older server gives
+// a launch whatever limits it asks for.
+const FeatureLaunchLimits = "launch-limits"
+
 // CapabilityRunRepos is listed in a gateway's capability methods but is not an RPC method.
 const CapabilityRunRepos = "run.repos"
 

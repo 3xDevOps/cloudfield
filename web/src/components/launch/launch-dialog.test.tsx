@@ -624,26 +624,27 @@ describe('new run', () => {
   })
 
   it('tells a member which typed limits are above the server limit, and still launches with them', async () => {
-    useStore.setState({ capabilities: { gateway: 'remote', methods: ['*'], ws: [] }, info: { ...serverInfo, member: { ...alice, role: 'collaborator' } } })
+    useStore.setState({ capabilities: { gateway: 'remote', methods: ['*'], ws: [] }, info: { ...serverInfo, features: ['launch-limits'], member: { ...alice, role: 'collaborator' } } })
     await open()
     await userEvent.click(screen.getByRole('button', { name: /Resource limits/ }))
     expect(screen.getByText(/Caps this run only, up to the server limit\./)).toBeTruthy()
     await userEvent.type(screen.getByLabelText('CPUs'), '64')
     await userEvent.type(screen.getByLabelText('Memory (GiB)'), '32')
     await userEvent.type(screen.getByLabelText('Processes'), '256')
-    expect(screen.getByText('Above the server limit: this session gets 8 CPUs, not 64; 8 GiB memory, not 32. An admin sets the limit in Settings → Server → Session limits.')).toBeTruthy()
+    expect(screen.getByText('This session gets 8 CPUs, not 64; 8 GiB memory, not 32: that is the server limit. A super admin can raise it in Settings → Server → Session limits.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Resource limits/ }).textContent).toContain('8 CPUs, 8 GiB memory, 256 processes')
     await userEvent.type(screen.getByLabelText('Task'), 'write the changelog')
     await userEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ limits: { cpus: 64, memory_bytes: 32 * 2 ** 30, pids: 256 } })))
   })
 
   it('tells a super admin they may go above the server limit', async () => {
-    useStore.setState({ capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
+    useStore.setState({ capabilities: { gateway: 'remote', methods: ['*'], ws: [] }, info: { ...serverInfo, features: ['launch-limits'] } })
     await open()
     await userEvent.click(screen.getByRole('button', { name: /Resource limits/ }))
     await userEvent.type(screen.getByLabelText('CPUs'), '64')
     expect(screen.getByText('Caps this run only. An empty field uses the server limit, shown in grey. As a super admin you may go above it.')).toBeTruthy()
-    expect(screen.queryByText(/Above the server limit/)).toBeNull()
+    expect(screen.queryByText(/that is the server limit/)).toBeNull()
   })
 
   it('says what the session was given when the server lowered its limits', async () => {

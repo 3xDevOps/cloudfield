@@ -26,7 +26,7 @@ test('a member who asks for more than the server limit is told before and after 
   await expect(dialog.getByLabel('CPUs')).toHaveAttribute('placeholder', '0.5')
   await expect(dialog.getByText('Caps this run only, up to the server limit.', { exact: false })).toBeVisible()
   await dialog.getByLabel('CPUs').fill('4')
-  await expect(dialog.getByText('Above the server limit: this session gets 0.5 CPUs, not 4. An admin sets the limit in Settings → Server → Session limits.')).toBeVisible()
+  await expect(dialog.getByText('This session gets 0.5 CPUs, not 4: that is the server limit. A super admin can raise it in Settings → Server → Session limits.')).toBeVisible()
 
   const answered = page.waitForResponse((response) => response.url().endsWith('/api/v1/run.launch'))
   await dialog.getByRole('button', { name: 'Launch', exact: true }).click()

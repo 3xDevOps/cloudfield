@@ -615,7 +615,9 @@ was given in `limits`, and, when a field was lowered, what was asked in
 `limits_asked`. A launch that waits for room keeps the limits it was
 given when it was accepted, whatever the server's limits are when it
 starts; its unset fields follow the server's limits then. The
-`idempotency_key` covers `limits` as sent.
+`idempotency_key` covers `limits` as sent. A server that does this lists
+the `launch-limits` feature in `server.info`; an older one gives a launch
+the limits it asks for.
 
 `run.launch` takes an optional `wait`. Without it a launch the server has
 no memory or disk for is refused with `-32004` and the refusal text, as

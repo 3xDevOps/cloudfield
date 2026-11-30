@@ -2849,3 +2849,6 @@ export interface LaunchWaiting {
 
 /** The `server.info` feature of a server that keeps launches with `wait`. */
 export const launchWaitFeature = 'launch-wait'
+
+/** The `server.info` feature of a server that holds a launch's limits to its own. */
+export const launchLimitsFeature = 'launch-limits'
