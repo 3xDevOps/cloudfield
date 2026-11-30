@@ -53,10 +53,6 @@ function Tab({ label, icon, active, badge, dot, className, ...props }: Omit<Reac
   )
 }
 
-function EmptyTab() {
-  return <li aria-hidden className="flex min-w-0 flex-1" />
-}
-
 // A terminal's own input is left out: hiding the bar would resize the PTY on every focus change.
 const typingTarget = 'input:is(:not([type]), [type=text], [type=search], [type=email], [type=url], [type=tel], [type=password], [type=number]), textarea:not(.xterm-helper-textarea), [contenteditable=true]'
 
@@ -81,8 +77,6 @@ export function PhoneTabBar() {
   const assistant = useAssistantAvailable()
   const coarse = useMediaQuery(coarsePointer)
   const attention = useAttentionSupported()
-  // Until the member is known or the load ends, every tab keeps its slot, so a tap in flight lands where it began.
-  const settled = useStore((s) => s.info !== null || s.hydrated || s.hydrationError !== null)
   const go = (name: string) => {
     setAssistantOpen(false)
     navigate(name)
@@ -91,6 +85,7 @@ export function PhoneTabBar() {
   // A mouse and a hardware keyboard leave the screen alone, so only touch hides the bar.
   const hidden = useKeyboardUp(typingTarget) && coarse
   const bar = useRef<HTMLElement>(null)
+  const pressed = useRef<HTMLButtonElement | null>(null)
   useLayoutEffect(() => {
     const element = bar.current
     if (!element) return
@@ -109,8 +104,21 @@ export function PhoneTabBar() {
 
   return (
     <nav ref={bar} aria-label="Main navigation" hidden={hidden || route === 'run'} className="shrink-0 border-t border-seam bg-chrome pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]">
-      <ul className="flex items-stretch px-1">
-        {attention ? (
+      <ul
+        className="flex items-stretch px-1"
+        // Tabs come and go as the member loads, and a browser sends a tap's click to whatever is under the finger when it lifts.
+        onPointerDownCapture={(event) => {
+          pressed.current = (event.target as Element).closest('button')
+        }}
+        onClickCapture={(event) => {
+          const from = pressed.current
+          pressed.current = null
+          if (from === null || event.detail === 0 || (event.target as Element).closest('button') === from) return
+          event.stopPropagation()
+          from.click()
+        }}
+      >
+        {attention && (
           <Tab
             label="Needs you"
             aria-label={asking > 0 ? `Needs you, ${asking}` : 'Needs you'}
@@ -119,9 +127,9 @@ export function PhoneTabBar() {
             active={page && route === 'needs-you'}
             onClick={() => go('needs-you')}
           />
-        ) : !settled && <EmptyTab />}
+        )}
         <Tab label="Sessions" icon={<List />} active={page && sessionRoutes.has(route)} onClick={() => go('sessions')} />
-        {canLaunch({ cap, role }) ? (
+        {canLaunch({ cap, role }) && (
           <Tab
             label="New"
             aria-label="New session"
@@ -130,8 +138,8 @@ export function PhoneTabBar() {
             icon={<span className={cn('flex size-full items-center justify-center rounded-full', filledLaunch && 'bg-action text-on-accent')}><Plus /></span>}
             onClick={() => !blocked && openDialog('launch')}
           />
-        ) : !settled && <EmptyTab />}
-        {assistant ? (
+        )}
+        {assistant && (
           <Tab
             id={assistantTriggerID}
             label="Assistant"
@@ -143,7 +151,7 @@ export function PhoneTabBar() {
             aria-controls="assistant"
             onClick={() => setAssistantOpen(!assistantOpen)}
           />
-        ) : !settled && <EmptyTab />}
+        )}
         <Tab
           id="sidebar-drawer-trigger"
           label="More"
