@@ -104,8 +104,8 @@ checkout to the container user and an unprivileged process can only hand
 files to itself.
 
 `make test-integration` and `make test-agents` run with `-race`. A non-empty
-`INTEGRATION_NORACE` turns it off. CI runs the Docker suites in the merge
-queue and on `main` only, with `-race`.
+`INTEGRATION_NORACE` turns it off. CI runs the Docker suites with `-race`:
+once when a pull request is marked ready, in the merge queue and on `main`.
 
 CI splits the suite into two jobs. To repeat one that failed:
 
@@ -495,7 +495,8 @@ request.
 The **Agent pins** workflow (`.github/workflows/agent-pins.yml`) runs the
 script every Monday at 06:00 UTC and on `gh workflow run agent-pins.yml`, and
 opens or updates one pull request from `bot/agent-pins`. Pull request CI runs
-the unit tests; the merge queue runs the real-agent suite on the new versions.
+the unit tests on every push and the real-agent suite once, when the pull
+request opens; the merge queue runs that suite on the merge result.
 The workflow never replaces a pull request that carries a commit anyone else
 authored or committed, so push a fix for a failing bump to that branch.
 
@@ -1249,7 +1250,19 @@ branch and nightly on `main` at 08:00 UTC. A pull request, draft or ready, runs 
 `build-and-test`, `store-tests` and `dashboard`. Every other job lives in
 `.github/workflows/ci-suite.yml`, which `ci.yml` calls as the `suite` job, so
 a run that skips them shows one skipped `suite` check; in a run that calls it
-each job shows as `suite / <job>`. The merge queue runs every job, so the full
+each job shows as `suite / <job>`.
+
+The `CI ready` workflow (`.github/workflows/ci-ready.yml`) runs the two
+`integration` jobs and `dashboard-e2e` once per pull request: when it is
+marked ready, or opened ready. A push starts no run of it, so a draft does
+not pay for those jobs, and the author sees a failure before the pull request
+joins the merge queue. Its checks also show as `suite / <job>`. None is
+required, so read them before `gh pr merge`. It skips a pull request that
+`ci-classify-areas.sh` puts in neither the `go` nor the `web` area below. A
+later push neither cancels the run nor starts another; marking the pull
+request ready again does both.
+
+The merge queue runs every job, so the full
 suite runs once per change, on the merge result, before `main` moves. A
 pull request whose run fails there is removed from the queue, but not always
 at once: while it stays, the groups queued behind it are built on top of it

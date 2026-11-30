@@ -162,8 +162,10 @@ Many sessions share the same CI runners.
 
 - Keep a pull request as a draft while you iterate. Pull request CI runs
   only `changes`, `audit`, `lint`, `build-and-test`, `store-tests` and
-  `dashboard`; the merge queue runs the full suite. Pull request CI runs
-  the Go unit tests under the race detector too, as the merge queue does,
+  `dashboard`; marking it ready runs the integration and dashboard
+  end-to-end jobs once, and the merge queue runs the full suite. Pull
+  request CI runs the Go unit tests under the race detector too, as the
+  merge queue does,
   and `lint` type-checks the client and its tests for Windows and macOS
   (`make vet-client`); before, the queue's Windows job was the first to
   check them for Windows, and nothing checked the tests for macOS.
@@ -180,7 +182,8 @@ Many sessions share the same CI runners.
   - When those fixes change behavior, another such reviewer checks them;
     repeat until no finding blocks. A rebase or a wording-only fix needs
     no new review.
-  - `CI gate` green on the current head.
+  - `CI gate` green on the current head, and no failed `suite` job from
+    marking it ready.
 
   Then `gh pr merge <n> --squash` puts it in the merge queue, which runs
   the full suite once per batch before `main` moves. Never pass `--admin`.
