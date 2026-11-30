@@ -186,10 +186,14 @@ func (d *acpDriver) Resume(ctx context.Context, entry *supervised, att runtime.A
 
 func (d *acpDriver) Stop(ctx context.Context, run domain.RunID) error {
 	err := d.stopAdapter(ctx, run)
-	unlock := d.lockOp(run)
-	d.unsentBehind(run)
-	unlock()
+	d.ended(run)
 	return errors.Join(err, d.s.cfg.PTY.StopSession(ctx, ptyhost.RunSession(run)))
+}
+
+// ended reports the prompts kept for run unsent: no session opens for it.
+func (d *acpDriver) ended(run domain.RunID) {
+	defer d.lockOp(run)()
+	d.unsentBehind(run)
 }
 
 // unsentBehind tells the senders of the prompts a save took off the run's
@@ -834,11 +838,18 @@ func (d *acpDriver) setRun(run domain.RunID, r *acpRun) {
 		queued := d.behind[run]
 		delete(d.behind, run)
 		d.mu.Unlock()
-		taken := r.session.Requeue(queued)
-		d.mu.Lock()
-		if !taken {
-			d.behind[run] = queued
+		if !r.session.Requeue(queued) {
+			// The agent went away while its session opened; its end may
+			// reopen nothing.
+			for _, q := range queued {
+				q.Unsent()
+				const title = "Message not delivered: agent connection closed"
+				if r.session.Notice("error", title, q.Text()) != nil {
+					d.notice(run, "error", title, q.Text())
+				}
+			}
 		}
+		d.mu.Lock()
 	}
 	defer d.mu.Unlock()
 	d.runs[run] = r
