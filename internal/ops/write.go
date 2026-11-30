@@ -669,8 +669,10 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 		out["duplicate"] = true
 	}
 	switch {
+	case m.State == protocol.RoomMessageSent && m.AgentDelivery == "queued" && in.Steer:
+		summary = fmt.Sprintf("Message to session %s is sent: handed over and queued for the agent (agent_delivery queued). It was not delivered into a running turn and waits for the turn to end.", in.RunID)
 	case m.State == protocol.RoomMessageSent && m.AgentDelivery == "queued":
-		summary = fmt.Sprintf("Message to session %s is sent: handed over and queued for the agent, which the server has not recorded taking it (agent_delivery queued).", in.RunID)
+		summary = fmt.Sprintf("Message to session %s is sent: handed over and queued for the agent, which the server has not recorded taking it (agent_delivery queued). It waits for the running turn to end; repeating this call with this result's idempotency_key and steer: true delivers it into that turn now.", in.RunID)
 	case m.State == protocol.RoomMessageUncertain && m.AgentDelivery == "delivered":
 		summary = fmt.Sprintf("Message to session %s is stored uncertain, but the server recorded its handover to the agent (agent_delivery delivered): do not send it again.", in.RunID)
 	case m.State == protocol.RoomMessageUncertain:

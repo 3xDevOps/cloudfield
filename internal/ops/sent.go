@@ -129,6 +129,9 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 	if m.AgentDelivery != "" && (m.State == protocol.RoomMessageSent || took) {
 		row["agent_delivery"] = m.AgentDelivery
 	}
+	if m.BehindTurnSince != "" {
+		row["behind_turn_since"] = m.BehindTurnSince
+	}
 	out["message"] = row
 	untrusted := map[string]any{}
 	summary := fmt.Sprintf("Your message to session %s with that idempotency_key is %s.", r.ID, m.State)
@@ -136,6 +139,9 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 	case protocol.RoomMessageSent:
 		if m.AgentDelivery == "queued" {
 			summary += " It is handed over and queued for the agent; the server has not recorded the agent taking it (agent_delivery queued)."
+		}
+		if m.BehindTurnSince != "" {
+			summary += fmt.Sprintf(" It is queued behind a turn running since %s. Repeating aether_message_session with this idempotency_key and steer: true delivers it into that turn now.", m.BehindTurnSince)
 		}
 	case protocol.RoomMessageDenied:
 		summary += " The member in control of the session declined it; it was not delivered. Ask the user before sending it again, which takes a new idempotency_key."
