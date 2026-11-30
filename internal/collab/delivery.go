@@ -193,14 +193,20 @@ func (s *Service) agentDelivered(ctx context.Context, id string, deliveryErr err
 	case deliveryErr != nil:
 		failure = &store.RoomMessageFailure{Code: "agent_refused", Message: deliveryErr.Error()}
 	}
-	var changed bool
+	var changed, settled bool
 	var err error
 	if errors.Is(deliveryErr, acphost.ErrPromptUnaccepted) {
-		changed, err = s.cfg.Store.MarkRoomMessageAgentUncertain(ctx, id, failure)
+		if changed, err = s.cfg.Store.MarkRoomMessageAgentUncertain(ctx, id, failure); err == nil && !changed {
+			// Deliver now may have stored the same doubt first.
+			var stored *store.RoomMessage
+			if stored, err = s.cfg.Store.GetRoomMessage(ctx, id); err == nil {
+				settled = stored.State == store.RoomMessageUncertain
+			}
+		}
 	}
 	// A row the room has not recorded as queued yet would be overwritten by
 	// that record, so it settles as before.
-	if err == nil && !changed {
+	if err == nil && !changed && !settled {
 		changed, err = s.cfg.Store.SettleRoomMessageAgentDelivery(ctx, id, failure)
 	}
 	if err == nil && changed {
