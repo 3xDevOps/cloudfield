@@ -613,7 +613,9 @@ session alone. A field above the server's session limit
 launches; a lower or unset field is kept. The result says what the session
 was given in `limits`, and, when a field was lowered, what was asked in
 `limits_asked`. A launch that waits for room keeps the limits it was
-accepted with, whatever the server's limits are when it starts.
+given when it was accepted, whatever the server's limits are when it
+starts; its unset fields follow the server's limits then. The
+`idempotency_key` covers `limits` as sent.
 
 `run.launch` takes an optional `wait`. Without it a launch the server has
 no memory or disk for is refused with `-32004` and the refusal text, as

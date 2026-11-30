@@ -250,21 +250,9 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	if permission == domain.PermissionDefault {
 		p.Permission = ""
 	}
-	var limitsAsked *protocol.RunLimits
 	if p.Limits != nil {
 		if err := scheduler.ValidateRunBudgets(p.Limits.CPUs, p.Limits.MemoryBytes, p.Limits.Pids); err != nil {
 			return nil, invalidParams(err.Error())
-		}
-		// A waiting launch keeps the limits its first try was given: the
-		// server's limits may have been lowered since.
-		if attemptOf(ctx) == nil && !s.superAdmin(ctx, member) {
-			given, err := s.withinServerLimits(ctx, *p.Limits)
-			if err != nil {
-				return nil, rpcError(err)
-			}
-			if given != *p.Limits {
-				limitsAsked, p.Limits = p.Limits, &given
-			}
 		}
 	}
 	// The idempotency fingerprint covers the link as the client sent it, so
@@ -339,8 +327,13 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 				return nil, endedLaunchError(prior)
 			}
 		}
+		granted, err := s.grantedLimits(ctx, member, attempt, p.Limits)
+		if err != nil {
+			return nil, rpcError(err)
+		}
 		launched := p
 		launched.LinearIssueURL = linkedIssue
+		launched.Limits = &protocol.RunLimits{CPUs: granted.CPUs, MemoryBytes: granted.MemoryBytes, Pids: granted.Pids}
 		var refused error
 		try := func(queue bool) (*domain.Run, *protocol.Error) {
 			return s.launchRun(ctx, caller, member, launched, mode, policy, attempt, queue, &refused, func(id domain.RunID) {
@@ -362,7 +355,7 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 			attempt.refused = refused
 		}
 		if launchErr != nil && wait && attempt == nil && scheduler.IsCapacityRefusal(refused) {
-			in, untried, waitErr := s.waitForRoom(ctx, member, key, p, refused)
+			in, untried, waitErr := s.waitForRoom(ctx, member, key, p, granted, refused)
 			if waitErr != nil {
 				return nil, waitErr
 			}
@@ -386,7 +379,11 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 		return nil, perr
 	}
 	if waiting != nil {
-		return protocol.RunLaunchResult{Waiting: wireWaiting(waiting), Limits: p.Limits, LimitsAsked: limitsAsked}, nil
+		res := protocol.RunLaunchResult{Waiting: wireWaiting(waiting)}
+		if waiting.Limits != nil {
+			res.Limits, res.LimitsAsked = limitsReceipt(*waiting.Limits, p.Limits)
+		}
+		return res, nil
 	}
 	// A run whose child-run choice was not recorded must not go on under the
 	// member setting it overrode, and must not survive to be launched again
@@ -397,7 +394,9 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 		}
 		return nil, &protocol.Error{Code: childrenErr.Code, Message: fmt.Sprintf("%s; session %s was stopped, so launch again", childrenErr.Message, run.ID)}
 	}
-	return protocol.RunLaunchResult{Run: s.runSnapshot(run), Replayed: replayed, SkippedFallbackAccounts: skipped, Limits: p.Limits, LimitsAsked: limitsAsked}, nil
+	res := protocol.RunLaunchResult{Run: s.runSnapshot(run), Replayed: replayed, SkippedFallbackAccounts: skipped}
+	res.Limits, res.LimitsAsked = limitsReceipt(run.Limits, p.Limits)
+	return res, nil
 }
 
 // launchRun admits and starts p as member. attempt is the waiting launch it

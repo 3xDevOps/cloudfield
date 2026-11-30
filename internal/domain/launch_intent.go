@@ -47,6 +47,10 @@ type LaunchIntent struct {
 	// Base is the workspace base captured when the launch began to wait;
 	// the session starts from it.
 	Base LaunchBase
+	// Limits is what the launch's own limits were held to when it began
+	// to wait; the session starts with them. Nil on an intent stored
+	// before they were recorded.
+	Limits *RunLimits
 	// Via is the client the request came through, and Connector the
 	// connector it came through, if one: a try runs as that connector, and
 	// one removed since ends the launch refused.

@@ -112,6 +112,18 @@ func TestAWaitingLaunchKeepsTheLimitsItWasAcceptedWith(t *testing.T) {
 	}
 
 	e.setServerLimits(2, 2<<30, 0)
+	// The key is the request's as it was sent: the same request is the
+	// same launch whatever the server's limits are now, with the receipt
+	// of what it was given, and another request under it is refused.
+	again, perr = e.launch(e.member.ID, p)
+	if perr != nil || again.Waiting == nil || again.Waiting.ID != first.Waiting.ID || again.Limits == nil || again.Limits.CPUs != 8 || again.LimitsAsked == nil || again.LimitsAsked.CPUs != 64 {
+		t.Fatalf("the same request after the limits were lowered = %+v, %v; want the same waiting launch, given 8 of 64 CPUs", again, perr)
+	}
+	other := p
+	other.Limits = &protocol.RunLimits{CPUs: 32, MemoryBytes: 4 << 30}
+	if _, perr = e.launch(e.member.ID, other); perr == nil || perr.Code != protocol.CodeConflict {
+		t.Fatalf("the key with other limits = %v, want a conflict", perr)
+	}
 	e.setRoom(true)
 	e.srv.startWaitingLaunches(t.Context(), e.intent(first.Waiting.ID).CreatedAt.Add(launchRetryEvery))
 	if in := e.intent(first.Waiting.ID); in.State != domain.IntentStarted {
@@ -119,5 +131,40 @@ func TestAWaitingLaunchKeepsTheLimitsItWasAcceptedWith(t *testing.T) {
 	}
 	if got, want := e.lastLimits(), (domain.RunLimits{CPUs: 8, MemoryBytes: 4 << 30}); got != want {
 		t.Fatalf("the waiting launch started with %+v, want the %+v it was accepted with", got, want)
+	}
+	tried := e.launches()
+	replay, perr := e.launch(e.member.ID, p)
+	if perr != nil || !replay.Replayed || replay.Run.ID != first.Waiting.ID || e.launches() != tried ||
+		replay.Limits == nil || *replay.Limits != (protocol.RunLimits{CPUs: 8, MemoryBytes: 4 << 30}) || replay.LimitsAsked == nil || replay.LimitsAsked.CPUs != 64 {
+		t.Fatalf("the same request after the start = %+v, %v; want the session, replayed, given 8 of 64 CPUs", replay, perr)
+	}
+}
+
+// A launch that began to wait on a server that did not yet hold launches
+// to its limits is held to them when it starts.
+func TestAWaitingLaunchFromBeforeLimitsWereHeldIsHeldWhenItStarts(t *testing.T) {
+	e := newLimitsEnv(t)
+	e.setRoom(false)
+	first, perr := e.launch(e.member.ID, protocol.RunLaunchParams{Task: "wait", IdempotencyKey: "k-1", Wait: true, Limits: &protocol.RunLimits{CPUs: 64}})
+	if perr != nil || first.Waiting == nil {
+		t.Fatalf("a launch that asks to wait = %+v, %v; want it waiting", first, perr)
+	}
+	old := *e.intent(first.Waiting.ID)
+	old.IdempotencyKey, old.Limits = "k-old", nil
+	stored, _, err := e.db.CreateLaunchIntent(t.Context(), &old, maxWaitingLaunches, maxDailyWaiting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.setServerLimits(2, 0, 0)
+	e.setRoom(true)
+	e.srv.startWaitingLaunches(t.Context(), stored.CreatedAt.Add(launchRetryEvery))
+	e.runs.mu.Lock()
+	defer e.runs.mu.Unlock()
+	given := map[domain.RunID]domain.RunLimits{}
+	for _, opts := range e.runs.launchOptions {
+		given[opts.ReservedRunID] = opts.Limits
+	}
+	if given[stored.ID] != (domain.RunLimits{CPUs: 2}) || given[domain.RunID(first.Waiting.ID)] != (domain.RunLimits{CPUs: 8}) {
+		t.Fatalf("started with %+v; want the unrecorded launch %s held to the server's 2 CPUs and the recorded one kept at 8", given, stored.ID)
 	}
 }

@@ -2820,6 +2820,11 @@ SELECT run_id, state, set_by, set_at, source, client FROM run_auto_allow;
 DROP TABLE run_auto_allow;
 ALTER TABLE run_auto_allow_v123 RENAME TO run_auto_allow;
 `,
+	// v124: what a waiting launch's own limits were held to when it was
+	// accepted, as JSON; empty on a launch that waited before this.
+	`
+ALTER TABLE launch_intents ADD COLUMN limits TEXT NOT NULL DEFAULT '';
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

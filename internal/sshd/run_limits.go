@@ -15,19 +15,44 @@ func init() {
 	registerMethod(protocol.MethodServerRunLimits, (*Server).serverRunLimits)
 }
 
-// withinServerLimits lowers each field of a launch's own limits that is
-// above what a session with none gets. An unset field stays unset.
-func (s *Server) withinServerLimits(ctx context.Context, asked protocol.RunLimits) (protocol.RunLimits, error) {
+// grantedLimits is what a launch that asked for limits of its own gets: at
+// most what a session with none gets, field by field, unless a super admin
+// launches it. An unset field stays unset. A waiting launch keeps what it
+// was given when it was accepted; one stored before that was recorded is
+// held to the server's limits now.
+func (s *Server) grantedLimits(ctx context.Context, member domain.MemberID, attempt *launchAttempt, asked *protocol.RunLimits) (domain.RunLimits, error) {
+	if attempt != nil && attempt.intent.Limits != nil {
+		return *attempt.intent.Limits, nil
+	}
+	if asked == nil {
+		return domain.RunLimits{}, nil
+	}
+	if s.superAdmin(ctx, member) {
+		return domain.RunLimits{CPUs: asked.CPUs, MemoryBytes: asked.MemoryBytes, Pids: asked.Pids}, nil
+	}
 	saved, err := s.cfg.Store.ServerRunLimits(ctx)
 	if err != nil {
-		return protocol.RunLimits{}, fmt.Errorf("%s: read the server's session limits: %w", protocol.MethodRunLaunch, err)
+		return domain.RunLimits{}, fmt.Errorf("%s: read the server's session limits: %w", protocol.MethodRunLaunch, err)
 	}
 	auto := s.cfg.RunLimits
-	return protocol.RunLimits{
+	return domain.RunLimits{
 		CPUs:        min(asked.CPUs, cmp.Or(saved.CPUs, auto.CPUs)),
 		MemoryBytes: min(asked.MemoryBytes, cmp.Or(saved.MemoryBytes, auto.MemoryBytes)),
 		Pids:        min(asked.Pids, cmp.Or(saved.Pids, auto.Pids)),
 	}, nil
+}
+
+// limitsReceipt is a launch result's limits: what the launch's own limits
+// were held to, and what it asked for when that is more.
+func limitsReceipt(given domain.RunLimits, asked *protocol.RunLimits) (limits, limitsAsked *protocol.RunLimits) {
+	wire := protocol.RunLimits{CPUs: given.CPUs, MemoryBytes: given.MemoryBytes, Pids: given.Pids}
+	if wire != (protocol.RunLimits{}) {
+		limits = &wire
+	}
+	if asked != nil && *asked != wire {
+		limitsAsked = asked
+	}
+	return limits, limitsAsked
 }
 
 func (s *Server) serverRunLimits(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {

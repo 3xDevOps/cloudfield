@@ -97,7 +97,7 @@ func wireWaiting(in *domain.LaunchIntent) *protocol.LaunchWaiting {
 // to start when there is room. The base is captured now, so the wait does
 // not move it. Over the member's cap the refusal stands; a launch that was
 // only sent behind the waiting ones then has none, and comes back untried.
-func (s *Server) waitForRoom(ctx context.Context, member domain.MemberID, key string, p protocol.RunLaunchParams, refusal error) (kept *domain.LaunchIntent, untried string, perr *protocol.Error) {
+func (s *Server) waitForRoom(ctx context.Context, member domain.MemberID, key string, p protocol.RunLaunchParams, granted domain.RunLimits, refusal error) (kept *domain.LaunchIntent, untried string, perr *protocol.Error) {
 	// What is refused here was not kept, so its refusal must not say it
 	// waits. A launch sent behind the waiting ones was never tried: it is
 	// neither kept nor refused, and its caller tries it, with untried as
@@ -125,7 +125,7 @@ func (s *Server) waitForRoom(ctx context.Context, member domain.MemberID, key st
 	in, existing, err := s.cfg.Store.CreateLaunchIntent(ctx, &domain.LaunchIntent{
 		MemberID: member, WorkspaceID: domain.WorkspaceID(p.WorkspaceID), IdempotencyKey: key, Method: protocol.MethodRunLaunch, Params: params,
 		Harness: p.Harness, Task: strings.ToValidUTF8(p.Task[:min(len(p.Task), waitingTaskBytes)], ""),
-		Base: base, Via: domain.ViaFrom(ctx), Connector: id.connector, Device: id.device, Refusal: refusal.Error(),
+		Base: base, Limits: &granted, Via: domain.ViaFrom(ctx), Connector: id.connector, Device: id.device, Refusal: refusal.Error(),
 	}, maxWaitingLaunches, maxDailyWaiting)
 	switch {
 	case errors.Is(err, store.ErrTooManyWaiting):
