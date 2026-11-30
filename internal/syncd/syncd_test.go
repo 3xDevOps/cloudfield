@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -399,11 +400,13 @@ func TestRunExitsWhenExecutableIsReplaced(t *testing.T) {
 	if err := os.WriteFile(next, []byte("v2"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// Move it aside first, as the Windows updater does: Windows refuses to
-	// rename over a file another handle has open, and the watcher opens
-	// path on every poll to compare it.
-	if err := os.Rename(path, path+".old"); err != nil {
-		t.Fatal(err)
+	// Windows refuses to rename over a file another handle has open, and the
+	// watcher opens path on every poll, so its updater moves the old file
+	// aside first.
+	if runtime.GOOS == "windows" {
+		if err := os.Rename(path, path+".old"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.Rename(next, path); err != nil {
 		t.Fatal(err)
