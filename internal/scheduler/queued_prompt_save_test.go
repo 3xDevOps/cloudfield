@@ -397,3 +397,48 @@ func TestARoomMessageQueuedBehindATurnReachesTheAgentOnceAcrossTheMemoryGuardsSa
 	}
 	roomDelivered(t, e, mr.acpRuntime, id, body)
 }
+
+// The prompt the first server process kept for the session dies with it;
+// the next one's room sends the message again once it adopts the session.
+func TestARoomMessageQueuedBehindATurnReachesTheAgentOnceAfterARestartWhileSaved(t *testing.T) {
+	t.Parallel()
+	const body = "room message behind the turn saved across a restart"
+	e, mr := newMemoryEnv(t)
+	cid := e.launchVM(t, mr, acpmock.PromptWait, 3<<30)
+	run := e.waitStoreStatus(t, e.runOf(t, cid), domain.RunRunning)
+	id := startRoom(t, e, e.sched, run.ID)(body)
+	mr.setAvailable(3 << 30)
+	e.guard(t)
+	if !mr.isSaved(cid) {
+		t.Fatal("the guard did not save the working VM")
+	}
+
+	s2 := e.restartACP(t)
+	if m, err := e.db.GetRoomMessage(t.Context(), id); err != nil || m.State != store.RoomMessageSent || m.AgentDelivery != store.AgentQueued {
+		t.Fatalf("after the first server stopped the room message is %+v, %v; want it still queued", m, err)
+	}
+	startRoom(t, e, s2, run.ID)
+	// The wake's reattach to the agent's keeper takes as long as the room's
+	// worker needs to look at the message again, as a slow guest's does.
+	mr.acpRuntime.mu.Lock()
+	mr.acpRuntime.onAttach = func() error {
+		for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if m, err := e.db.GetRoomMessage(t.Context(), id); err != nil || m.State != store.RoomMessageSent {
+				break
+			}
+		}
+		return nil
+	}
+	mr.acpRuntime.mu.Unlock()
+	mr.setAvailable(wakeMemory)
+	if err := s2.WakeRun(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatalf("wake after the restart: %v", err)
+	}
+	if !adopted(mr.acpRuntime) {
+		t.Fatalf("the wake after the restart did not adopt the agent: %d agents", len(mr.all()))
+	}
+	if err := s2.ACPCancel(t.Context(), run.ID); err != nil {
+		t.Fatalf("cancel of the woken turn: %v", err)
+	}
+	roomDelivered(t, e, mr.acpRuntime, id, body)
+}
