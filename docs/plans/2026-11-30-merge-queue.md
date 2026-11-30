@@ -85,6 +85,34 @@ cost. They overlap and do not add.
    established from the data. The queue setting is the owner's too, after
    the limit moves.
 
+## After #1348 and #1349: three more jobs a run
+
+Both merged at 04:13Z and 04:16Z on 2026-11-30: the two integration jobs
+became four and the dashboard end-to-end shards three, so two queue runs
+now want 44 or more jobs against the limit of about 20. The first 11 queue
+runs after them, 04:16Z to 06:01Z (`evidence/after-22-jobs.md`):
+
+| passing runs | run length, median (p90) | longest wait for a runner in a run, median (max) | job-minutes a run |
+| --- | --- | --- | --- |
+| 14 before, after #1339 | 22.8 (32.6) | 4.4 (15.4) | 162 |
+| 7 since | 17.5 (30.0) | 0.1 (5.4) | 181 |
+
+The run is 5 minutes shorter where the VM tests do not run (they ended
+both runs of 28 and 30 minutes), and it costs 19 more job-minutes. The
+limit did not bite: no job waited more than 5.4 minutes. That says little
+about change 3, because these were quiet hours: at most two queue runs at
+a time and few pull request runs. What the extra jobs do when the pool is
+at its ceiling is not established; the same table over a busy day would
+show it.
+
+Of the 11 runs, 2 failed and 2 were cancelled, 1 of those after a job had
+failed. Two of the three failures were in entries that changed only docs,
+so they are intermittent tests on `main`:
+`TestAFullDiskRecoversWithNobodyActing` (run 46353341024, fixed in #1364)
+and `web/src/routes/run/subsessions-notice.test.tsx` (run 46361701475,
+open). The third, `TestIntegrationClaudeQueuedMessage` (run 46360352793),
+was in an entry that changes the scheduler; its class is not established.
+
 ## Left alone, by decision on 2026-11-30
 
 Each was seen once and has no fix short of a retry, a workflow change or a
