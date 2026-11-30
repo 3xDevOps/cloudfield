@@ -162,7 +162,8 @@ pull request so, and start over when a read finds otherwise. The stall
 begins at the first read that finds it so 30 minutes or more after that
 first one, so a pull request queued in the last minutes is not flagged. Whether the
 pull request can merge is GitHub's own answer (`mergeStateStatus: CLEAN`,
-`mergeable: MERGEABLE`), read with the session owner's GitHub login; an
+`mergeable: MERGEABLE`), read with the GitHub login of the member who
+launched the session, which a handoff does not change; an
 answer GitHub has not finished computing, and a read of the merge queue
 that fails, keep what the last read said, unless the pull request's own
 read shows a new head commit, a draft, or a check failing, cancelled or
@@ -200,8 +201,12 @@ item that first went unanswered, for as long as any mail stays overdue.
 `since` is when the server found the rule to hold, which is up to one
 refresh (30 seconds by default) after it began to, and later after a
 restart. Every surface shows
-the age from when the rule began to hold: the dashboard beside the reason,
-`attention.list` and the connector's `aether_needs_attention` as `since`. A
+the age from that time: the dashboard beside the reason,
+`attention.list` and the connector's `aether_needs_attention` as `since`.
+A session has one `attention.list` item: while a teammate's question to its
+owner, or a message waiting for its controller's approval, is open, that is
+the item, without `stalled`, and the stall's item follows once it is
+answered. The session's record carries `stalled` throughout. A
 stalled session's parent agent is told once, a minute later, through the
 notice for a stopped subsession ([teams.md](teams.md#subsessions)), with the
 reason in it. For `ready-not-queued` that notice says to merge or queue the pull
