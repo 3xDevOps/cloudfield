@@ -12,5 +12,12 @@ pre-web-typecheck-3 | 91 | 9
 pre-web-test-1 | 93 | 8
 pre-web-test-2 | 92 | 8
 pre-test-compile-race-2 | 93 | 7
+pre-test-race-p4-1 | 91 | 8
+pre-lint-1 | 86 | 14
+pre-web-build-2 | 90 | 10
+pre-coldbuild-gomaxprocs-1-retake | 91 | 9
+pre-coldbuild-gomaxprocs-8-retake | 93 | 7
+pre-duty-50-3 | 92 | 8
+pre-test-race-2 | 95 | 5
 
-12 spins: busy 82 to 93%, steal 7 to 18%
+19 spins: busy 82 to 95%, steal 5 to 18%

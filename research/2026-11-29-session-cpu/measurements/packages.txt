@@ -135,3 +135,43 @@ workers=2: run phase at least 775 s
 workers=4: run phase at least 388 s
 workers=8: run phase at least 303 s
 
+== test-race-p4-1
+packages with tests: 103, failed: 7 ['github.com/3xDevOps/cloudfield/cmd/aether', 'github.com/3xDevOps/cloudfield/internal/codexapp', 'github.com/3xDevOps/cloudfield/internal/coordcli', 'github.com/3xDevOps/cloudfield/internal/devexec', 'github.com/3xDevOps/cloudfield/internal/push', 'github.com/3xDevOps/cloudfield/internal/children', 'github.com/3xDevOps/cloudfield/internal/runtime/vm']
+sum of package run times: 3987 s
+    655.1 s  16.4%  internal/scheduler
+    571.6 s  14.3%  internal/store
+    427.4 s  10.7%  internal/children
+    360.2 s   9.0%  internal/sshd
+    223.1 s   5.6%  internal/edge/edgetest
+    191.3 s   4.8%  internal/server
+    184.5 s   4.6%  internal/watch
+    105.0 s   2.6%  internal/ptyhost
+     78.0 s   2.0%  cmd/aether-server
+     74.2 s   1.9%  internal/coordtransport
+     73.1 s   1.8%  internal/guest/helper
+     56.5 s   1.4%  internal/coord
+workers=1: run phase at least 3987 s
+workers=2: run phase at least 1993 s
+workers=4: run phase at least 997 s
+workers=8: run phase at least 655 s
+
+== test-race-2
+packages with tests: 103, failed: 6 ['github.com/3xDevOps/cloudfield/cmd/aether', 'github.com/3xDevOps/cloudfield/internal/codexapp', 'github.com/3xDevOps/cloudfield/internal/coordcli', 'github.com/3xDevOps/cloudfield/internal/devexec', 'github.com/3xDevOps/cloudfield/internal/runtime/vm', 'github.com/3xDevOps/cloudfield/internal/scheduler']
+sum of package run times: 1801 s
+    336.9 s  18.7%  internal/scheduler
+    206.0 s  11.4%  internal/store
+    162.6 s   9.0%  internal/children
+    124.7 s   6.9%  internal/sshd
+    110.2 s   6.1%  internal/edge/edgetest
+     74.2 s   4.1%  internal/coordtransport
+     66.1 s   3.7%  internal/server
+     63.9 s   3.5%  internal/watch
+     40.2 s   2.2%  cmd/aether-server
+     34.6 s   1.9%  internal/ptyhost
+     33.1 s   1.8%  internal/guest/helper
+     28.7 s   1.6%  internal/acphost
+workers=1: run phase at least 1801 s
+workers=2: run phase at least 901 s
+workers=4: run phase at least 451 s
+workers=8: run phase at least 337 s
+

@@ -19,5 +19,21 @@ web-test-1 | 22:21:27 | 954 | 5249 | 2539 | 0
 pre-web-test-2 | 22:37:20 | 20 | 7446 | -291 | 0
 web-test-2 | 22:37:40 | 1056 | 5689 | 2142 | 0
 pre-test-compile-race-2 | 22:55:26 | 20 | 7577 | 162 | 0
+test-compile-race-2 | 22:55:46 | 421 | 6609 | 1225 | 0
+pre-test-race-p4-1 | 23:02:47 | 20 | 7484 | 161 | 0
+test-race-p4-1 | 23:03:07 | 1160 | 5065 | 2788 | 0
+pre-lint-1 | 23:22:28 | 20 | 7780 | -1731 | 0
+lint-1 | 23:22:48 | 450 | 6200 | 1580 | 0
+pre-web-build-2 | 23:30:18 | 20 | 7249 | -441 | 0
+web-build-2 | 23:30:38 | 50 | 6244 | 1242 | 0
+pre-coldbuild-gomaxprocs-1-retake | 23:31:28 | 20 | 7517 | -1273 | 0
+coldbuild-gomaxprocs-1-retake | 23:31:48 | 134 | 7082 | 644 | 0
+pre-coldbuild-gomaxprocs-8-retake | 23:34:02 | 20 | 7682 | -142 | 0
+coldbuild-gomaxprocs-8-retake | 23:34:22 | 146 | 6954 | 826 | 0
+pre-duty-50-3 | 23:36:48 | 20 | 7566 | -84 | 0
+duty-50-3 | 23:37:08 | 60 | 7739 | -95 | 0
+pre-test-race-2 | 23:38:12 | 20 | 7768 | 35 | 0
+test-race-2 | 23:38:32 | 1880 | 6212 | 1557 | 0
+agent-only-300 | 00:09:52 | 300 | 7642 | -1402 | 0
 
-outside any measurement: 40 s sampled, busy 37 s (92%), steal 3 s
+outside any measurement: 10 s sampled, busy 1 s (8%), steal 0 s

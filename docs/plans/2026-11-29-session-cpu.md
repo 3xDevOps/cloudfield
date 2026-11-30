@@ -11,7 +11,7 @@ sandbox has one CPU and suggested four ways to give sessions more: "that
 sounds interesting but launch deep research agents to figure out if some of
 your design decisions are actually good before implementation."
 [Decisions for the owner](#decisions-for-the-owner) lists what only he can
-settle. [Review](#review) lists what three reviewers changed.
+settle. [Review](#review) lists what review changed.
 
 Evidence is in
 [`research/2026-11-29-session-cpu/`](../../research/2026-11-29-session-cpu/README.md).
@@ -32,7 +32,7 @@ that measured it. File and line references are to `main` at `f03716870`.
    down to 576 and 668 s. The dashboard's unit tests are the opposite:
    94% busy for 16 to 18 minutes, with two workers queueing for one CPU.
 3. **Measure before raising it.** Nothing in this research ran above one
-   CPU, and the host could not be read. Two reads on the host and one
+   CPU, and the host could not be read. One read of the host and one
    matched run at 1, 2 and 4 CPUs replace every guess below. Then try two
    CPUs on a few sessions beside one-CPU controls, with a stop rule.
 4. **Memory decides, not CPU.** The owner's liaison reports that sessions
@@ -129,7 +129,7 @@ Three things in the current code matter as much as the CPU count:
 Which path gives one CPU on the owner's server is not established:
 `--run-cpus 1`, saved session limits of 1, a launch's own limit, or a
 server process that itself sees one CPU (E7 §4). A limit of 0.5 would
-also show one vCPU; the one-thread spin below got 82 to 93% of a core, so
+also show one vCPU; the one-thread spin below got 82 to 95% of a core, so
 the quota here is not half a core. The sandbox this was written in reports
 one CPU, 8 GiB, and a six-core desktop processor model in `/proc/cpuinfo`.
 
@@ -138,7 +138,7 @@ one CPU, 8 GiB, and a six-core desktop processor model in `/proc/cpuinfo`.
 All numbers are from one session sandbox with one vCPU, on the shared
 server while other sessions worked. One measurement ran at a time. Before
 each, a 20 s one-thread spin recorded how much of the vCPU the host was
-giving: 82 to 93% tonight (`M/summary.md`, labels `pre-…`). The method,
+giving: 82 to 95% tonight (`M/summary.md`, labels `pre-…`). The method,
 every raw sample and what each number cannot show are in `M` and the
 research README. "Busy" is the guest's user, system and interrupt time
 over wall time; "disk wait" is what the guest records as waiting for I/O.
@@ -151,7 +151,7 @@ over wall time; "disk wait" is what the guest records as waiting for I/O.
 | `go test ./...`, one package at a time (the default at one CPU) | 1065 s, 869 s, 1144 s | 18%, 19%, 19% | 40%, 25%, 40% | 3 |
 | `go test -p 4 ./...` | 576 s, 668 s | 29%, 27% | 56%, 56% | 2 |
 | `go test -p 8 ./...` | 433 s | 40% | 39% | 1 |
-| `go test -race ./...`, one package at a time | 2414 s | 45% | 20% | 1 |
+| `go test -race ./...`, one package at a time | 2414 s, 1880 s | 45%, 55% | 20%, 11% | 2 |
 | `go test -race -p 4 ./...` | 1160 s | 92% | 1% | 1 |
 | `go test -race ./internal/scheduler` | 475 s | 36% | 40% | 1 valid of 2 |
 | `tsc --noEmit` in `web/` | 27 s, 27 s | 87%, 88% | 4%, 1% | 2 cold |
@@ -184,7 +184,8 @@ What the numbers show:
   nothing: free memory fell 710 MiB during the run at one package, 738
   and 746 at four, 900 at eight (`M/windows.md`), and the guest's own CPU
   pressure rose from 9% of the run to 20% and 36% (`M/summary.md`). What
-  it costs neighbours on the same disk was not measured.
+  it costs neighbours on the same disk was not measured. Under the race
+  detector the same change saves less and costs more (phase 0.1).
 - **The dashboard's unit tests need a second CPU.** Vitest is capped at
   two workers (`web/vitest.config.ts:15`). On one vCPU something waited
   for the CPU during 95% of the run (`M/summary.md`, `web-test-*`, CPU
@@ -208,7 +209,8 @@ What the numbers show:
   or load, and 15 skipped a check for time: `make lint` "about 40
   minutes", the scheduler package under the race detector 49 minutes,
   the dashboard's unit tests 15 to 18 minutes with 5 s timeouts failing
-  (E9). These are self-reports, not measurements.
+  (E9). These are self-reports, not measurements; lint took 450 s here
+  with a warm Go build cache.
 - **An agent's own sub-agents are CPU work too.** A session that ran ten
   sub-agents on its one vCPU read `/proc/pressure/cpu` at
   `some avg10=99.96`, and a workflow started 2 of 8 agents and held the
@@ -246,7 +248,10 @@ working time is not.
   the build and unit test job in 16, the second end-to-end shard in 7. The 33 pull
   requests that left the queue at least once spent a median 521 minutes
   in it.
-- **Measured, here:** «A»
+- **Measured, here:** with no check running, this session's sandbox (the
+  agent program at work, no sub-agents) was 6% busy over five minutes
+  (`M/summary.md`, `agent-only-300`). An agent waiting on the model
+  uses little CPU; ten sub-agents at once do not (section above).
 - **Reported by others:** studies put model inference at 71 to 98% of an
   agent's run time on benchmarks, and another puts tool execution at 55
   to 60%; one platform reports that a typical sandbox spends more than
@@ -386,7 +391,7 @@ The liaison's four ideas, attacked, and the ones they miss.
 
 | Option | For | Against | Verdict |
 | --- | --- | --- | --- |
-| (a) Two vCPUs for every session | the agent program, its sub-agents and a build stop sharing one core; the dashboard's tests have two workers; tools that size by `nproc` double their parallelism; no build, the setting exists | not measured: nothing here ran at two; doubles what busy sessions ask of a host already giving 82 to 93% of one core; raises peak memory on a machine short of memory; cannot be undone for running sessions | a trial on a few sessions with controls and a stop rule (phase 2), after phases 0 and 1 |
+| (a) Two vCPUs for every session | the agent program, its sub-agents and a build stop sharing one core; the dashboard's tests have two workers; tools that size by `nproc` double their parallelism; no build, the setting exists | not measured: nothing here ran at two; doubles what busy sessions ask of a host already giving 82 to 95% of one core; raises peak memory on a machine short of memory; cannot be undone for running sessions | a trial on a few sessions with controls and a stop rule (phase 2), after phases 0 and 1 |
 | (b) A launch asks for more CPU; a saved default | it exists in the launch dialog | a person, or an agent launching a sub-session, must guess a number; with no ceiling one launch can take every core and any memory; every platform that offers a choice also has an admin ceiling | do not extend it. Clamp it to the server's limits (phase 1) |
 | (c) Burst: more vCPUs than a share, weights when busy | fits bursty, mostly idle load; uses idle CPU; what Modal, Nomad and Kubernetes-without-limits do; the product's own default is already this (8 vCPUs each, equal split) | with no weight per member a lead with eight sub-sessions takes nine shares; more vCPUs than cores under real contention; higher memory peaks | the direction, in steps: two, then four, with fairness between members before four (phase 3) |
 | (d) Keep one vCPU, run heavy checks elsewhere | CI and the merge queue already do | the failure arrives an hour later, in a shared queue where 36% of runs already fail; a build service is a second system to run | keep CI as the final gate; do not build a build service |
@@ -507,10 +512,20 @@ first change a Cloudfield user would notice is phase 1.
 
 ### Phase 0: measure, and take what is free
 
-1. **Run this repository's Go tests four packages at a time.** `make
-   test` runs with the race detector (`Makefile:81`, `228-229`). «R0»
-   Cost: one line in the `Makefile` and a sentence in `docs/testing.md`.
-   It helps Cloudfield's own agents, not Cloudfield's users.
+1. **Offer this repository's Go tests four packages at a time, as an
+   option, not the default.** Without the race detector it is close to
+   free: 869 to 1144 s down to 576 and 668 s, the same failures, 30 MiB
+   more memory. `make test` runs with the race detector
+   (`Makefile:81`, `228-229`), and there the pair taken on one evening
+   says otherwise: 1880 s one package at a time, 1160 s four at a time,
+   but the CPU is then full (92% busy against 55%), free memory fell
+   2.8 GiB against 1.6, and beyond the nine tests that fail in this
+   sandbox anyway each run failed others: one at one package, two
+   different ones at four (`M/failures.md`). On a machine short of
+   memory, 1.2 GiB more per session that runs it is not free. So: a
+   `TEST_P` variable that `make test` passes as `-p`, unset by default,
+   and a sentence in `docs/testing.md` saying when to set it. Cost: one
+   line. It helps Cloudfield's own agents, not Cloudfield's users.
 2. **Read the host.** An admin, on the server, at a busy hour:
    - which path gives one CPU, and why it was set: Settings → Server →
      Session limits; `cloudfield-server config show` for the `run-cpus`
@@ -676,7 +691,9 @@ wanting more at once while the machine has room.
    (phase 0.3)?** No session can read the host. Recommended: you or your
    liaison's admin, before anything is built; it is an evening.
 4. **Run this repository's Go tests four packages at a time (phase
-   0.1)?** Recommended: «R1»
+   0.1)?** Recommended: as an option, not the default. Without the race
+   detector it is free; with it, it saves 12 of 31 minutes and costs
+   1.2 GiB more memory and a full CPU while it runs.
 5. **Build phase 1 before any trial?** Recommended: yes, the "held
    back, frozen, saved" lines first. Without them a trial cannot be
    judged and a slow session still cannot be told from a slow test.
@@ -696,7 +713,7 @@ wanting more at once while the machine has room.
   threads and memory, whether simultaneous multithreading and core
   scheduling are in effect, how many sessions are awake, and its CPU and
   disk pressure.
-- Whether the steal measured (7 to 18% under a one-thread spin, 9 to 21%
+- Whether the steal measured (5 to 18% under a one-thread spin, 9 to 21%
   of wall time at half load) is other sessions, core scheduling, or the
   session's own quota.
 - Whether the "disk wait" of the Go tests is the disk or the
