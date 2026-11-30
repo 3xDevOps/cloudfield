@@ -149,6 +149,8 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 // delivered callback reports it as for Prompt. Should the turn end before
 // the steer arrives, the prompt starts a turn or goes back to the front of
 // the queue. A steer that failed is not queued again: the agent may have it.
+// ErrPromptUnsent says the session is closing: the prompt is settled as
+// queued prompts are then, or as unsent when it was out of the queue.
 func (s *Session) SteerQueued(ctx context.Context, tag string) (Receipt, error) {
 	s.mu.Lock()
 	if s.closingLocked() {
@@ -166,7 +168,13 @@ func (s *Session) SteerQueued(ctx context.Context, tag string) (Receipt, error) 
 	}
 	q := s.queue[i]
 	s.queue = slices.Delete(s.queue, i, i+1)
-	return s.steerLocked(ctx, q.blocks, tag, q.delivered, q.delivered, true)
+	r, err := s.steerLocked(ctx, q.blocks, tag, q.delivered, q.delivered, true)
+	if errors.Is(err, ErrPromptUnsent) && q.delivered != nil {
+		// The agent refused the steer once its turn had ended, and the
+		// session's queue was settled or handed on without this prompt.
+		q.delivered(ErrClosed)
+	}
+	return r, err
 }
 
 // steerLocked sends blocks to the running turn and unlocks s.mu. now reports

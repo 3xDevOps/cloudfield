@@ -30,6 +30,7 @@ func init() {
 				}
 				return d.Runs.Inject(ctx, run, actor, prompt, steer, delivered)
 			},
+			SteerQueued: d.Runs.SteerQueued,
 			Attachments: attachmentValidator,
 			Ready:       d.Runs.RecoveryReady(),
 			Reattached:  d.Runs.Reattached,

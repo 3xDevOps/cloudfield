@@ -107,12 +107,15 @@ func ClassifyReceipt(err error) Receipt {
 // Config wires one room service. Store and Runs are required; the rest are
 // optional only for the corresponding degraded paths.
 type Config struct {
-	Store          store.CollaborationStore
-	Runs           Runs
-	Workspaces     Workspaces
-	Bus            events.Bus
-	Control        *control.Service
-	Inject         Injector
+	Store      store.CollaborationStore
+	Runs       Runs
+	Workspaces Workspaces
+	Bus        events.Bus
+	Control    *control.Service
+	Inject     Injector
+	// SteerQueued sends a steer queued behind its agent's running turn into
+	// that turn, as scheduler.Scheduler.SteerQueued says.
+	SteerQueued    func(ctx context.Context, run domain.RunID, messageID string) (string, error)
 	Attachments    AttachmentValidator
 	Anchor         AnchorValidator
 	Now            func() time.Time
@@ -378,10 +381,15 @@ func (s *Service) Post(ctx context.Context, in MessageInput) (Result, error) {
 	}
 	// Idempotency is an observation path: a retry must still return its
 	// durable result after the author's mutable permission has been revoked.
+	// A retry with steer of a message queued behind the agent's turn is the
+	// exception: it delivers the message now, which a steer's checks gate.
 	if lookup, ok := s.cfg.Store.(interface {
 		GetRoomMessageByIdempotency(context.Context, domain.MemberID, domain.RunID, string) (*store.RoomMessage, error)
 	}); ok {
 		if prior, lookupErr := lookup.GetRoomMessageByIdempotency(ctx, actor.ID, run.ID, in.IdempotencyKey); lookupErr == nil {
+			if in.Steer && prior.Kind == store.RoomMessageSteerRequest && prior.State == store.RoomMessageSent && prior.AgentDelivery == store.AgentQueued {
+				return s.deliverNow(ctx, in, prior)
+			}
 			return s.observeExisting(ctx, prior)
 		}
 	}
@@ -414,12 +422,7 @@ func (s *Service) Post(ctx context.Context, in MessageInput) (Result, error) {
 		if err != nil {
 			return err
 		}
-		if freshRun.Protected {
-			return fmt.Errorf("%w: protected sessions do not accept steering requests", permissions.ErrDenied)
-		}
-		if err := permissions.Check(permissions.Steer,
-			permissions.ActorOf(freshActor),
-			permissions.Target{Workspace: freshWS.ID, Extra: freshRun.ExtraWorkspaces(), Owner: freshRun.MemberID, Protected: freshRun.Protected, SteerOthers: freshWS.SteerOthers}); err != nil {
+		if err := mayPostSteer(freshRun, freshActor, freshWS); err != nil {
 			return err
 		}
 		run, actor, ws = freshRun, freshActor, freshWS
@@ -429,18 +432,9 @@ func (s *Service) Post(ctx context.Context, in MessageInput) (Result, error) {
 			Anchor: cloneAnchor(in.Anchor), CorrelationID: in.CorrelationID,
 			IdempotencyKey: in.IdempotencyKey, Via: domain.ViaFrom(ctx),
 		}
-		session := in.ControllerSessionID
-		generation := in.ControllerGeneration
-		switch {
-		case hasController && current.MemberID == actor.ID &&
-			(session == "" || current.SessionID == session && current.Generation == generation),
-			!hasController && actor.ID == run.MemberID:
-			// The member in control sends at once, also while its lease waits
-			// to reconnect, as after a wake ends its stream; a stale session
-			// waits. A client that holds no lease (the assistant, aether
-			// message, connectors) speaks for that member, or for the owner
-			// of a run nobody controls. Delivery stays inside this admission
-			// so the lease cannot change first.
+		if inControl(in, current, hasController, actor, run) {
+			// Delivery stays inside this admission so the lease cannot
+			// change first.
 			if err := s.cfg.Store.CreateRoomMessage(ctx, msg); err != nil {
 				return err
 			}
@@ -451,10 +445,9 @@ func (s *Service) Post(ctx context.Context, in MessageInput) (Result, error) {
 			receipt, outcome, failure := s.deliver(ctx, msg, actor, run, func(fn func() error) error { return fn() }, in.Steer)
 			immediate, immediateFailure = &Result{Receipt: receipt, Outcome: outcome}, failure
 			return nil
-		default:
-			due := s.now().Add(SteeringDelay)
-			msg.DeliverAfter = &due
 		}
+		due := s.now().Add(SteeringDelay)
+		msg.DeliverAfter = &due
 		return s.cfg.Store.CreateRoomMessage(ctx, msg)
 	}
 	if s.cfg.Control != nil {

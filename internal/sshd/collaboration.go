@@ -522,6 +522,8 @@ func collaborationRPCError(err error) *protocol.Error {
 		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: "invalid collaboration request"}
 	case errors.Is(err, collab.ErrWakeNotTyped):
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: err.Error()}
+	case errors.Is(err, collab.ErrNotDelivered):
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}
 	case errors.Is(err, store.ErrRoomMessageResolveConflict):
 		return &protocol.Error{Code: protocol.CodeConflict, Message: "room message already resolved with a different outcome"}
 	case errors.Is(err, evidence.ErrExpired):

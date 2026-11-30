@@ -225,3 +225,34 @@ func TestSteerQueuedDoesNotQueueAgainAfterAFailedSteer(t *testing.T) {
 	a.await(t, "prompt first", "steer a", "prompt b")
 	reports["a"].none(t)
 }
+
+// A detach while the steer is out hands on the queue without the prompt;
+// the agent then refuses the steer, so the prompt is reported unsent rather
+// than left with nobody to send or settle it.
+func TestSteerQueuedReportsThePromptUnsentWhenTheSessionDetachedMeanwhile(t *testing.T) {
+	t.Parallel()
+	answer := make(chan struct{})
+	a := newSteerQueuedAgent(t, loadFixture(t, "claude"), func(*mockAgent, json.RawMessage) (any, *acp.RequestError) {
+		<-answer
+		return map[string]any{"outcome": "promptRequired"}, nil
+	})
+	s, _ := startMock(t, a.mockAgent, Config{})
+	defer close(a.release)
+	reports := queueBehindFirst(t, s, a, "a")
+	steered := make(chan error, 1)
+	go func() {
+		_, err := s.SteerQueued(context.Background(), "a")
+		steered <- err
+	}()
+	a.await(t, "prompt first", "steer a")
+	if handed := s.Detach(); len(handed) != 0 {
+		t.Fatalf("Detach handed on %d prompts, want none", len(handed))
+	}
+	close(answer)
+	if err := <-steered; !errors.Is(err, ErrPromptUnsent) {
+		t.Fatalf("SteerQueued = %v, want ErrPromptUnsent", err)
+	}
+	if err := reports["a"].next(t); !errors.Is(err, ErrClosed) {
+		t.Fatalf("a reported %v, want ErrClosed", err)
+	}
+}
