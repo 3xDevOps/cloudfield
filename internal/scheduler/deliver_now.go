@@ -29,6 +29,11 @@ func (s *Scheduler) SteerQueued(ctx context.Context, run domain.RunID, messageID
 	case entry.moving:
 		s.mu.Unlock()
 		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, s.movingError(ctx, run))
+	case entry.paused && entry.asleepSince.IsZero():
+		// A frozen agent cannot answer the steer; the message keeps its
+		// place in the queue.
+		s.mu.Unlock()
+		return "", fmt.Errorf("%w: the session is paused; the message is delivered after it resumes and the turn ends", domain.ErrPromptNotSent)
 	}
 	s.mu.Unlock()
 	awake, err := s.holdAwakeNow(run)
@@ -39,21 +44,20 @@ func (s *Scheduler) SteerQueued(ctx context.Context, run domain.RunID, messageID
 	return s.acp.steerQueued(ctx, run, messageID)
 }
 
-// QueuedBehindTurn reports the room message messageID queued behind the
-// running turn of run's Enhanced session.
-func (s *Scheduler) QueuedBehindTurn(run domain.RunID, messageID string) (acphost.Behind, bool) {
-	if sess := s.acp.session(run); sess != nil && messageID != "" {
-		for _, b := range sess.QueuedBehind() {
-			if b.Tag == messageID {
-				return b, true
-			}
-		}
+// QueuedBehindTurn lists the room messages queued behind the running turn of
+// run's Enhanced session, in queue order. None is steerable while the run is
+// paused: its frozen agent cannot answer a steer.
+func (s *Scheduler) QueuedBehindTurn(run domain.RunID) []acphost.Behind {
+	sess := s.acp.session(run)
+	if sess == nil {
+		return nil
 	}
-	return acphost.Behind{}, false
+	return s.steerableUnlessPaused(run, sess.QueuedBehind())
 }
 
 // QueuedBehindTurns lists, by run, the room messages queued behind the
-// running turns of live Enhanced sessions since before.
+// running turns of live Enhanced sessions since before whose notice is not
+// recorded yet.
 func (s *Scheduler) QueuedBehindTurns(before time.Time) map[domain.RunID][]acphost.Behind {
 	s.acp.mu.Lock()
 	live := make(map[domain.RunID]*acphost.Session, len(s.acp.runs))
@@ -65,8 +69,8 @@ func (s *Scheduler) QueuedBehindTurns(before time.Time) map[domain.RunID][]acpho
 	s.acp.mu.Unlock()
 	out := map[domain.RunID][]acphost.Behind{}
 	for id, sess := range live {
-		for _, b := range sess.QueuedBehind() {
-			if b.QueuedAt.Before(before) {
+		for _, b := range s.steerableUnlessPaused(id, sess.QueuedBehind()) {
+			if !b.Noticed && b.QueuedAt.Before(before) {
 				out[id] = append(out[id], b)
 			}
 		}
@@ -74,13 +78,24 @@ func (s *Scheduler) QueuedBehindTurns(before time.Time) map[domain.RunID][]acpho
 	return out
 }
 
-// RoomNotice records a notice in the history of run's live Enhanced session.
-func (s *Scheduler) RoomNotice(run domain.RunID, severity, title, description string) error {
+func (s *Scheduler) steerableUnlessPaused(run domain.RunID, behind []acphost.Behind) []acphost.Behind {
+	if len(behind) > 0 && s.Paused(run) {
+		for i := range behind {
+			behind[i].Steerable = false
+		}
+	}
+	return behind
+}
+
+// NoticeQueued records n once in the history of run's live Enhanced session
+// for the room message messageID while it is queued behind the running turn,
+// as acphost.Session.NoticeQueued says.
+func (s *Scheduler) NoticeQueued(run domain.RunID, messageID string, n acphost.Notice) (bool, error) {
 	sess := s.acp.session(run)
 	if sess == nil {
-		return fmt.Errorf("scheduler: record a notice: %w", ErrACPNotRunning)
+		return false, nil
 	}
-	return sess.Notice(severity, title, description)
+	return sess.NoticeQueued(messageID, n)
 }
 
 func (d *acpDriver) steerQueued(ctx context.Context, run domain.RunID, tag string) (string, error) {

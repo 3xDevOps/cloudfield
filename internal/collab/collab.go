@@ -122,11 +122,11 @@ type Config struct {
 	// that turn, as scheduler.Scheduler.SteerQueued says.
 	SteerQueued func(ctx context.Context, run domain.RunID, messageID string) (string, error)
 	// BehindTurns lists, by run, the steers queued behind running turns
-	// since a time, and Notice records a notice in a session's history.
-	// With both, a steer queued behind a turn for QueuedBehindTurnAfter is
-	// told there.
+	// since a time and not told yet, and NoticeQueued records a steer's
+	// notice once while it is still queued. With both, a steer queued behind
+	// a turn for QueuedBehindTurnAfter is told in the session's history.
 	BehindTurns    func(before time.Time) map[domain.RunID][]acphost.Behind
-	Notice         func(run domain.RunID, severity, title, description string) error
+	NoticeQueued   func(run domain.RunID, messageID string, n acphost.Notice) (bool, error)
 	Attachments    AttachmentValidator
 	Anchor         AnchorValidator
 	Now            func() time.Time
@@ -316,7 +316,7 @@ func (s *Service) Start(ctx context.Context) error {
 				return
 			}
 		}
-		undecided, settled, unsaved, told := false, map[string]bool{}, map[string]error{}, map[string]bool{}
+		undecided, settled, unsaved := false, map[string]bool{}, map[string]error{}
 		if s.cfg.Reattached != nil {
 			var err error
 			if undecided, err = s.settleAgentQueued(workerCtx, settled, unsaved); err != nil {
@@ -346,8 +346,7 @@ func (s *Service) Start(ctx context.Context) error {
 				if _, err := s.DeliverDue(workerCtx, store.MaxCollaborationPageSize); err != nil {
 					s.recordOverdueError(fmt.Errorf("periodic overdue delivery: %w", err))
 				}
-				var err error
-				if told, err = s.noticeBehindTurn(workerCtx, told); err != nil {
+				if err := s.noticeBehindTurn(workerCtx); err != nil {
 					s.recordOverdueError(err)
 				}
 			}

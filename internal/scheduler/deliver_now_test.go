@@ -208,3 +208,33 @@ func TestDeliverNowRacingTheTurnsEndDeliversOnce(t *testing.T) {
 		t.Fatalf("the agent got message %s %d times, want once", id, n)
 	}
 }
+
+// A paused run's frozen agent cannot answer a steer: deliver now sends
+// nothing and leaves the message queued, and after the resume the turn's
+// end delivers it once.
+func TestDeliverNowLeavesAPausedRunsMessageQueued(t *testing.T) {
+	t.Parallel()
+	const body = "wait out the pause"
+	e, run, send := queuedRoomMessage(t, body, nil)
+	if err := e.sched.Pause(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if b := e.sched.QueuedBehindTurn(run.ID); len(b) != 1 || b[0].Steerable {
+		t.Fatalf("queue of the paused run = %+v, want the message, not steerable", b)
+	}
+	r, err := send(body, true)
+	if err != nil || r.Message.AgentDelivery != store.AgentQueued || r.Outcome != "" || !strings.Contains(r.NotDelivered, "the session is paused") {
+		t.Fatalf("deliver now = %+v, %v; want the queued row, not delivered because the session is paused", r, err)
+	}
+	if n := sentTimes(t, e, run.ID, body); n != 0 {
+		t.Fatalf("the agent got the message %d times while paused", n)
+	}
+	if err := e.sched.Resume(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	endTurnSendsNothing(t, e, run.ID, body)
+	waitFor(t, "the message delivered", func() bool {
+		r, err := send(body, false)
+		return err == nil && r.Message.AgentDelivery == store.AgentDelivered
+	})
+}

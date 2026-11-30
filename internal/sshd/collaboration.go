@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/evidence"
@@ -219,21 +220,29 @@ func (s *Server) runRoomList(ctx context.Context, member domain.MemberID, raw js
 // markBehindTurn marks each steer its agent's session holds queued behind a
 // running turn: behind_turn_steerable when the agent can take it into that
 // turn now, and behind_turn_since once it has waited there for
-// collab.QueuedBehindTurnAfter at now.
+// collab.QueuedBehindTurnAfter at now, by the session's clock as the notice
+// goes. It reads each run's queue once.
 func (s *Server) markBehindTurn(messages []protocol.RoomMessage, now time.Time) {
+	queues := map[string]map[string]acphost.Behind{}
 	for i := range messages {
 		m := &messages[i]
 		if m.State != protocol.RoomMessageSent || m.AgentDelivery != string(store.AgentQueued) {
 			continue
 		}
-		behind, ok := s.cfg.Runs.QueuedBehindTurn(domain.RunID(m.RunID), m.ID)
+		queue, read := queues[m.RunID]
+		if !read {
+			queue = map[string]acphost.Behind{}
+			for _, b := range s.cfg.Runs.QueuedBehindTurn(domain.RunID(m.RunID)) {
+				queue[b.Tag] = b
+			}
+			queues[m.RunID] = queue
+		}
+		behind, ok := queue[m.ID]
 		if !ok {
 			continue
 		}
 		m.BehindTurnSteerable = behind.Steerable
-		// A steer's updated_at is when it was queued: the row changes again
-		// only once the agent takes it or it fails.
-		if queued, err := time.Parse(time.RFC3339, m.UpdatedAt); err == nil && now.Sub(queued) >= collab.QueuedBehindTurnAfter {
+		if now.Sub(behind.QueuedAt) >= collab.QueuedBehindTurnAfter {
 			m.BehindTurnSince = collaborationTime(behind.TurnStartedAt)
 		}
 	}

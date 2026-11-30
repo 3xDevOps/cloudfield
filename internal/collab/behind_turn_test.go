@@ -3,60 +3,58 @@ package collab
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// A notice that failed to record is tried again; one recorded is not, even
-// when publishing the message after it failed.
-func TestBehindTurnNoticeIsRecordedOnce(t *testing.T) {
+// One worker tick records at most noticesPerPass notices; the rest follow
+// on later ticks, and a notice that failed to record is tried again.
+func TestBehindTurnNoticesAreBoundedPerTick(t *testing.T) {
 	st, clock, ws, owner, _, run := setupCollab(t)
-	st.messages["m"] = &store.RoomMessage{
-		ID: "m", WorkspaceID: ws.ID, RunID: run.ID, ActorID: owner.ID, ActorDisplayName: "Owner",
-		Kind: store.RoomMessageSteerRequest, Body: "m", State: store.RoomMessageSent, AgentDelivery: store.AgentQueued,
-	}
-	bus, err := events.NewInProc(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = bus.Close() })
-	flakyBus := &failingCollabBus{Bus: bus, err: errors.New("bus down")}
+	var queue []acphost.Behind
 	turn := clock.Now().Add(-time.Hour)
-	var notices []string
-	noticeErr := errors.New("log closed")
+	for i := range noticesPerPass + 2 {
+		id := fmt.Sprintf("m%d", i)
+		st.messages[id] = &store.RoomMessage{
+			ID: id, WorkspaceID: ws.ID, RunID: run.ID, ActorID: owner.ID, ActorDisplayName: "Owner",
+			Kind: store.RoomMessageSteerRequest, Body: id, State: store.RoomMessageSent, AgentDelivery: store.AgentQueued,
+		}
+		queue = append(queue, acphost.Behind{Tag: id, TurnStartedAt: turn})
+	}
+	noticed := map[string]bool{}
+	failing := "m0"
 	service, err := New(Config{
-		Store: st, Runs: st, Workspaces: st, Bus: flakyBus, Now: clock.Now,
-		BehindTurns: func(before time.Time) map[domain.RunID][]acphost.Behind {
-			return map[domain.RunID][]acphost.Behind{run.ID: {{Tag: "m", QueuedAt: before.Add(-time.Second), TurnStartedAt: turn}}}
-		},
-		Notice: func(_ domain.RunID, _, _, description string) error {
-			if noticeErr != nil {
-				return noticeErr
+		Store: st, Runs: st, Workspaces: st, Now: clock.Now,
+		BehindTurns: func(time.Time) map[domain.RunID][]acphost.Behind {
+			var left []acphost.Behind
+			for _, b := range queue {
+				if !noticed[b.Tag] {
+					left = append(left, b)
+				}
 			}
-			notices = append(notices, description)
-			return nil
+			return map[domain.RunID][]acphost.Behind{run.ID: left}
+		},
+		NoticeQueued: func(_ domain.RunID, id string, _ acphost.Notice) (bool, error) {
+			if id == failing {
+				return false, errors.New("log closed")
+			}
+			noticed[id] = true
+			return true, nil
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	told, err := service.noticeBehindTurn(context.Background(), map[string]bool{})
-	if !errors.Is(err, noticeErr) || len(told) != 0 {
-		t.Fatalf("a failed notice = %v, told %v; want the error and nothing told", err, told)
+	if err := service.noticeBehindTurn(context.Background()); err == nil || len(noticed) != noticesPerPass-1 {
+		t.Fatalf("first tick = %v, %d noticed; want the failure and %d noticed", err, len(noticed), noticesPerPass-1)
 	}
-	noticeErr = nil
-	for range 2 {
-		if told, err = service.noticeBehindTurn(context.Background(), told); !told["m"] || !errors.Is(err, flakyBus.err) && err != nil {
-			t.Fatalf("told = %v, %v after the notice was recorded", told, err)
-		}
-	}
-	want := "A message from Owner has been queued behind a turn running since " + turn.UTC().Format("2006-01-02 15:04 UTC") + ". It is delivered when the turn ends."
-	if len(notices) != 1 || notices[0] != want {
-		t.Fatalf("notices = %q, want once %q", notices, want)
+	failing = ""
+	if err := service.noticeBehindTurn(context.Background()); err != nil || len(noticed) != noticesPerPass+2 {
+		t.Fatalf("second tick = %v, %d noticed; want all %d", err, len(noticed), noticesPerPass+2)
 	}
 }

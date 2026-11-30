@@ -256,7 +256,7 @@ type RunController interface {
 	// HoldShell counts one live interactive terminal attach for the
 	// self-update idle check; the returned func releases it.
 	HoldShell() func()
-	// QueuedBehindTurn reports the room message messageID queued behind the
-	// running turn of run's Enhanced session.
-	QueuedBehindTurn(run domain.RunID, messageID string) (acphost.Behind, bool)
+	// QueuedBehindTurn lists the room messages queued behind the running
+	// turn of run's Enhanced session.
+	QueuedBehindTurn(run domain.RunID) []acphost.Behind
 }

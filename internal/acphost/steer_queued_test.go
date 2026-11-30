@@ -256,3 +256,43 @@ func TestSteerQueuedReportsThePromptUnsentWhenTheSessionDetachedMeanwhile(t *tes
 		t.Fatalf("a reported %v, want ErrClosed", err)
 	}
 }
+
+// A queued prompt's notice is recorded once: its mark travels with it to
+// the session that adopts it, and a prompt no longer queued gets none.
+func TestNoticeQueuedRecordsOncePerPrompt(t *testing.T) {
+	t.Parallel()
+	detachedAgent := newSteerQueuedAgent(t, loadFixture(t, "claude"), injected)
+	adoptingAgent := newSteerQueuedAgent(t, loadFixture(t, "claude"), injected)
+	detached, _ := startMock(t, detachedAgent.mockAgent, Config{})
+	adopting, _ := startMock(t, adoptingAgent.mockAgent, Config{})
+	defer close(detachedAgent.release)
+	defer close(adoptingAgent.release)
+	queueBehindFirst(t, detached, detachedAgent, "a")
+	n := Notice{Severity: "info", Title: "Message queued behind the turn", Description: "a"}
+	if ok, err := detached.NoticeQueued("a", n); !ok || err != nil {
+		t.Fatalf("first notice = %v, %v; want recorded", ok, err)
+	}
+	if ok, err := detached.NoticeQueued("a", n); ok || err != nil {
+		t.Fatalf("second notice = %v, %v; want none", ok, err)
+	}
+	if ok, err := detached.NoticeQueued("gone", n); ok || err != nil {
+		t.Fatalf("notice of a prompt not queued = %v, %v; want none", ok, err)
+	}
+	queued := detached.Detach()
+	if _, err := adopting.Prompt(context.Background(), textPrompt("first"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	adoptingAgent.await(t, "prompt first")
+	if !adopting.Requeue(queued) {
+		t.Fatal("the adopting session refused the prompts")
+	}
+	if b := adopting.QueuedBehind(); len(b) != 1 || !b[0].Noticed {
+		t.Fatalf("adopted queue = %+v, want a noticed", b)
+	}
+	if ok, err := adopting.NoticeQueued("a", n); ok || err != nil {
+		t.Fatalf("notice after adoption = %v, %v; want none", ok, err)
+	}
+	if got := ofKind(items(t, adopting), KindNotice); len(got) != 0 {
+		t.Fatalf("the adopting session recorded %d notices", len(got))
+	}
+}

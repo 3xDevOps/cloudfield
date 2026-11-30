@@ -49,6 +49,9 @@ type queuedPrompt struct {
 	// at is when the prompt was first queued, kept when it is handed on or
 	// put back.
 	at time.Time
+	// noticed says NoticeQueued recorded the notice that the prompt waits
+	// behind a turn; it travels with the prompt as at does.
+	noticed bool
 }
 
 // Queued is a prompt that waited for a turn to end when its session was
@@ -139,11 +142,11 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 		return awaitAccept(ctx, ack)
 	}
 	if !steer || !s.conn.Info().Steering {
-		s.queue = append(s.queue, queuedPrompt{blocks, report(delivered, true), tag, time.Now()})
+		s.queue = append(s.queue, queuedPrompt{blocks: blocks, delivered: report(delivered, true), tag: tag, at: time.Now()})
 		s.mu.Unlock()
 		return Receipt{Outcome: OutcomeQueued}, nil
 	}
-	return s.steerLocked(ctx, queuedPrompt{blocks, report(delivered, true), tag, time.Now()}, report(delivered, false), false)
+	return s.steerLocked(ctx, queuedPrompt{blocks: blocks, delivered: report(delivered, true), tag: tag, at: time.Now()}, report(delivered, false), false)
 }
 
 // SteerQueued asks the agent to add the prompt queued under tag to the
@@ -188,6 +191,8 @@ type Behind struct {
 	QueuedAt, TurnStartedAt time.Time
 	// Steerable says SteerQueued can send it into that turn.
 	Steerable bool
+	// Noticed says NoticeQueued recorded its notice.
+	Noticed bool
 }
 
 // QueuedBehind lists the tagged prompts queued behind the running turn, in
@@ -201,7 +206,7 @@ func (s *Session) QueuedBehind() []Behind {
 	var behind []Behind
 	for _, q := range s.queue {
 		if q.tag != "" {
-			behind = append(behind, Behind{Tag: q.tag, QueuedAt: q.at, TurnStartedAt: s.turnAt.UTC(), Steerable: s.conn.Info().Steering})
+			behind = append(behind, Behind{Tag: q.tag, QueuedAt: q.at, TurnStartedAt: s.turnAt.UTC(), Steerable: s.conn.Info().Steering, Noticed: q.noticed})
 		}
 	}
 	return behind

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -543,6 +544,26 @@ func (s *Session) Notice(severity, title, description string) error {
 func (s *Session) Record(n Notice) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.recordLocked(n)
+}
+
+// NoticeQueued records n, once, for the prompt queued under tag, and reports
+// whether it did: not for a prompt no longer queued or already noticed.
+func (s *Session) NoticeQueued(tag string, n Notice) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := slices.IndexFunc(s.queue, func(q queuedPrompt) bool { return q.tag == tag })
+	if tag == "" || i < 0 || s.queue[i].noticed || s.closingLocked() {
+		return false, nil
+	}
+	if err := s.recordLocked(n); err != nil {
+		return false, err
+	}
+	s.queue[i].noticed = true
+	return true, nil
+}
+
+func (s *Session) recordLocked(n Notice) error {
 	if s.closed || s.silent {
 		return ErrClosed
 	}
