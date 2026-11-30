@@ -2351,7 +2351,7 @@ export interface ServerCapacityDisk {
   reserve_bytes: number
   /** Absent from a server older than the save band. */
   save_band_bytes?: number
-  /** What the server's writes under way, such as a save of VM memory, have yet to take of `free_bytes`. Absent from a server older than the ledger. */
+  /** What is booked by the server's writes under way, such as a save of VM memory: each at its full size until it ends. Absent from a server older than the ledger. */
   booked_bytes?: number
 }
 

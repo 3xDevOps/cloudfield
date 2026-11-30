@@ -172,7 +172,7 @@ function joinWords(words: string[]): string {
   return words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`
 }
 
-/** Free space on a track of the total, marked at the launch line: what the server keeps free, what its writes under way have yet to take, and what a launch needs. */
+/** Free space on a track of the total, marked at the launch line: what the server keeps free, what is booked by its writes under way, and what a launch needs. */
 function Room({ label, free, total, keep, booked = 0, need }: { label: string; free: number; total: number; keep: number; booked?: number; need: number }) {
   const line = keep + booked + need
   return (
@@ -191,7 +191,7 @@ function Room({ label, free, total, keep, booked = 0, need }: { label: string; f
       </div>
       <p className="flex items-center gap-1 text-ui-xs text-muted tabular-nums">
         <span aria-hidden className="h-3 w-0.5 shrink-0 rounded-full bg-text" />
-        Launch line {gib(line)}: {gib(keep)} kept free{booked > 0 && `, ${gib(booked)} that writes under way have yet to take,`} plus at least {gib(need)} for the launch
+        Launch line {gib(line)}: {gib(keep)} kept free{booked > 0 && `, ${gib(booked)} booked by writes under way,`} plus at least {gib(need)} for the launch
       </p>
     </div>
   )
@@ -257,7 +257,7 @@ function DiskRow({ disk: d, need }: { disk: ServerCapacityDisk; need: number }) 
   return (
     <SettingRow
       label={`Disk: ${d.name}`}
-      help={`${gib(d.free_bytes)} free of ${gib(d.total_bytes)}.${band > 0 ? ` ${gib(band)} of what is kept free is for saving session VM memory to disk.` : ''}${booked > 0 ? ` Writes under way have yet to take ${gib(booked)}, which raises the line until they end.` : ''}`}
+      help={`${gib(d.free_bytes)} free of ${gib(d.total_bytes)}.${band > 0 ? ` ${gib(band)} of what is kept free is for saving session VM memory to disk.` : ''}${booked > 0 ? ` ${gib(booked)} is booked by writes under way, which raises the line until they end.` : ''}`}
       control={<Badge tone={fits ? 'done' : 'failed'}>{fits ? 'Launch fits' : 'Launch refused'}</Badge>}
     >
       <Room label={`${d.name} free`} free={d.free_bytes} total={d.total_bytes} keep={d.reserve_bytes} booked={booked} need={need} />

@@ -96,7 +96,7 @@ func printStatus(w io.Writer, r protocol.ServerCapacityResult, counted, now time
 		p("disk     %s: %s free of %s; the server keeps %s, and a launch needs at least %s above that", d.Name, gib(d.FreeBytes), gib(d.TotalBytes), kept, gib(r.StartDiskBytes))
 	}
 	if !r.DiskUnchecked {
-		p("         (more while the running server's writes, such as a save of VM memory, have yet to take theirs; this command sees neither them nor the filesystems of the server's container or VM runtime, which the server also checks)")
+		p("         (more by what the running server's writes under way, such as a save of VM memory, have booked; this command sees neither that nor the filesystems of the server's container or VM runtime, which the server also checks)")
 	}
 	switch {
 	case vmsErr != nil:
