@@ -1049,6 +1049,100 @@ A new onboarding wizard step is one class in `web/e2e/pages/wizard.ts`: give
 it the `aria-label` of the step's `<section>`, add its label to `stepNames`
 in header order, and hang it off `OnboardingWizard`.
 
+## Pictures for a pull request
+
+A pull request that changes what a person sees opens with
+`## What it looks like`
+([AGENTS.md](../AGENTS.md#pull-request-descriptions)). The end-to-end spec
+that covers the change makes its pictures, so they show test data only.
+Build first (`make build`) and install Chromium as
+[above](#the-dashboard-end-to-end-suite). In a session container Chromium
+also needs its system libraries:
+`sudo env "PATH=$PATH" "HOME=$HOME" bunx playwright install-deps chromium`
+from `web/`.
+
+Playwright has no flag for video, so save this as
+`web/pictures.config.ts`. Do not commit it:
+
+```ts
+import { devices } from '@playwright/test'
+import base from './playwright.config'
+
+const use = { colorScheme: 'dark' as const, video: 'on' as const, screenshot: 'on' as const }
+
+export default {
+  ...base,
+  outputDir: '/tmp/pictures',
+  projects: [
+    { name: 'desktop', use: { ...devices['Desktop Chrome'], ...use } },
+    { name: 'phone', use: { ...devices['Pixel 7'], ...use } },
+  ],
+}
+```
+
+Run one test of one spec with it, named by `-g` and a part of its title:
+
+```sh
+cd web
+bunx playwright test -c pictures.config.ts release-channel.spec.ts -g 'a super admin confirms nightly'
+```
+
+Each project runs the test in dark mode, at 1280x720 and as a Pixel 7
+(412x839), and leaves `/tmp/pictures/<test>-desktop/` and
+`/tmp/pictures/<test>-phone/`. Each holds `video.webm` and
+`test-finished-1.png`, the page as the test ended. A desktop spec that
+cannot pass with touch gets its phone picture from its `*.mobile.spec.ts`.
+For a before picture, run a test that passes on a build of `main` and ends
+on the same page; a test that fails there ends on a half-loaded page.
+
+Turn one video into a GIF with the `ffmpeg` Playwright installed and the
+`sharp` in `web/node_modules`: five frames a second, each shown for 200 ms.
+
+```sh
+mkdir /tmp/frames
+~/.cache/ms-playwright/ffmpeg-*/ffmpeg-linux -loglevel error -i /tmp/pictures/*desktop/video.webm -r 5 /tmp/frames/%04d.png
+node -e 'const fs=require("fs"),d="/tmp/frames";require("sharp")(fs.readdirSync(d).sort().map(f=>d+"/"+f),{join:{animated:true}}).gif({delay:200}).toFile("/tmp/pictures/flow.gif")'
+ls /tmp/frames | wc -l
+```
+
+The last command counts the frames; more than 100 is over 20 seconds, so
+record a shorter test. The desktop video is 800x450.
+
+Put the files on a branch that holds nothing else, from a second worktree
+so your checkout stays as it is:
+
+```sh
+git worktree add --detach /tmp/assets
+cd /tmp/assets
+git checkout --orphan assets/<topic>
+git rm -rfq .
+cp /tmp/pictures/flow.gif flow.gif
+cp /tmp/pictures/*desktop/test-finished-1.png desktop.png
+cp /tmp/pictures/*phone/test-finished-1.png phone.png
+git add .
+git commit -qm "chore: pictures for <topic>"
+git push origin assets/<topic>
+git rev-parse HEAD
+cd - && git worktree remove --force /tmp/assets
+```
+
+Link each file by that commit, never by branch name, so the picture stays
+the one you looked at. This form shows inline in a description:
+
+```markdown
+![](https://raw.githubusercontent.com/3xDevOps/cloudfield/<commit>/flow.gif)
+```
+
+A CLI change gets a terminal transcript instead: the command and its real
+output from the built `dist/aether`, in a `console` block.
+
+````markdown
+```console
+$ dist/aether version
+aether 634dc0838 (634dc0838)
+```
+````
+
 ## The browser companion
 
 A session's Browser tab is a Chromium in its own container, the companion,
