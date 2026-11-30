@@ -700,10 +700,15 @@ func (h *fullDiskHost) sleepsSettled(since time.Time) bool {
 		if e == nil {
 			continue
 		}
+		// A sleep of a busy session ends at the CPU probe, before it is marked
+		// asleep, so one still running holds no check up.
+		if h.busy[sess.cid] {
+			continue
+		}
 		if e.sleeping {
 			return false
 		}
-		if e.status.Terminal() || e.paused || h.busy[sess.cid] {
+		if e.status.Terminal() || e.paused {
 			continue
 		}
 		if e.asleepSince.IsZero() && e.saveFailedAt.Before(since) {
