@@ -87,6 +87,60 @@ When you write a test:
 - Start a bug fix with a test that reproduces it, on the real user path when
   you can. Do not prove the same behavior again at another layer.
 
+### The full-disk test
+
+`TestAFullDiskRecoversWithNobodyActing` in
+`internal/scheduler/full_disk_test.go` runs with `make test`. It guarantees
+that the server keeps its data filesystem from filling, and frees space again
+once the load stops, with nobody closing, deleting or resuming anything.
+
+It drives the real scheduler (launch admission, the reclaim ladder, the disk
+guard, the sleep sweep, the idle close and evidence capture) on the fake VM
+runtime and a simulated 586 GiB filesystem whose free space is its size less
+the fixture files under it. For three simulated days it launches 75 sessions a
+day: subsessions that report success and stay open, sessions their owner
+closes, sessions that sleep with saved memory, sessions with large cache and
+scratch disks, one closed session whose evidence capture always fails, and one
+agent that writes scratch until it is refused. Then three days pass in which
+only the clock moves. Last, what no session owns grows until the filesystem
+is at its floor with nothing left to free, and the supervisor loop turns
+twice more.
+
+Each subtest is one rule, and its failure names the rule and the bytes:
+
+- Free space never goes below the reserve.
+- No launch is refused for disk.
+- The disk guard pauses no working session for space the server could have
+  released.
+- The reclaim ladder never starts a pass within five minutes of one that freed
+  nothing unless something outside it changed. The subtest fails too when the
+  scenario never asks the ladder again after such a pass.
+- A release step makes no runtime call but a stop or a removal: it creates,
+  starts, pauses, resumes, saves, restores and boots no sandbox, attaches to
+  none, runs nothing in one, changes no sandbox's command, and commits, tags
+  and exports no image.
+- At its floor the server holds nothing it may release: no closed session's
+  sandbox, no sleeping session's saved memory, and no sandbox of a subsession
+  that reported success over 24 hours before.
+- Until the filesystem is at its floor, a release step captures no evidence
+  that is not stored yet and publishes no branch.
+- Once the launches stop, the filesystem gains free space and is under 85%
+  used, and no subsession that reported success over 24 hours before is
+  still open.
+- Nothing irreplaceable is destroyed: no sandbox whose work was not committed
+  and published is removed, every open session keeps its scratch, and the
+  session that cannot be captured keeps its sandbox and shows its real error.
+
+A change to what sessions keep on disk, or to admission, reclaim, the disk
+guard, sleep, retention or the idle close, must keep this test passing.
+
+It takes about ten seconds, and about a minute in `make test`, which runs it
+under the race detector:
+
+```sh
+go test ./internal/scheduler -run '^TestAFullDiskRecoversWithNobodyActing$' -v
+```
+
 ## Integration tests
 
 `make test-integration` runs the tests behind the `integration` build tag,
