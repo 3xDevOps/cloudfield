@@ -21,11 +21,12 @@ on:
 permissions:
   contents: read
 
-# The internal/server tests that three integration jobs take by name, as
-# alternatives after ^TestIntegration. integration-server-rest skips all
-# three lists and so runs every other test in the package, which is where a
-# test with a new name lands. The table under "Integration tests" in
-# docs/testing.md spells the lists out: change both together.
+# The internal/server tests that three integration steps take by name, as
+# alternatives after ^TestIntegration. integration-server-rest's first
+# server step skips all three lists and so runs every other test in the
+# package, which is where a test with a new name lands. The table under
+# "Integration tests" in docs/testing.md spells the lists out: change both
+# together.
 env:
   SERVER_CHAOS_TESTS: Chaos|Coordination
   SERVER_FLOW_TESTS: EndToEnd|MultiMember|ServerUpdate
@@ -37,15 +38,16 @@ jobs:
   # runs on main write, and runs its steps even when an earlier one failed so
   # one run reports every failure. Tests run as root, like an installed
   # server. `make test-integration` runs internal/server in four processes,
-  # one per job and each test in exactly one:
+  # two in each of two jobs and each test in exactly one:
   # TestIntegrationServerUpdateRollsBackAndCommits hangs for 120 s when it
-  # follows the chaos tests in one. The four tests of `make test-agents` skip
+  # follows the chaos tests in one. The tests of `make test-agents` skip
   # in integration-server-rest, which sets no AETHER_AGENTS_IMAGE, and run in
   # a fifth process in integration-agents.
   # The browser image and the browser, runtime and server tests that use it,
-  # with every server test no other job names.
+  # with every server test no other job names, then the server's chaos and
+  # coordination flows in a process of their own.
   integration-server-rest:
-    name: integration (server-rest, browser)
+    name: integration (server-rest, server-chaos, browser)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -97,6 +99,14 @@ jobs:
             "AETHER_BROWSER_IMAGE=$AETHER_BROWSER_IMAGE" \
             make test-integration INTEGRATION_PKGS=./internal/server \
               INTEGRATION_SKIP_PATTERN="^TestIntegration($SERVER_CHAOS_TESTS|$SERVER_FLOW_TESTS|$SERVER_RESTART_TESTS)"
+      - name: Server chaos and coordination integration tests (real Docker, real git)
+        if: ${{ !cancelled() }}
+        env:
+          GOFLAGS: -v
+        run: |
+          sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" \
+            make test-integration INTEGRATION_PKGS=./internal/server \
+              INTEGRATION_RUN="^TestIntegration($SERVER_CHAOS_TESTS)"
       - name: Exercise the real browser runtime
         if: ${{ !cancelled() }}
         run: sudo env "PATH=$PATH" "HOME=$HOME" AETHER_BROWSER_TEST_IMAGE=aether/browser:test go test -race -timeout=10m -tags=integration ./internal/runtime -run '^TestDockerBrowser' -v
@@ -179,8 +189,8 @@ jobs:
             make test-integration INTEGRATION_SKIP="./internal/harness ./internal/server" \
               INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'
 
-  # The server's chaos and coordination flows, then everything that runs on
-  # the standard image: the assistant's sign-in endpoints, the agent CLIs at
+  # Everything that runs on the standard image: the assistant's sign-in
+  # endpoints, the agent CLIs at
   # today's vendor versions, which is what runs actually execute on, and the
   # pinned agent CLIs in real runs against a mock model. The smoke image
   # carries no credentials, which is what TestSmokeHeadlessNoLogin needs. The
@@ -188,7 +198,7 @@ jobs:
   # the Docker daemon, because only that builder sees the standard image
   # loaded here.
   integration-agents:
-    name: integration (server-chaos, agents, smoke)
+    name: integration (agents, smoke)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -224,13 +234,6 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           mode: finish
-      - name: Server chaos and coordination integration tests (real Docker, real git)
-        env:
-          GOFLAGS: -v
-        run: |
-          sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" \
-            make test-integration INTEGRATION_PKGS=./internal/server \
-              INTEGRATION_RUN="^TestIntegration($SERVER_CHAOS_TESTS)"
       - name: Assistant sign-in endpoints in the pinned CLIs (real Docker, npm)
         if: ${{ !cancelled() }}
         run: |
