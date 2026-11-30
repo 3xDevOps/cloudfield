@@ -541,6 +541,9 @@ since it finished (`finish_unopened`, see [Session state](#session-state)): its 
 keeps the text colour and its accessible name says "Not opened yet" before
 the age. A finished subsession listed under its parent follows the same rule. Once
 any member opens the session, the row recedes in every member's dashboard.
+An interrupted session, or a failed one with no report from its agent, is
+listed in Needs you instead while it is unopened, as the server's `ended`
+item is ([Session state](#session-state)).
 
 Every subsession in the list is indented beneath its parent and joined to it
 by tree connectors: a vertical trunk under the parent's status dot and a
@@ -628,7 +631,16 @@ On a phone the Sessions list is regrouped by `attention.list` (`byAttention`
 in `src/routes/needs-you/attention.ts`): its Needs you group has the badge's
 count and order, and a session the server lists as finished moves to the
 review group, newest change first. A session only the dashboard's copy of the
-rule puts in Needs you stays listed, last, and is not counted.
+rule puts in Needs you stays listed, last, and is not counted. The session
+list, here and in the desktop sidebar, reads the session of each `ended` item
+that the store does not hold, with the sessions it is listed under
+(`useEndedRuns`), since a session the server ended may be older than the
+first page of finished sessions a load reads, or a subsession. A desktop
+window that has not read `attention.list` reads it once for this. A read
+that answers after the run list was replaced (a change of access) or the
+identity changed is dropped, and one that answers after a
+`run.finish_opened` for its session leaves the session opened. An archive
+clears `finish_unopened` in the store, as the server does.
 
 A phone that opens the dashboard with no `run` or `page` in the address lands
 on Needs you (`initialRoute` in `src/lib/url-state.ts`; Back to such an
@@ -659,8 +671,10 @@ and closes it; every other shell key stands down while it is open.
 **Needs you** (`src/routes/needs-you/`) reads the server's `attention.list`
 ([local-gateway.md](local-gateway.md#methods-for-an-external-assistant)), not
 the dashboard's copy of the rule. It reads it again within 250ms of any change
-to a session's status, state, review, outcome flag, pause, requests, room
-messages and their decisions, or controller, after a reconnect, and each time
+to a session's status, state, review, outcome flag, `finish_unopened`, pause,
+requests, room messages and their decisions, or controller, on a
+`run.finish_opened`, `run.outcome_seen` or `run.pr` event for a session the
+list names, which the store may not hold, after a reconnect, and each time
 the page opens. One read runs at a time; a change during it asks for one more.
 A different member or server clears the list. While the page shows a saved
 snapshot and the list has not been read, Needs you lists the saved sessions the
@@ -671,8 +685,13 @@ viewer, as the sidebar's Needs you does; their board cards (`DeviceCard`,
 `MergeProposalCard`) sit above the session cards. Cards are ranked by kind in
 the order the server checks them (`needsYouConditions` in
 `src/lib/needs-you.ts`): permission, question, queued message, room question,
-disconnected, blocked, needs input, failed, and a kind this dashboard does not
-know last. Within a kind the server's order holds, oldest first. Each card is
+disconnected, blocked, needs input, failed, ended, and a kind this dashboard
+does not know last. An `ended` card has the Interrupted tone, the server's
+reason and **Open**; one whose 7 days ran out leaves at the next read. A dashboard older than the `ended` kind shows the card
+in the Needs you tone after every other card and counts it in the badge, but
+its desktop sidebar does not list the session, its phone list counts it with
+no row when the session is not loaded, and opening the session does not read
+the list again, so a phone's count can stay until the next change. Within a kind the server's order holds, oldest first. Each card is
 a `RequestCard`. Its title, at most two lines, opens the session's view the
 condition names; the request's detail is clamped to five lines with **Show
 more**. Then comes its inline answer:
@@ -2478,7 +2497,15 @@ share ([failure-handling.md](failure-handling.md)): a live session (`running` or
 `needs-attention`) that is not paused, with `state` `needs-you`,
 `disconnected`, or `failed` while `outcome_unseen`. Waiting, every Waiting
 for state, Working, a reported success awaiting review (`review` `ready` or
-`later`) and a finished session never count. An attached subsession's
+`later`) and a finished session never count, but for one the server ended:
+the `ended` condition holds for an `interrupted` or `failed` session that
+is `finish_unopened` and not archived, and that the last `attention.list`
+read names as `ended` (the store's `endedItems`), in the item's words.
+Without an item the rule stands in for `endedItem` in
+`internal/sshd/attention.go`: the owner's session, not `failed` with
+`outcome_unseen`, ended within 7 days of `status_changed_at` on the
+server's clock, and an attached subsession only once the store holds its
+parent as ended. Only the item can say the branch holds unmerged work. An attached subsession's
 success or failure is for its parent agent only (`outcomeHeld` in
 `src/lib/needs-you.ts`, [failure-handling.md](failure-handling.md#needs-you)),
 so it never counts either: the family stays in its parent's group and counts
@@ -2512,6 +2539,7 @@ they come from the room, which the session's `state` does not cover, so push and
 | `state` `needs-you` with `stalled` set ([stalled](failure-handling.md#stalled)) | owner | Stalled: <the reason without `wait broken: `>. `owed-wake` adds " · reply to continue" and gets **Reply**; `ready-not-queued` ends with what to do and gets **Reply**, a message that can ask the agent to queue the pull request; `message-behind-turn` gets **Open**, because a message would wait behind the same turn (on the session's own page, whose header and Details card have no button for a session-wide **Open**, Chat's composer has **Interrupt** while the turn runs); a rule the dashboard does not know, and any stalled Background session, get **Open** and no instruction of their own. A `wait broken: ` reason that ends with one of those rules' instructions reads as that rule while `stalled` is missing. On the Needs you page a stalled row's action follows the `attention.list` item's `stalled`, or the rule its reason names, as its words do; it is **Open** too when the loaded session is held on a rule a message does not answer, and for a `ready-not-queued` item whose session is not loaded yet (the item does not say whether the session is Background). A row that offers **Open** drops " · reply to continue" from the server's reason, and a reply typed before the row turned so stays in sight with "A message no longer answers what this session needs. Open it instead." and is not sent. A needs-input item that names no stall keeps the action it had before stalls |
 | `state` `needs-you`, any other reason: a permission or question not loaded yet | owner | Open the session to see its request, with **Open** |
 | `state` `failed` with `outcome_unseen` (labelled Failed) | owner | Agent reported failure; review the result / the reason: Turn failed: … |
+| `interrupted`, or `failed` without `outcome_unseen`, unopened (labelled Interrupted or Failed) | owner | Ended by a server restart before it finished · open it to see where it stopped / Ended: … before it finished · …, `Ended: failed` for no reason, with **Open** |
 
 Failed and Disconnected rows show their reason in full-contrast text, as a
 Needs you row does. A control hold waits since the attempt's
@@ -2702,7 +2730,16 @@ until it answers; when the server would refuse the archive (`archiveHolds` in
 sessions waiting on it, pending cleanup) the strip says "The server refuses
 to archive it while:" with those warnings, the pull request linked, and
 **Check again**, in place of the button. A check that failed shows its error
-with **Check again** and leaves **Archive** for the server to answer. After **Archive** succeeds the view
+with **Check again** and leaves **Archive** for the server to answer. For an
+`interrupted` or `failed` session the strip reads `run.close_check` with no
+outcome and lists the session's open pull requests and commits in no merged
+pull request below the line, as information, to any viewer, one who may not
+archive it included: the server refuses only a completed session's archive,
+so **Archive** stays. A check that failed shows its error with **Check
+again**. While they include an unmerged-commits warning, or an open pull
+request on a branch whose last commit is not its base (a pull request
+warning names no repository), a local gateway with the `pull` verb puts
+**Pull branch** beside it, to continue from the branch. After **Archive** succeeds the view
 opens the viewer's oldest session awaiting review at that moment, or the
 board when there is none; a refusal toasts the server's error and stays. While another of the
 viewer's sessions awaits review the strip also offers **Next to review:
@@ -3132,7 +3169,10 @@ agent or mode is chosen. On a server whose `server.info` lists `launch-wait` the
 dialog sends `wait` and an `idempotency_key`, so a launch the server has no
 memory or disk for is not a failure: the server keeps it (unless it is over
 the server's limits for waiting launches, which it refuses), the dialog closes with the toast
-`The server has no room yet. The launch waits and starts by itself.`, and
+`The launch waits and starts by itself.` over the server's refusal, such as
+`scheduler: the server is restarting for an update, so nothing starts until
+it is back; try again in a minute` (or `The server has no room yet.` before
+it when the server sent none), and
 the dashboard opens the [waiting launch](#missing-run) under the session ID
 reserved for it. A launch whose answer never arrived (no response, or the
 gateway's "server did not answer") is sent again under the same key when the
@@ -8789,6 +8829,52 @@ from a nightly is not older than that nightly.
   a **Promote** link to
   `https://github.com/3xDevOps/cloudfield/actions/workflows/promote.yml`. The
   link only opens that page; its Run button promotes.
+- **Automatic updates.** The same section has an **Automatic updates** row
+  (`src/routes/settings/auto-update.tsx`), shown once `server.update_status`
+  carries `auto_update`: **Off**, **When idle** and **As soon as released**
+  pills for a super admin, the current value as a badge for everyone else,
+  and under it what the current value does
+  ([install.md](install.md#automatic-updates)). Off and When idle save at
+  once with `server.auto_update_set`. As soon as released first asks
+  **Update as soon as a release is out?**, which lists what a person with a
+  running session meets during an update: agents keep working, except one
+  the server cannot reattach to (an Enhanced turn stops, a Background task
+  can be sent again to a new session); a message sent in the instant of
+  the stop can end *Turn interrupted* and is sent again; the server waits for sessions that
+  are starting, waking or reopening, looks again once the release has
+  downloaded, and puts the update back when one is starting then;
+  attached terminals disconnect and the dashboard reconnects its own; SSH
+  connections into sessions are cut, and what ran in them is gone;
+  `cloudfield sync` stops; from that look until the server is back, a
+  launch, wake or reopen that arrives is refused, and a launch that may
+  wait for room is kept once its base is captured and starts on the
+  updated server, while a caller whose connection the restart closes first
+  sends it again, and a session that reaches its usage limit in that window
+  is not moved to another account; every older app and CLI must update before it
+  connects again; a release that fails to start is rolled back, and when it
+  changed the database the rollback restores the copy taken as the update
+  began, so everything stored since, including what sessions reported, is
+  lost, and the rollback's error says how long that was; and how often:
+  *up to 6 scheduled releases a day, each a restart* on nightly, more if
+  one is rolled back or an admin cuts builds by hand. Once saved,
+  the row keeps the same list under **What an update interrupts**. When
+  turning it off cancels the update the server had scheduled itself, the
+  row says so. A save applies the server's answer at once: the setting,
+  the retired update, and no prompt unless the setting is Off. When the
+  status read after it fails, the row says the setting was saved and shows
+  that read's error. From the save until that read answers the pills are
+  marked busy (`aria-busy`, `aria-disabled`) and keep focus. The arrow keys,
+  Home and End move between the pills without choosing; Space or a click chooses, so
+  passing a choice saves nothing. Cancelling
+  or closing the question returns focus to **As soon as released**.
+  Settings search offers the row under the same condition. A server that
+  updated itself before the setting existed
+  shows a super admin a note there, *Automatic updates are now off: this
+  server no longer updates itself when idle.*, with no pill selected
+  until one is chosen; choosing any, Off included, ends the note. In the
+  Updates dialog the note's choice stays after it, with the setting's
+  meaning and what the save said, until the dialog closes. To turn
+  automatic updates off, pick **Off**.
 - **Channel wait.** While `server.update_status` reports `channel_wait`, the
   server row says the server stays on its build, with both builds, until the
   channel reaches it, instead of "up to date" or an offer. An update the
@@ -8812,8 +8898,8 @@ that runs a newer release than a client refuses that client
   in flight (`preflight`, `applying`, `restarting`, `verifying`) re-reads
   the status every 3 seconds, up to 20 times, so a server that came back
   verifying is seen to reach `applied` instead of timing out. The timer and
-  focus reads skip the status while the stream is not live, or while a
-  status read is already out. Nothing is read while the window is hidden,
+  focus reads skip the status while the stream is not live, or while the
+  newest status read is still out. Nothing is read while the window is hidden,
   except in a desktop shell that can notify: there the reads run in the
   background too.
 
@@ -8824,8 +8910,13 @@ that runs a newer release than a client refuses that client
 
   Reads of each kind are numbered, and only the newest one's answer is
   written, so a click supersedes reads already out and an older status
-  cannot overwrite a newer one. The periodic read stands down while
-  an install runs, so it cannot rename the release the row names.
+  cannot overwrite a newer one. A status read also counts the
+  `server.update` frames applied while it was out; when one landed, it
+  asks again, since its answer may predate that frame. A frame that needs
+  the status starts a read unless the newest one is still out, since a
+  superseded read writes nothing. The periodic read
+  stands down while an install runs, so it cannot rename the release the
+  row names.
 
   A failed read is recorded, not swallowed. The last good answer stays on
   the store, so an offer already on screen does not vanish. The error shows
@@ -8852,16 +8943,45 @@ that runs a newer release than a client refuses that client
     itself failed.
 
   Settings › Server shows the same error under **Version**, and its button
-  reads **Check now**.
+  reads **Check now**. The **Version** row otherwise shows the notice
+  row's line below, without dismissals and without the automatic-updates
+  note, which has its own row; it names a newer server release to every
+  member whether or not the server prompts for it, and says *Up to date*
+  only when the server's own check says so, never from a current client.
 - **The notice row.** The sidebar shows one line, linked to the dialog by
   **Update**. In priority order:
-  1. *Server update in progress, terminals reconnect briefly*;
-  2. for admins, *Server update to X failed* or *The server update was
-     rolled back*;
-  3. *Server X is available* (members: *Server X is available, ask an
-     admin*);
-  4. *Update to Cloudfield X failed* or *Cloudfield X is available*;
-  5. *The desktop app is out of date*.
+  1. *Server update scheduled*, linked by **Details**, while an update
+     waits, then *Server update in progress, terminals reconnect briefly*
+     while it downloads and restarts;
+  2. for super admins, *Server update to X failed* or *The server update
+     was rolled back*;
+  3. for super admins, *Server update available*, with *Server X is
+     available* as its tooltip and as the text a screen reader reads. This is the prompt of a
+     server whose automatic updates are off: one line per release
+     (`status.prompt`), on every page, until that release is applied,
+     declined or replaced by a newer one, or the super admin dismisses it
+     in the dialog on this browser. A cancel of that release ends the line
+     at once, unless the cancel says why (turning the setting off, a
+     channel change, or a decline the server could not record), since
+     those decline nothing. A server that updates itself, has its checks off
+     (`AETHER_NO_UPDATE_CHECK`) or cannot update itself sets no `prompt`
+     and gets no line; the dialog and Settings still show its release.
+     Members of a server with the setting get no line. Nothing prompts
+     while `server.update_status` is unread, or its read failed. A server
+     from before the setting (no `auto_update`), or one that answers the
+     method as unknown, gets the line whenever it is behind, and its
+     members get *Server X is available, ask an admin*. On a phone the line
+     is in **More**, whose tab carries a dot while there is one and adds
+     the line's whole sentence to its name, as in *More pages, Server 1.3.0
+     is available*;
+  4. for super admins, *Auto-updates are now off*, linked by **Choose**, on
+     a server that updated itself before the setting existed, until one
+     chooses. A release prompt outranks it; the dialog its **Update**
+     opens shows the note above the server's row;
+  5. *Update to Cloudfield X failed* or *Cloudfield X is available*, but
+     not while `update.check` reports `server_first`: the gateway refuses
+     that install until the server updates;
+  6. *The desktop app is out of date*.
 - **The dialog lists the server first.**
   - **Admins** get the server's version, the latest release and the
     release notes link. What else the row offers comes from
@@ -8875,9 +8995,19 @@ that runs a newer release than a client refuses that client
       confirm calls `server.update` with `when: "now"`. Update when idle
       sends `when: "idle"`, and the row becomes *Server X is scheduled.
       Scheduled by <member>, applies when no session is active.*, with a
-      **Cancel** that sends `when: "cancel"`. A scheduled row also names
+      **Cancel update** that sends `when: "cancel"`. A scheduled row also names
       what the update is still waiting for (`status.waiting`), because a
       live terminal attach holds it back the same way a working session does.
+      An update the server scheduled under As soon as released reads
+      *Scheduled by the server, applies as soon as no session is starting.*
+      and names only the sessions still starting, or, after one undid an
+      attempt, when the next attempt is (`waiting.retry_at`). Who
+      scheduled it and the rule are the status's `pending` record for that
+      release, ahead of the frame's, since the setting can change while an
+      update waits; a frame's take-back reason is kept only while the
+      pending update is for the same release under the same rule. Above the server's row, a
+      server that updated itself before the setting existed shows the
+      automatic-updates note with the three pills.
     - *not capable*: no buttons. The row shows the server's own reason,
       then the commands to run on the server host, each with a copy button.
       A server without `server.update_status` falls back to
@@ -8907,8 +9037,14 @@ that runs a newer release than a client refuses that client
 
   Once one update is `applied`, `failed` or `rolled_back`, a late
   `applying`, `restarting` or `verifying` frame for the same version is
-  ignored; **Update now** and **Update when idle** clear the settled phase
-  before they ask. A **Cancel** result ends a schedule at once, ahead of
+  ignored. A *scheduled* frame with a `detail` is the server taking an
+  attempt back (a session was starting, the server became busy, or the
+  setting or channel changed during the download): it replaces any phase,
+  the row reads *scheduled* again with *The server took the last attempt
+  back: <detail>*, and the 10-minute timeout no longer runs. A *scheduled*
+  frame without one never moves an update backwards.
+  **Update now** and **Update when idle** clear the settled phase
+  before they ask. A **Cancel update** result ends a schedule at once, ahead of
   the status read before it that still lists `pending`.
 
   `server.update_status` carries the same `phase`, `error`, `from_version`
@@ -8917,11 +9053,24 @@ that runs a newer release than a client refuses that client
   `rolled_back`, `idle`) ends it, and so does, on an older server, a
   `server_version` at or past the version the phases were about.
   `failed` and `rolled_back` show only while the server is still behind
-  the latest release. A server whose phases stop for 10 minutes becomes
+  the latest release and its status prompts for no other release; a
+  prompt for a newer one is offered instead, and the row names the last
+  attempt under it: *The last update, to X, failed:* with its error. A server whose phases stop for 10 minutes becomes
   *failed*: *The server did not finish updating to X within 10 minutes.
   Last error: …*, with the last error the status, the last attempt or the
   status read reported. Every phase is also a row in the activity feed,
-  filterable as *Server updates*.
+  filterable as *Server updates*. A row the server caused itself ends with
+  its rule: *Server update to X is available (automatic updates are off)*,
+  *Server update to X scheduled for when no session is active (automatic
+  updates: when idle)*, *Server update to X scheduled for as soon as no
+  session is starting (automatic updates: as soon as released)*, *Server updated to X (automatic updates: as soon
+  as released)*. The `available` phase is a prompt, not an update in
+  progress, and never becomes the row's phase: it re-reads the status,
+  which alone carries the prompt, so a frame replayed on reconnect cannot
+  raise a line or a notification the status no longer has. A *scheduled*
+  frame with a `detail` re-reads it too, for the new `waiting.retry_at`.
+  The copies of one frame share a read, asked once more when a copy lands
+  while it is out.
 - **The client row is for everyone.** It names the new version and the
   running one, says what updating costs, and offers **Update now**, the
   release notes and a dismiss. Updating replaces the `aether` binary on
@@ -9053,8 +9202,12 @@ that runs a newer release than a client refuses that client
   scheduled, applying, failed or rolled-back server update still shows.
 - **Desktop notifications.** In the desktop shell, a newly available
   release raises one OS notification per target and version, through
-  `desktop/notify.js`. It names the server release for an admin whose
-  server is behind, and the client release otherwise. It fires only while
+  `desktop/notify.js`. It names the server release for an admin whom the
+  server prompts, as the notice row's line 3 decides (a server from before
+  the automatic-updates setting: whenever it is behind), so never before
+  the server's status is read, and the client release otherwise, unless
+  `update.check` reports `server_first`. It fires
+  only while
   no app window is focused; in front, the notice row is the notice. The
   shell owns the record of what it announced, keyed `server:<tag>` or
   `cli:<tag>`, in `announced-updates.json` under Electron's `userData`

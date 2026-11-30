@@ -250,6 +250,20 @@ describe('saved launch draft', () => {
     expect(useStore.getState().waitingLaunches['run-w']?.state).toBe('waiting')
   })
 
+  it('says why a kept launch waits in the server\'s words when the server is restarting for an update', async () => {
+    const refusal = 'scheduler: the server is restarting for an update, so nothing starts until it is back; try again in a minute'
+    const message = vi.spyOn(toast, 'message')
+    useStore.setState({ info: { ...serverInfo, features: ['launch-wait'] } })
+    vi.mocked(api.runLaunchOrWait).mockResolvedValue({
+      waiting: { id: 'run-w', workspace_id: workspace.id, harness: 'claude', state: 'waiting', refusal, attempts: 0, passed: 0, created_at: '2026-11-27T22:00:00Z', expires_at: '2026-11-28T22:00:00Z' },
+    })
+    render(<PaletteDialogs />)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(message).toHaveBeenCalledWith('The launch waits and starts by itself.', { description: refusal }))
+    expect(message).not.toHaveBeenCalledWith(expect.stringContaining('no room'))
+  })
+
   it('sends a launch whose answer was lost again under the same key, and a refused one under a new key', async () => {
     useStore.setState({ info: { ...serverInfo, features: ['launch-wait'] } })
     const keys = () => vi.mocked(api.runLaunchOrWait).mock.calls.map(([params]) => params.idempotency_key)

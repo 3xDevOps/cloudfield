@@ -181,8 +181,9 @@ Docker and git) for server work that touches containers, git or storage, and
 change (Go, dashboard, scripts, desktop, Android, edge) to its suite.
 
 CI on a pull request runs only the fast jobs, and one that changes only
-`docs/` or root-level `*.md` files runs the public audit and nothing else. The
-merge queue runs the full suite on every change before it reaches `main`
+`docs/` or root-level `*.md` files runs the public audit and nothing else.
+Marking a pull request ready runs the integration and dashboard end-to-end
+suites once. The merge queue runs the full suite on every change before it reaches `main`
 ([How CI runs the suites](docs/testing.md#how-ci-runs-the-suites)). Inside an
 Cloudfield run, unset the session's `AETHER_*` variables before testing, or some
 tests fail
@@ -488,6 +489,15 @@ affects in the same pull request. An agent working inside a Cloudfield run ends
 every pull request description with `Opened from Aether session <session id>`, using
 the `run_id` that `cloudfield-internal status` reports.
 
+A pull request description follows `.github/pull_request_template.md`: the
+goal in one sentence, `What it looks like` for a change to what a person
+sees, `Found on the way` for faults outside the goal that are the same on `main`, and one
+table line per review round
+([AGENTS.md](AGENTS.md#pull-request-descriptions)). What counts as a review
+finding, when review rounds end, and which changes get a security pass are in
+the merge gate
+([AGENTS.md](AGENTS.md#working-in-parallel-as-a-cloudfield-agent)).
+
 AI tools are welcome under the [AI contributions policy](AI_POLICY.md): you
 own what you submit, you add `This PR was made with the help of <name of
 tool>.` to the pull request description, and you never list an AI tool as a
@@ -588,6 +598,17 @@ every asset is built. `-f version=X.Y.Z` names another version, at least
 the current nightly base. A failed run is re-run with `gh run rerun
 <session-id> --failed`; a new dispatch of the same commit reuses a tag it
 left without a release.
+
+Promote a nightly to beta only after that nightly has run on a real server
+with real sessions for at least 6 hours. The workflow does not check this.
+Every Promote run waits for a required reviewer of the `release`
+environment; whoever approves one that promotes a nightly writes which server and since when (UTC) in the approval's
+comment, and does not approve without knowing both. Read a run's comments
+back with:
+
+```sh
+gh api repos/3xDevOps/cloudfield/actions/runs/<run-id>/approvals --jq '.[] | .state, .comment'
+```
 
 Promote runs only from `main`, and refuses a dispatcher or re-runner who is
 not a repository admin. An agent promotes by running that command on an

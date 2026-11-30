@@ -840,6 +840,47 @@ func TestClosedParentClosesItsChildren(t *testing.T) {
 	}
 }
 
+// A subsession the server closed a day after its success report keeps the
+// state its parent knows, finished. Its entry says when its session ended,
+// so the parent need not message it to learn that it reads no mail.
+func TestAClosedSubsessionListsAsFinishedAndEnded(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
+	done := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Task: "finished"})
+	h.settle()
+	if err := h.db.AppendCoordReport(h.ctx, &store.CoordReport{WorkspaceID: h.ws.ID, RunID: domain.RunID(done.RunID), Outcome: store.CoordOutcomeSuccess, Summary: "done", IdempotencyKey: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	listed := func() map[string]any {
+		t.Helper()
+		raw, _ := json.Marshal(protocol.ChildListParams{RunID: done.RunID})
+		result, err := h.svc.HandleAgent(h.ctx, parent.ID, protocol.MethodChildList, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire, _ := json.Marshal(result.(protocol.ChildListResult).Children[0])
+		var entry map[string]any
+		if err := json.Unmarshal(wire, &entry); err != nil {
+			t.Fatal(err)
+		}
+		return entry
+	}
+	if _, err := h.db.UpdateRunStatus(h.ctx, domain.RunID(done.RunID), domain.RunNeedsAttention, domain.ReportedSuccessReason, domain.ActivityFinished, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if entry := listed(); entry["state"] != protocol.ChildFinished || entry["ended_at"] != nil {
+		t.Fatalf("an open subsession that reported success lists as %v, want finished and not ended", entry)
+	}
+	closed := time.Now().UTC().Truncate(time.Second)
+	if _, err := h.db.UpdateRunStatus(h.ctx, domain.RunID(done.RunID), domain.RunCompleted, "closed; retained container", "", nil, &closed); err != nil {
+		t.Fatal(err)
+	}
+	if entry := listed(); entry["state"] != protocol.ChildFinished || entry["ended_at"] != closed.Format(time.RFC3339) {
+		t.Fatalf("a subsession closed after its success report lists as %v, want finished and ended at %s", entry, closed.Format(time.RFC3339))
+	}
+}
+
 func TestKilledParentKeepsItsFinishedChildrenForReview(t *testing.T) {
 	h := newHarness(t)
 	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})

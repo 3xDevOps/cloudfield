@@ -226,7 +226,7 @@ browser-smoke:
 	$(BROWSER_RUN) --test /opt/aether-browser/companion.test.mjs
 
 test:
-	go test $(TEST_RACE)$(if $(TEST_RACE), $(SQLITE_NOCHECKPTR)) -parallel 16 -timeout 20m $(TEST_PKGS)
+	go test $(TEST_RACE)$(if $(TEST_RACE), $(SQLITE_NOCHECKPTR))$(if $(TEST_P), -p $(TEST_P)) -parallel 16 -timeout 20m $(TEST_PKGS)
 
 # internal/store under the race detector, as CI's store-tests job runs it.
 test-store:

@@ -1,0 +1,41 @@
+{
+ "label": "web-build-2",
+ "started_utc": "2026-11-29T23:30:38Z",
+ "command": [
+  "bun",
+  "run",
+  "build"
+ ],
+ "exit": 0,
+ "nproc": 1,
+ "env": {
+  "GOCACHE": "/aether-cache/go-build"
+ },
+ "wall_s": 50.0,
+ "user_s": 41.0,
+ "sys_s": 2.8,
+ "cpu_over_wall": 0.87,
+ "max_rss_mib": 1440,
+ "machine_stat_delta_s": {
+  "user": 41.56,
+  "nice": 0.0,
+  "system": 4.07,
+  "idle": 0.46,
+  "iowait": 1.37,
+  "irq": 0.0,
+  "softirq": 0.0,
+  "steal": 2.67
+ },
+ "psi_cpu_delta_s": {
+  "some": 20.05,
+  "full": 0.0
+ },
+ "psi_io_delta_s": {
+  "some": 2.34,
+  "full": 1.38
+ },
+ "psi_memory_delta_s": {
+  "some": 0.03,
+  "full": 0.02
+ }
+}

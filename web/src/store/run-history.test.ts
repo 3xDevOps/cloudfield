@@ -292,6 +292,26 @@ describe('sessions a view names by ID', () => {
     expect(runList).toHaveBeenCalledTimes(2)
   })
 
+  it('drop an answer from before an access change, and keep an open acknowledged while it was out', async () => {
+    const ended = done('run_ended', { status: 'interrupted', finish_unopened: true })
+    const answers: ((value: RunListResult) => void)[] = []
+    vi.spyOn(api, 'runList').mockImplementation(() => new Promise((resolve) => answers.push(resolve)))
+    act(() => {
+      useStore.setState({ hydrated: true })
+      useStore.getState().setRuns([run()], [history()])
+    })
+    renderHook(() => useHeldRuns(['run_ended']))
+    await vi.waitFor(() => expect(answers).toHaveLength(1))
+    act(() => useStore.getState().setRuns([run()], [history()]))
+    await act(async () => answers[0]({ runs: [ended] }))
+    expect(useStore.getState().runs.run_ended).toBeUndefined()
+
+    await vi.waitFor(() => expect(answers).toHaveLength(2))
+    act(() => useStore.getState().bumpWorkflowSignal('openedSeq', 'run_ended'))
+    await act(async () => answers[1]({ runs: [ended] }))
+    expect(useStore.getState().runs.run_ended?.finish_unopened).toBe(false)
+  })
+
   it('keep the login a run.account event set when the row was read before the move', async () => {
     const store = createRootStore()
     const client = fakeApi({ runList: server((params) => (params.ids ? { runs: [run()] } : { runs: [run()], history: [history()] })) })

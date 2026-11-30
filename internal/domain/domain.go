@@ -1130,12 +1130,16 @@ type ServerBusy struct {
 	Unknown bool
 	Runs    int
 	Paused  int
+	// Starting is the launches, wakes and reopens that have not finished,
+	// from admission, before a session exists, until its agent has
+	// started: a restart cuts each, where a started session carries on.
+	Starting int
 	// Shells is live interactive terminal attaches; a restart would drop each.
 	Shells int
 }
 
 func (b ServerBusy) Idle() bool {
-	return !b.Unknown && b.Runs == 0 && b.Shells == 0
+	return !b.Unknown && b.Runs == 0 && b.Shells == 0 && b.Starting == 0
 }
 
 type RunRepo struct {

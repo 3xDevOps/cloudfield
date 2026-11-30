@@ -46,6 +46,12 @@ over five minutes with it). In CI `make test` and `make test-store` run with
 `-race` on every event, pull requests included: a race that first showed in
 the merge queue failed every entry queued behind it.
 
+`make test TEST_P=4` passes `-p 4` to `go test`, which then builds and
+tests four packages at a time instead of one per CPU; set it on a machine
+with one CPU and memory to spare, where one measured run took 1160 s
+instead of 1880 s under the race detector, kept the CPU full and used
+1.2 GiB more memory.
+
 `make test-store` runs `internal/store` alone under `-race` with the same
 `-gcflags`. CI runs it on every event as the `store-tests` job and leaves
 `internal/store` out of `build-and-test`'s `make test`.
@@ -54,6 +60,7 @@ the merge queue failed every entry queued behind it.
 make test                                   # everything
 make test TEST_PKGS=./internal/store        # only these packages
 make test TEST_SKIP=./internal/ptyhost      # everything but these
+make test TEST_P=4                          # four packages at a time
 go test -race ./internal/scheduler -run '^TestName$' -v
 ```
 
@@ -104,15 +111,22 @@ checkout to the container user and an unprivileged process can only hand
 files to itself.
 
 `make test-integration` and `make test-agents` run with `-race`. A non-empty
-`INTEGRATION_NORACE` turns it off. CI runs the Docker suites in the merge
-queue and on `main` only, with `-race`.
+`INTEGRATION_NORACE` turns it off. CI runs the Docker suites with `-race`:
+once when a pull request is marked ready, in the merge queue and on `main`.
 
-CI splits the suite into two jobs. To repeat one that failed:
+CI splits the suite into four jobs. Each test of `./internal/server` runs in
+exactly one of them: three jobs take tests by name, and
+`integration (server-rest, browser)` skips those names, so it runs every
+other test in the package, a new one included. The name lists are the
+`SERVER_*_TESTS` variables at the top of `.github/workflows/ci-suite.yml`.
+To repeat a job that failed:
 
 | CI job | Variables |
 | --- | --- |
-| `integration (server-rest, browser)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SKIP_PATTERN='^TestIntegration(Chaos\|Coordination\|EndToEnd\|MultiMember\|ServerUpdate)'` with the [browser image](#the-browser-companion) variables, after `make browser-smoke`, then `INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(EndToEnd\|MultiMember\|ServerUpdate)'` |
-| `integration (server-flows, scheduler, rest, agents, smoke)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(Chaos\|Coordination)'`, then `INTEGRATION_SKIP="./internal/harness ./internal/server" INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'`, then the [smoke tests](#real-agent-smoke-tests) and [`make test-agents`](#real-agents-against-a-mock-model) |
+| `integration (server-rest, browser)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SKIP_PATTERN='^TestIntegration(Chaos\|Coordination\|EndToEnd\|MultiMember\|ServerUpdate\|MailRead\|RepeatReports\|Restart)'` with the [browser image](#the-browser-companion) variables, after `make browser-smoke`, then the browser runtime tests |
+| `integration (server-restart, server-flows)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(MailRead\|RepeatReports\|Restart)'`, then `INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(EndToEnd\|MultiMember\|ServerUpdate)'` |
+| `integration (scheduler, other packages)` | `INTEGRATION_SKIP="./internal/harness ./internal/server" INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'` |
+| `integration (server-chaos, agents, smoke)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(Chaos\|Coordination)'`, then `AETHER_ACP_IMAGE=aether-standard:local INTEGRATION_PKGS=./internal/scheduler INTEGRATION_RUN='^TestIntegrationAssistantIssuerMatchesTheBundledCLIs$'`, the [smoke tests](#real-agent-smoke-tests) and [`make test-agents`](#real-agents-against-a-mock-model) |
 
 The merge queue and `main` run the Docker suites on amd64 and also run the
 `arm64` job: the standard-image and browser-image builds, the smoke tests,
@@ -329,7 +343,7 @@ catches it.
 
 `TestSmokeHeadlessNoLogin` runs in CI. It launches each headless template
 with no credentials and passes when the session fails for want of a login, never
-for an unparseable command line. CI's `integration (server-flows, scheduler, rest, agents, smoke)`
+for an unparseable command line. CI's `integration (server-chaos, agents, smoke)`
 job builds the standard image, adds the agent CLIs at their current versions with
 `images/smoke/Dockerfile`,
 and sessions:
@@ -482,7 +496,7 @@ approved API key and a trusted checkout. The Codex config also sets
 `model_auto_compact_token_limit`, so the `compaction` turn's claimed usage
 makes Codex compact.
 
-CI's `integration (server-flows, scheduler, rest, agents, smoke)` job runs both as root. Run them the same way, with Docker and
+CI's `integration (server-chaos, agents, smoke)` job runs both as root. Run them the same way, with Docker and
 git:
 
 ```sh
@@ -517,7 +531,8 @@ request.
 The **Agent pins** workflow (`.github/workflows/agent-pins.yml`) runs the
 script every Monday at 06:00 UTC and on `gh workflow run agent-pins.yml`, and
 opens or updates one pull request from `bot/agent-pins`. Pull request CI runs
-the unit tests; the merge queue runs the real-agent suite on the new versions.
+the unit tests on every push and the real-agent suite once, when the pull
+request opens; the merge queue runs that suite on the merge result.
 The workflow never replaces a pull request that carries a commit anyone else
 authored or committed, so push a fix for a failing bump to that branch.
 
@@ -539,7 +554,7 @@ AGENT_PINS_APP_KEY secret`.
 The assistant installs the adapters at the versions in `acpregistry.json`, and
 Codex at the `CLIVersion` next to its pin (`internal/harness/acp.go`). It
 refreshes its sign-ins with the endpoints and client ids in
-`internal/scheduler/assistant_container.go`. CI's integration job checks them
+`internal/scheduler/assistant_container.go`. CI's `integration (server-chaos, agents, smoke)` job checks them
 with the test below; after moving any of them, run it yourself:
 
 ```sh
@@ -957,7 +972,9 @@ Playwright is the runner.
 ```sh
 (cd web && bunx playwright install chromium)        # once, from the repo root
 make test-e2e                                        # builds dist/ first
-make test-e2e E2E_ARGS="'/web/e2e/[a-qs]'"           # CI's shard 1; '/web/e2e/[^a-qs]' is shard 2
+make test-e2e E2E_ARGS="'/web/e2e/[h-kr-s]'"         # CI's shard 1
+make test-e2e E2E_ARGS="'/web/e2e/[ft-z]'"           # CI's shard 2
+make test-e2e E2E_ARGS="'/web/e2e/[^h-kr-sft-z]'"    # CI's shard 3
 make test-e2e E2E_ARGS='--project=chromium run-files.spec.ts'
 cd web && bunx playwright test --project=mobile      # reuse the binaries already in dist/
 ```
@@ -966,13 +983,15 @@ cd web && bunx playwright test --project=mobile      # reuse the binaries alread
 the dashboard it embeds: a stale binary tests a stale dashboard.
 
 An argument that is not a flag is a regular expression matched against each
-spec file's path. CI's two `dashboard-e2e` jobs split the suite with one
-character class in `.github/workflows/ci-suite.yml`: shard 1 runs the files
-whose path under `web/e2e/` starts with a letter in the class, shard 2 runs
-every other file. A new spec is therefore always in exactly one shard. The
-class is chosen so both take the same time, about 12 minutes of tests each
-when it was set. The job log prints each test's time; when the two jobs
-drift apart, change the class in the workflow and in the command above.
+spec file's path. CI's three `dashboard-e2e` jobs split the suite with two
+character classes in `.github/workflows/ci-suite.yml`: shards 1 and 2 each
+run the files whose path under `web/e2e/` starts with a letter in their own
+class, and shard 3 negates both classes joined, so it runs every other file.
+A new spec is therefore always in a shard, and in exactly one while the two
+classes share no letter. The classes are chosen so the three take the same
+time, about 8 minutes of tests each when they were set. The job log prints
+each test's time; when the jobs drift apart, change the classes in the
+workflow and in the commands above.
 
 There are two projects. `chromium` runs every spec except
 `*.mobile.spec.ts` on a desktop viewport. `mobile` runs only those, as a
@@ -1069,6 +1088,100 @@ gh run list --workflow ci.yml --event merge_group --limit 20 --json databaseId -
 A new onboarding wizard step is one class in `web/e2e/pages/wizard.ts`: give
 it the `aria-label` of the step's `<section>`, add its label to `stepNames`
 in header order, and hang it off `OnboardingWizard`.
+
+## Pictures for a pull request
+
+A pull request that changes what a person sees opens with
+`## What it looks like`
+([AGENTS.md](../AGENTS.md#pull-request-descriptions)). The end-to-end spec
+that covers the change makes its pictures, so they show test data only.
+Build first (`make build`) and install Chromium as
+[above](#the-dashboard-end-to-end-suite). In a session container Chromium
+also needs its system libraries:
+`sudo env "PATH=$PATH" "HOME=$HOME" bunx playwright install-deps chromium`
+from `web/`.
+
+Playwright has no flag for video, so save this as
+`web/pictures.config.ts`. Do not commit it:
+
+```ts
+import { devices } from '@playwright/test'
+import base from './playwright.config'
+
+const use = { colorScheme: 'dark' as const, video: 'on' as const, screenshot: 'on' as const }
+
+export default {
+  ...base,
+  outputDir: '/tmp/pictures',
+  projects: [
+    { name: 'desktop', use: { ...devices['Desktop Chrome'], ...use } },
+    { name: 'phone', use: { ...devices['Pixel 7'], ...use } },
+  ],
+}
+```
+
+Run one test of one spec with it, named by `-g` and a part of its title:
+
+```sh
+cd web
+bunx playwright test -c pictures.config.ts release-channel.spec.ts -g 'a super admin confirms nightly'
+```
+
+Each project runs the test in dark mode, at 1280x720 and as a Pixel 7
+(412x839), and leaves `/tmp/pictures/<test>-desktop/` and
+`/tmp/pictures/<test>-phone/`. Each holds `video.webm` and
+`test-finished-1.png`, the page as the test ended. A desktop spec that
+cannot pass with touch gets its phone picture from its `*.mobile.spec.ts`.
+For a before picture, run a test that passes on a build of `main` and ends
+on the same page; a test that fails there ends on a half-loaded page.
+
+Turn one video into a GIF with the `ffmpeg` Playwright installed and the
+`sharp` in `web/node_modules`: five frames a second, each shown for 200 ms.
+
+```sh
+mkdir /tmp/frames
+~/.cache/ms-playwright/ffmpeg-*/ffmpeg-linux -loglevel error -i /tmp/pictures/*desktop/video.webm -r 5 /tmp/frames/%04d.png
+node -e 'const fs=require("fs"),d="/tmp/frames";require("sharp")(fs.readdirSync(d).sort().map(f=>d+"/"+f),{join:{animated:true}}).gif({delay:200}).toFile("/tmp/pictures/flow.gif")'
+ls /tmp/frames | wc -l
+```
+
+The last command counts the frames; more than 100 is over 20 seconds, so
+record a shorter test. The desktop video is 800x450.
+
+Put the files on a branch that holds nothing else, from a second worktree
+so your checkout stays as it is:
+
+```sh
+git worktree add --detach /tmp/assets
+cd /tmp/assets
+git checkout --orphan assets/<topic>
+git rm -rfq .
+cp /tmp/pictures/flow.gif flow.gif
+cp /tmp/pictures/*desktop/test-finished-1.png desktop.png
+cp /tmp/pictures/*phone/test-finished-1.png phone.png
+git add .
+git commit -qm "chore: pictures for <topic>"
+git push origin assets/<topic>
+git rev-parse HEAD
+cd - && git worktree remove --force /tmp/assets
+```
+
+Link each file by that commit, never by branch name, so the picture stays
+the one you looked at. This form shows inline in a description:
+
+```markdown
+![](https://raw.githubusercontent.com/3xDevOps/cloudfield/<commit>/flow.gif)
+```
+
+A CLI change gets a terminal transcript instead: the command and its real
+output from the built `dist/aether`, in a `console` block.
+
+````markdown
+```console
+$ dist/aether version
+aether 634dc0838 (634dc0838)
+```
+````
 
 ## The browser companion
 
@@ -1271,7 +1384,19 @@ branch and nightly on `main` at 08:00 UTC. A pull request, draft or ready, runs 
 `build-and-test`, `store-tests` and `dashboard`. Every other job lives in
 `.github/workflows/ci-suite.yml`, which `ci.yml` calls as the `suite` job, so
 a run that skips them shows one skipped `suite` check; in a run that calls it
-each job shows as `suite / <job>`. The merge queue runs every job, so the full
+each job shows as `suite / <job>`.
+
+The `CI ready` workflow (`.github/workflows/ci-ready.yml`) runs the four
+`integration` jobs and `dashboard-e2e` once per pull request: when it is
+marked ready, or opened ready. A push starts no run of it, so a draft does
+not pay for those jobs, and the author sees a failure before the pull request
+joins the merge queue. Its checks also show as `suite / <job>`. None is
+required, so read them before `gh pr merge`. It skips a pull request that
+`ci-classify-areas.sh` puts in neither the `go` nor the `web` area below. A
+later push neither cancels the run nor starts another; marking the pull
+request ready again does both.
+
+The merge queue runs every job, so the full
 suite runs once per change, on the merge result, before `main` moves. A
 pull request whose run fails there is removed from the queue, but not always
 at once: while it stays, the groups queued behind it are built on top of it
@@ -1335,7 +1460,7 @@ collaborators are not asked). A fork can edit the workflows, so read its
 standard images without a build cache, so no cache another workflow wrote
 reaches a published image.
 
-The two `integration` jobs, `arm64` and `dashboard-e2e` delete about 22 GB of
+The four `integration` jobs, `arm64` and `dashboard-e2e` delete about 22 GB of
 toolchains preinstalled on the runner (`.github/actions/free-disk`). The
 deletion runs as the systemd unit `free-disk` while the job restores its
 caches and builds its images. The step before the job's first test step waits
@@ -1347,10 +1472,10 @@ for it, prints `df -h /` and fails the job if `rm` failed.
 | `lint` | Formatting, workflow lint, `make lint` (golangci-lint, which includes `go vet` and shadow, then `make vet-client`, `go vet` of the client and the packages it is built from for Windows and macOS), then the script and native hook tests; `make vulncheck` as advice on every session that runs the full suite | `make fmt-check lint-workflows lint test-scripts test-native-hooks` |
 | `build-and-test` | Unit tests except `internal/store`, with `-race`, then `make build` | `make test TEST_SKIP=./internal/store build` |
 | `store-tests` | `internal/store`'s unit tests, always with `-race` | `make test-store` |
-| `integration (server-rest, browser)`, `integration (server-flows, scheduler, rest, agents, smoke)` | [Integration tests](#integration-tests), the [smoke tests](#real-agent-smoke-tests), [real agents against a mock model](#real-agents-against-a-mock-model) and [the browser companion](#the-browser-companion), on amd64 | See the table under Integration tests |
+| `integration (server-rest, browser)`, `integration (server-restart, server-flows)`, `integration (scheduler, other packages)`, `integration (server-chaos, agents, smoke)` | [Integration tests](#integration-tests), the [smoke tests](#real-agent-smoke-tests), [real agents against a mock model](#real-agents-against-a-mock-model) and [the browser companion](#the-browser-companion), on amd64 | See the table under Integration tests |
 | `arm64` | Standard and browser image builds, smoke tests and browser runtime tests on arm64 | Same commands on an arm64 host |
 | `dashboard` | `bun run typecheck` and `bun run test` | Same, from `web/` |
-| `dashboard-e2e` | [End-to-end suite](#the-dashboard-end-to-end-suite) in two shards | `make test-e2e` with [one shard's filter](#the-dashboard-end-to-end-suite) |
+| `dashboard-e2e` | [End-to-end suite](#the-dashboard-end-to-end-suite) in three shards | `make test-e2e` with [one shard's filter](#the-dashboard-end-to-end-suite) |
 | `windows`, `windows-install` | [Windows](#windows); `windows` also scans `release-build`'s Windows binaries with Defender, and the `windows-install` install (zip) and update legs package and launch the Windows desktop zip on amd64 and arm64 | |
 | `release-build (binaries, desktop, android)` | `make release-binaries`, `cloudfield gui build` on Linux with and without Node on `PATH`, `make android` | `make release-binaries`, [Desktop shell](../CONTRIBUTING.md#desktop-shell), `make android` |
 | `edge-image` | [The edge image](#the-edge-image) and [qualification](#edge-upgrade-qualification) | |
