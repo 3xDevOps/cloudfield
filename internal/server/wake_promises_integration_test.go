@@ -201,8 +201,13 @@ func (s *sleeper) woken(ctx context.Context, outcome string) {
 	if n := s.prompts(); n != 1 {
 		s.t.Fatalf("%s was prompted for its inbox %d times by one wake, want once\nsession items:\n%s", s.marker, n, s.items(s.t, 30))
 	}
-	quiet, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	quiet, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
+	quiesce(quiet, s.t, s.srv.srv, run)
+	// The first wait began inside the wake's turn; a whole retry period
+	// passes with the session quiet before the count.
+	time.Sleep(wakeSweep)
+	s.until(ctx, wakeLimit, "no wake in flight", func(r protocol.Run) bool { return !r.Waking })
 	quiesce(quiet, s.t, s.srv.srv, run)
 	s.once(ctx)
 	r := s.get(s.t)

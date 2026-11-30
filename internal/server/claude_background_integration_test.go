@@ -17,8 +17,9 @@ import (
 // An Enhanced Claude Code session ends its turn with a shell command running
 // in the background until a file exists. Only the turn of a plain message
 // sent then creates the file, so the agent must take that message while the
-// command runs. A second message reaches the agent after the command ended,
-// whether Claude Code reported back on it inside the first message's turn
+// command runs, and that turn reports only once the command has run to its
+// end. A second message, sent after that report, reaches the agent whether
+// Claude Code reported back on the command inside the first message's turn
 // or in a turn of its own. A message sent while a prompt's turn works waits
 // for that turn's end and then reaches the agent once.
 func TestIntegrationClaudeQueuedMessage(t *testing.T) {
@@ -26,7 +27,7 @@ func TestIntegrationClaudeQueuedMessage(t *testing.T) {
 	defer cancel()
 	r := startRealAgents(ctx, t, nil)
 	a := &realAgentRun{srv: r.srv, ctrl: r.ctrl, model: r.model, workspace: string(r.e.ws.ID), agent: "claude", mode: domain.LaunchACP, marker: "queued"}
-	latch, first, finished := "/tmp/queued-release", a.marker+"/first", a.marker+"/work-finished"
+	latch, first := "/tmp/queued-release", a.marker+"/first"
 	r.model.script(first,
 		step{command: "until [ -e " + latch + " ]; do sleep 1; done; touch " + latch + "-done", background: true},
 		step{command: reportCommand("answered", first)})
@@ -35,15 +36,17 @@ func TestIntegrationClaudeQueuedMessage(t *testing.T) {
 	// released it yet.
 	a.waitFor(ctx, t, "the first turn's end", func() bool { return a.turnEnds(t) >= 1 })
 
+	var posts []string
 	post := func(turn string, work step) string {
 		t.Helper()
 		r.model.script(turn, work, step{command: reportCommand("answered", turn)})
 		var posted protocol.RunRoomPostResult
 		if err := r.ctrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
-			RunID: a.run.ID, Message: tagged(turn) + " do the scripted steps.", IdempotencyKey: turn,
+			RunID: a.run.ID, Message: said(turn), IdempotencyKey: turn,
 		}, &posted); err != nil {
 			t.Fatalf("run.inject %s: %v", turn, err)
 		}
+		posts = append(posts, turn)
 		t.Logf("%s: receipt %q outcome %q", turn, posted.Receipt, posted.Outcome)
 		return posted.Outcome
 	}
@@ -51,45 +54,60 @@ func TestIntegrationClaudeQueuedMessage(t *testing.T) {
 		t.Helper()
 		a.waitFor(ctx, t, "the report the agent makes in "+turn, func() bool { return len(a.receipts(t, turn)) > 0 })
 	}
+	run := domain.RunID(a.run.ID)
 	whileRunning, afterEnd := a.marker+"/while-running", a.marker+"/after-it-ended"
-	post(whileRunning, step{command: "touch " + latch})
+	// Its report follows the command's end, which only its own release allows.
+	post(whileRunning, step{command: "touch " + latch + "; until [ -e " + latch + "-done ]; do sleep 1; done"})
 	reported(whileRunning)
-	// Reported once the command has run to its end after the release.
-	post(afterEnd, step{command: "until [ -e " + latch + "-done ]; do sleep 1; done; " + reportCommand("answered", finished)})
+	post(afterEnd, step{command: "true"})
 	reported(afterEnd)
-	if len(a.receipts(t, finished)) == 0 {
-		t.Errorf("the command did not run to its end after the message's turn released it")
-	}
 
 	// A message sent while a prompt's turn works is queued behind it, and
 	// starts a turn of its own, once, when that turn has ended.
+	quiesce(ctx, t, r.srv.srv, run)
 	held, behind := a.marker+"/held", a.marker+"/behind-a-turn"
 	post(held, step{command: "sleep 30"})
 	if outcome := post(behind, step{command: "true"}); outcome != acphost.OutcomeQueued {
 		t.Fatalf("a message sent while a turn works had outcome %q, want %q", outcome, acphost.OutcomeQueued)
 	}
 	reported(behind)
-	page, err := a.srv.srv.sched.ACPHistory(domain.RunID(a.run.ID), 0, 0)
+	quiesce(ctx, t, r.srv.srv, run)
+	page, err := a.srv.srv.sched.ACPHistory(run, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	heldAt, heldEnd, behindAt, deliveries := -1, -1, -1, 0
+	heldEnd, behindAt, got := -1, -1, map[string]int{}
 	for i, it := range page.Items {
-		switch {
-		case it.Kind == acphost.KindMessage && it.Message.Role == "user" && strings.Contains(it.Message.Text, tagged(held)):
-			heldAt = i
-		case it.Kind == acphost.KindTurnEnd && heldAt >= 0 && heldEnd < 0:
+		if it.Kind == acphost.KindTurnEnd && got[held] > 0 && heldEnd < 0 {
 			heldEnd = i
-		case it.Kind == acphost.KindMessage && it.Message.Role == "user" && strings.Contains(it.Message.Text, tagged(behind)):
+		}
+		if it.Kind != acphost.KindMessage || it.Message.Role != "user" {
+			continue
+		}
+		for _, turn := range posts {
+			if strings.Contains(it.Message.Text, said(turn)) {
+				got[turn]++
+			}
+		}
+		if got[behind] > 0 && behindAt < 0 {
 			behindAt = i
-			deliveries++
 		}
 	}
-	if deliveries != 1 || heldEnd < 0 || behindAt < heldEnd || len(a.receipts(t, held)) == 0 {
-		t.Errorf("the queued message reached the agent %d times, at item %d; the turn it waited for began at %d and ended at %d, with %d reports\nsession items:\n%s",
-			deliveries, behindAt, heldAt, heldEnd, len(a.receipts(t, held)), a.items(t, 20))
+	for _, turn := range posts {
+		if got[turn] != 1 {
+			t.Errorf("the agent was given %s whole %d times, want once", turn, got[turn])
+		}
+	}
+	if heldEnd < 0 || behindAt < heldEnd || len(a.receipts(t, held)) == 0 {
+		t.Errorf("the queued message reached the agent at item %d; the turn it waited for ended at %d, with %d reports", behindAt, heldEnd, len(a.receipts(t, held)))
+	}
+	if t.Failed() {
+		t.Logf("session items:\n%s", a.items(t, 40))
 	}
 }
+
+// said is the message a test posts to have the agent run a script.
+func said(script string) string { return tagged(script) + " do the scripted steps." }
 
 // turnEnds counts the session's ended turns that a prompt started.
 func (a *realAgentRun) turnEnds(t *testing.T) int {
