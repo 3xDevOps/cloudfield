@@ -219,7 +219,7 @@ func (s *sleeper) woken(ctx context.Context, outcome string) {
 func seen(r protocol.Run) string {
 	raw, _ := json.Marshal(map[string]any{
 		"status": r.Status, "activity": r.Activity, "cause": r.Cause, "reason": r.Reason, "asleep": r.AsleepSince != nil,
-		"waking": r.Waking, "wake_error": r.WakeError, "wait": r.Wait, "wait_conditions": r.WaitConditions,
+		"waking": r.Waking, "wake_error": r.WakeError, "wake_error_since": r.WakeErrorSince, "wait": r.Wait, "wait_conditions": r.WaitConditions,
 	})
 	return string(raw)
 }
@@ -282,6 +282,17 @@ func TestIntegrationRefusedWakeIsKept(t *testing.T) {
 	still := s.get(t)
 	if still.AsleepSince == nil || *still.AsleepSince != s.since || s.prompts() != 0 {
 		t.Fatalf("with no memory the session was prompted %d times, want it asleep and unprompted; a person sees: %s", s.prompts(), seen(still))
+	}
+	// What the wait row reads as "Written to the inbox; the session has not
+	// started yet".
+	written := false
+	if w := still.WaitConditions; len(w) == 1 && w[0].State == protocol.WaitResolved && w[0].DeliveryAttempts > 0 {
+		delivered, err := time.Parse(time.RFC3339Nano, w[0].DeliveredAt)
+		asleep, asleepErr := time.Parse(time.RFC3339Nano, s.since)
+		written = err == nil && asleepErr == nil && !delivered.Before(asleep)
+	}
+	if !written || still.WakeError == "" || still.WakeErrorSince == nil {
+		t.Fatalf("want the wake's message written to the inbox after the session fell asleep and the wake's error with its start; a person sees: %s", seen(still))
 	}
 
 	room := time.Now()
