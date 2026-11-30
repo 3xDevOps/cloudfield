@@ -306,3 +306,56 @@ func TestAnotherFilesystemKeepsNoSaveBandAndCountsOnlyTheStartsOnIt(t *testing.T
 		t.Fatalf("a launch into the GiB a finished start gave back: %v", err)
 	}
 }
+
+// Disk cleanup frees space while writes are under way. A booking made after
+// the rise counts it, so the write that ends next must not count it again
+// as bytes it never wrote.
+func TestSpaceFreedWhileWritesOverlapIsNotCountedTwice(t *testing.T) {
+	const total, memory = uint64(629e9), 29 * gib
+	lines := LinesFor(total, 0, memory)
+	fs := newFake(total, lines.Reserve+10*gib)
+	ledger := NewLedger(fs.measure, 0, memory)
+
+	first, err := ledger.Book(Save, 4*gib, "a memory save")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs.free.Add(8 * gib)
+	second, err := ledger.Book(Save, 4*gib, "a memory save")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs.free.Add(^(4*gib - 1))
+	first()
+	if booked := ledger.Booked(); booked != 4*gib {
+		t.Fatalf("%d bytes booked once the first save has written and ended, want the 4 GiB the second has yet to write", booked)
+	}
+	_, err = ledger.Book(Save, 10*gib+1, "a memory save")
+	var short *Shortage
+	if !errors.As(err, &short) || short.Short() != 1 {
+		t.Fatalf("a save one byte past what the second save leaves above the reserve: %v", err)
+	}
+	fs.free.Add(^(4*gib - 1))
+	second()
+	if booked := ledger.Booked(); booked != 0 {
+		t.Fatalf("%d bytes stayed booked after both saves ended", booked)
+	}
+	if _, err = ledger.Book(Save, 10*gib, "a memory save"); err != nil {
+		t.Fatalf("a save into the 10 GiB left above the reserve: %v", err)
+	}
+
+	// A rise nobody measured before the write ends is seen at its release.
+	fs = newFake(total, lines.Reserve+10*gib)
+	ledger = NewLedger(fs.measure, 0, memory)
+	if first, err = ledger.Book(Save, 4*gib, "a memory save"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = ledger.Book(Save, 4*gib, "a memory save"); err != nil {
+		t.Fatal(err)
+	}
+	fs.free.Add(8 * gib)
+	first()
+	if booked := ledger.Booked(); booked != 4*gib {
+		t.Fatalf("%d bytes booked after a booking that wrote nothing was given back on a filesystem that had gained room, want 4 GiB", booked)
+	}
+}

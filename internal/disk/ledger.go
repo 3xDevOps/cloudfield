@@ -129,7 +129,9 @@ const DataFilesystem = "Cloudfield data filesystem"
 // Nobody reports how far a write has come, so the ledger reads it from the
 // filesystem: free space that has fallen since a booking counts as that
 // booking written, whoever wrote it, and a booking released with free space
-// where it was wrote nothing.
+// where it was wrote nothing. Free space above what the filesystem had with
+// nothing booked written was freed by something else, and moves where every
+// booking held counts from.
 type Ledger struct {
 	measure func() (Usage, error)
 	minFree int64
@@ -140,6 +142,8 @@ type Ledger struct {
 	// data filesystem has once all of it is written.
 	booked uint64
 	after  uint64
+	// risen is all the free space that was ever freed by something else.
+	risen uint64
 	// elsewhere is the part of booked that lands on other filesystems too.
 	elsewhere uint64
 }
@@ -173,11 +177,16 @@ func (l *Ledger) Booked() uint64 {
 	return l.left(data.FreeBytes)
 }
 
+// left is what the bookings have yet to take of free.
 func (l *Ledger) left(free uint64) uint64 {
 	if free <= l.after {
 		return 0
 	}
-	return min(l.booked, free-l.after)
+	if rise := free - l.after; rise > l.booked {
+		l.risen += rise - l.booked
+		l.after = free - l.booked
+	}
+	return free - l.after
 }
 
 // Book sets aside the n bytes the write named what is about to add, until
@@ -209,20 +218,22 @@ func (l *Ledger) Book(class Class, n uint64, what string, also ...Measured) (rel
 		elsewhere = n
 	}
 	l.booked, l.elsewhere = l.booked+n, l.elsewhere+elsewhere
+	risen := l.risen
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			l.mu.Lock()
 			defer l.mu.Unlock()
+			if l.minFree >= 0 {
+				if now, err := l.measure(); err == nil {
+					l.left(now.FreeBytes)
+					// The write took at most what free space fell by, and
+					// leaves the rest of its booking free for good.
+					start := data.FreeBytes + l.risen - risen
+					l.after += n - min(n, start-min(start, now.FreeBytes))
+				}
+			}
 			l.booked, l.elsewhere = l.booked-n, l.elsewhere-elsewhere
-			if l.minFree < 0 {
-				return
-			}
-			if now, err := l.measure(); err == nil {
-				// The write took at most what free space fell by, and
-				// leaves the rest of its booking free for good.
-				l.after += n - min(n, data.FreeBytes-min(data.FreeBytes, now.FreeBytes))
-			}
 		})
 	}, nil
 }
