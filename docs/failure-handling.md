@@ -432,11 +432,13 @@ which browsers showed a need, so one announced before it is not replaced.
 Every launch checks that the Cloudfield data filesystem and Docker's storage
 keep a reserve free: by default the larger of 5 GiB and 5% of the filesystem,
 capped at 20 GiB. With `session-runtime vm` the data filesystem also keeps a
-save band free above the reserve, so that saving a session VM's memory to
-disk always fits: the host's RAM, at most a tenth of the filesystem and at
-least 4 GiB. The reserve plus the save band is the growth line. A host of
+save band above the reserve, room that launches leave for saving a session
+VM's memory to disk: the host's RAM, at most a tenth of the filesystem and
+at least 4 GiB. The reserve plus the save band is the growth line. A host of
 containers saves no memory, so its growth line is its reserve, and so is
-that of Docker's storage on every host.
+that of Docker's storage on every host. The band does not promise that a
+save fits: a VM's own copy of its cache disk writes into it too, and a save
+must fit above what is booked by writes under way, as every write must.
 
 The server books what it is about to write to the data filesystem in one
 ledger and gives the booking back when the write ends, so writes that start
@@ -444,9 +446,14 @@ together never count the same free space. A booking counts at its full size
 from the moment it is made until its write ends, however much of it has
 been written: the ledger reads nothing from how free space moves. A write
 part-way has lowered free space and still holds its whole booking, so it is
-counted twice until it ends. The cost: near a line, a launch, a save or a
-wake can be refused while a large write is under way, and is admitted once
-that write ends. A checkout disk books the clone of its repository and the copy
+counted twice until it ends. The cost: each write under way raises every
+line by its full size until it ends, so a launch, a save or a wake can be
+refused with up to that much really free above its line. On the first host
+in the table below, a launch needs 50 GiB free; while a 35 GB cache disk is
+written back it needs 82.6 GiB, and a memory save needs 32.6 GiB above the
+reserve plus its own size. Six idle sleeps of 4 GiB each at once raise the
+lines by 24 GiB the same way. The refused write is admitted once those
+writes end. A checkout disk books the clone of its repository and the copy
 of that clone into the disk before it clones. Each kind of write must leave
 a line free, above what is booked by writes under way:
 
@@ -517,6 +524,15 @@ above, and after them every cache, image and scratch directory nobody uses:
    container was created from, unless it is still the member's saved or
    previous image, goes in the next image cleanup: the one that ends this
    pass if space is still short, otherwise the hourly one.
+
+A save of a session VM's memory may take free space below the growth line,
+and it starts this cleanup like any other fall below the growth line plus
+4 GiB. So after the memory guard or idle sleeps have saved VMs into the save
+band, the next pass deletes the saved memory of the sessions asleep longest
+(step 1) until that line is free again, once the spares, prepared disks and
+closed sessions' sandboxes are gone. The band comes back that way and as
+sleeping sessions wake. While free space is below the growth line, the disk
+guard described below also pauses session VMs whose disks grow.
 
 If that is not enough, the launch is refused:
 
@@ -894,7 +910,9 @@ launch or wake saved it to make room. It skips a
 VM whose memory is unknown or would not leave the data filesystem its
 reserve above what is booked by writes under way
 ([Recover from disk pressure](#recover-from-disk-pressure)), and for 5
-minutes one whose save failed. A save waits for Cloud Hypervisor to finish
+minutes one whose save failed. A save that leaves the data filesystem less
+than the growth line plus 4 GiB free starts disk cleanup, which can delete
+the saved memory of the sessions asleep longest. A save waits for Cloud Hypervisor to finish
 writing the snapshot, for as long as writing the VM's memory at 20 MiB/s
 takes plus 2 minutes, but the guard waits for it at most 30 seconds. A
 save still running then goes on alone and ends that check. The next check
