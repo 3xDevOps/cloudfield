@@ -197,10 +197,11 @@ func (s *Service) agentDelivered(ctx context.Context, id string, deliveryErr err
 	var err error
 	if errors.Is(deliveryErr, acphost.ErrPromptUnaccepted) {
 		if changed, err = s.cfg.Store.MarkRoomMessageAgentUncertain(ctx, id, failure); err == nil && !changed {
-			// Deliver now may have stored the same doubt first.
+			// Deliver now may have stored the same doubt first. A row
+			// uncertain without a failure is a send still being recorded.
 			var stored *store.RoomMessage
 			if stored, err = s.cfg.Store.GetRoomMessage(ctx, id); err == nil {
-				settled = stored.State == store.RoomMessageUncertain
+				settled = stored.State == store.RoomMessageUncertain && stored.Failure != nil
 			}
 		}
 	}

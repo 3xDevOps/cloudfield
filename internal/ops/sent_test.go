@@ -32,6 +32,7 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 		"behind":       {State: protocol.RoomMessageSent, AgentDelivery: "queued", BehindTurnSince: "2026-11-29T09:30:00Z", BehindTurnSteerable: true},
 		"stuck":        {State: protocol.RoomMessageSent, AgentDelivery: "queued", BehindTurnSince: "2026-11-29T09:30:00Z"},
 		"steer-failed": {State: protocol.RoomMessageUncertain, Failure: &protocol.RoomMessageFailure{Code: "write_uncertain", Message: "deliver now: " + injection}},
+		"agent-gone":   {State: protocol.RoomMessageUncertain, Failure: &protocol.RoomMessageFailure{Code: "agent_disconnected", Message: injection}},
 	}
 	f.answers[protocol.MethodRunRoomList] = func(raw json.RawMessage) (any, error) {
 		var p protocol.RunRoomListParams
@@ -108,6 +109,10 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 	if text, out, m := status("steer-failed"); m["state"] != "uncertain" || out["untrusted"].(map[string]any)["failure"].(map[string]any)["message"] != "deliver now: "+injection ||
 		strings.Contains(text, injection) || !strings.Contains(text, "Its steer into the running turn failed") {
 		t.Fatalf("a message whose deliver now steer failed = %q %v", text, out)
+	}
+	if text, out, m := status("agent-gone"); m["state"] != "uncertain" || m["write"] != "unknown" || out["untrusted"].(map[string]any)["failure"].(map[string]any)["code"] != "agent_disconnected" ||
+		strings.Contains(text, injection) || !strings.Contains(text, "disconnected before taking it") {
+		t.Fatalf("a message written to an agent that disconnected = %q %v", text, out)
 	}
 	if text, _, m := status("a-reply"); m["state"] != keyTaken || m["kind"] != "reply" || !strings.Contains(text, "A message needs another key") {
 		t.Fatalf("a key used for a reply = %q %v", text, m)

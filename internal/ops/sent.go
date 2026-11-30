@@ -46,6 +46,12 @@ func deliverNowFailed(f *protocol.RoomMessageFailure) bool {
 	return f != nil && f.Code == "write_uncertain" && strings.HasPrefix(f.Message, "deliver now:")
 }
 
+// agentGone reports the failure of a message written to an agent that
+// disconnected before taking it.
+func agentGone(f *protocol.RoomMessageFailure) bool {
+	return f != nil && f.Code == "agent_disconnected"
+}
+
 // writeOf is what a stored message's state says of the write that made it.
 func writeOf(m protocol.RoomMessage) string {
 	switch m.State {
@@ -181,10 +187,13 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 		if deliverNowFailed(m.Failure) {
 			summary += " Its steer into the running turn failed with the error under untrusted.failure."
 		}
+		if agentGone(m.Failure) {
+			summary += " It was written to the agent, which disconnected before taking it (under untrusted.failure)."
+		}
 	}
 	// An uncertain message's stored failure only repeats that it is, unless
-	// a deliver now steer failed with it.
-	if m.Failure != nil && (m.State != protocol.RoomMessageUncertain || deliverNowFailed(m.Failure)) {
+	// a deliver now steer failed with it or the agent disconnected on it.
+	if m.Failure != nil && (m.State != protocol.RoomMessageUncertain || deliverNowFailed(m.Failure) || agentGone(m.Failure)) {
 		m.Failure.Message = clip(m.Failure.Message, 1024)
 		untrusted["failure"] = m.Failure
 	}
