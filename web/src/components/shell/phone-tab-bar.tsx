@@ -3,6 +3,7 @@ import type * as React from 'react'
 import { assistantLabel, assistantTriggerID, useAssistantAvailable } from '@/components/assistant/button'
 import { Bell, Ellipsis, List, Plus, Sparkles } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { useUpdateNotice } from '@/components/update-banner'
 import { canLaunch, launchBlocked } from '@/lib/commands'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
 import { useKeyboardUp } from '@/lib/keyboard-inset'
@@ -75,6 +76,8 @@ export function PhoneTabBar() {
   const moreOpen = useStore((s) => s.sidebarDrawerOpen)
   const setMoreOpen = useStore((s) => s.setSidebarDrawerOpen)
   const asking = useAskingCount()
+  // The sidebar's update line is inside More on a phone.
+  const update = useUpdateNotice()
   const assistant = useAssistantAvailable()
   const coarse = useMediaQuery(coarsePointer)
   const attention = useAttentionSupported()
@@ -144,7 +147,8 @@ export function PhoneTabBar() {
         <Tab
           id="sidebar-drawer-trigger"
           label="More"
-          aria-label="More pages"
+          aria-label={update ? `More pages, ${update.title ?? update.text}` : 'More pages'}
+          dot={update !== null}
           icon={<Ellipsis />}
           active={moreOpen || (!assistantOpen && !sessionRoutes.has(route) && route !== 'needs-you')}
           aria-expanded={moreOpen}

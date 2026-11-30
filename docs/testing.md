@@ -46,6 +46,12 @@ over five minutes with it). In CI `make test` and `make test-store` run with
 `-race` on every event, pull requests included: a race that first showed in
 the merge queue failed every entry queued behind it.
 
+`make test TEST_P=4` passes `-p 4` to `go test`, which then builds and
+tests four packages at a time instead of one per CPU; set it on a machine
+with one CPU and memory to spare, where one measured run took 1160 s
+instead of 1880 s under the race detector, kept the CPU full and used
+1.2 GiB more memory.
+
 `make test-store` runs `internal/store` alone under `-race` with the same
 `-gcflags`. CI runs it on every event as the `store-tests` job and leaves
 `internal/store` out of `build-and-test`'s `make test`.
@@ -54,6 +60,7 @@ the merge queue failed every entry queued behind it.
 make test                                   # everything
 make test TEST_PKGS=./internal/store        # only these packages
 make test TEST_SKIP=./internal/ptyhost      # everything but these
+make test TEST_P=4                          # four packages at a time
 go test -race ./internal/scheduler -run '^TestName$' -v
 ```
 
@@ -79,6 +86,60 @@ When you write a test:
   asserts the refusal.
 - Start a bug fix with a test that reproduces it, on the real user path when
   you can. Do not prove the same behavior again at another layer.
+
+### The full-disk test
+
+`TestAFullDiskRecoversWithNobodyActing` in
+`internal/scheduler/full_disk_test.go` runs with `make test`. It guarantees
+that the server keeps its data filesystem from filling, and frees space again
+once the load stops, with nobody closing, deleting or resuming anything.
+
+It drives the real scheduler (launch admission, the reclaim ladder, the disk
+guard, the sleep sweep, the idle close and evidence capture) on the fake VM
+runtime and a simulated 586 GiB filesystem whose free space is its size less
+the fixture files under it. For three simulated days it launches 75 sessions a
+day: subsessions that report success and stay open, sessions their owner
+closes, sessions that sleep with saved memory, sessions with large cache and
+scratch disks, one closed session whose evidence capture always fails, and one
+agent that writes scratch until it is refused. Then three days pass in which
+only the clock moves. Last, what no session owns grows until the filesystem
+is at its floor with nothing left to free, and the supervisor loop turns
+twice more.
+
+Each subtest is one rule, and its failure names the rule and the bytes:
+
+- Free space never goes below the reserve.
+- No launch is refused for disk.
+- The disk guard pauses no working session for space the server could have
+  released.
+- The reclaim ladder never starts a pass within five minutes of one that freed
+  nothing unless something outside it changed. The subtest fails too when the
+  scenario never asks the ladder again after such a pass.
+- A release step makes no runtime call but a stop or a removal: it creates,
+  starts, pauses, resumes, saves, restores and boots no sandbox, attaches to
+  none, runs nothing in one, changes no sandbox's command, and commits, tags
+  and exports no image.
+- At its floor the server holds nothing it may release: no closed session's
+  sandbox, no sleeping session's saved memory, and no sandbox of a subsession
+  that reported success over 24 hours before.
+- Until the filesystem is at its floor, a release step captures no evidence
+  that is not stored yet and publishes no branch.
+- Once the launches stop, the filesystem gains free space and is under 85%
+  used, and no subsession that reported success over 24 hours before is
+  still open.
+- Nothing irreplaceable is destroyed: no sandbox whose work was not committed
+  and published is removed, every open session keeps its scratch, and the
+  session that cannot be captured keeps its sandbox and shows its real error.
+
+A change to what sessions keep on disk, or to admission, reclaim, the disk
+guard, sleep, retention or the idle close, must keep this test passing.
+
+It takes about ten seconds, and about a minute in `make test`, which runs it
+under the race detector:
+
+```sh
+go test ./internal/scheduler -run '^TestAFullDiskRecoversWithNobodyActing$' -v
+```
 
 ## Integration tests
 
@@ -107,12 +168,19 @@ files to itself.
 `INTEGRATION_NORACE` turns it off. CI runs the Docker suites with `-race`:
 once when a pull request is marked ready, in the merge queue and on `main`.
 
-CI splits the suite into two jobs. To repeat one that failed:
+CI splits the suite into four jobs. Each test of `./internal/server` runs in
+exactly one of them: three jobs take tests by name, and
+`integration (server-rest, browser)` skips those names, so it runs every
+other test in the package, a new one included. The name lists are the
+`SERVER_*_TESTS` variables at the top of `.github/workflows/ci-suite.yml`.
+To repeat a job that failed:
 
 | CI job | Variables |
 | --- | --- |
-| `integration (server-rest, browser)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SKIP_PATTERN='^TestIntegration(Chaos\|Coordination\|EndToEnd\|MultiMember\|ServerUpdate)'` with the [browser image](#the-browser-companion) variables, after `make browser-smoke`, then `INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(EndToEnd\|MultiMember\|ServerUpdate)'` |
-| `integration (server-flows, scheduler, rest, agents, smoke)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(Chaos\|Coordination)'`, then `INTEGRATION_SKIP="./internal/harness ./internal/server" INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'`, then the [smoke tests](#real-agent-smoke-tests) and [`make test-agents`](#real-agents-against-a-mock-model) |
+| `integration (server-rest, browser)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SKIP_PATTERN='^TestIntegration(Chaos\|Coordination\|EndToEnd\|MultiMember\|ServerUpdate\|MailRead\|RepeatReports\|Restart)'` with the [browser image](#the-browser-companion) variables, after `make browser-smoke`, then the browser runtime tests |
+| `integration (server-restart, server-flows)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(MailRead\|RepeatReports\|Restart)'`, then `INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(EndToEnd\|MultiMember\|ServerUpdate)'` |
+| `integration (scheduler, other packages)` | `INTEGRATION_SKIP="./internal/harness ./internal/server" INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'` |
+| `integration (server-chaos, agents, smoke)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(Chaos\|Coordination)'`, then `AETHER_ACP_IMAGE=aether-standard:local INTEGRATION_PKGS=./internal/scheduler INTEGRATION_RUN='^TestIntegrationAssistantIssuerMatchesTheBundledCLIs$'`, the [smoke tests](#real-agent-smoke-tests) and [`make test-agents`](#real-agents-against-a-mock-model) |
 
 The merge queue and `main` run the Docker suites on amd64 and also run the
 `arm64` job: the standard-image and browser-image builds, the smoke tests,
@@ -329,7 +397,7 @@ catches it.
 
 `TestSmokeHeadlessNoLogin` runs in CI. It launches each headless template
 with no credentials and passes when the session fails for want of a login, never
-for an unparseable command line. CI's `integration (server-flows, scheduler, rest, agents, smoke)`
+for an unparseable command line. CI's `integration (server-chaos, agents, smoke)`
 job builds the standard image, adds the agent CLIs at their current versions with
 `images/smoke/Dockerfile`,
 and sessions:
@@ -460,7 +528,7 @@ approved API key and a trusted checkout. The Codex config also sets
 `model_auto_compact_token_limit`, so the `compaction` turn's claimed usage
 makes Codex compact.
 
-CI's `integration (server-flows, scheduler, rest, agents, smoke)` job runs both as root. Run them the same way, with Docker and
+CI's `integration (server-chaos, agents, smoke)` job runs both as root. Run them the same way, with Docker and
 git:
 
 ```sh
@@ -518,7 +586,7 @@ AGENT_PINS_APP_KEY secret`.
 The assistant installs the adapters at the versions in `acpregistry.json`, and
 Codex at the `CLIVersion` next to its pin (`internal/harness/acp.go`). It
 refreshes its sign-ins with the endpoints and client ids in
-`internal/scheduler/assistant_container.go`. CI's integration job checks them
+`internal/scheduler/assistant_container.go`. CI's `integration (server-chaos, agents, smoke)` job checks them
 with the test below; after moving any of them, run it yourself:
 
 ```sh
@@ -936,7 +1004,9 @@ Playwright is the runner.
 ```sh
 (cd web && bunx playwright install chromium)        # once, from the repo root
 make test-e2e                                        # builds dist/ first
-make test-e2e E2E_ARGS="'/web/e2e/[a-qs]'"           # CI's shard 1; '/web/e2e/[^a-qs]' is shard 2
+make test-e2e E2E_ARGS="'/web/e2e/[h-kr-s]'"         # CI's shard 1
+make test-e2e E2E_ARGS="'/web/e2e/[ft-z]'"           # CI's shard 2
+make test-e2e E2E_ARGS="'/web/e2e/[^h-kr-sft-z]'"    # CI's shard 3
 make test-e2e E2E_ARGS='--project=chromium run-files.spec.ts'
 cd web && bunx playwright test --project=mobile      # reuse the binaries already in dist/
 ```
@@ -945,13 +1015,15 @@ cd web && bunx playwright test --project=mobile      # reuse the binaries alread
 the dashboard it embeds: a stale binary tests a stale dashboard.
 
 An argument that is not a flag is a regular expression matched against each
-spec file's path. CI's two `dashboard-e2e` jobs split the suite with one
-character class in `.github/workflows/ci-suite.yml`: shard 1 runs the files
-whose path under `web/e2e/` starts with a letter in the class, shard 2 runs
-every other file. A new spec is therefore always in exactly one shard. The
-class is chosen so both take the same time, about 12 minutes of tests each
-when it was set. The job log prints each test's time; when the two jobs
-drift apart, change the class in the workflow and in the command above.
+spec file's path. CI's three `dashboard-e2e` jobs split the suite with two
+character classes in `.github/workflows/ci-suite.yml`: shards 1 and 2 each
+run the files whose path under `web/e2e/` starts with a letter in their own
+class, and shard 3 negates both classes joined, so it runs every other file.
+A new spec is therefore always in a shard, and in exactly one while the two
+classes share no letter. The classes are chosen so the three take the same
+time, about 8 minutes of tests each when they were set. The job log prints
+each test's time; when the jobs drift apart, change the classes in the
+workflow and in the commands above.
 
 There are two projects. `chromium` runs every spec except
 `*.mobile.spec.ts` on a desktop viewport. `mobile` runs only those, as a
@@ -1346,7 +1418,7 @@ branch and nightly on `main` at 08:00 UTC. A pull request, draft or ready, runs 
 a run that skips them shows one skipped `suite` check; in a run that calls it
 each job shows as `suite / <job>`.
 
-The `CI ready` workflow (`.github/workflows/ci-ready.yml`) runs the two
+The `CI ready` workflow (`.github/workflows/ci-ready.yml`) runs the four
 `integration` jobs and `dashboard-e2e` once per pull request: when it is
 marked ready, or opened ready. A push starts no run of it, so a draft does
 not pay for those jobs, and the author sees a failure before the pull request
@@ -1420,7 +1492,7 @@ collaborators are not asked). A fork can edit the workflows, so read its
 standard images without a build cache, so no cache another workflow wrote
 reaches a published image.
 
-The two `integration` jobs, `arm64` and `dashboard-e2e` delete about 22 GB of
+The four `integration` jobs, `arm64` and `dashboard-e2e` delete about 22 GB of
 toolchains preinstalled on the runner (`.github/actions/free-disk`). The
 deletion runs as the systemd unit `free-disk` while the job restores its
 caches and builds its images. The step before the job's first test step waits
@@ -1432,10 +1504,10 @@ for it, prints `df -h /` and fails the job if `rm` failed.
 | `lint` | Formatting, workflow lint, `make lint` (golangci-lint, which includes `go vet` and shadow, then `make vet-client`, `go vet` of the client and the packages it is built from for Windows and macOS), then the script and native hook tests; `make vulncheck` as advice on every session that runs the full suite | `make fmt-check lint-workflows lint test-scripts test-native-hooks` |
 | `build-and-test` | Unit tests except `internal/store`, with `-race`, then `make build` | `make test TEST_SKIP=./internal/store build` |
 | `store-tests` | `internal/store`'s unit tests, always with `-race` | `make test-store` |
-| `integration (server-rest, browser)`, `integration (server-flows, scheduler, rest, agents, smoke)` | [Integration tests](#integration-tests), the [smoke tests](#real-agent-smoke-tests), [real agents against a mock model](#real-agents-against-a-mock-model) and [the browser companion](#the-browser-companion), on amd64 | See the table under Integration tests |
+| `integration (server-rest, browser)`, `integration (server-restart, server-flows)`, `integration (scheduler, other packages)`, `integration (server-chaos, agents, smoke)` | [Integration tests](#integration-tests), the [smoke tests](#real-agent-smoke-tests), [real agents against a mock model](#real-agents-against-a-mock-model) and [the browser companion](#the-browser-companion), on amd64 | See the table under Integration tests |
 | `arm64` | Standard and browser image builds, smoke tests and browser runtime tests on arm64 | Same commands on an arm64 host |
 | `dashboard` | `bun run typecheck` and `bun run test` | Same, from `web/` |
-| `dashboard-e2e` | [End-to-end suite](#the-dashboard-end-to-end-suite) in two shards | `make test-e2e` with [one shard's filter](#the-dashboard-end-to-end-suite) |
+| `dashboard-e2e` | [End-to-end suite](#the-dashboard-end-to-end-suite) in three shards | `make test-e2e` with [one shard's filter](#the-dashboard-end-to-end-suite) |
 | `windows`, `windows-install` | [Windows](#windows); `windows` also scans `release-build`'s Windows binaries with Defender, and the `windows-install` install (zip) and update legs package and launch the Windows desktop zip on amd64 and arm64 | |
 | `release-build (binaries, desktop, android)` | `make release-binaries`, `cloudfield gui build` on Linux with and without Node on `PATH`, `make android` | `make release-binaries`, [Desktop shell](../CONTRIBUTING.md#desktop-shell), `make android` |
 | `edge-image` | [The edge image](#the-edge-image) and [qualification](#edge-upgrade-qualification) | |

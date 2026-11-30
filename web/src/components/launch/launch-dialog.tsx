@@ -16,7 +16,7 @@ import { ExtraRepos } from '@/components/launch/extra-repos'
 import { PhoneLaunchSheet } from '@/components/launch/phone-launch'
 import { LinkedIssue, OfferedIssue } from '@/components/launch/linked-issue'
 import { AgentOptions, needsTask, RunFields, useAgentChoice } from '@/components/launch/run-fields'
-import { emptyLimits, parseLimits, useServerRunLimits } from '@/components/launch/run-limits'
+import { emptyLimits, loweredText, parseLimits, useServerRunLimits } from '@/components/launch/run-limits'
 import { useWarmBase } from '@/components/launch/warm-base'
 import { fallbackFromSaved, fallbackToSaved, SaveAccountDefault, SavedIssues, savedOwnLogins } from '@/components/launch/saved-defaults'
 import { AdoptCommand, adoptCommand, SetupOutput, setupOutput } from '@/components/launch/setup-output'
@@ -336,15 +336,18 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     }
     // A server that keeps a launch it has no room for is asked to: the
     // launch then waits, with the server's refusal, instead of failing.
-    const { run, waiting } = launchWaits ? await launchOnce(params) : { run: await api.runLaunch(params), waiting: undefined }
+    const { run, waiting, limits: given, limits_asked: asked } = launchWaits ? await launchOnce(params) : { run: await api.runLaunch(params) }
     if (!signedIn()) return
     rememberChoice(harness, mode, chosenModel)
     if (run) upsertRun(run)
     if (waiting) useStore.getState().upsertWaitingLaunch(waiting, true)
     if (useStore.getState().launchDraft?.id === draftID) discard()
     navigate('run', { runId: run?.id ?? waiting?.id ?? '' })
-    if (run) toast.success('Session launched')
-    else toast.message('The server has no room yet. The launch waits and starts by itself.')
+    const lowered = asked && given ? loweredText(asked, given) : ''
+    const held = lowered ? `, within the server limit: ${lowered}` : ''
+    if (run) toast.success(lowered ? `Session launched within the server limit: ${lowered}.` : 'Session launched')
+    else if (waiting?.refusal) toast.message(`The launch waits and starts by itself${held}.`, { description: waiting.refusal })
+    else toast.message(`The server has no room yet. The launch waits and starts by itself${held}.`)
   }
 
   const submit = async () => {

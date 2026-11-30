@@ -436,6 +436,11 @@ const FeatureLoginsPerUseUnshared = "logins-per-use-unshared"
 // param.
 const FeatureLaunchWait = "launch-wait"
 
+// FeatureLaunchLimits marks a server that holds a launch's own limits to
+// its session limits unless a super admin launches. An older server gives
+// a launch whatever limits it asks for.
+const FeatureLaunchLimits = "launch-limits"
+
 // CapabilityRunRepos is listed in a gateway's capability methods but is not an RPC method.
 const CapabilityRunRepos = "run.repos"
 
@@ -613,6 +618,11 @@ type RunLaunchResult struct {
 	// same request with the same idempotency_key returns it again while it
 	// waits, and its session once it started.
 	Waiting *LaunchWaiting `json:"waiting,omitempty"`
+	// Limits are the launch's own limits as the session was given them.
+	// LimitsAsked is set when that is less than the launch asked for: only
+	// a super admin's launch may exceed the server's session limits.
+	Limits      *RunLimits `json:"limits,omitempty"`
+	LimitsAsked *RunLimits `json:"limits_asked,omitempty"`
 }
 
 const (

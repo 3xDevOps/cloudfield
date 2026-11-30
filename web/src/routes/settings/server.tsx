@@ -52,7 +52,8 @@ export function ServerSection({ client = api }: { client?: Api } = {}) {
   }, [client])
   if (!info) return null
   const failed = [server, cli].find((t) => t.state === 'check_failed')
-  const current = server.state === 'up_to_date' ? server : cli.state === 'up_to_date' ? cli : null
+  // Only the server's own check can say it is current: not a current client.
+  const current = server.state === 'up_to_date' ? server : null
   const checking = server.state === 'checking' || cli.state === 'checking'
   const waiting = server.state === 'channel_wait' ? server : null
   const checkedLine = waiting
@@ -77,12 +78,13 @@ export function ServerSection({ client = api }: { client?: Api } = {}) {
               {update?.action && (
                 <Button
                   size="sm"
+                  variant={update.label ? 'secondary' : 'primary'}
                   onClick={() => {
                     clearDismissed()
                     openUpdates(true)
                   }}
                 >
-                  Update…
+                  {update.label ?? 'Update'}…
                 </Button>
               )}
               <Button size="sm" variant="secondary" disabled={checking} onClick={checkForUpdates}>
@@ -167,7 +169,7 @@ function RunLimitsRow({ client }: { client: Api }) {
     <SettingRow
       id="run-limits"
       label="Session limits"
-      help={`Memory, CPU and process ceiling for every session's sandbox, applied to sessions started after you save. A session's launch options can override them. Now: ${limitsText(limits.effective)}.`}
+      help={`Memory, CPU and process ceiling for every session's sandbox, applied to sessions started after you save. A session's launch options can lower them; only a super admin's can raise them. Now: ${limitsText(limits.effective)}.`}
       control={(
         <Button size="sm" disabled={draft === null || saving || !parsed.limits} onClick={save}>
           {saving ? 'Saving…' : 'Save'}
