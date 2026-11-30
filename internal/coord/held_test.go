@@ -46,8 +46,8 @@ func TestStatusCarriesOnlyTheCallersHeldLines(t *testing.T) {
 		if !disabled && !slices.ContainsFunc(st.Peers, func(p protocol.CoordPeer) bool { return p.RunID == string(peer) }) {
 			t.Fatalf("status peers = %+v, want the peer listed", st.Peers)
 		}
-		if hook, err := h.svc.hookRunStatus(context.Background(), mine); err != nil || hook.VMHeldBack != nil || len(held.asked) != 1 {
-			t.Fatalf("disabled %v: a hook's status = %q (err %v) after asking for %v, want no lines and nothing asked", disabled, hook.VMHeldBack, err, held.asked)
+		if hook, hookErr := h.svc.hookRunStatus(context.Background(), mine); hookErr != nil || hook.VMHeldBack != nil || len(held.asked) != 1 {
+			t.Fatalf("disabled %v: a hook's status = %q (err %v) after asking for %v, want no lines and nothing asked", disabled, hook.VMHeldBack, hookErr, held.asked)
 		}
 
 		held.lines = nil
