@@ -214,7 +214,7 @@ func TestDeliverNowRacingTheTurnsEndDeliversOnce(t *testing.T) {
 // end delivers it once.
 func TestDeliverNowLeavesAPausedRunsMessageQueued(t *testing.T) {
 	t.Parallel()
-	const body = "wait out the pause"
+	const body = "after the pause ends"
 	e, run, send := queuedRoomMessage(t, body, nil)
 	if err := e.sched.Pause(t.Context(), run.ID, e.member.ID); err != nil {
 		t.Fatal(err)
@@ -232,9 +232,15 @@ func TestDeliverNowLeavesAPausedRunsMessageQueued(t *testing.T) {
 	if err := e.sched.Resume(t.Context(), run.ID, e.member.ID); err != nil {
 		t.Fatal(err)
 	}
-	endTurnSendsNothing(t, e, run.ID, body)
-	waitFor(t, "the message delivered", func() bool {
+	if err := e.sched.ACPCancel(t.Context(), run.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the message delivered as the next turn", func() bool {
 		r, err := send(body, false)
 		return err == nil && r.Message.AgentDelivery == store.AgentDelivered
 	})
+	waitFor(t, "the agent idle", func() bool { return !e.sched.acp.session(run.ID).State().TurnInFlight })
+	if n := sentTimes(t, e, run.ID, body); n != 1 {
+		t.Fatalf("the agent got the message %d times, want once", n)
+	}
 }
