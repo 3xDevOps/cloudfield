@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -26,6 +27,9 @@ const (
 	// below it.
 	heldShare        = 0.10
 	heldMinThrottled = 10
+	// heldEarlier is how long a freeze or a save for memory is told once
+	// it ended.
+	heldEarlier = time.Hour
 )
 
 // cpuUseRuntime optionally reports each running VM's CPU counters on the
@@ -95,25 +99,92 @@ func (s *Scheduler) readVMCPU(ctx context.Context, source cpuUseRuntime, clock f
 	}
 }
 
-// Held is what held run's VM back for CPU over about the last minute. It
-// says nothing of a VM that is asleep or paused, or that the watch has
-// stopped reading.
+// Held is what held run's VM back for CPU over about the last minute, and
+// for memory. It says nothing of the CPU of a VM that is asleep or paused,
+// or that the watch has stopped reading.
 func (s *Scheduler) Held(run domain.RunID) domain.RunHeld {
+	return s.heldAt(run, time.Now())
+}
+
+func (s *Scheduler) heldAt(run domain.RunID, now time.Time) domain.RunHeld {
 	s.mu.Lock()
-	var id runtime.ID
-	if e := s.runs[run]; e != nil && e.asleepSince.IsZero() && !e.paused {
-		id = e.containerID
+	e := s.runs[run]
+	if e == nil {
+		s.mu.Unlock()
+		return domain.RunHeld{}
 	}
+	id, awake := e.containerID, e.asleepSince.IsZero() && !e.paused
+	var savedAt time.Time
+	if !e.asleepSince.IsZero() && e.asleepSaved && !e.asleepSince.After(e.memorySavedAt) {
+		savedAt = e.memorySavedAt
+	}
+	wakes, lastSave := e.memorySaved > 0, e.lastMemorySave
 	s.mu.Unlock()
+	var held domain.RunHeld
+	if awake {
+		held = s.heldCPU(id, now)
+	}
+	s.vmFreezes.mu.Lock()
+	since, frozen := s.vmFreezes.since[id]
+	lastFreeze, froze := s.vmFreezes.last[id]
+	s.vmFreezes.mu.Unlock()
+	if frozen {
+		vms, ok := s.cfg.Runtime.(runtime.FreezeRuntime)
+		frozen = ok && slices.Contains(vms.Frozen(), id)
+	}
+	switch {
+	case frozen:
+		held.Frozen, held.FrozenSince = true, since
+		span := "since before the server restarted"
+		if !since.IsZero() {
+			span = "for " + heldFor(now.Sub(since))
+		}
+		held.Lines = append(held.Lines, "This session's VM has been frozen "+span+": the server was running out of memory. It carries on by itself once memory is free again.")
+	case froze && now.Sub(lastFreeze.To) < heldEarlier:
+		held.LastFrozen = &lastFreeze
+		held.Lines = append(held.Lines, fmt.Sprintf("This session's VM was frozen for %s, until %s ago: the server was running out of memory.",
+			heldFor(lastFreeze.To.Sub(lastFreeze.From)), heldFor(now.Sub(lastFreeze.To))))
+	}
+	switch {
+	case !savedAt.IsZero():
+		held.MemorySavedAt = savedAt
+		wake := "It wakes on its next use."
+		if wakes {
+			wake = "It wakes on its own once memory is free again."
+		}
+		held.Lines = append(held.Lines, fmt.Sprintf("This session's VM was saved to disk %s ago: the server was running out of memory. %s", heldFor(now.Sub(savedAt)), wake))
+	case !lastSave.To.IsZero() && now.Sub(lastSave.To) < heldEarlier:
+		held.LastMemorySave = &lastSave
+		held.Lines = append(held.Lines, fmt.Sprintf("This session's VM was saved to disk for memory for %s, until %s ago.",
+			heldFor(lastSave.To.Sub(lastSave.From)), heldFor(now.Sub(lastSave.To))))
+	}
+	return held
+}
+
+func (s *Scheduler) heldCPU(id runtime.ID, now time.Time) domain.RunHeld {
 	s.vmCPU.mu.Lock()
 	ring := s.vmCPU.rings[id]
-	if len(ring) < 2 || time.Since(ring[len(ring)-1].at) > vmCPUStale {
+	if len(ring) < 2 || now.Sub(ring[len(ring)-1].at) > vmCPUStale {
 		s.vmCPU.mu.Unlock()
 		return domain.RunHeld{}
 	}
 	first, last := ring[0], ring[len(ring)-1]
 	s.vmCPU.mu.Unlock()
 	return heldOver(first, last)
+}
+
+// heldFor is d in plain words: 45 s, 12 min, 2 h 5 min.
+func heldFor(d time.Duration) string {
+	d = max(0, d)
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%d s", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%d min", int(d.Minutes()))
+	case int(d.Minutes())%60 == 0:
+		return fmt.Sprintf("%d h", int(d.Hours()))
+	}
+	return fmt.Sprintf("%d h %d min", int(d.Hours()), int(d.Minutes())%60)
 }
 
 // heldOver reads only the unit's own counters, so it never speaks of

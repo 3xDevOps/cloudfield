@@ -918,13 +918,13 @@ Enhanced Claude Code session frees its memory on its own after
 in a VM. A closed session VM or Enhanced session frees it as soon as it is
 closed. Running work in a container is never stopped to make room.
 
-## A session held back for CPU
+## A session held back for CPU or memory
 
 The server reads each session VM's unit cgroup on the host
 (`/sys/fs/cgroup/aether.slice/aether-vm-<run id>.service/`: `cpu.stat`,
 `cpu.pressure`, `cpu.max`) every 10 seconds and keeps about a minute.
 `run.held` ([local-gateway.md](local-gateway.md)) answers with up to two
-lines. They say "this session's VM" because the unit also runs Cloud
+CPU lines. They say "this session's VM" because the unit also runs Cloud
 Hypervisor's and the file server's threads, and they never name another
 session.
 
@@ -935,11 +935,26 @@ session.
 
 Time the limit stops the unit counts as waiting too, so with both lines the
 second ends at "the last minute.". A window other than a minute is given in
-seconds. There are no lines for a VM waiting on the model or on disk, for a
+seconds. There are no CPU lines for a VM waiting on the model or on disk, for a
 frozen, paused, sleeping or stopped VM, in its first 30 seconds of readings, or for a
 session in a Docker container. The waiting line cannot tell other work from
 the VM's own threads queueing for fewer free CPUs than they number: two busy
 threads in one cgroup on a one-CPU host read as 100% waited.
+
+`run.held` also says when the [memory brake](#recover-from-memory-pressure)
+froze the VM or the memory guard saved it to disk, also while the VM is
+asleep. A line about a freeze or a save that ended stays for an hour.
+
+| Line | Shown when |
+| --- | --- |
+| `This session's VM has been frozen for 12 min: the server was running out of memory. It carries on by itself once memory is free again.` | The brake keeps the VM frozen. For a VM a server before this one froze, `for 12 min` reads `since before the server restarted` |
+| `This session's VM was frozen for 45 s, until 3 min ago: the server was running out of memory.` | The brake's last freeze ended, thawed or saved, in the last hour |
+| `This session's VM was saved to disk 4 min ago: the server was running out of memory. It wakes on its own once memory is free again.` | The VM sleeps, saved for memory. The last sentence is `It wakes on its next use.` when the guard does not wake it itself: the session was idle, or the guard's wake failed |
+| `This session's VM was saved to disk for memory for 10 min, until 2 min ago.` | The VM woke from a save for memory in the last hour |
+
+The guard freezes a VM for the length of its save too; that freeze has no
+line of its own. The server keeps these facts in memory only: after a
+restart it tells of a VM it finds frozen, and of no earlier freeze or save.
 
 ## Capture an unresponsive host
 
@@ -1180,7 +1195,17 @@ holds the latest VM counts. A server start deletes counter rows older than
 | `wait-end` | One that waited stopped waiting | `launch`, `subsession` | `started`, `refused`, `cancelled`, `expired` (a launch only) |
 | `pass` | A launch was admitted while launches waited for room | `launch` | |
 | `freeze` | The memory brake froze at least one session VM, once each time it engages | | |
-| `save` | The memory guard, or an admission short of memory, saved a session VM to disk | `idle`, `working`, `closed` (a closed session's VM, stopped and not saved) | |
+| `freeze` | A session VM's brake freeze ended, thawed or saved; `waited_seconds` is how long it was frozen | `thawed` | |
+| `save` | The memory guard, or an admission short of memory, saved a session VM to disk | `idle`, `working`, `closed` (a closed session's VM, stopped and not saved). `working` is the agent's state when the guard listed the VMs it could save: a VM whose agent was idle then but whose guest was busy, or that was frozen, wakes as a working one yet counts `idle` | |
+| `vm-time` | Written about once a minute while session VMs are awake | `awake`: `waited_seconds` is the time session VMs were awake or frozen, summed over the VMs, as counted every 5 seconds | |
+
+`vm-time awake` is not logged. Divide another counter by its
+`waited_seconds` / 3600 for a rate per hour of awake VM: the seconds frozen
+(`freeze thawed`) or the saves of working VMs (`save working`). A released
+dashboard lists `freeze thawed` and `vm-time awake` under "All N counters",
+and `cloudfield-server status` with the other counters, by count only. With
+`vm-time awake` written while any VM is awake, neither says that nothing was
+counted.
 
 Each row holds the `count` and the sum of each event's figures, in bytes:
 
@@ -1200,7 +1225,8 @@ Each row holds the `count` and the sum of each event's figures, in bytes:
 - `vm_bytes`: what a saved VM held.
 - `waited_seconds` and `max_waited_seconds`: the total and the longest
   wait: for a launch from when it was asked for, for a subsession from its
-  first refusal for room, when its parent was told it waits. A subsession held behind a waiting sibling
+  first refusal for room, when its parent was told it waits; for
+  `freeze thawed` and `vm-time awake`, the time in the table above. A subsession held behind a waiting sibling
   that then starts at its first attempt is not counted.
 - `last_at`, `last_run` and `last_text`: the counter's latest event, with
   the refusal as its caller got it.

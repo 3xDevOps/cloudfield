@@ -79,6 +79,7 @@ func (s *Scheduler) countCapacityEvents(ctx context.Context, counts store.Capaci
 	// an earlier one left.
 	var recorded *domain.VMCounts
 	var recordedAt time.Time
+	var awake awakeTime
 	vms := time.NewTicker(vmCountEvery)
 	defer vms.Stop()
 	for {
@@ -87,7 +88,11 @@ func (s *Scheduler) countCapacityEvents(ctx context.Context, counts store.Capaci
 		case <-ctx.Done():
 			return
 		case now := <-vms.C:
-			if counted := s.VMs(); recorded == nil || counted != *recorded || now.Sub(recordedAt) >= vmCountKept {
+			counted := s.VMs()
+			if sum, due := awake.add(counted, now); due {
+				countAwake(ctx, counts, sum, now)
+			}
+			if recorded == nil || counted != *recorded || now.Sub(recordedAt) >= vmCountKept {
 				if err := counts.RecordVMCounts(ctx, counted, now); err != nil {
 					slog.Warn("scheduler: capacity: record the session VM counts", "error", err)
 				}
@@ -123,6 +128,41 @@ func (s *Scheduler) countCapacityEvents(ctx context.Context, counts store.Capaci
 		if err != nil {
 			slog.Warn("scheduler: capacity: count "+e.Kind, "error", err)
 		}
+	}
+}
+
+// opAwake counts the time session VMs were awake or frozen.
+const opAwake = "awake"
+
+// awakeTime adds up, between VM counts, the time the session VMs were
+// awake or frozen, and is due once every vmCountKept.
+type awakeTime struct {
+	last, flushed time.Time
+	sum           time.Duration
+}
+
+func (a *awakeTime) add(c domain.VMCounts, now time.Time) (time.Duration, bool) {
+	if a.last.IsZero() {
+		a.flushed = now
+	} else {
+		a.sum += time.Duration(c.Awake+c.Frozen) * now.Sub(a.last)
+	}
+	a.last = now
+	if a.sum == 0 || now.Sub(a.flushed) < vmCountKept {
+		return 0, false
+	}
+	sum := a.sum
+	a.sum, a.flushed = 0, now
+	return sum, true
+}
+
+// countAwake writes the awake time straight to its counter: through
+// countCapacity it would log a line every minute.
+func countAwake(ctx context.Context, counts store.CapacityStore, sum time.Duration, now time.Time) {
+	writeCtx, cancel := context.WithTimeout(ctx, capacityProbeTimeout)
+	defer cancel()
+	if err := counts.CountCapacityEvent(writeCtx, domain.CapacityEvent{At: now.UTC(), Kind: domain.CapacityVMTime, Op: opAwake, Waited: sum}); err != nil {
+		slog.Warn("scheduler: capacity: count the session VMs' awake time", "error", err)
 	}
 }
 
