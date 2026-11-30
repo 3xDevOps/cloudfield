@@ -1245,9 +1245,10 @@ What the counts are not:
   only a save that succeeded. Only an Enhanced Claude Code session reports
   its tasks; a Standard session, or a dev server run in a terminal, is never
   counted. A task the agent waits for, such as a subagent or a workflow,
-  keeps the VM awake, so the tasks counted are ones it does not wait for: a
-  background shell, which may be a finished-soon check or an idle dev
-  server alike.
+  is not counted: it keeps the VM awake through the idle check, and a guard
+  save under it is a `working` one. The tasks counted are ones the agent
+  does not wait for: a background shell, which may be a finished-soon check
+  or an idle dev server alike.
 - A disk refusal's figures are in its text. A refusal for browser CPU is
   not counted.
 - An event whose end falls in a server restart, such as a waiting

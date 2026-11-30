@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -227,11 +229,13 @@ func (s *Scheduler) countBackgroundSave(e *supervised, cause string, tasks bool)
 	}
 }
 
-// agentTasksAlive reports whether run's agent has a live background task.
-// Only an Enhanced session's agent reports its tasks.
+// agentTasksAlive reports whether run's agent has a live background task
+// it does not wait for: one it waits for keeps the session working, and
+// its save is a working VM's. Only an Enhanced session's agent reports its
+// tasks.
 func (s *Scheduler) agentTasksAlive(run domain.RunID) bool {
 	sess := s.acp.session(run)
-	return sess != nil && len(sess.State().Tasks) > 0
+	return sess != nil && slices.ContainsFunc(sess.State().Tasks, func(t acphost.Task) bool { return !t.Holds })
 }
 
 // passWaitingLaunches counts the launch of run against every launch that
