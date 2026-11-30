@@ -8264,9 +8264,9 @@ Categories:
   answers `server.run_limits`: CPUs, memory in GiB and processes, empty
   meaning the flag or automatic value shown in grey, and **Save**. The launch
   dialog reads the same method for the grey values and sends a
-  session's own `limits` under **Resource limits**. The server holds a
-  non-super-admin's `limits` to its own, field by field, so for a member a
-  typed value above the grey one turns the help line into `This session gets
+  session's own `limits` under **Resource limits**. A server whose
+  `server.info` lists `launch-limits` holds a non-super-admin's `limits` to
+  its own, field by field; on such a server, for a member a typed value above the grey one turns the help line into `This session gets
   8 CPUs, not 64: that is the server limit. A super admin can raise it in
   Settings → Server → Session limits.`, naming each such field, and the
   section's header shows what the session gets; Launch stays enabled. A super admin's help line adds `As a super admin you may go
