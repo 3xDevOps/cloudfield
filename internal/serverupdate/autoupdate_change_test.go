@@ -407,7 +407,14 @@ func TestUpdateNowClosesStartsWithForceAndWaitsForTheStartsUnderWay(t *testing.T
 	if got := reads.Load(); got != 0 {
 		t.Fatalf("busy read %d times before the restart ran, want none", got)
 	}
-	go restart()
+	// The fake exec returns, so the restart goes on to undo: it must end
+	// before the next test replaces the build it reads.
+	restarted := make(chan struct{})
+	go func() {
+		defer close(restarted)
+		restart()
+	}()
+	t.Cleanup(func() { <-restarted })
 	select {
 	case <-e.execs:
 	case <-time.After(10 * time.Second):
@@ -430,7 +437,14 @@ func TestUpdateNowWaitsForStartsOnlyUntilTwoMinutesAfterAdmissionClosed(t *testi
 	e.svc.mu.Lock()
 	e.svc.closedAt = time.Now().Add(-startsBound - time.Second)
 	e.svc.mu.Unlock()
-	go restart()
+	// The fake exec returns, so the restart goes on to undo: it must end
+	// before the next test replaces the build it reads.
+	restarted := make(chan struct{})
+	go func() {
+		defer close(restarted)
+		restart()
+	}()
+	t.Cleanup(func() { <-restarted })
 	select {
 	case <-e.execs:
 	case <-time.After(5 * time.Second):
