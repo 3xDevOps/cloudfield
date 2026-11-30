@@ -535,7 +535,9 @@ after the woken session has been quiet through five retries.
 `TestIntegrationRefusedWakeIsKept` resolves the condition while the runtime
 reports no available memory: the wake is refused with `scheduler:
 insufficient host memory headroom`, the session stays asleep, and once
-memory is back the server wakes it once without being asked.
+memory is back the server wakes it once without being asked. Memory stays
+short for 20 seconds, past the last of the retries a refused wake gets 1, 2,
+4 and 8 seconds apart, so only the periodic retry can land the wake.
 `TestIntegrationClaudeQueuedMessage` ends a turn with a shell command
 running in the background until a file exists. Only the turn of a plain
 message sent then creates the file, so the agent must take that message

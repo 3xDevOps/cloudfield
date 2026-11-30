@@ -35,6 +35,11 @@ const (
 	waitPoll  = 4 * time.Second
 )
 
+// wakeRefused outlasts the retries a refused wake gets on its own, 1, 2, 4
+// and 8 seconds apart (coord's enhancedWakeRetries), so that only the
+// periodic retry is left to land it.
+const wakeRefused = 20 * time.Second
+
 // wakeLimit covers the three minutes a wake may take.
 const wakeLimit = 4 * time.Minute
 
@@ -192,8 +197,8 @@ func (s *sleeper) prompts() int {
 
 // woken waits for the wake to reach the model in the session's own
 // conversation, lets the server's next retries pass with the wake's mail
-// still unread, and then requires one prompt, an awake session and the one inbox
-// message saying what resolved.
+// still unread, and then requires one prompt, an awake session and the one
+// inbox message saying what resolved.
 func (s *sleeper) woken(ctx context.Context, outcome string) {
 	s.t.Helper()
 	s.waitFor(ctx, s.t, "the agent's request carrying the wake", s.prompted)
@@ -296,7 +301,7 @@ func TestIntegrationRefusedWakeIsKept(t *testing.T) {
 	}
 	t.Logf("when the wake is first refused a person sees: %s", seen(refused))
 
-	time.Sleep(wakeQuiet)
+	time.Sleep(wakeRefused)
 	still := s.get(t)
 	if still.AsleepSince == nil || *still.AsleepSince != s.since || s.prompts() != 0 {
 		t.Fatalf("with no memory the session was prompted %d times, want it asleep and unprompted; a person sees: %s", s.prompts(), seen(still))
