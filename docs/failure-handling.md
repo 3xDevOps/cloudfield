@@ -846,7 +846,11 @@ twice the floor is free and `full avg10` is below 60%. Then a session it
 saved while its agent worked, or while its guest still used the CPU, wakes
 on its own, one at a time, the first saved first among those whose memory
 fits above twice the floor. That wake passes the same check as any wake, so
-the guard never wakes one into memory another is still loading. The guard
+the guard never wakes one into memory another is still loading. A message
+queued behind the turn of an Enhanced session saved while it worked is kept:
+it starts its turn when the woken turn ends, also after a server restart
+while the VM was saved. If the session ends before an agent takes it, the
+message reads **Not sent**. The guard
 does not wait for it: a wake that hangs leaves the guard saving the other
 VMs every check, and holds up only the next wake. A wake that
 admission refuses is tried again at the next check; one that fails otherwise is not, and its timeline says
