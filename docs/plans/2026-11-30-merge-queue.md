@@ -47,7 +47,8 @@ The savings below are from one model (`evidence/same-baseline.md`): the
 window's real arrivals and run lengths replayed under today's rule, with the
 failure rate still open on main (0.078). Its baseline is a median 134
 minutes from queued to merged, p90 562. Under the old rule the same model
-reproduces the real window to within 10%. Each saving is minutes per merged
+reproduces the real window to within 10% when replayed with the real
+failures. Each saving is minutes per merged
 pull request, median and mean; the three are about equal, so the order is by
 cost. They overlap and do not add.
 
