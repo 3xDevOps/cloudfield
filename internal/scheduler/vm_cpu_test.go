@@ -33,7 +33,7 @@ func heldAfter(t *testing.T, span time.Duration, periods, throttled uint64, wait
 		pressure := *use.PressureSomeUsec
 		use.PressureSomeUsec = &pressure
 		rt.use = map[runtime.ID]sysstats.CgroupCPUStat{"vm-a": use}
-		s.readVMCPU(t.Context(), rt, start.Add(at))
+		s.readVMCPU(t.Context(), rt, func() time.Time { return start.Add(at) })
 		use.Periods += periods
 		use.Throttled += throttled
 		*use.PressureSomeUsec += waited
@@ -76,7 +76,7 @@ func TestHeldForgetsAVMNoLongerRead(t *testing.T) {
 	for i, waited := range []float64{0, 60_000_000} {
 		w := waited
 		rt.use = map[runtime.ID]sysstats.CgroupCPUStat{"vm-a": {PressureSomeUsec: &w}}
-		s.readVMCPU(t.Context(), rt, start.Add(time.Duration(i)*time.Minute))
+		s.readVMCPU(t.Context(), rt, func() time.Time { return start.Add(time.Duration(i) * time.Minute) })
 	}
 	if len(s.Held("run").Lines) != 1 {
 		t.Fatalf("lines = %q, want the waiting line", s.Held("run").Lines)
@@ -87,8 +87,31 @@ func TestHeldForgetsAVMNoLongerRead(t *testing.T) {
 	}
 	s.runs["run"].asleepSince = time.Time{}
 	rt.use = nil
-	s.readVMCPU(t.Context(), rt, start.Add(2*time.Minute))
+	s.readVMCPU(t.Context(), rt, func() time.Time { return start.Add(2 * time.Minute) })
 	if held := s.Held("run"); len(held.Lines) != 0 || len(s.vmCPU.rings) != 0 {
 		t.Fatalf("a VM gone, frozen or stopped: held = %+v, rings = %v", held, s.vmCPU.rings)
+	}
+}
+
+// A unit started again under the same name counts from zero: its readings
+// are not subtracted from the unit before it.
+func TestHeldStartsOverWhenTheVMsCountersFell(t *testing.T) {
+	t.Parallel()
+	rt := &cpuRuntime{}
+	s := &Scheduler{cfg: Config{Runtime: rt}, runs: map[domain.RunID]*supervised{"run": {runID: "run", containerID: "vm-a"}}}
+	start := time.Now()
+	read := func(at time.Duration, use sysstats.CgroupCPUStat) {
+		rt.use = map[runtime.ID]sysstats.CgroupCPUStat{"vm-a": use}
+		s.readVMCPU(t.Context(), rt, func() time.Time { return start.Add(at) })
+	}
+	read(0, sysstats.CgroupCPUStat{UsageUsec: 9_000_000, Periods: 6000, Throttled: 20, QuotaCores: 2})
+	read(40*time.Second, sysstats.CgroupCPUStat{UsageUsec: 500_000, Periods: 500, Throttled: 60, QuotaCores: 2})
+	if held := s.Held("run"); len(held.Lines) != 0 {
+		t.Fatalf("right after the unit started again: lines = %q, want none", held.Lines)
+	}
+	read(80*time.Second, sysstats.CgroupCPUStat{UsageUsec: 900_000, Periods: 900, Throttled: 160, QuotaCores: 2})
+	want := "This session's VM reached its limit of 2 CPUs in 100 of its last 400 periods. An admin sets the limit in Settings → Server → Session limits."
+	if lines := s.Held("run").Lines; !slices.Equal(lines, []string{want}) {
+		t.Fatalf("lines = %q, want %q", lines, want)
 	}
 }

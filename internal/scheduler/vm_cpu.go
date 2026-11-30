@@ -55,16 +55,19 @@ func (s *Scheduler) watchVMCPU(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case now := <-tick.C:
-			s.readVMCPU(ctx, source, now)
+		case <-tick.C:
+			s.readVMCPU(ctx, source, time.Now)
 		}
 	}
 }
 
 // readVMCPU forgets each VM it no longer reads, stopped, frozen or
-// unreadable, so the VM speaks again only after a new window.
-func (s *Scheduler) readVMCPU(ctx context.Context, source cpuUseRuntime, now time.Time) {
+// unreadable, and each whose counters fell, a unit started again under its
+// name, so the VM speaks again only after a new window. A reading is timed
+// after it was taken: the tick that asked for it may be seconds old.
+func (s *Scheduler) readVMCPU(ctx context.Context, source cpuUseRuntime, clock func() time.Time) {
 	use, err := source.CPUUse(ctx)
+	now := clock()
 	if err != nil {
 		slog.Warn("scheduler: CPU watch: read VM CPU", "error", err)
 	}
@@ -79,7 +82,11 @@ func (s *Scheduler) readVMCPU(ctx context.Context, source cpuUseRuntime, now tim
 		s.vmCPU.rings = make(map[runtime.ID][]cpuReading, len(use))
 	}
 	for id, u := range use {
-		ring := append(s.vmCPU.rings[id], cpuReading{at: now, use: u})
+		ring := s.vmCPU.rings[id]
+		if n := len(ring); n > 0 && cpuFell(ring[n-1].use, u) {
+			ring = nil
+		}
+		ring = append(ring, cpuReading{at: now, use: u})
 		s.vmCPU.rings[id] = ring[max(0, len(ring)-vmCPUReadings):]
 	}
 }
@@ -89,7 +96,7 @@ func (s *Scheduler) readVMCPU(ctx context.Context, source cpuUseRuntime, now tim
 func (s *Scheduler) Held(run domain.RunID) domain.RunHeld {
 	s.mu.Lock()
 	var id runtime.ID
-	if e := s.runs[run]; e != nil && (e.asleepSince.IsZero() || e.sleeping) {
+	if e := s.runs[run]; e != nil && e.asleepSince.IsZero() {
 		id = e.containerID
 	}
 	s.mu.Unlock()
@@ -118,7 +125,7 @@ func heldOver(first, last cpuReading) domain.RunHeld {
 		ThrottledPeriods: counterDelta(first.use.Throttled, last.use.Throttled),
 		LimitCPUs:        last.use.QuotaCores,
 	}
-	limited := held.ThrottledPeriods >= heldMinThrottled && float64(held.ThrottledPeriods) >= heldShare*float64(held.Periods)
+	limited := held.Periods > 0 && held.ThrottledPeriods >= heldMinThrottled && float64(held.ThrottledPeriods) >= heldShare*float64(held.Periods)
 	if limited {
 		cpus := "CPUs"
 		if held.LimitCPUs == 1 {
@@ -128,7 +135,7 @@ func heldOver(first, last cpuReading) domain.RunHeld {
 			strconv.FormatFloat(held.LimitCPUs, 'f', -1, 64), cpus, held.ThrottledPeriods, held.Periods))
 	}
 	if a, b := first.use.PressureSomeUsec, last.use.PressureSomeUsec; a != nil && b != nil {
-		waited := max(0, *b-*a) / float64(window.Microseconds()) * 100
+		waited := min(100, max(0, *b-*a)/float64(window.Microseconds())*100)
 		held.WaitedPercent = &waited
 		if waited >= heldShare*100 {
 			span := "the last minute"
@@ -143,6 +150,11 @@ func heldOver(first, last cpuReading) domain.RunHeld {
 		}
 	}
 	return held
+}
+
+func cpuFell(from, to sysstats.CgroupCPUStat) bool {
+	return to.UsageUsec < from.UsageUsec || to.Periods < from.Periods || to.Throttled < from.Throttled ||
+		from.PressureSomeUsec != nil && to.PressureSomeUsec != nil && *to.PressureSomeUsec < *from.PressureSomeUsec
 }
 
 func counterDelta(from, to uint64) uint64 {
