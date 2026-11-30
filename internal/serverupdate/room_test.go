@@ -98,9 +98,10 @@ func TestAnUpdateThatKeepsTheSchemaBooksNothing(t *testing.T) {
 }
 
 // The copy must fit above what is booked by writes under way, so a write
-// that ends minutes later can refuse it. A scheduled update refused that
-// way stays pending for the next idle poll.
-func TestAScheduledUpdateRefusedForItsDatabaseCopyIsTriedAgain(t *testing.T) {
+// that ends minutes later can refuse it. Nothing has to be freed for it
+// then, so the refusal asks for nothing, and a scheduled update stays
+// pending however many polls the write lasts.
+func TestAScheduledUpdateRefusedOnlyForBookedWritesWaitsForThem(t *testing.T) {
 	const total, memory = uint64(629e9), uint64(29 << 30)
 	line := disk.LinesFor(total, 0, memory).Reclaim
 	e := newEnv(t, false)
@@ -109,22 +110,28 @@ func TestAScheduledUpdateRefusedForItsDatabaseCopyIsTriedAgain(t *testing.T) {
 		return disk.Usage{TotalBytes: total, FreeBytes: line + 8<<30}, nil
 	}, 0, memory)
 	e.svc.cfg.Ledger = ledger
-	if _, _, err := e.svc.Update(t.Context(), "mem_a",
-		protocol.ServerUpdateParams{Version: releaseTagUnderTest, When: protocol.ServerUpdateIdle}); err != nil {
-		t.Fatalf("schedule: %v", err)
-	}
 	written, err := ledger.Book(disk.Optional, 8<<30, "a cache publication")
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, _, err = e.svc.Update(t.Context(), "mem_admin", protocol.ServerUpdateParams{Version: releaseTagUnderTest, When: protocol.ServerUpdateNow})
+	if err == nil || !strings.Contains(err.Error(), "Nothing was replaced or stopped. It fits once the writes under way have ended; update again then") || strings.Contains(err.Error(), "deleting sessions") {
+		t.Fatalf("an update refused only for a write under way = %v, want it to ask for nothing to be freed", err)
+	}
+	if _, _, err := e.svc.Update(t.Context(), "mem_a",
+		protocol.ServerUpdateParams{Version: releaseTagUnderTest, When: protocol.ServerUpdateIdle}); err != nil {
+		t.Fatalf("schedule: %v", err)
+	}
 
-	e.svc.Tick(t.Context())
+	for range maxRetries + 2 {
+		e.svc.Tick(t.Context())
+	}
 	e.untouched(t)
 	state, err := e.db.GetServerUpdate(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state.Pending == nil || state.Last != nil {
+	if state.Pending == nil {
 		t.Fatalf("state = %+v, want the update still pending while another write holds the room", state)
 	}
 
@@ -133,5 +140,70 @@ func TestAScheduledUpdateRefusedForItsDatabaseCopyIsTriedAgain(t *testing.T) {
 	e.svc.Tick(t.Context())
 	if got := e.read(t, e.self); got != newServerBinary {
 		t.Fatalf("aether-server = %q, want the new binary once the write has ended", got)
+	}
+}
+
+// A copy that needs space freed is tried at maxRetries polls, then recorded
+// failed: nothing the server does makes that room.
+func TestAScheduledUpdateWhoseDatabaseCopyNeedsSpaceFreedIsRecordedFailed(t *testing.T) {
+	const total, memory = uint64(629e9), uint64(29 << 30)
+	e := newEnv(t, false)
+	e.rel.SetStoreSchema(store.SchemaVersion() + 1)
+	e.svc.cfg.Ledger = disk.NewLedger(func() (disk.Usage, error) {
+		return disk.Usage{TotalBytes: total, FreeBytes: disk.LinesFor(total, 0, memory).Reclaim + 1}, nil
+	}, 0, memory)
+	if _, _, err := e.svc.Update(t.Context(), "mem_a",
+		protocol.ServerUpdateParams{Version: releaseTagUnderTest, When: protocol.ServerUpdateIdle}); err != nil {
+		t.Fatalf("schedule: %v", err)
+	}
+	for range maxRetries {
+		e.svc.Tick(t.Context())
+	}
+	e.untouched(t)
+	state, err := e.db.GetServerUpdate(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Pending != nil || state.Last == nil || !strings.Contains(state.Last.Detail, "by deleting sessions you no longer need") {
+		t.Fatalf("state = %+v, want the update recorded failed with what to free", state)
+	}
+}
+
+// `cloudfield-server update` books in a ledger of its own process, which
+// the running server's writes are not in. One of them can take the room
+// between that check and the copy, so the copy is checked again once the
+// server has stopped.
+func TestTheCommandChecksItsDatabaseCopyAgainOnceTheServerHasStopped(t *testing.T) {
+	const total, memory = uint64(629e9), uint64(29 << 30)
+	line := disk.LinesFor(total, 0, memory).Reclaim
+	e := newEnv(t, false)
+	e.rel.SetStoreSchema(store.SchemaVersion() + 1)
+	var free atomic.Uint64
+	free.Store(line + 8<<30)
+	plan := stagePlan(e)
+	plan.Ledger = disk.NewLedger(func() (disk.Usage, error) {
+		return disk.Usage{TotalBytes: total, FreeBytes: free.Load()}, nil
+	}, 0, memory)
+	staged, err := Stage(t.Context(), plan, releaseTagUnderTest)
+	if err != nil {
+		t.Fatalf("Stage: %v", err)
+	}
+
+	free.Store(line)
+	err = staged.Snapshot()
+	var short *disk.Shortage
+	if !errors.As(err, &short) || short.Booked != 0 || short.Short() != short.Need || !strings.Contains(err.Error(), "The room was taken after the first check, and no copy was made. Free ") {
+		t.Fatalf("the copy after a server write took its room = %v, want it refused", err)
+	}
+	if _, err = os.Stat(staged.SnapshotFile()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a refused copy was written: %v", err)
+	}
+
+	free.Store(line + short.Need)
+	if err = staged.Snapshot(); err != nil {
+		t.Fatalf("the copy with exactly its room: %v", err)
+	}
+	if _, err = os.Stat(staged.SnapshotFile()); err != nil {
+		t.Fatalf("the copy: %v", err)
 	}
 }

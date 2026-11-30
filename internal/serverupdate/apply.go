@@ -298,14 +298,20 @@ type retryable struct{ error }
 func (r retryable) Unwrap() error { return r.error }
 
 // failOrRetry records err, except that a scheduled update whose failure is
-// retryable stays pending for the next idle poll, up to maxRetries times.
+// retryable stays pending for the next idle poll, up to maxRetries times. A
+// database copy refused only for what writes under way have booked counts
+// toward none of them: it fits when they end.
 func (s *Service) failOrRetry(ctx context.Context, pending store.PendingServerUpdate, scheduled bool, err error) error {
 	if scheduled && errors.As(err, new(retryable)) {
+		var short *disk.Shortage
+		booked := errors.As(err, &short) && short.Lacking() == 0
 		s.mu.Lock()
 		if s.retrying.Version != pending.Version || !s.retrying.RequestedAt.Equal(pending.RequestedAt) {
 			s.retrying, s.retries = pending, 0
 		}
-		s.retries++
+		if !booked {
+			s.retries++
+		}
 		again := s.retries < maxRetries
 		s.mu.Unlock()
 		if again {
@@ -387,7 +393,7 @@ func swap(ctx context.Context, p Plan, tag string, m selfupdate.Manifest) (_ *sw
 			return nil, fmt.Errorf("remove the last database snapshot: %w", err)
 		}
 		if p.Ledger != nil {
-			if unbook, err = bookSnapshot(p, tag, snap); err != nil {
+			if unbook, err = bookSnapshot(p, tag, snap, "Nothing was replaced or stopped"); err != nil {
 				unbook = func() {}
 				return nil, retryable{err}
 			}
@@ -415,9 +421,9 @@ func swap(ctx context.Context, p Plan, tag string, m selfupdate.Manifest) (_ *sw
 }
 
 // bookSnapshot books the copy of the database a migrating release rolls
-// back to, at most the database file with its write-ahead log, while the
-// server still runs: a copy that does not fit is never started.
-func bookSnapshot(p Plan, tag, snap string) (func(), error) {
+// back to, at most the database file with its write-ahead log: a copy that
+// does not fit is never started. after says what a refusal leaves done.
+func bookSnapshot(p Plan, tag, snap, after string) (func(), error) {
 	var size uint64
 	for _, file := range []string{p.Database, p.Database + "-wal"} {
 		if info, err := os.Stat(file); err == nil {
@@ -427,9 +433,12 @@ func bookSnapshot(p Plan, tag, snap string) (func(), error) {
 	release, err := p.Ledger.Book(disk.Optional, size, "the database copy an update rolls back to")
 	var short *disk.Shortage
 	switch {
+	case errors.As(err, &short) && short.Lacking() == 0:
+		return nil, fmt.Errorf("%s migrates the database, and its copy for a rollback (%s) does not fit: %w. %s. It fits once the writes under way have ended; update again then",
+			tag, snap, err, after)
 	case errors.As(err, &short):
-		return nil, fmt.Errorf("%s migrates the database, and its copy for a rollback (%s) does not fit: %w. Nothing was replaced or stopped. Free %d bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>) or with Free retained sandboxes in the dashboard, then update again",
-			tag, snap, err, short.Short())
+		return nil, fmt.Errorf("%s migrates the database, and its copy for a rollback (%s) does not fit: %w. %s. Free %d bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>) or with Free retained sandboxes in the dashboard, then update again",
+			tag, snap, err, after, short.Lacking())
 	case err != nil:
 		return nil, fmt.Errorf("%s migrates the database, and the room for its copy (%s) could not be checked: %w", tag, snap, err)
 	}
