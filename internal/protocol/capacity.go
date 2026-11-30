@@ -46,6 +46,11 @@ type ServerCapacityResult struct {
 	// (UTC, whole) of the last 24 hours and the last 14 days.
 	Day       []ServerCapacityCount `json:"day"`
 	Fortnight []ServerCapacityCount `json:"fortnight"`
+	// AwakeVMSecondsDay and AwakeVMSecondsFortnight are the time session
+	// VMs were awake or frozen over the same hours, summed over the VMs:
+	// what a counter is divided by for a rate per hour of awake VM.
+	AwakeVMSecondsDay       int64 `json:"awake_vm_seconds_day,omitempty"`
+	AwakeVMSecondsFortnight int64 `json:"awake_vm_seconds_fortnight,omitempty"`
 }
 
 type ServerCapacityDisk struct {

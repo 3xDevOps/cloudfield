@@ -1199,13 +1199,13 @@ holds the latest VM counts. A server start deletes counter rows older than
 | `save` | The memory guard, or an admission short of memory, saved a session VM to disk | `idle`, `working`, `closed` (a closed session's VM, stopped and not saved). `working` is the agent's state when the guard listed the VMs it could save: a VM whose agent was idle then but whose guest was busy, or that was frozen, wakes as a working one yet counts `idle` | |
 | `vm-time` | Written about once a minute while session VMs are awake | `awake`: `waited_seconds` is the time session VMs were awake or frozen, summed over the VMs, as counted every 5 seconds | |
 
-`vm-time awake` is not logged. Divide another counter by its
-`waited_seconds` / 3600 for a rate per hour of awake VM: the seconds frozen
-(`freeze thawed`) or the saves of working VMs (`save working`). A released
-dashboard lists `freeze thawed` and `vm-time awake` under "All N counters",
-and `cloudfield-server status` with the other counters, by count only. With
-`vm-time awake` written while any VM is awake, neither says that nothing was
-counted.
+`vm-time awake` is not logged, and `server.capacity` and
+`cloudfield-server status` do not list it with the counters:
+`server.capacity` gives it as `awake_vm_seconds_day` and
+`awake_vm_seconds_fortnight`. Divide another counter by that / 3600 for a
+rate per hour of awake VM: the seconds frozen (`freeze thawed`) or the saves
+of working VMs (`save working`). A released dashboard lists `freeze thawed`
+under "All N counters".
 
 Each row holds the `count` and the sum of each event's figures, in bytes:
 
