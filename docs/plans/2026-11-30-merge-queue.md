@@ -105,25 +105,28 @@ a time and few pull request runs. What the extra jobs do when the pool is
 at its ceiling is not established; the same table over a busy day would
 show it.
 
-## The failure rate since the window, to 07:10Z on 2026-11-30
+## The failure rate since the window, to 08:21Z on 2026-11-30
 
-25 queue runs finished after the window closed
-(`evidence/since-window.md`): 16 passed, 5 failed, 4 were cancelled, 1 of
-those after a job had failed. So 6 of the 22 runs that passed or failed on
-their own content had a failed job (0.27), each on a test the entry did
-not touch, against the 0.078 this page plans with. The count is small, but
-the rate is no longer 0.078: three of the four tests were added or changed
+31 queue runs finished after the window closed
+(`evidence/since-window.md`): 18 passed, 7 failed, 6 were cancelled. Of the
+cancelled, 1 had a failed job and 1 lost its entry when an end-to-end shard
+ran out its 40 minutes on a slow runner. So 9 of the 27 runs that passed or
+failed on their own content did not pass (0.33), none on a test its entry
+touched, against the 0.078 this page plans with. The count is small, but
+the rate is no longer 0.078: four of the five tests were added or changed
 after the window, and each new intermittent test undoes part of change 1.
 
 | test | failed in | status |
 | --- | --- | --- |
-| `TestAFullDiskRecoversWithNobodyActing` (added by #1310) | 2 of 25 runs: 46353341024, 46365824179 | fix in #1364 |
-| `TestIntegrationClaudeQueuedMessage` (added by #1299) | 2: 46360352793, 46371683888 | fix in #1367, another session's |
+| `TestIntegrationClaudeQueuedMessage` (added by #1299) | 3 of 31 runs: 46360352793, 46371683888, 46377927624 | fix in #1367, another session's |
+| `TestAFullDiskRecoversWithNobodyActing` (added by #1310) | 2: 46353341024, 46365824179 | fixed, #1364 |
 | `web/src/routes/run/subsessions-notice.test.tsx` | 1: 46361701475 | fix in #1366 |
-| `TestShellLinkLaunchesNativeConsumer` (Windows) | 1: 46369264905 | open, being traced |
+| `TestShellLinkLaunchesNativeConsumer` (Windows) | 1: 46369264905 | open: the launch ran out its 30 seconds, where is not established |
+| `TestTheGuardDoesNotWaitForASpareWithNoVMYet` | 1: 46377927624 | open, being traced |
+| `suite / dashboard-e2e (3/3)` at its 40 minute limit, tests passing at a third of their usual pace | 1: 46375429310 | infrastructure; the same shard took 11 to 13 minutes in the runs beside it |
 
-Nothing merged between 06:32Z and 07:10Z: three runs in a row failed, each
-on a different one of these tests.
+Nothing merged between 06:32Z and 07:59Z: four runs in a row failed, each
+on one of these tests.
 
 ## Left alone, by decision on 2026-11-30
 
