@@ -29,26 +29,30 @@ that measured it. File and line references are to `main` at `f03716870`.
 2. **One CPU is the wrong number for some work and not the problem for
    other work.** The Go unit tests compute for 19% of their run; running
    four packages at once on the same one CPU cut them from 869 to 1144 s
-   down to 576 and 668 s. The dashboard's unit tests are the opposite:
-   94% busy for 16 to 18 minutes, with two workers queueing for one CPU.
+   down to 576 and 668 s (without the race detector; with it the gain is
+   smaller and costs memory). The dashboard's unit tests are the
+   opposite: 94% busy for 16 to 18 minutes, with two workers queueing
+   for one CPU.
 3. **Measure before raising it.** Nothing in this research ran above one
    CPU, and the host could not be read. One read of the host and one
    matched run at 1, 2 and 4 CPUs replace every guess below. Then try two
    CPUs on a few sessions beside one-CPU controls, with a stop rule.
 4. **Memory decides, not CPU.** The owner's liaison reports that sessions
-   on this machine were frozen or saved for memory while they worked,
-   one for 45 minutes. More CPUs raise what a session touches at once:
-   the dashboard's tests took 2.1 to 2.5 GiB here. The trial ends on
-   freezes and saves, not on speed.
+   on this machine were stopped for memory while they worked (frozen in
+   place, or saved to disk), one for 45 minutes. More CPUs raise what a
+   session touches at once: the dashboard's tests took 2.1 to 2.5 GiB
+   here. The trial ends on what it does to the other sessions (freezes,
+   saves, their waits for CPU), not on speed.
 5. **Build three things first, each useful alone:** show a session
-   that is held back, frozen or saved, to the person and to the agent;
+   that is held back (waiting for CPU), frozen or saved, to the person
+   and to the agent;
    stop a launch from asking for more than the server's limits; and
    count, then stop, VMs saved while a check still runs in them. Do not
    build a CPU chooser, vCPU hotplug, bursts on request, or a build
    service.
 
 More CPU does not touch the merge queue: a merged pull request spent a
-median 117 minutes in it and a third of its runs failed. How much of the
+median 117 minutes in it and 36% of its runs failed. How much of the
 211 minutes before "ready" is waiting on CPU could not be measured.
 
 ## Terms
@@ -180,7 +184,7 @@ What the numbers show:
   in the four runs of the second session, at one, four and eight
   (`M/failures.md`), in the same five packages as the first session's
   two runs (`M/packages.txt`), so they fail for the sandbox, not for
-  load; why was not looked into. The cost is not
+  load; why was not looked into. The cost is small, not
   nothing: free memory fell 710 MiB during the run at one package, 738
   and 746 at four, 900 at eight (`M/windows.md`), and the guest's own CPU
   pressure rose from 9% of the run to 20% and 36% (`M/summary.md`). What
@@ -258,9 +262,10 @@ working time is not.
   half its life under 6% of its peak CPU (E4 §10; E10 §C).
 - **Not established:** which checks a lead runs locally per pull request,
   how often, and whether the model works meanwhile. One full pass at one
-  CPU is about 65 minutes of machine time without lint or the end-to-end
-  suite (race tests 40, dashboard tests 16 to 18, compiling 7 to 10, at
-  the timings above); most pull requests do not run all of it (E9).
+  CPU is about an hour of machine time without lint or the end-to-end
+  suite (race tests 31 to 40 minutes, dashboard tests 16 to 18,
+  compiling for the race detector 7, at the timings above); most pull
+  requests do not run all of it (E9).
   GitHub cannot see local work, and no session's transcript was read.
 
 ```mermaid
@@ -393,7 +398,7 @@ The liaison's four ideas, attacked, and the ones they miss.
 | --- | --- | --- | --- |
 | (a) Two vCPUs for every session | the agent program, its sub-agents and a build stop sharing one core; the dashboard's tests have two workers; tools that size by `nproc` double their parallelism; no build, the setting exists | not measured: nothing here ran at two; doubles what busy sessions ask of a host already giving 82 to 95% of one core; raises peak memory on a machine short of memory; cannot be undone for running sessions | a trial on a few sessions with controls and a stop rule (phase 2), after phases 0 and 1 |
 | (b) A launch asks for more CPU; a saved default | it exists in the launch dialog | a person, or an agent launching a sub-session, must guess a number; with no ceiling one launch can take every core and any memory; every platform that offers a choice also has an admin ceiling | do not extend it. Clamp it to the server's limits (phase 1) |
-| (c) Burst: more vCPUs than a share, weights when busy | fits bursty, mostly idle load; uses idle CPU; what Modal, Nomad and Kubernetes-without-limits do; the product's own default is already this (8 vCPUs each, equal split) | with no weight per member a lead with eight sub-sessions takes nine shares; more vCPUs than cores under real contention; higher memory peaks | the direction, in steps: two, then four, with fairness between members before four (phase 3) |
+| (c) Burst: more vCPUs than a share, weights when busy | fits bursty, mostly idle load; uses idle CPU; what Modal, Nomad and Kubernetes-without-limits do; the product's own default is already this (8 vCPUs each, equal split) | with no weight per member a lead with eight sub-sessions takes nine shares; more vCPUs than cores under real contention; higher memory peaks | the direction, in steps: two (phase 2), then four, with fairness between members first (phase 3) |
 | (d) Keep one vCPU, run heavy checks elsewhere | CI and the merge queue already do | the failure arrives an hour later, in a shared queue where 36% of runs already fail; a build service is a second system to run | keep CI as the final gate; do not build a build service |
 | (e) Run more at once on the CPU a session has | measured for the Go tests without the race detector: 869 to 1144 s down to 576 to 668 s | helps only waiting work, in this repository; nothing for compiling, lint or the dashboard's tests; denser bursts of CPU and disk for neighbours, not measured | phase 0, for this repository's own tests |
 | (f) Count, then stop, saves of a VM with a check still running | a run that never finishes because its VM was saved is the worst case | not yet observed with its cause; a naive fix keeps every dev server's VM awake and pushes the guard onto working VMs | phase 1: count first, then a bounded hold |
@@ -426,9 +431,9 @@ What more vCPUs do to memory:
   the fall in the guest's free memory, sampled every 10 s
   (`M/windows.md`): Go unit tests one package at a time 710 MiB, eight at
   a time 900 MiB; the dashboard type check 1.3 GiB in one process; the
-  dashboard's unit tests, two workers, 2.1 and 2.5 GiB; lint 1.6 GiB;
+  dashboard's unit tests, two workers, 2.1 and 2.5 GiB; lint 1.5 GiB;
   the Go tests under the race detector, four packages at a time,
-  2.8 GiB. Building everything from an empty cache took 644 MiB with one
+  2.7 GiB. Building everything from an empty cache took 644 MiB with one
   compile step at a time and 826 MiB with eight (`coldbuild-*-retake`),
   so compiling in parallel costs little; tests in parallel cost more. With more
   vCPUs the Go compiler runs that many compile steps at once. The
@@ -519,7 +524,7 @@ first change a Cloudfield user would notice is phase 1.
    (`Makefile:81`, `228-229`), and there the pair taken on one evening
    says otherwise: 1880 s one package at a time, 1160 s four at a time,
    but the CPU is then full (92% busy against 55%), free memory fell
-   2.8 GiB against 1.6, and beyond the nine tests that fail in this
+   2.7 GiB against 1.5, and beyond the nine tests that fail in this
    sandbox anyway each run failed others: one at one package, two
    different ones at four (`M/failures.md`). On a machine short of
    memory, 1.2 GiB more per session that runs it is not free. So: a
@@ -692,7 +697,7 @@ wanting more at once while the machine has room.
    liaison's admin, before anything is built; it is an evening.
 4. **Run this repository's Go tests four packages at a time (phase
    0.1)?** Recommended: as an option, not the default. Without the race
-   detector it is free; with it, it saves 12 of 31 minutes and costs
+   detector it is close to free; with it, it saves 12 of 31 minutes and costs
    1.2 GiB more memory and a full CPU while it runs.
 5. **Build phase 1 before any trial?** Recommended: yes, the "held
    back, frozen, saved" lines first. Without them a trial cannot be

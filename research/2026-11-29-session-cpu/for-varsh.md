@@ -22,7 +22,8 @@ the server itself could not be read.
    two CPUs goes to a few sessions first, beside one-CPU ones, with a
    stop rule on freezes and saves.
 5. Build three things before that: show on a session that it is held
-   back, frozen or saved (to you and to the agent); stop a launch from
+   back (waiting for CPU), frozen or saved to disk (stopped for memory),
+   to you and to the agent; stop a launch from
    asking for more than the server allows; count VMs that are saved
    while a check still runs in them.
 
@@ -36,7 +37,7 @@ median 117 minutes in it and 36% of queue runs failed. How much of the
 | --- | --- | --- | --- |
 | 0 | Read the server. Three matched sessions at 1, 2, 4 CPUs. An option to run Go tests four packages at a time | an evening; no server change | replaces every guess in the plan |
 | 1 | Show held back, frozen, saved on the session and to the agent. Clamp launch limits to the server's. Count saves under a running check, then hold those VMs for a bounded time | three changes: the first medium, the others small | a slow session can be told from a slow test; a launch can no longer ask for 64 CPUs or 200 GiB |
-| 2 | Two CPUs for a few lead sessions beside one-CPU ones, three days; stop the same day if freezes or saves leave last week's range. If it held, two becomes the server's number | nothing to build | the first real answer to "does it help, and what does it cost the others" |
+| 2 | Two CPUs for a few lead sessions beside one-CPU ones, three days; stop the same day if freezes, saves or the others' waits for CPU leave last week's range. If it held, two becomes the server's number | nothing to build | the first real answer to "does it help, and what does it cost the others" |
 | 3 | Only if 2 held and sessions still wait: four CPUs; a CPU share per member if several members work at once; no spare VM while CPU is short | medium to large | each step is gated by phase 1's figures |
 
 Not to build: a CPU option on launches, the CLI or sub-sessions; machine
@@ -54,7 +55,7 @@ sizes; adding CPUs to a running VM; bursts on request; a build service.
    built; the commands and the script are in the plan, phase 0.
 4. **Run this repository's Go tests four packages at a time?**
    Recommended: as an option, not the default. Without the race detector
-   it is free (a quarter to a half faster). With it, it saves 12 of 31
+   it is close to free (a quarter to a half less time). With it, it saves 12 of 31
    minutes and costs 1.2 GiB more memory and a full CPU while it runs.
 5. **Build phase 1 before any trial?** Recommended: yes, the "held back,
    frozen, saved" lines first.
