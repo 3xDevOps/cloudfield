@@ -352,14 +352,10 @@ still asks, or for a check the agent never skips. Claude Code in
 `bypassPermissions` still asks for an explicit `ask` rule in its settings, a
 tool that needs a person, and its own safety checks, at every
 [permission tier](security.md#permission-tiers), Root access included: a tier
-never sets the agent's own prompts. Observed in an Enhanced session with
-Claude Code 2.1.332 and claude-agent-acp 0.86.0: Claude Code asked before an
-`rm -rf *` that followed a `cd` in the same command, offering only **Yes**
-and **No**, because it "can't follow the directory changes in this command";
-the same deletion by a literal path did not ask, and
-`CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1` did not stop the request
-([Critical paths](https://code.claude.com/docs/en/permission-modes#critical-paths)).
-Answer here, with `cloudfield answer` or a connector's `aether_decide_approval`,
+never sets the agent's own prompts, and Cloudfield cannot turn those checks
+off. In Cloudfield's integration suite, Claude Code in an Enhanced session
+asks before an `rm -rf *` that follows a `cd` in the same command, and
+Always allow answers it. Answer here, with `cloudfield answer` or a connector's `aether_decide_approval`,
 or let [Always allow](#always-allow) answer for you. A request left for you
 marks the session **Needs you** and docks above the composer, one at a time
 (`1 of N`). The composer stays shut until you answer.
@@ -374,10 +370,11 @@ refuses `bypassPermissions` when its settings or managed policy set
 
 - The card names what the agent wants ("Claude Code wants to run a command")
   and shows the command, or the files it changes with their diffs.
-- When the agent offers allow once and allow always, **How long** chooses
-  between **Just once** (the default) and **Agent's own rule**, the agent's
-  rule for requests like this one, and **Allow** answers with that option;
-  **Reject** sits beside it. Other option sets keep the agent's own buttons,
+- When a tool call's options have distinct kinds, among them allow once and
+  allow always, **How long** chooses between **Just once** (the default) and
+  **Agent's own rule**, the agent's rule for requests like this one, and the
+  allow button, named as the agent names it, answers with that option, beside
+  reject once if offered. Other option sets keep the agent's own buttons,
   allow once filled.
 - Under the answers, a request Always allow can answer offers Cloudfield's own
   **Always allow in this session** and, on a session you launched and own,
@@ -417,20 +414,21 @@ each one. It picks the request's allow once option as the request arrives,
 never the agent's own always option, so turning it on answers no request
 already waiting; an answer with an Always allow choice answers its own
 request only, and one another answer beat turns nothing on. No session has
-it unless a person chose it.
+it unless a member's login chose it.
 
 | Choice | Where | What it covers |
 | --- | --- | --- |
 | **Always allow in this session** | A permission card; `cloudfield answer <session-id> <request-id> <option-id> --always`; `cloudfield session set <session-id> --permission-prompts allow`; `always` on a connector's `aether_decide_approval` | Every later request it can answer, of the session and of every [subsession](teams.md#subsessions) under it, replacing their own choices except one the server ended ([below](#when-the-chooser-can-no-longer-steer)) |
-| **Always allow in all my sessions** | A permission card of a session you launched and own, or the switch of that name in **Settings → Launch**; only the dashboard | Your setting, the fallback for each Enhanced session you launched and own, now or later, where no choice of its own or of a session above it decides. Every turn-on, and every card answer with it, deletes the ask you set on your running top-level sessions (**Turn off in this session**, `--permission-prompts ask`, **Ask me** at launch); a teammate's ask and one on a subsession stay |
+| **Always allow in all my sessions** | A permission card of a session you launched and own, or the switch of that name in **Settings → Launch**; only the dashboard | Your setting, the fallback for an Enhanced session, now or later, when you launched and own it and every session above it, and no choice of its own or of a session above it decides. Every turn-on, and every card answer with it, deletes the ask you set on your running top-level sessions (**Turn off in this session**, `--permission-prompts ask`, **Ask me** at launch); a teammate's ask and one on a subsession stay. A card answer then also turns that session itself on whenever the choice deciding for it is not an on of yours, as **Always allow in this session** does, and that on outlives your setting |
 | **Permission prompts**: **Ask me** or **Always allow** | The launch dialog of an Enhanced session, which starts on your setting; `cloudfield session "<task>" --agent <name> --mode enhanced --permission-prompts ask\|allow`; `permission_prompts` on a connector's `aether_launch_session` | The new session and its subsessions. Left untouched in the dialog, the session follows your setting; a pick, even of the option shown, is its own choice |
 
-On the **Needs you** page, a request to run a command the card shows offers
-**No**, **Yes**, **Review in session** and, on a running Enhanced session,
-the Always allow choices. Another permission request with one allow once and
-one reject once option offers **Deny** and **Review**; any other, or one
-while another member holds control, is answered in the session. A `sudo`
-request offers **Deny** and **Approve**.
+On the **Needs you** page, a permission request with one allow once and one
+reject once option, each with an id no other option has, is answered on the
+card: one to run a command whose title the card shows with **No**, **Yes**,
+**Review in session** and, on a running Enhanced session, the Always allow
+choices; any other with **Deny** and **Review**. Any other permission
+request, or one while another member holds control, is answered in the
+session. A `sudo` request offers **Deny** and **Approve**.
 
 A connector needs its `control` scope for `always` and for
 `permission_prompts: allow`, reads a request too long for its list with
@@ -443,8 +441,9 @@ It never answers:
   ([Sudo in a Default session](security.md#sudo-in-a-default-session));
 - approving a plan, or any other change of the agent's mode;
 - a question, with or without a form, or a request to open a link;
-- a request whose tool kind is missing or not one ACP names, or that lacks
-  exactly one allow once option;
+- a request whose tool kind is missing or not one ACP names, that has no
+  allow once option, or whose first allow once option has no id or shares
+  its id with another option;
 - Cloudfield's own approvals, such as the [assistant](assistant.md)'s cards:
   Always allow is not the assistant's
   [Auto-approval](assistant.md#auto-approval).
@@ -463,10 +462,11 @@ Who may turn it on, and its limits:
 - Whichever choice decides answers a request only while its member may still
   steer the session and nobody else holds its control; otherwise the request
   waits for a person.
-- An agent cannot turn it on: the session's own tools, its MCP tools, its
-  hooks and `cloudfield-internal` reach none of these calls, a subsession it
-  starts cannot be given a choice of its own, and the assistant is refused
-  ([Always allow](security.md#always-allow)).
+- An agent cannot turn it on with the session's own credentials: its tools,
+  MCP tools, hooks and `cloudfield-internal` reach none of these calls, a
+  subsession it starts cannot be given a choice of its own, and the
+  assistant is refused. An agent that finds your CLI login or connector
+  token can ([Always allow](security.md#always-allow)).
 - A subsession follows the nearest choice above it, and nothing its agent
   does gives it more. A person who may steer a subsession can still choose
   for it alone.
@@ -486,7 +486,8 @@ decides, so a right lost and given back meanwhile does not end it.
 - The server sets the session's own choice to off and notes "Always allow
   was turned off: *member* may no longer steer this session" on its
   timeline. Only a running Enhanced session's **Details → Permission
-  prompts** says so too, with **Turn on**.
+  prompts** says so too, with **Turn on** for someone who may steer it while
+  nobody else holds its control.
 - Getting the right back does not turn it on again. Only turning the running
   Enhanced session on does, by someone who may answer its requests: **Turn
   on**, `cloudfield session set <session-id> --permission-prompts allow`, or
@@ -495,9 +496,10 @@ decides, so a right lost and given back meanwhile does not end it.
   and neither your setting nor a choice turned on for a session above it
   covers it.
 
-A session's on choice lasts until someone turns it off, the server ends it,
-or the session is closed; an ask survives closing, but not a turn-on of
-your setting while the session runs (above). Your setting lasts until you
+A session's own on lasts until someone turns it off, the server ends it, or
+the session is closed, after which a reopened session follows a parent's
+choice or your setting if one covers it; an ask survives closing, but not a
+turn-on of your setting while the session runs (above). Your setting lasts until you
 turn it off. Both are kept on the server, so they survive a server restart;
 a request you were shown before the restart waits for you. A handoff turns
 it off for the session and for the subsessions that stay with the old owner.
@@ -510,9 +512,11 @@ It is recorded:
 - Each automatic answer is a note on the session's timeline naming who
   turned it on, with the request's title as the agent sent it ("Permission
   requested" when it sent none); one whose note cannot be written is not
-  given. So is each change of the session's own choice, with who made it
-  and, after launch, from which client (dashboard, CLI or connector), and
-  each choice the server ends. A change stands for the subsession choices it
+  given. Each change of the session's own choice, with who made it and,
+  after launch, from which client (dashboard, CLI or connector), and each
+  choice the server ends are notes too, written after the change is saved:
+  a change that reports a failed note took effect, so read the session or
+  your setting again. A change stands for the subsession choices it
   removes, and a handoff's own entry for its off. Turning your setting on
   notes each running session it then covers; turning it off, each it
   covered. Read them on the dashboard's **Activity** page or with
@@ -520,7 +524,8 @@ It is recorded:
 - Every call to change a session's choice or your setting, every launch that
   sets `permission_prompts`, `ask` included, and every answer that turned it
   on are in the [audit history](connectors.md#audit-history) (`cloudfield
-  audit`).
+  audit`), unless writing the entry fails: the server logs that and the
+  call still succeeds.
 
 To see it and turn it off:
 
@@ -532,17 +537,15 @@ To see it and turn it off:
   `cloudfield session set <session-id> --permission-prompts ask`, makes the
   session and the subsessions under it ask until it is turned on again or,
   for an ask you set on your own top-level session, your setting is next
-  turned on. `--permission-prompts follow`, from its owner, removes the
-  session's own choice, on or off; the dashboard offers it as **Follow my
-  setting** or **Follow its parent session** where that would stop the
-  session asking.
+  turned on. `--permission-prompts follow`, from its owner while nobody else
+  holds its control, removes the session's own choice, on or off; the
+  dashboard offers it as **Follow my setting** or **Follow its parent
+  session** only where it can tell that would stop the session asking.
 - The **Always allow in all my sessions** switch in **Settings → Launch**
-  turns your setting off. A session with its own on choice stays on until
-  turned off in its details: one turned on with **Always allow in this
-  session**, launched with **Always allow** picked, or whose card you
-  answered with **Always allow in all my sessions** while, after the setting
-  was on, a teammate's choice, a parent session's ask or a subsession's own
-  ask still decided for it.
+  turns your setting off. A session with its own on stays on until it is
+  turned off there, ended or closed: one turned on with **Always allow in this session**, launched with **Always
+  allow** picked, or turned on by a card answer with **Always allow in all
+  my sessions** (the table).
 
 ## Status
 

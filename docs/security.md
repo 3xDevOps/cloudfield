@@ -24,7 +24,7 @@ credentials out of the report.
 | --- | --- | --- |
 | [Session sandbox](#the-agent-container) | Keeps agents off the host, out of the host Docker daemon and out of other members' homes. Sessions and environments cannot connect to each other. Agents run unprivileged. | A container shares the host's kernel. A session can read and change everything mounted into it: your home, the checkout and the workspace secrets. |
 | [Permission tiers](#permission-tiers) | A Default session's `sudo` waits for its owner or an admin of its workspace. Isolated keeps every change outside the checkout inside the session. | Root access runs sudo without asking. Docker inside a Default session gives root in the container without asking. |
-| [Always allow](#always-allow) | A person turns it on, never an agent: for one session, a member who may answer its permission requests; for all of a member's own sessions, that member. It ends for good where that member can no longer steer the session, and every automatic answer is recorded. | With it on, nobody reads a request it answers before the tool runs. A session that holds its owner's CLI login or connector token can turn it on as them. |
+| [Always allow](#always-allow) | A member's login turns it on, never a session's own credentials: for one session, a member who may answer its permission requests; for all of a member's own sessions, that member. It ends for good where that member can no longer steer the session, and every automatic answer is recorded. | With it on, nobody reads a request it answers before the tool runs. A session that holds its owner's CLI login or connector token can turn it on as them. |
 | [Egress control](environments.md#egress-control) | Off by default. When on, a workspace's sessions reach only its listed hosts, through the server's proxy, and never a private, loopback or metadata address. | An allowed host receives whatever the agent sends: with `github.com` allowed, the launcher's gh token can push anywhere it can write. Sessions still reach the server host. |
 | [Member home and environment](#the-agent-container) | Your home is mounted only into your own environment and your own sessions. | Every session you launch can read and replace your agent logins and gh token, and sign with your commit signing key. |
 | [Who can act on a session](#who-can-see-and-act-on-a-session) | Viewers can only watch. Every action is attributed on the workspace timeline. | By default every collaborator can type into, message and kill your sessions, which hold your home. |
@@ -185,8 +185,8 @@ member who may launch a session may pick any tier.
   ([Modes](harnesses.md#modes-and-what-the-session-container-does)), which no
   tier sets, and an agent can still ask for checks it never skips
   ([Permissions and input](enhanced-sessions.md#permissions-and-input)).
-  [Always allow](#always-allow) answers those requests, at any tier, only for
-  a person who chose it.
+  [Always allow](#always-allow) answers eligible tool requests in Enhanced
+  sessions, at any tier, only where a member chose it.
 - In every tier the agent runs as uid `1000`, or as the image's own user when
   that is not root. An image whose user is root, such as an environment you
   saved, still runs as `1000:1000`, with your home at `/root` so paths saved
@@ -315,10 +315,11 @@ without a person. What keeps it a person's choice:
   and never a request of no or unknown tool kind. A deciding choice whose
   member loses that right ends for good; giving it back restores nothing
   ([When the chooser can no longer steer](enhanced-sessions.md#when-the-chooser-can-no-longer-steer)).
-- **The record.** Each automatic answer and each choice the server ends is
-  a timeline note; no note, no answer. So is each change of a session's own
-  choice (not of the subsession choices it removes) and of a member's
-  setting, on each running session the setting covers. The calls are also in
+- **The record.** Each automatic answer is a timeline note; no note, no
+  answer. Each choice the server ends, each change of a session's own choice
+  (not of the subsession choices it removes) and of a member's setting, on
+  each running session the setting covers, is a note written after the
+  change is saved, so a failed note does not undo it. The calls are also in
   the [audit history](connectors.md#audit-history) unless its write fails.
 
 What it does not protect:

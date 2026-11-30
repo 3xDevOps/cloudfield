@@ -892,7 +892,8 @@ refused. That digest fits only that request and only its whole text. A
 request with two allow once or two reject once options, or two options
 sharing an id, is refused. With `always`,
 an allow also turns on [Always allow](local-gateway.md#always-allow) for
-that session and every subsession under it, replacing a subsession's own choice; the member-wide setting is not offered to
+that session and every subsession under it, replacing their own choices
+except one the server ended because its member could no longer steer it; the member-wide setting is not offered to
 a connector. `aether_launch_session` takes `permission_prompts`, and `allow`
 needs the `control` scope. Any other tool call is cut off
 after 40 seconds, inside ChatGPT's wait, and answers within 2 seconds of that
