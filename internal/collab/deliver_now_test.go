@@ -14,22 +14,24 @@ import (
 // A repeat with steer of a queued message settles it by what the attempt to
 // deliver it now proved: uncertain after a steer that failed, unchanged
 // after a refusal before anything was sent or once it is no longer queued.
+// A repeat that sent nothing answers as the observation it was, with the
+// reason only for a refusal.
 func TestDeliverNowSettlesByWhatTheSteerProved(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name    string
-		steer   error
-		wantErr error
-		want    func(*store.RoomMessage) bool
+		name         string
+		steer        error
+		notDelivered string
+		want         func(*store.RoomMessage) bool
 	}{
-		{"steer failed", errors.New("acphost: _session/steering: broken pipe"), nil, func(m *store.RoomMessage) bool {
+		{"steer failed", errors.New("acphost: _session/steering: broken pipe"), "", func(m *store.RoomMessage) bool {
 			return m.State == store.RoomMessageUncertain && m.AgentDelivery == "" && m.Failure != nil &&
 				m.Failure.Code == "write_uncertain" && strings.Contains(m.Failure.Message, "broken pipe")
 		}},
-		{"refused before sending", domain.ErrPromptNotSent, ErrNotDelivered, func(m *store.RoomMessage) bool {
+		{"refused before sending", domain.ErrPromptNotSent, domain.ErrPromptNotSent.Error(), func(m *store.RoomMessage) bool {
 			return m.State == store.RoomMessageSent && m.AgentDelivery == store.AgentQueued && m.Failure == nil
 		}},
-		{"no longer queued", acphost.ErrNotQueued, nil, func(m *store.RoomMessage) bool {
+		{"no longer queued", acphost.ErrNotQueued, "", func(m *store.RoomMessage) bool {
 			return m.State == store.RoomMessageSent && m.AgentDelivery == store.AgentQueued && m.Failure == nil
 		}},
 	} {
@@ -53,11 +55,8 @@ func TestDeliverNowSettlesByWhatTheSteerProved(t *testing.T) {
 			}
 			in.Steer = true
 			got, err := service.Post(context.Background(), in)
-			if !errors.Is(err, tc.wantErr) || tc.wantErr == nil && err != nil {
-				t.Fatalf("deliver now error = %v, want %v", err, tc.wantErr)
-			}
-			if err == nil && got.Message.ID != first.Message.ID {
-				t.Fatalf("deliver now returned message %q, want %q", got.Message.ID, first.Message.ID)
+			if err != nil || got.Message.ID != first.Message.ID || got.NotDelivered != tc.notDelivered {
+				t.Fatalf("deliver now = %+v, %v; want message %q, not delivered %q", got, err, first.Message.ID, tc.notDelivered)
 			}
 			m, err := st.GetRoomMessage(context.Background(), first.Message.ID)
 			if err != nil || !tc.want(m) {

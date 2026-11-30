@@ -26,13 +26,10 @@ const (
 	// that does not currently hold the controller lease.
 	SteeringDelay = 45 * time.Second
 	// QueuedBehindTurnAfter is how long a steer waits behind its agent's
-	// running turn before the session's history says its sender can deliver
-	// it now. The scheduler's behindTurnAfter, 30 minutes, is when a quiet
-	// turn holding a message needs a member.
+	// running turn before the session's history says so, and whether its
+	// sender can deliver it now. The scheduler's behindTurnAfter, 30
+	// minutes, is when a quiet turn holding a message needs a member.
 	QueuedBehindTurnAfter = 10 * time.Minute
-	// behindTurnTicks is how many worker ticks pass between looks for such
-	// steers: 30 seconds at the default interval.
-	behindTurnTicks = 30
 	// DefaultBodyLimit bounds one room message body in bytes.
 	DefaultBodyLimit = 64 << 10
 	// DefaultAttachmentLimit bounds the number of attachment references on
@@ -124,10 +121,11 @@ type Config struct {
 	// SteerQueued sends a steer queued behind its agent's running turn into
 	// that turn, as scheduler.Scheduler.SteerQueued says.
 	SteerQueued func(ctx context.Context, run domain.RunID, messageID string) (string, error)
-	// BehindTurn reports when the running turn started that a steer waits
-	// behind, and Notice records a notice in a session's history. With both,
-	// a steer queued behind a turn for QueuedBehindTurnAfter is told there.
-	BehindTurn     func(run domain.RunID, messageID string) (time.Time, bool)
+	// BehindTurns lists, by run, the steers queued behind running turns
+	// since a time, and Notice records a notice in a session's history.
+	// With both, a steer queued behind a turn for QueuedBehindTurnAfter is
+	// told there.
+	BehindTurns    func(before time.Time) map[domain.RunID][]acphost.Behind
 	Notice         func(run domain.RunID, severity, title, description string) error
 	Attachments    AttachmentValidator
 	Anchor         AnchorValidator
@@ -174,6 +172,9 @@ type Result struct {
 	Message *store.RoomMessage
 	Receipt Receipt
 	Outcome string
+	// NotDelivered is why a repeat with steer of a message queued behind the
+	// agent's turn sent nothing; Message is then the row as stored.
+	NotDelivered string
 }
 
 type Status struct {
@@ -316,7 +317,6 @@ func (s *Service) Start(ctx context.Context) error {
 			}
 		}
 		undecided, settled, unsaved, told := false, map[string]bool{}, map[string]error{}, map[string]bool{}
-		ticks := 0
 		if s.cfg.Reattached != nil {
 			var err error
 			if undecided, err = s.settleAgentQueued(workerCtx, settled, unsaved); err != nil {
@@ -346,13 +346,9 @@ func (s *Service) Start(ctx context.Context) error {
 				if _, err := s.DeliverDue(workerCtx, store.MaxCollaborationPageSize); err != nil {
 					s.recordOverdueError(fmt.Errorf("periodic overdue delivery: %w", err))
 				}
-				// The query behind it has no index to use, so it runs once
-				// every behindTurnTicks ticks.
-				if ticks++; ticks%behindTurnTicks == 0 {
-					var err error
-					if told, err = s.noticeBehindTurn(workerCtx, told); err != nil {
-						s.recordOverdueError(err)
-					}
+				var err error
+				if told, err = s.noticeBehindTurn(workerCtx, told); err != nil {
+					s.recordOverdueError(err)
 				}
 			}
 		}

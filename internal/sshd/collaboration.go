@@ -216,22 +216,25 @@ func (s *Server) runRoomList(ctx context.Context, member domain.MemberID, raw js
 	return result, nil
 }
 
-// markBehindTurn sets behind_turn_since on each steer that has waited behind
-// its agent's running turn for collab.QueuedBehindTurnAfter at now.
+// markBehindTurn marks each steer its agent's session holds queued behind a
+// running turn: behind_turn_steerable when the agent can take it into that
+// turn now, and behind_turn_since once it has waited there for
+// collab.QueuedBehindTurnAfter at now.
 func (s *Server) markBehindTurn(messages []protocol.RoomMessage, now time.Time) {
 	for i := range messages {
 		m := &messages[i]
 		if m.State != protocol.RoomMessageSent || m.AgentDelivery != string(store.AgentQueued) {
 			continue
 		}
-		// A steer's updated_at is when it was queued: the row changes again
-		// only once the agent takes it or it fails.
-		queued, err := time.Parse(time.RFC3339, m.UpdatedAt)
-		if err != nil || now.Sub(queued) < collab.QueuedBehindTurnAfter {
+		behind, ok := s.cfg.Runs.QueuedBehindTurn(domain.RunID(m.RunID), m.ID)
+		if !ok {
 			continue
 		}
-		if since, ok := s.cfg.Runs.QueuedBehindTurn(domain.RunID(m.RunID), m.ID); ok {
-			m.BehindTurnSince = collaborationTime(since)
+		m.BehindTurnSteerable = behind.Steerable
+		// A steer's updated_at is when it was queued: the row changes again
+		// only once the agent takes it or it fails.
+		if queued, err := time.Parse(time.RFC3339, m.UpdatedAt); err == nil && now.Sub(queued) >= collab.QueuedBehindTurnAfter {
+			m.BehindTurnSince = collaborationTime(behind.TurnStartedAt)
 		}
 	}
 }
@@ -404,7 +407,7 @@ func (s *Server) runRoomResolve(ctx context.Context, member domain.MemberID, raw
 }
 
 func roomMutationResult(result collab.Result) protocol.RunRoomPostResult {
-	out := protocol.RunRoomPostResult{Receipt: string(result.Receipt), Outcome: result.Outcome}
+	out := protocol.RunRoomPostResult{Receipt: string(result.Receipt), Outcome: result.Outcome, NotDelivered: result.NotDelivered}
 	if result.Message != nil {
 		out.Message = protocol.RoomMessageFromStore(result.Message)
 	}
@@ -546,8 +549,6 @@ func collaborationRPCError(err error) *protocol.Error {
 		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: "invalid collaboration request"}
 	case errors.Is(err, collab.ErrWakeNotTyped):
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: err.Error()}
-	case errors.Is(err, collab.ErrNotDelivered):
-		return &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}
 	case errors.Is(err, store.ErrRoomMessageResolveConflict):
 		return &protocol.Error{Code: protocol.CodeConflict, Message: "room message already resolved with a different outcome"}
 	case errors.Is(err, evidence.ErrExpired):

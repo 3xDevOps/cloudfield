@@ -39,14 +39,39 @@ func (s *Scheduler) SteerQueued(ctx context.Context, run domain.RunID, messageID
 	return s.acp.steerQueued(ctx, run, messageID)
 }
 
-// QueuedBehindTurn reports when the running turn started that the room
-// message messageID waits behind in run's Enhanced session.
-func (s *Scheduler) QueuedBehindTurn(run domain.RunID, messageID string) (time.Time, bool) {
-	sess := s.acp.session(run)
-	if sess == nil {
-		return time.Time{}, false
+// QueuedBehindTurn reports the room message messageID queued behind the
+// running turn of run's Enhanced session.
+func (s *Scheduler) QueuedBehindTurn(run domain.RunID, messageID string) (acphost.Behind, bool) {
+	if sess := s.acp.session(run); sess != nil && messageID != "" {
+		for _, b := range sess.QueuedBehind() {
+			if b.Tag == messageID {
+				return b, true
+			}
+		}
 	}
-	return sess.QueuedBehind(messageID)
+	return acphost.Behind{}, false
+}
+
+// QueuedBehindTurns lists, by run, the room messages queued behind the
+// running turns of live Enhanced sessions since before.
+func (s *Scheduler) QueuedBehindTurns(before time.Time) map[domain.RunID][]acphost.Behind {
+	s.acp.mu.Lock()
+	live := make(map[domain.RunID]*acphost.Session, len(s.acp.runs))
+	for id, r := range s.acp.runs {
+		if r.session != nil && !r.ended {
+			live[id] = r.session
+		}
+	}
+	s.acp.mu.Unlock()
+	out := map[domain.RunID][]acphost.Behind{}
+	for id, sess := range live {
+		for _, b := range sess.QueuedBehind() {
+			if b.QueuedAt.Before(before) {
+				out[id] = append(out[id], b)
+			}
+		}
+	}
+	return out
 }
 
 // RoomNotice records a notice in the history of run's live Enhanced session.

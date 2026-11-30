@@ -46,6 +46,9 @@ type queuedPrompt struct {
 	blocks    []acp.ContentBlock
 	delivered func(error)
 	tag       string
+	// at is when the prompt was first queued, kept when it is handed on or
+	// put back.
+	at time.Time
 }
 
 // Queued is a prompt that waited for a turn to end when its session was
@@ -136,11 +139,11 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 		return awaitAccept(ctx, ack)
 	}
 	if !steer || !s.conn.Info().Steering {
-		s.queue = append(s.queue, queuedPrompt{blocks, report(delivered, true), tag})
+		s.queue = append(s.queue, queuedPrompt{blocks, report(delivered, true), tag, time.Now()})
 		s.mu.Unlock()
 		return Receipt{Outcome: OutcomeQueued}, nil
 	}
-	return s.steerLocked(ctx, blocks, tag, report(delivered, false), report(delivered, true), false)
+	return s.steerLocked(ctx, queuedPrompt{blocks, report(delivered, true), tag, time.Now()}, report(delivered, false), false)
 }
 
 // SteerQueued asks the agent to add the prompt queued under tag to the
@@ -168,7 +171,7 @@ func (s *Session) SteerQueued(ctx context.Context, tag string) (Receipt, error) 
 	}
 	q := s.queue[i]
 	s.queue = slices.Delete(s.queue, i, i+1)
-	r, err := s.steerLocked(ctx, q.blocks, tag, q.delivered, q.delivered, true)
+	r, err := s.steerLocked(ctx, q, q.delivered, true)
 	if errors.Is(err, ErrPromptUnsent) && q.delivered != nil {
 		// The agent refused the steer once its turn had ended, and the
 		// session's queue was settled or handed on without this prompt.
@@ -177,22 +180,38 @@ func (s *Session) SteerQueued(ctx context.Context, tag string) (Receipt, error) 
 	return r, err
 }
 
-// QueuedBehind reports when the running turn started that the prompt queued
-// under tag waits behind; false when no prompt with that tag is queued. A
-// prompt is queued only while a turn runs.
-func (s *Session) QueuedBehind(tag string) (time.Time, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if tag == "" || s.closingLocked() || !slices.ContainsFunc(s.queue, func(q queuedPrompt) bool { return q.tag == tag }) {
-		return time.Time{}, false
-	}
-	return s.turnAt.UTC(), true
+// Behind is a tagged prompt queued behind the running turn.
+type Behind struct {
+	Tag string
+	// QueuedAt is when the prompt was first queued; TurnStartedAt when the
+	// turn it waits behind started.
+	QueuedAt, TurnStartedAt time.Time
+	// Steerable says SteerQueued can send it into that turn.
+	Steerable bool
 }
 
-// steerLocked sends blocks to the running turn and unlocks s.mu. now reports
-// a prompt the turn or a new turn took; later one that waits for the next
-// turn, at the front of the queue when front is set.
-func (s *Session) steerLocked(ctx context.Context, blocks []acp.ContentBlock, tag string, now, later func(error), front bool) (Receipt, error) {
+// QueuedBehind lists the tagged prompts queued behind the running turn, in
+// queue order. A prompt is queued only while a turn runs.
+func (s *Session) QueuedBehind() []Behind {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closingLocked() {
+		return nil
+	}
+	var behind []Behind
+	for _, q := range s.queue {
+		if q.tag != "" {
+			behind = append(behind, Behind{Tag: q.tag, QueuedAt: q.at, TurnStartedAt: s.turnAt.UTC(), Steerable: s.conn.Info().Steering})
+		}
+	}
+	return behind
+}
+
+// steerLocked sends q to the running turn and unlocks s.mu. now reports a
+// prompt the turn or a new turn took; q.delivered one that waits for the
+// next turn, at the front of the queue when front is set.
+func (s *Session) steerLocked(ctx context.Context, q queuedPrompt, now func(error), front bool) (Receipt, error) {
+	blocks, tag := q.blocks, q.tag
 	if s.resets(blocks) {
 		s.clearedLocked()
 		s.steeredReset = true
@@ -251,7 +270,6 @@ func (s *Session) steerLocked(ctx context.Context, blocks []acp.ContentBlock, ta
 		s.mu.Unlock()
 		return awaitAccept(ctx, ack)
 	}
-	q := queuedPrompt{blocks, later, tag}
 	if front {
 		s.queue = slices.Insert(s.queue, 0, q)
 	} else {

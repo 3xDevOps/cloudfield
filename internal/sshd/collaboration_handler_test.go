@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -561,27 +562,33 @@ func TestRoomListByIdempotencyKeyNeedsViewOfTheSession(t *testing.T) {
 	}
 }
 
-// Only a steer queued behind a running turn for the ten minutes is marked,
-// with the start of that turn.
-func TestRoomListMarksASteerLongQueuedBehindARunningTurn(t *testing.T) {
+// A steer queued behind a running turn is marked steerable when its agent
+// can take it into that turn, and with the turn's start once it has waited
+// there for the ten minutes.
+func TestRoomListMarksASteerQueuedBehindARunningTurn(t *testing.T) {
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 	turn := now.Add(-time.Hour)
-	srv := &Server{cfg: Config{Runs: &fakeRuns{behind: map[string]time.Time{"long": turn, "recent": turn, "taken": turn}}}}
+	steerable := acphost.Behind{TurnStartedAt: turn, Steerable: true}
+	srv := &Server{cfg: Config{Runs: &fakeRuns{behind: map[string]acphost.Behind{
+		"long": steerable, "recent": steerable, "taken": steerable, "unsteerable": {TurnStartedAt: turn},
+	}}}}
 	at := func(ago time.Duration) string { return collaborationTime(now.Add(-ago)) }
 	messages := []protocol.RoomMessage{
 		{ID: "long", State: protocol.RoomMessageSent, AgentDelivery: "queued", UpdatedAt: at(collab.QueuedBehindTurnAfter)},
 		{ID: "recent", State: protocol.RoomMessageSent, AgentDelivery: "queued", UpdatedAt: at(collab.QueuedBehindTurnAfter - time.Second)},
+		{ID: "unsteerable", State: protocol.RoomMessageSent, AgentDelivery: "queued", UpdatedAt: at(time.Hour)},
 		{ID: "taken", State: protocol.RoomMessageSent, AgentDelivery: "delivered", UpdatedAt: at(time.Hour)},
 		{ID: "no-turn", State: protocol.RoomMessageSent, AgentDelivery: "queued", UpdatedAt: at(time.Hour)},
 	}
 	srv.markBehindTurn(messages, now)
+	want := map[string]protocol.RoomMessage{
+		"long":        {BehindTurnSince: collaborationTime(turn), BehindTurnSteerable: true},
+		"recent":      {BehindTurnSteerable: true},
+		"unsteerable": {BehindTurnSince: collaborationTime(turn)},
+	}
 	for _, m := range messages {
-		want := ""
-		if m.ID == "long" {
-			want = collaborationTime(turn)
-		}
-		if m.BehindTurnSince != want {
-			t.Errorf("%s: behind_turn_since = %q, want %q", m.ID, m.BehindTurnSince, want)
+		if w := want[m.ID]; m.BehindTurnSince != w.BehindTurnSince || m.BehindTurnSteerable != w.BehindTurnSteerable {
+			t.Errorf("%s: behind_turn_since %q steerable %v, want %q %v", m.ID, m.BehindTurnSince, m.BehindTurnSteerable, w.BehindTurnSince, w.BehindTurnSteerable)
 		}
 	}
 }

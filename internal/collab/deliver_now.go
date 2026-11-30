@@ -12,10 +12,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// ErrNotDelivered means a repeated steer was not delivered into the running
-// turn and nothing was sent; the message stays as it was.
-var ErrNotDelivered = errors.New("collab: the queued message was not delivered into the running turn")
-
 // mayPostSteer is the protection and permission a steer request needs.
 func mayPostSteer(run *domain.Run, actor *domain.Member, ws *domain.Workspace) error {
 	if run.Protected {
@@ -41,27 +37,31 @@ func inControl(in MessageInput, current control.Snapshot, hasController bool, ac
 // deliverNow sends msg, which its author repeated with steer while it waits
 // behind the agent's running turn, into that turn. It checks what a new
 // steer from the author would need now; a member whose steer would be held
-// for moderation is refused. Nothing is sent unless the agent's session
-// still holds msg queued, so it reaches the agent once. A refusal before
-// anything was sent leaves msg as it was.
+// for moderation is not let through. Nothing is sent unless the agent's
+// session still holds msg queued, so it reaches the agent once. When nothing
+// was sent the repeat stays the observation it was before: the stored row,
+// with why it was not delivered now in Result.NotDelivered.
 func (s *Service) deliverNow(ctx context.Context, in MessageInput, msg *store.RoomMessage) (Result, error) {
-	if s.cfg.SteerQueued == nil {
-		return Result{}, fmt.Errorf("%w: %w", ErrNotDelivered, ErrNoInjector)
-	}
 	var (
 		outcome  string
 		steerErr error
+		refused  error
 	)
 	steer := func(current control.Snapshot, hasController bool) error {
 		run, actor, ws, err := s.scope(ctx, in.WorkspaceID, in.RunID, in.ActorID)
+		if errors.Is(err, ErrNotMember) || errors.Is(err, store.ErrNotFound) {
+			refused = err
+			return nil
+		}
 		if err != nil {
 			return err
 		}
-		if err := mayPostSteer(run, actor, ws); err != nil {
-			return err
+		if refused = mayPostSteer(run, actor, ws); refused != nil {
+			return nil
 		}
 		if !inControl(in, current, hasController, actor, run) {
-			return fmt.Errorf("%w: only the member in control of the session can deliver a queued message into the running turn", permissions.ErrDenied)
+			refused = errors.New("only the member in control of the session can deliver a queued message into the running turn")
+			return nil
 		}
 		outcome, steerErr = s.cfg.SteerQueued(ctx, run.ID, msg.ID)
 		if steerErr == nil && outcome == acphost.OutcomeInjected {
@@ -71,12 +71,17 @@ func (s *Service) deliverNow(ctx context.Context, in MessageInput, msg *store.Ro
 		}
 		return nil
 	}
-	if s.cfg.Control != nil {
+	switch {
+	case s.cfg.SteerQueued == nil:
+		refused = errors.New("this server cannot deliver a queued message into the running turn")
+	case s.cfg.Control != nil:
 		if err := s.cfg.Control.AdmitSnapshot(string(msg.RunID), steer); err != nil {
 			return Result{}, err
 		}
-	} else if err := steer(control.Snapshot{}, false); err != nil {
-		return Result{}, err
+	default:
+		if err := steer(control.Snapshot{}, false); err != nil {
+			return Result{}, err
+		}
 	}
 	// The agent may have the message, so recording it must not depend on
 	// the caller staying connected.
@@ -84,9 +89,10 @@ func (s *Service) deliverNow(ctx context.Context, in MessageInput, msg *store.Ro
 	defer cancel()
 	var uncertain bool
 	switch {
+	case refused != nil:
 	case steerErr == nil, errors.Is(steerErr, acphost.ErrNotQueued):
 	case ClassifyReceipt(steerErr) == ReceiptNotSent:
-		return Result{}, fmt.Errorf("%w: %w", ErrNotDelivered, steerErr)
+		refused = steerErr
 	default:
 		var err error
 		uncertain, err = s.cfg.Store.MarkRoomMessageAgentUncertain(ctx, msg.ID, &store.RoomMessageFailure{Code: "write_uncertain", Message: "deliver now: " + steerErr.Error()})
@@ -97,6 +103,11 @@ func (s *Service) deliverNow(ctx context.Context, in MessageInput, msg *store.Ro
 	stored, err := s.cfg.Store.GetRoomMessage(ctx, msg.ID)
 	if err != nil {
 		return Result{}, err
+	}
+	if refused != nil {
+		result, err := s.observeExisting(ctx, stored)
+		result.NotDelivered = refused.Error()
+		return result, err
 	}
 	if uncertain {
 		if err := s.publishMessage(ctx, stored); err != nil {
