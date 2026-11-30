@@ -174,6 +174,26 @@ export interface RunCloseCheck {
 }
 
 /** One condition a run registered with `report --outcome waiting --until`. */
+/** `run.held`: what held a session's VM back for CPU or memory. `lines` are the server's sentences, empty when there is nothing to say. */
+export interface RunHeld {
+  lines: string[]
+  window_seconds?: number
+  periods?: number
+  throttled_periods?: number
+  limit_cpus?: number
+  cpu_waited_percent?: number
+  frozen_since?: string
+  frozen_before_restart?: boolean
+  last_frozen?: HeldSpan
+  memory_saved_at?: string
+  last_memory_save?: HeldSpan
+}
+
+export interface HeldSpan {
+  from: string
+  to: string
+}
+
 export interface WaitCondition {
   id: string
   revision: number
@@ -2372,6 +2392,9 @@ export interface ServerCapacity {
   last_wake_refusal?: ServerCapacityRefusal
   day: ServerCapacityCount[]
   fortnight: ServerCapacityCount[]
+  /** Seconds session VMs were awake or frozen over the hours of `day` and `fortnight`, summed over the VMs; absent when zero. */
+  awake_vm_seconds_day?: number
+  awake_vm_seconds_fortnight?: number
 }
 
 export interface ServerCapacityDisk {

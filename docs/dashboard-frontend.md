@@ -6269,7 +6269,19 @@ and applies again once there is room. Sections (`details.tsx`):
   call carries `was`, the session's own choice as last read (`ownChoice`); a
   refusal reads the session and the launch defaults again), Branch, Created, Changed, Last commit, In control,
   Watching, Sandbox ("Starting", "Running", "Stopped, kept for reopening"
-  or "Removed"), Sandbox size (what a Docker session wrote inside its container
+  or "Removed"), Held back (the `lines` of `run.held` verbatim in plain
+  text, one per line, with a warning icon in the needs-you colour by the
+  label when there is at least one; shown only when there are lines or a
+  read failed, on a server that offers `run.held`, for a session that has
+  not finished. It is read when Details opens and 10 s after each answer
+  while it stays open; closing Details cancels a read in flight, and each
+  read gives up after 10 s where the browser has `AbortSignal.any`. The web
+  gateway lists every method, so a method-not-found answer from an older
+  server hides the row and ends the reads. Any other failed read keeps the
+  last lines and shows its error under them in muted text, led by "Could
+  not refresh: " when there are lines; an error that names no call, such as
+  a timeout, is shown as `run.held: <message>`. Past and current lines look
+  alike: the answer does not say which line is which), Sandbox size (what a Docker session wrote inside its container
   outside the mounted home, checkout and cache; shown to the session's owner and
   admins once measured), Archived, and **Last reason**, the server's `run.reason`, so
   a parked error or stall detail the reason line leaves out is never hidden.
