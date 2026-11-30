@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -19,6 +21,14 @@ const (
 	opWakeAuto    = "wake-auto"
 	opBoot        = "boot"
 	opStart       = "start"
+)
+
+// A save of a session VM while a background task of its agent was alive,
+// by the idle sleep or the memory guard.
+const (
+	opBackground   = "background"
+	causeIdleSleep = "idle-sleep"
+	causeMemory    = "memory"
 )
 
 // autoWake marks the context of a wake nobody asked for: the memory guard
@@ -205,6 +215,31 @@ func (s *Scheduler) countSave(c memoryCandidate, available, floor uint64) {
 		op = "idle"
 	}
 	s.countCapacity(domain.CapacityEvent{Kind: domain.CapacitySave, Op: op, Run: c.e.runID, AvailableBytes: available, FloorBytes: floor, VMBytes: c.memory}, false)
+}
+
+// countBackgroundSave counts e's VM, once saved, by the cause of its save
+// when tasks says a background task of its agent was alive as it began.
+// Caller holds e.lifecycleMu.
+func (s *Scheduler) countBackgroundSave(e *supervised, cause string, tasks bool) {
+	s.mu.Lock()
+	saved := !e.asleepSince.IsZero() && e.asleepSaved
+	s.mu.Unlock()
+	if saved && tasks {
+		s.countCapacity(domain.CapacityEvent{Kind: domain.CapacitySave, Op: opBackground, Cause: cause, Run: e.runID}, false)
+	}
+}
+
+// agentTasksAlive reports whether run's agent has a live background task
+// it does not wait for: one it waits for keeps the session working, and
+// its save is a working VM's. Only an Enhanced session's agent reports its
+// tasks.
+func (s *Scheduler) agentTasksAlive(run domain.RunID) bool {
+	sess := s.acp.session(run)
+	return sess != nil && unwaitedTask(sess.State().Tasks)
+}
+
+func unwaitedTask(tasks []acphost.Task) bool {
+	return slices.ContainsFunc(tasks, func(t acphost.Task) bool { return !t.Holds })
 }
 
 // passWaitingLaunches counts the launch of run against every launch that

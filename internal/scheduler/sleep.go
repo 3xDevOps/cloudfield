@@ -833,6 +833,7 @@ func (s *Scheduler) sleepLive(ctx context.Context, entry *supervised) error {
 		return err
 	}
 	if saving {
+		defer s.countBackgroundSave(entry, causeIdleSleep, s.agentTasksAlive(run))
 		return s.saveLive(ctx, entry, saver)
 	}
 	undo := func(cause error) error {
