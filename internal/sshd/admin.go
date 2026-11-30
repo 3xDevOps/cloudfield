@@ -195,6 +195,8 @@ func (s *Server) memberRemove(ctx context.Context, member domain.MemberID, param
 	if p.MemberID == "" {
 		return nil, invalidParams("member_id is required")
 	}
+	// Before the locks: this waits for the spare's sandbox to go.
+	s.cfg.Runs.DropSpares(ctx, domain.MemberID(p.MemberID), true)
 	// The checks below refuse early, before the terminal stops; the
 	// delete repeats them in its own transaction, so `aether-server
 	// member role` cannot race it.
@@ -355,6 +357,9 @@ func (s *Server) memberRemove(ctx context.Context, member domain.MemberID, param
 	s.closeMemberConns(id)
 	s.notifyDirectory()
 	s.publishDroppedDevices(ctx, member, ids, devs)
+	if err := s.endLostAutoAllow(ctx, protocol.MethodMemberRemove); err != nil {
+		return nil, rpcError(fmt.Errorf("member.remove: the member is removed, but %w", errors.Join(err, keyErr, linearErr)))
+	}
 	if keyErr != nil {
 		return nil, rpcError(fmt.Errorf("member.remove: the member is removed, but its signing key is not: %w", keyErr))
 	}

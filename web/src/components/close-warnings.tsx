@@ -79,11 +79,11 @@ export function CloseWarnings({ check, run, onLeave, className }: { check: RunCl
 }
 
 /** Warning lines alone, for a list that shows each session's own warnings, such as the archive confirmation's kept sessions. */
-export function CloseWarningLines({ check, run, onLeave }: { check: RunCloseCheck; run: Run; onLeave: () => void }) {
+export function CloseWarningLines({ check, run, onLeave, subsessionsLead = 'Has running subsessions:' }: { check: RunCloseCheck; run: Run; onLeave: () => void; subsessionsLead?: string }) {
   if (check.error) return <p className="break-words text-state-failed">Could not check: {check.error.message}</p>
   return (
     <ul className="flex flex-col gap-1.5 text-ui-sm text-muted">
-      <Lines warnings={check.warnings.filter((warning) => !warning.subsession).sort(byRisk)} run={run} onLeave={onLeave} all={check.warnings} subsessionsLead="Has running subsessions:" />
+      <Lines warnings={check.warnings.filter((warning) => !warning.subsession).sort(byRisk)} run={run} onLeave={onLeave} all={check.warnings} subsessionsLead={subsessionsLead} />
     </ul>
   )
 }

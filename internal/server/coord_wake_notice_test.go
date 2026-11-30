@@ -23,6 +23,7 @@ import (
 // noticeWaker stands in for the scheduler: refusal is its typed wake's
 // guard saying the terminal cannot take the line now.
 type noticeWaker struct {
+	noAgentTurn
 	mu       sync.Mutex
 	lines    []string
 	approved int

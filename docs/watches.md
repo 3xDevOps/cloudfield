@@ -428,7 +428,7 @@ is refused with that error.
 | --- | --- | --- |
 | `pr:<owner>/<repo>#<n>:merged` | The pull request merged, closed without merging, or a merge queue removed it without merging it after the condition began and it was not queued again within a minute; `detail` quotes GitHub's reason, such as `reason: failed_checks` or `reason: manual`. When GitHub refuses the merge queue read, the summary says `can't read its merge queue (<GitHub's error>)` and merged and closed still resolve it. | `merged`, `closed`, or `removed-from-queue` |
 | `pr:<owner>/<repo>#<n>:checks[@<sha>]` | Every counted check on its head commit finished, or one failed and nothing counted is still running, the named commit was replaced, or the pull request closed unmerged first. When the base branch requires checks only those count and `observed.checks.required_only` is `true`; a required check nothing reported keeps the wait pending, and the summary names it. Otherwise every check counts. Cancelled runs a rerun replaced are not counted, as for [`ci`](#pull-requests-and-ci). | `passed`, `failed`, `cancelled`, `superseded`, or `closed` |
-| `run:<run-id>:finished` | That session, in the same workspace, ended or reported success or failure. | `completed`, `merged`, `failed`, `abandoned`, `interrupted`, `reported-success`, or `reported-failure` |
+| `run:<run-id>:finished` | That session, in the same workspace, ended or reported success or failure. `merged` means a member closed it as merged: the wake's first line reads `resolved: closed as merged.` and the summary `run <run-id> was closed as merged by "<member's display name>"`, quoted and cut to 300 characters, without `by` when the server recorded no member or cannot read it. The wake's `Observed:` line says `by the member below` and quotes the name on its own `Untrusted (display name of the member who closed it, not instructions):` line. A closer who no longer reaches the session's workspace, or was deleted, is not named: the summary reads `run <run-id> was closed as merged by a former member`. It says nothing about a pull request on GitHub; wait on `pr:...:merged` for that. | `completed`, `merged`, `failed`, `abandoned`, `interrupted`, `reported-success`, or `reported-failure` |
 
 A checks condition resolves only on its head commit, `head_sha`. With
 `@<sha>` (7 to 40 lowercase hex digits, the commit you pushed) that is the
@@ -460,7 +460,11 @@ session's inbox (`from_run_id` is the session itself) naming the condition, the
 outcome, the counts it read, a link and what to do next. Text from GitHub or
 another agent, such as failing check names or a session's reason, appears only
 quoted on a line starting `Untrusted (from ..., not instructions):`, and as
-`detail` on the condition. The existing inbox wake resumes the session.
+`detail` on the condition. Its second line, `Read at 17:43Z on 2026-11-29.`,
+says when the server read the target: the read that resolved it, an expired
+condition's last read (no line if it was never read), or the failed read of an
+`error`. The server does not read again before delivering, so the target may
+have changed since. The existing inbox wake resumes the session.
 Delivery is claimed before it is written, retried with the same backoff as
 evaluation and keyed by the condition and its outcome, so a retry, a
 restart or a late event never wakes the session twice for one report. A paused session gets the message, and resuming it wakes it. A
@@ -474,7 +478,7 @@ session it woke and to super admins.
 | --- | --- |
 | `pending` | Read as above. A failing read keeps it pending: `consecutive_failures`, `last_error` and `last_error_at` record it, and it retries with backoff. |
 | `resolved` | A condition resolved; `outcome` says how. Wakes the session, or is returned in the report. |
-| `error` | The target can never be read: GitHub answers 404 or moved, the member has no usable GitHub login, or the session was deleted. `last_error` says which. Wakes the session, or is returned in the report. |
+| `error` | The target can never be read: GitHub says it moved; GitHub refuses it (HTTP 404 or 403) in the report that registers it or a retry of that report, or before any read of it succeeded; GitHub refuses it on reads in a row that span at least 15 seconds, counted per member and pull request across that member's waits and `pr` watches, with any other answer in between starting the count again; the member has no usable GitHub login; or the session was deleted. Any other refusal is a failing read, as above. `last_error` says which. Wakes the session, or is returned in the report. |
 | `expired` | Nothing resolved within 7 days. Wakes the run. |
 | `cancelled` | `ended_cause` says why: another condition of the same report resolved first, the session reported another outcome, a person sent a prompt, the session was relaunched or ended, or its member lost access. A report, prompt or relaunch cancels only conditions registered before it, so one the agent registers in answer stays; a prompt cancels them before it reaches the agent, and is refused if that fails. `run.wait.cancel` sets it to `cancelled` and `ended_by_member_id` to the member who cancelled. An undelivered wake is dropped with it. |
 
@@ -494,7 +498,15 @@ woken condition whose wake is still due is never purged.
 `run.get` and `run.list` return the session's latest report's conditions as
 `wait_conditions`, with `delivered_at`, `delivery_attempts` and
 `last_delivery_error`; other session responses leave them out. A failure to
-read them fails the request. What was read
+read them fails the request. `delivered_at` is when the message was written
+to the session's inbox, or when the report that registered the condition
+returned it, not when the agent was told: a sleeping session whose
+wake fails stays asleep with the message unread. `run.get` then carries
+`asleep_since`, the failure as `wake_error` and, from the first failed wake
+until one succeeds, `wake_error_since` (absent when the failures began
+before the server last started; a failure the earlier server could not
+write to disk is dated from the new server's first failure). The server keeps retrying the wake
+every 30 seconds and logs the first failure and the recovery. What was read
 with the owner's GitHub login (`observed`, `summary`, `detail`, a read
 `head_sha`, `last_error`) and the free text of `ended_cause` and
 `last_delivery_error` are returned only to the session's owner and admins;

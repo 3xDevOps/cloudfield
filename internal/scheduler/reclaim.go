@@ -120,6 +120,10 @@ func (s *Scheduler) reclaimDiskLocked(ctx context.Context, keep domain.MemberID)
 	}
 	// A used share of 100 leaves only the floor plus disk.ReclaimHeadroom.
 	floor := func(step string) bool { return recovered(step, 100) }
+	// Spares go before anything a member's session holds.
+	if s.dropSpares(ctx, true, nil) && floor("spare sessions") {
+		return
+	}
 	// The tight sweep of this pass has just taken them otherwise.
 	if !swept {
 		if level, ok = s.reclaimLevel(ctx, 100); !ok || !level.short || s.reclaimClosed(ctx, because, &level, floor) {

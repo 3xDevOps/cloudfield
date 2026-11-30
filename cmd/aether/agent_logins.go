@@ -165,12 +165,8 @@ func followSignIn(out, errOut io.Writer, c *protocol.Client, agent, id string, o
 			return err
 		case ack.Code != 0 && ack.Code != protocol.CodeUnavailable:
 			starting := ack.Code == protocol.CodeConflict
-			first := starting && deadline.IsZero()
-			if first {
-				deadline = time.Now().Add(signInRetryLimit)
-			}
 			wait := signInRetryPause
-			if starting {
+			if starting && !deadline.IsZero() {
 				wait = min(wait, time.Until(deadline))
 			}
 			resultErr := ended(time.After(wait))
@@ -179,12 +175,15 @@ func followSignIn(out, errOut io.Writer, c *protocol.Client, agent, id string, o
 				return signInEnded(out, agent, id, &login, resultErr)
 			case !starting:
 				return err
-			case !time.Now().Before(deadline):
-				return stillStarting(agent, id)
-			case first:
+			case deadline.IsZero():
 				if _, werr := fmt.Fprintf(errOut, "%v\ntrying again every %v for up to %v; Ctrl-C stops trying and leaves the sign-in running\n", err, signInRetryPause, signInRetryLimit); werr != nil {
 					return werr
 				}
+				// The limit runs from the first retry: a first pause that
+				// overruns leaves that retry its whole time.
+				deadline = time.Now().Add(signInRetryLimit)
+			case !time.Now().Before(deadline):
+				return stillStarting(agent, id)
 			}
 			continue
 		}

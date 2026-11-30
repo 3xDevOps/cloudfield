@@ -61,6 +61,8 @@ var auditedMethods = map[string]bool{
 	protocol.MethodWorkspaceAccessGrant:  true,
 	protocol.MethodWorkspaceAccessRevoke: true,
 	protocol.MethodWorkspaceOwnerSet:     true,
+	protocol.MethodRunAutoAllowSet:       true,
+	protocol.MethodPermissionPromptsSet:  true,
 }
 
 // assistantReads are the read-only methods the assistant calls that no
@@ -78,6 +80,9 @@ type auditNoteKey struct{}
 type auditNote struct {
 	changed   bool
 	workspace domain.WorkspaceID
+	// always marks an answer that also turned auto-allow on, or a launch
+	// that chose it, which is audited whoever made it.
+	always bool
 }
 
 // noteChange marks the call behind ctx as having changed a connector, an
@@ -128,7 +133,8 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 	}
 	scopes, listed := connectorMethodScopes[method]
 	write := (!listed || !slices.Equal(scopes, scopeRead)) && !assistantReads[method]
-	if !auditedMethods[method] && (!write || via == ViaDashboard || via == ViaCLI) {
+	note, _ := ctx.Value(auditNoteKey{}).(*auditNote)
+	if !auditedMethods[method] && (note == nil || !note.always) && (!write || via == ViaDashboard || via == ViaCLI) {
 		return
 	}
 	var ids struct {
@@ -138,6 +144,7 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		MemberID    string `json:"member_id"`
 		DeviceID    string `json:"device_id"`
 		ProposalID  string `json:"proposal_id"`
+		State       string `json:"state"`
 	}
 	_ = json.Unmarshal(params, &ids)
 	type made struct {
@@ -157,7 +164,7 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 	_ = json.Unmarshal(result, &res)
 	target := cmp.Or(res.Run.ID, res.Item.ID, ids.RunID, ids.ID)
 	workspace := cmp.Or(res.Run.WorkspaceID, res.Item.WorkspaceID)
-	if note, ok := ctx.Value(auditNoteKey{}).(*auditNote); ok && workspace == "" {
+	if note != nil && workspace == "" {
 		workspace = string(note.workspace)
 	}
 	switch method {
@@ -172,6 +179,8 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		target = cmp.Or(res.Merge.AbsorbedID, ids.ProposalID)
 	case protocol.MethodSlackUnlink:
 		target = res.Link.UserID
+	case protocol.MethodPermissionPromptsSet:
+		target = ids.State
 	}
 	if workspace == "" && ids.RunID != "" {
 		if r, err := s.cfg.Store.GetRun(ctx, domain.RunID(ids.RunID)); err == nil {

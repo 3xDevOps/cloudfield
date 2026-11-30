@@ -163,6 +163,7 @@ func (s *Scheduler) relabelLocked(ctx context.Context, run domain.RunID, workspa
 	if err != nil {
 		return err
 	}
+	s.judgeExposed(ctx, run, status)
 	s.publish(ctx, events.Event{
 		WorkspaceID: workspace,
 		RunID:       run,
@@ -423,6 +424,7 @@ func (s *Scheduler) overrideExitLocked(ctx context.Context, run domain.RunID, re
 	if writeErr != nil {
 		return fmt.Errorf("scheduler: finish reported session %s over its exit: %w", run, writeErr)
 	}
+	s.judgeExposed(ctx, run, outcome)
 	if e := s.runs[run]; e != nil {
 		e.status, e.reason, e.activity, e.cause = outcome, reason, "", ""
 	}

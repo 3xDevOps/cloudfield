@@ -47,6 +47,14 @@ func (s *Service) HandleAgent(ctx context.Context, run domain.RunID, method stri
 		if perr != nil {
 			return nil, perr
 		}
+		// Only a person chooses whether permission requests are answered
+		// without one; a subsession follows its parent.
+		var person struct {
+			PermissionPrompts json.RawMessage `json:"permission_prompts"`
+		}
+		if json.Unmarshal(raw, &person) == nil && person.PermissionPrompts != nil {
+			return nil, invalid("%s: permission_prompts is a person's choice at launch; a subsession follows its parent session", method)
+		}
 		return s.start(ctx, run, p)
 	case protocol.MethodChildList:
 		p, perr := decode[protocol.ChildListParams](raw)
