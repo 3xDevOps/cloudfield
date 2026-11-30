@@ -730,8 +730,11 @@ a command it started still holds its output open. The server then logs **Agent r
 the agent, and restores the conversation in a fresh one, as **Reopen** after
 Close, a failed Close and **Retry Enhanced** always do. A turn cut off that way
 ends with a **Turn interrupted** notice, its pending permission requests are
-dropped, and the session parks with `turn interrupted`. Queued messages read
-**Not sent**: send them again. Background tasks end with the old adapter,
+dropped, and the session parks with `turn interrupted`. Queued messages the
+agent never got read **Not sent**: send them again. One whose turn had started
+when the agent went away, before the agent accepted it, reads **Delivery
+uncertain**: the agent may have it, so check the conversation before sending
+it again. Background tasks end with the old adapter,
 including commands the agent's own shell tool left running, and the log notes
 **Background work interrupted**. Commands in a terminal started with
 `cloudfield-internal terminal` keep running, and the terminal stays usable

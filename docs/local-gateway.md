@@ -1311,10 +1311,13 @@ turn, and `control_session_id`/`control_generation` to deliver it at once
 rather than after the room's moderation delay; its result's `outcome` is
 `sent`, `queued` or `injected` for an enhanced session. A `queued` message
 carries `agent_delivery: "queued"` until the agent takes it
-(`"delivered"`), or turns `not_sent` with `failure.code` `agent_refused` or
-`agent_disconnected`, or, when it was held while the agent started and the
-server then could not hand it over, `session_unavailable`, `prompt_not_sent`
-or `unsupported_image`; each change publishes `workspace.room_message`
+(`"delivered"`), or turns `not_sent` with `failure.code` `agent_refused`,
+`agent_disconnected` (the agent's connection closed while it still waited, or
+a restarted server could not reattach to the agent), or, when it was held while the agent started and the server then
+could not hand it over, `session_unavailable`, `prompt_not_sent` or
+`unsupported_image`. It turns `uncertain` with `agent_disconnected` and the
+error when the connection closed after its prompt started a turn and before
+the agent accepted it. Each change publishes `workspace.room_message`
 ([enhanced-sessions.md](enhanced-sessions.md#permissions-and-input)).
 Repeating `run.inject` with that message's `idempotency_key` and `steer: true`
 takes it off the agent's queue and adds it to the running turn. The result is
@@ -1358,8 +1361,8 @@ its delay is stored `not_sent` for it, as above.
 `sent` is the server's handover: for an Enhanced agent that says nothing for
 1.5 seconds after a prompt that starts a turn it is recorded without the
 agent's word. A message the agent held behind its turn, or that waited for
-the agent to start, and whose agent then disconnected is `not_sent` with
-`agent_disconnected`, although the agent may have had it. A caller that leaves once the write
+the agent to start, and whose agent then disconnected is `uncertain` with
+`agent_disconnected` if its prompt had started a turn, and `not_sent` if not. A caller that leaves once the write
 to an Enhanced agent has begun does not cut it short; the write ends on the
 server's own limit.
 
