@@ -46,9 +46,9 @@ over five minutes with it). In CI `make test` and `make test-store` run with
 `-race` on every event, pull requests included: a race that first showed in
 the merge queue failed every entry queued behind it.
 
-`make test TEST_P=4` passes `-p 4` to `go test`, which then tests four
-packages at a time instead of one per CPU; set it on a machine with one or
-two CPUs and memory to spare, where one measured run on one CPU took 1160 s
+`make test TEST_P=4` passes `-p 4` to `go test`, which then builds and
+tests four packages at a time instead of one per CPU; set it on a machine
+with one CPU and memory to spare, where one measured run took 1160 s
 instead of 1880 s under the race detector, kept the CPU full and used
 1.2 GiB more memory.
 
