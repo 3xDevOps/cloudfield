@@ -315,6 +315,48 @@ func TestAPromptQueuedBehindATurnIsReportedUnsentWhenAKillCannotWakeTheSavedVM(t
 	}
 }
 
+// No hook closes a session between its open and its publication, so the
+// session the save detached, closed once the save ended its connection,
+// stands in for one whose agent went away while it opened.
+func TestAPromptKeptForASessionThatClosedAsItOpenedIsReportedUnsent(t *testing.T) {
+	t.Parallel()
+	const want = "queued behind the turn of a session that closed"
+	e, mr := newMemoryEnv(t)
+	run, cid, told := e.queueBehindTheTurn(t, mr, want)
+	detached := e.sched.acp.session(run.ID)
+	mr.setAvailable(3 << 30)
+	e.guard(t)
+	if !mr.isSaved(cid) {
+		t.Fatal("the guard did not save the working VM")
+	}
+	select {
+	case <-detached.Done():
+	case <-time.After(waitTimeout):
+		t.Fatal("the save did not end the detached session")
+	}
+	d := e.sched.acp
+	unlock := d.lockOp(run.ID)
+	d.setRun(run.ID, &acpRun{session: detached})
+	unlock()
+	d.mu.Lock()
+	kept := len(d.behind[run.ID])
+	d.mu.Unlock()
+	page, err := e.sched.ACPHistory(run.ID, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notices := 0
+	for _, it := range page.Items {
+		if it.Kind == acphost.KindNotice && it.Notice.Title == "Message not delivered: agent connection closed" && strings.Contains(it.Notice.Description, want) {
+			notices++
+		}
+	}
+	if calls := told(); len(calls) != 1 || calls[0] == nil || notices != 1 || kept != 0 || agentsGot(mr.acpRuntime, want) != 0 {
+		t.Fatalf("after a closed session refused the kept prompt: delivered callback %v, %d not-delivered notices with its text, %d prompts still kept, the agent got it %d times; want one error, one notice, none kept, never sent",
+			calls, notices, kept, agentsGot(mr.acpRuntime, want))
+	}
+}
+
 // A save that fails leaves the VM awake, and the server reopens its agent;
 // when it cannot, the session has no agent to take the prompt.
 func TestAPromptQueuedBehindATurnIsReportedUnsentWhenNoAgentReopensAfterAFailedSave(t *testing.T) {
