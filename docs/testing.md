@@ -936,7 +936,9 @@ Playwright is the runner.
 ```sh
 (cd web && bunx playwright install chromium)        # once, from the repo root
 make test-e2e                                        # builds dist/ first
-make test-e2e E2E_ARGS="'/web/e2e/[a-qs]'"           # CI's shard 1; '/web/e2e/[^a-qs]' is shard 2
+make test-e2e E2E_ARGS="'/web/e2e/[h-kr-s]'"         # CI's shard 1
+make test-e2e E2E_ARGS="'/web/e2e/[ft-z]'"           # CI's shard 2
+make test-e2e E2E_ARGS="'/web/e2e/[^h-kr-sft-z]'"    # CI's shard 3
 make test-e2e E2E_ARGS='--project=chromium run-files.spec.ts'
 cd web && bunx playwright test --project=mobile      # reuse the binaries already in dist/
 ```
@@ -945,13 +947,15 @@ cd web && bunx playwright test --project=mobile      # reuse the binaries alread
 the dashboard it embeds: a stale binary tests a stale dashboard.
 
 An argument that is not a flag is a regular expression matched against each
-spec file's path. CI's two `dashboard-e2e` jobs split the suite with one
-character class in `.github/workflows/ci-suite.yml`: shard 1 runs the files
-whose path under `web/e2e/` starts with a letter in the class, shard 2 runs
-every other file. A new spec is therefore always in exactly one shard. The
-class is chosen so both take the same time, about 12 minutes of tests each
-when it was set. The job log prints each test's time; when the two jobs
-drift apart, change the class in the workflow and in the command above.
+spec file's path. CI's three `dashboard-e2e` jobs split the suite with two
+character classes in `.github/workflows/ci-suite.yml`: shards 1 and 2 each
+run the files whose path under `web/e2e/` starts with a letter in their own
+class, and shard 3 negates both classes joined, so it runs every other file.
+A new spec is therefore always in a shard, and in exactly one while the two
+classes share no letter. The classes are chosen so the three take the same
+time, about 8 minutes of tests each when they were set. The job log prints
+each test's time; when the jobs drift apart, change the classes in the
+workflow and in the commands above.
 
 There are two projects. `chromium` runs every spec except
 `*.mobile.spec.ts` on a desktop viewport. `mobile` runs only those, as a
@@ -1341,7 +1345,7 @@ for it, prints `df -h /` and fails the job if `rm` failed.
 | `integration (server-rest, browser)`, `integration (server-flows, scheduler, rest, agents, smoke)` | [Integration tests](#integration-tests), the [smoke tests](#real-agent-smoke-tests), [real agents against a mock model](#real-agents-against-a-mock-model) and [the browser companion](#the-browser-companion), on amd64 | See the table under Integration tests |
 | `arm64` | Standard and browser image builds, smoke tests and browser runtime tests on arm64 | Same commands on an arm64 host |
 | `dashboard` | `bun run typecheck` and `bun run test` | Same, from `web/` |
-| `dashboard-e2e` | [End-to-end suite](#the-dashboard-end-to-end-suite) in two shards | `make test-e2e` with [one shard's filter](#the-dashboard-end-to-end-suite) |
+| `dashboard-e2e` | [End-to-end suite](#the-dashboard-end-to-end-suite) in three shards | `make test-e2e` with [one shard's filter](#the-dashboard-end-to-end-suite) |
 | `windows`, `windows-install` | [Windows](#windows); `windows` also scans `release-build`'s Windows binaries with Defender, and the `windows-install` install (zip) and update legs package and launch the Windows desktop zip on amd64 and arm64 | |
 | `release-build (binaries, desktop, android)` | `make release-binaries`, `cloudfield gui build` on Linux with and without Node on `PATH`, `make android` | `make release-binaries`, [Desktop shell](../CONTRIBUTING.md#desktop-shell), `make android` |
 | `edge-image` | [The edge image](#the-edge-image) and [qualification](#edge-upgrade-qualification) | |

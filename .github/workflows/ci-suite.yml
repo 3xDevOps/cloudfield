@@ -294,13 +294,13 @@ jobs:
   # real git. Separate from `dashboard` because that job is the fast jsdom
   # gate and this one starts containers.
   dashboard-e2e:
-    name: dashboard-e2e (${{ matrix.shard }}/2)
+    name: dashboard-e2e (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -394,18 +394,20 @@ jobs:
           AETHER_E2E_STANDARD_IMAGE: aether-standard:ci
         # The server spawned by Playwright needs the installed service's
         # ownership authority; Chromium itself remains sandboxed in Docker.
-        # Shard 1 runs the spec files whose path under web/e2e/ starts with
-        # a letter in the class below and shard 2 runs every other file, so
-        # no spec can be in neither. The class is chosen for equal run time,
-        # which Playwright's --shard, splitting by test count, does not give
-        # (docs/testing.md, "The dashboard end-to-end suite").
+        # Shards 1 and 2 each run the spec files whose path under web/e2e/
+        # starts with a letter in their own class, h-kr-s and ft-z. Shard 3
+        # negates both classes joined, so it runs every other file and no
+        # spec can be in none. The two classes must share no letter. They
+        # are chosen for equal run time, which Playwright's --shard,
+        # splitting by test count, does not give (docs/testing.md, "The
+        # dashboard end-to-end suite").
         run: |
           sudo env "PATH=$PATH" "HOME=$HOME" "CI=$CI" \
             "PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright" \
             "AETHER_BROWSER_TEST_IMAGE=$AETHER_BROWSER_TEST_IMAGE" \
             "AETHER_BROWSER_IMAGE=$AETHER_BROWSER_IMAGE" \
             "AETHER_E2E_STANDARD_IMAGE=$AETHER_E2E_STANDARD_IMAGE" \
-            make test-e2e E2E_ARGS="'/web/e2e/[${{ matrix.shard == 2 && '^' || '' }}a-qs]'"
+            make test-e2e E2E_ARGS="'/web/e2e/[${{ matrix.shard == 3 && '^' || '' }}${{ matrix.shard != 2 && 'h-kr-s' || '' }}${{ matrix.shard != 1 && 'ft-z' || '' }}]'"
       # Uploaded on a pass too: the mobile project attaches a full-page
       # screenshot of every phone scenario, and a layout can be wrong with
       # every assertion green. Not on a cancelled job, which has no report.
