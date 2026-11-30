@@ -90,6 +90,8 @@ export interface AttentionRequest {
   options?: { id: string; label: string; kind?: string }[]
   schema?: unknown
   url?: string
+  /** The ACP kind of the tool call a permission request is about, such as `execute` or `switch_mode`; absent from older servers. */
+  tool_kind?: string
 }
 
 /** In the order the server checks a session, as internal/protocol/attention.go lists them. */
@@ -260,6 +262,8 @@ export interface Run {
   auto_allow?: AutoAllow
   /** `session` or `parent` while that session's own "off" keeps this one asking whatever its owner's setting is. */
   auto_allow_off?: 'session' | 'parent'
+  /** The member whose Always allow choice the server ended because they could no longer steer the session; the session's own `off` stands for it. */
+  auto_allow_lost_by?: string
   /** The member who launched the session; empty on sessions from before launchers were recorded. */
   launched_by?: string
   /** The connector client, such as ChatGPT, the run was launched through. */

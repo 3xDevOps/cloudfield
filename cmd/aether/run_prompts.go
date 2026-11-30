@@ -34,6 +34,8 @@ func promptsLine(r protocol.Run) string {
 		return fmt.Sprintf("always allow, inherited from its parent session, turned on by %s at %s; aether session set %s --permission-prompts ask turns it off for this session", a.SetBy, a.SetAt, r.ID)
 	case a != nil:
 		return fmt.Sprintf("always allow, turned on by %s at %s from the %s; aether session set %s --permission-prompts ask turns it off", a.SetBy, a.SetAt, a.Client, r.ID)
+	case r.AutoAllowLostBy != "":
+		return fmt.Sprintf("ask: always allow was turned off because %s may no longer steer this session; aether session set %s --permission-prompts allow turns it on", r.AutoAllowLostBy, r.ID)
 	case r.AutoAllowOff == domain.AutoAllowSession:
 		return "ask, set on this session"
 	case r.AutoAllowOff == domain.AutoAllowParent:

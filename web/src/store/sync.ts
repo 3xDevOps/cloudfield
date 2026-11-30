@@ -209,13 +209,28 @@ async function readAutoAllow(store: RootStore, client: Api, runID: string, signa
   try {
     const fresh = await client.runGet(runID)
     const current = store.getState().runs[runID]
-    if (current && !signal?.aborted) store.getState().upsertRun({ ...current, auto_allow: fresh.auto_allow, auto_allow_off: fresh.auto_allow_off })
+    if (current && !signal?.aborted) store.getState().upsertRun({ ...current, auto_allow: fresh.auto_allow, auto_allow_off: fresh.auto_allow_off, auto_allow_lost_by: fresh.auto_allow_lost_by })
   } catch (err) {
     if (err instanceof ApiError && err.status === 404) return true
     noteUnreachable(store, client, err, signal)
     return false
   }
   return !signal?.aborted
+}
+
+/**
+ * Reads the Always allow state of the running Enhanced sessions that use workspace `ws` again: who may steer them
+ * follows the workspace's steer-others rule and each member's access to it, and no event about either names a session.
+ */
+async function readAutoAllowIn(store: RootStore, client: Api, ws: string, signal: AbortSignal | undefined): Promise<boolean> {
+  const ids = Object.values(store.getState().runs)
+    .filter((r) => r.acp && r.mode !== 'headless' && (r.status === 'running' || r.status === 'needs-attention')
+      && (r.workspace_id === ws || r.repos?.some((repo) => repo.workspace_id === ws)))
+    .map((r) => r.id)
+  for (const id of ids) {
+    if (!(await readAutoAllow(store, client, id, signal))) return false
+  }
+  return true
 }
 
 /** False means the fetch failed or its owner was disposed. */
@@ -521,6 +536,9 @@ export async function applyEvent(
         noteUnreachable(store, client, err, signal)
         return false
       }
+      // A grant, a revocation or a new owner can give or take a teammate's right to steer the sessions there,
+      // and with it whether the Always allow they chose answers.
+      if (ev.type === 'workspace.access' && !(await readAutoAllowIn(store, client, ev.workspace_id, signal))) return false
       break
     }
     case 'assistant.notice':
@@ -723,6 +741,15 @@ export async function applyEvent(
       // chose it came back, which no event says.
       if (automatic && ev.run_id && store.getState().runs[ev.run_id] && !store.getState().runs[ev.run_id].auto_allow
         && !(await readAutoAllow(store, client, ev.run_id, signal))) return false
+      // The workspace's steer-others rule decides who may steer, and so whether a teammate's Always allow answers; its change
+      // is only this note. The workspace is read again too, for the controls that follow the rule.
+      if (kind === 'note' && !ev.run_id && ev.workspace_id && message?.startsWith('workspace settings: steer_others set to')) {
+        const { identityKey } = store.getState()
+        const list = await client.workspaceListFull().catch(() => undefined)
+        if (signal?.aborted || store.getState().identityKey !== identityKey) return false
+        if (list) store.getState().setWorkspaces(list)
+        if (!(await readAutoAllowIn(store, client, ev.workspace_id, signal))) return false
+      }
       const changed = kind === 'handoff' || (kind === 'note' && !!message?.includes('Always allow') && !automatic)
       if (changed && ev.run_id && store.getState().runs[ev.run_id]) {
         const all = Object.values(store.getState().runs)

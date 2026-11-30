@@ -246,6 +246,9 @@ func (s *Server) workspaceAccessRevoke(ctx context.Context, member domain.Member
 	s.publishAccess(ctx, member, ws, id, events.AccessRevoked)
 	s.accessChanged()
 	slog.Info("sshd: workspace access revoked", "actor", member, "workspace", ws, "member", id)
+	if err := s.endLostAutoAllow(ctx, method); err != nil {
+		return nil, rpcError(fmt.Errorf("%s: member %s's access is revoked, but %w", method, id, err))
+	}
 	return s.workspaceAccess(ctx, ws)
 }
 
@@ -297,6 +300,9 @@ func (s *Server) workspaceOwnerSet(ctx context.Context, member domain.MemberID, 
 	s.publishAccess(ctx, member, ws, owner.ID, events.AccessOwner)
 	s.accessChanged()
 	slog.Info("sshd: workspace owner set", "actor", member, "workspace", ws, "owner", owner.ID, "previous", previous)
+	if err := s.endLostAutoAllow(ctx, method); err != nil {
+		return nil, rpcError(fmt.Errorf("%s: %s owns workspace %s now, but %w", method, owner.ID, ws, err))
+	}
 	return s.workspaceAccess(ctx, ws)
 }
 
