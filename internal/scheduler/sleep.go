@@ -393,6 +393,9 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (woke, erro
 	err = s.writeSidecar(entry.sidecar())
 	if err != nil {
 		entry.asleepSince, entry.memorySaved = asleepSince, memorySaved
+	} else if !entry.memorySavedAt.IsZero() && !asleepSince.After(entry.memorySavedAt) {
+		entry.lastMemorySave = domain.HeldSpan{From: entry.memorySavedAt, To: entry.quietFrom}
+		entry.memorySavedAt = time.Time{}
 	}
 	s.mu.Unlock()
 	if err != nil {

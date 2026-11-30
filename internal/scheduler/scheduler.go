@@ -296,6 +296,7 @@ type Scheduler struct {
 	// vmMemoryWaking holds, under mu, while a wake the guard started runs.
 	vmMemoryWaking bool
 	vmCPU          vmCPURings
+	vmFreezes      vmFreezes
 
 	mu   sync.Mutex
 	runs map[domain.RunID]*supervised
@@ -473,7 +474,11 @@ type supervised struct {
 	// memorySaved is the host memory of a working session VM the memory
 	// guard saved, which it wakes once that much is free again; zero for
 	// every other run.
-	memorySaved    uint64
+	memorySaved uint64
+	// memorySavedAt is when the memory guard, or an admission, last saved
+	// an open session's VM, and lastMemorySave that sleep, once it woke.
+	memorySavedAt  time.Time
+	lastMemorySave domain.HeldSpan
 	diskReleasedAt time.Time
 	killRequested  bool
 	killActor      domain.MemberID

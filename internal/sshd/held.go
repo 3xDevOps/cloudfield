@@ -35,5 +35,23 @@ func (s *Server) runHeld(ctx context.Context, member domain.MemberID, params jso
 	return protocol.RunHeld{
 		Lines: append([]string{}, held.Lines...), WindowSeconds: int(held.Window.Round(time.Second).Seconds()),
 		Periods: held.Periods, ThrottledPeriods: held.ThrottledPeriods, LimitCPUs: held.LimitCPUs, CPUWaitedPercent: held.WaitedPercent,
+		FrozenBeforeRestart: held.Frozen && held.FrozenSince.IsZero(),
+		FrozenSince:         heldTime(held.FrozenSince), MemorySavedAt: heldTime(held.MemorySavedAt),
+		LastFrozen: heldSpan(held.LastFrozen), LastMemorySave: heldSpan(held.LastMemorySave),
 	}, nil
+}
+
+func heldTime(t time.Time) *string {
+	if t.IsZero() {
+		return nil
+	}
+	text := t.UTC().Format(time.RFC3339Nano)
+	return &text
+}
+
+func heldSpan(span *domain.HeldSpan) *protocol.HeldSpan {
+	if span == nil {
+		return nil
+	}
+	return &protocol.HeldSpan{From: span.From.UTC().Format(time.RFC3339Nano), To: span.To.UTC().Format(time.RFC3339Nano)}
 }

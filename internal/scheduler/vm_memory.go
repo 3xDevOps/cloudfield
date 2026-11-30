@@ -486,7 +486,14 @@ func (s *Scheduler) savedForMemory(ctx context.Context, e *supervised, err error
 	s.mu.Lock()
 	saved := !e.asleepSince.IsZero() && (e.asleepSaved || e.retained && err == nil)
 	wakeAt := e.memorySaved
+	if saved && note != "" {
+		e.memorySavedAt = time.Now()
+	}
+	cid := e.containerID
 	s.mu.Unlock()
+	if saved {
+		s.thawedVM(cid)
+	}
 	if err != nil && !errors.Is(err, errStayAwake) {
 		slog.Warn("scheduler: memory guard: save a session VM", "run", e.runID, "error", err)
 	}
