@@ -578,7 +578,12 @@ as that member, to that session, with that key is the same message, and
 repeating that call delivers it at most once; a message you sent as another
 member, such as one since merged into yours, is not found. A
 `sent` message with `agent_delivery: "queued"` is handed over and queued for
-the agent; the server has not recorded the agent taking it. `deliver_after`
+the agent; the server has not recorded the agent taking it. Repeating the
+`aether_message_session` call with its key and `steer: true` delivers it into
+the agent's running turn now, at most once
+([enhanced-sessions.md](enhanced-sessions.md#permissions-and-input)); after ten
+minutes queued behind that turn the answer gives `behind_turn_since`, the
+turn's start, and says so. `deliver_after`
 is given for a `queued` message, `delivered_at` for a `sent` one, and
 `agent_delivery` for a `sent` one or an `uncertain` one the agent took. The
 record of an `uncertain` message cannot say whether it was delivered, unless
