@@ -313,7 +313,7 @@ func (r retryable) Unwrap() error { return r.error }
 func (s *Service) failOrRetry(ctx context.Context, pending store.PendingServerUpdate, scheduled bool, err error) error {
 	switch booked := bookedOnly(err); {
 	case booked && scheduled:
-		err = fmt.Errorf("%w; the server tries again by itself in %s", err, s.pause(pending))
+		err = fmt.Errorf("%w; the server tries again by itself no sooner than %s from now", err, s.pause(pending))
 		slog.Info("serverupdate: scheduled update waits for writes under way", "version", pending.Version, "error", err)
 		rule := s.rule(ctx, pending.RequestedBy)
 		s.release()
