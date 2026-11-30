@@ -69,7 +69,7 @@ describe('Machines', () => {
     await show(full())
     expect(screen.getByText("Memory is under the launch line and the server's memory stall is at its limit.")).toBeDefined()
     expect(screen.getByText('2.0 GiB available of 16.0 GiB. Starts still taking their memory raise the line, and waking a VM saved to disk needs the memory it saved.')).toBeDefined()
-    expect(screen.getByRole('meter', { name: 'Memory available' }).getAttribute('aria-valuetext')).toBe('2.0 GiB free of 16.0 GiB; the launch line is 3.6 GiB')
+    expect(screen.getByRole('meter', { name: 'Memory available' }).getAttribute('aria-valuetext')).toBe('2.0\u00a0GiB free of 16.0\u00a0GiB; the launch line is 3.6\u00a0GiB')
     expect(screen.getByText(/12\.5% · at 10%, launches are refused/)).toBeDefined()
     expect(screen.getByText('200.0 GiB free of 500.0 GiB.')).toBeDefined()
     expect(screen.getByText('Frozen by the memory brake').nextElementSibling?.textContent).toBe('1')
@@ -104,16 +104,26 @@ describe('Machines', () => {
     // The writes are on the data filesystem, so Docker's keeps its own line. An older server sends neither figure.
     const docker = { name: 'Docker data-root', total_bytes: 100 * gib, free_bytes: 7 * gib, reserve_bytes: 5 * gib }
     await show(full({ memory_available_bytes: 12 * gib, server_stall: 0, disks: [disk, docker], start_disk_bytes: gib }))
-    expect(screen.getByText('Cloudfield data filesystem is under the launch line.')).toBeDefined()
-    expect(screen.getByText('52.0 GiB free of 586.0 GiB. 29.0 GiB of what is kept free is for saving session VM memory to disk. 3.0 GiB is booked by writes under way, which raises the line until they end.')).toBeDefined()
-    expect(screen.getByRole('meter', { name: 'Cloudfield data filesystem free' }).getAttribute('aria-valuetext')).toBe('52.0 GiB free of 586.0 GiB; the launch line is 53.0 GiB')
+    expect(screen.getByText('Cloudfield data filesystem is under the launch line only because of what writes under way have booked. Nothing has to be freed now; launch again once they end.')).toBeDefined()
+    expect(screen.getByText("52.0 GiB free of 586.0 GiB. 49.0 GiB is kept free: the 20.0 GiB reserve and 29.0 GiB for saving session VM memory to disk. 3.0 GiB is booked by the server's writes under way, such as saving a session VM's memory, which raises the line until they end.")).toBeDefined()
+    expect(screen.getByRole('meter', { name: 'Cloudfield data filesystem free' }).getAttribute('aria-valuetext')).toBe('52.0\u00a0GiB free of 586.0\u00a0GiB; the launch line is 53.0\u00a0GiB')
     expect(screen.getByText('Launch line 53.0 GiB: 49.0 GiB kept free, 3.0 GiB booked by writes under way, plus at least 1.0 GiB for the launch')).toBeDefined()
     expect(screen.getByText('Launch line 6.0 GiB: 5.0 GiB kept free plus at least 1.0 GiB for the launch')).toBeDefined()
-    expect(screen.getByRole('meter', { name: 'Docker data-root free' }).getAttribute('aria-valuetext')).toBe('7.0 GiB free of 100.0 GiB; the launch line is 6.0 GiB')
+    expect(screen.getByRole('meter', { name: 'Docker data-root free' }).getAttribute('aria-valuetext')).toBe('7.0\u00a0GiB free of 100.0\u00a0GiB; the launch line is 6.0\u00a0GiB')
     cleanup()
     await show(full({ memory_available_bytes: 12 * gib, server_stall: 0, disks: [{ ...disk, booked_bytes: 2 * gib }, docker], start_disk_bytes: gib }))
     expect(screen.getByText("Memory and every disk are above the launch line, and the server's memory stall is under its limit.")).toBeDefined()
     expect(screen.queryByText('Launch refused')).toBeNull()
+  })
+
+  test('a disk short of room says how much to free, and bookings beside it promise nothing', async () => {
+    const disk = { name: 'Cloudfield data filesystem', total_bytes: 586 * gib, free_bytes: 40 * gib, reserve_bytes: 49 * gib, save_band_bytes: 29 * gib, booked_bytes: 0 }
+    const docker = { name: 'Docker data-root', total_bytes: 100 * gib, free_bytes: 7 * gib, reserve_bytes: 5 * gib, booked_bytes: 2 * gib }
+    await show(full({ memory_available_bytes: 12 * gib, server_stall: 0, disks: [disk, docker], start_disk_bytes: gib }))
+    expect(screen.getByText('Cloudfield data filesystem is under the launch line and Docker data-root is under the launch line only because of what writes under way have booked.')).toBeDefined()
+    expect(screen.queryByText(/Nothing has to be freed now/)).toBeNull()
+    expect(screen.getByText('40.0 GiB free of 586.0 GiB. 49.0 GiB is kept free: the 20.0 GiB reserve and 29.0 GiB for saving session VM memory to disk. Free at least 10.0 GiB: delete sessions you no longer need, or free retained sandboxes in Settings › Server.')).toBeDefined()
+    expect(screen.getAllByText(/Free at least/)).toHaveLength(1)
   })
 
   test('shows each measurement error verbatim', async () => {

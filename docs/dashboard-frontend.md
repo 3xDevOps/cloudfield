@@ -8265,11 +8265,14 @@ Categories:
     memory stall could not be read, and why: what could not be
     measured, memory or a disk under its launch line (what the server keeps
     free plus the least a launch needs), or the server's memory stall at
-    its limit.
+    its limit. A disk under its line only for what writes under way have
+    booked says so, and when nothing else refuses the launch the verdict
+    ends *Nothing has to be freed now; launch again once they end.*
   - **Memory** and each **Disk** show free against total as a meter marked
     at the launch line. A disk's line counts what is booked by the server's writes
     under way (`booked_bytes`), which the caption names apart from what is kept free, and the row says how much of what
-    is kept free is for saving session VM memory (`save_band_bytes`). **Memory stall** shows the server's figure over 60
+    is kept free is the reserve and how much is for saving session VM memory (`save_band_bytes`). A disk with less free than what is
+    kept free plus a launch says how much to free and how. **Memory stall** shows the server's figure over 60
     seconds against the limit that refuses launches and the host's over 10
     seconds against the limit that saves session VMs, or `Not measured`
     with the reason. Each carries a `Launch fits` or `Launch refused` badge;
@@ -9014,7 +9017,8 @@ that runs a newer release than a client refuses that client
       and names only the sessions still starting. After the server took
       an attempt back, for a session that was starting or for room that
       writes under way have booked, a scheduled row under either rule
-      says when the next attempt is (`waiting.retry_at`). Who
+      says the earliest the next attempt is (`waiting.retry_at`), after
+      any sessions still starting. Who
       scheduled it and the rule are the status's `pending` record for that
       release, ahead of the frame's, since the setting can change while an
       update waits; a frame's take-back reason is kept only while the

@@ -328,7 +328,6 @@ function noButtonsLine(
 function waitingLine(waiting: ServerUpdateWaiting | undefined, rule?: AutoUpdate, explained = false): string {
   if (!waiting) return ''
   const starting = waiting.starting ?? 0
-  if (rule === 'available' && starting > 0) return `Waiting for ${starting} ${starting === 1 ? 'session' : 'sessions'} to finish starting.`
   const parts: string[] = []
   if (rule !== 'available' && waiting.runs > 0) {
     parts.push(`${waiting.runs} ${waiting.runs === 1 ? 'session' : 'sessions'}`)
@@ -337,8 +336,9 @@ function waitingLine(waiting: ServerUpdateWaiting | undefined, rule?: AutoUpdate
     parts.push(`${waiting.shells} open ${waiting.shells === 1 ? 'shell' : 'shells'}`)
   }
   const lines = parts.length ? [`Waiting for ${parts.join(' and ')}.`] : []
+  if (rule === 'available' && starting > 0) lines.push(`Waiting for ${starting} ${starting === 1 ? 'session' : 'sessions'} to finish starting.`)
   const retry = waiting.retry_at ? checkedTime(waiting.retry_at) : ''
-  if (retry) lines.push(explained ? `The next attempt is at ${retry}.` : `The server took the last attempt back. The next attempt is at ${retry}.`)
+  if (retry) lines.push(explained ? `The next attempt is no earlier than ${retry}.` : `The server took the last attempt back. The next attempt is no earlier than ${retry}.`)
   return lines.join(' ')
 }
 

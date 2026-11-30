@@ -18,7 +18,7 @@ import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 
 /** GiB, as `cloudfield-server status` prints it. */
-const gib = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GiB`
+const gib = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)}\u00a0GiB`
 
 /** The same pace as Insights › System, which polls system.stats every 5 seconds. */
 const readEveryMs = 5000
@@ -116,7 +116,7 @@ function Machine({ result: r, readAt, failed, reading, refresh, live }: { result
         <SettingRow
           label="Can a session launch now?"
           help={live
-            ? <>Read <RelativeTime at={readAt} />, and again every {readEveryMs / 1000} seconds while this page is open, less often after a read fails. The lines below are the least a launch needs: starts under way need more, and the server can free room for one.</>
+            ? <>Read <RelativeTime at={readAt} />, and again every {readEveryMs / 1000} seconds while this page is open, less often after a read fails. The lines below are the least a launch needs, and the server can free room for one.</>
             : <>Last read <RelativeTime at={readAt} />. Not connected to the server, so this is not read again until it is.</>}
           control={<Button size="sm" variant="secondary" disabled={reading || !live} onClick={refresh}><RefreshCw />Refresh</Button>}
         >
@@ -161,11 +161,17 @@ function refusalNow(r: ServerCapacity): string | null {
   const short: string[] = []
   if (!r.memory_error && r.memory_available_bytes < r.memory_floor_bytes + r.start_memory_bytes) short.push('memory is under the launch line')
   if (r.server_stall !== undefined && r.server_stall >= r.server_stall_limit) short.push("the server's memory stall is at its limit")
-  for (const d of r.disks) if (d.free_bytes < d.reserve_bytes + (d.booked_bytes ?? 0) + r.start_disk_bytes) short.push(`${d.name} is under the launch line`)
-  if (unmeasured.length === 0 && short.length === 0 && !r.disk_error) return null
+  const held: string[] = []
+  for (const d of r.disks) {
+    if (d.free_bytes < d.reserve_bytes + r.start_disk_bytes) short.push(`${d.name} is under the launch line`)
+    else if (d.free_bytes < d.reserve_bytes + (d.booked_bytes ?? 0) + r.start_disk_bytes) held.push(`${d.name} is under the launch line only because of what writes under way have booked`)
+  }
+  if (unmeasured.length === 0 && short.length === 0 && held.length === 0 && !r.disk_error) return null
   const lead = [unmeasured.length && `${joinWords(unmeasured)} could not be measured`, r.disk_error && r.disk_unchecked && 'the container or VM runtime could not be asked'].filter(Boolean).join(', and ')
-  const why = [lead, joinWords(short)].filter(Boolean).join(', and ')
-  return `${why.charAt(0).toUpperCase()}${why.slice(1)}.`
+  const why = [lead, joinWords([...short, ...held])].filter(Boolean).join(', and ')
+  // Room the bookings hold comes back when they end, but other writes may take it first.
+  const wait = lead === '' && short.length === 0 ? ' Nothing has to be freed now; launch again once they end.' : ''
+  return `${why.charAt(0).toUpperCase()}${why.slice(1)}.${wait}`
 }
 
 function joinWords(words: string[]): string {
@@ -189,8 +195,8 @@ function Room({ label, free, total, keep, booked = 0, need }: { label: string; f
         />
         <span aria-hidden className="absolute -top-1 h-4 w-0.5 -translate-x-1/2 rounded-full bg-text ring-1 ring-canvas" style={{ left: `${Math.min(100, (line / Math.max(total, 1)) * 100)}%` }} />
       </div>
-      <p className="flex items-center gap-1 text-ui-xs text-muted tabular-nums">
-        <span aria-hidden className="h-3 w-0.5 shrink-0 rounded-full bg-text" />
+      <p className="flex items-start gap-1 text-ui-xs text-muted tabular-nums">
+        <span aria-hidden className="mt-0.5 h-3 w-0.5 shrink-0 rounded-full bg-text" />
         Launch line {gib(line)}: {gib(keep)} kept free{booked > 0 && `, ${gib(booked)} booked by writes under way,`} plus at least {gib(need)} for the launch
       </p>
     </div>
@@ -254,10 +260,11 @@ function DiskRow({ disk: d, need }: { disk: ServerCapacityDisk; need: number }) 
   const band = d.save_band_bytes ?? 0
   const booked = d.booked_bytes ?? 0
   const fits = d.free_bytes >= d.reserve_bytes + booked + need
+  const lacking = d.reserve_bytes + need - d.free_bytes
   return (
     <SettingRow
       label={`Disk: ${d.name}`}
-      help={`${gib(d.free_bytes)} free of ${gib(d.total_bytes)}.${band > 0 ? ` ${gib(band)} of what is kept free is for saving session VM memory to disk.` : ''}${booked > 0 ? ` ${gib(booked)} is booked by writes under way, which raises the line until they end.` : ''}`}
+      help={`${gib(d.free_bytes)} free of ${gib(d.total_bytes)}.${band > 0 ? ` ${gib(d.reserve_bytes)} is kept free: the ${gib(d.reserve_bytes - band)} reserve and ${gib(band)} for saving session VM memory to disk.` : ''}${booked > 0 ? ` ${gib(booked)} is booked by the server's writes under way, such as saving a session VM's memory, which raises the line until they end.` : ''}${lacking > 0 ? ` Free at least ${gib(lacking)}: delete sessions you no longer need, or free retained sandboxes in Settings › Server.` : ''}`}
       control={<Badge tone={fits ? 'done' : 'failed'}>{fits ? 'Launch fits' : 'Launch refused'}</Badge>}
     >
       <Room label={`${d.name} free`} free={d.free_bytes} total={d.total_bytes} keep={d.reserve_bytes} booked={booked} need={need} />
