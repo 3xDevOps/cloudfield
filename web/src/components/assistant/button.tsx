@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button'
 import { shortcutLabel } from '@/lib/keybindings'
 import { useStore } from '@/store'
 import { assistantWaiting } from '@/store/assistant'
-import { canLaunch, launchBlocked } from '@/lib/commands'
+import { canLaunch } from '@/lib/commands'
 import { useCapability, useSelfRole } from '@/store/hooks'
 
 export const assistantTriggerID = 'assistant-trigger'
@@ -15,15 +15,11 @@ export function assistantLabel(waiting: number, updates: number): string {
   return ['Assistant', ...parts].join(', ')
 }
 
-/**
- * The assistant runs on the server and assistant.prompt needs the Launch capability, so a computer linked to no server, or anyone who cannot start a run, is not offered the assistant.
- * A role not yet read counts as one that can launch, as it does for New, so the phone tab bar does not reflow under a tap when it arrives.
- */
+/** The assistant runs on the server and assistant.prompt needs the Launch capability, so a computer linked to no server, or anyone who cannot start a run, is not offered the assistant. */
 export function useAssistantAvailable(): boolean {
   const cap = useCapability()
   const role = useSelfRole()
-  const unlinked = useStore((s) => launchBlocked(s.linkStatus) !== undefined)
-  return !unlinked && cap.hasMethod('assistant.status') && canLaunch({ cap, role })
+  return role !== null && cap.hasMethod('assistant.status') && canLaunch({ cap, role })
 }
 
 /** Mounted in exactly one place at a time: the sidebar header, or the top bar when the sidebar is hidden. A phone has its Assistant tab instead. */
