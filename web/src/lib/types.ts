@@ -891,6 +891,8 @@ export interface RoomMessage {
   decided_at?: string
   delivered_at?: string
   agent_delivery?: 'queued' | 'delivered'
+  /** When the agent's running turn began, on a steer queued behind it for ten minutes or more; only `run.room.list` sets it. */
+  behind_turn_since?: string
   failure?: RoomMessageFailure
   /** Set only on a comment: who completed or deleted it, and when. */
   resolved_at?: string

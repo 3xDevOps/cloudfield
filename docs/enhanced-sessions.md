@@ -424,7 +424,8 @@ A message still queued behind a running turn after ten minutes gets one notice
 in the session's history: `A message from <sender> has been queued behind a
 turn running since <YYYY-MM-DD HH:MM> UTC. Deliver now sends it into the
 turn.` Its row in `run.room.list` then carries `behind_turn_since`, the
-turn's start. A sender that is itself a session gets no mail about it.
+turn's start, and the dashboard reads **Queued behind a turn running since
+<time>** in your local time. A sender that is itself a session gets no mail about it.
 
 ### Always allow
 

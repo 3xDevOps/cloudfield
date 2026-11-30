@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useMemo, useRef } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
 import { MessageRow as AgentMessage } from '@/components/messages/message-row'
 import { MessageAttachments } from '@/components/messages/message-images'
@@ -11,12 +11,16 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter, StaleReason } from '@/components/ui/request-choice'
 import { AssistantRow, EventRow, LiveActivityRow, MessageRow } from '@/components/ui/timeline'
+import { api } from '@/lib/api'
+import { clockTime, errorSentence } from '@/lib/format'
 import { playEntrance, type Entrance } from '@/lib/motion'
 import { memberName, resolveMember } from '@/lib/member-name'
 import { allowed } from '@/lib/permissions'
+import type { RoomMessage } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { inputHint } from '@/lib/run-requests'
-import type { AgentTerminal } from '@/routes/run/agent-terminal'
+import { useImplicitControl, type AgentTerminal } from '@/routes/run/agent-terminal'
+import { pillFor } from '@/routes/run/composer-state'
 import type { RunNavigation } from '@/routes/run/header'
 import { NoteMessage } from '@/routes/run/note-thread'
 import type { RunRoom } from '@/routes/run/room'
@@ -26,8 +30,11 @@ import { SubagentGroup } from '@/routes/run/subagent-cards'
 import { useStore } from '@/store'
 import { agentMailVia } from '@/store/collaboration'
 import { useSelf } from '@/store/hooks'
+import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 import type { RunRecord } from '@/store/runs'
 import type { SessionRow } from '@/store/session-rows'
+import { sessionLease } from '@/store/session-stream'
+import { agentQueued } from '@/store/sessions'
 import type { Step, StepsRow, WorkItem } from '@/store/session-steps'
 
 export type FlatRow =
@@ -133,11 +140,41 @@ export interface RowContext {
   reveal: RunNavigation['reveal']
   /** How the viewer settles another member's queued message, when they may. */
   steer?: { decide: (messageID: string, approve: boolean) => Promise<void> } | { takeControl: () => void }
+  /** Sends the viewer's message queued behind the agent's turn into that turn, while the composer offers Steer. */
+  deliverNow?: (message: RoomMessage) => Promise<void>
+}
+
+const leftQueued = 'The server left it queued.'
+
+async function deliverQueued(runID: string, m: RoomMessage): Promise<void> {
+  useStore.getState().setRoomActionError(m.id)
+  try {
+    const result = await api.runInject(runID, m.body, m.idempotency_key!, { steer: true, lease: sessionLease(useStore, runID), attachments: m.attachments })
+    useStore.getState().upsertRoomMessage(result.message)
+    // An outcome means the steer reached the agent as its turn ended; the room event then reports the delivery.
+    if (!result.outcome && agentQueued(result.message)) useStore.getState().setRoomActionError(m.id, leftQueued)
+  } catch (err) {
+    useStore.getState().setRoomActionError(m.id, errorSentence(err))
+  }
 }
 
 export function useRowContext(run: RunRecord, agent: AgentTerminal, nav: RunNavigation, room?: RunRoom): RowContext {
   const self = useSelf(run.workspace_id)
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
+  const maySteer = allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
+  const control = useImplicitControl(run, agent)
+  const steerPill = useStore((s) => {
+    const session = s.acpSessions[run.id]
+    return session?.stream === 'live' && pillFor({
+      paused: s.pausedRuns[run.id] ?? run.paused ?? false,
+      turnRunning: session.state?.turn_in_flight ?? false,
+      backgroundWait: false,
+      steering: session.state?.steering ?? false,
+      queueHeld: false,
+      empty: false,
+    }) === 'steer'
+  })
+  const delivers = Boolean(room) && maySteer && control.canAct && steerPill
   // A lease the viewer holds from another device is theirs to move here.
   const free = useStore((s) => {
     const holder = run.controller_member_id ?? s.roomStatus[run.id]?.controller?.member_id
@@ -147,7 +184,7 @@ export function useRowContext(run: RunRecord, agent: AgentTerminal, nav: RunNavi
   latest.current = { agent, nav, room }
   const steer = !room ? undefined
     : agent.localControl ? 'decide'
-      : free && agent.steerable && !agent.controlUnavailable && allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers }) ? 'take-control'
+      : free && agent.steerable && !agent.controlUnavailable && maySteer ? 'take-control'
         : undefined
   return useMemo(() => ({
     runID: run.id,
@@ -163,7 +200,8 @@ export function useRowContext(run: RunRecord, agent: AgentTerminal, nav: RunNavi
     steer: steer === 'decide' ? { decide: (id, approve) => latest.current.room!.decide(id, approve ? 'approve' : 'deny') }
       : steer === 'take-control' ? { takeControl: () => latest.current.agent.session.takeControl() }
         : undefined,
-  }), [run.id, run.task, run.member_id, agent.hasAgentTerminal, steer])
+    deliverNow: delivers ? (m) => deliverQueued(run.id, m) : undefined,
+  }), [run.id, run.task, run.member_id, agent.hasAgentTerminal, steer, delivers])
 }
 
 function MailRow({ messageID, runID }: { messageID: string; runID: string }) {
@@ -200,6 +238,16 @@ function MailWakeRow({ row, ctx }: { row: Extract<SessionRow, { kind: 'user' }>;
   )
 }
 
+function DeliverNowButton({ deliver }: { deliver: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false)
+  const late = usePastDeadline(busy)
+  const press = () => {
+    setBusy(true)
+    void deliver().finally(() => setBusy(false))
+  }
+  return <RequestAction label={busy ? (late ? stillWaiting : 'Delivering…') : 'Deliver now'} disabled={busy} onClick={press} />
+}
+
 function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }>; ctx: RowContext; name: (id: string) => string }) {
   const self = useStore((s) => s.info?.member.id)
   const body = row.body.startsWith(`${ctx.task}\n\n`) ? ctx.task : row.body
@@ -209,15 +257,20 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
   const other = authorID !== undefined && authorID !== self
   const asking = other && row.deliverAfter !== undefined
   const steer = asking ? ctx.steer : undefined
+  const { deliverNow } = ctx
+  const queued = useStore((s) => (deliverNow && authorID === self
+    ? s.roomMessages[ctx.runID]?.find((m) => m.id === row.id && agentQueued(m) && m.idempotency_key)
+    : undefined))
   const refusal = useStore((s) => s.roomActionError[row.id])
   return (
     <MessageRow
       author={author}
       border={other ? { color, ...(asking && { from: row.at, until: row.deliverAfter }) } : undefined}
-      actions={authorID && steer && (
+      actions={((authorID && steer) || queued) && (
         <>
-          <Avatar name={name(authorID)} color={color} size="header" />
-          <SteerDecision steer={steer} id={row.id} />
+          {authorID && steer
+            ? <><Avatar name={name(authorID)} color={color} size="header" /><SteerDecision steer={steer} id={row.id} /></>
+            : <DeliverNowButton deliver={() => deliverNow!(queued!)} />}
           {refusal && <p role="alert" className="basis-full text-right text-ui-sm text-state-failed">{refusal}</p>}
         </>
       )}
@@ -227,8 +280,9 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
           {author && <span aria-hidden className="-ml-1">·</span>}
           {row.delivery && (
             <>
-              <span className={cn('shrink-0', (row.delivery === 'Not sent' || row.delivery === 'Denied') && 'text-state-failed')}>
-                {row.delivery === 'Queued' && row.deliverAfter ? <DeliveryCountdown deliverAfter={row.deliverAfter} /> : row.delivery}
+              <span className={cn(row.behindTurnSince ? 'min-w-0 text-right' : 'shrink-0', (row.delivery === 'Not sent' || row.delivery === 'Denied') && 'text-state-failed')}>
+                {row.delivery === 'Queued' && row.deliverAfter ? <DeliveryCountdown deliverAfter={row.deliverAfter} />
+                  : row.behindTurnSince ? `Queued behind a turn running since ${clockTime(row.behindTurnSince)}` : row.delivery}
               </span>
               <span aria-hidden>·</span>
             </>
