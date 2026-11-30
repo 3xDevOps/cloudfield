@@ -26,6 +26,10 @@ var ErrClosed = errors.New("acphost: agent connection closed")
 // the agent, so sending it on a new session cannot repeat it.
 var ErrPromptUnsent = fmt.Errorf("%w; the prompt was not sent", ErrClosed)
 
+// ErrPromptUnaccepted is ErrClosed for a prompt whose turn started, so it
+// was written or being written, before the agent accepted it.
+var ErrPromptUnaccepted = fmt.Errorf("%w before the agent accepted the prompt; the agent may have it", ErrClosed)
+
 // ErrUnsupportedImage means the agent does not accept image prompts; no input
 // was sent or queued.
 var ErrUnsupportedImage = errors.New("acphost: agent does not support image prompts")
@@ -862,7 +866,7 @@ func (s *Session) watch() {
 	s.conn.drain()
 	s.mu.Lock()
 	if s.starting != nil {
-		s.resolveLocked(s.starting, ErrClosed)
+		s.resolveLocked(s.starting, ErrPromptUnaccepted)
 		s.starting = nil
 	}
 	for id := range s.taskCalls {

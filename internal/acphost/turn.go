@@ -29,7 +29,7 @@ func (s *Session) resolveLocked(a *turnAck, err error) {
 	default:
 	}
 	if err != nil && s.closingLocked() {
-		err = ErrClosed
+		err = ErrPromptUnaccepted
 	}
 	a.err = err
 	close(a.done)

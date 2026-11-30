@@ -18,9 +18,8 @@ import (
 // A room message held while the agent starts, written to the agent once it
 // started, whose agent then disconnects before accepting it, may have
 // reached the agent: it is uncertain, as the same prompt sent directly is
-// (TestEnhancedPromptWhoseAgentDisconnectsDuringTheWriteIsUncertain), and
-// must not be stored not sent.
-func TestEnhancedHeldRoomMessageWhoseAgentDisconnectsDuringTheWriteIsNotNotSent(t *testing.T) {
+// (TestEnhancedPromptWhoseAgentDisconnectsDuringTheWriteIsUncertain).
+func TestEnhancedHeldRoomMessageWhoseAgentDisconnectsDuringTheWriteIsUncertain(t *testing.T) {
 	t.Parallel()
 	e, rt := newACPEnv(t)
 	run, open := e.launchOpening(t, rt, "")
@@ -82,8 +81,8 @@ func TestEnhancedHeldRoomMessageWhoseAgentDisconnectsDuringTheWriteIsNotNotSent(
 		m, err = e.db.GetRoomMessage(t.Context(), result.Message.ID)
 		return err == nil && (m.State != store.RoomMessageSent || m.AgentDelivery != store.AgentQueued)
 	})
-	if m.State == store.RoomMessageNotSent {
-		t.Fatalf("held message the agent received (%q on the wire) before disconnecting is stored %q, failure %+v; its delivered callback got %v (ClassifyReceipt %q); want it uncertain, not not sent",
+	if m.State != store.RoomMessageUncertain || m.Failure == nil || m.Failure.Code != "agent_disconnected" {
+		t.Fatalf("held message the agent received (%q on the wire) before disconnecting is stored %q, failure %+v; its delivered callback got %v (ClassifyReceipt %q); want it uncertain, agent_disconnected",
 			received, m.State, m.Failure, deliveryErr, collab.ClassifyReceipt(deliveryErr))
 	}
 }
