@@ -105,13 +105,26 @@ a time and few pull request runs. What the extra jobs do when the pool is
 at its ceiling is not established; the same table over a busy day would
 show it.
 
-Of the 11 runs, 2 failed and 2 were cancelled, 1 of those after a job had
-failed. Two of the three failures were in entries that changed only docs,
-so they are intermittent tests on `main`:
-`TestAFullDiskRecoversWithNobodyActing` (run 46353341024, fixed in #1364)
-and `web/src/routes/run/subsessions-notice.test.tsx` (run 46361701475,
-open). The third, `TestIntegrationClaudeQueuedMessage` (run 46360352793),
-was in an entry that changes the scheduler; its class is not established.
+## The failure rate since the window, to 07:10Z on 2026-11-30
+
+25 queue runs finished after the window closed
+(`evidence/since-window.md`): 16 passed, 5 failed, 4 were cancelled, 1 of
+those after a job had failed. So 6 of the 22 runs that passed or failed on
+their own content had a failed job (0.27), each on a test the entry did
+not touch, against the 0.078 this page plans with. The count is small, but
+the rate is no longer 0.078: three of the four tests were added or changed
+after the window, and each new intermittent test undoes part of change 1.
+
+| test | failed in | status |
+| --- | --- | --- |
+| `TestAFullDiskRecoversWithNobodyActing` (added by #1310) | 2 of 25 runs: 46353341024, 46365824179 | fix in #1364 |
+| `TestIntegrationClaudeQueuedMessage` (added by #1299) | 2: 46360352793, 46371683888 | fix in #1367, another session's |
+| `web/src/routes/run/subsessions-notice.test.tsx` | 1: 46361701475 | fix in #1366 |
+| `TestShellLinkLaunchesNativeConsumer` (Windows) | 1: 46369264905 | open, being traced |
+
+Nothing merged between 06:32Z and 07:10Z: three runs in a row failed, each
+on a different one of these tests. Under today's rule that is what one
+intermittent test in a hundred runs costs when four are open at once.
 
 ## Left alone, by decision on 2026-11-30
 
