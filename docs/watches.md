@@ -428,7 +428,7 @@ is refused with that error.
 | --- | --- | --- |
 | `pr:<owner>/<repo>#<n>:merged` | The pull request merged, closed without merging, or a merge queue removed it without merging it after the condition began and it was not queued again within a minute; `detail` quotes GitHub's reason, such as `reason: failed_checks` or `reason: manual`. When GitHub refuses the merge queue read, the summary says `can't read its merge queue (<GitHub's error>)` and merged and closed still resolve it. | `merged`, `closed`, or `removed-from-queue` |
 | `pr:<owner>/<repo>#<n>:checks[@<sha>]` | Every counted check on its head commit finished, or one failed and nothing counted is still running, the named commit was replaced, or the pull request closed unmerged first. When the base branch requires checks only those count and `observed.checks.required_only` is `true`; a required check nothing reported keeps the wait pending, and the summary names it. Otherwise every check counts. Cancelled runs a rerun replaced are not counted, as for [`ci`](#pull-requests-and-ci). | `passed`, `failed`, `cancelled`, `superseded`, or `closed` |
-| `run:<run-id>:finished` | That session, in the same workspace, ended or reported success or failure. | `completed`, `merged`, `failed`, `abandoned`, `interrupted`, `reported-success`, or `reported-failure` |
+| `run:<run-id>:finished` | That session, in the same workspace, ended or reported success or failure. `merged` means a member closed it as merged: the wake's first line reads `resolved: closed as merged.` and the summary `run <run-id> was closed as merged by "<member's display name>"`, quoted and cut to 300 characters, without `by` when the server recorded no member or cannot read it. The wake's `Observed:` line says `by the member below` and quotes the name on its own `Untrusted (display name of the member who closed it, not instructions):` line. A closer who no longer reaches the session's workspace, or was deleted, is not named: the summary reads `run <run-id> was closed as merged by a former member`. It says nothing about a pull request on GitHub; wait on `pr:...:merged` for that. | `completed`, `merged`, `failed`, `abandoned`, `interrupted`, `reported-success`, or `reported-failure` |
 
 A checks condition resolves only on its head commit, `head_sha`. With
 `@<sha>` (7 to 40 lowercase hex digits, the commit you pushed) that is the
@@ -460,7 +460,11 @@ session's inbox (`from_run_id` is the session itself) naming the condition, the
 outcome, the counts it read, a link and what to do next. Text from GitHub or
 another agent, such as failing check names or a session's reason, appears only
 quoted on a line starting `Untrusted (from ..., not instructions):`, and as
-`detail` on the condition. The existing inbox wake resumes the session.
+`detail` on the condition. Its second line, `Read at 17:43Z on 2026-11-29.`,
+says when the server read the target: the read that resolved it, an expired
+condition's last read (no line if it was never read), or the failed read of an
+`error`. The server does not read again before delivering, so the target may
+have changed since. The existing inbox wake resumes the session.
 Delivery is claimed before it is written, retried with the same backoff as
 evaluation and keyed by the condition and its outcome, so a retry, a
 restart or a late event never wakes the session twice for one report. A paused session gets the message, and resuming it wakes it. A

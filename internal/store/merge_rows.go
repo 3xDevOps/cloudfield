@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
@@ -15,8 +16,28 @@ import (
 // account links of either member are revoked, and when demoted, so are
 // the open invitations either created, as member.role does; otherwise
 // the survivor becomes their creator, so a later demotion revokes them.
-func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member, role domain.Role, demoted bool) error {
+func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member, role domain.Role, demoted bool, now time.Time) error {
 	sur, abs := survivor.ID, absorbed.ID
+	// The merge hands the absorbed member's sessions to the survivor, whose
+	// setting would then cover those with no row of their own, though the
+	// survivor chose nothing there. Each gets an off: the end of a choice
+	// whose member may no longer steer it where the absorbed member's
+	// setting covered it, a handoff's elsewhere. The absorbed member's
+	// setting row stays on its tombstone and covers nothing: no session is
+	// the tombstone's after the move.
+	at, terr := encodeTime(now)
+	if terr != nil {
+		return fmt.Errorf("store: merge: %w", terr)
+	}
+	if _, ierr := tx.ExecContext(ctx, `INSERT INTO run_auto_allow (run_id, state, set_by, set_at, source, client)
+		SELECT r.id, 'off', CASE WHEN covered THEN ?1 ELSE '' END, ?2, CASE WHEN covered THEN 'steer-lost' ELSE 'handoff' END, ''
+		FROM (SELECT r.id, r.member_id = ?1 AND r.home_member_id = ?1 AND EXISTS (SELECT 1 FROM member_auto_allow WHERE member_id = ?1)
+				AND r.id NOT IN (SELECT run_id FROM run_children WHERE detached = 0 AND parent_run_id <> '') AS covered
+			FROM visible_runs r WHERE r.member_id = ?1 OR r.home_member_id = ?1) r
+		WHERE true
+		ON CONFLICT (run_id) DO NOTHING`, abs, at); ierr != nil {
+		return fmt.Errorf("store: merge: keep the absorbed member's sessions from following the survivor's Always allow setting: %w", ierr)
+	}
 	steps := []struct{ what, query string }{
 		{"account shares", `DELETE FROM account_shares WHERE owner_member_id = ?1 OR (owner_member_id = ?2 AND grantee_member_id = ?1)`},
 		{"account shares", `UPDATE OR IGNORE account_shares SET grantee_member_id = ?2 WHERE grantee_member_id = ?1`},

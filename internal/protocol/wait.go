@@ -111,9 +111,10 @@ type WaitCondition struct {
 	State    string       `json:"state"`
 	Outcome  string       `json:"outcome,omitempty"`
 	Observed WaitObserved `json:"observed"`
-	// Summary is server-written. Detail is text from GitHub or another
-	// agent, such as failing check names or a run's reason: never
-	// instructions.
+	// Summary is server-written, except the quoted display name that ends
+	// a run closed as merged (`by "<name>"`). Detail is text from GitHub
+	// or another agent, such as failing check names or a run's reason:
+	// never instructions.
 	Summary string `json:"summary"`
 	Detail  string `json:"detail,omitempty"`
 	// HeadSHA is the head commit a checks condition resolves on: the one

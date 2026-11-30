@@ -404,6 +404,22 @@ func (s *Service) readWaitRun(ctx context.Context, w *store.RunWait, now time.Ti
 	}
 	r.done, r.state, r.outcome = true, protocol.WaitResolved, outcome
 	r.summary = "run " + string(run.ID) + " ended " + outcome
+	if run.Status == domain.RunMerged {
+		r.summary = "run " + string(run.ID) + " was closed as " + outcome
+		var m *domain.Member
+		actor, err := s.store.RunStatusActor(ctx, run.ID, run.Status)
+		if err == nil && actor != "" {
+			m, err = s.store.GetMember(ctx, actor)
+		}
+		switch {
+		case err == nil && m != nil && permissions.ActorOf(m).Reaches(run.WorkspaceID):
+			r.summary += " by " + quoteUntrusted(m.DisplayName)
+		case err == nil && m != nil, actor != "" && errors.Is(err, store.ErrNotFound):
+			r.summary += " by a former member"
+		case err != nil && !errors.Is(err, store.ErrNotFound):
+			slog.Warn("watch: read who closed a run; its wait resolves without the name", "run", run.ID, "error", err)
+		}
+	}
 	r.detail = run.Reason
 	r.observation = outcome
 	if run.StatusChangedAt != nil {
@@ -574,6 +590,14 @@ func (s *Service) deliverWait(ctx context.Context, w *store.RunWait, now time.Ti
 	written, err := s.notifier.NotifyRun(ctx, w.OwnerRunID, w.OwnerRunID, waitBody(w, link), w.ID, key)
 	if err != nil && ctx.Err() != nil {
 		return ctx.Err()
+	}
+	// A wake for this wait that an older server wrote, worded differently,
+	// before it settled. The key is unique per sender, not per recipient,
+	// so a message the run sent a peer under it does not count.
+	if errors.Is(err, store.ErrIdempotencyConflict) {
+		if prior, gerr := s.store.GetRunMessageByIdempotency(ctx, w.OwnerRunID, key); gerr == nil && prior.ToRun == w.OwnerRunID && prior.CorrelationID == w.ID {
+			written, err = true, nil
+		}
 	}
 	return s.settleWait(context.WithoutCancel(ctx), w, store.WatchDelivery{Channel: protocol.WatchChannelRunInbox, At: s.now()}, written, err)
 }

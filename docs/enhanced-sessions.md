@@ -394,7 +394,15 @@ refuses `bypassPermissions` when its settings or managed policy set
 - A subagent's request is the session's request, answered the same way.
 - From the CLI, `cloudfield sessions <session-id>` lists pending requests and `aether
   answer <session-id> <request-id> <option-id>` answers one: allow once or reject once,
-  never always.
+  never the agent's own always. `--always` with the allow once option also
+  turns on Cloudfield's Always allow for the session and every subsession
+  under it, replacing a subsession's own choice;
+  `cloudfield session set <session-id> --permission-prompts allow|ask|follow`
+  sets it without a request, `follow` dropping the session's own choice, and
+  `cloudfield session --permission-prompts ask|allow` chooses at launch.
+  `cloudfield sessions <session-id>` shows the choice under `permission
+  prompts`. Your setting for all your sessions is changed only in the
+  dashboard, under **Settings → Launch**.
 - Answering needs permission to steer the session and control of it. The first
   answer wins. Cancelling the turn answers every pending request `cancelled`.
 - A Default session's `sudo` command is a request too, in Standard sessions as well. It
@@ -476,7 +484,10 @@ between turns.
 Messages from other sessions and people ([coordination.md](coordination.md)) reach an
 Enhanced session without hooks. When mail arrives and the session has no turn running,
 the server sends the agent one prompt telling it to run
-`cloudfield-internal inbox` and acknowledge the batch, ending with
+`cloudfield-internal inbox` and acknowledge the batch, then one line for each of
+the session's own unacknowledged wait wakes, the newest 4, saying when the
+server read the target and, once the wake is more than 5 minutes old, to read
+it again ([coordination.md](coordination.md#calls-across-a-server-restart)), ending with
 `Report when this turn's work is done, then reply as text: aether_report, or /usr/local/bin/aether-internal report where you have no aether_report tool.`
 Mail that arrives during a turn waits until the turn ends; the agent is not
 told mid-turn. Messages that arrive together
