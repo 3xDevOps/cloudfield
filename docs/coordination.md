@@ -353,8 +353,9 @@ it types one line that points at the inbox, never a message:
    arriving after their last hook waits for the next supported boundary, an
    explicit inbox read, or the typed line below.
 4. **A Standard Codex run is prompted through its app-server.** The server
-   prompts the session with the inbox notice, as a new turn when it is idle
-   and as a steer mid-turn, with or without a task. A working session also
+   prompts the session with the inbox notice and the wait lines of item 5,
+   as a new turn when it is idle and as a steer mid-turn, with or without a
+   task. A working session also
    hears once about each new set of overlapping edits, as the hooks below
    announce them. Mail that a `cloudfield-internal inbox --wait` is waiting for
    goes to that call instead. Cloudfield loads no Codex hooks; see
@@ -362,7 +363,14 @@ it types one line that points at the inbox, never a message:
 5. **An Enhanced session is prompted by the server.** When mail arrives or a
    turn ends with mail unread, and the agent is idle with nothing
    queued, the server sends one `session/prompt` carrying the inbox
-   instruction, under the same admission as a native wake. Each set of new
+   instruction, under the same admission as a native wake. For each of the
+   session's own unacknowledged [wait](watches.md) wakes, the newest 4, the prompt
+   adds `Your wait pr:acme/app#7:checks resolved. Read at 17:43Z on
+   2026-11-29.`, and once that wake's message is more than 5 minutes old,
+   `Its wake was written 62 min ago; read the target again before acting.`
+   The outcome
+   stays in the message. Typed lines and hook-driven sessions get only the
+   inbox instruction. Each set of new
    unread messages starts at most one such turn. Hooks stay silent in these sessions
    (`AETHER_ENHANCED=1`); see [enhanced-sessions.md](enhanced-sessions.md#mail).
 6. **A Standard Copilot, Gemini or Cursor session gets one typed line.** These

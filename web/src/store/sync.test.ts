@@ -1634,6 +1634,42 @@ describe('applyEvent', () => {
     expect(client.runGet).toHaveBeenCalledWith('run_grandchild')
     expect(store.getState().runs.run_child.auto_allow).toEqual(auto)
   })
+  it("reads Always allow again in a workspace whose steer-others rule or a member's access changed", async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    store.getState().setInfo({ ...store.getState().info!, features: ['auto-allow'] })
+    const enhanced = { mode: 'acp', acp: true, member_id: bob.id }
+    store.getState().upsertRun(run({ id: 'run_here', ...enhanced }))
+    store.getState().upsertRun(run({ id: 'run_extra', ...enhanced, workspace_id: 'ws_other', repos: [{ workspace_id: workspace.id, name: 'app', path: '/repos/app', branch: 'main', primary: false }] }))
+    store.getState().upsertRun(run({ id: 'run_done', ...enhanced, status: 'completed' }))
+    store.getState().upsertRun(run({ id: 'run_elsewhere', ...enhanced, workspace_id: 'ws_other' }))
+    const auto = { from: 'session' as const, set_by: alice.id, set_at: '2026-11-29T10:00:00Z', source: 'card' as const, client: 'dashboard' as const }
+    const client = fakeApi({ runGet: vi.fn(async (id: string) => run({ id, ...enhanced, auto_allow: auto })) })
+    // Restoring the rule publishes only a workspace note, naming no session.
+    await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, run_id: '', type: 'workspace.timeline', payload: { kind: 'note', message: 'workspace settings: steer_others set to default' } }), client)
+    expect(vi.mocked(client.runGet).mock.calls.map(([id]) => id).sort()).toEqual(['run_extra', 'run_here'])
+    expect(store.getState().runs.run_here.auto_allow).toEqual(auto)
+    // The workspace is read again too: its steer_others decides who may steer.
+    expect(client.workspaceListFull).toHaveBeenCalled()
+    expect(store.getState().runs.run_done.auto_allow).toBeUndefined()
+
+    vi.mocked(client.runGet).mockClear()
+    await applyEvent(store, statusEvent({ id: 'evt_8', seq: 8, run_id: '', type: 'workspace.access', payload: { workspace_id: workspace.id, member_id: alice.id, action: 'granted' } }), client)
+    expect(vi.mocked(client.runGet).mock.calls.map(([id]) => id).sort()).toEqual(['run_extra', 'run_here'])
+  })
+  it('drops the workspace read a steer-others note started when the signed-in member changed meanwhile', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    const before = store.getState().workspaces
+    const client = fakeApi({
+      workspaceListFull: vi.fn(async () => {
+        store.setState({ identityKey: 'someone-else' })
+        return [{ ...workspace, steer_others: 'admins_only' }]
+      }),
+    })
+    await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, run_id: '', type: 'workspace.timeline', payload: { kind: 'note', message: 'workspace settings: steer_others set to admins_only' } }), client)
+    expect(store.getState().workspaces).toBe(before)
+  })
   it('keeps the Always allow state read at a status change when an older snapshot lands after it', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())
@@ -1660,6 +1696,10 @@ describe('applyEvent', () => {
     client.runGet = vi.fn(async () => run({ status: 'completed' }))
     await applyEvent(store, statusEvent({ id: 'evt_9', seq: 9, payload: { from: 'running', to: 'completed' } }), client)
     expect(store.getState().runs.run_1.auto_allow).toBeUndefined()
+    // A choice the server ended because its member could no longer steer arrives as the session's own off, with who lost it.
+    client.runGet = vi.fn(async () => run({ auto_allow_off: 'session', auto_allow_lost_by: bob.id }))
+    await applyEvent(store, statusEvent({ id: 'evt_10', seq: 10, payload: { from: 'completed', to: 'running' } }), client)
+    expect(store.getState().runs.run_1).toMatchObject({ auto_allow_off: 'session', auto_allow_lost_by: bob.id })
   })
   it('refreshes an unopened run count for question and reply events', async () => {
     const store = createRootStore()

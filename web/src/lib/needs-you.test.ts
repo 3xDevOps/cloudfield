@@ -1,6 +1,7 @@
 import { bareOrigin, deviceNeeds, edgeNotice, needsYou, needsYouConditions, waitingOn, type AttentionState, type NeedsYouID } from '@/lib/needs-you'
 import { groupOf, presentRun } from '@/lib/status'
 import type { Run, ServerEdge } from '@/lib/types'
+import { createRootStore } from '@/store'
 import { toRecord, type RunRecord } from '@/store/runs'
 import {
   alice,
@@ -354,6 +355,48 @@ describe('needs you conditions', () => {
   ] as const)('gives no terminal instruction for an enhanced session\'s %s', (kind, reason) => {
     const enhanced = record({ mode: 'acp', acp: true, pending_inputs: [{ id: 'r1', session_id: 's1', kind }] })
     expect(presentRun(enhanced, stateContext())).toMatchObject({ state: 'needs-you', reason })
+  })
+
+  describe('a stalled session', () => {
+    const parked = (over: Parameters<typeof run>[0]) => record({ status: 'needs-attention', state: 'needs-you', cause: 'wait-fault', ...over })
+    const shown = (r: RunRecord) => {
+      const presented = presentRun(r, stateContext())
+      return [presented.reason, presented.needsYou?.action(r).label]
+    }
+
+    it('takes stalled from a run.status event, drops it with the next one, and keeps it over an older read', () => {
+      const store = createRootStore()
+      store.setState({ runs: { run_1: record({ status: 'needs-attention', state: 'waiting-agents', status_seq: 1 }) } })
+      store.getState().applyRunStatus('run_1', { to: 'needs-attention', state: 'needs-you', cause: 'wait-fault', stalled: 'owed-wake', reason: 'wait broken: a Cloudfield notice arrived at 2026-11-29 03:12 UTC and started no turn', status_seq: 2 }, '2026-11-29T03:22:00Z')
+      expect(store.getState().runs.run_1.stalled).toBe('owed-wake')
+      store.getState().upsertRun(run({ status: 'needs-attention', state: 'waiting-agents', status_seq: 1 }))
+      expect(store.getState().runs.run_1.stalled).toBe('owed-wake')
+      store.getState().applyRunStatus('run_1', { to: 'running', state: 'working', cause: 'turn', status_seq: 3 }, '2026-11-29T03:30:00Z')
+      expect(store.getState().runs.run_1.stalled).toBeUndefined()
+    })
+
+    it('words each rule and offers what answers it', () => {
+      const mail = 'wait broken: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn'
+      expect(shown(parked({ stalled: 'owed-wake', reason: mail }))).toEqual(['Stalled: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn · reply to continue', 'Reply'])
+      expect(shown(parked({ stalled: 'ready-not-queued', reason: 'wait broken: a pull request this session waits on can merge and is not queued: merge or queue it' })))
+        .toEqual(['Stalled: a pull request this session waits on can merge and is not queued: merge or queue it', 'Reply'])
+      expect(shown(parked({ stalled: 'message-behind-turn', cause: 'stall', reason: 'wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it' })))
+        .toEqual(['Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it', 'Open'])
+      expect(shown(parked({ stalled: 'some-later-rule', reason: 'wait broken: the deploy is held' }))).toEqual(['Stalled: the deploy is held', 'Open'])
+      expect(shown(parked({ mode: 'headless', stalled: 'owed-wake', reason: mail }))).toEqual(['Stalled: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn', 'Open'])
+    })
+
+    it('reads a broken wait that ends with a rule\'s instruction as that rule, and nothing else', () => {
+      expect(shown(parked({ cause: 'stall', reason: 'wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it' })))
+        .toEqual(['Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it', 'Open'])
+      expect(shown(parked({ cause: 'report', reason: 'needs input: the build hangs: interrupt the turn, or wait for it' })))
+        .toEqual(['Agent asks: the build hangs: interrupt the turn, or wait for it', 'Reply'])
+    })
+
+    it('reads a broken wait the server does not call stalled as before', () => {
+      expect(shown(parked({ reason: 'wait broken: pr:o/r#12:checks resolved, but the agent was not woken' })))
+        .toEqual(['Wait broken: pr:o/r#12:checks resolved, but the agent was not woken · reply to continue', 'Reply'])
+    })
   })
 
   it('treats a Background run the server drives over ACP as Enhanced', () => {

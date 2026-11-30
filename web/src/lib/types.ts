@@ -90,6 +90,8 @@ export interface AttentionRequest {
   options?: { id: string; label: string; kind?: string }[]
   schema?: unknown
   url?: string
+  /** The ACP kind of the tool call a permission request is about, such as `execute` or `switch_mode`; absent from older servers. */
+  tool_kind?: string
 }
 
 /** In the order the server checks a session, as internal/protocol/attention.go lists them. */
@@ -114,6 +116,8 @@ export interface AttentionItem {
   harness: string
   reason: string
   since?: string
+  /** The rule that holds a stalled session, on its `needs-input` item. */
+  stalled?: string
   request?: AttentionRequest
   message?: { id: string; body: string; from?: string }
 }
@@ -259,6 +263,8 @@ export interface Run {
   auto_allow?: AutoAllow
   /** `session` or `parent` while that session's own "off" keeps this one asking whatever its owner's setting is. */
   auto_allow_off?: 'session' | 'parent'
+  /** The member whose Always allow choice the server ended because they could no longer steer the session; the session's own `off` stands for it. */
+  auto_allow_lost_by?: string
   /** The member who launched the session; empty on sessions from before launchers were recorded. */
   launched_by?: string
   /** The connector client, such as ChatGPT, the run was launched through. */
@@ -270,6 +276,8 @@ export interface Run {
   state?: RunActivity | ''
   /** What chose `state`; absent on a run that is not live and from older servers. */
   cause?: RunStatusCause
+  /** The rule that holds a stalled run in Needs you, such as `owed-wake`; absent otherwise and from older servers. */
+  stalled?: string
   /** A live Enhanced run's turn, read from its agent session when the run was fetched; not pushed. */
   liveness?: RunLiveness
   /** Set while `state` is a wait the agent reported. */
@@ -1009,6 +1017,7 @@ export interface RunStatusPayload {
   reason?: string
   state?: RunActivity | ''
   cause?: RunStatusCause
+  stalled?: string
   /** Only a newer read of the wait's sources; history leaves it out. */
   reread?: boolean
   wait?: RunWait

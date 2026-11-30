@@ -145,6 +145,10 @@ const InterruptOrWait = ": interrupt the turn, or wait for it"
 // WaitNoticeLead starts the mail that tells a run its wait resolved.
 const WaitNoticeLead = "Cloudfield: your wait "
 
+// WaitNoticeRead starts that mail's second line, which says when Cloudfield
+// took the reading it reports.
+const WaitNoticeRead = "Read at "
+
 // NeedsInputReasonPrefix starts the reason of a run that asked its owner a
 // question.
 const NeedsInputReasonPrefix = "needs input: "

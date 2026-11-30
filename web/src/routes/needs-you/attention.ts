@@ -119,10 +119,11 @@ export function byAttention(groups: SidebarGroup[], items: AttentionItem[] | nul
 const readTimeoutMs = 15_000
 
 let fetches = 0
-let inFlight: Promise<void> | null = null
+let inFlight: Promise<boolean> | null = null
 let again = false
 
-async function read() {
+/** True when this read's items are the ones the page now shows. */
+async function read(): Promise<boolean> {
   const attempt = ++fetches
   const same = sameIdentity()
   const current = () => attempt === fetches && same()
@@ -131,16 +132,19 @@ async function read() {
       api.attentionList(),
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`attention.list: no answer in ${readTimeoutMs / 1000}s`)), readTimeoutMs)),
     ])
-    if (current()) useAttention.setState({ items, error: undefined })
+    if (!current()) return false
+    useAttention.setState({ items, error: undefined })
+    return true
   } catch (err) {
-    if (!current()) return
+    if (!current()) return false
     if (err instanceof ApiError && err.code === codeMethodNotFound) useAttention.setState({ unsupported: true })
     else useAttention.setState({ error: message(err) })
+    return false
   }
 }
 
 /** One read at a time; a call during a read asks for one more after it. */
-export function refreshAttention(): Promise<void> {
+export function refreshAttention(): Promise<boolean> {
   if (inFlight) {
     again = true
     return inFlight
@@ -153,6 +157,12 @@ export function refreshAttention(): Promise<void> {
     }
   })
   return inFlight
+}
+
+/** Whether a read that starts after this call succeeds: one already in flight began before it and does not count. */
+export async function freshAttention(): Promise<boolean> {
+  while (inFlight) await inFlight
+  return refreshAttention()
 }
 
 // Every field the server's Needs you rows read: status_seq moves with status, state and reason;

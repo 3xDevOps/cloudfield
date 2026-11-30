@@ -9,7 +9,6 @@ import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter, RequestPills } from '@/components/ui/request-choice'
 import { RequestSection } from '@/components/ui/request-section'
 import { toolIcon } from '@/components/ui/timeline'
-import { toast } from 'sonner'
 import { api, type Always } from '@/lib/api'
 import { useHeightGlide } from '@/lib/flip'
 import { message } from '@/lib/format'
@@ -22,14 +21,13 @@ import { useRunAgent } from '@/routes/run/agent-context'
 import { useImplicitControl, type AgentTerminal } from '@/routes/run/agent-terminal'
 import { FormFields, missingRequired } from '@/routes/run/session-form'
 import { answerWord, type Choice, choicePlan, type Headline, plainHeadline, requestHeadline } from '@/routes/run/request-options'
-import { alwaysOffer, stillAsked, type AlwaysOffer } from '@/routes/run/auto-allow'
-import { MemberAlwaysNote, SessionAlwaysNote, useAutoAllowSupported } from '@/routes/run/auto-allow-status'
+import { alwaysOffer, type AlwaysOffer } from '@/routes/run/auto-allow'
+import { AlwaysAllowChoices, readAfterAlways, useAutoAllowSupported } from '@/routes/run/auto-allow-status'
 import { LinkSection, PermissionSections, requestDescription, useWholeItem } from '@/routes/run/request-preview'
 import { useStore } from '@/store'
 import type { RunRecord } from '@/store/runs'
 import type { AcpSession } from '@/store/sessions'
 import { sessionLease } from '@/store/session-stream'
-import { refreshLaunchDefaults } from '@/store/launch-defaults'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 import { agentLabel } from '@/store/subagents'
 
@@ -130,14 +128,6 @@ function Choices({ request, call, who, answering, canAnswer, incomplete, values,
   // Beside Cloudfield's own Always allow, the agent's allow_always is named for the narrower rule it is.
   const name = (choice: Choice) => (always && plan.kind === 'buttons' && choice.option.kind === 'allow_always' ? `${choice.option.name} (agent's rule)` : choice.option.name)
   const label = (choice: Choice) => (answering.busy === choice.option.id ? sending : name(choice))
-  const alwaysBlocked = stale || !canAnswer || answering.busy !== null
-  const alwaysAction = (scope: Always, text: string) => (
-    <RequestAction
-      label={answering.busy === busyKey(always!.optionID, scope) ? sending : text}
-      disabled={alwaysBlocked}
-      onClick={() => { if (!alwaysBlocked) answering.answer(always!.optionID, undefined, scope) }}
-    />
-  )
   const action = (choice: Choice, variant: 'primary' | 'secondary' | 'danger' | 'quiet', key = choice.option.id) => (
     <RequestAction key={key} label={label(choice)} digit={choice.digit} variant={variant} disabled={blocked(choice)} onClick={() => pick(choice)} />
   )
@@ -176,21 +166,13 @@ function Choices({ request, call, who, answering, canAnswer, incomplete, values,
     </RequestFooter>
     {/* Below the sticky answers, never in them: on a phone the answers must not grow over the command or diff being approved. */}
     {always && (
-      <div className="flex min-w-0 flex-col gap-3 border-t border-seam bg-chrome px-4 pt-3 pb-3.5">
-        <div role="group" aria-label="Always allow" className="grid min-w-0 gap-3 @min-[36rem]:grid-cols-2">
-          <div className="flex min-w-0 flex-col items-stretch gap-1.5 @min-[36rem]:items-start">
-            {alwaysAction('session', 'Always allow in this session')}
-            <SessionAlwaysNote />
-          </div>
-          {always.member && (
-            <div className="flex min-w-0 flex-col items-stretch gap-1.5 @min-[36rem]:items-start">
-              {alwaysAction('member', 'Always allow in all my sessions')}
-              <MemberAlwaysNote />
-            </div>
-          )}
-        </div>
-        <p className="text-ui-xs text-muted">{stillAsked}</p>
-      </div>
+      <AlwaysAllowChoices
+        offer={always}
+        className="border-t border-seam bg-chrome px-4 pt-3 pb-3.5"
+        label={(scope, text) => (answering.busy === busyKey(always.optionID, scope) ? sending : text)}
+        disabled={stale || !canAnswer || answering.busy !== null}
+        onAnswer={(scope) => answering.answer(always.optionID, undefined, scope)}
+      />
     )}
     </>
   )
@@ -269,21 +251,12 @@ function useRunAnswer(runID: string, request: SessionRequest): Answering {
       await api.runInputAnswer(runID, request.id, optionID, lease, values, always)
     } catch (err) {
       setError(message(err))
-      if (always) {
-        // The answer may have reached the agent, and taken this card away, before the choice failed; and a lost reply
-        // does not say whether it was saved. Say so, and read what the server holds.
-        toast.error(`Always allow may not be on, check the session's Details: ${message(err)}`)
-        await api.runGet(runID).then(useStore.getState().upsertRun, () => {})
-        if (always === 'member') await refreshLaunchDefaults()
-      }
+      if (always) await readAfterAlways(runID, always, err)
       return
     } finally {
       setBusy(null)
     }
-    if (!always) return
-    // The session's record carries auto_allow; read it now rather than wait for the timeline note.
-    await api.runGet(runID).then(useStore.getState().upsertRun, () => {})
-    if (always === 'member') await refreshLaunchDefaults()
+    if (always) await readAfterAlways(runID, always)
   }
   return { busy, error, answer: (optionID, values, always) => void answer(optionID, values, always) }
 }

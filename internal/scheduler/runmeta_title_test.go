@@ -275,32 +275,44 @@ func TestSetRunTitleDebouncesAndKeepsLatest(t *testing.T) {
 	}
 	sub := e.subscribe(t)
 
+	// The debounce cannot end before start plus its interval, so only a
+	// look that ended sooner saw the time before it.
+	start := time.Now()
 	e.sched.setRunTitle(run.ID, "First title")
 	e.sched.setRunTitle(run.ID, "Latest title")
+	var ev events.Event
+	var published bool
 	select {
-	case ev := <-sub.Events():
-		t.Fatalf("title event published before debounce: %#v", ev)
+	case ev = <-sub.Events():
+		published = true
 	default:
 	}
+	waited := time.Since(start)
 	fresh, err := e.db.GetRun(t.Context(), run.ID)
 	if err != nil {
 		t.Fatalf("read run before debounce: %v", err)
 	}
-	if fresh.Title != "" {
+	if time.Since(start) < runTitleDebounceInterval && fresh.Title != "" {
 		t.Fatalf("title persisted before debounce: %q", fresh.Title)
 	}
 
-	select {
-	case ev := <-sub.Events():
-		payload, ok := ev.Payload.(events.RunTitlePayload)
-		if !ok {
-			t.Fatalf("event payload = %T, want RunTitlePayload", ev.Payload)
+	if !published {
+		select {
+		case ev = <-sub.Events():
+		case <-time.After(time.Second):
+			t.Fatal("timed out waiting for debounced title event")
 		}
-		if payload.Title != "Latest title" {
-			t.Fatalf("event title = %q, want Latest title", payload.Title)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for debounced title event")
+		waited = time.Since(start)
+	}
+	if waited < runTitleDebounceInterval {
+		t.Fatalf("title event published %v after the first title, before the debounce of %v", waited, runTitleDebounceInterval)
+	}
+	payload, ok := ev.Payload.(events.RunTitlePayload)
+	if !ok {
+		t.Fatalf("event payload = %T, want RunTitlePayload", ev.Payload)
+	}
+	if payload.Title != "Latest title" {
+		t.Fatalf("event title = %q, want Latest title", payload.Title)
 	}
 
 	waitFor(t, "latest session title", func() bool {

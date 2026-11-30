@@ -720,9 +720,9 @@ checks the feature before it sends either.
 | Call | Effect |
 | --- | --- |
 | `run.input.respond` or `run.input.answer` with `"always":"session"` | Answers the request, then turns auto-allow on for the session and the sessions under it |
-| The same with `"always":"member"` | Answers, then turns the caller's own setting on: every session they launched and own, and every one they launch later |
+| The same with `"always":"member"` | Answers, then turns the caller's own setting on: every session they launched and own, and every one they launch later. When something else still decides for that session (its own `off`, a parent's, or another member's choice), also turns the session itself on, as `"always":"session"` does: it covers the sessions under it and replaces their own choices, and turning the setting off later does not turn it off |
 | `run.auto_allow.set` `{"run_id":"...","state":"on"\|"off"\|"inherit","was":"on"\|"off"\|"inherit"}`; Steer | Sets the session's own choice, or with `inherit`, which only the session's owner may send, removes it so the session follows its parent or its owner's setting. Returns `{"run": Run}` |
-| `member.permission_prompts.set` `{"state":"ask"\|"allow","was":"ask"\|"allow","client":"dashboard"}`; Launch | Sets the caller's own setting. Turning it on removes the `off` the caller set on their running sessions, each of which gets a note; an `off` on a session that is not running stays. Returns `{"state","set_at","sessions"}`; `sessions` counts the caller's running Enhanced sessions turning it on covers |
+| `member.permission_prompts.set` `{"state":"ask"\|"allow","was":"ask"\|"allow","client":"dashboard"}`; Launch | Sets the caller's own setting. Turning it on removes the `off` the caller set on their running top-level sessions; an `off` on a subsession or on a session that is not running stays, and so does one a handoff set or one that ended a choice of theirs when they could no longer steer the session. Each running Enhanced session the setting then decides for gets a note, and turning it off notes each one it decided for. Returns `{"state","set_at","sessions"}`; `sessions` counts the caller's running Enhanced sessions turning it on covers |
 | `run.launch` with `"permission_prompts":"allow"\|"ask"` | Records the choice on the new session. Omitted, the session follows the launcher's setting |
 
 - `always` goes only with the `allow_once` option of a pending agent
@@ -759,13 +759,37 @@ checks the feature before it sends either.
 
 Which choice covers a session is resolved when a request arrives: the
 nearest choice from the session up its attached parents, else the setting of
-the member who launched and owns it. `run.auto_allow.set` on a session
-removes the choices of the sessions under it. A handoff sets the session to
-`off`, and the subsessions it leaves with the old owner too. Closing a
+the member who launched and owns it and every session above it.
+`run.auto_allow.set` with `on` or `off` removes the choices of the sessions
+under it, except the `off` that ended a choice there because its member may
+no longer steer it (below); `inherit` removes only the session's own. A handoff sets the session to
+`off`, and the subsessions it leaves with the old owner too. A merge sets
+every session of the absorbed member with no choice of its own to `off`, so
+the survivor's setting covers none of them unchosen. Closing a
 session removes an `on` choice, so a reopened one asks unless a parent's
 choice or its owner's setting covers it; an `off` stays. The request is answered only while the member who made the choice may
 still steer the session and nobody else holds its control; otherwise it waits
 as before, and so does one decided while its choice or that right changed.
+Another member holding control only makes requests wait. A member who may no
+longer steer the session (a lower role, a revoked grant, a new workspace
+owner, `steer_others`, protection, removal or a merge) loses the choice
+there for good, in any mode and on closed sessions too: at the next request,
+at the next read of the session while it runs, before the call that took the
+right returns (`aether-server member role` included), right after a turn-on
+for every session it covers, and when the server starts. A choice that did
+not decide for a session while its member could not steer it there, because
+a choice of the session's own decided, is judged when it becomes the
+deciding one (closing the session or `inherit` removes that own choice),
+not before. The server sets the
+session's own `off` and notes "Always allow was turned off: <member> may no
+longer steer this session" on its timeline; when `aether-server member role`
+or a merge ended it, at the session's next request, read (in any status),
+turn-on, or server sweep. The right coming back does
+not turn it on again; only `run.auto_allow.set` with `was: "off"` or an
+answer with `always`, from someone who may answer the session's requests,
+does; `"always":"member"` on that session's card turns the session itself on
+too. A right taken and given back by editing the database
+directly is not seen: a host operator with shell access is outside this rule.
 After a server restart reattaches a session, its agent sends again what it
 has no answer to: a request waits when its id is one the session's history
 holds from its last turn, or from any earlier request a person answered or
@@ -776,13 +800,19 @@ member may still steer the session:
 `{from, set_by, set_at, source, client}`, with `from` `session`, `parent` or
 `member`, `source` `card`, `launch` or `settings`, and `client` `dashboard`,
 `cli` or `connector`. `auto_allow_off` is `session` or `parent` while that
-session's own `off` keeps this one asking. `launched_by` is the member who
+session's own `off` keeps this one asking. `auto_allow_lost_by` is the
+member whose choice ended because they may no longer steer the session,
+while that `off` is the session's own. Only turning the session on removes
+it: an `off` sent on it changes nothing, and `inherit` is `-32002`.
+`launched_by` is the member who
 launched it, empty on a
 session from before launchers were recorded, which no member setting covers.
 `launch.defaults.get` returns the caller's setting as `permission_prompts`.
-Each change is a `note` on the session's timeline, and so is each automatic
-answer, which is not given when its note cannot be written, with the request's title: the command or the tool call as the card
-shows it. A handoff's own timeline entry stands for the `off` it sets, and
+Each change is a `note` on the session's timeline, written after the change
+is saved, so a call that returns a note error still took effect. So is each
+automatic answer, which is not given when its note cannot be written, with
+the request's title as the agent sent it, or `Permission requested` when it
+sent none. A handoff's own timeline entry stands for the `off` it sets, and
 a change on a session for the choices it removes below it. An answer with
 `always`, a launch with `permission_prompts` and the two set methods are in
 the audit history. The answered request item in the
