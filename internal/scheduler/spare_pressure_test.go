@@ -204,6 +204,7 @@ func TestTheGuardDoesNotWaitForASpareWithNoVMYet(t *testing.T) {
 	e, rt := newSpareEnv(t)
 	session, _ := spareAndSession(t, e, rt)
 	e.sched.dropSpares(t.Context(), true, nil)
+	e.waitNoSpares(t)
 	unlock := e.sched.cfg.Homes.LockCaches(e.member.ID)
 	defer unlock()
 	e.sched.goSpare(e.member.ID)
