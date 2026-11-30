@@ -126,7 +126,9 @@ import type {
   ServerEdge,
   ServerEdgeClaimCode,
   ServerInfo,
+  AutoUpdate,
   ReleaseChannel,
+  ServerAutoUpdateSet,
   ServerReleaseChannelSet,
   ServerUpdateResult,
   ServerUpdateStatus,
@@ -855,6 +857,9 @@ export const api = {
   /** Super admin: with `dryRun`, what moving to `channel` would do, saving nothing. */
   serverReleaseChannelSet: (channel: ReleaseChannel, dryRun = false) =>
     call<ServerReleaseChannelSet>('server.release_channel_set', { channel, ...(dryRun ? { dry_run: true } : {}) }),
+  /** Super admin: when the server applies a release by itself. */
+  serverAutoUpdateSet: (autoUpdate: AutoUpdate) =>
+    call<ServerAutoUpdateSet>('server.auto_update_set', { auto_update: autoUpdate }),
   /** Asks the server to update itself to the latest release now, at the
    * next idle moment, or to cancel the pending one. */
   serverUpdate: (when: ServerUpdateWhen) =>

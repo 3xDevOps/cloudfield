@@ -36,6 +36,6 @@ test('a member who asks for more than the server limit is told before and after 
   expect(result).toMatchObject({ limits: { cpus: 0.5 }, limits_asked: { cpus: 4 } })
   const toast = result.run
     ? 'Session launched within the server limit: 0.5 CPUs, not 4.'
-    : 'The server has no room yet. The launch waits and starts by itself, within the server limit: 0.5 CPUs, not 4.'
+    : 'The launch waits and starts by itself, within the server limit: 0.5 CPUs, not 4.'
   await expect(page.locator('[data-sonner-toast]').filter({ hasText: toast })).toBeVisible()
 })

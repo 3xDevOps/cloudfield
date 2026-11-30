@@ -344,8 +344,10 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     if (useStore.getState().launchDraft?.id === draftID) discard()
     navigate('run', { runId: run?.id ?? waiting?.id ?? '' })
     const lowered = asked && given ? loweredText(asked, given) : ''
+    const held = lowered ? `, within the server limit: ${lowered}` : ''
     if (run) toast.success(lowered ? `Session launched within the server limit: ${lowered}.` : 'Session launched')
-    else toast.message(`The server has no room yet. The launch waits and starts by itself${lowered ? `, within the server limit: ${lowered}` : ''}.`)
+    else if (waiting?.refusal) toast.message(`The launch waits and starts by itself${held}.`, { description: waiting.refusal })
+    else toast.message(`The server has no room yet. The launch waits and starts by itself${held}.`)
   }
 
   const submit = async () => {

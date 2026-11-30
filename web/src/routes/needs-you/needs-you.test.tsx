@@ -51,6 +51,19 @@ describe('Needs you cards', () => {
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_q', view: 'terminal' } })
   })
 
+  it('lists a session the server ended with its reason and Open, after the failures', async () => {
+    const reason = 'Ended by a server restart with unmerged work on cloudfield/run-e · open it to continue from the branch'
+    const cards = await showNeedsYou([
+      { ...base, kind: 'ended', run_id: 'run_e', title: 'ended by a restart', reason },
+      { ...base, kind: 'failed', run_id: 'run_f', title: 'failed', reason: 'Agent reported failure' },
+    ])
+    expect(cards.getAllByRole('listitem').map((item) => item.getAttribute('aria-label') ?? item.firstElementChild?.getAttribute('aria-label'))).toEqual(['failed', 'ended by a restart'])
+    const card = within(cards.getByLabelText('ended by a restart'))
+    expect(card.getByText(reason)).toBeDefined()
+    fireEvent.click(card.getByRole('button', { name: 'Open' }))
+    expect(useStore.getState().route).toMatchObject({ name: 'run', params: { runId: 'run_e' } })
+  })
+
   it('opens a Standard request on Terminal and keeps the chosen tab', async () => {
     const cards = await showNeedsYou([{
       ...base, kind: 'question', run_id: 'run_q', title: 'pick a port', reason: 'Question: answer in the terminal',

@@ -16,7 +16,7 @@ shown beside the status says why it is there.
 | --- | --- | --- | --- |
 | The server restarts or is killed, and session sandboxes survive | Sessions keep their status. | Reattaches to every live sandbox. An Enhanced agent keeps running under its keeper, and the new server adopts its conversation, turn and open requests ([Restarts and failures](enhanced-sessions.md#restarts-and-failures)). A kill accepted before the crash is issued again. | Nothing. When the keeper is gone, the conversation is restored in a fresh process and a turn that was cut off parks with `turn interrupted`: send a message to continue. |
 | The server restarts while it keeps [spare sessions](enhanced-sessions.md#spare-sessions) | Nothing. | Takes each spare up again as it does a session, then removes it with its VM and checkout, and with the branch of a claim the stop cut short. Nothing of it is committed or published: a spare is never kept across a restart. Members get new ones after their next launch. | Nothing. |
-| The host reboots, or Docker restarts without `live-restore` | Live sessions read `interrupted` with `server restarted: container exited <code>` (or `server restarted` when the container is gone). | Commits the partial work as `wip: <task>`, publishes the session branch and keeps the checkout. | Pull the branch (`cloudfield pull <session-id>`) or start a new session. An interrupted session cannot be reopened. |
+| The host reboots, or Docker restarts without `live-restore` | Live sessions read `interrupted` with `server restarted: container exited <code>` (or `server restarted` when the container is gone). Each is listed in its owner's **Needs you** as Ended until a member opens it ([Needs you](#needs-you)). | Commits the partial work as `wip: <task>`, publishes the session branch and keeps the checkout. | Pull the branch (`cloudfield pull <session-id>`) or start a new session. An interrupted session cannot be reopened. |
 | A server update is interrupted, or the new version cannot boot | `cloudfield server update --status` shows `failed` or `rolled_back`. | Replaces nothing until every binary is verified. Rolls back a version that cannot finish booting. | [Recover from a failed server update](#recover-from-a-failed-server-update). |
 | The link to the server drops, or the server stalls, within a second after the server last sent the dashboard (through `cloudfield gui`) anything: an answer, an event, terminal output | The read sent next fails after a minute with `server did not answer <method> within 1m0s`. | Sends that read on a control channel it kept open, which skips the check a new channel makes that the connection still answers ([local-gateway.md](local-gateway.md#design)). It closes that channel; the next call opens a new one, which waits for a stalled server or redials a dead link. | Retry: the view's **Retry**, or reload the page. |
 | Free disk falls toward the floor | Launch refused with `scheduler: insufficient disk headroom: ...`. | Frees space on its own first, in a fixed order. | [Recover from disk pressure](#recover-from-disk-pressure). |
@@ -362,7 +362,7 @@ Close anyway? [y/N]:
 
 ### Needs you
 
-One rule decides whether a session needs a person. The **Needs you** list,
+One rule decides whether a live session needs a person. The **Needs you** list,
 `cloudfield sessions --needs-you`, `cloudfield wait` (exit 3, except that a finished
 success exits 0, a failure exits 1 and a broken wait exits 5), the Insights count of sessions that need
 you, `attention.list`
@@ -371,13 +371,28 @@ notifications and the assistant's notices all use it. The session status
 `needs-attention` alone does not: it means the agent is parked, which includes
 waiting on agents, CI or a process and a reported success.
 
+A session that ended without its agent saying so is listed too: one a
+server restart interrupted, or that failed with no report from its agent,
+that no member has opened, closed or archived, for 7 days after it ended
+and to its owner only. Its owner may believe it is still working.
+`attention.list` returns it as kind `ended`
+([local-gateway.md](local-gateway.md#methods-for-an-external-assistant) has
+its reasons), so the dashboard's Needs you page and sidebar, the phone's
+count and the connector's `aether_needs_attention` list it.
+`cloudfield sessions --needs-you` and `cloudfield wait` do not: `wait` exits
+1 for an interrupted or failed session, and `cloudfield sessions <id>`
+prints the item with `open the session in the Cloudfield dashboard`. Push,
+Slack and the desktop app's badge do not announce it. Nothing relaunches
+the session; opening it clears the item, whoever opens it.
+
 A reported success is never a need. While its `review` is `ready` or `later`
 the session shows in **Finished: review**, its own group with its own
 count below Needs you, and the label `Finished: review` in the dashboard and
 `cloudfield sessions`. `attention.list` still returns it, as kind `ready` with the
 reason `Finished: review the result`, after every item that asks something.
 
-Only a top-level session can be Needs you or Finished: review. An attached
+Only a top-level session can be Needs you or Finished: review, but for an
+ended subsession whose parent has ended too. An attached
 [subsession](teams.md#subsessions)'s reported success or failure is for its
 parent agent only, which hears of it through its wait on the subsession: it
 never counts as Needs you or Finished: review, never notifies and never moves
@@ -399,6 +414,7 @@ reported to its parent" in a muted check, and `cloudfield sessions` as
 | `disconnected` | Yes | Once. |
 | `failed`, result not yet seen by the owner | Yes, while the session is live | Once: `Failed, review the result`. |
 | `failed`, result seen | No | No. |
+| `interrupted`, or `failed` with no report from its agent, not opened since | Yes, as Ended, for 7 days, the owner only | No. |
 | Review ready, live or `completed` | No: Finished: review | Once per success, quietly: `Finished: review the result`, at normal urgency, never in the desktop badge. |
 | Review marked **Review later**, **Not yet** or complete | No | No. |
 | A broken wait (`wait-fault`), including a [stalled](#stalled) session | Yes | Once: `Wait broken, send a message to continue: <condition> ...`; for `ready-not-queued`, `Stalled: a pull request this session waits on can merge and is not queued: merge or queue it`. |
