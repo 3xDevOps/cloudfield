@@ -74,6 +74,9 @@ type Plan struct {
 	Schema      func(context.Context) (int, error)
 	Now         func() time.Time
 	RequestedBy string
+	// Rule is the automatic-updates setting applying an update the server
+	// scheduled itself, "" for a member's.
+	Rule string
 }
 
 func (s *Service) plan(pending store.PendingServerUpdate) Plan {

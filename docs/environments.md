@@ -299,10 +299,14 @@ sudo cloudfield-server config set run-memory 12884901888   # 12 GiB
 An admin can also set the limits from **Settings → Server → Session limits**,
 which calls `server.run_limits`. Limits saved there replace the flags for
 containers created afterwards, one field at a time; clear a field to fall
-back to the flag or the default. A single session overrides both under
+back to the flag or the default. A single session lowers them under
 **Resource limits** in the launch dialog's **Session** tab (`limits` on
 `run.launch`; CPUs, memory in GiB, processes). An empty field follows the
-server limit.
+server limit. A number above the server limit gets the server limit, and
+the launch says so; only a super admin's launch may go above it. Lowering
+the server's limits does not change sessions that exist. A launch that is
+waiting for room keeps the limits it set itself; its empty fields follow
+the server's limits when it starts.
 
 A new limit applies to containers created afterwards. Docker must report
 support for CPU quotas, memory and swap limits, and PID limits, or new
@@ -596,7 +600,7 @@ VM ([Idle sleep](failure-handling.md#idle-sleep)). A session with no activity
 for 7 days, waiting for you or not, is closed for you as
 **Close** would close it ([What stays after a session
 ends](failure-handling.md#what-stays-after-a-session-ends)). **Close** keeps the session's container, or its VM's disks, for 30 days
-(`--run-container-ttl`; 7 for a Standard or mode-switched session on a Docker host) so you can **Relaunch** it, unless disk runs low first. The days pause
+(`--run-container-ttl`; 7 for a Standard or mode-switched session on a Docker host) so you can **Relaunch** it, unless the server's disk fills to 85% first. The days pause
 while the session is relaunched and start over at its next close. Close
 removes the session's browser companion, the Chromium container behind its
 Browser tab; a relaunched session creates a new companion when its Browser

@@ -3,10 +3,16 @@ name: CI suite
 # Every job of CI beyond the pull request checks. ci.yml calls it once, so a
 # run that skips it (a pull request, or a push to main whose commit the merge
 # queue already passed) reports one skipped check rather than one per job.
-# The cache lanes each job owns are described at the top of ci.yml.
+# ci-ready.yml calls it with full false, which runs only the four integration
+# jobs and dashboard-e2e. The cache lanes each job owns are described at the
+# top of ci.yml.
 on:
   workflow_call:
     inputs:
+      full:
+        description: Whether to run every job, not only the integration and dashboard end-to-end jobs
+        type: boolean
+        required: true
       vm:
         description: Whether the change can affect the tests that boot VMs
         type: boolean
@@ -15,18 +21,29 @@ on:
 permissions:
   contents: read
 
+# The internal/server tests that three integration jobs take by name, as
+# alternatives after ^TestIntegration. integration-server-rest skips all
+# three lists and so runs every other test in the package, which is where a
+# test with a new name lands. The table under "Integration tests" in
+# docs/testing.md spells the lists out: change both together.
+env:
+  SERVER_CHAOS_TESTS: Chaos|Coordination
+  SERVER_FLOW_TESTS: EndToEnd|MultiMember|ServerUpdate
+  SERVER_RESTART_TESTS: MailRead|RepeatReports|Restart
+
 jobs:
-  # Two jobs hold every amd64 Docker suite, one per image they test on. Each
-  # builds only the images it uses, from the caches runs on main write, and
-  # runs its steps even when an earlier one failed so one run reports every
-  # failure. Tests run as root, like an installed server. The server flow
-  # tests run in two processes, one in each job so the jobs take about as
-  # long as each other: TestIntegrationServerUpdateRollsBackAndCommits hangs
-  # for 120 s when it follows the chaos tests in one.
-  # The browser image and the browser, runtime and server-rest suites that use
-  # it, then the server's end-to-end, multi-member and update flows, which
-  # use no image built in CI. The timeout leaves the last server process its
-  # whole 30 minutes, so a hang ends in go test's goroutine dump.
+  # Four jobs hold every amd64 Docker suite, split so they take about as long
+  # as each other. Each builds only the images its tests use, from the caches
+  # runs on main write, and runs its steps even when an earlier one failed so
+  # one run reports every failure. Tests run as root, like an installed
+  # server. `make test-integration` runs internal/server in four processes,
+  # one per job and each test in exactly one:
+  # TestIntegrationServerUpdateRollsBackAndCommits hangs for 120 s when it
+  # follows the chaos tests in one. The four tests of `make test-agents` skip
+  # in integration-server-rest, which sets no AETHER_AGENTS_IMAGE, and run in
+  # a fifth process in integration-agents.
+  # The browser image and the browser, runtime and server tests that use it,
+  # with every server test no other job names.
   integration-server-rest:
     name: integration (server-rest, browser)
     runs-on: ubuntu-latest
@@ -79,7 +96,45 @@ jobs:
             "AETHER_BROWSER_TEST_IMAGE=$AETHER_BROWSER_TEST_IMAGE" \
             "AETHER_BROWSER_IMAGE=$AETHER_BROWSER_IMAGE" \
             make test-integration INTEGRATION_PKGS=./internal/server \
-              INTEGRATION_SKIP_PATTERN='^TestIntegration(Chaos|Coordination|EndToEnd|MultiMember|ServerUpdate)'
+              INTEGRATION_SKIP_PATTERN="^TestIntegration($SERVER_CHAOS_TESTS|$SERVER_FLOW_TESTS|$SERVER_RESTART_TESTS)"
+      - name: Exercise the real browser runtime
+        if: ${{ !cancelled() }}
+        run: sudo env "PATH=$PATH" "HOME=$HOME" AETHER_BROWSER_TEST_IMAGE=aether/browser:test go test -race -timeout=10m -tags=integration ./internal/runtime -run '^TestDockerBrowser' -v
+
+  # The server's restart, repeated-report and mail-read tests, then its
+  # end-to-end, multi-member and update flows. None uses an image built in
+  # CI. The timeout leaves the last server process its whole 30 minutes, so a
+  # hang ends in go test's goroutine dump.
+  integration-server-restart:
+    name: integration (server-restart, server-flows)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/free-disk
+        with:
+          mode: start
+      - uses: ./.github/actions/docker-mirror
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: ./.github/actions/go-cache
+        with:
+          mode: restore
+      - uses: ./.github/actions/free-disk
+        if: ${{ !cancelled() }}
+        with:
+          mode: finish
+      - name: Server restart integration tests (real Docker, real git)
+        env:
+          GOFLAGS: -v
+        run: |
+          sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" \
+            make test-integration INTEGRATION_PKGS=./internal/server \
+              INTEGRATION_RUN="^TestIntegration($SERVER_RESTART_TESTS)"
       - name: Server flow integration tests (real Docker, real git)
         if: ${{ !cancelled() }}
         env:
@@ -87,21 +142,53 @@ jobs:
         run: |
           sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" \
             make test-integration INTEGRATION_PKGS=./internal/server \
-              INTEGRATION_RUN='^TestIntegration(EndToEnd|MultiMember|ServerUpdate)'
-      - name: Exercise the real browser runtime
-        if: ${{ !cancelled() }}
-        run: sudo env "PATH=$PATH" "HOME=$HOME" AETHER_BROWSER_TEST_IMAGE=aether/browser:test go test -race -timeout=10m -tags=integration ./internal/runtime -run '^TestDockerBrowser' -v
+              INTEGRATION_RUN="^TestIntegration($SERVER_FLOW_TESTS)"
 
-  # Everything that runs on the standard image: the server's chaos and
-  # coordination flows, the scheduler and every other integration package,
-  # the agent CLIs at today's vendor versions, which is what runs actually
-  # execute on, and the pinned agent CLIs in real runs against a mock model.
-  # The smoke image carries no credentials, which is what
-  # TestSmokeHeadlessNoLogin needs. The smoke and agents images build on the
-  # "default" builder, the one backed by the Docker daemon, because only that
-  # builder sees the standard image loaded here.
-  integration:
-    name: integration (server-flows, scheduler, rest, agents, smoke)
+  # The scheduler and every other integration package except the server and
+  # the harness. None uses an image built in CI.
+  integration-packages:
+    name: integration (scheduler, other packages)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/free-disk
+        with:
+          mode: start
+      - uses: ./.github/actions/docker-mirror
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: ./.github/actions/go-cache
+        with:
+          mode: restore
+      - uses: ./.github/actions/free-disk
+        if: ${{ !cancelled() }}
+        with:
+          mode: finish
+      # Preserve the root suite as well as the separate non-root unit suite:
+      # ownership and recovery tests exercise different privilege branches.
+      - name: Integration tests of every other package (real Docker, real git)
+        env:
+          GOFLAGS: -v
+        run: |
+          sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" \
+            make test-integration INTEGRATION_SKIP="./internal/harness ./internal/server" \
+              INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'
+
+  # The server's chaos and coordination flows, then everything that runs on
+  # the standard image: the assistant's sign-in endpoints, the agent CLIs at
+  # today's vendor versions, which is what runs actually execute on, and the
+  # pinned agent CLIs in real runs against a mock model. The smoke image
+  # carries no credentials, which is what TestSmokeHeadlessNoLogin needs. The
+  # smoke and agents images build on the "default" builder, the one backed by
+  # the Docker daemon, because only that builder sees the standard image
+  # loaded here.
+  integration-agents:
+    name: integration (server-chaos, agents, smoke)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -137,23 +224,13 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           mode: finish
-      - name: Server flow integration tests (real Docker, real git)
+      - name: Server chaos and coordination integration tests (real Docker, real git)
         env:
           GOFLAGS: -v
         run: |
           sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" \
             make test-integration INTEGRATION_PKGS=./internal/server \
-              INTEGRATION_RUN='^TestIntegration(Chaos|Coordination)'
-      # Preserve the root suite as well as the separate non-root unit suite:
-      # ownership and recovery tests exercise different privilege branches.
-      - name: Integration tests of every other package (real Docker, real git)
-        if: ${{ !cancelled() }}
-        env:
-          GOFLAGS: -v
-        run: |
-          sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" \
-            make test-integration INTEGRATION_SKIP="./internal/harness ./internal/server" \
-              INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'
+              INTEGRATION_RUN="^TestIntegration($SERVER_CHAOS_TESTS)"
       - name: Assistant sign-in endpoints in the pinned CLIs (real Docker, npm)
         if: ${{ !cancelled() }}
         run: |
@@ -195,6 +272,7 @@ jobs:
   # except the images' own base layers and downloads. This
   # job owns the Linux arm64 Go cache.
   arm64:
+    if: ${{ inputs.full }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
@@ -270,13 +348,14 @@ jobs:
   # (ci-classify-areas.sh vm) or in the nightly run. A workflow of its own
   # so it can be started by hand on any branch.
   kvm:
-    if: ${{ inputs.vm }}
+    if: ${{ inputs.full && inputs.vm }}
     permissions:
       contents: read
     uses: ./.github/workflows/kvm.yml
 
   # A workflow of its own so it can be started by hand on any branch.
   edge-image:
+    if: ${{ inputs.full }}
     permissions:
       contents: read
     uses: ./.github/workflows/edge-image.yml
@@ -286,13 +365,13 @@ jobs:
   # real git. Separate from `dashboard` because that job is the fast jsdom
   # gate and this one starts containers.
   dashboard-e2e:
-    name: dashboard-e2e (${{ matrix.shard }}/2)
+    name: dashboard-e2e (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -386,18 +465,20 @@ jobs:
           AETHER_E2E_STANDARD_IMAGE: aether-standard:ci
         # The server spawned by Playwright needs the installed service's
         # ownership authority; Chromium itself remains sandboxed in Docker.
-        # Shard 1 runs the spec files whose path under web/e2e/ starts with
-        # a letter in the class below and shard 2 runs every other file, so
-        # no spec can be in neither. The class is chosen for equal run time,
-        # which Playwright's --shard, splitting by test count, does not give
-        # (docs/testing.md, "The dashboard end-to-end suite").
+        # Shards 1 and 2 each run the spec files whose path under web/e2e/
+        # starts with a letter in their own class, h-kr-s and ft-z. Shard 3
+        # negates both classes joined, so it runs every other file and no
+        # spec can be in none. The two classes must share no letter. They
+        # are chosen for equal run time, which Playwright's --shard,
+        # splitting by test count, does not give (docs/testing.md, "The
+        # dashboard end-to-end suite").
         run: |
           sudo env "PATH=$PATH" "HOME=$HOME" "CI=$CI" \
             "PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright" \
             "AETHER_BROWSER_TEST_IMAGE=$AETHER_BROWSER_TEST_IMAGE" \
             "AETHER_BROWSER_IMAGE=$AETHER_BROWSER_IMAGE" \
             "AETHER_E2E_STANDARD_IMAGE=$AETHER_E2E_STANDARD_IMAGE" \
-            make test-e2e E2E_ARGS="'/web/e2e/[${{ matrix.shard == 2 && '^' || '' }}a-qs]'"
+            make test-e2e E2E_ARGS="'/web/e2e/[${{ matrix.shard == 3 && '^' || '' }}${{ matrix.shard != 2 && 'h-kr-s' || '' }}${{ matrix.shard != 1 && 'ft-z' || '' }}]'"
       # Uploaded on a pass too: the mobile project attaches a full-page
       # screenshot of every phone scenario, and a layout can be wrong with
       # every assertion green. Not on a cancelled job, which has no report.
@@ -431,7 +512,7 @@ jobs:
   # strings. See docs/install.md.
   windows:
     needs: release-build
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && inputs.full }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -485,12 +566,14 @@ jobs:
   # Reuse the installer lanes so their verdict is part of CI and therefore
   # the exact-commit CI success required by release authorization.
   windows-install:
+    if: ${{ inputs.full }}
     uses: ./.github/workflows/windows-install.yml
 
   # `aether gui build` unpacks the desktop sources embedded in the CLI and
   # runs electron-builder, the way users build the desktop shell.
   release-build:
     name: release-build (binaries, desktop, android)
+    if: ${{ inputs.full }}
     runs-on: ubuntu-latest
     # A wedged Gradle daemon must not hold the runner for the six-hour default.
     timeout-minutes: 60

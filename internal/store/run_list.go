@@ -307,6 +307,25 @@ func subsessions(runs []domain.RunID, reach []domain.WorkspaceID) (with, where s
 	return below(bound), where, append(args, kept...), nil
 }
 
+// ListEndedUnopened returns the runs f keeps that ended failed or
+// interrupted at or after since and that no member has opened since,
+// oldest first.
+func (d *DB) ListEndedUnopened(ctx context.Context, f RunFilter, since time.Time) ([]*domain.Run, error) {
+	where, args, err := f.where()
+	if err != nil {
+		return nil, fmt.Errorf("store: list ended sessions: %w", err)
+	}
+	from, err := encodeTime(since)
+	if err != nil {
+		return nil, fmt.Errorf("store: list ended sessions: %w", err)
+	}
+	where += ` AND r.status IN (?, ?) AND r.finish_unopened = 1 AND r.archived_at IS NULL AND r.finished_at >= ?`
+	args = append(args, domain.RunFailed, domain.RunInterrupted, from)
+	return d.listRuns(ctx, "list ended sessions",
+		runSnapshotQuery("visible_runs", `runs.id IN (SELECT r.id FROM visible_runs r WHERE `+where+`)`)+
+			` ORDER BY runs.created_at, runs.rowid`, args...)
+}
+
 // ListCurrentRuns returns the runs f keeps that a list shows whatever their
 // age, oldest first: the non-terminal ones and, unless liveOnly, the
 // terminal ones that await their owner's review and those of kept, the

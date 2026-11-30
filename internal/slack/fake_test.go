@@ -48,9 +48,11 @@ type slackCall struct {
 type fakeSlack struct {
 	t   *testing.T
 	srv *httptest.Server
-	out chan []byte
 
-	mu      sync.Mutex
+	mu sync.Mutex
+	// out feeds the newest socket only: a socket the bot dropped may not
+	// have noticed yet, and must not take what was meant for its successor.
+	out     chan []byte
 	chat    []slackCall
 	acks    []string
 	opens   int
@@ -62,7 +64,7 @@ type fakeSlack struct {
 
 func newFakeSlack(t *testing.T) *fakeSlack {
 	t.Helper()
-	f := &fakeSlack{t: t, out: make(chan []byte), refuse: map[string]string{}}
+	f := &fakeSlack{t: t, refuse: map[string]string{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -120,12 +122,14 @@ func (f *fakeSlack) socket(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = conn.CloseNow() }()
 	ctx := context.WithoutCancel(r.Context())
+	out := make(chan []byte)
+	f.mu.Lock()
+	f.out = out
+	f.sockets++
+	f.mu.Unlock()
 	if err := conn.Write(ctx, websocket.MessageText, []byte(`{"type":"hello"}`)); err != nil {
 		return
 	}
-	f.mu.Lock()
-	f.sockets++
-	f.mu.Unlock()
 	closed := make(chan struct{})
 	go func() {
 		defer close(closed)
@@ -148,7 +152,7 @@ func (f *fakeSlack) socket(w http.ResponseWriter, r *http.Request) {
 	}()
 	for {
 		select {
-		case raw := <-f.out:
+		case raw := <-out:
 			if err := conn.Write(ctx, websocket.MessageText, raw); err != nil {
 				return
 			}
@@ -164,8 +168,11 @@ func (f *fakeSlack) send(msg any) {
 	if err != nil {
 		f.t.Fatalf("marshal %v: %v", msg, err)
 	}
+	f.mu.Lock()
+	out := f.out
+	f.mu.Unlock()
 	select {
-	case f.out <- raw:
+	case out <- raw:
 	case <-time.After(5 * time.Second):
 		f.t.Fatalf("timed out sending %s: no socket is connected", raw)
 	}
