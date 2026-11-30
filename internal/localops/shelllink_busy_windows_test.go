@@ -12,8 +12,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// The Start Menu and Defender read a shortcut through a mapped view, and
-// Windows refuses to truncate a file while one is open.
+// Windows refuses to truncate a file while any process has a mapped view
+// of it, which is how the save over an existing shortcut fails.
 func TestShellLinkSaveWaitsForAMappedShortcutToBeReleased(t *testing.T) {
 	dir := t.TempDir()
 	shortcut := filepath.Join(dir, "Cloudfield.lnk")

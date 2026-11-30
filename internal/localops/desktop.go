@@ -461,7 +461,7 @@ func InstallDesktop(goos, home string, src DesktopSource, cliPath string, icon [
 		}
 		exe := filepath.Join(app.App, desktopExe)
 		// Saving truncates the shortcut an earlier install left, which
-		// Windows refuses while the Start Menu or a scan has it mapped.
+		// Windows refuses while another process has it mapped.
 		write := func() error { return writeShellLink(app.Launcher, exe, filepath.Dir(exe)) }
 		if err := retryWhileBusy(write, busyTimeout); err != nil {
 			return DesktopApp{}, fmt.Errorf("localops: create Start Menu shortcut: %w", err)
@@ -531,10 +531,10 @@ func swapInstalled(goos, staged, target string) error {
 }
 
 // busyTimeout bounds the wait for Windows to release an app that has just
-// exited, or its shortcut: process teardown, Defender, the Start Menu and
-// the search indexer hold them for a moment, and the user may have closed
-// the window only seconds before running the build or starting the renamed
-// app.
+// exited: process teardown, Defender and the search indexer hold its
+// directory for a moment, and the user may have closed the window only
+// seconds before running the build or starting the renamed app. It also
+// bounds the wait for a shortcut another process has mapped.
 const busyTimeout = 10 * time.Second
 
 // retryWhileBusy runs op, retrying with backoff while fileBusy reports the
