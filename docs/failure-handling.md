@@ -1099,7 +1099,7 @@ memory   7.3 GiB available of 30.0 GiB; the server keeps 3.0 GiB, and a launch n
 stall    the running aether-server unit's cgroup over 60s, which refuses launches: 0.0%, limit 10%
 stall    the host over 10s, which saves session VMs once it lasts 30s: 0.1%, limit 60%
 disk     Cloudfield data filesystem: 122.6 GiB free of 500.0 GiB; the server keeps 50.0 GiB, 30.0 GiB of it for saving session VM memory, and a launch needs at least 1.0 GiB above that
-         (the running server also checks the filesystems of its container or VM runtime, which this command does not measure)
+         (more while the running server's writes, such as a save of VM memory, have yet to take theirs; this command sees neither them nor the filesystems of the server's container or VM runtime, which the server also checks)
 VMs      3 awake, 0 frozen by the memory brake, 2 asleep in memory, 4 asleep on disk, 0 asleep with nothing kept; 1 of closed sessions still in memory
          (counted by the server 12s ago, at 2026-11-27T23:00:00Z; a running server that can write counts at least every minute)
 last refused launch: 2026-11-27T22:10:03Z, session <run id>
