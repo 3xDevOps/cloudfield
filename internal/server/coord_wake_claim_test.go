@@ -29,9 +29,10 @@ func (s *claimFailsOnce) ClaimRoomMessage(ctx context.Context, id string, now ti
 	return s.DB.ClaimRoomMessage(ctx, id, now, force, decidedBy)
 }
 
-// A wake notice whose line was typed is delivered, even when recording that
-// fails once: the next sweep must not type the line again.
-func TestAWakeNoticeTypedWhoseClaimFailsOnceIsNotTypedAgain(t *testing.T) {
+// claimFixture is a notice fixture whose room claims through a store that
+// fails one claim once armed.
+func claimFixture(t *testing.T) (*noticeFixture, *claimFailsOnce) {
+	t.Helper()
 	f := &noticeFixture{wakeServerFixture: newWakeServerFixture(t, false), waker: &noticeWaker{}}
 	start := time.Now().UTC()
 	f.now.Store(&start)
@@ -60,18 +61,53 @@ func TestAWakeNoticeTypedWhoseClaimFailsOnceIsNotTypedAgain(t *testing.T) {
 	}
 	f.rooms, f.coord = rooms, svc
 
+	return f, claims
+}
+
+// due moves the clock past the notice's delay and delivers what is due.
+func (f *noticeFixture) due() error {
+	later := f.now.Load().Add(collab.SteeringDelay + time.Second)
+	f.now.Store(&later)
+	_, err := f.rooms.DeliverDue(context.Background(), 0)
+	return err
+}
+
+// A wake notice whose line was typed is delivered, even when recording that
+// fails once: the next sweep must not type the line again.
+func TestAWakeNoticeTypedWhoseClaimFailsOnceIsNotTypedAgain(t *testing.T) {
+	f, claims := claimFixture(t)
 	f.takeControl(t)
 	f.notice(t, 1)
 	claims.failing.Store(true)
-	later := f.now.Load().Add(collab.SteeringDelay + time.Second)
-	f.now.Store(&later)
-	_, first := rooms.DeliverDue(context.Background(), 0)
-	_, second := rooms.DeliverDue(context.Background(), 0)
+	first := f.due()
+	second := f.due()
 	if lines := f.waker.typed(); len(lines) != 1 {
 		t.Fatalf("typed %q, want the line once; the claim failed %t, first sweep = %v, second sweep = %v",
 			lines, claims.failed.Load(), first, second)
 	}
 	if rows := f.room(t); len(rows) != 1 || rows[0].State != store.RoomMessageSent {
 		t.Fatalf("room = %+v; want the notice sent once its claim went through", rows)
+	}
+}
+
+// A wake that typed nothing has left nothing to repeat: when its claim
+// failed, the next sweep asks again and types for mail that arrived since.
+func TestAWakeNoticeThatTypedNothingIsAskedAgainAfterAFailedClaim(t *testing.T) {
+	f, claims := claimFixture(t)
+	f.takeControl(t)
+	f.notice(t, 1)
+	f.readMail(t)
+	claims.failing.Store(true)
+	first := f.due()
+	if lines := f.waker.typed(); len(lines) != 0 || !claims.failed.Load() {
+		t.Fatalf("typed %q with the mail read, claim failed %t, sweep = %v; want nothing typed and the claim failed", lines, claims.failed.Load(), first)
+	}
+	f.mail(t, "arrived-since")
+	second := f.due()
+	if lines := f.waker.typed(); len(lines) != 1 {
+		t.Fatalf("typed %q after new mail, sweep = %v; want the line once", lines, second)
+	}
+	if rows := f.room(t); len(rows) != 1 || rows[0].State != store.RoomMessageSent {
+		t.Fatalf("room = %+v; want the one notice sent", rows)
 	}
 }
