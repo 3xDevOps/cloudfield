@@ -235,7 +235,11 @@ func (s *Scheduler) countBackgroundSave(e *supervised, cause string, tasks bool)
 // tasks.
 func (s *Scheduler) agentTasksAlive(run domain.RunID) bool {
 	sess := s.acp.session(run)
-	return sess != nil && slices.ContainsFunc(sess.State().Tasks, func(t acphost.Task) bool { return !t.Holds })
+	return sess != nil && unwaitedTask(sess.State().Tasks)
+}
+
+func unwaitedTask(tasks []acphost.Task) bool {
+	return slices.ContainsFunc(tasks, func(t acphost.Task) bool { return !t.Holds })
 }
 
 // passWaitingLaunches counts the launch of run against every launch that

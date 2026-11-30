@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
@@ -238,4 +239,19 @@ func TestAGuardSaveWithALiveAgentTaskIsCounted(t *testing.T) {
 		t.Fatalf("counted save = %+v, want the session with the live task", saved)
 	}
 	e.counted(t, domain.CapacitySave, "idle", "")
+}
+
+// A task the agent waits for, a subagent or a workflow, makes its VM a
+// working one, not one saved under a background task.
+func TestOnlyATaskTheAgentDoesNotWaitForCountsAsBackground(t *testing.T) {
+	t.Parallel()
+	shell, subagent := acphost.Task{ID: "sh", Type: "local_bash"}, acphost.Task{ID: "sub", Type: "local_agent", Holds: true}
+	for _, c := range []struct {
+		tasks []acphost.Task
+		want  bool
+	}{{nil, false}, {[]acphost.Task{subagent}, false}, {[]acphost.Task{shell}, true}, {[]acphost.Task{subagent, shell}, true}} {
+		if got := unwaitedTask(c.tasks); got != c.want {
+			t.Errorf("tasks %+v: background %v, want %v", c.tasks, got, c.want)
+		}
+	}
 }
