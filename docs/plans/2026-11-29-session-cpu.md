@@ -9,9 +9,8 @@ without anyone having to think about CPU.
 0.1 are built first, each as its own pull request. This document is
 research and a plan and changes no product code. The owner asked for it on 2026-11-29, after the
 session that relays his requests (his liaison) remarked that every session
-sandbox has one CPU and suggested four ways to give sessions more: "that
-sounds interesting but launch deep research agents to figure out if some of
-your design decisions are actually good before implementation."
+sandbox has one CPU and suggested four ways to give sessions more; he
+asked for research into those ideas before any of them is built.
 [Decisions for the owner](#decisions-for-the-owner) lists what only he can
 settle. [Review](#review) lists what review changed.
 
@@ -536,7 +535,7 @@ first change a Cloudfield user would notice is phase 1.
 2. **Read the host.** An admin, on the server, at a busy hour:
    - which path gives one CPU, and why it was set: Settings → Server →
      Session limits; `cloudfield-server config show` for the `run-cpus`
-     flag (`docs/install.md:580`); and the CPUs the server process may
+     flag (`docs/install.md:600`); and the CPUs the server process may
      use, `systemctl show aether-server -p AllowedCPUs -p CPUQuotaPerSecUSec`
      (`internal/serverunit/serverunit.go:14`);
    - the machine: `nproc`, `cat /sys/devices/system/cpu/smt/active`,
