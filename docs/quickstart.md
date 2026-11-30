@@ -497,7 +497,7 @@ cloudfield logs run-d6ay38tj8j
 cloudfield sessions run-d6ay38tj8j
 cloudfield answer run-d6ay38tj8j req-7 allow-1
 cloudfield publish run-d6ay38tj8j
-cloudfield close session-d6ay38tj8j --outcome merged
+cloudfield close run-d6ay38tj8j --outcome merged
 cloudfield pull run-d6ay38tj8j
 ```
 

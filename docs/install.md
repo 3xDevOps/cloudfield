@@ -16,7 +16,7 @@ container or [virtual machine](#hosts-for-vm-sessions). A
 client is any machine you work from: the `cloudfield` CLI, the desktop app and the
 Android app all connect to that server.
 
-| Component | Sessions on | What it is | Install it with |
+| Component | Runs on | What it is | Install it with |
 | --- | --- | --- | --- |
 | `cloudfield-server` | Linux, x64 and arm64 | The server. Needs Docker. | [The install script](#the-install-script), answering `server` |
 | `cloudfield` | Linux, macOS and Windows, x64 and arm64 | The CLI. `cloudfield gui` also serves the dashboard on your machine. | [The install script](#the-install-script) or the [Windows install script](#windows-install-script) |
@@ -774,7 +774,7 @@ variables. `<config dir>` is the directory that holds `config.json`.
 
 The sync daemon keeps a local clone current without `git fetch`: it fetches
 session branches as agents commit to them, and in a workspace without a source
-mirror it pushes your local base branch to the server. It is optional and sessions
+mirror it pushes your local base branch to the server. It is optional and runs
 once per clone.
 
 ```sh
@@ -1356,7 +1356,7 @@ The server keeps all its state in `/var/lib/aether`, or the `data-dir` you set.
 | `signing-keys/` | Each member's private commit signing key, which no container mounts. Without a backup, each member runs `cloudfield github connect` again for a new key. |
 | `linear/` | Each member's personal Linear API key, `<member-id>.key`, readable only by the server's user and never mounted into a container ([linear.md](linear.md#where-the-key-is-stored)). Without a backup, each member saves a new key. |
 | `workspace-secrets/` | Secret workspace variables in plain text, readable only by the server's user. |
-| `mirrors/`, `profiles/` | Source mirror settings and deploy keys, and agent profile snapshots. |
+| `mirrors/` | Source mirror settings and deploy keys. |
 | `server-update/` | Update state, and the database copy taken before an update that changes its schema. |
 | `home-caches/`, `scratch/` | Package caches and each container's `/tmp`. Rebuildable; no backup needed. |
 | `vm/` | With `session-runtime vm`: each VM's disks, logs and saved memory in `<key>/`, and in `images/` the disks VMs boot from, package caches, and the environments members saved (`images/tags.json` and `images/bases/local-*/`). |
@@ -1364,7 +1364,7 @@ The server keeps all its state in `/var/lib/aether`, or the `data-dir` you set.
 
 The other directories hold internal server state. To recover a server, back
 up `aether.db`, `repos/`, `checkouts/*.diffsnap/`, `transcripts/`, `homes/`, `logins/`,
-`signing-keys/`, `linear/`, `profiles/`, `mirrors/` and `workspace-secrets/`. Each
+`signing-keys/`, `linear/`, `mirrors/` and `workspace-secrets/`. Each
 `<run-id>.diffsnap/` of an ended session reads its fork point from `repos/`,
 so back up and restore the two together. With
 `session-runtime vm`, also back up `vm/images/tags.json` and
@@ -1380,8 +1380,9 @@ server keeps those sessions' branches and history, and cannot reopen them.
 > ([security.md](security.md#github-credentials-and-signing-keys)).
 
 Recordings and diff history stay until you delete the session, so watch the disk.
-Keep the path short: one too deep for Unix sockets under `coord/` (about 100
-characters) logs `coordination unavailable for this session`. For agents you do
+Keep the path short: one too deep for Unix sockets under `coord/` (over 107
+bytes) fails the launch with `coord: socket path <path> is <n> bytes, over
+the 107-byte limit: use a shorter state directory`. For agents you do
 not trust, mount the data directory `nosuid,nodev` ([security.md](security.md)).
 
 ## Uninstalling
