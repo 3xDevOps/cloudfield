@@ -85,6 +85,20 @@ cost. They overlap and do not add.
    established from the data. The queue setting is the owner's too, after
    the limit moves.
 
+## Left alone, by decision on 2026-11-30
+
+Each was seen once and has no fix short of a retry, a workflow change or a
+longer limit (`evidence/infrastructure-causes.md`):
+
+- The pull of the standard image from `ghcr.io` timed out in
+  `TestKVMStandardImageRunsDocker`: run 46131427063.
+- electron-builder's download answered 500 in `aether gui build`: run
+  46271965543.
+- `oven-sh/setup-bun@v2` crashed on windows-arm64: run 46106535359.
+- `internal/coordtransport`
+  `TestCallRetriesSentRequestOnlyWhenRepeatable/inbox_read` ran out the
+  product's own 3 second deadline on Windows: run 46177298594.
+
 ## Not worth it, or not to change
 
 - More entries built at once before the runner limit moves: likely slower,
