@@ -24,6 +24,9 @@ commented. Pull requests are identified by number only.
   failed job: the step that exited, the test, the class.
 - `evidence/intermittent-tests.md`: each intermittent test or step and
   whether main already fixes it.
+- `evidence/same-baseline.md` (`scripts/same_baseline.py`): every candidate on
+  one baseline; the page's savings come from here. `evidence/replay.md` is
+  the full output of `scripts/replay.py`.
 - `evidence/candidates.md`: each candidate change tested against the data,
   with the replay model, its assumptions and its limits.
 
