@@ -370,12 +370,60 @@ describe('FinishBox', () => {
       expect(button('Archive')).toBeDefined()
     })
 
+    it.each(['interrupted', 'failed'] as const)('shows an %s session’s open pull request and unmerged commits, and still archives it', async (status) => {
+      checks({ warnings: [openPR, unmerged, { kind: 'messages', count: 2, detail: '2 messages are queued' }] })
+      seed({ status, state: '', review: undefined, finished_at: '2026-08-14T10:20:00Z' })
+      render(<Box />)
+      expect(await screen.findByRole('link', { name: 'acme/shop#412' })).toBeDefined()
+      expect(box()?.textContent).toContain('may not be merged')
+      expect(box()?.textContent).not.toContain('messages are queued')
+      expect(box()?.textContent).not.toContain('refuses')
+      expect(api.runCloseCheck).toHaveBeenCalledWith(['run_1'], undefined)
+      expect(button('Archive')).toHaveProperty('disabled', false)
+    })
+
+    it('offers Pull branch for an ended session’s work through a local gateway', async () => {
+      checks({ warnings: [unmerged] })
+      seed({ status: 'interrupted', state: '', review: undefined, last_commit: 'abc123', finished_at: '2026-08-14T10:20:00Z' })
+      useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: [], local: ['pull'] } })
+      render(<Box />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Pull branch' }))
+      await waitFor(() => expect(api.localPull).toHaveBeenCalledWith('run_1'))
+    })
+
+    it('offers no Pull branch when only another repository’s pull request is open and the branch has no commit', async () => {
+      checks({ warnings: [openPR] })
+      seed({ status: 'interrupted', state: '', review: undefined, last_commit: 'abc123', base_commit: 'abc123', finished_at: '2026-08-14T10:20:00Z' })
+      useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: [], local: ['pull'] } })
+      render(<Box />)
+      expect(await screen.findByRole('link', { name: 'acme/shop#412' })).toBeDefined()
+      expect(screen.queryByRole('button', { name: 'Pull branch' })).toBeNull()
+    })
+
     it('restores an archived session from its own page', async () => {
       seed({ ...ended, status: 'merged', review: undefined, archived_at: '2026-08-14T10:30:00Z' })
       render(<Box />)
       expect(box()?.textContent).toContain('Archived')
       fireEvent.click(button('Restore'))
       await waitFor(() => expect(api.runArchive).toHaveBeenCalledWith('run_1', false))
+    })
+
+    it('shows an interrupted session’s work to a member who may not archive it', async () => {
+      checks({ warnings: [unmerged] })
+      seed({ status: 'interrupted', state: '', review: undefined, protected: true, finished_at: '2026-08-14T10:20:00Z' })
+      useStore.setState({ info: { ...serverInfo, member: bob } })
+      render(<Box />)
+      await waitFor(() => expect(box()?.textContent).toContain('may not be merged'))
+      expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull()
+    })
+
+    it('shows why an ended session’s work could not be checked, and checks again', async () => {
+      checks({ error: 'store: database is locked' }, { warnings: [unmerged] })
+      seed({ status: 'failed', state: '', review: undefined, finished_at: '2026-08-14T10:20:00Z' })
+      render(<Box />)
+      expect((await screen.findByRole('alert')).textContent).toContain('Could not check its pull requests and commits: store: database is locked')
+      fireEvent.click(button('Check again'))
+      await waitFor(() => expect(box()?.textContent).toContain('may not be merged'))
     })
 
     it('offers nothing to a member who may not archive it', () => {

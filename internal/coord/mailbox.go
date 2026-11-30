@@ -1279,10 +1279,22 @@ func (s *Service) sendMessage(ctx context.Context, method string, from, to domai
 		}
 	}
 	if target.Status.Terminal() {
-		return nil, "", &protocol.Error{
-			Code:    protocol.CodeUnavailable,
-			Message: fmt.Sprintf("%s: session %s has finished", method, to),
+		ended := string(target.Status)
+		if target.Reason != "" {
+			ended += ": " + target.Reason
 		}
+		msg := fmt.Sprintf("%s: session %s has finished (%s) and reads no mail", method, to, ended)
+		if target.Branch != "" {
+			next := "it cannot be reopened, but its owner can launch a session on that branch"
+			if s.cfg.Relaunchable != nil && s.cfg.Relaunchable(target) {
+				next = fmt.Sprintf("its owner can reopen it with Relaunch or `cloudfield reopen %s` while its sandbox is kept, or launch a session on that branch", to)
+			}
+			msg += fmt.Sprintf(". Its work is on branch %s: %s", target.Branch, next)
+			if target.OutcomeHeld() {
+				msg += fmt.Sprintf("; its parent session fetches that work with `aether-internal subsession fetch --run-id %s`, merges it and starts a new subsession", to)
+			}
+		}
+		return nil, "", &protocol.Error{Code: protocol.CodeUnavailable, Message: msg}
 	}
 	if !correlated {
 		if rpcErr := s.authorize(ctx, method, sender, target); rpcErr != nil {

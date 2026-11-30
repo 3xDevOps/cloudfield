@@ -189,6 +189,52 @@ func TestSendCaps(t *testing.T) {
 	})
 }
 
+// A subsession the server closed a day after its success report reads no
+// mail. Its parent's send says what ended it, where its work is and how to
+// go on from it.
+func TestSendToAClosedSubsessionSaysHowToContinue(t *testing.T) {
+	h := newHarness(t, 1, func(cfg *Config) {
+		cfg.Relaunchable = func(r *domain.Run) bool { return r.Reason == "closed; retained container" }
+	})
+	ctx := context.Background()
+	parent := h.runs[0]
+	reserved, _, err := h.db.ReserveChild(ctx, &domain.ChildReservation{
+		ParentRunID: parent.ID, RootRunID: parent.ID, TreeKey: string(parent.ID), WorkspaceID: h.workspace,
+		OwnerID: parent.MemberID, AccountID: parent.MemberID, Harness: "claude", Mode: domain.LaunchACP,
+		Purpose: "review", Task: "review", IdempotencyKey: "k", RequestHash: "h",
+	})
+	if err != nil {
+		t.Fatalf("reserve subsession: %v", err)
+	}
+	child := &domain.Run{ID: reserved.RunID, WorkspaceID: h.workspace, MemberID: parent.MemberID, Task: "review",
+		Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning}
+	if err = h.db.CreateRunWithID(ctx, child); err != nil {
+		t.Fatalf("create subsession: %v", err)
+	}
+	h.peers.pair(parent.ID, child.ID, "src/auth.go")
+	if err = h.db.SetRunCheckout(ctx, child.ID, "/checkouts/child", "aether/run-child"); err != nil {
+		t.Fatalf("set checkout: %v", err)
+	}
+	if _, err = h.db.UpdateRunStatus(ctx, child.ID, domain.RunCompleted, "closed; retained container", "", nil, nil); err != nil {
+		t.Fatalf("close subsession: %v", err)
+	}
+	_, rpcErr := h.svc.Send(ctx, parent.ID, sendParams(child.ID, "one more thing"))
+	want := fmt.Sprintf("coord.send: session %[1]s has finished (completed: closed; retained container) and reads no mail. Its work is on branch aether/run-child: its owner can reopen it with Relaunch or `cloudfield reopen %[1]s` while its sandbox is kept, or launch a session on that branch; its parent session fetches that work with `aether-internal subsession fetch --run-id %[1]s`, merges it and starts a new subsession", child.ID)
+	if rpcErr == nil || rpcErr.Code != protocol.CodeUnavailable || rpcErr.Message != want {
+		t.Fatalf("send to a closed subsession = %v, want CodeUnavailable %q", rpcErr, want)
+	}
+
+	// Its sandbox went to disk pressure since: Relaunch would be refused.
+	if _, err = h.db.UpdateRunStatus(ctx, child.ID, domain.RunCompleted, "retained container reclaimed for disk space", "", nil, nil); err != nil {
+		t.Fatalf("release the subsession's sandbox: %v", err)
+	}
+	_, rpcErr = h.svc.Send(ctx, parent.ID, sendParams(child.ID, "and another"))
+	want = fmt.Sprintf("coord.send: session %[1]s has finished (completed: retained container reclaimed for disk space) and reads no mail. Its work is on branch aether/run-child: it cannot be reopened, but its owner can launch a session on that branch; its parent session fetches that work with `aether-internal subsession fetch --run-id %[1]s`, merges it and starts a new subsession", child.ID)
+	if rpcErr == nil || rpcErr.Code != protocol.CodeUnavailable || rpcErr.Message != want {
+		t.Fatalf("send to a subsession whose sandbox is gone = %v, want CodeUnavailable %q", rpcErr, want)
+	}
+}
+
 // TestSendRejectsFinishedAndSelfTargets covers the remaining rejection
 // paths a live conversation runs into.
 func TestSendRejectsFinishedAndSelfTargets(t *testing.T) {
@@ -204,9 +250,9 @@ func TestSendRejectsFinishedAndSelfTargets(t *testing.T) {
 		t.Fatalf("finish run: %v", err)
 	}
 	_, err := h.svc.Send(ctx, a, sendParams(b, "hi-finished"))
-	if err == nil || err.Code != protocol.CodeUnavailable ||
-		err.Message != fmt.Sprintf("coord.send: session %s has finished", b) {
-		t.Fatalf("send to a finished session = %v, want CodeUnavailable", err)
+	want := fmt.Sprintf("coord.send: session %s has finished (merged) and reads no mail", b)
+	if err == nil || err.Code != protocol.CodeUnavailable || err.Message != want {
+		t.Fatalf("send to a finished session = %v, want CodeUnavailable %q", err, want)
 	}
 	if st, serr := h.svc.Status(ctx, a); serr != nil || len(st.Peers) != 0 || st.PeerTotal != 0 {
 		t.Fatalf("status peers = %+v (err %v), want the finished overlapping run omitted", st, serr)

@@ -1,0 +1,42 @@
+{
+ "label": "pre-coldbuild-gomaxprocs-8-retake",
+ "started_utc": "2026-11-29T23:34:02Z",
+ "command": [
+  "python3",
+  "/workspace/research/2026-11-29-session-cpu/scripts/burn.py",
+  "20"
+ ],
+ "exit": 0,
+ "nproc": 1,
+ "env": {
+  "GOMAXPROCS": "8",
+  "GOCACHE": "/tmp/gocache-cold-8"
+ },
+ "wall_s": 20.0,
+ "user_s": 18.7,
+ "sys_s": 0.0,
+ "cpu_over_wall": 0.94,
+ "max_rss_mib": 12,
+ "machine_stat_delta_s": {
+  "user": 18.1,
+  "nice": 0.0,
+  "system": 0.45,
+  "idle": 0.0,
+  "iowait": 0.0,
+  "irq": 0.0,
+  "softirq": 0.0,
+  "steal": 1.48
+ },
+ "psi_cpu_delta_s": {
+  "some": 3.58,
+  "full": 0.0
+ },
+ "psi_io_delta_s": {
+  "some": 0.22,
+  "full": 0.0
+ },
+ "psi_memory_delta_s": {
+  "some": 0.01,
+  "full": 0.0
+ }
+}

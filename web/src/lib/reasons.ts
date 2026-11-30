@@ -43,7 +43,7 @@ const plainReasons: [RegExp, (...groups: string[]) => string][] = [
   [/^closed$/, () => 'Closed'],
   [/^killed$/, () => 'Stopped'],
   [/^retained container expired$/, () => 'Its sandbox was removed when it expired'],
-  [/^retained container reclaimed for disk space$/, () => 'Its sandbox was removed early because disk space was low'],
+  [/^retained container reclaimed for disk space$/, () => 'Its sandbox was removed early to free disk space'],
   [/^retained container unavailable$/, () => 'Its sandbox is no longer available'],
   [/^server restarted: container exited (-?\d+)$/, (code) => `Its sandbox had stopped with exit code ${code} when the server restarted`],
   [/^(?:agent idle|turn ended without a report)$/, () => 'Turn ended without a report'],

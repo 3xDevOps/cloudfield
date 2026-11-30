@@ -1123,6 +1123,9 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 				}
 				return transitionErr
 			}
+			if spec.note != "" {
+				s.publishTimeline(ctx, workspace, run, "", events.TimelineNote, spec.note)
+			}
 			if err := s.settleRetainedCompletion(ctx, entry); err != nil {
 				return err
 			}

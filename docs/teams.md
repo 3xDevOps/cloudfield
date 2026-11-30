@@ -907,7 +907,11 @@ dashboard, with its purpose, agent, model, account and state, and
 message, take over or stop it like any session. Its result reaches the parent's
 inbox, as does a notice when it has sat idle or waiting for over an hour, or
 stopped on an error such as a signed-out login for a minute, so the parent can
-wake or stop it. Its success or failure is for the parent
+wake or stop it. A subsession that reported success and saw no activity for
+24 hours is closed as your **Close** would close it: its work is committed
+and published, and **Relaunch** reopens it while its sandbox is kept
+([failure-handling.md](failure-handling.md#what-stays-after-a-session-ends)).
+Its success or failure is for the parent
 alone: it never shows as Needs you or Finished: review and never notifies
 you, though its requests of a person still do
 ([failure-handling.md](failure-handling.md#needs-you)). The agent commands are in
