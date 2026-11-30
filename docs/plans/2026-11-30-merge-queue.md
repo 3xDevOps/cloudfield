@@ -2,8 +2,10 @@
 
 Measured 2026-11-30 from GitHub's records of 265 queue runs and 176 pull
 requests, 2026-11-27T00:00Z to 2026-11-30T02:27Z. Evidence, scripts and a
-source for every number: `research/2026-11-30-merge-queue/`. Nothing here is
-built; each change below names who makes it.
+source for every number: `research/2026-11-30-merge-queue/`. Each change
+below names who makes it and where it stands: change 1 is under way,
+changes 2 and 3 wait for the owner's decision and nothing is built for
+them.
 
 ## Where the time goes
 
@@ -60,6 +62,15 @@ cost. They overlap and do not add.
    (`evidence/intermittent-tests.md`). Cost: a small pull request each, no
    risk, no money; the Windows-only tests need a Windows machine to
    reproduce.
+   **Status: under way.** Fixed on 2026-11-30, each at its root with a
+   forced reproduction: #1350 (`internal/slack` reconnect), #1355
+   (`internal/syncd` rename on Windows), #1358 (`internal/coordtransport`
+   cancel on Windows), #1357 (the phone tab bar sent a tap to the wrong tab
+   while loading: a fault in the product, which
+   `dialog-anchor.mobile.spec.ts` had caught), #1362 (the fixture's apt
+   security source), #1364, #1365 and #1366 (three tests that appeared
+   after the window; see the failure rate below). Not fixed: see "Left
+   alone" and the failure rate below.
 2. **Take the two integration jobs and dashboard-e2e out of the queue run,
    once the ready run gates queueing. Median 14, mean 17** (median 16, mean
    26 counting the 7 of the 16 open failures that lie in those jobs). A
@@ -75,6 +86,10 @@ cost. They overlap and do not add.
    owner's. Without the second part, do not do the first. The no-risk
    part, both integration jobs 5 minutes shorter, saves a median 5, mean 8;
    past 5 minutes another job ends the run.
+   **Status: waiting for the owner's decision.** Nothing is built. Since
+   #1348 and #1349 the queue run has four integration jobs and three
+   end-to-end shards and is shorter (next section), so the saving has to be
+   measured again before this is built.
 3. **Raise the 20-job limit, then build 3 entries at once. Median 15, mean
    21**, if a third run gets runners; 26% more runner minutes and 1.6 times
    the discarded runs. If the pool stays what two runs use, 3 at once is
@@ -84,6 +99,8 @@ cost. They overlap and do not add.
    money and the repository owner's decision; which plan sets it is not
    established from the data. The queue setting is the owner's too, after
    the limit moves.
+   **Status: waiting for the owner's decision.** Nothing is built or
+   changed.
 
 ## After #1348 and #1349: three more jobs a run
 
@@ -101,8 +118,9 @@ The run is about 4 minutes shorter (the VM tests end the longest ones, at
 about 30 minutes) and costs 21 more job-minutes. The limit did not bite:
 no job waited more than 5.4 minutes. That says little about change 3,
 because these hours were quiet: at most two queue runs at a time and few
-pull request runs. What the extra jobs do when the pool is at its ceiling
-is not established; the same table over a busy day would show it.
+pull request runs. A busy day is still unmeasured: what the extra jobs do
+when the pool is at its ceiling is not established, and the same table over
+such a day would show it.
 
 ## The failure rate since the window, to 09:55Z on 2026-11-30
 
@@ -132,6 +150,25 @@ that ends.
 
 Nothing merged between 06:32Z and 07:59Z: four runs in a row failed, each
 on one of these tests.
+
+## Still open from change 1
+
+Not started, each seen in one or two queue runs of the window; the reading
+of each is in `evidence/intermittent-tests.md`:
+
+- The Windows install step "desktop did not render onboarding" (runs
+  46023657853, 46035370190) and the update step "the renamed app is
+  installed beside it" (46148055140).
+- `TestEdgeSSHPrintsTheNoticeOnce` on Windows (46222126283).
+- Five dashboard end-to-end specs, each seen once and since #1315 retried
+  once in CI, which hides a failure without fixing it:
+  `terminal-streaming.spec.ts:579` (45928558280),
+  `watches-durability.spec.ts:132` (46051193542), `launch-defaults.spec.ts:40`
+  (46163786859), `sleep.spec.ts:13` (46184101482) and
+  `development-browser/browser.mobile.spec.ts:8` (46222967937).
+- `TestShellLinkLaunchesNativeConsumer` on Windows (46369264905): its launch
+  ran out the test's 30 seconds and the log cannot say where; the test now
+  reports that, so the next failure can be traced.
 
 ## Left alone, by decision on 2026-11-30
 
