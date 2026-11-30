@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -68,9 +69,16 @@ func TestIntegrationClaudeQueuedMessage(t *testing.T) {
 	// starts a turn of its own, once, when that turn has ended.
 	quiesce(ctx, t, r.srv.srv, run)
 	held, behind := a.marker+"/held", a.marker+"/behind-a-turn"
-	post(held, step{command: "sleep 30"})
-	if outcome := post(behind, step{command: "true"}); outcome != acphost.OutcomeQueued {
-		t.Fatalf("a message sent while a turn works had outcome %q, want %q", outcome, acphost.OutcomeQueued)
+	// Claude Code refuses a shell call that only sleeps, so the model holds
+	// its answer, and the turn with it, until the message's outcome is read.
+	release := make(chan struct{})
+	free := sync.OnceFunc(func() { close(release) })
+	defer free()
+	post(held, step{command: "true", hold: release})
+	outcome := post(behind, step{command: "true"})
+	free()
+	if outcome != acphost.OutcomeQueued {
+		t.Fatalf("a message sent while a turn works had outcome %q, want %q\nsession items:\n%s", outcome, acphost.OutcomeQueued, a.items(t, 20))
 	}
 	reported(behind)
 	quiesce(ctx, t, r.srv.srv, run)

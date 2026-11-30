@@ -38,12 +38,15 @@ type mockModel struct {
 // A step is one scripted model reply: a shell command, or a subagent
 // started with a prompt. Usage is the input tokens the reply claims, to
 // push the agent into compacting. Background makes Claude Code run either
-// in the background, so the tool call returns at once.
+// in the background, so the tool call returns at once. The model answers a
+// request with a step only once its hold is closed, so the turn runs until
+// then.
 type step struct {
 	command    string
 	subagent   string
 	usage      int
 	background bool
+	hold       <-chan struct{}
 }
 
 type modelRequest struct {
@@ -394,6 +397,9 @@ func (m *mockModel) reply(tools []string, body, last, compactPrompt string, segm
 		return answer
 	}
 	s := steps[done]
+	if s.hold != nil {
+		<-s.hold
+	}
 	rep := shellCall(tools, s.command+stepMark(name, done))
 	if s.subagent != "" {
 		rep = reply{text: "the request offers no subagent tool"}
