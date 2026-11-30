@@ -102,8 +102,8 @@ func (e *Shortage) Short() uint64 {
 	return e.Lines.of(e.Class) + e.Booked + e.Need - e.Free
 }
 
-// Lacking is how much of Short stays once the writes under way have ended
-// and taken no more than they have: what must be freed for the write.
+// Lacking is Short with nothing booked: what must be freed for the write,
+// where the rest of Short is held by writes under way until they end.
 func (e *Shortage) Lacking() uint64 {
 	if need := e.Lines.of(e.Class) + e.Need; need > e.Free {
 		return need - e.Free

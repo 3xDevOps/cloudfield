@@ -300,7 +300,7 @@ func (r retryable) Unwrap() error { return r.error }
 // failOrRetry records err, except that a scheduled update whose failure is
 // retryable stays pending for the next idle poll, up to maxRetries times. A
 // database copy refused only for what writes under way have booked counts
-// toward none of them: it fits when they end.
+// toward none of them: the room is held until they end, not missing.
 func (s *Service) failOrRetry(ctx context.Context, pending store.PendingServerUpdate, scheduled bool, err error) error {
 	if scheduled && errors.As(err, new(retryable)) {
 		var short *disk.Shortage
@@ -434,7 +434,7 @@ func bookSnapshot(p Plan, tag, snap, after string) (func(), error) {
 	var short *disk.Shortage
 	switch {
 	case errors.As(err, &short) && short.Lacking() == 0:
-		return nil, fmt.Errorf("%s migrates the database, and its copy for a rollback (%s) does not fit: %w. %s. It fits once the writes under way have ended; update again then",
+		return nil, fmt.Errorf("%s migrates the database, and its copy for a rollback (%s) does not fit: %w. %s. Nothing has to be freed for it now: writes under way hold the room until they end; update again then",
 			tag, snap, err, after)
 	case errors.As(err, &short):
 		return nil, fmt.Errorf("%s migrates the database, and its copy for a rollback (%s) does not fit: %w. %s. Free %d bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>) or with Free retained sandboxes in the dashboard, then update again",

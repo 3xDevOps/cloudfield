@@ -853,8 +853,9 @@ database's size yourself.
 The server's own update must also fit the copy above what is booked by the
 server's writes under way, each at its full size until it ends, so a large
 write can refuse the copy until it ends. When the copy would fit with
-nothing booked, the refusal ends `It fits once the writes under way have
-ended; update again then` instead of naming bytes to free, and a scheduled
+nothing booked, the refusal ends `Nothing has to be freed for it now:
+writes under way hold the room until they end; update again then` instead
+of naming bytes to free, and a scheduled
 update stays scheduled and is tried at each poll that would apply it
 (`--poll-interval`, 30 seconds by default) until it fits. A scheduled update
 whose copy needs space freed is tried again at the next 2 such polls: under

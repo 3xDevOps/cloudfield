@@ -115,7 +115,7 @@ func TestAScheduledUpdateRefusedOnlyForBookedWritesWaitsForThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _, err = e.svc.Update(t.Context(), "mem_admin", protocol.ServerUpdateParams{Version: releaseTagUnderTest, When: protocol.ServerUpdateNow})
-	if err == nil || !strings.Contains(err.Error(), "Nothing was replaced or stopped. It fits once the writes under way have ended; update again then") || strings.Contains(err.Error(), "deleting sessions") {
+	if err == nil || !strings.Contains(err.Error(), "Nothing was replaced or stopped. Nothing has to be freed for it now: writes under way hold the room until they end; update again then") || strings.Contains(err.Error(), "deleting sessions") {
 		t.Fatalf("an update refused only for a write under way = %v, want it to ask for nothing to be freed", err)
 	}
 	if _, _, err := e.svc.Update(t.Context(), "mem_a",
