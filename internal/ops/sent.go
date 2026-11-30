@@ -149,11 +149,12 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 		}
 		if m.BehindTurnSince != "" {
 			summary += fmt.Sprintf(" It is queued behind a turn running since %s.", m.BehindTurnSince)
-			if m.BehindTurnSteerable {
-				summary += " Repeating aether_message_session with this idempotency_key and steer: true delivers it into that turn now."
-			} else {
-				summary += " It is delivered when the turn ends."
-			}
+		}
+		switch {
+		case m.BehindTurnSteerable:
+			summary += " Repeating aether_message_session with this idempotency_key and steer: true delivers it into that turn now."
+		case m.BehindTurnSince != "":
+			summary += " It is delivered when the turn ends."
 		}
 	case protocol.RoomMessageDenied:
 		summary += " The member in control of the session declined it; it was not delivered. Ask the user before sending it again, which takes a new idempotency_key."

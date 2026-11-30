@@ -28,6 +28,7 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 		"a-reply":      {State: protocol.RoomMessageSent, Kind: protocol.RoomMessageReply},
 		"a-notice":     {State: protocol.RoomMessageSent, Via: "agent mail"},
 		"held":         {State: protocol.RoomMessageSent, AgentDelivery: "queued"},
+		"steerable":    {State: protocol.RoomMessageSent, AgentDelivery: "queued", BehindTurnSteerable: true},
 		"behind":       {State: protocol.RoomMessageSent, AgentDelivery: "queued", BehindTurnSince: "2026-11-29T09:30:00Z", BehindTurnSteerable: true},
 		"stuck":        {State: protocol.RoomMessageSent, AgentDelivery: "queued", BehindTurnSince: "2026-11-29T09:30:00Z"},
 		"steer-failed": {State: protocol.RoomMessageUncertain, Failure: &protocol.RoomMessageFailure{Code: "write_uncertain", Message: "deliver now: " + injection}},
@@ -93,6 +94,9 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 	}
 	if text, _, m := status("held"); m["state"] != "sent" || m["agent_delivery"] != "queued" || m["behind_turn_since"] != nil || !strings.Contains(text, "has not recorded the agent taking it") || strings.Contains(text, "steer: true") {
 		t.Fatalf("a message the agent holds behind its turn = %q %v", text, m)
+	}
+	if text, _, m := status("steerable"); m["behind_turn_since"] != nil || strings.Contains(text, "running since") || !strings.Contains(text, "this idempotency_key and steer: true delivers it into that turn now") {
+		t.Fatalf("a message queued behind the turn of an agent that steers = %q %v", text, m)
 	}
 	if text, _, m := status("behind"); m["behind_turn_since"] != "2026-11-29T09:30:00Z" ||
 		!strings.Contains(text, "queued behind a turn running since 2026-11-29T09:30:00Z") || !strings.Contains(text, "this idempotency_key and steer: true delivers it into that turn now") {
