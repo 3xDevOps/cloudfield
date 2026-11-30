@@ -112,7 +112,7 @@ is not established; the same table over a busy day would show it.
 their entry did not touch (0.23), against the 0.078 this page plans with:
 6 failed runs, 1 cancelled after a job failed, and 1 that lost its entry
 when an end-to-end shard ran out its 40 minutes on a slow runner. (A ninth
-failed `lint` on its entry's own change.) All 8 were in the 31 runs to
+failed `lint` in the run of #1367 itself and is not counted.) All 8 were in the 31 runs to
 08:21Z; the 9 runs since had none, after the fixes below merged.
 
 Two of the five tests were added after the window closed (#1299, #1310),
