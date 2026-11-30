@@ -176,13 +176,13 @@ type Service struct {
 	// pending request they belong to.
 	retries  int
 	retrying store.PendingServerUpdate
-	// startingUntil holds back the next attempt under the available rule
-	// after one that a starting session undid, and startingUndone counts
+	// pausedUntil holds back the next scheduled attempt after one taken
+	// back for a starting session or for booked room, and pauses counts
 	// those since this process started.
-	startingUntil  time.Time
-	startingUndone int
-	// startingFor is the release those belong to: the next one starts over.
-	startingFor string
+	pausedUntil time.Time
+	pauses      int
+	// pausedFor is the release those belong to: the next one starts over.
+	pausedFor string
 
 	// run is held by the one check that may write check; a channel
 	// server.update waits on it with its own context.
@@ -375,9 +375,9 @@ func (s *Service) Status(ctx context.Context, p protocol.ServerUpdateStatusParam
 			}
 		}
 		s.mu.Lock()
-		retry, mine := s.startingUntil, s.startingFor == state.Pending.Version
+		retry, mine := s.pausedUntil, s.pausedFor == state.Pending.Version
 		s.mu.Unlock()
-		if rule == store.AutoUpdateAvailable && mine && s.cfg.Now().Before(retry) {
+		if mine && s.cfg.Now().Before(retry) {
 			if out.Waiting == nil {
 				out.Waiting = &protocol.ServerUpdateWaiting{}
 			}

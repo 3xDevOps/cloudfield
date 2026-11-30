@@ -69,7 +69,8 @@ func (s *Staged) SnapshotFile() string { return s.rec.Snapshot }
 // Snapshot copies the database when the release migrates it. Call it once
 // the server has stopped and before it starts again. Stage booked the copy
 // in a ledger the server's writes are not in, so its room is checked again
-// here, where none of them runs.
+// here, against the free space those writes left. A save of a VM's memory
+// under way in the VM's own unit can still be writing.
 func (s *Staged) Snapshot() error {
 	if s.rec.Snapshot != "" && s.plan.Ledger != nil {
 		s.rec.unbook()

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -101,8 +102,9 @@ func TestAnUpdateThatKeepsTheSchemaBooksNothing(t *testing.T) {
 // The copy must fit above what is booked by writes under way, so a write
 // that ends minutes later can refuse it. Nothing has to be freed for it
 // then, so the refusal asks for nothing, and a scheduled update stays
-// pending however many polls the write lasts, each taking back on the feed
-// the attempt it announced.
+// pending however long the write lasts. Each attempt is taken back on the
+// feed, and the next waits out a pause that doubles, so the polls in
+// between publish nothing.
 func TestAScheduledUpdateRefusedOnlyForBookedWritesWaitsForThem(t *testing.T) {
 	const total, memory = uint64(629e9), uint64(29 << 30)
 	line := disk.LinesFor(total, 0, memory).Reclaim
@@ -117,26 +119,37 @@ func TestAScheduledUpdateRefusedOnlyForBookedWritesWaitsForThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _, err = e.svc.Update(t.Context(), "mem_admin", protocol.ServerUpdateParams{Version: releaseTagUnderTest, When: protocol.ServerUpdateNow})
-	if err == nil || !strings.Contains(err.Error(), "Nothing was replaced or stopped. Nothing has to be freed for it now: writes under way hold the room until they end; update again then") || strings.Contains(err.Error(), "deleting sessions") {
+	if err == nil || !strings.HasSuffix(err.Error(), "Nothing was replaced or stopped. Nothing has to be freed for it now: writes under way hold the room until they end; update again then") || strings.Contains(err.Error(), "deleting sessions") {
 		t.Fatalf("an update refused only for a write under way = %v, want it to ask for nothing to be freed", err)
 	}
-	if _, _, err := e.svc.Update(t.Context(), "mem_a",
-		protocol.ServerUpdateParams{Version: releaseTagUnderTest, When: protocol.ServerUpdateIdle}); err != nil {
+	_, _, err = e.svc.Update(t.Context(), "mem_a", protocol.ServerUpdateParams{Version: releaseTagUnderTest, When: protocol.ServerUpdateIdle})
+	if err != nil {
 		t.Fatalf("schedule: %v", err)
 	}
 
 	for p := e.phase(t); p.Phase != events.ServerUpdateScheduled; p = e.phase(t) {
 	}
-	for range maxRetries + 2 {
+	pause := retryPause
+	for range maxRetries + 1 {
 		e.svc.Tick(t.Context())
 		for _, want := range []events.ServerUpdatePhase{events.ServerUpdatePreflight, events.ServerUpdateApplying} {
 			if p := e.phase(t); p.Phase != want {
 				t.Fatalf("phase = %+v, want %s", p, want)
 			}
 		}
-		if p := e.phase(t); p.Phase != events.ServerUpdateScheduled || !strings.Contains(p.Detail, "writes under way hold the room until they end") {
-			t.Fatalf("phase = %+v, want the attempt taken back as scheduled, with the refusal", p)
+		if p := e.phase(t); p.Phase != events.ServerUpdateScheduled || !strings.HasSuffix(p.Detail, "writes under way hold the room until they end; the server tries again by itself in "+pause.String()) {
+			t.Fatalf("phase = %+v, want the attempt taken back as scheduled, with the refusal and a next attempt in %s", p, pause)
 		}
+		if st := e.status(t); st.Waiting == nil || st.Waiting.RetryAt != e.now.Add(pause).UTC().Format(time.RFC3339) {
+			t.Fatalf("waiting = %+v, want the next attempt %s out", st.Waiting, pause)
+		}
+		for range 3 {
+			e.now = e.now.Add(30 * time.Second)
+			e.svc.Tick(t.Context())
+		}
+		e.noPhase(t)
+		e.now = e.now.Add(pause)
+		pause *= 2
 	}
 	e.untouched(t)
 	state, err := e.db.GetServerUpdate(t.Context())

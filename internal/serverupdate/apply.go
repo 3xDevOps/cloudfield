@@ -21,13 +21,14 @@ import (
 // gets before it is recorded failed.
 const maxRetries = 3
 
-// startingPause is how long an update under the available rule waits
-// before its next attempt after a starting session undid one, doubling
-// with each in a row up to startingPauseMax, so a server that launches all
-// the time does not download the release every poll.
+// retryPause is how long a scheduled update waits before its next attempt
+// after one was taken back for a session that was starting or for room
+// that writes under way have booked, doubling with each in a row up to
+// retryPauseMax, so a server that launches or writes all the time does not
+// download the release every poll.
 const (
-	startingPause    = 5 * time.Minute
-	startingPauseMax = time.Hour
+	retryPause    = 5 * time.Minute
+	retryPauseMax = time.Hour
 )
 
 // Tick is the idle poll: the scheduler calls it once per poll interval. A
@@ -65,7 +66,7 @@ func (s *Service) Tick(ctx context.Context) {
 		return
 	}
 	s.mu.Lock()
-	paused := rule == store.AutoUpdateAvailable && s.startingFor == state.Pending.Version && s.cfg.Now().Before(s.startingUntil)
+	paused := s.pausedFor == state.Pending.Version && s.cfg.Now().Before(s.pausedUntil)
 	s.mu.Unlock()
 	if paused || holds(s.busyNow(ctx), rule) {
 		return
@@ -233,15 +234,7 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 		s.release()
 		became := errBecameBusy
 		if rule == store.AutoUpdateAvailable {
-			s.mu.Lock()
-			if s.startingFor != pending.Version {
-				s.startingFor, s.startingUndone = pending.Version, 0
-			}
-			pause := min(startingPause<<min(s.startingUndone, 4), startingPauseMax)
-			s.startingUndone++
-			s.startingUntil = s.cfg.Now().Add(pause)
-			s.mu.Unlock()
-			became = fmt.Errorf("%w in %s", errStarting, pause)
+			became = fmt.Errorf("%w in %s", errStarting, s.pause(pending.Version))
 		}
 		// The feed said applying; this takes it back.
 		if s.stillPending(ctx, pending) {
@@ -278,6 +271,20 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 	}, nil
 }
 
+// pause holds back the next scheduled attempt at version and returns for
+// how long.
+func (s *Service) pause(version string) time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pausedFor != version {
+		s.pausedFor, s.pauses = version, 0
+	}
+	pause := min(retryPause<<min(s.pauses, 4), retryPauseMax)
+	s.pauses++
+	s.pausedUntil = s.cfg.Now().Add(pause)
+	return pause
+}
+
 // errNoLongerPending is a scheduled update cancelled or replaced during
 // its preflight or download.
 var errNoLongerPending = errors.New("the scheduled update was cancelled or replaced before it applied")
@@ -301,29 +308,30 @@ func (r retryable) Unwrap() error { return r.error }
 // retryable stays pending for the next idle poll, up to maxRetries times. A
 // database copy refused only for what writes under way have booked counts
 // toward none of them: the room is held until they end, not missing. Its
-// attempt is taken back on the feed as scheduled, with the refusal.
+// attempt is taken back on the feed as scheduled, with the refusal, and
+// the next one waits out a pause.
 func (s *Service) failOrRetry(ctx context.Context, pending store.PendingServerUpdate, scheduled bool, err error) error {
-	if scheduled && errors.As(err, new(retryable)) {
-		booked := bookedOnly(err)
+	switch booked := bookedOnly(err); {
+	case booked && scheduled:
+		err = fmt.Errorf("%w; the server tries again by itself in %s", err, s.pause(pending.Version))
+		slog.Info("serverupdate: scheduled update waits for writes under way", "version", pending.Version, "error", err)
+		rule := s.rule(ctx, pending.RequestedBy)
+		s.release()
+		// The feed said applying; this takes it back.
+		if s.stillPending(ctx, pending) {
+			s.publishRule(ctx, pending.RequestedBy, events.ServerUpdateScheduled, pending.Version, err.Error(), rule)
+		}
+		return err
+	case booked:
+		err = fmt.Errorf("%w; update again then", err)
+	case scheduled && errors.As(err, new(retryable)):
 		s.mu.Lock()
 		if s.retrying.Version != pending.Version || !s.retrying.RequestedAt.Equal(pending.RequestedAt) {
 			s.retrying, s.retries = pending, 0
 		}
-		if !booked {
-			s.retries++
-		}
+		s.retries++
 		again := s.retries < maxRetries
 		s.mu.Unlock()
-		if again && booked {
-			slog.Info("serverupdate: scheduled update waits for writes under way; retrying at the next idle poll", "version", pending.Version, "error", err)
-			rule := s.rule(ctx, pending.RequestedBy)
-			s.release()
-			// The feed said applying; this takes it back.
-			if s.stillPending(ctx, pending) {
-				s.publishRule(ctx, pending.RequestedBy, events.ServerUpdateScheduled, pending.Version, err.Error(), rule)
-			}
-			return err
-		}
 		if again {
 			slog.Warn("serverupdate: scheduled update failed; retrying at the next idle poll", "version", pending.Version, "error", err)
 			s.release()
@@ -451,10 +459,10 @@ func bookSnapshot(p Plan, tag, snap, after string) (func(), error) {
 	var short *disk.Shortage
 	switch {
 	case bookedOnly(err):
-		return nil, fmt.Errorf("%s migrates the database, and its copy for a rollback (%s) does not fit: %w. %s. Nothing has to be freed for it now: writes under way hold the room until they end; update again then",
+		return nil, fmt.Errorf("%s migrates the database, and its copy for a rollback (%s) does not fit: %w. %s. Nothing has to be freed for it now: writes under way hold the room until they end",
 			tag, snap, err, after)
 	case errors.As(err, &short):
-		return nil, fmt.Errorf("%s migrates the database, and its copy for a rollback (%s) does not fit: %w. %s. Free %d bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>) or with Free retained sandboxes in the dashboard, then update again",
+		return nil, fmt.Errorf("%s migrates the database, and its copy for a rollback (%s) does not fit: %w. %s. Free at least %d bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>) or with Free retained sandboxes in the dashboard, then update again",
 			tag, snap, err, after, short.Lacking())
 	case err != nil:
 		return nil, fmt.Errorf("%s migrates the database, and the room for its copy (%s) could not be checked: %w", tag, snap, err)

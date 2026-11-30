@@ -844,7 +844,7 @@ optional writes must
 ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)):
 
 ```
-v0.8.7-beta.13 migrates the database, and its copy for a rollback (/var/lib/aether/server-update/aether.db.pre-update) does not fit: Cloudfield data filesystem has <n> free bytes and <n> bytes booked by writes under way; the database copy an update rolls back to needs <n> bytes above the <n> kept free (the <n> reserve, <n> for saving session VM memory, 4294967296 that keeps disk cleanup from starting): <n> bytes short. Nothing was replaced or stopped. Free <n> bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>) or with Free retained sandboxes in the dashboard, then update again
+v0.8.7-beta.13 migrates the database, and its copy for a rollback (/var/lib/aether/server-update/aether.db.pre-update) does not fit: Cloudfield data filesystem has <n> free bytes and <n> bytes booked by writes under way; the database copy an update rolls back to needs <n> bytes above the <n> kept free (the <n> reserve, <n> for saving session VM memory, 4294967296 that keeps disk cleanup from starting): <n> bytes short. Nothing was replaced or stopped. Free at least <n> bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>) or with Free retained sandboxes in the dashboard, then update again
 ```
 
 The disk cleanup that runs when space is low stops at that same line, so it
@@ -855,12 +855,16 @@ server's writes under way, each at its full size until it ends, so a large
 write can refuse the copy until it ends. When the copy would fit with
 nothing booked, the refusal ends `Nothing has to be freed for it now:
 writes under way hold the room until they end; update again then` instead
-of naming bytes to free, and a scheduled
-update stays scheduled and is tried at each poll that would apply it
-(`--poll-interval`, 30 seconds by default) until those writes end. Each
-such try shows the update as scheduled again, with the refusal as the
-reason, and logs it at `INFO`. A scheduled update
-whose copy needs space freed is tried again at the next 2 such polls: under
+of naming bytes to free. A scheduled update refused that way stays
+scheduled, and its refusal ends `the server tries again by itself in
+5m0s`: the next try is 5 minutes later, doubling up to an hour with each
+attempt at that release taken back since the server started, as after a
+session that was starting. Each such try shows the update as scheduled
+again, with the refusal as the reason, and logs it at `INFO`. When bytes
+must be freed, the number named is the least that makes room: with writes
+under way, what they have booked must be free too until they end. A
+scheduled update whose copy needs space freed is tried again at the next 2
+polls that would apply it (`--poll-interval`, 30 seconds by default): under
 the `idle` rule those that find the server idle, under `available` those
 that find no session starting. Refused a third time, it records the refusal
 as the reason it failed, and the server tries the release again only when
@@ -869,11 +873,14 @@ you ask it to.
 `sudo cloudfield-server update` runs outside the server and sees none of
 its bookings: its first check reads `0 bytes booked by writes under way`
 whatever the server is writing. So it checks the room again once the server
-has stopped, when none of those writes runs. A copy that no longer fits is
-not made, and the previous server is started again:
+has stopped, against the free space those writes left. A save of a session
+VM's memory that was under way can still be writing then, since each VM
+runs in its own systemd unit, and the second check does not count what it
+has yet to write. A copy that no longer fits is not made, and the previous
+server is started again:
 
 ```
-v0.8.7-beta.13 migrates the database, and its copy for a rollback (/var/lib/aether/server-update/aether.db.pre-update) does not fit: Cloudfield data filesystem has <n> free bytes and 0 bytes booked by writes under way; the database copy an update rolls back to needs <n> bytes above the <n> kept free (the <n> reserve, <n> for saving session VM memory, 4294967296 that keeps disk cleanup from starting): <n> bytes short. The room was taken after the first check, and no copy was made. Free <n> bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>) or with Free retained sandboxes in the dashboard, then update again
+v0.8.7-beta.13 migrates the database, and its copy for a rollback (/var/lib/aether/server-update/aether.db.pre-update) does not fit: Cloudfield data filesystem has <n> free bytes and 0 bytes booked by writes under way; the database copy an update rolls back to needs <n> bytes above the <n> kept free (the <n> reserve, <n> for saving session VM memory, 4294967296 that keeps disk cleanup from starting): <n> bytes short. The room was taken after the first check, and no copy was made. Free at least <n> bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>) or with Free retained sandboxes in the dashboard, then update again
 ```
 
 `sudo cloudfield-server update` prints each step as it runs, with how long it

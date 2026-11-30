@@ -2206,7 +2206,7 @@ export interface ServerUpdateWaiting {
   shells: number
   /** Launches, wakes and reopens not finished: all an update under "available" waits for. */
   starting?: number
-  /** RFC3339 time an "available" update tries again after a starting session undid an attempt. */
+  /** RFC3339 time the server tries again after it took an attempt back. */
   retry_at?: string
 }
 

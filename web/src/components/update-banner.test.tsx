@@ -686,6 +686,13 @@ describe('the server update banner', () => {
     }
   })
 
+  test('a member\'s scheduled update the server took back says when the next attempt is', async () => {
+    const pending = { version: 'v1.3.0', requested_by: alice.id, requested_at: '2026-08-14T10:06:00Z' }
+    render(<UpdateHost client={seedServer({ status: serverUpdateStatus({ update_available: true, pending, waiting: { runs: 0, paused: 0, shells: 0, retry_at: '2026-08-14T10:20:00Z' } }) })} />)
+    await screen.findByText('Server v1.3.0 is scheduled.')
+    expect(screen.getByText(/^The server took the last attempt back\. The next attempt is at /)).toBeTruthy()
+  })
+
   test('a late scheduled frame without a reason still cannot move an update backwards', async () => {
     render(<UpdateHost client={seedServer()} />)
     await screen.findByRole('button', { name: 'Update now' })
