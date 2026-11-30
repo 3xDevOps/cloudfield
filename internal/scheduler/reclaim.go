@@ -85,6 +85,11 @@ func (s *Scheduler) reclaimDiskLocked(ctx context.Context, keep domain.MemberID)
 	if !level.low {
 		because = fmt.Sprintf("the server's disk was over %d%% full", reclaimStartUsed)
 	}
+	// Short of the floor, spares go before anything a member's session
+	// holds, a closed session's sandbox included.
+	if level.low && s.dropSpares(ctx, true, nil) && recovered("spare sessions", 100) {
+		return
+	}
 	swept := false
 	if now := s.cfg.Now(); now.Sub(s.reclaimSweptAt) >= reclaimSweepEvery {
 		s.reclaimSweptAt, swept = now, true
@@ -120,10 +125,6 @@ func (s *Scheduler) reclaimDiskLocked(ctx context.Context, keep domain.MemberID)
 	}
 	// A used share of 100 leaves only the floor plus disk.ReclaimHeadroom.
 	floor := func(step string) bool { return recovered(step, 100) }
-	// Spares go before anything a member's session holds.
-	if s.dropSpares(ctx, true, nil) && floor("spare sessions") {
-		return
-	}
 	// The tight sweep of this pass has just taken them otherwise.
 	if !swept {
 		if level, ok = s.reclaimLevel(ctx, 100); !ok || !level.short || s.reclaimClosed(ctx, because, &level, floor) {
