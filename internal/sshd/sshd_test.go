@@ -347,6 +347,8 @@ func (p *fakePTY) setErr(err error) {
 
 type fakeRuns struct {
 	mu              sync.Mutex
+	stalls          map[domain.RunID]domain.Stall
+	opened          map[domain.RunID]map[domain.RunInputRequest]time.Time
 	held            []domain.RunID
 	loginProblem    string
 	err             error
@@ -794,7 +796,18 @@ func (f *fakeRuns) HoldRunAwake(_ context.Context, run domain.RunID) (func(), er
 func (f *fakeRuns) NoteTyping(domain.RunID) {}
 
 func (f *fakeRuns) Cause(domain.RunID, domain.RunActivity) events.RunStatusCause { return "" }
-func (f *fakeRuns) Wait(domain.RunID, domain.RunActivity) *domain.RunWait        { return nil }
+func (f *fakeRuns) InputOpened(run domain.RunID) map[domain.RunInputRequest]time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.opened[run]
+}
+
+func (f *fakeRuns) Stalled(run domain.RunID, _ domain.RunActivity) domain.Stall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.stalls[run]
+}
+func (f *fakeRuns) Wait(domain.RunID, domain.RunActivity) *domain.RunWait { return nil }
 
 func (f *fakeRuns) PendingInputs(run domain.RunID) []domain.RunInputRequest {
 	f.mu.Lock()
@@ -929,6 +942,12 @@ func (f *fakeRuns) StopTerminal(_ context.Context, member domain.MemberID) error
 }
 
 func (f *fakeRuns) ForgetOMPAccount(context.Context, domain.MemberID) {}
+
+func (f *fakeRuns) DropSpares(_ context.Context, member domain.MemberID, wait bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, fmt.Sprintf("drop-spares:%s:%t", member, wait))
+}
 
 func (f *fakeRuns) WithStoppedTerminal(ctx context.Context, member domain.MemberID, afterStop func() error) error {
 	if err := f.StopTerminal(ctx, member); err != nil {

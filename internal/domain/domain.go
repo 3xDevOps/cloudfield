@@ -133,6 +133,22 @@ const (
 	ActivityIdle RunActivity = "idle"
 )
 
+// MergeOrQueueIt ends the reason of a run stalled on a pull request that can
+// merge and is not queued: what unsticks it is not a message to the agent.
+const MergeOrQueueIt = ": merge or queue it"
+
+// InterruptOrWait ends the reason of a run with a message behind a turn that
+// shows no progress: what unsticks it is not a message, which would wait
+// behind the same turn.
+const InterruptOrWait = ": interrupt the turn, or wait for it"
+
+// WaitNoticeLead starts the mail that tells a run its wait resolved.
+const WaitNoticeLead = "Cloudfield: your wait "
+
+// WaitNoticeRead starts that mail's second line, which says when Cloudfield
+// took the reading it reports.
+const WaitNoticeRead = "Read at "
+
 // NeedsInputReasonPrefix starts the reason of a run that asked its owner a
 // question.
 const NeedsInputReasonPrefix = "needs input: "
@@ -159,6 +175,22 @@ const (
 	StoppedShortReasonPrefix = "turn ended: "
 	UsageLimitReasonPrefix   = "Usage limit reached on "
 	WaitBrokenReasonPrefix   = "wait broken: "
+)
+
+// Stall names the fact that makes a live run stalled: nothing but a person
+// moves it. Empty on a run that is not stalled.
+type Stall string
+
+const (
+	// StallOwedWake: mail the run was to be woken by sat unread and no turn
+	// started.
+	StallOwedWake Stall = "owed-wake"
+	// StallReadyNotQueued: the run waits for a pull request to merge that
+	// GitHub says can merge and that nobody queued or merged.
+	StallReadyNotQueued Stall = "ready-not-queued"
+	// StallMessageBehindTurn: a message for the run has waited behind a
+	// turn that shows no progress.
+	StallMessageBehindTurn Stall = "message-behind-turn"
 )
 
 // RunReview is whether the run's owner has dealt with the success its agent
@@ -337,6 +369,11 @@ type LaunchOptions struct {
 	// Admitted; a replayed or refused launch never calls it.
 	Created         func(RunID)
 	ExtraWorkspaces []WorkspaceID
+	// PermissionPrompts is a person's choice for the session's permission
+	// requests, made from PermissionPromptsClient (a domain.AutoAllowClient
+	// value); empty follows the member's setting.
+	PermissionPrompts       PermissionPrompts
+	PermissionPromptsClient string
 	// ReservedRunID creates the run under an ID minted beforehand.
 	ReservedRunID RunID
 	// Retry marks a launch tried again unasked after the server had no
@@ -360,6 +397,9 @@ type LaunchOptions struct {
 	Queue bool
 	// LinearIssueURL is recorded on the run as its Linear issue.
 	LinearIssueURL string
+	// Scheduled marks a launch a template's schedule fired, which says
+	// nothing of the member being at work.
+	Scheduled bool
 }
 
 // RunLimits caps one run's container. A zero field is unset: the run
@@ -915,6 +955,8 @@ type Run struct {
 	// is not archived. Only an Archivable run can be archived. Archiving does
 	// not schedule deletion.
 	ArchivedAt *time.Time
+	// Spare is a session made ahead of a launch, hidden from every member until a launch claims it.
+	Spare bool
 	// OutcomeUnseen is true while a run an agent's report finished
 	// (completed or failed) has not been opened by its owner. Any later
 	// status change clears it.
@@ -1088,12 +1130,16 @@ type ServerBusy struct {
 	Unknown bool
 	Runs    int
 	Paused  int
+	// Starting is the launches, wakes and reopens that have not finished,
+	// from admission, before a session exists, until its agent has
+	// started: a restart cuts each, where a started session carries on.
+	Starting int
 	// Shells is live interactive terminal attaches; a restart would drop each.
 	Shells int
 }
 
 func (b ServerBusy) Idle() bool {
-	return !b.Unknown && b.Runs == 0 && b.Shells == 0
+	return !b.Unknown && b.Runs == 0 && b.Shells == 0 && b.Starting == 0
 }
 
 type RunRepo struct {

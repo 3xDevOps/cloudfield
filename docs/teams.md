@@ -499,7 +499,7 @@ more than one workspace exists`. `cloudfield sessions` lists sessions from every
 | `cloudfield who` | Who is online and which sessions they watch |
 | `cloudfield attach [--read-only] <session>` | Attach to a session's terminal. Several people can attach at once |
 | `cloudfield message [--steer] [--attach <path>]... <session> "..."` | Message a session's agent. It shows as a banner in your color. `--attach` sends a file with it, `--steer` adds it to an Enhanced agent's running turn |
-| `cloudfield pause`, `resume`, `kill <session>` | Suspend, thaw or stop a session. The checkout and transcript survive a kill |
+| `cloudfield pause`, `resume`, `kill <session>` | Freeze a session, which keeps its memory, thaw it, or kill it. A kill ends a session for good: it cannot be reopened, its sandbox is removed, and a live session normally ends as abandoned; the checkout stays until the server's checkout cleanup and the transcript survives. `cloudfield close` ends a session, and a Standard or Enhanced one can keep its sandbox for a relaunch ([what stays](failure-handling.md#what-stays-after-a-session-ends)) |
 | `cloudfield interrupt <session>` | Stop the agent's current turn and keep the session open: an Enhanced session, or a Standard Codex one. Any other Standard agent stops on its own key after `cloudfield attach` |
 | `cloudfield sessions --needs-you` | Sessions waiting on a member, then on stderr what each needs from you with the command that answers it, or that it waits on another member. `cloudfield sessions <session-id>` prints that for one session on stdout, with its agent, mode, parent, unacknowledged mail, controller and wait conditions |
 | `cloudfield timeline` | The workspace history. `cloudfield timeline <session-id>` shows one session's. Filter with `--member`, `--type`, `--limit`. `--jsonl` exports |
@@ -907,7 +907,11 @@ dashboard, with its purpose, agent, model, account and state, and
 message, take over or stop it like any session. Its result reaches the parent's
 inbox, as does a notice when it has sat idle or waiting for over an hour, or
 stopped on an error such as a signed-out login for a minute, so the parent can
-wake or stop it. Its success or failure is for the parent
+wake or stop it. A subsession that reported success and saw no activity for
+24 hours is closed as your **Close** would close it: its work is committed
+and published, and **Relaunch** reopens it while its sandbox is kept
+([failure-handling.md](failure-handling.md#what-stays-after-a-session-ends)).
+Its success or failure is for the parent
 alone: it never shows as Needs you or Finished: review and never notifies
 you, though its requests of a person still do
 ([failure-handling.md](failure-handling.md#needs-you)). The agent commands are in

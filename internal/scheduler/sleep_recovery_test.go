@@ -22,7 +22,7 @@ func (e *testEnv) leavePaused(t *testing.T, mr *memoryRuntime, cid runtime.ID) d
 	e.sched.mu.Lock()
 	entry := e.sched.runs[run]
 	e.sched.mu.Unlock()
-	if err := e.sched.markAsleep(entry); err != nil {
+	if err := e.sched.markAsleep(entry, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	path := e.sched.sidecarPath(run)

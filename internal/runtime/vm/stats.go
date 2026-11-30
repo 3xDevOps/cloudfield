@@ -153,7 +153,7 @@ func (e *engine) filesystem() (runtime.FilesystemCapacity, error) {
 	if err != nil {
 		return runtime.FilesystemCapacity{}, err
 	}
-	return runtime.FilesystemCapacity{Name: "Session VM disks", TotalBytes: usage.TotalBytes, FreeBytes: usage.FreeBytes}, nil
+	return runtime.FilesystemCapacity{Name: "Session VM disks", TotalBytes: usage.TotalBytes, FreeBytes: usage.FreeBytes, Holds: runtime.VMStorage}, nil
 }
 
 func (r *Runtime) MemoryUse(context.Context) (map[runtime.ID]uint64, error) {

@@ -131,7 +131,7 @@ func (s *Scheduler) countRefusal(ctx context.Context, claim *memoryClaim, err er
 	e := domain.CapacityEvent{Kind: domain.CapacityRefusal, Op: claim.op, Run: claim.run}
 	var short *memoryShortage
 	switch {
-	case err == nil:
+	case err == nil, errors.Is(err, ErrServerUpdating):
 		return
 	case errors.As(err, &short):
 		e.Cause, e.AvailableBytes, e.FloorBytes = "memory", short.available, short.floor

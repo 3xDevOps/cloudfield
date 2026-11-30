@@ -598,7 +598,7 @@ VM ([Idle sleep](failure-handling.md#idle-sleep)). A session with no activity
 for 7 days, waiting for you or not, is closed for you as
 **Close** would close it ([What stays after a session
 ends](failure-handling.md#what-stays-after-a-session-ends)). **Close** keeps the session's container, or its VM's disks, for 30 days
-(`--run-container-ttl`; 7 for a Standard or mode-switched session on a Docker host) so you can **Relaunch** it, unless disk runs low first. The days pause
+(`--run-container-ttl`; 7 for a Standard or mode-switched session on a Docker host) so you can **Relaunch** it, unless the server's disk fills to 85% first. The days pause
 while the session is relaunched and start over at its next close. Close
 removes the session's browser companion, the Chromium container behind its
 Browser tab; a relaunched session creates a new companion when its Browser

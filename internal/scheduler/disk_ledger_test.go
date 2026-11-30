@@ -78,11 +78,11 @@ func TestBelowTheReserveNothingIsWrittenAndAWakeStillStarts(t *testing.T) {
 	}
 	mr.setAvailable(24 << 30)
 	free.Store(1 << 30)
-	release, err := e.sched.reserveWake(t.Context(), run, idle)
+	release, err := e.sched.reserveWake(t.Context(), run, idle, false)
 	if err != nil {
 		t.Fatalf("a wake with 1 GiB free, below the reserve: %v", err)
 	}
-	if _, err = e.sched.reserveWake(t.Context(), run, idle); !errors.Is(err, ErrDiskFull) || !strings.Contains(err.Error(), "1073741824 of them booked by writes under way; a wake needs 1073741824 bytes: 1073741824 bytes short") {
+	if _, err = e.sched.reserveWake(t.Context(), run, idle, false); !errors.Is(err, ErrDiskFull) || !strings.Contains(err.Error(), "1073741824 of them booked by writes under way; a wake needs 1073741824 bytes: 1073741824 bytes short") {
 		t.Fatalf("a second wake into the 1 GiB the first booked: %v", err)
 	}
 	release()
@@ -150,11 +150,11 @@ func TestAnotherFilesystemIsNotHeldToTheSaveBandOrToWritesOnTheDataFilesystem(t 
 	if !slices.Equal(m.Filesystems, want) {
 		t.Fatalf("filesystems = %+v\nwant          %+v", m.Filesystems, want)
 	}
-	if _, short, ok := e.sched.reclaimLevel(t.Context(), 100); !ok || !short {
+	if level, ok := e.sched.reclaimLevel(t.Context(), 100); !ok || !level.short {
 		t.Fatal("Docker's filesystem, 2 GiB above its reserve, is not below its reclaim line")
 	}
 	rt.host.Filesystems[0].FreeBytes = 9 << 30
-	if _, short, ok := e.sched.reclaimLevel(t.Context(), 100); !ok || short {
+	if level, ok := e.sched.reclaimLevel(t.Context(), 100); !ok || level.short {
 		t.Fatal("disk reclaim holds Docker's filesystem to the room kept for memory saves")
 	}
 }

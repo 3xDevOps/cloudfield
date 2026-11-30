@@ -65,4 +65,9 @@ describe('answer words', () => {
     expect(answerWord(permission([{ id: 'yes', name: 'Yes' }], { status: 'answered', answer: 'yes' }))).toBe('Answered “Yes”')
     expect([answerWord(permission(claude, { status: 'cancelled' })), answerTone(permission(claude, { status: 'cancelled' }))]).toEqual(['Cancelled', 'neutral'])
   })
+
+  it('reads Allowed automatically on a request Always allow answered', () => {
+    const auto = permission(claude, { status: 'answered', answer: 'allow', auto: { by: 'mem_alice', from: 'member' } })
+    expect([answerWord(auto), answerTone(auto)]).toEqual(['Allowed automatically', 'done'])
+  })
 })

@@ -23,8 +23,13 @@ func init() {
 // attentionRun is what the dashboard's Needs you rows read about one run
 // (StateContext in web/src/lib/needs-you.ts), gathered on the server.
 type attentionRun struct {
-	run        *domain.Run
-	paused     bool
+	run     *domain.Run
+	paused  bool
+	stalled domain.Stall
+	// opened is when each of inputs opened, and asked the one the item
+	// being built carries.
+	opened     map[domain.RunInputRequest]time.Time
+	asked      *domain.RunInputRequest
 	controller domain.MemberID
 	inputs     []domain.RunInputRequest
 	pending    []acphost.Request
@@ -123,7 +128,9 @@ func (s *Server) attentionRun(ctx context.Context, run *domain.Run) (*attentionR
 	r := &attentionRun{run: run}
 	if !run.Status.Terminal() {
 		r.paused = s.cfg.Runs.Paused(run.ID)
+		r.stalled = s.cfg.Runs.Stalled(run.ID, run.Activity)
 		r.inputs = s.cfg.Runs.PendingInputs(run.ID)
+		r.opened = s.cfg.Runs.InputOpened(run.ID)
 		if run.ACP && len(r.inputs) > 0 {
 			r.pending = s.cfg.Runs.ACPPending(run.ID)
 		}
@@ -210,7 +217,9 @@ func (r *attentionRun) live() bool {
 	return r.run.Status.Live()
 }
 
-// firstInput is the agent's own oldest request of one of kinds.
+// firstInput is the agent's own first request of one of kinds, in the order
+// push.needOf announces them: the Slack sink finds the request it announced
+// in this list by id.
 func (r *attentionRun) firstInput(kinds ...string) *domain.RunInputRequest {
 	for i := range r.inputs {
 		if r.inputs[i].SessionID != domain.SudoSessionID && slices.Contains(kinds, r.inputs[i].Kind) {
@@ -263,6 +272,7 @@ func since(t *time.Time) string {
 }
 
 func (r *attentionRun) request(input *domain.RunInputRequest) *protocol.AttentionRequest {
+	r.asked = input
 	out := &protocol.AttentionRequest{ID: input.ID, Kind: input.Kind}
 	if input.SessionID == domain.SudoSessionID {
 		out.Title = input.Title
@@ -276,7 +286,7 @@ func (r *attentionRun) request(input *domain.RunInputRequest) *protocol.Attentio
 		if pending.ID != input.ID {
 			continue
 		}
-		out.Title, out.Schema, out.URL = pending.Title, pending.Schema, pending.URL
+		out.Title, out.Schema, out.URL, out.ToolKind = pending.Title, pending.Schema, pending.URL, pending.ToolKind
 		for _, o := range pending.Options {
 			out.Options = append(out.Options, protocol.AttentionOption{ID: o.ID, Label: o.Name, Kind: o.Kind})
 		}
@@ -390,6 +400,15 @@ var attentionRows = []attentionRow{
 			switch {
 			case turnCutShort(reason):
 				item.Reason = plainReason(reason) + " · reply to continue"
+			case (r.stalled == domain.StallMessageBehindTurn || r.stalled == domain.StallReadyNotQueued) && strings.HasPrefix(reason, waitBrokenPrefix):
+				// The reason says what to do, and it is not a reply: one
+				// would wait behind the same turn, and merging is not the
+				// agent's.
+				item.Stalled = string(r.stalled)
+				item.Reason = "Stalled: " + strings.TrimPrefix(reason, waitBrokenPrefix)
+			case r.stalled != "" && strings.HasPrefix(reason, waitBrokenPrefix):
+				item.Stalled = string(r.stalled)
+				item.Reason = "Stalled: " + strings.TrimPrefix(reason, waitBrokenPrefix) + " · reply to continue"
 			case strings.HasPrefix(reason, waitBrokenPrefix):
 				item.Reason = "Wait broken: " + strings.TrimPrefix(reason, waitBrokenPrefix) + " · reply to continue"
 			case strings.HasPrefix(reason, needsInputPrefix), strings.HasPrefix(reason, usageLimitPrefix):
@@ -446,7 +465,17 @@ func (row attentionRow) item(r *attentionRun, viewer attentionViewer) protocol.A
 		Kind: row.kind, RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID),
 		Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusChangedAt),
 	}
+	r.asked = nil
 	row.fill(r, viewer, &item)
+	// A request's age is its own: one that opens during a running turn
+	// moves no status.
+	// One whose time is not known says so, not the turn's start.
+	if item.Request != nil && r.asked != nil {
+		item.Since = ""
+		if at, ok := r.opened[*r.asked]; ok {
+			item.Since = since(&at)
+		}
+	}
 	return item
 }
 

@@ -1,0 +1,41 @@
+{
+ "label": "pre-lint-1",
+ "started_utc": "2026-11-29T23:22:28Z",
+ "command": [
+  "python3",
+  "/workspace/research/2026-11-29-session-cpu/scripts/burn.py",
+  "20"
+ ],
+ "exit": 0,
+ "nproc": 1,
+ "env": {
+  "GOCACHE": "/aether-cache/go-build"
+ },
+ "wall_s": 20.0,
+ "user_s": 18.3,
+ "sys_s": 0.0,
+ "cpu_over_wall": 0.91,
+ "max_rss_mib": 12,
+ "machine_stat_delta_s": {
+  "user": 16.75,
+  "nice": 0.0,
+  "system": 0.47,
+  "idle": 0.0,
+  "iowait": 0.0,
+  "irq": 0.0,
+  "softirq": 0.01,
+  "steal": 2.75
+ },
+ "psi_cpu_delta_s": {
+  "some": 2.8,
+  "full": 0.0
+ },
+ "psi_io_delta_s": {
+  "some": 0.23,
+  "full": 0.0
+ },
+ "psi_memory_delta_s": {
+  "some": 0.02,
+  "full": 0.0
+ }
+}

@@ -82,6 +82,13 @@ func (s *Scheduler) checkVMMemory(ctx context.Context) (uint64, bool) {
 		slog.Warn("scheduler: memory guard: measure host memory", "error", err)
 		return 0, false
 	}
+	// Spares go before any member's session is saved, and before one the
+	// guard saved waits longer; the next check measures what that freed.
+	// As after a save, only a stall that lasts again calls for more.
+	if (available < 2*floor || lasting || s.savedWaits()) && s.dropSpares(ctx, false, nil) {
+		s.vmMemoryStallSince = time.Time{}
+		return 0, false
+	}
 	calm := available >= 2*floor && stall < memoryStallLimit
 	switch {
 	case (available < floor || lasting) && !s.vmMemoryLow:
@@ -408,6 +415,7 @@ func (s *Scheduler) saveCandidate(ctx context.Context, c memoryCandidate, workin
 	}
 	c.e.sleeping = true
 	c.e.sleepDone = make(chan struct{})
+	since := time.Now().UTC()
 	s.mu.Unlock()
 	defer s.endFrozenSave(c.e, cid)
 	frozen := s.vmFrozen(cid) && s.freezeToSave(c.e, cid)
@@ -426,7 +434,7 @@ func (s *Scheduler) saveCandidate(ctx context.Context, c memoryCandidate, workin
 	if frozen {
 		wake, working = true, true
 	}
-	if err := s.markAsleep(c.e); err != nil {
+	if err := s.markAsleep(c.e, since); err != nil {
 		s.endSleep(c.e, false)
 		slog.Warn("scheduler: memory guard: save a session VM", "run", c.e.runID, "error", err)
 		return false

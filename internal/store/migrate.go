@@ -2773,6 +2773,70 @@ CREATE INDEX launch_intents_state ON launch_intents (state, created_at);
 CREATE INDEX launch_intents_ended ON launch_intents (ended_at);
 CREATE INDEX launch_intents_made ON launch_intents (member_id, created_at);
 `,
+	// v121: answering an agent's permission requests without a person
+	// (store/auto_allow.go). A run_auto_allow row is on the one session a
+	// person acted on; a member_auto_allow row exists while the
+	// member's own sessions are answered that way.
+	`
+CREATE TABLE run_auto_allow (
+	run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+	state  TEXT NOT NULL CHECK (state IN ('on', 'off')),
+	set_by TEXT NOT NULL,
+	set_at INTEGER NOT NULL,
+	source TEXT NOT NULL CHECK (source IN ('card', 'launch', 'settings', 'handoff')),
+	client TEXT NOT NULL CHECK (client IN ('dashboard', 'cli', 'connector', ''))
+);
+CREATE TABLE member_auto_allow (
+	member_id TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+	set_at    INTEGER NOT NULL,
+	source    TEXT NOT NULL CHECK (source IN ('card', 'settings')),
+	client    TEXT NOT NULL CHECK (client = 'dashboard')
+);
+`,
+	// v122: a spare session, made ahead of a launch and hidden from every
+	// member until a launch claims it. Reads of runs go through
+	// visible_runs, which names rowid because a view has none. A migration
+	// that rebuilds runs drops the view first and creates it again after:
+	// renaming a table checks every view.
+	`
+ALTER TABLE runs ADD COLUMN spare INTEGER NOT NULL DEFAULT 0;
+CREATE VIEW visible_runs AS SELECT rowid, * FROM runs WHERE spare = 0;
+`,
+	// v123: the off row that ends an Always allow choice whose chooser may
+	// no longer steer the session has source steer-lost
+	// (store/auto_allow.go). SQLite changes a CHECK only by rebuilding the
+	// table, which no other table references.
+	`
+CREATE TABLE run_auto_allow_v123 (
+	run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+	state  TEXT NOT NULL CHECK (state IN ('on', 'off')),
+	set_by TEXT NOT NULL,
+	set_at INTEGER NOT NULL,
+	source TEXT NOT NULL CHECK (source IN ('card', 'launch', 'settings', 'handoff', 'steer-lost')),
+	client TEXT NOT NULL CHECK (client IN ('dashboard', 'cli', 'connector', ''))
+);
+INSERT INTO run_auto_allow_v123 (run_id, state, set_by, set_at, source, client)
+SELECT run_id, state, set_by, set_at, source, client FROM run_auto_allow;
+DROP TABLE run_auto_allow;
+ALTER TABLE run_auto_allow_v123 RENAME TO run_auto_allow;
+`,
+	// v124: when the server applies a release by itself (store/serverupdate.go).
+	`
+ALTER TABLE server_update_state ADD COLUMN auto_update TEXT NOT NULL DEFAULT '';
+ALTER TABLE server_update_state ADD COLUMN auto_update_note INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE server_update_state ADD COLUMN prompted_version TEXT NOT NULL DEFAULT '';
+ALTER TABLE server_update_state ADD COLUMN last_rule TEXT NOT NULL DEFAULT '';
+-- A server that has members updated itself when idle until now. It keeps a
+-- note for its admins, 2 when the update it had scheduled itself is dropped
+-- with the change. A new database has no members yet and gets neither.
+INSERT INTO server_update_state (id, auto_update_note)
+	SELECT 1, 1 WHERE EXISTS (SELECT 1 FROM members)
+	ON CONFLICT (id) DO UPDATE SET
+	  auto_update_note = CASE WHEN pending_requested_by = 'server' THEN 2 ELSE 1 END;
+UPDATE server_update_state SET
+	  pending_version = '', pending_requested_by = '', pending_requested_at = 0
+	WHERE pending_requested_by = 'server';
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

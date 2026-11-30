@@ -1,0 +1,41 @@
+{
+ "label": "agent-only-300",
+ "started_utc": "2026-11-30T00:09:52Z",
+ "command": [
+  "python3",
+  "-c",
+  "import time; time.sleep(300)"
+ ],
+ "exit": 0,
+ "nproc": 1,
+ "env": {
+  "GOCACHE": "/aether-cache/go-build"
+ },
+ "wall_s": 300.0,
+ "user_s": 0.0,
+ "sys_s": 0.0,
+ "cpu_over_wall": 0.0,
+ "max_rss_mib": 12,
+ "machine_stat_delta_s": {
+  "user": 8.63,
+  "nice": 0.0,
+  "system": 9.01,
+  "idle": 276.1,
+  "iowait": 0.73,
+  "irq": 0.0,
+  "softirq": 0.01,
+  "steal": 2.86
+ },
+ "psi_cpu_delta_s": {
+  "some": 8.39,
+  "full": 0.0
+ },
+ "psi_io_delta_s": {
+  "some": 0.91,
+  "full": 0.73
+ },
+ "psi_memory_delta_s": {
+  "some": 0.08,
+  "full": 0.06
+ }
+}

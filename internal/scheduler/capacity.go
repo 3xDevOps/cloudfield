@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/sysstats"
 )
 
 // Capacity refusals only affect new provisioning, never evict existing work.
@@ -112,6 +113,10 @@ func memoryFloor(total uint64) uint64 {
 // show as used yet.
 type memoryClaim struct {
 	bytes uint64
+	// spare is a spare session's start, which fits only above the lines
+	// below which spares are removed: the memory guard's calm line, twice
+	// the floor, and disk reclaim's (disk.Lines.Reclaim).
+	spare bool
 	// op and run name the admission in the capacity counters.
 	op  string
 	run domain.RunID
@@ -128,6 +133,9 @@ type memoryClaim struct {
 	held     uint64
 	grew     time.Time
 	released bool
+	// admitted marks the reservation of a start that already holds an
+	// admission (admitStart): closing starts does not refuse it.
+	admitted bool
 }
 
 // memoryShortage is a memory refusal that saving idle VMs can lift: the
@@ -148,6 +156,31 @@ func (s *Scheduler) reserveCapacity(ctx context.Context) (func(), error) {
 	return s.reserve(ctx, &memoryClaim{bytes: startupMemoryBytes, op: opStart})
 }
 
+// reserveSpare admits a spare session only into room nobody needs: it
+// frees no memory or disk, and waits behind a session the memory guard
+// saved while it worked and behind every launch that waits for room. It
+// admits none while the memory guard works or the host stalls on memory,
+// when the guard would remove it.
+func (s *Scheduler) reserveSpare(ctx context.Context) (func(), error) {
+	if s.savedWaits() {
+		return nil, fmt.Errorf("%w: a saved session waits for memory to wake", ErrMemoryPressure)
+	}
+	s.vmMemoryMu.Lock()
+	low := s.vmMemoryLow
+	s.vmMemoryMu.Unlock()
+	if stall, _ := sysstats.HostMemoryStall(procRoot); low || stall != nil && *stall >= memoryStallLimit {
+		return nil, fmt.Errorf("%w: the host is short of memory or stalls on it", ErrMemoryPressure)
+	}
+	waiting, err := s.cfg.Store.OpenLaunchIntents(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if waiting > 0 {
+		return nil, ErrLaunchesWaiting
+	}
+	return s.tryReserveCapacity(ctx, &memoryClaim{bytes: spareMemoryBytes, spare: true})
+}
+
 // reserveLaunch admits the launch of a session, which has the ID run when
 // one was reserved for it. With retry the server tries it again unasked
 // after a capacity refusal: disk reclaim removes what closed and sleeping
@@ -157,15 +190,15 @@ func (s *Scheduler) reserveLaunch(ctx context.Context, run domain.RunID, retry b
 	if retry {
 		op = opLaunchRetry
 	}
-	return s.reserve(ctx, &memoryClaim{bytes: startupMemoryBytes, op: op, run: run, reclaim: reclaim})
+	return s.reserve(ctx, &memoryClaim{bytes: startupMemoryBytes, op: op, run: run, reclaim: reclaim, admitted: true})
 }
 
 // reserveWake admits the wake of a sleeping container: a saved VM must fit
 // the memory its restore loads back, and the disk needs startupDiskBytes
 // free that no write under way has booked, but not the reserve.
-func (s *Scheduler) reserveWake(ctx context.Context, run domain.RunID, cid runtime.ID) (func(), error) {
+func (s *Scheduler) reserveWake(ctx context.Context, run domain.RunID, cid runtime.ID, admitted bool) (func(), error) {
 	claim := s.wakeClaim(cid)
-	claim.op, claim.run = opWake, run
+	claim.op, claim.run, claim.admitted = opWake, run, admitted
 	if ctx.Value(autoWake{}) != nil {
 		claim.op = opWakeAuto
 	}
@@ -187,6 +220,9 @@ func (s *Scheduler) reserveBoot(ctx context.Context, run domain.RunID, cid runti
 		return nil, fmt.Errorf("%w: waiting for capacity probe: %w", ErrCapacityUnknown, probeCtx.Err())
 	}
 	defer func() { <-s.capacityGate }()
+	if s.startsClosed {
+		return nil, ErrServerUpdating
+	}
 	available, floor, err := s.hostMemory()
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCapacityUnknown, err)
@@ -245,6 +281,10 @@ func (s *Scheduler) reserve(ctx context.Context, claim *memoryClaim) (release fu
 		}
 		s.reclaimDisk(ctx, "")
 		return s.tryReserveCapacity(ctx, claim)
+	case errors.As(err, &short) && s.dropSpares(ctx, true, nil):
+		if release, err = s.tryReserveCapacity(ctx, claim); errors.As(err, &short) && s.saveIdleVMs(ctx, short.need+short.claimed) {
+			return s.tryReserveCapacity(ctx, claim)
+		}
 	case errors.As(err, &short) && s.saveIdleVMs(ctx, short.need+short.claimed):
 		return s.tryReserveCapacity(ctx, claim)
 	}
@@ -261,6 +301,9 @@ func (s *Scheduler) bookStart(claim *memoryClaim, runtimes []runtime.FilesystemC
 	switch {
 	case claim.wake:
 		class, what = disk.Wake, "a wake"
+	case claim.spare:
+		// Disk reclaim removes the spares below this line.
+		class, what = disk.Optional, "a spare session"
 	case claim.op == opLaunch || claim.op == opLaunchRetry:
 		what = "a launch"
 	}
@@ -281,6 +324,9 @@ func (s *Scheduler) bookStart(claim *memoryClaim, runtimes []runtime.FilesystemC
 // fitMemory refuses claim unless available memory covers the floor, claim
 // and what admitted claims have yet to take. Caller holds capacityGate.
 func (s *Scheduler) fitMemory(ctx context.Context, available, floor uint64, claim *memoryClaim) error {
+	if claim.spare {
+		floor *= 2
+	}
 	if claimed := s.claimedMemory(ctx); available < floor+claim.bytes+claimed {
 		return &memoryShortage{available: available, floor: floor, need: claim.bytes, claimed: claimed}
 	}
@@ -394,6 +440,9 @@ func (s *Scheduler) tryReserveCapacity(ctx context.Context, claim *memoryClaim) 
 		return nil, fmt.Errorf("%w: waiting for capacity probe: %w", ErrCapacityUnknown, probeCtx.Err())
 	}
 	defer func() { <-s.capacityGate }()
+	if s.startsClosed && !claim.admitted {
+		return nil, ErrServerUpdating
+	}
 	if err := probeCtx.Err(); err != nil {
 		return nil, fmt.Errorf("%w: capacity probe: %w", ErrCapacityUnknown, err)
 	}

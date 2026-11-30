@@ -28,7 +28,7 @@ flowchart LR
 | Go | 1.26 (`go.mod` pins toolchain go1.26.11) | Server, CLI, edge |
 | GNU make | any recent | Builds and checks |
 | Bun | 1.3+ (`web/.bun-version`) | Dashboard dependencies and tests |
-| Node.js | 22+ (22.13+ for `make test-native-hooks`) | Dashboard build and dev server, desktop shell |
+| Node.js | 22+ (22.13+ for `make test-native-hooks`; 22.22.2+, 24.15+ or 26+ for the dashboard component tests) | Dashboard build and dev server, desktop shell |
 | git | recent | Builds, integration tests |
 | Docker | recent | Integration and end-to-end suites, the server's runtime, the Android build |
 | ShellCheck | any | `make lint-workflows` |
@@ -181,8 +181,9 @@ Docker and git) for server work that touches containers, git or storage, and
 change (Go, dashboard, scripts, desktop, Android, edge) to its suite.
 
 CI on a pull request runs only the fast jobs, and one that changes only
-`docs/` or root-level `*.md` files runs the public audit and nothing else. The
-merge queue runs the full suite on every change before it reaches `main`
+`docs/` or root-level `*.md` files runs the public audit and nothing else.
+Marking a pull request ready runs the integration and dashboard end-to-end
+suites once. The merge queue runs the full suite on every change before it reaches `main`
 ([How CI runs the suites](docs/testing.md#how-ci-runs-the-suites)). Inside an
 Cloudfield run, unset the session's `AETHER_*` variables before testing, or some
 tests fail

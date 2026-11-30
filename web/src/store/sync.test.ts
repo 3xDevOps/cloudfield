@@ -1269,6 +1269,16 @@ describe('applyEvent', () => {
     expect(store.getState().runs.run_1?.wait_conditions).toEqual(waits)
   })
 
+  it('takes the sleep, the wake error and since when wakes fail from run.sleep, and clears them on the wake', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    const asleep = { asleep_since: '2026-08-14T10:00:00Z', wake_error: 'wake the session: no space left on device', wake_error_since: '2026-08-14T10:30:00Z' }
+    await applyEvent(store, statusEvent({ seq: 6, type: 'run.sleep', payload: asleep }), fakeApi())
+    expect(store.getState().runs.run_1).toMatchObject(asleep)
+    await applyEvent(store, statusEvent({ seq: 7, type: 'run.sleep', payload: {} }), fakeApi())
+    expect(store.getState().runs.run_1).toMatchObject({ asleep_since: undefined, wake_error: undefined, wake_error_since: undefined })
+  })
+
   it('drops a run.wait.changed reread answered after its connection was replaced', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())
@@ -1566,6 +1576,111 @@ describe('applyEvent', () => {
     expect(client.runGet).toHaveBeenCalledWith('run_1')
     expect(store.getState().runs.run_1.member_id).toBe(bob.id)
     expect(store.getState().lastSeq).toBe(5)
+  })
+  it('re-reads a run on an Always allow change, and not on an automatic answer', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    const auto = { from: 'session' as const, set_by: alice.id, set_at: '2026-11-29T10:00:00Z', source: 'card' as const, client: 'dashboard' as const }
+    const client = fakeApi({ runGet: vi.fn(async () => run({ auto_allow: auto })) })
+    const note = (seq: number, message: string) => statusEvent({ id: `evt_${seq}`, seq, type: 'workspace.timeline', payload: { kind: 'note', message } })
+
+    await applyEvent(store, note(5, 'allowed automatically (Always allow, turned on by Alice): ls'), client)
+    expect(client.runGet).not.toHaveBeenCalled()
+    await applyEvent(store, note(6, 'turned Always allow on for this session and the sessions under it (from the dashboard)'), client)
+    expect(client.runGet).toHaveBeenCalledWith('run_1')
+    expect(store.getState().runs.run_1.auto_allow).toEqual(auto)
+  })
+  it('reads Always allow once when an automatic answer lands on a session shown as asking', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    store.getState().setInfo({ ...store.getState().info!, features: ['auto-allow'] })
+    const auto = { from: 'session' as const, set_by: alice.id, set_at: '2026-11-29T10:00:00Z', source: 'card' as const, client: 'dashboard' as const }
+    const client = fakeApi({ runGet: vi.fn(async () => run({ auto_allow: auto })) })
+    const answered = (seq: number) => statusEvent({ id: `evt_${seq}`, seq, type: 'workspace.timeline', payload: { kind: 'note', message: 'allowed automatically (Always allow, turned on by Alice): ls' } })
+    await applyEvent(store, answered(5), client)
+    expect(store.getState().runs.run_1.auto_allow).toEqual(auto)
+    vi.mocked(client.runGet).mockClear()
+    await applyEvent(store, answered(6), client)
+    expect(client.runGet).not.toHaveBeenCalled()
+  })
+  it('re-reads the sessions under one whose Always allow changed: they follow it and get no note', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    store.getState().upsertRun(run({ id: 'run_child', parent_run_id: 'run_1' }))
+    store.getState().upsertRun(run({ id: 'run_grandchild', parent_run_id: 'run_child' }))
+    const auto = { from: 'parent' as const, set_by: alice.id, set_at: '2026-11-29T10:00:00Z', source: 'card' as const, client: 'dashboard' as const }
+    const client = fakeApi({ runGet: vi.fn(async (id: string) => run({ id, ...(id === 'run_child' ? { parent_run_id: 'run_1', auto_allow: auto } : {}) })) })
+    await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, type: 'workspace.timeline', payload: { kind: 'note', message: 'turned Always allow on for this session and the sessions under it (from the dashboard)' } }), client)
+    expect(client.runGet).toHaveBeenCalledWith('run_child')
+    expect(client.runGet).toHaveBeenCalledWith('run_grandchild')
+    expect(store.getState().runs.run_child.auto_allow).toEqual(auto)
+  })
+  it("reads Always allow again in a workspace whose steer-others rule or a member's access changed", async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    store.getState().setInfo({ ...store.getState().info!, features: ['auto-allow'] })
+    const enhanced = { mode: 'acp', acp: true, member_id: bob.id }
+    store.getState().upsertRun(run({ id: 'run_here', ...enhanced }))
+    store.getState().upsertRun(run({ id: 'run_extra', ...enhanced, workspace_id: 'ws_other', repos: [{ workspace_id: workspace.id, name: 'app', path: '/repos/app', branch: 'main', primary: false }] }))
+    store.getState().upsertRun(run({ id: 'run_done', ...enhanced, status: 'completed' }))
+    store.getState().upsertRun(run({ id: 'run_elsewhere', ...enhanced, workspace_id: 'ws_other' }))
+    const auto = { from: 'session' as const, set_by: alice.id, set_at: '2026-11-29T10:00:00Z', source: 'card' as const, client: 'dashboard' as const }
+    const client = fakeApi({ runGet: vi.fn(async (id: string) => run({ id, ...enhanced, auto_allow: auto })) })
+    // Restoring the rule publishes only a workspace note, naming no session.
+    await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, run_id: '', type: 'workspace.timeline', payload: { kind: 'note', message: 'workspace settings: steer_others set to default' } }), client)
+    expect(vi.mocked(client.runGet).mock.calls.map(([id]) => id).sort()).toEqual(['run_extra', 'run_here'])
+    expect(store.getState().runs.run_here.auto_allow).toEqual(auto)
+    // The workspace is read again too: its steer_others decides who may steer.
+    expect(client.workspaceListFull).toHaveBeenCalled()
+    expect(store.getState().runs.run_done.auto_allow).toBeUndefined()
+
+    vi.mocked(client.runGet).mockClear()
+    await applyEvent(store, statusEvent({ id: 'evt_8', seq: 8, run_id: '', type: 'workspace.access', payload: { workspace_id: workspace.id, member_id: alice.id, action: 'granted' } }), client)
+    expect(vi.mocked(client.runGet).mock.calls.map(([id]) => id).sort()).toEqual(['run_extra', 'run_here'])
+  })
+  it('drops the workspace read a steer-others note started when the signed-in member changed meanwhile', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    const before = store.getState().workspaces
+    const client = fakeApi({
+      workspaceListFull: vi.fn(async () => {
+        store.setState({ identityKey: 'someone-else' })
+        return [{ ...workspace, steer_others: 'admins_only' }]
+      }),
+    })
+    await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, run_id: '', type: 'workspace.timeline', payload: { kind: 'note', message: 'workspace settings: steer_others set to admins_only' } }), client)
+    expect(store.getState().workspaces).toBe(before)
+  })
+  it('keeps the Always allow state read at a status change when an older snapshot lands after it', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    store.getState().setInfo({ ...store.getState().info!, features: ['auto-allow'] })
+    store.getState().upsertRun(run({ status: 'provisioning' }))
+    const auto = { from: 'member' as const, set_by: alice.id, set_at: '2026-11-29T10:00:00Z', source: 'settings' as const, client: 'dashboard' as const }
+    const client = fakeApi({ runGet: vi.fn(async () => run({ status: 'provisioning', auto_allow: auto })) })
+    await applyEvent(store, statusEvent({ id: 'evt_8', seq: 8, payload: { from: 'provisioning', to: 'running', status_seq: 5 } }), client)
+    // A read that started while the session was provisioning.
+    store.getState().upsertRun(run({ status: 'provisioning', status_seq: 4 }))
+    expect(store.getState().runs.run_1.status).toBe('running')
+    expect(store.getState().runs.run_1.auto_allow).toEqual(auto)
+  })
+  it('reads a session\'s Always allow again when it starts or stops running, which run.status does not carry', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    store.getState().setInfo({ ...store.getState().info!, features: ['auto-allow'] })
+    store.getState().upsertRun(run({ status: 'provisioning' }))
+    const auto = { from: 'member' as const, set_by: alice.id, set_at: '2026-11-29T10:00:00Z', source: 'settings' as const, client: 'dashboard' as const }
+    const client = fakeApi({ runGet: vi.fn(async () => run({ status: 'provisioning', auto_allow: auto })) })
+    await applyEvent(store, statusEvent({ id: 'evt_8', seq: 8, payload: { from: 'provisioning', to: 'running' } }), client)
+    expect(store.getState().runs.run_1.status).toBe('running')
+    expect(store.getState().runs.run_1.auto_allow).toEqual(auto)
+    client.runGet = vi.fn(async () => run({ status: 'completed' }))
+    await applyEvent(store, statusEvent({ id: 'evt_9', seq: 9, payload: { from: 'running', to: 'completed' } }), client)
+    expect(store.getState().runs.run_1.auto_allow).toBeUndefined()
+    // A choice the server ended because its member could no longer steer arrives as the session's own off, with who lost it.
+    client.runGet = vi.fn(async () => run({ auto_allow_off: 'session', auto_allow_lost_by: bob.id }))
+    await applyEvent(store, statusEvent({ id: 'evt_10', seq: 10, payload: { from: 'completed', to: 'running' } }), client)
+    expect(store.getState().runs.run_1).toMatchObject({ auto_allow_off: 'session', auto_allow_lost_by: bob.id })
   })
   it('refreshes an unopened run count for question and reply events', async () => {
     const store = createRootStore()

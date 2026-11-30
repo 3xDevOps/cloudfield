@@ -475,8 +475,8 @@ When you are done, close the session: **Close session…** in its **More** menu,
 what the close affects, such as an open pull request or a session waiting on
 this one, and ask ([failure-handling.md](failure-handling.md#before-a-close)).
 Closing commits the
-agent's latest work to the session's branch and keeps the sandbox 30 days
-(`--run-container-ttl`; 7 for a Standard or mode-switched session on a Docker host). Until then the **Relaunch** button where the message
+agent's latest work to the session's branch and keeps the sandbox up to 30 days
+(`--run-container-ttl`; 7 for a Standard or mode-switched session on a Docker host), less once the server's disk is 85% full. Until then the **Relaunch** button where the message
 box sat, **Relaunch** in the **More** menu, or `cloudfield reopen <session-id>` brings
 the session back with its chat and files
 ([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session)). The days stop counting while the session is
@@ -508,7 +508,9 @@ agent), 4 when it is parked with nothing pending, because its turn ended with
 an `answered` report or no report or it went silent, and a message continues it (`cloudfield message
 <session-id> "<reply>"`), 5 when its wait broke (a condition it waited on resolved
 and the wake never reached the agent, or its source went unread for an hour; see [Waits Cloudfield can
-check](failure-handling.md#waits-cloudfield-can-check)), and 124 on timeout.
+check](failure-handling.md#waits-cloudfield-can-check)) or it is
+[stalled](failure-handling.md#stalled) (mail it was to be woken by sat unread
+for 10 minutes and no turn started), and 124 on timeout.
 Before exiting it prints `session
 <session-id> <state>: <reason>`, with the state as `cloudfield sessions` labels it. It keeps waiting
 while the session waits on agents, CI or a process. When Cloudfield cannot vouch for that wait

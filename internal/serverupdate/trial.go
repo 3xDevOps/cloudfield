@@ -52,6 +52,9 @@ type swapRecord struct {
 	ToBuild     int    `json:"to_build,omitempty"`
 	ToHotfix    int    `json:"to_hotfix,omitempty"`
 	RequestedBy string `json:"requested_by,omitempty"`
+	// Rule is the automatic-updates setting that applied an update the
+	// server scheduled itself.
+	Rule string `json:"rule,omitempty"`
 	// Binaries are the replaced files, the server first; each previous
 	// file sits beside it as <path>.prev.
 	Binaries []string `json:"binaries"`
@@ -189,8 +192,9 @@ func restoreSnapshot(rec *swapRecord) (string, error) {
 	if err := restoreDatabase(rec.Database, rec.Snapshot); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("database restored to its snapshot of %s; changes made after it are lost",
-		info.ModTime().UTC().Format(time.RFC3339)), nil
+	taken := info.ModTime().UTC()
+	return fmt.Sprintf("database restored to the copy taken at %s; everything the server stored in the %s since is lost, including what sessions reported",
+		taken.Format(time.RFC3339), time.Since(taken).Round(time.Second)), nil
 }
 
 // restoreDatabase puts the snapshot back. The WAL and shared-memory files
@@ -399,6 +403,7 @@ func (t *Trial) Commit(ctx context.Context, st store.Store, bus events.Bus) erro
 		return nil
 	}
 	rec := *t.rec
+	swapped := rec.At
 	rec.At = time.Now().UTC()
 	outcome, phase := store.ServerUpdateRolledBack, events.ServerUpdateRolledBack
 	if rec.Phase != recordRolledBack {
@@ -417,10 +422,10 @@ func (t *Trial) Commit(ctx context.Context, st store.Store, bus events.Bus) erro
 			}
 		}
 	}
-	attempt := store.ServerUpdateAttempt{Version: rec.ToVersion, Outcome: outcome, Detail: rec.Error, At: rec.At}
+	attempt := store.ServerUpdateAttempt{Version: rec.ToVersion, Outcome: outcome, Detail: rec.Error, Rule: rec.Rule, At: rec.At}
 	var err error
 	for i := range storeAttempts {
-		if err = st.SetLastServerUpdate(ctx, attempt); err == nil {
+		if err = st.RecordServerUpdateOutcome(ctx, attempt, swapped, domain.MemberID(rec.RequestedBy)); err == nil {
 			break
 		}
 		if i < storeAttempts-1 {
@@ -443,7 +448,7 @@ func (t *Trial) Commit(ctx context.Context, st store.Store, bus events.Bus) erro
 	}
 	publish(ctx, st, bus, events.ServerUpdatePayload{
 		Phase: phase, Version: rec.ToVersion, FromVersion: rec.FromVersion,
-		ActorID: domain.MemberID(rec.RequestedBy), Detail: rec.Error,
+		ActorID: domain.MemberID(rec.RequestedBy), Detail: rec.Error, Rule: rec.Rule,
 	})
 	rec.Recorded = true
 	t.rec = &rec

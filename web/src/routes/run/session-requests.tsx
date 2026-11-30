@@ -9,7 +9,7 @@ import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter, RequestPills } from '@/components/ui/request-choice'
 import { RequestSection } from '@/components/ui/request-section'
 import { toolIcon } from '@/components/ui/timeline'
-import { api } from '@/lib/api'
+import { api, type Always } from '@/lib/api'
 import { useHeightGlide } from '@/lib/flip'
 import { message } from '@/lib/format'
 import { useKeybindings } from '@/lib/keybindings'
@@ -21,6 +21,8 @@ import { useRunAgent } from '@/routes/run/agent-context'
 import { useImplicitControl, type AgentTerminal } from '@/routes/run/agent-terminal'
 import { FormFields, missingRequired } from '@/routes/run/session-form'
 import { answerWord, type Choice, choicePlan, type Headline, plainHeadline, requestHeadline } from '@/routes/run/request-options'
+import { alwaysOffer, type AlwaysOffer } from '@/routes/run/auto-allow'
+import { AlwaysAllowChoices, readAfterAlways, useAutoAllowSupported } from '@/routes/run/auto-allow-status'
 import { LinkSection, PermissionSections, requestDescription, useWholeItem } from '@/routes/run/request-preview'
 import { useStore } from '@/store'
 import type { RunRecord } from '@/store/runs'
@@ -85,20 +87,25 @@ function Source({ call }: { call: SessionToolCall }) {
 }
 
 interface Answering {
+  /** The option being sent, with `:session` or `:member` for an answer that also turns Always allow on. */
   busy: string | null
   error?: string
-  answer: (optionID: string, values?: Record<string, unknown>) => void
+  answer: (optionID: string, values?: Record<string, unknown>, always?: Always) => void
 }
 
-function Choices({ request, call, answering, canAnswer, incomplete, values, focused, aside }: {
+const busyKey = (optionID: string, always?: Always) => (always ? `${optionID}:${always}` : optionID)
+
+function Choices({ request, call, who, answering, canAnswer, incomplete, values, focused, aside, always }: {
   request: SessionRequest
   call: SessionToolCall | undefined
+  who: string
   answering: Answering
   canAnswer: boolean
   incomplete: boolean
   values: Record<string, unknown>
   focused: boolean
   aside?: React.ReactNode
+  always?: AlwaysOffer
 }) {
   const [lasting, setLasting] = useState<'once' | 'always'>('once')
   const late = usePastDeadline(answering.busy !== null)
@@ -117,12 +124,16 @@ function Choices({ request, call, answering, canAnswer, incomplete, values, focu
     'request-option-3': byDigit(3),
     'request-option-4': byDigit(4),
   } : {})
-  const label = (choice: Choice) => (answering.busy === choice.option.id ? (late ? stillWaiting : 'Sending…') : choice.option.name)
+  const sending = late ? stillWaiting : 'Sending…'
+  // Beside Cloudfield's own Always allow, the agent's allow_always is named for the narrower rule it is.
+  const name = (choice: Choice) => (always && plan.kind === 'buttons' && choice.option.kind === 'allow_always' ? `${choice.option.name} (agent's rule)` : choice.option.name)
+  const label = (choice: Choice) => (answering.busy === choice.option.id ? sending : name(choice))
   const action = (choice: Choice, variant: 'primary' | 'secondary' | 'danger' | 'quiet', key = choice.option.id) => (
     <RequestAction key={key} label={label(choice)} digit={choice.digit} variant={variant} disabled={blocked(choice)} onClick={() => pick(choice)} />
   )
   const allow = plan.kind === 'pills' ? (lasting === 'once' ? plan.once : plan.always) : undefined
   return (
+    <>
     <RequestFooter>
       {plan.kind === 'pills' && (
         <>
@@ -130,9 +141,9 @@ function Choices({ request, call, answering, canAnswer, incomplete, values, focu
             value={lasting}
             onValueChange={(value) => setLasting(value as 'once' | 'always')}
             disabled={!canAnswer || answering.busy !== null}
-            items={[{ value: 'once', label: 'Just once' }, { value: 'always', label: 'Always' }]}
+            items={[{ value: 'once', label: 'Just once' }, { value: 'always', label: "Agent's own rule" }]}
           />
-          {lasting === 'always' && <p className="text-ui-xs text-muted">The agent remembers this and stops asking.</p>}
+          {(lasting === 'always' || always) && <p className="text-ui-xs text-muted">Agent&apos;s own rule: {who} saves a rule for requests like this one and stops asking for them.</p>}
         </>
       )}
       <RequestActions
@@ -153,12 +164,23 @@ function Choices({ request, call, answering, canAnswer, incomplete, values, focu
       </RequestActions>
       {answering.error && <p role="alert" className="text-ui-sm text-state-failed">{answering.error}</p>}
     </RequestFooter>
+    {/* Below the sticky answers, never in them: on a phone the answers must not grow over the command or diff being approved. */}
+    {always && (
+      <AlwaysAllowChoices
+        offer={always}
+        className="border-t border-seam bg-chrome px-4 pt-3 pb-3.5"
+        label={(scope, text) => (answering.busy === busyKey(always.optionID, scope) ? sending : text)}
+        disabled={stale || !canAnswer || answering.busy !== null}
+        onAnswer={(scope) => answering.answer(always.optionID, undefined, scope)}
+      />
+    )}
+    </>
   )
 }
 
 const previewGlide: Motion = { duration: '--duration-glide', easing: '--ease-glide' }
 
-export function AcpRequestCard({ sessionID, request, who, harness, answering, canAnswer, aside, meta, id, className }: {
+export function AcpRequestCard({ sessionID, request, who, harness, answering, canAnswer, aside, meta, id, className, always }: {
   sessionID: string
   request: SessionRequest
   who: string
@@ -169,6 +191,8 @@ export function AcpRequestCard({ sessionID, request, who, harness, answering, ca
   meta?: React.ReactNode
   id?: string
   className?: string
+  /** Cloudfield's Always allow choices for the request; only a session's own card offers them. */
+  always?: AlwaysOffer
 }) {
   const { item, subagent } = useToolItem(sessionID, request.tool_call_id)
   const call = item?.tool_call
@@ -197,12 +221,14 @@ export function AcpRequestCard({ sessionID, request, who, harness, answering, ca
         <Choices
           request={request}
           call={call}
+          who={subagent ?? who}
           answering={answering}
           canAnswer={canAnswer}
           incomplete={request.kind === 'question' && missingRequired(request.schema, values)}
           values={values}
           focused={focused}
           aside={aside}
+          always={always}
         />
       )}
     >
@@ -216,20 +242,23 @@ export function AcpRequestCard({ sessionID, request, who, harness, answering, ca
 function useRunAnswer(runID: string, request: SessionRequest): Answering {
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string>()
-  const answer = async (optionID: string, values?: Record<string, unknown>) => {
+  const answer = async (optionID: string, values?: Record<string, unknown>, always?: Always) => {
     const lease = sessionLease(useStore, runID)
     if (!lease || busy) return
-    setBusy(optionID)
+    setBusy(busyKey(optionID, always))
     setError(undefined)
     try {
-      await api.runInputAnswer(runID, request.id, optionID, lease, values)
+      await api.runInputAnswer(runID, request.id, optionID, lease, values, always)
     } catch (err) {
       setError(message(err))
+      if (always) await readAfterAlways(runID, always, err)
+      return
     } finally {
       setBusy(null)
     }
+    if (always) await readAfterAlways(runID, always)
   }
-  return { busy, error, answer: (optionID, values) => void answer(optionID, values) }
+  return { busy, error, answer: (optionID, values, always) => void answer(optionID, values, always) }
 }
 
 export function SessionRequestCard({ run, request, agent, meta, id, className }: {
@@ -243,6 +272,8 @@ export function SessionRequestCard({ run, request, agent, meta, id, className }:
   const answering = useRunAnswer(run.id, request)
   const control = useImplicitControl(run, agent)
   const who = useRunAgent()?.agentName ?? 'The agent'
+  const supported = useAutoAllowSupported()
+  const viewer = useStore((s) => s.info?.member.id)
   return (
     <AcpRequestCard
       id={id}
@@ -252,7 +283,8 @@ export function SessionRequestCard({ run, request, agent, meta, id, className }:
       who={who}
       harness={run.harness}
       canAnswer={control.canAct}
-      answering={{ ...answering, answer: (optionID, values) => control.withControl(() => answering.answer(optionID, values)) }}
+      answering={{ ...answering, answer: (optionID, values, always) => control.withControl(() => answering.answer(optionID, values, always)) }}
+      always={alwaysOffer(request, run, viewer, supported)}
       meta={meta}
       aside={!control.canAct && agent.steerable && !agent.controlUnavailable && (
         <Button size="sm" variant="link" onClick={agent.session.takeControl}>Take control to answer</Button>
