@@ -48,8 +48,13 @@ func TestOpenCodeNativeLauncherPreservesProcessContract(t *testing.T) {
 			// The launched process records its actual argv/environment, then
 			// exits nonzero so the wrapper must preserve exec's exit semantics.
 			script := "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' \"$TEST_VERSION\"; exit; fi\nprintf '%s\\000' \"$@\" > \"$TEST_RESULT/argv\"\nprintf '%s' \"$OPENCODE_CONFIG_CONTENT\" > \"$TEST_RESULT/config\"\nexit 17\n"
-			if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
-				t.Fatal(err)
+			// A sibling's fork that inherits our write descriptor before its own
+			// exec makes exec of binary fail with ETXTBSY (go.dev/issue/22315),
+			// so a child process writes it.
+			write := exec.Command("/bin/sh", "-c", `cat > "$1" && chmod 755 "$1"`, "sh", binary)
+			write.Stdin = strings.NewReader(script)
+			if output, err := write.CombinedOutput(); err != nil {
+				t.Fatalf("write %s: %v %s", binary, err, output)
 			}
 			const originalConfig = `{"model":"kept/model","plugin":["user-plugin",["other-plugin",{"setting":true}]],"plugins":["-aether-mailbox"],"custom":{"url":"https://example.test/x"}}`
 			env := map[string]string{"OPENCODE_CONFIG_CONTENT": originalConfig}
