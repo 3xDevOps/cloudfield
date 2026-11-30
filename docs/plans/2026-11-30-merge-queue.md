@@ -123,8 +123,7 @@ after the window, and each new intermittent test undoes part of change 1.
 | `TestShellLinkLaunchesNativeConsumer` (Windows) | 1: 46369264905 | open, being traced |
 
 Nothing merged between 06:32Z and 07:10Z: three runs in a row failed, each
-on a different one of these tests. Under today's rule that is what one
-intermittent test in a hundred runs costs when four are open at once.
+on a different one of these tests.
 
 ## Left alone, by decision on 2026-11-30
 
