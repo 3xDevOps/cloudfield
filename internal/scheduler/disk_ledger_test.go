@@ -1,11 +1,13 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -187,5 +189,41 @@ func TestASleepIsNotSavedWhenTheMemoryItsVMHoldsIsUnknown(t *testing.T) {
 	}
 	if booked := e.sched.cfg.Ledger.Booked(); booked != 0 {
 		t.Fatalf("the refused save left %d bytes booked", booked)
+	}
+}
+
+// The runtime's filesystems are measured outside the ledger, so a start
+// that has written and releases during another's probe would be in neither
+// that measurement nor the bookings.
+func TestAStartThatEndsDuringAnotherProbeIsStillCounted(t *testing.T) {
+	t.Parallel()
+	e, rt := newAdmissionEnv(t, func(cfg *Config) {
+		cfg.filesystemCapacity = func(string) (disk.Usage, error) {
+			return disk.Usage{TotalBytes: 2000 << 30, FreeBytes: 1000 << 30}, nil
+		}
+	})
+	useLedger(e.sched, 0)
+	// 1 GiB above the reserve, measured before the first start wrote its own.
+	rt.host.Filesystems = []runtime.FilesystemCapacity{{Name: "Docker data-root", TotalBytes: 100 << 30, FreeBytes: 6 << 30}}
+	first, err := e.sched.reserveLaunch(t.Context(), "", false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := make(chan struct{})
+	rt.probe = func(context.Context) error {
+		go func() {
+			first()
+			close(released)
+		}()
+		deadline := time.Now().Add(200 * time.Millisecond)
+		for e.sched.cfg.Ledger.Booked() != 0 && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+		return nil
+	}
+	_, err = e.sched.tryReserveCapacity(t.Context(), &memoryClaim{bytes: startupMemoryBytes})
+	<-released
+	if !errors.Is(err, ErrDiskFull) || !strings.Contains(err.Error(), "Docker data-root has 6442450944 free bytes and 1073741824 bytes booked by writes under way") {
+		t.Fatalf("a start probed while the start before it ended, into the 1 GiB that start wrote: %v", err)
 	}
 }

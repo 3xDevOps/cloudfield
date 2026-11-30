@@ -493,8 +493,8 @@ func (s *Scheduler) tryReserveCapacity(ctx context.Context, claim *memoryClaim) 
 	var once sync.Once
 	return func() {
 		once.Do(func() {
-			unbook()
 			s.capacityGate <- struct{}{}
+			unbook()
 			s.releaseClaim(claim)
 			<-s.capacityGate
 		})
