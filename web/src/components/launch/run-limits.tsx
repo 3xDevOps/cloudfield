@@ -45,6 +45,14 @@ export function limitsText(limits: RunLimits): string {
   ].filter(Boolean).join(', ')
 }
 
+/** Each field of `asked` above `limit`, as "8 CPUs, not 64". */
+export function loweredText(asked: RunLimits, limit: RunLimits): string {
+  return (['cpus', 'memory_bytes', 'pids'] as const)
+    .filter((key) => (asked[key] ?? 0) > (limit[key] ?? Infinity))
+    .map((key) => `${limitsText({ [key]: limit[key] })}, not ${key === 'memory_bytes' ? (asked[key] ?? 0) / gib : asked[key]}`)
+    .join('; ')
+}
+
 /** The server's run limits, or the error that stopped the read. */
 export function useServerRunLimits(client: Api, enabled: boolean): { limits: ServerRunLimits | null; error: string | null; set: (next: ServerRunLimits) => void; reload: () => void } {
   const [limits, set] = useState<ServerRunLimits | null>(null)

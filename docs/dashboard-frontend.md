@@ -8264,7 +8264,16 @@ Categories:
   answers `server.run_limits`: CPUs, memory in GiB and processes, empty
   meaning the flag or automatic value shown in grey, and **Save**. The launch
   dialog reads the same method for the grey values and sends a
-  session's own `limits` under **Resource limits**.
+  session's own `limits` under **Resource limits**. The server holds a
+  non-super-admin's `limits` to its own, field by field, so for a member a
+  typed value above the grey one turns the help line into `Above the server
+  limit: this session gets 8 CPUs, not 64. An admin sets the limit in
+  Settings → Server → Session limits.`, naming each such field; Launch stays
+  enabled. A super admin's help line adds `As a super admin you may go
+  above it.` When the `run.launch` result carries `limits_asked`, the toast
+  reads `Session launched within the server limit: 8 CPUs, not 64.` (a
+  waiting launch appends the same clause), built from the result's `limits`
+  and `limits_asked`, not from the form.
 - **Docker inside sessions**, a row in **Server › Admin**, for admins when the
   server answers `server.sysbox.status` (`src/lib/use-sysbox.ts`). States:
   **On**, **Off** with **Install**, `Unavailable on this host` plus the
