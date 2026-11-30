@@ -171,6 +171,18 @@ func (l *Ledger) Booked() uint64 {
 	return l.booked
 }
 
+// BookedOn is the sum of the bookings the filesystem called name is held
+// to: every booking on the data filesystem, and on another one those of the
+// writes that land on it too.
+func (l *Ledger) BookedOn(name string) uint64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if name != DataFilesystem {
+		return l.elsewhere
+	}
+	return l.booked
+}
+
 // Book sets aside the n bytes the write named what is about to add, until
 // release. It is refused with a *Shortage when the data filesystem's free
 // space, less the bookings held, would fall below the line of class. also

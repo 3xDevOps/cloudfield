@@ -117,12 +117,12 @@ describe('Machines', () => {
   })
 
   test('a disk short of room says how much to free, and bookings beside it promise nothing', async () => {
-    const disk = { name: 'Cloudfield data filesystem', total_bytes: 586 * gib, free_bytes: 40 * gib, reserve_bytes: 49 * gib, save_band_bytes: 29 * gib, booked_bytes: 0 }
+    const disk = { name: 'Cloudfield data filesystem', total_bytes: 586 * gib, free_bytes: 40 * gib, reserve_bytes: 49 * gib, save_band_bytes: 29 * gib, booked_bytes: 2 * gib }
     const docker = { name: 'Docker data-root', total_bytes: 100 * gib, free_bytes: 7 * gib, reserve_bytes: 5 * gib, booked_bytes: 2 * gib }
     await show(full({ memory_available_bytes: 12 * gib, server_stall: 0, disks: [disk, docker], start_disk_bytes: gib }), alice, ['server.capacity', 'run.release'])
     expect(screen.getByText('Cloudfield data filesystem is under the launch line and Docker data-root is under the launch line only because of what writes under way have booked.')).toBeDefined()
     expect(screen.queryByText(/Nothing has to be freed now/)).toBeNull()
-    expect(screen.getByText('40.0 GiB free of 586.0 GiB. 49.0 GiB is kept free: the 20.0 GiB reserve and 29.0 GiB for saving session VM memory to disk. Free at least 10.0 GiB: delete sessions you no longer need.')).toBeDefined()
+    expect(screen.getByText("40.0 GiB free of 586.0 GiB. 49.0 GiB is kept free: the 20.0 GiB reserve and 29.0 GiB for saving session VM memory to disk. 2.0 GiB is booked by the server's writes under way, such as saving a session VM's memory, which raises the line until they end. Free at least 10.0 GiB: delete sessions you no longer need.")).toBeDefined()
     expect(screen.getAllByText(/Free at least/)).toHaveLength(1)
     fireEvent.click(screen.getByRole('button', { name: 'Free retained sandboxes…' }))
     expect(useStore.getState().paletteDialog).toBe('release-finished')

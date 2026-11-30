@@ -138,9 +138,10 @@ func (s *Scheduler) Machine(ctx context.Context) MachineStatus {
 	case err != nil:
 		m.DiskError = err.Error()
 	case !m.DiskUnchecked:
-		// measureCapacity puts the data filesystem first.
 		m.setFilesystems(filesystems, s.cfg.Ledger.Lines)
-		m.Filesystems[0].BookedBytes = s.cfg.Ledger.Booked()
+		for i := range m.Filesystems {
+			m.Filesystems[i].BookedBytes = s.cfg.Ledger.BookedOn(m.Filesystems[i].Name)
+		}
 	}
 	return m
 }

@@ -161,6 +161,32 @@ func TestAnotherFilesystemIsNotHeldToTheSaveBandOrToWritesOnTheDataFilesystem(t 
 	}
 }
 
+// A start in flight is booked on the runtime's filesystems too, and the
+// next start is held to it there, so the Machines page has to count it.
+func TestTheMachineCountsAStartInFlightOnTheRuntimesFilesystem(t *testing.T) {
+	t.Parallel()
+	e, rt := newAdmissionEnv(t, func(cfg *Config) {
+		cfg.filesystemCapacity = func(string) (disk.Usage, error) {
+			return disk.Usage{TotalBytes: 2000 << 30, FreeBytes: 1000 << 30}, nil
+		}
+	})
+	useLedger(e.sched, 0)
+	rt.host.Filesystems = []runtime.FilesystemCapacity{{Name: "Docker data-root", TotalBytes: 100 << 30, FreeBytes: 7 << 30}}
+	release, err := e.sched.reserveLaunch(t.Context(), "", false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	m := e.sched.Machine(t.Context())
+	want := []MachineFilesystem{
+		{Name: disk.DataFilesystem, TotalBytes: 2000 << 30, FreeBytes: 1000 << 30, ReserveBytes: 20 << 30, BookedBytes: startupDiskBytes},
+		{Name: "Docker data-root", TotalBytes: 100 << 30, FreeBytes: 7 << 30, ReserveBytes: 5 << 30, BookedBytes: startupDiskBytes},
+	}
+	if !slices.Equal(m.Filesystems, want) {
+		t.Fatalf("filesystems = %+v\nwant          %+v", m.Filesystems, want)
+	}
+}
+
 // A launch that only a write under way keeps out needs nothing freed, and
 // disk cleanup, which had nothing to free for it, is not blamed.
 func TestALaunchRefusedOnlyForBookedWritesSaysNothingHasToBeFreed(t *testing.T) {
