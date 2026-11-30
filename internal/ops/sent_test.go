@@ -95,11 +95,11 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 	if text, _, m := status("held"); m["state"] != "sent" || m["agent_delivery"] != "queued" || m["behind_turn_since"] != nil || !strings.Contains(text, "has not recorded the agent taking it") || strings.Contains(text, "steer: true") {
 		t.Fatalf("a message the agent holds behind its turn = %q %v", text, m)
 	}
-	if text, _, m := status("steerable"); m["behind_turn_since"] != nil || strings.Contains(text, "running since") || !strings.Contains(text, "The member in control of the session can repeat aether_message_session with this idempotency_key and steer: true") {
+	if text, _, m := status("steerable"); m["behind_turn_since"] != nil || strings.Contains(text, "running since") || !strings.Contains(text, "While you are in control of the session, repeating your aether_message_session call with this idempotency_key and steer: true") {
 		t.Fatalf("a message queued behind the turn of an agent that steers = %q %v", text, m)
 	}
 	if text, _, m := status("behind"); m["behind_turn_since"] != "2026-11-29T09:30:00Z" ||
-		!strings.Contains(text, "queued behind a turn running since 2026-11-29T09:30:00Z") || !strings.Contains(text, "The member in control of the session can repeat aether_message_session with this idempotency_key and steer: true") {
+		!strings.Contains(text, "queued behind a turn running since 2026-11-29T09:30:00Z") || !strings.Contains(text, "While you are in control of the session, repeating your aether_message_session call with this idempotency_key and steer: true") {
 		t.Fatalf("a message long queued behind a running turn = %q %v", text, m)
 	}
 	if text, _, m := status("stuck"); m["behind_turn_since"] != "2026-11-29T09:30:00Z" || strings.Contains(text, "steer: true") || !strings.Contains(text, "It is delivered when the turn ends.") {

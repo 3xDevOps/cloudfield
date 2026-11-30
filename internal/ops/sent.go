@@ -152,7 +152,7 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 		}
 		switch {
 		case m.BehindTurnSteerable:
-			summary += " The member in control of the session can repeat aether_message_session with this idempotency_key and steer: true to deliver it into that turn now."
+			summary += " While you are in control of the session, repeating your aether_message_session call with this idempotency_key and steer: true delivers it into that turn now; only its sender can, and a new key would send it twice."
 		case m.BehindTurnSince != "":
 			summary += " It is delivered when the turn ends."
 		}
