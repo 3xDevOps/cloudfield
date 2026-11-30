@@ -73,10 +73,10 @@ func TestHeldForgetsAVMNoLongerRead(t *testing.T) {
 	rt := &cpuRuntime{}
 	s := &Scheduler{cfg: Config{Runtime: rt}, runs: map[domain.RunID]*supervised{"run": {runID: "run", containerID: "vm-a"}}}
 	start := time.Now()
-	for i, waited := range []float64{0, 60_000_000} {
-		w := waited
+	for i := range 7 {
+		w := float64(i) * 10_000_000
 		rt.use = map[runtime.ID]sysstats.CgroupCPUStat{"vm-a": {PressureSomeUsec: &w}}
-		s.readVMCPU(t.Context(), rt, func() time.Time { return start.Add(time.Duration(i) * time.Minute) })
+		s.readVMCPU(t.Context(), rt, func() time.Time { return start.Add(time.Duration(i) * vmCPUCheck) })
 	}
 	if len(s.Held("run").Lines) != 1 {
 		t.Fatalf("lines = %q, want the waiting line", s.Held("run").Lines)
@@ -110,13 +110,37 @@ func TestHeldStartsOverWhenTheVMsCountersFell(t *testing.T) {
 		s.readVMCPU(t.Context(), rt, func() time.Time { return start.Add(at) })
 	}
 	read(0, sysstats.CgroupCPUStat{UsageUsec: 9_000_000, Periods: 6000, Throttled: 20, QuotaCores: 2})
-	read(40*time.Second, sysstats.CgroupCPUStat{UsageUsec: 500_000, Periods: 500, Throttled: 60, QuotaCores: 2})
+	read(10*time.Second, sysstats.CgroupCPUStat{UsageUsec: 500_000, Periods: 500, Throttled: 60, QuotaCores: 2})
 	if held := s.Held("run"); len(held.Lines) != 0 {
 		t.Fatalf("right after the unit started again: lines = %q, want none", held.Lines)
 	}
-	read(80*time.Second, sysstats.CgroupCPUStat{UsageUsec: 900_000, Periods: 900, Throttled: 160, QuotaCores: 2})
+	for i := uint64(1); i <= 4; i++ {
+		read(time.Duration(1+i)*10*time.Second, sysstats.CgroupCPUStat{UsageUsec: 500_000 + i*100_000, Periods: 500 + i*100, Throttled: 60 + i*25, QuotaCores: 2})
+	}
 	want := "This session's VM reached its limit of 2 CPUs in 100 of its last 400 periods. An admin sets the limit in Settings → Server → Session limits."
 	if lines := s.Held("run").Lines; !slices.Equal(lines, []string{want}) {
 		t.Fatalf("lines = %q, want %q", lines, want)
+	}
+}
+
+// A watch that stalled says nothing from what it kept, and its next
+// reading begins a new window.
+func TestHeldDropsReadingsOfAStalledWatch(t *testing.T) {
+	t.Parallel()
+	rt := &cpuRuntime{}
+	s := &Scheduler{cfg: Config{Runtime: rt}, runs: map[domain.RunID]*supervised{"run": {runID: "run", containerID: "vm-a"}}}
+	start := time.Now().Add(-10 * time.Minute)
+	read := func(at time.Duration, waited float64) {
+		rt.use = map[runtime.ID]sysstats.CgroupCPUStat{"vm-a": {PressureSomeUsec: &waited}}
+		s.readVMCPU(t.Context(), rt, func() time.Time { return start.Add(at) })
+	}
+	read(0, 0)
+	read(time.Minute/2, 30_000_000)
+	if lines := s.Held("run").Lines; len(lines) != 0 {
+		t.Fatalf("readings ten minutes old: lines = %q, want none", lines)
+	}
+	read(10*time.Minute, 30_000_000)
+	if n := len(s.vmCPU.rings["vm-a"]); n != 1 {
+		t.Fatalf("after a gap of minutes the VM keeps %d readings, want only the new one", n)
 	}
 }

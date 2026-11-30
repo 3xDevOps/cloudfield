@@ -17,6 +17,9 @@ const (
 	vmCPUCheck = 10 * time.Second
 	// vmCPUReadings spans about a minute of vmCPUCheck.
 	vmCPUReadings = 7
+	// vmCPUStale is how old a VM's last reading may be: past it the watch
+	// has stalled, and what it kept is no longer the last minute.
+	vmCPUStale    = 3 * vmCPUCheck
 	heldMinWindow = 30 * time.Second
 	// heldShare is 6 s of a minute, or 60 of 600 periods: an idle agent's
 	// minute and one-off bursts, such as a wake or a model reply, stay
@@ -63,7 +66,8 @@ func (s *Scheduler) watchVMCPU(ctx context.Context) {
 
 // readVMCPU forgets each VM it no longer reads, stopped, frozen or
 // unreadable, and each whose counters fell, a unit started again under its
-// name, so the VM speaks again only after a new window. A reading is timed
+// name, or whose last reading is stale, so the VM speaks again only after a
+// new window. A reading is timed
 // after it was taken: the tick that asked for it may be seconds old.
 func (s *Scheduler) readVMCPU(ctx context.Context, source cpuUseRuntime, clock func() time.Time) {
 	use, err := source.CPUUse(ctx)
@@ -83,7 +87,7 @@ func (s *Scheduler) readVMCPU(ctx context.Context, source cpuUseRuntime, clock f
 	}
 	for id, u := range use {
 		ring := s.vmCPU.rings[id]
-		if n := len(ring); n > 0 && cpuFell(ring[n-1].use, u) {
+		if n := len(ring); n > 0 && (cpuFell(ring[n-1].use, u) || now.Sub(ring[n-1].at) > vmCPUStale) {
 			ring = nil
 		}
 		ring = append(ring, cpuReading{at: now, use: u})
@@ -103,7 +107,7 @@ func (s *Scheduler) Held(run domain.RunID) domain.RunHeld {
 	s.mu.Unlock()
 	s.vmCPU.mu.Lock()
 	ring := s.vmCPU.rings[id]
-	if len(ring) < 2 || time.Since(ring[len(ring)-1].at) > 3*vmCPUCheck {
+	if len(ring) < 2 || time.Since(ring[len(ring)-1].at) > vmCPUStale {
 		s.vmCPU.mu.Unlock()
 		return domain.RunHeld{}
 	}
