@@ -211,6 +211,11 @@ func (c *Client) send(ctx context.Context, text string, steer bool) error {
 		if err == nil {
 			return nil
 		}
+		if ctx.Err() != nil {
+			// Unanswered, the steer may still be applied, and a start
+			// would then submit the text a second time.
+			return fmt.Errorf("codex app-server: steer the running turn: %w", err)
+		}
 		// The turn ended before the steer reached it.
 	}
 	if _, err := acp.SendRequest[json.RawMessage](c.conn, ctx, "turn/start", map[string]any{"threadId": thread, "input": input}); err != nil {
