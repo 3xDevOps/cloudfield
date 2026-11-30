@@ -577,7 +577,7 @@ func (f *fakeRuns) LaunchWithOptions(ctx context.Context, workspace domain.Works
 	run := &domain.Run{
 		ID: "run_new", WorkspaceID: workspace, MemberID: member, AccountMemberID: account,
 		Task: task, Harness: harness, Mode: mode, Status: domain.RunQueued,
-		CreatedAt: time.Now().UTC(), Fallback: opts.Fallback,
+		CreatedAt: time.Now().UTC(), Fallback: opts.Fallback, Limits: opts.Limits,
 	}
 	if opts.RequestedAccount != account {
 		run.RequestedAccountMemberID = opts.RequestedAccount

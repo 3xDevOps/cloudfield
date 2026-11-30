@@ -2837,6 +2837,11 @@ UPDATE server_update_state SET
 	  pending_version = '', pending_requested_by = '', pending_requested_at = 0
 	WHERE pending_requested_by = 'server';
 `,
+	// v125: what a waiting launch's own limits were held to when it was
+	// accepted, as JSON; empty on a launch that waited before this.
+	`
+ALTER TABLE launch_intents ADD COLUMN limits TEXT NOT NULL DEFAULT '';
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

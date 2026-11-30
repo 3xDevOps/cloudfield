@@ -299,10 +299,14 @@ sudo cloudfield-server config set run-memory 12884901888   # 12 GiB
 An admin can also set the limits from **Settings → Server → Session limits**,
 which calls `server.run_limits`. Limits saved there replace the flags for
 containers created afterwards, one field at a time; clear a field to fall
-back to the flag or the default. A single session overrides both under
+back to the flag or the default. A single session lowers them under
 **Resource limits** in the launch dialog's **Session** tab (`limits` on
 `run.launch`; CPUs, memory in GiB, processes). An empty field follows the
-server limit.
+server limit. A number above the server limit gets the server limit, and
+the launch says so; only a super admin's launch may go above it. Lowering
+the server's limits does not change sessions that exist. A launch that is
+waiting for room keeps the limits it set itself; its empty fields follow
+the server's limits when it starts.
 
 A new limit applies to containers created afterwards. Docker must report
 support for CPU quotas, memory and swap limits, and PID limits, or new

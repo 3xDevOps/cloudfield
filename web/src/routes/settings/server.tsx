@@ -169,7 +169,7 @@ function RunLimitsRow({ client }: { client: Api }) {
     <SettingRow
       id="run-limits"
       label="Session limits"
-      help={`Memory, CPU and process ceiling for every session's sandbox, applied to sessions started after you save. A session's launch options can override them. Now: ${limitsText(limits.effective)}.`}
+      help={`Memory, CPU and process ceiling for every session's sandbox, applied to sessions started after you save. A session's launch options can lower them; only a super admin's can raise them. Now: ${limitsText(limits.effective)}.`}
       control={(
         <Button size="sm" disabled={draft === null || saving || !parsed.limits} onClick={save}>
           {saving ? 'Saving…' : 'Save'}

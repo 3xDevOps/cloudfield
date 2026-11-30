@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -71,19 +72,24 @@ type LaunchIntentStore interface {
 }
 
 const launchIntentCols = `id, member_id, workspace_id, idempotency_key, method, params, harness, task, base_commit, base_branch, base_source, base_checked_at, via, connector, device, state, refusal,
-	attempts, failures, passed, created_at, attempted_at, ended_at`
+	attempts, failures, passed, created_at, attempted_at, ended_at, limits`
 
 // launchIntentMetaCols are launchIntentCols without the stored request.
 var launchIntentMetaCols = strings.Replace(launchIntentCols, " params,", " '' AS params,", 1)
 
 func scanLaunchIntent(row interface{ Scan(...any) error }) (*domain.LaunchIntent, error) {
 	var in domain.LaunchIntent
-	var params string
+	var params, limits string
 	var created, attempted, checked int64
 	var ended sql.NullInt64
 	if err := row.Scan(&in.ID, &in.MemberID, &in.WorkspaceID, &in.IdempotencyKey, &in.Method, &params, &in.Harness, &in.Task, &in.Base.Commit, &in.Base.Branch, &in.Base.Source, &checked, &in.Via, &in.Connector, &in.Device,
-		&in.State, &in.Refusal, &in.Attempts, &in.Failures, &in.Passed, &created, &attempted, &ended); err != nil {
+		&in.State, &in.Refusal, &in.Attempts, &in.Failures, &in.Passed, &created, &attempted, &ended, &limits); err != nil {
 		return nil, err
+	}
+	if limits != "" {
+		if err := json.Unmarshal([]byte(limits), &in.Limits); err != nil {
+			return nil, fmt.Errorf("store: launch intent %s: read its limits: %w", in.ID, err)
+		}
 	}
 	in.Params = []byte(params)
 	in.CreatedAt, in.AttemptedAt, in.Base.CheckedAt = time.Unix(0, created).UTC(), time.Unix(0, attempted).UTC(), time.Unix(0, checked).UTC()
@@ -130,12 +136,18 @@ func (d *DB) CreateLaunchIntent(ctx context.Context, in *domain.LaunchIntent, ma
 	if recent >= maxDaily {
 		return nil, false, ErrTooManyWaitingToday
 	}
+	var limits []byte
+	if in.Limits != nil {
+		if limits, err = json.Marshal(in.Limits); err != nil {
+			return nil, false, fmt.Errorf("store: create launch intent: %w", err)
+		}
+	}
 	out := *in
 	out.ID, out.CreatedAt, out.AttemptedAt, out.State = domain.RunID(id), ts, ts, domain.IntentWaiting
 	if _, err := tx.ExecContext(ctx, `INSERT INTO launch_intents (`+launchIntentCols+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, NULL)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, NULL, ?)`,
 		out.ID, out.MemberID, out.WorkspaceID, out.IdempotencyKey, out.Method, string(out.Params), out.Harness, out.Task, out.Base.Commit, out.Base.Branch, out.Base.Source, out.Base.CheckedAt.UTC().UnixNano(), out.Via, out.Connector, out.Device,
-		out.State, out.Refusal, ts.UnixNano(), ts.UnixNano()); err != nil {
+		out.State, out.Refusal, ts.UnixNano(), ts.UnixNano(), string(limits)); err != nil {
 		return nil, false, fmt.Errorf("store: create launch intent: %w", mapConstraint(err, ErrNotFound))
 	}
 	if err := tx.Commit(); err != nil {
