@@ -248,7 +248,7 @@ function DeliverNowButton({ deliver }: { deliver: () => Promise<void> }) {
     void deliver().finally(() => setBusy(false))
   }
   return (
-    <RequestActions className="@container w-full">
+    <RequestActions>
       <RequestAction
         label={busy ? (late ? stillWaiting : 'Delivering…') : 'Deliver now'}
         title="Send this message into the running turn instead of after it"
