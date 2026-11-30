@@ -1201,7 +1201,7 @@ holds the latest VM counts. A server start deletes counter rows older than
 | `freeze` | The memory brake froze at least one session VM, once each time it engages | | |
 | `freeze` | A session VM's brake freeze ended, thawed or saved; `waited_seconds` is how long it was frozen, to the nearest second, and for one that ended in a save until the save was done | `thawed` | |
 | `save` | The memory guard, or an admission short of memory, saved a session VM to disk | `idle`, `working`, `closed` (a closed session's VM, stopped and not saved). `working` is the agent's state when the guard listed the VMs it could save: a VM whose agent was idle then but whose guest was busy, or that was frozen, wakes as a working one yet counts `idle` | |
-| `save` | A session VM was saved to disk while its agent had a live background task: by the idle sleep, or by the memory guard or an admission short of memory, which also count it above | `background` | `idle-sleep`, `memory` |
+| `save` | A session VM was saved to disk while its agent had a live background task it does not wait for, which only an Enhanced Claude Code session reports: by the idle sleep, or by the memory guard or an admission short of memory, which also count it above | `background` | `idle-sleep`, `memory` |
 | `vm-time` | Written about once a minute while session VMs are awake | `awake`: `waited_seconds` is the time session VMs were awake or frozen, summed over the VMs, counted every 5 seconds as the fewer of that count and the one before | |
 
 `vm-time awake` is not logged, and `server.capacity` and
