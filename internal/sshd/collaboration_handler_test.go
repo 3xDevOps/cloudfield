@@ -560,3 +560,28 @@ func TestRoomListByIdempotencyKeyNeedsViewOfTheSession(t *testing.T) {
 		t.Fatalf("after access was revoked the lookup answered %v; of a session that does not exist %v; want the same refusal", err, missing)
 	}
 }
+
+// Only a steer queued behind a running turn for the ten minutes is marked,
+// with the start of that turn.
+func TestRoomListMarksASteerLongQueuedBehindARunningTurn(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	turn := now.Add(-time.Hour)
+	srv := &Server{cfg: Config{Runs: &fakeRuns{behind: map[string]time.Time{"long": turn, "recent": turn, "taken": turn}}}}
+	at := func(ago time.Duration) string { return collaborationTime(now.Add(-ago)) }
+	messages := []protocol.RoomMessage{
+		{ID: "long", State: protocol.RoomMessageSent, AgentDelivery: "queued", UpdatedAt: at(collab.QueuedBehindTurnAfter)},
+		{ID: "recent", State: protocol.RoomMessageSent, AgentDelivery: "queued", UpdatedAt: at(collab.QueuedBehindTurnAfter - time.Second)},
+		{ID: "taken", State: protocol.RoomMessageSent, AgentDelivery: "delivered", UpdatedAt: at(time.Hour)},
+		{ID: "no-turn", State: protocol.RoomMessageSent, AgentDelivery: "queued", UpdatedAt: at(time.Hour)},
+	}
+	srv.markBehindTurn(messages, now)
+	for _, m := range messages {
+		want := ""
+		if m.ID == "long" {
+			want = collaborationTime(turn)
+		}
+		if m.BehindTurnSince != want {
+			t.Errorf("%s: behind_turn_since = %q, want %q", m.ID, m.BehindTurnSince, want)
+		}
+	}
+}

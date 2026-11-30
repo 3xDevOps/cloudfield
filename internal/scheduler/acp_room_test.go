@@ -84,7 +84,7 @@ func TestEnhancedRunShutdownLeavesAQueuedRoomMessageQueued(t *testing.T) {
 
 // roomSender is a room for run whose member holds the run's lease, and that
 // member's post of body under body as its idempotency key.
-func roomSender(t *testing.T, e *testEnv, run *domain.Run, opts ...func(*collab.Config)) func(body string, steer bool) (collab.Result, error) {
+func roomSender(t *testing.T, e *testEnv, run *domain.Run, opts ...func(*collab.Config)) (*collab.Service, func(body string, steer bool) (collab.Result, error)) {
 	t.Helper()
 	ctl := control.New(control.Config{})
 	cfg := collab.Config{Store: e.db, Runs: storetest.Unscoped{DB: e.db}, Workspaces: e.db, Bus: e.bus, Control: ctl, Inject: e.sched.Inject, SteerQueued: e.sched.SteerQueued}
@@ -99,7 +99,7 @@ func roomSender(t *testing.T, e *testEnv, run *domain.Run, opts ...func(*collab.
 	if err != nil {
 		t.Fatal(err)
 	}
-	return func(body string, steer bool) (collab.Result, error) {
+	return room, func(body string, steer bool) (collab.Result, error) {
 		return room.Post(t.Context(), collab.MessageInput{
 			WorkspaceID: e.ws.ID, RunID: run.ID, ActorID: e.member.ID, Kind: store.RoomMessageSteerRequest,
 			Body: body, IdempotencyKey: body, ControllerSessionID: lease.SessionID, ControllerGeneration: lease.Generation, Steer: steer,
@@ -109,7 +109,7 @@ func roomSender(t *testing.T, e *testEnv, run *domain.Run, opts ...func(*collab.
 
 func roomPoster(t *testing.T, e *testEnv, run *domain.Run) func(string) string {
 	t.Helper()
-	send := roomSender(t, e, run)
+	_, send := roomSender(t, e, run)
 	post := func(body string) string {
 		t.Helper()
 		result, err := send(body, false)

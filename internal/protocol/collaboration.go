@@ -85,6 +85,12 @@ type RoomMessage struct {
 	Resolution     RoomResolution      `json:"resolution,omitempty"`
 	CreatedAt      string              `json:"created_at"`
 	UpdatedAt      string              `json:"updated_at"`
+
+	// BehindTurnSince is when the agent's running turn started, on a steer
+	// queued behind it (agent_delivery queued) for ten minutes or more.
+	// Repeating run.inject with its idempotency_key and steer delivers it
+	// into that turn now.
+	BehindTurnSince string `json:"behind_turn_since,omitempty"`
 }
 
 type EvidenceTrigger string

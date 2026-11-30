@@ -25,6 +25,11 @@ const (
 	// SteeringDelay is the overlap grace period for steering from a session
 	// that does not currently hold the controller lease.
 	SteeringDelay = 45 * time.Second
+	// QueuedBehindTurnAfter is how long a steer waits behind its agent's
+	// running turn before the session's history says its sender can deliver
+	// it now. The scheduler's behindTurnAfter, 30 minutes, is when a quiet
+	// turn holding a message needs a member.
+	QueuedBehindTurnAfter = 10 * time.Minute
 	// DefaultBodyLimit bounds one room message body in bytes.
 	DefaultBodyLimit = 64 << 10
 	// DefaultAttachmentLimit bounds the number of attachment references on
@@ -115,7 +120,12 @@ type Config struct {
 	Inject     Injector
 	// SteerQueued sends a steer queued behind its agent's running turn into
 	// that turn, as scheduler.Scheduler.SteerQueued says.
-	SteerQueued    func(ctx context.Context, run domain.RunID, messageID string) (string, error)
+	SteerQueued func(ctx context.Context, run domain.RunID, messageID string) (string, error)
+	// BehindTurn reports when the running turn started that a steer waits
+	// behind, and Notice records a notice in a session's history. With both,
+	// a steer queued behind a turn for QueuedBehindTurnAfter is told there.
+	BehindTurn     func(run domain.RunID, messageID string) (time.Time, bool)
+	Notice         func(run domain.RunID, severity, title, description string) error
 	Attachments    AttachmentValidator
 	Anchor         AnchorValidator
 	Now            func() time.Time
@@ -302,7 +312,7 @@ func (s *Service) Start(ctx context.Context) error {
 				return
 			}
 		}
-		undecided, settled, unsaved := false, map[string]bool{}, map[string]error{}
+		undecided, settled, unsaved, told := false, map[string]bool{}, map[string]error{}, map[string]bool{}
 		if s.cfg.Reattached != nil {
 			var err error
 			if undecided, err = s.settleAgentQueued(workerCtx, settled, unsaved); err != nil {
@@ -331,6 +341,10 @@ func (s *Service) Start(ctx context.Context) error {
 				}
 				if _, err := s.DeliverDue(workerCtx, store.MaxCollaborationPageSize); err != nil {
 					s.recordOverdueError(fmt.Errorf("periodic overdue delivery: %w", err))
+				}
+				var err error
+				if told, err = s.noticeBehindTurn(workerCtx, told); err != nil {
+					s.recordOverdueError(err)
 				}
 			}
 		}

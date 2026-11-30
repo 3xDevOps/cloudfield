@@ -203,13 +203,37 @@ func (s *Server) runRoomList(ctx context.Context, member domain.MemberID, raw js
 			// with what remains of it.
 			msg.Body, msg.Attachments = "", nil
 		}
-		return protocol.RoomMessageListResult{Messages: []protocol.RoomMessage{protocol.RoomMessageFromStore(msg)}, ByKey: true}, nil
+		messages := []protocol.RoomMessage{protocol.RoomMessageFromStore(msg)}
+		s.markBehindTurn(messages, time.Now())
+		return protocol.RoomMessageListResult{Messages: messages, ByKey: true}, nil
 	}
 	page, err := rooms.List(ctx, domain.WorkspaceID(p.WorkspaceID), domain.RunID(p.RunID), p.Before, p.Limit)
 	if err != nil {
 		return nil, collaborationRPCError(err)
 	}
-	return protocol.RoomMessagePageFromStore(page), nil
+	result := protocol.RoomMessagePageFromStore(page)
+	s.markBehindTurn(result.Messages, time.Now())
+	return result, nil
+}
+
+// markBehindTurn sets behind_turn_since on each steer that has waited behind
+// its agent's running turn for collab.QueuedBehindTurnAfter at now.
+func (s *Server) markBehindTurn(messages []protocol.RoomMessage, now time.Time) {
+	for i := range messages {
+		m := &messages[i]
+		if m.State != protocol.RoomMessageSent || m.AgentDelivery != string(store.AgentQueued) {
+			continue
+		}
+		// A steer's updated_at is when it was queued: the row changes again
+		// only once the agent takes it or it fails.
+		queued, err := time.Parse(time.RFC3339, m.UpdatedAt)
+		if err != nil || now.Sub(queued) < collab.QueuedBehindTurnAfter {
+			continue
+		}
+		if since, ok := s.cfg.Runs.QueuedBehindTurn(domain.RunID(m.RunID), m.ID); ok {
+			m.BehindTurnSince = collaborationTime(since)
+		}
+	}
 }
 
 func (s *Server) runRoomStatus(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {

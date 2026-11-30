@@ -378,6 +378,8 @@ type fakeRuns struct {
 	calls           []string
 	// revokes lists each RevokeAccount as owner:grantee.
 	revokes []string
+	// behind is the start of the turn each message ID waits behind.
+	behind map[string]time.Time
 	// environmentReads lists the workspaces LoginPayer read.
 	environmentReads []domain.WorkspaceID
 	launchOptions    []domain.LaunchOptions
@@ -1043,6 +1045,14 @@ func (f *fakeRuns) ProbeGitHubCLI(_ context.Context, member domain.MemberID) (do
 }
 
 func (f *fakeRuns) HoldShell() func() { return func() {} }
+
+// QueuedBehindTurn reports the turn start a test set in behind for the message.
+func (f *fakeRuns) QueuedBehindTurn(_ domain.RunID, messageID string) (time.Time, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	since, ok := f.behind[messageID]
+	return since, ok
+}
 
 type testEnv struct {
 	srv   *Server

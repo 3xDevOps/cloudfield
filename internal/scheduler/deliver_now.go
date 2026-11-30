@@ -39,6 +39,25 @@ func (s *Scheduler) SteerQueued(ctx context.Context, run domain.RunID, messageID
 	return s.acp.steerQueued(ctx, run, messageID)
 }
 
+// QueuedBehindTurn reports when the running turn started that the room
+// message messageID waits behind in run's Enhanced session.
+func (s *Scheduler) QueuedBehindTurn(run domain.RunID, messageID string) (time.Time, bool) {
+	sess := s.acp.session(run)
+	if sess == nil {
+		return time.Time{}, false
+	}
+	return sess.QueuedBehind(messageID)
+}
+
+// RoomNotice records a notice in the history of run's live Enhanced session.
+func (s *Scheduler) RoomNotice(run domain.RunID, severity, title, description string) error {
+	sess := s.acp.session(run)
+	if sess == nil {
+		return fmt.Errorf("scheduler: record a notice: %w", ErrACPNotRunning)
+	}
+	return sess.Notice(severity, title, description)
+}
+
 func (d *acpDriver) steerQueued(ctx context.Context, run domain.RunID, tag string) (string, error) {
 	d.mu.Lock()
 	saved, opening := len(d.behind[run]) > 0, d.opening[run] != nil

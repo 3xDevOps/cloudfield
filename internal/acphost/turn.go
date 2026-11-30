@@ -177,6 +177,18 @@ func (s *Session) SteerQueued(ctx context.Context, tag string) (Receipt, error) 
 	return r, err
 }
 
+// QueuedBehind reports when the running turn started that the prompt queued
+// under tag waits behind; false when no prompt with that tag is queued. A
+// prompt is queued only while a turn runs.
+func (s *Session) QueuedBehind(tag string) (time.Time, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if tag == "" || s.closingLocked() || !slices.ContainsFunc(s.queue, func(q queuedPrompt) bool { return q.tag == tag }) {
+		return time.Time{}, false
+	}
+	return s.turnAt.UTC(), true
+}
+
 // steerLocked sends blocks to the running turn and unlocks s.mu. now reports
 // a prompt the turn or a new turn took; later one that waits for the next
 // turn, at the front of the queue when front is set.

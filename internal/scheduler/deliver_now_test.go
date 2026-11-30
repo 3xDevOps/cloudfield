@@ -40,7 +40,7 @@ func queuedRoomMessage(t *testing.T, body string) (*testEnv, *domain.Run, func(s
 	e, _ := newACPEnv(t)
 	run := e.launchACP(t, acpmock.PromptWait)
 	e.waitAgentWorking(t, run.ID)
-	send := roomSender(t, e, run)
+	_, send := roomSender(t, e, run)
 	if r, err := send(body, false); err != nil || r.Outcome != acphost.OutcomeQueued || r.Message.AgentDelivery != store.AgentQueued {
 		t.Fatalf("send = %+v, %v; want queued", r, err)
 	}
