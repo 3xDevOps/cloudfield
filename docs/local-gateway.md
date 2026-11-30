@@ -108,7 +108,7 @@ cloudfield forward terminal <port>               # a port in your environment
 cloudfield forward <session-id> 5173 --local 8080    # on another local port
 ```
 
-`run:<run-id>` names the same session as `<run-id>`. The command forwards until
+`run:<session-id>` names the same session as `<session-id>`. The command forwards until
 it is interrupted.
 
 In the dashboard, a session's **Browser** view lists the ports the session is
@@ -222,7 +222,7 @@ A replay-safe call that fails on transport (a server
 restart or dropped network) redials once and retries once before surfacing
 `-32004` (unavailable); one already sent again on a new channel is not
 sent a third time. A method unsafe to run twice is not replayed: one
-whose second session creates a duplicate (`run.launch`, `template.launch`,
+whose second run creates a duplicate (`run.launch`, `template.launch`,
 `workspace.add`, `member.invite`), repeats an external side effect
 (`server.update`, `terminal.exec`, `github.connect`, `run.git.*`,
 `run.pr.*`, `dev.*`), or fails where the first succeeded (`run.delete`,
@@ -467,7 +467,7 @@ These transport bounds do not automatically replay a development mutation.
 The dashboard browses recorded output through
 `POST /api/v1/terminal.history`. Like every gateway RPC, it uses the local
 bearer token or server-side Tailscale WhoIs identity; the guarded method also
-requires **View** permission for the named run. A member who cannot view the
+requires **View** permission for the named session. A member who cannot view the
 session cannot page or search its transcript.
 
 The request names `run_id`, an optional opaque `before` cursor returned as
@@ -592,7 +592,7 @@ the one asked for, and holds that one; after a mid-session move it holds the
 account the session first used, and is absent again if the session moves back to
 it. Each move publishes a `run.account` event `{account_member_id,
 previous_account_member_id, requested_account_member_id}` carrying the same
-fields. A headless Claude run whose output reports the usage limit
+fields. A headless Claude session whose output reports the usage limit
 publishes `run.usage_limit` `{message}` with the agent's message. `run.launch`
 takes the fallback policy as `fallback_account_member_ids` (member IDs, tried
 in order) or `no_fallback: true`; omitting both orders the launcher's
@@ -709,7 +709,7 @@ They take an optional `effort` in the same places: one of the agent's
 control characters, a leading `-`, or more than 32 bytes is `-32602` with
 `effort "x y" must be a single argument: no whitespace or control characters, not starting with "-", at most 32 bytes`;
 a level the agent does not list, or an effort for an agent with no effort flag
-outside an Enhanced session, is refused with the scheduler's error. Run
+outside an Enhanced session, is refused with the scheduler's error. Session
 snapshots and templates carry `effort`, omitted when empty; a composer change
 publishes `run.effort` with `{"effort": "<level>"}`.
 
@@ -719,7 +719,7 @@ Another value is `-32602` with
 `run.launch: permission "x" is not root, default or isolated`. `server.info`
 lists the `permission` feature when `run.launch` takes it; an older server
 drops it and runs the agent as root. Session snapshots carry `permission`, and
-`launch.defaults` keeps the `permission` the launch form preselects.
+`launch.defaults.set` saves the `permission` the launch form preselects.
 
 #### Always allow
 
@@ -1246,7 +1246,7 @@ authoritative if that request later returns an older option snapshot.
 A mode-only notification preserves that mode without discarding accepted model,
 effort or other option changes returned by the request.
 
-A session whose session is not running answers `-32004` with the reason.
+A session whose Enhanced agent is not running answers `-32004` with the reason.
 `run.mode.switch` also takes a Standard session, needs **Steer**, and while
 anyone holds the session's control needs that lease (`-32003` otherwise). It
 answers `-32002` with the real error as the message and a `data.reason` the
@@ -1507,6 +1507,7 @@ The dashboard also calls these methods through the same route:
 | `server.auto_update_set` | `{"auto_update":"off"\|"idle"\|"available"}`; super admin only | `{"auto_update":"off","previous":"idle","retired":"v0.9.0-nightly.14"}`. `retired` is the update the server had scheduled itself, cleared because the setting is now `off`; it is not declined, so the next check prompts for it. The call clears `auto_update_note`, and the server takes the release its last check found under the new setting at once, unless scheduling that release is failing, which keeps to its backoff |
 | `server.release_channel_set` | `{"channel":"stable"\|"beta"\|"nightly","dry_run":bool}`; super admin only | `{"channel":"beta","previous":"nightly","saved":bool,"running":{"version","channel","build","hotfix"},"target":{...},"target_error":"...","wait":bool,"retired":"v0.9.0-nightly.14","kept":"v0.9.0-nightly.14","kept_error":"..."}` - what the confirmation states: the running release, the newest on `channel` by its signed pointer (`target`, or `target_error` when it cannot be read) and whether the server would wait on its build. `retired` is the pending update the new channel does not take, which saving retires as failed. `kept` is a pending update the change left in place because its manifest could not be fetched to check it, with the fetch error in `kept_error`; the server still refuses it at its idle moment if the channel does not take it. `dry_run` saves nothing; otherwise the channel is saved and checked at once. It never installs anything ([install.md](install.md#release-channel)) |
 | `system.stats` | `{"since_ms":1761100000000}` (optional; Unix milliseconds, 0 or absent returns the whole window) | `SystemStatsResult` - `{"interval_ms":5000,"retention_ms":3600000,"host":{"cpu_cores","memory_total_bytes","swap_total_bytes","uptime_seconds"},"host_error":"","samples":[{"t_ms","cpu_user","cpu_system","cpu_iowait","cpu_steal","memory_used_bytes","memory_available_bytes","memory_free_bytes","swap_used_bytes","load1","load5","load15","net_rx_bps","net_tx_bps","disk_read_bps","disk_write_bps","pressure_cpu","pressure_memory","pressure_io"}],"containers_at_ms":0,"containers_error":"","containers":[{"owner_kind":"run"\|"browser"\|"member","owner_id","member_id","workspace_id","title","status","cpu_cores","cpu_limit_cores","cpu_throttled_percent","memory_bytes","host_memory_bytes","memory_limit_bytes","pids","pids_limit","net_rx_bps","net_tx_bps","disk_read_bps","disk_write_bps"}],"others":{"containers","cpu_cores","memory_bytes"}}`. The host is sampled every 5 s from server start and kept for an hour; CPU fields are percent of all cores over the interval, and the `pressure_*` fields (PSI `some avg10`) are absent without `/proc/pressure`. Host sampling reads `/proc` and `/sys`, so on a non-Linux server `host_error` says so. Containers are sampled only while a `system.stats` call arrived in the last 60 s; a call while idle starts sampling without waiting for it and the next sample follows 1 s later. `containers` is empty and `containers_at_ms` 0 when the latest snapshot is older than two intervals, and `containers_error` carries the Docker error when sampling failed. A session's browser sidecar is its own entry with `owner_kind` `browser`, the session's id and its own limits. `cpu_cores` and the rate fields are absent until a container has two samples; `cpu_limit_cores` is absent when unlimited. `memory_bytes` is the use `memory_limit_bytes` caps; for a VM that is the use inside the VM, and `host_memory_bytes` is what the VM holds of the host's memory, absent for a Docker container or when the VM's cgroup could not be read. A member sees only their own containers; `others` sums the rest, counting `host_memory_bytes` where present, and any container with no session or member owner, and is absent when empty |
+| `run.held` | `RunIDParams` (`{"run_id":"..."}`) | `RunHeld` - `{"lines":["..."],"window_seconds":60,"periods":600,"throttled_periods":120,"limit_cpus":2,"cpu_waited_percent":38.2}`; refused exactly as `run.get` for a session the caller cannot reach. What held the session's VM back for CPU over about the last minute, read from its unit's cgroup every 10 s: `periods` and `throttled_periods` from `cpu.stat`, `limit_cpus` from `cpu.max` (absent without a limit), and `cpu_waited_percent`, the share of the window `cpu.pressure` counts as `some`, absent without pressure. `lines` are the sentences to show, empty when nothing held it back ([A session held back for CPU](failure-handling.md#a-session-held-back-for-cpu)). Until the server has 30 s of readings, while the session is paused or its VM asleep, from the first reading after the VM was frozen or stopped (at most 10 s later), and when the last reading is over 30 s old, the answer is `{"lines":[]}`, as it always is for a Docker session. A VM started again begins a new window |
 | `server.run_limits` | optional `cpus`, `memory_bytes`, `pids` (`0` clears one); setting any is admin only | `{"limits":{...},"default":{...},"effective":{...}}` - what an admin set, what an unset field gets (the flag or automatic value), and what a session with no override of its own gets. New containers only. `run.launch` takes `limits` `{cpus,memory_bytes,pids}` to override them for one session |
 | `server.sysbox.status` | none; admin only | `{"state":"on"\|"off"\|"unsupported"\|"installing"\|"failed","reason":"...","log":"..."}` - whether Docker lists `sysbox-runc`. `reason` explains `off`, `unsupported` and `failed`; `off` with a reason naming `sudo aether-server sysbox install` means the server is not root. `log` is the last 8 KiB of installer output |
 | `server.sysbox.install` | none; admin only | the same status. Starts the installer in the background, one at a time; a call while one runs returns `installing`. Poll `server.sysbox.status` until `on`, `unsupported` or `failed`. The server then uses Sysbox for new containers at once. Never retried after a transport failure. While it runs, `server.update` answers `-32003` |
@@ -1635,7 +1636,7 @@ anything.
 
 ### Session branch and pull request methods
 
-These session native `git` and `gh` in a live session's sandbox, as the session's
+These run native `git` and `gh` in a live session's sandbox, as the session's
 account, like the other `run.git.*` and `run.pr.*` methods. `run.git.log`
 needs view; `run.pr.merge` needs push and steering, re-checked before every
 command. A session whose sandbox is gone fails with `-32002`
@@ -1832,7 +1833,7 @@ path, a `..` or empty segment, a backslash, or a NUL byte is refused.
 
 | Method | Does |
 | --- | --- |
-| `home.tree` | Lists the immediate subsessions of a directory, sorted by name, with nothing left out: dotfiles, agent runtime folders, and credential files are listed. `kind` is `dir`, `file`, or `link` for a symlink; sockets, FIFOs, and devices are omitted. `locked` marks a credential file. |
+| `home.tree` | Lists the immediate children of a directory, sorted by name, with nothing left out: dotfiles, agent runtime folders, and credential files are listed. `kind` is `dir`, `file`, or `link` for a symlink; sockets, FIFOs, and devices are omitted. `locked` marks a credential file. |
 | `home.read` | Reads one file with the rules and result of `config.read`. |
 | `home.write` | Saves complete UTF-8 text with the revision rules of `config.write`. An empty `revision` creates the file as `0644`, with any missing parent directories, and refuses an existing one. |
 | `home.mkdir` | Creates one directory, `0700`. Its parent must exist and the name must be free. |
@@ -1885,7 +1886,7 @@ admission.
 `config.roots` returns each agent's `runtime_ignores` and
 `credential_names`. `runtime_ignores` contains case-sensitive patterns
 anchored at the agent's directory; one matches a path and everything below
-it, `*` matches any session of characters within one name, and trailing slashes
+it, `*` matches any run of characters within one name, and trailing slashes
 are ignored for matching. These lists are per agent, so a runtime file
 ignored for Claude is not implicitly ignored for OMP or a member-defined
 custom agent. Known credential names wherever they occur in a path, and every
@@ -2035,7 +2036,7 @@ A cumulative response after checkout cleanup is the last recorded snapshot,
 not a live filesystem read, and carries `recorded:true`. It is measured
 against the tree of the effective base that snapshot's stats used, which the
 snapshot store records in the same ref transaction that publishes the
-snapshot, so the pair never splits. Stopping a session's watcher, as run
+snapshot, so the pair never splits. Stopping a session's watcher, as session
 completion does, takes one last snapshot first, so the final `run.diff` and
 the recorded diff include changes made in the seconds before the stop.
 
@@ -2240,7 +2241,7 @@ exceeds the 64 MiB limit`.
   what gh, or the container that could not run it, printed - prefixed with
   `gh --version exited <code>` when the status is `broken`, and the output
   after it when there was any. A gh that
-  cannot do the login also carries `remedy`, the command the member sessions,
+  cannot do the login also carries `remedy`, the command the member runs,
   and `admin_remedy`, what a server admin has to run first when the
   server's own standard image is the one without a usable gh:
 
@@ -2613,7 +2614,7 @@ the server snapshot from loading.
   change, answers `-32002` too, carrying git's message, because the member
   fixes it in their own repository. Only a failed fetch - an unreachable
   server, a key git could not use - answers `-32603`.
-- Every git command that dials a remote is bounded at ten minutes and sessions
+- Every git command that dials a remote is bounded at ten minutes and runs
   with `GIT_TERMINAL_PROMPT=0`, so git cannot block on its own credential
   prompt. The bound covers the compare and the push separately, so a
   `repo.push` that compares and then pushes can take twenty minutes;
@@ -2772,7 +2773,7 @@ the server snapshot from loading.
   against `checksums.txt`, staged beside the binary and renamed over it,
   exactly as the command does. On macOS with a directory this account
   cannot write (`admin-prompt`) the route is longer, and its one privileged
-  step sessions outside this process:
+  step runs outside this process:
 
   1. It downloads and verifies the release as the user into a private
      staging directory, `<user cache>/aether/update`
@@ -2787,7 +2788,7 @@ the server snapshot from loading.
      through. Cloudfield never sees your password.`), and the system's own
      last line, "Touch ID or enter your password to allow this." The
      password or Touch ID match goes to macOS's authorization service;
-     nothing is stored, piped, or logged by Cloudfield. Root sessions one fixed
+     nothing is stored, piped, or logged by Cloudfield. Root runs one fixed
      `sh` command made of
      system tools - a `0600` temp file in the destination directory, a
      copy, a SHA-256 check against the digest baked into the command text,
@@ -2878,8 +2879,8 @@ the temp directory so it never holds the app directory open), and exits
     that changed nothing, and restart the app for nothing), or `no signed
     release is published yet; this aether stays on <version>` when no
     release has a signed manifest and the server names none.
-  - `-32003` (conflict, 409): `an update is already running in this
-    gateway` - a second click from another tab while the dialog is up.
+  - `-32003` (conflict, 409): `a release lookup or install is already
+    running in this gateway` - a second click from another tab while the dialog is up.
   - `-32004` (unavailable, 503): everything else, carrying the real
     message after an `install <tag>: ` prefix - a download or checksum
     error, osascript failing to start, root's checksum check failing
@@ -2975,7 +2976,7 @@ member as `actor_id`. It is private: the server sends it, on the stream and in
 
 ```json
 {"type":"assistant.notice","payload":{"member_id":"mem_...","run_id":"run_...",
- "kind":"needs_input","title":"Run \"Fix flaky login test\" needs your input",
+ "kind":"needs_input","title":"Session \"Fix flaky login test\" needs your input",
  "body":"Question: Which database should the test use?"}}
 ```
 
@@ -3289,7 +3290,7 @@ not create new shell tabs.
 
 The session item log of a session with `acp: true` ([enhanced-sessions.md](enhanced-sessions.md)):
 the items already logged after the client's cursor, then each new one as the
-agent sends it. Any other session is refused with `-32602` and `run <run_id>
+agent sends it. Any other session is refused with `-32602` and `session <run_id>
 does not run its agent over ACP`. Every frame is JSON text.
 
 1. Client sends one header frame. `write` asks for the session's control lease
@@ -3385,8 +3386,8 @@ does not run its agent over ACP`. Every frame is JSON text.
    the seven-second review expires.
 
 The socket closes **1012** `session stream ended; resubscribe with
-after_seq` when the session ends or restarts, when the session has no session
-and one starts, or when the client falls 1024 items behind: reconnect with
+after_seq` when the session ends or restarts, when the session has no agent
+conversation and one starts, or when the client falls 1024 items behind: reconnect with
 your last `seq`. It closes **1008** when membership is withdrawn. Losing
 Steer only drops the lease, as on an interactive attach: the server sends a
 `control` frame with `revocation_reason:"permission"` and the socket stays
@@ -3396,7 +3397,7 @@ open as a viewer. A session accepts at most 32 of these sockets at once; the nex
 ### `GET /ws/terminal?tab=<tab>`
 
 The member environment terminal uses the same binary-output and JSON-control
-framing as run attaches. The `tab` query is `main` or a client-selected name
+framing as session attaches. The `tab` query is `main` or a client-selected name
 matching `^[a-z0-9-]{1,32}$`.
 
 With `assistant_login=claude` or `assistant_login=codex` the stream is that

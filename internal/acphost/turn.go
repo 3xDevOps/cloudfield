@@ -48,6 +48,54 @@ type queuedPrompt struct {
 	tag       string
 }
 
+// Queued is a prompt that waited for a turn to end when its session was
+// detached.
+type Queued struct{ prompt queuedPrompt }
+
+// Text is the prompt's text, cut to what a notice holds.
+func (q Queued) Text() string {
+	body, _ := cutTail(blocksText(q.prompt.blocks), maxTextSegment)
+	return body
+}
+
+// Unsent tells the prompt's sender that no agent took it.
+func (q Queued) Unsent() {
+	if q.prompt.delivered != nil {
+		q.prompt.delivered(ErrClosed)
+	}
+}
+
+func blocksText(blocks []acp.ContentBlock) string {
+	var text strings.Builder
+	for _, b := range blocks {
+		if b.Text != nil {
+			text.WriteString(b.Text.Text)
+		}
+	}
+	return text.String()
+}
+
+// Requeue puts prompts Detach returned from the run's earlier session behind
+// this one's turn, in their order and ahead of nothing already queued; with
+// no turn running the first starts one. It reports false, taking none, once
+// the session is closing.
+func (s *Session) Requeue(prompts []Queued) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closingLocked() {
+		return false
+	}
+	for _, q := range prompts {
+		s.queue = append(s.queue, q.prompt)
+	}
+	if len(s.queue) > 0 && !s.turnActive && !s.autonomous {
+		next := s.queue[0]
+		s.queue = s.queue[1:]
+		s.startTurnLocked(next.blocks, next.delivered, next.tag)
+	}
+	return true
+}
+
 type tagKey struct{}
 
 // WithTag marks the prompt sent with ctx as delivering what tag names, such

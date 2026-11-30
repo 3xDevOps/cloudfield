@@ -264,6 +264,8 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 		identity = finishCaptureIdentity("", published, committed, code)
 	}
 	entry.lifecycleMu.Unlock()
+	// Before anything below can keep the run from its driver's Stop.
+	s.acp.ended(entry.runID)
 	if captureErr := s.captureFinishEvidence(ctx, entry.runID, to, identity); captureErr != nil {
 		logEvidenceFailure(entry.runID, captureErr)
 		s.retainAfterEvidenceFailure(entry)

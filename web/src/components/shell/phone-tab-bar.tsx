@@ -85,6 +85,7 @@ export function PhoneTabBar() {
   // A mouse and a hardware keyboard leave the screen alone, so only touch hides the bar.
   const hidden = useKeyboardUp(typingTarget) && coarse
   const bar = useRef<HTMLElement>(null)
+  const pressed = useRef<HTMLButtonElement | null>(null)
   useLayoutEffect(() => {
     const element = bar.current
     if (!element) return
@@ -103,7 +104,24 @@ export function PhoneTabBar() {
 
   return (
     <nav ref={bar} aria-label="Main navigation" hidden={hidden || route === 'run'} className="shrink-0 border-t border-seam bg-chrome pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]">
-      <ul className="flex items-stretch px-1">
+      <ul
+        className="flex items-stretch px-1"
+        // Tabs come and go as the member loads, and a touch's click goes to the tab under the finger when it lifts, not the one it pressed.
+        onPointerDownCapture={(event) => {
+          pressed.current = event.pointerType === 'touch' ? (event.target as Element).closest('button') : null
+        }}
+        onPointerCancelCapture={() => {
+          pressed.current = null
+        }}
+        onClickCapture={(event) => {
+          const from = pressed.current
+          pressed.current = null
+          const to = (event.target as Element).closest('button')
+          if (from === null || to === null || to === from || event.detail === 0) return
+          event.stopPropagation()
+          from.click()
+        }}
+      >
         {attention && (
           <Tab
             label="Needs you"

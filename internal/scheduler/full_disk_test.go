@@ -658,9 +658,12 @@ func (h *fullDiskHost) sleepIdle() {
 	waitFor(h.t, "every idle session asleep", func() bool {
 		began := time.Now().UTC()
 		s.sleepIdle(h.t.Context())
-		for wait := began.Add(100 * time.Millisecond); time.Now().Before(wait); time.Sleep(time.Millisecond) {
+		for wait := time.Now().Add(100 * time.Millisecond); ; time.Sleep(time.Millisecond) {
 			if h.sleepsSettled(began) {
 				return true
+			}
+			if !time.Now().Before(wait) {
+				break
 			}
 		}
 		// A sleep that still runs ends before the next sweep starts another.
