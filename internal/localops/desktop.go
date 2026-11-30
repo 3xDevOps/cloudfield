@@ -540,7 +540,7 @@ const busyTimeout = 10 * time.Second
 // retryWhileBusy runs op, retrying with backoff while fileBusy reports the
 // error as a file Windows has yet to release. The last error is returned
 // unchanged, so a window that is really still open is reported as such.
-func retryWhileBusy(op func() error, timeout time.Duration) error {
+func retryWhileBusy(op func() error, timeout time.Duration) error { //nolint:unparam // the Windows tests pass a shorter bound
 	deadline := time.Now().Add(timeout)
 	for delay := 50 * time.Millisecond; ; delay = min(2*delay, time.Second) {
 		err := op()
