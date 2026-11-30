@@ -52,8 +52,11 @@ type queuedPrompt struct {
 // detached.
 type Queued struct{ prompt queuedPrompt }
 
-// Text is the prompt's text.
-func (q Queued) Text() string { return blocksText(q.prompt.blocks) }
+// Text is the prompt's text, cut to what a notice holds.
+func (q Queued) Text() string {
+	body, _ := cutTail(blocksText(q.prompt.blocks), maxTextSegment)
+	return body
+}
 
 // Unsent tells the prompt's sender that no agent took it.
 func (q Queued) Unsent() {
