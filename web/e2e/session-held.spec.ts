@@ -7,7 +7,7 @@ import type { Page } from '@playwright/test'
 import { expect, test } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 
-const busy = "This session's VM waited for CPU in 38% of the last minute: the machine is busy."
+const savedEarlier = "This session's VM was saved to disk for memory for 10 min, until 2 min ago."
 const frozen = "This session's VM has been frozen for 12 min: the server was running out of memory. It carries on by itself once memory is free again."
 
 type Held = { lines: string[] } | { error: string }
@@ -67,16 +67,17 @@ test('a session\'s details show what held its VM back, re-read every 10 s, and t
   await expect.poll(() => held.calls).toBeGreaterThan(0)
   await expect(facts.getByText('Held back', { exact: true })).toHaveCount(0)
 
-  held.answer = { lines: [busy, frozen] }
-  await expect(facts.getByText(busy, { exact: true })).toBeVisible({ timeout: 15_000 })
-  await expect(facts.getByText(frozen, { exact: true })).toBeVisible()
+  held.answer = { lines: [frozen, savedEarlier] }
+  await expect(facts.getByText(frozen, { exact: true })).toBeVisible({ timeout: 15_000 })
+  await expect(facts.getByText(savedEarlier, { exact: true })).toBeVisible()
   await expect(facts.getByText('Held back', { exact: true })).toBeVisible()
   await facts.getByText('Held back', { exact: true }).scrollIntoViewIfNeeded()
   await testInfo.attach('details-held', { body: await page.screenshot(), contentType: 'image/png' })
 
   held.answer = { error: 'run.held: the server was not started with a scheduler' }
   await expect(facts.getByText('run.held: the server was not started with a scheduler', { exact: true })).toBeVisible({ timeout: 15_000 })
-  await expect(facts.getByText(busy, { exact: true })).toHaveCount(0)
+  await expect(facts.getByText(frozen, { exact: true })).toBeVisible()
+  await testInfo.attach('details-error', { body: await page.screenshot(), contentType: 'image/png' })
 
   held.answer = { lines: [] }
   await expect(facts.getByText('Held back', { exact: true })).toHaveCount(0, { timeout: 15_000 })

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
 import { flushSync } from 'react-dom'
-import { ArrowUp, Copy } from '@/components/icons'
+import { ArrowUp, Copy, TriangleAlert } from '@/components/icons'
 import { MessageRow } from '@/components/messages/message-row'
 import { Avatar } from '@/components/ui/avatar'
 import { PerUseBadge } from '@/components/per-use-badge'
@@ -13,7 +13,7 @@ import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/request-choice'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { SectionLabel } from '@/components/ui/section-label'
-import { api } from '@/lib/api'
+import { api, ApiError, codeMethodNotFound } from '@/lib/api'
 import { useClock } from '@/lib/clock'
 import { isRetainedRun } from '@/lib/commands'
 import { errorSentence, formatBytes, message } from '@/lib/format'
@@ -212,7 +212,7 @@ function Notes({ run, room, nav, inset, focus, onFocused, wide }: { run: RunReco
   )
 }
 
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
+function Row({ label, children }: { label: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-2 py-0.5">
       <dt className="text-muted">{label}</dt>
@@ -234,35 +234,54 @@ function container(run: RunRecord): string {
 
 export const heldPollMs = 10_000
 
+const heldLabel = (
+  <span className="inline-flex items-center gap-1">
+    Held back
+    <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-needs-you" />
+  </span>
+)
+
 /** The server's own sentences on what held the session's VM back for CPU or memory, re-read while the session runs. */
 export function Held({ run }: { run: RunRecord }) {
   const live = useCapability().hasMethod('run.held') && !isTerminal(run.status)
-  const [held, setHeld] = useState<{ runID: string; lines: string[]; error?: string }>()
+  const [held, setHeld] = useState<{ runID: string; lines: string[]; error?: string; absent?: boolean }>()
   useEffect(() => {
     if (!live) return
-    let current = true
+    const stop = new AbortController()
     let timer: number | undefined
     const read = () => {
-      api.runHeld(run.id).then(
-        (answer) => current && setHeld({ runID: run.id, lines: answer.lines }),
-        (err) => current && setHeld({ runID: run.id, lines: [], error: message(err) }),
-      ).finally(() => {
-        if (current) timer = window.setTimeout(read, heldPollMs)
-      })
+      // A stalled call must not end the reads, so each is bounded by the interval.
+      api.runHeld(run.id, AbortSignal.any([stop.signal, AbortSignal.timeout(heldPollMs)])).then(
+        (answer) => {
+          if (stop.signal.aborted) return
+          setHeld({ runID: run.id, lines: answer.lines })
+          timer = window.setTimeout(read, heldPollMs)
+        },
+        (err) => {
+          if (stop.signal.aborted) return
+          // The web gateway lists every method, so an older server is found out only by asking.
+          if (err instanceof ApiError && err.code === codeMethodNotFound) {
+            setHeld({ runID: run.id, lines: [], absent: true })
+            return
+          }
+          setHeld((last) => ({ runID: run.id, lines: last?.runID === run.id ? last.lines : [], error: message(err) }))
+          timer = window.setTimeout(read, heldPollMs)
+        },
+      )
     }
     read()
     return () => {
-      current = false
+      stop.abort()
       window.clearTimeout(timer)
     }
   }, [live, run.id])
-  if (!live || held?.runID !== run.id) return null
-  if (held.error) return <Row label="Held back"><span className="text-state-failed">{held.error}</span></Row>
-  if (held.lines.length === 0) return null
+  if (!live || held?.runID !== run.id || held.absent) return null
+  if (held.lines.length === 0 && !held.error) return null
   return (
-    <Row label="Held back">
-      <span className="flex flex-col gap-1 text-state-needs-you">
+    <Row label={heldLabel}>
+      <span className="flex flex-col gap-1.5">
         {held.lines.map((line) => <span key={line}>{line}</span>)}
+        {held.error && <span className="text-muted">{held.error}</span>}
       </span>
     </Row>
   )

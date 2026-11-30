@@ -1,6 +1,6 @@
 import { act, render, screen } from '@testing-library/react'
 import type * as apiModule from '@/lib/api'
-import { api } from '@/lib/api'
+import { api, ApiError, codeMethodNotFound } from '@/lib/api'
 import { DoneNotes, Held, heldPollMs } from '@/routes/run/details'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
@@ -62,7 +62,7 @@ describe('what held the session back', () => {
   it('shows the server\'s lines as it words them', async () => {
     vi.mocked(api.runHeld).mockResolvedValue({ lines: [busy, frozen] })
     await mount()
-    expect(api.runHeld).toHaveBeenCalledWith(running.id)
+    expect(api.runHeld).toHaveBeenCalledWith(running.id, expect.any(AbortSignal))
     expect(screen.getByText('Held back')).toBeDefined()
     expect(screen.getByText(busy)).toBeDefined()
     expect(screen.getByText(frozen)).toBeDefined()
@@ -99,6 +99,35 @@ describe('what held the session back', () => {
     view.unmount()
     await act(async () => vi.advanceTimersByTime(heldPollMs * 3))
     expect(api.runHeld).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the last lines beside the error of a failed read', async () => {
+    vi.mocked(api.runHeld).mockResolvedValueOnce({ lines: [busy] }).mockRejectedValue(new Error('run.held: connection refused'))
+    await mount()
+    await act(async () => vi.advanceTimersByTime(heldPollMs))
+    expect(screen.getByText(busy)).toBeDefined()
+    expect(screen.getByText('run.held: connection refused')).toBeDefined()
+  })
+
+  it('takes method not found from an older server as not offered, and stops asking', async () => {
+    vi.mocked(api.runHeld).mockRejectedValue(new ApiError(400, 'run.held: method not found', codeMethodNotFound))
+    await mount()
+    await act(async () => vi.advanceTimersByTime(heldPollMs * 3))
+    expect(api.runHeld).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText('Held back')).toBeNull()
+    expect(screen.queryByText(/method not found/)).toBeNull()
+  })
+
+  it('cancels a read still in flight when Details closes', async () => {
+    let signal: AbortSignal | undefined
+    vi.mocked(api.runHeld).mockImplementation((_, given) => {
+      signal = given
+      return new Promise(() => {})
+    })
+    const view = await mount()
+    expect(signal?.aborted).toBe(false)
+    view.unmount()
+    expect(signal?.aborted).toBe(true)
   })
 
   it('shows the real error when the call fails', async () => {
