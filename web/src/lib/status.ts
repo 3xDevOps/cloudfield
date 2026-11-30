@@ -168,7 +168,8 @@ export function presentRun(run: RunRecord, ctx: StateContext): RunPresentation {
 function presentation(run: RunRecord, ctx: StateContext): RunPresentation {
   const condition = needsYou(run, ctx)
   if (condition) {
-    return { state: condition.state, reason: condition.reason(run, ctx), next: stateNext[condition.state], needsYou: condition }
+    const state = condition.state(run)
+    return { state, reason: condition.reason(run, ctx), next: stateNext[state], needsYou: condition }
   }
   if (awaitsCompletion(run) && !isPaused(run, ctx)) {
     if (outcomeHeld(run)) return { state: 'reported', reason: stateLabel.reported }

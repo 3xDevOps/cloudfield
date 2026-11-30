@@ -133,7 +133,65 @@ const rows: {
     reason: 'Turn failed: acphost: session/prompt: EOF',
     state: 'failed',
   },
+  {
+    id: 'ended',
+    run: record({ status: 'interrupted', state: '', finish_unopened: true, status_changed_at: '2026-08-14T10:10:00Z' }),
+    ctx: {},
+    reason: 'Ended by a server restart before it finished · open it to see where it stopped',
+    state: 'interrupted',
+  },
 ]
+
+describe('a session the server ended', () => {
+  const ended = (over: Partial<Run> = {}) =>
+    record({ status: 'interrupted', state: '', finish_unopened: true, status_changed_at: '2026-08-14T10:10:00Z', ...over })
+
+  it('words a failure with its reason', () => {
+    const failed = ended({ status: 'failed', reason: 'enhanced turn failed: acphost: session/prompt: EOF' })
+    const shown = presentRun(failed, stateContext())
+    expect(shown).toMatchObject({ state: 'failed', reason: 'Ended: Turn failed: acphost: session/prompt: EOF before it finished · open it to see where it stopped' })
+    const bare = ended({ status: 'failed', reason: '' })
+    expect(needsYou(bare, stateContext())?.reason(bare, stateContext())).toBe('Ended: failed before it finished · open it to see where it stopped')
+    expect(shown.needsYou?.action(failed)).toEqual({ kind: 'open', label: 'Open' })
+    expect(groupOf(shown)).toBe('needs-you')
+  })
+
+  it.each([
+    ['opened', { finish_unopened: false }],
+    ['a failure its agent reported', { status: 'failed', outcome_unseen: true }],
+    ['archived', { archived_at: '2026-08-14T10:15:00Z' }],
+    ['ended over 7 days ago', { status_changed_at: '2026-08-07T10:19:00Z' }],
+    ["someone else's", { member_id: bob.id }],
+    ['completed', { status: 'completed' }],
+    ['live with a reported success', { status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready' }],
+  ] satisfies [string, Partial<Run>][])('is not listed when %s', (_, over) => {
+    expect(needsYou(ended(over), stateContext())).toBeUndefined()
+  })
+
+  it('reads its 7 days on the server clock, and a server item decides them', () => {
+    const old = ended({ status_changed_at: '2026-08-06T11:20:00Z' })
+    expect(needsYou(old, stateContext())).toBeUndefined()
+    expect(needsYou(old, stateContext({ serverOffset: -2 * 24 * 60 * 60 * 1000 }))?.id).toBe('ended')
+    expect(needsYou(old, stateContext({ endedItems: { run_1: 'Ended by a server restart before it finished · open it to see where it stopped' } }))?.id).toBe('ended')
+  })
+
+  it('lists a subsession the server names, whose parent the store does not hold, in its words', () => {
+    const child = ended({ id: 'run_child', parent_run_id: 'run_parent' })
+    const words = 'Ended by a server restart with unmerged work on cloudfield/run-child · open it to continue from the branch'
+    const context = stateContext({ endedItems: { run_child: words } })
+    expect(needsYou(child, context)?.reason(child, context)).toBe(words)
+    expect(needsYou({ ...child, finish_unopened: false }, context)).toBeUndefined()
+  })
+
+  it('lists an attached subsession only once the store holds its parent as ended', () => {
+    const child = ended({ id: 'run_child', parent_run_id: 'run_parent' })
+    const parent = (status: Run['status']) => ({ run_parent: record({ id: 'run_parent', status }) })
+    expect(needsYou(child, stateContext({ runs: parent('running') }))).toBeUndefined()
+    expect(needsYou(child, stateContext({ runs: parent('interrupted') }))?.id).toBe('ended')
+    expect(needsYou(child, stateContext())).toBeUndefined()
+    expect(needsYou({ ...child, detached: true }, stateContext({ runs: parent('running') }))?.id).toBe('ended')
+  })
+})
 
 describe('needs you conditions', () => {
   it('has one test row per condition', () => {

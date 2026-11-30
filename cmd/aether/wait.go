@@ -272,7 +272,9 @@ func waitOutcome(r protocol.Run, items []protocol.AttentionItem) (int, bool) {
 		return waitBroken, true
 	}
 	for _, it := range items {
-		if it.RunID == r.ID && it.Kind != protocol.AttentionKindReady && it.Kind != protocol.AttentionKindFailed {
+		// An ended item beside a session read as live a moment ago says it
+		// has since ended: the next read gives its outcome.
+		if it.RunID == r.ID && it.Kind != protocol.AttentionKindReady && it.Kind != protocol.AttentionKindFailed && it.Kind != protocol.AttentionKindEnded {
 			return waitNeedsYou, true
 		}
 	}
