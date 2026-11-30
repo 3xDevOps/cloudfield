@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -405,7 +406,13 @@ func (s *Service) Post(ctx context.Context, in MessageInput) (Result, error) {
 	}); ok {
 		if prior, lookupErr := lookup.GetRoomMessageByIdempotency(ctx, actor.ID, run.ID, in.IdempotencyKey); lookupErr == nil {
 			if in.Steer && prior.Kind == store.RoomMessageSteerRequest && prior.State == store.RoomMessageSent && prior.AgentDelivery == store.AgentQueued {
-				return s.deliverNow(ctx, in, prior)
+				if in.Body == prior.Body && slices.Equal(in.Attachments, prior.Attachments) {
+					return s.deliverNow(ctx, in, prior)
+				}
+				// What its author approved sending may be the repeat's text.
+				result, err := s.observeExisting(ctx, prior)
+				result.NotDelivered = "the repeat's text or attachments differ from the stored message"
+				return result, err
 			}
 			return s.observeExisting(ctx, prior)
 		}

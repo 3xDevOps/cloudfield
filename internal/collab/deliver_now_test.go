@@ -65,3 +65,48 @@ func TestDeliverNowSettlesByWhatTheSteerProved(t *testing.T) {
 		})
 	}
 }
+
+// A member approves the text a repeat shows, so a repeat with another text
+// or other attachments delivers nothing: the stored message is not what was
+// approved.
+func TestDeliverNowNeedsTheStoredMessagesTextAndAttachments(t *testing.T) {
+	t.Parallel()
+	st, clock, ws, owner, _, run := setupCollab(t)
+	steers := 0
+	service, err := New(Config{
+		Store: st, Runs: st, Workspaces: st, Now: clock.Now,
+		Attachments: func(context.Context, domain.WorkspaceID, domain.RunID, string) error { return nil },
+		Inject: func(context.Context, domain.RunID, domain.MemberID, domain.AgentPrompt, bool, func(error)) (string, error) {
+			return acphost.OutcomeQueued, nil
+		},
+		SteerQueued: func(context.Context, domain.RunID, string) (string, error) {
+			steers++
+			return acphost.OutcomeInjected, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := MessageInput{WorkspaceID: ws.ID, RunID: run.ID, ActorID: owner.ID, Kind: store.RoomMessageSteerRequest, Body: "what was queued", IdempotencyKey: "k"}
+	first, err := service.Post(context.Background(), in)
+	if err != nil || first.Message.AgentDelivery != store.AgentQueued {
+		t.Fatalf("first send = %+v, %v; want queued", first, err)
+	}
+	in.Steer = true
+	for name, differ := range map[string]func(*MessageInput){
+		"text":        func(in *MessageInput) { in.Body = "something else" },
+		"attachments": func(in *MessageInput) { in.Attachments = []string{"image-one"} },
+	} {
+		repeat := in
+		differ(&repeat)
+		got, err := service.Post(context.Background(), repeat)
+		if err != nil || got.Message.ID != first.Message.ID || got.Message.Body != in.Body || got.Message.AgentDelivery != store.AgentQueued ||
+			got.Outcome != "" || !strings.Contains(got.NotDelivered, "differ from the stored message") || steers != 0 {
+			t.Fatalf("a repeat with other %s = %+v, %v after %d steers; want the queued row, why nothing was delivered, and no steer", name, got, err, steers)
+		}
+	}
+	got, err := service.Post(context.Background(), in)
+	if err != nil || got.Outcome != acphost.OutcomeInjected || got.NotDelivered != "" || steers != 1 {
+		t.Fatalf("the repeat with the stored text = %+v, %v after %d steers; want it steered once", got, err, steers)
+	}
+}

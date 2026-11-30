@@ -1325,10 +1325,11 @@ unchanged with no `outcome` when the agent no longer held it queued; or
 `uncertain` with `failure.code` `write_uncertain` and the error when the steer
 failed. A member without **Steer** on the session is denied (`-32001`) by the
 route's guard before the repeat is looked at, as for any `run.inject`. A
-repeat that sends nothing because the session is protected, the member does
-not control it, the session is paused, still waking or starting, or the agent
-does not support steering returns the message as stored, still queued, with the
-reason in `not_delivered`. A server from before this returns the message
+repeat that sends nothing because its text or attachments differ from the
+stored message, the session is protected, the member does not control it, the
+session is paused, still waking or starting, or the agent does not support
+steering returns the message as stored, still queued, with the reason in
+`not_delivered`. A server from before this returns the message
 unchanged, without `not_delivered`.
 `run.room.list` and the `run.inject` result give a message queued behind a
 running turn `behind_turn_steerable` when its agent can take it into the turn
