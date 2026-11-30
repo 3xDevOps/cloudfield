@@ -839,12 +839,13 @@ func (d *acpDriver) setRun(run domain.RunID, r *acpRun) {
 		delete(d.behind, run)
 		d.mu.Unlock()
 		if !r.session.Requeue(queued) {
-			// The agent went away while its session opened; its end may
-			// reopen nothing.
+			// The agent went away while its session opened, and not every
+			// such end opens another.
 			for _, q := range queued {
 				q.Unsent()
 				const title = "Message not delivered: agent connection closed"
-				if r.session.Notice("error", title, q.Text()) != nil {
+				// Only a closed session has let go of the item log.
+				if errors.Is(r.session.Notice("error", title, q.Text()), acphost.ErrClosed) {
 					d.notice(run, "error", title, q.Text())
 				}
 			}
