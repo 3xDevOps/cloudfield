@@ -16,7 +16,7 @@ import { SectionLabel } from '@/components/ui/section-label'
 import { api } from '@/lib/api'
 import { useClock } from '@/lib/clock'
 import { isRetainedRun } from '@/lib/commands'
-import { errorSentence, formatBytes } from '@/lib/format'
+import { errorSentence, formatBytes, message } from '@/lib/format'
 import { memberName, resolveMember } from '@/lib/member-name'
 import { needsYou } from '@/lib/needs-you'
 import { plainReason } from '@/lib/reasons'
@@ -232,6 +232,42 @@ function container(run: RunRecord): string {
   return run.asleep_saved ? 'Saved to disk, kept for reopening' : 'Stopped, kept for reopening'
 }
 
+export const heldPollMs = 10_000
+
+/** The server's own sentences on what held the session's VM back for CPU or memory, re-read while the session runs. */
+export function Held({ run }: { run: RunRecord }) {
+  const live = useCapability().hasMethod('run.held') && !isTerminal(run.status)
+  const [held, setHeld] = useState<{ runID: string; lines: string[]; error?: string }>()
+  useEffect(() => {
+    if (!live) return
+    let current = true
+    let timer: number | undefined
+    const read = () => {
+      api.runHeld(run.id).then(
+        (answer) => current && setHeld({ runID: run.id, lines: answer.lines }),
+        (err) => current && setHeld({ runID: run.id, lines: [], error: message(err) }),
+      ).finally(() => {
+        if (current) timer = window.setTimeout(read, heldPollMs)
+      })
+    }
+    read()
+    return () => {
+      current = false
+      window.clearTimeout(timer)
+    }
+  }, [live, run.id])
+  if (!live || held?.runID !== run.id) return null
+  if (held.error) return <Row label="Held back"><span className="text-state-failed">{held.error}</span></Row>
+  if (held.lines.length === 0) return null
+  return (
+    <Row label="Held back">
+      <span className="flex flex-col gap-1 text-state-needs-you">
+        {held.lines.map((line) => <span key={line}>{line}</span>)}
+      </span>
+    </Row>
+  )
+}
+
 function Facts({ run, agent, agentName, inset }: { run: RunRecord; agent: AgentTerminal; agentName: string; inset: boolean }) {
   const status = useStore((s) => s.roomStatus[run.id])
   const selfID = useStore((s) => s.info?.member.id)
@@ -268,6 +304,7 @@ function Facts({ run, agent, agentName, inset }: { run: RunRecord; agent: AgentT
             : 'Nobody else'}
         </Row>
         <Row label="Sandbox">{container(run)}</Row>
+        <Held run={run} />
         {containerBytes !== undefined && (
           <Row label="Sandbox size">{formatBytes(containerBytes)} <span className="text-muted">outside the mounted home, checkout and cache</span></Row>
         )}
