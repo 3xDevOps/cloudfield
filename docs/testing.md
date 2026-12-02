@@ -188,7 +188,7 @@ CI splits the suite into four jobs. Each test of `./internal/server` runs in
 exactly one of them: three jobs take tests by name, and
 `integration (server-rest, browser)` skips those names, so it runs every
 other test in the package, a new one included. The name lists are the
-`SERVER_*_TESTS` variables at the top of `.github/workflows/ci-suite.yml`.
+`SERVER_*_TESTS` variables in `.github/server-test-lists.env`.
 To repeat a job that failed:
 
 | CI job | Variables |
@@ -1623,8 +1623,10 @@ runners by editing a workflow. Its `size` input picks an Azure runner with
 4, 8 or 16 CPUs, `node` adds Node and bun, `go-cache` names the compiler
 cache lane to restore (`native` unless said), and `docker-cache` lets the
 job's commands read, and on `main` write, the Actions cache for image builds.
-`script-tests`, `unit-tests` and `store-tests` run through it, so their
-checks are named `<job> / run`.
+`script-tests`, `unit-tests`, `store-tests`, `dashboard`,
+`integration (scheduler, other packages)` and
+`integration (server-restart, server-flows)` run through it, so their checks
+are named `<job> / run`.
 
 A pull request that changes only `docs/**` or root-level `*.md` files runs
 `audit` and nothing else, unless it changes a Go file there,
