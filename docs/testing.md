@@ -23,6 +23,7 @@ pull request sessions are in
 | The role card or the guidance behind it (`internal/coordhooks/guide.go`, `internal/coordcli`, `internal/mcpbridge`) | [Session prompt eval](#session-prompt-eval) | Claude Code signed in, git, Go, spends tokens |
 | Native hook adapters (the `.mjs` files in `internal/coordhooks` and `internal/agentstatus`) | `make test-native-hooks` | Node 22.13+ |
 | `cmd/aether-edge`, `internal/edge` | `go test -race ./internal/edge/edgetest/` | Go |
+| `aether-edge relay`, `internal/edge/regional` | `go test -race ./internal/edge/regional/ ./cmd/aether-edge/` | Go |
 | `images/edge/Dockerfile` | [The edge image](#the-edge-image) | Docker, curl |
 | The edge store or `scripts/edge-update.sh` | `make test-edge-upgrade` | root, Docker with Compose and buildx, jq, curl |
 | `images/browser/` | `make browser-image && make browser-smoke` | Docker |
@@ -904,9 +905,11 @@ sh scripts/edge-nginx-test.sh
 [`images/edge/Dockerfile`](../images/edge/Dockerfile) image with fake GitHub
 credentials. It checks that the image runs as a non-root user with no shell,
 fails to start without configuration, passes its healthcheck, stops cleanly
-on `SIGTERM` without logging the secret, and keeps its key on its volume. It
-needs a container runtime, so it is not part of `make test-scripts`. The
-second argument names the runtime (default `docker`):
+on `SIGTERM` without logging the secret, and keeps its key on its volume, and
+that `relay` refuses the edge's volume, passes its healthcheck on one of its
+own and stops cleanly. It needs a container runtime, so it is not part of
+`make test-scripts`. The second argument names the runtime (default
+`docker`):
 
 ```sh
 make edge-image

@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/edge/addrlimit"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/coder/websocket"
 )
@@ -138,11 +139,6 @@ const (
 	// control socket for up to UnclaimedTTL, and the limits per address
 	// block do not bound a sender holding many blocks.
 	maxUnclaimed = 10000
-	// maxConnsPerAddress bounds the public listener's open connections
-	// from one edgeproto.RateLimitKey block. It sits far above what an
-	// office behind one NAT address holds: MaxConnsPerDevice SSH streams
-	// per install, plus sign-in pages.
-	maxConnsPerAddress = 1024
 	// drainRetryAfter and drainJitter are the reconnect hint drain gives
 	// servers: long enough for a restarted edge to listen again, and
 	// spread so its servers do not enroll at once.
@@ -172,16 +168,15 @@ type Relay struct {
 	flushed   chan struct{}
 
 	// Durations, rates and limits that tests shorten.
-	attachDeadline     time.Duration
-	httpConnWait       time.Duration
-	returnWait         time.Duration
-	unclaimedTTL       time.Duration
-	pingInterval       time.Duration
-	idleTimeout        time.Duration
-	directoryInterval  time.Duration
-	throttleRate       int64
-	maxUnclaimed       int
-	maxConnsPerAddress int
+	attachDeadline    time.Duration
+	httpConnWait      time.Duration
+	returnWait        time.Duration
+	unclaimedTTL      time.Duration
+	pingInterval      time.Duration
+	idleTimeout       time.Duration
+	directoryInterval time.Duration
+	throttleRate      int64
+	maxUnclaimed      int
 
 	mu      sync.Mutex
 	closing bool
@@ -218,8 +213,7 @@ type Relay struct {
 	// waits for before the store behind connectors closes.
 	recording sync.WaitGroup
 
-	addrMu    sync.Mutex
-	addrConns map[netip.Prefix]int
+	addrs *addrlimit.Limiter
 
 	// http pools the http connections of every server, keyed by server
 	// id as the host of the request URL.
@@ -291,40 +285,39 @@ func New(ctx context.Context, cfg Config) (*Relay, error) {
 		return nil, fmt.Errorf("relay: load egress for %s: %w", month, err)
 	}
 	r := &Relay{
-		origin:             origin,
-		origins:            origins,
-		announced:          announced,
-		notices:            cfg.Notices,
-		key:                cfg.EdgeKey,
-		pub:                cfg.EdgeKey.Public().(ed25519.PublicKey),
-		dir:                cfg.Directory,
-		store:              cfg.Egress,
-		budget:             cfg.EgressBudget,
-		flushed:            make(chan struct{}),
-		attachDeadline:     edgeproto.AttachDeadline,
-		httpConnWait:       edgeproto.HTTPConnWait,
-		returnWait:         cmp.Or(cfg.ReturnWait, edgeproto.HTTPReturnWait),
-		unclaimedTTL:       edgeproto.UnclaimedTTL,
-		pingInterval:       edgeproto.PingInterval,
-		idleTimeout:        edgeproto.ControlIdleTimeout,
-		directoryInterval:  directoryInterval,
-		throttleRate:       throttledRate,
-		maxUnclaimed:       maxUnclaimed,
-		maxConnsPerAddress: maxConnsPerAddress,
-		servers:            map[string]*registration{},
-		conns:              map[string]*relayConn{},
-		httpWaiting:        map[string]int{},
-		httpLimited:        map[string]time.Time{},
-		away:               map[string]*absence{},
-		claims:             map[string]claimGrant{},
-		directories:        map[string]*directoryWrite{},
-		revoking:           map[string]bool{},
-		connectors:         cfg.Connectors,
-		connectorUsed:      map[connectorUse]time.Time{},
-		connectorPruneAt:   connectorPruneMin,
-		addrConns:          map[netip.Prefix]int{},
-		refusalsMap:        map[string]uint64{},
-		connectorMap:       map[ConnectorKey]uint64{},
+		origin:            origin,
+		origins:           origins,
+		announced:         announced,
+		notices:           cfg.Notices,
+		key:               cfg.EdgeKey,
+		pub:               cfg.EdgeKey.Public().(ed25519.PublicKey),
+		dir:               cfg.Directory,
+		store:             cfg.Egress,
+		budget:            cfg.EgressBudget,
+		flushed:           make(chan struct{}),
+		attachDeadline:    edgeproto.AttachDeadline,
+		httpConnWait:      edgeproto.HTTPConnWait,
+		returnWait:        cmp.Or(cfg.ReturnWait, edgeproto.HTTPReturnWait),
+		unclaimedTTL:      edgeproto.UnclaimedTTL,
+		pingInterval:      edgeproto.PingInterval,
+		idleTimeout:       edgeproto.ControlIdleTimeout,
+		directoryInterval: directoryInterval,
+		throttleRate:      throttledRate,
+		maxUnclaimed:      maxUnclaimed,
+		servers:           map[string]*registration{},
+		conns:             map[string]*relayConn{},
+		httpWaiting:       map[string]int{},
+		httpLimited:       map[string]time.Time{},
+		away:              map[string]*absence{},
+		claims:            map[string]claimGrant{},
+		directories:       map[string]*directoryWrite{},
+		revoking:          map[string]bool{},
+		connectors:        cfg.Connectors,
+		connectorUsed:     map[connectorUse]time.Time{},
+		connectorPruneAt:  connectorPruneMin,
+		addrs:             addrlimit.New(addrlimit.MaxOpen),
+		refusalsMap:       map[string]uint64{},
+		connectorMap:      map[ConnectorKey]uint64{},
 	}
 	if cfg.DirectoryInterval > 0 {
 		r.directoryInterval = cfg.DirectoryInterval

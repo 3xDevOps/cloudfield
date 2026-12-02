@@ -16,12 +16,14 @@ func TestPathPatterns(t *testing.T) {
 	mux.HandleFunc("GET "+PathConnect, func(_ http.ResponseWriter, r *http.Request) { got = "connect " + r.PathValue("server_id") })
 	mux.HandleFunc("GET "+PathClaimConnect, func(_ http.ResponseWriter, r *http.Request) { got = "claim " + r.PathValue("server_id") })
 	mux.HandleFunc("GET "+PathServerData, func(_ http.ResponseWriter, r *http.Request) { got = "data " + r.PathValue("conn_id") })
+	mux.HandleFunc("GET "+PathRegionalConn, func(_ http.ResponseWriter, r *http.Request) { got = "regional " + r.PathValue("conn_id") })
 
 	id, conn := "wqc4lsjvzdzrwq3k5dabdtajwj", NewConnID()
 	for path, want := range map[string]string{
-		ConnectPath(id):      "connect " + id,
-		ClaimConnectPath(id): "claim " + id,
-		DataPath(conn):       "data " + conn,
+		ConnectPath(id):        "connect " + id,
+		ClaimConnectPath(id):   "claim " + id,
+		DataPath(conn):         "data " + conn,
+		RegionalConnPath(conn): "regional " + conn,
 	} {
 		got = ""
 		mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
