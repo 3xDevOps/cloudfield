@@ -233,15 +233,16 @@ test:
 # `make test` in four processes, for packages where one is slow: a test
 # that does not call t.Parallel runs alone in its process, on one CPU however
 # many there are. `make -j4 test-shards TEST_PKGS=./internal/scheduler` runs
-# the four at once. Each process takes the tests named Test and then a
-# letter in one TEST_SHARDS range; the last skips every range instead, so a
-# test of any name runs in exactly one of them.
-TEST_SHARDS = A-B C-L M-R
+# the four at once. Each process takes the tests whose names end in a letter
+# of one TEST_SHARDS range; the last skips every range instead, so a test of
+# any name runs in exactly one of them. The last letter, because a third of
+# internal/scheduler's test time is in names that start with A.
+TEST_SHARDS = a-e f-n o-s
 test-shards: $(TEST_SHARDS:%=test-shard-%) test-shard-rest
 test-shard-rest:
-	$(GO_TEST) -skip '^Test[$(TEST_SHARDS)]' $(TEST_PKGS)
+	$(GO_TEST) -skip '[$(TEST_SHARDS)]$$' $(TEST_PKGS)
 test-shard-%:
-	$(GO_TEST) -run '^Test[$*]' $(TEST_PKGS)
+	$(GO_TEST) -run '[$*]$$' $(TEST_PKGS)
 
 # internal/store under the race detector, as CI's store-tests job runs it.
 test-store:
@@ -287,15 +288,16 @@ test-edge-upgrade:
 # a real host, or a real release. edge-nginx-test.sh runs a real nginx on
 # loopback when one is installed, and skips otherwise.
 # No test shares a file or a port with another, so `make -j4 test-scripts`
-# runs four at a time.
+# runs four at a time. The three slowest come first, so that they start
+# together.
 SCRIPT_TESTS = $(addprefix scripts/, \
-	install-test.sh install-sysbox-test.sh deploy-test.sh publish-release-test.sh \
-	publish-pointer-test.sh promote-plan-test.sh nightly-plan-test.sh nightly-prune-test.sh \
-	create-release-tag-test.sh release-tag-commit-test.sh edge-attestation-test.sh edge-channel-takes-test.sh \
-	require-admin-test.sh release-ci-check-test.sh release-hotfix-test.sh release-tag-path-test.sh \
-	android-version-code-test.sh android-verify-signature-test.sh ci-classify-areas-test.sh ci-queue-verdict-test.sh \
-	ci-reap-queue-runs-test.sh edge-go-version-test.sh bump-agent-pins-test.sh edge-nginx-test.sh \
-	edge-update-test.sh chatgpt-plugin-test.sh claude-connector-test.sh)
+	edge-nginx-test.sh edge-update-test.sh install-test.sh install-sysbox-test.sh \
+	deploy-test.sh publish-release-test.sh publish-pointer-test.sh promote-plan-test.sh \
+	nightly-plan-test.sh nightly-prune-test.sh create-release-tag-test.sh release-tag-commit-test.sh \
+	edge-attestation-test.sh edge-channel-takes-test.sh require-admin-test.sh release-ci-check-test.sh \
+	release-hotfix-test.sh release-tag-path-test.sh android-version-code-test.sh android-verify-signature-test.sh \
+	ci-classify-areas-test.sh ci-queue-verdict-test.sh ci-reap-queue-runs-test.sh edge-go-version-test.sh \
+	bump-agent-pins-test.sh chatgpt-plugin-test.sh claude-connector-test.sh)
 .PHONY: test-desktop-shell $(SCRIPT_TESTS)
 test-scripts: test-desktop-shell $(SCRIPT_TESTS)
 test-desktop-shell:

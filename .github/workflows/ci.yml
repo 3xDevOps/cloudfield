@@ -31,11 +31,12 @@ permissions:
 # run from this branch does not cancel the base branch's in-flight run of
 # the same workflow under the trigger this file replaces.
 # The packages whose tests take longest because many of them do not call
-# t.Parallel. build-and-test leaves each list to the sharded-tests job named
-# for it, which runs the list's tests in four processes at once.
+# t.Parallel. build-and-test leaves each list to the sharded-tests job that
+# names it, which runs the list's tests in four processes at once.
 env:
   SCHEDULER_PKGS: ./internal/scheduler
   SSHD_PKGS: ./internal/sshd ./internal/children
+  CLI_PKGS: ./cmd/aether ./cmd/aether-server ./internal/acphost ./internal/assistant ./internal/serverupdate
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
@@ -48,7 +49,8 @@ concurrency:
 # and the push to main that reuses the run's verdict saves it. Go module
 # archives are separate from compiler archives, whose keys also include
 # their native or cross-build lane. Each lane has one writer; build-and-test
-# owns Linux amd64 native Go and bun, windows owns Windows amd64 native Go,
+# owns Linux amd64 native Go and bun, lint owns the Linux amd64 lane of what
+# only it builds, windows owns Windows amd64 native Go,
 # arm64 owns Linux arm64 native Go, and the windows-install arm64 update leg
 # owns Windows arm64 Go. These four Go owners also save modules for their
 # host. Each windows-install update leg owns its architecture's Windows npm
@@ -226,9 +228,13 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      # A lane of its own: no other job builds the linters, which `go run`
+      # compiles, or vets the client for Windows and macOS, and lint needs
+      # nothing the native lane holds.
       - uses: ./.github/actions/go-cache
         with:
           mode: restore
+          variant: lint
       - name: Check formatting
         run: make fmt-check
       - name: Lint workflows
@@ -258,6 +264,11 @@ jobs:
         with:
           path: ~/.cache/golangci-lint
           key: golangci-lint-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', '.golangci.yml') }}-${{ github.sha }}
+      - uses: ./.github/actions/go-cache
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        with:
+          mode: save
+          variant: lint
 
   # Out of lint, whose linters fill the runner's CPUs while these tests
   # mostly wait: one of them holds a connection idle for 75 seconds.
@@ -323,7 +334,7 @@ jobs:
       # With the race detector on a pull request too: a race that first
       # shows in the merge queue fails every entry queued behind it.
       - name: Unit tests
-        run: make test TEST_SKIP="./internal/store $SCHEDULER_PKGS $SSHD_PKGS"
+        run: make test TEST_SKIP="./internal/store $SCHEDULER_PKGS $SSHD_PKGS $CLI_PKGS"
       # Only root keeps other owners, set-user-ID bits and file capabilities
       # when it extracts an image, as the server does.
       - name: Image store tests as root
@@ -332,6 +343,11 @@ jobs:
           sudo env "PATH=$PATH" "$RUNNER_TEMP/vmimage.test" -test.run '^Test(Extract|Store)' -test.count=1 -test.v
       - name: Build binaries
         run: make build
+      # sharded-tests and store-tests restore the archive saved below, and
+      # no step above compiles their packages' tests.
+      - name: Compile the tests other jobs run
+        if: ${{ !cancelled() && (github.ref == 'refs/heads/main' || github.event_name == 'merge_group') }}
+        run: GOFLAGS='-run=^$' make test TEST_PKGS="./internal/store $SCHEDULER_PKGS $SSHD_PKGS $CLI_PKGS"
       # Own the Linux amd64 module and native compiler archives, plus bun.
       # Other native Linux amd64 jobs restore only; cross-build jobs save
       # their own compiler variants without racing this module writer.
@@ -349,7 +365,7 @@ jobs:
           mode: save
 
   sharded-tests:
-    name: sharded-tests (${{ matrix.packages }})
+    name: sharded-tests (${{ matrix.name }})
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.go == 'true') }}
     runs-on: ubuntu-latest
@@ -357,7 +373,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        packages: [SCHEDULER_PKGS, SSHD_PKGS]
+        include:
+          - name: scheduler
+            packages: SCHEDULER_PKGS
+          - name: sshd
+            packages: SSHD_PKGS
+          - name: cli
+            packages: CLI_PKGS
     steps:
       - uses: actions/checkout@v4
         with:
