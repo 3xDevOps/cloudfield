@@ -199,7 +199,7 @@ ANDROID_AAB   := aether-android-unsigned.aab
 ANDROID_BUILT := app-release-unsigned.apk
 endif
 
-.PHONY: all build proto chatgpt-plugin claude-connector agents-image browser-image browser-smoke edge-image test test-store test-agents test-integration test-e2e test-edge-upgrade test-scripts test-native-hooks vet lint vet-client lint-workflows vulncheck fmt-check public-audit dashboard android android-cli android-debug release release-binaries deploy clean
+.PHONY: all build proto chatgpt-plugin claude-connector agents-image browser-image browser-smoke edge-image test test-shards test-shards-1of2 test-shards-2of2 test-shard-rest test-store test-agents test-integration test-integration-apart test-e2e test-edge-upgrade test-scripts test-native-hooks vet lint vet-client lint-workflows vulncheck fmt-check public-audit dashboard android android-cli android-debug release release-binaries deploy clean
 
 all: build
 
@@ -225,12 +225,36 @@ browser-smoke:
 	$(BROWSER_RUN) /opt/aether-browser/smoke.mjs
 	$(BROWSER_RUN) --test /opt/aether-browser/companion.test.mjs
 
-test:
-	go test $(TEST_RACE)$(if $(TEST_RACE), $(SQLITE_NOCHECKPTR))$(if $(TEST_P), -p $(TEST_P)) -parallel 16 -timeout 20m $(TEST_PKGS)
+GO_TEST = go test $(TEST_RACE)$(if $(TEST_RACE), $(SQLITE_NOCHECKPTR))$(if $(TEST_P), -p $(TEST_P)) -parallel 16 -timeout 20m
 
-# internal/store under the race detector, as CI's store-tests job runs it.
+test:
+	$(GO_TEST) $(TEST_PKGS)
+
+# `make test` in four processes, for packages where one is slow: a test
+# that does not call t.Parallel runs alone in its process, on one CPU however
+# many there are. `make -j4 test-shards TEST_PKGS=./internal/scheduler` runs
+# the four at once. Each process takes the tests whose names end in a letter
+# of one TEST_SHARDS range; the last skips every range instead, so a test of
+# any name runs in exactly one of them. The last letter, because a third of
+# internal/scheduler's test time is in names that start with A.
+# test-shards-1of2 and test-shards-2of2 are half of the processes each, for
+# two machines.
+TEST_SHARDS = a-e f-n o-s
+empty :=
+space := $(empty) $(empty)
+TEST_SHARD_TARGETS = $(TEST_SHARDS:%=test-shard-%) test-shard-rest
+test-shards: $(TEST_SHARD_TARGETS)
+test-shards-1of2: $(wordlist 1,2,$(TEST_SHARD_TARGETS))
+test-shards-2of2: $(wordlist 3,$(words $(TEST_SHARD_TARGETS)),$(TEST_SHARD_TARGETS))
+test-shard-rest:
+	$(GO_TEST) -skip '[$(subst $(space),,$(TEST_SHARDS))]$$' $(TEST_PKGS)
+test-shard-%:
+	$(GO_TEST) -run '[$*]$$' $(TEST_PKGS)
+
+# internal/store under the race detector, as the two halves of CI's
+# store-tests job run it between them.
 test-store:
-	go test -race $(SQLITE_NOCHECKPTR) -parallel 16 -timeout 20m ./internal/store
+	+$(MAKE) test-shards TEST_RACE=-race TEST_PKGS=./internal/store
 
 # The `integration`-tagged tests (real Docker, real git), in the packages that
 # carry them - the unit tests are `make test`'s job. CI shards it with
@@ -242,6 +266,13 @@ test-integration:
 	go test $(if $(INTEGRATION_NORACE),,-race) -timeout=30m -tags integration $(INTEGRATION_PKGS) \
 		$(if $(INTEGRATION_RUN),-run '$(INTEGRATION_RUN)') \
 		$(if $(INTEGRATION_SKIP_PATTERN),-skip '$(INTEGRATION_SKIP_PATTERN)')
+
+# One package's integration tests, each top-level test in a process of its
+# own, one per CPU and at most six at once (scripts/go-test-apart.sh), for tests that wait on
+# containers more than they compute. INTEGRATION_PKGS names the one package
+# and INTEGRATION_RUN the tests.
+test-integration-apart:
+	sh scripts/go-test-apart.sh $(INTEGRATION_PKGS) '$(INTEGRATION_RUN)' $(if $(INTEGRATION_NORACE),,-race) -tags integration
 
 agents-image:
 	docker build --tag '$(AGENTS_IMAGE)' --build-arg 'BASE=$(AGENTS_BASE)' --file images/agents/Dockerfile .
@@ -274,6 +305,7 @@ test-edge-upgrade:
 test-scripts:
 	cd desktop && node --test
 	sh scripts/install-test.sh
+	sh scripts/go-test-apart-test.sh
 	sh scripts/install-sysbox-test.sh
 	sh scripts/deploy-test.sh
 	sh scripts/publish-release-test.sh
