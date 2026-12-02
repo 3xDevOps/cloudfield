@@ -53,7 +53,7 @@ var refusedSettings = []struct {
 	{[]string{
 		"AETHER_EDGE_SIGNIN_ORIGIN", "AETHER_EDGE_RELAY_ORIGIN", "AETHER_EDGE_ORIGIN_PAIRS",
 		"AETHER_EDGE_GITHUB_CLIENT_ID", "AETHER_EDGE_GITHUB_CLIENT_SECRET", "AETHER_EDGE_GITHUB_CLIENT_SECRET_FILE",
-		"AETHER_EDGE_REVIEWER_ACCOUNT_FILE",
+		"AETHER_EDGE_REVIEWER_ACCOUNT_FILE", "AETHER_EDGE_REGIONAL_RELAYS",
 	}, "it configures the edge's sign-in service, aether-edge serve, and a regional relay holds none of its settings or secrets"},
 	{[]string{"AETHER_EDGE_PROXY_LISTEN", "AETHER_EDGE_TRUSTED_PROXIES"},
 		"a regional relay ends TLS itself with nothing in front of it, since it limits connections by client address"},

@@ -37,8 +37,9 @@ func relayCommand(dataDir, emptyDir string, pub ed25519.PublicKey) *exec.Cmd {
 
 // TestRelayPairsTwoSockets runs aether-edge relay as a container runtime
 // does, with an empty working directory, HOME and TMPDIR it must not write
-// to, and pairs the two sides of a connection through it, each with a pass
-// the edge's key signed.
+// to, finds healthcheck --ready passing and relays list refusing on its
+// host, and pairs the two sides of a connection through it, each with a
+// pass the edge's key signed.
 func TestRelayPairsTwoSockets(t *testing.T) {
 	empty, data := t.TempDir(), filepath.Join(t.TempDir(), "data")
 	if err := os.Chmod(empty, 0o555); err != nil {
@@ -55,6 +56,10 @@ func TestRelayPairsTwoSockets(t *testing.T) {
 	}
 	if out, herr := edgeCommand(empty, []string{"AETHER_EDGE_METRICS_LISTEN=" + p.metrics}, "healthcheck", "--ready").CombinedOutput(); herr != nil {
 		t.Fatalf("healthcheck --ready of a running relay: %v\n%s", herr, out)
+	}
+	if out, lerr := edgeCommand(empty, []string{"AETHER_EDGE_METRICS_LISTEN=" + p.metrics}, "relays", "list").CombinedOutput(); lerr == nil ||
+		!strings.Contains(string(out), p.metrics+" is the metrics listener of a regional relay; run aether-edge relays list on the edge's host") {
+		t.Errorf("relays list on a relay's host: %v\n%s", lerr, out)
 	}
 
 	conn := edgeproto.NewConnID()

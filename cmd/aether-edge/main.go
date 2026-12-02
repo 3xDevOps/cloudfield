@@ -41,6 +41,7 @@ var commands = map[string]func(args []string) error{
 	"serve":       serve,
 	"relay":       relayCmd,
 	"healthcheck": func(args []string) error { return healthcheck(args, envname.Getenv, os.Stdout) },
+	"relays":      func(args []string) error { return relays(args, envname.Getenv, os.Stdout) },
 	"servers":     func(args []string) error { return servers(args, envname.Getenv, os.Stdout) },
 	"accounts":    func(args []string) error { return accounts(args, envname.Getenv, os.Stdout) },
 	"retiring":    func(args []string) error { return retiring(args, envname.Getenv, os.Stdout) },
@@ -93,6 +94,7 @@ commands:
   serve          run the edge (aether-edge serve -h lists its options)
   relay          run a regional relay (aether-edge relay -h lists its options)
   healthcheck    exit 0 when the edge on this machine answers (--ready: is ready), 1 with the reason
+  relays         the regional relays of the edge on this machine, as it last probed them: relays list [--json]
   servers        list, remove, block and unblock servers
   accounts       list, block, unblock and delete accounts
   retiring       who the edge last saw on each origin pair: retiring [--origin <relay origin>] [--json]
@@ -148,7 +150,9 @@ func serve(args []string) (err error) {
 	defer func() { err = errors.Join(err, svc.Close()) }()
 	// Not ctx: a stop signal during startup ends the edge through the
 	// shutdown below, not with the load it interrupted.
-	rl, err := relay.New(context.Background(), svc.RelayConfig(o.egressBudget))
+	relayCfg := svc.RelayConfig(o.egressBudget)
+	relayCfg.RegionalRelays = o.regionalRelays
+	rl, err := relay.New(context.Background(), relayCfg)
 	if err != nil {
 		return err
 	}

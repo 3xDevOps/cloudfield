@@ -40,6 +40,9 @@ type proxy struct {
 	tamper func(logEntry) (edgeproto.Message, bool)
 	// route, when set, rewrites the path of every other request.
 	route func(path string) string
+	// infoDelay holds back every answer to edgeproto.PathEdgeInfo: a
+	// longer path to the edge.
+	infoDelay time.Duration
 	// forged holds the data sockets of forged opens, by connection id,
 	// until the server dials them.
 	forged map[string]chan net.Conn
@@ -84,10 +87,13 @@ func (p *proxy) handler(backAddr string) http.Handler {
 			return
 		}
 		p.mu.Lock()
-		route := p.route
+		route, delay := p.route, p.infoDelay
 		p.mu.Unlock()
 		if route != nil {
 			r.URL.Path = route(r.URL.Path)
+		}
+		if r.URL.Path == edgeproto.PathEdgeInfo {
+			time.Sleep(delay)
 		}
 		// The transport may still be reading the request body when the
 		// edge's answer arrives; a server that is not full duplex closes

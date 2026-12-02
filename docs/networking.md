@@ -148,6 +148,12 @@ sees who connects to which server and when. The [edge guide](edge.md) covers
 the policies, what an attacker needs under each, and claiming. Invitations and
 device approval are in [teams.md](teams.md#through-an-edge).
 
+An edge can also list [regional relays](edge.md#regional-relays), hosts
+meant to carry connections on a shorter path. The server then sends HTTPS
+requests to each relay's host to time it
+([How a server chooses](edge.md#how-a-server-chooses)); a relay it cannot
+reach is never chosen.
+
 ## Plain LAN, VPN, or a cloud box
 
 With no tailnet and no edge, SSH keys and invite codes identify people.

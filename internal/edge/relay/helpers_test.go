@@ -296,7 +296,9 @@ func newEnv(t *testing.T) *env {
 	return newEnvWith(t, 0, &fakeEgress{months: map[string]int64{}})
 }
 
-func newEnvWith(t *testing.T, budget int64, egress *fakeEgress) *env {
+// newEnvWith is newEnv with an egress budget and store, listing regionals
+// as its regional relays.
+func newEnvWith(t *testing.T, budget int64, egress *fakeEgress, regionals ...string) *env {
 	t.Helper()
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -321,12 +323,13 @@ func newEnvWith(t *testing.T, budget int64, egress *fakeEgress) *env {
 	}
 	e.origin = "http://localhost:" + strconv.Itoa(port)
 	e.r, err = New(t.Context(), Config{
-		Origin:       e.origin,
-		EdgeKey:      key,
-		Directory:    e.dir,
-		Egress:       e.egress,
-		Connectors:   e.dir,
-		EgressBudget: budget,
+		Origin:         e.origin,
+		EdgeKey:        key,
+		Directory:      e.dir,
+		Egress:         e.egress,
+		Connectors:     e.dir,
+		EgressBudget:   budget,
+		RegionalRelays: regionals,
 	})
 	if err != nil {
 		t.Fatal(err)

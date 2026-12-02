@@ -44,9 +44,9 @@ type fakeEdge struct {
 	data     chan *websocket.Conn
 	hellos   chan edgeproto.Hello
 	// version, when set, replaces edgeproto.Version in the challenge;
-	// relayOrigins is Ready.RelayOrigins.
-	version      int
-	relayOrigins []string
+	// relayOrigins and regionalRelays are Ready's.
+	version                      int
+	relayOrigins, regionalRelays []string
 	// refuseBadSignatures closes a connection whose enrollment signature
 	// does not verify with a policy violation, as a relay does, instead of
 	// failing the test.
@@ -160,7 +160,7 @@ func (e *fakeEdge) control(w http.ResponseWriter, r *http.Request) {
 	e.mu.Lock()
 	notices := e.notices
 	e.mu.Unlock()
-	ready := edgeproto.Ready{ServerID: id, State: e.state, EdgeKey: e.pub, RelayOrigins: e.relayOrigins}
+	ready := edgeproto.Ready{ServerID: id, State: e.state, EdgeKey: e.pub, RelayOrigins: e.relayOrigins, RegionalRelays: e.regionalRelays}
 	if e.readyKey != nil {
 		ready.EdgeKey = e.readyKey
 	}
@@ -932,6 +932,7 @@ func TestNoEdgeMessageChangesThePolicy(t *testing.T) {
 		"account_deletion_applied": edgeproto.AccountDeletionApplied{Provider: edgeproto.ProviderGitHub, Subject: "1"},
 		"unenroll":                 edgeproto.Unenroll{},
 		"drain":                    edgeproto.Drain{},
+		"home":                     edgeproto.Home{RegionalRelay: "https://relay.example.test"},
 		"ping":                     edgeproto.Ping{},
 		"pong":                     edgeproto.Pong{},
 	}
