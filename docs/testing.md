@@ -42,7 +42,7 @@ checkptr, which `-race` turns on, is off for the SQLite library's packages
 and stays on for every other package. `make test TEST_RACE=` drops the race
 detector and those `-gcflags`; the SQLite driver is transpiled C, which the
 detector slows ten to twenty times (`internal/store` takes 26 s without it and
-over five minutes with it). In CI `make test` and `make test-store` run with
+over five minutes with it). In CI every unit test runs with
 `-race` on every event, pull requests included: a race that first showed in
 the merge queue failed every entry queued behind it.
 
@@ -1451,7 +1451,8 @@ it runs. Nothing Cloudfield ships is excluded.
 The `CI` workflow (`.github/workflows/ci.yml`) runs on every pull request,
 every merge queue entry, every push to `main` or a `release/X.Y` hotfix
 branch and nightly on `main` at 08:00 UTC. A pull request, draft or ready, runs `changes`, `audit`, `lint`,
-`script-tests`, `build-and-test`, `unit-tests`, `store-tests` and `dashboard`. Every other job lives in
+`script-tests`, `build-and-test`, `unit-tests`, `store-tests` and
+`dashboard`. Every other job lives in
 `.github/workflows/ci-suite.yml`, which `ci.yml` calls as the `suite` job, so
 a run that skips them shows one skipped `suite` check; in a run that calls it
 each job shows as `suite / <job>`.
@@ -1491,7 +1492,8 @@ the older cache in use and does not fail the push. Every other cache is
 refreshed by the nightly run and by a push that runs every job, so a session
 restores those up to a day old. One of them is `lint`'s own compiler cache:
 only `lint` builds golangci-lint, compiles every package without the race
-detector for it, and vets the client for Windows and macOS. The nightly run also
+detector for it, and vets the client for Windows and macOS. The nightly run
+also
 tests `main` against the newest agent CLIs and the latest published release;
 its result gates nothing, so read a red nightly `CI gate` on the `main` tip
 yourself. A merge queue run re-run after its push reused it does not change

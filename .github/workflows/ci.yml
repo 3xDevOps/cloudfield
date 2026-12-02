@@ -52,11 +52,11 @@ concurrency:
 # and the push to main that reuses the run's verdict saves it. Go module
 # archives are separate from compiler archives, whose keys also include
 # their native or cross-build lane. Each lane has one writer; build-and-test
-# owns Linux amd64 native Go and bun, lint owns the Linux amd64 lane of what
-# only it builds, windows owns Windows amd64 native Go,
+# owns Linux amd64 native Go and bun, windows owns Windows amd64 native Go,
 # arm64 owns Linux arm64 native Go, and the windows-install arm64 update leg
 # owns Windows arm64 Go. These four Go owners also save modules for their
-# host. Each windows-install update leg owns its architecture's Windows npm
+# host. lint owns the Linux amd64 lane of what only it builds. Each
+# windows-install update leg owns its architecture's Windows npm
 # caches. runner.environment stays in every go and bun key so a self-hosted
 # archive is never restored onto a hosted VM.
 
@@ -406,6 +406,15 @@ jobs:
       - uses: ./.github/actions/go-cache
         with:
           mode: restore
+      # As in build-and-test: internal/scheduler's native status tests skip
+      # the harnesses whose runner, node or bun, is not installed.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: web/.bun-version
+          no-cache: true
       - name: Unit tests
         run: make -j2 -O ${{ matrix.target }} TEST_PKGS="${{ env[matrix.packages] }}"
 
