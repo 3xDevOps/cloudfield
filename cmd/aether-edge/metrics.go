@@ -127,18 +127,19 @@ func readiness(ctx context.Context, ping func(context.Context) error, draining b
 	rep.Version = version.Version
 	rep.Protocol.Version, rep.Protocol.MinVersion = edgeproto.Version, edgeproto.MinVersion
 	rep.Checks.Draining, rep.Checks.Listener = draining, listener
+	var dbErr error
 	if ping != nil {
 		pingCtx, cancel := context.WithTimeout(ctx, dbCheckTimeout)
 		defer cancel()
 		rep.Checks.DB = checkOK
-		if err := ping(pingCtx); err != nil {
-			rep.Checks.DB = err.Error()
+		if dbErr = ping(pingCtx); dbErr != nil {
+			rep.Checks.DB = dbErr.Error()
 		}
 	}
 	switch {
 	case draining:
 		rep.Status = statusDraining
-	case (rep.Checks.DB == "" || rep.Checks.DB == checkOK) && rep.Checks.Listener == checkOK:
+	case dbErr == nil && rep.Checks.Listener == checkOK:
 		rep.Status = statusReady
 	case wasReady:
 		rep.Status = statusUnready

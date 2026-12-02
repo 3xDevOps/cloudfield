@@ -1541,7 +1541,11 @@ It refuses to start beside the edge's secrets: with `edge.db` or `edge_key` in
 its data directory, or with `AETHER_EDGE_SIGNIN_ORIGIN`,
 `AETHER_EDGE_RELAY_ORIGIN`, `AETHER_EDGE_ORIGIN_PAIRS`,
 `AETHER_EDGE_REVIEWER_ACCOUNT_FILE` or a GitHub client setting in its
-environment, under its `AETHER_EDGE_` or `CLOUDFIELD_EDGE_` name, as in:
+environment. It also refuses `AETHER_EDGE_PROXY_LISTEN` and
+`AETHER_EDGE_TRUSTED_PROXIES`, since it ends TLS itself, and
+`AETHER_EDGE_EGRESS_BUDGET`, since it has no egress budget of its own. The
+error names the variable under its `AETHER_EDGE_` or `CLOUDFIELD_EDGE_` name,
+as in:
 
 ```
 aether-edge: AETHER_EDGE_RELAY_ORIGIN is set: it configures the edge's sign-in service, aether-edge serve, and a regional relay holds none of its settings or secrets; remove it from this host's environment
@@ -2013,8 +2017,9 @@ Run them as the edge's user: they refuse any other user than the owner of
 `edge.db`. `--data` (default `AETHER_EDGE_DATA`, else `/var/lib/aether-edge`) goes
 before the argument. They never migrate while an edge runs, so use the running
 edge's binary or image, as `docker exec <container> aether-edge servers list`
-does. None grants anything: no command approves a device, records an owner or
-admits an account to a server.
+does. `relay` is the exception: it runs on a host of its own, which has no
+`edge.db`. None grants anything: no command approves a device, records an owner
+or admits an account to a server.
 
 ```sh
 sudo -u aether-edge aether-edge servers list
@@ -2037,7 +2042,7 @@ sudo -u aether-edge aether-edge reviewer --login <login> --server-id <server id>
 | `accounts delete` | What the person's own deletion does, except that it closes no live connection and each server receives the deletion at its next enrollment. A block stays |
 | `retiring` | Prints who the edge last saw on each origin pair ([Monitoring](#monitoring)). It changes nothing |
 | `reviewer` | Writes a [reviewer account](#reviewer-account) file, mode 0600, with a new random password, and prints the password once. It touches no database; the edge reads the file at start |
-| `relay` | Runs a [regional relay](#regional-relays) on a host of its own. It reads no database and holds no signing key, so it grants nothing |
+| `relay` | Runs a [regional relay](#regional-relays). It reads no database and holds no signing key, so it grants nothing |
 
 `servers unblock` and `accounts unblock` lift a block. Connections already open
 stay up until they end or the edge restarts (`sudo systemctl restart

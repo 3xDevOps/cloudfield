@@ -6,11 +6,9 @@ import (
 	"crypto/ed25519"
 	"crypto/tls"
 	"encoding/base64"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -45,18 +43,25 @@ type relayOptions struct {
 	edgeKey ed25519.PublicKey
 }
 
-// edgeSettings configure the edge's sign-in service, aether-edge serve. A
-// regional relay refuses them: its host must not hold the edge's secrets,
-// and a relay origin copied from the edge's environment would be the
-// edge's own.
-var edgeSettings = []string{
-	"AETHER_EDGE_SIGNIN_ORIGIN", "AETHER_EDGE_RELAY_ORIGIN", "AETHER_EDGE_ORIGIN_PAIRS",
-	"AETHER_EDGE_GITHUB_CLIENT_ID", "AETHER_EDGE_GITHUB_CLIENT_SECRET", "AETHER_EDGE_GITHUB_CLIENT_SECRET_FILE",
-	"AETHER_EDGE_REVIEWER_ACCOUNT_FILE",
+// refusedSettings are settings of aether-edge serve that a regional relay
+// refuses rather than ignores, by group with the reason it gives. A relay
+// origin copied from the edge's environment would be the edge's own.
+var refusedSettings = []struct {
+	names []string
+	why   string
+}{
+	{[]string{
+		"AETHER_EDGE_SIGNIN_ORIGIN", "AETHER_EDGE_RELAY_ORIGIN", "AETHER_EDGE_ORIGIN_PAIRS",
+		"AETHER_EDGE_GITHUB_CLIENT_ID", "AETHER_EDGE_GITHUB_CLIENT_SECRET", "AETHER_EDGE_GITHUB_CLIENT_SECRET_FILE",
+		"AETHER_EDGE_REVIEWER_ACCOUNT_FILE",
+	}, "it configures the edge's sign-in service, aether-edge serve, and a regional relay holds none of its settings or secrets"},
+	{[]string{"AETHER_EDGE_PROXY_LISTEN", "AETHER_EDGE_TRUSTED_PROXIES"},
+		"a regional relay ends TLS itself with nothing in front of it, since it limits connections by client address"},
+	{[]string{"AETHER_EDGE_EGRESS_BUDGET"}, "a regional relay has no egress budget of its own"},
 }
 
 // parseRelayOptions reads each variable through getenv under its
-// CLOUDFIELD_ name, else its AETHER_ name, and refuses an edge setting by
+// CLOUDFIELD_ name, else its AETHER_ name, and names a refused setting by
 // the name it is set under.
 func parseRelayOptions(args []string, getenv func(string) string) (relayOptions, error) {
 	env := func(name string) string { return envname.Get(getenv, name) }
@@ -84,11 +89,12 @@ func parseRelayOptions(args []string, getenv func(string) string) (relayOptions,
 	if fs.NArg() != 0 {
 		return relayOptions{}, fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
-	for _, old := range edgeSettings {
-		for _, name := range []string{envname.New(old), old} {
-			if getenv(name) != "" {
-				return relayOptions{}, fmt.Errorf("%s is set: it configures the edge's sign-in service, aether-edge serve, and a regional relay "+
-					"holds none of its settings or secrets; remove it from this host's environment", name)
+	for _, refused := range refusedSettings {
+		for _, old := range refused.names {
+			for _, name := range []string{envname.New(old), old} {
+				if getenv(name) != "" {
+					return relayOptions{}, fmt.Errorf("%s is set: %s; remove it from this host's environment", name, refused.why)
+				}
 			}
 		}
 	}
@@ -132,16 +138,17 @@ func relayCmd(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err = checkDataDir(o.dataDir); err != nil {
-		return err
-	}
+	// Before checkDataDir: on a copy of the edge's volume its chown or chmod
+	// advice would come first and not help. A lookup that fails otherwise,
+	// as in a directory this user cannot enter, is checkDataDir's to report.
 	for _, name := range []string{"edge.db", keyFile} {
 		if _, err = os.Lstat(filepath.Join(o.dataDir, name)); err == nil {
 			return fmt.Errorf("data directory %s holds %s, a file of the edge's sign-in service, aether-edge serve; a regional relay "+
 				"holds no database or signing key: give it a data directory of its own (--data, AETHER_EDGE_DATA)", o.dataDir, name)
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("data directory: %w", err)
 		}
+	}
+	if err = checkDataDir(o.dataDir); err != nil {
+		return err
 	}
 
 	rl := regional.New(regional.Config{Origin: o.origin, EdgeKey: o.edgeKey})

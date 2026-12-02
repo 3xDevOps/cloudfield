@@ -288,8 +288,10 @@ func (r *Relay) pair(w http.ResponseWriter, req *http.Request, l *link) {
 	}
 	r.mu.Unlock()
 	if draining {
-		_ = p.ws.Close(websocket.StatusGoingAway, stopping)
 		r.refuse(w, refusalDraining)
+		// The close handshake can wait seconds on a silent peer; the client
+		// gets its 503 as soon as this returns.
+		go func() { _ = p.ws.Close(websocket.StatusGoingAway, stopping) }()
 		return
 	}
 	defer r.copies.Done()

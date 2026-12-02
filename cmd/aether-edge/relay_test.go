@@ -149,18 +149,21 @@ func TestRelayOptions(t *testing.T) {
 			t.Errorf("%s: %v, want %q", tt.name, err, tt.want)
 		}
 	}
-	for _, old := range edgeSettings {
-		for _, name := range []string{old, envname.New(old)} {
-			want := name + " is set: it configures the edge's sign-in service"
-			if _, err := parseRelayOptions(nil, envOf(with(name, "copied-from-the-edge"))); err == nil || !strings.HasPrefix(err.Error(), want) {
-				t.Errorf("%s set: %v, want %q", name, err, want)
+	for _, refused := range refusedSettings {
+		for _, old := range refused.names {
+			for _, name := range []string{old, envname.New(old)} {
+				want := name + " is set: " + refused.why + "; remove it from this host's environment"
+				if _, err := parseRelayOptions(nil, envOf(with(name, "copied-from-the-edge"))); err == nil || err.Error() != want {
+					t.Errorf("%s set: %v, want %q", name, err, want)
+				}
 			}
 		}
 	}
 }
 
 // TestRelayRefusesTheEdgesData refuses a data directory holding the edge's
-// database or signing key before it binds anything.
+// database or signing key before it binds anything, and before it checks
+// the directory's mode and owners.
 func TestRelayRefusesTheEdgesData(t *testing.T) {
 	key := testEdgeKey(t)
 	for _, name := range []string{"edge.db", keyFile} {
@@ -169,6 +172,9 @@ func TestRelayRefusesTheEdgesData(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(data, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(data, 0o755); err != nil {
 			t.Fatal(err)
 		}
 		err := relayCmd([]string{"--data", data, "--dev-listen", "127.0.0.1:0", "--metrics-listen", "127.0.0.1:0",
