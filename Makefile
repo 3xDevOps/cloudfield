@@ -244,7 +244,7 @@ test-integration:
 		$(if $(INTEGRATION_SKIP_PATTERN),-skip '$(INTEGRATION_SKIP_PATTERN)')
 
 # One package's integration tests, each top-level test in a process of its
-# own, one per CPU at once (scripts/go-test-apart.sh), for tests that wait on
+# own, one per CPU and at most six at once (scripts/go-test-apart.sh), for tests that wait on
 # containers more than they compute. INTEGRATION_PKGS names the one package
 # and INTEGRATION_RUN the tests.
 test-integration-apart:

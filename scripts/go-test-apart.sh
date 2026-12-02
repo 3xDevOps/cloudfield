@@ -10,8 +10,10 @@
 # -test.list names the tests, so a new test that matches the pattern runs
 # without being added anywhere. Every test's output is printed whole after
 # all have finished, failures last, and a pattern that matches nothing is an
-# error. GO_TEST_APART_JOBS is how many run at once (default: one per CPU;
-# sixteen at once on four CPUs starved the tests into their own timeouts).
+# error. GO_TEST_APART_JOBS is how many run at once (default: one per CPU,
+# at most six). Sixteen at once on four CPUs starved the tests into their
+# own timeouts, and on sixteen CPUs eight and twelve at once each lost a
+# test that waited too long for its container while six never did.
 # GO_TEST_APART_TIMEOUT is each process's -test.timeout (default 30m).
 set -eu
 
@@ -33,6 +35,7 @@ cd "$package"
 # xargs runs at most $jobs at once. Each process leaves a log, and a marker
 # when it fails; a test with no log never ran and counts as failed.
 jobs=${GO_TEST_APART_JOBS:-$(getconf _NPROCESSORS_ONLN)}
+[ -n "${GO_TEST_APART_JOBS:-}" ] || [ "$jobs" -le 6 ] || jobs=6
 GO_TEST_APART_TIMEOUT=${GO_TEST_APART_TIMEOUT:-30m} xargs -P "$jobs" -n 1 sh -c \
 	'"$0/pkg.test" -test.run "^$1\$" -test.v -test.timeout "$GO_TEST_APART_TIMEOUT" >"$0/$1.log" 2>&1 || : >"$0/$1.failed"' \
 	"$dir" <"$dir/names" || true
