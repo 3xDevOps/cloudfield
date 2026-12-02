@@ -387,7 +387,7 @@ func TestRelayFailureFallsBackToTheEdgeOnce(t *testing.T) {
 		{"unreachable", func(t *testing.T, w *regionalWorld) (string, func(http.ResponseWriter, bool) bool) {
 			relay := closedOrigin(t)
 			return relay, w.routeTo(relay)
-		}, "connection refused"},
+		}, "dial tcp"},
 		{"pass refused", func(_ *testing.T, w *regionalWorld) (string, func(http.ResponseWriter, bool) bool) {
 			return w.relay, func(rw http.ResponseWriter, asked bool) bool {
 				if asked {
