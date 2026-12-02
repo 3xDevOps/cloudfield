@@ -88,25 +88,35 @@ func TestRevocationsEndRelayedSessions(t *testing.T) {
 	h.carriedBy(g.origin, 0)
 }
 
-// carriedTo is the nth Carried the edge sent s after from.
+// carriedTo is the Carried the edge sent on the nth control channel that
+// enrolled as s after from. Channels count by their Hello, which the
+// proxy records before the edge reads it: a channel that leaves at Ready,
+// as edge move's probe does, can be gone before its Carried crosses the
+// proxy.
 func (h *harness) carriedTo(s *serverNode, from, nth int) edgeproto.Carried {
 	h.t.Helper()
-	var got []edgeproto.Carried
-	eventually(h.t, fmt.Sprintf("carried %d to %s", nth, s.id), func() error {
-		got = got[:0]
+	var got edgeproto.Carried
+	eventually(h.t, fmt.Sprintf("carried on control channel %d of %s", nth, s.id), func() error {
 		h.proxy.mu.Lock()
 		defer h.proxy.mu.Unlock()
+		var links []*controlLink
 		for _, e := range h.proxy.log[from:] {
-			if c, ok := e.msg.(edgeproto.Carried); ok && e.fromEdge && e.serverID == s.id {
-				got = append(got, c)
+			if e.serverID != s.id {
+				continue
+			}
+			switch m := e.msg.(type) {
+			case edgeproto.Hello:
+				links = append(links, e.link)
+			case edgeproto.Carried:
+				if e.fromEdge && len(links) >= nth && e.link == links[nth-1] {
+					got = m
+					return nil
+				}
 			}
 		}
-		if len(got) < nth {
-			return fmt.Errorf("%d so far", len(got))
-		}
-		return nil
+		return fmt.Errorf("%d channels and no Carried on that one so far", len(links))
 	})
-	return got[nth-1]
+	return got
 }
 
 // TestRelayedSessionsAcrossControlChannels follows two connections
@@ -137,8 +147,8 @@ func TestRelayedSessionsAcrossControlChannels(t *testing.T) {
 	alive(t, "bob after the control channel was replaced", sb)
 
 	// The probe enrolls from another process, which holds no connection,
-	// reads Ready and leaves: the first Carried is the probe's, the second
-	// the server's own.
+	// reads Ready and leaves: the first control channel is the probe's, the
+	// second the server's own.
 	from = h.proxy.mark()
 	if _, err := moveHeld(t, s, h.relayURL, "http://127.0.0.3:9"); err == nil {
 		t.Fatal("the move to an address the edge does not serve went through")
