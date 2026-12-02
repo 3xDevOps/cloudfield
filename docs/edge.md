@@ -910,7 +910,8 @@ certificates for its names (`--listen`, the default).
 - A Linux host with systemd 248 or newer, or a container runtime, and a public
   IPv4 address. The edge limits requests by client address, so no other proxy or
   load balancer may sit between clients and the edge's own proxy.
-- Outbound HTTPS to `github.com`, `api.github.com` and Let's Encrypt.
+- Outbound HTTPS to `github.com`, `api.github.com`, Let's Encrypt and each
+  origin in `--regional-relays` ([Checking the relays](#checking-the-relays)).
 - Two DNS names and a GitHub OAuth app per address pair, and egress bandwidth ([Egress
   budget](#egress-budget)).
 
@@ -1147,6 +1148,7 @@ and names the problem, such as `no GitHub OAuth app is configured; set
 | `--origin-pairs` | `AETHER_EDGE_ORIGIN_PAIRS` | None. More origin pairs, each with its own GitHub OAuth app ([More than one address pair](#more-than-one-address-pair)) |
 | `--retiring-pairs` | `AETHER_EDGE_RETIRING_PAIRS` | None. Pairs that are retiring, each with its replacement and an optional date ([Retiring an address pair](#retiring-an-address-pair)) |
 | `--retired-pairs` | `AETHER_EDGE_RETIRED_PAIRS` | None. Pairs taken out of service, at most 16, each with its replacement; their hosts answer 410 ([Retired](#retired)) |
+| `--regional-relays` | `AETHER_EDGE_REGIONAL_RELAYS` | None. Origins of the [regional relays](#regional-relays) servers may choose, comma-separated, at most 16 |
 
 ### More than one address pair
 
@@ -1480,9 +1482,11 @@ tokens and sessions are not touched by this.
 
 A **regional relay** is `aether-edge relay` on a host of its own, meant to
 carry connections on a shorter path than through the edge's host. It is not
-the edge's relay origin, which the edge itself serves. In this release
-nothing routes to a regional relay: no edge, server or client uses one yet,
-and running one changes nothing for anyone.
+the edge's relay origin, which the edge itself serves. In this release the
+edge lists its regional relays to servers and checks them, and each server
+measures which of them, or the edge, answers it fastest. Connections still
+go through the edge until a later release: no client or server sends a
+connection's bytes through a regional relay yet.
 
 It holds the edge's public key and its own TLS certificate: no database, no
 signing key and no device token, and it connects to nothing but Let's
@@ -1540,8 +1544,8 @@ address's limits. Do the same with `curl -4`.
 It refuses to start beside the edge's secrets: with `edge.db` or `edge_key` in
 its data directory, or with `AETHER_EDGE_SIGNIN_ORIGIN`,
 `AETHER_EDGE_RELAY_ORIGIN`, `AETHER_EDGE_ORIGIN_PAIRS`,
-`AETHER_EDGE_REVIEWER_ACCOUNT_FILE` or a GitHub client setting in its
-environment. It also refuses `AETHER_EDGE_PROXY_LISTEN` and
+`AETHER_EDGE_REVIEWER_ACCOUNT_FILE`, `AETHER_EDGE_REGIONAL_RELAYS` or a
+GitHub client setting in its environment. It also refuses `AETHER_EDGE_PROXY_LISTEN` and
 `AETHER_EDGE_TRUSTED_PROXIES`, since it ends TLS itself, and
 `AETHER_EDGE_EGRESS_BUDGET`, since it has no egress budget of its own. The
 error names the variable under its `AETHER_EDGE_` or `CLOUDFIELD_EDGE_` name,
@@ -1560,6 +1564,93 @@ the edge. `/metrics` exports `aether_edge_splices`,
 `aether_edge_relayed_bytes_total`, `aether_edge_draining` and
 `aether_edge_refusals_total{reason}`. The [egress budget](#egress-budget) of
 the edge does not count a regional relay's bytes.
+
+#### Adding a relay to the edge
+
+List each relay's origin in `AETHER_EDGE_REGIONAL_RELAYS`
+(`--regional-relays`), comma-separated, at most 16, and restart the edge:
+
+```sh
+AETHER_EDGE_REGIONAL_RELAYS=https://<regional-relay-host-1>,https://<regional-relay-host-2>
+```
+
+The edge refuses to start on an origin that is not `https://host[:port]`
+(`http://` on a loopback host with `--dev-listen`), one named twice
+(`https://<host>:443` and `https://<host>` are one relay), or one on a host
+name of its own address pairs, served, retiring or retired:
+
+```
+aether-edge: --regional-relays: https://edge.example.com is on edge.example.com, a host of this edge's address pairs; a regional relay runs on a host of its own
+```
+
+The edge lists the relays in `regional_relays` of every `ready` it sends a
+server; a server that does not know the field ignores it. To remove a relay,
+remove its origin and restart the edge, then stop the relay.
+
+#### Checking the relays
+
+The edge probes each relay at `GET /v1/relay` when it starts and every 20
+seconds, waiting at most 5 seconds. A relay is `up` when it answers 200, is
+not draining, holds this edge's key, serves the origin as listed and has a
+clock within 30 seconds of the edge's. One failed probe marks it `down` and
+one good probe `up`; the edge logs each change once, as `relay: regional
+relay down` with the reason or `relay: regional relay up`. A down relay never
+makes the edge unready.
+
+`aether-edge relays list` reads the edge's `/readyz` on its metrics listener,
+as `healthcheck` does (`--metrics-listen`, `AETHER_EDGE_METRICS_LISTEN`), and
+prints each relay's state, the reason when it is down, and how many servers
+holding a control channel chose it last:
+
+```sh
+sudo -u aether-edge aether-edge relays list    # in a container: sudo docker exec aether-edge aether-edge relays list
+```
+
+```
+REGIONAL RELAY                STATE  SERVERS  REASON
+https://relay-eu.example.com  up     3        -
+https://relay-us.example.com  down   0        other edge key: the relay holds "SHA256:<fingerprint>", this edge's is SHA256:<fingerprint>; set the relay's AETHER_EDGE_PUBLIC_KEY to the key field of https://edge.example.com/v1/edge
+```
+
+The reason is the probe's own error, its first 512 bytes and `...` when
+longer, such as `Get
+"https://<host>/v1/relay": dial tcp ...: connection refused`, `GET
+https://<host>/v1/relay answered 503 Service Unavailable`, `draining`,
+`other origin: the relay serves "<origin>"` or `clock off by <duration>,
+more than 30s: set the clocks of the relay and the edge`. `--json` prints
+the `relays` list of `/readyz`: `[{"origin", "state", "reason",
+"servers"}]`. While the edge lists a relay, `/metrics` exports
+`aether_edge_regional_relay_up{relay}` (1 when up) and
+`aether_edge_servers_by_regional_relay{relay}`, with `relay="edge"` for
+servers that chose none.
+
+#### How a server chooses
+
+After each `ready` that lists regional relays, and every 10 minutes while
+that control connection lasts, a server measures the edge (`GET /v1/edge`)
+and each relay (`GET /v1/relay`) at once. It sends two requests to each on
+one new connection and times the second, so DNS, TCP and TLS setup do not
+count, within 5 seconds and through `HTTPS_PROXY` when it is set. A relay
+answers only when it is not draining, holds the edge key the server pinned
+and serves the origin as listed, which the edge's probe also checks. The
+fastest to answer wins; the edge wins a tie, and when no relay answers. The
+server reports its choice in a `home` message after every measurement, and
+the edge counts a relay it does not list as none. A server whose edge is at
+an `https://` origin never measures an `http://` relay. Servers from before
+this release ignore the list, send nothing, and count as `edge`.
+
+`sudo cloudfield-server edge status` shows the latest measurement while the
+server is connected. The server writes it to `edge/status.json` in its data
+directory, and logs `edge: regional relay chosen` after its first
+measurement on each control connection and when its choice changes:
+
+```
+regional     https://relay-eu.example.com answered fastest (edge 85ms, https://relay-eu.example.com 12.3ms, https://relay-us.example.com: GET https://relay-us.example.com/v1/relay answered 503 Service Unavailable), measured 4m12s ago
+```
+
+When the edge answered fastest the line starts `none: the edge answered
+fastest`. In this release the choice changes nothing else: every connection
+still goes through the edge.
 
 ### Firewall
 
@@ -2017,9 +2108,10 @@ Run them as the edge's user: they refuse any other user than the owner of
 `edge.db`. `--data` (default `AETHER_EDGE_DATA`, else `/var/lib/aether-edge`) goes
 before the argument. They never migrate while an edge runs, so use the running
 edge's binary or image, as `docker exec <container> aether-edge servers list`
-does. `reviewer` and `relay` are the exceptions: neither opens `edge.db`, and
-`relay` runs on a host of its own. None grants anything: no command approves a device, records an owner
-or admits an account to a server.
+does. `reviewer`, `relay` and `relays list` are the exceptions: none opens
+`edge.db`; `relay` runs on a host of its own and `relays list` reads only the
+metrics listener, as `healthcheck` does. None grants anything: no command
+approves a device, records an owner or admits an account to a server.
 
 ```sh
 sudo -u aether-edge aether-edge servers list
@@ -2032,6 +2124,7 @@ sudo -u aether-edge aether-edge accounts unblock github:<user id>
 sudo -u aether-edge aether-edge accounts delete github:<user id>
 sudo -u aether-edge aether-edge retiring [--origin <relay origin>] [--json]
 sudo -u aether-edge aether-edge reviewer --login <login> --server-id <server id> <file>
+sudo -u aether-edge aether-edge relays list [--json]
 ```
 
 | Command | Effect |
@@ -2043,6 +2136,7 @@ sudo -u aether-edge aether-edge reviewer --login <login> --server-id <server id>
 | `retiring` | Prints who the edge last saw on each origin pair ([Monitoring](#monitoring)). It changes nothing |
 | `reviewer` | Writes a [reviewer account](#reviewer-account) file, mode 0600, with a new random password, and prints the password once. It touches no database; the edge reads the file at start |
 | `relay` | Runs a [regional relay](#regional-relays). It reads no database and holds no signing key, so it grants nothing |
+| `relays list` | Prints the edge's regional relays as it last probed them ([Checking the relays](#checking-the-relays)). It changes nothing |
 
 `servers unblock` and `accounts unblock` lift a block. Connections already open
 stay up until they end or the edge restarts (`sudo systemctl restart

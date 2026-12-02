@@ -60,6 +60,9 @@ type registration struct {
 	claimed      bool
 	directory    []edgeproto.DirectoryEntry
 	hasDirectory bool
+	// home is the regional relay the server last chose, empty for none.
+	// It is guarded by Relay.mu.
+	home string
 }
 
 // send writes m once Ready is sent, or fails when g ends first.
@@ -236,7 +239,7 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix, origin string) (*r
 	}
 	notices, noticesSig := r.signNotices(id, origin, hello.NoticeNonce)
 	if err := reg.write(edgeproto.Ready{ServerID: id, State: state, EdgeKey: r.pub, RelayOrigins: r.announced,
-		Notices: notices, NoticesSignature: noticesSig}); err != nil {
+		Notices: notices, NoticesSignature: noticesSig, RegionalRelays: r.regionalRelays}); err != nil {
 		r.unregister(reg, err)
 		return nil, err
 	}
@@ -426,6 +429,15 @@ func (r *Relay) handle(reg *registration, m edgeproto.Message) error {
 		return r.ownerChanged(reg, r.recordOwner(reg, func(ctx context.Context) error { return r.dir.DropOwner(ctx, reg.id) }))
 	case edgeproto.AccountDeletionApplied:
 		r.deletionApplied(reg, edgeproto.AccountDeleted(m))
+		return nil
+	case edgeproto.Home:
+		home := m.RegionalRelay
+		if r.regionals[home] == nil {
+			home = ""
+		}
+		r.mu.Lock()
+		reg.home = home
+		r.mu.Unlock()
 		return nil
 	case edgeproto.Unenroll:
 		return r.leave(reg)

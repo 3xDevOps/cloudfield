@@ -82,6 +82,9 @@ type Status struct {
 	Heartbeat time.Time `json:"heartbeat,omitzero"`
 	// Protocol is the edge protocol version of the connection.
 	Protocol int `json:"protocol,omitempty"`
+	// Regional is the connection's latest measurement of the edge and the
+	// regional relays it listed, nil while it listed none.
+	Regional *Regional `json:"regional,omitempty"`
 }
 
 // HeartbeatMaxAge is how old the heartbeat of a live control connection

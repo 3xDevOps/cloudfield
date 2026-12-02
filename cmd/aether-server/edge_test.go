@@ -109,6 +109,19 @@ func TestEdgeStatusReportsAStaleConnection(t *testing.T) {
 			[]string{"connection   connected since", "the edge last answered 5s ago"}, nil},
 		{"universal connector", edgeagent.Status{Connected: true, Since: since, PID: os.Getpid(), Heartbeat: now, Protocol: edgeproto.VersionUniversalMCP},
 			[]string{"connector    https://edge.cloudfield.ai/mcp/", "universal    https://edge.cloudfield.ai/mcp  (the connector URL for members with a GitHub account linked; aether mcp prints each member's)"}, nil},
+		{"regional relay chosen", edgeagent.Status{Edge: edgeagent.DefaultURL, Connected: true, Since: since, PID: os.Getpid(), Heartbeat: now,
+			Regional: &edgeagent.Regional{Relay: "https://relay-eu.example.test", At: now.Add(-2 * time.Minute), Times: []edgeagent.Timing{
+				{Origin: edgeagent.DefaultURL, Took: 85 * time.Millisecond},
+				{Origin: "https://relay-eu.example.test", Took: 12340 * time.Microsecond},
+				{Origin: "https://relay-us.example.test", Error: "GET https://relay-us.example.test/v1/relay answered 503 Service Unavailable"},
+			}}},
+			[]string{"regional     https://relay-eu.example.test answered fastest (edge 85ms, https://relay-eu.example.test 12.3ms, " +
+				"https://relay-us.example.test: GET https://relay-us.example.test/v1/relay answered 503 Service Unavailable), measured 2m0s ago"}, nil},
+		{"the edge fastest", edgeagent.Status{Edge: edgeagent.DefaultURL, Connected: true, Since: since, PID: os.Getpid(), Heartbeat: now,
+			Regional: &edgeagent.Regional{At: now, Times: []edgeagent.Timing{
+				{Origin: edgeagent.DefaultURL, Took: 9 * time.Millisecond}, {Origin: "https://relay-eu.example.test", Took: 140 * time.Millisecond},
+			}}},
+			[]string{"regional     none: the edge answered fastest (edge 9ms, https://relay-eu.example.test 140ms), measured 0s ago"}, nil},
 		{"hung", edgeagent.Status{Connected: true, Since: since, PID: os.Getpid(), Heartbeat: now.Add(-3 * time.Minute)},
 			[]string{"connection   stale: reported connected since", "no answer from the edge for 3m0s (limit 40s)", "next         sudo systemctl status aether-server"}, errNotConnected},
 		{"killed", edgeagent.Status{Connected: true, Since: since, PID: gone.Process.Pid, Heartbeat: now},

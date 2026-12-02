@@ -115,6 +115,13 @@ type Config struct {
 	DirectoryInterval time.Duration
 	// ReturnWait overrides edgeproto.HTTPReturnWait. Zero keeps it.
 	ReturnWait time.Duration
+	// RegionalRelays are the regional relays servers choose from, each
+	// written as edgeproto.CanonicalOrigin writes it. Every Ready lists
+	// them, and the relay probes each every edgeproto.PingInterval.
+	RegionalRelays []string
+	// RegionalProbeInterval overrides edgeproto.PingInterval between two
+	// probes of the regional relays. Zero keeps it.
+	RegionalProbeInterval time.Duration
 }
 
 const (
@@ -215,6 +222,14 @@ type Relay struct {
 
 	addrs *addrlimit.Limiter
 
+	// regionalRelays are Config.RegionalRelays, regionals the state of
+	// each by origin, and probe the client that probes them every
+	// probeInterval.
+	regionalRelays []string
+	regionals      map[string]*regionalState
+	probe          *http.Client
+	probeInterval  time.Duration
+
 	// http pools the http connections of every server, keyed by server
 	// id as the host of the request URL.
 	http *http.Transport
@@ -255,6 +270,16 @@ func New(ctx context.Context, cfg Config) (*Relay, error) {
 	}
 	if len(cfg.Notices) > edgeproto.MaxRelayOrigins {
 		return nil, fmt.Errorf("relay: %d notices, limit %d", len(cfg.Notices), edgeproto.MaxRelayOrigins)
+	}
+	if len(cfg.RegionalRelays) > edgeproto.MaxRegionalRelays {
+		return nil, fmt.Errorf("relay: %d regional relays, limit %d", len(cfg.RegionalRelays), edgeproto.MaxRegionalRelays)
+	}
+	regionals := map[string]*regionalState{}
+	for _, o := range cfg.RegionalRelays {
+		if _, err := edgeproto.Origin(o); err != nil || edgeproto.CanonicalOrigin(o) != o || regionals[o] != nil {
+			return nil, fmt.Errorf("relay: regional relay %q is not a canonical origin, or is listed twice", o)
+		}
+		regionals[o] = &regionalState{reason: "not probed yet"}
 	}
 	for _, n := range cfg.Notices {
 		if !edgeproto.NoticeOrigin(n.Origin) || !edgeproto.NoticeOrigin(n.Replacement) {
@@ -316,6 +341,9 @@ func New(ctx context.Context, cfg Config) (*Relay, error) {
 		connectorUsed:     map[connectorUse]time.Time{},
 		connectorPruneAt:  connectorPruneMin,
 		addrs:             addrlimit.New(addrlimit.MaxOpen),
+		regionalRelays:    cfg.RegionalRelays,
+		regionals:         regionals,
+		probeInterval:     cmp.Or(cfg.RegionalProbeInterval, edgeproto.PingInterval),
 		refusalsMap:       map[string]uint64{},
 		connectorMap:      map[ConnectorKey]uint64{},
 	}
@@ -329,9 +357,16 @@ func New(ctx context.Context, cfg Config) (*Relay, error) {
 		IdleConnTimeout:     edgeproto.HTTPIdleTimeout,
 		DisableCompression:  true,
 	}
+	r.probe = &http.Client{
+		Transport:     &http.Transport{Proxy: http.ProxyFromEnvironment, DisableKeepAlives: true, MaxResponseHeaderBytes: 64 << 10},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 	r.egress.month, r.egress.used = month, used
 	r.ctx, r.stop = context.WithCancelCause(context.Background())
 	go r.flushLoop()
+	if len(r.regionalRelays) > 0 {
+		go r.watchRegionals()
+	}
 	return r, nil
 }
 
@@ -426,6 +461,9 @@ type Metrics struct {
 	// version of the server they were for, 0 when it was not connected.
 	ServersByOrigin   map[string]int
 	ConnectorRequests map[ConnectorKey]uint64
+	// Regionals is the state of each regional relay, as Config listed
+	// them.
+	Regionals []Regional
 }
 
 // ConnectorKey is a ConnectorRequests counter.
@@ -440,16 +478,25 @@ func (r *Relay) Metrics() Metrics {
 	for _, o := range r.origins {
 		m.ServersByOrigin[o] = 0
 	}
+	homes := map[string]int{}
 	r.mu.Lock()
 	m.Draining = r.closing
 	for _, reg := range r.servers {
 		m.ServersByProtocol[reg.version]++
 		m.ServersByOrigin[reg.origin]++
+		homes[reg.home]++
 		if reg.claimed {
 			m.Servers++
 		} else {
 			m.UnclaimedServers++
 		}
+	}
+	for _, o := range r.regionalRelays {
+		g := Regional{Origin: o, State: RegionalDown, Reason: r.regionals[o].reason, Servers: homes[o]}
+		if r.regionals[o].up {
+			g.State = RegionalUp
+		}
+		m.Regionals = append(m.Regionals, g)
 	}
 	for _, c := range r.conns {
 		if c.spliced {
