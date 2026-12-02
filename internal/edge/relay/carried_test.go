@@ -533,7 +533,9 @@ func TestFailedAttachBeforeTheRouteIsCarriedByTheEdge(t *testing.T) {
 	if err := <-answer; err != nil {
 		t.Fatalf("the client got %v, want its connection", err)
 	}
-	if m := e.r.Metrics(); m.Regionals[0].Handoffs != 0 || m.Regionals[0].Connections != 0 || m.Splices != 1 {
+	// The client has its answer just before the edge marks the splice.
+	eventually(t, "the edge splicing the connection", func() bool { return e.r.Metrics().Splices == 1 })
+	if m := e.r.Metrics(); m.Regionals[0].Handoffs != 0 || m.Regionals[0].Connections != 0 {
 		t.Fatalf("metrics %+v", m)
 	}
 }
