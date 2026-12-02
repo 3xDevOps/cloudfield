@@ -2,7 +2,10 @@
 // need. Everything here is generic; the server and the gateway build on it.
 
 import { spawn } from 'node:child_process'
+import fs from 'node:fs'
 import net from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
 
 // Each Playwright worker hands out ports from a range of its own, below the
 // 32768 where Linux starts the ports it picks for a bind to port 0. The
@@ -12,6 +15,58 @@ import net from 'node:net'
 const firstPort = Number(process.env.AETHER_E2E_PORT_BASE ?? 20000)
 const portsPerWorker = 500
 let portsHandedOut = 0
+
+// One file per port a worker has taken, holding that worker's process id,
+// in a directory every run on this host shares. A bind probe alone cannot
+// keep two runs apart: both find the port free before either server binds.
+const claims = path.join(os.tmpdir(), 'aether-e2e-ports')
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+/**
+ * Takes the port for this worker for as long as the worker lives. False when
+ * a live process of any run holds it. A worker takes its own port again, as
+ * a restart does, and the claim of a process that is gone is replaced.
+ */
+function claim(port: number): boolean {
+  fs.mkdirSync(claims, { recursive: true })
+  try {
+    // Root runs the suite in CI and a person runs it locally: both write here.
+    fs.chmodSync(claims, 0o1777)
+  } catch {
+    // Another user's directory, which that user already opened up.
+  }
+  const file = path.join(claims, String(port))
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      fs.writeFileSync(file, String(process.pid), { flag: 'wx' })
+      return true
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
+    }
+    let owner: number
+    try {
+      owner = Number(fs.readFileSync(file, 'utf8'))
+    } catch {
+      continue
+    }
+    if (owner === process.pid) return true
+    if (owner > 0 && alive(owner)) return false
+    try {
+      fs.unlinkSync(file)
+    } catch {
+      return false
+    }
+  }
+  return false
+}
 
 function bindable(port: number): Promise<boolean> {
   return new Promise((resolve) => {
@@ -28,16 +83,15 @@ function bindable(port: number): Promise<boolean> {
  *
  * Closing the probe before the caller binds leaves a window something else
  * could take the port in. No other worker of this run does, because the
- * ranges do not overlap, and no process that lets the kernel choose does,
- * because the kernel chooses above them. Another run on the same host can:
- * its ranges start elsewhere but may overlap these, so a caller that waits
- * for the port to open also checks that its own process is still alive.
+ * ranges do not overlap; no worker of another run on this host does, because
+ * a port is claimed before it is probed; and no process that lets the kernel
+ * choose does, because the kernel chooses above the ranges.
  */
 export async function reservePort(): Promise<number> {
   const base = firstPort + Number(process.env.TEST_PARALLEL_INDEX ?? 0) * portsPerWorker
   for (let tried = 0; tried < portsPerWorker; tried++) {
     const port = base + (portsHandedOut++ % portsPerWorker)
-    if (await bindable(port)) return port
+    if (claim(port) && (await bindable(port))) return port
   }
   throw new Error(`reservePort: no free port from ${base} to ${base + portsPerWorker - 1}`)
 }
