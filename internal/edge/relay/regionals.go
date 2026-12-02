@@ -107,6 +107,9 @@ func (r *Relay) probeRegionals() {
 func (r *Relay) probeRegional(ctx context.Context, origin string) error {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
+	// A request's deadline does not end the dial it started, which can stall
+	// in the TLS handshake; CloseIdleConnections does.
+	defer r.probe.CloseIdleConnections()
 	url := origin + edgeproto.PathRegionalInfo
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {

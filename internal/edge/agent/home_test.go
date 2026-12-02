@@ -166,14 +166,50 @@ func TestMeasureKeepsARelaysErrorShort(t *testing.T) {
 	}
 }
 
+// TestMeasureRefusesARelaySwitchingProtocols measures a relay that answers
+// 101 Switching Protocols and then holds the connection silent: the
+// measurement ends at once with the status, although net/http stops
+// watching the deadline of a request whose connection switched.
+func TestMeasureRefusesARelaySwitchingProtocols(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		c, aerr := ln.Accept()
+		if aerr != nil {
+			return
+		}
+		defer c.Close() //nolint:errcheck // test server
+		_, _ = http.ReadRequest(bufio.NewReader(c))
+		_, _ = io.WriteString(c, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+		_, _ = io.Copy(io.Discard, c)
+	}()
+	key, _, _ := ed25519.GenerateKey(nil)
+	a := newAgent(t, answering(t, key, after(0), nil), t.TempDir(), nil)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	measured := make(chan Regional, 1)
+	go func() { measured <- a.measure(ctx, key, []string{"http://" + ln.Addr().String()}) }()
+	select {
+	case r := <-measured:
+		if e := r.Times[1].Error; !strings.Contains(e, "answered 101 Switching Protocols") {
+			t.Fatalf("the relay's error is %q, want its status", e)
+		}
+	case <-time.After(waitFor):
+		t.Fatal("the measurement still waits on the switched connection")
+	}
+}
+
 // TestMeasureLeavesNoConnectionToAStalledRelay measures, twice, a relay
 // that offers HTTP/2 over TLS and never answers: once the measurements
 // give up, no connection to the relay stays open. Over HTTP/2 a
 // connection stays open only when the stream's reset loses a race with
 // CloseIdleConnections, which two measurements make all but certain. The
-// relay's certificate is trusted through SSL_CERT_FILE, which a process
-// reads only at its first certificate check, so the test measures in a
-// process of its own.
+// relay's certificate is the only one trusted, through SSL_CERT_FILE and an
+// empty SSL_CERT_DIR, which a process reads only at its first certificate
+// check, so the test measures in a process of its own.
 func TestMeasureLeavesNoConnectionToAStalledRelay(t *testing.T) {
 	if os.Getenv("EDGEAGENT_TEST_STALLED_RELAY") == "" {
 		cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
@@ -204,6 +240,7 @@ func TestMeasureLeavesNoConnectionToAStalledRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("SSL_CERT_FILE", roots)
+	t.Setenv("SSL_CERT_DIR", t.TempDir())
 	for range 2 {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		_, err := secondAnswer(ctx, relay.URL+edgeproto.PathRegionalInfo, func([]byte) error { return nil })

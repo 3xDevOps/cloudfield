@@ -147,16 +147,19 @@ func secondAnswer(ctx context.Context, url string, check func(body []byte) error
 		if err != nil {
 			return 0, err
 		}
+		// The status comes first: the body of a 101 is the bare connection,
+		// whose reads no deadline ends.
+		if resp.StatusCode != http.StatusOK {
+			_ = resp.Body.Close()
+			return 0, fmt.Errorf("GET %s answered %d %s", url, resp.StatusCode, http.StatusText(resp.StatusCode))
+		}
 		body, err := io.ReadAll(io.LimitReader(resp.Body, edgeproto.MaxRequestBodySize))
 		_ = resp.Body.Close()
 		took = time.Since(start)
-		switch {
-		case err != nil:
-			return 0, fmt.Errorf("GET %s: %w", url, err)
-		case resp.StatusCode != http.StatusOK:
-			return 0, fmt.Errorf("GET %s answered %d %s", url, resp.StatusCode, http.StatusText(resp.StatusCode))
+		if err == nil {
+			err = check(body)
 		}
-		if err = check(body); err != nil {
+		if err != nil {
 			return 0, fmt.Errorf("GET %s: %w", url, err)
 		}
 	}
