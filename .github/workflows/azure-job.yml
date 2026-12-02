@@ -15,7 +15,9 @@ name: Azure job
 # other value sends every job to hosted runners, so the pool can be taken
 # down without a commit. A caller cannot pass env, so `run` names every
 # variable it needs. `size` picks the pool: a job that does not get faster
-# with more CPUs costs a quarter as much on 4 as on 16.
+# with more CPUs costs a quarter as much on 4 as on 16. There are pools of
+# 4, 8 and 16; a job that named a size no pool has would wait a day for a
+# runner, so any other number is rounded down to one of them.
 on:
   workflow_call:
     inputs:
@@ -32,15 +34,15 @@ on:
         type: boolean
         default: false
       size:
-        description: CPUs of the Azure runner, 4, 8 or 16; a hosted runner has what it has
+        description: CPUs of the Azure runner, 4, 8 or 16 (another number gets the largest of those it reaches, or 4); a hosted runner has what it has
         type: number
         default: 4
       node:
-        description: Whether the job needs Node 22 and bun, with bun's install cache restored
+        description: Whether the job needs Node 22 and bun; bun's install cache is restored on a hosted runner, and an Azure runner has none saved
         type: boolean
         default: false
       docker-cache:
-        description: Whether `run` builds images with docker buildx and reads the Actions cache (--cache-from type=gha)
+        description: Whether `run` builds images with docker buildx and the Actions cache (type=gha), which it can read and, on main, write
         type: boolean
         default: false
 
@@ -56,7 +58,8 @@ jobs:
             github.event_name == 'merge_group' ||
             github.event_name == 'workflow_dispatch' ||
             (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)))
-          && fromJSON(format('{{"group":"azure-trusted","labels":["azure-linux-{0}"]}}', inputs.size)) || 'ubuntu-latest' }}
+          && fromJSON(format('{{"group":"azure-trusted","labels":["azure-linux-{0}"]}}',
+               (inputs.size >= 16 && 16) || (inputs.size >= 8 && 8) || 4)) || 'ubuntu-latest' }}
     timeout-minutes: ${{ inputs.timeout }}
     steps:
       - uses: actions/checkout@v4
