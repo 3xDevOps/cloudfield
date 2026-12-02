@@ -107,6 +107,32 @@ func TestVerifyRegionalPassRefusals(t *testing.T) {
 	}
 }
 
+// A client reads the connection id from the pass to build the path it
+// dials, so an id that could change the path is refused, and so is a pass
+// without a signature or longer than a verifier takes.
+func TestRegionalPassConn(t *testing.T) {
+	p := testPass(time.Now())
+	signed, err := SignRegionalPass(edgeKey(1), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, ok := RegionalPassConn(signed); !ok || id != p.ConnID {
+		t.Fatalf("RegionalPassConn = %q, %v, want %q", id, ok, p.ConnID)
+	}
+	unsigned, _, _ := strings.Cut(signed, ".")
+	for name, bad := range map[string]string{
+		"that is empty":       "",
+		"not in base64":       "not base64!",
+		"without a signature": unsigned,
+		"too long":            base64.RawURLEncoding.EncodeToString([]byte(`{"conn_id":"`+p.ConnID+`","pad":"`+strings.Repeat("x", MaxGrantSize)+`"}`)) + ".sig",
+		"whose id is a path":  base64.RawURLEncoding.EncodeToString([]byte(`{"conn_id":"../../v1/edge"}`)) + ".sig",
+	} {
+		if id, ok := RegionalPassConn(bad); ok {
+			t.Errorf("RegionalPassConn of a pass %s = %q, want none", name, id)
+		}
+	}
+}
+
 // A pass the edge signed but whose content is invalid is refused, and
 // SignRegionalPass refuses to produce it in the first place.
 func TestRegionalPassContentRules(t *testing.T) {

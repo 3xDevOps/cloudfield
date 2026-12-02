@@ -23,11 +23,11 @@ request ([What an edge stores](#what-an-edge-stores)).
 - **In Cloudfield Edge mode, the CLI's state**, under the app's private files
   directory in `.config/aether/`: `config.json` (the servers you linked),
   `edge-device-key` (this phone's SSH private key, mode `0600`),
-  `edge-tokens.json` (the edge's sign-in token for this device, mode `0600`)
-  and `edge.lock`. Beside them, `resolv.conf` holds the DNS servers of the
-  phone's current network, which the app reads (permission
-  `ACCESS_NETWORK_STATE`) and rewrites when the network changes. Nothing else
-  the app writes is its own.
+  `edge-tokens.json` (the edge's sign-in token for this device and when a
+  regional relay last failed, mode `0600`) and `edge.lock`. Beside them,
+  `resolv.conf` holds the DNS servers of the phone's current network, which
+  the app reads (permission `ACCESS_NETWORK_STATE`) and rewrites when the
+  network changes. Nothing else the app writes is its own.
 - **With notifications on, the push registration**, in the app's private
   storage: the distributor's address for this phone, the two Web Push keys,
   and the last error registering. The UnifiedPush connector library keeps

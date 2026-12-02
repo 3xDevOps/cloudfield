@@ -154,6 +154,10 @@ requests to each relay's host to time it
 ([How a server chooses](edge.md#how-a-server-chooses)); a relay it cannot
 reach is never chosen.
 
+When an edge names a regional relay for a connection, the client also needs
+outbound TCP 443 to that relay's host. If it cannot use the relay, the
+connection goes through the edge and the client says why on stderr.
+
 ## Plain LAN, VPN, or a cloud box
 
 With no tailnet and no edge, SSH keys and invite codes identify people.

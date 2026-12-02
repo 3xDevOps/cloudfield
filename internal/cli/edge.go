@@ -121,12 +121,21 @@ func dialEdge(ctx context.Context, dir string, cfg Config, signer ssh.Signer) (*
 		}
 		return nil, fail
 	}
+	reportFallback(nc, edge, cfg.ServerID)
 	client, err := pinnedHandshake(ctx, nc, EdgeHost(cfg.ServerID), edgeproto.AccountUser(session.Account.Account), signer,
 		pinnedHostKey(cfg.ServerID, "the linked server"))
 	if err != nil {
 		return nil, edgeFailure(edge, cfg.ServerID, &session, handshakeLayer(err), err)
 	}
 	return client, nil
+}
+
+// reportFallback says on stderr why nc, which reached serverID, came
+// through edge instead of the regional relay edge named, when it did.
+func reportFallback(nc *edgeclient.Conn, edge *edgeclient.Client, serverID string) {
+	if nc.Fallback != nil {
+		fmt.Fprintf(os.Stderr, "aether: %v\naether: reached server %s through %s instead\n", nc.Fallback, serverID, edge.Host())
+	}
 }
 
 // DialClaim claims the server that code, a claim code as aether-server
@@ -206,6 +215,7 @@ func DialJoin(ctx context.Context, cfg Config, link string) (*Conn, error) {
 	if err != nil {
 		return nil, edgeFailure(edge, serverID, &session, relayLayer(err), err)
 	}
+	reportFallback(nc, edge, serverID)
 	client, err := pinnedHandshake(ctx, nc, EdgeHost(serverID), user, signer, pinnedHostKey(serverID, "the server the invitation link names"))
 	if err != nil {
 		return nil, edgeFailure(edge, serverID, &session, handshakeLayer(err), err)
@@ -235,6 +245,7 @@ func HostKeyFingerprint(ctx context.Context, edgeURL, serverID string) (string, 
 		return "", edgeFailure(edge, serverID, nil, relayLayer(err), err)
 	}
 	defer func() { _ = nc.Close() }()
+	reportFallback(nc, edge, serverID)
 	pin := pinnedHostKey(serverID, "the listed server")
 	var fingerprint string
 	conf := &ssh.ClientConfig{

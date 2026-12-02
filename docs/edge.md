@@ -1489,8 +1489,9 @@ carry connections on a shorter path than through the edge's host. It is not
 the edge's relay origin, which the edge itself serves. In this release the
 edge lists its regional relays to servers and checks them, and each server
 measures which of them, or the edge, answers it fastest. Connections still
-go through the edge until a later release: no client or server sends a
-connection's bytes through a regional relay yet.
+go through the edge until a later release: no edge routes a connection to a
+regional relay and no server attaches to one yet. Clients already follow an
+edge that names one.
 
 It holds the edge's public key and its own TLS certificate: no database, no
 signing key and no device token, and it connects to nothing but Let's
@@ -1505,6 +1506,24 @@ second socket for one side `429`, and any host but its own `421`.
 `GET /v1/relay` answers its release, origin, the fingerprint of the edge key
 it holds, its clock, whether it is draining, and the bytes it copied since
 it started.
+
+When an edge answers a client's connection with a regional relay instead
+of carrying it, the client connects there with the pass the edge sent,
+never its device token. It needs outbound TCP 443 to the relay's host,
+through `HTTPS_PROXY` when that is set, and allows 3 seconds each for the
+TCP connect and the TLS handshake and 12 seconds until the server's first
+byte. When the relay fails, the client connects through the edge once more,
+asking for no relay, and prints:
+
+```
+aether: connect to server <server id> through a regional relay: <the relay's error, naming its host>
+aether: reached server <server id> through <edge host> instead
+```
+
+For the next 10 minutes it asks that edge for no relay; the time of the
+failure is `regional_relay_failed` in the edge's entry of
+`edge-tokens.json`. When the edge fails too, the error is the edge's, after
+the relay's. Claim connections never go through a regional relay.
 
 On the relay's host, point `<regional-relay-host>` at it with A and AAAA
 records and the CAA record of [DNS](#dns), allow inbound TCP 443, and run
