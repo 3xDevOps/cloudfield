@@ -357,8 +357,12 @@ func New(ctx context.Context, cfg Config) (*Relay, error) {
 		IdleConnTimeout:     edgeproto.HTTPIdleTimeout,
 		DisableCompression:  true,
 	}
+	// HTTP/1.1 only: an HTTP/2 stream buffers up to 4 MiB of body however
+	// little the probe reads.
+	var h1 http.Protocols
+	h1.SetHTTP1(true)
 	r.probe = &http.Client{
-		Transport:     &http.Transport{Proxy: http.ProxyFromEnvironment, DisableKeepAlives: true, MaxResponseHeaderBytes: 64 << 10},
+		Transport:     &http.Transport{Proxy: http.ProxyFromEnvironment, DisableKeepAlives: true, MaxResponseHeaderBytes: 64 << 10, Protocols: &h1},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	r.egress.month, r.egress.used = month, used

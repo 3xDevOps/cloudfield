@@ -589,9 +589,13 @@ travels inside SSH). It can learn who connects to which server and deny service,
 and send a first `--from-edge` link to another server ([Signing in and
 linking](#signing-in-and-linking)). It can serve a join page whose script reads
 an invitation's secret, then accept that one invitation: under `account` with
-its role, under `approved-devices` as a pending device. A forged account
-deletion removes access and gains none. [MCP connector](#mcp-connectors) traffic
-is the exception to end to end encryption, under both policies.
+its role, under `approved-devices` as a pending device. The regional relay list
+in `ready` is unsigned, so a compromised edge can have every server send
+`GET /v1/relay`, without credentials, to up to 16 hosts of its choice every 10
+minutes and after each enrollment, which the edge can force by closing the
+control connection ([How a server chooses](#how-a-server-chooses)). A forged
+account deletion removes access and gains none. [MCP connector](#mcp-connectors)
+traffic is the exception to end to end encryption, under both policies.
 
 ### Revoking access
 

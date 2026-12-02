@@ -3,6 +3,8 @@ package relay
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -92,6 +94,45 @@ func TestRegionalProbeBoundsHeaders(t *testing.T) {
 	if err := e.r.probeRegional(t.Context(), srv.URL); err == nil || !strings.Contains(err.Error(), "headers exceeded") {
 		t.Fatalf("probe = %v", err)
 	}
+}
+
+// TestRegionalProbeLeavesNoConnectionToAStalledRelay probes, three times,
+// a regional relay that accepts TCP and never answers the TLS handshake:
+// once the probes give up, no connection to it stays open.
+func TestRegionalProbeLeavesNoConnectionToAStalledRelay(t *testing.T) {
+	e := newEnv(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	var open, accepted atomic.Int64
+	go func() {
+		for {
+			c, aerr := ln.Accept()
+			if aerr != nil {
+				return
+			}
+			open.Add(1)
+			accepted.Add(1)
+			go func() {
+				_, _ = io.Copy(io.Discard, c)
+				_ = c.Close()
+				open.Add(-1)
+			}()
+		}
+	}()
+	for range 3 {
+		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		err = e.r.probeRegional(ctx, "https://"+ln.Addr().String())
+		cancel()
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("probe = %v, want the deadline exceeded", err)
+		}
+	}
+	eventually(t, "no connection to the stalled relay left open", func() bool {
+		return accepted.Load() == 3 && open.Load() == 0
+	})
 }
 
 // TestRegionalRelaysListedProbedAndChosen lists a regional relay and one
