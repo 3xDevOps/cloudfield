@@ -17,22 +17,39 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      # A run keeps its artifacts through "Re-run all jobs", and the Windows
+      # jobs of the new attempt take the one that is there as soon as they
+      # look. Replacing it then would delete it under a job that is
+      # downloading it, so an attempt that finds one builds nothing: the run
+      # is the same commit. A failed lookup builds.
+      - name: Look for the dashboard an earlier attempt built
+        id: earlier
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=windows-dashboard" --jq '.total_count') || count=0
+          [ "$count" = 0 ] || echo "found=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
+        if: ${{ steps.earlier.outputs.found != 'true' }}
         with:
           persist-credentials: false
       - uses: actions/setup-node@v4
+        if: ${{ steps.earlier.outputs.found != 'true' }}
         with:
           node-version: 22
       - uses: oven-sh/setup-bun@v2
+        if: ${{ steps.earlier.outputs.found != 'true' }}
         with:
           bun-version-file: web/.bun-version
           no-cache: true
       - uses: ./.github/actions/bun-cache
+        if: ${{ steps.earlier.outputs.found != 'true' }}
         with:
           mode: restore
       # Every Windows job waits on this build, and a tarball the registry
       # serves now and then fails bun's integrity check.
       - name: Build the embedded dashboard
+        if: ${{ steps.earlier.outputs.found != 'true' }}
         working-directory: web
         run: |
           for try in 1 2 3; do
@@ -41,15 +58,13 @@ jobs:
             sleep $((try * 10))
           done
           bun run build
-      # A re-run of this job replaces the artifact its earlier attempt
-      # uploaded.
       - uses: actions/upload-artifact@v4
+        if: ${{ steps.earlier.outputs.found != 'true' }}
         with:
           name: windows-dashboard
           path: web/dist
           include-hidden-files: true
           if-no-files-found: error
-          overwrite: true
           retention-days: 7
 
   # The installer's fixture scenarios need Go and nothing the other jobs
