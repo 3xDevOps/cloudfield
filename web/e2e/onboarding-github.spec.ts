@@ -13,6 +13,9 @@ import { OnboardingWizard } from './pages/wizard'
 
 const nativeImage = process.env.AETHER_E2E_STANDARD_IMAGE ?? 'aether-standard:ci'
 test.use({ serverOptions: { githubProvider: true, standardImage: nativeImage } })
+// One worker for the file: each worker compiles the provider server for
+// itself, and three compiling at once took a 4-core runner for two minutes.
+test.describe.configure({ mode: 'default' })
 test.beforeAll(() => {
   // These are normal CI coverage, not an opt-in live-credential suite. A broken
   // provider or unavailable Docker must fail, never silently skip the journeys.

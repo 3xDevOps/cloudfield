@@ -245,7 +245,9 @@ func waitAndDrain(ctx context.Context, stop context.CancelFunc, errc <-chan erro
 	if public != nil {
 		err = errors.Join(err, ignoreClosed(public.Close()))
 	}
-	return errors.Join(err, web.Shutdown(shutdownCtx), metrics.Shutdown(shutdownCtx))
+	// web serves on public. Until its Serve has seen public close, Shutdown
+	// closes it a second time and reports that.
+	return errors.Join(err, ignoreClosed(web.Shutdown(shutdownCtx)), metrics.Shutdown(shutdownCtx))
 }
 
 // listenDev is the plain HTTP listener of development mode on addr.

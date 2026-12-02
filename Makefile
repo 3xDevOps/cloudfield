@@ -261,9 +261,15 @@ test-store:
 # INTEGRATION_PKGS, INTEGRATION_SKIP, INTEGRATION_RUN, and
 # INTEGRATION_SKIP_PATTERN. The run and skip patterns are optional; they are
 # quoted so the shell does not interpret their metacharacters.
-# A non-empty INTEGRATION_NORACE turns the race detector off.
+# A non-empty INTEGRATION_NORACE turns the race detector off; with it on,
+# checkptr is off for the SQLite library's packages, as in `test`.
+# INTEGRATION_SHARDS is a number of processes to spread each package's tests
+# over, all running at once (scripts/go-test-shards.sh); `test-agents` reads
+# it too.
+INTEGRATION_EXEC = $(if $(INTEGRATION_SHARDS),-exec "sh '$(CURDIR)/scripts/go-test-shards.sh' $(INTEGRATION_SHARDS)")
+
 test-integration:
-	go test $(if $(INTEGRATION_NORACE),,-race) -timeout=30m -tags integration $(INTEGRATION_PKGS) \
+	go test $(if $(INTEGRATION_NORACE),,-race $(SQLITE_NOCHECKPTR)) -timeout=30m -tags integration $(INTEGRATION_EXEC) $(INTEGRATION_PKGS) \
 		$(if $(INTEGRATION_RUN),-run '$(INTEGRATION_RUN)') \
 		$(if $(INTEGRATION_SKIP_PATTERN),-skip '$(INTEGRATION_SKIP_PATTERN)')
 
@@ -280,7 +286,7 @@ agents-image:
 # Real Claude Code and Codex runs in AGENTS_IMAGE against a mock model. It
 # needs Docker and real git, and `make agents-image` first.
 test-agents:
-	AETHER_AGENTS_IMAGE='$(AGENTS_IMAGE)' go test $(if $(INTEGRATION_NORACE),,-race) -count=1 -timeout=40m -tags integration \
+	AETHER_AGENTS_IMAGE='$(AGENTS_IMAGE)' go test $(if $(INTEGRATION_NORACE),,-race $(SQLITE_NOCHECKPTR)) -count=1 -timeout=40m -tags integration $(INTEGRATION_EXEC) \
 		-run '^(TestIntegrationRealAgents|TestIntegrationSilentModelParksAsPossibleStall|TestIntegrationClaudeEnhancedSleepsAndWakes|TestIntegrationAlwaysAllowAnswersClaudeCodesPermissionRequests|TestIntegrationWaitWakesASleeper|TestIntegrationRefusedWakeIsKept|TestIntegrationClaudeQueuedMessage)$$' -v ./internal/server
 
 # The dashboard end-to-end suite drives the built SPA in a real browser
@@ -326,6 +332,7 @@ test-scripts:
 	sh scripts/ci-classify-areas-test.sh
 	sh scripts/ci-queue-verdict-test.sh
 	sh scripts/ci-reap-queue-runs-test.sh
+	sh scripts/go-test-shards-test.sh
 	sh scripts/edge-go-version-test.sh
 	sh scripts/bump-agent-pins-test.sh
 	sh scripts/edge-nginx-test.sh

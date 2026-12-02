@@ -166,6 +166,7 @@ when Docker is unreachable; it does not skip.
 | `INTEGRATION_SKIP` | Packages to leave out |
 | `INTEGRATION_RUN` | Passed to `go test -run` |
 | `INTEGRATION_SKIP_PATTERN` | Passed to `go test -skip` |
+| `INTEGRATION_SHARDS` | A number of processes to spread each package's tests over, all running at once ([Several processes for one package](#several-processes-for-one-package)); `make test-agents` reads it too |
 
 CI runs the suite as root. Run it the same way to match:
 
@@ -177,9 +178,11 @@ Without `sudo`, session containers use your uid, because the scheduler hands the
 checkout to the container user and an unprivileged process can only hand
 files to itself.
 
-`make test-integration` and `make test-agents` run with `-race`. A non-empty
-`INTEGRATION_NORACE` turns it off. CI runs the Docker suites with `-race`:
-once when a pull request is marked ready, in the merge queue and on `main`.
+`make test-integration` and `make test-agents` run with `-race` and the
+`-gcflags` of [`make test`](#unit-tests), which turn checkptr off for the
+SQLite library's packages. A non-empty `INTEGRATION_NORACE` drops both. CI
+runs the Docker suites with `-race`: once when a pull request is marked
+ready, in the merge queue and on `main`.
 
 CI splits the suite into four jobs. Each test of `./internal/server` runs in
 exactly one of them: three jobs take tests by name, and
@@ -190,16 +193,43 @@ To repeat a job that failed:
 
 | CI job | Variables |
 | --- | --- |
-| `integration (server-rest, browser)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SKIP_PATTERN='^TestIntegration(Chaos\|Coordination\|EndToEnd\|MultiMember\|ServerUpdate\|MailRead\|RepeatReports\|Restart)'` with the [browser image](#the-browser-companion) variables, after `make browser-smoke`, then the browser runtime tests |
+| `integration (server-rest, browser)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_SKIP_PATTERN='^TestIntegration(Chaos\|Coordination\|EndToEnd\|MultiMember\|ServerUpdate\|MailRead\|RepeatReports\|Restart)'` with the [browser image](#the-browser-companion) variables, after `make browser-smoke`, then the browser runtime tests |
 | `integration (server-restart, server-flows)` | `make test-integration-apart INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(MailRead\|RepeatReports\|Restart\|EndToEnd\|MultiMember\|ServerUpdate)'`, which runs each test in a process of its own, one per CPU and at most six at once; `make test-integration` with the same variables runs them one after another |
 | `integration (scheduler, other packages)` | `INTEGRATION_SKIP="./internal/harness ./internal/server" INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'` |
-| `integration (server-chaos, agents, smoke)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(Chaos\|Coordination)'`, then `AETHER_ACP_IMAGE=aether-standard:local INTEGRATION_PKGS=./internal/scheduler INTEGRATION_RUN='^TestIntegrationAssistantIssuerMatchesTheBundledCLIs$'`, the [smoke tests](#real-agent-smoke-tests) and [`make test-agents`](#real-agents-against-a-mock-model) |
+| `integration (server-chaos, agents, smoke)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_RUN='^TestIntegration(Chaos\|Coordination)'`, then `AETHER_ACP_IMAGE=aether-standard:local INTEGRATION_PKGS=./internal/scheduler INTEGRATION_RUN='^TestIntegrationAssistantIssuerMatchesTheBundledCLIs$'`, the [smoke tests](#real-agent-smoke-tests) and [`make test-agents INTEGRATION_SHARDS=3`](#real-agents-against-a-mock-model) |
 
 The merge queue and `main` run the Docker suites on amd64 and also run the
 `arm64` job: the standard-image and browser-image builds, the smoke tests,
 `make browser-smoke` and the browser runtime tests on a native arm64 runner.
 
 CI sets `GOFLAGS=-v`, so each test's duration is in the job log.
+
+### Several processes for one package
+
+A test binary runs its tests one after another unless they call
+`t.Parallel`. `INTEGRATION_SHARDS=<n>` makes `go test` run each package's
+binary through `scripts/go-test-shards.sh` (`go test -exec`), which starts
+`n` processes of it at once. The binary's own `-test.list` names its
+top-level tests and test `i` of that list goes to process `i` modulo `n`, so
+each test runs in exactly one process and a new test needs no entry
+anywhere. A package with fewer than two tests runs as it does without the
+variable.
+
+The output of each process is printed whole once all have ended, under
+`ok process <i> (<seconds> s)` or `FAIL process <i> (<seconds> s)`, the
+failed ones last, and `go test` fails the package when any process failed.
+Without `-v`, `go test` prints it only for a package that failed.
+
+Use it for tests that wait on containers or timers more than they compute,
+as those of `internal/server` do. The processes share the host's CPUs and
+its Docker daemon, so timing-sensitive tests fail once the CPUs are busy: CI
+sets no `INTEGRATION_SHARDS` for `integration (scheduler, other packages)`,
+where 2 to 8 processes on three or four CPUs failed
+`TestIntegrationSharerPinDocker` and
+`TestTheMemoryBrakeLeavesASessionWhoseAgentStartsRunning` in
+`internal/scheduler` and
+`TestControlExpandedAdmissionSpansBlockedResponse` in `internal/sshd`.
+`INTEGRATION_RUN` must select top-level tests, not subtests.
 
 Some tests take an image from the environment:
 
@@ -1036,7 +1066,9 @@ bun run test                               # all of them
 bun run test src/routes/files/home.test.tsx
 ```
 
-Each test file runs in its own process. `bun run test` sets
+Each test file runs in its own process, two at a time locally and four at a
+time in CI (`CI` set). CI's three `dashboard` jobs each run a third of the
+files, `bun run test --shard=1/3` to `--shard=3/3`. `bun run test` sets
 `NODE_COMPILE_CACHE`, so Node keeps the code it compiles in
 `web/node_modules/.cache/node-compile` and each process after the first reads
 jsdom, React and testing-library from there.
@@ -1099,9 +1131,13 @@ run the files whose path under `web/e2e/` starts with a letter in their own
 class, and shard 3 negates both classes joined, so it runs every other file.
 A new spec is therefore always in a shard, and in exactly one while the two
 classes share no letter. The classes are chosen so the three take the same
-time, about 8 minutes of tests each when they were set. The job log prints
-each test's time; when the jobs drift apart, change the classes in the
-workflow and in the commands above.
+time. The job log prints each test's time; when the jobs drift apart, change
+the classes in the workflow and in the commands above.
+
+Locally the suite runs in one worker, one test after another. In CI (`CI`
+set) each job runs three workers on its 4-core runner, and a worker takes
+single tests, not whole files. To run that way locally, add `--workers=3` to
+`E2E_ARGS`.
 
 There are two projects. `chromium` runs every spec except
 `*.mobile.spec.ts` on a desktop viewport. `mobile` runs only those, as a
@@ -1162,7 +1198,11 @@ sudo env "PATH=$PATH" "HOME=$HOME" \
 - `web/playwright-report/` is the HTML report; open it with
   `cd web && bunx playwright show-report`. A failed test has the server's
   output attached.
-- `web/test-results/` holds traces and screenshots.
+- `web/test-results/` holds traces and screenshots. Locally every failed
+  test has a trace. In CI only a retry records one, because recording every
+  test took almost half the CPU time of a run: a test that failed twice has
+  the trace of its second attempt, and a flaky test has the trace of the
+  attempt that passed.
 - A failed test keeps its scratch directory, `/tmp/aether-e2e-*`. After a session
   as root it holds root-owned files; remove it with `sudo rm -rf`.
 - In CI each shard uploads `playwright-report-<shard>` and
@@ -1445,8 +1485,9 @@ others.
 ## Windows
 
 CI's `windows` job builds, vets and tests the client packages on Windows.
-The `windows-install` workflow runs `scripts/install-test.ps1` under Windows
-PowerShell 5.1 and PowerShell 7. You can run it on your own Windows machine
+The `windows-install` workflow's `install-test` jobs run
+`scripts/install-test.ps1` under Windows PowerShell 5.1 and PowerShell 7. You
+can run it on your own Windows machine
 with Go installed; it restores your `PATH` and environment when it ends:
 
 ```powershell
@@ -1460,6 +1501,12 @@ Start Menu and the registry, so they refuse to run unless
 `GITHUB_ACTIONS=true` and `RUNNER_ENVIRONMENT=github-hosted`. When one
 fails, `scripts/defender-diagnostics.ps1` prints Defender's detections in the
 job log. The screenshots are uploaded as `windows-desktop-*` artifacts.
+
+The clients those jobs build embed the dashboard that the workflow's
+`dashboard for the Windows jobs` job builds once on Linux from the same
+commit. `.github/actions/dashboard-artifact` waits for that run's
+`windows-dashboard` artifact and unpacks it into `web/dist`, and fails when
+the build ended without one.
 
 When `update-smoke.ps1` cannot move `aether.exe` because another process
 holds it open, it prints the processes Windows Restart Manager names and
@@ -1596,9 +1643,9 @@ for it, prints `df -h /` and fails the job if `rm` failed.
 | `store-tests (1/2)`, `store-tests (2/2)` | `internal/store`'s unit tests, always with `-race`, in four processes, two on each runner | `make -j4 -O test-store` |
 | `integration (server-rest, browser)`, `integration (server-restart, server-flows)`, `integration (scheduler, other packages)`, `integration (server-chaos, agents, smoke)` | [Integration tests](#integration-tests), the [smoke tests](#real-agent-smoke-tests), [real agents against a mock model](#real-agents-against-a-mock-model) and [the browser companion](#the-browser-companion), on amd64 | See the table under Integration tests |
 | `arm64` | Standard and browser image builds, smoke tests and browser runtime tests on arm64 | Same commands on an arm64 host |
-| `dashboard` | `bun run typecheck` and `bun run test` | Same, from `web/` |
+| `dashboard` | `bun run test` in three shards, the first after `bun run typecheck` | `bun run typecheck` and `bun run test`, from `web/` |
 | `dashboard-e2e` | [End-to-end suite](#the-dashboard-end-to-end-suite) in three shards | `make test-e2e` with [one shard's filter](#the-dashboard-end-to-end-suite) |
-| `windows`, `windows-install` | [Windows](#windows); `windows` also scans `release-build`'s Windows binaries with Defender, and the `windows-install` install (zip) and update legs package and launch the Windows desktop zip on amd64 and arm64 | |
+| `windows`, `windows (Defender scan of the release binaries)`, `windows-install` | [Windows](#windows); the scan job scans `release-build`'s Windows binaries with Defender once that job has ended, and the `windows-install` install (zip) and update legs package and launch the Windows desktop zip on amd64 and arm64 | |
 | `release-build (binaries, desktop, android)` | `make release-binaries`, `cloudfield gui build` on Linux with and without Node on `PATH`, `make android` | `make release-binaries`, [Desktop shell](../CONTRIBUTING.md#desktop-shell), `make android` |
 | `edge-image` | [The edge image](#the-edge-image) and [qualification](#edge-upgrade-qualification) | |
 | `kvm` | [VM tests](#vm-tests) on a hosted runner, which has `/dev/kvm` (`.github/workflows/kvm.yml`) | `make kernel`, then `make test-kvm` as root |
@@ -1610,9 +1657,10 @@ repository) and the repository variable `AZURE_RUNNERS` is `true`; any other
 run uses a hosted runner. The `azure-trusted` runner group accepts only jobs
 that file defines at `main`, so a pull request cannot move itself onto those
 runners by editing a workflow. Its `size` input picks an Azure runner with
-4, 8 or 16 CPUs, `node` adds Node and bun, and `docker-cache` lets the job's
-commands read, and on `main` write, the Actions cache for image builds. No
-job calls it yet.
+4, 8 or 16 CPUs, `node` adds Node and bun, `go-cache` names the compiler
+cache lane to restore (`native` unless said), and `docker-cache` lets the
+job's commands read, and on `main` write, the Actions cache for image builds.
+No job calls it yet.
 
 A pull request that changes only `docs/**` or root-level `*.md` files runs
 `audit` and nothing else, unless it changes a Go file there,

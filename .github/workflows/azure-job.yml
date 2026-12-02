@@ -37,6 +37,10 @@ on:
         description: CPUs of the Azure runner, 4, 8 or 16 (another number gets the largest of those it reaches, or 4); a hosted runner has what it has
         type: number
         default: 4
+      go-cache:
+        description: The compiler cache lane to restore (.github/actions/go-cache), native or the lane of a job that builds differently, such as lint
+        type: string
+        default: native
       node:
         description: Whether the job needs Node 22 and bun; bun's install cache is restored on a hosted runner, and an Azure runner has none saved
         type: boolean
@@ -78,6 +82,7 @@ jobs:
       - uses: ./.github/actions/go-cache
         with:
           mode: restore
+          variant: ${{ inputs.go-cache }}
       - uses: actions/setup-node@v4
         if: ${{ inputs.node }}
         with:
