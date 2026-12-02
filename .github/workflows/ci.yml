@@ -266,7 +266,7 @@ jobs:
           path: ~/.cache/golangci-lint
           key: golangci-lint-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', '.golangci.yml') }}-${{ github.sha }}
       - uses: ./.github/actions/go-cache
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
         with:
           mode: save
           variant: lint
