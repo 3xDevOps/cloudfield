@@ -187,8 +187,8 @@ ignores it, so copy it and fill in the copy:
 Many sessions share the same CI runners.
 
 - Keep a pull request as a draft while you iterate. Pull request CI runs
-  only `changes`, `audit`, `lint`, `build-and-test`, `store-tests` and
-  `dashboard`; marking it ready runs the integration and dashboard
+  only `changes`, `audit`, `lint`, `script-tests`, `build-and-test`,
+  `sharded-tests`, `store-tests` and `dashboard`; marking it ready runs the integration and dashboard
   end-to-end jobs once, and the merge queue runs the full suite. Pull
   request CI runs the Go unit tests under the race detector too, as the
   merge queue does,

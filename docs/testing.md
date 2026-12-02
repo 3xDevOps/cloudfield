@@ -52,15 +52,25 @@ with one CPU and memory to spare, where one measured run took 1160 s
 instead of 1880 s under the race detector, kept the CPU full and used
 1.2 GiB more memory.
 
-`make test-store` runs `internal/store` alone under `-race` with the same
-`-gcflags`. CI runs it on every event as the `store-tests` job and leaves
-`internal/store` out of `build-and-test`'s `make test`.
+`make test-shards` runs the same tests as `make test` in four processes, each
+with a share of every package's tests: the tests named `Test` and then a
+letter in one of the `TEST_SHARDS` ranges, and in the last process the tests
+no range names. A test that does not call `t.Parallel` runs alone in its
+process, so a package with many of them fills one CPU however many the
+machine has; `make -j4 test-shards TEST_PKGS=./internal/scheduler` runs the
+four processes at once, and `-O` keeps their output apart.
+
+`make test-store` is `make test-shards` for `internal/store` alone, always
+under `-race`. CI runs `make -j4 -O test-store` on every event as the
+`store-tests` job and leaves `internal/store` out of `build-and-test`'s
+`make test`.
 
 ```sh
 make test                                   # everything
 make test TEST_PKGS=./internal/store        # only these packages
 make test TEST_SKIP=./internal/ptyhost      # everything but these
 make test TEST_P=4                          # four packages at a time
+make -j4 -O test-shards TEST_PKGS=./internal/scheduler   # one package, four processes
 go test -race ./internal/scheduler -run '^TestName$' -v
 ```
 
@@ -1439,7 +1449,7 @@ it runs. Nothing Cloudfield ships is excluded.
 The `CI` workflow (`.github/workflows/ci.yml`) runs on every pull request,
 every merge queue entry, every push to `main` or a `release/X.Y` hotfix
 branch and nightly on `main` at 08:00 UTC. A pull request, draft or ready, runs `changes`, `audit`, `lint`,
-`build-and-test`, `store-tests` and `dashboard`. Every other job lives in
+`script-tests`, `build-and-test`, `sharded-tests`, `store-tests` and `dashboard`. Every other job lives in
 `.github/workflows/ci-suite.yml`, which `ci.yml` calls as the `suite` job, so
 a run that skips them shows one skipped `suite` check; in a run that calls it
 each job shows as `suite / <job>`.
@@ -1533,9 +1543,11 @@ for it, prints `df -h /` and fails the job if `rm` failed.
 | Job | Sessions | Locally |
 | --- | --- | --- |
 | `audit` | `scripts/public-audit.sh` | `make public-audit` |
-| `lint` | Formatting, workflow lint, `make lint` (golangci-lint, which includes `go vet` and shadow, then `make vet-client`, `go vet` of the client and the packages it is built from for Windows and macOS), then the script and native hook tests; `make vulncheck` as advice on every session that runs the full suite | `make fmt-check lint-workflows lint test-scripts test-native-hooks` |
-| `build-and-test` | Unit tests except `internal/store`, with `-race`, then `make build` | `make test TEST_SKIP=./internal/store build` |
-| `store-tests` | `internal/store`'s unit tests, always with `-race` | `make test-store` |
+| `lint` | Formatting, workflow lint, `make lint` (golangci-lint, which includes `go vet` and shadow, then `make vet-client`, `go vet` of the client and the packages it is built from for Windows and macOS); `make vulncheck` as advice on every session that runs the full suite | `make fmt-check lint-workflows lint` |
+| `script-tests` | The script tests, four at a time, then the native hook tests | `make -j4 -O test-scripts`, then `make test-native-hooks` |
+| `build-and-test` | Unit tests with `-race`, except `internal/store` and the packages of `sharded-tests`, then `make build` | `make test TEST_SKIP="./internal/store ./internal/scheduler ./internal/sshd ./internal/children" build` |
+| `sharded-tests (SCHEDULER_PKGS)`, `sharded-tests (SSHD_PKGS)` | The unit tests of the packages `ci.yml` lists under each name, with `-race`, in four processes at once | `make -j4 -O test-shards TEST_PKGS=./internal/scheduler`, `make -j4 -O test-shards TEST_PKGS="./internal/sshd ./internal/children"` |
+| `store-tests` | `internal/store`'s unit tests, always with `-race`, in four processes at once | `make -j4 -O test-store` |
 | `integration (server-rest, browser)`, `integration (server-restart, server-flows)`, `integration (scheduler, other packages)`, `integration (server-chaos, agents, smoke)` | [Integration tests](#integration-tests), the [smoke tests](#real-agent-smoke-tests), [real agents against a mock model](#real-agents-against-a-mock-model) and [the browser companion](#the-browser-companion), on amd64 | See the table under Integration tests |
 | `arm64` | Standard and browser image builds, smoke tests and browser runtime tests on arm64 | Same commands on an arm64 host |
 | `dashboard` | `bun run typecheck` and `bun run test` | Same, from `web/` |
@@ -1552,7 +1564,7 @@ A pull request that changes only `docs/**` or root-level `*.md` files runs
 
 | Mode | Jobs | True for |
 | --- | --- | --- |
-| `go` | `lint`, `build-and-test`, `store-tests` | Everything except `web/`, `android/` and `docs/`; within those, Go files, `web/public/`, `web/src/components/ui/agent-glyph.tsx`, `docs/agents.md` and `docs/harnesses.md` still count, because Go code embeds or checks them |
+| `go` | `lint`, `script-tests`, `build-and-test`, `sharded-tests`, `store-tests` | Everything except `web/`, `android/` and `docs/`; within those, Go files, `web/public/`, `web/src/components/ui/agent-glyph.tsx`, `docs/agents.md` and `docs/harnesses.md` still count, because Go code embeds or checks them |
 | `web` | `dashboard` | `web/`, `cmd/aether/`, `internal/localgw/`, `internal/webgate/`, `go.mod`, `Makefile`, `.github/actions/`, `ci.yml` |
 | `caches` | The full suite on a push to `main` | `go.mod`, `go.sum`, `.golangci.yml`, `.github/`, `images/`, the fonts and licence the browser image copies from `web/src/fonts/` and `web/public/fonts/`, the web and desktop package manifests and lockfiles, `web/.bun-version`, the Gradle files |
 | `vm` | `kvm` in the merge queue and on a push to `main` | `internal/runtime/vm/`, `internal/vmimage/`, the packages the VM code runs (`internal/guest/`, `internal/acpkeeper/`, `internal/version/`, `internal/devexec/`, `internal/disk/`, `internal/egress/`, `internal/gitengine/`, `internal/rootfs/`), `images/kernel/`, the `kvm*_test.go` files, the files of `internal/runtime/` the VM engine shares (`session.go`, `stream.go`, `managed_exec.go`, `docker_image.go`, `docker_cgroup.go`), files named `vm*.go` or `*_vm.go` (and their tests) anywhere under `internal/`, the scheduler files that restart a killed agent and start its keeper (`acp_end.go`, `acp_keeper.go`), `go.mod`, `go.sum`, `vm.mk`, `kvm.yml` and `cmd/aether-server/vm.go` |

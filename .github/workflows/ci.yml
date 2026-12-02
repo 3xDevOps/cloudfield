@@ -3,8 +3,8 @@ name: CI
 on:
   push:
     branches: [main, 'release/[0-9]*.[0-9]*']
-  # A pull request runs changes, audit, lint, build-and-test, store-tests
-  # and dashboard only; ci-ready.yml runs the integration and dashboard
+  # A pull request runs changes, audit, lint, script-tests, build-and-test,
+  # sharded-tests, store-tests and dashboard only; ci-ready.yml runs the integration and dashboard
   # end-to-end jobs once when it is marked ready. The merge queue and the nightly run on main run
   # every job, except that the merge queue boots VMs only for a change that
   # can affect them. A push to main runs only changes and CI gate when its
@@ -30,6 +30,13 @@ permissions:
 # write. The event name is in the group so a pull_request
 # run from this branch does not cancel the base branch's in-flight run of
 # the same workflow under the trigger this file replaces.
+# The packages whose tests take longest because many of them do not call
+# t.Parallel. build-and-test leaves each list to the sharded-tests job named
+# for it, which runs the list's tests in four processes at once.
+env:
+  SCHEDULER_PKGS: ./internal/scheduler
+  SSHD_PKGS: ./internal/sshd ./internal/children
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -251,11 +258,30 @@ jobs:
         with:
           path: ~/.cache/golangci-lint
           key: golangci-lint-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', '.golangci.yml') }}-${{ github.sha }}
+
+  # Out of lint, whose linters fill the runner's CPUs while these tests
+  # mostly wait: one of them holds a connection idle for 75 seconds.
+  script-tests:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.go == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: ./.github/actions/go-cache
+        with:
+          mode: restore
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - name: Shell script tests
-        run: make test-scripts
+        run: make -j4 -O test-scripts
       - name: Native hook lifecycle tests
         run: make test-native-hooks
 
@@ -297,7 +323,7 @@ jobs:
       # With the race detector on a pull request too: a race that first
       # shows in the merge queue fails every entry queued behind it.
       - name: Unit tests
-        run: make test TEST_SKIP=./internal/store
+        run: make test TEST_SKIP="./internal/store $SCHEDULER_PKGS $SSHD_PKGS"
       # Only root keeps other owners, set-user-ID bits and file capabilities
       # when it extracts an image, as the server does.
       - name: Image store tests as root
@@ -322,6 +348,30 @@ jobs:
         with:
           mode: save
 
+  sharded-tests:
+    name: sharded-tests (${{ matrix.packages }})
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.go == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        packages: [SCHEDULER_PKGS, SSHD_PKGS]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: ./.github/actions/go-cache
+        with:
+          mode: restore
+      - name: Unit tests
+        run: make -j4 -O test-shards TEST_PKGS="${{ env[matrix.packages] }}"
+
   # internal/store under -race, on every event, pull requests included.
   store-tests:
     needs: changes
@@ -340,7 +390,7 @@ jobs:
         with:
           mode: restore
       - name: Store tests
-        run: make test-store
+        run: make -j4 -O test-store
 
   dashboard:
     needs: changes
@@ -392,7 +442,9 @@ jobs:
       - changes
       - audit
       - lint
+      - script-tests
       - build-and-test
+      - sharded-tests
       - store-tests
       - dashboard
       - suite

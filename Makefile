@@ -199,7 +199,7 @@ ANDROID_AAB   := aether-android-unsigned.aab
 ANDROID_BUILT := app-release-unsigned.apk
 endif
 
-.PHONY: all build proto chatgpt-plugin claude-connector agents-image browser-image browser-smoke edge-image test test-store test-agents test-integration test-e2e test-edge-upgrade test-scripts test-native-hooks vet lint vet-client lint-workflows vulncheck fmt-check public-audit dashboard android android-cli android-debug release release-binaries deploy clean
+.PHONY: all build proto chatgpt-plugin claude-connector agents-image browser-image browser-smoke edge-image test test-shards test-shard-rest test-store test-agents test-integration test-e2e test-edge-upgrade test-scripts test-native-hooks vet lint vet-client lint-workflows vulncheck fmt-check public-audit dashboard android android-cli android-debug release release-binaries deploy clean
 
 all: build
 
@@ -225,12 +225,27 @@ browser-smoke:
 	$(BROWSER_RUN) /opt/aether-browser/smoke.mjs
 	$(BROWSER_RUN) --test /opt/aether-browser/companion.test.mjs
 
+GO_TEST = go test $(TEST_RACE)$(if $(TEST_RACE), $(SQLITE_NOCHECKPTR))$(if $(TEST_P), -p $(TEST_P)) -parallel 16 -timeout 20m
+
 test:
-	go test $(TEST_RACE)$(if $(TEST_RACE), $(SQLITE_NOCHECKPTR))$(if $(TEST_P), -p $(TEST_P)) -parallel 16 -timeout 20m $(TEST_PKGS)
+	$(GO_TEST) $(TEST_PKGS)
+
+# `make test` in four processes, for packages where one is slow: a test
+# that does not call t.Parallel runs alone in its process, on one CPU however
+# many there are. `make -j4 test-shards TEST_PKGS=./internal/scheduler` runs
+# the four at once. Each process takes the tests named Test and then a
+# letter in one TEST_SHARDS range; the last skips every range instead, so a
+# test of any name runs in exactly one of them.
+TEST_SHARDS = A-B C-L M-R
+test-shards: $(TEST_SHARDS:%=test-shard-%) test-shard-rest
+test-shard-rest:
+	$(GO_TEST) -skip '^Test[$(TEST_SHARDS)]' $(TEST_PKGS)
+test-shard-%:
+	$(GO_TEST) -run '^Test[$*]' $(TEST_PKGS)
 
 # internal/store under the race detector, as CI's store-tests job runs it.
 test-store:
-	go test -race $(SQLITE_NOCHECKPTR) -parallel 16 -timeout 20m ./internal/store
+	+$(MAKE) test-shards TEST_RACE=-race TEST_PKGS=./internal/store
 
 # The `integration`-tagged tests (real Docker, real git), in the packages that
 # carry them - the unit tests are `make test`'s job. CI shards it with
@@ -271,35 +286,22 @@ test-edge-upgrade:
 # external command they call is stubbed, so nothing here touches the network,
 # a real host, or a real release. edge-nginx-test.sh runs a real nginx on
 # loopback when one is installed, and skips otherwise.
-test-scripts:
+# No test shares a file or a port with another, so `make -j4 test-scripts`
+# runs four at a time.
+SCRIPT_TESTS = $(addprefix scripts/, \
+	install-test.sh install-sysbox-test.sh deploy-test.sh publish-release-test.sh \
+	publish-pointer-test.sh promote-plan-test.sh nightly-plan-test.sh nightly-prune-test.sh \
+	create-release-tag-test.sh release-tag-commit-test.sh edge-attestation-test.sh edge-channel-takes-test.sh \
+	require-admin-test.sh release-ci-check-test.sh release-hotfix-test.sh release-tag-path-test.sh \
+	android-version-code-test.sh android-verify-signature-test.sh ci-classify-areas-test.sh ci-queue-verdict-test.sh \
+	ci-reap-queue-runs-test.sh edge-go-version-test.sh bump-agent-pins-test.sh edge-nginx-test.sh \
+	edge-update-test.sh chatgpt-plugin-test.sh claude-connector-test.sh)
+.PHONY: test-desktop-shell $(SCRIPT_TESTS)
+test-scripts: test-desktop-shell $(SCRIPT_TESTS)
+test-desktop-shell:
 	cd desktop && node --test
-	sh scripts/install-test.sh
-	sh scripts/install-sysbox-test.sh
-	sh scripts/deploy-test.sh
-	sh scripts/publish-release-test.sh
-	sh scripts/publish-pointer-test.sh
-	sh scripts/promote-plan-test.sh
-	sh scripts/nightly-plan-test.sh
-	sh scripts/nightly-prune-test.sh
-	sh scripts/create-release-tag-test.sh
-	sh scripts/release-tag-commit-test.sh
-	sh scripts/edge-attestation-test.sh
-	sh scripts/edge-channel-takes-test.sh
-	sh scripts/require-admin-test.sh
-	sh scripts/release-ci-check-test.sh
-	sh scripts/release-hotfix-test.sh
-	sh scripts/release-tag-path-test.sh
-	sh scripts/android-version-code-test.sh
-	sh scripts/android-verify-signature-test.sh
-	sh scripts/ci-classify-areas-test.sh
-	sh scripts/ci-queue-verdict-test.sh
-	sh scripts/ci-reap-queue-runs-test.sh
-	sh scripts/edge-go-version-test.sh
-	sh scripts/bump-agent-pins-test.sh
-	sh scripts/edge-nginx-test.sh
-	sh scripts/edge-update-test.sh
-	sh scripts/chatgpt-plugin-test.sh
-	sh scripts/claude-connector-test.sh
+$(SCRIPT_TESTS):
+	sh $@
 
 # Native adapter lifecycle regressions use Node 22.13+ built-ins only.
 test-native-hooks:
