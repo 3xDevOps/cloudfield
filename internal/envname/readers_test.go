@@ -37,9 +37,10 @@ var unconverted = map[string]string{
 	"AETHER_BIN@scripts/install.ps1":                        "saved and restored around the build install.ps1 runs, not read as a setting",
 }
 
-// passesOSGetenv hand os.Getenv on for names other than AETHER_ ones; they
-// read their AETHER_ names through envname.Get.
-var passesOSGetenv = []string{"internal/coordcli/hook_install.go", "internal/envname/envname.go"}
+// passesOSGetenv hand os.Getenv on and read their AETHER_ names through
+// envname.Get: for names other than AETHER_ ones, and in aether-edge relay
+// to name which of a refused setting's two names is set.
+var passesOSGetenv = []string{"cmd/aether-edge/relay.go", "internal/coordcli/hook_install.go", "internal/envname/envname.go"}
 
 // skipped are scripts that are not part of this check: tests, smoke runs,
 // and edge-update.sh, whose variables a later change converts.

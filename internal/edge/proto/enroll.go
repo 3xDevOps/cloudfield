@@ -73,6 +73,43 @@ func isLoopback(host string) bool {
 	return err == nil && addr.IsLoopback()
 }
 
+// CanonicalOrigin is a valid origin in the form every spelling of it
+// shares: lowercase, an IP address in its standard form, and no port when
+// it is the scheme's default.
+func CanonicalOrigin(origin string) string {
+	u, err := url.Parse(origin)
+	if err != nil {
+		return origin
+	}
+	return u.Scheme + "://" + canonicalHostPort(u)
+}
+
+// canonicalHostPort is u's host as CanonicalOrigin writes it, with its port
+// as a number unless it is the default of u's scheme.
+func canonicalHostPort(u *url.URL) string {
+	host := CanonicalHost(u.Hostname())
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	p := u.Port()
+	if n, err := strconv.Atoi(p); err == nil {
+		p = strconv.Itoa(n)
+	}
+	if p != "" && (u.Scheme != "https" || p != "443") && (u.Scheme != "http" || p != "80") {
+		host += ":" + p
+	}
+	return host
+}
+
+// CanonicalHost is a host name in lowercase, or an IP address in its
+// standard form.
+func CanonicalHost(host string) string {
+	if a, err := netip.ParseAddr(host); err == nil {
+		return a.String()
+	}
+	return strings.ToLower(host)
+}
+
 // EnrollmentMessage is what a server's host key signs to enroll:
 // "aether-edge-enroll-v1\x00" || origin || "\x00" || server id || "\x00" || nonce.
 // With a canonical origin, a valid server id and a NonceSize nonce it is
