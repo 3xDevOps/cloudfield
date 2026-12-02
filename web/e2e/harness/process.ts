@@ -5,8 +5,11 @@ import { spawn } from 'node:child_process'
 import net from 'node:net'
 
 // Each Playwright worker hands out ports from a range of its own, below the
-// 32768 where Linux starts the ports it picks for a bind to port 0.
-const firstPort = 20000
+// 32768 where Linux starts the ports it picks for a bind to port 0. The
+// ranges of one run start at AETHER_E2E_PORT_BASE, which playwright.config.ts
+// picks at random, so two runs on one host do not walk the same ports in
+// step.
+const firstPort = Number(process.env.AETHER_E2E_PORT_BASE ?? 20000)
 const portsPerWorker = 500
 let portsHandedOut = 0
 
@@ -24,9 +27,11 @@ function bindable(port: number): Promise<boolean> {
  * afterwards, so a restart can claim the same address.
  *
  * Closing the probe before the caller binds leaves a window something else
- * could take the port in. No other worker does, because the ranges do not
- * overlap, and no process that lets the kernel choose does, because the
- * kernel chooses above them.
+ * could take the port in. No other worker of this run does, because the
+ * ranges do not overlap, and no process that lets the kernel choose does,
+ * because the kernel chooses above them. Another run on the same host can:
+ * its ranges start elsewhere but may overlap these, so a caller that waits
+ * for the port to open also checks that its own process is still alive.
  */
 export async function reservePort(): Promise<number> {
   const base = firstPort + Number(process.env.TEST_PARALLEL_INDEX ?? 0) * portsPerWorker
@@ -77,6 +82,8 @@ export async function waitFor(
 export interface Child {
   /** Everything the process has written to stdout and stderr so far. */
   output: () => string
+  /** Whether the process has ended, by itself or by a signal. */
+  exited: () => boolean
   /** SIGTERM, then SIGKILL if it is still there, and wait for the exit. */
   stop: () => Promise<void>
   /** SIGKILL, as a crash would, and wait for the exit. */
@@ -111,6 +118,7 @@ export function start(
   const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
   return {
     output: () => captured,
+    exited: () => child.exitCode !== null || child.signalCode !== null,
     stop: async () => {
       if (child.exitCode !== null || child.signalCode !== null) return
       child.kill('SIGTERM')

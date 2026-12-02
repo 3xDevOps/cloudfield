@@ -12,6 +12,11 @@ import { defineConfig, devices } from '@playwright/test'
 // shard with the most tests no faster on four cores and one of its tests
 // flaky in each of three runs.
 
+// Where this run's workers take their loopback ports from
+// (e2e/harness/process.ts): a random block below the kernel's own range, so
+// a second run on the same host starts somewhere else. Workers inherit it.
+process.env.AETHER_E2E_PORT_BASE ??= String(10000 + Math.floor(Math.random() * 30) * 500)
+
 /** The specs the mobile project owns, and the desktop project skips. */
 const mobileSpecs = '**/*.mobile.spec.ts'
 

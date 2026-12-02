@@ -139,7 +139,12 @@ export async function startServer(dir: string, options: ServerOptions = {}): Pro
   )
   const ready = async (started: Child) => {
     try {
-      await waitFor(`aether-server on ${addr}`, () => portOpen(port))
+      // An open port alone could be another run's server on a port this
+      // one lost the race for.
+      await waitFor(`aether-server on ${addr}`, async () => {
+        if (started.exited()) throw new Error(`aether-server exited before it listened on ${addr}`)
+        return portOpen(port)
+      })
     } catch (err) {
       await started.stop()
       throw new Error(`${(err as Error).message}\n${started.output()}`)
