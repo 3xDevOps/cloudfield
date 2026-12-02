@@ -71,14 +71,14 @@ runs:
         fi
     - name: Check for saved Go compiler cache
       id: saved-build
-      if: inputs.mode == 'save' && github.ref == 'refs/heads/main'
+      if: inputs.mode == 'save' && (github.ref == 'refs/heads/main' || inputs.variant == 'lint')
       uses: actions/cache/restore@v4
       with:
         path: ${{ steps.paths.outputs.build }}
         key: go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-${{ steps.paths.outputs.toolchain }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ inputs.variant }}-${{ github.sha }}
         lookup-only: true
     - name: Save Go compiler cache
-      if: inputs.mode == 'save' && github.ref == 'refs/heads/main' && steps.saved-build.outputs.cache-hit != 'true'
+      if: inputs.mode == 'save' && (github.ref == 'refs/heads/main' || inputs.variant == 'lint') && steps.saved-build.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:
         path: ${{ steps.paths.outputs.build }}
