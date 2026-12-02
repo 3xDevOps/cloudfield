@@ -1476,6 +1476,91 @@ tokens and sessions are not touched by this.
 
 [edge-retire.md](edge-retire.md) is the guide for moving off a retiring pair, and the operator's order of steps.
 
+### Regional relays
+
+A **regional relay** is `aether-edge relay` on a host of its own, meant to
+carry connections on a shorter path than through the edge's host. It is not
+the edge's relay origin, which the edge itself serves. In this release
+nothing routes to a regional relay: no edge, server or client uses one yet,
+and running one changes nothing for anyone.
+
+It holds the edge's public key and its own TLS certificate: no database, no
+signing key and no device token, and it connects to nothing but Let's
+Encrypt. It takes the two sides of a connection at
+`GET /v1/relay/conn/<conn id>`, the client's socket and the server's, each
+with a pass the edge signs for that relay, connection and side, valid 60
+seconds and naming no account or device. It pairs them and copies bytes
+without decrypting them; SSH runs end to end. Each side waits up to 10
+seconds for the other: a client side alone gets `504 server did not
+attach`, and a server side alone is closed. A refused pass gets `403`, a
+second socket for one side `429`, and any host but its own `421`.
+`GET /v1/relay` answers its release, origin, the fingerprint of the edge key
+it holds, its clock, whether it is draining, and the bytes it copied since
+it started.
+
+On the relay's host, point `<regional-relay-host>` at it with A and AAAA
+records and the CAA record of [DNS](#dns), allow inbound TCP 443, and run
+[`packaging/edge/compose.relay.yaml`](../packaging/edge/compose.relay.yaml),
+which serves its own Let's Encrypt certificate on `:8443` published as 443,
+as in [In a container](#in-a-container). Nothing may sit in front of it: it
+limits open connections by client address. Its network has IPv6 on, so
+Docker forwards IPv6 clients with their own address instead of handing them to
+a proxy process, which would make every one of them the network's gateway;
+that needs Docker Engine 27 or later with `ip6tables` left on in
+`/etc/docker/daemon.json`. `AETHER_EDGE_PUBLIC_KEY` is the `key` field the
+edge prints at `https://<relay-host>/v1/edge`:
+
+```sh
+curl -sS -H 'Aether-Edge-Version: 1' https://<relay-host>/v1/edge   # on any machine: copy "key"
+sudo install -d -m 0755 /opt/aether-edge && cd /opt/aether-edge
+sudo curl -fsSL -o compose.yaml https://raw.githubusercontent.com/3xDevOps/cloudfield/<release-tag>/packaging/edge/compose.relay.yaml
+sudoedit compose.yaml   # set AETHER_EDGE_REGIONAL_ORIGIN, AETHER_EDGE_PUBLIC_KEY and AETHER_EDGE_ACME_EMAIL
+sudo install -d -m 0700 -o 65532 -g 65532 data
+echo 'AETHER_EDGE_DIGEST=sha256:<digest>' | sudo tee .env
+sudo docker pull ghcr.io/3xdevops/aether-edge@sha256:<digest>
+sudo docker compose up -d --wait
+curl -fsS https://<regional-relay-host>/v1/relay   # "fingerprint" matches the edge's
+```
+
+To check that it sees client addresses, run `curl -6
+http://<regional-relay-host>:443/` on another machine, then `sudo docker logs
+aether-edge`: its last line names that machine's address, as in `TLS handshake
+error from [<address>]:<port>: client sent an HTTP request to an HTTPS
+server`. The network's gateway in its place means every client shares one
+address's limits. Do the same with `curl -4`.
+
+| Flag | Environment | Default |
+| --- | --- | --- |
+| `--regional-origin` | `AETHER_EDGE_REGIONAL_ORIGIN` | Required: `https://<regional-relay-host>`, the origin every pass must name |
+| `--public-key` | `AETHER_EDGE_PUBLIC_KEY` | Required: the edge's public key in base64 |
+| `--listen` | `AETHER_EDGE_LISTEN` | `:443`; `:8443` in the compose file |
+| `--data` | `AETHER_EDGE_DATA` | `/var/lib/aether-edge`: the ACME cache |
+| `--acme-email`, `--acme-directory`, `--metrics-listen`, `--dev-listen` | as for `serve` | as for `serve` |
+
+It refuses to start beside the edge's secrets: with `edge.db` or `edge_key` in
+its data directory, or with `AETHER_EDGE_SIGNIN_ORIGIN`,
+`AETHER_EDGE_RELAY_ORIGIN`, `AETHER_EDGE_ORIGIN_PAIRS`,
+`AETHER_EDGE_REVIEWER_ACCOUNT_FILE` or a GitHub client setting in its
+environment. It also refuses `AETHER_EDGE_PROXY_LISTEN` and
+`AETHER_EDGE_TRUSTED_PROXIES`, since it ends TLS itself, and
+`AETHER_EDGE_EGRESS_BUDGET`, since it has no egress budget of its own. The
+error names the variable under its `AETHER_EDGE_` or `CLOUDFIELD_EDGE_` name,
+as in:
+
+```
+aether-edge: AETHER_EDGE_RELAY_ORIGIN is set: it configures the edge's sign-in service, aether-edge serve, and a regional relay holds none of its settings or secrets; remove it from this host's environment
+```
+
+On `SIGTERM` it answers new sockets and waiting client sides with `503`,
+closes waiting server sides, gives copies 2 seconds and closes the rest. Its
+`/readyz` checks the listener and draining, with no database, so
+`aether-edge healthcheck --ready` and the image's `HEALTHCHECK` work as for
+the edge. `/metrics` exports `aether_edge_splices`,
+`aether_edge_regional_waiting` (sides waiting for the other),
+`aether_edge_relayed_bytes_total`, `aether_edge_draining` and
+`aether_edge_refusals_total{reason}`. The [egress budget](#egress-budget) of
+the edge does not count a regional relay's bytes.
+
 ### Firewall
 
 Allow inbound TCP 443 (IPv4 and IPv6), TCP 80 for certbot behind nginx, and SSH
@@ -1932,8 +2017,9 @@ Run them as the edge's user: they refuse any other user than the owner of
 `edge.db`. `--data` (default `AETHER_EDGE_DATA`, else `/var/lib/aether-edge`) goes
 before the argument. They never migrate while an edge runs, so use the running
 edge's binary or image, as `docker exec <container> aether-edge servers list`
-does. None grants anything: no command approves a device, records an owner or
-admits an account to a server.
+does. `reviewer` and `relay` are the exceptions: neither opens `edge.db`, and
+`relay` runs on a host of its own. None grants anything: no command approves a device, records an owner
+or admits an account to a server.
 
 ```sh
 sudo -u aether-edge aether-edge servers list
@@ -1956,6 +2042,7 @@ sudo -u aether-edge aether-edge reviewer --login <login> --server-id <server id>
 | `accounts delete` | What the person's own deletion does, except that it closes no live connection and each server receives the deletion at its next enrollment. A block stays |
 | `retiring` | Prints who the edge last saw on each origin pair ([Monitoring](#monitoring)). It changes nothing |
 | `reviewer` | Writes a [reviewer account](#reviewer-account) file, mode 0600, with a new random password, and prints the password once. It touches no database; the edge reads the file at start |
+| `relay` | Runs a [regional relay](#regional-relays). It reads no database and holds no signing key, so it grants nothing |
 
 `servers unblock` and `accounts unblock` lift a block. Connections already open
 stay up until they end or the edge restarts (`sudo systemctl restart

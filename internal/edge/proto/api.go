@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // Edge HTTP paths. An edge answers on two origins, which one process may
@@ -56,8 +57,21 @@ const (
 	PathAccountPage = "/account"
 )
 
+// Paths served on a regional relay's origin. PathRegionalConn takes either
+// side of a connection, each with "Authorization: Bearer <pass>", its
+// RegionalPass; the side comes from the pass. PathRegionalInfo needs no
+// token.
+const (
+	PathRegionalInfo = "/v1/relay"
+	PathRegionalConn = "/v1/relay/conn/{conn_id}"
+)
+
 // DataPath is the path a server dials to attach the data socket of connID.
 func DataPath(connID string) string { return "/v1/server/data/" + connID }
+
+// RegionalConnPath is the path either side of connID dials at a regional
+// relay.
+func RegionalConnPath(connID string) string { return "/v1/relay/conn/" + connID }
 
 // ConnectPath is the path a client dials to reach serverID.
 func ConnectPath(serverID string) string { return "/v1/connect/" + serverID }
@@ -273,6 +287,19 @@ type EdgeInfo struct {
 	MinVersion   int               `json:"min_version"`
 	Retiring     string            `json:"retiring,omitempty"`
 	RetiringDate string            `json:"retiring_date,omitempty"`
+}
+
+// RegionalInfo answers GET PathRegionalInfo on a regional relay: its
+// release, its own origin, the EdgeKeyFingerprint of the key it checks
+// passes against, its clock, whether it is draining, and the bytes it
+// copied, both directions together, since it started.
+type RegionalInfo struct {
+	Release      string    `json:"release"`
+	Origin       string    `json:"origin"`
+	Fingerprint  string    `json:"fingerprint"`
+	Time         time.Time `json:"time"`
+	Draining     bool      `json:"draining"`
+	RelayedBytes uint64    `json:"relayed_bytes"`
 }
 
 // Validate checks that SigninOrigin is a canonical Origin, that Key is an
