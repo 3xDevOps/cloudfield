@@ -50,7 +50,7 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           overwrite: true
-          retention-days: 1
+          retention-days: 7
 
   # The installer's fixture scenarios need Go and nothing the other jobs
   # build, under both Windows PowerShell 5.1 and PowerShell 7.
