@@ -199,7 +199,7 @@ ANDROID_AAB   := aether-android-unsigned.aab
 ANDROID_BUILT := app-release-unsigned.apk
 endif
 
-.PHONY: all build proto chatgpt-plugin claude-connector agents-image browser-image browser-smoke edge-image test test-store test-agents test-integration test-e2e test-edge-upgrade test-scripts test-native-hooks vet lint vet-client lint-workflows vulncheck fmt-check public-audit dashboard android android-cli android-debug release release-binaries deploy clean
+.PHONY: all build proto chatgpt-plugin claude-connector agents-image browser-image browser-smoke edge-image test test-store test-agents test-integration test-integration-apart test-e2e test-edge-upgrade test-scripts test-native-hooks vet lint vet-client lint-workflows vulncheck fmt-check public-audit dashboard android android-cli android-debug release release-binaries deploy clean
 
 all: build
 
@@ -249,6 +249,13 @@ test-integration:
 		$(if $(INTEGRATION_RUN),-run '$(INTEGRATION_RUN)') \
 		$(if $(INTEGRATION_SKIP_PATTERN),-skip '$(INTEGRATION_SKIP_PATTERN)')
 
+# One package's integration tests, each top-level test in a process of its
+# own, one per CPU and at most six at once (scripts/go-test-apart.sh), for tests that wait on
+# containers more than they compute. INTEGRATION_PKGS names the one package
+# and INTEGRATION_RUN the tests.
+test-integration-apart:
+	sh scripts/go-test-apart.sh $(INTEGRATION_PKGS) '$(INTEGRATION_RUN)' $(if $(INTEGRATION_NORACE),,-race) -tags integration
+
 agents-image:
 	docker build --tag '$(AGENTS_IMAGE)' --build-arg 'BASE=$(AGENTS_BASE)' --file images/agents/Dockerfile .
 
@@ -280,6 +287,7 @@ test-edge-upgrade:
 test-scripts:
 	cd desktop && node --test
 	sh scripts/install-test.sh
+	sh scripts/go-test-apart-test.sh
 	sh scripts/install-sysbox-test.sh
 	sh scripts/deploy-test.sh
 	sh scripts/publish-release-test.sh
