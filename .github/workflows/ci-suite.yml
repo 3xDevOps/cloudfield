@@ -36,12 +36,15 @@ jobs:
   # as each other. Each builds only the images its tests use, from the caches
   # runs on main write, and runs its steps even when an earlier one failed so
   # one run reports every failure. Tests run as root, like an installed
-  # server. `make test-integration` runs internal/server in four processes,
-  # one per job and each test in exactly one:
+  # server. `make test-integration` runs internal/server in four runs, one
+  # per job and each test in exactly one:
   # TestIntegrationServerUpdateRollsBackAndCommits hangs for 120 s when it
-  # follows the chaos tests in one. The four tests of `make test-agents` skip
-  # in integration-server-rest, which sets no AETHER_AGENTS_IMAGE, and run in
-  # a fifth process in integration-agents.
+  # follows the chaos tests in one process. The tests of `make test-agents`
+  # skip in integration-server-rest, which sets no AETHER_AGENTS_IMAGE, and
+  # run in a fifth run in integration-agents. INTEGRATION_SHARDS spreads the
+  # server tests of a run over that many processes, all at once
+  # (scripts/go-test-shards.sh): they wait on containers and timers more
+  # than they compute, and each test still runs in exactly one process.
   # The browser image and the browser, runtime and server tests that use it,
   # with every server test no other job names.
   integration-server-rest:
@@ -95,11 +98,14 @@ jobs:
           sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" \
             "AETHER_BROWSER_TEST_IMAGE=$AETHER_BROWSER_TEST_IMAGE" \
             "AETHER_BROWSER_IMAGE=$AETHER_BROWSER_IMAGE" \
-            make test-integration INTEGRATION_PKGS=./internal/server \
+            make test-integration INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 \
               INTEGRATION_SKIP_PATTERN="^TestIntegration($SERVER_CHAOS_TESTS|$SERVER_FLOW_TESTS|$SERVER_RESTART_TESTS)"
+      # Through make, so it builds on what the step above compiled.
       - name: Exercise the real browser runtime
         if: ${{ !cancelled() }}
-        run: sudo env "PATH=$PATH" "HOME=$HOME" AETHER_BROWSER_TEST_IMAGE=aether/browser:test go test -race -timeout=10m -tags=integration ./internal/runtime -run '^TestDockerBrowser' -v
+        run: |
+          sudo env "PATH=$PATH" "HOME=$HOME" GOFLAGS=-v AETHER_BROWSER_TEST_IMAGE=aether/browser:test \
+            make test-integration INTEGRATION_PKGS=./internal/runtime INTEGRATION_RUN='^TestDockerBrowser'
 
   # The server's restart, repeated-report and mail-read tests, then its
   # end-to-end, multi-member and update flows. None uses an image built in
@@ -138,7 +144,10 @@ jobs:
               INTEGRATION_RUN="^TestIntegration($SERVER_RESTART_TESTS|$SERVER_FLOW_TESTS)"
 
   # The scheduler and every other integration package except the server and
-  # the harness. None uses an image built in CI.
+  # the harness. None uses an image built in CI. No INTEGRATION_SHARDS here:
+  # these tests keep the CPUs busy, and with more processes on three or four
+  # CPUs timing-sensitive tests in internal/scheduler and internal/sshd
+  # failed.
   integration-packages:
     name: integration (scheduler, other packages)
     runs-on: ubuntu-latest
@@ -213,16 +222,55 @@ jobs:
           tags: aether-standard:ci
           cache-from: type=gha,scope=standard-amd64-main
           cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=standard-amd64-main' || '' }}
+      # Both images build at once while the runner's disk is freed, and
+      # before the first test: an image export that lands beside a container
+      # start can leave that container's session without output. Each
+      # "Build" step follows one build's log until it ends and takes its
+      # exit status.
+      - name: Start building the pinned agents image and the agent smoke image
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILDX_BUILDER: default
+        run: |
+          (
+            status=0
+            make agents-image AGENTS_BASE=aether-standard:ci || status=$?
+            echo "$status" > "$RUNNER_TEMP/agents-image.status"
+          ) > "$RUNNER_TEMP/agents-image.log" 2>&1 < /dev/null &
+          echo "$!" > "$RUNNER_TEMP/agents-image.pid"
+          opencode=$(gh release view --repo anomalyco/opencode --json tagName --jq '.tagName | ltrimstr("v")')
+          (
+            status=0
+            docker buildx build --builder default --load --no-cache \
+              --build-arg BASE=aether-standard:ci \
+              --build-arg "OPENCODE_VERSION=$opencode" \
+              --tag aether-smoke:ci \
+              --file images/smoke/Dockerfile . || status=$?
+            echo "$status" > "$RUNNER_TEMP/smoke-image.status"
+          ) > "$RUNNER_TEMP/smoke-image.log" 2>&1 < /dev/null &
+          echo "$!" > "$RUNNER_TEMP/smoke-image.pid"
       - uses: ./.github/actions/free-disk
         if: ${{ !cancelled() }}
         with:
           mode: finish
+      - name: Build the agent smoke image
+        if: ${{ !cancelled() }}
+        run: |
+          tail --pid="$(cat "$RUNNER_TEMP/smoke-image.pid")" -n +1 -f "$RUNNER_TEMP/smoke-image.log"
+          exit "$(cat "$RUNNER_TEMP/smoke-image.status")"
+      - name: Build the pinned agents image
+        if: ${{ !cancelled() }}
+        run: |
+          tail --pid="$(cat "$RUNNER_TEMP/agents-image.pid")" -n +1 -f "$RUNNER_TEMP/agents-image.log"
+          exit "$(cat "$RUNNER_TEMP/agents-image.status")"
       - name: Server chaos and coordination integration tests (real Docker, real git)
+        if: ${{ !cancelled() }}
         env:
           GOFLAGS: -v
         run: |
           sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" \
-            make test-integration INTEGRATION_PKGS=./internal/server \
+            make test-integration INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 \
               INTEGRATION_RUN="^TestIntegration($SERVER_CHAOS_TESTS)"
       - name: Assistant sign-in endpoints in the pinned CLIs (real Docker, npm)
         if: ${{ !cancelled() }}
@@ -233,17 +281,6 @@ jobs:
       - name: Prove standard environment tools and native Git
         if: ${{ !cancelled() }}
         run: sh scripts/standard-image-smoke.sh aether-standard:ci
-      - name: Build the agent smoke image
-        if: ${{ !cancelled() }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          opencode=$(gh release view --repo anomalyco/opencode --json tagName --jq '.tagName | ltrimstr("v")')
-          docker buildx build --builder default --load --no-cache \
-            --build-arg BASE=aether-standard:ci \
-            --build-arg "OPENCODE_VERSION=$opencode" \
-            --tag aether-smoke:ci \
-            --file images/smoke/Dockerfile .
       - name: Real-harness smoke test (real Docker, real git)
         if: ${{ !cancelled() }}
         env:
@@ -251,14 +288,9 @@ jobs:
           AETHER_SMOKE_IMAGE_CODEX_NOLOGIN: aether-smoke:ci
           AETHER_SMOKE_IMAGE_OPENCODE_NOLOGIN: aether-smoke:ci
         run: make test-integration INTEGRATION_PKGS=./internal/harness
-      - name: Build the pinned agents image
-        if: ${{ !cancelled() }}
-        env:
-          BUILDX_BUILDER: default
-        run: make agents-image AGENTS_BASE=aether-standard:ci
       - name: Real agents against a mock model (real Docker, real git)
         if: ${{ !cancelled() }}
-        run: sudo env "PATH=$PATH" "HOME=$HOME" make test-agents
+        run: sudo env "PATH=$PATH" "HOME=$HOME" make test-agents INTEGRATION_SHARDS=3
 
   # Native arm64 builds and runs of the standard and browser images. Only
   # the full suite pays for it: nothing here depends on the architecture

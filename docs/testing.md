@@ -166,6 +166,7 @@ when Docker is unreachable; it does not skip.
 | `INTEGRATION_SKIP` | Packages to leave out |
 | `INTEGRATION_RUN` | Passed to `go test -run` |
 | `INTEGRATION_SKIP_PATTERN` | Passed to `go test -skip` |
+| `INTEGRATION_SHARDS` | A number of processes to spread each package's tests over, all running at once ([Several processes for one package](#several-processes-for-one-package)); `make test-agents` reads it too |
 
 CI runs the suite as root. Run it the same way to match:
 
@@ -177,9 +178,11 @@ Without `sudo`, session containers use your uid, because the scheduler hands the
 checkout to the container user and an unprivileged process can only hand
 files to itself.
 
-`make test-integration` and `make test-agents` run with `-race`. A non-empty
-`INTEGRATION_NORACE` turns it off. CI runs the Docker suites with `-race`:
-once when a pull request is marked ready, in the merge queue and on `main`.
+`make test-integration` and `make test-agents` run with `-race` and the
+`-gcflags` of [`make test`](#unit-tests), which turn checkptr off for the
+SQLite library's packages. A non-empty `INTEGRATION_NORACE` drops both. CI
+runs the Docker suites with `-race`: once when a pull request is marked
+ready, in the merge queue and on `main`.
 
 CI splits the suite into four jobs. Each test of `./internal/server` runs in
 exactly one of them: three jobs take tests by name, and
@@ -190,16 +193,43 @@ To repeat a job that failed:
 
 | CI job | Variables |
 | --- | --- |
-| `integration (server-rest, browser)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SKIP_PATTERN='^TestIntegration(Chaos\|Coordination\|EndToEnd\|MultiMember\|ServerUpdate\|MailRead\|RepeatReports\|Restart)'` with the [browser image](#the-browser-companion) variables, after `make browser-smoke`, then the browser runtime tests |
+| `integration (server-rest, browser)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_SKIP_PATTERN='^TestIntegration(Chaos\|Coordination\|EndToEnd\|MultiMember\|ServerUpdate\|MailRead\|RepeatReports\|Restart)'` with the [browser image](#the-browser-companion) variables, after `make browser-smoke`, then the browser runtime tests |
 | `integration (server-restart, server-flows)` | `make test-integration-apart INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(MailRead\|RepeatReports\|Restart\|EndToEnd\|MultiMember\|ServerUpdate)'`, which runs each test in a process of its own, one per CPU and at most six at once; `make test-integration` with the same variables runs them one after another |
 | `integration (scheduler, other packages)` | `INTEGRATION_SKIP="./internal/harness ./internal/server" INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'` |
-| `integration (server-chaos, agents, smoke)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(Chaos\|Coordination)'`, then `AETHER_ACP_IMAGE=aether-standard:local INTEGRATION_PKGS=./internal/scheduler INTEGRATION_RUN='^TestIntegrationAssistantIssuerMatchesTheBundledCLIs$'`, the [smoke tests](#real-agent-smoke-tests) and [`make test-agents`](#real-agents-against-a-mock-model) |
+| `integration (server-chaos, agents, smoke)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_RUN='^TestIntegration(Chaos\|Coordination)'`, then `AETHER_ACP_IMAGE=aether-standard:local INTEGRATION_PKGS=./internal/scheduler INTEGRATION_RUN='^TestIntegrationAssistantIssuerMatchesTheBundledCLIs$'`, the [smoke tests](#real-agent-smoke-tests) and [`make test-agents INTEGRATION_SHARDS=3`](#real-agents-against-a-mock-model) |
 
 The merge queue and `main` run the Docker suites on amd64 and also run the
 `arm64` job: the standard-image and browser-image builds, the smoke tests,
 `make browser-smoke` and the browser runtime tests on a native arm64 runner.
 
 CI sets `GOFLAGS=-v`, so each test's duration is in the job log.
+
+### Several processes for one package
+
+A test binary runs its tests one after another unless they call
+`t.Parallel`. `INTEGRATION_SHARDS=<n>` makes `go test` run each package's
+binary through `scripts/go-test-shards.sh` (`go test -exec`), which starts
+`n` processes of it at once. The binary's own `-test.list` names its
+top-level tests and test `i` of that list goes to process `i` modulo `n`, so
+each test runs in exactly one process and a new test needs no entry
+anywhere. A package with fewer than two tests runs as it does without the
+variable.
+
+The output of each process is printed whole once all have ended, under
+`ok process <i> (<seconds> s)` or `FAIL process <i> (<seconds> s)`, the
+failed ones last, and `go test` fails the package when any process failed.
+Without `-v`, `go test` prints it only for a package that failed.
+
+Use it for tests that wait on containers or timers more than they compute,
+as those of `internal/server` do. The processes share the host's CPUs and
+its Docker daemon, so timing-sensitive tests fail once the CPUs are busy: CI
+sets no `INTEGRATION_SHARDS` for `integration (scheduler, other packages)`,
+where 2 to 8 processes on three or four CPUs failed
+`TestIntegrationSharerPinDocker` and
+`TestTheMemoryBrakeLeavesASessionWhoseAgentStartsRunning` in
+`internal/scheduler` and
+`TestControlExpandedAdmissionSpansBlockedResponse` in `internal/sshd`.
+`INTEGRATION_RUN` must select top-level tests, not subtests.
 
 Some tests take an image from the environment:
 
