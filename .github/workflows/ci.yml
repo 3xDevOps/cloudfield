@@ -444,11 +444,19 @@ jobs:
       - name: Store tests
         run: make -j2 -O test-shards-${{ matrix.half }}of2 TEST_PKGS=./internal/store
 
+  # The SPA tests fill every core of a runner, so three runners each take a
+  # third of the test files (vitest's --shard, which gives every file to
+  # exactly one of them). The first also type-checks.
   dashboard:
+    name: dashboard (${{ matrix.shard }}/3)
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.web == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -467,10 +475,11 @@ jobs:
         run: bun install --frozen-lockfile
         working-directory: web
       - name: Typecheck
+        if: matrix.shard == 1
         run: bun run typecheck
         working-directory: web
       - name: SPA tests
-        run: bun run test
+        run: bun run test --shard=${{ matrix.shard }}/3
         working-directory: web
 
   # Everything else, in a workflow of its own so a run that skips it shows

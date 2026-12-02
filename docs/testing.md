@@ -1029,7 +1029,9 @@ bun run test                               # all of them
 bun run test src/routes/files/home.test.tsx
 ```
 
-Each test file runs in its own process. `bun run test` sets
+Each test file runs in its own process, two at a time locally and four at a
+time in CI (`CI` set). CI's three `dashboard` jobs each run a third of the
+files, `bun run test --shard=1/3` to `--shard=3/3`. `bun run test` sets
 `NODE_COMPILE_CACHE`, so Node keeps the code it compiles in
 `web/node_modules/.cache/node-compile` and each process after the first reads
 jsdom, React and testing-library from there.
@@ -1092,9 +1094,13 @@ run the files whose path under `web/e2e/` starts with a letter in their own
 class, and shard 3 negates both classes joined, so it runs every other file.
 A new spec is therefore always in a shard, and in exactly one while the two
 classes share no letter. The classes are chosen so the three take the same
-time, about 8 minutes of tests each when they were set. The job log prints
-each test's time; when the jobs drift apart, change the classes in the
-workflow and in the commands above.
+time. The job log prints each test's time; when the jobs drift apart, change
+the classes in the workflow and in the commands above.
+
+Locally the suite runs in one worker, one test after another. In CI (`CI`
+set) each job runs three workers on its 4-core runner, and a worker takes
+single tests, not whole files. To run that way locally, add `--workers=3` to
+`E2E_ARGS`.
 
 There are two projects. `chromium` runs every spec except
 `*.mobile.spec.ts` on a desktop viewport. `mobile` runs only those, as a
@@ -1155,7 +1161,11 @@ sudo env "PATH=$PATH" "HOME=$HOME" \
 - `web/playwright-report/` is the HTML report; open it with
   `cd web && bunx playwright show-report`. A failed test has the server's
   output attached.
-- `web/test-results/` holds traces and screenshots.
+- `web/test-results/` holds traces and screenshots. Locally every failed
+  test has a trace. In CI only a retry records one, because recording every
+  test took almost half the CPU time of a run: a test that failed twice has
+  the trace of its second attempt, and a flaky test has the trace of the
+  attempt that passed.
 - A failed test keeps its scratch directory, `/tmp/aether-e2e-*`. After a session
   as root it holds root-owned files; remove it with `sudo rm -rf`.
 - In CI each shard uploads `playwright-report-<shard>` and
@@ -1596,7 +1606,7 @@ for it, prints `df -h /` and fails the job if `rm` failed.
 | `store-tests (1/2)`, `store-tests (2/2)` | `internal/store`'s unit tests, always with `-race`, in four processes, two on each runner | `make -j4 -O test-store` |
 | `integration (server-rest, browser)`, `integration (server-restart, server-flows)`, `integration (scheduler, other packages)`, `integration (server-chaos, agents, smoke)` | [Integration tests](#integration-tests), the [smoke tests](#real-agent-smoke-tests), [real agents against a mock model](#real-agents-against-a-mock-model) and [the browser companion](#the-browser-companion), on amd64 | See the table under Integration tests |
 | `arm64` | Standard and browser image builds, smoke tests and browser runtime tests on arm64 | Same commands on an arm64 host |
-| `dashboard` | `bun run typecheck` and `bun run test` | Same, from `web/` |
+| `dashboard` | `bun run test` in three shards, the first after `bun run typecheck` | `bun run typecheck` and `bun run test`, from `web/` |
 | `dashboard-e2e` | [End-to-end suite](#the-dashboard-end-to-end-suite) in three shards | `make test-e2e` with [one shard's filter](#the-dashboard-end-to-end-suite) |
 | `windows`, `windows (Defender scan of the release binaries)`, `windows-install` | [Windows](#windows); the scan job scans `release-build`'s Windows binaries with Defender once that job has ended, and the `windows-install` install (zip) and update legs package and launch the Windows desktop zip on amd64 and arm64 | |
 | `release-build (binaries, desktop, android)` | `make release-binaries`, `cloudfield gui build` on Linux with and without Node on `PATH`, `make android` | `make release-binaries`, [Desktop shell](../CONTRIBUTING.md#desktop-shell), `make android` |

@@ -41,6 +41,26 @@ export async function removeContainers(names: string[]): Promise<void> {
 }
 
 /**
+ * Removes the containers the scheduler started to update these members'
+ * agents. One outlives its server by up to 15 minutes, and it runs the
+ * scenario's stand-in agent with no terminal: a stand-in that loops on
+ * `read` then spins on end of file and holds a CPU for all of them.
+ */
+export async function removeUpdaters(memberIDs: string[]): Promise<void> {
+  if (memberIDs.length === 0) return
+  try {
+    const { stdout } = await run(
+      'docker',
+      ['ps', '-aq', ...memberIDs.flatMap((id) => ['--filter', `name=${prefix}harness-update-${id}-`])],
+      { timeout: 60_000 },
+    )
+    await removeContainers(stdout.split('\n').filter((line) => line !== ''))
+  } catch (err) {
+    warn('listing updater containers', err)
+  }
+}
+
+/**
  * Removes the images `env.save` committed for these members. Saving an
  * environment is what the Agents step's confirmation does, so a suite that
  * did not clean up would leave one image behind per run.

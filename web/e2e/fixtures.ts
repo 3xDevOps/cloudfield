@@ -14,6 +14,7 @@ import {
   reclaimOwnership,
   removeContainers,
   removeMemberImages,
+  removeUpdaters,
   runContainer,
   terminalContainer,
 } from './harness/docker'
@@ -278,6 +279,7 @@ export const test = base.extend<{ aether: Aether; serverOptions: ServerOptions }
     // sweep would only report a missing CLI it never used.
     if (dockerReachable()) {
       await removeContainers(containers)
+      await removeUpdaters(memberIDs)
       await removeMemberImages(memberIDs)
     }
     // A failed test keeps its data directory, server log and repositories.
