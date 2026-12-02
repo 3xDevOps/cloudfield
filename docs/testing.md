@@ -1613,7 +1613,8 @@ runners by editing a workflow. Its `size` input picks an Azure runner with
 4, 8 or 16 CPUs, `node` adds Node and bun, `go-cache` names the compiler
 cache lane to restore (`native` unless said), and `docker-cache` lets the
 job's commands read, and on `main` write, the Actions cache for image builds.
-No job calls it yet.
+`script-tests`, `unit-tests` and `store-tests` run through it, so their
+checks are named `<job> / run`.
 
 A pull request that changes only `docs/**` or root-level `*.md` files runs
 `audit` and nothing else, unless it changes a Go file there,
