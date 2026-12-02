@@ -5,8 +5,8 @@ on:
     branches: [main, 'release/[0-9]*.[0-9]*']
   # A pull request runs changes, audit, lint, script-tests, build-and-test,
   # unit-tests, store-tests and dashboard only; ci-ready.yml runs the
-  # integration and dashboard
-  # end-to-end jobs once when it is marked ready. The merge queue and the nightly run on main run
+  # integration and dashboard end-to-end jobs once when it is marked ready.
+  # The merge queue and the nightly run on main run
   # every job, except that the merge queue boots VMs only for a change that
   # can affect them. A push to main runs only changes and CI gate when its
   # commit passed the merge queue and changed nothing a cache key hashes. A
