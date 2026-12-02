@@ -2,7 +2,8 @@
 # go-test-shards.sh: runs every listed test in exactly one of its processes,
 # the processes at the same time and each with go test's flags, prints each
 # one's output, fails when one fails, and leaves a binary with fewer than two
-# tests to run as it would alone. Only the test binary is replaced.
+# tests to run as it would alone. Interrupted, it ends its processes and
+# still prints their output. Only the test binary is replaced.
 set -eu
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 tmp=$(mktemp -d)
@@ -12,7 +13,8 @@ export STATE="$tmp" TMPDIR="$tmp"
 # The binary lists the names in $TESTS. Run, it records its arguments under
 # the first name of its last -test.run, waits until $PROCS processes have
 # started (so a serial runner would hang), then reports each name of that
-# pattern and fails the names in $FAILING.
+# pattern and fails the names in $FAILING. At a name in $HANGING it records
+# its process id and sleeps.
 cat >"$tmp/pkg.test" <<'BIN'
 #!/bin/sh
 set -eu
@@ -45,6 +47,9 @@ done
 status=0
 for name in $names; do
 	echo "=== RUN   $name"
+	case " ${HANGING:-} " in
+	*" $name "*) echo "$$" >"$STATE/hanging-pid"; exec sleep 600 ;;
+	esac
 	case " ${FAILING:-} " in
 	*" $name "*) echo "--- FAIL: $name"; status=1 ;;
 	*) echo "--- PASS: $name" ;;
@@ -102,6 +107,30 @@ run 1 "$tmp/pkg.test" '-test.run=^(TestA|TestB)$'
 [ "$status" -eq 1 ] || fail "a failing test in one process exits $status: $out"
 [ "$(cat "$tmp/args-TestA")" = '-test.run=^(TestA|TestB)$' ] || fail "one process did not run as go test asked: $(cat "$tmp/args-TestA")"
 
+# Interrupted while one process hangs: that process is ended, and the output
+# of the one that had already failed is still printed.
+export TESTS="TestA TestB" FAILING="TestB" HANGING="TestA" PROCS=2
+rm -f "$tmp"/started-* "$tmp"/args-* "$tmp/hanging-pid"
+sh "$script_dir/go-test-shards.sh" 2 "$tmp/pkg.test" >"$tmp/interrupted.out" 2>&1 &
+runner=$!
+tries=0
+until [ -s "$tmp/hanging-pid" ] && grep -qs -- '--- FAIL: TestB' "$tmp"/go-test-shards.*/1.log; do
+	tries=$((tries + 1))
+	[ "$tries" -lt 200 ] || fail "the processes did not get as far as a hang and a failure: $(cat "$tmp/interrupted.out")"
+	sleep 0.05
+done
+kill -TERM "$runner"
+status=0
+wait "$runner" || status=$?
+out=$(cat "$tmp/interrupted.out")
+[ "$status" -eq 130 ] || fail "an interrupted run exits $status: $out"
+printf '%s\n' "$out" | grep -q '^--- FAIL: TestB$' || fail "the output of the process that had failed is lost: $out"
+printf '%s\n' "$out" | grep -q '^=== RUN   TestA$' || fail "the output of the hanging process is lost: $out"
+printf '%s\n' "$out" | grep -q '^go-test-shards: interrupted$' || fail "the interrupt is not reported: $out"
+if kill -0 "$(cat "$tmp/hanging-pid")" 2>/dev/null; then fail "the hanging process outlived the interrupt"; fi
+unset HANGING
+
+export FAILING="TestB"
 run many "$tmp/pkg.test"
 [ "$status" -eq 2 ] || fail "a process count that is no number exits $status: $out"
 

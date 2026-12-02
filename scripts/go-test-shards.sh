@@ -14,7 +14,9 @@
 # that names its tests, so a -test.run pattern that selects subtests is not
 # supported. Every process's output is printed whole after all have
 # finished, under its number and how long it ran, failures last. A binary
-# with fewer than two selected tests runs as go test would run it.
+# with fewer than two selected tests runs as go test would run it. On
+# SIGHUP, SIGINT or SIGTERM every process is ended and what each had printed
+# is shown before the script exits 130.
 set -eu
 
 [ "$#" -ge 2 ] || { echo "usage: go-test-shards.sh <processes> <test binary> [test flags...]" >&2; exit 2; }
@@ -30,7 +32,6 @@ done
 
 dir=$(mktemp -d "${TMPDIR:-/tmp}/go-test-shards.XXXXXX")
 trap 'rm -rf "$dir"' EXIT
-trap 'exit 130' HUP INT TERM
 
 "$binary" -test.list "$run" | grep -E '^(Test|Fuzz|Example)' >"$dir/names" || true
 if [ "$shards" -eq 1 ] || [ "$(wc -l <"$dir/names")" -lt 2 ]; then
@@ -39,13 +40,40 @@ if [ "$shards" -eq 1 ] || [ "$(wc -l <"$dir/names")" -lt 2 ]; then
 fi
 awk -v n="$shards" -v dir="$dir" '{ f = dir "/" (NR - 1) % n ".names"; printf "%s%s", (seen[f]++ ? "|" : ""), $0 >f }' "$dir/names"
 
+# A shell that is not interactive starts a background command with SIGINT
+# ignored, and a Go binary keeps it ignored, so an interrupt of this script
+# would leave the processes running and delete what they had printed. Each
+# process therefore runs under a subshell that passes SIGTERM on, and stopped
+# sends it to every one, waits, and prints the output there is.
 pids=
+stopped() {
+	trap '' HUP INT TERM
+	for entry in $pids; do
+		kill -TERM "${entry%%:*}" 2>/dev/null || true
+	done
+	for entry in $pids; do
+		wait "${entry%%:*}" 2>/dev/null || true
+		printf '::group::interrupted process %s\n' "${entry#*:}"
+		cat "$dir/${entry#*:}.log"
+		printf '::endgroup::\n'
+	done
+	echo "go-test-shards: interrupted" >&2
+	exit 130
+}
+trap stopped HUP INT TERM
+
 for names in "$dir"/*.names; do
 	shard=$(basename "$names" .names)
 	(
 		start=$(date +%s)
+		"$binary" "$@" -test.run "^($(cat "$names"))\$" &
+		child=$!
+		ended=
+		trap 'ended=1; kill -TERM "$child" 2>/dev/null' TERM
 		status=0
-		"$binary" "$@" -test.run "^($(cat "$names"))\$" || status=$?
+		wait "$child" || status=$?
+		# A trapped signal ends the first wait before the process has.
+		if [ -n "$ended" ]; then wait "$child" || status=$?; fi
 		echo "$(($(date +%s) - start))" >"$dir/$shard.seconds"
 		exit "$status"
 	) >"$dir/$shard.log" 2>&1 &
