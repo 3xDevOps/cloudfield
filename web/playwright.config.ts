@@ -6,9 +6,11 @@ import { defineConfig, devices } from '@playwright/test'
 // `aether` fixture in e2e/fixtures.ts owns every process.
 //
 // One worker locally, so a failure reproduces in the order it was written.
-// CI runs four, one per core of its runners, and hands them single tests
-// rather than whole files: no test depends on another, and a file's tests
-// would otherwise queue behind each other in one worker.
+// CI runs three on its 4-core runners and hands them single tests rather
+// than whole files: no test depends on another, and a file's tests would
+// otherwise queue behind each other in one worker. A fourth worker made the
+// shard with the most tests no faster on four cores and one of its tests
+// flaky in each of three runs.
 
 /** The specs the mobile project owns, and the desktop project skips. */
 const mobileSpecs = '**/*.mobile.spec.ts'
@@ -16,7 +18,7 @@ const mobileSpecs = '**/*.mobile.spec.ts'
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: true,
-  workers: process.env.CI ? 4 : 1,
+  workers: process.env.CI ? 3 : 1,
   forbidOnly: !!process.env.CI,
   // One retry in CI only, so one unlucky test does not fail a merge queue
   // run. A test that passed on its retry is reported as flaky, not passed.

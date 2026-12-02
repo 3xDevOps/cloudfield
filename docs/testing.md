@@ -1053,9 +1053,9 @@ time. The job log prints each test's time; when the jobs drift apart, change
 the classes in the workflow and in the commands above.
 
 Locally the suite runs in one worker, one test after another. In CI (`CI`
-set) each job runs four workers, one per core of its runner, and a worker
-takes single tests, not whole files. To run that way locally, add
-`--workers=4` to `E2E_ARGS`.
+set) each job runs three workers on its 4-core runner, and a worker takes
+single tests, not whole files. To run that way locally, add `--workers=3` to
+`E2E_ARGS`.
 
 There are two projects. `chromium` runs every spec except
 `*.mobile.spec.ts` on a desktop viewport. `mobile` runs only those, as a
