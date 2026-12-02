@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, 'release/[0-9]*.[0-9]*']
   # A pull request runs changes, audit, lint, script-tests, build-and-test,
-  # sharded-tests, store-tests and dashboard only; ci-ready.yml runs the
+  # unit-tests, store-tests and dashboard only; ci-ready.yml runs the
   # integration and dashboard
   # end-to-end jobs once when it is marked ready. The merge queue and the nightly run on main run
   # every job, except that the merge queue boots VMs only for a change that
@@ -25,13 +25,14 @@ permissions:
   # lists pull request files, which needs this in addition to contents.
   pull-requests: read
 
-# The packages whose tests take longest because many of them do not call
-# t.Parallel. build-and-test leaves each list to the sharded-tests job that
-# names it, which runs the list's tests in four processes at once.
+# Packages build-and-test leaves to the unit-tests jobs that name them.
+# Many of the first two lists' tests do not call t.Parallel, so one process
+# runs them one at a time: each list's tests run in four processes, two on
+# each of two runners. A hosted runner's four CPUs are two cores, and four
+# such processes on one starved tests that wait on short timers.
 env:
   SCHEDULER_PKGS: ./internal/scheduler
-  SSHD_PKGS: ./internal/sshd
-  CHILDREN_PKGS: ./internal/children
+  SSHD_PKGS: ./internal/sshd ./internal/children
   CLI_PKGS: ./cmd/aether ./cmd/aether-server ./internal/acphost ./internal/assistant ./internal/serverupdate
 
 # A newer push to a pull request cancels that pull request's run in flight.
@@ -288,9 +289,11 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      # The lint lane: edge-nginx-test.sh builds without the race detector.
       - uses: ./.github/actions/go-cache
         with:
           mode: restore
+          variant: lint
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -337,7 +340,7 @@ jobs:
       # With the race detector on a pull request too: a race that first
       # shows in the merge queue fails every entry queued behind it.
       - name: Unit tests
-        run: make test TEST_SKIP="./internal/store $SCHEDULER_PKGS $SSHD_PKGS $CHILDREN_PKGS $CLI_PKGS"
+        run: make test TEST_SKIP="./internal/store $SCHEDULER_PKGS $SSHD_PKGS $CLI_PKGS"
       # Only root keeps other owners, set-user-ID bits and file capabilities
       # when it extracts an image, as the server does.
       - name: Image store tests as root
@@ -346,11 +349,11 @@ jobs:
           sudo env "PATH=$PATH" "$RUNNER_TEMP/vmimage.test" -test.run '^Test(Extract|Store)' -test.count=1 -test.v
       - name: Build binaries
         run: make build
-      # sharded-tests and store-tests restore the archive saved below, and
-      # no step above compiles their packages' tests.
+      # unit-tests and store-tests restore the archive saved below, and no
+      # step above compiles their packages' tests.
       - name: Compile the tests other jobs run
         if: ${{ !cancelled() && (github.ref == 'refs/heads/main' || github.event_name == 'merge_group') }}
-        run: GOFLAGS='-run=^$' make test TEST_PKGS="./internal/store $SCHEDULER_PKGS $SSHD_PKGS $CHILDREN_PKGS $CLI_PKGS"
+        run: GOFLAGS='-run=^$' make test TEST_PKGS="./internal/store $SCHEDULER_PKGS $SSHD_PKGS $CLI_PKGS"
       # Own the Linux amd64 module and native compiler archives, plus bun.
       # Other native Linux amd64 jobs restore only; cross-build jobs save
       # their own compiler variants without racing this module writer.
@@ -367,8 +370,8 @@ jobs:
         with:
           mode: save
 
-  sharded-tests:
-    name: sharded-tests (${{ matrix.name }})
+  unit-tests:
+    name: unit-tests (${{ matrix.name }})
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.go == 'true') }}
     runs-on: ubuntu-latest
@@ -377,14 +380,21 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: scheduler
+          - name: scheduler 1/2
             packages: SCHEDULER_PKGS
-          - name: sshd
+            target: test-shards-1of2
+          - name: scheduler 2/2
+            packages: SCHEDULER_PKGS
+            target: test-shards-2of2
+          - name: sshd 1/2
             packages: SSHD_PKGS
-          - name: children
-            packages: CHILDREN_PKGS
+            target: test-shards-1of2
+          - name: sshd 2/2
+            packages: SSHD_PKGS
+            target: test-shards-2of2
           - name: cli
             packages: CLI_PKGS
+            target: test
     steps:
       - uses: actions/checkout@v4
         with:
@@ -396,10 +406,8 @@ jobs:
       - uses: ./.github/actions/go-cache
         with:
           mode: restore
-      # TEST_P=1: each process tests one package at a time, so four test
-      # binaries run at once, as under `make test` on this runner.
       - name: Unit tests
-        run: make -j4 -O test-shards TEST_P=1 TEST_PKGS="${{ env[matrix.packages] }}"
+        run: make -j2 -O ${{ matrix.target }} TEST_PKGS="${{ env[matrix.packages] }}"
 
   # internal/store under -race, on every event, pull requests included:
   # half of its tests on each of two runners, in two processes at once.
@@ -479,7 +487,7 @@ jobs:
       - lint
       - script-tests
       - build-and-test
-      - sharded-tests
+      - unit-tests
       - store-tests
       - dashboard
       - suite

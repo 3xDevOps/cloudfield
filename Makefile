@@ -237,8 +237,8 @@ test:
 # of one TEST_SHARDS range; the last skips every range instead, so a test of
 # any name runs in exactly one of them. The last letter, because a third of
 # internal/scheduler's test time is in names that start with A.
-# test-shards-1of2 and test-shards-2of2 are two processes each, for two
-# machines.
+# test-shards-1of2 and test-shards-2of2 are half of the processes each, for
+# two machines.
 TEST_SHARDS = a-e f-n o-s
 TEST_SHARD_TARGETS = $(TEST_SHARDS:%=test-shard-%) test-shard-rest
 test-shards: $(TEST_SHARD_TARGETS)
