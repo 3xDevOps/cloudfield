@@ -32,11 +32,13 @@ done
 
 dir=$(mktemp -d "${TMPDIR:-/tmp}/go-test-shards.XXXXXX")
 trap 'rm -rf "$dir"' EXIT
+trap 'exit 130' HUP INT TERM
 
 "$binary" -test.list "$run" | grep -E '^(Test|Fuzz|Example)' >"$dir/names" || true
 if [ "$shards" -eq 1 ] || [ "$(wc -l <"$dir/names")" -lt 2 ]; then
-	"$binary" "$@"
-	exit
+	# As the binary itself, so a signal to this process reaches it.
+	rm -rf "$dir"
+	exec "$binary" "$@"
 fi
 awk -v n="$shards" -v dir="$dir" '{ f = dir "/" (NR - 1) % n ".names"; printf "%s%s", (seen[f]++ ? "|" : ""), $0 >f }' "$dir/names"
 
@@ -44,19 +46,29 @@ awk -v n="$shards" -v dir="$dir" '{ f = dir "/" (NR - 1) % n ".names"; printf "%
 # ignored, and a Go binary keeps it ignored, so an interrupt of this script
 # would leave the processes running and delete what they had printed. Each
 # process therefore runs under a subshell that passes SIGTERM on, and stopped
-# sends it to every one, waits, and prints the output there is.
+# sends it to every one that has not ended, waits, and prints the output
+# not printed yet: that of the processes it ended, then that of the ones
+# that had failed.
 pids=
+failed=
 stopped() {
 	trap '' HUP INT TERM
 	for entry in $pids; do
-		kill -TERM "${entry%%:*}" 2>/dev/null || true
+		[ -e "$dir/${entry#*:}.done" ] || kill -TERM "${entry%%:*}" 2>/dev/null || true
 	done
 	for entry in $pids; do
+		[ ! -e "$dir/${entry#*:}.done" ] || continue
 		wait "${entry%%:*}" 2>/dev/null || true
 		printf '::group::interrupted process %s\n' "${entry#*:}"
 		cat "$dir/${entry#*:}.log"
 		printf '::endgroup::\n'
 	done
+	for shard in $failed; do
+		printf '::group::FAIL process %s (%s s)\n' "$shard" "$(cat "$dir/$shard.seconds")"
+		cat "$dir/$shard.log"
+		printf '::endgroup::\n'
+	done
+	[ -z "$failed" ] || echo "go-test-shards: failed in process$failed" >&2
 	echo "go-test-shards: interrupted" >&2
 	exit 130
 }
@@ -80,10 +92,12 @@ for names in "$dir"/*.names; do
 	pids="$pids $!:$shard"
 done
 
-failed=
 for entry in $pids; do
 	shard=${entry#*:}
-	if wait "${entry%%:*}"; then
+	status=0
+	wait "${entry%%:*}" || status=$?
+	: >"$dir/$shard.done"
+	if [ "$status" -eq 0 ]; then
 		printf '::group::ok process %s (%s s)\n' "$shard" "$(cat "$dir/$shard.seconds")"
 		cat "$dir/$shard.log"
 		printf '::endgroup::\n'
@@ -91,6 +105,7 @@ for entry in $pids; do
 		failed="$failed $shard"
 	fi
 done
+trap 'exit 130' HUP INT TERM
 for shard in $failed; do
 	printf '::group::FAIL process %s (%s s)\n' "$shard" "$(cat "$dir/$shard.seconds")"
 	cat "$dir/$shard.log"

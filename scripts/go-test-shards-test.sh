@@ -124,10 +124,51 @@ status=0
 wait "$runner" || status=$?
 out=$(cat "$tmp/interrupted.out")
 [ "$status" -eq 130 ] || fail "an interrupted run exits $status: $out"
-printf '%s\n' "$out" | grep -q '^--- FAIL: TestB$' || fail "the output of the process that had failed is lost: $out"
+[ "$(printf '%s\n' "$out" | grep -c '^--- FAIL: TestB$')" -eq 1 ] || fail "the output of the process that had failed is not printed once: $out"
 printf '%s\n' "$out" | grep -q '^=== RUN   TestA$' || fail "the output of the hanging process is lost: $out"
 printf '%s\n' "$out" | grep -q '^go-test-shards: interrupted$' || fail "the interrupt is not reported: $out"
 if kill -0 "$(cat "$tmp/hanging-pid")" 2>/dev/null; then fail "the hanging process outlived the interrupt"; fi
+if ls -d "$tmp"/go-test-shards.* >/dev/null 2>&1; then fail "an interrupted run left its directory"; fi
+
+# Interrupted after the first process had failed and been waited for, while
+# the second hangs: the first is reported as failed, once.
+export TESTS="TestA TestB" FAILING="TestA" HANGING="TestB"
+rm -f "$tmp"/started-* "$tmp"/args-* "$tmp/hanging-pid"
+sh "$script_dir/go-test-shards.sh" 2 "$tmp/pkg.test" >"$tmp/interrupted.out" 2>&1 &
+runner=$!
+tries=0
+until [ -s "$tmp/hanging-pid" ] && ls "$tmp"/go-test-shards.*/0.done >/dev/null 2>&1; do
+	tries=$((tries + 1))
+	[ "$tries" -lt 200 ] || fail "the first process was not waited for: $(cat "$tmp/interrupted.out")"
+	sleep 0.05
+done
+kill -TERM "$runner"
+status=0
+wait "$runner" || status=$?
+out=$(cat "$tmp/interrupted.out")
+[ "$status" -eq 130 ] || fail "a run interrupted after a failure exits $status: $out"
+[ "$(printf '%s\n' "$out" | grep -c '^--- FAIL: TestA$')" -eq 1 ] || fail "the failed process is not printed once: $out"
+printf '%s\n' "$out" | grep -Eq '^::group::FAIL process 0 \([0-9]+ s\)$' || fail "the failed process is not reported as failed: $out"
+printf '%s\n' "$out" | grep -q '^::group::interrupted process 1$' || fail "the hanging process is not reported as interrupted: $out"
+if printf '%s\n' "$out" | grep -q '^::group::interrupted process 0$'; then fail "a process that had ended is reported as interrupted: $out"; fi
+if kill -0 "$(cat "$tmp/hanging-pid")" 2>/dev/null; then fail "the hanging process outlived the second interrupt"; fi
+
+# One selected test runs as the binary itself, so a signal ends it.
+export TESTS="TestA" FAILING= HANGING="TestA" PROCS=1
+rm -f "$tmp"/started-* "$tmp"/args-* "$tmp/hanging-pid"
+sh "$script_dir/go-test-shards.sh" 4 "$tmp/pkg.test" '-test.run=^(TestA)$' >"$tmp/interrupted.out" 2>&1 &
+runner=$!
+tries=0
+until [ -s "$tmp/hanging-pid" ]; do
+	tries=$((tries + 1))
+	[ "$tries" -lt 200 ] || fail "the single process did not start: $(cat "$tmp/interrupted.out")"
+	sleep 0.05
+done
+[ "$(cat "$tmp/hanging-pid")" = "$runner" ] || fail "one test did not run as the script's own process"
+kill -TERM "$runner"
+wait "$runner" || true
+if kill -0 "$runner" 2>/dev/null; then fail "the single process outlived the signal"; fi
+if ls -d "$tmp"/go-test-shards.* >/dev/null 2>&1; then fail "a single process left the script's directory"; fi
 unset HANGING
 
 export FAILING="TestB"
