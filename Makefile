@@ -199,7 +199,7 @@ ANDROID_AAB   := aether-android-unsigned.aab
 ANDROID_BUILT := app-release-unsigned.apk
 endif
 
-.PHONY: all build proto chatgpt-plugin claude-connector agents-image browser-image browser-smoke edge-image test test-shards test-shard-rest test-store test-agents test-integration test-e2e test-edge-upgrade test-scripts test-native-hooks vet lint vet-client lint-workflows vulncheck fmt-check public-audit dashboard android android-cli android-debug release release-binaries deploy clean
+.PHONY: all build proto chatgpt-plugin claude-connector agents-image browser-image browser-smoke edge-image test test-shards test-shards-1of2 test-shards-2of2 test-shard-rest test-store test-agents test-integration test-e2e test-edge-upgrade test-scripts test-native-hooks vet lint vet-client lint-workflows vulncheck fmt-check public-audit dashboard android android-cli android-debug release release-binaries deploy clean
 
 all: build
 
@@ -237,14 +237,20 @@ test:
 # of one TEST_SHARDS range; the last skips every range instead, so a test of
 # any name runs in exactly one of them. The last letter, because a third of
 # internal/scheduler's test time is in names that start with A.
+# test-shards-1of2 and test-shards-2of2 are two processes each, for two
+# machines.
 TEST_SHARDS = a-e f-n o-s
-test-shards: $(TEST_SHARDS:%=test-shard-%) test-shard-rest
+TEST_SHARD_TARGETS = $(TEST_SHARDS:%=test-shard-%) test-shard-rest
+test-shards: $(TEST_SHARD_TARGETS)
+test-shards-1of2: $(wordlist 1,2,$(TEST_SHARD_TARGETS))
+test-shards-2of2: $(wordlist 3,4,$(TEST_SHARD_TARGETS))
 test-shard-rest:
 	$(GO_TEST) -skip '[$(TEST_SHARDS)]$$' $(TEST_PKGS)
 test-shard-%:
 	$(GO_TEST) -run '[$*]$$' $(TEST_PKGS)
 
-# internal/store under the race detector, as CI's store-tests job runs it.
+# internal/store under the race detector, as the two halves of CI's
+# store-tests job run it between them.
 test-store:
 	+$(MAKE) test-shards TEST_RACE=-race TEST_PKGS=./internal/store
 

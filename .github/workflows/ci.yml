@@ -35,7 +35,8 @@ permissions:
 # names it, which runs the list's tests in four processes at once.
 env:
   SCHEDULER_PKGS: ./internal/scheduler
-  SSHD_PKGS: ./internal/sshd ./internal/children
+  SSHD_PKGS: ./internal/sshd
+  CHILDREN_PKGS: ./internal/children
   CLI_PKGS: ./cmd/aether ./cmd/aether-server ./internal/acphost ./internal/assistant ./internal/serverupdate
 
 concurrency:
@@ -334,7 +335,7 @@ jobs:
       # With the race detector on a pull request too: a race that first
       # shows in the merge queue fails every entry queued behind it.
       - name: Unit tests
-        run: make test TEST_SKIP="./internal/store $SCHEDULER_PKGS $SSHD_PKGS $CLI_PKGS"
+        run: make test TEST_SKIP="./internal/store $SCHEDULER_PKGS $SSHD_PKGS $CHILDREN_PKGS $CLI_PKGS"
       # Only root keeps other owners, set-user-ID bits and file capabilities
       # when it extracts an image, as the server does.
       - name: Image store tests as root
@@ -347,7 +348,7 @@ jobs:
       # no step above compiles their packages' tests.
       - name: Compile the tests other jobs run
         if: ${{ !cancelled() && (github.ref == 'refs/heads/main' || github.event_name == 'merge_group') }}
-        run: GOFLAGS='-run=^$' make test TEST_PKGS="./internal/store $SCHEDULER_PKGS $SSHD_PKGS $CLI_PKGS"
+        run: GOFLAGS='-run=^$' make test TEST_PKGS="./internal/store $SCHEDULER_PKGS $SSHD_PKGS $CHILDREN_PKGS $CLI_PKGS"
       # Own the Linux amd64 module and native compiler archives, plus bun.
       # Other native Linux amd64 jobs restore only; cross-build jobs save
       # their own compiler variants without racing this module writer.
@@ -378,6 +379,8 @@ jobs:
             packages: SCHEDULER_PKGS
           - name: sshd
             packages: SSHD_PKGS
+          - name: children
+            packages: CHILDREN_PKGS
           - name: cli
             packages: CLI_PKGS
     steps:
@@ -391,15 +394,23 @@ jobs:
       - uses: ./.github/actions/go-cache
         with:
           mode: restore
+      # TEST_P=1: each process tests one package at a time, so four test
+      # binaries run at once, as under `make test` on this runner.
       - name: Unit tests
-        run: make -j4 -O test-shards TEST_PKGS="${{ env[matrix.packages] }}"
+        run: make -j4 -O test-shards TEST_P=1 TEST_PKGS="${{ env[matrix.packages] }}"
 
-  # internal/store under -race, on every event, pull requests included.
+  # internal/store under -race, on every event, pull requests included:
+  # half of its tests on each of two runners, in two processes at once.
   store-tests:
+    name: store-tests (${{ matrix.half }}/2)
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.go == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [1, 2]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -412,7 +423,7 @@ jobs:
         with:
           mode: restore
       - name: Store tests
-        run: make -j4 -O test-store
+        run: make -j2 -O test-shards-${{ matrix.half }}of2 TEST_PKGS=./internal/store
 
   dashboard:
     needs: changes

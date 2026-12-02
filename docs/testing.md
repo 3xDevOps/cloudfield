@@ -1,3 +1,5 @@
+| `sharded-tests (scheduler)`, `sharded-tests (sshd)`, `sharded-tests (children)`, `sharded-tests (cli)` | The unit tests of the packages `ci.yml` lists as `SCHEDULER_PKGS`, `SSHD_PKGS`, `CHILDREN_PKGS` and `CLI_PKGS`, with `-race`, in four processes at once | `make -j4 -O test-shards TEST_P=1 TEST_PKGS=./internal/scheduler`, and so on |
+| `store-tests (1/2)`, `store-tests (2/2)` | `internal/store`'s unit tests, always with `-race`, half on each runner in two processes at once | `make -j4 -O test-store` |
 # Testing
 
 Which tests to run for a change, how to run each suite, what it needs, and
@@ -53,17 +55,19 @@ instead of 1880 s under the race detector, kept the CPU full and used
 1.2 GiB more memory.
 
 `make test-shards` runs the same tests as `make test` in four processes, each
-with a share of every package's tests: the tests named `Test` and then a
-letter in one of the `TEST_SHARDS` ranges, and in the last process the tests
-no range names. A test that does not call `t.Parallel` runs alone in its
+with a share of every package's tests: the tests whose names end in a letter
+of one of the `TEST_SHARDS` ranges, and in the last process the tests no
+range names. A test that does not call `t.Parallel` runs alone in its
 process, so a package with many of them fills one CPU however many the
 machine has; `make -j4 test-shards TEST_PKGS=./internal/scheduler` runs the
 four processes at once, and `-O` keeps their output apart.
+`make test-shards-1of2` and `make test-shards-2of2` run two of the four
+processes each.
 
 `make test-store` is `make test-shards` for `internal/store` alone, always
-under `-race`. CI runs `make -j4 -O test-store` on every event as the
-`store-tests` job and leaves `internal/store` out of `build-and-test`'s
-`make test`.
+under `-race`. CI leaves `internal/store` out of `build-and-test`'s
+`make test` and runs it on every event as the two `store-tests` jobs, a half
+each.
 
 ```sh
 make test                                   # everything
