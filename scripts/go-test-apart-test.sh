@@ -1,6 +1,6 @@
 #!/bin/sh
 # go-test-apart.sh: runs every listed test in its own process at the same
-# time, prints each one's output, fails when one fails or none matches, and
+# time up to a limit, prints each one's output, fails when one fails or none matches, and
 # passes the build flags to go. Only go and the test binary are replaced.
 set -eu
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
@@ -60,7 +60,7 @@ run() {
 	out=$(cd "$tmp" && sh "$script_dir/go-test-apart.sh" "$@" 2>&1) || status=$?
 }
 
-export TESTS="TestA TestB TestC" FAILING=
+export TESTS="TestA TestB TestC" FAILING= GO_TEST_APART_JOBS=3
 run ./pkg '^Test(A|B|C)' -race -tags integration
 [ "$status" -eq 0 ] || fail "three passing tests exit $status: $out"
 [ "$(cat "$tmp/go-args")" = "-race -tags integration ./pkg" ] || fail "build flags reached go as: $(cat "$tmp/go-args")"
@@ -89,6 +89,14 @@ run ./pkg '^TestA'
 [ "$status" -eq 0 ] || fail "one test exits $status: $out"
 [ "$(cat "$tmp/args-TestA")" = "-test.run ^TestA\$ -test.v -test.timeout 5m" ] || fail "the timeout was not passed: $(cat "$tmp/args-TestA")"
 unset GO_TEST_APART_TIMEOUT
+
+# One at a time: the first test never sees the second start beside it.
+export TESTS="TestA TestB" GO_TEST_APART_JOBS=1
+run ./pkg '^Test'
+[ "$status" -eq 1 ] || fail "two tests with one job exit $status: $out"
+printf '%s\n' "$out" | grep -q '^TestA: TestB never started beside it$' || fail "one job still ran two tests at once: $out"
+printf '%s\n' "$out" | grep -q '^--- PASS: TestB$' || fail "the second test did not run after the first: $out"
+export GO_TEST_APART_JOBS=3
 
 run ./missing '^Test'
 [ "$status" -eq 2 ] || fail "a missing package exits $status: $out"

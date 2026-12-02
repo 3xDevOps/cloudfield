@@ -128,7 +128,7 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           mode: finish
-      # Each test in a process of its own, all at once: they wait on
+      # Each test in a process of its own, one per CPU at once: they wait on
       # containers, so one after another they took the sum of their times
       # on a mostly idle runner.
       - name: Server restart and flow integration tests (real Docker, real git)
