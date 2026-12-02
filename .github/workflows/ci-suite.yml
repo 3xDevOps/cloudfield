@@ -21,16 +21,8 @@ on:
 permissions:
   contents: read
 
-# The internal/server tests that integration jobs take by name, as
-# alternatives after ^TestIntegration. integration-server-rest skips every
-# list and so runs every other test in the package, which is where a
-# test with a new name lands. The table under "Integration tests" in
-# docs/testing.md spells the lists out: change both together.
-env:
-  SERVER_CHAOS_TESTS: Chaos|Coordination
-  SERVER_FLOW_TESTS: EndToEnd|MultiMember
-  SERVER_RESTART_TESTS: MailRead|RepeatReports|Restart
-  SERVER_UPDATE_TESTS: ServerUpdate
+# The lists of internal/server tests that integration jobs take by name are
+# in .github/server-test-lists.env.
 
 jobs:
   # Four jobs hold every amd64 Docker suite, split so they take about as long
@@ -96,6 +88,7 @@ jobs:
           AETHER_BROWSER_TEST_IMAGE: aether/browser:test
           AETHER_BROWSER_IMAGE: aether/browser:test
         run: |
+          . .github/server-test-lists.env
           sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" \
             "AETHER_BROWSER_TEST_IMAGE=$AETHER_BROWSER_TEST_IMAGE" \
             "AETHER_BROWSER_IMAGE=$AETHER_BROWSER_IMAGE" \
@@ -114,46 +107,28 @@ jobs:
   # hang ends in go test's goroutine dump.
   integration-server-restart:
     name: integration (server-restart, server-flows)
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/free-disk
-        with:
-          mode: start
-      - uses: ./.github/actions/docker-mirror
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: false
-      - uses: ./.github/actions/go-cache
-        with:
-          mode: restore
-      - uses: ./.github/actions/free-disk
-        if: ${{ !cancelled() }}
-        with:
-          mode: finish
-      # Each test in a process of its own, up to six at once: they wait on
-      # containers, so one after another they took the sum of their times
-      # on a mostly idle runner.
-      - name: Server restart and flow integration tests (real Docker, real git)
-        run: |
-          sudo env "PATH=$PATH" "HOME=$HOME" \
-            make test-integration-apart INTEGRATION_PKGS=./internal/server \
-              INTEGRATION_RUN="^TestIntegration($SERVER_RESTART_TESTS|$SERVER_FLOW_TESTS)"
-      # By themselves and one after another, as before: two of them read the
-      # update's state right after a call returns, and failed beside three
-      # other test processes on a hosted runner's two cores.
-      - name: Server update integration tests (real Docker, real git)
-        if: ${{ !cancelled() }}
-        env:
-          GOFLAGS: -v
-        run: |
-          sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" \
-            make test-integration INTEGRATION_PKGS=./internal/server \
-              INTEGRATION_RUN="^TestIntegration($SERVER_UPDATE_TESTS)"
+    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    with:
+      size: 8
+      timeout: 60
+      free-disk: true
+      # The restart and flow tests each in a process of its own, up to six
+      # at once: they wait on containers, so one after another they took the
+      # sum of their times on a mostly idle runner. Then the update tests by
+      # themselves and one after another: two of them read the update's
+      # state right after a call returns, and failed beside three other test
+      # processes on a hosted runner's two cores. The second command runs
+      # when the first failed, so one run reports every failure.
+      run: |
+        . .github/server-test-lists.env
+        status=0
+        sudo env "PATH=$PATH" "HOME=$HOME" \
+          make test-integration-apart INTEGRATION_PKGS=./internal/server \
+            INTEGRATION_RUN="^TestIntegration($SERVER_RESTART_TESTS|$SERVER_FLOW_TESTS)" || status=1
+        sudo env "PATH=$PATH" "HOME=$HOME" GOFLAGS=-v \
+          make test-integration INTEGRATION_PKGS=./internal/server \
+            INTEGRATION_RUN="^TestIntegration($SERVER_UPDATE_TESTS)" || status=1
+        exit "$status"
 
   # The scheduler and every other integration package except the server and
   # the harness. None uses an image built in CI. No INTEGRATION_SHARDS here:
@@ -162,36 +137,17 @@ jobs:
   # failed.
   integration-packages:
     name: integration (scheduler, other packages)
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/free-disk
-        with:
-          mode: start
-      - uses: ./.github/actions/docker-mirror
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: false
-      - uses: ./.github/actions/go-cache
-        with:
-          mode: restore
-      - uses: ./.github/actions/free-disk
-        if: ${{ !cancelled() }}
-        with:
-          mode: finish
+    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    with:
+      size: 8
+      timeout: 60
+      free-disk: true
       # Preserve the root suite as well as the separate non-root unit suite:
       # ownership and recovery tests exercise different privilege branches.
-      - name: Integration tests of every other package (real Docker, real git)
-        env:
-          GOFLAGS: -v
-        run: |
-          sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" \
-            make test-integration INTEGRATION_SKIP="./internal/harness ./internal/server" \
-              INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'
+      run: |
+        sudo env "PATH=$PATH" "HOME=$HOME" GOFLAGS=-v \
+          make test-integration INTEGRATION_SKIP="./internal/harness ./internal/server" \
+            INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'
 
   # The server's chaos and coordination flows, then everything that runs on
   # the standard image: the assistant's sign-in endpoints, the agent CLIs at
@@ -281,6 +237,7 @@ jobs:
         env:
           GOFLAGS: -v
         run: |
+          . .github/server-test-lists.env
           sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" \
             make test-integration INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 \
               INTEGRATION_RUN="^TestIntegration($SERVER_CHAOS_TESTS)"
