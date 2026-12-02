@@ -1545,6 +1545,14 @@ for it, prints `df -h /` and fails the job if `rm` failed.
 | `edge-image` | [The edge image](#the-edge-image) and [qualification](#edge-upgrade-qualification) | |
 | `kvm` | [VM tests](#vm-tests) on a hosted runner, which has `/dev/kvm` (`.github/workflows/kvm.yml`) | `make kernel`, then `make test-kvm` as root |
 
+`.github/workflows/azure-job.yml` runs one Linux amd64 job on the
+organization's own Azure runners when the run is trusted (a push to `main`, a
+merge queue entry, a manual run, or a pull request from a branch of this
+repository) and the repository variable `AZURE_RUNNERS` is `true`; any other
+run uses a hosted runner. The `azure-trusted` runner group accepts only jobs
+that file defines at `main`, so a pull request cannot move itself onto those
+runners by editing a workflow. No job calls it yet.
+
 A pull request that changes only `docs/**` or root-level `*.md` files runs
 `audit` and nothing else, unless it changes a Go file there,
 `docs/agents.md` or `docs/harnesses.md`, which Go tests check. A Markdown file anywhere else counts as code.
