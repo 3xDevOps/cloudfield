@@ -243,7 +243,7 @@ TEST_SHARDS = a-e f-n o-s
 TEST_SHARD_TARGETS = $(TEST_SHARDS:%=test-shard-%) test-shard-rest
 test-shards: $(TEST_SHARD_TARGETS)
 test-shards-1of2: $(wordlist 1,2,$(TEST_SHARD_TARGETS))
-test-shards-2of2: $(wordlist 3,4,$(TEST_SHARD_TARGETS))
+test-shards-2of2: $(wordlist 3,$(words $(TEST_SHARD_TARGETS)),$(TEST_SHARD_TARGETS))
 test-shard-rest:
 	$(GO_TEST) -skip '[$(TEST_SHARDS)]$$' $(TEST_PKGS)
 test-shard-%:

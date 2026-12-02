@@ -1491,7 +1491,9 @@ key, and the push that reuses the verdict downloads it in `changes`, saves it
 as a cache on `main` and deletes the ones it replaces. A failure there leaves
 the older cache in use and does not fail the push. Every other cache is
 refreshed by the nightly run and by a push that runs every job, so a session
-restores those up to a day old. The nightly run also
+restores those up to a day old. One of them is `lint`'s own compiler cache:
+only `lint` builds golangci-lint, compiles every package without the race
+detector for it, and vets the client for Windows and macOS. The nightly run also
 tests `main` against the newest agent CLIs and the latest published release;
 its result gates nothing, so read a red nightly `CI gate` on the `main` tip
 yourself. A merge queue run re-run after its push reused it does not change

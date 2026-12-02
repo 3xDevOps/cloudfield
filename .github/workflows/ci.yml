@@ -4,7 +4,8 @@ on:
   push:
     branches: [main, 'release/[0-9]*.[0-9]*']
   # A pull request runs changes, audit, lint, script-tests, build-and-test,
-  # sharded-tests, store-tests and dashboard only; ci-ready.yml runs the integration and dashboard
+  # sharded-tests, store-tests and dashboard only; ci-ready.yml runs the
+  # integration and dashboard
   # end-to-end jobs once when it is marked ready. The merge queue and the nightly run on main run
   # every job, except that the merge queue boots VMs only for a change that
   # can affect them. A push to main runs only changes and CI gate when its
@@ -24,12 +25,6 @@ permissions:
   # lists pull request files, which needs this in addition to contents.
   pull-requests: read
 
-# A newer push to a pull request cancels that pull request's run in flight.
-# Pushes to main and merge queue entries group by commit, so none cancels or
-# replaces another and every main commit keeps its own CI verdict and cache
-# write. The event name is in the group so a pull_request
-# run from this branch does not cancel the base branch's in-flight run of
-# the same workflow under the trigger this file replaces.
 # The packages whose tests take longest because many of them do not call
 # t.Parallel. build-and-test leaves each list to the sharded-tests job that
 # names it, which runs the list's tests in four processes at once.
@@ -39,6 +34,12 @@ env:
   CHILDREN_PKGS: ./internal/children
   CLI_PKGS: ./cmd/aether ./cmd/aether-server ./internal/acphost ./internal/assistant ./internal/serverupdate
 
+# A newer push to a pull request cancels that pull request's run in flight.
+# Pushes to main and merge queue entries group by commit, so none cancels or
+# replaces another and every main commit keeps its own CI verdict and cache
+# write. The event name is in the group so a pull_request
+# run from this branch does not cancel the base branch's in-flight run of
+# the same workflow under the trigger this file replaces.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -229,9 +230,10 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      # A lane of its own: no other job builds the linters, which `go run`
-      # compiles, or vets the client for Windows and macOS, and lint needs
-      # nothing the native lane holds.
+      # A lane of its own. The native lane holds what `go test -race`
+      # compiles; lint compiles the linters, which `go run` builds, every
+      # package without the race detector, and the client for Windows and
+      # macOS, and no other job does.
       - uses: ./.github/actions/go-cache
         with:
           mode: restore
