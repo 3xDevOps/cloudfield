@@ -98,6 +98,17 @@ const HeaderClientAddr = "Aether-Edge-Client-Addr"
 // passes it through, so a server ignores it below that version.
 const HeaderRelayOrigin = "Aether-Edge-Relay-Origin"
 
+// HeaderRegionalRelay is RegionalRelayAccept on a client's request to
+// ConnectPath: the client can follow the edge to a regional relay. The
+// edge may then answer 200 instead of the upgrade, with the relay's
+// origin in HeaderRegionalRelay and the client side's RegionalPass in
+// HeaderRegionalPass.
+const (
+	HeaderRegionalRelay = "Aether-Edge-Regional-Relay"
+	HeaderRegionalPass  = "Aether-Edge-Regional-Pass"
+	RegionalRelayAccept = "accept"
+)
+
 // MaxRequestBodySize bounds the JSON body of any edge API request.
 const MaxRequestBodySize = 64 << 10
 

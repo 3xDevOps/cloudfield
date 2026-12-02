@@ -762,7 +762,7 @@ variables. `<config dir>` is the directory that holds `config.json`.
 | --- | --- |
 | `config.json` | The server link `cloudfield link` writes: `$CLOUDFIELD_CONFIG_DIR/aether/config.json` when that variable is set, else `~/.config/aether/config.json` on Linux (honours `$XDG_CONFIG_HOME`), `~/Library/Application Support/aether/config.json` on macOS, `%AppData%\aether\config.json` on Windows. It also lists the linked clones, one per workspace (`repos`). |
 | `<config dir>/edge-device-key` | This computer's private key for edge links, created by the first `cloudfield login`. |
-| `<config dir>/edge-tokens.json` | The device token for each edge you signed in to with `cloudfield login`. Do not share or commit it. `cloudfield logout` revokes the token at the edge and deletes it here. |
+| `<config dir>/edge-tokens.json` | The device token for each edge you signed in to with `cloudfield login`, and when a [regional relay](edge.md#regional-relays) that edge named last failed. Do not share or commit it. `cloudfield logout` revokes the token at the edge and deletes it here. |
 | `~/.ssh/id_ed25519` | Your SSH key, which `cloudfield link <host:port>` creates only when you have none. |
 | `~/.ssh/known_hosts` | Where `cloudfield link` pins the server's host key. |
 | `~/.ssh/aether_config`, `~/.ssh/aether_known_hosts` | Written by `cloudfield ssh-config` ([terminal.md](terminal.md)): the `<session>.aether` host block and its host key. |

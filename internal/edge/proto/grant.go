@@ -129,20 +129,9 @@ func openPayload(edgeKey ed25519.PublicKey, context, signed string, v any) error
 	if len(edgeKey) != ed25519.PublicKeySize {
 		return fmt.Errorf("edgeproto: edge key is %d bytes, want %d", len(edgeKey), ed25519.PublicKeySize)
 	}
-	if len(signed) > MaxGrantSize {
-		return fmt.Errorf("%w: %d bytes, limit %d", ErrGrantMalformed, len(signed), MaxGrantSize)
-	}
-	encPayload, encSig, ok := strings.Cut(signed, ".")
-	if !ok {
-		return fmt.Errorf("%w: no signature", ErrGrantMalformed)
-	}
-	payload, err := base64.RawURLEncoding.Strict().DecodeString(encPayload)
+	payload, sig, err := splitSigned(signed)
 	if err != nil {
-		return fmt.Errorf("%w: payload: %v", ErrGrantMalformed, err)
-	}
-	sig, err := base64.RawURLEncoding.Strict().DecodeString(encSig)
-	if err != nil {
-		return fmt.Errorf("%w: signature: %v", ErrGrantMalformed, err)
+		return err
 	}
 	if len(sig) != ed25519.SignatureSize || !ed25519.Verify(edgeKey, append([]byte(context), payload...), sig) {
 		return ErrGrantSignature
@@ -151,6 +140,25 @@ func openPayload(edgeKey ed25519.PublicKey, context, signed string, v any) error
 		return fmt.Errorf("%w: %v", ErrGrantMalformed, err)
 	}
 	return nil
+}
+
+// splitSigned decodes the payload and the signature of signed, as
+// signPayload writes it, without checking the signature.
+func splitSigned(signed string) (payload, sig []byte, err error) {
+	if len(signed) > MaxGrantSize {
+		return nil, nil, fmt.Errorf("%w: %d bytes, limit %d", ErrGrantMalformed, len(signed), MaxGrantSize)
+	}
+	encPayload, encSig, ok := strings.Cut(signed, ".")
+	if !ok {
+		return nil, nil, fmt.Errorf("%w: no signature", ErrGrantMalformed)
+	}
+	if payload, err = base64.RawURLEncoding.Strict().DecodeString(encPayload); err != nil {
+		return nil, nil, fmt.Errorf("%w: payload: %v", ErrGrantMalformed, err)
+	}
+	if sig, err = base64.RawURLEncoding.Strict().DecodeString(encSig); err != nil {
+		return nil, nil, fmt.Errorf("%w: signature: %v", ErrGrantMalformed, err)
+	}
+	return payload, sig, nil
 }
 
 // GrantScope is what the verifier expects a grant to be for. Issuer is the

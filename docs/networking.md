@@ -148,6 +148,11 @@ sees who connects to which server and when. The [edge guide](edge.md) covers
 the policies, what an attacker needs under each, and claiming. Invitations and
 device approval are in [teams.md](teams.md#through-an-edge).
 
+When an edge names a [regional relay](edge.md#regional-relays) for a
+connection, the client also needs outbound TCP 443 to that relay's host. If it
+cannot use the relay, the connection goes through the edge and the client says
+why on stderr.
+
 ## Plain LAN, VPN, or a cloud box
 
 With no tailnet and no edge, SSH keys and invite codes identify people.

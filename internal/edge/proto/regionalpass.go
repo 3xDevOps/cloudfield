@@ -2,6 +2,7 @@ package edgeproto
 
 import (
 	"crypto/ed25519"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -62,6 +63,19 @@ func SignRegionalPass(edgeKey ed25519.PrivateKey, p RegionalPass) (string, error
 		return "", fmt.Errorf("edgeproto: sign regional pass: %w", err)
 	}
 	return signPayload(edgeKey, regionalPassContext, "regional pass", p)
+}
+
+// RegionalPassConn is the connection id signed names, read without
+// checking the signature, and false when it names none: a client holds no
+// edge key and needs the id only for the path it presents the pass at,
+// where the relay checks it.
+func RegionalPassConn(signed string) (string, bool) {
+	payload, _, err := splitSigned(signed)
+	var p RegionalPass
+	if err != nil || json.Unmarshal(payload, &p) != nil || !ValidConnID(p.ConnID) {
+		return "", false
+	}
+	return p.ConnID, true
 }
 
 // RegionalPassScope is what the verifier expects a pass to be for. A
