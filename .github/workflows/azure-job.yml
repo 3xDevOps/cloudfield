@@ -14,7 +14,8 @@ name: Azure job
 # The repository variable AZURE_RUNNERS turns the runners on ("true"). Any
 # other value sends every job to hosted runners, so the pool can be taken
 # down without a commit. A caller cannot pass env, so `run` names every
-# variable it needs.
+# variable it needs. `size` picks the pool: a job that does not get faster
+# with more CPUs costs a quarter as much on 4 as on 16.
 on:
   workflow_call:
     inputs:
@@ -30,6 +31,18 @@ on:
         description: Whether a hosted runner must delete unused toolchains first; an Azure runner has the room
         type: boolean
         default: false
+      size:
+        description: CPUs of the Azure runner, 4, 8 or 16; a hosted runner has what it has
+        type: number
+        default: 4
+      node:
+        description: Whether the job needs Node 22 and bun, with bun's install cache restored
+        type: boolean
+        default: false
+      docker-cache:
+        description: Whether `run` builds images with docker buildx and reads the Actions cache (--cache-from type=gha)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -43,7 +56,7 @@ jobs:
             github.event_name == 'merge_group' ||
             github.event_name == 'workflow_dispatch' ||
             (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)))
-          && fromJSON('{"group":"azure-trusted","labels":["azure-linux"]}') || 'ubuntu-latest' }}
+          && fromJSON(format('{{"group":"azure-trusted","labels":["azure-linux-{0}"]}}', inputs.size)) || 'ubuntu-latest' }}
     timeout-minutes: ${{ inputs.timeout }}
     steps:
       - uses: actions/checkout@v4
@@ -62,6 +75,29 @@ jobs:
       - uses: ./.github/actions/go-cache
         with:
           mode: restore
+      - uses: actions/setup-node@v4
+        if: ${{ inputs.node }}
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@v2
+        if: ${{ inputs.node }}
+        with:
+          bun-version-file: web/.bun-version
+          no-cache: true
+      - uses: ./.github/actions/bun-cache
+        if: ${{ inputs.node }}
+        with:
+          mode: restore
+      - uses: docker/setup-buildx-action@v3
+        if: ${{ inputs.docker-cache }}
+        with:
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+      # Gives `run` the address and token of the Actions cache, which only
+      # an action's own process is handed.
+      - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+        if: ${{ inputs.docker-cache }}
       - uses: ./.github/actions/free-disk
         if: ${{ inputs.free-disk && runner.environment == 'github-hosted' }}
         with:
