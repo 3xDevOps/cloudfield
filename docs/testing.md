@@ -984,7 +984,9 @@ bun run test                               # all of them
 bun run test src/routes/files/home.test.tsx
 ```
 
-Each test file runs in its own process. `bun run test` sets
+Each test file runs in its own process, two at a time locally and four at a
+time in CI (`CI` set). CI's three `dashboard` jobs each run a third of the
+files, `bun run test --shard=1/3` to `--shard=3/3`. `bun run test` sets
 `NODE_COMPILE_CACHE`, so Node keeps the code it compiles in
 `web/node_modules/.cache/node-compile` and each process after the first reads
 jsdom, React and testing-library from there.
@@ -1546,7 +1548,7 @@ for it, prints `df -h /` and fails the job if `rm` failed.
 | `store-tests` | `internal/store`'s unit tests, always with `-race` | `make test-store` |
 | `integration (server-rest, browser)`, `integration (server-restart, server-flows)`, `integration (scheduler, other packages)`, `integration (server-chaos, agents, smoke)` | [Integration tests](#integration-tests), the [smoke tests](#real-agent-smoke-tests), [real agents against a mock model](#real-agents-against-a-mock-model) and [the browser companion](#the-browser-companion), on amd64 | See the table under Integration tests |
 | `arm64` | Standard and browser image builds, smoke tests and browser runtime tests on arm64 | Same commands on an arm64 host |
-| `dashboard` | `bun run typecheck` and `bun run test` | Same, from `web/` |
+| `dashboard` | `bun run test` in three shards, the first after `bun run typecheck` | `bun run typecheck` and `bun run test`, from `web/` |
 | `dashboard-e2e` | [End-to-end suite](#the-dashboard-end-to-end-suite) in three shards | `make test-e2e` with [one shard's filter](#the-dashboard-end-to-end-suite) |
 | `windows`, `windows-install` | [Windows](#windows); `windows` also scans `release-build`'s Windows binaries with Defender, and the `windows-install` install (zip) and update legs package and launch the Windows desktop zip on amd64 and arm64 | |
 | `release-build (binaries, desktop, android)` | `make release-binaries`, `cloudfield gui build` on Linux with and without Node on `PATH`, `make android` | `make release-binaries`, [Desktop shell](../CONTRIBUTING.md#desktop-shell), `make android` |
