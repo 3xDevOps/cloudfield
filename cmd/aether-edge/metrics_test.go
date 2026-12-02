@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -89,6 +90,9 @@ func TestReadiness(t *testing.T) {
 	rep, _, err = check()
 	if !strings.Contains(rep.Checks.DB, "database is closed") || err == nil || !strings.Contains(err.Error(), "db: "+rep.Checks.DB) {
 		t.Fatalf("closed database: %+v, healthcheck --ready: %v", rep, err)
+	}
+	if rep = readiness(t.Context(), func(context.Context) error { return errors.New("") }, false, checkOK, true); rep.Status != statusUnready {
+		t.Fatalf("a database check that failed with an empty error: %+v", rep)
 	}
 }
 

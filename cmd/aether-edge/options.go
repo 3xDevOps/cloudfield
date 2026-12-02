@@ -322,7 +322,7 @@ func servedRelay(flagName, origin, scheme string, relays, signinHosts map[string
 	}
 	r, ok := relays[host(origin)]
 	switch {
-	case ok && edge.CanonicalOrigin(r) != edge.CanonicalOrigin(origin):
+	case ok && edgeproto.CanonicalOrigin(r) != edgeproto.CanonicalOrigin(origin):
 		return "", fmt.Errorf("%s: %s has the host name of the relay origin %s; write that origin", flagName, origin, r)
 	case ok:
 		c, _ := edgeproto.Origin(r) // parseOptions checked it
@@ -388,7 +388,7 @@ func parseRetiredPairs(list, scheme, signin, relay string, more []edge.Pair, ret
 				return nil, fmt.Errorf("--retired-pairs: %s, the replacement of %s, is retiring; name a pair that stays", replacement, fields[1])
 			}
 		}
-		out = append(out, edge.Retired{SigninOrigin: edge.CanonicalOrigin(fields[0]), RelayOrigin: edge.CanonicalOrigin(fields[1]), Replacement: replacement})
+		out = append(out, edge.Retired{SigninOrigin: edgeproto.CanonicalOrigin(fields[0]), RelayOrigin: edgeproto.CanonicalOrigin(fields[1]), Replacement: replacement})
 	}
 	if len(out) > edgeproto.MaxRelayOrigins {
 		return nil, fmt.Errorf("--retired-pairs names %d pairs; an edge keeps at most %d", len(out), edgeproto.MaxRelayOrigins)
