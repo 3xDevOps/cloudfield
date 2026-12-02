@@ -28,8 +28,9 @@ permissions:
 # docs/testing.md spells the lists out: change both together.
 env:
   SERVER_CHAOS_TESTS: Chaos|Coordination
-  SERVER_FLOW_TESTS: EndToEnd|MultiMember|ServerUpdate
+  SERVER_FLOW_TESTS: EndToEnd|MultiMember
   SERVER_RESTART_TESTS: MailRead|RepeatReports|Restart
+  SERVER_UPDATE_TESTS: ServerUpdate
 
 jobs:
   # Four jobs hold every amd64 Docker suite, split so they take about as long
@@ -99,7 +100,7 @@ jobs:
             "AETHER_BROWSER_TEST_IMAGE=$AETHER_BROWSER_TEST_IMAGE" \
             "AETHER_BROWSER_IMAGE=$AETHER_BROWSER_IMAGE" \
             make test-integration INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 \
-              INTEGRATION_SKIP_PATTERN="^TestIntegration($SERVER_CHAOS_TESTS|$SERVER_FLOW_TESTS|$SERVER_RESTART_TESTS)"
+              INTEGRATION_SKIP_PATTERN="^TestIntegration($SERVER_CHAOS_TESTS|$SERVER_FLOW_TESTS|$SERVER_RESTART_TESTS|$SERVER_UPDATE_TESTS)"
       # Through make, so it builds on what the step above compiled.
       - name: Exercise the real browser runtime
         if: ${{ !cancelled() }}
@@ -142,6 +143,17 @@ jobs:
           sudo env "PATH=$PATH" "HOME=$HOME" \
             make test-integration-apart INTEGRATION_PKGS=./internal/server \
               INTEGRATION_RUN="^TestIntegration($SERVER_RESTART_TESTS|$SERVER_FLOW_TESTS)"
+      # By themselves and one after another, as before: two of them read the
+      # update's state right after a call returns, and failed beside three
+      # other test processes on a hosted runner's two cores.
+      - name: Server update integration tests (real Docker, real git)
+        if: ${{ !cancelled() }}
+        env:
+          GOFLAGS: -v
+        run: |
+          sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" \
+            make test-integration INTEGRATION_PKGS=./internal/server \
+              INTEGRATION_RUN="^TestIntegration($SERVER_UPDATE_TESTS)"
 
   # The scheduler and every other integration package except the server and
   # the harness. None uses an image built in CI. No INTEGRATION_SHARDS here:
