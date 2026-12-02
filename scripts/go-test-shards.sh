@@ -46,9 +46,10 @@ awk -v n="$shards" -v dir="$dir" '{ f = dir "/" (NR - 1) % n ".names"; printf "%
 # ignored, and a Go binary keeps it ignored, so an interrupt of this script
 # would leave the processes running and delete what they had printed. Each
 # process therefore runs under a subshell that passes SIGTERM on, and stopped
-# sends it to every one that has not ended, waits, and prints the output
-# not printed yet: that of the processes it ended, then that of the ones
-# that had failed.
+# sends it to every one the loop below has not waited for yet, waits, and
+# prints the output not printed yet: that of those processes under
+# "interrupted", whether stopped ended them or they had ended by themselves,
+# then that of the ones the loop had found failed.
 pids=
 failed=
 stopped() {
