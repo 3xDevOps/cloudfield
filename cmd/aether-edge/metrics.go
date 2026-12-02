@@ -233,7 +233,7 @@ const relaysUsage = `usage: aether-edge relays list [--metrics-listen <addr>] [-
 
 Lists the regional relays of the edge on this machine, from its /readyz:
 each one's state as the edge last probed it, with the reason when it is
-down, and the servers that chose it.
+down, the servers that chose it and the connections it carries.
 `
 
 func relays(args []string, getenv func(string) string, stdout io.Writer) error {
@@ -275,9 +275,9 @@ func relays(args []string, getenv func(string) string, stdout io.Writer) error {
 		return err
 	}
 	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "REGIONAL RELAY\tSTATE\tSERVERS\tREASON") //nolint:errcheck // Flush reports it
+	fmt.Fprintln(w, "REGIONAL RELAY\tSTATE\tSERVERS\tCONNECTIONS\tREASON") //nolint:errcheck // Flush reports it
 	for _, g := range rep.Relays {
-		fmt.Fprintf(w, "%s\t%s\t%d\t%s\n", g.Origin, g.State, g.Servers, printable(g.Reason)) //nolint:errcheck // Flush reports it
+		fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%s\n", g.Origin, g.State, g.Servers, g.Connections, printable(g.Reason)) //nolint:errcheck // Flush reports it
 	}
 	return w.Flush()
 }
@@ -296,16 +296,16 @@ func writeMetrics(w io.Writer, m relay.Metrics, githubErrors uint64, deviceLogin
 # TYPE aether_edge_servers gauge
 aether_edge_servers{state="claimed"} %d
 aether_edge_servers{state="unclaimed"} %d
-# HELP aether_edge_splices Relayed connections with both ends attached.
+# HELP aether_edge_splices Relayed connections with both ends attached at the edge.
 # TYPE aether_edge_splices gauge
 aether_edge_splices %d
 # HELP aether_edge_mcp_waiting Connector requests waiting for a connection of their server or for it to enroll again.
 # TYPE aether_edge_mcp_waiting gauge
 aether_edge_mcp_waiting %d
-# HELP aether_edge_relayed_bytes_total Bytes relayed since the edge started.
+# HELP aether_edge_relayed_bytes_total Bytes the edge relayed since it started.
 # TYPE aether_edge_relayed_bytes_total counter
 aether_edge_relayed_bytes_total %d
-# HELP aether_edge_egress_month_bytes Bytes sent this calendar month (UTC).
+# HELP aether_edge_egress_month_bytes Bytes the edge and, as its probes found, its regional relays sent this calendar month (UTC).
 # TYPE aether_edge_egress_month_bytes gauge
 aether_edge_egress_month_bytes %d
 # HELP aether_edge_throttled 1 when the monthly egress budget is spent.
@@ -365,6 +365,18 @@ aether_edge_servers_by_regional_relay{relay="edge"} %d
 `, onEdge)
 		for _, g := range m.Regionals {
 			_, _ = fmt.Fprintf(w, "aether_edge_servers_by_regional_relay{relay=\"%s\"} %d\n", labelEscaper.Replace(g.Origin), g.Servers)
+		}
+		_, _ = fmt.Fprint(w, `# HELP aether_edge_carried_connections Connections the edge handed to the regional relay that have not ended.
+# TYPE aether_edge_carried_connections gauge
+`)
+		for _, g := range m.Regionals {
+			_, _ = fmt.Fprintf(w, "aether_edge_carried_connections{relay=\"%s\"} %d\n", labelEscaper.Replace(g.Origin), g.Connections)
+		}
+		_, _ = fmt.Fprint(w, `# HELP aether_edge_handoffs_total Connections handed to the regional relay since the edge started.
+# TYPE aether_edge_handoffs_total counter
+`)
+		for _, g := range m.Regionals {
+			_, _ = fmt.Fprintf(w, "aether_edge_handoffs_total{relay=\"%s\"} %d\n", labelEscaper.Replace(g.Origin), g.Handoffs)
 		}
 	}
 	if len(retired) == 0 {

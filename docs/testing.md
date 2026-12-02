@@ -904,12 +904,49 @@ from
 [`packaging/nginx/aether-edge.conf.example`](../packaging/nginx/aether-edge.conf.example)
 in front of the edge, and skips when `nginx` is not on `PATH`. It checks
 sign-in, a claim, a relayed connection held silent past nginx's 60-second
-read timeout, and that a request with a forged `X-Forwarded-For` is recorded
-under the address nginx saw. It takes about 80 seconds:
+read timeout, that nginx passes the edge's route answer to a
+[regional relay](edge.md#regional-relays) (a `200` with headers, to a
+request that asked for an upgrade) at once and the client then connects
+through that relay, and that a request with a forged `X-Forwarded-For` is
+recorded under the address nginx saw. It takes about 85 seconds:
 
 ```sh
 sh scripts/edge-nginx-test.sh
 ```
+
+### Regional relays
+
+`internal/edge/edgetest` runs real regional relays
+(`internal/edge/regional`) on loopback origins beside its edge, with a proxy
+that makes the path to the edge 300ms long so servers choose a relay. One test,
+`TestRelayedSessionEndsWhenItsServerStaysAway`, waits out the real 30-second
+grace. `cmd/aether-edge` runs `aether-edge serve` and two `aether-edge relay`
+processes with a server's edge agent and the client's dialer, one connection
+through each relay; it needs `127.0.0.2` and `127.0.0.3` as loopback
+addresses and skips without them:
+
+```sh
+go test -race ./internal/edge/relay/ ./internal/edge/agent/ ./internal/edge/edgetest/
+go test -race ./cmd/aether-edge/ -run '^TestServeHandsConnectionsToRelayProcesses$' -v
+```
+
+No test puts a relay on another machine than the edge. Before an edge that
+people use lists a relay, run two relays from
+[`packaging/edge/compose.relay.yaml`](../packaging/edge/compose.relay.yaml)
+on hosts in two regions, a throwaway edge that lists both, and a server
+near each, and check:
+
+| Check | How |
+| --- | --- |
+| Each server chose the relay near it | `sudo cloudfield-server edge status` on each server: the `regional` line |
+| A connection goes through the relay | `sudo -u aether-edge aether-edge relays list` on the edge's host counts it under `CONNECTIONS`, and `relayed_bytes` of `curl -fsS https://<regional-relay-host>/v1/relay` grows while it is used |
+| The relay sees client addresses, over IPv4 and IPv6 | The `curl -4` and `curl -6` check of [Regional relays](edge.md#regional-relays) |
+| A stopped relay costs one fallback | `sudo docker compose stop` on the relay's host, then connect: the client prints the two fallback lines once; 20 seconds later `relays list` shows the relay `down` and a new client connects without them |
+| The relay carries a fetch faster than the edge | In a repository linked with `cloudfield link`, `time git fetch aether` before the relay is stopped, and again within 10 minutes of the two fallback lines, while the client asks for no relay |
+| An idle connection stays open | Through each relay, leave `cloudfield terminal` open and untouched for 10 minutes, then type in it |
+| A revocation ends a connection at once | `cloudfield logout` on the client while a connection through the relay is open |
+| A server cut off from the edge closes its connections | Block the server's traffic to the edge's address only: connections through the relay close within about 90 seconds |
+| The edge's own proxy passes the route answer | Connect through the relay with the proxy the edge will run behind in front of it |
 
 ### The edge image
 

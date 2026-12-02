@@ -211,9 +211,9 @@ func TestRelaysList(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 		}
 		lines := strings.Split(strings.TrimSpace(list()), "\n")
-		if len(lines) != 3 || strings.Join(strings.Fields(lines[0]), " ") != "REGIONAL RELAY STATE SERVERS REASON" ||
-			!slices.Equal(strings.Fields(lines[1])[:3], []string{gone.URL, relay.RegionalDown, "0"}) ||
-			!slices.Equal(strings.Fields(lines[2])[:3], []string{hostile.URL, relay.RegionalDown, "0"}) {
+		if len(lines) != 3 || strings.Join(strings.Fields(lines[0]), " ") != "REGIONAL RELAY STATE SERVERS CONNECTIONS REASON" ||
+			!slices.Equal(strings.Fields(lines[1])[:4], []string{gone.URL, relay.RegionalDown, "0", "0"}) ||
+			!slices.Equal(strings.Fields(lines[2])[:4], []string{hostile.URL, relay.RegionalDown, "0", "0"}) {
 			t.Errorf("relays list:\n%s", strings.Join(lines, "\n"))
 		}
 		var got []relay.Regional
@@ -240,8 +240,8 @@ func TestRelaysList(t *testing.T) {
 func TestMetricsRegionalRelays(t *testing.T) {
 	var out bytes.Buffer
 	writeMetrics(&out, relay.Metrics{Servers: 4, UnclaimedServers: 1, Regionals: []relay.Regional{
-		{Origin: "https://relay-eu.example.test", State: relay.RegionalUp, Servers: 2},
-		{Origin: "https://relay-us.example.test", State: relay.RegionalDown, Reason: "draining", Servers: 1},
+		{Origin: "https://relay-eu.example.test", State: relay.RegionalUp, Servers: 2, Connections: 3, Handoffs: 40},
+		{Origin: "https://relay-us.example.test", State: relay.RegionalDown, Reason: "draining", Servers: 1, Handoffs: 7},
 	}}, 0, nil, nil)
 	want := `# HELP aether_edge_regional_relay_up 1 when the edge's latest probe found the regional relay up.
 # TYPE aether_edge_regional_relay_up gauge
@@ -252,6 +252,14 @@ aether_edge_regional_relay_up{relay="https://relay-us.example.test"} 0
 aether_edge_servers_by_regional_relay{relay="edge"} 2
 aether_edge_servers_by_regional_relay{relay="https://relay-eu.example.test"} 2
 aether_edge_servers_by_regional_relay{relay="https://relay-us.example.test"} 1
+# HELP aether_edge_carried_connections Connections the edge handed to the regional relay that have not ended.
+# TYPE aether_edge_carried_connections gauge
+aether_edge_carried_connections{relay="https://relay-eu.example.test"} 3
+aether_edge_carried_connections{relay="https://relay-us.example.test"} 0
+# HELP aether_edge_handoffs_total Connections handed to the regional relay since the edge started.
+# TYPE aether_edge_handoffs_total counter
+aether_edge_handoffs_total{relay="https://relay-eu.example.test"} 40
+aether_edge_handoffs_total{relay="https://relay-us.example.test"} 7
 `
 	if !strings.HasSuffix(out.String(), want) {
 		t.Errorf("metrics end with:\n%s\nwant\n%s", out.String(), want)

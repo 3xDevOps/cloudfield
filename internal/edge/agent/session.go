@@ -62,14 +62,20 @@ type session struct {
 	// measured wakes it to write a new measurement.
 	beats    chan time.Time
 	measured chan struct{}
+	// homeMu orders the Home messages, so that none sent after
+	// excludeRegional names the relay it left out.
+	homeMu sync.Mutex
 
 	mu sync.Mutex
 	// transfers holds, by report id, each transfer waiting for the edge's
 	// answer.
 	transfers map[string]chan edgeproto.OwnerTransferResult
 	// regional is the latest measurement of the edge and its regional
-	// relays, nil before the first.
+	// relays, nil before the first. excluded are the relays the server
+	// could not attach a connection at during the session, each with that
+	// failure.
 	regional *Regional
+	excluded []Timing
 }
 
 func (s *session) send(m edgeproto.Message) error {
@@ -338,6 +344,11 @@ func (a *Agent) session(ctx context.Context) (time.Duration, error) {
 	ready, protocol := e.ready, e.protocol
 	defer cancel()
 	defer c.CloseNow() //nolint:errcheck // the close error of a dead session is not actionable
+	defer a.sessionEnded()
+	if protocol < edgeproto.VersionRegionalRelay {
+		// Such an edge sends no Carried and closes nothing by id.
+		a.closeRelayed()
+	}
 	start := time.Now()
 	origins := []string{a.origin}
 	for _, o := range ready.RelayOrigins {
@@ -643,6 +654,16 @@ func (a *Agent) serve(run, ctx context.Context, s *session) error {
 			a.open(s, m)
 		case edgeproto.DeviceRevoked:
 			a.revokeDevice(m.DeviceID)
+		case edgeproto.Carried:
+			if err := a.carried(s, m); err != nil {
+				return err
+			}
+		case edgeproto.CloseConn:
+			a.mu.Lock()
+			if cancel := a.relayed[m.ConnID]; cancel != nil {
+				cancel()
+			}
+			a.mu.Unlock()
 		case edgeproto.OwnerTransferResult:
 			s.transferAnswered(m)
 		case edgeproto.AccountDeleted:
@@ -655,6 +676,7 @@ func (a *Agent) serve(run, ctx context.Context, s *session) error {
 				return err
 			}
 		case edgeproto.Unenroll:
+			a.closeRelayed()
 			if err := errors.Join(a.setEdgeState(edgeproto.StateUnclaimed), a.state.ClearOwner()); err != nil {
 				return err
 			}

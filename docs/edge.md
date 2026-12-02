@@ -30,6 +30,11 @@ client and server, so the edge cannot read it. The edge says who signed in; the
 server alone decides what that person may do. Tailnet identities, member SSH
 keys, invite codes and `cloudfield gui` keep working beside the edge.
 
+An edge can list [regional relays](#regional-relays): hosts that carry a
+connection in place of the edge when its server chose one. The edge still
+signs people in, admits each connection and revokes it, and SSH still runs
+end to end.
+
 | Term | Meaning |
 | --- | --- |
 | Account | A person signed in to the edge with GitHub, identified by GitHub's numeric user id, never by login or email |
@@ -607,6 +612,14 @@ traffic is the exception to end to end encryption, under both policies.
 | Deleting the account ([Deleting an account](#deleting-an-account)) | Closed at once | Closed: each server removes the account's edge devices (when it next connects to the edge, if it is offline) |
 | `aether-edge accounts block` or `delete` by the edge's operator | Stay open until they end or the edge restarts | `delete` reaches each server at its next enrollment |
 
+A connection that a [regional relay](#regional-relays) carries is closed by
+its server, on the edge's word, so the edge's rows above hold while the
+server's control connection to the edge is up. A server cut off from the
+edge and not from the relay closes those connections itself, at most about
+90 seconds after the cut: up to 60 to notice a silent control connection and
+30 more without the edge's list of the connections it holds. When the server
+reconnects sooner, it closes at once the ones the edge no longer lists.
+
 A revocation made on a server works without the edge. To end a device
 completely, revoke it on both the edge and the server. A device token never
 expires. A sign-in code lasts 10 minutes, an edge session 30 days after last use,
@@ -619,7 +632,11 @@ SSH keys and tailnet identities are unaffected.
 ### During an edge outage
 
 - Servers keep running and reconnect on their own. Running work is untouched.
-- Relayed connections drop. Links with `--addr`, tailnet members, member SSH keys,
+- Relayed connections drop: those the edge carries at once, and those a
+  [regional relay](#regional-relays) carries when their server next reaches
+  the edge, which then holds none of them, or about 90 seconds into an
+  outage at the latest. A regional relay keeps no connection up without the
+  edge. Links with `--addr`, tailnet members, member SSH keys,
   invite codes, `cloudfield gui` and the tailnet dashboard work as before.
 - Every revocation and approval made on a server works.
 - `cloudfield login`, `cloudfield servers`, `cloudfield logout` and account deletion fail with
@@ -869,7 +886,8 @@ at https://<relay host>/mcp; upgrade it ...` for a server at protocol 2.
 ### Limits
 
 - 48 concurrent SSH connections and 8 MCP connector requests per server, and 16
-  connections per device. A connector request past the 8 waits up to 15 seconds
+  connections per device. A connection that a regional relay carries counts
+  toward its device's 16 only at its own server. A connector request past the 8 waits up to 15 seconds
   for one to finish; at most 16 wait per server, counting those whose connection
   is being opened and those waiting up to 30 seconds for the server to return.
 - 4 connector tool calls per server running longer than 5 seconds, so calls
@@ -1484,14 +1502,77 @@ tokens and sessions are not touched by this.
 
 ### Regional relays
 
-A **regional relay** is `aether-edge relay` on a host of its own, meant to
-carry connections on a shorter path than through the edge's host. It is not
-the edge's relay origin, which the edge itself serves. In this release the
-edge lists its regional relays to servers and checks them, and each server
-measures which of them, or the edge, answers it fastest. Connections still
-go through the edge until a later release: no edge routes a connection to a
-regional relay and no server attaches to one yet. Clients already follow an
-edge that names one.
+A **regional relay** is `aether-edge relay` on a host of its own, which
+carries connections on a shorter path than through the edge's host. It is
+not the edge's relay origin, which the edge itself serves. The edge lists
+its regional relays to servers and checks them, each server measures which
+of them, or the edge, answers it fastest, and the edge hands a connection to
+the relay its server chose.
+
+The edge hands a connection to a regional relay when all of these hold, and
+carries it itself otherwise:
+
+- It is a member's SSH connection. Claim connections and
+  [MCP connector](#mcp-connectors) requests always go through the edge.
+- The client asked for a relay, with the request header
+  `Aether-Edge-Regional-Relay: accept`.
+- The server's control connection is at edge protocol 7 or later.
+- The relay the server chose last is `up`
+  ([Checking the relays](#checking-the-relays)).
+- The [egress budget](#egress-budget) is not spent.
+
+The edge authenticates and admits the client as for any connection. It then
+answers `200` with the relay's origin in `Aether-Edge-Regional-Relay` and a
+pass in `Aether-Edge-Regional-Pass` instead of upgrading the connection, and
+sends the server an `open` that names the relay with a pass of its own. The
+server dials the relay only after that pass verifies under the edge key it
+pinned. The edge keeps the connection in its own list until the server
+reports its end (`conn_closed`). When the edge closes it
+([Revoking access](#revoking-access)) while the server's control connection
+is up, it sends the server a `close_conn` message, or `unenroll` when the
+owner removed the server. After each `ready` the edge sends the server the connections it
+holds for it (`carried`): the server closes those it has that the list
+lacks, and all of them when no list arrives within 30 seconds of its control
+connection ending, or when it enrolls at an edge below protocol 7. So a
+control connection that drops and returns within those 30 seconds ends no
+connection, and neither does the enrollment `cloudfield-server edge move`
+makes from its own process to check an address, when the running server
+dials again in that time. After an edge outage that ended less than a
+minute before, it can wait up to 60 seconds, and its connections at relays
+close. An enrollment below protocol 7, such as `edge move` run from an
+older binary beside a running server, has the edge drop that server's
+connections at relays.
+
+Whoever controls a regional relay's host can drop, delay or corrupt the
+connections it carries, which SSH detects; see the addresses of their
+clients and servers, their connection ids and byte counts; connect a client
+to the server side of another connection, where SSH fails on the host key
+or the device key; hold the server side of a connection open after its
+client left, which keeps it counted toward its server's 48 connections and
+its device's 16 there ([Limits](#limits)), so that server can run out of
+connections through the edge too, until the relay is removed or the server
+restarts; and report a false byte count to the edge, which with an
+[egress budget](#egress-budget) set can spend it: the edge then paces its
+connections until the month ends, also once the relay is removed. They cannot
+open a connection, read SSH, learn an account, a device or a token, use a
+pass at another relay or for another connection, or stop a revocation,
+which travels from the edge to the server. To cut a relay off, remove it
+from `--regional-relays` and restart the edge. There is no key to rotate.
+
+Against an edge without regional relays, these differ:
+
+- The addresses, connection ids and byte counts of the connections a relay
+  carries are visible on that relay's host as well as the edge's.
+- A revocation made while a server cannot reach the edge takes up to about
+  90 seconds to close that server's connections at a relay
+  ([Revoking access](#revoking-access)).
+- A client and a server that both kept their passes can connect again at
+  the relay while the passes are valid, 60 seconds, without the edge knowing,
+  and only stopping the relay ends that connection. It takes the server's
+  cooperation, and a server already decides whom it admits.
+- The relay list a server gets and the relay a client is sent to are not
+  signed. A compromised edge can have servers and clients send HTTPS
+  requests to an origin it names, with a pass and no device token or key.
 
 It holds the edge's public key and its own TLS certificate: no database, no
 signing key and no device token, and it connects to nothing but Let's
@@ -1585,8 +1666,8 @@ closes waiting server sides, gives copies 2 seconds and closes the rest. Its
 the edge. `/metrics` exports `aether_edge_splices`,
 `aether_edge_regional_waiting` (sides waiting for the other),
 `aether_edge_relayed_bytes_total`, `aether_edge_draining` and
-`aether_edge_refusals_total{reason}`. The [egress budget](#egress-budget) of
-the edge does not count a regional relay's bytes.
+`aether_edge_refusals_total{reason}`. The edge reads the relay's byte count
+at each probe and adds it to its own [egress budget](#egress-budget).
 
 #### Adding a relay to the edge
 
@@ -1608,7 +1689,8 @@ aether-edge: --regional-relays: https://edge.example.com is on edge.example.com,
 
 The edge lists the relays in `regional_relays` of every `ready` it sends a
 server; a server that does not know the field ignores it. To remove a relay,
-remove its origin and restart the edge, then stop the relay.
+remove its origin and restart the edge, then stop the relay. Adding or
+removing a relay restarts the edge, which ends every connection once.
 
 #### Checking the relays
 
@@ -1618,21 +1700,32 @@ not draining, holds this edge's key, serves the origin as listed and has a
 clock within 30 seconds of the edge's. One failed probe marks it `down` and
 one good probe `up`; the edge logs each change once, as `relay: regional
 relay down` with the reason or `relay: regional relay up`. A down relay never
-makes the edge unready.
+makes the edge unready, and gets no connection: the edge carries the
+connections of the servers that chose it.
+
+Connections a relay carries end when it stops. Until the next probe, a
+client the edge still sends there gets the relay's refusal, or no answer
+within 3 seconds, connects through the edge instead and says so
+([Regional relays](#regional-relays)). A server that cannot attach a
+connection at the relay the edge named tells the edge at once that it has no
+relay, so the edge carries its connections from then on
+([How a server chooses](#how-a-server-chooses)); the edge counts each such
+failure in `aether_edge_refusals_total{reason="server did not attach at the
+regional relay"}` and logs it with the server's error.
 
 `aether-edge relays list` reads the edge's `/readyz` on its metrics listener,
 as `healthcheck` does (`--metrics-listen`, `AETHER_EDGE_METRICS_LISTEN`), and
-prints each relay's state, the reason when it is down, and how many servers
-holding a control channel chose it last:
+prints each relay's state, the reason when it is down, how many servers
+holding a control channel chose it last, and how many connections it carries:
 
 ```sh
 sudo -u aether-edge aether-edge relays list    # in a container: sudo docker exec aether-edge aether-edge relays list
 ```
 
 ```
-REGIONAL RELAY                STATE  SERVERS  REASON
-https://relay-eu.example.com  up     3        -
-https://relay-us.example.com  down   0        other edge key: the relay holds "SHA256:<fingerprint>", this edge's is SHA256:<fingerprint>; set the relay's AETHER_EDGE_PUBLIC_KEY to the key field of https://edge.example.com/v1/edge
+REGIONAL RELAY                STATE  SERVERS  CONNECTIONS  REASON
+https://relay-eu.example.com  up     3        7            -
+https://relay-us.example.com  down   0        0            other edge key: the relay holds "SHA256:<fingerprint>", this edge's is SHA256:<fingerprint>; set the relay's AETHER_EDGE_PUBLIC_KEY to the key field of https://edge.example.com/v1/edge
 ```
 
 The reason is the probe's own error, its first 512 bytes and `...` when
@@ -1642,10 +1735,14 @@ https://<host>/v1/relay answered 503 Service Unavailable`, `draining`,
 `other origin: the relay serves "<origin>"` or `clock off by <duration>,
 more than 30s: set the clocks of the relay and the edge`. `--json` prints
 the `relays` list of `/readyz`: `[{"origin", "state", "reason",
-"servers"}]`. While the edge lists a relay, `/metrics` exports
-`aether_edge_regional_relay_up{relay}` (1 when up) and
+"servers", "connections"}]`. While the edge lists a relay, `/metrics` exports
+`aether_edge_regional_relay_up{relay}` (1 when up),
 `aether_edge_servers_by_regional_relay{relay}`, with `relay="edge"` for
-servers that chose none.
+servers that chose none, `aether_edge_carried_connections{relay}` (the
+connections the relay carries now) and `aether_edge_handoffs_total{relay}`
+(the connections handed to it since the edge started). `aether_edge_splices`
+and `aether_edge_relayed_bytes_total` count only what the edge carries
+itself.
 
 #### How a server chooses
 
@@ -1658,9 +1755,15 @@ answers only when it is not draining, holds the edge key the server pinned
 and serves the origin as listed, which the edge's probe also checks. The
 fastest to answer wins; the edge wins a tie, and when no relay answers. The
 server reports its choice in a `home` message after every measurement, and
-the edge counts a relay it does not list as none. A server whose edge is at
+the edge counts a relay it does not list, and any choice sent on a control
+connection below protocol 7, as none. A server whose edge is at
 an `https://` origin never measures an `http://` relay. Servers from before
-this release ignore the list, send nothing, and count as `edge`.
+regional relays ignore the list, send nothing, and count as `edge`.
+
+The choice decides who carries the server's next connections; connections
+already open stay where they are. A server that could not attach a
+connection at a relay reports no relay at once, and measures that relay no
+more until its next control connection.
 
 `sudo cloudfield-server edge status` shows the latest measurement while the
 server is connected. The server writes it to `edge/status.json` in its data
@@ -1672,15 +1775,16 @@ regional     https://relay-eu.example.com answered fastest (edge 85ms, https://r
 ```
 
 When the edge answered fastest the line starts `none: the edge answered
-fastest`. In this release the choice changes nothing else: every connection
-still goes through the edge.
+fastest`. A relay the server could not attach a connection at shows as
+`<relay origin>: no connection could be attached there: <the error>`.
 
 ### Firewall
 
 Allow inbound TCP 443 (IPv4 and IPv6), TCP 80 for certbot behind nginx, and SSH
 on TCP 22, and refuse everything else (`sudo ufw default deny incoming`, `sudo ufw
 allow` each port, `sudo ufw enable`). Without a reverse proxy, leave port 80
-closed.
+closed. A [regional relay](#regional-relays)'s host takes inbound TCP 443 and
+SSH only, and clients and servers must reach it on 443.
 
 > [!WARNING]
 > Never limit port 22 to a source address in `ufw`. When your address changes,
@@ -1783,7 +1887,8 @@ counts the `503 this server already has 8 MCP connector requests in progress`
 answers. `aether_edge_egress_month_bytes`,
 `aether_edge_github_errors_total` and `aether_edge_mcp_waiting` (connector
 requests waiting for a connection or for their server to return) are also
-exported.
+exported, and the series of each regional relay
+([Checking the relays](#checking-the-relays)).
 
 `aether-edge retiring` reads `edge.db` through a read-only connection, so it
 never migrates or writes, and prints who the edge last saw on each origin pair,
@@ -1859,6 +1964,20 @@ paced to 256 KiB/s (at most about 650 GiB more in a 31-day month) until the next
 month. Nothing is cut off. It does not count TLS framing, so a provider meters
 more than `aether_edge_egress_month_bytes` shows. For a provider ceiling of C bytes
 a month, set the budget below C minus 700 GiB (751619276800 bytes).
+
+The count includes what the edge's [regional relays](#regional-relays)
+copied: at each probe that finds a relay up, the edge adds the bytes the
+relay reports since the probe before, so the one budget covers the edge and
+its relays together and none has a ceiling of its own. The first probe after
+the edge starts only records the relay's total: what a relay copied between
+the last probe before a restart of the edge and that one is not counted.
+Once it is spent the edge hands off no more connections and carries new
+ones itself, paced. Connections already at a relay stay unpaced until they
+end. The edge takes a relay's count as reported and saves it in `edge.db`,
+so a count that spends the budget lasts until the next month. A relay's
+bytes leave the relay's host, not the edge's: with no budget set, or a
+budget above what a relay's provider allows, run relays where egress is
+flat-rate or capped by the provider.
 
 ### Backup and recovery
 

@@ -38,6 +38,12 @@ type relayConn struct {
 	// once.
 	ticketHash string
 	spliced    bool
+	// carrier is the regional relay that carries c, empty when the edge
+	// splices it, and pass the client side's pass for it. A carried c has
+	// no ticket hash and is never spliced: once its open was sent it stays
+	// in Relay.conns until endCarried removes it.
+	carrier string
+	pass    string
 }
 
 // claimGrant is a claim connection the relay opened, which its server
@@ -52,6 +58,9 @@ type claimGrant struct {
 // claim connection as claimed: the grant's lifetime, which covers the
 // attach deadline and the SSH authentication that checks the code.
 const claimReportWindow = edgeproto.GrantTTL
+
+// errConnClosed ends a carried connection whose server reported its end.
+var errConnClosed = errors.New("the server reported the connection closed")
 
 // serverRefusal is a refusal whose text the server chose in OpenResult.
 type serverRefusal string
@@ -147,11 +156,23 @@ func (r *Relay) serveConnect(w http.ResponseWriter, req *http.Request, kind stri
 		return
 	}
 
-	c, server, err := r.open(req.Context(), kind, serverID, account, device, addr, token)
+	regional := kind == edgeproto.KindSSH && req.Header.Get(edgeproto.HeaderRegionalRelay) == edgeproto.RegionalRelayAccept
+	c, server, err := r.open(req.Context(), kind, serverID, account, device, addr, token, regional)
 	if err != nil {
 		if req.Context().Err() == nil {
 			r.refuse(w, err)
 		}
+		return
+	}
+	if c.carrier != "" {
+		slog.Debug("relay: connection handed to a regional relay", "conn", c.id, "server", serverID, "regional", c.carrier)
+		r.mu.Lock()
+		r.regionals[c.carrier].handoffs++
+		r.mu.Unlock()
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set(edgeproto.HeaderRegionalRelay, c.carrier)
+		w.Header().Set(edgeproto.HeaderRegionalPass, c.pass)
+		w.WriteHeader(http.StatusOK)
 		return
 	}
 	ws, err := websocket.Accept(w, req, acceptOptions)
@@ -165,11 +186,16 @@ func (r *Relay) serveConnect(w http.ResponseWriter, req *http.Request, kind stri
 
 // open registers a connection and attaches its server. An open the
 // server's replaced control channel took is sent again on the newer one,
-// once: the server reconnecting is still connected.
+// once: the server reconnecting is still connected. With regional, the
+// client follows the edge to a regional relay; a connection one carries
+// has no data socket here. When the server reports that it could not
+// attach at the relay, or no longer holds the connection there, before the
+// client is sent there, the edge opens the connection again and carries it
+// itself.
 func (r *Relay) open(ctx context.Context, kind, serverID string, account edgeproto.Account, device edgeproto.Device,
-	addr netip.AddrPort, token string) (*relayConn, net.Conn, error) {
-	for retried := false; ; retried = true {
-		c, msg, err := r.register(kind, serverID, account, device, addr)
+	addr netip.AddrPort, token string, regional bool) (*relayConn, net.Conn, error) {
+	for retried := false; ; {
+		c, msg, err := r.register(kind, serverID, account, device, addr, regional)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -182,11 +208,15 @@ func (r *Relay) open(ctx context.Context, kind, serverID string, account edgepro
 		switch {
 		case err == nil:
 			return c, server, nil
+		case errors.Is(err, errConnClosed), errors.Is(err, errNotCarried):
+			regional = false
+			continue
 		case !errors.Is(err, errReplaced):
 			return nil, nil, err
 		case retried:
 			return nil, nil, edgeproto.RefusalNotConnected
 		}
+		retried = true
 	}
 }
 
@@ -220,9 +250,12 @@ func (sc *spliceConn) Close() error {
 
 // register admits one connection of kind from the client at addr to
 // serverID and returns it with the open to send. An http connection has
-// no account, device, address or grant.
+// no account, device, address or grant. With regional, the regional relay
+// the server chose carries the connection when that relay is up and the
+// egress budget is not spent: the edge keeps the connection in Relay.conns,
+// where everything that ends a connection finds it.
 func (r *Relay) register(kind, serverID string, account edgeproto.Account, device edgeproto.Device,
-	addr netip.AddrPort) (*relayConn, edgeproto.Open, error) {
+	addr netip.AddrPort, regional bool) (*relayConn, edgeproto.Open, error) {
 	c := &relayConn{
 		id:       edgeproto.NewConnID(),
 		kind:     kind,
@@ -245,6 +278,9 @@ func (r *Relay) register(kind, serverID string, account edgeproto.Account, devic
 	reg, err := r.admitLocked(c)
 	if err == nil {
 		c.reg = reg
+		if g := r.regionals[reg.home]; regional && g != nil && g.up && !r.throttled() {
+			c.carrier, c.ticketHash = reg.home, ""
+		}
 		r.conns[c.id] = c
 		if kind == edgeproto.KindClaim {
 			for id, g := range r.claims {
@@ -271,15 +307,45 @@ func (r *Relay) register(kind, serverID string, account edgeproto.Account, devic
 			IssuedAt:    now,
 			ExpiresAt:   now.Add(edgeproto.GrantTTL),
 		})
-		if err != nil {
-			r.drop(c)
+	}
+	if err == nil && c.carrier != "" {
+		msg.RegionalRelay = c.carrier
+		pass := edgeproto.RegionalPass{Relay: c.carrier, ConnID: c.id, Side: edgeproto.SideServer, IssuedAt: now, ExpiresAt: now.Add(edgeproto.GrantTTL)}
+		if msg.RegionalPass, err = edgeproto.SignRegionalPass(r.key, pass); err == nil {
+			pass.Side = edgeproto.SideClient
+			c.pass, err = edgeproto.SignRegionalPass(r.key, pass)
 		}
 	}
 	if err != nil {
 		c.cancel(err)
+		r.drop(c)
 		return nil, edgeproto.Open{}, err
 	}
 	return c, msg, nil
+}
+
+// endCarried runs once the carried connection c is cancelled, whatever
+// cancelled it, after await sent its open or failed to. In one hold of
+// Relay.mu it removes c and reads the control channel c's server holds
+// now, then has the server close its side, unless the server reported the
+// end itself or the edge is stopping. A close the control channel does not take ends that channel,
+// as an open does: the server then enrolls again and learns from Carried
+// that the edge no longer holds c.
+func (r *Relay) endCarried(c *relayConn) {
+	r.mu.Lock()
+	delete(r.conns, c.id)
+	reg := r.servers[c.serverID]
+	closing := r.closing
+	r.mu.Unlock()
+	if closing || reg == nil || reg.version < edgeproto.VersionRegionalRelay || errors.Is(context.Cause(c.ctx), errConnClosed) {
+		return
+	}
+	if err := reg.send(edgeproto.CloseConn{ConnID: c.id}); err != nil {
+		if reg.ctx.Err() == nil {
+			slog.Info("relay: close of a carried connection not delivered; closing the control channel", "server", reg.id, "conn", c.id, "error", err)
+		}
+		r.unregister(reg, err)
+	}
 }
 
 // attachDevice is attach for a connection of the device holding token.
@@ -344,7 +410,10 @@ func (r *Relay) admitLocked(c *relayConn) (*registration, error) {
 		if o.serverID == c.serverID && o.kind != edgeproto.KindHTTP {
 			perServer++
 		}
-		if o.deviceID == c.deviceID {
+		// A carried connection ends when its server says so, so it counts
+		// against its device only at that server: a server that never
+		// reports an end cannot keep the device from the others.
+		if o.deviceID == c.deviceID && (o.carrier == "" || o.serverID == c.serverID) {
 			perDevice++
 		}
 	}
@@ -354,13 +423,20 @@ func (r *Relay) admitLocked(c *relayConn) (*registration, error) {
 	return reg, nil
 }
 
-// await sends msg on reg and waits for c's data socket. It fails with
-// errReplaced when the server enrolled again before or after the send,
-// and otherwise drops reg when the open cannot be written to it: a
-// control channel that takes no writes is dead, whatever its idle timer
-// says.
+// await sends msg on reg and waits for c's data socket, or, for a carried
+// c, which has none, for the server to accept the open while the edge
+// still holds c. It fails with errReplaced when the server enrolled again
+// before or after the send, and otherwise drops reg when the open cannot
+// be written to it: a control channel that takes no writes is dead,
+// whatever its idle timer says.
 func (r *Relay) await(ctx context.Context, reg *registration, c *relayConn, msg edgeproto.Open) (net.Conn, error) {
-	if err := reg.send(msg); err != nil {
+	err := reg.send(msg)
+	if c.carrier != "" {
+		// Attached after the send: the server never reads the close of a
+		// connection before its open.
+		context.AfterFunc(c.ctx, func() { r.endCarried(c) })
+	}
+	if err != nil {
 		if errors.Is(ended(reg), errReplaced) {
 			return nil, errReplaced
 		}
@@ -377,6 +453,14 @@ func (r *Relay) await(ctx context.Context, reg *registration, c *relayConn, msg 
 		case text := <-c.result:
 			if text != "" {
 				return nil, serverRefusal(text)
+			}
+			if c.carrier != "" {
+				// A carried c that ended while its open was out has no
+				// record any more: the client gets no route.
+				if c.ctx.Err() != nil {
+					return nil, context.Cause(c.ctx)
+				}
+				return nil, nil
 			}
 		case <-deadline.C:
 			return nil, edgeproto.RefusalNotAttached

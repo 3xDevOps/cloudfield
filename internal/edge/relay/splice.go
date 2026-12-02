@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"sync"
 	"time"
@@ -133,16 +134,22 @@ func (m *egressMeter) usage() int64 {
 	return m.used
 }
 
+// add counts n bytes in the month, which stops at the largest count the
+// store holds, and returns the month change they were counted in.
+func (m *egressMeter) add(n uint64) uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	add := int64(min(n, uint64(math.MaxInt64-m.used)))
+	m.used += add
+	m.pending += add
+	return m.changes
+}
+
 // count adds n relayed bytes and returns the month change they were
 // counted in.
 func (r *Relay) count(n int) uint64 {
 	r.bytes.Add(uint64(n))
-	m := &r.egress
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.used += int64(n)
-	m.pending += int64(n)
-	return m.changes
+	return r.egress.add(uint64(n))
 }
 
 // giveBack takes back n bytes a failed write did not deliver, unless the
