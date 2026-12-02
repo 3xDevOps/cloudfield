@@ -3,14 +3,21 @@ package edgeagent
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"encoding/pem"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -156,6 +163,62 @@ func TestMeasureKeepsARelaysErrorShort(t *testing.T) {
 	r := a.measure(t.Context(), key, []string{"http://" + ln.Addr().String()})
 	if e := r.Times[1].Error; len(e) > maxDialMessage || !strings.HasSuffix(e, "...") {
 		t.Fatalf("the relay's error is %d bytes: %.200q", len(e), e)
+	}
+}
+
+// TestMeasureLeavesNoConnectionToAStalledRelay measures, twice, a relay
+// that offers HTTP/2 over TLS and never answers: once the measurements
+// give up, no connection to the relay stays open. Over HTTP/2 a
+// connection stays open only when the stream's reset loses a race with
+// CloseIdleConnections, which two measurements make all but certain. The
+// relay's certificate is trusted through SSL_CERT_FILE, which a process
+// reads only at its first certificate check, so the test measures in a
+// process of its own.
+func TestMeasureLeavesNoConnectionToAStalledRelay(t *testing.T) {
+	if os.Getenv("EDGEAGENT_TEST_STALLED_RELAY") == "" {
+		cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
+		cmd.Env = append(os.Environ(), "EDGEAGENT_TEST_STALLED_RELAY=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return
+	}
+	var open, asked atomic.Int64
+	relay := httptest.NewUnstartedServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		<-r.Context().Done()
+	}))
+	relay.EnableHTTP2 = true
+	relay.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		switch s {
+		case http.StateNew:
+			open.Add(1)
+		case http.StateClosed, http.StateHijacked:
+			open.Add(-1)
+		}
+	}
+	relay.StartTLS()
+	t.Cleanup(relay.Close)
+	roots := filepath.Join(t.TempDir(), "roots.pem")
+	if err := os.WriteFile(roots, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: relay.Certificate().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SSL_CERT_FILE", roots)
+	for range 2 {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		_, err := secondAnswer(ctx, relay.URL+edgeproto.PathRegionalInfo, func([]byte) error { return nil })
+		cancel()
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("measured %v, want the deadline exceeded", err)
+		}
+	}
+	if n := asked.Load(); n != 2 {
+		t.Fatalf("the relay got %d requests, want 2", n)
+	}
+	for deadline := time.Now().Add(waitFor); open.Load() > 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("connections to the stalled relay still open: %d", open.Load())
+		}
 	}
 }
 

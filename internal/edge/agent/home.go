@@ -126,7 +126,13 @@ func (a *Agent) measure(ctx context.Context, key ed25519.PublicKey, relays []str
 func secondAnswer(ctx context.Context, url string, check func(body []byte) error) (time.Duration, error) {
 	ctx, cancel := context.WithTimeout(ctx, measureTimeout)
 	defer cancel()
-	tr := &http.Transport{Proxy: http.ProxyFromEnvironment, MaxResponseHeaderBytes: 64 << 10}
+	// HTTP/1.1 only: an HTTP/2 connection whose stream a timeout is still
+	// resetting is not idle, so CloseIdleConnections would leave it open,
+	// and an HTTP/2 stream buffers up to 4 MiB of body however little is
+	// read.
+	var h1 http.Protocols
+	h1.SetHTTP1(true)
+	tr := &http.Transport{Proxy: http.ProxyFromEnvironment, MaxResponseHeaderBytes: 64 << 10, Protocols: &h1}
 	defer tr.CloseIdleConnections()
 	client := &http.Client{Transport: tr, CheckRedirect: noRedirect.CheckRedirect}
 	var took time.Duration
