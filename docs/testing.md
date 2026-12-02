@@ -1047,9 +1047,13 @@ run the files whose path under `web/e2e/` starts with a letter in their own
 class, and shard 3 negates both classes joined, so it runs every other file.
 A new spec is therefore always in a shard, and in exactly one while the two
 classes share no letter. The classes are chosen so the three take the same
-time, about 8 minutes of tests each when they were set. The job log prints
-each test's time; when the jobs drift apart, change the classes in the
-workflow and in the commands above.
+time. The job log prints each test's time; when the jobs drift apart, change
+the classes in the workflow and in the commands above.
+
+Locally the suite runs in one worker, one test after another. In CI (`CI`
+set) each job runs four workers, one per core of its runner, and a worker
+takes single tests, not whole files. To run that way locally, add
+`--workers=4` to `E2E_ARGS`.
 
 There are two projects. `chromium` runs every spec except
 `*.mobile.spec.ts` on a desktop viewport. `mobile` runs only those, as a
@@ -1110,7 +1114,11 @@ sudo env "PATH=$PATH" "HOME=$HOME" \
 - `web/playwright-report/` is the HTML report; open it with
   `cd web && bunx playwright show-report`. A failed test has the server's
   output attached.
-- `web/test-results/` holds traces and screenshots.
+- `web/test-results/` holds traces and screenshots. Locally every failed
+  test has a trace. In CI only a retry records one, because recording every
+  test took almost half the CPU time of a run: a test that failed twice has
+  the trace of its second attempt, and a flaky test has the trace of the
+  attempt that passed.
 - A failed test keeps its scratch directory, `/tmp/aether-e2e-*`. After a session
   as root it holds root-owned files; remove it with `sudo rm -rf`.
 - In CI each shard uploads `playwright-report-<shard>` and

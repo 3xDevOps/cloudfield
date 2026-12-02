@@ -5,15 +5,18 @@ import { defineConfig, devices } from '@playwright/test'
 // own server, so there is no shared base URL and no `webServer` here: the
 // `aether` fixture in e2e/fixtures.ts owns every process.
 //
-// One worker. The suite runs real containers against one Docker daemon, and
-// a serial run is what makes a CI failure reproducible locally.
+// One worker locally, so a failure reproduces in the order it was written.
+// CI runs four, one per core of its runners, and hands them single tests
+// rather than whole files: no test depends on another, and a file's tests
+// would otherwise queue behind each other in one worker.
 
 /** The specs the mobile project owns, and the desktop project skips. */
 const mobileSpecs = '**/*.mobile.spec.ts'
 
 export default defineConfig({
   testDir: './e2e',
-  workers: 1,
+  fullyParallel: true,
+  workers: process.env.CI ? 4 : 1,
   forbidOnly: !!process.env.CI,
   // One retry in CI only, so one unlucky test does not fail a merge queue
   // run. A test that passed on its retry is reported as flaky, not passed.
@@ -31,7 +34,11 @@ export default defineConfig({
     // burning the whole test timeout, which the run wait needs.
     actionTimeout: 30 * 1000,
     navigationTimeout: 30 * 1000,
-    trace: 'retain-on-failure',
+    // Recording a trace of every test took almost half the CPU time of a
+    // run. CI records one on the retry instead, so a test that fails twice
+    // has a trace and one that passes its retry has only what the first
+    // attempt attached.
+    trace: process.env.CI ? 'on-first-retry' : 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
   projects: [
