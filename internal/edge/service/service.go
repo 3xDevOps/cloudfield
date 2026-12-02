@@ -15,10 +15,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -127,46 +125,9 @@ func (s *Service) signinOrigin(ctx context.Context) string {
 	return ""
 }
 
-// CanonicalOrigin is a valid origin in the form every spelling of it
-// shares: lowercase, an IP address in its standard form, and no port when
-// it is the scheme's default.
-func CanonicalOrigin(origin string) string {
-	u, err := url.Parse(origin)
-	if err != nil {
-		return origin
-	}
-	return u.Scheme + "://" + canonicalHostPort(u)
-}
-
-// canonicalHostPort is u's host as CanonicalOrigin writes it, with its port
-// as a number unless it is the default of u's scheme.
-func canonicalHostPort(u *url.URL) string {
-	host := canonicalHost(u.Hostname())
-	if strings.Contains(host, ":") {
-		host = "[" + host + "]"
-	}
-	p := u.Port()
-	if n, err := strconv.Atoi(p); err == nil {
-		p = strconv.Itoa(n)
-	}
-	if p != "" && (u.Scheme != "https" || p != "443") && (u.Scheme != "http" || p != "80") {
-		host += ":" + p
-	}
-	return host
-}
-
-// canonicalHost is a host name in lowercase, or an IP address in its
-// standard form.
-func canonicalHost(host string) string {
-	if a, err := netip.ParseAddr(host); err == nil {
-		return a.String()
-	}
-	return strings.ToLower(host)
-}
-
 // sameOrigin reports whether a and b, valid origins, name one origin.
 func sameOrigin(a, b string) bool {
-	return CanonicalOrigin(a) == CanonicalOrigin(b)
+	return edgeproto.CanonicalOrigin(a) == edgeproto.CanonicalOrigin(b)
 }
 
 // pair is the pair Handler picked for r, or the first for a request
@@ -307,10 +268,10 @@ func New(cfg Config) (*Service, error) {
 			return nil, err
 		}
 		for _, host := range []string{p.signinHost, p.relayHost} {
-			if other := byCanonicalHost[canonicalHost(host)]; other != nil {
-				return nil, fmt.Errorf("edge: the origin pairs %s %s and %s %s share the host name %s", other.signin, other.relay, p.signin, p.relay, canonicalHost(host))
+			if other := byCanonicalHost[edgeproto.CanonicalHost(host)]; other != nil {
+				return nil, fmt.Errorf("edge: the origin pairs %s %s and %s %s share the host name %s", other.signin, other.relay, p.signin, p.relay, edgeproto.CanonicalHost(host))
 			}
-			byHost[host], byCanonicalHost[canonicalHost(host)] = p, p
+			byHost[host], byCanonicalHost[edgeproto.CanonicalHost(host)] = p, p
 		}
 		pairs = append(pairs, p)
 	}

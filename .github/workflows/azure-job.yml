@@ -1,0 +1,70 @@
+name: Azure job
+
+# One Linux amd64 job on the organization's own Azure runners when the run
+# is trusted, and on a hosted runner otherwise. The azure-trusted runner
+# group accepts only jobs this file defines at main, so the rule for which
+# runs are trusted is the one below and a pull request cannot edit it: a
+# job that names the group anywhere else, or calls a copy of this file, is
+# never given a runner. Trusted is a push to main, a merge queue entry (a
+# maintainer queued it), a manual run and a pull request from a branch of
+# this repository. A pull request from a fork runs on a hosted runner.
+# Every runner is a virtual machine that runs one job and is deleted; it
+# holds no secret and no cloud identity.
+#
+# The repository variable AZURE_RUNNERS turns the runners on ("true"). Any
+# other value sends every job to hosted runners, so the pool can be taken
+# down without a commit. A caller cannot pass env, so `run` names every
+# variable it needs.
+on:
+  workflow_call:
+    inputs:
+      run:
+        description: The job's commands, run with bash from the repository root
+        type: string
+        required: true
+      timeout:
+        description: The job's timeout in minutes
+        type: number
+        default: 30
+      free-disk:
+        description: Whether a hosted runner must delete unused toolchains first; an Azure runner has the room
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  job:
+    name: run
+    runs-on: >-
+      ${{ (vars.AZURE_RUNNERS == 'true' && (
+            (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+            github.event_name == 'merge_group' ||
+            github.event_name == 'workflow_dispatch' ||
+            (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)))
+          && fromJSON('{"group":"azure-trusted","labels":["azure-linux"]}') || 'ubuntu-latest' }}
+    timeout-minutes: ${{ inputs.timeout }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/free-disk
+        if: ${{ inputs.free-disk && runner.environment == 'github-hosted' }}
+        with:
+          mode: start
+      - uses: ./.github/actions/docker-mirror
+        if: ${{ runner.environment == 'github-hosted' }}
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: ./.github/actions/go-cache
+        with:
+          mode: restore
+      - uses: ./.github/actions/free-disk
+        if: ${{ inputs.free-disk && runner.environment == 'github-hosted' }}
+        with:
+          mode: finish
+      - name: Run
+        run: ${{ inputs.run }}

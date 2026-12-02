@@ -103,7 +103,7 @@ jobs:
 
   # The server's restart, repeated-report and mail-read tests, then its
   # end-to-end, multi-member and update flows. None uses an image built in
-  # CI. The timeout leaves the last server process its whole 30 minutes, so a
+  # CI. The timeout leaves each test process its whole 30 minutes, so a
   # hang ends in go test's goroutine dump.
   integration-server-restart:
     name: integration (server-restart, server-flows)
@@ -128,21 +128,14 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           mode: finish
-      - name: Server restart integration tests (real Docker, real git)
-        env:
-          GOFLAGS: -v
+      # Each test in a process of its own, up to six at once: they wait on
+      # containers, so one after another they took the sum of their times
+      # on a mostly idle runner.
+      - name: Server restart and flow integration tests (real Docker, real git)
         run: |
-          sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" \
-            make test-integration INTEGRATION_PKGS=./internal/server \
-              INTEGRATION_RUN="^TestIntegration($SERVER_RESTART_TESTS)"
-      - name: Server flow integration tests (real Docker, real git)
-        if: ${{ !cancelled() }}
-        env:
-          GOFLAGS: -v
-        run: |
-          sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" \
-            make test-integration INTEGRATION_PKGS=./internal/server \
-              INTEGRATION_RUN="^TestIntegration($SERVER_FLOW_TESTS)"
+          sudo env "PATH=$PATH" "HOME=$HOME" \
+            make test-integration-apart INTEGRATION_PKGS=./internal/server \
+              INTEGRATION_RUN="^TestIntegration($SERVER_RESTART_TESTS|$SERVER_FLOW_TESTS)"
 
   # The scheduler and every other integration package except the server and
   # the harness. None uses an image built in CI.

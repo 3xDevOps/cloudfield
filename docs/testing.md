@@ -23,6 +23,7 @@ pull request sessions are in
 | The role card or the guidance behind it (`internal/coordhooks/guide.go`, `internal/coordcli`, `internal/mcpbridge`) | [Session prompt eval](#session-prompt-eval) | Claude Code signed in, git, Go, spends tokens |
 | Native hook adapters (the `.mjs` files in `internal/coordhooks` and `internal/agentstatus`) | `make test-native-hooks` | Node 22.13+ |
 | `cmd/aether-edge`, `internal/edge` | `go test -race ./internal/edge/edgetest/` | Go |
+| `aether-edge relay`, `internal/edge/regional` | `go test -race ./internal/edge/regional/ ./cmd/aether-edge/` | Go |
 | `images/edge/Dockerfile` | [The edge image](#the-edge-image) | Docker, curl |
 | The edge store or `scripts/edge-update.sh` | `make test-edge-upgrade` | root, Docker with Compose and buildx, jq, curl |
 | `images/browser/` | `make browser-image && make browser-smoke` | Docker |
@@ -178,7 +179,7 @@ To repeat a job that failed:
 | CI job | Variables |
 | --- | --- |
 | `integration (server-rest, browser)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SKIP_PATTERN='^TestIntegration(Chaos\|Coordination\|EndToEnd\|MultiMember\|ServerUpdate\|MailRead\|RepeatReports\|Restart)'` with the [browser image](#the-browser-companion) variables, after `make browser-smoke`, then the browser runtime tests |
-| `integration (server-restart, server-flows)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(MailRead\|RepeatReports\|Restart)'`, then `INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(EndToEnd\|MultiMember\|ServerUpdate)'` |
+| `integration (server-restart, server-flows)` | `make test-integration-apart INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(MailRead\|RepeatReports\|Restart\|EndToEnd\|MultiMember\|ServerUpdate)'`, which runs each test in a process of its own, one per CPU and at most six at once; `make test-integration` with the same variables runs them one after another |
 | `integration (scheduler, other packages)` | `INTEGRATION_SKIP="./internal/harness ./internal/server" INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'` |
 | `integration (server-chaos, agents, smoke)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(Chaos\|Coordination)'`, then `AETHER_ACP_IMAGE=aether-standard:local INTEGRATION_PKGS=./internal/scheduler INTEGRATION_RUN='^TestIntegrationAssistantIssuerMatchesTheBundledCLIs$'`, the [smoke tests](#real-agent-smoke-tests) and [`make test-agents`](#real-agents-against-a-mock-model) |
 
@@ -904,9 +905,11 @@ sh scripts/edge-nginx-test.sh
 [`images/edge/Dockerfile`](../images/edge/Dockerfile) image with fake GitHub
 credentials. It checks that the image runs as a non-root user with no shell,
 fails to start without configuration, passes its healthcheck, stops cleanly
-on `SIGTERM` without logging the secret, and keeps its key on its volume. It
-needs a container runtime, so it is not part of `make test-scripts`. The
-second argument names the runtime (default `docker`):
+on `SIGTERM` without logging the secret, and keeps its key on its volume, and
+that `relay` refuses the edge's volume, passes its healthcheck on one of its
+own and stops cleanly. It needs a container runtime, so it is not part of
+`make test-scripts`. The second argument names the runtime (default
+`docker`):
 
 ```sh
 make edge-image
@@ -1554,6 +1557,14 @@ for it, prints `df -h /` and fails the job if `rm` failed.
 | `release-build (binaries, desktop, android)` | `make release-binaries`, `cloudfield gui build` on Linux with and without Node on `PATH`, `make android` | `make release-binaries`, [Desktop shell](../CONTRIBUTING.md#desktop-shell), `make android` |
 | `edge-image` | [The edge image](#the-edge-image) and [qualification](#edge-upgrade-qualification) | |
 | `kvm` | [VM tests](#vm-tests) on a hosted runner, which has `/dev/kvm` (`.github/workflows/kvm.yml`) | `make kernel`, then `make test-kvm` as root |
+
+`.github/workflows/azure-job.yml` runs one Linux amd64 job on the
+organization's own Azure runners when the run is trusted (a push to `main`, a
+merge queue entry, a manual run, or a pull request from a branch of this
+repository) and the repository variable `AZURE_RUNNERS` is `true`; any other
+run uses a hosted runner. The `azure-trusted` runner group accepts only jobs
+that file defines at `main`, so a pull request cannot move itself onto those
+runners by editing a workflow. No job calls it yet.
 
 A pull request that changes only `docs/**` or root-level `*.md` files runs
 `audit` and nothing else, unless it changes a Go file there,

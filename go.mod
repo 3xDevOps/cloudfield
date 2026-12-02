@@ -5,6 +5,7 @@ go 1.26.0
 toolchain go1.26.11
 
 require (
+	filippo.io/edwards25519 v1.2.0
 	github.com/Microsoft/go-winio v0.6.2
 	github.com/coder/acp-go-sdk v0.13.5
 	github.com/coder/websocket v1.8.14
