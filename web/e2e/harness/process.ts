@@ -4,30 +4,37 @@
 import { spawn } from 'node:child_process'
 import net from 'node:net'
 
+// Each Playwright worker hands out ports from a range of its own, below the
+// 32768 where Linux starts the ports it picks for a bind to port 0.
+const firstPort = 20000
+const portsPerWorker = 500
+let portsHandedOut = 0
+
+function bindable(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const probe = net.createServer()
+    probe.once('error', () => resolve(false))
+    probe.listen(port, '127.0.0.1', () => probe.close(() => resolve(true)))
+  })
+}
+
 /**
  * A free loopback port, released before it is handed back. The server and
  * the gateway are both told which port to bind rather than being asked
  * afterwards, so a restart can claim the same address.
  *
  * Closing the probe before the caller binds leaves a window something else
- * could take the port in. Nothing does today: `playwright.config.ts` runs
- * one worker, and each CI job has the runner to itself. Raising the worker
- * count reopens that window, so pass the listener on instead of the number.
+ * could take the port in. No other worker does, because the ranges do not
+ * overlap, and no process that lets the kernel choose does, because the
+ * kernel chooses above them.
  */
-export function reservePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const probe = net.createServer()
-    probe.once('error', reject)
-    probe.listen(0, '127.0.0.1', () => {
-      const address = probe.address()
-      if (address === null || typeof address === 'string') {
-        probe.close()
-        reject(new Error('reservePort: the probe listener has no TCP address'))
-        return
-      }
-      probe.close(() => resolve(address.port))
-    })
-  })
+export async function reservePort(): Promise<number> {
+  const base = firstPort + Number(process.env.TEST_PARALLEL_INDEX ?? 0) * portsPerWorker
+  for (let tried = 0; tried < portsPerWorker; tried++) {
+    const port = base + (portsHandedOut++ % portsPerWorker)
+    if (await bindable(port)) return port
+  }
+  throw new Error(`reservePort: no free port from ${base} to ${base + portsPerWorker - 1}`)
 }
 
 /** Whether something accepts a TCP connection on this loopback port. */
