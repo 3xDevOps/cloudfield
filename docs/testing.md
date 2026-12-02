@@ -164,9 +164,11 @@ Without `sudo`, session containers use your uid, because the scheduler hands the
 checkout to the container user and an unprivileged process can only hand
 files to itself.
 
-`make test-integration` and `make test-agents` run with `-race`. A non-empty
-`INTEGRATION_NORACE` turns it off. CI runs the Docker suites with `-race`:
-once when a pull request is marked ready, in the merge queue and on `main`.
+`make test-integration` and `make test-agents` run with `-race` and the
+`-gcflags` of [`make test`](#unit-tests), which turn checkptr off for the
+SQLite library's packages. A non-empty `INTEGRATION_NORACE` drops both. CI
+runs the Docker suites with `-race`: once when a pull request is marked
+ready, in the merge queue and on `main`.
 
 CI splits the suite into four jobs. Each test of `./internal/server` runs in
 exactly one of them: three jobs take tests by name, and
