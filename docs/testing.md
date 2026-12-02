@@ -1623,7 +1623,7 @@ runners by editing a workflow. Its `size` input picks an Azure runner with
 4, 8 or 16 CPUs, `node` adds Node and bun, `go-cache` names the compiler
 cache lane to restore (`native` unless said), and `docker-cache` lets the
 job's commands read, and on `main` write, the Actions cache for image builds.
-`script-tests`, `unit-tests`, `store-tests`, `dashboard`,
+`script-tests`, `unit-tests`, `store-tests`,
 `integration (scheduler, other packages)` and
 `integration (server-restart, server-flows)` run through it, so their checks
 are named `<job> / run`.
