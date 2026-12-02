@@ -418,6 +418,9 @@ function Assert-ReleaseResources([string]$Path, [string]$What) {
 
 # GitHub's release downloads answer 5xx now and then.
 function Get-ReleaseAsset([string]$Tag, [string]$Name, [string]$OutFile) {
+    # Windows PowerShell's progress bar slows Invoke-WebRequest by an order
+    # of magnitude; this local preference ends with the function.
+    $ProgressPreference = 'SilentlyContinue'
     for ($try = 1; ; $try++) {
         try {
             Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$Tag/$Name" -OutFile $OutFile
