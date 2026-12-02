@@ -25,15 +25,12 @@ permissions:
   # lists pull request files, which needs this in addition to contents.
   pull-requests: read
 
-# Packages build-and-test leaves to the unit-tests jobs that name them.
+# The packages build-and-test leaves to the unit-tests jobs are listed in
+# .github/unit-test-packages.env.
 # Many of the first two lists' tests do not call t.Parallel, so one process
 # runs them one at a time: each list's tests run in four processes, two on
 # each of two runners. A hosted runner's four CPUs are two cores, and four
 # such processes on one starved tests that wait on short timers.
-env:
-  SCHEDULER_PKGS: ./internal/scheduler
-  SSHD_PKGS: ./internal/sshd ./internal/children
-  CLI_PKGS: ./cmd/aether ./cmd/aether-server ./internal/acphost ./internal/assistant ./internal/serverupdate
 
 # A newer push to a pull request cancels that pull request's run in flight.
 # Pushes to main and merge queue entries group by commit, so none cancels or
@@ -279,28 +276,15 @@ jobs:
   script-tests:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.go == 'true') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: false
+    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    with:
+      timeout: 15
       # The lint lane: edge-nginx-test.sh builds without the race detector.
-      - uses: ./.github/actions/go-cache
-        with:
-          mode: restore
-          variant: lint
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Shell script tests
-        run: make test-scripts
-      - name: Native hook lifecycle tests
-        run: make test-native-hooks
+      go-cache: lint
+      node: true
+      run: |
+        make test-scripts
+        make test-native-hooks
 
   build-and-test:
     needs: changes
@@ -340,7 +324,9 @@ jobs:
       # With the race detector on a pull request too: a race that first
       # shows in the merge queue fails every entry queued behind it.
       - name: Unit tests
-        run: make test TEST_SKIP="./internal/store $SCHEDULER_PKGS $SSHD_PKGS $CLI_PKGS"
+        run: |
+          . .github/unit-test-packages.env
+          make test TEST_SKIP="./internal/store $SCHEDULER_PKGS $SSHD_PKGS $CLI_PKGS"
       # Only root keeps other owners, set-user-ID bits and file capabilities
       # when it extracts an image, as the server does.
       - name: Image store tests as root
@@ -353,7 +339,9 @@ jobs:
       # step above compiles their packages' tests.
       - name: Compile the tests other jobs run
         if: ${{ !cancelled() && (github.ref == 'refs/heads/main' || github.event_name == 'merge_group') }}
-        run: GOFLAGS='-run=^$' make test TEST_PKGS="./internal/store $SCHEDULER_PKGS $SSHD_PKGS $CLI_PKGS"
+        run: |
+          . .github/unit-test-packages.env
+          GOFLAGS='-run=^$' make test TEST_PKGS="./internal/store $SCHEDULER_PKGS $SSHD_PKGS $CLI_PKGS"
       # Own the Linux amd64 module and native compiler archives, plus bun.
       # Other native Linux amd64 jobs restore only; cross-build jobs save
       # their own compiler variants without racing this module writer.
@@ -374,8 +362,6 @@ jobs:
     name: unit-tests (${{ matrix.name }})
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.go == 'true') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -383,40 +369,33 @@ jobs:
           - name: scheduler 1/2
             packages: SCHEDULER_PKGS
             target: test-shards-1of2
+            size: 8
           - name: scheduler 2/2
             packages: SCHEDULER_PKGS
             target: test-shards-2of2
+            size: 8
           - name: sshd 1/2
             packages: SSHD_PKGS
             target: test-shards-1of2
+            size: 8
           - name: sshd 2/2
             packages: SSHD_PKGS
             target: test-shards-2of2
+            size: 8
           - name: cli
             packages: CLI_PKGS
             target: test
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: false
-      - uses: ./.github/actions/go-cache
-        with:
-          mode: restore
+            size: 4
+    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    with:
+      size: ${{ matrix.size }}
       # As in build-and-test: internal/scheduler's native status tests skip
       # the harnesses whose runner, node or bun, is not installed.
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: web/.bun-version
-          no-cache: true
-      - name: Unit tests
-        run: make -j2 -O ${{ matrix.target }} TEST_PKGS="${{ env[matrix.packages] }}"
+      node: true
+      run: |
+        . .github/unit-test-packages.env
+        packages=${{ matrix.packages }}
+        make -j2 -O ${{ matrix.target }} TEST_PKGS="${!packages}"
 
   # internal/store under -race, on every event, pull requests included:
   # half of its tests on each of two runners, in two processes at once.
@@ -424,25 +403,13 @@ jobs:
     name: store-tests (${{ matrix.half }}/2)
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.go == 'true') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         half: [1, 2]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: false
-      - uses: ./.github/actions/go-cache
-        with:
-          mode: restore
-      - name: Store tests
-        run: make -j2 -O test-shards-${{ matrix.half }}of2 TEST_PKGS=./internal/store
+    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    with:
+      run: make -j2 -O test-shards-${{ matrix.half }}of2 TEST_PKGS=./internal/store
 
   # The SPA tests fill every core of a runner, so three runners each take a
   # third of the test files (vitest's --shard, which gives every file to
