@@ -502,17 +502,9 @@ jobs:
 
   # The client ships for Windows, so it gets a real Windows runner. Only the
   # client's package closure is built and tested: the server is Linux-only by
-  # design and internal/gitengine does not compile for Windows. Then Defender
-  # scans the Windows binaries release-build produced, with the Defender
-  # build that ships on the runner. A detection there is the same failure a
-  # user hits: the download is blocked, or the client is quarantined on first
-  # run. It is signal, not a flake - the response is to submit the binary at
-  # https://www.microsoft.com/en-us/wdsi/filesubmission as a developer false
-  # positive, and to check what changed in the client's syscalls or embedded
-  # strings. See docs/install.md.
+  # design and internal/gitengine does not compile for Windows.
   windows:
-    needs: release-build
-    if: ${{ !cancelled() && inputs.full }}
+    if: ${{ inputs.full }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -542,24 +534,40 @@ jobs:
           pkgs=$(go list -deps ./cmd/aether | grep '^github.com/3xDevOps/cloudfield/')
           mapfile -t packages <<< "$pkgs"
           go test ./cmd/aether "${packages[@]}"
-      # Saved before Defender is armed: archiving under its realtime scan
-      # took eight minutes.
       - uses: ./.github/actions/go-cache
         if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
         with:
           mode: save
           save-modules: 'true'
+
+  # Defender scans the Windows binaries release-build produced, with the
+  # Defender build that ships on the runner. A detection there is the same
+  # failure a user hits: the download is blocked, or the client is
+  # quarantined on first run. It is signal, not a flake - the response is to
+  # submit the binary at https://www.microsoft.com/en-us/wdsi/filesubmission
+  # as a developer false positive, and to check what changed in the client's
+  # syscalls or embedded strings. See docs/install.md. A job of its own so
+  # only the scan waits for release-build; it runs whenever release-build
+  # uploaded the Windows binaries, after a later desktop or Android failure
+  # there too.
+  windows-scan:
+    name: windows (Defender scan of the release binaries)
+    needs: release-build
+    if: ${{ !cancelled() && inputs.full && needs.release-build.outputs.windows-binaries == 'success' }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Arm Defender before downloading binaries
-        if: ${{ !cancelled() && needs.release-build.outputs.windows-binaries == 'success' }}
         shell: powershell
         run: ./scripts/windows-defender.ps1 -Mode Prepare
       - uses: actions/download-artifact@v4
-        if: ${{ !cancelled() && needs.release-build.outputs.windows-binaries == 'success' }}
         with:
           name: binaries-go-windows
           path: dist
       - name: Scan both Windows clients
-        if: ${{ !cancelled() && needs.release-build.outputs.windows-binaries == 'success' }}
         shell: powershell
         run: ./scripts/windows-defender.ps1 -Mode Scan -ArtifactDirectory dist -Artifacts aether-windows-amd64.exe, aether-windows-arm64.exe
 

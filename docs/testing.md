@@ -1396,8 +1396,9 @@ others.
 ## Windows
 
 CI's `windows` job builds, vets and tests the client packages on Windows.
-The `windows-install` workflow runs `scripts/install-test.ps1` under Windows
-PowerShell 5.1 and PowerShell 7. You can run it on your own Windows machine
+The `windows-install` workflow's `install-test` jobs run
+`scripts/install-test.ps1` under Windows PowerShell 5.1 and PowerShell 7. You
+can run it on your own Windows machine
 with Go installed; it restores your `PATH` and environment when it ends:
 
 ```powershell
@@ -1411,6 +1412,12 @@ Start Menu and the registry, so they refuse to run unless
 `GITHUB_ACTIONS=true` and `RUNNER_ENVIRONMENT=github-hosted`. When one
 fails, `scripts/defender-diagnostics.ps1` prints Defender's detections in the
 job log. The screenshots are uploaded as `windows-desktop-*` artifacts.
+
+The clients those jobs build embed the dashboard that the workflow's
+`dashboard for the Windows jobs` job builds once on Linux from the same
+commit. `.github/actions/dashboard-artifact` waits for that run's
+`windows-dashboard` artifact and unpacks it into `web/dist`, and fails when
+the build ended without one.
 
 When `update-smoke.ps1` cannot move `aether.exe` because another process
 holds it open, it prints the processes Windows Restart Manager names and
@@ -1543,7 +1550,7 @@ for it, prints `df -h /` and fails the job if `rm` failed.
 | `arm64` | Standard and browser image builds, smoke tests and browser runtime tests on arm64 | Same commands on an arm64 host |
 | `dashboard` | `bun run typecheck` and `bun run test` | Same, from `web/` |
 | `dashboard-e2e` | [End-to-end suite](#the-dashboard-end-to-end-suite) in three shards | `make test-e2e` with [one shard's filter](#the-dashboard-end-to-end-suite) |
-| `windows`, `windows-install` | [Windows](#windows); `windows` also scans `release-build`'s Windows binaries with Defender, and the `windows-install` install (zip) and update legs package and launch the Windows desktop zip on amd64 and arm64 | |
+| `windows`, `windows (Defender scan of the release binaries)`, `windows-install` | [Windows](#windows); the scan job scans `release-build`'s Windows binaries with Defender once that job has ended, and the `windows-install` install (zip) and update legs package and launch the Windows desktop zip on amd64 and arm64 | |
 | `release-build (binaries, desktop, android)` | `make release-binaries`, `cloudfield gui build` on Linux with and without Node on `PATH`, `make android` | `make release-binaries`, [Desktop shell](../CONTRIBUTING.md#desktop-shell), `make android` |
 | `edge-image` | [The edge image](#the-edge-image) and [qualification](#edge-upgrade-qualification) | |
 | `kvm` | [VM tests](#vm-tests) on a hosted runner, which has `/dev/kvm` (`.github/workflows/kvm.yml`) | `make kernel`, then `make test-kvm` as root |
