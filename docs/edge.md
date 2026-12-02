@@ -2017,8 +2017,8 @@ Run them as the edge's user: they refuse any other user than the owner of
 `edge.db`. `--data` (default `AETHER_EDGE_DATA`, else `/var/lib/aether-edge`) goes
 before the argument. They never migrate while an edge runs, so use the running
 edge's binary or image, as `docker exec <container> aether-edge servers list`
-does. `relay` is the exception: it runs on a host of its own, which has no
-`edge.db`. None grants anything: no command approves a device, records an owner
+does. `reviewer` and `relay` are the exceptions: neither opens `edge.db`, and
+`relay` runs on a host of its own. None grants anything: no command approves a device, records an owner
 or admits an account to a server.
 
 ```sh

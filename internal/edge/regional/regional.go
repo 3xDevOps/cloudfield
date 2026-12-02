@@ -297,7 +297,7 @@ func (r *Relay) pair(w http.ResponseWriter, req *http.Request, l *link) {
 	defer r.copies.Done()
 	client, err := websocket.Accept(w, req, acceptOptions)
 	if err != nil {
-		_ = p.ws.Close(websocket.StatusPolicyViolation, clientMissing)
+		go func() { _ = p.ws.Close(websocket.StatusPolicyViolation, clientMissing) }()
 		return
 	}
 	r.copy(client, p.ws)
