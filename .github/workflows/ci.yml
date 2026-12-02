@@ -293,7 +293,7 @@ jobs:
         with:
           node-version: 22
       - name: Shell script tests
-        run: make -j4 -O test-scripts
+        run: make test-scripts
       - name: Native hook lifecycle tests
         run: make test-native-hooks
 

@@ -293,23 +293,35 @@ test-edge-upgrade:
 # external command they call is stubbed, so nothing here touches the network,
 # a real host, or a real release. edge-nginx-test.sh runs a real nginx on
 # loopback when one is installed, and skips otherwise.
-# No test shares a file or a port with another, so `make -j4 test-scripts`
-# runs four at a time. The three slowest come first, so that they start
-# together.
-SCRIPT_TESTS = $(addprefix scripts/, \
-	edge-nginx-test.sh edge-update-test.sh install-test.sh install-sysbox-test.sh \
-	deploy-test.sh publish-release-test.sh publish-pointer-test.sh promote-plan-test.sh \
-	nightly-plan-test.sh nightly-prune-test.sh create-release-tag-test.sh release-tag-commit-test.sh \
-	edge-attestation-test.sh edge-channel-takes-test.sh require-admin-test.sh release-ci-check-test.sh \
-	release-hotfix-test.sh release-tag-path-test.sh android-version-code-test.sh android-verify-signature-test.sh \
-	ci-classify-areas-test.sh ci-queue-verdict-test.sh ci-reap-queue-runs-test.sh edge-go-version-test.sh \
-	bump-agent-pins-test.sh chatgpt-plugin-test.sh claude-connector-test.sh)
-.PHONY: test-desktop-shell $(SCRIPT_TESTS)
-test-scripts: test-desktop-shell $(SCRIPT_TESTS)
-test-desktop-shell:
+test-scripts:
 	cd desktop && node --test
-$(SCRIPT_TESTS):
-	sh $@
+	sh scripts/install-test.sh
+	sh scripts/install-sysbox-test.sh
+	sh scripts/deploy-test.sh
+	sh scripts/publish-release-test.sh
+	sh scripts/publish-pointer-test.sh
+	sh scripts/promote-plan-test.sh
+	sh scripts/nightly-plan-test.sh
+	sh scripts/nightly-prune-test.sh
+	sh scripts/create-release-tag-test.sh
+	sh scripts/release-tag-commit-test.sh
+	sh scripts/edge-attestation-test.sh
+	sh scripts/edge-channel-takes-test.sh
+	sh scripts/require-admin-test.sh
+	sh scripts/release-ci-check-test.sh
+	sh scripts/release-hotfix-test.sh
+	sh scripts/release-tag-path-test.sh
+	sh scripts/android-version-code-test.sh
+	sh scripts/android-verify-signature-test.sh
+	sh scripts/ci-classify-areas-test.sh
+	sh scripts/ci-queue-verdict-test.sh
+	sh scripts/ci-reap-queue-runs-test.sh
+	sh scripts/edge-go-version-test.sh
+	sh scripts/bump-agent-pins-test.sh
+	sh scripts/edge-nginx-test.sh
+	sh scripts/edge-update-test.sh
+	sh scripts/chatgpt-plugin-test.sh
+	sh scripts/claude-connector-test.sh
 
 # Native adapter lifecycle regressions use Node 22.13+ built-ins only.
 test-native-hooks:

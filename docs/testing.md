@@ -1548,7 +1548,7 @@ for it, prints `df -h /` and fails the job if `rm` failed.
 | --- | --- | --- |
 | `audit` | `scripts/public-audit.sh` | `make public-audit` |
 | `lint` | Formatting, workflow lint, `make lint` (golangci-lint, which includes `go vet` and shadow, then `make vet-client`, `go vet` of the client and the packages it is built from for Windows and macOS); `make vulncheck` as advice on every session that runs the full suite | `make fmt-check lint-workflows lint` |
-| `script-tests` | The script tests, four at a time, then the native hook tests | `make -j4 -O test-scripts`, then `make test-native-hooks` |
+| `script-tests` | The script and native hook tests | `make test-scripts test-native-hooks` |
 | `build-and-test` | Unit tests with `-race`, except `internal/store` and the packages of `sharded-tests`, then `make build` | `make test TEST_SKIP="..." build`, with the packages `ci.yml` skips |
 | `sharded-tests (scheduler)`, `sharded-tests (sshd)`, `sharded-tests (cli)` | The unit tests of the packages `ci.yml` lists as `SCHEDULER_PKGS`, `SSHD_PKGS` and `CLI_PKGS`, with `-race`, in four processes at once | `make -j4 -O test-shards TEST_PKGS=./internal/scheduler`, and so on |
 | `store-tests` | `internal/store`'s unit tests, always with `-race`, in four processes at once | `make -j4 -O test-store` |
