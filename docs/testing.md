@@ -1554,7 +1554,10 @@ merge queue entry, a manual run, or a pull request from a branch of this
 repository) and the repository variable `AZURE_RUNNERS` is `true`; any other
 run uses a hosted runner. The `azure-trusted` runner group accepts only jobs
 that file defines at `main`, so a pull request cannot move itself onto those
-runners by editing a workflow. No job calls it yet.
+runners by editing a workflow. Its `size` input picks an Azure runner with
+4, 8 or 16 CPUs, `node` adds Node and bun, and `docker-cache` lets the job's
+commands read, and on `main` write, the Actions cache for image builds. No
+job calls it yet.
 
 A pull request that changes only `docs/**` or root-level `*.md` files runs
 `audit` and nothing else, unless it changes a Go file there,
