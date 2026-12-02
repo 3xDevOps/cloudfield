@@ -81,7 +81,10 @@ func (h Hello) PublicKey() (ssh.PublicKey, error) {
 // member ignores it. Notices holds a Notice for each retiring or retired
 // relay origin, and NoticesSignature is SignNotices' over them, sent only
 // to a server whose hello had a NoticeNonce; a server that does not know
-// the members ignores them.
+// the members ignores them. RegionalRelays lists the regional relays of
+// the edge, each written as CanonicalOrigin writes it, for the server to
+// choose from with Home; a server that does not know the member ignores
+// it.
 type Ready struct {
 	ServerID         string            `json:"server_id"`
 	State            string            `json:"state"`
@@ -89,6 +92,7 @@ type Ready struct {
 	RelayOrigins     []string          `json:"relay_origins,omitempty"`
 	Notices          Notices           `json:"notices,omitempty"`
 	NoticesSignature OptionalBytes     `json:"notices_signature,omitempty"`
+	RegionalRelays   []string          `json:"regional_relays,omitempty"`
 }
 
 // MaxRelayOrigins bounds the relay origins an edge serves, and the
@@ -192,6 +196,15 @@ type Drain struct {
 	JitterMS     int64 `json:"jitter_ms,omitempty"`
 }
 
+// Home (server to edge) names the regional relay, among those Ready
+// listed, that answered the server fastest, or none when the edge itself
+// did. The server sends one after each measurement. The edge takes a relay
+// it does not list as none, and an edge that does not know the message
+// skips it.
+type Home struct {
+	RegionalRelay string `json:"regional_relay,omitempty"`
+}
+
 // Ping and Pong keep the control channel alive: see PingInterval and
 // ControlIdleTimeout.
 type (
@@ -214,6 +227,7 @@ func (AccountDeleted) controlType() string         { return "account_deleted" }
 func (AccountDeletionApplied) controlType() string { return "account_deletion_applied" }
 func (Unenroll) controlType() string               { return "unenroll" }
 func (Drain) controlType() string                  { return "drain" }
+func (Home) controlType() string                   { return "home" }
 func (Ping) controlType() string                   { return "ping" }
 func (Pong) controlType() string                   { return "pong" }
 
@@ -276,6 +290,19 @@ func usableOrigins(list []string) []string {
 	out := []string{}
 	for _, o := range list {
 		if c, err := Origin(o); err == nil && c == o && len(out) < MaxRelayOrigins {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+// usableRegionalRelays keeps the entries of list that are origins written
+// as CanonicalOrigin writes them, MaxRegionalRelays at most, so that, as
+// with usableOrigins, a list from a later edge never refuses the ready.
+func usableRegionalRelays(list []string) []string {
+	var out []string
+	for _, o := range list {
+		if _, err := Origin(o); err == nil && CanonicalOrigin(o) == o && len(out) < MaxRegionalRelays {
 			out = append(out, o)
 		}
 	}
@@ -369,6 +396,10 @@ func (Drain) validate() error     { return nil }
 func (Ping) validate() error      { return nil }
 func (Pong) validate() error      { return nil }
 
+// A Home naming what the edge does not list counts as none there, so no
+// value ends the control channel.
+func (Home) validate() error { return nil }
+
 func validateReply(id, errText string) error {
 	if !ValidConnID(id) {
 		return fmt.Errorf("invalid id %q", id)
@@ -427,6 +458,7 @@ func DecodeControl(data []byte) (Message, error) {
 		}
 		r := m.(Ready)
 		r.RelayOrigins = usableOrigins(r.RelayOrigins)
+		r.RegionalRelays = usableRegionalRelays(r.RegionalRelays)
 		return r, nil
 	case "open":
 		return decodeAs[Open](data)
@@ -452,6 +484,8 @@ func DecodeControl(data []byte) (Message, error) {
 		return decodeAs[Unenroll](data)
 	case "drain":
 		return decodeAs[Drain](data)
+	case "home":
+		return decodeAs[Home](data)
 	case "ping":
 		return decodeAs[Ping](data)
 	case "pong":

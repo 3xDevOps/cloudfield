@@ -10,9 +10,11 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
+	"text/tabwriter"
 	"time"
 
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
@@ -29,6 +31,7 @@ func metricsHandler(svc *edge.Service, rl *relay.Relay, listener *listenerState)
 		m := rl.Metrics()
 		rep := readiness(ctx, svc.Ping, m.Draining, listener.check(), wasReady)
 		rep.Servers = &readyServers{Claimed: m.Servers, Unclaimed: m.UnclaimedServers}
+		rep.Relays = m.Regionals
 		return rep
 	}, func(w io.Writer) {
 		writeMetrics(w, rl.Metrics(), svc.GitHubErrors(), svc.DeviceLogins(), svc.RetiredRequests())
@@ -112,6 +115,9 @@ type readyReport struct {
 	} `json:"checks"`
 	// Servers is absent on a regional relay, which enrolls none.
 	Servers *readyServers `json:"servers,omitempty"`
+	// Relays is the edge's regional relays, absent when it lists none.
+	// Their state never makes the edge unready.
+	Relays []relay.Regional `json:"relays,omitempty"`
 }
 
 type readyServers struct {
@@ -172,32 +178,26 @@ func healthcheck(args []string, getenv func(string) string, stdout io.Writer) er
 	if *ready {
 		path = "/readyz"
 	}
-	client := &http.Client{Timeout: 5 * time.Second}
-	resp, err := client.Get("http://" + *addr + path)
+	status, body, err := getMetrics(*addr, path)
 	if err != nil {
-		return fmt.Errorf("healthcheck: no edge answers on %s: %w; when serve or relay was given --metrics-listen, give this command the same address or set AETHER_EDGE_METRICS_LISTEN for both", *addr, err)
+		return fmt.Errorf("healthcheck: %w", err)
 	}
-	defer resp.Body.Close() //nolint:errcheck // read-only
 	if !*ready {
-		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("healthcheck: GET http://%s%s answered %s", *addr, path, resp.Status)
+		if status != http.StatusOK {
+			return fmt.Errorf("healthcheck: GET http://%s%s answered %d %s", *addr, path, status, http.StatusText(status))
 		}
 		return nil
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	if err != nil {
-		return fmt.Errorf("healthcheck: GET http://%s%s: %w", *addr, path, err)
-	}
 	var rep readyReport
 	if err := json.Unmarshal(body, &rep); err != nil {
-		return fmt.Errorf("healthcheck: GET http://%s%s answered %s: %w", *addr, path, resp.Status, err)
+		return fmt.Errorf("healthcheck: GET http://%s%s answered %d %s: %w", *addr, path, status, http.StatusText(status), err)
 	}
 	if *asJSON {
 		if _, err := stdout.Write(body); err != nil {
 			return err
 		}
 	}
-	if resp.StatusCode == http.StatusOK {
+	if status == http.StatusOK {
 		return nil
 	}
 	var failing []string
@@ -211,6 +211,75 @@ func healthcheck(args []string, getenv func(string) string, stdout io.Writer) er
 		failing = append(failing, "listener: "+rep.Checks.Listener)
 	}
 	return fmt.Errorf("healthcheck: edge is not ready (%s): %s", rep.Status, strings.Join(failing, "; "))
+}
+
+// getMetrics GETs path from the metrics listener at addr and returns the
+// answer's status and body.
+func getMetrics(addr, path string) (int, []byte, error) {
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Get("http://" + addr + path)
+	if err != nil {
+		return 0, nil, fmt.Errorf("no edge answers on %s: %w; when serve or relay was given --metrics-listen, give this command the same address or set AETHER_EDGE_METRICS_LISTEN for both", addr, err)
+	}
+	defer resp.Body.Close() //nolint:errcheck // read-only
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return 0, nil, fmt.Errorf("GET http://%s%s: %w", addr, path, err)
+	}
+	return resp.StatusCode, body, nil
+}
+
+const relaysUsage = `usage: aether-edge relays list [--metrics-listen <addr>] [--json]
+
+Lists the regional relays of the edge on this machine, from its /readyz:
+each one's state as the edge last probed it, with the reason when it is
+down, and the servers that chose it.
+`
+
+func relays(args []string, getenv func(string) string, stdout io.Writer) error {
+	if len(args) == 0 || args[0] != "list" {
+		_, _ = fmt.Fprint(os.Stderr, relaysUsage)
+		return errUsage
+	}
+	fs := flag.NewFlagSet("aether-edge relays list", flag.ContinueOnError)
+	addr := fs.String("metrics-listen", metricsListenDefault(getenv), "the --metrics-listen of the edge")
+	asJSON := fs.Bool("json", false, "print the list as JSON")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	if err := checkLoopback("--metrics-listen", *addr); err != nil {
+		return err
+	}
+	_, body, err := getMetrics(*addr, "/readyz")
+	if err != nil {
+		return fmt.Errorf("relays: %w", err)
+	}
+	var rep readyReport
+	if err = json.Unmarshal(body, &rep); err != nil {
+		return fmt.Errorf("relays: GET http://%s/readyz: %w", *addr, err)
+	}
+	if rep.Servers == nil {
+		return fmt.Errorf("relays: %s is the metrics listener of a regional relay; run aether-edge relays list on the edge's host", *addr)
+	}
+	if *asJSON {
+		if rep.Relays == nil {
+			rep.Relays = []relay.Regional{}
+		}
+		return json.NewEncoder(stdout).Encode(rep.Relays)
+	}
+	if len(rep.Relays) == 0 {
+		_, err = fmt.Fprintln(stdout, "this edge lists no regional relays; list them in --regional-relays (AETHER_EDGE_REGIONAL_RELAYS) and restart it")
+		return err
+	}
+	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "REGIONAL RELAY\tSTATE\tSERVERS\tREASON") //nolint:errcheck // Flush reports it
+	for _, g := range rep.Relays {
+		fmt.Fprintf(w, "%s\t%s\t%d\t%s\n", g.Origin, g.State, g.Servers, printable(g.Reason)) //nolint:errcheck // Flush reports it
+	}
+	return w.Flush()
 }
 
 var labelEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
@@ -276,6 +345,27 @@ aether_edge_github_errors_total %d
 	for _, k := range keys {
 		_, _ = fmt.Fprintf(w, "aether_edge_connector_requests_total{origin=\"%s\",protocol=\"%d\"} %d\n",
 			labelEscaper.Replace(k.Origin), k.Protocol, m.ConnectorRequests[k])
+	}
+	if len(m.Regionals) > 0 {
+		_, _ = fmt.Fprint(w, `# HELP aether_edge_regional_relay_up 1 when the edge's latest probe found the regional relay up.
+# TYPE aether_edge_regional_relay_up gauge
+`)
+		onEdge := m.Servers + m.UnclaimedServers
+		for _, g := range m.Regionals {
+			up := 0
+			if g.State == relay.RegionalUp {
+				up = 1
+			}
+			_, _ = fmt.Fprintf(w, "aether_edge_regional_relay_up{relay=\"%s\"} %d\n", labelEscaper.Replace(g.Origin), up)
+			onEdge -= g.Servers
+		}
+		_, _ = fmt.Fprintf(w, `# HELP aether_edge_servers_by_regional_relay Servers holding a control channel by the regional relay they chose last, "edge" for none.
+# TYPE aether_edge_servers_by_regional_relay gauge
+aether_edge_servers_by_regional_relay{relay="edge"} %d
+`, onEdge)
+		for _, g := range m.Regionals {
+			_, _ = fmt.Fprintf(w, "aether_edge_servers_by_regional_relay{relay=\"%s\"} %d\n", labelEscaper.Replace(g.Origin), g.Servers)
+		}
 	}
 	if len(retired) == 0 {
 		return

@@ -313,6 +313,25 @@ type RegionalInfo struct {
 	RelayedBytes uint64    `json:"relayed_bytes"`
 }
 
+// ErrOtherEdgeKey is the error, wrapped, RegionalInfo.Check returns for a
+// regional relay that holds another edge's key.
+var ErrOtherEdgeKey = errors.New("other edge key")
+
+// Check returns nil when i is the answer of a regional relay that serves
+// origin, written as CanonicalOrigin writes it, checks passes against key
+// and is not draining, and otherwise says which of these is not so.
+func (i RegionalInfo) Check(origin string, key ed25519.PublicKey) error {
+	switch want := EdgeKeyFingerprint(key); {
+	case i.Draining:
+		return errors.New("draining")
+	case i.Fingerprint != want:
+		return fmt.Errorf("%w: the relay holds %q, this edge's is %s", ErrOtherEdgeKey, i.Fingerprint, want)
+	case CanonicalOrigin(i.Origin) != origin:
+		return fmt.Errorf("other origin: the relay serves %q", i.Origin)
+	}
+	return nil
+}
+
 // Validate checks that SigninOrigin is a canonical Origin, that Key is an
 // Ed25519 public key whose fingerprint is Fingerprint, and that the
 // versions are ordered. A valid EdgeInfo is still only what the origin

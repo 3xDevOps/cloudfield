@@ -95,6 +95,7 @@ type Agent struct {
 	pingInterval, idleTimeout time.Duration
 	attachDeadline            time.Duration
 	directoryRefresh          time.Duration
+	homeInterval              time.Duration
 
 	// slots holds one entry per relayed SSH or claim connection, and
 	// httpSlots one per http connection.
@@ -160,6 +161,7 @@ func New(cfg Config) (*Agent, error) {
 		idleTimeout:      edgeproto.ControlIdleTimeout,
 		attachDeadline:   edgeproto.AttachDeadline,
 		directoryRefresh: directoryRefresh,
+		homeInterval:     edgeproto.RegionalMeasureInterval,
 		slots:            make(chan struct{}, edgeproto.MaxSSHConnsPerServer),
 		httpSlots:        make(chan struct{}, edgeproto.MaxHTTPConnsPerServer),
 		conns:            make(map[*relayConn]struct{}),

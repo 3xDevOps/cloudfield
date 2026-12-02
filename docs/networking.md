@@ -148,10 +148,15 @@ sees who connects to which server and when. The [edge guide](edge.md) covers
 the policies, what an attacker needs under each, and claiming. Invitations and
 device approval are in [teams.md](teams.md#through-an-edge).
 
-When an edge names a [regional relay](edge.md#regional-relays) for a
-connection, the client also needs outbound TCP 443 to that relay's host. If it
-cannot use the relay, the connection goes through the edge and the client says
-why on stderr.
+An edge can also list [regional relays](edge.md#regional-relays), hosts
+meant to carry connections on a shorter path. The server then sends HTTPS
+requests to each relay's host to time it
+([How a server chooses](edge.md#how-a-server-chooses)); a relay it cannot
+reach is never chosen.
+
+When an edge names a regional relay for a connection, the client also needs
+outbound TCP 443 to that relay's host. If it cannot use the relay, the
+connection goes through the edge and the client says why on stderr.
 
 ## Plain LAN, VPN, or a cloud box
 

@@ -1,0 +1,162 @@
+package relay
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+)
+
+// TestRegionalProbeReasons probes a regional relay that answers its info
+// on https://example.com, the host the test server's certificate names,
+// and finds it up only when the answer is of this edge's key, for the
+// listed origin, with the default port named or not, a clock within
+// ClockSkew and no drain.
+func TestRegionalProbeReasons(t *testing.T) {
+	e := newEnv(t)
+	var mu sync.Mutex
+	var info edgeproto.RegionalInfo
+	status := http.StatusOK
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.URL.Path != edgeproto.PathRegionalInfo {
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(info)
+	}))
+	defer srv.Close()
+	tr := srv.Client().Transport.(*http.Transport).Clone()
+	tr.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
+	}
+	e.r.probe = &http.Client{Transport: tr}
+
+	fingerprint := edgeproto.EdgeKeyFingerprint(e.r.pub)
+	good := func(f func(*edgeproto.RegionalInfo)) edgeproto.RegionalInfo {
+		i := edgeproto.RegionalInfo{Origin: "https://example.com", Fingerprint: fingerprint, Time: time.Now()}
+		if f != nil {
+			f(&i)
+		}
+		return i
+	}
+	for _, tt := range []struct {
+		name, listed string
+		info         edgeproto.RegionalInfo
+		status       int
+		want         string
+	}{
+		{"up", "https://example.com", good(nil), http.StatusOK, ""},
+		{"up, the relay naming port 443", "https://example.com", good(func(i *edgeproto.RegionalInfo) { i.Origin = "https://example.com:443" }), http.StatusOK, ""},
+		{"up, the relay naming its host in capitals", "https://example.com", good(func(i *edgeproto.RegionalInfo) { i.Origin = "https://EXAMPLE.com" }), http.StatusOK, ""},
+		{"listed with another port", "https://example.com:8443", good(nil), http.StatusOK, `other origin: the relay serves "https://example.com"`},
+		{"another relay's origin", "https://example.com", good(func(i *edgeproto.RegionalInfo) { i.Origin = "https://relay2.example.com" }), http.StatusOK, "other origin"},
+		{"another edge's key", "https://example.com", good(func(i *edgeproto.RegionalInfo) { i.Fingerprint = "SHA256:other" }), http.StatusOK,
+			`other edge key: the relay holds "SHA256:other", this edge's is ` + fingerprint},
+		{"clock ahead", "https://example.com", good(func(i *edgeproto.RegionalInfo) { i.Time = time.Now().Add(edgeproto.ClockSkew + 15*time.Second) }), http.StatusOK, "clock off by 45s"},
+		{"clock behind", "https://example.com", good(func(i *edgeproto.RegionalInfo) { i.Time = time.Now().Add(-edgeproto.ClockSkew - 15*time.Second) }), http.StatusOK, "clock off by -45s"},
+		{"draining", "https://example.com", good(func(i *edgeproto.RegionalInfo) { i.Draining = true }), http.StatusOK, "draining"},
+		{"refusing", "https://example.com", good(nil), http.StatusServiceUnavailable, "GET https://example.com/v1/relay answered 503 Service Unavailable"},
+	} {
+		mu.Lock()
+		info, status = tt.info, tt.status
+		mu.Unlock()
+		err := e.r.probeRegional(t.Context(), tt.listed)
+		if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
+			t.Errorf("%s: probe = %v, want %q", tt.name, err, tt.want)
+		}
+	}
+}
+
+// TestRegionalProbeBoundsHeaders probes a regional relay whose info is of
+// this edge but comes with more than 64 KiB of headers: it is down.
+func TestRegionalProbeBoundsHeaders(t *testing.T) {
+	e := newEnv(t)
+	fingerprint := edgeproto.EdgeKeyFingerprint(e.r.pub)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Padding", strings.Repeat("x", 100<<10))
+		_ = json.NewEncoder(w).Encode(edgeproto.RegionalInfo{Origin: "http://" + r.Host, Fingerprint: fingerprint, Time: time.Now()})
+	}))
+	defer srv.Close()
+	if err := e.r.probeRegional(t.Context(), srv.URL); err == nil || !strings.Contains(err.Error(), "headers exceeded") {
+		t.Fatalf("probe = %v", err)
+	}
+}
+
+// TestRegionalRelaysListedProbedAndChosen lists a regional relay and one
+// that is gone: every ready lists both, probes mark each up or down with
+// the reason, and a server's Home counts it under the relay it names
+// when the edge lists that relay, and under none otherwise.
+func TestRegionalRelaysListedProbedAndChosen(t *testing.T) {
+	var fingerprint atomic.Pointer[string]
+	var draining atomic.Bool
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fp := fingerprint.Load()
+		if fp == nil {
+			http.Error(w, "starting", http.StatusServiceUnavailable)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(edgeproto.RegionalInfo{Origin: "http://" + r.Host, Fingerprint: *fp, Time: time.Now(), Draining: draining.Load()})
+	}))
+	defer fake.Close()
+	gone := httptest.NewServer(nil)
+	gone.Close()
+	e := newEnvWith(t, 0, &fakeEgress{months: map[string]int64{}}, fake.URL, gone.URL)
+
+	a := enroll(t, e, newSigner(t))
+	if !slices.Equal(a.ready.RegionalRelays, []string{fake.URL, gone.URL}) {
+		t.Fatalf("ready lists %v", a.ready.RegionalRelays)
+	}
+	state := func(i int) Regional { return e.r.Metrics().Regionals[i] }
+	eventually(t, "the probe at start", func() bool {
+		return strings.Contains(state(0).Reason, "answered 503") && strings.Contains(state(1).Reason, "connection refused")
+	})
+	if g := state(1); g.State != RegionalDown {
+		t.Fatalf("relay that is gone: %+v", g)
+	}
+	fp := edgeproto.EdgeKeyFingerprint(e.r.pub)
+	fingerprint.Store(&fp)
+	for _, step := range []struct {
+		draining bool
+		want     Regional
+	}{
+		{false, Regional{Origin: fake.URL, State: RegionalUp}},
+		{true, Regional{Origin: fake.URL, State: RegionalDown, Reason: "draining"}},
+		{false, Regional{Origin: fake.URL, State: RegionalUp}},
+	} {
+		draining.Store(step.draining)
+		e.r.probeRegionals()
+		if got := state(0); got != step.want {
+			t.Fatalf("draining %v: %+v, want %+v", step.draining, got, step.want)
+		}
+	}
+
+	for _, tt := range []struct {
+		home string
+		want []int
+	}{
+		{fake.URL, []int{1, 0}},
+		{"https://elsewhere.example.test", []int{0, 0}},
+		{gone.URL, []int{0, 1}},
+		{"", []int{0, 0}},
+	} {
+		send(t, a.ws, edgeproto.Home{RegionalRelay: tt.home})
+		eventually(t, "servers by regional relay after home "+tt.home, func() bool {
+			return slices.Equal([]int{state(0).Servers, state(1).Servers}, tt.want)
+		})
+	}
+	if m := e.r.Metrics(); m.UnclaimedServers != 1 {
+		t.Fatalf("the server's control channel did not stay: %+v", m)
+	}
+}

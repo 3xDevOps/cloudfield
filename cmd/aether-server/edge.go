@@ -230,6 +230,25 @@ func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, policy edgepro
 		_, _ = fmt.Fprintf(tw, "universal\t%s  (the connector URL for members with a GitHub account linked; aether mcp prints each member's)\n",
 			origin+edgeproto.PathUniversalMCP)
 	}
+	if r := status.Regional; status.Connected && stale == nil && r != nil {
+		chosen := "none: the edge answered fastest"
+		if r.Relay != "" {
+			chosen = r.Relay + " answered fastest"
+		}
+		times := make([]string, 0, len(r.Times))
+		for _, t := range r.Times {
+			name := t.Origin
+			if name == status.Edge {
+				name = "edge"
+			}
+			if t.Error != "" {
+				times = append(times, name+": "+edgeagent.Clean(t.Error))
+			} else {
+				times = append(times, name+" "+t.Took.Round(100*time.Microsecond).String())
+			}
+		}
+		_, _ = fmt.Fprintf(tw, "regional\t%s (%s), measured %s ago\n", chosen, strings.Join(times, ", "), now.Sub(r.At).Round(time.Second))
+	}
 	if pinned != nil {
 		_, _ = fmt.Fprintf(tw, "edge key\t%s\n", edgeproto.EdgeKeyFingerprint(pinned))
 	} else {
