@@ -1128,7 +1128,9 @@ The server also keeps a durable audit history of:
   `member.permission_prompts.set`, an answer that turned it on and a launch with
   `permission_prompts`, however they were made
 - changes to a [host](security.md#hosts): `host.set`, `host.remove`,
-  `host.workspace.set` and `host.member.set`, however they were made
+  `host.workspace.set` and `host.member.set`, however they were made;
+  `cloudfield-server host remove` on the server writes the database
+  directly and is not recorded
 
 A connector whose refresh token lapsed after 30 days unused is deleted without
 an entry.

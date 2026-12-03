@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/server"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
@@ -48,12 +50,12 @@ func TestHostListAndRemoveCommands(t *testing.T) {
 	if err = db.SetHostJoinCode(ctx, "hash", time.Now().Add(time.Hour), 5); err != nil {
 		t.Fatal(err)
 	}
-	h := &domain.Host{Name: "box", PublicKey: string(ssh.MarshalAuthorizedKey(signer.PublicKey()))}
+	h := &domain.Host{Name: "box\x1b[2J", PublicKey: string(ssh.MarshalAuthorizedKey(signer.PublicKey()))}
 	if err = db.JoinHost(ctx, "hash", h, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	got := list()
-	for _, want := range []string{string(h.ID), "box", "joined", ssh.FingerprintSHA256(signer.PublicKey()), "never",
+	for _, want := range []string{string(h.ID), `"box\x1b[2J"`, "joined", ssh.FingerprintSHA256(signer.PublicKey()), "never",
 		"unknown from the console"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("host list = %q, want %q in it", got, want)
@@ -61,7 +63,7 @@ func TestHostListAndRemoveCommands(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err = removeHost(ctx, &out, db, h.ID, time.Now()); err != nil || !strings.Contains(out.String(), "Removed host "+string(h.ID)+" (box)") {
+	if err = removeHost(ctx, &out, db, h.ID, time.Now()); err != nil || !strings.Contains(out.String(), "Removed host "+string(h.ID)+` ("box\x1b[2J")`) {
 		t.Fatalf("host remove = %q, %v", out.String(), err)
 	}
 	if got := list(); got != "No host has joined this server.\n" {
@@ -78,8 +80,8 @@ func TestHostListAndRemoveCommands(t *testing.T) {
 	}
 }
 
-// The commands open the database under --data-dir and take no stray
-// argument.
+// The commands open the database under --data-dir, take no stray
+// argument, and never migrate a database older than the binary.
 func TestHostCommandsArguments(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -87,16 +89,42 @@ func TestHostCommandsArguments(t *testing.T) {
 	if err := os.WriteFile(config, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := hostList([]string{"--config", config, "--data-dir", dir}); err != nil {
+	db, err := storetest.Open(server.StorePath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = hostList([]string{"--config", config, "--data-dir", dir}); err != nil {
 		t.Fatalf("host list: %v", err)
 	}
-	if err := hostList([]string{"--config", config, "--data-dir", dir, "extra"}); err == nil || err.Error() != hostListUsage {
+	if err = hostList([]string{"--config", config, "--data-dir", dir, "extra"}); err == nil || err.Error() != hostListUsage {
 		t.Fatalf("host list extra = %v", err)
 	}
-	if err := hostRemove(nil); err == nil || err.Error() != hostRemoveUsage {
+	if err = hostRemove(nil); err == nil || err.Error() != hostRemoveUsage {
 		t.Fatalf("host remove without an id = %v", err)
 	}
-	if err := hostRemove([]string{"host-none", "--config", config, "--data-dir", dir}); err == nil || !strings.Contains(err.Error(), "no host host-none") {
+	if err = hostRemove([]string{"host-none", "--config", config, "--data-dir", dir}); err == nil || !strings.Contains(err.Error(), "no host host-none") {
 		t.Fatalf("host remove of no host = %v", err)
+	}
+
+	old := t.TempDir()
+	raw, err := sql.Open("sqlite", server.StorePath(old))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = raw.Close() })
+	if _, err = raw.Exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY); INSERT INTO schema_migrations VALUES (1)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, run := range []func([]string) error{hostList, func(a []string) error { return hostRemove(append([]string{"host-none"}, a...)) }} {
+		if err = run([]string{"--config", config, "--data-dir", old}); err == nil || !strings.Contains(err.Error(), "update the server first") {
+			t.Fatalf("host command on an older database = %v", err)
+		}
+	}
+	var tables int
+	if err = raw.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name = 'hosts'`).Scan(&tables); err != nil || tables != 0 {
+		t.Fatalf("the older database was migrated: %d hosts tables, %v", tables, err)
 	}
 }

@@ -1089,16 +1089,23 @@ A **host** is a machine that runs session VMs for a Cloudfield server, the
 - The built-in assistant and every connector are refused all five host
   methods, `host.list` included. A connection that signed in with an edge
   device nobody approved is refused the four changes.
-- Each change is kept in the [audit history](connectors.md#audit-history)
-  with the host's id, whoever made it.
+- Each change through these methods is kept in the
+  [audit history](connectors.md#audit-history) with the host's id, whoever
+  made it. `cloudfield-server host remove` on the primary writes the
+  database directly and is not recorded there.
 - `host.list` is open to every member. A member who is not a super admin
   does not see the workspaces a host is allowed, and sees a fixed sentence
   in place of the reason a host cannot run session VMs, which can name a
   path on the host. Nobody sees a host's address there.
 - A removed host keeps its row, so its key is refused from then on.
 - On the primary, `sudo cloudfield-server host list` prints the hosts from
-  the database. Whether each is connected lives in the running server's
-  memory, so the console prints `unknown from the console` for it.
+  the database, without migrating it. Whether each is connected lives in
+  the running server's memory, so the console prints `unknown from the
+  console` for it. A name or release with a character a terminal would act
+  on is printed quoted. `host list` and `host remove` refuse a database
+  older than the binary: `update the server first`.
+- A host removed on the primary's console is disconnected at its next
+  heartbeat; one removed with `host.remove` is disconnected at once.
 
 ## ChatGPT and Claude connectors
 
