@@ -663,7 +663,7 @@ $ cloudfield changes --since 1 --kinds pr,reports
 SEQ  TIME                 RUN       KIND     DETAIL
 3    2026-10-26 20:08:20  run-demo  reports  waiting for ci: pushed fix ...
 4    2026-10-26 20:08:20  run-demo  pr       #42 OPEN
-next: aether changes --since=4 --kinds=pr,reports
+next: cloudfield changes --since=4 --kinds=pr,reports
 ```
 
 ## `cloudfield-internal` CLI

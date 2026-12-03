@@ -83,7 +83,7 @@ func setChannel(ctx context.Context, w io.Writer, baseURL, stateDir, database, c
 	if was == "" {
 		was = "not chosen, beta meanwhile"
 	}
-	_, _ = fmt.Fprintf(w, "aether-server follows %s (was %s); it checks %s at its next release check, and `sudo aether-server update` installs what it finds\n",
+	_, _ = fmt.Fprintf(w, "aether-server follows %s (was %s); it checks %s at its next release check, and `sudo cloudfield-server update` installs what it finds\n",
 		channel, was, channel)
 	return nil
 }

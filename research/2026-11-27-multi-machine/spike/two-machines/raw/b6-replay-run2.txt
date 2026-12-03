@@ -1,0 +1,105 @@
+===== plain (b6r-plain-1796272782)
+systemd-run --quiet --collect --unit=spike-home-b6r-plain-1796272782 /var/lib/aether/spike-bin/spike-primary homeserve --sock /var/lib/aether/spike-primary/tunnel/b6r-plain-1796272782.home.sock --root /var/lib/aether/spike-primary/homes/b6r-plain-1796272782 
+{"error":"","launch":{"ms":671.609,"vm":"b6r-plain-1796272782"}}
+aether-home /run/aether-guest/home fuse.aether rw,nosuid,nodev,relatime,user_id=0,group_id=0,default_permissions,allow_other,max_read=1048576 0 0
+aether-home /root fuse.aether rw,nosuid,nodev,relatime,user_id=0,group_id=0,default_permissions,allow_other,max_read=1048576 0 0
+.local
+spike-fsbench
+exit 0 
+--- exclusive create, answer dropped
+create exit=2
+/bin/sh: 1: cannot create /root/excl: File exists
+exit 0 
+--- append, answer dropped
+exit 0 
+append exit=0
+first
+second
+second
+exit 0 
+--- rename, answer dropped
+exit 0 
+rename exit=1
+mv: cannot stat '/root/ra': No such file or directory
+ls: cannot access '/root/ra': No such file or directory
+ls: cannot access '/root/rb': No such file or directory
+exit 2 
+--- 3000 appends, the link cut three times for 3 s
+exit 0 
+ok delay_ms=0.0 cut=true stalled=false connections=1
+ok delay_ms=0.0 cut=false stalled=false connections=0
+ok delay_ms=0.0 cut=true stalled=false connections=1
+ok delay_ms=0.0 cut=false stalled=false connections=0
+ok delay_ms=0.0 cut=true stalled=false connections=1
+ok delay_ms=0.0 cut=false stalled=false connections=0
+took 15 s
+lines 3000 duplicates 0 missing 0
+exit 0 
+--- the service's log of mutating calls that were not plain runs, and drops
+{"at":"2026-12-03T04:39:43.113579955Z","attempt":"2","errno":17,"error":"","id":"6-dnatk4h892kd","method":"Open","outcome":"ran"}
+{"at":"2026-12-03T04:39:43.305142657Z","attempt":"2","errno":2,"error":"","id":"29-dnatk4h892kd","method":"Rename","outcome":"ran"}
+{"at":"2026-12-03T04:39:43.112193242Z","attempt":"1","dropped_answer":true,"errno":0,"error":"","id":"6-dnatk4h892kd","lost_kept_results":false,"method":"Open","outcome":"ran"}
+{"at":"2026-12-03T04:39:43.202038269Z","attempt":"1","dropped_answer":true,"errno":0,"error":"","id":"16-dnatk4h892kd","lost_kept_results":false,"method":"Write","outcome":"ran"}
+{"at":"2026-12-03T04:39:43.303692665Z","attempt":"1","dropped_answer":true,"errno":0,"error":"","id":"29-dnatk4h892kd","lost_kept_results":false,"method":"Rename","outcome":"ran"}
+{"error":"","result":{"op_id":"7d4badbadac9e7c3","status":"done","host_ms":60.144,"steps":[{"name":"total","ms":60.1}],"snapshot":false}}
+===== kept (b6r-kept-1796272815)
+systemd-run --quiet --collect --unit=spike-home-b6r-kept-1796272815 /var/lib/aether/spike-bin/spike-primary homeserve --sock /var/lib/aether/spike-primary/tunnel/b6r-kept-1796272815.home.sock --root /var/lib/aether/spike-primary/homes/b6r-kept-1796272815 --kept 
+{"error":"","launch":{"ms":667.482,"vm":"b6r-kept-1796272815"}}
+aether-home /run/aether-guest/home fuse.aether rw,nosuid,nodev,relatime,user_id=0,group_id=0,default_permissions,allow_other,max_read=1048576 0 0
+aether-home /root fuse.aether rw,nosuid,nodev,relatime,user_id=0,group_id=0,default_permissions,allow_other,max_read=1048576 0 0
+.local
+spike-fsbench
+exit 0 
+--- exclusive create, answer dropped
+create exit=0
+one
+exit 0 
+--- append, answer dropped
+exit 0 
+append exit=0
+first
+second
+exit 0 
+--- rename, answer dropped
+exit 0 
+ls: cannot access '/root/ra': No such file or directory
+rename exit=0
+/root/rb
+exit 2 
+--- append, answer dropped and the kept result lost
+/bin/sh: 1: echo: echo: I/O error
+append exit=1
+first
+second
+third
+exit 0 
+--- 3000 appends, the link cut three times for 3 s
+exit 0 
+ok delay_ms=0.0 cut=true stalled=false connections=1
+ok delay_ms=0.0 cut=false stalled=false connections=0
+ok delay_ms=0.0 cut=true stalled=false connections=1
+ok delay_ms=0.0 cut=false stalled=false connections=0
+ok delay_ms=0.0 cut=true stalled=false connections=1
+ok delay_ms=0.0 cut=false stalled=false connections=0
+took 16 s
+lines 3000 duplicates 0 missing 0
+exit 0 
+--- the service's log of mutating calls that were not plain runs, and drops
+{"at":"2026-12-03T04:40:16.44384223Z","attempt":"2","errno":0,"error":"","id":"6-dnatkjslf48i","method":"Open","outcome":"repeat answered from the kept result"}
+{"at":"2026-12-03T04:40:16.543973688Z","attempt":"2","errno":0,"error":"","id":"20-dnatkjslf48i","method":"Write","outcome":"repeat answered from the kept result"}
+{"at":"2026-12-03T04:40:16.638016344Z","attempt":"2","errno":0,"error":"","id":"33-dnatkjslf48i","method":"Rename","outcome":"repeat answered from the kept result"}
+{"at":"2026-12-03T04:40:16.693247205Z","attempt":"2","errno":0,"error":"rpc error: code = Aborted desc = spike: Write attempt 2 of request 37-dnatkjslf48i: its result is lost, so it is not run again","id":"37-dnatkjslf48i","method":"Write","outcome":"refused: result lost"}
+{"at":"2026-12-03T04:40:22.87971597Z","attempt":"2","errno":0,"error":"","id":"4182-dnatkjslf48i","method":"Open","outcome":"repeat answered from the kept result"}
+{"at":"2026-12-03T04:40:29.893793839Z","attempt":"2","errno":0,"error":"","id":"8774-dnatkjslf48i","method":"Release","outcome":"repeat answered from the kept result"}
+{"at":"2026-12-03T04:40:29.894734816Z","attempt":"2","errno":0,"error":"","id":"8776-dnatkjslf48i","method":"Open","outcome":"repeat answered from the kept result"}
+{"at":"2026-12-03T04:40:16.442218522Z","attempt":"1","dropped_answer":true,"errno":0,"error":"","id":"6-dnatkjslf48i","lost_kept_results":false,"method":"Open","outcome":"ran"}
+{"at":"2026-12-03T04:40:16.541948614Z","attempt":"1","dropped_answer":true,"errno":0,"error":"","id":"20-dnatkjslf48i","lost_kept_results":false,"method":"Write","outcome":"ran"}
+{"at":"2026-12-03T04:40:16.636021213Z","attempt":"1","dropped_answer":true,"errno":0,"error":"","id":"33-dnatkjslf48i","lost_kept_results":false,"method":"Rename","outcome":"ran"}
+{"at":"2026-12-03T04:40:16.691672134Z","attempt":"1","dropped_answer":true,"errno":0,"error":"","id":"37-dnatkjslf48i","lost_kept_results":true,"method":"Write","outcome":"ran"}
+{"error":"","result":{"op_id":"f9bbec2c4d40c6d7","status":"done","host_ms":56.485,"steps":[{"name":"total","ms":56.4}],"snapshot":false}}
+b6r-plain-1796272782: home files: .local app excl loop rb spike-fsbench 
+  sent again, by method:       2 "method":"Open"       1 "method":"Rename"       1 "method":"Write" 
+  lines in the log: 
+b6r-kept-1796272815: home files: .local app excl loop rb spike-fsbench 
+  sent again, by method:       3 "method":"Open"       1 "method":"Release"       1 "method":"Rename"       2 "method":"Write" 
+  lines in the log: 

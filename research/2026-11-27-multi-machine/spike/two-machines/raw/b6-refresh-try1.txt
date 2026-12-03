@@ -1,0 +1,24 @@
+=== claude one-vm, 100 each
+started A
+exit 0 
+started B
+exit 0 
+cut 05:13:06.226
+healed 05:13:09.235
+{"mode":"claude","id":"A","done":100,"seconds":6.316659834,"errors":0,"invalid_reads":0,"reads":0,"max_lock_wait_ms":430.825,"stuck_on_lock":false}
+{"mode":"claude","id":"B","done":100,"seconds":6.129048205,"errors":0,"invalid_reads":0,"reads":0,"max_lock_wait_ms":3265.215,"stuck_on_lock":false}
+{"mode":"claude","id":"rA","done":0,"seconds":0,"errors":0,"invalid_reads":1,"reads":4961,"max_lock_wait_ms":0,"stuck_on_lock":false}
+{"mode":"claude","id":"rB","done":0,"seconds":0,"errors":0,"invalid_reads":1,"reads":4960,"max_lock_wait_ms":0,"stuck_on_lock":false}
+final in VM a: {"n":200,"by":"A","note":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"} auth.json exit 0  
+=== claude two-vm, 100 each
+started A
+exit 0 
+started B
+exit 0 
+cut 05:13:33.766
+healed 05:13:36.775
+{"mode":"claude","id":"A","done":100,"seconds":8.579660277,"errors":0,"invalid_reads":0,"reads":0,"max_lock_wait_ms":3211.955,"stuck_on_lock":false}
+{"mode":"claude","id":"B","done":100,"seconds":8.482069682,"errors":0,"invalid_reads":0,"reads":0,"max_lock_wait_ms":3434.077,"stuck_on_lock":false}
+{"mode":"claude","id":"rA","done":0,"seconds":0,"errors":0,"invalid_reads":0,"reads":3713,"max_lock_wait_ms":0,"stuck_on_lock":false}
+{"mode":"claude","id":"rB","done":0,"seconds":0,"errors":0,"invalid_reads":0,"reads":3914,"max_lock_wait_ms":0,"stuck_on_lock":false}
+final in VM a: {"n":190,"by":"A","note":"xxx"} auth.json exit 0  

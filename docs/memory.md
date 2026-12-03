@@ -86,7 +86,7 @@ A pin costs its title plus 64 bytes. Workspace pins share 1024 bytes, and each
 member's own pins share 512. A pin over budget is refused:
 
 ```
-aether: rpc error -32003: memory.pin: pinned workspace notes use 949 of 1024 bytes; this note needs 119; unpin one first
+cloudfield: rpc error -32003: memory.pin: pinned workspace notes use 949 of 1024 bytes; this note needs 119; unpin one first
 ```
 
 > [!WARNING]
@@ -115,7 +115,7 @@ merged into. Only the owner or an admin may pin, unpin, replace or remove it.
 A refused change names the rule:
 
 ```
-aether: rpc error -32001: memory.pin: permission denied: note-z7c6ep47d5 is a member note of Alice; only they or an admin may pin it
+cloudfield: rpc error -32001: memory.pin: permission denied: note-z7c6ep47d5 is a member note of Alice; only they or an admin may pin it
 ```
 
 ## What is captured automatically
@@ -167,6 +167,7 @@ collaborator or admin role ([teams.md](teams.md#roles)).
 | `cloudfield memory pin [--me] ID` / `unpin ID` | Add a note to briefs or take it out; it stays searchable |
 | `cloudfield memory rm ID` / `rm --run SESSION` | Delete one note, or every note a session wrote |
 | `cloudfield memory brief [--member M]` | The brief your next session would get; `--member` (admin only) shows member M's, which holds their member pins |
+| `cloudfield export [--only notes] [--out FILE] [--dry-run]` | Write the live notes you typed in workspaces you reach, with your preferences unless `--only notes`, to one file ([privacy.md](privacy.md#portable-export)) |
 
 The dashboard's **Memory** page has the same operations. Its **Add note**
 composer takes cited files one per line, and **Replace** on a live note opens
@@ -177,7 +178,7 @@ naming who made it.
 
 ## Limits
 
-The CLI prints errors as `aether: rpc error <code>: <message>`. Agents see
+The CLI prints errors as `cloudfield: rpc error <code>: <message>`. Agents see
 `<message> [aether error <code>]`.
 
 | Limit | Error |

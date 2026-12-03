@@ -104,7 +104,7 @@ func TestLaunchErrorNamesTheRetryWithTheKey(t *testing.T) {
 	params := launchParams("ws_1", "fix it", "claude", "tui", "", "", "", "")
 	params.IdempotencyKey = "k-1"
 	err := launchError(errors.New("protocol: read response: EOF"), params, false)
-	want := "protocol: read response: EOF\nthe launch may still be starting; aether sessions lists it. To retry without launching twice, run:\n" +
+	want := "protocol: read response: EOF\nthe launch may still be starting; cloudfield sessions lists it. To retry without launching twice, run:\n" +
 		"  aether session --agent claude --mode standard --workspace ws_1 --no-wait --idempotency-key k-1 -- 'fix it'"
 	if err == nil || err.Error() != want {
 		t.Fatalf("launch error = %v\nwant %q", err, want)

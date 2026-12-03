@@ -2,6 +2,8 @@ package scheduler
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +21,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
+
+	sqlite "modernc.org/sqlite"
 )
 
 func startScheduler(t *testing.T, sched *Scheduler) {
@@ -72,6 +76,73 @@ func TestStartCancelledDuringRecoveryIsACleanStop(t *testing.T) {
 			t.Fatalf("Start after shutdown with a failing store = %v, want %v", err, diskErr)
 		}
 	})
+}
+
+var queryCancels sync.Map
+
+var registerCancelQuery = sync.OnceValue(func() error {
+	return sqlite.RegisterScalarFunction("cancel_query", 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		if cancel, ok := queryCancels.Load(args[0]); ok {
+			cancel.(context.CancelFunc)()
+		}
+		return int64(1), nil
+	})
+})
+
+// sqliteInterrupt returns the error the driver gives an open Rows once a
+// cancelled query on the same connection interrupted it, as when a shutdown
+// lands while recovery iterates rows.
+func sqliteInterrupt(t *testing.T) error {
+	t.Helper()
+	if err := registerCancelQuery(); err != nil {
+		t.Fatalf("register cancel_query: %v", err)
+	}
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	conn, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatalf("conn: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	rows, err := conn.QueryContext(t.Context(), `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c LIMIT 3) SELECT x FROM c`)
+	if err != nil {
+		t.Fatalf("query: %v", err)
+	}
+	defer func() { _ = rows.Close() }()
+	if !rows.Next() {
+		t.Fatalf("first row: %v", rows.Err())
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	key := t.Name()
+	queryCancels.Store(key, cancel)
+	defer queryCancels.Delete(key)
+	if _, err := conn.ExecContext(ctx, `WITH RECURSIVE c(x) AS (SELECT cancel_query(?) UNION ALL SELECT x+1 FROM c) SELECT count(*) FROM c`, key); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled query = %v, want context.Canceled", err)
+	}
+	for rows.Next() {
+	}
+	if !store.IsInterrupted(rows.Err()) {
+		t.Fatalf("rows after the interrupt = %v, want SQLITE_INTERRUPT", rows.Err())
+	}
+	return rows.Err()
+}
+
+func TestRecoveryErrorTreatsAnInterruptOnlyAfterShutdownAsClean(t *testing.T) {
+	t.Parallel()
+	err := fmt.Errorf("scheduler: list terminal members: store: iterate rows: %w", sqliteInterrupt(t))
+
+	stopped, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got := recoveryError(stopped, err); got != nil {
+		t.Fatalf("recoveryError after shutdown = %v, want nil", got)
+	}
+	if got := recoveryError(t.Context(), err); !errors.Is(got, err) {
+		t.Fatalf("recoveryError while running = %v, want %v", got, err)
+	}
 }
 
 func TestRebootRecoveryResumesSupervision(t *testing.T) {

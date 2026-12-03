@@ -1,0 +1,3 @@
+1796278147.775064321 window open: grep -q 'for refresh token' '/home/cf/a4/out/codex-cut/proxy-requests.log'
+1796278147.776929150 cut: touch '/home/cf/a4/ca/cut' exit=0
+1796278152.780167750 healed: rm -f '/home/cf/a4/ca/cut' exit=0
