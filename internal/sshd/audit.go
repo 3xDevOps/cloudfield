@@ -52,6 +52,7 @@ var auditedMethods = map[string]bool{
 	protocol.MethodMemberRole:           true,
 	protocol.MethodMemberApprove:        true,
 	protocol.MethodMemberRemove:         true,
+	protocol.MethodMemberDeviceApprove:  true,
 	protocol.MethodMemberDeviceRevoke:   true,
 	protocol.MethodMemberIdentityRemove: true,
 	protocol.MethodMemberMergeAccept:    true,
@@ -181,7 +182,7 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 	case protocol.MethodAccountShare, protocol.MethodAccountRevoke, protocol.MethodMemberRole, protocol.MethodMemberApprove,
 		protocol.MethodMemberRemove, protocol.MethodMemberIdentityRemove, protocol.MethodWorkspaceAccessRevoke, protocol.MethodWorkspaceOwnerSet:
 		target = ids.MemberID
-	case protocol.MethodMemberDeviceRevoke:
+	case protocol.MethodMemberDeviceApprove, protocol.MethodMemberDeviceRevoke:
 		target = ids.DeviceID
 	case protocol.MethodMemberMergeAccept:
 		target = cmp.Or(res.Merge.AbsorbedID, ids.ProposalID)

@@ -3,13 +3,18 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // An admin approves a device by its id alone, after member.device.list
@@ -89,6 +94,80 @@ func TestApproveDeviceByID(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatalf("no member.device event for %+v", want)
 		}
+	}
+}
+
+// Every device approval is in audit history with the device as target,
+// like a revocation: one that accepts an invitation, one by id, and those
+// refused; only those that approved something are security entries.
+func TestDeviceApprovalIsAudited(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	asSuperAdmin(t, e)
+	ctx := context.Background()
+	device := func(key ssh.Signer) *domain.Device {
+		t.Helper()
+		dev, err := identities(t, e).GetDeviceByCredential(ctx, edgeproto.DeviceKeyLine(key.PublicKey()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dev
+	}
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleAdmin})
+	phoneKey := newSigner(t)
+	code := e.refusedForApproval(t, octo, phoneKey, "phone")
+	approveAsAdmin(t, e, code)
+	phone := device(phoneKey)
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: mallory().Login, Role: domain.RoleCollaborator})
+	malloryKey := newSigner(t)
+	approveAsAdmin(t, e, e.refusedForApproval(t, mallory(), malloryKey, "mallory-phone"))
+	malloryPhone := device(malloryKey)
+	laptopKey := newSigner(t)
+	e.refusedForApproval(t, octo, laptopKey, "laptop")
+	laptop := device(laptopKey)
+
+	raw, _ := json.Marshal(protocol.MemberDeviceApproveParams{DeviceID: string(laptop.ID)})
+	if _, perr := e.srv.dispatch(withDevice(malloryPhone.Member, malloryPhone), malloryPhone.Member, protocol.MethodMemberDeviceApprove, raw); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Fatalf("collaborator approving another member's device = %v, want CodeDenied", perr)
+	}
+	admin := controlClient(t, e)
+	if err := admin.Call(protocol.MethodMemberDeviceApprove, protocol.MemberDeviceApproveParams{DeviceID: string(laptop.ID)}, nil); err != nil {
+		t.Fatalf("approve by id: %v", err)
+	}
+	if err := admin.Call(protocol.MethodMemberDeviceApprove, protocol.MemberDeviceApproveParams{DeviceID: "dev-unknown"}, nil); err == nil {
+		t.Fatal("approving an unknown device succeeded")
+	}
+
+	entries, err := e.db.ListAudit(ctx, store.AuditQuery{Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type row struct {
+		Member   domain.MemberID
+		Via      string
+		Target   string
+		Code     int
+		Security bool
+	}
+	var got []row
+	for _, a := range slices.Backward(entries) {
+		if a.Method != protocol.MethodMemberDeviceApprove {
+			continue
+		}
+		if strings.Contains(a.Target, code) {
+			t.Errorf("audit target %q holds the approval code", a.Target)
+		}
+		got = append(got, row{a.Member, a.Via, a.Target, a.Code, a.Security})
+	}
+	want := []row{
+		{e.member.ID, ViaCLI, string(phone.ID), 0, true},
+		{e.member.ID, ViaCLI, string(malloryPhone.ID), 0, true},
+		{malloryPhone.Member, ViaCLI, string(laptop.ID), protocol.CodeDenied, false},
+		{e.member.ID, ViaCLI, string(laptop.ID), 0, true},
+		{e.member.ID, ViaCLI, "dev-unknown", protocol.CodeNotFound, false},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("member.device.approve audit rows =\n%+v\nwant\n%+v", got, want)
 	}
 }
 

@@ -373,6 +373,7 @@ func (s *Server) memberDeviceApprove(ctx context.Context, member domain.MemberID
 	if dev, err = ApproveDevice(ctx, ids, s.cfg.Store, dev, member); err != nil {
 		return nil, rpcError(err)
 	}
+	noteChange(ctx)
 	if invitation != "" {
 		s.accessChanged()
 		s.notifyDirectory()
