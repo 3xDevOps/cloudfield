@@ -98,6 +98,18 @@ func TestNoHostAnswersEmpty(t *testing.T) {
 	if err := db.JoinHost(ctx, testJoinHash, h, time.Now()); !errors.Is(err, ErrNoJoinCode) {
 		t.Errorf("JoinHost with no code = %v, want ErrNoJoinCode", err)
 	}
+	// With no host, a member's key is still accepted as a device's and a
+	// device's as a member's.
+	if err := mustRegisterDevice(t, db, m.ID, "1", m.PublicKey); err != nil {
+		t.Errorf("a device with its member's key = %v, want it registered", err)
+	}
+	deviceKey := testKey(t, "")
+	if err := mustRegisterDevice(t, db, m.ID, "2", deviceKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateMember(ctx, &domain.Member{DisplayName: "Bob", PublicKey: deviceKey, Color: "#3cb44b", Role: domain.RoleCollaborator}); err != nil {
+		t.Errorf("a member with a device's key = %v, want it created", err)
+	}
 }
 
 func TestJoinHostSpendsTheCode(t *testing.T) {
@@ -120,8 +132,13 @@ func TestJoinHostSpendsTheCode(t *testing.T) {
 	if _, err := join("wrong", now); !errors.Is(err, ErrJoinCodeWrong) || attempts() != 1 {
 		t.Fatalf("first wrong try = %v with %d attempts left; want ErrJoinCodeWrong and 1", err, attempts())
 	}
-	if _, err := join("wrong", now); !errors.Is(err, ErrJoinCodeWrong) || attempts() != 0 {
-		t.Fatalf("second wrong try = %v with %d attempts left; want ErrJoinCodeWrong and 0", err, attempts())
+	if _, err := join("wrong", now); !errors.Is(err, ErrJoinCodeExhausted) || attempts() != 0 {
+		t.Fatalf("the wrong try that spends the last attempt = %v with %d attempts left; want ErrJoinCodeExhausted and 0", err, attempts())
+	}
+	var kept int
+	mustScan(t, db, &kept, `SELECT COUNT(*) FROM host_join_codes WHERE hash <> ''`)
+	if kept != 0 {
+		t.Fatal("the hash of an exhausted code is still stored")
 	}
 	if _, err := join(testJoinHash, now); !errors.Is(err, ErrJoinCodeExhausted) {
 		t.Fatalf("the right code after the last attempt = %v, want ErrJoinCodeExhausted", err)
@@ -164,10 +181,29 @@ func TestJoinHostSpendsTheCode(t *testing.T) {
 	if _, err := join(testJoinHash, now); !errors.Is(err, ErrNoJoinCode) {
 		t.Fatalf("a code used once = %v, want ErrNoJoinCode", err)
 	}
+
+	// The SSH join carries no hostname: the first hello names the host,
+	// and a later one does not rename it.
+	if err := db.SetHostJoinCode(ctx, testJoinHash, now.Add(time.Minute), 5); err != nil {
+		t.Fatal(err)
+	}
+	unnamed := &domain.Host{PublicKey: testKey(t, "")}
+	if err := db.JoinHost(ctx, testJoinHash, unnamed, now); err != nil {
+		t.Fatalf("JoinHost without a name: %v", err)
+	}
+	for _, hostname := range []string{"rack-9", "renamed"} {
+		if err := db.SetHostHello(ctx, unnamed.ID, hostname, "v0.12.0", 1, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err = db.GetHost(ctx, unnamed.ID); err != nil || got.Name != "rack-9" {
+		t.Fatalf("host named by its hello = %+v, %v; want rack-9", got, err)
+	}
 }
 
-// One key signs in one principal: each of the three writes refuses a key
-// either of the other two tables holds.
+// A host's key is no member's and no device's, and the reverse: each of the
+// three writes refuses it. A member's key may be a device's, as before
+// there were hosts.
 func TestKeyIsOneMemberDeviceOrHost(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
@@ -197,11 +233,9 @@ func TestKeyIsOneMemberDeviceOrHost(t *testing.T) {
 	newDevice := func(subject, key string) error { return mustRegisterDevice(t, db, owner.ID, subject, key) }
 
 	refused := map[string]error{
-		"a member with a device's key":             newMember(deviceKey),
 		"a member with a host's key":               newMember(hostKey),
-		"a member changing to a device's key":      rekey(deviceKey),
 		"a member changing to a host's key":        rekey(hostKey),
-		"a device with a member's key":             newDevice("2", owner.PublicKey),
+		"a device with a host's key and a comment": newDevice("2", hostKey+" root@rack-2\n"),
 		"a device with a host's key":               newDevice("3", hostKey),
 		"a host with a member's key":               newHost(owner.PublicKey),
 		"a host with a device's key":               newHost(deviceKey),
@@ -234,6 +268,13 @@ func TestKeyIsOneMemberDeviceOrHost(t *testing.T) {
 	}
 	if err := newHost(hostKey); !errors.Is(err, ErrKeyHeld) {
 		t.Errorf("a removed host's key joining again = %v, want ErrKeyHeld", err)
+	}
+
+	if err := newDevice("5", owner.PublicKey); err != nil {
+		t.Errorf("a device with a member's key = %v, want it registered as before", err)
+	}
+	if err := newMember(deviceKey); err != nil {
+		t.Errorf("a member with a device's key = %v, want it created as before", err)
 	}
 
 	owner.DisplayName = "Ada L."
@@ -293,13 +334,13 @@ func TestUpdateAndRemoveHost(t *testing.T) {
 		t.Fatalf("stored host = %+v; want the mode changed and the first enabling kept", stored)
 	}
 
-	if err = db.SetHostHello(ctx, h.ID, "v0.12.0", 1, "100.64.0.9:51000"); err != nil {
+	if err = db.SetHostHello(ctx, h.ID, "rack-2.example", "v0.12.0", 1, "100.64.0.9:51000"); err != nil {
 		t.Fatalf("SetHostHello: %v", err)
 	}
 	if err = db.TouchHost(ctx, h.ID, now); err != nil {
 		t.Fatalf("TouchHost: %v", err)
 	}
-	if stored, err = db.GetHost(ctx, h.ID); err != nil || stored.Release != "v0.12.0" || stored.Protocol != 1 ||
+	if stored, err = db.GetHost(ctx, h.ID); err != nil || stored.Name != name || stored.Release != "v0.12.0" || stored.Protocol != 1 ||
 		stored.LastAddr != "100.64.0.9:51000" || stored.LastSeenAt == nil || !stored.LastSeenAt.Equal(now) {
 		t.Fatalf("host after hello and heartbeat = %+v, %v", stored, err)
 	}
@@ -330,7 +371,7 @@ func TestUpdateAndRemoveHost(t *testing.T) {
 	}
 	for what, err := range map[string]error{
 		"RemoveHost":           db.RemoveHost(ctx, h.ID, admin.ID, now),
-		"SetHostHello":         db.SetHostHello(ctx, h.ID, "v0.12.1", 1, ""),
+		"SetHostHello":         db.SetHostHello(ctx, h.ID, "", "v0.12.1", 1, ""),
 		"SetHostWorkspace":     db.SetHostWorkspace(ctx, h.ID, w.ID, true, admin.ID, now),
 		"SetHostMember":        db.SetHostMember(ctx, h.ID, other.ID, true, now),
 		"TouchHost of no host": db.TouchHost(ctx, "host-none", now),
@@ -391,8 +432,8 @@ func TestHostAllowLists(t *testing.T) {
 		t.Fatalf("MemberHosts = %v, %v", hosts, herr)
 	}
 
-	// A merge gives the survivor the hosts the absorbed member allowed,
-	// once each.
+	// A merge leaves the survivor's home with the hosts the survivor
+	// allowed: the absorbed member's choices go with their home.
 	tx, err := db.db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -403,8 +444,8 @@ func TestHostAllowLists(t *testing.T) {
 	if err = tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if hosts, herr := db.MemberHosts(ctx, admin.ID); herr != nil || !slices.Equal(hosts, []domain.HostID{first.ID, second.ID}) {
-		t.Fatalf("the survivor's MemberHosts = %v, %v; want both hosts", hosts, herr)
+	if hosts, herr := db.MemberHosts(ctx, admin.ID); herr != nil || !slices.Equal(hosts, []domain.HostID{second.ID}) {
+		t.Fatalf("the survivor's MemberHosts = %v, %v; want only the host the survivor allowed", hosts, herr)
 	}
 	if hosts, herr := db.MemberHosts(ctx, other.ID); herr != nil || len(hosts) != 0 {
 		t.Fatalf("the absorbed member's MemberHosts = %v, %v; want none", hosts, herr)
@@ -415,8 +456,8 @@ func TestHostAllowLists(t *testing.T) {
 			t.Fatalf("withdraw SetHostMember: %v", err)
 		}
 	}
-	if hosts, herr := db.MemberHosts(ctx, admin.ID); herr != nil || !slices.Equal(hosts, []domain.HostID{first.ID}) {
-		t.Fatalf("MemberHosts after a withdrawal = %v, %v", hosts, herr)
+	if hosts, herr := db.MemberHosts(ctx, admin.ID); herr != nil || len(hosts) != 0 {
+		t.Fatalf("MemberHosts after a withdrawal = %v, %v; want none", hosts, herr)
 	}
 	if err = db.DeleteWorkspace(ctx, w.ID); err != nil {
 		t.Fatalf("DeleteWorkspace: %v", err)

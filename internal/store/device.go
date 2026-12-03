@@ -238,7 +238,11 @@ func (d *DB) MoveInvitationDevice(ctx context.Context, id domain.DeviceID, invit
 // insertDevice inserts dev when the condition cond, with args, holds, and
 // returns ErrNotFound when it does not.
 func insertDevice(ctx context.Context, q *sql.Tx, dev *domain.Device, cond string, args ...any) error {
-	if err := refuseKeyHeld(ctx, q, "member_devices", dev.Credential); err != nil {
+	key := dev.Credential
+	if canonical, err := normalizePublicKey(key); err == nil {
+		key = canonical
+	}
+	if err := refuseKeyHeld(ctx, q, "member_devices", key); err != nil {
 		return fmt.Errorf("store: register device: %w", err)
 	}
 	id, ts, err := prepareCreate("dev", dev.CreatedAt)
