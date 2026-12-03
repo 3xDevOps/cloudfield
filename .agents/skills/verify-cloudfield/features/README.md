@@ -5,7 +5,7 @@ The maintained recipes for verifying what a Cloudfield user does. Read this inde
 ## Baseline preconditions
 
 - `$H launch` started a private instance and `$H doctor <run>` ends with `worth driving`.
-- The instance has member `alice` (`super_admin`, shown as `admin` in the dashboard), workspace `project` from `main`, the clone `<run>/repos/project` with `README.md` and `agent.sh`, and agent `mock` installed with an Enhanced mode.
+- The instance has member `alice` (`super_admin`, shown as `admin` in the dashboard), workspace `project` from `main`, the clone `<run>/repos/project` with `README.md` and `agent.sh`, agent `mock` installed with an Enhanced mode, and a stand-in `claude` in `~/.local/bin` ([agent-sign-in.md](agent-sign-in.md)).
 - Never drive an instance this helper did not launch (SKILL.md, "The hard rule").
 
 ## Driving conventions
@@ -58,3 +58,4 @@ The launch task reaches the agent wrapped in session instructions, so it is neve
 - [Review changes and close as merged](review-and-close.md): the Changes view, Close session, `cloudfield close`, `cloudfield pull`.
 - [Environment terminal and save](environment.md): Environment, Open, typing in the terminal, Save environment, `cloudfield terminal exec`, `cloudfield env save`.
 - [Team memory](memory.md): add, search and pin notes in Memory and with `cloudfield memory`.
+- [Agent sign-in](agent-sign-in.md): add a Claude Code login with `cloudfield agent login claude --as <name>` against a stand-in `claude`; the four endings and cancel.
