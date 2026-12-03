@@ -1,6 +1,9 @@
 # The edge at scale: keep, evolve or replace
 
-Written 2026-12-03. Research only: nothing is built and nothing is decided.
+Written 2026-12-03 as research. The owner read it the same day and
+decided; section 3 records each decision. Steps 3, 4 and 5 are approved
+to build, in that order. Step 2 is the owner's, from
+[`handoff-hosted-edge.md`](../../research/2026-12-03-edge-at-scale/handoff-hosted-edge.md).
 The evidence, the model and the reviews are in
 [`research/2026-12-03-edge-at-scale/`](../../research/2026-12-03-edge-at-scale/README.md).
 The edge is the relay described in [`docs/edge.md`](../edge.md).
@@ -158,6 +161,9 @@ Cautions the reviews added to these steps:
 
 ## 3. Decisions that are the owner's
 
+Decided by the owner on 2026-12-03: the pick in each of 1 to 3 and 5 to
+10. Decision 4 waits for the readings of section 7.
+
 1. **Does Cloudfield operate its own relays, or rent a provider's
    network as the path?**
    Options: (a) operate the edge and regional relays as today; (b) move
@@ -165,6 +171,7 @@ Cautions the reviews added to these steps:
    (c) hosted-only, no self-hosted edge.
    Pick: (a). (b) and (c) each give up one of the two strengths, and the
    bill that (b) would remove is small where transfer is included.
+   **Decided: (a).**
 2. **How much may a restart of the edge disturb people?**
    Options: (a) as today: every connection drops; (b) fix recovery only
    (step 3), restarts stay visible; (c) also keep sessions at regional
@@ -174,23 +181,27 @@ Cautions the reviews added to these steps:
    relays carry: it helps only those, and it lengthens the documented
    90-second revocation bound. (d) costs ten or more pull requests and
    puts the single-binary edge at risk.
+   **Decided: (b).**
 3. **What happens when the edge's host is lost?**
    Options: (a) rebuild from backup, as documented; (b) the same,
    drilled, with hourly off-host backups (step 2); (c) a warm standby
    switched by hand (step 12); (d) automatic failover.
    Pick: (b) now, (c) when a paying team depends on the hosted edge and
    steps 4 and 9 exist. (d) risks two edges with one key.
+   **Decided: (b).**
 4. **Where is the hosted edge hosted?** The repository does not say where
    it is today. Options: (a) a provider with included or flat transfer;
    (b) a hyperscaler with metered transfer, for its other services.
    Pick: (a) for the edge and every relay. Of the costs the model counts,
    this choice is the only large one at 10,000 servers.
+   **Not decided: waits for the readings.**
 5. **Is sign-up open to any GitHub account, with no limit on bytes?**
    Options: (a) as today; (b) open, with bytes counted per server and
    account and a way to stop one (step 5); (c) the same plus a monthly
    allowance for accounts that do not pay; (d) invitation only.
    Pick: (b) now. (c) is a pricing decision to take once step 1 shows
    what a real account uses.
+   **Decided: (b).**
 6. **When does sign-in go beyond GitHub?**
    Options: (a) when a named customer needs it; (b) design now, build
    then; (c) build now.
@@ -198,10 +209,12 @@ Cautions the reviews added to these steps:
    can already use its own identity provider through a tailnet
    ([`docs/networking.md`](../networking.md)). The cost is known; demand
    is not.
+   **Decided: (a).**
 7. **Does the hosted edge publish an uptime figure?**
    Options: (a) nothing; (b) probes now (step 2), a status page next, a
    figure after 90 days of history; (c) a figure now.
    Pick: (b). There is no measurement to base (c) on.
+   **Decided: (b).**
 8. **Where do records of connections live?**
    Options: (a) nowhere, as today; (b) lines in the edge's log and the
    server's audit history, each with a retention period (step 9); (c) a
@@ -209,6 +222,7 @@ Cautions the reviews added to these steps:
    Pick: (b). It answers "who connected to what, when" on a hosted and a
    self-hosted edge alike, and keeps the edge from holding more personal
    data than a log.
+   **Decided: (b).**
 9. **Should setup steer teams harder to `approved-devices`?** Under it a
    forged sign-in only yields a device waiting for approval; under
    `account` a compromised edge reaches every member of the server. The
@@ -222,11 +236,13 @@ Cautions the reviews added to these steps:
    edge cannot let itself in" holds under.
    Pick: (b). It is small, and it decides whether that claim is true for
    most customers.
+   **Decided: (b).**
 10. **When does the company buy a penetration test and start SOC 2?**
     Options: (a) when a sale needs it; (b) a penetration test of the edge
     now, SOC 2 when a sale needs it; (c) both now.
     Pick: (b) after steps 3 to 5, so the test is of the edge you mean to
     keep. This research found no evidence of demand either way.
+    **Decided: (b), the test after steps 3 to 5.**
 
 ## 4. The model
 
