@@ -522,7 +522,8 @@ Answer an agent's plan or permission prompt in the session's Chat view
 
 `cloudfield handoff <session> <member>` changes the session's owner and notifications at
 once, with no acceptance step. The agent account, cost attribution and the
-container's home stay the launcher's.
+container's home stay the launcher's. A session whose limits are above the
+server's [session limits](environments.md#resource-limits-and-launch-admission) goes only to a super admin.
 
 When a session is handed off or finishes, Cloudfield saves an **evidence packet**: the
 objective, base and final git revisions, changed files and a transcript copy. It

@@ -37,7 +37,7 @@ func TestVMStorageOwners(t *testing.T) {
 	attributeStorage(t.Context(), Deps{Store: s.db, Spares: s.db.WithSpares(), Runs: s.sched, DataDir: root}, &u, time.Now())
 	want := []struct{ ownerKind, ownerID, reason string }{
 		{"run", string(run.ID), "Active session"},
-		{"run", string(run.ID), "Saved memory of a sleeping session VM; deleted when it wakes or its VM is deleted"},
+		{"run", string(run.ID), "Memory file of a session VM that has slept, which a woken VM keeps running from; deleted when the VM stops or is deleted"},
 		{"run", string(run.ID), "Agent databases of a session VM; deleted with the session's VM, kept across an account move"},
 		{"member", string(admin.ID), "Environment VM disks, with what the member installed; deleted when the environment is removed"},
 		{"member", string(admin.ID), "VM that installs the assistant's agent; deleted when the install ends"},
