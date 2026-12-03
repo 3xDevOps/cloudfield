@@ -30,12 +30,12 @@ const modes: Chosen[] = ['off', 'named', 'on']
 const modeLabel: Record<HostMode, string> = { joined: 'Joined, not taking sessions', off: 'Off', named: 'Only when named', on: 'On' }
 
 const modeMeaning: Record<Chosen, string> = {
-  off: 'Takes no new session. Sessions already on it stay.',
+  off: 'Takes no new session.',
   named: 'Will take a session only when its launch names this machine.',
   on: 'Will take a session when its launch names this machine, and later also when Cloudfield picks it.',
 }
 
-/** Shown under the list until hosts run sessions; the pull request that makes it false removes it. */
+/** Shown above the hosts until they run sessions; the pull request that makes it false removes it. */
 export const noSessionsYet = 'A host runs no sessions in this release. Turning one on does not start sessions there yet.'
 
 const failure = cn(verbatim, 'max-h-48 text-state-failed')
@@ -80,8 +80,8 @@ export function Hosts({ hosts, error, client, refresh, readAt, live, patch }: {
         </Callout>
       )}
       {!live && readAt && <p role="status" className="text-ui-sm text-muted">Not connected to the server, so the hosts below are as read <RelativeTime at={readAt} />.</p>}
-      {hosts?.map((h) => <HostSection key={h.id} host={h} client={client} refresh={refresh} patch={(change) => patch(h.id, change)} />)}
       <p className="text-ui-sm text-muted">{noSessionsYet}</p>
+      {hosts?.map((h) => <HostSection key={h.id} host={h} client={client} refresh={refresh} patch={(change) => patch(h.id, change)} />)}
     </>
   )
 }

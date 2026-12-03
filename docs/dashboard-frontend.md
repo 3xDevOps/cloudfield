@@ -8329,7 +8329,8 @@ Categories:
     answers `host.list` (`hosts.tsx`), the page reads it on the same
     schedule as `server.capacity`. With no host, and no failed read of
     them, the page is exactly the one above; so is it when `host.list`
-    answers `method not found`. With one, the first section is
+    answers `method not found`. Above the hosts: `A host runs no sessions in this
+    release. Turning one on does not start sessions there yet.` With one, the first section is
     titled **This server (primary)**, and each host follows it as its own
     section, titled with its name, its mode as a badge (`Joined, not taking
     sessions`, `Off`, `Only when named`, `On`):
@@ -8368,8 +8369,7 @@ Categories:
     A failed read of an empty list leaves the page hostless.
     On a `joined` host the switch, the cap and the workspaces are disabled
     until a super admin picks a mode. A failed change shows the server's
-    error under its control. Under the hosts: `A host runs no sessions in
-    this release. Turning one on does not start sessions there yet.`
+    error under its control.
   [failure-handling.md](failure-handling.md#what-the-server-did-for-want-of-memory-or-disk)
   defines the counters.
 - **Session limits**, a row in **Server › Admin**, for admins when the server

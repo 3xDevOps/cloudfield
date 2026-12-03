@@ -339,7 +339,8 @@ describe('Machines with hosts', () => {
     const card = within(screen.getByRole('region', { name: 'build-box' }))
     expect(card.getByText('Joined, not taking sessions. Compare this fingerprint with the one the command printed, then turn the machine on.')).toBeDefined()
     expect(card.getByText(fingerprint)).toBeDefined()
-    expect(screen.getByText(noSessionsYet)).toBeDefined()
+    // The notice is read before any host card.
+    expect(screen.getByText(noSessionsYet).compareDocumentPosition(screen.getByRole('region', { name: 'build-box' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     // Nothing but the mode and Remove acts on a host whose fingerprint nobody compared.
     expect(card.getByRole('switch', { name: 'Let this machine serve my home' }).hasAttribute('disabled')).toBe(true)
     expect((card.getByLabelText('Session cap') as HTMLInputElement).disabled).toBe(true)
