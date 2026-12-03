@@ -33,7 +33,7 @@ func init() {
 func (s *Server) slack(method string) (SlackService, *protocol.Error) {
 	if s.cfg.Services.Slack == nil {
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: method +
-			": Slack is not set up on this server; an admin sets it up with: sudo aether-server slack setup (docs/slack.md)"}
+			": Slack is not set up on this server; an admin sets it up with: sudo cloudfield-server slack setup (docs/slack.md)"}
 	}
 	return s.cfg.Services.Slack, nil
 }
@@ -79,7 +79,7 @@ func (s *Server) slackUnlink(ctx context.Context, member domain.MemberID, _ json
 	link, err := svc.Unlink(ctx, member)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf(
-			"%s: you have no Slack account linked; aether slack link links one", method)}
+			"%s: you have no Slack account linked; cloudfield slack link links one", method)}
 	}
 	if err != nil {
 		return nil, rpcError(err)

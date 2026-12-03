@@ -34,6 +34,9 @@ type hostConn struct {
 	sconn *ssh.ServerConn
 	abort func()
 	role  string
+	// join marks the connection a join came on, which closes once the
+	// joining machine said Hello.
+	join bool
 }
 
 type hostLink struct {
@@ -66,6 +69,15 @@ func (l *hostLink) live(now time.Time) bool {
 		last = l.claimed
 	}
 	return now.Sub(last) <= hostproto.Grace
+}
+
+// silent says whether c is the host's control connection and answered no
+// heartbeat within the grace period.
+func (r *hostRegistry) silent(id domain.HostID, c *hostConn, now time.Time) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	l := r.hosts[id]
+	return l != nil && l.control == c && !l.live(now)
 }
 
 func (r *hostRegistry) link(id domain.HostID) *hostLink {

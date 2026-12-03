@@ -140,7 +140,7 @@ func (s *Server) verifiedKey(cm ssh.ConnMetadata, key ssh.PublicKey, perms *ssh.
 		return nil, fmt.Errorf("sshd: host join: %w", err)
 	}
 	slog.Info("sshd: a host joined", "host", h.ID, "name", h.Name, "key", ssh.FingerprintSHA256(key), "addr", h.JoinedAddr)
-	return &ssh.Permissions{Extensions: map[string]string{hostIDExtension: string(h.ID)}}, nil
+	return &ssh.Permissions{Extensions: map[string]string{hostIDExtension: string(h.ID), hostJoinExtension: "1"}}, nil
 }
 
 const newJoinCode = "run `sudo cloudfield-server host join-code` on the server for a new one"

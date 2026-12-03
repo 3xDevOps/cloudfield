@@ -411,7 +411,7 @@ func TestIntegrationSeveralLoginsOneLoginControl(t *testing.T) {
 	out, stderr, code := ada.cli("session", task, "--agent", "claude", "--mode", "background")
 	id, _, _ := strings.Cut(strings.TrimPrefix(out, "session "), " ")
 	if code != 0 || !strings.HasPrefix(id, "run-") || out != "session "+id+" running\n" ||
-		!regexp.MustCompile(`^aether: trusting new host [^\n]+\n$`).MatchString(stderr) {
+		!regexp.MustCompile(`^cloudfield: trusting new host [^\n]+\n$`).MatchString(stderr) {
 		t.Fatalf("session = %d %q %q; want the session id and its status, and only the new host noted", code, out, stderr)
 	}
 	agent.started(t, 1)

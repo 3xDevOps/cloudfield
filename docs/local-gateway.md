@@ -58,7 +58,7 @@ fresh token, has no usable credential. Both cases answer `401` with
 
 ```json
 {"error":{"code":-32001,
-  "message":"a valid gateway token is required; restart `aether gui` for a fresh URL"}}
+  "message":"a valid gateway token is required; restart `cloudfield gui` for a fresh URL"}}
 ```
 
 which the dashboard reports as an expired link, showing that message, rather
@@ -186,7 +186,7 @@ A shell says it understands 76 by setting `AETHER_SHELL_QUITS_ON_76=1` in
 the sidecar's environment. An older shell respawns on 76 and never quits, so
 without that variable a supervised Windows gateway starts no helper: it
 records "this desktop app is too old to update itself on Windows: quit it
-and run `cloudfield gui build`, or reinstall the desktop app" as the build
+and run `aether gui build`, or reinstall the desktop app" as the build
 error, exits **0**, and the older shell respawns on the new CLI.
 
 ## Design
@@ -332,7 +332,7 @@ device is signed in to that edge as. `online`, only for
 `server-registration`, lists the other servers of that account the edge
 sees online, each as the edge's server list reports it: a server
 reinstalled under a new id shows up there while the link still names the
-old one, and the message names `aether link --from-edge <id>`.
+old one, and the message names `cloudfield link --from-edge <id>`.
 
 A link with an address carries `edge_path` only when a dial fails on both
 paths, with the edge path's layer. A failure on a connection already open
@@ -1543,7 +1543,7 @@ The dashboard also calls these methods through the same route:
 | `agent.list` | `{"account_member_id":"<member-id>"}` (optional; empty selects the caller's account) | `{"agents":[{"name":"claude","display_name":"Claude Code","glyph":"claude","source":"shipped"\|"member","installed":true,"executable":"claude","enhanced":"native"\|"adapter"\|"none","enhanced_installed":false,"switchable":true,"login_found":true,"login_problem":"","login_blocks_launch":false,"default_mode":"tui"\|"acp","enhanced_default":false,"login_missing":false,"own_account_only":false,"unavailable":"","login_command":"claude auth login","login_kind":"interactive","install_script":"...","enhanced_install_script":"..."}]}` - the caller's own shipped and member-defined agents, also for a shared account; `installed` reads the caller's `~/.local/bin`, and on a shared account is also true when only the owner's has the executable, whose installation a launch there then uses. `glyph` is the shipped name, or `custom` for a member-defined agent. `enhanced_installed`, `login_found` and `enhanced_default` are described in [harnesses.md](harnesses.md#enhanced-adapters); `default_mode` is `acp` when `enhanced_installed` is true, else `tui`, the mode a `run.launch` without `mode` starts in; `executable` is the command the agent sessions, which a member's agent may name differently from the agent; `login_found` is absent for an agent that declares no login path. `login_problem` is why the login cannot sign the agent in, empty when the server knows of none, and `login_blocks_launch` whether `run.launch` on the account refuses over it ([harnesses.md](harnesses.md#when-a-login-is-signed-out)). `login_command` is the vendor's sign-in command `cloudfield agent login` types, `login_kind` is `device` when it prints a URL and code and needs nothing typed back, else `interactive`; both are absent for a member-defined agent. `switchable` says whether `run.mode.switch` can move a running session of that agent between Standard and Enhanced. On a shared account, `login_missing` is true when a launch of that agent there is refused because its owner has no login for it (a missing or empty file), and `own_account_only` when it is refused because the name resolves to the caller's own member-defined agent, which runs only on the caller's own account, and `unavailable` carries the launch's own error when the owner's login exists but cannot be shared; at most one is set |
 | `agent.models` | `{"name":"claude","account_member_id":"<member-id>","refresh":true}` (`account_member_id` and `refresh` optional) | `{"models":[{"id":"opus","name":"Opus 5.5","description":"..."}],"default_label":"Opus 5.5 · ...","source":"agent"\|"cache"\|"none","fetched_at":"<RFC3339>","error":"..."}` - the models the agent's installed CLI offers on the account's login, cached for an hour and until Cloudfield updates the agent; `refresh` discovers again. `error` is the last failed discovery's error, also when `models` holds the last list that worked (`fetched_at` says when); a failure is retried after a minute. `cache` is Codex's own `~/.codex/models_cache.json`; `none` lists nothing. A shared account that a launch would refuse answers with that refusal. See [harnesses.md](harnesses.md#choose-a-model) |
 | `agent.install` | `{"name":"claude","enhanced":true}` (`enhanced` optional) | `{"log_tail":"...","installed":true,"enhanced_installed":true,"error":"the install command exited 1"}` - runs a shipped agent's install command, and its adapter's with `enhanced`, in the caller's environment terminal, starting it if needed; `error` is set when the command failed. Needs the launch capability. Answers within 10 minutes; one install per member at a time, a second answers `-32003` |
-| `agent.remove` | `{"name":"claude"}` | `{"removed":["~/.local/bin/claude","~/.local/bin/claude-agent-acp"]}` - removes an agent from the caller's own environment so new sessions cannot start it. A shipped name (it wins over a member's definition of the same name; `custom` is not removable) deletes its `~/.local/bin` links, the Enhanced adapter's too; `removed` lists those that existed, and none existing answers `-32602` `agent "claude" is not installed in your environment: ~/.local/bin/claude does not exist`. Any other name deletes the caller's definition and answers `{}`, or `-32602` `you have no agent "x"; aether agent list shows yours`. `-32004` `persistent homes are not enabled` without member homes. Needs the launch capability; refused with `-32003` while an install or a harness update runs in the home. Package files, logins and settings stay. Not replayed on a transport failure |
+| `agent.remove` | `{"name":"claude"}` | `{"removed":["~/.local/bin/claude","~/.local/bin/claude-agent-acp"]}` - removes an agent from the caller's own environment so new sessions cannot start it. A shipped name (it wins over a member's definition of the same name; `custom` is not removable) deletes its `~/.local/bin` links, the Enhanced adapter's too; `removed` lists those that existed, and none existing answers `-32602` `agent "claude" is not installed in your environment: ~/.local/bin/claude does not exist`. Any other name deletes the caller's definition and answers `{}`, or `-32602` `you have no agent "x"; cloudfield agent list shows yours`. `-32004` `persistent homes are not enabled` without member homes. Needs the launch capability; refused with `-32003` while an install or a harness update runs in the home. Package files, logins and settings stay. Not replayed on a transport failure |
 | `files.tree` | `{"workspace_id":"...","run_id":"...","path":"src"}` (`run_id` optional; an empty, omitted or `"."` path is the root) | `{"entries":[{"name":"main.go","kind":"file","size":1234},...]}` |
 | `files.read` | `{"workspace_id":"...","run_id":"...","path":"README.md"}` (`run_id` optional) | `{"content":"...","truncated":false,"binary":false,"size":1234,"revision":"<sha256>","writable":true}` |
 | `files.write` | `{"workspace_id":"...","run_id":"...","path":"README.md","content":"...","revision":"<sha256>"}` (`run_id` optional; an empty `revision` creates a new file) | the same `FileRead` shape as `files.read`, for the saved bytes |
@@ -2289,7 +2289,7 @@ exceeds the 64 MiB limit`.
   server's own standard image is the one without a usable gh:
 
   ```json
-  {"status":"missing","minimum":"2.81.0","detail":"OCI runtime exec failed: exec failed: unable to start container process: exec: \"gh\": executable file not found in $PATH","image":"ghcr.io/3xdevops/aether-standard:v0.2.0-alpha.5","remedy":"aether terminal stop","admin_remedy":"aether server update"}
+  {"status":"missing","minimum":"2.81.0","detail":"OCI runtime exec failed: exec failed: unable to start container process: exec: \"gh\": executable file not found in $PATH","image":"ghcr.io/3xdevops/aether-standard:v0.2.0-alpha.5","remedy":"cloudfield terminal stop","admin_remedy":"cloudfield server update"}
   ```
 
   `status`, `minimum` and `image` are always there; `version`, `detail`,
@@ -2686,10 +2686,9 @@ the server snapshot from loading.
   `asset`, so the dashboard can say an update exists, and `cloudfield update
   --check --json` prints the same check for the app's own banner.
   `update.apply` refuses from the configuration, before any lookup, and
-  `cloudfield update` without `--check` refuses likewise, with `this aether
-  is part of the Android app, which installs its updates; update the Android
-  app instead` and `this cloudfield is part of the Android app, ...`
-  respectively: the APK is the update unit, and the sidecar never replaces
+  `cloudfield update` without `--check` refuses likewise, both with `this
+  cloudfield is part of the Android app, which installs its updates; update
+  the Android app instead`: the APK is the update unit, and the sidecar never replaces
   its own binary.
 - On Android the CLI reads `AETHER_RESOLV_CONF`, a resolv.conf path, only when
   `/etc/resolv.conf` is absent; the app writes the phone's DNS servers there.
@@ -2747,7 +2746,7 @@ the server snapshot from loading.
   when the linked server runs a release older than the target, this member
   is an admin, and `server.update_status` reports the server `capable` of
   updating itself: `target_version` is then empty and `update.apply`
-  refuses with `-32002` and `update the server first: aether server
+  refuses with `-32002` and `update the server first: cloudfield server
   update`, the rule `cloudfield update` applies.
 - `cli_path` is the binary `update.apply` would replace, symlinks resolved,
   and `install_method` how: `direct` when its directory is writable by this
@@ -2921,7 +2920,7 @@ the temp directory so it never holds the app directory open), and exits
     release` when neither the server nor the latest release is ahead of
     this build (downloading it over itself would report success for work
     that changed nothing, and restart the app for nothing), or `no signed
-    release is published yet; this aether stays on <version>` when no
+    release is published yet; this cloudfield stays on <version>` when no
     release has a signed manifest and the server names none.
   - `-32003` (conflict, 409): `a release lookup or install is already
     running in this gateway` - a second click from another tab while the dialog is up.

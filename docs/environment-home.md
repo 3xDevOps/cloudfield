@@ -215,10 +215,10 @@ identity in `~/.gitconfig` in step with your name and address.
 
 | Error | Fix |
 | --- | --- |
-| `github: not logged in to github.com in the environment terminal; run aether github connect: HTTP 401: Bad credentials` | Run `cloudfield github connect`. The line ends with gh's own reason. |
+| `github: not logged in to github.com in the environment terminal; run cloudfield github connect: HTTP 401: Bad credentials` | Run `cloudfield github connect`. The line ends with gh's own reason. |
 | `github: the gh login on github.com lacks the admin:ssh_signing_key scope; run gh auth refresh -h github.com -s admin:ssh_signing_key in the environment terminal` | Run the command it names. Nothing in the home was changed. |
 | `github: gh ssh-key list on the account does not include the signing key Cloudfield generated for this member (SHA256:...); this is not about your own GitHub keys` | Run `cloudfield github connect` again. |
-| `github: gh is not on PATH in the environment terminal; ask a server admin to run aether server update, then run aether terminal stop and open the terminal again: ...` | See [No gh in the environment](#no-gh-in-the-environment). |
+| `github: gh is not on PATH in the environment terminal; ask a server admin to run cloudfield server update, then run cloudfield terminal stop and open the terminal again: ...` | See [No gh in the environment](#no-gh-in-the-environment). |
 | `github: the gh in the environment terminal is too old to check the login: 2.81.0 is the oldest gh that answers auth status --json; ...` | See [No gh in the environment](#no-gh-in-the-environment). |
 
 A missing `ssh-keygen` on the server host refuses the command before
