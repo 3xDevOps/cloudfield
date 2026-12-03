@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -281,4 +282,38 @@ func TestResendRefusedWhileOnItsWay(t *testing.T) {
 	if reply, err := c.Resend(ctx, fresh, open[0]); err != nil || reply.GetStatus() != StatusDone {
 		t.Fatalf("Resend once the link failed = %v, %v; want done", reply, err)
 	}
+}
+
+// verbose is a host that answers every call with a long error.
+type verbose struct{ hostpb.HostClient }
+
+func (verbose) Call(context.Context, *hostpb.CallRequest, ...grpc.CallOption) (*hostpb.CallReply, error) {
+	return &hostpb.CallReply{Status: StatusFailed, Error: strings.Repeat("é", 4096)}, nil
+}
+
+// A host cannot make this server keep more than maxErrorText of its text.
+func TestHostErrorTextIsCut(t *testing.T) {
+	t.Parallel()
+	db, host, _ := setup(t)
+	ctx := context.Background()
+	rec := &recorded{DB: db}
+	reply, err := NewCaller(rec).Call(ctx, host, verbose{}, &hostpb.CallRequest{RunId: "run-a", Generation: 1, Op: "boot"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Repeat("é", maxErrorText/2) + "...(7168 more bytes)"
+	if reply.GetError() != want || rec.text != want {
+		t.Fatalf("answer's error %d bytes, stored %d bytes; want both %d", len(reply.GetError()), len(rec.text), len(want))
+	}
+}
+
+// recorded keeps the last error text written to the store.
+type recorded struct {
+	*store.DB
+	text string
+}
+
+func (r *recorded) AnswerHostOp(ctx context.Context, id, state, errText string, at time.Time) error {
+	r.text = errText
+	return r.DB.AnswerHostOp(ctx, id, state, errText, at)
 }

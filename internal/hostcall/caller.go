@@ -103,6 +103,7 @@ func (c *Caller) send(ctx context.Context, client hostpb.HostClient, p *pending)
 		err = errors.New("the call is still running on the host")
 	}
 	if err != nil {
+		err = errors.New(clip(err.Error()))
 		rerr := c.ops.AnswerHostOp(context.WithoutCancel(ctx), id, store.HostOpUnknown, err.Error(), c.now())
 		c.mu.Lock()
 		if p.req.GetOp() == "" {
@@ -116,6 +117,7 @@ func (c *Caller) send(ctx context.Context, client hostpb.HostClient, p *pending)
 		}
 		return nil, fmt.Errorf("%w: %v", ErrUnknown, err)
 	}
+	reply.Error = clip(reply.GetError())
 	state, text := reply.GetStatus(), reply.GetError()
 	switch state {
 	case StatusDone, StatusFailed, StatusRefused, StatusInterrupted:
@@ -156,6 +158,17 @@ func (c *Caller) Prune(ctx context.Context) error {
 		case <-tick.C:
 		}
 	}
+}
+
+// maxErrorText bounds the text of a host's answer this server keeps, so a
+// host cannot fill the database: what is past it is cut and counted.
+const maxErrorText = 1024
+
+func clip(text string) string {
+	if len(text) <= maxErrorText {
+		return text
+	}
+	return strings.ToValidUTF8(text[:maxErrorText], "") + fmt.Sprintf("...(%d more bytes)", len(text)-maxErrorText)
 }
 
 // NeverReceived says whether reply is the host's refusal of a repeat it
