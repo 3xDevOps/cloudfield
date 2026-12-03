@@ -108,7 +108,7 @@ export function DevicesPanel({ client }: { client: Api }) {
     <div className="flex min-w-0 flex-col gap-6">
       <div className="flex min-w-0 flex-col gap-1">
         <p className="text-ui text-muted">
-          A device is a computer running aether that reaches this server through an edge. Approve a new one with Approve on its Needs you card. Use the form below only for a device whose refusal showed an approval code.
+          A device is a computer running Cloudfield that reaches this server through an edge. Approve a new one with Approve on its Needs you card. Use the form below only for a device whose refusal showed an approval code.
         </p>
         <Collapsible>
           <CollapsibleTrigger><span className="text-muted">Learn more</span></CollapsibleTrigger>
@@ -180,7 +180,7 @@ export function DevicesPanel({ client }: { client: Api }) {
       {revoking && (
         <Confirm
           title={`Revoke ${revoking.label}${isAdmin ? ` of ${owner(revoking)}` : ''}?`}
-          description="The server refuses its device key on every path, direct and through the edge, and closes its open connections. aether on that computer stops reaching this server. This cannot be undone."
+          description="The server refuses its device key on every path, direct and through the edge, and closes its open connections. Cloudfield on that computer stops reaching this server. This cannot be undone."
           action="Revoke"
           pending="Revoking…"
           onConfirm={() => client.memberDeviceRevoke(revoking.id)}

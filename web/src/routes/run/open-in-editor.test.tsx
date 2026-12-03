@@ -49,7 +49,7 @@ describe('Open in editor', () => {
     const dialog = within(await screen.findByRole('dialog', { name: 'Open in editor' }))
     for (const name of ['VS Code', 'Cursor', 'Zed']) expect(dialog.getByRole('button', { name })).toBeDefined()
     expect(dialog.getByText('ssh run-gejd5cbk74.aether')).toBeDefined()
-    expect(dialog.getByText('aether ssh-config')).toBeDefined()
+    expect(dialog.getByText('cloudfield ssh-config')).toBeDefined()
     expect(editors.map((editor) => editor.link(runHost(runID)!))).toEqual([
       'vscode://vscode-remote/ssh-remote+run-gejd5cbk74.aether/workspace',
       'cursor://vscode-remote/ssh-remote+run-gejd5cbk74.aether/workspace',

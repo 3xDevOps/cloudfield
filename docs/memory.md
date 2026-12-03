@@ -190,8 +190,8 @@ The CLI prints errors as `cloudfield: rpc error <code>: <message>`. Agents see
 | 20 cited files | `memory.add: 21 files cited; a note cites at most 20` |
 | 512 bytes per cited file | `memory.add: file 2 is 600 bytes; a cited path holds at most 512` |
 | No secrets | `memory.add: rejected, gitleaks rule github-pat at 0:22; remove the secret and retry` |
-| 20 agent notes per session | `memory.add: session run-7wjaa6aa6k already wrote 20 notes, the most one session may write; ask a member to add more (aether memory add)` |
-| Agents replace only unpinned agent notes | `memory.add: note-n329aazhqn is pinned by Dana; ask a member to replace it (aether memory add --supersedes note-n329aazhqn)` |
+| 20 agent notes per session | `memory.add: session run-7wjaa6aa6k already wrote 20 notes, the most one session may write; ask a member to add more (cloudfield memory add)` |
+| Agents replace only unpinned agent notes | `memory.add: note-n329aazhqn is pinned by Dana; ask a member to replace it (cloudfield memory add --supersedes note-n329aazhqn)` |
 | Only a member note's owner or an admin changes it | `memory.rm: permission denied: note-z7c6ep47d5 is a member note of Alice; only they or an admin may remove it` (also `pin`, `unpin`, `replace`) |
 | Only a workspace note's author or an admin pins it with `--me` | `memory.pin: permission denied: note-hwwtypyr97 is a workspace note by Alice; only they or an admin may pin it for themselves` |
 | Another member's brief is admin only | `memory.brief: another member's brief: permission denied: workspace administration requires the admin role` |

@@ -547,7 +547,7 @@ func TestDialRefusalCarriesEdgeMessageAndHost(t *testing.T) {
 			if !strings.Contains(msg, string(refusal)) || !strings.Contains(msg, c.Host()) || !strings.Contains(msg, testServerID) {
 				t.Fatalf("Dial error %q lacks the edge's words, the edge host or the server id", msg)
 			}
-			if refusal.Status() == http.StatusUnauthorized && !strings.Contains(msg, "aether login --edge "+edge.URL) {
+			if refusal.Status() == http.StatusUnauthorized && !strings.Contains(msg, "cloudfield login --edge "+edge.URL) {
 				t.Fatalf("Dial error %q lacks the sign-in command", msg)
 			}
 		})

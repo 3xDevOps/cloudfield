@@ -159,7 +159,7 @@ the request came in on, which the edge still announces. Device tokens are
 stored per address, though, and join links, claim codes and connector URLs
 the server issues after the move name the new address. A member whose
 machine holds a token only for the old address gets `not signed in to
-edge.cloudfield.ai; run: aether login --edge https://edge.cloudfield.ai` from
+edge.cloudfield.ai; run: cloudfield login --edge https://edge.cloudfield.ai` from
 such a link, and runs that once.
 
 `edge move <address>` works for any edge that serves
@@ -391,7 +391,7 @@ When the edge's key changed, the server keeps retrying and logs this. Run `edge
 trust` only after the edge's operator confirms the new fingerprint:
 
 ```
-edge key changed: pinned SHA256:<old>, edge presents SHA256:<new>; if the edge's operator rotated its key, or edge-url now names another edge, run `aether-server edge trust`
+edge key changed: pinned SHA256:<old>, edge presents SHA256:<new>; if the edge's operator rotated its key, or edge-url now names another edge, run `cloudfield-server edge trust`
 ```
 
 The server has no owner under a key it was not claimed with, so it reports itself
@@ -2017,7 +2017,7 @@ docker exec aether-edge aether-edge backup - > edge-$(date -u +%Y%m%d).db
 rotate them and copy them off the machine. A lost `edge.db` forgets every
 account, device token and owner: each client runs `cloudfield login` again, and each
 server drops its owner and logs ``edge: the edge does not know this server's
-owner; claim it again with a code from `aether-server edge claim-code` ``.
+owner; claim it again with a code from `cloudfield-server edge claim-code` ``.
 Members, roles and devices live on the servers and survive. Restoring an older
 backup brings back device tokens revoked since; a device revoked on a server
 stays revoked there.

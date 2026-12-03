@@ -94,7 +94,7 @@ func TestEgressRunReachesOnlyAllowedHosts(t *testing.T) {
 	if _, out := run(tunnel); !strings.Contains(out, "200 Connection established") || !strings.HasSuffix(out, "upstream /tunnel") {
 		t.Fatalf("CONNECT allowed.test: %q", out)
 	}
-	const denied = "403 aether: egress to denied.test denied; allow it with aether workspace env egress allow --workspace ws-1 denied.test"
+	const denied = "403 cloudfield: egress to denied.test denied; allow it with cloudfield workspace env egress allow --workspace ws-1 denied.test"
 	refused := fmt.Sprintf(`printf 'CONNECT denied.test:443 HTTP/1.1\r\nHost: denied.test:443\r\n\r\n' | timeout 20 nc %s %s`, gateway, gatewayPort)
 	if _, out := run(refused); !strings.Contains(out, denied) {
 		t.Fatalf("CONNECT denied.test: %q, want %q", out, denied)
