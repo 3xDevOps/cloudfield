@@ -117,7 +117,7 @@ func plainKeys(raw json.RawMessage) error {
 			top = stack[len(stack)-1]
 		}
 		if key, ok := tok.(string); ok && top != nil && top.object && top.wantKey {
-			if top.seen[key] || strings.IndexFunc(key, func(r rune) bool { return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_') }) >= 0 {
+			if top.seen[key] || strings.IndexFunc(key, func(r rune) bool { return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' }) >= 0 {
 				return fmt.Errorf("a key twice, or a key not written as cloudfield export writes it, before byte %d", dec.InputOffset())
 			}
 			top.seen[key], top.wantKey = true, false
