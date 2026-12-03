@@ -26,7 +26,7 @@ actionlint (lint).
 
 Files: .github/workflows/nightly.yml, .github/workflows/release-build.yml,
 scripts/nightly-plan.sh, scripts/nightly-plan-test.sh, CONTRIBUTING.md,
-docs/edge.md, docs/install.md, docs/plans/2026-11-15-release-channels.md.
+docs/edge.md, docs/plans/2026-11-15-release-channels.md.
 
 
 (a) The schedule off the hour (withheld from #1630)
@@ -109,6 +109,11 @@ number after the newest when it lands) is the real proof. On it:
   gh attestation verify oci://ghcr.io/3xdevops/aether-edge@<platform digest> \
     --repo 3xDevOps/cloudfield --predicate-type https://spdx.dev/Document/v2.3
 and the edge-manifest job's "Verify the aether-edge attestations" step.
+(c) makes a release FAIL when an SBOM attestation is missing: if the first
+nightly after merge fails in edge-manifest's verify step, the quick way
+back is to revert that one hunk of release-build.yml.
+(c) adds one new third-party action, anchore/sbom-action, pinned by
+commit (dfcb83b97731532d72be422cbc51ee64adb6fd56, v0.24.4).
 
 
 (d) A passed push CI on main starts the nightly plan
@@ -125,13 +130,17 @@ cancels the one before, so in nightly a skipped start would replace a
 waiting build now. Every CI completion on main (push, failed, the 08:00
 schedule) makes one Nightly run; those that pass policy also run the plan
 (a full-history checkout and a Go build), one at a time. The plan
-accepts EVENT=workflow_run and gives it a scheduled run's waits (30
-minutes after the newest nightly was published; an hour before a failed
-one is retried); a merge whose plan finds the wait unmet is built by the
-next start. Two nightlies therefore start at least about 40 minutes apart
-(30-minute wait plus about 10 minutes to publish), up to about 36 a day
-rather than the schedule's about 24; CONTRIBUTING.md and the plan doc say
-so, with the runner-hours (about 29 to 40 a day at most).
+accepts EVENT=workflow_run and gives it a scheduled run's waits; a merge
+whose plan finds the wait unmet is built by the next start. So that a
+start on every green main CI still gives a nightly about once an hour,
+the wait after the newest nightly was published goes from 30 to 50
+minutes for scheduled and CI-started runs alike (wait_seconds 1800 ->
+3000 in scripts/nightly-plan.sh; build now still skips it, and the hour
+before a failed nightly is retried is unchanged). With about 10 minutes
+from start to publish, two nightlies start at least about an hour apart,
+up to about 24 a day (about 19 to 27 runner-hours at most), which keeps
+the dashboard's and CLI's "at most about once an hour" true.
+CONTRIBUTING.md and the plan doc say so; install.md is unchanged.
 Why: the schedule alone gave 1 to 5 runs a day.
 Cannot be started by a pull request or a fork: a pull_request CI run
 (including a fork's, even from a branch named main) has event
@@ -167,7 +176,7 @@ Round | Reviewer and model                     | Fixed | Answered without a chan
 1     | omp, openai-codex/gpt-6.2-astra        | 3     | 1
 security | Fresh Opus subagent on (b) and (d)  | 1     | 0
 2     | Fresh Opus subagent on round 1's fixes | 1     | 0
-3     | none needed: round 2's fix was wording only
+3     | Fresh Opus subagent on the 50-minute wait delta | 1 | 0
 
 Fixed:
 - security + Opus 1 (d): a workflow_run start that policy skips joined
@@ -184,9 +193,16 @@ Fixed:
 - omp 1 (b): "the first run after the Promote ends builds" was false
   (it still waits or finds nothing new); now "runs plan as usual".
 - omp 1 (d): the docs kept the schedule's cadence; with the push CI start
-  two nightlies can start about 40 minutes apart, up to about 36 a day.
-- Opus 2: install.md and the trigger's comment still said "at most about
-  every hour".
+  and a 30-minute wait two nightlies could start about 40 minutes apart.
+  The owner's liaison chose to raise the wait to 50 minutes instead, so
+  nightlies stay about an hour apart and the docs, dashboard and CLI say
+  "about once an hour" truthfully.
+- Opus 2: the trigger's comment still gave the old cadence.
+- Opus 3 (borderline, fixed as wording): with the 50-minute wait a merge
+  can take about 1 hour 40 minutes to reach a nightly, not 1.5 hours; the
+  plan doc says so. Its note that the wait tests caught only moves of
+  about 5 minutes or more is fixed too: fixtures at 49 and 51 minutes, and
+  wait_seconds 2880 and 3120 (a 2-minute move) now fail the tests.
 
 Answered:
 - omp 1: a passed push CI on main can replace a pending 04:07 prune, so
@@ -194,13 +210,8 @@ Answered:
   set), and a lost prune only delays deleting old nightlies by a day; the
   next day's prune deletes them.
 
-Not in this patch: the dashboard (web/src/routes/settings/auto-update.tsx,
-release-channel.tsx) and CLI (cmd/aether/serverupdate.go) say nightly
-publishes "at most about once an hour", which (d) makes about 40 minutes
-at the closest. They need their own pull request with pictures.
-
 diff --git a/.github/workflows/nightly.yml b/.github/workflows/nightly.yml
-index a8f2bfac6..1dc96a5ce 100644
+index a8f2bfac6..9bfef61b7 100644
 --- a/.github/workflows/nightly.yml
 +++ b/.github/workflows/nightly.yml
 @@ -1,9 +1,10 @@
@@ -211,7 +222,7 @@ index a8f2bfac6..1dc96a5ce 100644
 -# nightly key in the nightly environment, moves nightly.json and
 -# aether-edge:nightly, and once a day prunes nightlies older than 14 days.
 +# Builds the newest main commit with green push CI as vX.Y.Z-nightly.N,
-+# 30 minutes or more after the last one was published, or at once
++# 50 minutes or more after the last one was published, or at once
 +# by an admin's "build now", signs it with the nightly key in the nightly
 +# environment, moves nightly.json and
 +# aether-edge:nightly, and once a day prunes nightlies older than 3 days.
@@ -230,7 +241,7 @@ index a8f2bfac6..1dc96a5ce 100644
      - cron: '7 4 * * *'
 +  # A push CI on main that passed starts a plan at once, since GitHub fires
 +  # the schedule only a few times a day; the plan's wait still keeps two
-+  # nightlies at least about 40 minutes apart. workflow_run always runs this
++  # nightlies at least about an hour apart. workflow_run always runs this
 +  # file as it is on main, and the policy job skips any run but a push to
 +  # this repository's main.
 +  workflow_run:
@@ -366,19 +377,21 @@ index 05cec9c4c..b75054dc2 100644
        # credentials. Until the package is public, users cannot pull it.
        - name: Check anonymous availability of the edge image
 diff --git a/CONTRIBUTING.md b/CONTRIBUTING.md
-index 87d685a81..3ed83dd1e 100644
+index 87d685a81..74b95c51d 100644
 --- a/CONTRIBUTING.md
 +++ b/CONTRIBUTING.md
-@@ -640,7 +640,8 @@ Promote then moves `aether-edge:beta` through `promote-edge.yml`
+@@ -640,8 +640,9 @@ Promote then moves `aether-edge:beta` through `promote-edge.yml`
  
  `.github/workflows/nightly.yml` builds nightlies, and does nothing until an
  admin sets the repository variable `NIGHTLY_ENABLED` to `true`. Every 30
 -minutes it takes the newest `main` commit with green push CI, waits until
+-30 minutes after the last nightly was published unless an admin ran
 +minutes (at :13 and :43), and whenever push CI on `main` passes, it takes
 +the newest `main` commit with green push CI, waits until
- 30 minutes after the last nightly was published unless an admin ran
++50 minutes after the last nightly was published unless an admin ran
  `gh workflow run nightly.yml` ("build now"), and has `release-build.yml` tag
  it `vX.Y.Z-nightly.N` with the next build number. `X.Y.Z` is the last stable
+ with its minor bumped, or the core of a higher beta (after `v0.8.7`,
 @@ -652,11 +653,23 @@ predecessor left without a release builds that tag again, but not
  before an hour has passed since the later of the tag and the newest failed
  `nightly.yml` run.
@@ -389,12 +402,12 @@ index 87d685a81..3ed83dd1e 100644
 -scheduled runs under load, so a quiet hour can also mean a run that never
 -started.
 +A build publishes about 10 minutes after its run starts, and the next
-+nightly starts with the first run 30 minutes or more after that, so two
-+start at least about 40 minutes apart: about every hour on the schedule,
-+sooner when a push CI on `main` passes just after the wait ends. GitHub delays and drops
++nightly starts with the first run 50 minutes or more after that, so a
++nightly starts about once an hour while new green commits arrive, never
++much closer than an hour after the last. GitHub delays and drops
 +scheduled runs under load; the start on a passed push CI does not depend
 +on the schedule, so a merge still starts a plan, which builds once the
-+30-minute wait has passed or leaves the commit to the next start. A
++50-minute wait has passed or leaves the commit to the next start. A
 +`workflow_run` start runs `nightly.yml` as it is on `main`, and its `policy`
 +job skips every run but a passed `push` run of `CI` on this repository's
 +`main`: never a pull request, a fork or the merge queue.
@@ -432,35 +445,11 @@ index bf43bf20f..33a5499b6 100644
  ### Configuration
  
  Every option is a flag whose default comes from the environment variable beside
-diff --git a/docs/install.md b/docs/install.md
-index fa6498f22..6317c3949 100644
---- a/docs/install.md
-+++ b/docs/install.md
-@@ -1121,7 +1121,7 @@ those of every channel above it in stability:
- | --- | --- | --- |
- | `stable` | stable releases | an admin promotes a beta |
- | `beta` | beta and stable | an admin promotes a nightly |
--| `nightly` | all three | the newest `main` commit whose CI is green, built at most about every hour |
-+| `nightly` | all three | the newest `main` commit whose CI is green, built about every hour, at least about 40 minutes apart |
- 
- The tag shows the channel (`v0.9.0-nightly.12`, `v0.9.0-beta.2`, `v0.9.0`),
- and the signed manifest carries it too ([Verified
-@@ -1300,8 +1300,8 @@ time the new server takes to reconnect its sessions. During it:
-   migration to finish starting; the rollback's error gives the copy's time and how long ago
-   that was.
- 
--On the nightly channel a scheduled release is published at most about every hour,
--but the server checks only every 6 hours, so this setting restarts it
-+On the nightly channel a release is published about every hour, at least
-+about 40 minutes apart, but the server checks only every 6 hours, so this setting restarts it
- up to about 4 times a day by itself, and once more for each check someone runs
- by hand (**Check now**, or **Check for Updates…** in the desktop app) that
- finds a newer nightly.
 diff --git a/docs/plans/2026-11-15-release-channels.md b/docs/plans/2026-11-15-release-channels.md
-index 76b784ade..c012dbdd1 100644
+index 76b784ade..f6dd4a532 100644
 --- a/docs/plans/2026-11-15-release-channels.md
 +++ b/docs/plans/2026-11-15-release-channels.md
-@@ -560,35 +560,41 @@ it only with that run's attestation and a passing `release-check`.
+@@ -560,36 +560,41 @@ it only with that run's attestation and a passing `release-check`.
  
  `nightly.yml` runs:
  
@@ -469,7 +458,8 @@ index 76b784ade..c012dbdd1 100644
 +- on `workflow_run` when a `push` run of `CI` on this repository's `main`
 +  passes (the schedule fires only a few times a day), and
  - on `workflow_dispatch` ("build now", admin only, which skips the
-   30-minute wait after the newest nightly and the hour's wait before a
+-  30-minute wait after the newest nightly and the hour's wait before a
++  50-minute wait after the newest nightly and the hour's wait before a
    failed one is retried).
  
  Each run:
@@ -482,10 +472,11 @@ index 76b784ade..c012dbdd1 100644
     passes `scripts/release-ci-check.sh`.
 -2. Stops if that commit is already the newest nightly's.
 -3. Stops, unless dispatched, if the newest nightly was published less
+-   than 30 minutes ago.
+-4. Builds and publishes it.
 +3. Stops if that commit is already the newest nightly's.
 +4. Stops, unless dispatched, if the newest nightly was published less
-    than 30 minutes ago.
--4. Builds and publishes it.
++   than 50 minutes ago.
 +5. Builds and publishes it.
  
  It runs in one concurrency group with `cancel-in-progress: false`, so one
@@ -500,22 +491,20 @@ index 76b784ade..c012dbdd1 100644
 -A build publishes about 10 minutes after its run starts, so with runs
 -every 30 minutes a nightly starts about every hour while new green commits
 -arrive, and a late scheduled run can put two about 45 minutes apart. At
--most about 24 nightlies a day, and fewer on quiet days. One build ran 31
 +A build publishes about 10 minutes after its run starts, and the next
-+nightly starts with the first run 30 minutes or more after that, so two
-+start at least about 40 minutes apart: about every hour on the schedule,
-+sooner when a push CI on `main` passes just after the wait ends. At most
-+about 36 nightlies a day, and fewer on quiet days. One build ran 31
++nightly starts with the first run 50 minutes or more after that, so two
++start at least about an hour apart while new green commits arrive. At
+ most about 24 nightlies a day, and fewer on quiet days. One build ran 31
  jobs on GitHub-hosted runners for 47.7 runner-minutes, 67 with each job
--rounded up to a whole minute (run 47016408105 on 2026-12-03), so 24 come
--to about 19 to 27 runner-hours. Once its push CI is green, a merge is in a
-+rounded up to a whole minute (run 47016408105 on 2026-12-03), so 36 come
-+to about 29 to 40 runner-hours. Once its push CI is green, a merge is in a
- nightly within about 1.5 hours when the scheduled runs come on time and
+ rounded up to a whole minute (run 47016408105 on 2026-12-03), so 24 come
+ to about 19 to 27 runner-hours. Once its push CI is green, a merge is in a
+-nightly within about 1.5 hours when the scheduled runs come on time and
++nightly within about 1 hour 40 minutes when the scheduled runs come on time and
  the build succeeds; "build now" skips the wait, not the build.
  
+ ### Tagging
 diff --git a/scripts/nightly-plan-test.sh b/scripts/nightly-plan-test.sh
-index 2ea45724e..4a6cb0573 100644
+index 2ea45724e..3772651f6 100644
 --- a/scripts/nightly-plan-test.sh
 +++ b/scripts/nightly-plan-test.sh
 @@ -40,6 +40,12 @@ case "$*" in
@@ -531,6 +520,38 @@ index 2ea45724e..4a6cb0573 100644
  "api repos/3xDevOps/Aether/collaborators/"*)
  	user=${2#repos/3xDevOps/Aether/collaborators/}
  	user=${user%/permission}
+@@ -73,11 +79,11 @@ c() { git -C "$repo" rev-parse "HEAD~$((4 - $1))"; }
+ git -C "$repo" -c user.name=t -c user.email=t@example.com tag -a v0.9.0-nightly.1 -m "$(printf 'v0.9.0-nightly.1\n\nbuild: 2')" "$(c 1)"
+ side=$(git -C "$repo" -c user.name=t -c user.email=t@example.com commit-tree -m side "$(git -C "$repo" rev-parse 'HEAD^{tree}')")
+ 
+-# A nightly published 20 minutes ago holds a scheduled run back, one
+-# published 40 minutes ago does not; a try 40 minutes ago holds a retry back,
++# A nightly published 49 minutes ago holds a scheduled run back, one
++# published 51 minutes ago does not; a try 40 minutes ago holds a retry back,
+ # one 70 minutes ago does not.
+-recent=$(date -u -d '-20 minutes' +%Y-%m-%dT%H:%M:%SZ)
+-old=$(date -u -d '-40 minutes' +%Y-%m-%dT%H:%M:%SZ)
++recent=$(date -u -d '-49 minutes' +%Y-%m-%dT%H:%M:%SZ)
++old=$(date -u -d '-51 minutes' +%Y-%m-%dT%H:%M:%SZ)
+ tried=$(date -u -d '-40 minutes' +%Y-%m-%dT%H:%M:%SZ)
+ retry=$(date -u -d '-70 minutes' +%Y-%m-%dT%H:%M:%SZ)
+ older=$(date -u -d '-90 minutes' +%Y-%m-%dT%H:%M:%SZ)
+@@ -135,13 +141,13 @@ plan schedule || fail "no new green: $(cat "$tmp/err")"
+ want run=false "no new green"
+ grep -q 'is already v0.9.0-nightly.1' "$tmp/out" || fail "reason: $(cat "$tmp/out")"
+ 
+-# A scheduled run waits 30 minutes after the newest nightly was published.
++# A scheduled run waits 50 minutes after the newest nightly was published.
+ reset
+ printf '%s\n' "$(c 4)" >"$STATE/green"
+ set_state newest-published-at "$recent"
+ plan schedule || fail "wait: $(cat "$tmp/err")"
+ want run=false wait
+-grep -q 'a scheduled nightly waits 30 minutes after the last was published' "$tmp/out" || fail "wait reason: $(cat "$tmp/out")"
++grep -q 'a scheduled nightly waits 50 minutes after the last was published' "$tmp/out" || fail "wait reason: $(cat "$tmp/out")"
+ 
+ # A non-admin's dispatch does not skip the wait; an admin's does.
+ echo mallory >"$STATE/dispatchers"
 @@ -157,7 +163,36 @@ want "commit=$(c 4)" "admin dispatch"
  : >"$STATE/log"
  plan workflow_dispatch || fail "build now: $(cat "$tmp/err")"
@@ -570,7 +591,7 @@ index 2ea45724e..4a6cb0573 100644
  # The first nightly: no newest, first-pointer passed on.
  reset
 diff --git a/scripts/nightly-plan.sh b/scripts/nightly-plan.sh
-index 59d8049fb..bb0d707dd 100644
+index 59d8049fb..5444fff47 100644
 --- a/scripts/nightly-plan.sh
 +++ b/scripts/nightly-plan.sh
 @@ -1,7 +1,7 @@
@@ -583,20 +604,25 @@ index 59d8049fb..bb0d707dd 100644
  # releases and the channels release's pointers, has nightly-plan
  # ($NIGHTLY_PLAN, built from main) verify them, and walks main back from
  # HEAD to the newest commit whose push CI passes release-ci-check.sh. Prints
-@@ -16,9 +16,10 @@ run_id="${RUN_ID:?nightly-plan: RUN_ID is empty}"
- script_dir=$(dirname -- "$0")
+@@ -17,12 +17,13 @@ script_dir=$(dirname -- "$0")
  # How far back from main's head a green commit is looked for, how long a
  # scheduled run waits after the newest nightly was published, and how long
--# after the last try it retries a failed one. Runs start every 30 minutes
+ # after the last try it retries a failed one. Runs start every 30 minutes
 -# and a build publishes about 10 minutes after its run starts, so a
 -# 30-minute wait starts a nightly about every hour. A failed run's try is
-+# after the last try it retries a failed one. Scheduled runs start every
-+# 30 minutes, push CI on main starts more, and a build publishes about 10
-+# minutes after its run starts, so two nightlies start at least about 40
-+# minutes apart and about an hour on the schedule. A failed run's try is
- # counted from that run's start, so a 30-minute retry wait would retry at
- # every run; an hour keeps retries to about one an hour.
+-# counted from that run's start, so a 30-minute retry wait would retry at
+-# every run; an hour keeps retries to about one an hour.
++# and on every passed push CI on main, and a build publishes about 10
++# minutes after its run starts, so a 50-minute wait keeps two nightlies at
++# least about an hour apart. A failed run's try is counted from that run's
++# start, so a 30-minute retry wait would retry at every run; an hour keeps
++# retries to about one an hour.
  walk="${NIGHTLY_WALK:-30}"
+-wait_seconds=1800
++wait_seconds=3000
+ retry_seconds=3600
+ 
+ fail() {
 @@ -36,7 +37,17 @@ skip() {
  	exit 0
  }
@@ -634,3 +660,12 @@ index 59d8049fb..bb0d707dd 100644
  	since=$(date -u -d "$1" +%Y-%m-%dT%H:%M:%SZ)
  	age=$(($(date +%s) - $(date -d "$since" +%s)))
  	[ "$age" -lt "$2" ] || return 0
+@@ -116,7 +127,7 @@ done
+ [ -n "$commit" ] || skip "none of main's last $walk commits has green push CI"
+ 
+ published=$(value newest-published-at)
+-waited "$published" "$wait_seconds" || skip "$(value newest-tag) was published at $published; a scheduled nightly waits 30 minutes after the last was published"
++waited "$published" "$wait_seconds" || skip "$(value newest-tag) was published at $published; a scheduled nightly waits 50 minutes after the last was published"
+ 
+ echo "run=true"
+ echo "reason=building $commit"
