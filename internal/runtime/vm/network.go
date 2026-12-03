@@ -197,6 +197,9 @@ table inet {{.Table}} {
 		type filter hook forward priority filter - 1; policy accept;
 		iifname "{{.EgressTaps}}*" reject with icmpx admin-prohibited
 		iifname "{{.Taps}}*" tcp flags syn tcp option maxseg size set rt mtu
+{{- if .Primary}}
+		iifname "{{.Taps}}*" ip daddr { {{range $i, $a := .Primary}}{{if $i}}, {{end}}{{$a}}{{end}} } reject with icmpx admin-prohibited
+{{- end}}
 {{- if .Uplinks}}
 		iifname "{{.Taps}}*" oifname { {{range $i, $u := .Uplinks}}{{if $i}}, {{end}}"{{$u}}"{{end}} } meta mark set meta mark | {{.Mark}} accept
 {{- end}}
@@ -248,7 +251,7 @@ func (e *engine) ensureNetwork(ctx context.Context) error {
 	if err = firewall.Execute(&rules, map[string]any{
 		"Table": firewallTable, "Taps": tapPrefix, "EgressTaps": egressTapPrefix,
 		"Proxy": proxyAddr, "ProxyPort": egress.Port, "Subnet": vmSubnet, "DNSUDP": dnsUDP, "DNSTCP": dnsTCP,
-		"Uplinks": links, "DNS": hostDNS(), "Mark": fmt.Sprintf("%#x", allowedMark),
+		"Uplinks": links, "DNS": hostDNS(), "Mark": fmt.Sprintf("%#x", allowedMark), "Primary": e.primary,
 	}); err != nil {
 		return fmt.Errorf("vm runtime: write the VM firewall: %w", err)
 	}
@@ -271,6 +274,35 @@ func (e *engine) ensureNetwork(ctx context.Context) error {
 		}
 		if err = e.run(ctx, "iptables", append([]string{"-w", "-t", "filter", "-I"}, rule...)...); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// StartHostNetwork runs when a host agent starts, before it creates or
+// boots a VM: from then on the firewall rejects VM traffic to the primary's
+// addresses. VMs that outlived the agent get their network, DNS relay
+// included, set up again now; otherwise only a boot or restore would.
+// VMs have no IPv6, so only IPv4 addresses are kept.
+func (r *Runtime) StartHostNetwork(ctx context.Context, primary []netip.Addr) error {
+	var v4 []netip.Addr
+	for _, a := range primary {
+		if a = a.Unmap(); a.Is4() {
+			v4 = append(v4, a)
+		}
+	}
+	slices.SortFunc(v4, netip.Addr.Compare)
+	e := r.vms
+	e.netMu.Lock()
+	e.primary = slices.Compact(v4)
+	e.netMu.Unlock()
+	keys, err := e.keys()
+	if err != nil {
+		return err
+	}
+	for _, key := range keys {
+		if rec, loadErr := e.load(key); loadErr == nil && rec.Net != offline {
+			return e.ensureNetwork(ctx)
 		}
 	}
 	return nil

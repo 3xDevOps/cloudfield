@@ -250,3 +250,47 @@ func TestUplinksAreTheHostsOwnLinks(t *testing.T) {
 		t.Errorf("uplinks with the internet through eth0 = %v, want %v", got, want)
 	}
 }
+
+// A host agent that restarts with VMs sets their network up again, DNS
+// relay included, with the primary's addresses rejected; with no VM it
+// touches nothing, and an engine never told of a primary writes no such rule.
+func TestStartHostNetwork(t *testing.T) {
+	h := newHarness(t)
+	if err := h.engine.ensureNetwork(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	rules, err := os.ReadFile(filepath.Join(h.engine.root, firewallFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(rules), "reject"); n != 3 {
+		t.Errorf("a server with no primary has %d reject rules, want the 3 it always had:\n%s", n, rules)
+	}
+
+	empty := newHarness(t)
+	if err = (&Runtime{vms: empty.engine}).StartHostNetwork(t.Context(), []netip.Addr{netip.MustParseAddr("192.0.2.7")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, statErr := os.Stat(filepath.Join(empty.engine.root, firewallFile)); !errors.Is(statErr, os.ErrNotExist) || empty.engine.dns != nil {
+		t.Errorf("a host with no VM set up their network: firewall %v, relay %v", statErr, empty.engine.dns)
+	}
+
+	h.createStarted("run-a", sessionSpec("run-a"))
+	restarted := h.newEngine(h.engine.cfg.DataDir)
+	primary := []netip.Addr{netip.MustParseAddr("198.51.100.4"), netip.MustParseAddr("::ffff:192.0.2.7"), netip.MustParseAddr("2001:db8::1"), netip.MustParseAddr("192.0.2.7")}
+	if err = (&Runtime{vms: restarted}).StartHostNetwork(t.Context(), primary); err != nil {
+		t.Fatal(err)
+	}
+	if restarted.dns == nil {
+		t.Fatal("the DNS relay did not come back with the host agent")
+	}
+	if rules, err = os.ReadFile(filepath.Join(restarted.root, firewallFile)); err != nil {
+		t.Fatal(err)
+	}
+	reject := strings.Index(string(rules), `iifname "aethervm*" ip daddr { 192.0.2.7, 198.51.100.4 } reject with icmpx admin-prohibited`)
+	allowed := strings.Index(string(rules), `meta mark set meta mark | 0x1000000 accept`+"\n\t\tiifname \"aethervm*\" reject")
+	last := strings.Index(string(rules), "iifname \"aethervm*\" reject with icmpx admin-prohibited\n\t\toifname")
+	if reject < 0 || last < 0 || reject > last || allowed >= 0 && reject > allowed {
+		t.Errorf("the primary's addresses are not rejected before VM traffic is let out:\n%s", rules)
+	}
+}
