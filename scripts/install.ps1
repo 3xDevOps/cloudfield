@@ -30,6 +30,14 @@
 .PARAMETER Role
   client (the default) installs the CLI and the desktop app.  none installs
   only the CLI.  AETHER_ROLE supplies the default.
+
+.NOTES
+  CLOUDFIELD_REPO is the GitHub repository to install from, for a fork
+  (default 3xDevOps/cloudfield).  CLOUDFIELD_BASE_URL is an HTTPS mirror of
+  the release assets (default https://github.com/<repo>/releases/download).
+  CLOUDFIELD_VERSION, CLOUDFIELD_BIN_DIR and CLOUDFIELD_ROLE set the
+  parameters' defaults.  Each CLOUDFIELD_<name> wins over AETHER_<name>
+  when it is not blank.
 #>
 [CmdletBinding()]
 param(
