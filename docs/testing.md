@@ -1474,7 +1474,7 @@ and one package at a time there. A shard is the tests it names, so
 | `checkout` | `internal/runtime/vm` | `BootForCaptureCommitsAStoppedVMsWork`, `CheckoutLivesOnTheVMDisk`, `GitServiceBesideAFullSession`, `PreparedCheckoutDiskOutlivesItsLastCheckout`, `DockerAnswersRightAfterLaunch` |
 | `memory` | `internal/runtime/vm` | `ColdMemoryReturnsToTheHost`, `BuildCacheReturnsToTheHost`, `SaveWritesOnlyWhatTheSessionUses` |
 | `mid` | `internal/runtime/vm` | `GuestConsoleFloodStaysBounded`, `BrowserInTheSessionVM`, `BrowserPagesSurviveASave`, `Network`, `SaveOfAFullVMNeverReachesTheUnitsMemoryLimit`, `ASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain`, `AResumeAfterASnapshotGivesTheUnitItsMemoryLimitBack` |
-| `state` | `internal/runtime/vm` | `LoginFilesAreCurrentAcrossVMs`, `LoginFileNow`, `SavesAVMAnOlderServerLeftPaused`, `DiskUseFollowsWhatTheGuestKeeps`, `ClosedSessionStartsAgainFromItsDisks`, `GuestFullOfMemoryKeepsItsVM`, `HomeReadsFast`, `CacheStartsFromTheMembersLastSession`, `WakeLoadsBackWhatWasSaved`, `SaveEnvironmentWhileTheTerminalRuns` |
+| `state` | `internal/runtime/vm` | `LoginFilesAreCurrentAcrossVMs`, `SavesAVMAnOlderServerLeftPaused`, `DiskUseFollowsWhatTheGuestKeeps`, `ClosedSessionStartsAgainFromItsDisks`, `GuestFullOfMemoryKeepsItsVM`, `HomeReadsFast`, `CacheStartsFromTheMembersLastSession`, `WakeLoadsBackWhatWasSaved`, `SaveEnvironmentWhileTheTerminalRuns` |
 | `vm-rest` | `internal/runtime/vm` | Every test no row above names, which is where a test with a new name lands |
 | `packages` | Every other package | All of them, which is where a new package lands |
 
@@ -1487,8 +1487,8 @@ The target builds the test binaries and `aether-server` with
 `CGO_ENABLED=0`: the binaries also run inside the VMs, where there are no
 libraries. It builds them, and keeps the disks, in a new private directory
 under `$TMPDIR` (default `/tmp`) that it removes at the end: root runs that
-server, so no other user may be able to replace it. A VM in the default run gets at most 5 GiB; on a CI runner the tests take
-about 24 minutes.
+server, so no other user may be able to replace it. A VM in the default run gets at most 5 GiB; on one CI runner the tests take
+about 24 minutes, and CI's slowest shard, `sleepwake`, six to seven.
 
 `TestKVMASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain` runs
 `systemctl daemon-reload` during a save only when

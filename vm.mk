@@ -30,7 +30,7 @@ KVM_TESTS_sleepwake := SleepWakeChain
 KVM_TESTS_checkout  := BootForCaptureCommitsAStoppedVMsWork|CheckoutLivesOnTheVMDisk|GitServiceBesideAFullSession|PreparedCheckoutDiskOutlivesItsLastCheckout|DockerAnswersRightAfterLaunch
 KVM_TESTS_memory    := ColdMemoryReturnsToTheHost|BuildCacheReturnsToTheHost|SaveWritesOnlyWhatTheSessionUses
 KVM_TESTS_mid       := GuestConsoleFloodStaysBounded|BrowserInTheSessionVM|BrowserPagesSurviveASave|Network|SaveOfAFullVMNeverReachesTheUnitsMemoryLimit|ASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain|AResumeAfterASnapshotGivesTheUnitItsMemoryLimitBack
-KVM_TESTS_state     := LoginFilesAreCurrentAcrossVMs|LoginFileNow|SavesAVMAnOlderServerLeftPaused|DiskUseFollowsWhatTheGuestKeeps|ClosedSessionStartsAgainFromItsDisks|GuestFullOfMemoryKeepsItsVM|HomeReadsFast|CacheStartsFromTheMembersLastSession|WakeLoadsBackWhatWasSaved|SaveEnvironmentWhileTheTerminalRuns
+KVM_TESTS_state     := LoginFilesAreCurrentAcrossVMs|SavesAVMAnOlderServerLeftPaused|DiskUseFollowsWhatTheGuestKeeps|ClosedSessionStartsAgainFromItsDisks|GuestFullOfMemoryKeepsItsVM|HomeReadsFast|CacheStartsFromTheMembersLastSession|WakeLoadsBackWhatWasSaved|SaveEnvironmentWhileTheTerminalRuns
 ifneq ($(KVM_SHARD),)
 ifeq ($(filter $(KVM_SHARD),$(KVM_SHARDS)),)
 $(error KVM_SHARD is $(KVM_SHARD); it is one of: $(KVM_SHARDS))
