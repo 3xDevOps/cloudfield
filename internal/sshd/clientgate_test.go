@@ -124,7 +124,7 @@ func wantUpgradeRequiredWith(t *testing.T, err error, clientVersion, command str
 		client = "older than " + gateFloor
 	}
 	wantMessage := "this aether is " + client + " and the server runs " + gateRelease +
-		"; update this client first: run `" + command + "` (desktop or Android: Update in the app), then retry"
+		"; update this client first: run `" + command + "` (desktop or Android: Update in the app; an Android app without it: install the latest aether-android.apk), then retry"
 	if perr.Message != wantMessage {
 		t.Errorf("message = %q\nwant      %q", perr.Message, wantMessage)
 	}

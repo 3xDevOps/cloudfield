@@ -243,7 +243,7 @@ func UpgradeRequired(clientVersion, serverVersion, minClientVersion, command str
 	return &Error{
 		Code: CodeUpgradeRequired,
 		Message: fmt.Sprintf("this aether is %s and the server runs %s; update this client first: run `%s` "+
-			"(desktop or Android: Update in the app), then retry",
+			"(desktop or Android: Update in the app; an Android app without it: install the latest aether-android.apk), then retry",
 			client, serverVersion, command),
 		Data: data,
 	}
