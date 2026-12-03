@@ -276,15 +276,15 @@ func TestRegionalRelayThatRefusesConnections(t *testing.T) {
 	}
 
 	// A client that has not met the failure asks for a relay and gets none.
+	handoffs := h.regional(g.origin).Handoffs
 	bo := h.login(bob)[0]
 	h.join(h.control(al, s), bo, s, "collaborator")
-	handoffs := h.regional(g.origin).Handoffs
-	if handoffs > 1 {
-		t.Fatalf("%d hand-offs before the later connection, want at most the first", handoffs)
-	}
 	alive(t, "a later connection", h.mustDial(bo, s))
 	if r := h.regional(g.origin); r.Handoffs != handoffs {
 		t.Fatalf("%d hand-offs to a relay the server left", r.Handoffs-handoffs)
+	}
+	if n := h.relay().Metrics().Refusals["server did not attach at the regional relay"]; n != 1 {
+		t.Fatalf("%d failed attaches counted after the later connections", n)
 	}
 }
 
