@@ -940,6 +940,23 @@ func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params 
 			}
 		}
 	}
+	if !s.superAdmin(ctx, to) {
+		saved, lerr := s.cfg.Store.ServerRunLimits(ctx)
+		if lerr != nil {
+			return nil, rpcError(fmt.Errorf("%s: read the server's session limits: %w", protocol.MethodRunHandoff, lerr))
+		}
+		auto := s.cfg.RunLimits
+		server := domain.RunLimits{
+			CPUs:        cmp.Or(saved.CPUs, auto.CPUs),
+			MemoryBytes: cmp.Or(saved.MemoryBytes, auto.MemoryBytes),
+			Pids:        cmp.Or(saved.Pids, auto.Pids),
+		}
+		if run.Limits.CPUs > server.CPUs || run.Limits.MemoryBytes > server.MemoryBytes || run.Limits.Pids > server.Pids {
+			sessionText, serverText := limitsTexts(run.Limits, server)
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("%s: cannot hand off to %s: the session's limits (%s) are above the server's (%s); only a super admin can take it",
+				protocol.MethodRunHandoff, recipient.DisplayName, sessionText, serverText)}
+		}
+	}
 	from := run.MemberID
 	outbox, ok := s.cfg.Store.(store.HandoffOutboxStore)
 	if !ok {
