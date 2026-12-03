@@ -979,7 +979,7 @@ link_steps() {
 
 echo
 case "$ROLE" in
-server) echo "This machine is your Aether server: agents run here." ;;
+server) echo "This machine is your Cloudfield server: agents run here." ;;
 client) echo "This machine is a client: you work here and connect to a server." ;;
 *) echo "The binaries are installed. Nothing else was set up on this machine." ;;
 esac

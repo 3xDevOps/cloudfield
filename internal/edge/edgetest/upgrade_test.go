@@ -104,9 +104,10 @@ type qualify struct {
 	withdrawn map[string]bool
 }
 
-// qualifyTLS is one certificate for the edge's two origins and GitHub's
-// two hosts, trusted by the edge, the updater's curl and this process,
-// which reads its roots once, so every starting point shares it.
+// qualifyTLS is one certificate for the edge's two origins, the regional
+// relay's and GitHub's two hosts, trusted by the edge, the updater's curl
+// and this process, which reads its roots once, so every starting point
+// shares it.
 type qualifyTLS struct {
 	cert, key []byte
 	ca        string
@@ -115,10 +116,11 @@ type qualifyTLS struct {
 // TestEdgeUpgrade qualifies an edge upgrade against real containers, as
 // docs/testing.md, "Edge upgrade qualification", describes: from each
 // release a channel's hosts run, with accounts and claimed servers, to
-// this tree, and from the first of them on through a failed release, a
-// release that migrates and fails, an additive migration and a rollback
-// onto the migrated database, and the previous release's server on the
-// new edge.
+// this tree beside a regional relay, and from the first of them on through
+// a failed release, a release that migrates and fails, an additive
+// migration and a rollback onto the migrated database, an update and a
+// rollback of the relay, and the previous release's server on the new
+// edge.
 func TestEdgeUpgrade(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Fatal("TestEdgeUpgrade needs root: the edge's data directory belongs to uid 65532 (sudo make test-edge-upgrade)")
@@ -126,7 +128,7 @@ func TestEdgeUpgrade(t *testing.T) {
 	root := strings.TrimSpace(mustOutput(t, "git", "rev-parse", "--show-toplevel"))
 	starts := startingPoints(t, root, os.Getenv("EDGE_QUALIFY_CHANNEL"))
 	work := t.TempDir()
-	cert, key := selfSigned(t, "localhost", "127.0.0.1", "github.com", "api.github.com")
+	cert, key := selfSigned(t, "localhost", "127.0.0.1", "github.com", "api.github.com", relayHost)
 	tls := qualifyTLS{cert: cert, key: key, ca: filepath.Join(work, "ca.pem")}
 	if err := os.WriteFile(tls.ca, cert, 0o444); err != nil {
 		t.Fatal(err)
@@ -202,7 +204,8 @@ func qualifyFrom(t *testing.T, tls qualifyTLS, lab *qualify, imgs builds, prev s
 
 	q.setDigest(prevImg.digest)
 	q.compose("up", "-d", "--wait", "aether-edge")
-	q.fingerprint = q.edgeFingerprint()
+	info := q.edgeInfo()
+	q.fingerprint = info.Fingerprint
 	t.Logf("%s runs with edge key %s", prevTag, q.fingerprint)
 	q.h = &harness{t: t, github: q.github, signinURL: q.originFor("localhost"), relayURL: q.originFor("127.0.0.1")}
 	clients := q.h.login(alice, bob)
@@ -213,8 +216,11 @@ func qualifyFrom(t *testing.T, tls qualifyTLS, lab *qualify, imgs builds, prev s
 	q.requireData(prevImg, clients, servers)
 
 	q.promote(a)
+	// Started before the edge takes a, whose first probe then finds it up.
+	regionalRelay := q.startRelay(tls, a, info.Key)
 	q.update(0, "now running "+a.version)
 	q.requireData(a, clients, servers)
+	regionalRelay.require(a)
 	if !full {
 		q.previousServer(<-peer, worktree, clients[0])
 		return
@@ -247,6 +253,12 @@ func qualifyFrom(t *testing.T, tls qualifyTLS, lab *qualify, imgs builds, prev s
 
 	before := q.backups(fmt.Sprintf("edge-v%d-v%d-*.db", a.schema, a.schema+1))
 	q.promote(m)
+	// The relay switches first, as its timer runs before the edge's;
+	// require needs the edge restarted since.
+	out = regionalRelay.update(0, "now running "+m.version)
+	if strings.Contains(out, "backed up") {
+		t.Fatalf("the regional relay's update backed up a database")
+	}
 	q.update(0, "now running "+m.version)
 	after := q.backups(fmt.Sprintf("edge-v%d-v%d-*.db", a.schema, a.schema+1))
 	if len(after) == 0 || slices.Contains(before, after[len(after)-1]) {
@@ -257,9 +269,11 @@ func qualifyFrom(t *testing.T, tls qualifyTLS, lab *qualify, imgs builds, prev s
 	}
 	q.requireData(m, clients, servers)
 	q.requireSchema(a.schema + 1)
+	regionalRelay.require(m)
 
 	q.previousServer(<-peer, worktree, clients[0])
 
+	regionalRelay.update(0, "now running "+a.version, "--rollback")
 	out = q.update(0, "now running "+a.version, "--rollback")
 	if strings.Contains(out, "restoring") {
 		t.Fatalf("the rollback restored a backup, but %s runs on the additive schema %d", a.version, a.schema+1)
@@ -267,6 +281,7 @@ func qualifyFrom(t *testing.T, tls qualifyTLS, lab *qualify, imgs builds, prev s
 	q.requireFailed(m)
 	q.requireData(a, clients, servers)
 	q.requireSchema(a.schema + 1)
+	regionalRelay.require(a)
 	if n := q.fetched(a.version) - asked; n != 0 {
 		t.Fatalf("%s's manifest was requested %d times after GitHub stopped serving it; the updater must read its kept copy", a.version, n)
 	}
@@ -344,14 +359,18 @@ services:
       AETHER_EDGE_RELAY_ORIGIN: https://127.0.0.1:%s
       AETHER_EDGE_TRUSTED_PROXIES: %s/32
       AETHER_EDGE_GITHUB_CLIENT_ID: fake-client-id
+      AETHER_EDGE_REGIONAL_RELAYS: %s
       SSL_CERT_FILE: /run/qualify/ca.pem
     volumes:
       - ./ca.pem:/run/qualify/ca.pem:ro
+    networks:
+      proxy:
+        aliases: [edge.qualify.test]
 networks:
   proxy:
     name: %s
     external: true
-`, q.network, q.registry, port, port, proxyIP, q.network), 0o644)
+`, q.network, q.registry, port, port, proxyIP, relayOrigin, q.network), 0o644)
 	q.write(filepath.Join(q.dir, "ca.pem"), cert, 0o444)
 	q.write(filepath.Join(q.dir, "github-client-secret"), []byte("fake-client-secret\n"), 0o400)
 	q.mkdir(filepath.Join(q.dir, "data"), 0o700)
@@ -557,12 +576,19 @@ func (q *qualify) setDigest(digest string) {
 	q.write(filepath.Join(q.dir, ".env"), []byte("AETHER_EDGE_DIGEST="+digest+"\n"), 0o644)
 }
 
-// update runs scripts/edge-update.sh with args and wants exit status
-// code and want in its output.
+// update runs scripts/edge-update.sh for the edge with args and wants exit
+// status code and want in its output.
 func (q *qualify) update(code int, want string, args ...string) string {
 	q.t.Helper()
+	return q.runUpdater(q.env, code, want, args...)
+}
+
+// runUpdater runs scripts/edge-update.sh in env with args and wants exit
+// status code and want in its output.
+func (q *qualify) runUpdater(env []string, code int, want string, args ...string) string {
+	q.t.Helper()
 	cmd := exec.Command("sh", append([]string{filepath.Join(q.root, "scripts", "edge-update.sh")}, args...)...)
-	cmd.Env = q.env
+	cmd.Env = env
 	start := time.Now()
 	out, err := cmd.CombinedOutput()
 	got := 0
@@ -590,8 +616,8 @@ func (q *qualify) originFor(host string) string {
 	return "https://" + host + ":" + port
 }
 
-// edgeFingerprint is the fingerprint /v1/edge serves through the proxy.
-func (q *qualify) edgeFingerprint() string {
+// edgeInfo is what /v1/edge serves through the proxy.
+func (q *qualify) edgeInfo() edgeproto.EdgeInfo {
 	q.t.Helper()
 	req, err := http.NewRequest(http.MethodGet, q.originFor("127.0.0.1")+"/v1/edge", nil)
 	if err != nil {
@@ -603,13 +629,11 @@ func (q *qualify) edgeFingerprint() string {
 		q.t.Fatal(err)
 	}
 	defer resp.Body.Close() //nolint:errcheck // decoded
-	var info struct {
-		Fingerprint string `json:"fingerprint"`
-	}
+	var info edgeproto.EdgeInfo
 	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil || info.Fingerprint == "" {
 		q.t.Fatalf("GET /v1/edge: %s %v", resp.Status, err)
 	}
-	return info.Fingerprint
+	return info
 }
 
 // claim makes c the owner of the server id with its claim code.
@@ -632,7 +656,7 @@ func (q *qualify) requireData(img edgeImage, clients []*client, servers []*serve
 	if v := q.edge("version"); !strings.Contains(v, img.version) {
 		q.t.Fatalf("the edge reports %q, want %s", v, img.version)
 	}
-	if fp := q.edgeFingerprint(); fp != q.fingerprint {
+	if fp := q.edgeInfo().Fingerprint; fp != q.fingerprint {
 		q.t.Fatalf("%s serves edge key %s, want %s", img.version, fp, q.fingerprint)
 	}
 	accounts, list := q.edge("accounts", "list"), q.edge("servers", "list")
