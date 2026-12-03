@@ -103,6 +103,15 @@ function identity(pid: number): string | undefined {
   }
 }
 
+function zombie(pid: number): boolean {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+    return stat.slice(stat.lastIndexOf(')') + 2).startsWith('Z')
+  } catch {
+    return true
+  }
+}
+
 function recordedAlive(file: string): number | undefined {
   if (!existsSync(file)) return undefined
   const recorded = readFileSync(file, 'utf8').trim()
@@ -859,12 +868,14 @@ async function cli(runArg: string | undefined, rest: string[]): Promise<void> {
 // launch's own abort passes pinned: it already chose the socket, and a context switched since must not stop its cleanup.
 async function cleanup(runArg: string | undefined, pinned = false): Promise<void> {
   const { run, meta } = ownRun(runArg)
-  if (!pinned) pinDocker()
-  const launcher = recordedAlive(path.join(run, 'launching'))
+  let launcher = recordedAlive(path.join(run, 'launching'))
+  // A killed launch whose parent never reaps it stays in /proc as a zombie; it is as gone as a reaped one.
+  if (launcher !== undefined && zombie(launcher)) launcher = undefined
   if (launcher !== undefined && launcher !== process.pid) {
     fail(`launch ${launcher} is still starting ${run}; wait for it to finish or fail (the stack gets 180 s after the mock agent builds), `
       + `or stop it with \`kill -INT ${launcher}\` or \`kill -TERM ${launcher}\` and it cleans up after itself`)
   }
+  if (!pinned) pinDocker()
   // A launch killed during the build leaves go running, and go would write into the run after its removal.
   const build = recordedAlive(path.join(run, 'build.pid'))
   if (build !== undefined && launcher === undefined) {
