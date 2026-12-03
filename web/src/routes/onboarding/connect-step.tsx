@@ -190,7 +190,7 @@ export function ConnectStep({ client, caps, another, onNext }: { client: Api; ca
         <Callout tone={pending ? 'needs-you' : 'done'} title={pending ? 'Waiting for an admin to approve you' : 'Connected'}>
           {summary}
           {pending && member && (
-            <> An admin approves you from <strong>Needs you</strong>, or runs <Code>aether member approve {member.id}</Code>; then click Continue.</>
+            <> An admin approves you from <strong>Needs you</strong>, or runs <Code>cloudfield member approve {member.id}</Code>; then click Continue.</>
           )}
         </Callout>
       )}
@@ -225,7 +225,7 @@ export function ConnectStep({ client, caps, another, onNext }: { client: Api; ca
             <FormField
               label="Server's tailnet name"
               className="max-w-sm"
-              help={<>Your admin sent it, or <Code>aether-server setup</Code> printed it at the end, such as <Code>my-server.tail1234.ts.net</Code>.</>}
+              help={<>Your admin sent it, or <Code>cloudfield-server setup</Code> printed it at the end, such as <Code>my-server.tail1234.ts.net</Code>.</>}
             >
               <Input required placeholder="my-server" value={address} disabled={linking} onChange={(e) => setAddress(e.target.value)} />
             </FormField>

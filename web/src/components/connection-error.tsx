@@ -59,7 +59,7 @@ function copyFor({ kind, dead, edge, serverID, approvalCode, retired }: Connecti
       description: (
         <>
           The dashboard token is no longer valid. Open a new link with{' '}
-          <Cmd>aether gui</Cmd> and try again.
+          <Cmd>cloudfield gui</Cmd> and try again.
         </>
       ),
       action: null,
@@ -180,7 +180,7 @@ function copyFor({ kind, dead, edge, serverID, approvalCode, retired }: Connecti
         <>
           The edge holds no valid sign-in for this computer: it signed out, or its sign-in was
           revoked on the edge&apos;s Devices page. Session{' '}
-          <Cmd>{edge ? `aether login --edge ${edge}` : 'aether login'}</Cmd>, then retry.
+          <Cmd>{edge ? `cloudfield login --edge ${edge}` : 'cloudfield login'}</Cmd>, then retry.
         </>
       ),
       action: 'Retry connection',
@@ -268,7 +268,7 @@ function copyFor({ kind, dead, edge, serverID, approvalCode, retired }: Connecti
       description: (
         <>
           The local dashboard gateway stopped answering. Restart the desktop app, or run{' '}
-          <Cmd>aether gui</Cmd> again, then retry.
+          <Cmd>cloudfield gui</Cmd> again, then retry.
         </>
       ),
       action: 'Retry connection',

@@ -239,14 +239,17 @@ describe('Docker nudge', () => {
     expect(screen.getByText(/isolated from this server/)).toBeTruthy()
   })
 
-  test('shows the off reason and the not-root command', async () => {
-    seed()
-    render(<SysboxNudge client={client([{ state: 'off', reason: 'run: sudo aether-server sysbox install' }])} />)
-    await settle()
-    expect(screen.getByText('run: sudo aether-server sysbox install')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Install' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Copy sudo aether-server sysbox install' })).toBeTruthy()
-  })
+  test.each(['sudo aether-server sysbox install', 'sudo cloudfield-server sysbox install'])(
+    'shows the off reason and the not-root command %s',
+    async (command) => {
+      seed()
+      render(<SysboxNudge client={client([{ state: 'off', reason: `run: ${command}` }])} />)
+      await settle()
+      expect(screen.getByText(`run: ${command}`)).toBeTruthy()
+      expect(screen.queryByRole('button', { name: 'Install' })).toBeNull()
+      expect(screen.getByRole('button', { name: `Copy ${command}` })).toBeTruthy()
+    },
+  )
 
   test('stays hidden when on, unsupported, for non-admins and older servers', async () => {
     for (const [member, caps, state] of [

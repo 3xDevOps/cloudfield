@@ -48,7 +48,7 @@ export function remoteOAuthInstructions(
 ): { port: number; command: string } | null {
   const port = oauthCallbackPort(uri)
   if (port === null) return null
-  return { port, command: `aether forward ${target} ${port}` }
+  return { port, command: `cloudfield forward ${target} ${port}` }
 }
 
 /** Opens an OAuth authorization URL only after its callback listener is ready. */

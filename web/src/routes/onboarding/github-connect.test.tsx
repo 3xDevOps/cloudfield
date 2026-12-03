@@ -489,9 +489,9 @@ describe('member publishing GitHub connection', { timeout: 20_000 }, () => {
     await open()
 
     expect(screen.queryByRole('region', { name: 'Environment terminal' })).toBeNull()
-    expect(screen.getByText('aether terminal')).toBeDefined()
+    expect(screen.getByText('cloudfield terminal')).toBeDefined()
     expect(screen.getByText(githubLoginCommand)).toBeDefined()
-    expect(screen.getByText('aether github connect')).toBeDefined()
+    expect(screen.getByText('cloudfield github connect')).toBeDefined()
     // The whole flow is the CLI's here: there is no terminal to log in
     // through, so the screen never offers to finish it from the browser.
     expect(

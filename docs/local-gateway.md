@@ -117,7 +117,7 @@ which starts the forward and opens `http://localhost:<port>` in your own
 browser. **More > Forward a port…** forwards a port you type and lists the
 ports forwarded from that session, each a link beside **Stop**. A forward started
 in the dashboard lasts until it is stopped there or `cloudfield gui` exits. On the
-server gateway the Browser view shows the `aether forward` command for the
+server gateway the Browser view shows the `cloudfield forward` command for the
 port instead.
 
 The server connects to the session from outside its container, so a forward

@@ -1247,7 +1247,7 @@ describe('new run', () => {
 
       const note = (await screen.findByText("Bob's Claude Code login is signed out")).closest('[data-slot="callout"]') as HTMLElement
       expect(note.textContent).toContain(signedOut)
-      expect(note.textContent).toContain('Bob signs in again on their Agents page or with aether agent login claude.')
+      expect(note.textContent).toContain('Bob signs in again on their Agents page or with cloudfield agent login claude.')
       expect(within(note).queryByRole('button')).toBeNull()
       expect(agentRow(/^Claude Code/).textContent).toBe('Claude CodeSigned out')
     })
