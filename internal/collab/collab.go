@@ -462,11 +462,8 @@ func (s *Service) Post(ctx context.Context, in MessageInput) (Result, error) {
 		if inControl(in, current, hasController, actor, run) {
 			// Delivery stays inside this admission so the lease cannot
 			// change first.
-			if err := s.cfg.Store.CreateRoomMessage(ctx, msg); err != nil {
-				return err
-			}
-			claimed, err := s.cfg.Store.ClaimRoomMessage(ctx, msg.ID, s.now(), false, "")
-			if err != nil || !claimed {
+			created, err := s.cfg.Store.CreateClaimedRoomMessage(ctx, msg)
+			if err != nil || !created {
 				return err
 			}
 			receipt, outcome, failure := s.deliver(ctx, msg, actor, run, func(fn func() error) error { return fn() }, in.Steer)
