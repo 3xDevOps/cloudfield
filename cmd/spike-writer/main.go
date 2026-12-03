@@ -39,6 +39,7 @@ type result struct {
 	Errors       int      `json:"errors"`
 	FirstErrors  []string `json:"first_errors,omitempty"`
 	InvalidReads int      `json:"invalid_reads"`
+	ReadErrors   int      `json:"read_errors"`
 	Reads        int      `json:"reads"`
 	MaxLockMS    float64  `json:"max_lock_wait_ms"`
 	Stuck        bool     `json:"stuck_on_lock"`
@@ -54,8 +55,12 @@ func main() {
 	r := result{Mode: *mode, ID: *id}
 	if *read > 0 {
 		for end := time.Now().Add(*read); time.Now().Before(end); time.Sleep(2 * time.Millisecond) {
-			if _, err := load(*file); err != nil && !errors.Is(err, os.ErrNotExist) {
+			if _, err := load(*file); errors.Is(err, errInvalid) {
 				r.InvalidReads++
+				r.note(err)
+			} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+				r.ReadErrors++
+				r.note(err)
 			}
 			r.Reads++
 		}
@@ -66,6 +71,8 @@ func main() {
 	fmt.Println(string(data))
 }
 
+var errInvalid = errors.New("not valid JSON")
+
 func load(file string) (login, error) {
 	var l login
 	data, err := os.ReadFile(file)
@@ -73,16 +80,20 @@ func load(file string) (login, error) {
 		return l, err
 	}
 	if err = json.Unmarshal(data, &l); err != nil {
-		return l, fmt.Errorf("invalid: %q", data)
+		return l, fmt.Errorf("%w: %q", errInvalid, data)
 	}
 	return l, nil
 }
 
-func (r *result) fail(err error) {
-	r.Errors++
+func (r *result) note(err error) {
 	if len(r.FirstErrors) < 5 {
 		r.FirstErrors = append(r.FirstErrors, err.Error())
 	}
+}
+
+func (r *result) fail(err error) {
+	r.Errors++
+	r.note(err)
 	time.Sleep(50 * time.Millisecond)
 }
 
@@ -102,8 +113,13 @@ func write(r result, file string, n int) result {
 		}
 		r.MaxLockMS = max(r.MaxLockMS, float64(time.Since(t).Microseconds())/1000)
 		l, err := load(file)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, errInvalid) {
 			r.InvalidReads++
+			r.note(err)
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+			unlock()
+			r.fail(err)
+			continue
 		}
 		// Notes of varying length, so an in-place rewrite of a shorter
 		// login leaves the old one's tail.
