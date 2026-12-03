@@ -1,0 +1,21 @@
+run: for i in $(seq 300); do (sleep 4 &); done; ps -o stat=,ppid=,comm= | sort | uniq -c; sleep 7; echo after; ps -o stat=,ppid=,comm= | sort | uniq -c
+Sent
+·
+7 seconds ago
+  1 R        0 runc:[2:INIT]
+  1 R      153 ps
+  2 S        0 aether-internal
+  1 S        0 docker-init
+  1 S        1 sh
+  1 S        7 sh
+  1 S       51 aether-internal
+300 S       51 sh
+  1 S       81 acp-mock
+  1 S       92 sh
+  1 S       96 aether-internal
+  1 S      153 sort
+  1 S      153 uniq
+
+after 1 R 153 ps 2 S 0 aether-internal 1 S 0 docker-init 1 S 0 runc:[2:INIT] 1 S 1 sh 1 S 7 sh 1 S 51 aether-internal 1 S 81 acp-mock 1 S 92 sh 1 S 96 aether-internal 1 S 153 sort 1 S 153 uniq
+
+Finished in 7s
