@@ -6,7 +6,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import {
   accessSync, chmodSync, chownSync, closeSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync,
-  openSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync,
+  openSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs'
 import { createConnection } from 'node:net'
 import { availableParallelism, tmpdir } from 'node:os'
@@ -14,11 +14,11 @@ import path from 'node:path'
 import { createRequire } from 'node:module'
 
 import { GatewayClient } from '../../../web/e2e/harness/client'
-import { removeContainers, removeUpdaters, runContainer, terminalContainer } from '../../../web/e2e/harness/docker'
+import { reclaimOwnership, removeContainers, removeUpdaters, runContainer, terminalContainer } from '../../../web/e2e/harness/docker'
 import { startGateway } from '../../../web/e2e/harness/gateway'
 import { seedRepo } from '../../../web/e2e/harness/git'
 import { binaries, repoRoot } from '../../../web/e2e/harness/paths'
-import { dockerReachable, startServer } from '../../../web/e2e/harness/server'
+import { dockerReachable, standardImage, startServer } from '../../../web/e2e/harness/server'
 import { memberID, seedWorkspace } from '../../../web/e2e/harness/setup'
 
 const skillDir = import.meta.dir
@@ -189,6 +189,21 @@ function refuseUnlessLive(run: string, state: State): void {
   if (failed.length > 0) fail(`refusing: ${failed.map(([, what]) => `not true: ${what}`).join('; ')}; run doctor`)
 }
 
+// The gateway can be re-linked from its dashboard; no backend call goes out before this holds.
+async function linkProblem(gatewayAddr: string, token: string, serverAddr: string): Promise<string | undefined> {
+  try {
+    const link = await new GatewayClient(gatewayAddr, token).local<{ addr: string }>('link.status')
+    return link.addr === serverAddr ? undefined : `the gateway is linked to ${link.addr}, not to this run's server ${serverAddr}`
+  } catch (err) {
+    return `local link.status failed: ${redact(String(err), token)}`
+  }
+}
+
+async function refuseUnlessLinked(state: State): Promise<void> {
+  const problem = await linkProblem(state.gateway.addr, state.gateway.token, state.server.addr)
+  if (problem) fail(`refusing: ${problem}; run doctor`)
+}
+
 function asRoot(meta: Meta, argv: string[]): string[] {
   return meta.sudo ? ['sudo', '-n', ...argv] : argv
 }
@@ -296,8 +311,9 @@ async function launch(): Promise<void> {
     fail('the server must read Docker\'s engine-id, which only root can read here, and `sudo -n true` failed: run this as root or allow sudo without a password')
   }
 
+  const evidenceParent = evidenceDir()
   const run = execFileSync('mktemp', ['-d', '/tmp/cfv-XXXXXX'], { encoding: 'utf8' }).trim()
-  const evidence = path.join(evidenceDir(), path.basename(run))
+  const evidence = path.join(evidenceParent, path.basename(run))
   mkdirSync(evidence, { mode: 0o700 })
   const meta: Meta = {
     made_by: madeBy,
@@ -318,12 +334,24 @@ async function launch(): Promise<void> {
   symlinkSync(bins.cli, path.join(bin, 'cloudfield'))
   symlinkSync(bins.server, path.join(bin, 'cloudfield-server'))
   console.log('building the mock agent (go build ./internal/acphost/acpmock/agent)')
-  const build = spawnSync('go', ['build', '-o', path.join(bin, 'acp-mock'), './internal/acphost/acpmock/agent'], {
+  // Built outside the run, so a cleanup during the build cannot have go re-create the run directory.
+  const built = `${run}.acp-mock`
+  const build = spawnSync('go', ['build', '-o', built, './internal/acphost/acpmock/agent'], {
     cwd: repoRoot, env: { ...process.env, CGO_ENABLED: '0' }, stdio: 'inherit',
   })
-  if (build.status !== 0) fail(`go build of the mock agent failed; run \`${helper} cleanup ${run}\``)
-
-  const log = openSync(path.join(run, 'stack.log'), 'a')
+  if (build.status !== 0) {
+    rmSync(built, { force: true })
+    fail(`go build of the mock agent failed; run \`${helper} cleanup ${run}\``)
+  }
+  let log: number
+  try {
+    if (!existsSync(path.join(run, 'meta.json'))) throw new Error(`${run}/meta.json is gone`)
+    renameSync(built, path.join(bin, 'acp-mock'))
+    log = openSync(path.join(run, 'stack.log'), 'a')
+  } catch (err) {
+    rmSync(built, { force: true })
+    fail(`${run} was cleaned up while the mock agent built (${(err as Error).message}); nothing is left, launch again`)
+  }
   const portBase = 10000 + Math.floor(Math.random() * 30) * 500
   const env = [
     `PATH=${path.dirname(process.execPath)}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`,
@@ -344,6 +372,8 @@ async function launch(): Promise<void> {
   const stateFile = path.join(run, 'state.json')
   while (!existsSync(stateFile)) {
     if (child.exitCode !== null || Date.now() > deadline) {
+      // Exit 0 before ready: a signal stopped the stack, so the cleanup that sent it finishes the run.
+      if (child.exitCode === 0 || !existsSync(path.join(run, 'meta.json'))) fail(`the stack was stopped by a cleanup of ${run} during launch`)
       const tail = readFileSync(path.join(run, 'stack.log'), 'utf8').split('\n').slice(-30).join('\n')
       console.error(`control-cloudfield: the stack did not become ready:\n${redact(tail)}\ncleaning up`)
       await cleanup(run)
@@ -396,8 +426,15 @@ async function stack(run: string | undefined): Promise<void> {
     if (existsSync(path.join(run, name))) fail(`${run}/${name} exists: this run already started; stack is started by launch only`)
   }
   const [ownerUid, ownerGid] = (process.env.CFV_OWNER ?? '0:0').split(':').map(Number)
-  writeFileSync(path.join(run, 'supervisor.pid'), String(process.pid), { flag: 'wx' })
+  // Files cleanup reads as the caller belong to the caller, whatever root's umask made of their mode.
+  const pidFile = path.join(run, 'supervisor.pid')
+  writeFileSync(pidFile, String(process.pid), { flag: 'wx' })
+  chownSync(pidFile, ownerUid, ownerGid)
   const serverLog = path.join(run, 'server.log')
+  const saveServerLog = (output: string) => {
+    writeFileSync(serverLog, output, { mode: 0o600 })
+    chownSync(serverLog, ownerUid, ownerGid)
+  }
   let server: Awaited<ReturnType<typeof startServer>> | undefined
   let gateway: Awaited<ReturnType<typeof startGateway>> | undefined
   let flush: ReturnType<typeof setInterval> | undefined
@@ -409,7 +446,9 @@ async function stack(run: string | undefined): Promise<void> {
     if (flush) clearInterval(flush)
     let containers: string[] = []
     let members: string[] = []
-    if (gateway) {
+    const relinked = gateway && server ? await linkProblem(gateway.addr, gateway.token, server.addr) : undefined
+    if (relinked) console.error(`teardown: ${relinked}; not asking it what it owns, cleanup removes the containers that mount ${run}`)
+    if (gateway && !relinked) {
       const api = new GatewayClient(gateway.addr, gateway.token)
       try {
         const listed = await api.rpc<{ members: { id: string }[] }>('member.list')
@@ -419,11 +458,11 @@ async function stack(run: string | undefined): Promise<void> {
       } catch (err) {
         console.error(`teardown: asking the server what it owns failed: ${redact(String(err), gateway.token)}`)
       }
-      await gateway.stop()
     }
+    if (gateway) await gateway.stop()
     if (server) {
       await server.stop()
-      writeFileSync(serverLog, server.output(), { mode: 0o644 })
+      saveServerLog(server.output())
     }
     // A child that started before startServer or startGateway returned has no handle yet.
     const signal = (pid: number, sig: NodeJS.Signals) => {
@@ -443,8 +482,10 @@ async function stack(run: string | undefined): Promise<void> {
       await removeUpdaters(members)
       for (const problem of removeOwnImages(members)) console.error(`teardown: ${problem}`)
     }
-    const ports = [server?.addr, gateway?.addr].filter((a): a is string => Boolean(a)).map((a) => a.split(':')[1])
-    dropClaims(ports, process.pid, (file) => rmSync(file))
+    // reservePort claims from this block only (web/e2e/harness/process.ts), including ports it then found unbindable
+    // and the one a startup interrupted before startServer or startGateway returned.
+    const base = Number(process.env.CLOUDFIELD_E2E_PORT_BASE)
+    dropClaims(Array.from({ length: 500 }, (_, i) => String(base + i)), process.pid, (file) => rmSync(file))
     console.log('teardown: done')
   }
   const stop = async () => {
@@ -457,7 +498,7 @@ async function stack(run: string | undefined): Promise<void> {
   try {
     server = await startServer(run)
     const started = server
-    flush = setInterval(() => writeFileSync(serverLog, started.output(), { mode: 0o644 }), 2000)
+    flush = setInterval(() => saveServerLog(started.output()), 2000)
     gateway = await startGateway(run, 'alice')
     const alice = { name: 'alice', url: gateway.url, home: gateway.home, api: new GatewayClient(gateway.addr, gateway.token) }
     const repo = await seedRepo(path.join(run, 'repos'), 'project')
@@ -527,6 +568,10 @@ async function doctor(runArg: string | undefined): Promise<void> {
       return undefined
     }
   }
+  // capabilities already asks the backend for server.info (internal/webgate/api.go).
+  const link = await ask('local link.status', () => api.local<{ linked: boolean; addr: string }>('link.status'))
+  if (link) check(link.addr === state.server.addr, `gateway is linked to ${link.addr}, this run's server is ${state.server.addr}`)
+  stopIfFailed()
   const caps = await ask('GET /api/v1/capabilities', async () => {
     const res = await fetch(`http://${state.gateway.addr}/api/v1/capabilities`, {
       headers: { authorization: `Bearer ${state.gateway.token}` }, signal: AbortSignal.timeout(10_000),
@@ -536,9 +581,6 @@ async function doctor(runArg: string | undefined): Promise<void> {
   })
   if (caps) check(caps.commit === built, `gateway answers this run's token; it serves the dashboard of ${caps.version} (${caps.commit})`)
   stopIfFailed()
-  const link = await ask('local link.status', () => api.local<{ linked: boolean; addr: string }>('link.status'))
-  if (link) check(link.addr === state.server.addr, `gateway is linked to ${link.addr}, this run's server is ${state.server.addr}`)
-  stopIfFailed()
   const asked = Date.now()
   const info = await ask('server.info', () => api.rpc<{ server_version: string; member: { id: string; role: string } }>('server.info'))
   const took = Date.now() - asked
@@ -546,6 +588,7 @@ async function doctor(runArg: string | undefined): Promise<void> {
   stopIfFailed()
   const ws = await ask('workspace.list', () => api.rpc<{ workspaces: { id: string; name: string }[] }>('workspace.list'))
   if (ws) check(ws.workspaces.some((w) => w.id === state.workspace.id), `workspace ${state.workspace.name} ${state.workspace.id} exists`)
+  stopIfFailed()
   const agents = await ask('agent.list', () => api.rpc<{ agents: { name: string; installed: boolean }[] }>('agent.list'))
   if (agents) check(agents.agents.some((a) => a.name === 'mock' && a.installed), 'agent mock is installed')
   let dockerOK = true
@@ -568,6 +611,7 @@ async function drive(runArg: string | undefined, script: string | undefined, res
   const { run, meta } = ownRun(runArg)
   const state = ownState(run)
   refuseUnlessLive(run, state)
+  await refuseUnlessLinked(state)
   if (!script) fail('name a drive script, for example drives/launch-session.ts')
   let viewport = 'desktop'
   let label = path.basename(script).replace(/\.[^.]+$/, '')
@@ -611,7 +655,8 @@ async function drive(runArg: string | undefined, script: string | undefined, res
   const api = new GatewayClient(state.gateway.addr, token)
   const values: Record<string, unknown> = {}
   const unreached: { entry: string; reason: string }[] = []
-  const saveValues = () => writeFileSync(path.join(out, 'values.json'), redact(JSON.stringify(values, null, 2), token) + '\n')
+  const saveValues = () => writeFileSync(path.join(out, 'values.json'),
+    JSON.stringify(values, (_, v) => (typeof v === 'string' ? redact(v, token) : v), 2) + '\n')
   let shots = 0
   let failed = false
   const t = {
@@ -676,21 +721,19 @@ async function drive(runArg: string | undefined, script: string | undefined, res
     const recorded = await video.path()
     execFileSync('mv', [recorded, path.join(out, 'video.webm')])
   }
-  for (const file of readdirSync(out)) {
-    if (/\.(txt|log|json)$/.test(file) && readFileSync(path.join(out, file), 'utf8').includes(token)) {
-      rmSync(path.join(out, file))
-      fail(`${path.join(out, file)} held the gateway token and was deleted`)
-    }
-  }
+  const leaked = readdirSync(out).filter((file) => /\.(txt|log|json)$/.test(file) && readFileSync(path.join(out, file), 'utf8').includes(token))
+  for (const file of leaked) rmSync(path.join(out, file))
+  if (leaked.length > 0) fail(`these files held the gateway token and were deleted: ${leaked.map((f) => path.join(out, f)).join(', ')}`)
   const verdict = failed ? 'FAILED' : unreached.length > 0 ? `partial (${unreached.length} entry points unreached, listed in values.json)` : 'passed'
   log(`${verdict}; evidence in ${out}`)
   if (failed) process.exit(1)
 }
 
-function cli(runArg: string | undefined, rest: string[]): void {
+async function cli(runArg: string | undefined, rest: string[]): Promise<void> {
   const { run, meta } = ownRun(runArg)
   const state = ownState(run)
   refuseUnlessLive(run, state)
+  await refuseUnlessLinked(state)
   const args = rest[0] === '--' ? rest.slice(1) : rest
   if (args[0] !== 'cloudfield') fail('usage: control-cloudfield cli <run> -- cloudfield <command> [args]; only the client CLI runs here')
   if (!allowedCommands.has(args[1] ?? '')) {
@@ -798,7 +841,20 @@ async function cleanup(runArg: string | undefined): Promise<void> {
     console.error(`control-cloudfield: cleanup is not finished; kept ${run} so it can run again. Left:\n${left.map((l) => `  - ${l}\n`).join('')}Fix the cause and run \`${helper} cleanup ${run}\` again.`)
     process.exit(1)
   }
-  const removed = root(['rm', '-rf', '--one-file-system', run])
+  // meta.json goes last, so a removal that fails leaves a run cleanup can act on again.
+  const removeAllButMeta = () => root(['rm', '-rf', '--one-file-system', ...readdirSync(run).filter((e) => e !== 'meta.json').map((e) => path.join(run, e))])
+  let removed = removeAllButMeta()
+  if (removed.status !== 0 && !meta.sudo) {
+    // A session container leaves root-owned files in the clone and the member's home.
+    try {
+      await reclaimOwnership(run, standardImage)
+    } catch (err) {
+      console.error(`handing ${run} back to you failed: ${String(err)}`)
+    }
+    removed = removeAllButMeta()
+  }
+  if (removed.status !== 0) fail(`could not remove everything in ${run}; kept it and its meta.json, fix the cause and run cleanup again:\n${removed.stderr}`)
+  removed = root(['rm', '-rf', '--one-file-system', run])
   if (removed.status !== 0 || existsSync(run)) fail(`could not remove ${run}: ${removed.stderr}`)
   console.log(`removed ${run}`)
   const rootOwned = spawnSync('find', [meta.repo, '-xdev', '-path', path.join(meta.repo, '.git'), '-prune', '-o', '-uid', '0', '-print', '-quit'], { encoding: 'utf8' }).stdout.trim()
@@ -813,7 +869,7 @@ switch (command) {
   case 'stack': await stack(args[0]); break
   case 'doctor': await doctor(args[0]); break
   case 'drive': await drive(args[0], args[1], args.slice(2)); break
-  case 'cli': cli(args[0], args.slice(1)); break
+  case 'cli': await cli(args[0], args.slice(1)); break
   case 'cleanup': await cleanup(args[0]); break
   default:
     fail('usage: control-cloudfield launch | doctor <run> | drive <run> <script> [--viewport desktop|phone] [--label name] | cli <run> -- cloudfield <args> | cleanup <run>')

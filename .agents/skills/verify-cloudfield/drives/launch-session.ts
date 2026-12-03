@@ -28,7 +28,8 @@ export default async function ({ page, open, step, shot, rpc, cli, note, unreach
     await open(`new=1&prompt=${encodeURIComponent(prompt)}`)
     await expect(dialog.getByLabel('Task')).toHaveValue(prompt)
     await shot('linked-prompt')
-    await page.keyboard.press('Escape')
+    if (phone) await dialog.getByRole('button', { name: 'Close', exact: true }).tap()
+    else await page.keyboard.press('Escape')
     await expect(dialog).toBeHidden()
     const after = (await rpc('run.list')).runs?.length ?? 0
     if (after !== before) throw new Error(`run.list grew from ${before} to ${after}: the link launched a session`)
@@ -124,7 +125,7 @@ export default async function ({ page, open, step, shot, rpc, cli, note, unreach
   await step('launch-cli: cloudfield session, then wait and logs', async () => {
     const cliTask = `Summarize the README from the CLI ${stamp}`
     const launched = cli('session', cliTask, '--agent', 'mock', '--no-wait')
-    const started = launched.stdout.match(/^session (run-\S+) (\S+)$/m)
+    const started = launched.stdout.match(/^session (run-\S+) running$/m)
     if (launched.code !== 0 || !started) throw new Error(`cloudfield session: ${launched.stdout}${launched.stderr}`)
     note(`${viewport}_cli_launch`, launched.stdout.trim())
     const waited = cli('wait', started[1], '--timeout', '3m')

@@ -26,7 +26,7 @@ Preconditions:
 - Docker answers (`doctor`); the first session pulls `busybox:1.36` if missing.
 
 - **Drive it.** `$H drive <run> $(dirname $H)/drives/launch-session.ts`, then the same with `--viewport phone`, drives every bullet below in order. On a phone it reports `n` unreached (no keyboard), so its last line reads `partial`.
-- **Link.** `open('new=1&prompt=<text>')` opens dialog `New session` with textbox `Task` holding the text; `run.list` does not grow. Do this before any other New session form: a shared prompt waits while a draft exists (web/src/components/launch/shared-prompt.ts). Escape closes it.
+- **Link.** `open('new=1&prompt=<text>')` opens dialog `New session` with textbox `Task` holding the text; `run.list` does not grow. Do this before any other New session form: a shared prompt waits while a draft exists (web/src/components/launch/shared-prompt.ts). Escape closes it on desktop; on a phone tap the sheet's `Close` button.
 - **Key (desktop).** With focus outside a text field, `n` opens dialog `New session`; Escape closes it.
 - **Desktop launch.** Click `New session` in `navigation "Cloudfield"`. In the dialog, radio `mock` in radiogroup `Agent` and radio `Enhanced` in radiogroup `Mode` are checked; the script fills textbox `Task` with `Summarize the README <stamp>` (a base-36 time, so a re-run finds only its own session) and clicks button `Launch` (exact). The dialog closes and a heading named after the task shows.
 - **Phone launch.** Tap `New session` in `navigation "Main navigation"`. The sheet shows combobox `Agent` with `mock` and button `More options · Enhanced`; the script fills `Task` with `Summarize the README from a phone <stamp>` and taps `Launch`.
