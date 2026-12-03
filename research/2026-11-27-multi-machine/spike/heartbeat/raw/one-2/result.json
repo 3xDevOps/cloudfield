@@ -1,0 +1,32 @@
+{
+ "case": "one",
+ "run": 2,
+ "transfers": {
+  "down4": {
+   "rc": 0,
+   "seconds": 12.4,
+   "bytes": 4294967296,
+   "MBps": 346.3
+  },
+  "down1": {
+   "rc": 0,
+   "seconds": 12.38,
+   "bytes": 1073741824,
+   "MBps": 86.7
+  },
+  "up4": {
+   "rc": 0,
+   "seconds": 20.94,
+   "bytes": 4294967296,
+   "MBps": 205.1
+  },
+  "up1": {
+   "rc": 0,
+   "seconds": 20.94,
+   "bytes": 1073741824,
+   "MBps": 51.3
+  }
+ },
+ "load_start": 1796270230.8528657,
+ "load_end": 1796270251.86014
+}

@@ -1,0 +1,5 @@
+login: 196 bytes, sha256 5fdc23c2bf77, changed
+field claudeAiOauth.accessToken: present
+field claudeAiOauth.refreshToken: present
+field claudeAiOauth.expiresAt: present
+check exit=0

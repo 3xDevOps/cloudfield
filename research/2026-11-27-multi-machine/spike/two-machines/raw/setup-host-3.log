@@ -1,0 +1,8 @@
+085c8ffde test(spike): gofmt
+cloud-hypervisor v55.0
+total 173360
+-rwxrwxr-x 1 cf cf 79737668 Dec  3 03:50 aether-server
+-rw-rw-r-- 1 cf cf     1344 Dec  3 03:06 checksums.txt
+-rwxrwxr-x 1 cf cf 38102413 Dec  3 03:50 spike-host
+-rwxrwxr-x 1 cf cf 39908925 Dec  3 03:50 spike-primary
+-rw-rw-r-- 1 cf cf 19757368 Dec  3 03:06 vmlinux

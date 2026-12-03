@@ -1,0 +1,84 @@
+===== plain (b6r-plain-1796272707)
+systemd-run --quiet --collect --unit=spike-home-b6r-plain-1796272707 /var/lib/aether/spike-bin/spike-primary homeserve --sock /var/lib/aether/spike-primary/tunnel/b6r-plain-1796272707.home.sock --root /var/lib/aether/spike-primary/homes/b6r-plain-1796272707 
+{"error":"","launch":{"ms":911.775,"vm":"b6r-plain-1796272707"}}
+.
+..
+.bashrc
+.profile
+exit 0 
+--- exclusive create, answer dropped
+create exit=0
+one
+exit 0 
+--- append, answer dropped
+exit 0 
+append exit=0
+first
+second
+exit 0 
+--- rename, answer dropped
+exit 0 
+rename exit=0
+/root/rb
+ls: cannot access '/root/ra': No such file or directory
+exit 2 
+--- 3000 appends, the link cut three times for 3 s
+exit 0 
+ok delay_ms=0.0 cut=true stalled=false connections=1
+ok delay_ms=0.0 cut=false stalled=false connections=0
+ok delay_ms=0.0 cut=true stalled=false connections=1
+ok delay_ms=0.0 cut=false stalled=false connections=0
+ok delay_ms=0.0 cut=true stalled=false connections=1
+ok delay_ms=0.0 cut=false stalled=false connections=0
+took 0 s
+lines 3000 duplicates 0 missing 0
+exit 0 
+--- the service's log of mutating calls that were not plain runs, and drops
+grep: /var/lib/aether/spike-primary/tunnel/b6r-plain-1796272707.home.sock.log: No such file or directory
+grep: /var/lib/aether/spike-primary/tunnel/b6r-plain-1796272707.home.sock.log: No such file or directory
+{"error":"","result":{"op_id":"5f15b202d8e9dc3d","status":"done","host_ms":84.782,"steps":[{"name":"total","ms":84.8}],"snapshot":false}}
+===== kept (b6r-kept-1796272740)
+systemd-run --quiet --collect --unit=spike-home-b6r-kept-1796272740 /var/lib/aether/spike-bin/spike-primary homeserve --sock /var/lib/aether/spike-primary/tunnel/b6r-kept-1796272740.home.sock --root /var/lib/aether/spike-primary/homes/b6r-kept-1796272740 --kept 
+{"error":"","launch":{"ms":652.84,"vm":"b6r-kept-1796272740"}}
+.
+..
+.bashrc
+.profile
+exit 0 
+--- exclusive create, answer dropped
+create exit=0
+one
+exit 0 
+--- append, answer dropped
+exit 0 
+append exit=0
+first
+second
+exit 0 
+--- rename, answer dropped
+exit 0 
+rename exit=0
+/root/rb
+ls: cannot access '/root/ra': No such file or directory
+exit 2 
+--- append, answer dropped and the kept result lost
+append exit=0
+first
+second
+third
+exit 0 
+--- 3000 appends, the link cut three times for 3 s
+exit 0 
+ok delay_ms=0.0 cut=true stalled=false connections=1
+ok delay_ms=0.0 cut=false stalled=false connections=0
+ok delay_ms=0.0 cut=true stalled=false connections=1
+ok delay_ms=0.0 cut=false stalled=false connections=0
+ok delay_ms=0.0 cut=true stalled=false connections=1
+ok delay_ms=0.0 cut=false stalled=false connections=0
+took 0 s
+lines 3000 duplicates 0 missing 0
+exit 0 
+--- the service's log of mutating calls that were not plain runs, and drops
+grep: /var/lib/aether/spike-primary/tunnel/b6r-kept-1796272740.home.sock.log: No such file or directory
+grep: /var/lib/aether/spike-primary/tunnel/b6r-kept-1796272740.home.sock.log: No such file or directory
+{"error":"","result":{"op_id":"40d28a097aa3e797","status":"done","host_ms":83.915,"steps":[{"name":"total","ms":83.9}],"snapshot":false}}

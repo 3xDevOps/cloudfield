@@ -1,0 +1,37 @@
+checking /dev/kvm ... done in 0s
+needrestart leaves session VMs running after a package upgrade: /etc/needrestart/conf.d/cloudfield.conf
+installing qemu-utils virtiofsd with apt-get ... done in 4.07s
+kept the guest kernel /usr/local/lib/aether/vmlinux: this development build has no release to take a kernel from
+installing Cloud Hypervisor v55.0 at /usr/local/bin/cloud-hypervisor and oh-my-pi 18.20.3 at /usr/local/libexec/aether/omp ... done in 4.6s
+
+wrote /etc/systemd/system/aether-server.service
+wrote /etc/systemd/system/aether.slice
+wrote /etc/aether/server.conf
+
+change options later with:
+  aether-server config set <key> <value>
+
+next:
+  1. start the server on this machine:
+       sudo systemctl daemon-reload && sudo systemctl enable --now aether-server
+  2. on your computer, install Cloudfield if it is not there yet (Windows: docs/install.md):
+       curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --client
+  3. on your computer (the first link on a fresh server becomes admin):
+       aether link <this-host>:2222
+Created symlink /etc/systemd/system/multi-user.target.wants/aether-server.service → /etc/systemd/system/aether-server.service.
+active
+# Options for the aether-server service.
+#
+# This file is operator-owned: binary updates and unit reinstalls never
+# rewrite it. Keys are exactly the `aether-server serve` flag names
+# without their leading dashes, and a flag passed on the command line
+# wins over the value here.
+#
+# Change it with `aether-server config set <key> <value>`, then
+# `systemctl restart aether-server` to apply.
+
+addr = :2222
+agent-definitions = {"fake":{"TUIArgs":["sh","/workspace/agent.sh","{task}"],"HeadlessArgs":["sh","/workspace/agent.sh","{task}"]},"claude":{"ACPArgs":["sh","-c","exec \"$HOME/.local/bin/acp-mock\""]},"codex":{"ACPArgs":["sh","-c","exec \"$HOME/.local/bin/acp-mock\" codex"]}}
+agent-update = false
+data-dir = /var/lib/aether
+session-runtime = vm

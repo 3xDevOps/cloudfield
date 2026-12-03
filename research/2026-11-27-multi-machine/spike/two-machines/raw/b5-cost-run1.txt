@@ -1,0 +1,21 @@
+##### idle
+primary: 8 CPUs, 32855580 KiB
+--- 0 VMs: MemoryCurrent=20049920 MemoryPeak=1095909376 CPUUsageNSec=27762263000  VmHWM:	 42816 kB VmRSS:	 38604 kB 
+after 60 s: MemoryCurrent=21336064 MemoryPeak=1095909376 CPUUsageNSec=27768162000  VmHWM:	 42816 kB VmRSS:	 38604 kB 
+{"attempts":[{"at":"2026-12-03T05:25:50.992190042Z","result":{"op_id":"6152e1102a11fb73","status":"done","host_ms":21.686,"snapshot":false,"vms":[{"key":"b5-idle-1","gen":1,"seq":2,"snapshot":false,"state":{"key":"b5-idle-1","booted":true,"exited":false,"saved":false,"unit_active":true,"frozen":false}},{"key":"b5-idle-2","gen":1,"seq":2,"snapshot":false,"state":{"key":"b5-idle-2","booted":true,"ex
+--- 5 idle VMs: MemoryCurrent=21352448 MemoryPeak=1095909376 CPUUsageNSec=27784262000  VmHWM:	 42816 kB VmRSS:	 38868 kB 
+after 60 s: MemoryCurrent=20926464 MemoryPeak=1095909376 CPUUsageNSec=27793084000  VmHWM:	 42816 kB VmRSS:	 37876 kB 
+##### term
+primary: 8 CPUs, 32855580 KiB
+before: MemoryCurrent=20901888 MemoryPeak=1095909376 CPUUsageNSec=27800074000 
+{"bytes":902363802,"mib_per_s":28.685032117480613,"primary_cpu_s":9.675036,"primary_peak_rss_kib":43316,"seconds":30.000356231,"vm":"b5-term-1796275622"}
+after: MemoryCurrent=20389888 MemoryPeak=1095909376 CPUUsageNSec=37477571000  VmHWM:	 43316 kB VmRSS:	 38176 kB 
+##### home
+primary: 8 CPUs, 32855580 KiB
+home unit before: MemoryCurrent=7168000 MemoryPeak=7168000 CPUUsageNSec=11063000  VmHWM:	 23748 kB VmRSS:	 23748 kB 
+spike-serve before: MemoryCurrent=20553728 MemoryPeak=1095909376 CPUUsageNSec=37491048000 
+home unit after fsbench: MemoryCurrent=17965056 MemoryPeak=19795968 CPUUsageNSec=3543479000  VmHWM:	 30224 kB VmRSS:	 30224 kB 
+spike-serve after: MemoryCurrent=17764352 MemoryPeak=1095909376 CPUUsageNSec=39384376000 
+home on disk: 23092	/var/lib/aether/spike-primary/homes/b5-home-1796275654
+##### disk
+primary: 8 CPUs, 32855580 KiB

@@ -1,0 +1,25 @@
+aether: trusting new host 127.0.0.1:2222 (SHA256:<fingerprint>) - added to /home/cf/.ssh/known_hosts
+linked to 127.0.0.1:2222 as admin (super_admin)
+workspace ws-sgy5tytjw9 demo
+linked to 127.0.0.1:2222 as admin (super_admin)
+git remote aether -> ssh://aether@127.0.0.1:2222/ws-sgy5tytjw9.git
+To ssh://127.0.0.1:2222/ws-sgy5tytjw9.git
+ * [new branch]      main -> main
+client      dev (unknown)
+config      /home/cf/.config/aether/config.json
+edge        not signed in
+link        127.0.0.1:2222
+server      dev
+member      admin (mem-4ryn20dned), super_admin
+workspace   demo (ws-sgy5tytjw9)
+repo        /home/cf/demo -> workspace demo (ws-sgy5tytjw9)
+agent       antigravity: not installed
+agent       claude: not installed
+agent       codex: not installed
+agent       copilot: not installed
+agent       cursor: not installed
+agent       gemini: not installed
+agent       omp: not installed
+agent       opencode: not installed
+agent       pi: not installed
+next        aether agent add <name>

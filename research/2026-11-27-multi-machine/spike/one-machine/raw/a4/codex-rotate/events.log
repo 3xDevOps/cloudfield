@@ -1,0 +1,6 @@
+forced a refresh window: tokens.access_token exp and last_refresh set in /home/cf/a4/home-codex-rotate/.codex/auth.json
+1796278157.556622608 start A and B
+1796278161.038001513 A exit=0
+1796278161.060975562 B exit=0
+1796278161.083203613 start C (window closed)
+1796278161.210616854 C exit=0

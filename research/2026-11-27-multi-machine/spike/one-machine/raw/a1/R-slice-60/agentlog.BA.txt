@@ -1,0 +1,2 @@
+aether: expected exactly one positional argument
+usage: cloudfield logs <session-id> [--limit N] [--follow]

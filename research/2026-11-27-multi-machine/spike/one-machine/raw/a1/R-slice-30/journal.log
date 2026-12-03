@@ -1,0 +1,33 @@
+Dec 03 04:57:54 <host> aether-server[273940]: 2026/12/03 04:57:54 WARN vm runtime: build the browser's disk image=aether/browser:test error="runtime: save image aether/browser:test: Error response from daemon: No such image: aether/browser:test"
+Dec 03 04:57:55 <host> aether-server[273940]: 2026/12/03 04:57:55 INFO scheduler: launch steps run=run-cvms9p27my total_ms=1715.8 admission_ms=6.7 base_ms=0.9 checkout_ms=26 cache_lock_ms=0.2 plan_ms=4 image_ms=0.1 disks_ms=18.5 checkout_disk_ms=8.4 prepare_ms=4.1 helper_disk_ms=0.2 network_ms=17.2 unit_ms=38 hypervisor_ms=12.8 guest_boot_ms=1301.5 guest_setup_ms=186.9 helper_boot_ms=73.3 agent_ms=8.5
+Dec 03 04:57:56 <host> aether-server[273940]: 2026/12/03 04:57:56 WARN vm runtime: build the browser's disk image=aether/browser:test error="runtime: save image aether/browser:test: Error response from daemon: No such image: aether/browser:test"
+Dec 03 04:57:58 <host> aether-server[273940]: 2026/12/03 04:57:58 INFO scheduler: launch steps run=run-6t93tmwtq0 total_ms=2413.8 admission_ms=13.2 base_ms=0.9 checkout_ms=8.8 cache_lock_ms=0.1 plan_ms=6.5 image_ms=0.1 disks_ms=21.6 checkout_disk_ms=5.6 prepare_ms=4.7 helper_disk_ms=0.2 network_ms=20.7 unit_ms=30.1 hypervisor_ms=13 guest_boot_ms=1783.2 guest_setup_ms=377.4 helper_boot_ms=103.8 agent_ms=10.1
+Dec 03 04:57:58 <host> aether-server[273940]: 2026/12/03 04:57:58 WARN vm runtime: build the browser's disk image=aether/browser:test error="runtime: save image aether/browser:test: Error response from daemon: No such image: aether/browser:test"
+Dec 03 04:58:00 <host> aether-server[273940]: 2026/12/03 04:58:00 INFO scheduler: agent start run=run-6t93tmwtq0 total_ms=4032.8 admission_ms=13.2 base_ms=0.9 checkout_ms=8.8 cache_lock_ms=0.1 plan_ms=6.5 image_ms=0.1 disks_ms=21.6 checkout_disk_ms=5.6 prepare_ms=4.7 helper_disk_ms=0.2 network_ms=20.7 unit_ms=30.1 hypervisor_ms=13 guest_boot_ms=1783.2 guest_setup_ms=377.4 helper_boot_ms=103.8 agent_ms=10.1 agent_start_ms=1632.8
+Dec 03 04:58:01 <host> aether-server[273940]: 2026/12/03 04:58:01 INFO scheduler: launch steps run=run-f5247zbx0w total_ms=3054 admission_ms=8 base_ms=0.9 checkout_ms=15.7 cache_lock_ms=0.1 plan_ms=3.6 image_ms=0.1 disks_ms=24.5 checkout_disk_ms=7.4 prepare_ms=7.5 helper_disk_ms=0.3 network_ms=17.3 unit_ms=45.1 hypervisor_ms=14.5 guest_boot_ms=2132.3 guest_setup_ms=620.1 helper_boot_ms=133.2 agent_ms=12
+Dec 03 04:58:01 <host> aether-server[273940]: 2026/12/03 04:58:01 WARN vm runtime: build the browser's disk image=aether/browser:test error="runtime: save image aether/browser:test: Error response from daemon: No such image: aether/browser:test"
+Dec 03 04:58:05 <host> aether-server[273940]: 2026/12/03 04:58:05 INFO scheduler: launch steps run=run-1k5a1sgh1j total_ms=4179.4 admission_ms=11.7 base_ms=1.1 checkout_ms=13.2 cache_lock_ms=0.2 plan_ms=3.6 image_ms=0.1 disks_ms=16.5 checkout_disk_ms=5.6 prepare_ms=6 helper_disk_ms=0.2 network_ms=15.7 unit_ms=31.7 hypervisor_ms=11.3 guest_boot_ms=2250.7 guest_setup_ms=443.2 helper_boot_ms=129.7 agent_ms=1227.2
+Dec 03 04:58:43 <host> systemd[1]: Stopping aether-server.service - Aether agent development server...
+Dec 03 04:58:46 <host> aether-server[273940]: 2026/12/03 04:58:46 WARN scheduler: detach from the agent's keeper error="acpkeeper: detach: context deadline exceeded"
+Dec 03 04:58:46 <host> aether-server[273940]: 2026/12/03 04:58:46 WARN scheduler: detach from the agent's keeper error="acpkeeper: detach: context deadline exceeded"
+Dec 03 04:58:52 <host> aether-server[273940]: 2026/12/03 04:58:52 INFO connection closed run=run-6t93tmwtq0 cause="io: read/write on closed pipe"
+Dec 03 04:58:52 <host> aether-server[273940]: 2026/12/03 04:58:52 INFO connection closed run=run-1k5a1sgh1j cause="io: read/write on closed pipe"
+Dec 03 04:58:52 <host> systemd[1]: aether-server.service: Deactivated successfully.
+Dec 03 04:58:52 <host> systemd[1]: Stopped aether-server.service - Aether agent development server.
+Dec 03 04:58:52 <host> systemd[1]: aether-server.service: Consumed 6.895s CPU time, 28.9M memory peak, 0B memory swap peak.
+Dec 03 04:58:52 <host> systemd[1]: Started aether-server.service - Aether agent development server.
+Dec 03 04:58:52 <host> aether-server[283061]: aether-server dev (unknown) serving SSH on :2222 (data dir /var/lib/aether) from /etc/aether/server.conf
+Dec 03 04:58:52 <host> aether-server[283061]: 2026/12/03 04:58:52 WARN vm runtime: build the browser's disk image=aether/browser:test error="runtime: save image aether/browser:test: Error response from daemon: No such image: aether/browser:test"
+Dec 03 04:58:52 <host> aether-server[283061]: 2026/12/03 04:58:52 INFO scheduler: recovery: reconnecting sessions sessions=4 at_once=4
+Dec 03 04:58:52 <host> aether-server[283061]: 2026/12/03 04:58:52 INFO scheduler: recovery: session started run=run-1k5a1sgh1j
+Dec 03 04:58:52 <host> aether-server[283061]: 2026/12/03 04:58:52 INFO scheduler: recovery: session started run=run-cvms9p27my
+Dec 03 04:58:52 <host> aether-server[283061]: 2026/12/03 04:58:52 INFO scheduler: recovery: session started run=run-6t93tmwtq0
+Dec 03 04:58:52 <host> aether-server[283061]: 2026/12/03 04:58:52 INFO scheduler: recovery: session started run=run-f5247zbx0w
+Dec 03 04:58:57 <host> aether-server[283061]: 2026/12/03 04:58:57 INFO scheduler: recovery: session done run=run-f5247zbx0w took=5.018s
+Dec 03 04:58:57 <host> aether-server[283061]: 2026/12/03 04:58:57 INFO scheduler: recovery: session done run=run-cvms9p27my took=5.024s
+Dec 03 04:59:09 <host> aether-server[283061]: 2026/12/03 04:59:09 INFO scheduler: recovery: session done run=run-1k5a1sgh1j took=17.276s
+Dec 03 04:59:09 <host> aether-server[283061]: 2026/12/03 04:59:09 INFO scheduler: recovery: session done run=run-6t93tmwtq0 took=17.424s
+Dec 03 04:59:09 <host> aether-server[283061]: 2026/12/03 04:59:09 INFO scheduler: recovery: sessions done sessions=4 took=17.425s
+Dec 03 05:01:09 <host> aether-server[283061]: 2026/12/03 05:01:09 INFO connection closed run=run-1k5a1sgh1j cause="peer connection closed"
+Dec 03 05:01:10 <host> aether-server[283061]: 2026/12/03 05:01:10 WARN scheduler: end the background run's container run=run-1k5a1sgh1j code=1 stderr="/bin/sh: 1: kill: Operation not permitted\n\n" error=<nil>
+Dec 03 05:02:34 <host> aether-server[283061]: 2026/12/03 05:02:34 INFO connection closed run=run-6t93tmwtq0 cause="peer connection closed"

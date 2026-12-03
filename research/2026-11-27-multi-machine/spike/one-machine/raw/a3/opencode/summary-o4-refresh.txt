@@ -1,0 +1,409 @@
+~/.local/share/opencode
+   04:49:51.611 mkdir = -1 EEXIST (File exists)
+   04:49:52.238 fsync() = 0
+~/.local/share/opencode/repos
+   04:49:51.612 mkdir = -1 EEXIST (File exists)
+~/.cache/opencode/bin
+   04:49:51.612 mkdir = -1 EEXIST (File exists)
+~/.local/share/opencode/log
+   04:49:51.612 mkdir = -1 EEXIST (File exists)
+~/.config/opencode
+   04:49:51.612 mkdir = -1 EEXIST (File exists)
+   04:49:52.264 mkdir = -1 EEXIST (File exists)
+   04:50:45.579 mkdir = -1 EEXIST (File exists)
+~/.local/state/opencode
+   04:49:51.612 mkdir = -1 EEXIST (File exists)
+~/.local/share/opencode/log/opencode.log
+   04:49:51.962 openat O_WRONLY|O_CREAT|O_APPEND|O_LARGEFILE|O_CLOEXEC = 7
+   04:49:53.451 write x4 3626 bytes (pid 279956)
+   04:49:54.461 write x2 2489 bytes (pid 279955)
+   04:50:31.569 write x1 571 bytes (pid 279972)
+   04:50:46.582 write x3 1394 bytes (pid 279954)
+~/.local/share/opencode/opencode.db
+   04:49:51.971 openat O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC = 8
+   04:49:51.972 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:49:51.972 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:49:51.972 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:51:03.678 write x22 90112 bytes (pid 279948)
+   04:51:03.682 ftruncate(274432) = 0
+   04:51:03.682 fsync() = 0
+   04:51:03.690 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:51:03.690 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:51:03.690 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=0, l_le) = 0
+   04:51:03.691 close
+~/.local/share/opencode/opencode.db-wal
+   04:49:51.973 openat O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC = 9
+   04:49:52.232 write x1 32 bytes (pid 279948)
+   04:49:52.232 fsync() = 0
+   04:49:52.242 write x156 321360 bytes (pid 279948)
+   04:51:03.672 fsync() = 0
+   04:51:03.689 ftruncate(0) = 0
+   04:51:03.690 close
+   04:51:03.690 unlink = 0
+~/.local/share/opencode/opencode.db-shm
+   04:49:51.973 openat O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC = 10
+   04:49:51.973 fcntl(F_GETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:49:51.974 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:49:51.974 ftruncate(3) = 0
+   04:49:51.974 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:49:51.974 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:49:51.974 write x8 8 bytes (pid 279948)
+   04:49:51.975 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=121, l_) = 0
+   04:49:51.975 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:51.975 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:51.975 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=125, l_) = 0
+   04:49:51.975 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=125, l_) = 0
+   04:49:51.975 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=126, l_) = 0
+   04:49:51.975 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=126, l_) = 0
+   04:49:51.975 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=127, l_) = 0
+   04:49:51.975 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=127, l_) = 0
+   04:49:51.975 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=121, l_) = 0
+   04:49:51.975 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:49:51.976 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:49:51.976 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:49:51.983 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=121, l_) = 0
+   04:49:51.983 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=121, l_) = 0
+   04:49:51.984 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:49:51.984 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:49:51.985 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:49:51.985 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:49:51.985 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:49:51.986 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:49:52.226 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:49:52.226 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:49:52.231 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:49:52.232 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:49:52.232 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:49:52.232 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.232 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.232 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.242 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:49:52.243 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.286 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.287 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.287 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.287 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.542 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.542 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:49:52.551 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:49:52.551 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.560 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.561 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.561 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.561 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.564 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.564 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.565 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.565 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.615 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.616 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.618 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.618 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.618 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.618 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.620 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.620 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.621 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.621 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.621 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.621 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:49:52.629 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:49:52.629 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.638 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.638 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.638 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.638 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:49:52.643 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:49:52.643 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.644 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.644 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.644 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.644 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:49:52.648 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:49:52.648 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.649 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.649 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.649 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.649 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.649 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.650 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:49:52.655 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:49:52.655 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.658 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.658 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.658 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.659 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.660 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.660 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.661 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:52.661 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:53.489 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:53.489 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:49:53.492 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:49:53.493 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:53.667 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:53.667 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:53.667 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:53.667 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:53.668 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:53.668 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:49:53.673 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:49:53.673 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:53.675 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:53.675 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:53.675 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:53.675 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:53.675 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:53.676 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:53.676 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:53.676 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:49:53.680 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:49:53.680 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:53.843 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:53.843 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:53.843 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:53.843 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:53.847 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:53.847 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:53.854 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:53.854 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:54.243 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:54.243 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:54.244 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:54.244 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:51:03.639 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:51:03.639 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:51:03.642 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:51:03.642 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:51:03.643 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:51:03.643 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:51:03.644 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:51:03.644 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:51:03.644 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:51:03.644 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:51:03.672 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=121, l_) = 0
+   04:51:03.672 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:51:03.672 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:51:03.689 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:51:03.689 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:51:03.689 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:51:03.689 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:51:03.689 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=121, l_) = 0
+   04:51:03.690 fcntl(F_GETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:51:03.690 unlink = 0
+   04:51:03.690 close
+~/.local/state/opencode/locks
+   04:49:52.117 mkdir = -1 EEXIST (File exists)
+   04:49:52.272 mkdir = -1 EEXIST (File exists)
+~/.local/state/opencode/locks/09da5f0e80253fdb1c082a451ce03a5807c548f0.lock
+   04:49:52.118 mkdir = -1 EEXIST (File exists)
+   04:49:52.250 mkdir = -1 EEXIST (File exists)
+   04:49:52.572 mkdir = -1 EEXIST (File exists)
+   04:49:53.451 mkdir = -1 EEXIST (File exists)
+   04:49:54.265 mkdir = -1 EEXIST (File exists)
+   04:49:54.900 mkdir = -1 EEXIST (File exists)
+   04:49:56.553 mkdir = -1 EEXIST (File exists)
+   04:49:58.608 mkdir = -1 EEXIST (File exists)
+   04:50:00.472 mkdir = -1 EEXIST (File exists)
+   04:50:02.273 mkdir = -1 EEXIST (File exists)
+   04:50:04.473 mkdir = -1 EEXIST (File exists)
+   04:50:06.243 mkdir = -1 EEXIST (File exists)
+   04:50:08.774 mkdir = -1 EEXIST (File exists)
+   04:50:10.901 mkdir = -1 EEXIST (File exists)
+   04:50:12.460 mkdir = -1 EEXIST (File exists)
+   04:50:14.296 mkdir = -1 EEXIST (File exists)
+   04:50:15.712 mkdir = -1 EEXIST (File exists)
+   04:50:17.146 mkdir = -1 EEXIST (File exists)
+   04:50:19.072 mkdir = -1 EEXIST (File exists)
+   04:50:21.029 mkdir = -1 EEXIST (File exists)
+   04:50:22.746 mkdir = -1 EEXIST (File exists)
+   04:50:24.353 mkdir = -1 EEXIST (File exists)
+   04:50:26.527 mkdir = -1 EEXIST (File exists)
+   04:50:28.398 mkdir = -1 EEXIST (File exists)
+   04:50:30.324 mkdir = -1 EEXIST (File exists)
+   04:50:32.379 mkdir = -1 EEXIST (File exists)
+   04:50:34.781 mkdir = -1 EEXIST (File exists)
+   04:50:37.384 mkdir = -1 EEXIST (File exists)
+   04:50:38.805 mkdir = -1 EEXIST (File exists)
+   04:50:40.961 mkdir = -1 EEXIST (File exists)
+   04:50:42.545 mkdir = -1 EEXIST (File exists)
+   04:50:44.552 mkdir = -1 EEXIST (File exists)
+   04:50:46.558 mkdir = -1 EEXIST (File exists)
+   04:50:48.435 mkdir = -1 EEXIST (File exists)
+   04:50:50.259 mkdir = -1 EEXIST (File exists)
+   04:50:52.513 mkdir = -1 EEXIST (File exists)
+   04:50:52.516 unlinkat = -1 EISDIR (Is a directory)
+   04:50:52.517 unlinkat = 0
+   04:50:52.517 mkdir = 0
+   04:50:52.529 unlinkat = -1 EISDIR (Is a directory)
+   04:50:52.530 unlinkat = 0
+~/.local/state/opencode/locks/b506f1dce1e60227948a44651d7628a01a56ed9b.lock
+   04:49:52.273 mkdir = -1 EEXIST (File exists)
+   04:49:52.572 mkdir = -1 EEXIST (File exists)
+   04:49:53.451 mkdir = -1 EEXIST (File exists)
+   04:49:53.697 mkdir = -1 EEXIST (File exists)
+   04:49:54.265 mkdir = -1 EEXIST (File exists)
+   04:49:55.112 mkdir = -1 EEXIST (File exists)
+   04:49:56.613 mkdir = -1 EEXIST (File exists)
+   04:49:58.808 mkdir = -1 EEXIST (File exists)
+   04:50:00.768 mkdir = -1 EEXIST (File exists)
+   04:50:02.415 mkdir = -1 EEXIST (File exists)
+   04:50:04.636 mkdir = -1 EEXIST (File exists)
+   04:50:06.627 mkdir = -1 EEXIST (File exists)
+   04:50:08.548 mkdir = -1 EEXIST (File exists)
+   04:50:10.904 mkdir = -1 EEXIST (File exists)
+   04:50:12.507 mkdir = -1 EEXIST (File exists)
+   04:50:14.469 mkdir = -1 EEXIST (File exists)
+   04:50:16.617 mkdir = -1 EEXIST (File exists)
+   04:50:18.889 mkdir = -1 EEXIST (File exists)
+   04:50:21.206 mkdir = -1 EEXIST (File exists)
+   04:50:23.100 mkdir = -1 EEXIST (File exists)
+   04:50:24.757 mkdir = -1 EEXIST (File exists)
+   04:50:27.154 mkdir = -1 EEXIST (File exists)
+   04:50:29.128 mkdir = -1 EEXIST (File exists)
+   04:50:31.165 mkdir = -1 EEXIST (File exists)
+   04:50:32.899 mkdir = -1 EEXIST (File exists)
+   04:50:34.635 mkdir = -1 EEXIST (File exists)
+   04:50:36.509 mkdir = -1 EEXIST (File exists)
+   04:50:38.632 mkdir = -1 EEXIST (File exists)
+   04:50:40.722 mkdir = -1 EEXIST (File exists)
+   04:50:43.090 mkdir = -1 EEXIST (File exists)
+   04:50:45.393 mkdir = -1 EEXIST (File exists)
+   04:50:45.397 unlinkat = -1 EISDIR (Is a directory)
+   04:50:45.399 unlinkat = 0
+   04:50:45.399 mkdir = 0
+   04:50:45.717 unlinkat = -1 EISDIR (Is a directory)
+   04:50:45.718 unlinkat = 0
+~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874
+   04:49:53.504 mkdir = -1 EEXIST (File exists)
+~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/info
+   04:49:53.533 mkdir = -1 EEXIST (File exists)
+   04:51:03.574 mkdir = -1 EEXIST (File exists)
+~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/info/exclude
+   04:49:53.534 openat O_WRONLY|O_CREAT|O_LARGEFILE|O_CLOEXEC = 12
+   04:49:53.534 write x1 240 bytes (pid 279972)
+   04:49:53.534 ftruncate(240) = 0
+   04:49:53.534 close
+   04:51:03.574 openat O_WRONLY|O_CREAT|O_LARGEFILE|O_CLOEXEC = 19
+   04:51:03.574 write x1 240 bytes (pid 279954)
+   04:51:03.574 ftruncate(240) = 0
+   04:51:03.574 close
+~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/index.lock
+   04:49:53.580 openat O_RDWR|O_CREAT|O_EXCL|O_CLOEXEC = 3
+   04:49:53.581 unlink = 0
+~/.local/share/opencode/auth.json
+   04:49:54.039 openat O_WRONLY|O_CREAT|O_LARGEFILE|O_CLOEXEC = 13
+   04:49:54.039 write x1 168 bytes (pid 279972)
+   04:49:54.039 ftruncate(168) = 0
+   04:49:54.039 close
+   04:49:54.039 chmod = 0
+~/.local/state/opencode/locks/b506f1dce1e60227948a44651d7628a01a56ed9b.lock.breaker
+   04:50:45.395 mkdir = 0
+   04:50:45.400 unlinkat = -1 EISDIR (Is a directory)
+   04:50:45.402 unlinkat = 0
+~/.local/state/opencode/locks/b506f1dce1e60227948a44651d7628a01a56ed9b.lock/meta.json
+   04:50:45.398 unlinkat = 0
+   04:50:45.403 openat O_WRONLY|O_CREAT|O_EXCL|O_LARGEFILE|O_CLOEXEC = 19
+   04:50:45.403 write x1 133 bytes (pid 279956)
+   04:50:45.403 ftruncate(133) = 0
+   04:50:45.403 close
+   04:50:45.718 unlinkat = 0
+~/.local/state/opencode/locks/b506f1dce1e60227948a44651d7628a01a56ed9b.lock/heartbeat
+   04:50:45.399 unlinkat = 0
+   04:50:45.402 openat O_WRONLY|O_CREAT|O_EXCL|O_LARGEFILE|O_CLOEXEC = 19
+   04:50:45.402 ftruncate(0) = 0
+   04:50:45.718 unlinkat = 0
+~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/gc.pid.lock
+   04:50:52.393 openat O_RDWR|O_CREAT|O_EXCL|O_CLOEXEC = 3
+   04:50:52.394 write x1 26 bytes (pid 280042)
+   04:50:52.394 close
+   04:50:52.394 rename ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/gc.pid.lock -> ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/gc.pid = 0
+~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/gc.pid
+   04:50:52.394 rename ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/gc.pid.lock -> ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/gc.pid = 0
+   04:50:52.685 unlink = 0
+~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/packed-refs.lock
+   04:50:52.412 openat O_RDWR|O_CREAT|O_EXCL|O_CLOEXEC = 3
+   04:50:52.416 unlink = 0
+~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/packed-refs.new
+   04:50:52.415 openat O_RDWR|O_CREAT|O_EXCL|O_CLOEXEC = 3
+   04:50:52.415 write x1 46 bytes (pid 280043)
+   04:50:52.415 close
+   04:50:52.416 rename ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/packed-refs.new -> ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/packed-refs = 0
+~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/packed-refs
+   04:50:52.416 rename ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/packed-refs.new -> ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/packed-refs = 0
+~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/tmp_pack_DOlxkV
+   04:50:52.488 openat O_RDWR|O_CREAT|O_EXCL = 3
+   04:50:52.489 write x2 41 bytes (pid 280046)
+   04:50:52.489 fsync() = 0
+   04:50:52.495 close
+   04:50:52.506 rename ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/tmp_pack_DOlxkV -> ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/.tmp-280045-pack-d3b1b7cf66ad317ab08fb781dba8d8ae68e1b200.pack = 0
+~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/tmp_idx_NLk62h
+   04:50:52.495 openat O_RDWR|O_CREAT|O_EXCL = 3
+   04:50:52.496 write x2 1100 bytes (pid 280046)
+   04:50:52.496 fsync() = 0
+   04:50:52.500 close
+   04:50:52.506 rename ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/tmp_idx_NLk62h -> ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/.tmp-280045-pack-d3b1b7cf66ad317ab08fb781dba8d8ae68e1b200.idx = 0
+~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/tmp_rev_XD7QaT
+   04:50:52.501 openat O_RDWR|O_CREAT|O_EXCL = 3
+   04:50:52.501 write x2 56 bytes (pid 280046)
+   04:50:52.501 fsync() = 0
+   04:50:52.505 close
+   04:50:52.506 rename ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/tmp_rev_XD7QaT -> ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/.tmp-280045-pack-d3b1b7cf66ad317ab08fb781dba8d8ae68e1b200.rev = 0
+~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/.tmp-280045-pack-d3b1b7cf66ad317ab08fb781dba8d8ae68e1b200.pack
+   04:50:52.506 rename ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/tmp_pack_DOlxkV -> ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/.tmp-280045-pack-d3b1b7cf66ad317ab08fb781dba8d8ae68e1b200.pack = 0
+   04:50:52.558 chmod = 0
+   04:50:52.558 rename ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/.tmp-280045-pack-d3b1b7cf66ad317ab08fb781dba8d8ae68e1b200.pack -> ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/pack-d3b1b7cf66ad317ab08fb781dba8d8ae68e1b200.pack = 0
+~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/.tmp-280045-pack-d3b1b7cf66ad317ab08fb781dba8d8ae68e1b200.rev
+   04:50:52.506 rename ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/tmp_rev_XD7QaT -> ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/.tmp-280045-pack-d3b1b7cf66ad317ab08fb781dba8d8ae68e1b200.rev = 0
+   04:50:52.558 chmod = 0
+   04:50:52.559 rename ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/.tmp-280045-pack-d3b1b7cf66ad317ab08fb781dba8d8ae68e1b200.rev -> ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/pack-d3b1b7cf66ad317ab08fb781dba8d8ae68e1b200.rev = 0
+~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/.tmp-280045-pack-d3b1b7cf66ad317ab08fb781dba8d8ae68e1b200.idx
+   04:50:52.506 rename ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/tmp_idx_NLk62h -> ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/.tmp-280045-pack-d3b1b7cf66ad317ab08fb781dba8d8ae68e1b200.idx = 0
+   04:50:52.559 chmod = 0
+   04:50:52.559 rename ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/.tmp-280045-pack-d3b1b7cf66ad317ab08fb781dba8d8ae68e1b200.idx -> ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/pack-d3b1b7cf66ad317ab08fb781dba8d8ae68e1b200.idx = 0
+~/.local/state/opencode/locks/09da5f0e80253fdb1c082a451ce03a5807c548f0.lock.breaker
+   04:50:52.515 mkdir = 0
+   04:50:52.517 unlinkat = -1 EISDIR (Is a directory)
+   04:50:52.518 unlinkat = 0
+~/.local/state/opencode/locks/09da5f0e80253fdb1c082a451ce03a5807c548f0.lock/heartbeat
+   04:50:52.519 openat O_WRONLY|O_CREAT|O_EXCL|O_LARGEFILE|O_CLOEXEC = 19
+   04:50:52.519 ftruncate(0) = 0
+   04:50:52.530 unlinkat = 0
+~/.local/state/opencode/locks/09da5f0e80253fdb1c082a451ce03a5807c548f0.lock/meta.json
+   04:50:52.519 openat O_WRONLY|O_CREAT|O_EXCL|O_LARGEFILE|O_CLOEXEC = 19
+   04:50:52.519 write x1 150 bytes (pid 279955)
+   04:50:52.520 ftruncate(150) = 0
+   04:50:52.520 close
+   04:50:52.530 unlinkat = 0
+~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/pack-d3b1b7cf66ad317ab08fb781dba8d8ae68e1b200.pack
+   04:50:52.558 rename ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/.tmp-280045-pack-d3b1b7cf66ad317ab08fb781dba8d8ae68e1b200.pack -> ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/pack-d3b1b7cf66ad317ab08fb781dba8d8ae68e1b200.pack = 0
+~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/pack-d3b1b7cf66ad317ab08fb781dba8d8ae68e1b200.rev
+   04:50:52.559 rename ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/.tmp-280045-pack-d3b1b7cf66ad317ab08fb781dba8d8ae68e1b200.rev -> ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/pack-d3b1b7cf66ad317ab08fb781dba8d8ae68e1b200.rev = 0
+~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/pack-d3b1b7cf66ad317ab08fb781dba8d8ae68e1b200.mtimes
+   04:50:52.559 unlink = -1 ENOENT (No such file or directory)
+~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/pack-d3b1b7cf66ad317ab08fb781dba8d8ae68e1b200.bitmap
+   04:50:52.559 unlink = -1 ENOENT (No such file or directory)
+~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/pack-d3b1b7cf66ad317ab08fb781dba8d8ae68e1b200.promisor
+   04:50:52.559 unlink = -1 ENOENT (No such file or directory)
+~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/pack-d3b1b7cf66ad317ab08fb781dba8d8ae68e1b200.idx
+   04:50:52.559 rename ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/.tmp-280045-pack-d3b1b7cf66ad317ab08fb781dba8d8ae68e1b200.idx -> ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack/pack-d3b1b7cf66ad317ab08fb781dba8d8ae68e1b200.idx = 0
+~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/4b/825dc642cb6eb9a060e54bf8d69288fbee4904
+   04:50:52.571 unlink = 0
+~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/4b
+   04:50:52.572 rmdir = 0
+~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/info/refs_DYrjXy
+   04:50:52.588 openat O_RDWR|O_CREAT|O_EXCL = 3
+   04:50:52.590 rename ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/info/refs_DYrjXy -> ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/info/refs = 0
+~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/info/refs
+   04:50:52.590 rename ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/info/refs_DYrjXy -> ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/info/refs = 0
+~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/info/packs_FitVr2
+   04:50:52.591 openat O_RDWR|O_CREAT|O_EXCL = 3
+   04:50:52.592 write x1 54 bytes (pid 280045)
+   04:50:52.592 close
+   04:50:52.592 rename ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/info/packs_FitVr2 -> ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/info/packs = 0
+~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/info/packs
+   04:50:52.592 rename ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/info/packs_FitVr2 -> ~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/info/packs = 0
+~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/info/rev-cache
+   04:50:52.592 unlink = -1 ENOENT (No such file or directory)
+~/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/gc.log
+   04:50:52.685 unlink = -1 ENOENT (No such file or directory)

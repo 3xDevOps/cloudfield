@@ -1,0 +1,14 @@
+== c1-first-turn 2026-12-03T04:45:03+00:00: /home/cf/a3/bin/claude -p hello
+   exit=0 trace_lines=2516
+== c2-continue 2026-12-03T04:45:04+00:00: /home/cf/a3/bin/claude -p --continue again
+   exit=0 trace_lines=2215
+== c3-refresh 2026-12-03T04:45:04+00:00: /home/cf/a3/bin/claude -p hello
+   exit=0 trace_lines=2365
+== c4-refresh-twice-a 2026-12-03T04:45:05+00:00: /home/cf/a3/bin/claude -p hello
+== c4-refresh-twice-b 2026-12-03T04:45:05+00:00: /home/cf/a3/bin/claude -p hello
+   exit=0 trace_lines=2271
+   exit=0 trace_lines=2292
+== c5-auth-status 2026-12-03T04:45:07+00:00: /home/cf/a3/bin/claude auth status
+   exit=0 trace_lines=468
+== c6-logout 2026-12-03T04:45:08+00:00: /home/cf/a3/bin/claude auth logout
+   exit=0 trace_lines=693

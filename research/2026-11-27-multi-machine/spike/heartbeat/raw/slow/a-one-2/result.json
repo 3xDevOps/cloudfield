@@ -1,0 +1,34 @@
+{
+ "profile": "a",
+ "case": "one",
+ "run": 2,
+ "rate_mbit": 100.0,
+ "transfers": {
+  "down-image": {
+   "rc": 0,
+   "seconds": 95.07,
+   "bytes": 562500000,
+   "MBps": 5.917
+  },
+  "up-image": {
+   "rc": 0,
+   "seconds": 95.87,
+   "bytes": 562500000,
+   "MBps": 5.868
+  },
+  "down-pack": {
+   "rc": 0,
+   "seconds": 190.93,
+   "bytes": 1687500000,
+   "MBps": 8.838
+  },
+  "up-pack": {
+   "rc": 0,
+   "seconds": 191.33,
+   "bytes": 1687500000,
+   "MBps": 8.82
+  }
+ },
+ "load_start": 1796272296.8007622,
+ "load_end": 1796272488.3322675
+}

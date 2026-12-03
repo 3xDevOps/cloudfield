@@ -1,0 +1,14 @@
+== o1-first-run 2026-12-03T04:49:42+00:00: /home/cf/a3/bin/opencode run hello
+   exit=0 trace_lines=6357
+== o2-continue 2026-12-03T04:49:46+00:00: /home/cf/a3/bin/opencode run --continue again
+   exit=0 trace_lines=5019
+== o3-auth-list 2026-12-03T04:49:49+00:00: /home/cf/a3/bin/opencode auth list
+   exit=0 trace_lines=541
+== o4-refresh 2026-12-03T04:49:51+00:00: /home/cf/a3/bin/opencode run hello
+   exit=1 trace_lines=7299
+== o5-refresh-twice-b 2026-12-03T04:51:03+00:00: /home/cf/a3/bin/opencode run hello
+== o5-refresh-twice-a 2026-12-03T04:51:03+00:00: /home/cf/a3/bin/opencode run hello
+   exit=1 trace_lines=6955
+   exit=1 trace_lines=5256
+== o6-logout 2026-12-03T04:52:21+00:00: /home/cf/a3/bin/opencode auth logout
+   exit=124 trace_lines=653
