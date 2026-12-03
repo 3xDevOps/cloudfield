@@ -68,7 +68,7 @@ func main() {
 		t.Fatalf("locate Windows PowerShell for shortcut consumer: %v", err)
 	}
 	script := filepath.Join(root, "launch-shortcut.ps1")
-	const scriptContents = "$ErrorActionPreference = 'Stop'\n$process = Start-Process -FilePath $args[0] -Wait -PassThru\nif ($null -eq $process) { throw 'Start-Process returned no process' }\nif ($process.ExitCode -ne 0) { exit $process.ExitCode }\n"
+	const scriptContents = "$ErrorActionPreference = 'Stop'\n[Console]::Error.WriteLine(\"powershell started $((Get-Date).ToString('o'))\")\n$process = Start-Process -FilePath $args[0] -Wait -PassThru\nif ($null -eq $process) { throw 'Start-Process returned no process' }\n[Console]::Error.WriteLine(\"Start-Process returned, process exited with $($process.ExitCode) $((Get-Date).ToString('o'))\")\nif ($process.ExitCode -ne 0) { exit $process.ExitCode }\n"
 	if err := os.WriteFile(script, []byte(scriptContents), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -84,11 +84,13 @@ func main() {
 		if ctxErr := launchCtx.Err(); ctxErr != nil {
 			err = fmt.Errorf("%w (%v)", err, ctxErr)
 		}
-		marker := "present"
-		if _, statErr := os.Stat(filepath.Join(workingDir, markerName)); statErr != nil {
+		var marker string
+		if info, statErr := os.Stat(filepath.Join(workingDir, markerName)); statErr != nil {
 			marker = statErr.Error()
+		} else {
+			marker = "written " + info.ModTime().Format(time.RFC3339Nano)
 		}
-		t.Fatalf("launch shortcut through Start-Process after %s: %v; fixture marker: %s\n%s", elapsed, err, marker, output)
+		t.Fatalf("launch shortcut through Start-Process at %s failed after %s: %v; fixture marker: %s\n%s", launchStart.Format(time.RFC3339Nano), elapsed, err, marker, output)
 	}
 
 	contents, err := os.ReadFile(filepath.Join(workingDir, markerName))
