@@ -27,10 +27,14 @@ func TestLinkSecondNamePrintsTheCommandOnce(t *testing.T) {
 	linkSecondNames = func(string) error { calls++; return refused }
 	t.Cleanup(func() { linkSecondNames = selfupdate.Link })
 
-	var first, second bytes.Buffer
-	linkSecondName(&first)
-	linkSecondName(&second)
-	if calls != 2 {
+	var unwatched, first, second bytes.Buffer
+	linkSecondName(&unwatched, false)
+	if unwatched.Len() != 0 {
+		t.Errorf("a start nobody watches printed %q", unwatched.String())
+	}
+	linkSecondName(&first, true)
+	linkSecondName(&second, true)
+	if calls != 3 {
 		t.Fatalf("tried the link %d times, want at every start", calls)
 	}
 	if got := first.String(); !strings.HasPrefix(got, "warning: ") || !strings.HasSuffix(got, "run: sudo ln -s aether /opt/bin/cloudfield\n") {
@@ -45,7 +49,7 @@ func TestLinkSecondNamePrintsTheCommandOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	var moved bytes.Buffer
-	linkSecondName(&moved)
+	linkSecondName(&moved, true)
 	if moved.Len() == 0 {
 		t.Error("a CLI in another directory printed nothing")
 	}
@@ -62,7 +66,7 @@ func TestLinkSecondNameIsSilentWhenItNeedNotSpeak(t *testing.T) {
 	} {
 		linkSecondNames = func(string) error { return err }
 		var out bytes.Buffer
-		linkSecondName(&out)
+		linkSecondName(&out, true)
 		if out.Len() != 0 {
 			t.Errorf("%s: printed %q", name, out.String())
 		}

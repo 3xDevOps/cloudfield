@@ -402,8 +402,8 @@ func reportBinary() error {
 	warnShadowed(os.Stderr, self)
 	// An update from a release that predates the second names leaves only
 	// the real files; an update that finds nothing to install completes
-	// the layout. The start of the CLI already said what it could not
-	// create, once.
+	// the layout. Only a run that installs says what it could not create,
+	// so a directory this user may not write does not repeat it each time.
 	_ = selfupdate.Link(filepath.Dir(self))
 	return nil
 }
