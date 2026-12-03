@@ -35,6 +35,13 @@ const (
 	maxMemberImportRequestBody = 4*(4<<20)/3 + MaxRequestBody
 )
 
+// importMethods are the imports that share the gateway's two admission
+// slots and its transfer deadlines, each with the noun its busy refusal uses.
+var importMethods = map[string]string{
+	protocol.MethodConfigImport: "configuration",
+	protocol.MethodMemberImport: "member",
+}
+
 func requestBodyLimit(method string) int64 {
 	switch method {
 	case protocol.MethodTerminalImage:
@@ -81,7 +88,7 @@ func (g *Gateway) handleAPI(w http.ResponseWriter, r *http.Request) {
 	var body []byte
 	var err error
 	method := r.PathValue("method")
-	admitted := method == protocol.MethodConfigImport || method == protocol.MethodMemberImport
+	what, admitted := importMethods[method]
 	if admitted {
 		select {
 		case g.configImports <- struct{}{}:
@@ -89,18 +96,12 @@ func (g *Gateway) handleAPI(w http.ResponseWriter, r *http.Request) {
 		default:
 			// Do not let net/http drain an unread rejected HTTP/1 body.
 			w.Header().Set("Connection", "close")
-			what := "configuration"
-			if method == protocol.MethodMemberImport {
-				what = "member"
-			}
 			WriteError(w, http.StatusServiceUnavailable, &protocol.Error{
 				Code: protocol.CodeUnavailable, Message: what + " import capacity is busy; retry later",
 				Data: refusalData,
 			})
 			return
 		}
-	}
-	if admitted {
 		var status int
 		body, status, err = g.readImportBody(w, r, requestBodyLimit(method))
 		if err != nil {
@@ -127,12 +128,18 @@ func (g *Gateway) handleAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, perr := backend.Call(r.Context(), method, params)
-	if perr != nil {
-		WriteError(w, StatusFor(perr.Code), perr)
+	if admitted {
+		status := http.StatusOK
+		if perr != nil {
+			var envelope bytes.Buffer
+			_ = json.NewEncoder(&envelope).Encode(ErrorBody{Error: perr})
+			status, result = StatusFor(perr.Code), envelope.Bytes()
+		}
+		g.writeImportReply(w, status, result)
 		return
 	}
-	if admitted {
-		g.writeImportResult(w, result)
+	if perr != nil {
+		WriteError(w, StatusFor(perr.Code), perr)
 		return
 	}
 	writeResult(w, result)
@@ -178,14 +185,18 @@ func (g *Gateway) readImportBody(w http.ResponseWriter, r *http.Request, limit i
 	return body, http.StatusOK, nil
 }
 
-// writeImportResult holds an import's slot only while the client keeps
-// reading: each chunk gets the body's idle limit, the whole result its total.
-func (g *Gateway) writeImportResult(w http.ResponseWriter, result json.RawMessage) {
+// writeImportReply holds an import's slot only while its reply is being
+// written: each chunk gets the body's idle limit, the whole reply its total.
+func (g *Gateway) writeImportReply(w http.ResponseWriter, status int, result []byte) {
 	t := importTransfer{controller: http.NewResponseController(w), idle: g.configImportIdle, end: time.Now().Add(g.configImportDuration)}
 	w.Header().Set("Content-Type", "application/json")
 	if len(result) == 0 {
-		result = json.RawMessage("{}")
+		result = []byte("{}")
 	}
+	if t.controller.SetWriteDeadline(t.deadline()) != nil {
+		return
+	}
+	w.WriteHeader(status)
 	for len(result) > 0 {
 		n := min(len(result), 64<<10)
 		if t.controller.SetWriteDeadline(t.deadline()) != nil {
