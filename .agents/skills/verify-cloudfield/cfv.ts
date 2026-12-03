@@ -35,8 +35,10 @@ const testRunPrefixes = ['/tmp/cfv-', path.join(tmpdir(), 'aether-e2e-')]
 // The commands the feature map uses. To allow another, add it here and to the feature file that drives it.
 const allowedCommands = new Set([
   'status', 'sessions', 'session', 'message', 'interrupt', 'answer', 'close', 'pull', 'reopen',
-  'memory', 'terminal', 'env', 'wait', 'logs',
+  'memory', 'terminal', 'env', 'wait', 'logs', 'agent',
 ])
+// Of `cloudfield agent`, only the sign-in subcommands: the others register or remove agents.
+const allowedAgentCommands = new Set(['login', 'logins'])
 // Gateway verbs that only read. Every other /local/v1 verb re-links the gateway, pushes, forwards or reaches an outside service.
 const readOnlyLocal = new Set(['link.status', 'daemon.status', 'edge.status', 'forward.status', 'sync.status', 'update.status', 'git.identity'])
 
@@ -598,6 +600,8 @@ async function stack(run: string | undefined): Promise<void> {
     mkdirSync(bin, { recursive: true })
     copyFileSync(path.join(run, 'bin', 'acp-mock'), path.join(bin, 'acp-mock'))
     chmodSync(path.join(bin, 'acp-mock'), 0o755)
+    copyFileSync(path.join(skillDir, 'stand-ins', 'claude'), path.join(bin, 'claude'))
+    chmodSync(path.join(bin, 'claude'), 0o755)
     await alice.api.rpc('agent.register', {
       definition: { name: 'mock', executable: 'acp-mock', tui_args: ['acp-mock'], headless_args: ['acp-mock'], acp_args: ['acp-mock'] },
     })
@@ -830,16 +834,53 @@ async function drive(runArg: string | undefined, script: string | undefined, res
   if (failed) process.exit(1)
 }
 
+// runOnTerminal runs argv under script(1), which gives it a pseudo terminal, and types send once the output ends in a "> " prompt.
+async function runOnTerminal(argv: string[], send: string | undefined): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  const quote = (a: string) => `'${a.replaceAll("'", `'\\''`)}'`
+  const child = spawn('script', ['-qefc', argv.map(quote).join(' '), '/dev/null'], { stdio: ['pipe', 'pipe', 'pipe'] })
+  let out = ''
+  let pending = send
+  child.stdout.on('data', (chunk: Buffer) => {
+    out += chunk.toString()
+    if (pending !== undefined && out.endsWith('> ')) {
+      child.stdin.write(`${pending}\n`)
+      pending = undefined
+    }
+  })
+  child.stderr.on('data', (chunk: Buffer) => { out += chunk.toString() })
+  const timer = setTimeout(() => child.kill('SIGTERM'), 300_000)
+  const status = await new Promise<number | null>((resolve) => child.on('close', resolve))
+  clearTimeout(timer)
+  return { status, stdout: out.replaceAll('\r', ''), stderr: '' }
+}
+
 async function cli(runArg: string | undefined, rest: string[]): Promise<void> {
   const { run, meta } = ownRun(runArg)
   const state = ownState(run)
   refuseUnlessLive(run, state)
   await refuseUnlessLinked(state)
-  const args = rest[0] === '--' ? rest.slice(1) : rest
+  // --pty runs the command on a terminal; --send <text> also types text and Enter at the first prompt ending in "> ".
+  let pty = false
+  let send: string | undefined
+  let tail = rest
+  for (;;) {
+    if (tail[0] === '--pty') {
+      pty = true
+      tail = tail.slice(1)
+    } else if (tail[0] === '--send' && tail.length > 1) {
+      pty = true
+      send = tail[1]
+      tail = tail.slice(2)
+    } else break
+  }
+  const args = tail[0] === '--' ? tail.slice(1) : tail
   if (args[0] !== 'cloudfield') fail('usage: control-cloudfield cli <run> -- cloudfield <command> [args]; only the client CLI runs here')
   if (!allowedCommands.has(args[1] ?? '')) {
     fail(`refusing \`cloudfield ${args[1] ?? ''}\`: cli runs only the commands the feature map uses (${[...allowedCommands].join(', ')}). `
       + 'To allow another, check it takes no host path or outside address, add it to allowedCommands in cfv.ts and to the feature file that drives it')
+  }
+  if (args[1] === 'agent' && !allowedAgentCommands.has(args[2] ?? '')) {
+    fail(`refusing \`cloudfield agent ${args[2] ?? ''}\`: cli runs only ${[...allowedAgentCommands].join(' and ')}`)
   }
   if (args[1] === 'message' && args.some((a) => /^--?attach(=|$)/.test(a))) fail('refusing `cloudfield message --attach`: it uploads a file from this host, and no feature uses it')
   const home = path.join(run, 'alice', 'home')
@@ -857,7 +898,7 @@ async function cli(runArg: string | undefined, rest: string[]): Promise<void> {
   ]
   // env changes directory after sudo: root may have made the clone's parents unsearchable to you.
   const argv = asRoot(meta, ['env', '-i', '-C', state.repo, ...env, ...args])
-  const res = spawnSync(argv[0], argv.slice(1), { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 300_000 })
+  const res = pty ? await runOnTerminal(argv, send) : spawnSync(argv[0], argv.slice(1), { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 300_000 })
   const output = redact((res.stdout ?? '') + (res.stderr ?? ''), state.gateway.token)
   process.stdout.write(output)
   const entry = `$ ${redact(args.join(' '), state.gateway.token)}\n${output}${output.endsWith('\n') || output === '' ? '' : '\n'}[exit ${res.status}]\n\n`

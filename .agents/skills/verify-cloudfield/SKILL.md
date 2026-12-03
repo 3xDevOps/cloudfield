@@ -26,7 +26,7 @@ The helper enforces this in code:
 - `cleanup` refuses while a `launch` is still starting the run (the run's `launching` file names a process that still runs: its pid and its start time from `/proc/<pid>/stat`, so the path you call the helper by does not matter). Only that launch aborts it: send it `SIGINT` or `SIGTERM` and it cleans up after itself.
 - `stack` runs only when `launch` starts it, once, on the run directory it just made: it needs the launch's one-time value in its environment and refuses when `state.json`, `supervisor.pid` or `data/` already exist.
 - `drive` and `cli` first check, as `doctor` does, that the recorded supervisor, server and gateway pids still run this run's command lines on loopback, then that the gateway's `link.status` names this run's server, and refuse otherwise. `doctor` stops before sending the gateway token once one of those process checks fails, and before any call that reaches the server once the link check fails; the stack's teardown skips asking a re-linked gateway what it owns.
-- `cli` runs only the `cloudfield` commands the feature map uses: `status`, `sessions`, `session`, `message`, `interrupt`, `answer`, `close`, `pull`, `reopen`, `memory`, `terminal`, `env`, `wait`, `logs`, with `HOME` and `AETHER_CONFIG_DIR` set to the run's test member. It refuses every other command (`link` and `gui` among them) and `message --attach`, which uploads a host file. To allow another command, check that it takes no host path or outside address, add it to `allowedCommands` in `cfv.ts` and to the feature file that drives it.
+- `cli` runs only the `cloudfield` commands the feature map uses: `status`, `sessions`, `session`, `message`, `interrupt`, `answer`, `close`, `pull`, `reopen`, `memory`, `terminal`, `env`, `wait`, `logs`, and `agent login` and `agent logins`, with `HOME` and `AETHER_CONFIG_DIR` set to the run's test member. It refuses every other command (`link` and `gui` among them) and `message --attach`, which uploads a host file. To allow another command, check that it takes no host path or outside address, add it to `allowedCommands` in `cfv.ts` and to the feature file that drives it.
 - A drive's `local()` calls only the gateway verbs that read: `link.status`, `daemon.status`, `edge.status`, `forward.status`, `sync.status`, `update.status`, `git.identity`. The others (`link.apply`, `link.repo`, `link.switch`, `repo.push`, `forward.start`, ... in `internal/localgw/local.go`) re-link the gateway, push, forward or reach an outside service.
 - The stack starts with `env -i`, so a Cloudfield session's `AETHER_*` variables never reach it.
 
@@ -200,6 +200,7 @@ A Cloudfield session with Docker (Sysbox, or a daemon you started) runs all of t
 
 Every step below differs from a real installation. A behavior that depends on one is unverified until a run on a real host covers it:
 
+- A stand-in `claude` (`stand-ins/claude`, a POSIX `sh` script installed into the member's `~/.local/bin`) answers `claude auth login` and `--version` only; see [agent-sign-in.md](features/agent-sign-in.md).
 - The mock agent (`acpmock`, scripted replies) stands in for Claude Code, Codex and the rest. No agent login, model call, agent install (`agent.install`) or harness update is exercised. It is registered with `agent.register`, not installed.
 - `busybox:1.36` stands in for the published standard image: no `apt-get`, `git` or language tools in sessions or the environment.
 - Container sessions stand in for VM sessions, and the sandbox's daemon runs `runc`, not `sysbox-runc`.
@@ -216,6 +217,7 @@ Every step below differs from a real installation. A behavior that depends on on
 | --- | --- |
 | `control-cloudfield` | `$H launch`, `$H doctor <run>`, `$H drive <run> <script> [--viewport desktop\|phone] [--label name]`, `$H cli <run> -- cloudfield <args>`, `$H cleanup <run>`. It finds `bun` on `PATH` or in `~/.bun/bin` and runs `cfv.ts`. |
 | `cfv.ts` | The subcommands above, plus `stack`, which only `launch` starts. |
+| `stand-ins/claude` | Copied by `launch` to the member's `~/.local/bin/claude`. |
 | `drives/launch-session.ts` | A drive script: `$H drive <run> $(dirname $H)/drives/launch-session.ts [--viewport phone]`. |
 | `drives/message-permission.ts` | A drive script: `$H drive <run> $(dirname $H)/drives/message-permission.ts [--viewport phone]`. |
 
