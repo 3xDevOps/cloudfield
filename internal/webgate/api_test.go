@@ -712,20 +712,37 @@ func TestImportReplyAfterASlowBackend(t *testing.T) {
 // A reply cut short at the import's total limit ends as a truncated body,
 // not as a complete response carrying only a prefix of the JSON.
 func TestImportReplyCutAtTotalLimitIsTruncated(t *testing.T) {
-	server := importTestServer(t, &importTestBackend{call: func(context.Context, string, json.RawMessage) (json.RawMessage, *protocol.Error) {
+	server := importTestUnstarted(t, &importTestBackend{call: func(context.Context, string, json.RawMessage) (json.RawMessage, *protocol.Error) {
 		return json.RawMessage(`"` + strings.Repeat("x", 8<<20) + `"`), nil
 	}}, 30*time.Second, 300*time.Millisecond)
+	// Without small buffers on both ends the kernel may absorb the reply.
+	server.Config.ConnState = func(c net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			if err := c.(*importConn).Conn.(*net.TCPConn).SetWriteBuffer(128 << 10); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	server.Start()
 	conn, reader := importTestConn(t, server)
+	if err := conn.(*net.TCPConn).SetReadBuffer(128 << 10); err != nil {
+		t.Fatal(err)
+	}
+	// The server's idle limit, not a load-dependent client deadline, ends
+	// a stuck reply.
+	if err := conn.SetDeadline(time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := io.WriteString(conn, "POST /api/v1/config.import HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"); err != nil {
 		t.Fatal(err)
 	}
-	// The reply's first pieces fill the socket buffers; the total limit
-	// passes while the next one waits.
-	time.Sleep(time.Second)
 	res, err := http.ReadResponse(reader, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The reply has started, so its total limit is running; it passes
+	// while the next piece waits for the full socket buffers.
+	time.Sleep(time.Second)
 	body, err := io.ReadAll(res.Body)
 	if res.StatusCode != http.StatusOK || !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("reply cut at the total limit: status %d, %d of %d bytes, error %v", res.StatusCode, len(body), 8<<20+2, err)
