@@ -199,10 +199,19 @@ function countSubsessions(records: Record<string, RunRecord>, rows: Run[], asked
   }
 }
 
+function sameRequests(a: RunInputRequest[], b: RunInputRequest[] | undefined): boolean {
+  return a.length === b?.length && a.every((r) => b.some((o) => o.id === r.id && o.session_id === r.session_id))
+}
+
 /** A read's row over what the store holds. Events keep a held session's requests current, so a late read must not resurrect a resolved one. */
 function merged(run: Run, current: RunRecord | undefined): RunRecord {
   const next = toRecord(run, current)
   next.pending_inputs = isTerminal(next.status) ? [] : current?.pending_inputs ?? run.pending_inputs
+  // A read's time is its requests' own, so it replaces the held one only where it read the requests held.
+  const held = current?.pending_inputs
+  next.needs_you_since = isTerminal(next.status)
+    ? undefined
+    : !held || sameRequests(held, run.pending_inputs) ? run.needs_you_since ?? current?.needs_you_since : current.needs_you_since
   // A move bumps no sequence, so a snapshot read before an applied run.account
   // event can be told only by a status change since; until then the event stands.
   if (current?.accountSeq !== undefined && run.status_seq <= current.accountSeq) {
@@ -485,7 +494,8 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
     set((s) => {
       const current = s.runs[runID]
       if (!current || isTerminal(current.status)) return {}
-      return { runs: { ...s.runs, [runID]: { ...current, pending_inputs: requests } } }
+      const needs_you_since = current.pending_inputs && sameRequests(current.pending_inputs, requests) ? current.needs_you_since : undefined
+      return { runs: { ...s.runs, [runID]: { ...current, pending_inputs: requests, needs_you_since } } }
     }),
 
   applyLastCommit: (runID, commit, time) =>

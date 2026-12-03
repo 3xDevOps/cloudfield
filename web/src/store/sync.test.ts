@@ -1190,6 +1190,28 @@ describe('applyEvent', () => {
     expect(store.getState().runs.run_1.pending_inputs).toEqual([question])
   })
 
+  it('ages requests from the time read with them, never from a read of other requests', async () => {
+    const store = createRootStore()
+    const ask = (id: string) => ({ id, session_id: 'foreground', kind: 'permission' as const })
+    const asking = (id: string, needs_you_since: string) => run({ pending_inputs: [ask(id)], needs_you_since })
+    await hydrate(store, fakeApi({ runList: vi.fn(async () => ({ runs: [asking('p1', '2026-08-14T10:00:00Z')] })) }))
+    const since = () => store.getState().runs.run_1.needs_you_since
+    expect(since()).toBe('2026-08-14T10:00:00Z')
+    const input = (seq: number, id: string, read: Run) =>
+      applyEvent(store, statusEvent({ seq, type: 'run.input', payload: { pending_inputs: [ask(id)] } }), fakeApi({ runGet: vi.fn(async () => read) }))
+
+    await input(1, 'p2', asking('p2', '2026-08-14T10:30:00Z'))
+    expect(since()).toBe('2026-08-14T10:30:00Z')
+    // A read sent before the change keeps the held requests, and their time.
+    store.getState().upsertRun(asking('p1', '2026-08-14T10:00:00Z'))
+    expect(since()).toBe('2026-08-14T10:30:00Z')
+    // One that lands after the requests changed again dates none of the held ones, until the event of that change.
+    await input(2, 'p3', asking('p4', '2026-08-14T11:00:00Z'))
+    expect(since()).toBeUndefined()
+    await input(3, 'p4', asking('p4', '2026-08-14T11:00:00Z'))
+    expect(since()).toBe('2026-08-14T11:00:00Z')
+  })
+
   it.each(['completed', 'failed'] as const)(
     'invalidates native requests on %s even without an input-clearing event',
     async (status) => {

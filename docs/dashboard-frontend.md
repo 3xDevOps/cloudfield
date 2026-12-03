@@ -472,7 +472,14 @@ not the controller); the title; the row's age; the agent's monochrome glyph;
 and the avatars of whoever is on the session. The age is the compact form
 ("15m", "3h", "2d") of the time the explorer sorts by: when a Needs you row
 began waiting on the viewer, else the session's last status change (`since` on
-the row, `src/store/selectors.ts`). Only a snapshot without
+the row, `src/store/selectors.ts`). A permission request or question can open
+during a running turn, which changes no status, so a row waiting on one counts
+from the record's `needs_you_since`, the opening of the oldest request it lists.
+The store keeps that time with the requests it was read with: a `run.input`
+event that leaves requests open, and changes them, reads the session again,
+and a read whose requests differ from the held ones keeps the held time. A
+server that sends no `needs_you_since` leaves the status change. The board card
+and the row's hover ("Waiting since") show the same time. Only a snapshot without
 `status_changed_at` (see [Session state](#session-state)) leaves an estimate of that
 change, which counts a live session's age from its start until its next status
 event. The title truncates before anything to its right does. Paused, finished and other

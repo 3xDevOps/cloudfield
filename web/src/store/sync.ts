@@ -609,6 +609,9 @@ export async function applyEvent(
       if (!(await readRun(store, client, ev.run_id, signal, { gone: true }))) return false
       const p = ev.payload as RunInputPayload
       store.getState().applyRunInput(ev.run_id, p.pending_inputs)
+      // No event carries when a request opened: the session's record does, with the requests it read.
+      const run = store.getState().runs[ev.run_id]
+      if (run?.pending_inputs?.length && !run.needs_you_since && !(await readRun(store, client, ev.run_id, signal, { gone: true, held: true }))) return false
       break
     }
     case 'run.title': {
