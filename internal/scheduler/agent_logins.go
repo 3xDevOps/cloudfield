@@ -48,18 +48,24 @@ type loginSignIn struct {
 	id     domain.LoginID
 	name   string
 	// started: its terminal opened; created: this attempt made the login's
-	// directory, which only it may remove; cancelled: its member is being
-	// removed or merged, so it must not provision further.
+	// directory, which only it may remove; cancelled: why it was ended from
+	// outside, so it must not provision further nor add a login.
 	started   bool
 	created   bool
-	cancelled bool
+	cancelled error
 	ended     bool
+	endsAt    time.Time
 	timer     *time.Timer
 	holder    *terminalSupervision
 	done      chan struct{}
 	login     domain.AgentLogin
 	err       error
+	// left is what its end could not remove.
+	left  error
+	added func(domain.AgentLogin)
 }
+
+var errMemberGone = errors.New("the member was removed or merged; nothing was added")
 
 func loginSignInCreationKey(id domain.LoginID) string { return "login-signin-" + string(id) }
 
@@ -88,8 +94,9 @@ func carriesAddedLogin(profile harness.Profile) error {
 
 // BeginLoginSignIn reserves a new login of agent named name for member and
 // returns its id; the terminal opened with that id runs the sign-in. A
-// member runs one sign-in at a time.
-func (s *Scheduler) BeginLoginSignIn(ctx context.Context, member domain.MemberID, agent, name string) (domain.LoginID, error) {
+// member runs one sign-in at a time. added, when set, is called with the
+// login once the sign-in adds it.
+func (s *Scheduler) BeginLoginSignIn(ctx context.Context, member domain.MemberID, agent, name string, added func(domain.AgentLogin)) (domain.LoginID, error) {
 	if _, err := s.addedLoginProfile(ctx, member, member, agent); err != nil {
 		return "", err
 	}
@@ -109,7 +116,8 @@ func (s *Scheduler) BeginLoginSignIn(ctx context.Context, member domain.MemberID
 	if err != nil {
 		return "", err
 	}
-	sign := &loginSignIn{member: member, agent: agent, id: id, name: name, done: make(chan struct{})}
+	sign := &loginSignIn{member: member, agent: agent, id: id, name: name, done: make(chan struct{}),
+		endsAt: time.Now().Add(loginSignInOpenWithin), added: added}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, other := range s.loginSignIns {
@@ -169,6 +177,7 @@ func (s *Scheduler) StartLoginSignIn(ctx context.Context, member domain.MemberID
 	}
 	sign.started = true
 	sign.timer.Stop()
+	sign.endsAt = time.Now().Add(loginSignInProvision + loginSignInTimeout)
 	sign.holder = &terminalSupervision{member: member}
 	s.mu.Unlock()
 	att, err := s.startSignInContainer(ctx, sign, cols, rows)
@@ -184,6 +193,7 @@ func (s *Scheduler) StartLoginSignIn(ctx context.Context, member domain.MemberID
 		return "", err
 	}
 	s.mu.Lock()
+	sign.endsAt = time.Now().Add(loginSignInTimeout)
 	sign.timer = time.AfterFunc(loginSignInTimeout, func() {
 		if removeErr := s.removeByCreationKey(context.Background(), loginSignInCreationKey(id)); removeErr != nil {
 			slog.Warn("scheduler: end a sign-in that ran too long", "login", id, "error", removeErr)
@@ -268,14 +278,14 @@ func (s *Scheduler) startSignInContainer(ctx context.Context, sign *loginSignIn,
 	return s.cfg.Runtime.ExecTTY(ctx, cid, strings.Fields(profile.LoginCommand), plan.Home, cols, rows)
 }
 
-// signInGoes refuses to provision further a sign-in whose member is gone or
-// being removed or merged.
+// signInGoes refuses to provision further a sign-in that was cancelled, or
+// whose member is gone.
 func (s *Scheduler) signInGoes(ctx context.Context, sign *loginSignIn) error {
 	s.mu.Lock()
 	cancelled := sign.cancelled
 	s.mu.Unlock()
-	if cancelled {
-		return errors.New("the member was removed or merged; nothing was added")
+	if cancelled != nil {
+		return cancelled
 	}
 	if _, err := s.cfg.Store.GetMember(ctx, sign.member); err != nil {
 		return fmt.Errorf("the member was removed or merged; nothing was added: %w", err)
@@ -300,14 +310,19 @@ func (s *Scheduler) cleanUpSignIn(ctx context.Context, sign *loginSignIn) error 
 		}
 	}
 	if err != nil {
+		err = fmt.Errorf("its container could not be removed, so nothing was added; the server removes it at its next start: %w", err)
 		s.mu.Lock()
 		sign.created = false
+		sign.left = errors.Join(sign.left, err)
 		s.mu.Unlock()
-		return fmt.Errorf("its container could not be removed, so nothing was added; the server removes it at its next start: %w", err)
+		return err
 	}
 	s.releaseTerminalReservation(sign.holder)
 	if err := s.cfg.PTY.RemoveSessionTranscript(ctx, ptyhost.LoginSignInSession(sign.member, sign.id)); err != nil {
 		slog.Warn("scheduler: remove a sign-in's transcript", "login", sign.id, "error", err)
+		s.mu.Lock()
+		sign.left = errors.Join(sign.left, fmt.Errorf("its terminal transcript could not be removed: %w", err))
+		s.mu.Unlock()
 	}
 	return nil
 }
@@ -322,6 +337,13 @@ func (s *Scheduler) finishLoginSignIn(sign *loginSignIn) {
 	s.mu.Unlock()
 	if err := s.cleanUpSignIn(ctx, sign); err != nil {
 		s.endLoginSignIn(sign, domain.AgentLogin{}, err)
+		return
+	}
+	s.mu.Lock()
+	cancelled := sign.cancelled
+	s.mu.Unlock()
+	if cancelled != nil {
+		s.endLoginSignIn(sign, domain.AgentLogin{}, cancelled)
 		return
 	}
 	login, err := s.settleLoginSignIn(ctx, sign)
@@ -348,7 +370,13 @@ func (s *Scheduler) endLoginSignIn(sign *loginSignIn, login domain.AgentLogin, e
 		}
 		if removeErr != nil {
 			slog.Warn("scheduler: remove a login that was not added", "login", sign.id, "error", removeErr)
+			s.mu.Lock()
+			sign.left = errors.Join(sign.left, fmt.Errorf("its login directory could not be removed; the server removes it at its next start: %w", removeErr))
+			s.mu.Unlock()
 		}
+	}
+	if err == nil && sign.added != nil {
+		sign.added(login)
 	}
 	s.mu.Lock()
 	sign.login, sign.err = login, err
@@ -395,17 +423,75 @@ func (s *Scheduler) EndLoginSignIns(ctx context.Context, member domain.MemberID)
 	s.mu.Unlock()
 	var errs []error
 	for _, sign := range running {
-		s.mu.Lock()
-		started := sign.started
-		sign.started, sign.cancelled = true, true
-		s.mu.Unlock()
-		if !started {
-			s.endLoginSignIn(sign, domain.AgentLogin{}, errors.New("the member was removed or merged; nothing was added"))
-			continue
-		}
-		errs = append(errs, s.removeByCreationKey(ctx, loginSignInCreationKey(sign.id)))
+		errs = append(errs, s.cancelLoginSignIn(ctx, sign, errMemberGone))
 	}
 	return errors.Join(errs...)
+}
+
+// cancelLoginSignIn ends sign for reason: one whose terminal never opened
+// ends here, and a started one's container goes, which ends it.
+func (s *Scheduler) cancelLoginSignIn(ctx context.Context, sign *loginSignIn, reason error) error {
+	s.mu.Lock()
+	started := sign.started
+	sign.started, sign.cancelled = true, reason
+	s.mu.Unlock()
+	if !started {
+		s.endLoginSignIn(sign, domain.AgentLogin{}, reason)
+		return nil
+	}
+	return s.removeByCreationKey(ctx, loginSignInCreationKey(sign.id))
+}
+
+// CancelLoginSignIn ends member's sign-in id, unless it is ending already,
+// and waits for the end. It fails when the sign-in added its login first,
+// and names what the end could not remove.
+func (s *Scheduler) CancelLoginSignIn(ctx context.Context, member domain.MemberID, agent string, id domain.LoginID) error {
+	s.mu.Lock()
+	sign, err := s.signInOf(member, id)
+	if err == nil && sign.agent != agent {
+		err = fmt.Errorf("%w: no sign-in of a %s login %s", store.ErrNotFound, agent, id)
+	}
+	ending := err == nil && sign.ended
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if !ending {
+		if err := s.cancelLoginSignIn(ctx, sign, errors.New("the sign-in was cancelled; nothing was added")); err != nil {
+			return fmt.Errorf("scheduler: cancel the sign-in of login %s: %w", id, err)
+		}
+	}
+	wait := time.NewTimer(protocol.AgentLoginCancelWait)
+	defer wait.Stop()
+	select {
+	case <-sign.done:
+	case <-wait.C:
+		return fmt.Errorf("scheduler: the sign-in of login %s was cancelled and is still ending; agent.login.list shows it until it ends", id)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case sign.err == nil:
+		return fmt.Errorf("%w: the sign-in of login %s finished first and added login %q; remove that login to undo it", store.ErrConflict, id, sign.name)
+	case sign.left != nil:
+		return fmt.Errorf("scheduler: the sign-in of login %s was cancelled, but %w", id, sign.left)
+	}
+	return nil
+}
+
+// RunningLoginSignIn is member's running sign-in of a new login of agent,
+// nil when there is none.
+func (s *Scheduler) RunningLoginSignIn(member domain.MemberID, agent string) *protocol.AgentLoginSignIn {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, sign := range s.loginSignIns {
+		if sign.member == member && sign.agent == agent && !sign.ended {
+			return &protocol.AgentLoginSignIn{LoginID: string(sign.id), Name: sign.name, EndsAt: sign.endsAt}
+		}
+	}
+	return nil
 }
 
 // settleLoginSignIn adds the login the sign-in saved. It refuses a Console

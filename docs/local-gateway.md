@@ -236,7 +236,8 @@ carry up to 64 MiB, and `workspace.import`, whose first fetch of a large reposit
 slow, get 15 minutes. `agent.login.result` waits for a Claude Code
 sign-in: up to 10 minutes for its terminal to open, 5 for its container to
 start and 15 for the sign-in after that, so it gets those 30 minutes plus 60
-seconds.
+seconds. `agent.login.cancel` waits up to 6 minutes for the sign-in to end,
+so it gets those plus 60 seconds.
 Only that call's channel closes: a slow server
 handler is not a dead connection, so the connection, its streams and its
 other calls stay up. The keepalive below drops a dead one. A `run.launch`

@@ -1131,13 +1131,17 @@ The server also keeps a durable audit history of:
   `host.workspace.set` and `host.member.set`, however they were made;
   `cloudfield-server host remove` on the server writes the database
   directly and is not recorded
+- [added logins](agents.md#several-logins): `agent.login.rename` and
+  `agent.login.remove`, and `agent.login.added` when a sign-in adds its
+  login, which is after the `agent.login.add` that started it returned; each
+  names the login id, never its email, organisation or what was typed
 
 A connector whose refresh token lapsed after 30 days unused is deleted without
 an entry.
 
 An entry names the member, how the call arrived, the method, the workspace,
 the session, note, question, connector, member,
-device, Slack user or host it acted on (for an accepted merge, the absorbed member;
+device, Slack user, host or login it acted on (for an accepted merge, the absorbed member;
 for a refused one, the proposal), and `ok` or `error` with the error code. It never holds tokens, messages or other parameters. How a call arrived
 is `connector` with the client and connector id, `assistant`, `dashboard` for
 the server-hosted dashboard, or `cli` for any SSH client, including the

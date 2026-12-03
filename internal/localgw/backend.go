@@ -287,6 +287,8 @@ func callBound(method string) time.Duration {
 		return protocol.DictationTimeout + callTimeout
 	case protocol.MethodAgentLoginResult:
 		return protocol.AgentLoginSignInOpenWithin + protocol.AgentLoginSignInProvision + protocol.AgentLoginSignInTimeout + callTimeout
+	case protocol.MethodAgentLoginCancel:
+		return protocol.AgentLoginCancelWait + callTimeout
 	}
 	return callTimeout
 }
@@ -496,6 +498,7 @@ var noReplay = map[string]bool{
 	protocol.MethodPreferenceDelete: true,
 
 	protocol.MethodAgentLoginAdd:       true,
+	protocol.MethodAgentLoginCancel:    true,
 	protocol.MethodAgentLoginRename:    true,
 	protocol.MethodAgentLoginRemove:    true,
 	protocol.MethodAgentLoginOrder:     true,
