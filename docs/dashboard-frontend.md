@@ -474,10 +474,18 @@ and the avatars of whoever is on the session. The age is the compact form
 or a teammate's question was sent, once the session's room is loaded in this
 tab, else the session's last status change
 (`since` on the row, `src/store/selectors.ts`). A permission request or
-question that opened during a running turn is aged from that status change
-here, on the board and in the hover's "Waiting since"; only the Needs you
-page shows when the request opened (`since` on its `attention.list` item).
-Only a snapshot without
+question can open during a running turn, which changes no status, so a row
+waiting on one counts from the record's `needs_you_since`, the opening of the
+oldest request it lists. The store keeps that time with the requests it was
+read with: a `run.input` event that leaves requests open whose time the store
+does not hold reads the session before it applies them and takes the time only from a read
+of the same requests (`id`, `session_id` and `kind`). A read of other requests
+keeps the held time, and one of the same requests never moves it earlier: an
+id can return for a later dialog. A server that sends no `needs_you_since` leaves the
+status change, and a resume, which brings no `run.input`, reads a session the
+store holds without one. The board card, the row's hover ("Waiting since"),
+the All workspaces list, the session header and its tab show the same time
+(`useRunSince`). Only a snapshot without
 `status_changed_at` (see [Session state](#session-state)) leaves an estimate of that
 change, which counts a live session's age from its start until its next status
 event. The title truncates before anything to its right does. Paused, finished and other
