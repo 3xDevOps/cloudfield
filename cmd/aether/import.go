@@ -184,15 +184,17 @@ func renderImport(res protocol.MemberImportResult, preview bool) (string, int) {
 	return b.String(), adds
 }
 
-// visible is printable with every code point a terminal draws as nothing
-// shown as an escape, so the text reads as it is stored. Cf, the variation
-// selectors and Other_Default_Ignorable together are Unicode's
-// default-ignorable set.
+// visible renders s one-to-one, so no two texts preview the same: a rune
+// prints as itself only when a terminal draws it unmistakably, a backslash
+// is doubled, and everything else is an escape. Cf, the variation selectors
+// and Other_Default_Ignorable together are Unicode's default-ignorable set.
 func visible(s string) string {
 	var b strings.Builder
-	for _, r := range printable(s) {
+	for _, r := range s {
 		switch {
-		case !unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point, unicode.Zl, unicode.Zp) && r != '\u2800':
+		case r == '\\':
+			b.WriteString(`\\`)
+		case r == ' ' || unicode.IsGraphic(r) && !unicode.In(r, unicode.Zs, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point, unicode.Zl, unicode.Zp) && r != '\u2800':
 			b.WriteRune(r)
 		case r > 0xffff:
 			_, _ = fmt.Fprintf(&b, "\\U%08x", r)

@@ -62,13 +62,13 @@ func TestImportPreviewsThenImports(t *testing.T) {
 		"preference 1   would add, turned off              Use British spelling in docs\n" +
 		"preference 2   would skip: already saved          Always open pull requests as drafts\n" +
 		"preference 3   would leave out: secret detected at 0:13 (generic-api-key)\n" +
-		"note 1         would add to backend               convention (scope member): Use bun in web/. [2J \\u202egnp. [files: web/package.json, web/bun.lock] (was pinned for you)\n" +
+		"note 1         would add to backend               convention (scope member): Use bun in web/.\\u001b[2J \\u202egnp. [files: web/package.json, web/bun.lock] (was pinned for you)\n" +
 		"left alone     recipe: this server does not read this section\n" +
 		"Imported notes are yours, unpinned, and readable by everyone in their workspace.\n"
 	done := "preference 1   added, turned off                  Use British spelling in docs\n" +
 		"preference 2   skipped: already saved             Always open pull requests as drafts\n" +
 		"preference 3   left out: secret detected at 0:13 (generic-api-key)\n" +
-		"note 1         added to backend                   convention (scope member): Use bun in web/. [2J \\u202egnp. [files: web/package.json, web/bun.lock]; pin it again: cloudfield memory pin --workspace ws-0123456789 --me note-7vdys4dfm4\n" +
+		"note 1         added to backend                   convention (scope member): Use bun in web/.\\u001b[2J \\u202egnp. [files: web/package.json, web/bun.lock]; pin it again: cloudfield memory pin --workspace ws-0123456789 --me note-7vdys4dfm4\n" +
 		"left alone     recipe: this server does not read this section\n"
 	if out != preview+done || len(calls) != 3 || !calls[1] || calls[2] {
 		t.Fatalf("output =\n%s\nwant\n%s\ncalls %v", out, preview+done, calls)
@@ -115,10 +115,35 @@ func TestImportPreviewShowsInvisibleCharacters(t *testing.T) {
 		{"line\u2028para\u2029end", "line\\u2028para\\u2029end"},
 		{"a\u034fb\u115f\u1160\u3164\uffa0\u17b4", "a\\u034fb\\u115f\\u1160\\u3164\\uffa0\\u17b4"},
 		{"blank\u2800here", "blank\\u2800here"},
-		{"bell\x07", "bell "},
+		{"bell\x07", `bell\u0007`},
 	} {
 		if got := visible(c.in); got != c.want {
 			t.Errorf("visible(%+q) = %+q, want %+q", c.in, got, c.want)
+		}
+	}
+}
+
+// Two different texts never preview the same, so the person approving an
+// import sees exactly what will be stored.
+func TestImportPreviewIsOneToOne(t *testing.T) {
+	for _, pair := range [][2]struct{ in, want string }{
+		{{`\u202e`, `\\u202e`}, {"\u202e", `\u202e`}},
+		{{"a b", "a b"}, {"a\u00a0b", `a\u00a0b`}},
+		{{"a b", "a b"}, {"a\nb", `a\u000ab`}},
+		{{"a b", "a b"}, {"a\tb", `a\u0009b`}},
+	} {
+		for _, c := range pair {
+			if got := visible(c.in); got != c.want {
+				t.Errorf("visible(%+q) = %+q, want %+q", c.in, got, c.want)
+			}
+		}
+		if visible(pair[0].in) == visible(pair[1].in) {
+			t.Errorf("%+q and %+q preview the same", pair[0].in, pair[1].in)
+		}
+	}
+	for _, s := range []string{"Use tabs: go fmt ./...", "café naïve", "東京の設定", "\U0001F600"} {
+		if got := visible(s); got != s {
+			t.Errorf("visible(%+q) = %+q, want it unchanged", s, got)
 		}
 	}
 }

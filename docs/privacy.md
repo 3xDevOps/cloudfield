@@ -640,10 +640,13 @@ check each item is written on its own, so a duplicate or lost access that
 arrives during the write leaves that item skipped or left out after others
 were added; the result lists each item as added, skipped or left out.
 A note's line shows its kind, its scope when it is `member`, and its cited
-files; text is shown with control characters blanked and every character
-a terminal draws as nothing written as an escape: format characters such
-as the bidi override `\u202e`, variation selectors (`\ufe0f`, even after
-an emoji), other default-ignorables, U+2028, U+2029 and U+2800.
+files. Text is shown so that no two texts look the same: a backslash is
+written `\\`, and every character other than a visible one or the ASCII
+space is written as an escape such as `\u000a`. Escaped characters
+include control characters, spaces other than ASCII's such as
+`\u00a0`, format characters such as the bidi override `\u202e`, variation
+selectors (`\ufe0f`, even after an emoji), other default-ignorables,
+U+2028, U+2029 and U+2800.
 
 - A preference is saved as yours, on or off as in the file; one you
   already keep for the same workspace is skipped.
