@@ -705,6 +705,95 @@ describe('run details', () => {
     expect(JSON.parse(localStorage.getItem('aether.ui')!).state.runDetailsWidth).toBe(560)
   })
 
+  describe('agent messages', () => {
+    const mail = (n: number, over: { id?: string; body?: string; created_at?: string } = {}) => ({
+      id: `msg_${n}`, workspace_id: workspace.id, from_run_id: n % 2 ? 'run_2' : 'run_1', to_run_id: n % 2 ? 'run_1' : 'run_2',
+      kind: 'message' as const, body: `mail ${n}`, created_at: `2026-10-08T11:${String(n).padStart(2, '0')}:00Z`, ...over,
+    })
+    const scope = { kind: 'run', workspaceID: workspace.id, runID: 'run_1' } as const
+    /** Whether the top of the list is on screen, as the browser would report it. */
+    let listTop!: (inView: boolean) => void
+    async function openList(page: Awaited<ReturnType<typeof api.coordMessagesList>>) {
+      vi.stubGlobal('IntersectionObserver', class {
+        constructor(callback: IntersectionObserverCallback) {
+          listTop = (isIntersecting) => callback([{ isIntersecting } as IntersectionObserverEntry], this as unknown as IntersectionObserver)
+        }
+        observe() {}
+        disconnect() {}
+      })
+      useStore.setState({ messageLists: {}, runMessages: {} })
+      vi.mocked(api.coordMessagesList).mockResolvedValue(page)
+      open()
+      const section = within(await (await details()).findByRole('region', { name: 'Agent messages' }))
+      return { section, bodies: () => section.getAllByRole('article').map((row) => row.querySelector('p')!.textContent) }
+    }
+    /** A re-read's newest page: the new mail and, as a real page would, mail the list already holds. */
+    const newest = (...page: ReturnType<typeof mail>[]) => useStore.getState().setMessagePage(scope, [...page, mail(7)], 'before-7')
+    const arrives = (...page: ReturnType<typeof mail>[]) => act(() => newest(...page))
+
+    it('lists the newest five, then every page, newest first', async () => {
+      const { section, bodies } = await openList({ messages: [7, 6, 5, 4, 3].map((n) => mail(n)), next_before: 'before-3' })
+      expect(bodies()).toEqual(['mail 7', 'mail 6', 'mail 5', 'mail 4', 'mail 3'])
+      expect(section.queryByRole('button', { name: 'Show older' })).toBeNull()
+      fireEvent.click(section.getByRole('button', { name: 'Show all' }))
+
+      const older = section.getByRole('button', { name: 'Show older' })
+      expect(section.getByRole('list').compareDocumentPosition(older) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      vi.mocked(api.coordMessagesList).mockResolvedValue({ messages: [mail(2), mail(1)] })
+      fireEvent.click(older)
+      await waitFor(() => expect(bodies()).toEqual(['mail 7', 'mail 6', 'mail 5', 'mail 4', 'mail 3', 'mail 2', 'mail 1']))
+      expect(api.coordMessagesList).toHaveBeenLastCalledWith(expect.objectContaining({ run_id: 'run_1', before: 'before-3' }))
+      expect(section.queryByRole('button', { name: 'Show older' })).toBeNull()
+    })
+
+    it('holds mail that arrives while the reader is down the list behind a cue, and shows it at the top', async () => {
+      const { section, bodies } = await openList({ messages: [7, 6, 5, 4, 3, 2].map((n) => mail(n)), next_before: 'before-2' })
+      const cue = () => section.queryByRole('button', { name: /new messages?$/ })
+      const read = ['mail 7', 'mail 6', 'mail 5', 'mail 4', 'mail 3']
+      expect(bodies()).toEqual(read)
+
+      // The store holds mail 8 before the browser reports that the list's top left the view: it was never on screen.
+      act(() => {
+        newest(mail(8))
+        listTop(false)
+      })
+      expect(bodies()).toEqual(read)
+      expect(cue()?.textContent).toBe('1 new message')
+
+      // Mail stamped before a message already listed arrived after it all the same.
+      await arrives(mail(0, { id: 'msg_late', body: 'mail late', created_at: '2026-10-08T11:06:30Z' }))
+      expect(bodies()).toEqual(read)
+      expect(cue()?.textContent).toBe('2 new messages')
+
+      // Older pages go below what is being read, so they do not wait.
+      fireEvent.click(section.getByRole('button', { name: 'Show all' }))
+      vi.mocked(api.coordMessagesList).mockResolvedValue({ messages: [mail(1)] })
+      fireEvent.click(section.getByRole('button', { name: 'Show older' }))
+      await waitFor(() => expect(bodies()).toEqual([...read, 'mail 2', 'mail 1']))
+      expect(cue()?.textContent).toBe('2 new messages')
+
+      const scrolled = vi.mocked(Element.prototype.scrollIntoView).mock.calls.length
+      fireEvent.click(cue()!)
+      expect(bodies().slice(0, 4)).toEqual(['mail 8', 'mail 7', 'mail late', 'mail 6'])
+      expect(cue()).toBeNull()
+      expect(document.activeElement).toBe(section.getByRole('list'))
+      expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(scrolled + 1)
+
+      // Scrolling back to the top shows waiting mail without the cue.
+      act(() => listTop(false))
+      await arrives(mail(9))
+      expect(cue()?.textContent).toBe('1 new message')
+      act(() => listTop(true))
+      expect(bodies()[0]).toBe('mail 9')
+      expect(cue()).toBeNull()
+
+      // At the top, mail shows at once.
+      await arrives(mail(10))
+      expect(bodies()[0]).toBe('mail 10')
+      expect(cue()).toBeNull()
+    })
+  })
+
   it('shows a failed first read of agent messages with the server message and reads again on Retry', async () => {
     let answer!: (page: { messages: [] }) => void
     vi.mocked(api.coordMessagesList)
@@ -815,6 +904,37 @@ describe('run details', () => {
     })))
   })
 
+  it('lets the member in control type a held mail wake now or dismiss it, and keeps a refused one with its reason', async () => {
+    const wake = roomMessage({
+      id: 'wake_1', kind: 'steer_request', state: 'queued', via: 'agent mail', deliver_after: '2099-01-01T00:00:00Z',
+      body: '2 unread messages from other agents. Cloudfield will type a line telling the agent to read its inbox. It waits while someone is typing in the terminal.',
+    })
+    vi.mocked(api.runRoomList).mockResolvedValue({ messages: [wake] })
+    open({ controller_member_id: alice.id, harness: 'gemini' })
+    fireEvent.click(await within(screen.getByRole('toolbar', { name: 'Session actions' })).findByRole('button', { name: 'Agent mail' }))
+    const panel = within(await screen.findByRole('dialog', { name: 'Session details' }))
+    const card = within(panel.getByText('Unread agent mail').closest('[data-slot=request-card]') as HTMLElement)
+    const dismissal = 'Dismiss types nothing. The agent still finds this mail the next time it reads its inbox.'
+    expect(card.getByRole('button', { name: 'Take control to decide' })).toBeDefined()
+    expect(card.queryByText(dismissal)).toBeNull()
+    attached(true)
+    expect(card.getByText(wake.body)).toBeDefined()
+    expect(card.getByText(/^Types in \d+s$/)).toBeDefined()
+    expect(card.getByText(dismissal)).toBeDefined()
+
+    const refusal = 'the line was not typed and stays queued: scheduler: typed wake held: the terminal may have text that was not sent; send it with Enter and the line is typed after that'
+    vi.mocked(api.runRoomDecide).mockRejectedValueOnce(new Error(`run.room.decide: collab: ${refusal}`))
+    fireEvent.click(card.getByRole('button', { name: 'Type it now' }))
+    expect((await card.findByRole('alert')).textContent).toBe(refusal)
+    expect(panel.getAllByRole('alert')).toHaveLength(1)
+
+    fireEvent.click(card.getByRole('button', { name: 'Dismiss' }))
+    await waitFor(() => expect(api.runRoomDecide).toHaveBeenCalledWith(expect.objectContaining({
+      message_id: 'wake_1', decision: 'deny', control_generation: 3,
+    })))
+    expect(card.queryByRole('alert')).toBeNull()
+  })
+
   async function waitingCards() {
     vi.mocked(api.runRoomList).mockResolvedValue({ messages: [
       roomMessage({ id: 'q_1', kind: 'question', actor_id: bob.id, body: 'keep the prefix?' }),
@@ -846,6 +966,14 @@ describe('run details', () => {
     fireEvent.click(question.getByRole('button', { name: 'Reply' }))
     expect(question.getByRole('button', { name: 'Replying…' })).toHaveProperty('disabled', true)
     expect(steer.getByRole('button', { name: 'Approve' })).toHaveProperty('disabled', false)
+  })
+
+  it('shows why a teammate message was not approved on its card, not above Details', async () => {
+    const { panel, steer } = await waitingCards()
+    vi.mocked(api.runRoomDecide).mockRejectedValueOnce(new Error('run.room.decide: room message already resolved with a different outcome'))
+    fireEvent.click(steer.getByRole('button', { name: 'Approve' }))
+    expect((await steer.findByRole('alert')).textContent).toBe('room message already resolved with a different outcome')
+    expect(panel.getAllByRole('alert')).toHaveLength(1)
   })
 
   it('shows Denying… on the pressed decision, then still waiting past the deadline with no Cancel', async () => {

@@ -219,6 +219,10 @@ func TestSignInEndedSaysHowToTurnOffAnAddedLoginsSwitches(t *testing.T) {
 			"added login my-console: console, ada@org.example.test, billed per use\n" +
 				"Automatic is on: Cloudfield may start or move your sessions onto it, and those sessions are charged per use to it; turn it off with: cloudfield agent logins auto my-console off\n" +
 				"Use for shares is on: teammates you share your account with can be served by it, and those sessions are charged per use to it; turn it off with: cloudfield agent logins share my-console off\n"},
+		{protocol.AgentLogin{Name: "my-console", Kind: "console", Email: "ada@org.example.test", PerUse: true, Automatic: true},
+			"added login my-console: console, ada@org.example.test, billed per use\n" +
+				"Automatic is on: Cloudfield may start or move your sessions onto it, and those sessions are charged per use to it; turn it off with: cloudfield agent logins auto my-console off\n" +
+				"Use for shares is off, because a teammate's session on it would be charged per use to it; turn it on with: cloudfield agent logins share my-console on\n"},
 		{protocol.AgentLogin{Name: "quiet", Kind: "subscription"}, "added login quiet: subscription\n"},
 	} {
 		var out bytes.Buffer
@@ -262,6 +266,25 @@ func TestFollowSignInRetriesASignInStillStarting(t *testing.T) {
 	}
 	if opened.Load() < 2 || out.Len() != 0 {
 		t.Errorf("opened %d times, stdout %q; want it opened again", opened.Load(), out.String())
+	}
+}
+
+// A first pause as long as the limit stands for one a slow timer stretched
+// past it: the terminal is still opened again before the CLI gives up.
+func TestFollowSignInRetriesOnceAfterAFirstPauseAsLongAsItsLimit(t *testing.T) {
+	retryTimes(t, 20*time.Millisecond, 20*time.Millisecond)
+	var out, errOut bytes.Buffer
+	var opened atomic.Int32
+	starting := refusedTerminal(&opened, protocol.CodeConflict, "store: conflict: the sign-in of login lgn-test1 is starting; open its terminal again in a moment")
+	err := followSignIn(&out, &errOut, silentControl(t), "claude", "lgn-test1", starting)
+	if err == nil || !strings.HasPrefix(err.Error(), "the sign-in of login lgn-test1 is still starting after 20ms;") {
+		t.Errorf("followSignIn = %v; want it to give up at the deadline", err)
+	}
+	if !strings.Contains(errOut.String(), "trying again every 20ms for up to 20ms;") {
+		t.Errorf("stderr = %q, want it to say it tries again", errOut.String())
+	}
+	if opened.Load() != 2 {
+		t.Errorf("opened %d times, want 2: the first, and one retry in the limit", opened.Load())
 	}
 }
 
@@ -394,8 +417,9 @@ func TestFollowSignInWaitsForASignInThatIsEnding(t *testing.T) {
 	}
 }
 
-func TestSessionRefusesALoginItWouldNotUse(t *testing.T) {
+func TestSessionRefusesAFlagItWouldNotUse(t *testing.T) {
 	unlinked(t)
+	const templateOnly = "--template launches a saved definition: drop the task prompt, --agent, --model, --effort, --permission, --permission-prompts, --account, --login, --cached-base, --fallback, --no-fallback, --repo, --children, --linear-issue, and --idempotency-key"
 	for _, tc := range []struct {
 		args []string
 		want string
@@ -403,6 +427,10 @@ func TestSessionRefusesALoginItWouldNotUse(t *testing.T) {
 		{[]string{"a task", "--agent", "claude", "--login="}, "--login needs a name: cloudfield agent logins lists yours"},
 		{[]string{"a task", "--agent", "claude", "--login", ""}, "--login needs a name: cloudfield agent logins lists yours"},
 		{[]string{"--template", "nightly", "--login="}, "--login needs a name: cloudfield agent logins lists yours"},
+		{[]string{"a task", "--agent", "claude", "--permission-prompts="}, "--permission-prompts must be ask or allow"},
+		{[]string{"a task", "--agent", "claude", "--permission-prompts", ""}, "--permission-prompts must be ask or allow"},
+		{[]string{"--template", "daily", "task", "--permission-prompts", "ask"}, templateOnly},
+		{[]string{"--template", "daily", "--permission-prompts="}, templateOnly},
 		{[]string{"--template", "nightly", "task", "--login", "work"},
 			`--login comes after "task", where cloudfield session reads no more flags, so it would be ignored; give it before "task"`},
 		{[]string{"a task", "--agent", "claude", "--", "--login=work"},

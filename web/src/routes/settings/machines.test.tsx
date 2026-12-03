@@ -163,4 +163,77 @@ describe('Machines', () => {
     expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.getByText(refusalText)).toBeDefined()
   })
+
+  describe('rates per awake VM hour', () => {
+    const vmCounters: ServerCapacity['fortnight'] = [
+      { kind: 'freeze', op: 'thawed', count: 3, waited_seconds: 90, last_at: '2026-11-27T10:00:00Z' },
+      { kind: 'save', op: 'working', count: 4, last_at: '2026-11-27T10:00:00Z' },
+      { kind: 'save', op: 'idle', count: 9, last_at: '2026-11-27T10:00:00Z' },
+      { kind: 'save', op: 'background', cause: 'idle-sleep', count: 6, last_at: '2026-11-27T10:00:00Z' },
+      { kind: 'save', op: 'background', cause: 'memory', count: 2, last_at: '2026-11-27T10:00:00Z' },
+    ]
+    const row = (label: string) => within(screen.getAllByRole('table')[0]!).queryByRole('rowheader', { name: new RegExp(`^${label}`) })
+    const cells = (label: string) => [...row(label)!.parentElement!.querySelectorAll('td')].map((td) => td.textContent)
+
+    test('divides the counters by the awake VM hours, to two significant digits', async () => {
+      await show(full({ day: vmCounters.slice(0, 2), fortnight: vmCounters, awake_vm_seconds_day: 7_200, awake_vm_seconds_fortnight: 360_000 }))
+      expect(cells('Awake VM hours')).toEqual(['2 h', '100 h'])
+      expect(cells('Seconds frozen per awake VM hour')).toEqual(['45', '0.9'])
+      expect(cells('Saves of working VMs per awake VM hour')).toEqual(['2', '0.04'])
+      expect(cells('Saves with a background shell running, per awake VM hour')).toEqual(['0', '0.08'])
+      expect(cells('Of these, by the idle sleep')).toEqual(['0', '0.06'])
+      expect(cells('Of these, by the memory guard')).toEqual(['0', '0.02'])
+      expect(screen.getByText('By the memory brake, until thawed or saved. 3600 means frozen the whole hour.')).toBeDefined()
+    })
+
+    test('shows totals under labels without a rate when the server does not give the awake time', async () => {
+      await show(full({ day: vmCounters, fortnight: vmCounters }))
+      expect(cells('Awake VM hours')).toEqual(['–', '–'])
+      expect(row('Seconds frozen per awake VM hour')).toBeNull()
+      expect(cells('Seconds frozen')).toEqual(['90total', '90total'])
+      expect(cells('Saves of working VMs')).toEqual(['4total', '4total'])
+      expect(cells('Saves with a background shell running')).toEqual(['8total', '8total'])
+      expect(screen.getByText('By the memory brake, until thawed or saved.')).toBeDefined()
+      expect(screen.queryByText(/3600 means/)).toBeNull()
+      expect(screen.getByText('Session VMs awake or frozen, summed. Until it is known, the rows below show totals.')).toBeDefined()
+    })
+
+    test('a day without awake time beside a fortnight with it had none: 0 h and zeros, not unknown', async () => {
+      await show(full({ day: [], fortnight: vmCounters, awake_vm_seconds_fortnight: 360_000 }))
+      expect(cells('Awake VM hours')).toEqual(['0 h', '100 h'])
+      expect(cells('Seconds frozen per awake VM hour')).toEqual(['0', '0.9'])
+      expect(cells('Saves of working VMs per awake VM hour')).toEqual(['0', '0.04'])
+      expect(screen.getByText('Session VMs awake or frozen, summed.')).toBeDefined()
+      expect(screen.queryByText(/Until it is known/)).toBeNull()
+      expect(document.body.textContent).not.toMatch(/NaN|Infinity/)
+    })
+
+    test('says once in a column how many hours its rates are over when under one', async () => {
+      await show(full({ day: vmCounters, fortnight: vmCounters, awake_vm_seconds_day: 1_440, awake_vm_seconds_fortnight: 7_200 }))
+      expect(cells('Awake VM hours')).toEqual(['0.4 h', '2 h'])
+      expect(cells('Seconds frozen per awake VM hour')).toEqual(['230rate from 0.4 h', '45'])
+      const hidden = row('Saves of working VMs per awake VM hour')!.parentElement!.querySelector('td .sr-only')
+      expect(hidden?.textContent).toBe('rate from 0.4 h')
+    })
+
+    test('a time that rounds to one hour is not called under one', async () => {
+      await show(full({ day: vmCounters, fortnight: vmCounters, awake_vm_seconds_day: 3_590, awake_vm_seconds_fortnight: 7_200 }))
+      expect(cells('Awake VM hours')).toEqual(['1 h', '2 h'])
+      expect(cells('Seconds frozen per awake VM hour')).toEqual(['90', '45'])
+    })
+
+    test('a server whose sessions are containers gets no VM rows', async () => {
+      const refusals = full().fortnight.filter((c) => c.kind !== 'freeze')
+      await show(full({ fortnight: refusals }))
+      expect(row('Launches refused')).not.toBeNull()
+      expect(row('Awake VM hours')).toBeNull()
+      expect(row('Seconds frozen')).toBeNull()
+    })
+
+    test('an empty fortnight still says nothing was counted', async () => {
+      await show(full({ day: [], fortnight: [], awake_vm_seconds_day: 3_600, awake_vm_seconds_fortnight: 36_000 }))
+      expect(screen.getByText('Nothing counted in 14 days')).toBeDefined()
+      expect(screen.queryByText('Awake VM hours')).toBeNull()
+    })
+  })
 })

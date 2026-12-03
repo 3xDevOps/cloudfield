@@ -15,7 +15,8 @@ shown beside the status says why it is there.
 | When | What you see | What Cloudfield does | What you do |
 | --- | --- | --- | --- |
 | The server restarts or is killed, and session sandboxes survive | Sessions keep their status. | Reattaches to every live sandbox. An Enhanced agent keeps running under its keeper, and the new server adopts its conversation, turn and open requests ([Restarts and failures](enhanced-sessions.md#restarts-and-failures)). A kill accepted before the crash is issued again. | Nothing. When the keeper is gone, the conversation is restored in a fresh process and a turn that was cut off parks with `turn interrupted`: send a message to continue. |
-| The host reboots, or Docker restarts without `live-restore` | Live sessions read `interrupted` with `server restarted: container exited <code>` (or `server restarted` when the container is gone). | Commits the partial work as `wip: <task>`, publishes the session branch and keeps the checkout. | Pull the branch (`cloudfield pull <session-id>`) or start a new session. An interrupted session cannot be reopened. |
+| The server restarts while it keeps [spare sessions](enhanced-sessions.md#spare-sessions) | Nothing. | Takes each spare up again as it does a session, then removes it with its VM and checkout, and with the branch of a claim the stop cut short. Nothing of it is committed or published: a spare is never kept across a restart. Members get new ones after their next launch. | Nothing. |
+| The host reboots, or Docker restarts without `live-restore` | Live sessions read `interrupted` with `server restarted: container exited <code>` (or `server restarted` when the container is gone). Each is listed in its owner's **Needs you** as Ended until a member opens it ([Needs you](#needs-you)). | Commits the partial work as `wip: <task>`, publishes the session branch and keeps the checkout. | Pull the branch (`cloudfield pull <session-id>`) or start a new session. An interrupted session cannot be reopened. |
 | A server update is interrupted, or the new version cannot boot | `cloudfield server update --status` shows `failed` or `rolled_back`. | Replaces nothing until every binary is verified. Rolls back a version that cannot finish booting. | [Recover from a failed server update](#recover-from-a-failed-server-update). |
 | The link to the server drops, or the server stalls, within a second after the server last sent the dashboard (through `cloudfield gui`) anything: an answer, an event, terminal output | The read sent next fails after a minute with `server did not answer <method> within 1m0s`. | Sends that read on a control channel it kept open, which skips the check a new channel makes that the connection still answers ([local-gateway.md](local-gateway.md#design)). It closes that channel; the next call opens a new one, which waits for a stalled server or redials a dead link. | Retry: the view's **Retry**, or reload the page. |
 | Free disk falls toward the floor | Launch refused with `scheduler: insufficient disk headroom: ...`. | Frees space on its own first, in a fixed order. | [Recover from disk pressure](#recover-from-disk-pressure). |
@@ -37,9 +38,10 @@ shown beside the status says why it is there.
 | Your environment's main shell exits | The environment terminal closes. | Stops the terminal and keeps the stopped container. | Open the environment again. It starts the container, or rebuilds it from your saved image. |
 | An Enhanced session fails | **Disconnected**, with `enhanced session failed: <error>` or `enhanced session ended: ...`. | Keeps the session up on its login shell. | [Enhanced sessions](#enhanced-sessions). |
 | A session runs out of memory | Timeline note `Out of memory: the kernel killed a process in this session at its <n> GiB memory limit (peak <n> GiB)`. | In a VM, ranks an Enhanced Claude Code agent behind the session's processes at the default OOM score, a terminal's and nested containers included: the kernel kills the largest of those first, unless the agent holds half the session's memory and swap more than it ([vm-guest.md](vm-guest.md#limits-stats-and-the-clock)). Restarts an Enhanced agent the kernel killed, with its conversation ([Enhanced sessions](#enhanced-sessions)). Nothing else: the killed process may be a tool, a Standard agent or the shell. | Send the interrupted message again after **Agent killed**; otherwise check whether the agent, and what you started in a terminal or a nested container, is still running. Raise `--run-memory` if it keeps happening. |
+| A session in a virtual machine fills its `/tmp` | The tool that wrote fails with `No space left on device`. A switch between Standard and Enhanced is refused with `the session supervisor cannot record the switch in /tmp/aether-supervisor: ... No space left on device`. | Nothing automatic. The session keeps running and takes no more of the server's disk: `/tmp` is on the session's own 32 GiB disk ([vm-guest.md](vm-guest.md#kernel-command-line)). | Delete files under `/tmp` in the session. |
 | The kernel's file-watch limits are spent | Server log `gitengine: cannot watch checkout for file changes; polling for diff snapshots instead`. | Launches the session anyway and checks its files every 60 seconds. | [Raise file-watch limits](#raise-file-watch-limits). |
 | Another process holds the database at startup | `store: begin migration <n>: database is locked (5) (SQLITE_BUSY)` | The server exits. | Find and stop the other writer, then start again. Never delete the database. |
-| The first start after an upgrade takes minutes | Clients cannot connect and the server logs nothing yet. `sudo cloudfield-server update` prints `aether-server is migrating the database at schema <n> to <m>; waiting for it`. | Migrates the database before it serves. Migration 109 reads every stored event to build three indexes: on a 9 GB event log that took 1-2 minutes in testing, longer on a busy disk. | Wait. A restart starts the migration over, and an update rolls back a release that starts twice without finishing. Before the update, free the database's size again plus a tenth of it: the update copies the database into `server-update/`, and the migration adds indexes of about 4% of the event log's size (400 MB on 9 GB in testing), as much again in `aether.db-wal`, and sort files in `/var/tmp`. |
+| The first start after an upgrade takes minutes | Clients cannot connect and the server logs nothing yet. `sudo cloudfield-server update` prints `aether-server is migrating the database at schema <n> to <m>; waiting for it`. | Migrates the database before it serves. Migration 109 reads every stored event to build three indexes: on a 9 GB event log that took 1-2 minutes in testing, longer on a busy disk. | Wait. A restart starts the migration over, and an update rolls back a release that starts twice without finishing. Before the update, free the database's size again plus a tenth of it: the update copies the database, without its free pages ([The database file](#the-database-file)), into `server-update/`, and the migration adds indexes of about 4% of the event log's size (400 MB on 9 GB in testing), as much again in `aether.db-wal`, and sort files in `/var/tmp`. |
 | `sudo cloudfield-server update` takes minutes while many sessions are open | The update waits after the new server starts. The server log shows `scheduler: recovery: reconnecting sessions sessions=<n> at_once=4`, then `scheduler: recovery: session started run=<id>` and `scheduler: recovery: session done run=<id> took=<duration>` for each session, then `scheduler: recovery: sessions done`. | Reconnects every open session before it counts as started, 4 at a time, so one slow session does not hold up the rest. A sandbox that does not answer is waited for within fixed bounds, and its session is kept. A session whose VM is stopped, as the disk guard leaves it, is paused, so only its terminal's 5 seconds and its browser's 30 apply. One whose sandbox runs and stays silent gets 5 seconds for the agent's terminal, which carries on once the sandbox answers; 1 minute for an Enhanced agent, which then waits for **Retry Enhanced** ([Enhanced sessions](#enhanced-sessions)); 30 seconds for its other terminals and shell tabs, which the next request for them takes up and the log names with `scheduler: recovery: session terminals not taken up in time run=<id> waited=30s`; and 30 seconds each for its browser and for a switch between Standard and Enhanced the restart interrupted. The bounds apply to each session: with 9 or more Enhanced sessions whose sandboxes do not answer, an update can take longer than its 5 minutes. Terminals and browsers are taken up after `sessions done`, 8 sessions at a time, so silent sandboxes hold the update there too. An update still rolls back if a session has not finished 5 minutes after the database migration. | Wait. `sudo journalctl -u aether-server -f` shows each session; a session with `session started` and no `session done` is the one still reconnecting, and a long `took` names a slow one. |
 | The server is down when a schedule is due | Nothing. | Skips the missed occurrence and waits for the next one. | Launch the session by hand if it matters. |
 
@@ -59,9 +61,9 @@ A live session carries a state that says what it is doing. The dashboard and
 | `waiting-agents` | Waiting for agents | No turn runs, but the session waits on its own subagents, subsessions (`waiting for <n> subsessions`), or a `waiting --for agents` report. |
 | `waiting-ci` | Waiting for CI | The agent reported `waiting --for ci`. |
 | `waiting-tools` | Waiting for process | The agent waits on a background task it holds, or reported `waiting --for process`. |
-| `answered` | Answered | The agent reported `answered`: it replied or discussed, with nothing pending. Never needs you and sends no notification. |
+| `answered` | Answered | The agent reported `answered`: it replied or discussed, with nothing pending. Never needs you and sends no notification, unless mail to it then goes unread ([stalled](#stalled)). |
 | `waiting` | Turn ended, or Stale wait for a stale wait (`cloudfield sessions`: Waiting) | The turn ended with no report (`turn ended without a report`), the session stalled, a turn was cancelled, or a wait on agents went stale (`no update for <duration>`). Nothing is asked of you. |
-| `needs-you` | Needs you | A person is needed: a `needs-input` or `blocked` report, an open permission request or question, a usage limit Cloudfield cannot continue from, an Enhanced turn that waits for a reply, or a [broken wait](#waits-cloudfield-can-check). |
+| `needs-you` | Needs you | A person is needed: a `needs-input` or `blocked` report, an open permission request or question, a usage limit Cloudfield cannot continue from, an Enhanced turn that waits for a reply, a [broken wait](#waits-cloudfield-can-check), or a [stalled session](#stalled). |
 | `finished` | Finished: review | An interactive session reported `success`. Asks nothing of you. |
 | `failed` | Failed | The session reported `failure`, or its turn failed. |
 | `disconnected` | Disconnected | The Enhanced session failed or ended while the session is open. |
@@ -94,7 +96,7 @@ evidence:
 | `system_fault` | A condition resolved, errored or expired, and its wake was not delivered within 5 minutes. | `Needs you`, reason `wait broken: <condition> resolved, but the agent was not woken`, and the delivery error. | Yes. The agent will not move on its own. Send it a message. |
 | `system_fault` | A pending condition's source went unread for an hour. | `Needs you`, reason `wait broken: cannot read <condition> for over 1h, so the agent will not be woken`. | Yes. |
 | `system_fault` | Every read of the session's conditions failed for an hour, counted from the first failure or from the wait's report if later. A read that succeeds starts the hour over, and so does a server restart. Before that the wait is `source_unknown`. | `Needs you`, reason `wait broken: cannot read this session's wait conditions for over 1h, so the agent will not be woken`, and the read error. | Yes. |
-| `unverified` | The agent named no condition, or only ones that left pending before its current turn or whose wake was delivered. Once delivered, including a condition that resolved inside the agent's own report, the session waits on its agent, not on the condition. | The state, as described above. It goes stale like a wait with no condition. | No. |
+| `unverified` | The agent named no condition, or only ones that left pending before its current turn or whose wake was delivered. Once delivered, including a condition that resolved inside the agent's own report, the session waits on its agent, not on the condition. | The state, as described above. It goes stale like a wait with no condition. | No, until the wake has sat unread for 10 minutes: then the session is [stalled](#stalled). |
 
 The dashboard words the same evidence as "Waiting on <condition> · checked
 2m ago", "Waiting on <condition>: status unknown since 01:10" or "Wait
@@ -140,20 +142,193 @@ Why: its subsessions are live or have unread mail for it.`
 An agent's `blocked` report reads `blocked: <summary>`, and its question reads
 `needs input: <question>`.
 
+### Stalled
+
+A session is **stalled** when the server holds a fact that says it was to
+move and did not. It is in **Needs you** with that fact as its reason, and
+its record, its `run.status` events and its `attention.list` item carry
+`stalled`, the name of the rule. A stalled session is never a guess: the
+quiet-turn timer keeps its own label, **Possibly stalled**, under Working
+([picking a stall threshold](#picking-a-stall-threshold)).
+
+| `stalled` | The fact | Reason | What to do |
+| --- | --- | --- | --- |
+| `owed-wake` | No turn is running. Mail arrived after the session's last turn started (a wait's result, a subsession's report, another session's message or question), no inbox read has returned it, and 10 minutes have passed since the latest of its arrival, the end of that turn, the end of a hold (below) and the session's return from a state the rule does not replace (disconnected, needs you, finished, failed). A session asleep counts: if waking it for the mail is refused, for want of memory for example, no turn starts and it stalls like any other. | `wait broken: <condition> resolved; the agent was told at <time> and started no turn` (how it ended is in the session's `wait_conditions`, for its owner and admins), or `wait broken: mail from subsession <session-id> arrived at <time> and started no turn`, `wait broken: mail from another session arrived at <time> and started no turn` or `wait broken: a Cloudfield notice arrived at <time> and started no turn`. A sender outside the session's own subsessions is not named: the reason reaches every member of the workspace, who may not reach that session. It names the first item that went unanswered. | Send the session a message: any prompt starts a turn, and the agent reads its inbox in it. |
+| `ready-not-queued` | The session waits on `pr:<owner>/<repo>#<n>:merged`, the condition is being read, and for 30 minutes every read has said the same: GitHub reports the pull request open, not a draft, mergeable with no conflict, no review still required or changes requested, every check it counts passed, not set to merge by itself (auto-merge), and not in the merge queue. Nothing else can wake the session (no live subsession, no background task). | `wait broken: a pull request this session waits on can merge and is not queued: merge or queue it` | Merge the pull request, or queue it where the repository has a merge queue; or send the session a message to have it do so. The stall ends at the next read that finds it queued, merged or no longer mergeable. |
+| `message-behind-turn` | An Enhanced session only, whose turn the stall check has parked as **Possibly stalled**, and then by what its agent session reports, all of: a turn is in flight with no tool call open, no subagent or background task at work and no compaction under way (a long tool call is work, however quiet); the turn has been silent for 30 minutes in the server's current connection to the agent (its last message, thought, tool call or request, its start, or the connection's opening, whichever is latest); and the agent's own queue holds a prompt that has waited 30 minutes. | `wait broken: a message has waited since <time> behind a turn that shows no progress: interrupt the turn, or wait for it` | Open the session and interrupt the turn (the composer's **Interrupt**, or `cloudfield interrupt <session-id>`), which lets the queued prompt through; a reply would wait behind the same turn. |
+
+For `ready-not-queued` the 30 minutes run from the first read that found the
+pull request so, and start over when a read finds otherwise. The stall
+begins at the first read that finds it so 30 minutes or more after that
+first one, so a pull request queued in the last minutes is not flagged. Whether the
+pull request can merge is GitHub's own answer (`mergeStateStatus: CLEAN`,
+`mergeable: MERGEABLE`), read with the session owner's GitHub login; an
+answer GitHub has not finished computing, and a read of the merge queue
+that fails, keep what the last read said, unless the pull request's own
+read shows a new head commit, a draft, or a check failing, cancelled or
+pending. A
+stall begins only on fresh evidence, the pull request read and its queue
+giving a definite answer within twice the poll interval; once it stands,
+the last answers hold it through reads that fail, for at most an hour
+without a definite answer from the queue. A pull request that waits on a review, one a rule requires or one
+somebody asked for, is not stalled, nor is one whose base is not the
+repository's default branch (it may be stacked on another pull request, and
+is never flagged), nor one in a repository where the GitHub login the wait is read with (that of
+the member who launched the session) has no write permission, nor is one with an optional check failing or pending
+(`UNSTABLE`). A read of the pull request that fails keeps the stall, until
+the source has gone unread for an hour and the wait is broken by that rule.
+The push for this stall reads `Stalled: <reason>`. When mail to the session
+also sits unread, `owed-wake` shows instead: the agent, once it has a turn,
+can queue the pull request itself. A repository that queues through a bot
+(Mergify, bors, Kodiak) and not GitHub's merge queue reads as not queued,
+so a pull request the bot holds is flagged after 30 minutes. A connector
+built before this rule labels the item as unread mail; its reason is right. The session's `wait_conditions`
+carry `observed.in_merge_queue`, `observed.ready_since` and
+`observed.queue_checked_at` for its owner and
+admins, who read there which pull request it is; the reason reaches every
+member of the workspace and names none.
+
+An answer a person owes is not a stall: the session is already in Needs you
+with the request. Its age counts from when the request opened: `since` on
+its `attention.list` item and on the connector's `aether_needs_attention`
+row, `needs_you_since` on the session's record. The time is when the server
+first heard of the request. Its age brings no further notification.
+
+For `owed-wake`, the reason carries the arrival time, not an age, so it does not change while
+the session is stalled and the need is announced once. It keeps naming the
+item that first went unanswered, for as long as any mail stays overdue.
+`since` is when the server found the rule to hold, which is up to one
+refresh (30 seconds by default) after it began to, and later after a
+restart. Every surface shows
+the age from when the rule began to hold: the dashboard beside the reason,
+`attention.list` and the connector's `aether_needs_attention` as `since`. A
+stalled session's parent agent is told once, a minute later, through the
+notice for a stopped subsession ([teams.md](teams.md#subsessions)), with the
+reason in it. For `ready-not-queued` that notice says to merge or queue the pull
+request, and that the subsession goes on when it merges.
+
+`message-behind-turn` claims only its facts: a prompt has waited in the
+agent's queue, and the agent session reports a turn with no progress. It is
+shown in Needs you and sends no push and no desktop or watch notification:
+it can end and form again with nothing new to say. It ends when the turn
+ends, works or makes progress, or the queue empties. After a server restart
+the 30 minutes of silence start again for a turn not yet flagged; a stall
+already shown is kept. Its cause stays `stall`, so `cloudfield wait` exits 3
+for it, as for any other need, and names `cloudfield interrupt <session-id>`.
+
+It does not cover:
+
+- a Standard session, which has no agent session to ask: its quiet turn
+  stays **Possibly stalled** under Working, whatever waits behind it;
+- a message waiting on a session the server holds for memory (its VM frozen
+  or saved): the server's own memory notice says why it is paused;
+- unread mail behind a turn: it is owed a wake once the turn ends
+  (`owed-wake`, 10 minutes from that end);
+- a turn with a tool call, a subagent or a compaction open, however long it
+  runs.
+
+After a server restart the server no longer knows that a tool call or a
+compaction was open in a turn it adopted, so such a turn, still silent 30
+minutes later with a prompt queued, is shown.
+
+Never stalled:
+
+- a session in a turn, including a Standard Codex turn that waits for an
+  answer in its terminal, except by `message-behind-turn`, which is about a
+  turn that shows no progress;
+- a session that waits on a pending condition, has no unread mail and whose
+  pull request does not stand ready and unqueued (`ready-not-queued`). Unread
+  mail is owed a wake whatever else the session waits on, so a message nobody
+  read does stall a session that also waits for CI;
+- a session that reported success or failure. It keeps **Finished: review**
+  or **Failed**, and the review that goes with it;
+- a paused session (one asleep is not paused);
+- by `ready-not-queued`, a session that reported it waits on a process of
+  its own (`--for process`): the process may be what queues the pull
+  request. A wakeup an Enhanced agent set for itself is not seen by this
+  rule: such a session is flagged until the wakeup starts its turn;
+- for `owed-wake`, a session whose mail is held by design, or was until less
+  than 10 minutes ago: a paused session, a
+  [protected](teams.md) session, an attached subsession while a member
+  controls it, and a session whose member holds the notice of the wake
+  ([typed wake](harnesses.md#typed-wake)). The 10 minutes start over when the
+  hold ends, because the wake is tried again then;
+- mail whose wake notice a member dismissed.
+
+One hold the server cannot see: interrupting a turn in a Standard oh-my-pi
+or pi session pauses its mail wake until someone types in its terminal. Mail
+that arrives meanwhile does stall the session after 10 minutes, and typing
+in it is what moves it.
+
+Also never stalled:
+
+- by `owed-wake`: a session of an agent mail does not wake, and any
+  session while coordination is off. `ready-not-queued` holds for them
+  too: it is about the pull request, and a person can merge it.
+
+A server restart keeps a stall as it is. For a session not yet stalled the
+10 minutes run on from when it last changed state, but never end sooner than
+2 minutes after the restart has every session back: the new process tries
+every wake again first.
+
+Still invisible:
+
+- A session that reported `waiting` with no `--until` condition. The server
+  was not asked to watch anything, so it holds no fact about what that
+  session waits for. It goes stale as described under
+  [session activity](#session-activity) and asks nobody.
+- Mail to a session that reported success or failure, or whose turn failed.
+  The sender's
+  `cloudfield-internal status` shows it as `sent` with its time.
+- Mail to a Standard Copilot, Gemini or Cursor session whose turn ended with
+  no report: those agents report no turn end, so the session reads
+  **Possibly stalled** from the quiet-turn timer and is judged a turn in
+  progress.
+- Mail to an Enhanced session whose turn ended while background tasks it
+  started still run: the session stays `running`.
+- Mail that arrived before a turn something else started, a member's prompt
+  for example: it counts as that turn's to read, so if the turn ended
+  without reading it the session is not stalled.
+- Mail that reached a Standard Codex session while its turn waited for an
+  answer in the terminal: the turn's resumption counts as a new turn start,
+  so that mail is taken as seen by it.
+
+The reason keeps the `wait broken: ` prefix and the cause `wait-fault` so a
+dashboard, CLI or push from a release that does not know `stalled` treats it
+as a broken wait: reply to continue, `cloudfield wait` exits 5. Such a
+dashboard's tooltip says a condition resolved or broke and the agent was not
+woken, which is inexact for unread mail from another session.
+
 ### Review
 
-A reported success puts the session up for review. The session page asks **Your agent
-reports this task is finished. Mark complete?**
+A reported success puts the session up for review. A box above the message
+box on the session page says what is true of its work, such as **Finished ·
+pull request merged** or **Finished · commits not in a merged pull request**,
+lists what closing affects, and offers the close that fits:
 
 - **Mark complete** closes a live session as `completed`: it commits, publishes
-  the branch and keeps the container like **Close**.
+  the branch and keeps the container like **Close**. The box offers it when
+  the close affects nothing it would have to list.
+- **Close as merged** is offered instead when a merged pull request holds the
+  session's last commit and none of its pull requests is still open; it
+  records the session as `merged`.
+- **Close anyway** is whichever of those two closes applies, offered when the
+  box lists something the close affects. The list is in the box, so no second
+  question follows.
 - **Not yet** says the work is not finished: the session leaves review and
   reads **Answered**, "Not finished yet". Once the server
   accepts it, the session's Chat view opens with the composer focused so you
   can say what is left.
 - **Review later** keeps the session open and in review without a new
-  notification; the prompt folds to one line, "Finished, kept for later",
-  with **Review now** to open it again.
+  notification; the box keeps one row, "Kept for later" with the same fact,
+  and **Review now** to open it again.
+
+Anyone who may close the session sees the box: an admin, the owner, or a
+collaborator where the workspace lets members steer each other's unprotected
+sessions. On a teammate's session it names the owner and says the close is
+recorded in your name. After the close the box becomes a strip with
+**Archive**, which hides the session from the sidebar and lists until
+**Restore**, or with the reason the server would refuse to archive it.
 
 Any new turn clears the review, and a later success report asks again.
 
@@ -166,8 +341,9 @@ and list what the close affects: protection, an open pull request, commits that
 may not be merged, mail from other sessions, sessions waiting for this one to
 finish, subsessions that close with it and what closing each of those affects,
 and pending cleanup. With any of these closing turns into a danger button
-(**Close as abandoned**, or **Close anyway** for Mark complete) and Cancel
-holds the focus. A check that fails shows its error and
+(**Close as abandoned**, or **Close anyway** for Mark complete from the
+actions menu) and Cancel holds the focus. The box on the session page lists
+the same warnings itself. A check that fails shows its error and
 still lets you close. Closing as merged skips the unmerged-commits warning:
 you are saying the work is merged.
 
@@ -186,7 +362,7 @@ Close anyway? [y/N]:
 
 ### Needs you
 
-One rule decides whether a session needs a person. The **Needs you** list,
+One rule decides whether a live session needs a person. The **Needs you** list,
 `cloudfield sessions --needs-you`, `cloudfield wait` (exit 3, except that a finished
 success exits 0, a failure exits 1 and a broken wait exits 5), the Insights count of sessions that need
 you, `attention.list`
@@ -195,13 +371,28 @@ notifications and the assistant's notices all use it. The session status
 `needs-attention` alone does not: it means the agent is parked, which includes
 waiting on agents, CI or a process and a reported success.
 
+A session that ended without its agent saying so is listed too: one a
+server restart interrupted, or that failed with no report from its agent,
+that no member has opened, closed or archived, for 7 days after it ended
+and to its owner only. Its owner may believe it is still working.
+`attention.list` returns it as kind `ended`
+([local-gateway.md](local-gateway.md#methods-for-an-external-assistant) has
+its reasons), so the dashboard's Needs you page and sidebar, the phone's
+count and the connector's `aether_needs_attention` list it.
+`cloudfield sessions --needs-you` and `cloudfield wait` do not: `wait` exits
+1 for an interrupted or failed session, and `cloudfield sessions <id>`
+prints the item with `open the session in the Cloudfield dashboard`. Push,
+Slack and the desktop app's badge do not announce it. Nothing relaunches
+the session; opening it clears the item, whoever opens it.
+
 A reported success is never a need. While its `review` is `ready` or `later`
 the session shows in **Finished: review**, its own group with its own
 count below Needs you, and the label `Finished: review` in the dashboard and
 `cloudfield sessions`. `attention.list` still returns it, as kind `ready` with the
 reason `Finished: review the result`, after every item that asks something.
 
-Only a top-level session can be Needs you or Finished: review. An attached
+Only a top-level session can be Needs you or Finished: review, but for an
+ended subsession whose parent has ended too. An attached
 [subsession](teams.md#subsessions)'s reported success or failure is for its
 parent agent only, which hears of it through its wait on the subsession: it
 never counts as Needs you or Finished: review, never notifies and never moves
@@ -223,9 +414,10 @@ reported to its parent" in a muted check, and `cloudfield sessions` as
 | `disconnected` | Yes | Once. |
 | `failed`, result not yet seen by the owner | Yes, while the session is live | Once: `Failed, review the result`. |
 | `failed`, result seen | No | No. |
+| `interrupted`, or `failed` with no report from its agent, not opened since | Yes, as Ended, for 7 days, the owner only | No. |
 | Review ready, live or `completed` | No: Finished: review | Once per success, quietly: `Finished: review the result`, at normal urgency, never in the desktop badge. |
 | Review marked **Review later**, **Not yet** or complete | No | No. |
-| A broken wait (`wait-fault`) | Yes | Once: `Wait broken, send a message to continue: <condition> ...`. |
+| A broken wait (`wait-fault`), including a [stalled](#stalled) session | Yes | Once: `Wait broken, send a message to continue: <condition> ...`; for `ready-not-queued`, `Stalled: a pull request this session waits on can merge and is not queued: merge or queue it`. |
 | `working` or any waiting state, including `turn cancelled` | No | No. |
 | Any state while the session is paused | No | Checked again on resume. |
 
@@ -241,26 +433,37 @@ Every launch checks that the Cloudfield data filesystem and Docker's storage
 keep a reserve free: by default the larger of 5 GiB and 5% of the filesystem,
 capped at 20 GiB, plus 1 GiB for this launch and each one already starting.
 Cloudfield frees space on its own, on every poll and before refusing a
-launch. When a filesystem is 85% full it removes, at most every 5 minutes,
-what nobody loses: unused standard and browser images, caches over their
-budget or unused for long, and leftover scratch directories, until it is at
-most 80% full. Those are the marks and the period of Kubernetes' image
-garbage collection. When free space drops below the reserve plus 4 GiB it
-first deletes the prepared checkout disks kept for the next launch
-([Checkouts](vm-guest.md#checkouts)), which that launch rebuilds. It then
-frees what sessions and members would lose, in this order, until it is back
+launch. When a filesystem is 85% full it removes, at most every 5 minutes
+and in this order, until it is at most 80% full:
+
+- What nobody loses: unused standard and browser images, caches over their
+  budget or unused for long, and leftover scratch directories.
+- The prepared checkout disks kept for the next launch
+  ([Checkouts](vm-guest.md#checkouts)), which that launch rebuilds.
+- Containers and VM disks of closed sessions, the soonest to expire first. A
+  closed session's work is already on its branch, so how full the disk is
+  decides how long **Relaunch** lasts, and `--run-container-ttl` is only
+  the longest. The timeline notes `Removed this closed session's container
+  early because the server's disk was over 85% full; the session can no
+  longer be reopened, and its branch and history are kept`. A closed session
+  whose evidence capture is not made yet is left out: that capture can boot
+  its VM, which only its own tries do ([What stays after a session
+  ends](#what-stays-after-a-session-ends)).
+
+Those are the marks and the period of Kubernetes' image garbage collection.
+Releasing a closed session's sandbox only deletes it: no memory is saved,
+no VM boots and no evidence is captured, so it needs no free space to make
+some. Prepared disks and sandboxes go only for a filesystem that holds
+them: a VM's disks are not on Docker's storage, nor a container's on the
+session VMs' disks, so neither is removed for the other, and the data
+filesystem counts for both. When free space drops below the reserve plus 4 GiB, Cloudfield
+first removes every [spare session](enhanced-sessions.md#spare-sessions),
+then frees the same prepared disks and closed sessions' sandboxes without
+waiting for the 5 minutes, noting `... because disk space was low; ...`. It then frees
+what open sessions and members would lose, in this order, until it is back
 above, and after them every cache, image and scratch directory nobody uses:
 
-1. Containers and VM disks of closed sessions, the soonest to expire first.
-   They go first because a closed session's work is already on its branch,
-   while everything below belongs to a session that is still open. The
-   timeline notes `Removed this closed session's container early because
-   disk space was low; the session can no longer be reopened, and its branch
-   and history are kept`. A closed session whose evidence capture failed is
-   left out while that capture waits for its next try. [What stays after a
-   session ends](#what-stays-after-a-session-ends) says which sessions stay
-   left out once Cloudfield gives the capture up.
-2. The saved memory of sleeping Enhanced session VMs whose agent restores
+1. The saved memory of sleeping Enhanced session VMs whose agent restores
    its conversation, the longest asleep first
    ([Sessions in VMs](#sessions-in-vms)). The timeline notes `Deleted this
    sleeping session's saved memory because disk space was low; it starts
@@ -269,11 +472,11 @@ above, and after them every cache, image and scratch directory nobody uses:
    Standard ones among them, keep theirs, and so do sessions the memory
    guard saved while their agent worked ([Recover from memory
    pressure](#recover-from-memory-pressure)).
-3. Checkouts of every finished session, whatever their age. Skipped when
+2. Checkouts of every finished session, whatever their age. Skipped when
    `--checkout-ttl` is negative.
-4. Other members' stopped environments. Anything they installed and
+3. Other members' stopped environments. Anything they installed and
    did not save with `cloudfield env save` is lost; their homes are kept.
-5. With `session-runtime vm`, the environment containers the server stopped
+4. With `session-runtime vm`, the environment containers the server stopped
    in Docker when it started with `vm` ([Sessions in virtual
    machines](environments.md#sessions-in-virtual-machines)), one member's at
    a time; one that is still running is kept. What the member installed in
@@ -294,9 +497,9 @@ A pass that ran that whole order and left the filesystem below found
 nothing more to free. Cloudfield does not run it again until what it reads
 of the sessions changes or 5 minutes pass: a session or an environment
 terminal starts or is removed, a session closes or is relaunched, is saved
-to disk or woken from it, or a failed evidence capture comes due. Launches
-and wakes refused meanwhile wait for a pass under way and share its result
-instead of each running their own.
+to disk or woken from it, or a closed session's evidence capture is made.
+Launches and wakes refused meanwhile wait for a pass under way and share its
+result instead of each running their own.
 
 With `session-runtime vm`, a session's disks are sparse files that grow as
 it writes, so a running session can take the filesystem below the reserve.
@@ -384,7 +587,7 @@ free space yourself:
 | --- | --- |
 | `checkouts/` | The checkout cleanup after `--checkout-ttl`, or deleting the session. |
 | `transcripts/` | Deleting the session. |
-| `aether.db` | Deleting runs or the workspace. |
+| `aether.db` | Deleting runs or the workspace frees pages inside the file for new rows. The file shrinks only when you rebuild it ([The database file](#the-database-file)). |
 | `repos/` | Nothing. Every push and session branch is kept. |
 
 Archiving a session (**Archive finished sessions…** or `cloudfield archive <session-id>`) only
@@ -399,6 +602,73 @@ on a different machine does not count. When Docker does not answer, the error
 ends with `the server's operator can check Docker with: sudo systemctl status
 docker`. If a filesystem cannot be read at all, the disk check lets the launch
 through.
+
+### The database file
+
+`aether.db` does not shrink when rows are deleted or rewritten. SQLite
+overwrites what they held with zeros (`secure_delete`), keeps their pages in
+the file as free pages and fills them before it grows the file. The copy an
+update takes of the database leaves them out; a copy of the file itself
+does not.
+
+A `run.overlap` event records the files a session shares with other open
+sessions, each time they change
+([Conflict radar](teams.md#conflict-radar)). Older servers stored every
+shared path in each event, hundreds of kilobytes when many sessions shared
+many files. The server now stores the first three paths and a count for
+each of those sessions, and rewrites the events stored the old way as that
+summary, which is what every read of them already answers. It does so by
+itself after each start, once the open sessions are reconnected: oldest
+first, 250 ms apart, 8 events in a transaction or fewer, because the event
+that brings a transaction to 2.5 MiB ends it. A restart resumes where it
+stopped, and a start with nothing left to rewrite reads only the events
+stored since the one before. A transaction that fails, as when another
+writer holds the database for more than 5 seconds or the disk is full, is
+tried again: after 500 ms, then twice as long after each failure in a row,
+an hour at most.
+
+The server logs `events: rewriting stored overlap events as summaries` once
+a pass has rewritten its first events, and `events: rewrote stored overlap
+events as summaries events=<n> freed_in_file_bytes=<bytes>` when it ends. A
+failed transaction is logged as `events: rewrite stored overlap events as
+summaries; trying again in=<wait> error=<error>`. An event whose stored
+payload cannot be decoded is passed over and logged, each time the pass reads it, as `events: leave a
+stored overlap event as it is seq=<n> error=<error>`. In testing, 2,000
+events of 310 KB took 90 to 102 seconds, and a transaction of 8 of them
+held the database's write lock for about 25 ms at the median and 750 ms at
+the longest, most of it overwriting the old lists. A transaction of one
+3 MB event held it about as long. An event published meanwhile waits for
+the transaction to end, so a live update reaches the dashboard that much
+later.
+
+The rewrite frees pages and so stops the file growing; it does not shrink
+it. To see how many bytes of `aether.db` are free pages, with the server
+running (`sqlite3` is SQLite's command-line shell, from the package of that
+name):
+
+```sh
+sudo sqlite3 -readonly /var/lib/aether/aether.db \
+  'SELECT freelist_count * page_size FROM pragma_freelist_count(), pragma_page_size();'
+```
+
+To return them to the filesystem, rebuild the file with the server stopped:
+
+```sh
+sudo systemctl stop aether-server
+sudo sqlite3 /var/lib/aether/aether.db 'VACUUM;'
+sudo systemctl start aether-server
+```
+
+The server never runs `VACUUM` itself, because of what it costs:
+
+- The server is down until it ends. Sessions keep running and are
+  reconnected at the start ([What happens when](#what-happens-when)).
+- It needs free disk for the data that remains, twice: a copy in `/var/tmp`
+  (`sudo SQLITE_TMPDIR=<directory> sqlite3 ...` puts it elsewhere) and as
+  much again in `aether.db-wal` beside the database. The data that remains
+  is the file's size less the free bytes above. In testing, a 559 MB file
+  with 240 MB of free pages needed 316 MB in `/var/tmp` and a 320 MB
+  `aether.db-wal`, took 11 seconds and left a 318 MB file.
 
 ## Recover from memory pressure
 
@@ -466,6 +736,30 @@ refused it.
 With `--session-runtime vm`, the server stops VMs from taking the host's
 last memory in two steps: a brake that freezes them at once, and a memory
 guard that then frees memory by saving them to disk.
+
+[Spare sessions](enhanced-sessions.md#spare-sessions) go before either
+touches a member's session. A launch or wake that is short of memory
+removes every spare and measures again before it saves an idle VM. The
+guard removes them whenever less than twice the floor is free, a memory
+stall has lasted, or a session it saved waits for memory to wake, and saves
+nothing on that check. As after a save, only a stall that then lasts 30
+seconds again has it save a session. A spare counts as still there from
+the creation of its VM until the destroy of that VM has returned, so
+nothing is saved while a spare's VM holds memory; the rest of its removal
+is not waited for. A destroy that fails counts as returned: the VM may
+still be there, the log has `scheduler: destroy container` with the error,
+and the server retries the destroy. The
+brake cannot wait for a removal: on a check that finds memory below the
+floor it freezes as described below, which takes nothing from a session,
+and starts the spares' removal. A spare's VM is never frozen
+or saved. A spare is made only while twice the floor plus 1 GiB, and what
+admitted starts have yet to take, is available, and never while the guard
+is saving VMs, the host stalls on memory, a saved
+session waits for memory or a
+[launch waits for room](#a-launch-that-waits-for-room). On disk it is made
+only while the reserve plus 5 GiB is free, 1 GiB above the line disk
+reclaim removes spares at. The log has `scheduler: removed a spare session
+member=<member id>` for each one removed for room.
 
 The brake reads `MemAvailable` from `/proc/meminfo` every 500 ms. Below the
 floor it freezes every session's VM by writing `1` to the
@@ -581,7 +875,11 @@ twice the floor is free and `full avg10` is below 60%. Then a session it
 saved while its agent worked, or while its guest still used the CPU, wakes
 on its own, one at a time, the first saved first among those whose memory
 fits above twice the floor. That wake passes the same check as any wake, so
-the guard never wakes one into memory another is still loading. The guard
+the guard never wakes one into memory another is still loading. A message
+queued behind the turn of an Enhanced session saved while it worked is kept:
+it starts its turn when the woken turn ends, also after a server restart
+while the VM was saved. If the session ends before an agent takes it, the
+message reads **Not sent**. The guard
 does not wait for it: a wake that hangs leaves the guard saving the other
 VMs every check, and holds up only the next wake. A wake that
 admission refuses is tried again at the next check; one that fails otherwise is not, and its timeline says
@@ -622,6 +920,48 @@ Enhanced Claude Code session frees its memory on its own after
 `--run-sleep-after` ([Idle sleep](#idle-sleep)), and so does any idle session
 in a VM. A closed session VM or Enhanced session frees it as soon as it is
 closed. Running work in a container is never stopped to make room.
+
+## A session held back for CPU or memory
+
+The server reads each session VM's unit cgroup on the host
+(`/sys/fs/cgroup/aether.slice/aether-vm-<run id>.service/`: `cpu.stat`,
+`cpu.pressure`, `cpu.max`) every 10 seconds and keeps about a minute.
+`run.held` ([local-gateway.md](local-gateway.md)) answers with up to two
+CPU lines. They say "this session's VM" because the unit also runs Cloud
+Hypervisor's and the file server's threads, and they never name another
+session.
+
+| Line | Shown when | What helps |
+| --- | --- | --- |
+| `This session's VM reached its limit of 2 CPUs in 120 of its last 600 periods. An admin sets the limit in Settings → Server → Session limits.` | The limit stopped the unit in at least 10 periods, and in at least 10% of them | A higher limit, which an admin sets |
+| `This session's VM waited for CPU in 38% of the last minute: the machine is busy.` | A thread of the unit waited for a CPU in at least 10% of the window | Nothing for this session while other work holds the server's CPUs: more vCPUs make it worse for the others |
+
+Time the limit stops the unit counts as waiting too, so with both lines the
+second ends at "the last minute.". A window other than a minute is given in
+seconds. There are no CPU lines for a VM waiting on the model or on disk, for a
+frozen, paused, sleeping or stopped VM, in its first 30 seconds of readings, or for a
+session in a Docker container. The waiting line cannot tell other work from
+the VM's own threads queueing for fewer free CPUs than they number: two busy
+threads in one cgroup on a one-CPU host read as 100% waited.
+
+`run.held` also says when the [memory brake](#recover-from-memory-pressure)
+froze the VM or the memory guard saved it to disk, also while the VM is
+asleep. A line about a freeze or a save that ended stays for an hour.
+
+| Line | Shown when |
+| --- | --- |
+| `This session's VM has been frozen for 12 min: the server was running out of memory. It carries on by itself once memory is free again.` | The brake keeps the VM frozen. For a VM a server before this one froze, `for 12 min` reads `since before the server restarted` |
+| `This session's VM was frozen for 45 s, until 3 min ago: the server was running out of memory.` | The brake's last freeze ended, thawed or saved, in the last hour |
+| `This session's VM was saved to disk 4 min ago: the server was running out of memory. It wakes on its own once memory is free again.` | The VM sleeps, saved for memory. The last sentence is `It wakes on its next use.` when the guard does not wake it itself: the session was idle, or the guard's wake failed |
+| `This session's VM was saved to disk for memory for 10 min, until 2 min ago.` | The VM woke from a save for memory in the last hour |
+
+The guard freezes a VM for the length of its save too; that freeze has no
+line of its own. The server keeps these facts in memory only: after a
+restart it tells of a VM it finds frozen, and of no earlier freeze or save.
+
+The session's own agent reads the same lines as `vm_held_back` in `aether-internal
+status` and `aether_status` ([coordination.md](coordination.md)), as
+evidence, not proof, that a timeout was the machine's and not its work's.
 
 ## Capture an unresponsive host
 
@@ -705,7 +1045,7 @@ that copy is lost.
 
    ```text
    update            rolled_back v0.8.0 -> v0.9.0
-   error             v0.9.0 started 2 times without finishing its boot: store: apply migration 91: ...; database restored to its snapshot of 2026-10-16T09:12:03Z; changes made after it are lost
+   error             v0.9.0 started 2 times without finishing its boot: store: apply migration 91: ...; database restored to the copy taken at 2026-10-16T09:12:03Z; everything the server stored in the 14s since is lost, including what sessions reported
    ```
 
 2. Fix the cause the error names.
@@ -862,7 +1202,19 @@ holds the latest VM counts. A server start deletes counter rows older than
 | `wait-end` | One that waited stopped waiting | `launch`, `subsession` | `started`, `refused`, `cancelled`, `expired` (a launch only) |
 | `pass` | A launch was admitted while launches waited for room | `launch` | |
 | `freeze` | The memory brake froze at least one session VM, once each time it engages | | |
-| `save` | The memory guard, or an admission short of memory, saved a session VM to disk | `idle`, `working`, `closed` (a closed session's VM, stopped and not saved) | |
+| `freeze` | A session VM's brake freeze ended, thawed or saved; `waited_seconds` is how long it was frozen, to the nearest second, and for one that ended in a save until the save was done | `thawed` | |
+| `save` | The memory guard, or an admission short of memory, saved a session VM to disk | `idle`, `working`, `closed` (a closed session's VM, stopped and not saved). `working` is the agent's state when the guard listed the VMs it could save: a VM whose agent was idle then but whose guest was busy, or that was frozen, wakes as a working one yet counts `idle` | |
+| `save` | A session VM was saved to disk while its agent had a live background task it does not wait for, which only an Enhanced Claude Code session reports: by the idle sleep, or by the memory guard or an admission short of memory, which also count it above | `background` | `idle-sleep`, `memory` |
+| `vm-time` | Written about once a minute while session VMs are awake | `awake`: `waited_seconds` is the time session VMs were awake or frozen, summed over the VMs, counted every 5 seconds as the fewer of that count and the one before | |
+
+`vm-time awake` is not logged, and `server.capacity` and
+`cloudfield-server status` do not list it with the counters:
+`server.capacity` gives it as `awake_vm_seconds_day` and
+`awake_vm_seconds_fortnight`. Divide another counter by that / 3600, when it is there, for a
+rate per hour of awake VM: the seconds frozen (`freeze thawed`) or the saves
+of working VMs (`save working`), or the saves with a live background task
+(`save background`). A released dashboard lists `freeze thawed`
+under "All N counters".
 
 Each row holds the `count` and the sum of each event's figures, in bytes:
 
@@ -882,7 +1234,8 @@ Each row holds the `count` and the sum of each event's figures, in bytes:
 - `vm_bytes`: what a saved VM held.
 - `waited_seconds` and `max_waited_seconds`: the total and the longest
   wait: for a launch from when it was asked for, for a subsession from its
-  first refusal for room, when its parent was told it waits. A subsession held behind a waiting sibling
+  first refusal for room, when its parent was told it waits; for
+  `freeze thawed` and `vm-time awake`, the time in the table above. A subsession held behind a waiting sibling
   that then starts at its first attempt is not counted.
 - `last_at`, `last_run` and `last_text`: the counter's latest event, with
   the refusal as its caller got it.
@@ -895,6 +1248,15 @@ What the counts are not:
   that ask while a wake runs share it and its counter.
 - A waiting subsession's refusals are counted as `refusal` too (`launch`,
   then `launch-retry`), beside its `wait`.
+- `save background` reads the agent's tasks as the save begins and counts
+  only a save that succeeded. Only an Enhanced Claude Code session reports
+  its tasks; a Standard session, or a dev server run in a terminal, is never
+  counted. A task the agent waits for, such as a subagent or a workflow,
+  is not counted unless its wait was dismissed: it keeps the VM awake
+  through the idle check. The tasks counted are ones the agent does not wait
+  for: a background shell, which may be a finished-soon check or an idle dev
+  server alike. A guard save of a working VM with such a shell counts as
+  `working` and as `background`.
 - A disk refusal's figures are in its text. A refusal for browser CPU is
   not counted.
 - An event whose end falls in a server restart, such as a waiting
@@ -947,7 +1309,9 @@ the assistant's turn, could not be checked again when it started.
 - **Order.** Oldest first. Every launch needs the same room, so the oldest
   never holds up one that would fit. A launch that asks to wait while others
   wait goes behind them without a try of its own, and is tried within 5
-  seconds. A launch that does not ask
+  seconds, unless it claims its member's
+  [spare session](enhanced-sessions.md#spare-sessions), which takes no
+  room. A launch that does not ask
   to wait, a subsession and a wake are admitted as before and can take room
   a waiting launch was about to get; each such launch or subsession, not a
   wake, is counted against every waiting one (`passed`).
@@ -959,8 +1323,13 @@ the assistant's turn, could not be checked again when it started.
   that ended keeps its agent and the first 200 bytes of its task, not its
   request, and answers its idempotency key for 7 days.
 - **Limits.** One member may have 8 launches waiting, and 200 that waited
-  in the last 24 hours; `run.launch` has no size limit of its own, and a
-  request over 64 KiB is not kept. A launch past a limit is still a
+  in the last 24 hours. Every launch the dashboard's gateway or a
+  connector's edge accepts, a request of up to 1 MiB, can wait. The server
+  stores a waiting request in at most 3 MiB, which covers any such body,
+  and does not keep one that would take more: `cloudfield session` can
+  send a request of more than 1 MiB over the control channel, and such a
+  launch starts when there is room and is refused when it would have to
+  wait. A launch past a limit is still a
   launch, tried at once as one that did not ask to wait is, ahead of the
   waiting ones: it starts when there is room, and with none it is refused
   as it was before launches could wait, with `-32004` and the server's refusal,
@@ -1042,6 +1411,36 @@ sudo journalctl -u aether-server | grep 'scheduler: agent start'
 ```
 INFO scheduler: agent start run=<run id> total_ms=... admission_ms=... ... agent_ms=... agent_start_ms=...
 ```
+
+A launch that takes over a [spare session](enhanced-sessions.md#spare-sessions)
+logs neither line. It logs one of these, a claim with how long it took from
+finding the spare to the agent having the task, or a miss with what
+differed, after which the launch's own `launch steps` line follows:
+
+```sh
+sudo journalctl -u aether-server | grep -E 'scheduler: launch (claimed|missed) the spare session'
+```
+
+```
+INFO scheduler: launch claimed the spare session member=<member id> run=<run id> took=<duration>
+INFO scheduler: launch missed the spare session member=<member id> run=<run id> reason="<what differs>"
+```
+
+`reason` is one of `its session ended`, `its session is busy`, `another
+member or account`, `another workspace`, `another agent or mode`, `another
+permission tier or limits`, `the base moved`, `the member's profile
+changed`, `the member's caches are busy`, `the session's environment
+changed`, `name its branch: ...` or `claim its session: ...` with the error
+of making the branch or of the write that failed, or the error of a read
+that failed. `scheduler: spare session
+ready member=<member id> run=<run id>` marks a spare whose agent has
+started, and `scheduler: no spare session member=<member id> error=...` one
+that could not be made, which is not tried again before the member's next
+launch. Making a spare logs its own `launch steps` and `agent start` lines
+under the run ID that `spare session ready` names, so leave those IDs out
+when you measure what members waited for. A spare whose removal fails logs `scheduler: remove a spare session;
+trying again run=<run id> error=...` and is removed again on every poll
+(`--poll-interval`) until it is gone.
 
 ## Enhanced sessions
 
@@ -1402,8 +1801,9 @@ next wake starts the agent and restores its conversation.
 
 | Action | Container | Checkout | Reopen |
 | --- | --- | --- | --- |
-| **Close** (`cloudfield close <session-id> --outcome merged` or `abandoned`) | Paused for the close's commit, then stopped with only its disks kept, a VM's cache disk excepted ([environments.md](environments.md#sessions-in-virtual-machines)), for `--run-container-ttl` (30 days). A Standard or mode-switched session's container on a Docker host stays paused with its memory instead, kept 7 days by default ([Relaunching a closed session](#relaunching-a-closed-session)). | Kept while the container is kept. Removed after that, but no sooner than `--checkout-ttl` (72 hours) after the session ended: at 30 days with the defaults. | Yes, until the deadline: **Relaunch** or `cloudfield reopen <session-id>` ([Relaunching a closed session](#relaunching-a-closed-session)). The deadline is cleared while the session is live; the next close sets a new one. |
+| **Close** (`cloudfield close <session-id> --outcome merged` or `abandoned`) | Paused for the close's commit, then stopped with only its disks kept, a VM's cache disk excepted ([environments.md](environments.md#sessions-in-virtual-machines)), until the server's disk is 85% full ([Recover from disk pressure](#recover-from-disk-pressure)) and at most for `--run-container-ttl` (30 days). A Standard or mode-switched session's container on a Docker host stays paused with its memory instead, kept 7 days by default ([Relaunching a closed session](#relaunching-a-closed-session)). | Kept while the container is kept. Removed after that, but no sooner than `--checkout-ttl` (72 hours) after the session ended: at 30 days with the defaults, or sooner when the container goes early. | Yes, until the deadline or the container goes: **Relaunch** or `cloudfield reopen <session-id>` ([Relaunching a closed session](#relaunching-a-closed-session)). The deadline is cleared while the session is live; the next close sets a new one. |
 | No activity for 7 days in a live session, `needs-attention` included | As **Close**, with the outcome `completed`. Its timeline notes `Closed after 7 days without activity`. Only activity counts: a question waiting for an answer, a pause or a turn that made no progress does not keep it open, while an open exec or port forward, a change of mode or account, and a session the memory guard saved while it worked do. A sleeping session's 7 days run from its sleep; an awake one's restart with the server. A sleeping session VM is woken first to commit; while admission refuses the wake, it stays open until the next hourly check. | As **Close**. | As **Close**. Once its container is gone, launch a new session on its branch. |
+| No activity for 24 hours in a subsession that shows its reported success (`agent reported success`), still attached to its parent | As **Close**, with the outcome `completed`. Its timeline notes `Closed 24 hours after it reported success, with no activity since`. Its result already reached its parent, and its sandbox holds disk until it closes. Anything a close would cut short keeps it open: a request waiting for an answer, a turn, a queued message, an open tool call, a background task, a wakeup the agent set, an open exec or port forward, a change of mode or account, and a session the memory guard saved while it worked. A later turn, question or `waiting` report replaces the success it shows, so the 7 days above apply instead. A sleeping session's 24 hours run from its sleep: a session VM saved to disk runs nothing, so a background shell it was saved with, such as a dev server, does not keep it open. It is woken first to commit, as above. | As **Close**. | As **Close**. Its parent's mail to it is refused with `-32004` ([coordination.md](coordination.md#subsessions)). |
 | A Background session finishes | Removed at once. | Kept for `--checkout-ttl` (72 hours) after the session ends. | No. |
 | **Kill run** (`cloudfield kill <session-id>`) | Stopped and removed. | Kept for `--checkout-ttl` after the session ends. | No. |
 | **Free sandbox…** | Removed. History stays. | Kept until `--checkout-ttl` after the session ended. | No. |
@@ -1420,12 +1820,13 @@ removed. The sweep reads only this server's journals under
 another server on the same Docker daemon started, is left alone.
 
 The session branch is published before a checkout is removed, so cleanup never
-loses committed work. When disk runs low, Cloudfield removes both sooner
+loses committed work. Once the disk is 85% full Cloudfield removes the
+container sooner, and below the reserve the checkout too
 ([Recover from disk pressure](#recover-from-disk-pressure)). Relaunching uses
 the same container or VM disks and checkout
 ([Relaunching a closed session](#relaunching-a-closed-session)). When
 retention ends, a closed session's reason reads `retained container expired` or
-`retained container unavailable`; when low disk space removes the container
+`retained container unavailable`; when a filling disk removes the container
 early it reads `retained container reclaimed for disk space`.
 
 Cloudfield captures evidence before it removes a container or checkout. A
@@ -1443,11 +1844,11 @@ failure the periodic tries stop:
 
 - A checkout that is a directory on the server outlives the container and is
   captured again before checkout cleanup removes it, so the container is
-  removed without an evidence packet when its retention ends or disk runs
-  low. The timeline notes `Stopped capturing this session's final
+  removed without an evidence packet when its retention ends or the disk
+  fills. The timeline notes `Stopped capturing this session's final
   state after 6 tries. ... Last error: <error>`.
 - A checkout on a disk of the session's VM has no other copy, so the VM
-  stays, also past its retention and when disk runs low. The timeline notes
+  stays, also past its retention and when the disk fills. The timeline notes
   `Kept this session's sandbox: its final state could not be captured
   in 6 tries, ... Last error: <error>`, and the session shows `Evidence
   preservation failed; cleanup stopped retrying and keeps the sandbox until
@@ -1538,8 +1939,9 @@ and includes any Docker error.
 **Relaunch**, or `cloudfield reopen <session-id>`, brings a closed session
 back until its deadline, 30 days after the close by default
 (`--run-container-ttl`). The closed session shows the deadline under its
-header and beside the **Relaunch** button. After it, or sooner when disk
-runs low ([Recover from disk pressure](#recover-from-disk-pressure)), the
+header and beside the **Relaunch** button. After it, or sooner once the
+server's disk is 85% full
+([Recover from disk pressure](#recover-from-disk-pressure)), the
 session's container or VM disks are deleted: its work is on its branch, and
 its transcript stays readable.
 
@@ -1602,7 +2004,7 @@ sudo systemctl restart aether-server
 | `--stream-quiet-grace` | `5m` | How long an Enhanced turn with no tool running may go without agent progress before it parks as stalled. At most `--stall-threshold`. | As above. |
 | `--poll-interval` | `30s` | How often stalls, retention and disk are checked. Values above `1m` act as `1m`. | Keep it at a third of the threshold or less. |
 | `--checkout-ttl` | `72h` | How long a finished session's checkout is kept after the session ends. It also stays while the session's container is kept. Negative keeps every checkout, and disk cleanup leaves them alone. | Lower on a small disk. |
-| `--run-container-ttl` | `720h`; `168h` for a container that stays frozen in memory | How long a closed session's container or VM disks are kept for reopening ([Relaunching a closed session](#relaunching-a-closed-session)). A value you set applies to every closed session. Negative removes them at once. | Lower when paused containers hold too much memory, or closed sessions too much disk. |
+| `--run-container-ttl` | `720h`; `168h` for a container that stays frozen in memory | The longest a closed session's container or VM disks are kept for reopening ([Relaunching a closed session](#relaunching-a-closed-session)). A value you set applies to every closed session. Negative removes them at once. | Lower when paused containers hold too much memory, or closed sessions too much disk. |
 | `--run-sleep-after` | `30m`; `5m` for session VMs | How long an idle Enhanced session of an agent that can restore its conversation keeps its container running, and how long any idle session VM runs before it is saved ([Idle sleep](#idle-sleep)). `0` keeps every session awake. | Lower on a host short of memory; `0` when processes in idle sessions must keep running. |
 | `--min-free-disk` | automatic | The free-space reserve per filesystem, in bytes. Negative turns the disk check off; the memory check stays. | See below. |
 | `--run-cpus` | 8, or the host's CPU count if lower | CPU ceiling per session and environment. | Lower to share a small host. |

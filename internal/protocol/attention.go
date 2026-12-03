@@ -32,6 +32,9 @@ const (
 	AttentionKindNeedsInput    = "needs-input"
 	AttentionKindReady         = "ready"
 	AttentionKindFailed        = "failed"
+	// AttentionKindEnded is a session the server ended, failed with no
+	// report from its agent or interrupted, that no member has opened since.
+	AttentionKindEnded = "ended"
 )
 
 // AttentionListParams narrows the list to one workspace; empty lists every
@@ -48,7 +51,8 @@ type AttentionListResult struct {
 // dashboard's Needs you row. Since is RFC 3339, empty when unknown. The
 // field matching Kind carries what answering needs: Request for permission
 // and question, Message for room-question and
-// queued-message.
+// queued-message. Stalled names the fact behind a stalled session's item
+// (domain.Stall).
 type AttentionItem struct {
 	Kind        string            `json:"kind"`
 	RunID       string            `json:"run_id"`
@@ -57,6 +61,7 @@ type AttentionItem struct {
 	Harness     string            `json:"harness"`
 	Reason      string            `json:"reason"`
 	Since       string            `json:"since,omitempty"`
+	Stalled     string            `json:"stalled,omitempty"`
 	Request     *AttentionRequest `json:"request,omitempty"`
 	Message     *AttentionMessage `json:"message,omitempty"`
 }
@@ -74,6 +79,9 @@ type AttentionRequest struct {
 	// URL is the page a link request asks the person to open; it is set
 	// only on a link request, which is otherwise a question.
 	URL string `json:"url,omitempty"`
+	// ToolKind is the ACP kind of the tool call a permission request is
+	// about, such as execute or switch_mode.
+	ToolKind string `json:"tool_kind,omitempty"`
 }
 
 // AttentionOption.Kind is the ACP permission option kind: allow_once,
@@ -86,11 +94,13 @@ type AttentionOption struct {
 
 // AttentionMessage is a room question to the run's owner (answered with a
 // run.room.post reply), or a queued message its controller decides with
-// run.room.decide. From is the sender's member id.
+// run.room.decide. From is the sender's member id, and Via is RoomMessage.Via:
+// under "agent mail" the server wrote the message for the run's owner.
 type AttentionMessage struct {
 	ID   string `json:"id"`
 	Body string `json:"body"`
 	From string `json:"from,omitempty"`
+	Via  string `json:"via,omitempty"`
 }
 
 // RunInputRespondParams is RunInputAnswerParams without the lease.
@@ -99,6 +109,8 @@ type RunInputRespondParams struct {
 	RequestID string         `json:"request_id"`
 	OptionID  string         `json:"option_id"`
 	Values    map[string]any `json:"values,omitempty"`
+	Always    string         `json:"always,omitempty"`
+	Client    string         `json:"client,omitempty"`
 }
 
 // RunInputRespondResult.Status is RunInputRespondAnswered, or

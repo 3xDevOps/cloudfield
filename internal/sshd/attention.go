@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -23,8 +24,13 @@ func init() {
 // attentionRun is what the dashboard's Needs you rows read about one run
 // (StateContext in web/src/lib/needs-you.ts), gathered on the server.
 type attentionRun struct {
-	run        *domain.Run
-	paused     bool
+	run     *domain.Run
+	paused  bool
+	stalled domain.Stall
+	// opened is when each of inputs opened, and asked the one the item
+	// being built carries.
+	opened     map[domain.RunInputRequest]time.Time
+	asked      *domain.RunInputRequest
 	controller domain.MemberID
 	inputs     []domain.RunInputRequest
 	pending    []acphost.Request
@@ -72,7 +78,9 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 	for _, ws := range workspaces {
 		role, _ := actor.RoleIn(ws.ID)
 		viewer := attentionViewer{id: member, admin: role == domain.RoleAdmin, name: names}
-		runs, err := s.cfg.Store.ListRunsByWorkspace(ctx, ws.ID)
+		// Only an open session, or a success its owner has still to
+		// review, can hold a row.
+		runs, err := s.cfg.Store.ListCurrentRuns(ctx, store.RunFilter{Workspace: ws.ID}, false, nil)
 		if err != nil {
 			return nil, rpcError(err)
 		}
@@ -88,6 +96,23 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 				items = append(items, item)
 			}
 		}
+		ended, listErr := s.cfg.Store.ListEndedUnopened(ctx, store.RunFilter{Workspace: ws.ID, Member: member}, time.Now().Add(-endedShownFor))
+		if listErr != nil {
+			return nil, rpcError(listErr)
+		}
+		for _, run := range ended {
+			// One a first read listed as live, and ended since, has its row.
+			if !reachesRun(actor, run) || slices.ContainsFunc(items, func(it protocol.AttentionItem) bool { return it.RunID == string(run.ID) }) {
+				continue
+			}
+			item, ok, err := s.endedItem(ctx, run)
+			if err != nil {
+				return nil, rpcError(err)
+			}
+			if ok {
+				items = append(items, item)
+			}
+		}
 	}
 	// A finished run asks nothing of anyone, so it follows every row that does.
 	slices.SortStableFunc(items, func(a, b protocol.AttentionItem) int {
@@ -100,6 +125,60 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 		return cmp.Or(cmp.Compare(finished(a), finished(b)), compareSince(a.Since, b.Since), cmp.Compare(a.RunID, b.RunID))
 	})
 	return protocol.AttentionListResult{Items: items}, nil
+}
+
+// endedShownFor bounds how long a session the server ended stays listed
+// unopened, so a server's older history is not listed on an upgrade.
+const endedShownFor = 7 * 24 * time.Hour
+
+// endedItem is the row of a session of the viewer's that the server ended
+// and no member has opened since: it failed with no report from its agent,
+// or a server restart interrupted it. Its owner believes it is working. A
+// subsession whose parent is still open is that parent's to deal with: the
+// parent was told when it ended.
+func (s *Server) endedItem(ctx context.Context, run *domain.Run) (protocol.AttentionItem, bool, error) {
+	if run.Spare || run.Status == domain.RunFailed && run.OutcomeUnseen {
+		return protocol.AttentionItem{}, false, nil
+	}
+	if run.OutcomeHeld() {
+		parent, err := s.cfg.Store.GetRun(ctx, run.ParentRunID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return protocol.AttentionItem{}, false, err
+		}
+		if err == nil && !parent.Status.Terminal() {
+			return protocol.AttentionItem{}, false, nil
+		}
+	}
+	lead := "Ended by a server restart"
+	if run.Status == domain.RunFailed {
+		lead = "Ended: " + cmp.Or(plainReason(run.Reason), "failed")
+	}
+	// Its words claim only what the server recorded: a commit on the branch
+	// that no merged pull request of the session's own repository holds. An
+	// open pull request of another repository says nothing of this branch.
+	reason := lead + " before it finished · open it to see where it stopped"
+	item := func() (protocol.AttentionItem, bool, error) {
+		return protocol.AttentionItem{
+			Kind: protocol.AttentionKindEnded, RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID),
+			Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusChangedAt), Reason: reason,
+		}, true, nil
+	}
+	if run.LastCommit == "" || run.LastCommit == run.BaseCommit {
+		return item()
+	}
+	prs, err := s.cfg.Store.RunPullRequests(ctx, run.ID)
+	if err != nil {
+		return protocol.AttentionItem{}, false, err
+	}
+	// A merged pull request covers the branch only when it merged after the
+	// last recorded commit, as the close check on the session's page has it.
+	merged := slices.ContainsFunc(prs, func(pr *store.RunPullRequest) bool {
+		return pr.RepoWorkspace == "" && pr.State == "merged" && (pr.MergedAt == nil || !pr.MergedAt.Before(run.LastCommitAt))
+	})
+	if !merged {
+		reason = lead + " with unmerged work on " + run.Branch + " · open it to continue from the branch"
+	}
+	return item()
 }
 
 // compareSince orders RFC 3339 times oldest first, an unknown one last.
@@ -121,7 +200,9 @@ func (s *Server) attentionRun(ctx context.Context, run *domain.Run) (*attentionR
 	r := &attentionRun{run: run}
 	if !run.Status.Terminal() {
 		r.paused = s.cfg.Runs.Paused(run.ID)
+		r.stalled = s.cfg.Runs.Stalled(run.ID, run.Activity)
 		r.inputs = s.cfg.Runs.PendingInputs(run.ID)
+		r.opened = s.cfg.Runs.InputOpened(run.ID)
 		if run.ACP && len(r.inputs) > 0 {
 			r.pending = s.cfg.Runs.ACPPending(run.ID)
 		}
@@ -208,7 +289,9 @@ func (r *attentionRun) live() bool {
 	return r.run.Status.Live()
 }
 
-// firstInput is the agent's own oldest request of one of kinds.
+// firstInput is the agent's own first request of one of kinds, in the order
+// push.needOf announces them: the Slack sink finds the request it announced
+// in this list by id.
 func (r *attentionRun) firstInput(kinds ...string) *domain.RunInputRequest {
 	for i := range r.inputs {
 		if r.inputs[i].SessionID != domain.SudoSessionID && slices.Contains(kinds, r.inputs[i].Kind) {
@@ -240,7 +323,7 @@ func (r *attentionRun) openRoomQuestions() []*store.RoomMessage {
 func (r *attentionRun) queuedMessages() []*store.RoomMessage {
 	var queued []*store.RoomMessage
 	for _, m := range r.open {
-		if m.Kind == store.RoomMessageSteerRequest && m.ActorID != r.controller {
+		if m.Kind == store.RoomMessageSteerRequest && (m.ActorID != r.controller || m.Via == domain.ViaAgentMail) {
 			queued = append(queued, m)
 		}
 	}
@@ -261,6 +344,7 @@ func since(t *time.Time) string {
 }
 
 func (r *attentionRun) request(input *domain.RunInputRequest) *protocol.AttentionRequest {
+	r.asked = input
 	out := &protocol.AttentionRequest{ID: input.ID, Kind: input.Kind}
 	if input.SessionID == domain.SudoSessionID {
 		out.Title = input.Title
@@ -274,7 +358,7 @@ func (r *attentionRun) request(input *domain.RunInputRequest) *protocol.Attentio
 		if pending.ID != input.ID {
 			continue
 		}
-		out.Title, out.Schema, out.URL = pending.Title, pending.Schema, pending.URL
+		out.Title, out.Schema, out.URL, out.ToolKind = pending.Title, pending.Schema, pending.URL, pending.ToolKind
 		for _, o := range pending.Options {
 			out.Options = append(out.Options, protocol.AttentionOption{ID: o.ID, Label: o.Name, Kind: o.Kind})
 		}
@@ -330,7 +414,10 @@ var attentionRows = []attentionRow{
 				sender = viewer.name(m.ActorID)
 			}
 			item.Reason, item.Since = sender+" sent a message, approve to deliver", since(&m.CreatedAt)
-			item.Message = &protocol.AttentionMessage{ID: m.ID, Body: m.Body, From: string(m.ActorID)}
+			if m.Via == domain.ViaAgentMail {
+				item.Reason = domain.AgentMailReason
+			}
+			item.Message = &protocol.AttentionMessage{ID: m.ID, Body: m.Body, From: string(m.ActorID), Via: m.Via}
 		},
 	},
 	{
@@ -385,6 +472,15 @@ var attentionRows = []attentionRow{
 			switch {
 			case turnCutShort(reason):
 				item.Reason = plainReason(reason) + " · reply to continue"
+			case (r.stalled == domain.StallMessageBehindTurn || r.stalled == domain.StallReadyNotQueued) && strings.HasPrefix(reason, waitBrokenPrefix):
+				// The reason says what to do, and it is not a reply: one
+				// would wait behind the same turn, and merging is not the
+				// agent's.
+				item.Stalled = string(r.stalled)
+				item.Reason = "Stalled: " + strings.TrimPrefix(reason, waitBrokenPrefix)
+			case r.stalled != "" && strings.HasPrefix(reason, waitBrokenPrefix):
+				item.Stalled = string(r.stalled)
+				item.Reason = "Stalled: " + strings.TrimPrefix(reason, waitBrokenPrefix) + " · reply to continue"
 			case strings.HasPrefix(reason, waitBrokenPrefix):
 				item.Reason = "Wait broken: " + strings.TrimPrefix(reason, waitBrokenPrefix) + " · reply to continue"
 			case strings.HasPrefix(reason, needsInputPrefix), strings.HasPrefix(reason, usageLimitPrefix):
@@ -441,7 +537,17 @@ func (row attentionRow) item(r *attentionRun, viewer attentionViewer) protocol.A
 		Kind: row.kind, RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID),
 		Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusChangedAt),
 	}
+	r.asked = nil
 	row.fill(r, viewer, &item)
+	// A request's age is its own: one that opens during a running turn
+	// moves no status.
+	// One whose time is not known says so, not the turn's start.
+	if item.Request != nil && r.asked != nil {
+		item.Since = ""
+		if at, ok := r.opened[*r.asked]; ok {
+			item.Since = since(&at)
+		}
+	}
 	return item
 }
 

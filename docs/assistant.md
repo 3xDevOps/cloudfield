@@ -186,9 +186,9 @@ you run.
 | Launch a session | Start a session with a workspace, agent and task | Yes |
 | Message a session | Send a message to a session's agent | Yes |
 | Watch | Watch a session or pull request, change or pause a watch | No; Yes, even with auto-approval, when the watch relays notices into sessions (`relay_to`), except to pause it |
-| Stop or close a session | Stop a session, or close it as merged or abandoned | Yes |
+| Kill or close a session | Kill a session, which removes its sandbox for good, or close it as merged or abandoned | Yes |
 | Save your environment | Save it as the image new sessions and terminals start from | Yes |
-| Session lifecycle | Relaunch a stopped session, switch its mode, protect or archive it, hand it to a teammate | Yes |
+| Session lifecycle | Relaunch a closed session that kept its sandbox, switch its mode, protect or archive it, hand it to a teammate | Yes |
 | Open and merge | Open or merge a session's pull request | Yes |
 | Team memory | Add a note, pin or unpin one; it cannot remove notes | Yes |
 
@@ -239,7 +239,7 @@ another.
 ## What it sees
 
 Each message carries a short description of what your dashboard shows, so "why
-is this stuck?" works without ids: the page you are on, the workspace and run,
+is this stuck?" works without ids: the page you are on, the workspace and session,
 the open session view, the open file's path (never its contents), the last 8
 pages you visited, and the mode and model you last launched each agent with
 from this browser while signed in as you (up to 4, newest first). It never holds titles, file
@@ -454,7 +454,7 @@ call waiting for your approval is one line above the approval card. It also
 says whether you approved it or auto-approval passed it, and links to the session,
 pull request or environment. A failure shows the server's error as is.
 **Retry** adds `Retry: <what it tried>` to the message box for you to edit and
-send. A launch card adds what started, such as `run · api · Claude Code opus ·
+send. A launch card adds what started, such as `session · api · Claude Code opus ·
 your account`. A session the assistant launched that is still going reads
 **Working in the background** with how you hear back; it keeps running after
 you close the panel. Reads fold
@@ -465,7 +465,11 @@ the panel header lists the conversation's actions, newest first.
 
 **Settings → Assistant → Let the assistant act without asking** lets the
 assistant launch sessions, message and stop your own sessions and save your environment
-without a card. It is off by default and applies only to your assistant. While
+without a card. A kill the assistant asks for without `acknowledge` is still
+refused by the tool with what it loses, and its instructions are to tell you
+and repeat it only if you want the session killed; a kill it sends with
+`acknowledge` runs as any confirmed call does, without a card where auto-approval covers it ([connectors.md](connectors.md#writes)).
+It is off by default and applies only to your assistant. While
 it is on, the panel says **Acts without asking**. The dashboard asks you to
 confirm before turning it on. The CLI does not ask:
 
@@ -603,8 +607,8 @@ is `/root`:
 rm -rf ~/.aether/assistant ~/.claude/projects/*--aether-assistant
 ```
 
-Codex sessions from that time are in `~/.codex/sessions` together with your
-sessions' sessions.
+Codex sessions from that time are in `~/.codex/sessions` together with the
+Codex sessions your Cloudfield sessions wrote.
 
 ## Preferences
 
@@ -620,7 +624,7 @@ and connected apps such as ChatGPT cannot reach them.
   most 3 per message and you keep at most 200. Saving text you already keep
   for the same workspace, or for all of them, fails with
   `already remembered as preference <id>`.
-- **What it can quote:** only a session of whole words you typed in your latest
+- **What it can quote:** only a run of whole words you typed in your latest
   message, stored as you wrote them. It refuses paraphrases, anything
   gitleaks flags as a secret, and text it treats as pasted: lines starting
   with `>` and the lines after them up to a blank line, fenced code blocks

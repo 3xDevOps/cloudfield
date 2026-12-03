@@ -62,6 +62,12 @@ type realAgents struct {
 
 func startRealAgents(ctx context.Context, t *testing.T, tune func(*Config)) *realAgents {
 	t.Helper()
+	return startRealAgentsWith(ctx, t, tune, nil)
+}
+
+// startRealAgentsWith also lets prepare set the built server up before it runs.
+func startRealAgentsWith(ctx context.Context, t *testing.T, tune func(*Config), prepare func(*Server)) *realAgents {
+	t.Helper()
 	image := os.Getenv("AETHER_AGENTS_IMAGE")
 	if image == "" {
 		t.Skip("AETHER_AGENTS_IMAGE unset; build the image with make agents-image, then run make test-agents (docs/testing.md)")
@@ -89,6 +95,7 @@ func startRealAgents(ctx context.Context, t *testing.T, tune func(*Config)) *rea
 		serverBinary: buildServerBinary(t),
 		dataDir:      filepath.Join(shortTempDir(t), "data"),
 		tune:         tune,
+		prepare:      prepare,
 	}
 	srv := e.seed(ctx, t, false)
 	ctrl, sshClient := srv.control(t, e.ada.key)

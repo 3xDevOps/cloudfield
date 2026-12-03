@@ -19,6 +19,7 @@ import type {
   ChildSettingsParams,
   LaunchDefaultsResult,
   LaunchDefaultsSetParams,
+  PermissionPrompts,
   Connector,
   ConnectorCode,
   ConnectorList,
@@ -92,6 +93,7 @@ import type {
   RoomMessageAnchor,
   RoomMessageKind,
   UsageResult,
+  RunHeld,
   WaitCondition,
   Watch,
   WatchCreateParams,
@@ -117,13 +119,17 @@ import type {
   CloseOutcome,
   LaunchWaiting,
   Run,
+  RunListParams,
+  RunListResult,
   RunCloseCheck,
   RunPatch,
   Schedule,
   ServerEdge,
   ServerEdgeClaimCode,
   ServerInfo,
+  AutoUpdate,
   ReleaseChannel,
+  ServerAutoUpdateSet,
   ServerReleaseChannelSet,
   ServerUpdateResult,
   ServerUpdateStatus,
@@ -510,6 +516,9 @@ export function browserStreamURL(params: DevBrowserStreamRequest): string {
 }
 
 
+/** Cloudfield's Always allow, given with an answer: for this session and those under it, or for every session the caller launched and launches. */
+export type Always = 'session' | 'member'
+
 /** What `run.launch` takes. */
 export interface RunLaunchParams {
   /** A linear.app issue URL; the server links the run to it. */
@@ -521,6 +530,9 @@ export interface RunLaunchParams {
   model?: string
   effort?: string
   permission?: Permission
+  /** Sent only when the person changed it from their own setting, and only to a server with the auto-allow feature. */
+  permission_prompts?: 'ask' | 'allow'
+  client?: 'dashboard'
   account_member_id?: string
   /** One of the caller's own logins, `default` or `lgn-…`; absent lets the server choose. */
   login?: string
@@ -564,17 +576,17 @@ export const api = {
     call<unknown>('account.share', { member_id: memberID }),
   accountRevoke: (memberID: string) =>
     call<unknown>('account.revoke', { member_id: memberID }),
-  runList: (params: { workspace_id?: string; active_only?: boolean } = {}) =>
-    call<{ runs: Run[] }>('run.list', params).then((r) => r.runs),
+  runList: (params: RunListParams = {}) => call<RunListResult>('run.list', params),
   runGet: (runID: string) =>
     call<{ run: Run }>('run.get', { run_id: runID }).then((r) => r.run),
   runWithPullRequests: (runID: string) =>
     call<{ run: Run; pull_requests?: RecordedPullRequest[] }>('run.get', { run_id: runID }),
   runLaunch: (params: RunLaunchParams) => call<{ run: Run }>('run.launch', params).then((r) => r.run),
   /** `runLaunch` on a server with the `launch-wait` feature: a launch it has
-   * no room for is kept, and the answer is `waiting` instead of `run`. */
+   * no room for is kept, and the answer is `waiting` instead of `run`.
+   * `limits_asked` is set when the server lowered `limits` to its own. */
   runLaunchOrWait: (params: RunLaunchParams) =>
-    call<{ run?: Run; waiting?: LaunchWaiting }>('run.launch', { ...params, wait: true }),
+    call<{ run?: Run; waiting?: LaunchWaiting; limits?: RunLimits; limits_asked?: RunLimits }>('run.launch', { ...params, wait: true }),
   launchWaitingList: (id?: string, signal?: AbortSignal) =>
     call<{ waiting: LaunchWaiting[] }>('launch.waiting.list', id ? { id } : {}, signal).then((r) => r.waiting),
   launchWaitingCancel: (id: string) => call<LaunchWaiting>('launch.waiting.cancel', { id }),
@@ -594,6 +606,7 @@ export const api = {
     call<{ children: RunChildrenSetting }>('run.children.allow', { run_id: runID, children }),
   runCloseCheck: (runIDs: string[], outcome?: CloseOutcome) =>
     call<{ runs: RunCloseCheck[] }>('run.close_check', { run_ids: runIDs, ...(outcome ? { outcome } : {}) }).then((r) => r.runs),
+  runHeld: (runID: string, signal?: AbortSignal) => call<RunHeld>('run.held', { run_id: runID }, signal),
   runWaitCancel: (runID: string, waitID: string) => call<{ wait: WaitCondition }>('run.wait.cancel', { run_id: runID, wait_id: waitID }),
   /** Without limits it reads them; an admin's limits change them. */
   workspaceChildLimits: (workspaceID: string, limits: Partial<ChildLimits> = {}) =>
@@ -695,16 +708,30 @@ export const api = {
     }),
   roomImage: async (runID: string, messageID: string, index: number, signal?: AbortSignal): Promise<Blob> =>
     (await getResponse(`/run/${encodeURIComponent(runID)}/messages/${encodeURIComponent(messageID)}/attachments/${index}`, signal)).blob(),
-  runInputAnswer: (runID: string, requestID: string, optionID: string, lease: SessionLease, values?: Record<string, unknown>) =>
+  /** `always` goes only with a permission request's allow_once option, on a server with the auto-allow feature. */
+  runInputAnswer: (runID: string, requestID: string, optionID: string, lease: SessionLease, values?: Record<string, unknown>, always?: Always) =>
     call<unknown>('run.input.answer', {
       run_id: runID,
       request_id: requestID,
       option_id: optionID,
       ...(values ? { values } : {}),
+      ...(always ? { always, client: 'dashboard' } : {}),
       ...lease,
     }),
-  runInputRespond: (runID: string, requestID: string, optionID: string, values?: Record<string, unknown>) =>
-    call<RunInputRespondResult>('run.input.respond', { run_id: runID, request_id: requestID, option_id: optionID, ...(values ? { values } : {}) }),
+  /** `was` is the session's own choice as this client last read it; the server refuses a call that would replace anything else. */
+  runAutoAllowSet: (runID: string, state: 'on' | 'off' | 'inherit', was: 'on' | 'off' | 'inherit') =>
+    call<{ run: Run }>('run.auto_allow.set', { run_id: runID, state, was, client: 'dashboard' }).then((r) => r.run),
+  /** `was` is the setting as this client last read it, refused like `runAutoAllowSet`'s. */
+  permissionPromptsSet: (state: PermissionPrompts['state'], was: PermissionPrompts['state']) =>
+    call<PermissionPrompts>('member.permission_prompts.set', { state, was, client: 'dashboard' }),
+  runInputRespond: (runID: string, requestID: string, optionID: string, values?: Record<string, unknown>, always?: Always) =>
+    call<RunInputRespondResult>('run.input.respond', {
+      run_id: runID,
+      request_id: requestID,
+      option_id: optionID,
+      ...(values ? { values } : {}),
+      ...(always ? { always, client: 'dashboard' } : {}),
+    }),
   attentionList: () => call<{ items: AttentionItem[] }>('attention.list', {}),
   assistantStatus: () => call<AssistantStatus>('assistant.status', {}),
   assistantStart: (params: AssistantStartParams = {}) => call<AssistantStatus>('assistant.start', params),
@@ -822,6 +849,9 @@ export const api = {
     call<TimelinePage>('workspace.timeline', query),
   runOverlaps: () =>
     call<{ overlaps: Overlap[] }>('run.overlaps').then((r) => r.overlaps),
+  /** Every file two sessions share; `run.overlaps` names only the first few. */
+  runOverlapFiles: (runID: string, peerRunID: string) =>
+    call<{ overlaps: Overlap[] }>('run.overlaps', { run_id: runID, peer_run_id: peerRunID }).then((r) => r.overlaps[0]?.with[0]?.files ?? []),
   /** Whether the server can replace its own binaries, and what update is
    * in flight. Any member may read it; only an admin may call server.update. */
   serverUpdateStatus: (refresh?: boolean) =>
@@ -829,6 +859,9 @@ export const api = {
   /** Super admin: with `dryRun`, what moving to `channel` would do, saving nothing. */
   serverReleaseChannelSet: (channel: ReleaseChannel, dryRun = false) =>
     call<ServerReleaseChannelSet>('server.release_channel_set', { channel, ...(dryRun ? { dry_run: true } : {}) }),
+  /** Super admin: when the server applies a release by itself. */
+  serverAutoUpdateSet: (autoUpdate: AutoUpdate) =>
+    call<ServerAutoUpdateSet>('server.auto_update_set', { auto_update: autoUpdate }),
   /** Asks the server to update itself to the latest release now, at the
    * next idle moment, or to cancel the pending one. */
   serverUpdate: (when: ServerUpdateWhen) =>

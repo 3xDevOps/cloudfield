@@ -727,7 +727,14 @@ func (a *fakeAttachment) Close() error {
 type fakeGit struct {
 	root string
 
-	mu            sync.Mutex
+	mu sync.Mutex
+	// historyErr fails RemoveRunHistory.
+	historyErr error
+	// released are the spares ReleaseSpareBranch released, after
+	// releaseHook ran, and nameErr fails NameRunBranch.
+	released      []domain.RunID
+	releaseHook   func(run domain.RunID)
+	nameErr       error
 	commits       map[domain.RunID][]string
 	published     map[domain.RunID]int
 	watching      map[domain.RunID]domain.WorkspaceID
@@ -766,6 +773,43 @@ func (g *fakeGit) checkoutPath(run domain.RunID) string {
 
 func (g *fakeGit) CreateRunCheckout(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseBranch, task, origin string) (string, string, error) {
 	return g.CreateRunCheckoutAt(ctx, ws, run, baseBranch, baseBranch, task, origin)
+}
+
+func (g *fakeGit) CreateSpareCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, origin string) (string, string, error) {
+	return g.CreateRunCheckoutAt(ctx, ws, run, baseCommit, baseBranch, "", origin)
+}
+
+func (g *fakeGit) ReleaseSpareBranch(_ context.Context, _ domain.WorkspaceID, run domain.RunID) error {
+	g.mu.Lock()
+	hook := g.releaseHook
+	g.mu.Unlock()
+	if hook != nil {
+		hook(run)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.released = append(g.released, run)
+	return nil
+}
+
+// NameRunBranch names the branch after the task, as no branch
+// CreateRunCheckoutAt makes is.
+func (g *fakeGit) NameRunBranch(_ context.Context, run domain.RunID, task string) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.nameErr != nil {
+		return "", g.nameErr
+	}
+	if task == "" {
+		return "aether/run-" + string(run), nil
+	}
+	return "aether/run-" + strings.ReplaceAll(task, " ", "-") + "-" + string(run), nil
+}
+
+func (g *fakeGit) releasedSpares() []domain.RunID {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.released)
 }
 
 func (g *fakeGit) CreateRunCheckoutAt(_ context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, _, origin string) (string, string, error) {
@@ -850,6 +894,12 @@ func (g *fakeGit) RemoveRunCheckout(_ context.Context, run domain.RunID) error {
 }
 
 func (g *fakeGit) RemoveRunHistory(_ context.Context, run domain.RunID) error {
+	g.mu.Lock()
+	historyErr := g.historyErr
+	g.mu.Unlock()
+	if historyErr != nil {
+		return historyErr
+	}
 	return errors.Join(os.RemoveAll(g.checkoutPath(run)), os.RemoveAll(g.checkoutPath(run)+".diffsnap"))
 }
 
@@ -925,6 +975,9 @@ type fakePTY struct {
 	logDir         string
 	// removedTranscripts are the session keys whose transcripts were removed.
 	removedTranscripts []ptyhost.SessionKey
+	// pasteOff makes every terminal refuse InjectPasted, as one whose agent
+	// has not turned bracketed paste mode on.
+	pasteOff bool
 }
 
 type fakePTYSession struct {
@@ -935,7 +988,11 @@ type fakePTYSession struct {
 	out   bytes.Buffer
 	last  time.Time
 	typed time.Time
+	draft time.Time
 	ended bool
+	// printing makes every LastOutput report output just now, as a working
+	// agent's spinner does.
+	printing bool
 }
 
 type fakeInject struct {
@@ -1057,7 +1114,22 @@ func (p *fakePTY) LastOutput(key ptyhost.SessionKey) (time.Time, bool) {
 	}
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
+	if sess.printing {
+		return time.Now(), true
+	}
 	return sess.last, true
+}
+
+func (p *fakePTY) Drafting(key ptyhost.SessionKey) time.Time {
+	p.mu.Lock()
+	sess, ok := p.sessions[key]
+	p.mu.Unlock()
+	if !ok {
+		return time.Time{}
+	}
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	return sess.draft
 }
 
 func (p *fakePTY) LastInput(key ptyhost.SessionKey) (time.Time, bool) {
@@ -1119,6 +1191,22 @@ func (p *fakePTY) Inject(_ context.Context, key ptyhost.SessionKey, actorName, a
 	// modeled here; it is covered by the ptyhost tests.
 	_, err := sess.att.Stdin().Write([]byte(message + submit))
 	return err
+}
+
+func (p *fakePTY) setPasteOff(off bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.pasteOff = off
+}
+
+func (p *fakePTY) InjectPasted(ctx context.Context, key ptyhost.SessionKey, actorName, actorColor, message, submit string) error {
+	p.mu.Lock()
+	off := p.pasteOff
+	p.mu.Unlock()
+	if off {
+		return ptyhost.ErrPasteModeOff
+	}
+	return p.Inject(ctx, key, actorName, actorColor, message, submit)
 }
 
 func (p *fakePTY) session(run domain.RunID) *fakePTYSession {

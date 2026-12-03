@@ -29,6 +29,7 @@ import { cn } from '@/lib/utils'
 import { watchHint, watchRoute } from '@/lib/watches'
 import { FrameFocusContext } from '@/routes/run/agent-context'
 import { modeLabel } from '@/routes/run/agent-name'
+import { AutoAllowBadge } from '@/routes/run/auto-allow-status'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { RunLineage, useChildRunsItems } from '@/routes/run/child-runs'
 import { useModeSwitch } from '@/routes/run/mode-switch'
@@ -42,7 +43,7 @@ import { runViewIcon } from '@/routes/run/view-icons'
 import { runViewLabel, type RunView } from '@/routes/run/views'
 import type { FrameTile } from '@/routes/run'
 import { useStore } from '@/store'
-import { queuedSteers, unansweredQuestions } from '@/store/collaboration'
+import { agentMailVia, heldFor, unansweredQuestions } from '@/store/collaboration'
 import { useHeaderPrimary, useNeedsYouRuns, useRunPresentation } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 import type { NavigateOptions } from '@/store/ui'
@@ -95,11 +96,11 @@ export function usePrimaryAction(run: RunRecord, view: RunView, agent: AgentTerm
     }
     case 'request': {
       if (action.label === terminalAction.label) return openTerminal()
-      const steer = condition.id === 'queued-message' ? queuedSteers(room ?? []).find((m) => m.actor_id !== selfID) : undefined
+      const steer = condition.id === 'queued-message' ? heldFor(room ?? [], selfID)[0] : undefined
       const input = run.pending_inputs?.find((request) => isSudo(request) === (condition.id === 'sudo'))
       if (!steer && input && run.acp && !isSudo(input)) return { label: action.label, act: () => nav.focusRequest() }
       const card = steer ? requestCardID.steer(steer.id) : input ? requestCardID.input(input.id) : 'details-needs-you'
-      return { label: action.label, act: () => nav.reveal(card) }
+      return { label: steer?.via === agentMailVia ? 'Agent mail' : action.label, act: () => nav.reveal(card) }
     }
     case 'terminal':
       return openTerminal()
@@ -254,6 +255,7 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, controls, 
       {!narrow && run.permission && run.permission !== 'default' && (
         <Badge tone={run.permission === 'root' ? 'needs-you' : 'neutral'} className="shrink-0" title={permissions.find((p) => p.value === run.permission)?.detail}>{permissionLabel(run.permission)}</Badge>
       )}
+      {!narrow && <AutoAllowBadge run={run} />}
       {!narrow && controls && watch && (
         <Button
           variant="quiet"

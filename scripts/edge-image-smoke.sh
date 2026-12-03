@@ -6,8 +6,10 @@
 # <runtime> is the container command, docker by default; it may carry global
 # options, as in "podman --storage-driver vfs". The edge runs behind a proxy
 # (--proxy-listen) with fake GitHub credentials on a port published on
-# 127.0.0.1, so nothing leaves this machine; curl plays the proxy. Every
-# container and volume it creates is removed on exit.
+# 127.0.0.1, so nothing leaves this machine; curl plays the proxy. It also
+# starts the regional relay command, which no TLS handshake reaches, so it
+# orders no certificate. Every container and volume it creates is removed
+# on exit.
 set -eu
 
 if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
@@ -83,6 +85,19 @@ if [ "$status" -ne 1 ] || ! grep -q -- '--signin-origin must be https://host\[:p
 fi
 ok "no configuration: $(cat "$work/out")"
 
+# healthy <container> waits until its healthcheck --ready passes.
+healthy() {
+	i=0
+	until rt exec "$1" /usr/local/bin/aether-edge healthcheck --ready >"$work/health" 2>&1; do
+		i=$((i + 1))
+		if [ "$i" -ge 30 ] || [ "$(rt inspect --format '{{.State.Running}}' "$1")" != true ]; then
+			fail "$1 is not healthy: $(cat "$work/health")
+$(rt logs "$1" 2>&1)"
+		fi
+		sleep 1
+	done
+}
+
 # start <container> <volume> runs the edge with GitHub-only configuration
 # on a read-only root filesystem and waits until its healthcheck passes.
 start() {
@@ -98,15 +113,7 @@ start() {
 		-v "$2:/var/lib/aether-edge" \
 		-p 127.0.0.1::8443 \
 		"$image" >/dev/null
-	i=0
-	until rt exec "$1" /usr/local/bin/aether-edge healthcheck --ready >"$work/health" 2>&1; do
-		i=$((i + 1))
-		if [ "$i" -ge 30 ] || [ "$(rt inspect --format '{{.State.Running}}' "$1")" != true ]; then
-			fail "$1 is not healthy: $(cat "$work/health")
-$(rt logs "$1" 2>&1)"
-		fi
-		sleep 1
-	done
+	healthy "$1"
 }
 
 # fingerprint <container> prints the edge key's fingerprint from the
@@ -136,9 +143,10 @@ stop() {
 	ok "$1 stopped on SIGTERM in ${took}s with status 0"
 }
 
-volumes="$name-a $name-b"
+volumes="$name-a $name-b $name-r"
 rt volume create "$name-a" >/dev/null
 rt volume create "$name-b" >/dev/null
+rt volume create "$name-r" >/dev/null
 
 # 3. GitHub-only configuration starts, passes its healthcheck and stops
 # cleanly; the signing key outlives the container with its volume.
@@ -187,3 +195,42 @@ fifth=$(fingerprint "$name-5")
 stop "$name-5"
 [ "$fifth" = "$first" ] || fail "after a restore: fingerprint $fifth, want $first"
 ok "a restore keeps the edge key $first"
+
+# 5. The regional relay names what it lacks, refuses the edge's volume,
+# and with a volume of its own ends TLS on :8443, passes its healthcheck
+# and stops cleanly. It takes the passes of the edge above, whose key the
+# last fingerprint call left in edge.json.
+status=0
+rt run --rm "$image" relay >"$work/out" 2>&1 || status=$?
+if [ "$status" -ne 1 ] || ! grep -q -- '--regional-origin must be https://host\[:port\], not ""; set it or AETHER_EDGE_REGIONAL_ORIGIN' "$work/out"; then
+	fail "relay with no configuration: exit $status, want 1 naming --regional-origin: $(cat "$work/out")"
+fi
+ok "relay with no configuration: $(cat "$work/out")"
+
+key=$(sed -n 's/.*"key":"\([^"]*\)".*/\1/p' "$work/edge.json")
+[ -n "$key" ] || fail "no key in $(cat "$work/edge.json")"
+
+# relay <volume> [<run option>...] runs the relay on volume.
+relay() {
+	volume=$1
+	shift
+	rt run --read-only "$@" \
+		-e AETHER_EDGE_REGIONAL_ORIGIN=https://relay.example.test \
+		-e AETHER_EDGE_PUBLIC_KEY="$key" \
+		-e AETHER_EDGE_LISTEN=:8443 \
+		-v "$volume:/var/lib/aether-edge" \
+		"$image" relay
+}
+
+status=0
+relay "$name-a" --rm >"$work/out" 2>&1 || status=$?
+if [ "$status" -ne 1 ] || ! grep -q 'holds edge.db, a file of the edge' "$work/out"; then
+	fail "relay on the edge's volume: exit $status, want 1 naming edge.db: $(cat "$work/out")"
+fi
+ok "relay on the edge's volume is refused: $(cat "$work/out")"
+
+containers="$containers $name-6"
+relay "$name-r" -d --name "$name-6" >/dev/null
+healthy "$name-6"
+ok "the relay is healthy"
+stop "$name-6"

@@ -1,10 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type * as apiModule from '@/lib/api'
-import { api } from '@/lib/api'
+import { api, ApiError } from '@/lib/api'
 import { clockTime } from '@/lib/format'
 import type { SessionHistory } from '@/lib/session-types'
-import type { Run } from '@/lib/types'
+import type { RoomPostResult, Run } from '@/lib/types'
 import { lookupRoute } from '@/routes/registry'
 import '@/routes/run'
 import type { TakeoverState } from '@/routes/terminal/attach'
@@ -327,7 +327,7 @@ describe('the Enhanced session view', () => {
     const allow = within(card).getByRole('button', { name: 'Allow' })
     expect(allow).toHaveProperty('disabled', false)
     await userEvent.click(allow)
-    expect(api.runInputAnswer).toHaveBeenCalledWith('run_1', 'req_1', 'allow', expect.objectContaining({ control_generation: 4 }), undefined)
+    expect(api.runInputAnswer).toHaveBeenCalledWith('run_1', 'req_1', 'allow', expect.objectContaining({ control_generation: 4 }), undefined, undefined)
     session.items({ ...say(1, 'assistant', 'Live output after the gap'), seq: 21 })
     expect(await within(log).findByText('Live output after the gap')).toBeDefined()
     expect(within(log).getAllByText('Current retained response')).toHaveLength(1)
@@ -364,6 +364,114 @@ describe('the Enhanced session view', () => {
     })))
     expect(await within(log).findByText('Not sent')).toBeDefined()
     expect(within(log).getByText('acphost: agent connection closed')).toBeDefined()
+  })
+
+  describe('a message queued behind the running turn', () => {
+    const notes = `/home/alice/.aether/terminal-files/${'a'.repeat(32)}/notes.md`
+    const queued = roomMessage({ id: 'msg_q', kind: 'steer_request', body: 'and docs', state: 'sent', agent_delivery: 'queued', behind_turn_steerable: true, idempotency_key: 'key_q', attachments: [notes] })
+    const steering = { has_control: true, control_generation: 4, state: state({ turn_in_flight: true, steering: true }) }
+
+    async function openQueued(socket: Parameters<ScriptedSession['open']>[0] = steering, message = queued, over: Partial<Run> = {}) {
+      vi.mocked(api.runInject).mockReset()
+      open(over)
+      acpSocket().open(socket, [item('turn_start', 1)])
+      const log = await screen.findByRole('log', { name: 'Chat' })
+      act(() => useStore.getState().upsertRoomMessage(message))
+      await within(log).findByText(message.body)
+      return log
+    }
+
+    it('says since when the turn it waits behind has run', async () => {
+      const since = '2026-08-14T09:50:00Z'
+      const log = await openQueued(steering, { ...queued, behind_turn_since: since })
+      expect(within(log).getByText(`Queued behind a turn running since ${clockTime(since)}`)).toBeDefined()
+      expect(within(log).getByText('Queued')).toBeDefined()
+    })
+
+    it('offers its sender Deliver now on a message the agent can take into its turn', async () => {
+      const log = await openQueued()
+      expect(within(log).getByRole('button', { name: 'Deliver now' }).getAttribute('title')).toBe('Send this message into the running turn instead of after it')
+    })
+
+    it.each([
+      ['the server does not say the agent can take it into the turn', steering, { ...queued, behind_turn_steerable: undefined }, {}],
+      ['the session is protected', steering, queued, { protected: true }],
+      ['another member controls the session', { ...steering, has_control: false }, queued, { controller_member_id: bob.id }],
+      ['another member sent it', steering, { ...queued, actor_id: bob.id }, {}],
+      ['it is held for the controller instead', steering, { ...queued, state: 'queued' as const, agent_delivery: undefined, deliver_after: '2099-01-01T00:00:00Z' }, {}],
+    ])('offers no Deliver now when %s', async (_, socket, message, over) => {
+      const log = await openQueued(socket, message, over)
+      expect(within(log).queryByRole('button', { name: 'Deliver now' })).toBeNull()
+    })
+
+    it('repeats the send with steer and shows the message delivered', async () => {
+      const log = await openQueued()
+      const sent = Promise.withResolvers<RoomPostResult>()
+      vi.mocked(api.runInject).mockReturnValue(sent.promise)
+      await userEvent.click(within(log).getByRole('button', { name: 'Deliver now' }))
+      expect(api.runInject).toHaveBeenCalledWith('run_1', 'and docs', 'key_q', { steer: true, lease: expect.objectContaining({ control_generation: 4 }), attachments: [notes] })
+      expect((within(log).getByRole('button', { name: 'Delivering…' }) as HTMLButtonElement).disabled).toBe(true)
+      await act(async () => sent.resolve({ message: { ...queued, agent_delivery: 'delivered' }, receipt: 'sent', outcome: 'injected' }))
+      expect(await within(log).findByText('Sent')).toBeDefined()
+      expect(within(log).queryByRole('button', { name: /Deliver/ })).toBeNull()
+      expect(within(log).queryByRole('alert')).toBeNull()
+    })
+
+    it('says the server left it queued when the repeat changed nothing, and keeps since when', async () => {
+      const since = '2026-08-14T09:50:00Z'
+      const log = await openQueued(steering, { ...queued, behind_turn_since: since })
+      vi.mocked(api.runInject).mockResolvedValue({ message: queued, receipt: 'sent' })
+      await userEvent.click(within(log).getByRole('button', { name: 'Deliver now' }))
+      expect((await within(log).findByRole('alert')).textContent).toBe('The server left it queued.')
+      expect(within(log).getByText('Queued')).toBeDefined()
+      expect(within(log).getByText(`Queued behind a turn running since ${clockTime(since)}`)).toBeDefined()
+    })
+
+    it('claims nothing when the turn ended as the steer arrived, nor which turn it waits behind', async () => {
+      const since = '2026-08-14T09:50:00Z'
+      const log = await openQueued(steering, { ...queued, behind_turn_since: since })
+      vi.mocked(api.runInject).mockResolvedValue({ message: queued, receipt: 'sent', outcome: 'queued' })
+      await userEvent.click(within(log).getByRole('button', { name: 'Deliver now' }))
+      await waitFor(() => expect(within(log).queryByText(/^Queued behind a turn/)).toBeNull())
+      expect(within(log).getByRole('button', { name: 'Deliver now' })).toBeDefined()
+      expect(within(log).queryByRole('alert')).toBeNull()
+      expect(within(log).getByText('Queued')).toBeDefined()
+    })
+
+    it('shows an uncertain steer with its error', async () => {
+      const log = await openQueued()
+      const failure = { code: 'write_uncertain', message: 'deliver now: acphost: agent connection closed' }
+      vi.mocked(api.runInject).mockResolvedValue({ message: { ...queued, state: 'uncertain', failure }, receipt: 'uncertain' })
+      await userEvent.click(within(log).getByRole('button', { name: 'Deliver now' }))
+      expect(await within(log).findByText('Delivery uncertain')).toBeDefined()
+      expect(within(log).getByText(failure.message)).toBeDefined()
+      expect(within(log).queryByRole('button', { name: /Deliver/ })).toBeNull()
+    })
+
+    it('shows why the server sent nothing on the row and keeps the button', async () => {
+      const log = await openQueued()
+      const reason = 'only the member in control of the session can deliver a queued message into the running turn'
+      vi.mocked(api.runInject).mockResolvedValue({ message: queued, receipt: 'sent', not_delivered: reason })
+      await userEvent.click(within(log).getByRole('button', { name: 'Deliver now' }))
+      expect((await within(log).findByRole('alert')).textContent).toBe(`Not delivered now: ${reason}`)
+      expect(within(log).getByRole('button', { name: 'Deliver now' })).toBeDefined()
+    })
+
+    it('keeps why the server sent nothing when the row comes back no longer steerable', async () => {
+      const log = await openQueued()
+      const reason = 'prompt not sent: the session is paused; the message is delivered after it resumes and the turn ends'
+      vi.mocked(api.runInject).mockResolvedValue({ message: { ...queued, behind_turn_steerable: undefined }, receipt: 'sent', not_delivered: reason })
+      await userEvent.click(within(log).getByRole('button', { name: 'Deliver now' }))
+      expect((await within(log).findByRole('alert')).textContent).toBe(`Not delivered now: ${reason}`)
+      expect(within(log).queryByRole('button', { name: /Deliver/ })).toBeNull()
+    })
+
+    it('shows a failed call with its real error', async () => {
+      const log = await openQueued()
+      vi.mocked(api.runInject).mockRejectedValue(new ApiError(503, 'aether-server unreachable: dial unix /run/aether.sock: connect: connection refused'))
+      await userEvent.click(within(log).getByRole('button', { name: 'Deliver now' }))
+      expect((await within(log).findByRole('alert')).textContent).toBe('aether-server unreachable: dial unix /run/aether.sock: connect: connection refused')
+    })
   })
 
   it('holds an earlier prompt back until the items after it are loaded', async () => {
@@ -524,19 +632,93 @@ describe('the Enhanced session view', () => {
     ])
     const card = await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })
     expect(screen.getByText('Answer the request above to continue.')).toBeDefined()
-    expect(within(card).getAllByRole('radio').map((r) => r.textContent)).toEqual(['Just once', 'Always'])
+    expect(within(card).getAllByRole('radio').map((r) => r.textContent)).toEqual(['Just once', "Agent's own rule"])
     expect(within(card).getAllByRole('button').map((b) => [b.textContent, b.getAttribute('aria-keyshortcuts')])).toEqual([['Reject2', '2'], ['Allow1', '1']])
     act(() => card.focus())
     await userEvent.keyboard('1')
     await waitFor(() => expect(api.runInputAnswer).toHaveBeenCalledWith(
-      'run_1', 'req_1', 'allow', { control_session_id: expect.stringMatching(/^acp-/), control_generation: 4 }, undefined,
+      'run_1', 'req_1', 'allow', { control_session_id: expect.stringMatching(/^acp-/), control_generation: 4 }, undefined, undefined,
     ))
     await userEvent.click(within(card).getByRole('button', { name: 'Reject' }))
-    expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'reject', expect.anything(), undefined)
-    await userEvent.click(within(card).getByRole('radio', { name: 'Always' }))
-    expect(within(card).getByText('The agent remembers this and stops asking.')).toBeDefined()
+    expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'reject', expect.anything(), undefined, undefined)
+    await userEvent.click(within(card).getByRole('radio', { name: "Agent's own rule" }))
+    expect(within(card).getByText(/saves a rule for requests like this one/)).toBeDefined()
     await userEvent.click(await within(card).findByRole('button', { name: 'Always Allow' }))
-    expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'always', expect.anything(), undefined)
+    expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'always', expect.anything(), undefined, undefined)
+  })
+
+  describe('Always allow', () => {
+    const autoInfo = { ...serverInfo, features: [...(serverInfo.features ?? []), 'auto-allow'] }
+    function openRequest(over: Partial<Run> = {}, request: typeof permission & { tool_kind?: string } = { ...permission, tool_kind: 'execute' }, kind = 'execute') {
+      useStore.setState({ info: autoInfo })
+      open({ launched_by: alice.id, ...over })
+      acpSocket().open({ has_control: true, control_generation: 4, state: state({ turn_in_flight: true, pending: [request] }) }, [
+        item('turn_start', 1),
+        tool(1, 'x1', kind, 'rm -rf build', 'pending'),
+        item('request', 1, { request }),
+      ])
+    }
+
+    it('offers both choices beside the answers, without digits, and answers allow_once with always', async () => {
+      vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'ask', sessions: 4 } })
+      vi.mocked(api.runGet).mockResolvedValue(run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow: { from: 'session', set_by: alice.id, set_at: '2026-11-29T10:00:00Z', source: 'card', client: 'dashboard' } }))
+      openRequest()
+      const card = await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })
+      const always = within(card).getByRole('group', { name: 'Always allow' })
+      expect(within(always).getAllByRole('button').map((b) => [b.textContent, b.getAttribute('aria-keyshortcuts')])).toEqual([
+        ['Always allow in this session', null],
+        ['Always allow in all my sessions', null],
+      ])
+      expect(await within(card).findByText('Allows this and every later tool request in your 4 running Enhanced sessions, and in Enhanced sessions you launch from now on. Turn it off in Settings > Launch.')).toBeDefined()
+      expect(within(card).getByText(/^Allows this and every later tool request in this session and its subsessions/)).toBeDefined()
+      expect(within(card).getByText('Sudo requests, plan approvals, questions and link requests still ask you.')).toBeDefined()
+      act(() => card.focus())
+      await userEvent.keyboard('1')
+      await waitFor(() => expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'allow', expect.anything(), undefined, undefined))
+      await userEvent.click(within(always).getByRole('button', { name: 'Always allow in this session' }))
+      await waitFor(() => expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'allow', expect.anything(), undefined, 'session'))
+      await waitFor(() => expect(useStore.getState().runs.run_1?.auto_allow?.from).toBe('session'))
+      await userEvent.click(within(always).getByRole('button', { name: 'Always allow in all my sessions' }))
+      await waitFor(() => expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'allow', expect.anything(), undefined, 'member'))
+    })
+
+    it('shows the server\'s refusal as it is', async () => {
+      vi.mocked(api.runInputAnswer).mockRejectedValue(new Error('run.input.answer: always goes only with a pending permission request\'s allow_once option'))
+      openRequest()
+      const card = await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })
+      await userEvent.click(within(card).getByRole('button', { name: 'Always allow in this session' }))
+      expect((await within(card).findByRole('alert')).textContent).toContain('always goes only with a pending permission request\'s allow_once option')
+    })
+
+    it('offers all my sessions only to the member who launched and owns the session', async () => {
+      openRequest({ launched_by: '' })
+      const card = await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })
+      expect(within(card).getByRole('button', { name: 'Always allow in this session' })).toBeDefined()
+      expect(within(card).queryByRole('button', { name: 'Always allow in all my sessions' })).toBeNull()
+    })
+
+    it('offers neither on a request whose tool kind the server does not name', async () => {
+      openRequest({}, permission)
+      const card = await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })
+      expect(within(card).queryByRole('group', { name: 'Always allow' })).toBeNull()
+    })
+
+    it('offers neither on a change of mode', async () => {
+      openRequest({}, { ...permission, tool_kind: 'switch_mode' }, 'switch_mode')
+      const card = await screen.findByRole('group', { name: /wants to change how it works/ })
+      expect(within(card).queryByRole('group', { name: 'Always allow' })).toBeNull()
+    })
+
+    it('offers neither on a server without the feature', async () => {
+      open({ launched_by: alice.id })
+      acpSocket().open({ has_control: true, control_generation: 4, state: state({ turn_in_flight: true, pending: [permission] }) }, [
+        item('turn_start', 1),
+        tool(1, 'x1', 'execute', 'rm -rf build', 'pending'),
+        item('request', 1, { request: permission }),
+      ])
+      const card = await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })
+      expect(within(card).queryByRole('group', { name: 'Always allow' })).toBeNull()
+    })
   })
 
   it('previews an edit with its files, finds a subagent\'s call, and steps between queued requests', async () => {
@@ -567,6 +749,35 @@ describe('the Enhanced session view', () => {
     expect(await screen.findByRole('group', { name: /Round the totals wants to edit 4 files/ })).toBeDefined()
     await waitFor(() => expect(screen.queryByRole('group', { name: /run a command/ })).toBeNull())
     expect(screen.queryByText(/of 2/)).toBeNull()
+  })
+
+  it('starts on the request a Needs you card named, and says when it has ended', async () => {
+    const edit = { ...permission, id: 'req_e', title: 'Edit totals.go', tool_call_id: 'e1' }
+    useStore.getState().upsertRun(run({ mode: 'acp', acp: true }))
+    useStore.setState({ route: { name: 'run', params: { runId: 'run_1', view: 'session', request: permission.id } } })
+    const View = lookupRoute('run')!
+    render(<View params={{ runId: 'run_1', view: 'session' }} />)
+    acpSocket().open({ has_control: true, control_generation: 4, state: state({ turn_in_flight: true, pending: [edit, permission] }) }, [
+      item('turn_start', 1),
+      tool(1, 'e1', 'edit', 'Edit totals.go', 'pending', { tool_name: 'Edit' }),
+      tool(1, 'x1', 'execute', 'rm -rf build', 'pending', { tool_name: 'Bash' }),
+    ])
+    const card = await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })
+    expect(within(card).getByText('2 of 2')).toBeDefined()
+    expect(screen.queryByText('The request you opened from Needs you is no longer waiting.')).toBeNull()
+  })
+
+  it('says the request a Needs you card named is no longer waiting', async () => {
+    useStore.getState().upsertRun(run({ mode: 'acp', acp: true }))
+    useStore.setState({ route: { name: 'run', params: { runId: 'run_1', view: 'session', request: 'req_gone' } } })
+    const View = lookupRoute('run')!
+    render(<View params={{ runId: 'run_1', view: 'session' }} />)
+    acpSocket().open({ has_control: true, control_generation: 4, state: state({ turn_in_flight: true, pending: [permission] }) }, [
+      item('turn_start', 1),
+      tool(1, 'x1', 'execute', 'rm -rf build', 'pending', { tool_name: 'Bash' }),
+    ])
+    expect(await screen.findByText('The request you opened from Needs you is no longer waiting.')).toBeDefined()
+    expect(await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })).toBeDefined()
   })
 
   it('previews an edit the session log keeps cut once its read returns it still cut', async () => {
@@ -639,7 +850,7 @@ describe('the Enhanced session view', () => {
     acpSocket().open({ has_control: true, control_generation: 2, state: state({ turn_in_flight: true, pending: [question] }) }, [item('turn_start', 1), item('request', 1, { request: question })])
     await userEvent.type(await screen.findByRole('textbox', { name: 'Database' }), 'postgres')
     await userEvent.click(screen.getByRole('button', { name: 'Accept' }))
-    expect(api.runInputAnswer).toHaveBeenCalledWith('run_1', 'req_2', 'accept', expect.anything(), { db: 'postgres' })
+    expect(api.runInputAnswer).toHaveBeenCalledWith('run_1', 'req_2', 'accept', expect.anything(), { db: 'postgres' }, undefined)
   })
 
   const waitingItems = () => [
@@ -841,7 +1052,7 @@ describe('the Enhanced session view', () => {
     const enabled = screen.getByRole('button', { name: 'Accept' }) as HTMLButtonElement
     expect(enabled.disabled).toBe(false)
     await userEvent.click(enabled)
-    expect(api.runInputAnswer).toHaveBeenCalledWith('run_1', 'req_3', 'accept', expect.anything(), { db: 'sqlite' })
+    expect(api.runInputAnswer).toHaveBeenCalledWith('run_1', 'req_3', 'accept', expect.anything(), { db: 'sqlite' }, undefined)
   })
 
   it('leaves a closed turn\'s rows alone while the next turn streams', async () => {

@@ -368,7 +368,9 @@ let an agent hand parts of a task to other agents, see [subsessions](teams.md#su
 
 Every launch carries an idempotency key. If the call fails or you press
 Ctrl-C, the CLI prints the exact retry with `--idempotency-key`; running it
-returns the same session instead of starting another.
+returns the same session instead of starting another. Ctrl-C while the
+command waits for room on a full server cancels the launch instead
+([Launch the first session](agents.md#6-launch-the-first-session)).
 
 It worked if the session is under **Working** on the **Board**, the dashboard's
 page of sessions, and `cloudfield sessions` lists it.
@@ -473,8 +475,8 @@ When you are done, close the session: **Close session…** in its **More** menu,
 what the close affects, such as an open pull request or a session waiting on
 this one, and ask ([failure-handling.md](failure-handling.md#before-a-close)).
 Closing commits the
-agent's latest work to the session's branch and keeps the sandbox 30 days
-(`--run-container-ttl`; 7 for a Standard or mode-switched session on a Docker host). Until then the **Relaunch** button where the message
+agent's latest work to the session's branch and keeps the sandbox up to 30 days
+(`--run-container-ttl`; 7 for a Standard or mode-switched session on a Docker host), less once the server's disk is 85% full. Until then the **Relaunch** button where the message
 box sat, **Relaunch** in the **More** menu, or `cloudfield reopen <session-id>` brings
 the session back with its chat and files
 ([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session)). The days stop counting while the session is
@@ -495,7 +497,7 @@ cloudfield logs run-d6ay38tj8j
 cloudfield sessions run-d6ay38tj8j
 cloudfield answer run-d6ay38tj8j req-7 allow-1
 cloudfield publish run-d6ay38tj8j
-cloudfield close session-d6ay38tj8j --outcome merged
+cloudfield close run-d6ay38tj8j --outcome merged
 cloudfield pull run-d6ay38tj8j
 ```
 
@@ -506,7 +508,9 @@ agent), 4 when it is parked with nothing pending, because its turn ended with
 an `answered` report or no report or it went silent, and a message continues it (`cloudfield message
 <session-id> "<reply>"`), 5 when its wait broke (a condition it waited on resolved
 and the wake never reached the agent, or its source went unread for an hour; see [Waits Cloudfield can
-check](failure-handling.md#waits-cloudfield-can-check)), and 124 on timeout.
+check](failure-handling.md#waits-cloudfield-can-check)) or it is
+[stalled](failure-handling.md#stalled) (mail it was to be woken by sat unread
+for 10 minutes and no turn started), and 124 on timeout.
 Before exiting it prints `session
 <session-id> <state>: <reason>`, with the state as `cloudfield sessions` labels it. It keeps waiting
 while the session waits on agents, CI or a process. When Cloudfield cannot vouch for that wait
@@ -578,7 +582,7 @@ foreground server with Ctrl-C, then `sudo systemctl start aether-server`.
 | **The agent is not signed in** in an Enhanced session | Log the agent in from a terminal in the session, then send your message again. |
 | `scheduler: insufficient host memory headroom: ...` | The server keeps 2 GiB (or a tenth of its memory) free, plus 512 MiB for each session that is starting and, for each saved session VM that wakes, the memory it saved. Free memory, or wait for other sessions to start. The error can instead say `the server stalled on memory for <n>% of the last 60s`: the server is blocked on memory even though some is free. See [Recover from memory pressure](failure-handling.md#recover-from-memory-pressure). |
 | `runrepo: gh exited <n>: ...` in **Publish…** | The session's account has no working `gh` login. Connect GitHub as in step 5, then click **Refresh status**. |
-| `session <id> not found; aether sessions lists sessions` | Pass a session id that `cloudfield sessions` prints. |
+| `session <id> not found; aether sessions lists sessions` | Pass a session id that `cloudfield sessions` prints; `cloudfield sessions --all` also prints the finished sessions past the newest 100. |
 | `no clone of workspace <id> is linked; in your clone of it run: aether link <server> --repo . --workspace <id>` | `cloudfield pull` writes to the clone linked for the session's workspace, not the current directory. Run the printed command in your clone, or `cloudfield workspace import <path>`. |
 
 Later failures, such as reboots, full disks and stalls, are in

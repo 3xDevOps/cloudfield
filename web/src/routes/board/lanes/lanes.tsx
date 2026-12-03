@@ -65,7 +65,7 @@ function spaced(marks: Tick[], g: LaneGeometry): Tick[] {
 function treeLabel(lane: Lane, now: number): string {
   switch (lane.kind) {
     case 'section':
-      return [`${lane.label}, ${lane.count} ${lane.count === 1 ? 'session' : 'sessions'}`, lane.before > 0 && `${lane.before} ended before this window`].filter(Boolean).join(', ')
+      return [`${lane.label}, ${lane.count} ${lane.count === 1 ? 'session' : 'sessions'}`, lane.before > 0 && `${lane.beforeAtLeast ? 'at least ' : ''}${lane.before} ended before this window`].filter(Boolean).join(', ')
     case 'summary':
       return lane.label
     case 'family':

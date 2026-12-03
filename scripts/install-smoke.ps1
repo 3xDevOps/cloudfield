@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$Cli,
+    [Parameter(Mandatory = $true)][string]$Playwright,
     # Install the desktop from this prebuilt zip instead of building it.
     [string]$DesktopZip,
     [switch]$WithoutNode
@@ -359,8 +360,7 @@ const { chromium } = require(process.argv[2])
   }
 })().catch(error => { console.error(error); process.exitCode = 1 })
 '@ | Set-Content -LiteralPath $verifyScript -Encoding UTF8
-    $playwright = Join-Path $PSScriptRoot '..\web\node_modules\playwright'
-    & $node $verifyScript $playwright $endpoint (Join-Path $env:RUNNER_TEMP 'windows-desktop.png')
+    & $node $verifyScript $Playwright $endpoint (Join-Path $env:RUNNER_TEMP 'windows-desktop.png')
     if ($LASTEXITCODE -ne 0) { throw 'The installed desktop did not render onboarding.' }
     if (-not $app.WaitForExit(15000)) { throw 'The desktop did not exit after closing its window.' }
     if (-not $appChild.WaitForExit(15000)) { throw 'The instrumented desktop left its CLI sidecar running.' }

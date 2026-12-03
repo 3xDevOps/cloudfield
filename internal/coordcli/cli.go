@@ -198,6 +198,7 @@ last_sent: your newest message to it, sent, held, delivered, acked or retired. U
 a peer's run_id with send --to or ask --to. A viewer-owned session has no peers;
 it can only reply to questions it was asked. status lists the most relevant
 peers; any other live session's run_id works with send --to and ask --to too.
+vm_held_back, if present, says this session's VM was held back for CPU, frozen or saved.
 `,
 	"skill": `usage: aether-internal skill [terminal|browser|git|subsessions]
        aether-internal skill --hooks
@@ -261,8 +262,9 @@ specific question shown as the Needs you reason at turn end. End your turn
 after it; the reply arrives as your next prompt. Refused for Background sessions.
 Waiting is nonterminal and takes no --evidence-ref: ` + coordhooks.WaitingUse + `
 The summary is what you wait on, and your next turn clears it. Only Enhanced
-sessions, managed Claude Code launches, Standard Codex on its app-server and
-native pi/omp/OpenCode integrations are resumed by mail while idle; elsewhere,
+sessions, managed Claude Code launches, Standard Codex on its app-server,
+native pi/omp/OpenCode integrations and Standard Copilot/Gemini/Cursor
+sessions are resumed by mail while idle; elsewhere,
 in Background sessions and while status shows protected, never report
 waiting: wait inside your turn with inbox --wait 30 instead.
 --until, only with waiting and at most 4 times, names a condition Cloudfield
@@ -389,6 +391,9 @@ const skillBootstrap = `Inspect current state and messages:
   aether-internal --help
 Status is a bounded summary, not the full task. Its capabilities describe
 current authority; help describes syntax, not permission.
+A shell command that changes directory and then removes by a relative path,
+such as cd <dir> && rm -rf *, can wait for a person to approve it (Claude
+Code asks before it): remove by absolute path instead.
 `
 
 const skillWorkflow = `Coordination and completion:

@@ -1,5 +1,6 @@
 # Disposable GitHub-hosted runners only: Prepare replaces inherited antivirus
-# exclusions with one for the runner's own agent before artifacts arrive.
+# exclusions with one for the runner's own agent, and one for -FakeRelease
+# when given, before artifacts arrive.
 # Scan uses that baseline to reject every new detection, including threats
 # Defender has already remediated.
 # StartUpdate runs Update in the background so a job can overlap the signature
@@ -11,7 +12,12 @@ param(
     [string]$Mode,
     [string]$ArtifactDirectory = 'dist',
     # Scan only: the file names in ArtifactDirectory that must all be present.
-    [string[]]$Artifacts
+    [string[]]$Artifacts,
+    # The update job's fake release server (scripts/update-smoke.ps1), a test
+    # fixture nothing ships. On a cloud verdict Defender quarantines it and
+    # ends its processes within 90 s of their start, and the updates after
+    # that have no release to reach. Never pass a file that is shipped.
+    [string]$FakeRelease
 )
 
 Set-StrictMode -Version Latest
@@ -29,8 +35,9 @@ $mpcmdrun = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
 # provjobd.exe<number>. On windows-11-arm, Defender flags it as
 # Trojan:Win32/Gracing.I and removes it; the job then never finishes and
 # GitHub fails it about 45 minutes later because the hosted runner lost
-# communication. This is the only exclusion Prepare leaves.
-$agentExclusion = "$env:SystemDrive\Users\*\AppData\Local\Temp\provjobd.exe*"
+# communication. Prepare leaves this exclusion and -FakeRelease's, no other.
+$exclusions = @("$env:SystemDrive\Users\*\AppData\Local\Temp\provjobd.exe*")
+if ($FakeRelease) { $exclusions += [IO.Path]::GetFullPath($FakeRelease) }
 $scanningFlags = @(
     'DisableRealtimeMonitoring', 'DisableIOAVProtection',
     'DisableBehaviorMonitoring', 'DisableScriptScanning',
@@ -75,8 +82,8 @@ function Assert-Protection {
     if ($preferences.MAPSReporting -ne 2 -or $preferences.SubmitSamplesConsent -ne 1) {
         throw 'Defender cloud reporting and automatic safe sample submission did not take effect.'
     }
-    if (($preferences.ExclusionPath -join "`0") -ne $agentExclusion -or $preferences.ExclusionProcess -or $preferences.ExclusionExtension) {
-        throw "Defender exclusions other than the hosted runner agent's $agentExclusion are active."
+    if ((($preferences.ExclusionPath | Sort-Object) -join "`0") -ne (($exclusions | Sort-Object) -join "`0") -or $preferences.ExclusionProcess -or $preferences.ExclusionExtension) {
+        throw "Defender's exclusions are not exactly $($exclusions -join ' and ')."
     }
 }
 
@@ -164,7 +171,7 @@ if ($Mode -eq 'Prepare') {
         if ($preferences.ExclusionPath) { Remove-MpPreference -ExclusionPath $preferences.ExclusionPath }
         if ($preferences.ExclusionProcess) { Remove-MpPreference -ExclusionProcess $preferences.ExclusionProcess }
         if ($preferences.ExclusionExtension) { Remove-MpPreference -ExclusionExtension $preferences.ExclusionExtension }
-        Add-MpPreference -ExclusionPath $agentExclusion
+        Add-MpPreference -ExclusionPath $exclusions
         Set-MpPreference -DisableRealtimeMonitoring $false
         Set-MpPreference -DisableIOAVProtection $false
         Set-MpPreference -DisableBehaviorMonitoring $false

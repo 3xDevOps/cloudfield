@@ -101,6 +101,9 @@ export interface SessionToolCall {
   exit_code?: number
 }
 
+/** Whose choice covers a session: its own, a session above it, or its owner's setting. */
+export type AutoAllowFrom = 'session' | 'parent' | 'member'
+
 export interface SessionOption {
   id: string
   name: string
@@ -120,6 +123,10 @@ export interface SessionRequest {
   url?: string
   status: 'pending' | 'answered' | 'cancelled'
   answer?: string
+  /** The ACP kind of the tool call a permission request is about, such as execute or switch_mode. */
+  tool_kind?: string
+  /** Set on a permission request Always allow answered without a person. */
+  auto?: { by: string; from: AutoAllowFrom }
 }
 
 /** Context window tokens the agent last reported. */

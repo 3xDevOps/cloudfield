@@ -15,8 +15,12 @@ const (
 	// CapacityFreeze is the memory brake freezing the session VMs.
 	CapacityFreeze = "freeze"
 	// CapacitySave is the memory guard, or an admission short of memory,
-	// saving a session VM to disk.
+	// saving a session VM to disk, and, as op background, the idle sleep
+	// too.
 	CapacitySave = "save"
+	// CapacityVMTime is the time session VMs were awake or frozen, Waited
+	// summed over the VMs.
+	CapacityVMTime = "vm-time"
 )
 
 // CapacityEvent is one thing the server did because it was short of memory
@@ -124,3 +128,24 @@ func LastCapacityRefusal(counts []CapacityCount, ops ...string) *CapacityCount {
 	}
 	return last
 }
+
+// RunHeld is what held a session's VM back for CPU over Window, and for
+// memory: Lines are the sentences a person and the session's agent read,
+// none when nothing did. WaitedPercent is nil without CPU pressure. Frozen
+// is set while the memory brake keeps the VM frozen, since FrozenSince,
+// zero when a server before this one froze it. MemorySavedAt is set while
+// the VM sleeps saved to disk for memory. LastFrozen and LastMemorySave
+// are the last of each that ended within the last hour.
+type RunHeld struct {
+	Lines                      []string
+	Window                     time.Duration
+	Periods, ThrottledPeriods  uint64
+	LimitCPUs                  float64
+	WaitedPercent              *float64
+	Frozen                     bool
+	FrozenSince, MemorySavedAt time.Time
+	LastFrozen, LastMemorySave *HeldSpan
+}
+
+// HeldSpan is when a freeze or a save for memory began and ended.
+type HeldSpan struct{ From, To time.Time }

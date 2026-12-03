@@ -207,6 +207,39 @@ prints the retry with `--idempotency-key`; that retry returns the same session
 instead of starting another. `cloudfield session - < task.md` reads the task from
 stdin.
 
+When the server has no memory or disk for the session, the command waits:
+the server keeps the launch and starts it when there is room
+([A launch that waits for room](failure-handling.md#a-launch-that-waits-for-room)).
+It prints the server's refusal on stderr, again when the kind of refusal
+changes, and then the same `session <session-id> running` line on stdout
+once the session runs. The output and exit status of a launch that succeeds
+are unchanged; a script that relied on a full server failing at once now
+blocks for up to a day, and passes `--no-wait` to keep the old behaviour.
+
+Ctrl-C once it has printed that it waits cancels the launch on the server
+and exits 130: nothing starts later. So do SIGTERM and, unless the command
+was started under `nohup`, a closed terminal (SIGHUP); on Windows, Ctrl-C,
+Ctrl-Break and closing the console window. Before that line the interrupt
+ends the command at once, as it always did, because the server may be
+provisioning the session. When the server refuses or does not confirm the
+cancel within 10 seconds, or the connection is lost while waiting, the
+launch may still be kept. In each of these cases the command says so and
+prints the command that follows the same launch, where Ctrl-C cancels it
+while it waits. Once the session exists, an interrupt leaves it running
+and prints the command that stops it. A second Ctrl-C gives up on a cancel
+the server has not answered. A session that started after the wait
+and ended `failed`, `interrupted` or `abandoned` before it ran exits 1 with
+its reason.
+
+A command that is killed cancels nothing: SIGKILL, or on Windows `taskkill
+/F`, Task Manager's End task, or a console window that Windows closes before
+the server answered the cancel. The launch stays waiting and starts when
+there is room; the dashboard lists it with **Cancel launch**.
+
+`--no-wait` fails at once with the refusal instead, as the command did
+before, and so do a server that does not keep launches and
+`cloudfield session --template`.
+
 `--linear-issue <url>` links the session to a Linear issue, for example
 `--linear-issue https://linear.app/acme/issue/ENG-123`. Without it, the first
 Linear issue link in the task is used. The link is fixed at launch. A
@@ -320,14 +353,21 @@ older one it stops with `--as: server <version> lacks the "logins" feature, so
 it keeps only the login in your home; update the server with cloudfield
 server update`, which a super admin runs.
 
-A new login starts with **Automatic** and **Use for shares** on, at once:
-Cloudfield may start or move your sessions onto it, and the sessions of
+A new login starts with **Automatic** on, at once: Cloudfield may start or
+move your sessions onto it. A subscription login also starts with **Use for
+shares** on, with no interval in which it is yours alone: the sessions of
 teammates you share your account with can run on it
-([teams.md](teams.md#shares-and-several-logins)). On a Console login each of
-those sessions is charged per use to your Console organisation, and Cloudfield
-does not tell you when a teammate's session lands there. There is no interval in which the login
-is yours alone; to keep it out of reach, run the two commands the sign-in
-prints last as soon as it ends.
+([teams.md](teams.md#shares-and-several-logins)); to keep it out of reach,
+run the two commands the sign-in prints last as soon as it ends. A Console
+login starts with **Use for shares** off, because a teammate's session on it
+would be charged per use to your Console organisation; `cloudfield agent
+logins share <name> on` turns it on, and Cloudfield does not tell you when a
+teammate's session lands there. A server that does not list the
+`logins-per-use-unshared` feature adds it shared, and the sign-in's last line
+says which it did. A Console login added before this rule keeps
+the setting it has, on unless you turned it off: `cloudfield agent logins`
+shows it under `SHARES`, and `cloudfield agent logins share <name> off` turns
+it off.
 
 `--as <name>` runs `claude auth login` in a container of its own, with your
 home mounted and the new login's directory mounted over the files that hold
@@ -351,8 +391,12 @@ Use for shares is on: teammates you share your account with can be served by it;
 ```
 
 The first line leaves out what Claude Code did not record and ends with
-`billed per use` for a Console login, whose two switch lines add `, and those
-sessions are charged per use to it` before the `;`.
+`billed per use` for a Console login, whose Automatic line adds `, and those
+sessions are charged per use to it` before the `;` and whose last line reads:
+
+```text
+Use for shares is off, because a teammate's session on it would be charged per use to it; turn it on with: cloudfield agent logins share console on
+```
 
 A name has 1 to 32 lowercase letters, digits and `-`, starts with a letter or
 digit, and is unique among your logins. `default` and names starting with
@@ -428,9 +472,10 @@ cloudfield agent logins remove personal         # asks first; --yes without a te
 - **Rename** changes the name; the id stays.
 - **Remove** deletes the login's files and its row from the server.
   Cloudfield does not sign the login out at Anthropic. Adding it again gives
-  a new id, the place a new login gets, and both switches on.
+  a new id, and the place and switches a new login gets.
 
-Each switch is on when the login is added:
+Automatic is on when the login is added, and Use for shares is too unless
+the login is billed per use:
 
 | Off | Does | Does not |
 | --- | --- | --- |

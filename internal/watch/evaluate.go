@@ -342,7 +342,13 @@ func (s *Service) runNeeds(run *domain.Run) []need {
 	if len(out) > 0 || !run.NeedsAttention(false) || run.Review == domain.ReviewReady {
 		return out
 	}
-	return []need{{key: "status:" + run.NeedKey(), body: push.AttentionBody(run)}}
+	// A need the push layer shows and does not announce is not announced
+	// to a watcher either.
+	body := push.AttentionBody(run)
+	if body == "" {
+		return out
+	}
+	return []need{{key: "status:" + run.NeedKey(), body: body}}
 }
 
 // followed is whether Follow made w for the assistant, rather than a person
@@ -381,7 +387,7 @@ func inputKey(r *domain.RunInputRequest) string {
 // is the same finish. The caller clears prev when the run went back to
 // work since, so a later finish is a new one.
 func runFinish(run *domain.Run, prev string) (key, body string, ok bool) {
-	reason := strings.TrimSuffix(run.Reason, "; retained container")
+	reason := strings.TrimSuffix(run.Reason, domain.RetainedReasonSuffix)
 	if run.Status == domain.RunCompleted && strings.HasPrefix(prev, "reported|live|") {
 		return prev, "Agent reported done", true
 	}

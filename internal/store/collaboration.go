@@ -106,7 +106,8 @@ type RoomMessage struct {
 	ActorID          domain.MemberID
 	ActorDisplayName string
 	// Via is the connector client, such as ChatGPT, the actor posted
-	// through; empty for every other caller.
+	// through, or domain.ViaAgentMail on a mail wake notice; empty for
+	// every other caller.
 	Via            string
 	Kind           RoomMessageKind
 	Body           string
@@ -323,6 +324,9 @@ type RoomMessageStore interface {
 	// SettleRoomMessageAgentDelivery records a queued steer as delivered, or
 	// with a failure as not_sent. It returns false when it was settled before.
 	SettleRoomMessageAgentDelivery(context.Context, string, *RoomMessageFailure) (bool, error)
+	// MarkRoomMessageAgentUncertain records a queued steer as uncertain with
+	// failure. It returns false when the steer was no longer queued.
+	MarkRoomMessageAgentUncertain(context.Context, string, *RoomMessageFailure) (bool, error)
 	DropAgentQueuedRoomMessages(context.Context, *RoomMessageFailure) ([]string, error)
 	ListAgentQueuedRoomMessages(context.Context, time.Time) ([]*RoomMessage, error)
 }
@@ -499,7 +503,14 @@ func nullableJSON(s string) any {
 }
 
 func (d *DB) GetRoomMessageByIdempotency(ctx context.Context, actor domain.MemberID, run domain.RunID, key string) (*RoomMessage, error) {
-	return scanRoomMessage(d.db.QueryRowContext(ctx, `SELECT `+roomMessageCols+` FROM room_messages WHERE actor_id = ? AND run_id = ? AND idempotency_key = ?`, actor, run, key))
+	m, err := scanRoomMessage(d.db.QueryRowContext(ctx, `SELECT `+roomMessageCols+` FROM room_messages WHERE actor_id = ? AND run_id = ? AND idempotency_key = ?`, actor, run, key))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: get room message by idempotency key: %w", err)
+	}
+	return m, nil
 }
 
 func (d *DB) GetRoomMessage(ctx context.Context, id string) (*RoomMessage, error) {
@@ -559,7 +570,7 @@ func (d *DB) ListOpenRoomRequests(ctx context.Context, run domain.RunID) ([]*Roo
 			question.kind = 'steer_request' AND question.state = 'queued'
 			OR question.kind = 'question'
 			AND question.state NOT IN ('denied', 'cancelled')
-			AND question.actor_id <> (SELECT member_id FROM runs WHERE id = question.run_id)
+			AND question.actor_id <> (SELECT member_id FROM visible_runs WHERE id = question.run_id)
 			AND NOT EXISTS (
 				SELECT 1 FROM room_messages reply
 				WHERE reply.run_id = question.run_id

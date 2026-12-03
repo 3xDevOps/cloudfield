@@ -40,9 +40,13 @@ const (
 	// launchIntentsKept is how long an ended waiting launch is kept, to
 	// answer its idempotency key.
 	launchIntentsKept = 7 * 24 * time.Hour
-	// maxWaitingParams bounds the request a waiting launch stores; a
-	// larger one is refused as a launch always was.
-	maxWaitingParams = 64 << 10
+	// maxWaitingParams bounds the request a waiting launch stores, so that
+	// every launch the dashboard's gateway or a connector's edge accepts,
+	// a body of 1 MiB (webgate.MaxRequestBody), can wait: stored as
+	// launchRequest writes it, such a body is at most three times its
+	// size, when every byte of it is one that is not UTF-8 and is kept as
+	// U+FFFD. A larger one is refused as a launch always was.
+	maxWaitingParams = 3 << 20
 	// maxDailyWaiting bounds the waiting launches one member may make in
 	// a day, cancelled and ended ones included: they are kept a while.
 	maxDailyWaiting = 200
@@ -93,7 +97,7 @@ func wireWaiting(in *domain.LaunchIntent) *protocol.LaunchWaiting {
 // to start when there is room. The base is captured now, so the wait does
 // not move it. Over the member's cap the refusal stands; a launch that was
 // only sent behind the waiting ones then has none, and comes back untried.
-func (s *Server) waitForRoom(ctx context.Context, member domain.MemberID, key string, p protocol.RunLaunchParams, refusal error) (kept *domain.LaunchIntent, untried string, perr *protocol.Error) {
+func (s *Server) waitForRoom(ctx context.Context, member domain.MemberID, key string, p protocol.RunLaunchParams, granted domain.RunLimits, refusal error) (kept *domain.LaunchIntent, untried string, perr *protocol.Error) {
 	// What is refused here was not kept, so its refusal must not say it
 	// waits. A launch sent behind the waiting ones was never tried: it is
 	// neither kept nor refused, and its caller tries it, with untried as
@@ -104,7 +108,7 @@ func (s *Server) waitForRoom(ctx context.Context, member domain.MemberID, key st
 		}
 		return nil, "", &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf("%s: %s; %s", protocol.MethodRunLaunch, refusal.Error(), why)}
 	}
-	params, err := json.Marshal(p)
+	params, err := launchRequest(p)
 	if err != nil {
 		return nil, "", rpcError(err)
 	}
@@ -121,7 +125,7 @@ func (s *Server) waitForRoom(ctx context.Context, member domain.MemberID, key st
 	in, existing, err := s.cfg.Store.CreateLaunchIntent(ctx, &domain.LaunchIntent{
 		MemberID: member, WorkspaceID: domain.WorkspaceID(p.WorkspaceID), IdempotencyKey: key, Method: protocol.MethodRunLaunch, Params: params,
 		Harness: p.Harness, Task: strings.ToValidUTF8(p.Task[:min(len(p.Task), waitingTaskBytes)], ""),
-		Base: base, Via: domain.ViaFrom(ctx), Connector: id.connector, Device: id.device, Refusal: refusal.Error(),
+		Base: base, Limits: &granted, Via: domain.ViaFrom(ctx), Connector: id.connector, Device: id.device, Refusal: refusal.Error(),
 	}, maxWaitingLaunches, maxDailyWaiting)
 	switch {
 	case errors.Is(err, store.ErrTooManyWaiting):
@@ -372,7 +376,7 @@ func (s *Server) startWaitingLaunch(ctx context.Context, in *domain.LaunchIntent
 	}
 	// The row as it is now: the list carries no request, and a member merge
 	// since may have given the launch to another member.
-	in, err := s.cfg.Store.GetLaunchIntent(ctx, in.ID)
+	in, err := s.cfg.Store.LaunchIntentRequest(ctx, in.ID)
 	if err != nil {
 		slog.Warn("launch: read a claimed launch; the next pass returns it to waiting", "error", err)
 		return true
@@ -463,10 +467,32 @@ func (s *Server) startWaitingLaunch(ctx context.Context, in *domain.LaunchIntent
 	return true
 }
 
+// launchRequest is p as a waiting launch stores it. It leaves <, > and &
+// as they are: escaped, as json.Marshal writes them, a task of markup
+// would be stored at six times its size.
+func launchRequest(p protocol.RunLaunchParams) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(p); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
+}
+
 // sameRequest is whether stored, the request a waiting launch keeps, is p.
+// Both are written anew, so one stored by a server that escaped it compares.
 func sameRequest(stored json.RawMessage, p protocol.RunLaunchParams) bool {
-	sent, err := json.Marshal(p)
-	return err == nil && bytes.Equal(stored, sent)
+	var kept protocol.RunLaunchParams
+	if err := json.Unmarshal(stored, &kept); err != nil {
+		return false
+	}
+	was, err := launchRequest(kept)
+	if err != nil {
+		return false
+	}
+	sent, err := launchRequest(p)
+	return err == nil && bytes.Equal(was, sent)
 }
 
 // errUnverified marks a check of what admitted a launch that could not be

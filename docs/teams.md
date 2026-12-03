@@ -25,7 +25,7 @@ the server.
 
 The server must have tailnet sign-in on. `cloudfield-server setup` turns it on when
 you answer yes to its tailnet question ([install.md](install.md#first-boot)).
-The teammate joins your tailnet and sessions:
+The teammate joins your tailnet and runs:
 
 ```sh
 cloudfield link my-server
@@ -390,7 +390,7 @@ deploy key). A new mirror starts pending: verify it and adopt its first revision
 before the first session. While it is pending, `refresh`, `status` and every
 refused launch print the exact `aether workspace mirror adopt` command for the
 observed revision. Fast-forward updates apply on their own. If upstream
-rewrote history, the base stays put until an admin reviews the candidate and sessions
+rewrote history, the base stays put until an admin reviews the candidate and runs
 `cloudfield workspace mirror adopt --workspace myproject --generation <n> --commit
 <reviewed-sha> --yes`. `cloudfield workspace mirror status` shows where it stands.
 
@@ -495,11 +495,11 @@ more than one workspace exists`. `cloudfield sessions` lists sessions from every
 
 | Command | What it does |
 | --- | --- |
-| `cloudfield sessions` | Every session you can see, colored by owner, with its `MODE`, the `PARENT` of a subsession, the count of agent `MAIL` it has not acknowledged, and an `OVERLAP` column. `--needs-you` lists only sessions that need a member |
+| `cloudfield sessions` | Every open session you can see, every finished one that awaits its owner's review or still keeps its sandbox, and the 100 newest other finished ones, colored by owner, with its `MODE`, the `PARENT` of a subsession, the count of agent `MAIL` it has not acknowledged, and an `OVERLAP` column. `TITLE` and `TASK` are cut to 60 and 80 characters. `--all` lists every finished session, `--archived` the archived ones, `--needs-you` only sessions that need a member |
 | `cloudfield who` | Who is online and which sessions they watch |
 | `cloudfield attach [--read-only] <session>` | Attach to a session's terminal. Several people can attach at once |
 | `cloudfield message [--steer] [--attach <path>]... <session> "..."` | Message a session's agent. It shows as a banner in your color. `--attach` sends a file with it, `--steer` adds it to an Enhanced agent's running turn |
-| `cloudfield pause`, `resume`, `kill <session>` | Suspend, thaw or stop a session. The checkout and transcript survive a kill |
+| `cloudfield pause`, `resume`, `kill <session>` | Freeze a session, which keeps its memory, thaw it, or kill it. A kill ends a session for good: it cannot be reopened, its sandbox is removed, and a live session normally ends as abandoned; the checkout stays until the server's checkout cleanup and the transcript survives. `cloudfield close` ends a session, and a Standard or Enhanced one can keep its sandbox for a relaunch ([what stays](failure-handling.md#what-stays-after-a-session-ends)) |
 | `cloudfield interrupt <session>` | Stop the agent's current turn and keep the session open: an Enhanced session, or a Standard Codex one. Any other Standard agent stops on its own key after `cloudfield attach` |
 | `cloudfield sessions --needs-you` | Sessions waiting on a member, then on stderr what each needs from you with the command that answers it, or that it waits on another member. `cloudfield sessions <session-id>` prints that for one session on stdout, with its agent, mode, parent, unacknowledged mail, controller and wait conditions |
 | `cloudfield timeline` | The workspace history. `cloudfield timeline <session-id>` shows one session's. Filter with `--member`, `--type`, `--limit`. `--jsonl` exports |
@@ -594,7 +594,10 @@ Anyone who messages a session is added to its co-authors. Cloudfield's commits e
 ### Conflict radar
 
 When two sessions change the same file, `cloudfield sessions` shows it in the `OVERLAP`
-column and the dashboard puts a warning on both cards that opens the shared
+column, as `internal/billing/export.go +11 with Ada; +2 sessions`: the path
+of the first shared file, cut from the left to 48 characters, how many more
+the two share, and how many other sessions overlap. The dashboard
+puts a warning on both cards that opens the shared
 files. It warns and does not block. Changes merged in from `main` do not count,
 and neither do changes in a session's extra `--repo` repositories.
 
@@ -721,7 +724,11 @@ lists exactly what is shared.
 
 An owner can keep several Claude Code logins
 ([agents.md](agents.md#several-logins)). A share reaches every one of them the
-owner left on for shares and automatic, until the owner turns one off:
+owner left on for shares and automatic, until the owner turns one off. A
+login billed per use is added off for shares, so a share reaches it only once
+its owner turns it on; one added by a server without the
+`logins-per-use-unshared` feature keeps the setting it has, on unless its
+owner turned it off:
 
 ```sh
 cloudfield agent logins share work off   # owner: teammates' sessions leave work; only the owner's run on it
@@ -819,7 +826,7 @@ counts as exhausted. The move picks an account with usage left as a launch
 does; when none has, it tries one whose usage cannot be read, in the same
 order, since the session would stop anyway. Your own account qualifies there only
 with a login, or an API key the agent signs in with in that mode:
-`ANTHROPIC_API_KEY` for Claude, `CODEX_API_KEY` for a Background Codex run
+`ANTHROPIC_API_KEY` for Claude, `CODEX_API_KEY` for a Background Codex session
 ([per-agent setup](harnesses.md#per-agent-setup)). An account the session already used is
 never tried again: your own, or a shared one whose login the server confirmed
 in the session's sandbox. A shared account whose login never reached the
@@ -900,23 +907,29 @@ dashboard, with its purpose, agent, model, account and state, and
 message, take over or stop it like any session. Its result reaches the parent's
 inbox, as does a notice when it has sat idle or waiting for over an hour, or
 stopped on an error such as a signed-out login for a minute, so the parent can
-wake or stop it. Its success or failure is for the parent
+wake or stop it. A subsession that reported success and saw no activity for
+24 hours is closed as your **Close** would close it: its work is committed
+and published, and **Relaunch** reopens it while its sandbox is kept
+([failure-handling.md](failure-handling.md#what-stays-after-a-session-ends)).
+Its success or failure is for the parent
 alone: it never shows as Needs you or Finished: review and never notifies
 you, though its requests of a person still do
 ([failure-handling.md](failure-handling.md#needs-you)). The agent commands are in
 [coordination.md](coordination.md#subsessions).
 
 Subsessions go one level deep: a subsession cannot start subsessions. A parent must be
-a Standard or Enhanced session that wakes when mail arrives; `subsession start` from a
-Standard session of an agent with no idle wake is refused with
-`<agent> in Standard mode has no idle wake; start it in Enhanced`. A
-Background session cannot start subsessions, so Antigravity, which has no
-Enhanced mode, cannot be a parent: its refusal is `antigravity in Standard
+a Standard or Enhanced session that wakes when mail arrives, and a
+Background session cannot start subsessions. Antigravity has no idle wake and
+no Enhanced mode, so it cannot be a parent: `subsession start` from a
+Standard Antigravity session is refused with `antigravity in Standard
 mode has no idle wake, and it has no Enhanced mode; as a subsession it runs
 only in Background, and a session that waits for mail needs another agent`. A
-subsession must wake on mail too: `--mode standard` for a subsession of an
-agent with no idle wake is refused with the same message as a Standard parent
-of that agent, and it runs Enhanced, or Background for Antigravity.
+subsession must wake on mail too: `--mode standard` for an Antigravity
+subsession is refused with the same message, and it runs Background. A
+Standard Copilot, Gemini or Cursor session is woken by a line typed into its
+terminal. A member in control of a session that is not a subsession is shown
+the line for 45 seconds first; mail to a subsession they control waits until
+they let go ([harnesses.md](harnesses.md#typed-wake)).
 
 ### Turn subsessions off
 

@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -19,6 +21,14 @@ const (
 	opWakeAuto    = "wake-auto"
 	opBoot        = "boot"
 	opStart       = "start"
+)
+
+// A save of a session VM while a background task of its agent was alive,
+// by the idle sleep or the memory guard.
+const (
+	opBackground   = "background"
+	causeIdleSleep = "idle-sleep"
+	causeMemory    = "memory"
 )
 
 // autoWake marks the context of a wake nobody asked for: the memory guard
@@ -79,6 +89,7 @@ func (s *Scheduler) countCapacityEvents(ctx context.Context, counts store.Capaci
 	// an earlier one left.
 	var recorded *domain.VMCounts
 	var recordedAt time.Time
+	var awake awakeTime
 	vms := time.NewTicker(vmCountEvery)
 	defer vms.Stop()
 	for {
@@ -86,8 +97,15 @@ func (s *Scheduler) countCapacityEvents(ctx context.Context, counts store.Capaci
 		select {
 		case <-ctx.Done():
 			return
-		case now := <-vms.C:
-			if counted := s.VMs(); recorded == nil || counted != *recorded || now.Sub(recordedAt) >= vmCountKept {
+		case <-vms.C:
+			counted := s.VMs()
+			// When the VMs were counted, which a busy loop makes later than
+			// the tick: the time is written to that hour.
+			now := time.Now()
+			if sum, due := awake.add(counted, now); due {
+				countAwake(ctx, counts, sum, now)
+			}
+			if recorded == nil || counted != *recorded || now.Sub(recordedAt) >= vmCountKept {
 				if err := counts.RecordVMCounts(ctx, counted, now); err != nil {
 					slog.Warn("scheduler: capacity: record the session VM counts", "error", err)
 				}
@@ -126,13 +144,50 @@ func (s *Scheduler) countCapacityEvents(ctx context.Context, counts store.Capaci
 	}
 }
 
+// opAwake counts the time session VMs were awake or frozen.
+const opAwake = "awake"
+
+// awakeTime adds up, between VM counts, the time the session VMs were
+// awake or frozen, and is due once every vmCountKept.
+type awakeTime struct {
+	last, flushed time.Time
+	vms           int
+	sum           time.Duration
+}
+
+func (a *awakeTime) add(c domain.VMCounts, now time.Time) (time.Duration, bool) {
+	if a.last.IsZero() {
+		a.flushed = now
+	} else {
+		// Only the VMs of both counts were there in between.
+		a.sum += time.Duration(min(a.vms, c.Awake+c.Frozen)) * now.Sub(a.last)
+	}
+	a.last, a.vms = now, c.Awake+c.Frozen
+	if a.sum == 0 || now.Sub(a.flushed) < vmCountKept {
+		return 0, false
+	}
+	sum := a.sum
+	a.sum, a.flushed = 0, now
+	return sum, true
+}
+
+// countAwake writes the awake time straight to its counter: through
+// countCapacity it would log a line every minute.
+func countAwake(ctx context.Context, counts store.CapacityStore, sum time.Duration, now time.Time) {
+	writeCtx, cancel := context.WithTimeout(ctx, capacityProbeTimeout)
+	defer cancel()
+	if err := counts.CountCapacityEvent(writeCtx, domain.CapacityEvent{At: now.UTC(), Kind: domain.CapacityVMTime, Op: opAwake, Waited: sum}); err != nil {
+		slog.Warn("scheduler: capacity: count the session VMs' awake time", "error", err)
+	}
+}
+
 // countRefusal counts the admission of claim that err refused. A refusal
 // that only says its caller gave up is not one.
 func (s *Scheduler) countRefusal(ctx context.Context, claim *memoryClaim, err error) {
 	e := domain.CapacityEvent{Kind: domain.CapacityRefusal, Op: claim.op, Run: claim.run}
 	var short *memoryShortage
 	switch {
-	case err == nil:
+	case err == nil, errors.Is(err, ErrServerUpdating):
 		return
 	case errors.As(err, &short):
 		e.Cause, e.AvailableBytes, e.FloorBytes = "memory", short.available, short.floor
@@ -160,6 +215,31 @@ func (s *Scheduler) countSave(c memoryCandidate, available, floor uint64) {
 		op = "idle"
 	}
 	s.countCapacity(domain.CapacityEvent{Kind: domain.CapacitySave, Op: op, Run: c.e.runID, AvailableBytes: available, FloorBytes: floor, VMBytes: c.memory}, false)
+}
+
+// countBackgroundSave counts e's VM, once saved, by the cause of its save
+// when tasks says a background task of its agent was alive as it began.
+// Caller holds e.lifecycleMu.
+func (s *Scheduler) countBackgroundSave(e *supervised, cause string, tasks bool) {
+	s.mu.Lock()
+	saved := !e.asleepSince.IsZero() && e.asleepSaved
+	s.mu.Unlock()
+	if saved && tasks {
+		s.countCapacity(domain.CapacityEvent{Kind: domain.CapacitySave, Op: opBackground, Cause: cause, Run: e.runID}, false)
+	}
+}
+
+// agentTasksAlive reports whether run's agent has a live background task
+// it does not wait for: one it waits for keeps the session working, and
+// its save is a working VM's. Only an Enhanced session's agent reports its
+// tasks.
+func (s *Scheduler) agentTasksAlive(run domain.RunID) bool {
+	sess := s.acp.session(run)
+	return sess != nil && unwaitedTask(sess.State().Tasks)
+}
+
+func unwaitedTask(tasks []acphost.Task) bool {
+	return slices.ContainsFunc(tasks, func(t acphost.Task) bool { return !t.Holds })
 }
 
 // passWaitingLaunches counts the launch of run against every launch that

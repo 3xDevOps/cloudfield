@@ -53,7 +53,15 @@ func (s *Session) adopt(openTurn bool) error {
 			s.replayedSubagent(child)
 		}
 	}
-	s.conn.reuseRequests(PendingRequests(s.log), a.ReplayWait)
+	pending := PendingRequests(s.log)
+	logged, ok := LoggedRequestRPCs(s.log)
+	// A request can stay pending across a turn's start.
+	for _, r := range pending {
+		ok = ok && r.RPCID != ""
+		logged[r.RPCID] = true
+	}
+	s.conn.loggedRequests(logged, ok)
+	s.conn.reuseRequests(pending, a.ReplayWait)
 	started := LastItem(s.log, KindTurnStart)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -65,7 +73,7 @@ func (s *Session) adopt(openTurn bool) error {
 	s.turnAt = started.Time
 	switch {
 	case openTurn && started.Autonomous:
-		s.autonomous, s.lastUpdate = true, time.Now()
+		s.autonomous, s.adoptedTurn, s.lastUpdate = true, true, time.Now()
 		s.settleLocked()
 	case openTurn && a.PromptTurn == started.Turn:
 		s.turnActive = true
@@ -106,9 +114,17 @@ func (s *Session) restoreStateLocked() {
 // Detach makes the end of the connection silent: no item, state, input or
 // delivery callback records it, because the agent keeps running under its
 // keeper and the next server process adopts the session. No turn starts after
-// it. Call it before the connection ends.
-func (s *Session) Detach() {
+// it. Call it before the connection ends. It returns the prompts that waited
+// for a turn to end, which the session no longer holds: the caller hands them
+// to the session that adopts this one, or tells their senders.
+func (s *Session) Detach() []Queued {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.detached = true
+	queued := make([]Queued, len(s.queue))
+	for i, q := range s.queue {
+		queued[i] = Queued{q}
+	}
+	s.queue = nil
+	return queued
 }

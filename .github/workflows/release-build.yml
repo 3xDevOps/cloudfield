@@ -1139,10 +1139,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: sh scripts/create-release-tag.sh "$TAG" "$COMMIT" "$BUILD"
       - name: Require the tag to name the built commit
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          tagged=$(sh scripts/release-tag-commit.sh "$TAG")
           if [ "$tagged" != "$COMMIT" ]; then
             echo "::error::tag $TAG names $tagged; this run built $COMMIT"
             exit 1

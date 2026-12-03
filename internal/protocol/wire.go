@@ -28,10 +28,16 @@ type Run struct {
 	// an API key or a Console profile by a member who added logins.
 	AccountLoginPerUse bool   `json:"account_login_per_use,omitempty"`
 	Task               string `json:"task"`
-	Title              string `json:"title,omitempty"`
-	Harness            string `json:"harness"`
-	Mode               string `json:"mode"`
-	Model              string `json:"model,omitempty"`
+	// TaskBytes is set on a run.list row whose Task is only the first
+	// RunListTaskBytes of the task: the task's whole length. run.get
+	// returns the whole task.
+	TaskBytes int `json:"task_bytes,omitempty"`
+	// Subsessions is set on a run.list row with finished subsessions.
+	Subsessions *RunSubsessions `json:"subsessions,omitempty"`
+	Title       string          `json:"title,omitempty"`
+	Harness     string          `json:"harness"`
+	Mode        string          `json:"mode"`
+	Model       string          `json:"model,omitempty"`
 	// RefusedModel is the model the run asked for and the agent refused,
 	// ModelError why; Model is then the one the session runs on, empty for
 	// the agent's default.
@@ -39,6 +45,18 @@ type Run struct {
 	ModelError   string `json:"model_error,omitempty"`
 	Effort       string `json:"effort,omitempty"`
 	Permission   string `json:"permission"`
+	// AutoAllow is set while the session's agent permission requests are
+	// answered without a person. LaunchedBy is the member who launched the
+	// session, whose own setting can cover it while they still own it.
+	// AutoAllowOff is "session" or "parent" while that session's own "off"
+	// keeps this one asking whatever its owner's setting is.
+	// AutoAllowLostBy is the member whose choice the server turned off
+	// because they may no longer steer the session, while that off is
+	// the session's own.
+	AutoAllow       *AutoAllow `json:"auto_allow,omitempty"`
+	AutoAllowOff    string     `json:"auto_allow_off,omitempty"`
+	AutoAllowLostBy string     `json:"auto_allow_lost_by,omitempty"`
+	LaunchedBy      string     `json:"launched_by,omitempty"`
 	// Via is the connector client, such as ChatGPT, the run was launched
 	// through.
 	Via    string `json:"via,omitempty"`
@@ -51,6 +69,9 @@ type Run struct {
 	// Cause comes from the scheduler: what chose Activity, as in the
 	// run.status event.
 	Cause string `json:"cause,omitempty"`
+	// Stalled comes from the scheduler too: the fact that makes a session
+	// stalled (domain.Stall), empty when it is not.
+	Stalled string `json:"stalled,omitempty"`
 	// Wait comes from the scheduler too: the evidence behind a reported wait
 	// the run shows, judged from the conditions the agent named.
 	Wait *domain.RunWait `json:"wait,omitempty"`
@@ -70,12 +91,14 @@ type Run struct {
 	Paused bool `json:"paused"`
 	// AsleepSince is when idleness stopped the live session's container, or
 	// saved its VM, set while it sleeps; AsleepSaved while the saved VM
-	// keeps every process, Waking while a wake starts it, and WakeError is
-	// the last wake's failure.
-	AsleepSince *string `json:"asleep_since,omitempty"`
-	AsleepSaved bool    `json:"asleep_saved,omitempty"`
-	Waking      bool    `json:"waking,omitempty"`
-	WakeError   string  `json:"wake_error,omitempty"`
+	// keeps every process, Waking while a wake starts it, WakeError is the
+	// last wake's failure and WakeErrorSince when the wakes that failed
+	// without a break began.
+	AsleepSince    *string `json:"asleep_since,omitempty"`
+	AsleepSaved    bool    `json:"asleep_saved,omitempty"`
+	Waking         bool    `json:"waking,omitempty"`
+	WakeError      string  `json:"wake_error,omitempty"`
+	WakeErrorSince *string `json:"wake_error_since,omitempty"`
 	// Runtime retention is enriched from scheduler ownership, not run-row age.
 	ContainerRetainedUntil *string `json:"container_retained_until,omitempty"`
 	CleanupPending         bool    `json:"cleanup_pending,omitempty"`
@@ -100,14 +123,18 @@ type Run struct {
 	ArchivedAt     *string         `json:"archived_at,omitempty"`
 	// run.seen clears OutcomeUnseen for the owner and FinishUnopened for
 	// any member.
-	OutcomeUnseen     bool    `json:"outcome_unseen,omitempty"`
-	FinishUnopened    bool    `json:"finish_unopened,omitempty"`
-	Review            string  `json:"review,omitempty"`
-	ReviewChangedAt   *string `json:"review_changed_at,omitempty"`
-	CreatedAt         string  `json:"created_at"`
-	StartedAt         *string `json:"started_at"`
-	FinishedAt        *string `json:"finished_at"`
-	StatusChangedAt   *string `json:"status_changed_at,omitempty"`
+	OutcomeUnseen   bool    `json:"outcome_unseen,omitempty"`
+	FinishUnopened  bool    `json:"finish_unopened,omitempty"`
+	Review          string  `json:"review,omitempty"`
+	ReviewChangedAt *string `json:"review_changed_at,omitempty"`
+	CreatedAt       string  `json:"created_at"`
+	StartedAt       *string `json:"started_at"`
+	FinishedAt      *string `json:"finished_at"`
+	StatusChangedAt *string `json:"status_changed_at,omitempty"`
+	// NeedsYouSince is when the oldest request the run still waits on a
+	// person for opened. A request that opens during a running turn does
+	// not move status_changed_at.
+	NeedsYouSince     *string `json:"needs_you_since,omitempty"`
 	ProfileSnapshotID string  `json:"profile_snapshot_id,omitempty"`
 	// Always present, including zero; web clients keep it optional for older
 	// gateways.
@@ -259,6 +286,7 @@ func RunFromDomain(r *domain.Run) Run {
 		ID:                  string(r.ID),
 		WorkspaceID:         string(r.WorkspaceID),
 		MemberID:            string(r.MemberID),
+		LaunchedBy:          string(r.HomeMemberID),
 		AccountMemberID:     string(r.AccountMember()),
 		Task:                r.Task,
 		Title:               r.Title,
@@ -399,10 +427,19 @@ const FeatureWorkspaceAccess = "workspace-access"
 // runs. An older server ignores login and launches on the default login.
 const FeatureLogins = "logins"
 
+// FeatureLoginsPerUseUnshared marks a server that adds a login billed per
+// use with Use for shares off. An older server adds every login shared.
+const FeatureLoginsPerUseUnshared = "logins-per-use-unshared"
+
 // FeatureLaunchWait marks a server whose run.launch takes wait and that
 // serves launch.waiting.*. An older server refuses wait as an unknown
 // param.
 const FeatureLaunchWait = "launch-wait"
+
+// FeatureLaunchLimits marks a server that holds a launch's own limits to
+// its session limits unless a super admin launches. An older server gives
+// a launch whatever limits it asks for.
+const FeatureLaunchLimits = "launch-limits"
 
 // CapabilityRunRepos is listed in a gateway's capability methods but is not an RPC method.
 const CapabilityRunRepos = "run.repos"
@@ -524,6 +561,13 @@ type RunLaunchParams struct {
 	Effort string `json:"effort,omitempty"`
 	// Permission is "root", "default" or "isolated"; empty is "default".
 	Permission string `json:"permission,omitempty"`
+	// PermissionPrompts is "ask" or "allow": whether Cloudfield answers
+	// the session's agent permission requests without a person. Empty
+	// follows the caller's own setting. Client is ClientDashboard from a
+	// dashboard and empty otherwise; the server records the kind of client
+	// with the choice.
+	PermissionPrompts string `json:"permission_prompts,omitempty"`
+	Client            string `json:"client,omitempty"`
 	// Empty means the caller's own account.
 	AccountMemberID string `json:"account_member_id,omitempty"`
 	// Login names one of the account's logins, "default" or an added
@@ -574,6 +618,11 @@ type RunLaunchResult struct {
 	// same request with the same idempotency_key returns it again while it
 	// waits, and its session once it started.
 	Waiting *LaunchWaiting `json:"waiting,omitempty"`
+	// Limits are the launch's own limits as the session was given them.
+	// LimitsAsked is set when that is less than the launch asked for: only
+	// a super admin's launch may exceed the server's session limits.
+	Limits      *RunLimits `json:"limits,omitempty"`
+	LimitsAsked *RunLimits `json:"limits_asked,omitempty"`
 }
 
 const (
@@ -632,14 +681,102 @@ type SkippedAccount struct {
 	Error           string `json:"error"`
 }
 
+// RunListPage is the most finished sessions one page of run.list holds,
+// and the most session IDs it takes.
+const RunListPage = 100
+
+// RunListTaskBytes is the most task text a run.list row carries.
+const RunListTaskBytes = 512
+
+// RunListParams are the params of run.list. With none it answers the
+// current sessions the caller reaches, which are the open ones, the
+// completed ones that await their owner's review and the finished ones
+// whose container the server keeps, and the RunListPage finished sessions
+// that changed status last. No answer grows with the sessions a server has
+// ever run or the workspaces it holds.
 type RunListParams struct {
 	WorkspaceID string `json:"workspace_id,omitempty"`
 	MemberID    string `json:"member_id,omitempty"`
-	ActiveOnly  bool   `json:"active_only,omitempty"`
+	// ActiveOnly answers the open sessions alone.
+	ActiveOnly bool `json:"active_only,omitempty"`
+	// Archived answers a page of the archived sessions, which are all
+	// finished, and no current ones.
+	Archived bool `json:"archived,omitempty"`
+	// Query keeps the sessions that hold each of its words in their title,
+	// task, branch, ID, agent or workspace name.
+	Query string `json:"query,omitempty"`
+	// Any answers a search instead of a listing: the RunListPage sessions
+	// that hold the most of Query's words, at least one, best first and
+	// the newest first among equals, with no History.
+	Any bool `json:"any,omitempty"`
+	// Before is a RunHistory's NextBefore: the answer is that workspace's
+	// next page of finished sessions and no current ones. It needs
+	// WorkspaceID.
+	Before string `json:"before,omitempty"`
+	// IDs answers exactly these sessions, whatever their status, and
+	// ignores every other param.
+	IDs []string `json:"ids,omitempty"`
+	// TopLevel pages the rows of a list that draws subsessions under their
+	// parent, in the order it shows them. The finished subsessions are left
+	// out of the page and of the History row counts: each is reached
+	// through the session it is listed under, whose row counts it. The
+	// sessions that ended failed or interrupted come first, the last to
+	// change status first among them and among the rest; archived ones come
+	// the last archived first.
+	TopLevel bool `json:"top_level,omitempty"`
+	// Parents answers these sessions and one page, across them, of the
+	// finished subsessions below them, those that ended failed or
+	// interrupted first and the newest first among each, and ignores every
+	// other param but Before: the NextBefore of one parent's row, which
+	// continues that parent alone.
+	Parents []string `json:"parents,omitempty"`
+	// Ancestors adds, whatever else is asked, every session an answered
+	// one is listed under, at any depth: a client that draws trees then
+	// never holds a subsession without its parent.
+	Ancestors bool `json:"ancestors,omitempty"`
 }
 
+// RunListResult is the result of run.list: the current sessions oldest
+// first, then one page of the finished ones newest first. History is
+// present, empty when no session has finished, on every answer that pages;
+// a server from before pages answers every session and no History.
 type RunListResult struct {
-	Runs []Run `json:"runs"`
+	Runs    []Run        `json:"runs"`
+	History []RunHistory `json:"history,omitzero"`
+}
+
+// RunHistory is one workspace's finished sessions as a run.list answer
+// left them: NextBefore continues that workspace past the page answered,
+// empty when nothing older is left, and the counts are of every finished
+// session the params keep, on the page or not. Finished are the rows not
+// archived and Archived the archived ones. Failed and ArchivedFailed count,
+// among the finished sessions not archived and the archived ones, those
+// that ended failed or interrupted, subsessions included even when
+// TopLevel leaves them out of the rows. The Mine counts are the caller's
+// own among each.
+type RunHistory struct {
+	WorkspaceID        string `json:"workspace_id"`
+	NextBefore         string `json:"next_before,omitempty"`
+	Finished           int    `json:"finished"`
+	FinishedMine       int    `json:"finished_mine"`
+	Archived           int    `json:"archived"`
+	ArchivedMine       int    `json:"archived_mine"`
+	Failed             int    `json:"failed"`
+	FailedMine         int    `json:"failed_mine"`
+	ArchivedFailed     int    `json:"archived_failed"`
+	ArchivedFailedMine int    `json:"archived_failed_mine"`
+}
+
+// RunSubsessions counts the finished subsessions below a session, at any
+// depth: the ones a list shows under it, which are attached to it,
+// archived exactly when it is, and under a parent the caller reaches.
+// Failed are those of Finished that ended failed or interrupted.
+// NextBefore is set on a row a Parents read asked for while older
+// subsessions than its page are left.
+type RunSubsessions struct {
+	Finished   int    `json:"finished"`
+	Failed     int    `json:"failed"`
+	NextBefore string `json:"next_before,omitempty"`
 }
 
 // RunIDParams are the params of methods addressing one run by ID

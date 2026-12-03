@@ -108,7 +108,7 @@ cloudfield forward terminal <port>               # a port in your environment
 cloudfield forward <session-id> 5173 --local 8080    # on another local port
 ```
 
-`run:<run-id>` names the same session as `<run-id>`. The command forwards until
+`run:<session-id>` names the same session as `<session-id>`. The command forwards until
 it is interrupted.
 
 In the dashboard, a session's **Browser** view lists the ports the session is
@@ -222,7 +222,7 @@ A replay-safe call that fails on transport (a server
 restart or dropped network) redials once and retries once before surfacing
 `-32004` (unavailable); one already sent again on a new channel is not
 sent a third time. A method unsafe to run twice is not replayed: one
-whose second session creates a duplicate (`run.launch`, `template.launch`,
+whose second run creates a duplicate (`run.launch`, `template.launch`,
 `workspace.add`, `member.invite`), repeats an external side effect
 (`server.update`, `terminal.exec`, `github.connect`, `run.git.*`,
 `run.pr.*`, `dev.*`), or fails where the first succeeded (`run.delete`,
@@ -467,7 +467,7 @@ These transport bounds do not automatically replay a development mutation.
 The dashboard browses recorded output through
 `POST /api/v1/terminal.history`. Like every gateway RPC, it uses the local
 bearer token or server-side Tailscale WhoIs identity; the guarded method also
-requires **View** permission for the named run. A member who cannot view the
+requires **View** permission for the named session. A member who cannot view the
 session cannot page or search its transcript.
 
 The request names `run_id`, an optional opaque `before` cursor returned as
@@ -592,7 +592,7 @@ the one asked for, and holds that one; after a mid-session move it holds the
 account the session first used, and is absent again if the session moves back to
 it. Each move publishes a `run.account` event `{account_member_id,
 previous_account_member_id, requested_account_member_id}` carrying the same
-fields. A headless Claude run whose output reports the usage limit
+fields. A headless Claude session whose output reports the usage limit
 publishes `run.usage_limit` `{message}` with the agent's message. `run.launch`
 takes the fallback policy as `fallback_account_member_ids` (member IDs, tried
 in order) or `no_fallback: true`; omitting both orders the launcher's
@@ -606,6 +606,18 @@ out, and `run.launch` lists it in
 account means listing the candidates failed); `error` is a fixed reason, such
 as `the account's agent could not be checked`, and the server log has the
 detail. A replay does not repeat them.
+
+`run.launch` takes optional `limits` `{cpus, memory_bytes, pids}` for this
+session alone. A field above the server's session limit
+(`server.run_limits`, `effective`) is lowered to it unless a super admin
+launches; a lower or unset field is kept. The result says what the session
+was given in `limits`, and, when a field was lowered, what was asked in
+`limits_asked`. A launch that waits for room keeps the limits it was
+given when it was accepted, whatever the server's limits are when it
+starts; its unset fields follow the server's limits then. The
+`idempotency_key` covers `limits` as sent. A server that does this lists
+the `launch-limits` feature in `server.info`; an older one gives a launch
+the limits it asks for.
 
 `run.launch` takes an optional `wait`. Without it a launch the server has
 no memory or disk for is refused with `-32004` and the refusal text, as
@@ -646,6 +658,19 @@ finished session, leaves it alone. It is absent on a session whose status last
 changed before the server recorded it; a client then estimates from
 `finished_at`, `started_at` or `created_at`.
 
+A session with a request of a person open (a permission request, a question,
+a form or an extension's dialog; not a Background session's question, which
+nobody can answer)
+carries `needs_you_since` (RFC 3339): when the oldest of them opened. A request that
+opens during a running turn does not move `status_changed_at`, and a quiet
+turn parked while it waits moves it later, so show a request's age from
+`needs_you_since`. `attention.list` gives a request item the opening of the
+request it shows as `since`; with several open that can be later than
+`needs_you_since`. It is absent while the session is paused. A session that needs a person with no request open (a question the agent reported, a terminal that waits for an answer) has none either: age that need from `status_changed_at`. A request keeps its time through a server restart; an Enhanced session's loses it, and counts from when the session reports the request again, only if the server stops again before the session has reported its open requests back, or the session takes more than two minutes to report them once it has begun. The field follows the requests the record lists, not `state`: a session shown `disconnected` carries it for as long as its request is still listed. `run.status` events do
+not carry the field: a client that follows events takes the time of the
+event that brought `state` to `needs-you`, and reads the session again on
+`run.input` when it needs the age of the request that is left.
+
 A live session (`running` or `needs-attention`) carries `state`: `working`,
 `waiting-agents`, `waiting-ci`, `waiting-tools`, `waiting`, `answered`,
 `needs-you`, `finished`, `failed` or `disconnected`
@@ -654,7 +679,9 @@ other status. Rows and events written before `waiting` existed carry `idle`,
 which means `waiting`. A live session also carries `cause`, what chose its
 `state`, as in the `run.status` event
 ([session activity](failure-handling.md#session-activity)); it is absent on any other
-status and from older servers. `status_seq` is always present, starts at 1 and
+status and from older servers. A [stalled](failure-handling.md#stalled)
+session carries `stalled`, the name of the rule that holds, as does its
+`run.status` event. `status_seq` is always present, starts at 1 and
 increases on every published change of status, reason, state,
 `outcome_unseen`, `finish_unopened` or `review`. Every session carries `review`
 (`""`, `ready`, `later` or `accepted`) and, once it has changed,
@@ -682,7 +709,7 @@ They take an optional `effort` in the same places: one of the agent's
 control characters, a leading `-`, or more than 32 bytes is `-32602` with
 `effort "x y" must be a single argument: no whitespace or control characters, not starting with "-", at most 32 bytes`;
 a level the agent does not list, or an effort for an agent with no effort flag
-outside an Enhanced session, is refused with the scheduler's error. Run
+outside an Enhanced session, is refused with the scheduler's error. Session
 snapshots and templates carry `effort`, omitted when empty; a composer change
 publishes `run.effort` with `{"effort": "<level>"}`.
 
@@ -692,7 +719,116 @@ Another value is `-32602` with
 `run.launch: permission "x" is not root, default or isolated`. `server.info`
 lists the `permission` feature when `run.launch` takes it; an older server
 drops it and runs the agent as root. Session snapshots carry `permission`, and
-`launch.defaults` keeps the `permission` the launch form preselects.
+`launch.defaults.set` saves the `permission` the launch form preselects.
+
+#### Always allow
+
+Auto-allow makes the server answer an Enhanced session's agent permission
+requests `allow_once` without a person. `server.info` lists the `auto-allow`
+feature. An older server drops `always` and asks, and refuses a `run.launch`
+that carries `permission_prompts` or `client` with `-32602`, so a client
+checks the feature before it sends either.
+
+| Call | Effect |
+| --- | --- |
+| `run.input.respond` or `run.input.answer` with `"always":"session"` | Answers the request, then turns auto-allow on for the session and the sessions under it |
+| The same with `"always":"member"` | Answers, then turns the caller's own setting on: every session they launched and own, and every one they launch later. When something else still decides for that session (its own `off`, a parent's, or another member's choice), also turns the session itself on, as `"always":"session"` does: it covers the sessions under it and replaces their own choices, and turning the setting off later does not turn it off |
+| `run.auto_allow.set` `{"run_id":"...","state":"on"\|"off"\|"inherit","was":"on"\|"off"\|"inherit"}`; Steer | Sets the session's own choice, or with `inherit`, which only the session's owner may send, removes it so the session follows its parent or its owner's setting. Returns `{"run": Run}` |
+| `member.permission_prompts.set` `{"state":"ask"\|"allow","was":"ask"\|"allow","client":"dashboard"}`; Launch | Sets the caller's own setting. Turning it on removes the `off` the caller set on their running top-level sessions; an `off` on a subsession or on a session that is not running stays, and so does one a handoff set or one that ended a choice of theirs when they could no longer steer the session. Each running Enhanced session the setting then decides for gets a note, and turning it off notes each one it decided for. Returns `{"state","set_at","sessions"}`; `sessions` counts the caller's running Enhanced sessions turning it on covers |
+| `run.launch` with `"permission_prompts":"allow"\|"ask"` | Records the choice on the new session. Omitted, the session follows the launcher's setting |
+
+- `always` goes only with the `allow_once` option of a pending agent
+  permission request to use a tool. With a sudo request, a question, a link
+  request, a plan or other mode change (`tool_kind` `switch_mode`), a request
+  whose `tool_kind` is empty or not one ACP names, or any other option it is `-32602` and nothing is
+  answered. When another answer
+  won (`already_answered`), `always` changes nothing.
+- Both set methods take `was`: the session's own choice (`inherit` for none),
+  or the caller's setting, as the caller last read it. When it is no longer
+  that, the call is `-32003` and changes nothing, so a call a gateway sends
+  again after a lost reply cannot undo what someone chose in between.
+- Turning it on needs what answering needs: Steer, and nobody else in control
+  of the session (`-32003`, `control_held`). `"state":"off"` needs only Steer.
+- The member setting is written only by a dashboard: a dashboard passes
+  `"client":"dashboard"` in these calls, and a call without it, a connector's
+  or the assistant's is `-32001`. `always: "member"` is also `-32001` on a
+  session the caller did not launch or no longer owns. `cloudfield gui` and
+  the CLI share one connection kind, so the server takes `client` as the
+  client states it and records it.
+- The assistant may set none of this. A connector may answer with
+  `"always":"session"` and launch with `permission_prompts: allow`, each
+  needing its `control` scope; it cannot call `run.auto_allow.set` or
+  `member.permission_prompts.set`.
+- `"state":"on"` and `always` need a running Enhanced session (`-32002`
+  otherwise). `permission_prompts` is `-32602` on a Background launch, which
+  never asks a person, and `allow` is `-32602` on a Standard one, which asks
+  in its own terminal.
+- A session's own tools cannot reach any of these methods, and `child.start`
+  refuses `permission_prompts`: an Enhanced subsession follows its parent. A
+  Background subsession, like every Background session, never asks a person
+  whatever its parent's choice
+  ([Modes](harnesses.md#modes-and-what-the-session-container-does)).
+
+Which choice covers a session is resolved when a request arrives: the
+nearest choice from the session up its attached parents, else the setting of
+the member who launched and owns it and every session above it.
+`run.auto_allow.set` with `on` or `off` removes the choices of the sessions
+under it, except the `off` that ended a choice there because its member may
+no longer steer it (below); `inherit` removes only the session's own. A handoff sets the session to
+`off`, and the subsessions it leaves with the old owner too. A merge sets
+every session of the absorbed member with no choice of its own to `off`, so
+the survivor's setting covers none of them unchosen. Closing a
+session removes an `on` choice, so a reopened one asks unless a parent's
+choice or its owner's setting covers it; an `off` stays. The request is answered only while the member who made the choice may
+still steer the session and nobody else holds its control; otherwise it waits
+as before, and so does one decided while its choice or that right changed.
+Another member holding control only makes requests wait. A member who may no
+longer steer the session (a lower role, a revoked grant, a new workspace
+owner, `steer_others`, protection, removal or a merge) loses the choice
+there for good, in any mode and on closed sessions too: at the next request,
+at the next read of the session while it runs, before the call that took the
+right returns (`aether-server member role` included), right after a turn-on
+for every session it covers, and when the server starts. A choice that did
+not decide for a session while its member could not steer it there, because
+a choice of the session's own decided, is judged when it becomes the
+deciding one (closing the session or `inherit` removes that own choice),
+not before. The server sets the
+session's own `off` and notes "Always allow was turned off: <member> may no
+longer steer this session" on its timeline; when `aether-server member role`
+or a merge ended it, at the session's next request, read (in any status),
+turn-on, or server sweep. The right coming back does
+not turn it on again; only `run.auto_allow.set` with `was: "off"` or an
+answer with `always`, from someone who may answer the session's requests,
+does; `"always":"member"` on that session's card turns the session itself on
+too. A right taken and given back by editing the database
+directly is not seen: a host operator with shell access is outside this rule.
+After a server restart reattaches a session, its agent sends again what it
+has no answer to: a request waits when its id is one the session's history
+holds from its last turn, or from any earlier request a person answered or
+was shown. Approving a plan or another change of mode always waits.
+
+A session snapshot carries `auto_allow` while a choice covers it and its
+member may still steer the session:
+`{from, set_by, set_at, source, client}`, with `from` `session`, `parent` or
+`member`, `source` `card`, `launch` or `settings`, and `client` `dashboard`,
+`cli` or `connector`. `auto_allow_off` is `session` or `parent` while that
+session's own `off` keeps this one asking. `auto_allow_lost_by` is the
+member whose choice ended because they may no longer steer the session,
+while that `off` is the session's own. Only turning the session on removes
+it: an `off` sent on it changes nothing, and `inherit` is `-32002`.
+`launched_by` is the member who
+launched it, empty on a
+session from before launchers were recorded, which no member setting covers.
+`launch.defaults.get` returns the caller's setting as `permission_prompts`.
+Each change is a `note` on the session's timeline, written after the change
+is saved, so a call that returns a note error still took effect. So is each
+automatic answer, which is not given when its note cannot be written, with
+the request's title as the agent sent it, or `Permission requested` when it
+sent none. A handoff's own timeline entry stands for the `off` it sets, and
+a change on a session for the choices it removes below it. An answer with
+`always`, a launch with `permission_prompts` and the two set methods are in
+the audit history. The answered request item in the
+session's history carries `auto: {by, from}`.
 
 `run.launch` takes an optional `extra_workspace_ids`:
 other workspaces checked out at `/repos/<name>` in the session. An empty id, the primary workspace or a repeated
@@ -842,6 +978,56 @@ for retry but do not restore already removed data. Success publishes
 the payload, and a `member.access` notice with action `revoked` to the owner
 and each granted member, whose streams may no longer carry `workspace.deleted`.
 
+`run.list` answers `{"runs":[...],"history":[...]}`. With no params `runs`
+holds the current sessions the caller reaches, oldest first: every open one,
+every `completed` one whose review is `ready` or `later` (a subsession's
+excepted, which its parent reads), and every finished one the scheduler
+still owns a sandbox or pending cleanup for. After them come the 100
+finished, unarchived sessions that changed status last, across every
+workspace, newest first. A row's `task` is at most the first 512 bytes of
+the task, and `task_bytes` is then its whole length; `run.get` returns the
+whole task. `history` has one entry per workspace with finished sessions:
+`{"workspace_id":"...","next_before":"...","finished":412,"finished_mine":80,"archived":1023,"archived_mine":310,"failed":37,"failed_mine":9,"archived_failed":51,"archived_failed_mine":12}`.
+The counts are of every finished session the params keep, the `_mine` ones
+the caller's own: `finished` and `archived` count the rows of each list,
+`failed` and `archived_failed` the sessions of each that ended `failed` or
+`interrupted`, subsessions included even when `top_level` leaves them out of
+the rows. `next_before` names the last session on the page, absent when that
+workspace has nothing past it; pass it back unchanged as `before` with
+`workspace_id` for the workspace's next page. An answer that pages always
+has `history`, `[]` when no session has finished.
+
+A session is listed under another when it is that session's subsession, not
+detached, both are archived or both are not, and the caller reaches the
+other. A row with finished
+sessions listed under it, at any depth, carries
+`"subsessions":{"finished":296,"failed":6}`: how many there are, and how
+many of them ended `failed` or `interrupted`.
+
+| Param | Effect |
+| --- | --- |
+| `workspace_id`, `member_id` | Only that workspace's sessions, only that member's |
+| `active_only` | Only open sessions, and no `history` |
+| `archived` | A page of the archived sessions, and no current ones |
+| `query` | Only sessions holding every word in their title, task, branch, ID, agent or workspace name |
+| `any` | With `query`, a search: the 100 sessions holding the most of its words, at least one, best first, and no `history` |
+| `before` | The workspace's next page of finished sessions, and no current ones |
+| `ids` | Exactly these sessions, at most 100, whatever their status, and no `history` |
+| `top_level` | The rows of a list that draws subsessions under their parent, in its order. The page and the `finished` and `archived` counts leave out the finished sessions listed under another: each is counted on that session's row and read with `parents`. The sessions that ended `failed` or `interrupted` come first, the last to change status first among them and among the rest; `archived` rows come the last archived first |
+| `parents` | These sessions, at most 100, and one page, across them, of the finished sessions listed under them: the ones that ended `failed` or `interrupted` first, the newest first among them and among the rest. A parent with more left has `next_before` in its `subsessions`; pass it as `before` with that parent alone |
+| `ancestors` | Also every session an answered one is listed under, at any depth |
+
+`run.overlaps` answers, for each session that shares changed files with
+another, `{"run_id":"...","file_count":12,"with":[{"run_id":"...","member_id":"...","files":["a.go","b.go","c.go"],"file_count":9}]}`:
+per peer the first three shared paths and their count, and the distinct files
+the session shares in all. `{"run_id":"...","peer_run_id":"..."}` answers that
+one pair with every shared path. A `run.overlap` event carries the same
+summary without `member_id`; one stored by an older server, which listed
+every path, is read as the summary, and the server rewrites it as the
+summary ([The database file](failure-handling.md#the-database-file)). A
+reader who cannot reach one of the peers gets the event without that peer
+and without the session's `file_count`, which covered that peer's files.
+
 `run.archive` also uses the `Kill` capability and accepts
 `{"run_id":"...","archived":true}`. It hides a finished session from the board
 and keeps its data, restorable any time: only a `completed` session or one in a
@@ -881,7 +1067,7 @@ that the caller opened the session, which clears up to two flags on it:
   when it changes nothing else, the server publishes `run.finish_opened`.
   `run.release` frees a container without dismissing the session and leaves the
   flag as it was. A `run.seen` call from any member who may view the session
-  clears it. Sessions that finished before the server had this flag never carry
+  clears it, and with it the owner's `ended` item in `attention.list`. Sessions that finished before the server had this flag never carry
   it.
 
 One call publishes at most one event, with an empty payload:
@@ -1060,7 +1246,7 @@ authoritative if that request later returns an older option snapshot.
 A mode-only notification preserves that mode without discarding accepted model,
 effort or other option changes returned by the request.
 
-A session whose session is not running answers `-32004` with the reason.
+A session whose Enhanced agent is not running answers `-32004` with the reason.
 `run.mode.switch` also takes a Standard session, needs **Steer**, and while
 anyone holds the session's control needs that lease (`-32003` otherwise). It
 answers `-32002` with the real error as the message and a `data.reason` the
@@ -1125,19 +1311,60 @@ turn, and `control_session_id`/`control_generation` to deliver it at once
 rather than after the room's moderation delay; its result's `outcome` is
 `sent`, `queued` or `injected` for an enhanced session. A `queued` message
 carries `agent_delivery: "queued"` until the agent takes it
-(`"delivered"`), or turns `not_sent` with `failure.code` `agent_refused` or
-`agent_disconnected`, or, when it was held while the agent started and the
-server then could not hand it over, `session_unavailable`, `prompt_not_sent`
-or `unsupported_image`; each change publishes `workspace.room_message`
+(`"delivered"`), or turns `not_sent` with `failure.code` `agent_refused`,
+`agent_disconnected` (the agent's connection closed while it still waited, or
+a restarted server could not reattach to the agent), or, when it was held while the agent started and the server then
+could not hand it over, `session_unavailable`, `prompt_not_sent` or
+`unsupported_image`. It turns `uncertain` with `agent_disconnected` and the
+error when the connection closed after its prompt started a turn and before
+the agent accepted it. Each change publishes `workspace.room_message`
 ([enhanced-sessions.md](enhanced-sessions.md#permissions-and-input)).
+Repeating `run.inject` with that message's `idempotency_key` and `steer: true`
+takes it off the agent's queue and adds it to the running turn. The result is
+the message: `agent_delivery: "delivered"` with `outcome` `injected` when the
+agent took it; still `"queued"` with `outcome` `sent` or `queued` when the turn
+ended as the steer arrived, and the message starts or waits for the next turn;
+unchanged with no `outcome` when the agent no longer held it queued; or
+`uncertain` with `failure.code` `write_uncertain` and the error when the steer
+failed. A member without **Steer** on the session is denied (`-32001`) by the
+route's guard before the repeat is looked at, as for any `run.inject`. A
+repeat that sends nothing because its text or attachments differ from the
+stored message, the session is protected, the member does not control it, the
+session is paused, still waking or starting, or the agent does not support
+steering returns the message as stored, still queued, with the reason in
+`not_delivered`. A server from before this returns the message
+unchanged, without `not_delivered`.
+`run.room.list` and the `run.inject` result give a message queued behind a
+running turn `behind_turn_steerable` when its agent can take it into the turn
+this way, and `behind_turn_since`, the turn's start, once it has waited there
+ten minutes.
 A message the server could not hand to the agent at all is `not_sent` with
 `failure.message` the real error and `failure.code`: `session_unavailable`
 (no running agent, or a mode switch in flight), `prompt_not_sent` (such as a
-sleeping session that failed to wake, or a Standard session with a request its
-agent reported still in `pending_inputs`), `unsupported_image`,
+sleeping session that failed to wake, a Standard session with a request its
+agent reported still in `pending_inputs`, or a caller that left or whose
+deadline passed before the write began), `unsupported_image`,
 `session_protected`, `steer_denied` or `access_revoked` (the sender lost
 **Steer** or membership before delivery), or `control_changed` (the session's
 control lease changed before delivery).
+A message is `uncertain` when the write to the agent began and the server
+cannot say that the agent has it: an Enhanced agent that did not answer a
+message added to its running turn within the server's limit (15 seconds from
+the start of the delivery, which include reading attachments), or whose
+connection closed while the server waited for it; a terminal write that
+failed part-way; or a server that stopped after it claimed the message.
+Nothing settles an `uncertain` message later, so a failure the server sees
+before the write does not leave one: it is stored `not_sent` with the error.
+A sleeping session that cannot be woken fails a `run.inject` that delivers
+at once, with the error and no stored message; a message delivered after
+its delay is stored `not_sent` for it, as above.
+`sent` is the server's handover: for an Enhanced agent that says nothing for
+1.5 seconds after a prompt that starts a turn it is recorded without the
+agent's word. A message the agent held behind its turn, or that waited for
+the agent to start, and whose agent then disconnected is `uncertain` with
+`agent_disconnected` if its prompt had started a turn, and `not_sent` if not. A caller that leaves once the write
+to an Enhanced agent has begun does not cut it short; the write ends on the
+server's own limit.
 
 `run.inject` also accepts `attachments`, an ordered array of at most eight
 references returned by `terminal.image` or `terminal.file`. Text may be empty
@@ -1166,6 +1393,13 @@ change. The event's `actor_id` is the member who resolved the comment; the
 payload's `actor_id` stays its author. Activity reads "Alice completed a
 note" or "Alice deleted a note".
 
+`run.room.list` with `idempotency_key` returns the one message stored under the caller
+for that session under that key, or an empty list: the key is looked up
+under the caller alone, so a key another member used answers like one nobody
+did. The answer has `by_key: true`. `before` and `limit` are checked as always
+and then not used. A comment
+that was deleted answers without its text and attachments.
+
 ### Methods for an external assistant
 
 These serve a client with no dashboard and no stream, such as the
@@ -1173,16 +1407,32 @@ These serve a client with no dashboard and no stream, such as the
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `attention.list` | `{"workspace_id":"..."}` (optional; omitted lists every workspace). View | `{"items":[AttentionItem]}`, oldest `since` first, `ready` items last: each session that waits on the caller, once, under the first **Needs you** row that holds, worded as the dashboard words it, then each reported success awaiting the caller's review |
+| `attention.list` | `{"workspace_id":"..."}` (optional; omitted lists every workspace). View | `{"items":[AttentionItem]}`, oldest `since` first, `ready` items last: each session that waits on the caller, once, under the first **Needs you** row that holds, worded as the dashboard words it, and each of the caller's sessions the server ended that nobody has opened (`ended`), then each reported success awaiting the caller's review |
 | `run.input.respond` | `{"run_id":"...","request_id":"...","option_id":"...","values":{...}}`; Steer | `{"status":"answered"}`, or `{"status":"already_answered"}` when an earlier answer won |
+| `run.report.get` | `{"run_id":"...","report_id":"..."}` (View); `report_id` is a success, failure or blocked report's `report_id` from the session's `workspace.timeline` entry | `{"report":{"id":"...","run_id":"...","outcome":"...","summary":"...","next_action":"...","body":"...","created_at":"..."}}`; `body` is absent for a report sent without one. A report of another session answers `-32000` exactly as an id that does not exist |
 
 An `AttentionItem` is `{kind, run_id, workspace_id, title,
-harness, reason, since}` plus what answering it needs. `kind` is one of
+harness, reason, since}` plus what answering it needs. A
+[stalled](failure-handling.md#stalled) session's item is a `needs-input` one
+that also carries `stalled`, the rule's name (`owed-wake`,
+`ready-not-queued` or `message-behind-turn`); its reason starts `Stalled: `
+and its `since` is when the rule began to hold. `kind` is one of
 `permission`, `question`, `queued-message`, `room-question`,
 `disconnected`,
-`blocked`, `needs-input`, `ready` or `failed`. `ready` is a finished session
+`blocked`, `needs-input`, `ready`, `failed` or `ended`. `ready` is a finished session
 whose success awaits review (reason `Finished: review the result`); it blocks
-nothing and is not Needs you. `permission` and
+nothing and is not Needs you. `ended` is a session of the caller's, ended in
+the last 7 days, that a server restart interrupted or that failed with no
+report from its agent, and that no member has opened, closed or archived
+since. Its reason is `Ended by a server restart with unmerged work on
+<branch> · open it to continue from the branch` when the server recorded a
+commit on the session's own branch and no pull request of the session's own
+repository merged after that commit, and `Ended by a
+server restart before it finished · open it to see where it stopped`
+otherwise; a failure leads with `Ended: <reason>`, or `Ended: failed` with no
+reason, in place of `Ended by a server restart`. An attached subsession is listed only once its parent has
+ended too. It has no `request` or `message`: opening the session is the
+answer. `permission` and
 `question` carry `request: {id, kind, title, options, schema}`; an enhanced
 session's `options` are `{id, label, kind}`, `kind` being `allow_once`,
 `allow_always`, `reject_once` or `reject_always` for a permission, and a
@@ -1192,9 +1442,11 @@ request, in either mode, offers `allow-once` (`allow_once`) and `deny-once`
 request is a `question` whose `request` also carries `url`: open that page,
 then accept or decline.
 `room-question` and `queued-message` carry
-`message: {id, body, from}`: a room
+`message: {id, body, from, via}`: a room
 question to answer with a `run.room.post` reply, and a steer request to
-decide with `run.room.decide`. A `room-question` whose text cannot be read
+decide with `run.room.decide`. `via` is the room message's: `agent mail`
+marks a held [typed wake](harnesses.md#typed-wake), which the server writes
+as the session's owner and no client can post. A `room-question` whose text cannot be read
 says `A teammate asked a question` and has no `message`. An item with no
 known `since` sorts last.
 
@@ -1272,10 +1524,12 @@ The dashboard also calls these methods through the same route:
 | `run.patch` | `RunPatchParams` (`{"run_id":"...","from":"...","to":"...","repo":"..."}`; `from` and `to` optional, `to` only with `from`; `repo` is a workspace ID from the session's `repos`, empty for the primary repo) | `RunPatchResult` - the same JSON shape the patch `GET` answers |
 | `coord.messages.list` | `{"workspace_id":"...","run_id":"...","correlation_id":"...","before":"...","limit":50}` (only `workspace_id` required; `run_id` matches either side) | `{"messages":[{"id":"...","workspace_id":"...","from_run_id":"...","to_run_id":"...","kind":"message"\|"question"\|"reply"\|"report","correlation_id":"...","body":"...","created_at":"...","delivered_at":"...","acked_at":"...","outcome":"...","summary":"...","next_action":"..."}],"next_before":"..."}` newest first; report fields only on `report` rows. See [coordination.md](coordination.md#seeing-agent-messages) |
 | `server.disk` | none | `ServerDiskResult` - the same JSON shape the disk `GET` answers |
-| `server.capacity` | none | `ServerCapacityResult`; any member. What the server measures before it starts or wakes a session: `memory_total_bytes`, `memory_available_bytes`, `memory_floor_bytes` (what it keeps available) and `start_memory_bytes` (the least a launch needs above that); `server_stall` against `server_stall_limit` (launches refused) and `host_stall` against `host_stall_limit` (VMs saved), each absent where it is not measured (no pressure accounting, or a server in the root cgroup); `disks` (`name`, `total_bytes`, `free_bytes`, `reserve_bytes`) and `start_disk_bytes`, or `disk_unchecked` when the disk check is off; `vms` (`awake`, `frozen`, `paused`, `saved`, `stopped`, and `closed`: of closed sessions, still in memory); `last_launch_refusal` and `last_wake_refusal` within 14 days (`at`, `op`, `cause`, `text`, and `run_id` for a super admin); `day` and `fortnight`, the [capacity counters](failure-handling.md#what-the-server-did-for-want-of-memory-or-disk) summed over the whole hours of the last 24 hours and 14 days (`kind`, `op`, `cause`, `count`, the byte sums, `waited_seconds`, `max_waited_seconds`, `last_at`). `memory_error`, `stall_error` and `disk_error` say why a measurement is missing; for a caller who is not a super admin they, and the `text` of a refusal with cause `unknown`, are a fixed sentence, since the server's error can name a path of the host |
-| `server.update_status` | `{"refresh":bool}` (optional) | `ServerUpdateStatusResult`; any member. Besides the update state it carries `channel` (`stable`, `beta` or `nightly`), `channel_pending` while a new server has not chosen and follows beta, `server_build`, and `latest_build` and `latest_channel` of the newest release on the channel; `channel_wait` is true while the running build is above it, so the server stays on its build until the channel reaches it. `pending.by_server` marks an update the server scheduled itself, and `declined` (`{"version","build","hotfix"}`) is the build it no longer schedules by itself. `channel_pointers` maps `nightly`, `beta` and `stable` to `{"version","build","hotfix","published_at"}`, each only for a pointer the last check fetched and verified, so a channel whose pointer stopped moving shows its age; it is display only. Builds and hotfixes are absent for build 0 |
+| `server.capacity` | none | `ServerCapacityResult`; any member. What the server measures before it starts or wakes a session: `memory_total_bytes`, `memory_available_bytes`, `memory_floor_bytes` (what it keeps available) and `start_memory_bytes` (the least a launch needs above that); `server_stall` against `server_stall_limit` (launches refused) and `host_stall` against `host_stall_limit` (VMs saved), each absent where it is not measured (no pressure accounting, or a server in the root cgroup); `disks` (`name`, `total_bytes`, `free_bytes`, `reserve_bytes`) and `start_disk_bytes`, or `disk_unchecked` when the disk check is off; `vms` (`awake`, `frozen`, `paused`, `saved`, `stopped`, and `closed`: of closed sessions, still in memory); `last_launch_refusal` and `last_wake_refusal` within 14 days (`at`, `op`, `cause`, `text`, and `run_id` for a super admin); `day` and `fortnight`, the [capacity counters](failure-handling.md#what-the-server-did-for-want-of-memory-or-disk) summed over the whole hours of the last 24 hours and 14 days (`kind`, `op`, `cause`, `count`, the byte sums, `waited_seconds`, `max_waited_seconds`, `last_at`), and `awake_vm_seconds_day` and `awake_vm_seconds_fortnight`, the time session VMs were awake or frozen over the same hours, summed over the VMs, each absent when zero. `memory_error`, `stall_error` and `disk_error` say why a measurement is missing; for a caller who is not a super admin they, and the `text` of a refusal with cause `unknown`, are a fixed sentence, since the server's error can name a path of the host |
+| `server.update_status` | `{"refresh":bool}` (optional) | `ServerUpdateStatusResult`; any member. Besides the update state it carries `channel` (`stable`, `beta` or `nightly`), `channel_pending` while a new server has not chosen and follows beta, `server_build`, and `latest_build` and `latest_channel` of the newest release on the channel; `channel_wait` is true while the running build is above it, so the server stays on its build until the channel reaches it. `auto_update` is when the server applies a release by itself: `off`, `idle` or `available` ([install.md](install.md#automatic-updates)); `prompt` is the release an `off` server asks its super admins to apply, and `auto_update_note` is `off` or `dropped` on a server that updated itself before the setting existed, until a super admin chooses. `pending.by_server` marks an update the server scheduled itself and `pending.rule` the setting it applies under, `last.rule` the one the previous update applied under, `waiting.starting` how many sessions have not finished launching, `waiting.retry_at` when an `available` update tries again after a starting session undid an attempt, and `declined` (`{"version","build","hotfix"}`) is the build it no longer schedules by itself. `channel_pointers` maps `nightly`, `beta` and `stable` to `{"version","build","hotfix","published_at"}`, each only for a pointer the last check fetched and verified, so a channel whose pointer stopped moving shows its age; it is display only. Builds and hotfixes are absent for build 0 |
+| `server.auto_update_set` | `{"auto_update":"off"\|"idle"\|"available"}`; super admin only | `{"auto_update":"off","previous":"idle","retired":"v0.9.0-nightly.14"}`. `retired` is the update the server had scheduled itself, cleared because the setting is now `off`; it is not declined, so the next check prompts for it. The call clears `auto_update_note`, and the server takes the release its last check found under the new setting at once, unless scheduling that release is failing, which keeps to its backoff |
 | `server.release_channel_set` | `{"channel":"stable"\|"beta"\|"nightly","dry_run":bool}`; super admin only | `{"channel":"beta","previous":"nightly","saved":bool,"running":{"version","channel","build","hotfix"},"target":{...},"target_error":"...","wait":bool,"retired":"v0.9.0-nightly.14","kept":"v0.9.0-nightly.14","kept_error":"..."}` - what the confirmation states: the running release, the newest on `channel` by its signed pointer (`target`, or `target_error` when it cannot be read) and whether the server would wait on its build. `retired` is the pending update the new channel does not take, which saving retires as failed. `kept` is a pending update the change left in place because its manifest could not be fetched to check it, with the fetch error in `kept_error`; the server still refuses it at its idle moment if the channel does not take it. `dry_run` saves nothing; otherwise the channel is saved and checked at once. It never installs anything ([install.md](install.md#release-channel)) |
 | `system.stats` | `{"since_ms":1761100000000}` (optional; Unix milliseconds, 0 or absent returns the whole window) | `SystemStatsResult` - `{"interval_ms":5000,"retention_ms":3600000,"host":{"cpu_cores","memory_total_bytes","swap_total_bytes","uptime_seconds"},"host_error":"","samples":[{"t_ms","cpu_user","cpu_system","cpu_iowait","cpu_steal","memory_used_bytes","memory_available_bytes","memory_free_bytes","swap_used_bytes","load1","load5","load15","net_rx_bps","net_tx_bps","disk_read_bps","disk_write_bps","pressure_cpu","pressure_memory","pressure_io"}],"containers_at_ms":0,"containers_error":"","containers":[{"owner_kind":"run"\|"browser"\|"member","owner_id","member_id","workspace_id","title","status","cpu_cores","cpu_limit_cores","cpu_throttled_percent","memory_bytes","host_memory_bytes","memory_limit_bytes","pids","pids_limit","net_rx_bps","net_tx_bps","disk_read_bps","disk_write_bps"}],"others":{"containers","cpu_cores","memory_bytes"}}`. The host is sampled every 5 s from server start and kept for an hour; CPU fields are percent of all cores over the interval, and the `pressure_*` fields (PSI `some avg10`) are absent without `/proc/pressure`. Host sampling reads `/proc` and `/sys`, so on a non-Linux server `host_error` says so. Containers are sampled only while a `system.stats` call arrived in the last 60 s; a call while idle starts sampling without waiting for it and the next sample follows 1 s later. `containers` is empty and `containers_at_ms` 0 when the latest snapshot is older than two intervals, and `containers_error` carries the Docker error when sampling failed. A session's browser sidecar is its own entry with `owner_kind` `browser`, the session's id and its own limits. `cpu_cores` and the rate fields are absent until a container has two samples; `cpu_limit_cores` is absent when unlimited. `memory_bytes` is the use `memory_limit_bytes` caps; for a VM that is the use inside the VM, and `host_memory_bytes` is what the VM holds of the host's memory, absent for a Docker container or when the VM's cgroup could not be read. A member sees only their own containers; `others` sums the rest, counting `host_memory_bytes` where present, and any container with no session or member owner, and is absent when empty |
+| `run.held` | `RunIDParams` (`{"run_id":"..."}`) | `RunHeld` - `{"lines":["..."],"window_seconds":60,"periods":600,"throttled_periods":120,"limit_cpus":2,"cpu_waited_percent":38.2}`; refused exactly as `run.get` for a session the caller cannot reach. What held the session's VM back for CPU over about the last minute, read from its unit's cgroup every 10 s: `periods` and `throttled_periods` from `cpu.stat`, `limit_cpus` from `cpu.max` (absent without a limit), and `cpu_waited_percent`, the share of the window `cpu.pressure` counts as `some`, absent without pressure. `lines` are the sentences to show, empty when nothing held it back ([A session held back for CPU or memory](failure-handling.md#a-session-held-back-for-cpu-or-memory)). Until the server has 30 s of readings, while the session is paused or its VM asleep, from the first reading after the VM was frozen or stopped (at most 10 s later), and when the last reading is over 30 s old, there is no CPU line or figure, and never for a Docker session. A VM started again begins a new window. For memory, also while the VM is asleep: `frozen_since` while the memory brake keeps the VM frozen, or `frozen_before_restart` for one a server before this one froze; `memory_saved_at` while it sleeps saved to disk for memory; `last_frozen` and `last_memory_save` (`from`, `to`) for the last brake freeze and save for memory that ended within the last hour. Times are RFC 3339 |
 | `server.run_limits` | optional `cpus`, `memory_bytes`, `pids` (`0` clears one); setting any is admin only | `{"limits":{...},"default":{...},"effective":{...}}` - what an admin set, what an unset field gets (the flag or automatic value), and what a session with no override of its own gets. New containers only. `run.launch` takes `limits` `{cpus,memory_bytes,pids}` to override them for one session |
 | `server.sysbox.status` | none; admin only | `{"state":"on"\|"off"\|"unsupported"\|"installing"\|"failed","reason":"...","log":"..."}` - whether Docker lists `sysbox-runc`. `reason` explains `off`, `unsupported` and `failed`; `off` with a reason naming `sudo aether-server sysbox install` means the server is not root. `log` is the last 8 KiB of installer output |
 | `server.sysbox.install` | none; admin only | the same status. Starts the installer in the background, one at a time; a call while one runs returns `installing`. Poll `server.sysbox.status` until `on`, `unsupported` or `failed`. The server then uses Sysbox for new containers at once. Never retried after a transport failure. While it runs, `server.update` answers `-32003` |
@@ -1404,7 +1658,7 @@ anything.
 
 ### Session branch and pull request methods
 
-These session native `git` and `gh` in a live session's sandbox, as the session's
+These run native `git` and `gh` in a live session's sandbox, as the session's
 account, like the other `run.git.*` and `run.pr.*` methods. `run.git.log`
 needs view; `run.pr.merge` needs push and steering, re-checked before every
 command. A session whose sandbox is gone fails with `-32002`
@@ -1601,7 +1855,7 @@ path, a `..` or empty segment, a backslash, or a NUL byte is refused.
 
 | Method | Does |
 | --- | --- |
-| `home.tree` | Lists the immediate subsessions of a directory, sorted by name, with nothing left out: dotfiles, agent runtime folders, and credential files are listed. `kind` is `dir`, `file`, or `link` for a symlink; sockets, FIFOs, and devices are omitted. `locked` marks a credential file. |
+| `home.tree` | Lists the immediate children of a directory, sorted by name, with nothing left out: dotfiles, agent runtime folders, and credential files are listed. `kind` is `dir`, `file`, or `link` for a symlink; sockets, FIFOs, and devices are omitted. `locked` marks a credential file. |
 | `home.read` | Reads one file with the rules and result of `config.read`. |
 | `home.write` | Saves complete UTF-8 text with the revision rules of `config.write`. An empty `revision` creates the file as `0644`, with any missing parent directories, and refuses an existing one. |
 | `home.mkdir` | Creates one directory, `0700`. Its parent must exist and the name must be free. |
@@ -1654,7 +1908,7 @@ admission.
 `config.roots` returns each agent's `runtime_ignores` and
 `credential_names`. `runtime_ignores` contains case-sensitive patterns
 anchored at the agent's directory; one matches a path and everything below
-it, `*` matches any session of characters within one name, and trailing slashes
+it, `*` matches any run of characters within one name, and trailing slashes
 are ignored for matching. These lists are per agent, so a runtime file
 ignored for Claude is not implicitly ignored for OMP or a member-defined
 custom agent. Known credential names wherever they occur in a path, and every
@@ -1804,7 +2058,7 @@ A cumulative response after checkout cleanup is the last recorded snapshot,
 not a live filesystem read, and carries `recorded:true`. It is measured
 against the tree of the effective base that snapshot's stats used, which the
 snapshot store records in the same ref transaction that publishes the
-snapshot, so the pair never splits. Stopping a session's watcher, as run
+snapshot, so the pair never splits. Stopping a session's watcher, as session
 completion does, takes one last snapshot first, so the final `run.diff` and
 the recorded diff include changes made in the seconds before the stop.
 
@@ -2009,7 +2263,7 @@ exceeds the 64 MiB limit`.
   what gh, or the container that could not run it, printed - prefixed with
   `gh --version exited <code>` when the status is `broken`, and the output
   after it when there was any. A gh that
-  cannot do the login also carries `remedy`, the command the member sessions,
+  cannot do the login also carries `remedy`, the command the member runs,
   and `admin_remedy`, what a server admin has to run first when the
   server's own standard image is the one without a usable gh:
 
@@ -2382,7 +2636,7 @@ the server snapshot from loading.
   change, answers `-32002` too, carrying git's message, because the member
   fixes it in their own repository. Only a failed fetch - an unreachable
   server, a key git could not use - answers `-32603`.
-- Every git command that dials a remote is bounded at ten minutes and sessions
+- Every git command that dials a remote is bounded at ten minutes and runs
   with `GIT_TERMINAL_PROMPT=0`, so git cannot block on its own credential
   prompt. The bound covers the compare and the push separately, so a
   `repo.push` that compares and then pushes can take twenty minutes;
@@ -2541,7 +2795,7 @@ the server snapshot from loading.
   against `checksums.txt`, staged beside the binary and renamed over it,
   exactly as the command does. On macOS with a directory this account
   cannot write (`admin-prompt`) the route is longer, and its one privileged
-  step sessions outside this process:
+  step runs outside this process:
 
   1. It downloads and verifies the release as the user into a private
      staging directory, `<user cache>/aether/update`
@@ -2556,7 +2810,7 @@ the server snapshot from loading.
      through. Cloudfield never sees your password.`), and the system's own
      last line, "Touch ID or enter your password to allow this." The
      password or Touch ID match goes to macOS's authorization service;
-     nothing is stored, piped, or logged by Cloudfield. Root sessions one fixed
+     nothing is stored, piped, or logged by Cloudfield. Root runs one fixed
      `sh` command made of
      system tools - a `0600` temp file in the destination directory, a
      copy, a SHA-256 check against the digest baked into the command text,
@@ -2647,8 +2901,8 @@ the temp directory so it never holds the app directory open), and exits
     that changed nothing, and restart the app for nothing), or `no signed
     release is published yet; this aether stays on <version>` when no
     release has a signed manifest and the server names none.
-  - `-32003` (conflict, 409): `an update is already running in this
-    gateway` - a second click from another tab while the dialog is up.
+  - `-32003` (conflict, 409): `a release lookup or install is already
+    running in this gateway` - a second click from another tab while the dialog is up.
   - `-32004` (unavailable, 503): everything else, carrying the real
     message after an `install <tag>: ` prefix - a download or checksum
     error, osascript failing to start, root's checksum check failing
@@ -2744,7 +2998,7 @@ member as `actor_id`. It is private: the server sends it, on the stream and in
 
 ```json
 {"type":"assistant.notice","payload":{"member_id":"mem_...","run_id":"run_...",
- "kind":"needs_input","title":"Run \"Fix flaky login test\" needs your input",
+ "kind":"needs_input","title":"Session \"Fix flaky login test\" needs your input",
  "body":"Question: Which database should the test use?"}}
 ```
 
@@ -3058,7 +3312,7 @@ not create new shell tabs.
 
 The session item log of a session with `acp: true` ([enhanced-sessions.md](enhanced-sessions.md)):
 the items already logged after the client's cursor, then each new one as the
-agent sends it. Any other session is refused with `-32602` and `run <run_id>
+agent sends it. Any other session is refused with `-32602` and `session <run_id>
 does not run its agent over ACP`. Every frame is JSON text.
 
 1. Client sends one header frame. `write` asks for the session's control lease
@@ -3154,8 +3408,8 @@ does not run its agent over ACP`. Every frame is JSON text.
    the seven-second review expires.
 
 The socket closes **1012** `session stream ended; resubscribe with
-after_seq` when the session ends or restarts, when the session has no session
-and one starts, or when the client falls 1024 items behind: reconnect with
+after_seq` when the session ends or restarts, when the session has no agent
+conversation and one starts, or when the client falls 1024 items behind: reconnect with
 your last `seq`. It closes **1008** when membership is withdrawn. Losing
 Steer only drops the lease, as on an interactive attach: the server sends a
 `control` frame with `revocation_reason:"permission"` and the socket stays
@@ -3165,7 +3419,7 @@ open as a viewer. A session accepts at most 32 of these sockets at once; the nex
 ### `GET /ws/terminal?tab=<tab>`
 
 The member environment terminal uses the same binary-output and JSON-control
-framing as run attaches. The `tab` query is `main` or a client-selected name
+framing as session attaches. The `tab` query is `main` or a client-selected name
 matching `^[a-z0-9-]{1,32}$`.
 
 With `assistant_login=claude` or `assistant_login=codex` the stream is that

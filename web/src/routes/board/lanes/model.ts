@@ -24,6 +24,8 @@ export interface SectionLane extends LaneBase {
   open: boolean
   /** Runs in this section that ended before the window. */
   before: number
+  /** `before` is a lower bound: the server holds finished sessions of this section, with subsessions it has not counted, that were not read. */
+  beforeAtLeast: boolean
   member?: Member
 }
 
@@ -100,6 +102,8 @@ export interface LanesInput {
   /** Enhanced runs can show subagents. */
   canShowAgents: (card: BoardCard) => boolean
   archived: boolean
+  /** Finished rows in scope the server holds and `cards` leave out, and the viewer's own among them: each ended before any window read so far. */
+  unread: { rows: number; mine: number }
 }
 
 export interface LanesModel {
@@ -281,19 +285,30 @@ export function buildLanes(input: LanesInput): LanesModel {
   const { window, open, ctx } = input
   const least = (window.end - window.start) / 300
   const all = units(input).sort(unitOrder)
-  const sections = new Map<string, { label: string; member?: Member; units: Unit[]; before: number; finished: boolean }>()
+  const { unread } = input
+  const sections = new Map<string, { label: string; member?: Member; units: Unit[]; before: number; atLeast: boolean; finished: boolean }>()
   const sectionKeys: string[] = []
   if (input.group === 'status') {
     for (const group of sectionOrder) {
-      sections.set(group, { label: group === 'finished' && input.archived ? 'Archived' : groupLabel[group], units: [], before: 0, finished: group === 'finished' })
+      const finished = group === 'finished'
+      sections.set(group, {
+        label: finished && input.archived ? 'Archived' : groupLabel[group], units: [], finished,
+        before: finished ? unread.rows : 0, atLeast: finished && unread.rows > 0,
+      })
       sectionKeys.push(group)
     }
   } else {
-    const owners = [...new Set(all.map(ownerKey))]
+    const viewer = unread.mine > 0 && ctx.viewerID ? [ctx.viewerID] : []
+    const owners = [...new Set([...all.map(ownerKey), ...viewer])]
     const name = (id: string) => ctx.members[id]?.display_name ?? id
     owners.sort((a, b) => Number(b === ctx.viewerID) - Number(a === ctx.viewerID) || name(a).localeCompare(name(b)))
     for (const id of owners) {
-      sections.set(id, { label: id === ctx.viewerID ? `${name(id)} (you)` : name(id), member: ctx.members[id], units: [], before: 0, finished: false })
+      const own = id === ctx.viewerID
+      sections.set(id, {
+        label: own ? `${name(id)} (you)` : name(id), member: ctx.members[id], units: [], finished: false,
+        // Rows the server left out are counted as the viewer's or not, never by which teammate owns them.
+        before: own ? unread.mine : 0, atLeast: own ? unread.mine > 0 : unread.rows > unread.mine,
+      })
       sectionKeys.push(id)
     }
   }
@@ -301,7 +316,7 @@ export function buildLanes(input: LanesInput): LanesModel {
   for (const unit of all) {
     const section = sections.get(input.group === 'status' ? unit.group : ownerKey(unit))!
     const shown = unit.members.filter((lane) => reaches(lane, window))
-    section.before += unit.members.filter((lane) => lane.end < window.start).length
+    section.before += unit.members.filter((lane) => lane.end < window.start).length + (unit.root.run.subsessionsLeft?.finished ?? 0)
     inWindow += shown.length
     if (shown.length > 0) section.units.push({ ...unit, members: shown })
   }
@@ -322,7 +337,7 @@ export function buildLanes(input: LanesInput): LanesModel {
     const count = section.units.reduce((n, unit) => n + unit.members.length, 0)
     const sectionOpen = open.get(key) ?? !section.finished
     // Like the sidebar and the board, a session counts with its subsessions as one.
-    lanes.push({ kind: 'section', key, level: 1, label: section.label, count: section.units.length, open: sectionOpen, before: section.before, member: section.member })
+    lanes.push({ kind: 'section', key, level: 1, label: section.label, count: section.units.length, open: sectionOpen, before: section.before, beforeAtLeast: section.atLeast, member: section.member })
     if (!sectionOpen) {
       if (!section.finished || count === 0) continue
       const members = section.units.flatMap((unit) => unit.members)

@@ -5,11 +5,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -461,5 +463,139 @@ func TestHandoffTransientEvidenceRetriesAndPublishesOneRoomRecord(t *testing.T) 
 	}
 	if !strings.Contains(page.Items[0].Body, "handoff-packet") {
 		t.Fatalf("handoff room record = %q, want packet attribution", page.Items[0].Body)
+	}
+}
+
+// The member who asked for a held mail wake reads the refusal on its card.
+func TestAMailWakeRefusedOverADraftTellsTheMemberWhatToDo(t *testing.T) {
+	refused := fmt.Errorf("%w: scheduler: %w", collab.ErrWakeNotTyped, domain.ErrWakeDraft)
+	want := "collab: the line was not typed and stays queued: scheduler: typed wake held: the terminal may have text that was not sent; send it with Enter and the line is typed after that"
+	if got := collaborationRPCError(refused); got.Code != protocol.CodeUnavailable || got.Message != want {
+		t.Fatalf("refusal = %+v, want %q", got, want)
+	}
+	held := fmt.Errorf("%w: scheduler: %w: the terminal printed 120ms ago", collab.ErrWakeNotTyped, domain.ErrWakeHeld)
+	if got := collaborationRPCError(held); got.Code != protocol.CodeUnavailable || got.Message != held.Error() {
+		t.Fatalf("another refusal = %+v, want the server's error %q", got, held)
+	}
+}
+
+// run.room.list with an idempotency key answers what became of the caller's
+// own message under that key. Another member's key, a key of another
+// session and a key nobody used all answer alike, with no message, and a
+// member who may not view the session is refused.
+func TestRoomListByIdempotencyKeyFindsOnlyTheCallersMessage(t *testing.T) {
+	e := newTestEnv(t, nil)
+	e.srv.cfg.Services.Rooms = &handlerRoomService{}
+	_, vera := addMember(t, e, "Vera", domain.RoleViewer, false)
+	mine := handlerRoomMessage("room-mine", e.ws.ID, e.run.ID, e.member.ID)
+	mine.IdempotencyKey = "key-1"
+	if err := e.store.CreateRoomMessage(t.Context(), mine); err != nil {
+		t.Fatal(err)
+	}
+	lookup := func(member domain.MemberID, run domain.RunID, key string) (protocol.RoomMessageListResult, error) {
+		var res protocol.RoomMessageListResult
+		err := handlerCallJSON(t, e, member, protocol.MethodRunRoomList, protocol.RunRoomListParams{
+			WorkspaceID: string(e.ws.ID), RunID: string(run), IdempotencyKey: key}, &res)
+		return res, err
+	}
+	got, err := lookup(e.member.ID, e.run.ID, "key-1")
+	if err != nil || !got.ByKey || len(got.Messages) != 1 || got.Messages[0].ID != mine.ID || got.Messages[0].ActorID != string(e.member.ID) || got.Messages[0].State != protocol.RoomMessageQueued {
+		t.Fatalf("the sender's lookup = %+v, %v, want their message", got, err)
+	}
+	theirs, err := lookup(vera.ID, e.run.ID, "key-1")
+	unused, unusedErr := lookup(vera.ID, e.run.ID, "never-used")
+	if err != nil || unusedErr != nil || theirs.Messages == nil || len(theirs.Messages) != 0 || len(unused.Messages) != 0 {
+		t.Fatalf("another member's lookup of the key = %+v, %v; of an unused key = %+v, %v; want both empty", theirs, err, unused, unusedErr)
+	}
+	a, _ := json.Marshal(theirs)
+	b, _ := json.Marshal(unused)
+	if string(a) != string(b) {
+		t.Fatalf("another member's key answers %s, an unused key %s: they must not differ", a, b)
+	}
+	if _, err := lookup(e.member.ID, e.run.ID, strings.Repeat("k", protocol.CollaborationMaxIdempotencyKeyBytes+1)); err == nil {
+		t.Fatal("an over-long key was looked up")
+	}
+	if _, err := lookup(e.member.ID, "run-nope", "key-1"); err == nil {
+		t.Fatal("a lookup in a session that does not exist succeeded")
+	}
+	// The same key in another session of the caller's is another message.
+	other := createRunWithStatus(t, e, domain.RunRunning)
+	if got, err := lookup(e.member.ID, other.ID, "key-1"); err != nil || len(got.Messages) != 0 {
+		t.Fatalf("the key in another session = %+v, %v, want none", got, err)
+	}
+}
+
+// A member who lost access to the workspace can no longer read what became
+// of a message they sent a session in it: the lookup is refused like one in
+// a session that does not exist.
+func TestRoomListByIdempotencyKeyNeedsViewOfTheSession(t *testing.T) {
+	e := newAccessEnv(t, nil)
+	e.srv.cfg.Services.Rooms = &handlerRoomService{}
+	ctx := context.Background()
+	if err := e.db.GrantWorkspace(ctx, e.wsA.ID, e.u.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	run := &domain.Run{WorkspaceID: e.wsA.ID, MemberID: e.u.ID, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/run-t"}
+	if err := e.db.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	mine := handlerRoomMessage("room-u", e.wsA.ID, run.ID, e.u.ID)
+	mine.IdempotencyKey = "key-u"
+	if err := e.db.CreateRoomMessage(ctx, mine); err != nil {
+		t.Fatal(err)
+	}
+	params := protocol.RunRoomListParams{WorkspaceID: string(e.wsA.ID), RunID: string(run.ID), IdempotencyKey: "key-u"}
+	var res protocol.RoomMessageListResult
+	if err := handlerCallJSON(t, e.testEnv, e.u.ID, protocol.MethodRunRoomList, params, &res); err != nil || len(res.Messages) != 1 {
+		t.Fatalf("the sender's lookup while they have access = %+v, %v", res, err)
+	}
+	if err := handlerCallJSON(t, e.testEnv, e.v.ID, protocol.MethodRunRoomList, params, nil); err == nil {
+		t.Fatal("a member never granted the workspace looked a key up in its session")
+	}
+	if err := e.db.RevokeWorkspaceGrant(ctx, e.wsA.ID, e.u.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	err := handlerCallJSON(t, e.testEnv, e.u.ID, protocol.MethodRunRoomList, params, nil)
+	missing := handlerCallJSON(t, e.testEnv, e.u.ID, protocol.MethodRunRoomList, protocol.RunRoomListParams{WorkspaceID: string(e.wsA.ID), RunID: "run-nope", IdempotencyKey: "key-u"}, nil)
+	if err == nil || missing == nil || err.Error() != strings.ReplaceAll(missing.Error(), "run-nope", string(run.ID)) {
+		t.Fatalf("after access was revoked the lookup answered %v; of a session that does not exist %v; want the same refusal", err, missing)
+	}
+}
+
+// A steer queued behind a running turn is marked steerable when its agent
+// can take it into that turn, and with the turn's start once it has waited
+// there for the ten minutes by the session's clock, whatever its row says.
+// The run's queue is read once for the page.
+func TestRoomListMarksASteerQueuedBehindARunningTurn(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	turn := now.Add(-time.Hour)
+	behind := func(ago time.Duration, steerable bool) acphost.Behind {
+		return acphost.Behind{QueuedAt: now.Add(-ago), TurnStartedAt: turn, Steerable: steerable}
+	}
+	runs := &fakeRuns{behind: map[string]acphost.Behind{
+		"long": behind(collab.QueuedBehindTurnAfter, true), "recent": behind(collab.QueuedBehindTurnAfter-time.Second, true),
+		"taken": behind(time.Hour, true), "unsteerable": behind(time.Hour, false),
+	}}
+	srv := &Server{cfg: Config{Runs: runs}}
+	old := collaborationTime(now.Add(-time.Hour))
+	queued := func(id string) protocol.RoomMessage {
+		return protocol.RoomMessage{ID: id, RunID: "run", State: protocol.RoomMessageSent, AgentDelivery: "queued", UpdatedAt: old}
+	}
+	taken := queued("taken")
+	taken.AgentDelivery = "delivered"
+	messages := []protocol.RoomMessage{queued("long"), queued("recent"), queued("unsteerable"), taken, queued("no-turn")}
+	srv.markBehindTurn(messages, now)
+	want := map[string]protocol.RoomMessage{
+		"long":        {BehindTurnSince: collaborationTime(turn), BehindTurnSteerable: true},
+		"recent":      {BehindTurnSteerable: true},
+		"unsteerable": {BehindTurnSince: collaborationTime(turn)},
+	}
+	for _, m := range messages {
+		if w := want[m.ID]; m.BehindTurnSince != w.BehindTurnSince || m.BehindTurnSteerable != w.BehindTurnSteerable {
+			t.Errorf("%s: behind_turn_since %q steerable %v, want %q %v", m.ID, m.BehindTurnSince, m.BehindTurnSteerable, w.BehindTurnSince, w.BehindTurnSteerable)
+		}
+	}
+	if runs.behindReads != 1 {
+		t.Errorf("the run's queue was read %d times for one page, want once", runs.behindReads)
 	}
 }

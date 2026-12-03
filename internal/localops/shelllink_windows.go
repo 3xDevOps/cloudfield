@@ -57,10 +57,15 @@ func (object *shellLinkCOM) release() {
 
 func shellLinkHRESULT(operation string, result uintptr) error {
 	// COM returns HRESULT, not GetLastError. Every nonnegative HRESULT succeeds.
-	if code := uint32(result); int32(code) < 0 {
-		return fmt.Errorf("%s failed with HRESULT 0x%08x", operation, code)
+	code := uint32(result)
+	if int32(code) >= 0 {
+		return nil
 	}
-	return nil
+	// FACILITY_WIN32: the low word is the Win32 error the shell hit.
+	if code>>16 == 0x8007 {
+		return fmt.Errorf("%s failed with HRESULT 0x%08x: %w", operation, code, syscall.Errno(code&0xffff))
+	}
+	return fmt.Errorf("%s failed with HRESULT 0x%08x", operation, code)
 }
 
 func writeShellLink(path, target, workingDir string) error {

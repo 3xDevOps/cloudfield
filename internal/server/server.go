@@ -108,6 +108,14 @@ type Config struct {
 	// WaitConditions replaces the watch service as the reader of the
 	// conditions agents' waiting reports name, for tests.
 	WaitConditions scheduler.WaitConditions
+	// WakeSweep is how often the wake an idle Enhanced session is owed is
+	// retried, for tests. Zero keeps 30 seconds.
+	WakeSweep time.Duration
+	// WaitPoll is how often a pull request an agent waits on is read, for
+	// tests. It also sets the watch service's tick, which runs all its
+	// periodic work, to a quarter of itself. Zero keeps reads one to five
+	// minutes apart and a 15 second tick.
+	WaitPoll time.Duration
 	// StandardImage is the server-owned image used for all runs until member
 	// image selection is available. Empty uses DefaultStandardImage.
 	StandardImage string
@@ -315,7 +323,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if err = os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return nil, fmt.Errorf("server: create data dir: %w", err)
 	}
-	if s.db, err = store.Open(StorePath(cfg.DataDir)); err != nil {
+	if s.db, err = openStore(StorePath(cfg.DataDir)); err != nil {
 		return nil, err
 	}
 	preferences := preference.New(s.db, filepath.Join(cfg.DataDir, "preference-tombstones"))
@@ -447,17 +455,17 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			return s.sched.PersistDevelopmentLease(run, surface, lease)
 		}})
 	secrets := secretstore.New(filepath.Join(cfg.DataDir, "workspace-secrets"))
-	mem, err := newMemory(Deps{Store: s.db, Bus: s.bus, Events: s.log})
+	mem, err := newMemory(Deps{Store: s.db, Spares: s.db.WithSpares(), Bus: s.bus, Events: s.log})
 	if err != nil {
 		return nil, fmt.Errorf("server: build team memory: %w", err)
 	}
 	var egressProxy scheduler.EgressProxy
 	if s.docker != nil {
-		s.egress = []*egress.Proxy{egress.New(s.docker, s.db, s.bus)}
+		s.egress = []*egress.Proxy{egress.New(s.docker, s.db.WithSpares(), s.bus)}
 		// Docker's proxy keeps serving the sessions started on Docker before
 		// session-runtime was vm.
 		if vms, ok := s.rt.(*vm.Runtime); ok {
-			s.egress = append(s.egress, egress.New(vms, s.db, s.bus))
+			s.egress = append(s.egress, egress.New(vms, s.db.WithSpares(), s.bus))
 		}
 		egressProxy = s.egress[len(s.egress)-1]
 	}
@@ -466,7 +474,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		waitConditions = cfg.WaitConditions
 	}
 	if s.sched, err = scheduler.New(scheduler.Config{
-		Store:          s.db,
+		Store:          s.db.WithSpares(),
 		Runtime:        s.rt,
 		Bus:            s.bus,
 		WaitConditions: waitConditions,
@@ -597,6 +605,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Config:     cfg,
 		DataDir:    cfg.DataDir,
 		Store:      s.db,
+		Spares:     s.db.WithSpares(),
 		Bus:        s.bus,
 		Events:     s.log,
 		Runs:       s.sched,
@@ -633,6 +642,11 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	}
 	if err = s.ssh.RecoverMergeArchives(ctx); err != nil {
 		return nil, err
+	}
+	// A right to steer lost while the server was down ends the choices it
+	// covered. A session this fails on keeps the server up.
+	if sweepErr := scheduler.EndLostAutoAllow(ctx, s.db, s.bus); sweepErr != nil {
+		slog.Warn("server: at start, ending Always allow choices whose member may no longer steer the session failed; a running session ends at its next request or read, a closed one only at a later sweep while the right is still lost", "error", sweepErr)
 	}
 	// A login left behind is retried at the next start; it never keeps the
 	// server down.
@@ -723,6 +737,10 @@ func (s *Server) serveWeb(ctx context.Context) {
 
 // StorePath is the server's database under dataDir.
 func StorePath(dataDir string) string { return filepath.Join(dataDir, "aether.db") }
+
+// openStore is a variable so the package's tests start a server on a copy of
+// a migrated database (docs/testing.md).
+var openStore = store.Open
 
 // HostKeyPath is where the server keeps its SSH host key under dataDir.
 // The key derives the server's id at an edge.
@@ -853,6 +871,19 @@ func (s *Server) Run(ctx context.Context) error {
 		}
 		if err := s.git.ShareDetachedHistory(runCtx, workspaceOf); err != nil && runCtx.Err() == nil {
 			slog.Warn("server: share diff history with workspace repositories", "error", err)
+		}
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		// A start is not kept waiting, nor slowed, by old events.
+		select {
+		case <-runCtx.Done():
+			return
+		case <-s.sched.RecoveryReady():
+		}
+		if err := s.log.CompactOverlaps(runCtx); err != nil && runCtx.Err() == nil {
+			slog.Warn("server: compact stored overlap events; the next start resumes", "error", err)
 		}
 	}()
 	go func() {

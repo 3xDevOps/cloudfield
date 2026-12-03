@@ -123,7 +123,7 @@ describe('frozen terminal presentation', () => {
       .find((span) => span.textContent?.startsWith('H'))!
 
     expect(getComputedStyle(wrapped).color).toBe('rgb(10, 20, 30)')
-    expect(getComputedStyle(wrapped).fontWeight).toBe('bold')
+    expect(getComputedStyle(wrapped).fontWeight).toBe('700')
     expect(getComputedStyle(wrapped).fontStyle).toBe('italic')
     expect(getComputedStyle(wrapped).textDecoration).toContain('underline')
     expect(getComputedStyle(inverse).color).toBe('rgb(68, 85, 102)')
@@ -235,7 +235,7 @@ describe('frozen terminal presentation', () => {
     const styled = leaves.find((span) => span.textContent === '界')!
     expect(getComputedStyle(styled).color).toBe('rgb(10, 20, 30)')
     expect(getComputedStyle(styled).backgroundColor).toBe('rgb(40, 50, 60)')
-    expect(getComputedStyle(styled).fontWeight).toBe('bold')
+    expect(getComputedStyle(styled).fontWeight).toBe('700')
     expect(getComputedStyle(styled).fontStyle).toBe('italic')
     expect(getComputedStyle(styled).textDecoration).toContain('underline')
   })

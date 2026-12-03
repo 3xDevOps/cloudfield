@@ -24,7 +24,7 @@ func addLogin(t *testing.T, db *DB, member domain.MemberID, name string) domain.
 	if err != nil {
 		t.Fatal(err)
 	}
-	l, err := db.AddAgentLogin(context.Background(), domain.AgentLogin{MemberID: member, Agent: "claude", ID: id, Name: name, CreatedAt: time.Now()}, "")
+	l, err := db.AddAgentLogin(context.Background(), domain.AgentLogin{MemberID: member, Agent: "claude", ID: id, Name: name, Shared: true, CreatedAt: time.Now()}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestAgentLoginsOrderAndLeaveNoRowWhenNoneAreLeft(t *testing.T) {
 	if err != nil || !slices.Equal(loginIDs(logins), []domain.LoginID{domain.DefaultLogin, work.ID, spare.ID}) || !logins[0].Automatic || !logins[2].Automatic {
 		t.Fatalf("logins = %+v, %v; want default, work, spare, all automatic", logins, err)
 	}
-	if _, err = db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: ada.ID, Agent: "claude", ID: "lgn-other00000", Name: "work", CreatedAt: time.Now()}, ""); !errors.Is(err, ErrConflict) {
+	if _, err = db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: ada.ID, Agent: "claude", ID: "lgn-other00000", Name: "work", Shared: true, CreatedAt: time.Now()}, ""); !errors.Is(err, ErrConflict) {
 		t.Fatalf("a second login named work: %v; want ErrConflict", err)
 	}
 	if err = db.RenameAgentLogin(ctx, ada.ID, "claude", spare.ID, "work"); !errors.Is(err, ErrConflict) {
@@ -72,11 +72,11 @@ func TestAgentLoginsOrderAndLeaveNoRowWhenNoneAreLeft(t *testing.T) {
 	if err = db.SetAgentLoginAutomatic(ctx, ada.ID, "claude", work.ID, false); err != nil {
 		t.Fatal(err)
 	}
-	perUse, err := db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: ada.ID, Agent: "claude", ID: "lgn-peruse0000", Name: "console", CreatedAt: time.Now()}, "")
+	perUse, err := db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: ada.ID, Agent: "claude", ID: "lgn-peruse0000", Name: "console", Shared: true, CreatedAt: time.Now()}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	third, err := db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: ada.ID, Agent: "claude", ID: "lgn-third00000", Name: "third", CreatedAt: time.Now()}, perUse.ID)
+	third, err := db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: ada.ID, Agent: "claude", ID: "lgn-third00000", Name: "third", Shared: true, CreatedAt: time.Now()}, perUse.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ func TestMergeAfterGapsAndClashes(t *testing.T) {
 	if last.ID != bWork.ID || last.Name != "work-3" {
 		t.Fatalf("logins = %+v; want B's work last, renamed work-3", logins)
 	}
-	if _, err := db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: merge.AbsorbedID, Agent: "claude", ID: "lgn-late000000", Name: "late", CreatedAt: now}, ""); !errors.Is(err, ErrNotFound) {
+	if _, err := db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: merge.AbsorbedID, Agent: "claude", ID: "lgn-late000000", Name: "late", Shared: true, CreatedAt: now}, ""); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a login added for the absorbed member: %v; want ErrNotFound", err)
 	}
 }
@@ -261,10 +261,10 @@ func TestALoginIDBelongsToOneMember(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
 	ada, bo := mustCreateMember(t, db), mustCreateMember(t, db)
-	if _, err := db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: ada.ID, Agent: "claude", ID: "lgn-same000000", Name: "work", CreatedAt: time.Now()}, ""); err != nil {
+	if _, err := db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: ada.ID, Agent: "claude", ID: "lgn-same000000", Name: "work", Shared: true, CreatedAt: time.Now()}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: bo.ID, Agent: "claude", ID: "lgn-same000000", Name: "work", CreatedAt: time.Now()}, ""); !errors.Is(err, ErrConflict) {
+	if _, err := db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: bo.ID, Agent: "claude", ID: "lgn-same000000", Name: "work", Shared: true, CreatedAt: time.Now()}, ""); !errors.Is(err, ErrConflict) {
 		t.Fatalf("Bo taking Ada's login id: %v; want ErrConflict", err)
 	}
 }
@@ -274,7 +274,7 @@ func TestAddBeforeARemovedLoginGoesLast(t *testing.T) {
 	db := openTestDB(t)
 	ada := mustCreateMember(t, db)
 	work := addLogin(t, db, ada.ID, "work")
-	l, err := db.AddAgentLogin(context.Background(), domain.AgentLogin{MemberID: ada.ID, Agent: "claude", ID: "lgn-late000000", Name: "late", CreatedAt: time.Now()}, "lgn-gone000000")
+	l, err := db.AddAgentLogin(context.Background(), domain.AgentLogin{MemberID: ada.ID, Agent: "claude", ID: "lgn-late000000", Name: "late", Shared: true, CreatedAt: time.Now()}, "lgn-gone000000")
 	if err != nil || l.Position <= work.Position {
 		t.Fatalf("added = %+v, %v; want it after work", l, err)
 	}

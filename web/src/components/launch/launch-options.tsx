@@ -5,10 +5,12 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { accessLabel, asFallback, type Readiness, ReadinessText } from '@/components/launch/account-picker'
-import { limitsText, type LimitsDraft, parseLimits, RunLimitsFields } from '@/components/launch/run-limits'
+import { heldLimits, limitsText, type LimitsDraft, loweredText, parseLimits, RunLimitsFields } from '@/components/launch/run-limits'
 import { AgentsError, offersAgents, SubsessionAgents } from '@/components/launch/subsession-agents'
-import type { ChildSettings, Member, RunLimits, Workspace } from '@/lib/types'
+import { type ChildSettings, launchLimitsFeature, type Member, type RunLimits, type Workspace } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import { useStore } from '@/store'
+import { useIsSuperAdmin } from '@/store/hooks'
 
 /** `order` stays null, the server's automatic order, until the reader reorders or unticks an account. */
 export type Fallback = { off: boolean; order: string[] | null; excluded: string[] }
@@ -228,7 +230,19 @@ export function RunLimitsOption({ value, onChange, effective, disabled }: {
   disabled?: boolean
 }) {
   const parsed = parseLimits(value)
-  const summary = parsed.limits ? limitsText(parsed.limits) : ''
+  const superAdmin = useIsSuperAdmin()
+  const holds = useStore((s) => !!s.info?.features?.includes(launchLimitsFeature))
+  const ceiling = holds && !superAdmin ? effective : undefined
+  const held = parsed.limits && ceiling ? heldLimits(parsed.limits, ceiling) : parsed.limits
+  const summary = held ? limitsText(held) : ''
+  const lowered = parsed.limits && ceiling ? loweredText(parsed.limits, ceiling) : ''
+  const help = lowered
+    ? `This session gets ${lowered}: that is the server limit. A super admin can raise it in Settings → Server → Session limits.`
+    : !holds
+      ? 'Caps this run only. An empty field uses the server limit, shown in grey.'
+      : superAdmin
+      ? 'Caps this run only. An empty field uses the server limit, shown in grey. As a super admin you may go above it.'
+      : 'Caps this run only, up to the server limit. An empty field uses the server limit, shown in grey.'
   return (
     <Collapsible defaultOpen={summary !== ''}>
       <CollapsibleTrigger>
@@ -237,8 +251,8 @@ export function RunLimitsOption({ value, onChange, effective, disabled }: {
       </CollapsibleTrigger>
       <CollapsibleContent className="flex flex-col gap-2 pt-2 pl-5">
         <RunLimitsFields idPrefix="launch-limit" value={value} onChange={onChange} placeholders={effective} disabled={disabled} />
-        <p className={parsed.error ? 'text-ui-sm text-state-failed' : 'text-ui-sm text-muted'} role={parsed.error ? 'alert' : undefined}>
-          {parsed.error ?? 'Caps this run only. An empty field uses the server limit, shown in grey.'}
+        <p className={parsed.error ? 'text-ui-sm text-state-failed' : lowered ? 'text-ui-sm text-state-needs-you' : 'text-ui-sm text-muted'} role={parsed.error ? 'alert' : undefined} aria-live="polite">
+          {parsed.error ?? help}
         </p>
       </CollapsibleContent>
     </Collapsible>

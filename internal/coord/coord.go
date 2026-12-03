@@ -111,6 +111,11 @@ type RunWaits interface {
 	Wait(run domain.RunID, activity domain.RunActivity) *domain.RunWait
 }
 
+// RunHeld is what held a run's VM back for CPU or memory.
+type RunHeld interface {
+	Held(domain.RunID) domain.RunHeld
+}
+
 // Peers is the conflict radar's read side.
 type Peers interface {
 	Overlaps(ctx context.Context) ([]overlap.Entry, error)
@@ -124,9 +129,15 @@ type Config struct {
 	Dir string
 	// Store resolves runs and members.
 	Store Runs
+	// Self reads the row of the run that calls, which may be a spare
+	// session no member can see; Store.GetRun when unset.
+	Self func(context.Context, domain.RunID) (*domain.Run, error)
 	// RetainsContainer reports whether a terminal run's retained container
 	// is still valid and owns its coordination assets.
 	RetainsContainer func(context.Context, domain.RunID) bool
+	// Relaunchable reports whether a finished run's owner can still reopen
+	// it. Nil says of every run that it cannot be.
+	Relaunchable func(*domain.Run) bool
 	// Mail persists the mailbox.
 	Mail store.MessageStore
 	// Bus carries the radar's overlap changes in and
@@ -150,12 +161,23 @@ type Config struct {
 	WakeAdmission WakeAdmission
 	// Nil leaves the runs it wakes to read mail on their own.
 	Waker SessionWaker
-	// ReminderAdmission is WakeAdmission for a report reminder, which also
+	// ReminderAdmission is WakeAdmission for a report reminder and for a
+	// wake typed into a terminal (SessionWaker.TypedWake), which also
 	// refuses a run a member controls: the next prompt is theirs. Nil sends
 	// no reminders.
 	ReminderAdmission WakeAdmission
+	// HoldWake holds a typed wake for the member connected in control of
+	// run and shows it to them as notice, one notice per key. held reports
+	// a notice that stands, which TypeHeldWake or the member's dismissal
+	// ends, and settled that key's notice ended either way. With neither
+	// the wake is typed under ReminderAdmission, at once when nobody is
+	// connected in control. Nil leaves every such wake to that admission.
+	HoldWake func(ctx context.Context, run domain.RunID, key, notice string) (held, settled bool, err error)
 	// Waits judges a peer's reported wait (the scheduler); nil shows none.
 	Waits RunWaits
+	// Held tells a run's own agent what held its VM back (the scheduler);
+	// nil tells nothing.
+	Held RunHeld
 	// Reports is where run.report lands: the scheduler. Leaving it unset
 	// makes run.report an internal error rather than a silent success -
 	// the agent's hook would otherwise be told its state was recorded.
@@ -182,12 +204,12 @@ type Config struct {
 	Disabled bool
 	// Grace overrides DefaultGrace.
 	Grace time.Duration
+	// WakeSweep overrides wakeSweepInterval, for tests.
+	WakeSweep time.Duration
 	// now overrides the clock in tests.
 	now func() time.Time
 	// idle overrides idleTimeout in tests.
 	idle time.Duration
-	// wakeSweep overrides wakeSweepInterval in tests.
-	wakeSweep time.Duration
 }
 
 // Service is the coordination mailbox plus the per-run socket listeners.
@@ -217,6 +239,7 @@ type Service struct {
 	enhancedWoken     map[domain.RunID]map[string]struct{}
 	enhancedOpens     map[domain.RunID]uint64
 	enhancedRefusals  map[domain.RunID]wakeRefusal
+	enhancedReads     map[domain.RunID]*turnRead
 	enhancedOverlaps  map[domain.RunID]string
 	enhancedWakeLocks map[domain.RunID]*sync.Mutex
 	enhancedSweeps    map[domain.RunID]struct{}
@@ -259,6 +282,9 @@ func New(cfg Config) (*Service, error) {
 	if cfg.Dir == "" || cfg.Store == nil || cfg.Mail == nil || cfg.Bus == nil || cfg.Peers == nil {
 		return nil, errors.New("coord: config: Dir, Store, Mail, Bus, and Peers are required")
 	}
+	if cfg.Self == nil {
+		cfg.Self = cfg.Store.GetRun
+	}
 	if cfg.Grace <= 0 {
 		cfg.Grace = DefaultGrace
 	}
@@ -268,8 +294,8 @@ func New(cfg Config) (*Service, error) {
 	if cfg.idle <= 0 {
 		cfg.idle = idleTimeout
 	}
-	if cfg.wakeSweep <= 0 {
-		cfg.wakeSweep = wakeSweepInterval
+	if cfg.WakeSweep <= 0 {
+		cfg.WakeSweep = wakeSweepInterval
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Service{
@@ -293,6 +319,7 @@ func New(cfg Config) (*Service, error) {
 		enhancedWoken:     make(map[domain.RunID]map[string]struct{}),
 		enhancedOpens:     make(map[domain.RunID]uint64),
 		enhancedRefusals:  make(map[domain.RunID]wakeRefusal),
+		enhancedReads:     make(map[domain.RunID]*turnRead),
 		enhancedOverlaps:  make(map[domain.RunID]string),
 		enhancedWakeLocks: make(map[domain.RunID]*sync.Mutex),
 		enhancedSweeps:    make(map[domain.RunID]struct{}),

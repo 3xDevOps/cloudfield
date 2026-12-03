@@ -416,7 +416,11 @@ func (d *acpDriver) letGo(run domain.RunID) *acpRun {
 	delete(d.runs, run)
 	r.stopping = true
 	d.mu.Unlock()
-	r.session.Detach()
+	if queued := r.session.Detach(); len(queued) > 0 {
+		d.mu.Lock()
+		d.behind[run] = append(d.behind[run], queued...)
+		d.mu.Unlock()
+	}
 	return r
 }
 

@@ -70,16 +70,24 @@ func CapacityResult(m scheduler.MachineStatus, vms domain.VMCounts, hours []doma
 		}
 	}
 	fortnight := domain.SumCapacityCounts(hours)
-	result.Day, result.Fortnight = wireCapacityCounts(domain.SumCapacityCounts(recent)), wireCapacityCounts(fortnight)
+	result.Day, result.AwakeVMSecondsDay = wireCapacityCounts(domain.SumCapacityCounts(recent))
+	result.Fortnight, result.AwakeVMSecondsFortnight = wireCapacityCounts(fortnight)
 	since := now.Add(-CapacityFortnight)
 	result.LastLaunchRefusal = wireCapacityRefusal(domain.LastCapacityRefusal(fortnight, "launch", "launch-retry"), since)
 	result.LastWakeRefusal = wireCapacityRefusal(domain.LastCapacityRefusal(fortnight, "wake", "wake-auto"), since)
 	return result
 }
 
-func wireCapacityCounts(counts []domain.CapacityCount) []protocol.ServerCapacityCount {
-	out := make([]protocol.ServerCapacityCount, 0, len(counts))
+// wireCapacityCounts keeps the VMs' awake time out of the counters: it is
+// written whenever a VM is awake, and a list that held it would never say
+// that nothing was counted.
+func wireCapacityCounts(counts []domain.CapacityCount) (out []protocol.ServerCapacityCount, awakeSeconds int64) {
+	out = make([]protocol.ServerCapacityCount, 0, len(counts))
 	for _, c := range counts {
+		if c.Kind == domain.CapacityVMTime {
+			awakeSeconds += int64(c.Waited / time.Second)
+			continue
+		}
 		out = append(out, protocol.ServerCapacityCount{
 			Kind: c.Kind, Op: c.Op, Cause: c.Cause, Count: c.Count,
 			AvailableBytes: c.AvailableBytes, FloorBytes: c.FloorBytes, UsedBytes: c.UsedBytes, IdleHourBytes: c.IdleHourBytes, VMBytes: c.VMBytes,
@@ -87,7 +95,7 @@ func wireCapacityCounts(counts []domain.CapacityCount) []protocol.ServerCapacity
 			LastAt: c.LastAt.UTC().Format(time.RFC3339),
 		})
 	}
-	return out
+	return out, awakeSeconds
 }
 
 func wireCapacityRefusal(c *domain.CapacityCount, since time.Time) *protocol.ServerCapacityRefusal {

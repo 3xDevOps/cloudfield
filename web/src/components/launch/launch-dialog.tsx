@@ -11,11 +11,12 @@ import { loginAgent } from '@/components/agents/agent-logins'
 import { LoginPicker, MoveSwitch, useOwnLogins } from '@/components/launch/login-picker'
 import { automaticFallback, ChildRunsSwitch, type ChildRunsChoice, fallbackParams, FallbackOptions, ownLoginsOnly, RunLimitsOption, WorkspaceLine } from '@/components/launch/launch-options'
 import { PermissionControl, permissionFeature } from '@/components/launch/permission-control'
+import { PermissionPromptsControl } from '@/components/launch/permission-prompts-control'
 import { ExtraRepos } from '@/components/launch/extra-repos'
 import { PhoneLaunchSheet } from '@/components/launch/phone-launch'
 import { LinkedIssue, OfferedIssue } from '@/components/launch/linked-issue'
 import { AgentOptions, needsTask, RunFields, useAgentChoice } from '@/components/launch/run-fields'
-import { emptyLimits, parseLimits, useServerRunLimits } from '@/components/launch/run-limits'
+import { emptyLimits, loweredText, parseLimits, useServerRunLimits } from '@/components/launch/run-limits'
 import { useWarmBase } from '@/components/launch/warm-base'
 import { fallbackFromSaved, fallbackToSaved, SaveAccountDefault, SavedIssues, savedOwnLogins } from '@/components/launch/saved-defaults'
 import { AdoptCommand, adoptCommand, SetupOutput, setupOutput } from '@/components/launch/setup-output'
@@ -24,7 +25,8 @@ import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { SlideOut } from '@/components/ui/slide-out'
 import { api, ApiError, codeUnavailable, type RunLaunchParams } from '@/lib/api'
-import { launchWaitFeature } from '@/lib/types'
+import { launchWaitFeature, type PermissionPrompts } from '@/lib/types'
+import { autoAllowFeature } from '@/routes/run/auto-allow'
 import { useClock } from '@/lib/clock'
 import { mobileScreen, useIsMobile } from '@/lib/breakpoints'
 import { message } from '@/lib/format'
@@ -113,6 +115,8 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const [permission, setPermission] = useState<Permission>(restored?.permission ?? 'default')
   // A saved choice read after the member picked a tier must not replace it.
   const permissionPicked = useRef(false)
+  // Null follows the member's own setting; a Background session never asks, so it gets no choice.
+  const [prompts, setPrompts] = useState<PermissionPrompts['state'] | null>(null)
   const choice = useAgentChoice({ account, ownAccountID, saved: savedRead, hold: preset === 'pending', pick, fallback: last?.harness, initial: restored ?? undefined, open })
   const { agents, agentError, harness, mode, model, effort, noAgents } = choice
   const [prefill] = useState(() => useStore.getState().paletteLaunchTask)
@@ -161,6 +165,9 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const ownForm = severalLogins || (listMatters && !ownLogins)
   const accountName = accounts.find((member) => member.id === account)?.display_name ?? account
   const taskMissing = needsTask(mode, task)
+  const promptSetting = saved?.permission_prompts?.state
+  const promptsOffered = (features?.includes(autoAllowFeature) ?? false) && promptSetting !== undefined && mode === 'acp'
+  const promptsChoice = promptsOffered && <PermissionPromptsControl value={prompts ?? promptSetting} setting={promptSetting} onChange={setPrompts} disabled={launching} />
   useWarmBase(open && cap.hasMethod('workspace.mirror.warm') ? workspaceID : '', task)
   const dictating = useDictating()
   useEffect(() => {
@@ -317,6 +324,8 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       ...(chosenModel ? { model: chosenModel } : {}),
       ...(effort ? { effort } : {}),
       ...(permissionOffered ? { permission } : {}),
+      // Sent whenever the person picked one, their setting's value included, so it holds if the setting changes; untouched, the session follows the setting.
+      ...(promptsOffered && prompts ? { permission_prompts: prompts, client: 'dashboard' as const } : {}),
       ...(link ? { linear_issue_url: link.url } : {}),
       ...(sharedAccount ? { account_member_id: account } : {}),
       ...(pickedLogin ? { login: pickedLogin } : {}),
@@ -327,15 +336,18 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     }
     // A server that keeps a launch it has no room for is asked to: the
     // launch then waits, with the server's refusal, instead of failing.
-    const { run, waiting } = launchWaits ? await launchOnce(params) : { run: await api.runLaunch(params), waiting: undefined }
+    const { run, waiting, limits: given, limits_asked: asked } = launchWaits ? await launchOnce(params) : { run: await api.runLaunch(params) }
     if (!signedIn()) return
     rememberChoice(harness, mode, chosenModel)
     if (run) upsertRun(run)
     if (waiting) useStore.getState().upsertWaitingLaunch(waiting, true)
     if (useStore.getState().launchDraft?.id === draftID) discard()
     navigate('run', { runId: run?.id ?? waiting?.id ?? '' })
-    if (run) toast.success('Session launched')
-    else toast.message('The server has no room yet. The launch waits and starts by itself.')
+    const lowered = asked && given ? loweredText(asked, given) : ''
+    const held = lowered ? `, within the server limit: ${lowered}` : ''
+    if (run) toast.success(lowered ? `Session launched within the server limit: ${lowered}.` : 'Session launched')
+    else if (waiting?.refusal) toast.message(`The launch waits and starts by itself${held}.`, { description: waiting.refusal })
+    else toast.message(`The server has no room yet. The launch waits and starts by itself${held}.`)
   }
 
   const submit = async () => {
@@ -519,6 +531,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         options={
           <>
             {permissionOffered && <PermissionControl value={permission} onChange={choosePermission} disabled={launching} />}
+            {promptsChoice}
             {accountChoice}
             <AgentOptions choice={choice} onSetUp={setUp} onChoice={() => setError(null)} disabled={launching} />
             {limitsOffered && <RunLimitsOption value={limits} onChange={setLimits} effective={serverLimits.limits?.effective} disabled={launching} />}
@@ -573,6 +586,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
           onSubmit={(event) => { event.preventDefault(); if (!dictating) void submit() }}
         >
           {permissionOffered && <PermissionControl value={permission} onChange={choosePermission} disabled={launching} />}
+          {promptsChoice}
           <RunFields choice={choice} task={task} onTask={setTask} onSetUp={setUp} onChoice={() => { choiceEdited.current = true; setError(null) }} disabled={launching} autoFocus shared={shared !== '' && task === shared} linked={linked} account={accountChoice} owner={sharedAccount ? accountName : undefined} />
           {limitsOffered && <RunLimitsOption value={limits} onChange={setLimits} effective={serverLimits.limits?.effective} disabled={launching} />}
           {childRunsOffered && <ChildRunsSwitch value={childRuns} onChange={setChildRuns} enabled={childSettings?.enabled} settings={childSettings} readError={childReadError} unavailable={mode === 'headless' ? 'Background sessions cannot start subsessions.' : undefined} disabled={launching} />}

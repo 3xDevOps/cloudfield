@@ -120,14 +120,14 @@ func (d *DB) createRun(ctx context.Context, r *domain.Run, reserved bool, also f
 		                   reason, branch, worktree, protected, created_at, started_at,
 		                   finished_at, profile_snapshot_id, title, last_commit, last_commit_at,
 		                   harness_session_id, base_commit, base_branch, base_source, base_checked_at, acp,
-		                   status_changed_at, requested_account_member_id, fallback_disabled, fallback_order, model, effort, permission, via, cpu_limit, memory_limit_bytes, pids_limit, linear_issue_url, account_login, account_login_per_use)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		                   status_changed_at, requested_account_member_id, fallback_disabled, fallback_order, model, effort, permission, via, cpu_limit, memory_limit_bytes, pids_limit, linear_issue_url, account_login, account_login_per_use, spare)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, r.WorkspaceID, r.MemberID, r.AccountMemberID, r.HomeMemberID, r.Task, r.Harness, r.Mode, r.Status,
 		r.Reason, r.Branch, r.Worktree, r.Protected, createdAt, startedAt, finishedAt,
 		r.ProfileSnapshotID, r.Title, r.LastCommit, lastCommitAt, r.HarnessSessionID,
 		r.BaseCommit, r.BaseBranch, r.BaseSource, baseCheckedAt, r.ACP, createdAt,
 		r.RequestedAccountMemberID, r.Fallback.Disabled, fallbackOrder, r.Model, r.Effort, r.Permission, r.Via,
-		r.Limits.CPUs, r.Limits.MemoryBytes, r.Limits.Pids, r.LinearIssueURL, r.AccountLogin, r.AccountLoginPerUse,
+		r.Limits.CPUs, r.Limits.MemoryBytes, r.Limits.Pids, r.LinearIssueURL, r.AccountLogin, r.AccountLoginPerUse, r.Spare,
 	); err != nil {
 		return fmt.Errorf("store: create session: %w", mapConstraint(err, ErrNotFound))
 	}
@@ -167,7 +167,7 @@ func scanRun(row interface{ Scan(...any) error }) (*domain.Run, error) {
 		&r.BaseSource, &baseCheckedAt, &archivedAt, &r.OutcomeUnseen, &r.FinishUnopened, &statusChangedAt,
 		&r.Review, &reviewChangedAt, &r.ACP,
 		&r.RequestedAccountMemberID, &r.Fallback.Disabled, &fallbackOrder, &r.Model, &r.RefusedModel, &r.ModelError, &r.Effort, &r.Permission, &r.Via,
-		&r.Children, &r.ChildrenSetBy, &r.Limits.CPUs, &r.Limits.MemoryBytes, &r.Limits.Pids, &r.LinearIssueURL, &r.AccountLogin, &r.AccountLoginPerUse, &r.UnansweredQuestions,
+		&r.Children, &r.ChildrenSetBy, &r.Limits.CPUs, &r.Limits.MemoryBytes, &r.Limits.Pids, &r.LinearIssueURL, &r.AccountLogin, &r.AccountLoginPerUse, &r.Spare, &r.UnansweredQuestions,
 		&r.UnackedMessages, &oldestUnacked,
 		&r.ParentRunID, &r.RootRunID, &r.ChildPurpose, &r.Detached); err != nil {
 		return nil, err
@@ -197,20 +197,20 @@ const runCols = `runs.id, runs.workspace_id, runs.member_id, runs.account_member
 	runs.base_checked_at, runs.archived_at, runs.outcome_unseen, runs.finish_unopened, runs.status_changed_at,
 	runs.review, runs.review_changed_at, runs.acp, COALESCE(runs.requested_account_member_id, ''), runs.fallback_disabled, runs.fallback_order, runs.model, runs.refused_model, runs.model_error, runs.effort, runs.permission, runs.via,
 	runs.children, runs.children_set_by,
-	runs.cpu_limit, runs.memory_limit_bytes, runs.pids_limit, runs.linear_issue_url, runs.account_login, runs.account_login_per_use`
+	runs.cpu_limit, runs.memory_limit_bytes, runs.pids_limit, runs.linear_issue_url, runs.account_login, runs.account_login_per_use, runs.spare`
 
-// runSnapshotQuery returns one grouped query for a run snapshot. Questions
-// with a denied/cancelled state are not actionable, and a correlated reply
-// removes its question from the count. Keeping this in the run read means
-// list and single-run snapshots cannot disagree, without walking room history
-// once per run.
-func runSnapshotQuery(where string) string {
+// runSnapshotQuery returns one grouped query for a snapshot of the runs in
+// table, visible_runs or runs. Questions with a denied/cancelled state are
+// not actionable, and a correlated reply removes its question from the count.
+// Keeping this in the run read means list and single-run snapshots cannot
+// disagree, without walking room history once per run.
+func runSnapshotQuery(table, where string) string {
 	return `SELECT ` + runCols + `, COUNT(question.id),
 		(SELECT COUNT(*) FROM run_messages WHERE run_messages.to_run = runs.id AND ` + unreadMessage + `),
 		(SELECT MIN(created_at) FROM run_messages WHERE run_messages.to_run = runs.id AND ` + unreadMessage + `),
 		COALESCE(child.parent_run_id, ''), COALESCE(child.root_run_id, ''),
 		COALESCE(child.purpose, ''), COALESCE(child.detached, 0)
-		FROM runs
+		FROM ` + table + ` AS runs
 		LEFT JOIN run_children child ON child.run_id = runs.id
 		LEFT JOIN room_messages question
 			ON question.run_id = runs.id
@@ -227,9 +227,17 @@ func runSnapshotQuery(where string) string {
 		GROUP BY runs.id`
 }
 
+// runTable is the table d's run snapshot reads select from.
+func (d *DB) runTable() string {
+	if d.spares {
+		return "runs"
+	}
+	return "visible_runs"
+}
+
 func (d *DB) GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error) {
 	r, err := scanRun(d.db.QueryRowContext(ctx,
-		runSnapshotQuery(`runs.id = ?`), id))
+		runSnapshotQuery(d.runTable(), `runs.id = ?`), id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -244,12 +252,12 @@ func (d *DB) GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error) {
 
 func (d *DB) ListRunsByWorkspace(ctx context.Context, id domain.WorkspaceID) ([]*domain.Run, error) {
 	return d.listRuns(ctx, "list sessions by workspace",
-		runSnapshotQuery(`runs.workspace_id = ?`)+` ORDER BY runs.created_at, runs.rowid`, id)
+		runSnapshotQuery(d.runTable(), `runs.workspace_id = ?`)+` ORDER BY runs.created_at, runs.rowid`, id)
 }
 
 func (d *DB) ListRunsByMember(ctx context.Context, id domain.MemberID) ([]*domain.Run, error) {
 	return d.listRuns(ctx, "list sessions by member",
-		runSnapshotQuery(`runs.member_id = ?`)+` ORDER BY runs.created_at, runs.rowid`, id)
+		runSnapshotQuery(d.runTable(), `runs.member_id = ?`)+` ORDER BY runs.created_at, runs.rowid`, id)
 }
 
 // ListActiveRuns returns runs whose status is non-terminal. The status set
@@ -257,7 +265,7 @@ func (d *DB) ListRunsByMember(ctx context.Context, id domain.MemberID) ([]*domai
 func (d *DB) ListActiveRuns(ctx context.Context) ([]*domain.Run, error) {
 	placeholders, args := liveStatusArgs()
 	return d.listRuns(ctx, "list active sessions",
-		runSnapshotQuery(`runs.status IN (`+placeholders+`)`)+` ORDER BY runs.created_at, runs.rowid`, args...)
+		runSnapshotQuery(d.runTable(), `runs.status IN (`+placeholders+`)`)+` ORDER BY runs.created_at, runs.rowid`, args...)
 }
 
 // liveStatusArgs returns the SQL placeholders and arguments for every
@@ -297,7 +305,7 @@ func (d *DB) ListLiveRunSummaries(ctx context.Context, workspace domain.Workspac
 		`SELECT id, member_id, status, activity, reason, protected,
 		     COALESCE(CAST(substr(CAST(CASE WHEN task = '' THEN title ELSE task END AS BLOB), 1, ?) AS TEXT), ''),
 		     length(CAST(CASE WHEN task = '' THEN title ELSE task END AS BLOB))
-		 FROM runs WHERE workspace_id = ? AND status IN (`+placeholders+`)
+		 FROM visible_runs WHERE workspace_id = ? AND status IN (`+placeholders+`)
 		 ORDER BY max(COALESCE(status_changed_at, created_at), created_at) DESC, rowid DESC`,
 		append([]any{taskBytes, workspace}, statuses...)...)
 	if err != nil {
@@ -436,6 +444,9 @@ func (d *DB) UpdateRun(ctx context.Context, r *domain.Run) error {
 	if err != nil {
 		return fmt.Errorf("store: update session: %w", mapConstraint(err, ErrNotFound))
 	}
+	if err := endAutoAllow(ctx, tx, r.ID, r.Status); err != nil {
+		return fmt.Errorf("store: update session: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("store: update session: commit: %w", err)
 	}
@@ -450,7 +461,7 @@ func recordTransition(ctx context.Context, tx *sql.Tx, id domain.RunID, status d
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO run_state_transitions (run_id, workspace_id, from_status, to_status, reason, activity, at)
 		 SELECT id, workspace_id, status, ?, ?, ?, CASE WHEN status = ? AND reason = ? THEN ? ELSE ? END
-		 FROM runs WHERE id = ? AND (status <> ? OR reason <> ? OR activity <> ?)`,
+		 FROM visible_runs WHERE id = ? AND (status <> ? OR reason <> ? OR activity <> ?)`,
 		status, reason, activity, status, reason, now, changed, id, status, reason, activity); err != nil {
 		return fmt.Errorf("record transition: %w", err)
 	}
@@ -633,6 +644,9 @@ func (d *DB) updateRunStatus(ctx context.Context, id domain.RunID, status domain
 	case err != nil:
 		return RunStatusStamp{}, fmt.Errorf("store: update session status: %w", err)
 	}
+	if err := endAutoAllow(ctx, tx, id, status); err != nil {
+		return RunStatusStamp{}, fmt.Errorf("store: update session status: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return RunStatusStamp{}, fmt.Errorf("store: update session status: commit: %w", err)
 	}
@@ -699,7 +713,13 @@ func (d *DB) TransferRun(ctx context.Context, id domain.RunID, to domain.MemberI
 		}
 		return fmt.Errorf("store: transfer session: %w", mapConstraint(err, ErrNotFound))
 	}
+	if _, err = tx.ExecContext(ctx, autoAllowOffDetached, id, to, time.Now().UnixNano()); err != nil {
+		return fmt.Errorf("store: transfer session: %w", err)
+	}
 	if _, err = tx.ExecContext(ctx, detachTransferred, id, to); err != nil {
+		return fmt.Errorf("store: transfer session: %w", err)
+	}
+	if _, err = tx.ExecContext(ctx, autoAllowOffAtHandoff, id, time.Now().UnixNano()); err != nil {
 		return fmt.Errorf("store: transfer session: %w", err)
 	}
 	if err = tx.Commit(); err != nil {
@@ -801,12 +821,13 @@ func (d *DB) SetRunArchived(ctx context.Context, id domain.RunID, at *time.Time)
 				args = append(args, s)
 			}
 		}
-		query := `UPDATE runs SET archived_at = ? WHERE id = ? AND archived_at IS NULL AND status IN (` +
+		// A member who archives a run has dealt with it.
+		query := `UPDATE runs SET archived_at = ?, finish_unopened = 0 WHERE id = ? AND archived_at IS NULL AND status IN (` +
 			strings.Join(placeholders, ", ") + `)`
 		result, err = d.db.ExecContext(ctx, query, args...)
 	} else {
 		result, err = d.db.ExecContext(ctx,
-			`UPDATE runs SET archived_at = NULL WHERE id = ? AND archived_at IS NOT NULL`, id)
+			`UPDATE runs SET archived_at = NULL, finish_unopened = 0 WHERE id = ? AND archived_at IS NOT NULL`, id)
 	}
 	if err != nil {
 		return false, fmt.Errorf("store: set session archived: %w", err)

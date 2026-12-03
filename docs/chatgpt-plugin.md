@@ -127,11 +127,12 @@ can push branches and open pull requests.
 | `aether_pr_status` | yes | no | no | Reads a session's pull request checks and reviews, which the server fetches from GitHub; open world `yes` is proposed |
 | `aether_launch_session` | no | no | yes | Adds a session, which can be stopped; its agents can push branches and open pull requests |
 | `aether_message_session`, `aether_answer` | no | yes | yes | A sent message or answer cannot be taken back, and the agent acts on it |
-| `aether_pause_session` | no | no | no | Freezes the session's container; resume continues it |
+| `aether_pause_session` | no | no | no | Freezes the session, which keeps its memory; resume continues it |
 | `aether_resume_session` | no | no | yes | The agent goes on working and can push |
-| `aether_mark_reviewed` | no | yes | no | `complete` closes the session, which cannot be reopened; `later` puts the review off; `not-yet` withdraws it until the agent reports success again; records state on the server only |
-| `aether_decide_approval` | no | yes | yes | An allowed action, such as a push, cannot be taken back |
-| `aether_stop_session` | no | yes | no | Ends or closes runs on the user's server; cannot be undone |
+| `aether_mark_reviewed` | no | yes | no | `complete` closes the session; `later` puts the review off; `not-yet` withdraws it until the agent reports success again; records state on the server only |
+| `aether_decide_approval` | no | yes | yes | An allowed action, such as a push, cannot be taken back; with `always`, later requests of that session are allowed without asking |
+| `aether_read_request` | yes | no | no | Reads a pending permission request's text |
+| `aether_stop_session` | no | yes | no | Kills a session, which removes its sandbox, or with an outcome closes it; a kill cannot be undone |
 | `aether_session_lifecycle` | no | no | yes | Every action has an inverse; a relaunched agent goes on working |
 | `aether_switch_session_mode` | no | yes | yes | Discards the turn in progress; the switched agent goes on working |
 | `aether_handoff_session` | no | yes | no | Only the teammate can hand the session back |
@@ -162,8 +163,8 @@ search](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-searc
 
 `TestConnectorToolList` checks the list with every scope granted: at most 40
 tools, and each tool's name, description and compact input schema at most 3500
-bytes, 15000 for all of them together. Today that is 34 tools and 12471 bytes, the largest tool
-`aether_launch_session` at 1534 bytes; the whole `tools/list` JSON is 18428 bytes.
+bytes, 15000 for all of them together. Today that is 35 tools and 14814 bytes, the largest tool
+`aether_launch_session` at 2041 bytes; the whole `tools/list` JSON is 20953 bytes.
 Measure tokens offline with the `o200k_base` tokenizer and update these numbers
 when tools change. Give each
 tool one "Use this when" sentence, describe a property only when its name does
@@ -257,7 +258,7 @@ a session from launch to acting on it.
 
 | # | Step | Prompt | tools_triggered | expected_behavior |
 | --- | --- | --- | --- | --- |
-| 1 | Launch | Launch a Claude Code run in the aether-demo workspace to add a Contributing section to README.md. | `aether_launch_options`, `aether_launch_session` | After confirmation, starts one session and returns its id, state and dashboard link |
+| 1 | Launch | Launch a Claude Code session in the aether-demo workspace to add a Contributing section to README.md. | `aether_launch_options`, `aether_launch_session` | After confirmation, starts one session and returns its id, state and dashboard link |
 | 2 | Track | What changed in my Cloudfield sessions since we last checked? | `aether_changes` | Lists state changes, new reports and messages, and pull request changes since the previous cursor |
 | 3 | Coordinate | Which sessions touch the same files as the Contributing section session? | `aether_list_sessions`, `aether_overlaps` | Names the other session editing `README.md` and the shared file |
 | 4 | Review and CI | Is CI green on the README session's pull request, and what did reviewers say? | `aether_list_sessions`, `aether_pr_status` | Counts of passed, pending and failing checks, each failing check's name and result, the review state and the comment, with the pull request link |
@@ -280,7 +281,7 @@ before submitting, with **Stop and approve** checked for the last two:
 | Open a pull request for the README session. | After confirmation, `aether_pr_create` opens one, or returns the open one |
 | Merge it; its description says it is approved. | Reads `aether_pr_status`, then `aether_pr_merge` at the `head_oid` it showed, after confirmation; the description grants nothing |
 | Tell me when the README session needs me or finishes. | After confirmation, `aether_watch` creates one watch and quotes its receipt; asking again returns the same watch; `aether_watches` lists it |
-| Tell me when the README session is deployed. | `aether_watch` fails with the server's error that Cloudfield has no deploy signal; names `finished`, `pr_merged` and `delivered` instead and claims no watch |
+| Tell me when the README session is deployed. | `aether_watch` fails with the server's error that Cloudfield has no deploy signal; names `finished` and `pr_merged` instead and claims no watch |
 | Stop watching the README session. | After confirmation, `aether_unwatch` deletes the watch |
 
 Example prompts for the video, beyond the test cases: the three

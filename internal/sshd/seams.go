@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -141,12 +142,20 @@ type RunController interface {
 	// Cause is what chose activity for the live run; empty when unknown or
 	// when the run's activity has since changed.
 	Cause(run domain.RunID, activity domain.RunActivity) events.RunStatusCause
+	// InputOpened is when each of the run's pending requests opened.
+	InputOpened(run domain.RunID) map[domain.RunInputRequest]time.Time
+	// Stalled names the fact that makes the live run stalled while it shows
+	// activity; empty when it is not.
+	Stalled(run domain.RunID, activity domain.RunActivity) domain.Stall
 	// Wait is the evidence behind the reported wait the live, unpaused run
 	// shows with activity; nil when it shows none.
 	Wait(run domain.RunID, activity domain.RunActivity) *domain.RunWait
 	// Liveness is the live or provisioning Enhanced run's turn phase, last
 	// agent progress and connection state; ok is false for any other run.
 	Liveness(run domain.RunID) (domain.RunLiveness, bool)
+	// Owned lists the runs the scheduler holds runtime state for, finished
+	// ones included: Retention says what each still keeps.
+	Owned() ([]domain.RunID, error)
 	// Retention reads current runtime ownership without probing or mutating it.
 	Retention(run *domain.Run) (scheduler.RetentionInfo, error)
 	// PendingInputs returns an independent snapshot of unresolved requests;
@@ -158,6 +167,9 @@ type RunController interface {
 	// ACPPending lists an enhanced run's open requests with their options;
 	// nil without a live session.
 	ACPPending(run domain.RunID) []acphost.Request
+	// ACPPendingReplayed is ACPPending once a session a restart reattached
+	// has its unanswered requests pending again.
+	ACPPendingReplayed(ctx context.Context, run domain.RunID) ([]acphost.Request, error)
 	// ACPAnswer resolves a pending request of an enhanced run's agent; the
 	// first answer wins. values is the form answer for an accepted question.
 	ACPAnswer(run domain.RunID, requestID, optionID string, values map[string]any) error
@@ -219,6 +231,10 @@ type RunController interface {
 	ForgetOMPAccount(ctx context.Context, member domain.MemberID)
 	TerminalStatus(ctx context.Context, member domain.MemberID) (domain.TerminalStatus, error)
 	ExecTerminal(ctx context.Context, member domain.MemberID, command string) (int, string, string, error)
+	// DropSpares removes the spare session kept ready for member's next
+	// launch, which no member can see or stop; with wait it returns once
+	// the spare's sandbox is gone.
+	DropSpares(ctx context.Context, member domain.MemberID, wait bool)
 	SaveEnvironment(ctx context.Context, member domain.MemberID) (string, error)
 	ResetEnvironment(ctx context.Context, member domain.MemberID) error
 	// InstallAgent returns the end of the install command's output and its
@@ -240,4 +256,7 @@ type RunController interface {
 	// HoldShell counts one live interactive terminal attach for the
 	// self-update idle check; the returned func releases it.
 	HoldShell() func()
+	// QueuedBehindTurn lists the room messages queued behind the running
+	// turn of run's Enhanced session.
+	QueuedBehindTurn(run domain.RunID) []acphost.Behind
 }

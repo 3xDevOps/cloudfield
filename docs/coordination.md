@@ -85,7 +85,7 @@ line. The base coordination method set is:
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `coord.status` | none | v3 wire version, this session's identity and assignment, authorized peers, unread count, and capabilities |
+| `coord.status` | none | v3 wire version, this session's identity and assignment, authorized peers, unread count, capabilities, and `vm_held_back` |
 | `coord.send` | `to_run_id`, `body`, `idempotency_key` | `message_id`, `recipient_status` |
 | `coord.inbox` | optional `ack_token`, optional `wait_seconds`, optional `ack_only` | oldest-first `messages`, the `ack_token` for that batch, and `more`, the unacknowledged messages after it |
 | `coord.ask` | `to_run_id`, `body`, `idempotency_key` | `question_id`, `recipient_status` |
@@ -147,6 +147,10 @@ IDs, the recorded task, each currently authorized peer, and the six base
 coordination capabilities when conflict coordination is enabled. Assignment
 capabilities extend that baseline; they do not replace it. Development
 capabilities come from the live development service, not the assignment.
+`vm_held_back` carries the `run.held` lines of the caller's own VM: when it was held back
+for CPU, frozen or saved to disk for memory
+([failure-handling.md](failure-handling.md#a-session-held-back-for-cpu-or-memory)).
+It is absent when there are none and never tells of another session.
 The sender is never a parameter. A session can open a conversation with
 `coord.send` or `coord.ask` only while its owner holds the `message`
 permission: a viewer's sessions, and sessions whose owner is no longer a member,
@@ -211,7 +215,7 @@ inbox whatever the status. A refused send names its reason:
 | `-32001` `session <to> is not an authorized peer of session <from>: its owner <id> is no longer a member; ...` | The sender session's owner was removed; no route applies. |
 | `-32001` `session <to> is not an authorized peer of session <from>: member <id> (<role>) may not message it: session is protected: ...; ...` | No parent, subsession or radar route, and the target is a protected session of another member. |
 | `-32001` `session <to> is not an authorized peer of session <from>: member <id> (<role>) may not message it: workspace restricts messaging others' runs ...; ...` | No parent, subsession or radar route, and the workspace's message-others policy is `admins-only`. |
-| `-32004` `session <to> has finished` | The target is no longer live. |
+| `-32004` `` session <to> has finished (<status>: <reason>) and reads no mail. Its work is on branch <branch>: its owner can reopen it with Relaunch or `cloudfield reopen <to>` while its sandbox is kept, or launch a session on that branch `` | The target is no longer live. Once its sandbox is gone, or for a session that keeps none, the message reads `...: it cannot be reopened, but its owner can launch a session on that branch`. For a subsession it ends `` ; its parent session fetches that work with `aether-internal subsession fetch --run-id <to>`, merges it and starts a new subsession ``. A session that never had a branch gets only the first sentence. |
 
 Denials end with ``run `aether-internal status` to list the sessions it can
 message``.
@@ -334,8 +338,8 @@ as sent. When the window runs out the `-32004` message says `the request was not
 delivered and nothing applied` or `the request was sent and may already have
 applied`.
 
-Cloudfield does not type automated coordination messages into terminals. There
-are five ways to notice mail:
+There are six ways to notice mail. Only the last types into a terminal, and
+it types one line that points at the inbox, never a message:
 
 1. **An active inbox wait wins.** An agent expecting a reply should use
    `cloudfield-internal inbox --wait 30`. The current tool call receives the
@@ -350,11 +354,12 @@ are five ways to notice mail:
 3. **A boundary hook supplies context at the next native event.** A manually
    installed Claude Code `claude.json` and the Copilot CLI, Gemini CLI, and
    Cursor CLI command hooks do not watch an already-idle session. Mail
-   arriving after their last hook waits for the next supported boundary or
-   explicit inbox read.
+   arriving after their last hook waits for the next supported boundary, an
+   explicit inbox read, or the typed line below.
 4. **A Standard Codex run is prompted through its app-server.** The server
-   prompts the session with the inbox notice, as a new turn when it is idle
-   and as a steer mid-turn, with or without a task. A working session also
+   prompts the session with the inbox notice and the wait lines of item 5,
+   as a new turn when it is idle and as a steer mid-turn, with or without a
+   task. A working session also
    hears once about each new set of overlapping edits, as the hooks below
    announce them. Mail that a `cloudfield-internal inbox --wait` is waiting for
    goes to that call instead. Cloudfield loads no Codex hooks; see
@@ -362,14 +367,50 @@ are five ways to notice mail:
 5. **An Enhanced session is prompted by the server.** When mail arrives or a
    turn ends with mail unread, and the agent is idle with nothing
    queued, the server sends one `session/prompt` carrying the inbox
-   instruction, under the same admission as a native wake. Each set of new
+   instruction, under the same admission as a native wake. For each of the
+   session's own unacknowledged [wait](watches.md) wakes, the newest 4, the prompt
+   adds `Your wait pr:acme/app#7:checks resolved. Read at 17:43Z on
+   2026-11-29.`, and once that wake's message is more than 5 minutes old,
+   `Its wake was written 62 min ago; read the target again before acting.`
+   The outcome
+   stays in the message. Typed lines and hook-driven sessions get only the
+   inbox instruction. Each set of new
    unread messages starts at most one such turn. Hooks stay silent in these sessions
    (`AETHER_ENHANCED=1`); see [enhanced-sessions.md](enhanced-sessions.md#mail).
+6. **A Standard Copilot, Gemini or Cursor session gets one typed line.** These
+   CLIs have no hook or API that starts a turn, so the server pastes the
+   inbox instruction into the agent's terminal as one line and submits it.
+   It does so only while the terminal is quiet, bracketed paste is on and no
+   recorded request waits for an answer; otherwise the wake stays owed. A
+   member connected in control of the session is shown the wake for 45
+   seconds first and can type it at once or dismiss it; mail to a subsession
+   they control [waits for them to let go](#subsessions) instead. Each set
+   of new unread messages is typed for once.
+   Nothing is typed after the agent exits to its login shell.
+   The conditions and what they cannot see are in
+   [harnesses.md](harnesses.md#typed-wake).
 
 A session owes a wake while it has unread mail that no wake has yet started a turn for. Announcing mail inside a turn
 does not settle it. The server retries an owed wake when mail arrives, a turn
 ends, a paused session resumes, protection or control changes, and at least every
 30 seconds, until a turn starts or the mail is acknowledged.
+
+An Enhanced session is not woken for mail its agent already read: a
+`coord.inbox` read that began and was answered during one turn settles the
+wake for the batch it returned once that turn ends with `end_turn`. The mail
+stays unacknowledged until the agent's next read, which acknowledges it with
+the saved token. The wake stays
+owed when the turn was cancelled, failed or stopped on a limit, when the read
+happened outside a turn or was answered after its turn, when the agent
+session was opened again before the turn ended, when the agent has started a
+new conversation since, for the rest of an agent session's opening once a
+reset was steered into a running turn, while the inbox holds its maximum of 100
+unacknowledged messages, and after a server restart. Claude Code's `/clear`,
+`/reset` and `/new` start a new conversation; a command of another agent that
+does so under the same session ID is not recognised. The server cannot tell
+who made the read: one by a subagent, a command left running in the
+background or a person in the session's terminal during the turn counts as
+the agent's.
 
 See [per-agent setup and limits](harnesses.md#incoming-coordination-hooks).
 All integrations add only a trusted instruction to read the inbox. They
@@ -420,9 +461,11 @@ approval waits. See the agent-specific resume behavior before relying on
 automatic wake after a Stop.
 
 Missing, disabled, untrusted, unsupported, or failed integrations do not lose
-mail. Inspect the real agent error and read the inbox explicitly. There is
-no silent PTY fallback, attachment to an arbitrary running terminal agent, or
-automatic restart of an exited or closed session. Background sessions may use
+mail. Inspect the real agent error and read the inbox explicitly. Outside the
+typed line for Standard Copilot, Gemini and Cursor sessions, nothing is typed
+into a terminal: there is no PTY fallback for another agent, no attachment to
+an arbitrary running terminal agent, and no automatic restart of an exited or
+closed session. Background sessions may use
 supported boundary hooks while alive, but do not receive native idle wake.
 
 Accepted messages, questions, and replies retain their originating session (see
@@ -703,7 +746,8 @@ user; a session with extra repositories (`--repo`) gets a line naming them.
 
 The `waiting` line appears only where Cloudfield resumes an idle session when
 mail arrives: Enhanced sessions and Standard sessions that load a native Claude
-Code, pi, omp or OpenCode integration or attach Codex to its app-server. A
+Code, pi, omp or OpenCode integration, attach Codex to its app-server, or are
+woken by a typed line (Copilot CLI, Gemini CLI and Cursor CLI). A
 protected session is never woken, so its line tells it
 to wait in its turn while `coord.status` returns `protected: true`. Any other
 launch is told instead to wait for subsessions,
@@ -724,9 +768,9 @@ capabilities lack `coord.report`, else
 else `interactive`. `AETHER_BACKGROUND=1` also drops answered, needs-input
 and waiting. The waiting line needs `AETHER_ENHANCED=1` or
 `AETHER_IDLE_WAKE=1`, which Cloudfield sets on a Standard launch that loads a
-native integration file (Claude Code, pi, OMP and OpenCode; Copilot CLI's
-hooks cannot wake it) or attaches Codex to its app-server, and a status
-without `protected: true`.
+native integration file (Claude Code, pi, OMP and OpenCode), attaches Codex
+to its app-server, or is woken by a typed line (Copilot CLI, Gemini CLI and
+Cursor CLI), and a status without `protected: true`.
 `AETHER_ROLE_CARD=1` marks a launch that already carries the card in its
 system prompt, so hooks and the bridge do not repeat it.
 
@@ -1302,9 +1346,8 @@ are on by default and go one level deep: a subsession cannot start subsessions, 
 `subsession start` from one is refused with `session <id> is itself a subsession of
 <parent>, and subsessions go one level deep; ...`. Any other session except a
 Background one may start subsessions. A parent must wake when
-mail arrives, so `subsession start` from a Standard session of an agent with no idle
-wake is refused with `<agent> in Standard mode has no idle wake; start it in
-Enhanced`, or for Antigravity, which has no Enhanced mode, with `antigravity
+mail arrives, so `subsession start` from a Standard Antigravity session, the
+one agent with no idle wake, is refused with `antigravity
 in Standard mode has no idle wake, and it has no Enhanced mode; as a
 subsession it runs only in Background, and a session that waits for mail needs
 another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
@@ -1326,16 +1369,16 @@ another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
   its quota used), `not-installed`, `not-signed-in` or `off` (the owner turned it
   off for subsessions, [teams.md](teams.md#choose-the-agents-subsessions-use)),
   with the sentence that says how to fix it. A `ready` login the server found signed out says so
-  in its sentence. Each agent lists its `modes` and `default_mode`; an agent
-  with no idle wake has no `standard`. `--harness` adds that agent's models.
+  in its sentence. Each agent lists its `modes` and `default_mode`;
+  Antigravity, which has no idle wake, has no `standard`. `--harness` adds that agent's models.
 - `subsession start` takes `--harness`, `--purpose` (3-8 words, shown in the
   dashboard) and `--task` or `--task-file` (at most 24 KiB, so the escaped request fits the socket's 64 KiB; `-` reads
   standard input), plus optional `--model`, `--mode
   standard|enhanced|background` and `--account <member-id>`. Without `--mode`
   the subsession runs Enhanced where the agent's Enhanced mode is installed.
-  Where it is not, the subsession runs Standard, or Background if the agent
-  has no idle wake. `--mode standard` for an agent with no idle wake is
-  refused with the same message as a Standard parent of that agent. Without
+  Where it is not, the subsession runs Standard, or Background for
+  Antigravity. `--mode standard` for Antigravity is
+  refused with the same message as a Standard Antigravity parent. Without
   `--account`, a subsession of the parent's agent starts on the parent's
   account, and any other agent on the owner's own account. A parent handed over
   from another member is refused: it still runs the previous owner's agent on
@@ -1354,7 +1397,8 @@ another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
 - `subsession list` returns each subsession's `state` (`queued`, `starting`,
   `working`, `waiting`, `needs-you`, `disconnected`, `finished`, `failed`,
   `ended`, `cancelled` or `refused`), its latest report, branch, the account it
-  runs on and its cost when metered. `error` is why it was refused, or why a
+  runs on and its cost when metered. `ended_at` is when its session ended,
+  whatever its state: it reads no mail since. `error` is why it was refused, or why a
   started subsession stopped, such as `enhanced session ended: the agent's ACP
   server exited with code 137`.
 - A subsession the server has no memory or disk for, or could not measure
@@ -1413,7 +1457,7 @@ until a person presses **Retry Enhanced**), a turn `failed` (such as `enhanced
 turn failed: ... Authentication required`) other than by its own failure
 report, or a turn was cut short (`turn interrupted`, `turn ended: <reason>`,
 `Usage limit reached on ...`, or the agent's own usage-limit message when
-Cloudfield did not move the session), or its wait broke (`wait broken: ...`). A permission prompt or question waiting for a
+Cloudfield did not move the session), or its wait broke or it [stalled](failure-handling.md#stalled) (`wait broken: ...`). For a subsession stalled on a pull request that can merge and that nobody queued, the message says to merge or queue it, not to wake the subsession. A permission prompt or question waiting for a
 person sends nothing, nor does a subsession whose result already reached its
 parent. New work starts a new spell. A subsession a person paused sends none. A subsession's
 `needs-input` question goes to its owner, and the parent is told in its inbox
@@ -1435,7 +1479,16 @@ ones are stopped first, and queued ones are cancelled. When a parent ends
 otherwise (failed, killed, interrupted or deleted), working subsessions are
 stopped and queued ones cancelled, and so is a subsession that already reported
 its result. Under a parent that completed but is not yet accepted, such a
-subsession stays under the parent and closes with it. A subsession's result is for its parent
+subsession stays under the parent and closes with it. A subsession that
+shows its reported success and sees no activity for 24 hours is closed as
+its owner's **Close** would close it, with its work committed and published
+and its sandbox kept for **Relaunch**; one that still runs or waits for
+something is not ([What stays after a session
+ends](failure-handling.md#what-stays-after-a-session-ends)). Its parent is
+not mailed, as it has the result: `subsession list` still shows it
+`finished` with its report and branch, now with its `ended_at`,
+`subsession fetch` still copies its branch, and a message to it is refused
+with `-32004` and what to do ([Wire v3](#wire-v3)). A subsession's result is for its parent
 alone, never shown to a person as needing review
 ([failure-handling.md](failure-handling.md#needs-you)). Their own subsessions follow. Pausing a
 parent does not pause its subsessions.
@@ -1482,7 +1535,11 @@ outcome`. The body is stored with the report and read through the parent's inbox
 dashboard a report with a body has a **Full report** button on its row under
 Agent messages, which opens the body in place; whoever may see that message may
 open it. `coord.messages.list` gives each report's `report_body_bytes`, and the
-body itself as `report_body` when called with `report_bodies`. Nothing is
+body itself as `report_body` when called with `report_bodies`. Whoever may view
+the reporting session also reads it with `run.report.get` and, through a
+[connector](connectors.md), `aether_session_history` with `view: "reports"`;
+that rule looks at the reporting session alone, where the message list also
+needs the session the report went to. Nothing is
 redacted from a summary or a body: write no secret into either. A report's body counts toward the 16 KiB of an inbox batch, so a report
 with a long body is read in a batch of its own. A parent whose command or bridge predates report bodies gets the body after
 the summary in `body`, which it shows. A server older than report bodies stores the report without the
@@ -1594,8 +1651,9 @@ What a report does depends on the session:
   turn's own reason. `--for` with another outcome, or an unknown `--for`
   value, is refused with `CodeInvalidParams`. Report it only where mail
   resumes the idle session (Enhanced sessions, managed Claude Code launches,
-  Standard Codex on its app-server and native pi, omp or OpenCode
-  integrations); elsewhere nothing wakes the
+  Standard Codex on its app-server, native pi, omp or OpenCode
+  integrations, and Standard Copilot, Gemini and Cursor sessions, which the
+  server wakes by typing); elsewhere nothing wakes the
   agent when a reply arrives, so it waits inside its turn with
   `inbox --wait 30`, and a Background session's turn end finishes the session.
   Nothing re-prompts the agent when a process finishes. For a pull request,
@@ -1654,8 +1712,8 @@ People read reports from the CLI too: `cloudfield timeline` prints one as
 `cloudfield wait <session-id>` returns on a terminal report and on a needs-input or
 blocked one, exits 4 on an answered
 one, keeps waiting on a waiting one, and exits 5 when a condition the wait
-named resolved but its wake never reached the agent, or its source went
-unread for an hour
+named resolved but its wake never reached the agent, its source went
+unread for an hour, or the session [stalled](failure-handling.md#stalled)
 ([exit codes](quickstart.md#from-a-script-or-agent)).
 
 Before accepting `coord.report`, Cloudfield captures evidence for the session.
@@ -1781,8 +1839,8 @@ agent's serialized PTY input path and records the delivery separately.
 Active sessions and explicitly closed Standard sessions keep their
 socket, unread mailbox, and timeline entries through a server restart.
 Closed sessions retain their exact paused (or already exited) container, or
-their stopped VM's disks, with the checkout, row, and member account for `--run-container-ttl` (default
-30 days, or 7 for a container that stays frozen in memory).
+their stopped VM's disks, with the checkout, row, and member account for at most `--run-container-ttl` (default
+30 days, or 7 for a container that stays frozen in memory), and less once the server's disk is 85% full.
 The session's dashboard view, transcript, Changes and Captures remain available;
 retention does not grant live input or wake authority. Explicit Kill, Delete,
 and subsession cancellation still destroy the

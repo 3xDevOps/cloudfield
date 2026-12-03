@@ -13,7 +13,7 @@ import type {
   ServerEdge,
   Workspace,
 } from '@/lib/types'
-import { queuedSteers, unansweredQuestions } from '@/store/collaboration'
+import { agentMailVia, heldFor, unansweredQuestions } from '@/store/collaboration'
 import { isTerminal, type RunRecord } from '@/store/runs'
 
 export interface StateContext {
@@ -28,6 +28,10 @@ export interface StateContext {
   pausedRuns: Record<string, boolean>
   /** Runs whose open session's agent has not started yet. */
   startingRuns: Record<string, true>
+  /** The server's ended items, by run ID, with its words; null or absent until attention.list is read. */
+  endedItems?: Record<string, string> | null
+  /** Server time minus this device's, in ms. */
+  serverOffset?: number
   now: number
 }
 
@@ -43,6 +47,7 @@ export type NeedsYouID =
   | 'blocked'
   | 'needs-input'
   | 'failed'
+  | 'ended'
 
 export interface PrimaryAction {
   kind: 'reply' | 'open'
@@ -52,11 +57,11 @@ export interface PrimaryAction {
 export const openAction: PrimaryAction = { kind: 'open', label: 'Open' }
 
 /** How a row in Needs you is labelled: a request, or a run that needs intervention. */
-export type AttentionState = 'needs-you' | 'failed' | 'disconnected'
+export type AttentionState = 'needs-you' | 'failed' | 'disconnected' | 'interrupted'
 
 export interface NeedsYouCondition {
   id: NeedsYouID
-  state: AttentionState
+  state: (run: RunRecord) => AttentionState
   applies: (run: RunRecord, ctx: StateContext) => boolean
   waitsOn: (run: RunRecord, ctx: StateContext) => string | undefined
   reason: (run: RunRecord, ctx: StateContext) => string
@@ -67,13 +72,15 @@ export interface NeedsYouCondition {
 
 interface Spec {
   id: NeedsYouID
-  state?: AttentionState
+  state?: AttentionState | ((run: RunRecord) => AttentionState)
   holds: (run: RunRecord, ctx: StateContext) => boolean
   resolvers: (run: RunRecord, ctx: StateContext) => (string | undefined)[]
   admins?: boolean
   background?: boolean
   /** Holds for a completed run too. */
   completed?: boolean
+  /** Holds for a failed or interrupted run too. */
+  ended?: boolean
   reason: (run: RunRecord, ctx: StateContext) => string
   since?: (run: RunRecord, ctx: StateContext) => string | undefined
   target: NeedsYouTarget
@@ -81,15 +88,16 @@ interface Spec {
 }
 
 const isLive = (run: Pick<Run, 'status'>) => run.status === 'running' || run.status === 'needs-attention'
+const endedStatus = (run: Pick<Run, 'status'>) => run.status === 'failed' || run.status === 'interrupted'
 
 function condition(spec: Spec): NeedsYouCondition {
   const holds = (run: RunRecord, ctx: StateContext) =>
-    ((isLive(run) && !isPaused(run, ctx)) || (spec.completed && run.status === 'completed')) &&
+    ((isLive(run) && !isPaused(run, ctx)) || (spec.completed && run.status === 'completed') || (spec.ended && endedStatus(run))) &&
     (spec.background || run.mode !== 'headless') &&
     spec.holds(run, ctx)
   return {
     id: spec.id,
-    state: spec.state ?? 'needs-you',
+    state: (run) => (typeof spec.state === 'function' ? spec.state(run) : spec.state ?? 'needs-you'),
     target: spec.target,
     action: spec.action,
     reason: spec.reason,
@@ -156,10 +164,7 @@ function openRoomQuestions(run: RunRecord, ctx: StateContext): RoomMessage[] {
 }
 
 function queuedMessages(run: RunRecord, ctx: StateContext): RoomMessage[] {
-  const holder = controller(run, ctx)
-  return queuedSteers(ctx.roomMessages[run.id] ?? []).filter(
-    (message) => message.actor_id !== holder,
-  )
+  return heldFor(ctx.roomMessages[run.id] ?? [], controller(run, ctx))
 }
 
 const blockedPrefix = 'blocked: '
@@ -175,6 +180,37 @@ const turnCutShort = (run: RunRecord) => run.reason === 'turn interrupted' || ru
 // Mirrors waitBrokenReasonPrefix in internal/scheduler/wait.go.
 const waitBrokenPrefix = 'wait broken: '
 const waitBroken = (run: RunRecord) => run.reason?.startsWith(waitBrokenPrefix) === true
+// Mirrors endedShownFor in internal/sshd/attention.go.
+const endedShownForMs = 7 * 24 * 60 * 60 * 1000
+// Only a parent the store holds says it ended: the server reads the parent, so a guess could list one the server does not.
+const parentEnded = (run: RunRecord, ctx: StateContext) => {
+  const parent = ctx.runs[run.parent_run_id!]
+  return parent !== undefined && isTerminal(parent.status)
+}
+// Mirrors domain.InterruptOrWait and stallReadyNotQueued: these reasons end with what to do.
+const stallSuffixes: [string, string][] = [[': interrupt the turn, or wait for it', 'message-behind-turn'], [': merge or queue it', 'ready-not-queued']]
+
+/** The stalled rule a broken wait's reason names by what to do; attention.list words it "Stalled: " or "Wait broken: ". */
+export function stallInReason(reason: string): string | undefined {
+  if (!/^(wait broken|Wait broken|Stalled): /.test(reason)) return undefined
+  const words = reason.replace(/ · reply to continue$/, '')
+  return stallSuffixes.find(([suffix]) => words.endsWith(suffix))?.[1]
+}
+
+/** Whether a message answers a stalled rule (failure-handling.md#stalled): behind a turn with no progress it queues too, and an unknown rule may be another such. */
+export const replyAnswers = (stalled: string) => stalled === 'owed-wake' || stalled === 'ready-not-queued'
+const stallOf = (run: RunRecord) => run.stalled || (run.reason ? stallInReason(run.reason) : undefined)
+
+/** The run waits in Needs you on a stalled rule a message does not answer. */
+export function replyRefused(run: RunRecord): boolean {
+  const stalled = run.state === 'needs-you' ? stallOf(run) : undefined
+  return stalled !== undefined && !replyAnswers(stalled)
+}
+
+/** A needs-input run's action as it is without a stall. */
+export function plainNeedsInputAction(run: RunRecord): PrimaryAction {
+  return (asks(run) || turnCutShort(run) || waitBroken(run)) && run.mode !== 'headless' ? { kind: 'reply', label: 'Reply' } : openAction
+}
 
 // Checked in order; the specific requests precede the agent's own `needs-you`.
 export const needsYouConditions: NeedsYouCondition[] = [
@@ -215,6 +251,8 @@ export const needsYouConditions: NeedsYouCondition[] = [
     resolvers: (run, ctx) => [controller(run, ctx)],
     reason: (run, ctx) => {
       const message = queuedMessages(run, ctx)[0]
+      // Mirrors domain.AgentMailReason.
+      if (message?.via === agentMailVia) return 'The agent has unread mail. Cloudfield will type a line telling it to read its inbox.'
       const sender = message ? message.actor_display_name ?? memberName(message.actor_id, ctx) : 'A teammate'
       return `${sender} sent a message, approve to deliver`
     },
@@ -268,12 +306,18 @@ export const needsYouConditions: NeedsYouCondition[] = [
     resolvers: (run) => [run.member_id],
     reason: (run) => {
       if (turnCutShort(run)) return `${plainReason(run.reason!)} · reply to continue`
+      const stalled = stallOf(run)
+      // Only owed-wake's reason leaves out what to do, and a Background session takes no reply.
+      if (stalled) return `Stalled: ${waitBroken(run) ? run.reason!.slice(waitBrokenPrefix.length) : run.reason ?? ''}${stalled === 'owed-wake' && run.mode !== 'headless' ? ' · reply to continue' : ''}`
       if (waitBroken(run)) return `Wait broken: ${run.reason!.slice(waitBrokenPrefix.length)} · reply to continue`
       return asks(run) || leftAccount(run) ? plainReason(run.reason!) : 'Open the session to see its request'
     },
     // A Background run takes no input.
-    action: (run) =>
-      (asks(run) || turnCutShort(run) || waitBroken(run)) && run.mode !== 'headless' ? { kind: 'reply', label: 'Reply' } : openAction,
+    action: (run) => {
+      const stalled = stallOf(run)
+      if (!stalled) return plainNeedsInputAction(run)
+      return replyAnswers(stalled) && run.mode !== 'headless' ? { kind: 'reply', label: 'Reply' } : openAction
+    },
   }),
   condition({
     id: 'failed',
@@ -287,6 +331,31 @@ export const needsYouConditions: NeedsYouCondition[] = [
       run.reason && run.reason !== 'agent reported failure'
         ? plainReason(run.reason)
         : 'Agent reported failure; review the result. Session remains open for follow-up.',
+  }),
+  // Mirrors endedItem in internal/sshd/attention.go, which alone can tell
+  // unmerged work on the branch apart.
+  condition({
+    id: 'ended',
+    state: (run) => (run.status === 'failed' ? 'failed' : 'interrupted'),
+    target: 'run',
+    background: true,
+    ended: true,
+    // A server item decides; without one the rule stands in, on the server's clock. An open or an
+    // archive this dashboard has heard of is newer than the list.
+    holds: (run, ctx) =>
+      endedStatus(run) &&
+      run.finish_unopened === true &&
+      !run.archived_at &&
+      (ctx.endedItems?.[run.id] !== undefined ||
+        (!(run.status === 'failed' && run.outcome_unseen === true) &&
+          ctx.now + (ctx.serverOffset ?? 0) - Date.parse(run.stateChangedAt) <= endedShownForMs &&
+          (!outcomeHeld(run) || parentEnded(run, ctx)))),
+    resolvers: (run) => [run.member_id],
+    reason: (run, ctx) =>
+      ctx.endedItems?.[run.id] ??
+      `${run.status === 'failed' ? `Ended: ${(run.reason && plainReason(run.reason)) || 'failed'}` : 'Ended by a server restart'} before it finished · open it to see where it stopped`,
+    since: (run) => run.stateChangedAt,
+    action: () => openAction,
   }),
 ]
 

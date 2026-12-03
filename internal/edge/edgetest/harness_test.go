@@ -95,6 +95,8 @@ type harness struct {
 	// onlyB serves pair B alone, as the first pair: how an operator
 	// retires the pair that was first.
 	onlyB bool
+	// regionals, when set, is what --regional-relays names.
+	regionals []string
 
 	mu        sync.Mutex
 	skew      time.Duration
@@ -206,6 +208,8 @@ func (h *harness) startEdge() {
 	relayCfg := svc.RelayConfig(0)
 	relayCfg.DirectoryInterval = 200 * time.Millisecond
 	relayCfg.ReturnWait = returnWait
+	relayCfg.RegionalRelays = h.regionals
+	relayCfg.RegionalProbeInterval = 200 * time.Millisecond
 	rl, err := relay.New(context.Background(), relayCfg)
 	if err != nil {
 		t.Fatal(err)
@@ -737,6 +741,8 @@ type (
 func (noRuns) StopTerminal(context.Context, domain.MemberID) error { return nil }
 
 func (noRuns) ForgetOMPAccount(context.Context, domain.MemberID) {}
+
+func (noRuns) DropSpares(context.Context, domain.MemberID, bool) {}
 
 // agent.list asks about agents no run here uses.
 func (noRuns) WakeRefusal(string, domain.LaunchMode) error { return nil }

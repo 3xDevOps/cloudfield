@@ -148,6 +148,23 @@ sees who connects to which server and when. The [edge guide](edge.md) covers
 the policies, what an attacker needs under each, and claiming. Invitations and
 device approval are in [teams.md](teams.md#through-an-edge).
 
+An edge can also list [regional relays](edge.md#regional-relays), hosts
+that carry connections on a shorter path. The server then sends HTTPS
+requests to each relay's host to time it
+([How a server chooses](edge.md#how-a-server-chooses)), and attaches its
+side of a connection at the relay it chose, so it needs outbound TCP 443 to
+each relay's host, through `HTTPS_PROXY` when that is set. A relay it cannot
+reach is never chosen, and one it cannot attach at is left until its next
+control connection.
+
+When an edge names a regional relay for a connection, the client also needs
+outbound TCP 443 to that relay's host. If it cannot use the relay, the
+connection goes through the edge and the client says why on stderr.
+
+When an edge names a regional relay for a connection, the client also needs
+outbound TCP 443 to that relay's host. If it cannot use the relay, the
+connection goes through the edge and the client says why on stderr.
+
 ## Plain LAN, VPN, or a cloud box
 
 With no tailnet and no edge, SSH keys and invite codes identify people.
@@ -231,7 +248,7 @@ There are two dashboards, and they are independent.
 
 | | `cloudfield gui` | Server-hosted |
 | --- | --- | --- |
-| Sessions on | Your own machine, on `127.0.0.1` | The server |
+| Runs on | Your own machine, on `127.0.0.1` | The server |
 | Reaches the server | Over the same SSH link as the CLI | Directly, over HTTPS |
 | Works with | Every path above | Tailscale only |
 | Good for | Computers: has the directory picker and other local actions ([local-gateway.md](local-gateway.md)) | Phones and borrowed laptops: open a URL, already signed in |
@@ -333,7 +350,7 @@ within 2 minutes of another join it as one quiet summary, and
 [quiet hours](watches.md#notification-preferences) hold every push for a digest
 sent when they end. An [assistant card](watches.md#assistant-cards) is pushed with
 **Review…**, which opens the card where you approve it, and **Decline**,
-where the device shows them. Runs the
+where the device shows them. Sessions the
 [assistant](assistant.md#notifications) launched for you also notify you when
 they finish, through the [watch](watches.md#assistant-watches) it keeps on
 them.

@@ -390,10 +390,17 @@ const deliveryWord: Record<RoomMessageState, Delivery> = {
   cancelled: 'Cancelled',
 }
 
-export function deliveryOf(m: RoomMessage): Pick<Extract<SessionRow, { kind: 'user' }>, 'delivery' | 'deliverAfter' | 'failure'> {
+/** Whether the agent's session holds the message queued behind its turn. */
+export function agentQueued(m: RoomMessage): boolean {
+  return m.state === 'sent' && m.agent_delivery === 'queued'
+}
+
+export function deliveryOf(m: RoomMessage): Pick<Extract<SessionRow, { kind: 'user' }>, 'delivery' | 'deliverAfter' | 'behindTurnSince' | 'failure'> {
+  const queued = agentQueued(m)
   return {
-    delivery: m.state === 'sent' && m.agent_delivery === 'queued' ? 'Queued' : deliveryWord[m.state],
+    delivery: queued ? 'Queued' : deliveryWord[m.state],
     deliverAfter: m.state === 'queued' ? m.deliver_after : undefined,
+    behindTurnSince: queued ? m.behind_turn_since : undefined,
     failure: m.failure?.message,
   }
 }

@@ -1,0 +1,42 @@
+{
+ "label": "store-gomaxprocs-8",
+ "command": [
+  "go",
+  "test",
+  "-count=1",
+  "./internal/store"
+ ],
+ "exit": 0,
+ "nproc": 1,
+ "env": {
+  "GOMAXPROCS": "8",
+  "GOCACHE": "/aether-cache/go-build"
+ },
+ "wall_s": 40.3,
+ "user_s": 12.5,
+ "sys_s": 1.3,
+ "cpu_over_wall": 0.34,
+ "max_rss_mib": 315,
+ "machine_stat_delta_s": {
+  "user": 10.49,
+  "nice": 0.0,
+  "system": 2.07,
+  "idle": 0.03,
+  "iowait": 23.84,
+  "irq": 0.0,
+  "softirq": 0.0,
+  "steal": 4.23
+ },
+ "psi_cpu_delta_s": {
+  "some": 6.93,
+  "full": 0.0
+ },
+ "psi_io_delta_s": {
+  "some": 29.3,
+  "full": 23.96
+ },
+ "psi_memory_delta_s": {
+  "some": 1.3,
+  "full": 0.84
+ }
+}

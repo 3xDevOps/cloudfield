@@ -16,6 +16,7 @@ import type {
   RoomStatusResult,
   Run,
   RunGitStatusResult,
+  RunHistory,
   Schedule,
   ServerInfo,
   ServerUpdateStatus,
@@ -27,7 +28,7 @@ import type {
   Workspace,
 } from '@/lib/types'
 import type { StateContext } from '@/lib/needs-you'
-import { toRecord, type RunRecord } from '@/store/runs'
+import { toRecord, type RunRecord, type RunsLeft } from '@/store/runs'
 
 /** A viewer's state context: Alice looking, nothing pending, at 10:20. */
 export function stateContext(over: Partial<StateContext> = {}): StateContext {
@@ -84,6 +85,16 @@ export const otherWorkspace: Workspace = {
   base_branch: 'main',
   created_at: '2026-08-14T07:00:00Z',
 }
+/** The history of `workspace` with no finished session, but for `over`. */
+export function runHistory(over: Partial<RunHistory> = {}): RunHistory {
+  return { workspace_id: workspace.id, finished: 0, finished_mine: 0, archived: 0, archived_mine: 0, failed: 0, failed_mine: 0, archived_failed: 0, archived_failed_mine: 0, ...over }
+}
+
+/** A workspace with its newest page read and nothing left unread, but for `over`. */
+export function runsLeft(over: Partial<RunsLeft> = {}): RunsLeft {
+  return { finished: 0, finishedMine: 0, archived: 0, archivedMine: 0, failed: 0, failedMine: 0, archivedFailed: 0, archivedFailedMine: 0, read: true, archivedRead: false, ...over }
+}
+
 export function run(over: Partial<Run> = {}): Run {
   return {
     id: 'run_1',
@@ -225,6 +236,7 @@ export function serverUpdateStatus(
     server_version: 'v1.2.3',
     latest: 'v1.3.0',
     update_available: false,
+    auto_update: 'off',
     capable: true,
     ...over,
   }
@@ -436,7 +448,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     linearIssue: vi.fn<Api['linearIssue']>(async () => needsOverride('linearIssue')),
     accountShare: vi.fn(async () => ({})),
     accountRevoke: vi.fn(async () => ({})),
-    runList: vi.fn(async () => [run()]),
+    runList: vi.fn(async () => ({ runs: [run()] })),
     runGet: vi.fn(async () => run()),
     runWithPullRequests: vi.fn(async () => ({ run: run() })),
     runLaunch: vi.fn(async () => run()),
@@ -455,6 +467,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     })),
     runChildrenAllow: vi.fn<Api['runChildrenAllow']>(async (_, children) => ({ children })),
     runCloseCheck: vi.fn(async (ids: string[]) => ids.map((run_id) => ({ run_id, warnings: [] }))),
+    runHeld: vi.fn(async () => ({ lines: [] })),
     runWaitCancel: vi.fn(async () => needsOverride('runWaitCancel')),
     workspaceChildLimits: vi.fn<Api['workspaceChildLimits']>(async (_, limits) => ({ max_live: 8, ...limits })),
     runRelease: vi.fn(async () => ({})),
@@ -602,6 +615,8 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     assistantHistory: vi.fn(async () => needsOverride('assistantHistory')),
     assistantAccount: vi.fn(async (agent: string) => ({ agent, state: 'unrecorded' as const })),
     runInputAnswer: vi.fn(async () => needsOverride('runInputAnswer')),
+    runAutoAllowSet: vi.fn<Api['runAutoAllowSet']>(async () => needsOverride('runAutoAllowSet')),
+    permissionPromptsSet: vi.fn<Api['permissionPromptsSet']>(async () => needsOverride('permissionPromptsSet')),
     runInputRespond: vi.fn(async () => needsOverride('runInputRespond')),
     attentionList: vi.fn(async () => ({ items: [] })),
     runACPCancel: vi.fn(async () => needsOverride('runACPCancel')),
@@ -647,6 +662,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
       more: false,
     })),
     runOverlaps: vi.fn(async () => []),
+    runOverlapFiles: vi.fn(async () => []),
     runPatch: vi.fn(async (runID: string) => ({
       run_id: runID,
       base: 'basesha0',
@@ -931,6 +947,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
       running: { version: 'v1.2.3', build: 0 },
       wait: false,
     })),
+    serverAutoUpdateSet: vi.fn<Api['serverAutoUpdateSet']>(async (autoUpdate) => ({ auto_update: autoUpdate, previous: 'off' as const })),
     sysboxStatus: vi.fn(async () => ({ state: 'on' as const })),
     sysboxInstall: vi.fn(async () => ({ state: 'installing' as const })),
     serverUpdate: vi.fn(async () => ({

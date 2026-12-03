@@ -101,9 +101,12 @@ export function MessageRow({
   attachments,
   border,
   actions,
+  status,
 }: {
   author?: React.ReactNode
   meta?: React.ReactNode
+  /** A longer delivery status, on its own line under the meta line. */
+  status?: React.ReactNode
   children: React.ReactNode
   attachments?: React.ReactNode
   border?: { color?: string; from?: string; until?: string }
@@ -122,6 +125,7 @@ export function MessageRow({
           {meta}
         </div>
       )}
+      {status && <p className="max-w-full px-1 text-right text-ui-sm text-muted tabular-nums">{status}</p>}
       {actions && <div className="flex max-w-full min-w-0 flex-wrap items-center justify-end gap-2 px-1">{actions}</div>}
     </div>
   )

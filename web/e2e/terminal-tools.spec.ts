@@ -73,7 +73,15 @@ test('the environment terminal opens on request, zooms and finds', async ({ page
   await page.keyboard.press('Control+Equal')
   await expect.poll(fontSize).toBe('14px')
 
+  // Reload away from the terminal and open it once the saved-state banner
+  // has gone: the banner leaving resizes a mounted terminal, and xterm drops
+  // its selection on a row change. The workspace's name paints together
+  // with the banner, so once it shows, no banner means the state is fresh.
+  await nav(page).getByRole('button', { name: 'Board', exact: true }).click()
+  await expect(dock).toHaveCount(0)
   await page.reload()
+  await expect(page.getByRole('button', { name: /^Workspace: project/ })).toBeVisible()
+  await expect(page.getByText(/^Saved state from /)).toHaveCount(0)
   await nav(page).getByRole('button', { name: 'Environment', exact: true }).click()
   // The reattach's spinner has not necessarily mounted yet, so wait for the
   // rows the size is read off rather than for the spinner to go.

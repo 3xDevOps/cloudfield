@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -68,8 +69,16 @@ type fakeGitHub struct {
 	gone     bool
 	// queued is the last merge queue event GraphQL answers, if any;
 	// queueErr, when set, is the GraphQL error it answers instead.
-	queued   map[string]any
-	queueErr string
+	queued map[string]any
+	// canMerge and inQueue are GitHub's own answers about the pull request.
+	canMerge, inQueue, computing bool
+	// draft is what the pull request's own read says; GitHub's answer
+	// about merging is read after it.
+	draft bool
+	// queueHead, when set, is the head GraphQL answers about: a push
+	// between the two reads of one poll.
+	queueHead string
+	queueErr  string
 	// refuse answers paths with these prefixes with the status, and with
 	// X-GitHub-SSO when sso is set.
 	refuse      map[string]int
@@ -152,7 +161,7 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 			closed = f.closedAt
 		}
 		body = map[string]any{"number": 7, "title": "Fix login", "html_url": "https://github.com/acme/app/pull/7",
-			"state": f.state, "merged_at": merged, "closed_at": closed, "head": map[string]string{"sha": f.head}, "base": map[string]string{"ref": "main"}}
+			"state": f.state, "draft": f.draft, "merged_at": merged, "closed_at": closed, "head": map[string]string{"sha": f.head}, "base": map[string]string{"ref": "main"}}
 	case strings.HasPrefix(path, "/repos/acme/app/commits/"+f.head+"/check-runs?"):
 		runs := []map[string]any{}
 		for _, c := range f.checks[f.head] {
@@ -186,8 +195,15 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		if f.queued != nil {
 			nodes = append(nodes, f.queued)
 		}
-		body = map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": map[string]any{
-			"timelineItems": map[string]any{"nodes": nodes}}}}}
+		pull := map[string]any{"state": "OPEN", "isDraft": false, "isInMergeQueue": f.inQueue, "mergeable": "MERGEABLE", "headRefOid": cmp.Or(f.queueHead, f.head),
+			"mergeStateStatus": "BLOCKED", "reviewDecision": nil, "timelineItems": map[string]any{"nodes": nodes}}
+		if f.canMerge {
+			pull["mergeStateStatus"] = "CLEAN"
+		}
+		if f.computing {
+			pull["mergeable"], pull["mergeStateStatus"] = "UNKNOWN", "UNKNOWN"
+		}
+		body = map[string]any{"data": map[string]any{"repository": map[string]any{"viewerPermission": "WRITE", "pullRequest": pull}}}
 		if f.queueErr != "" {
 			body = map[string]any{"data": nil, "errors": []any{map[string]any{"type": "FORBIDDEN", "message": f.queueErr}}}
 		}
@@ -943,12 +959,15 @@ func TestPRFailureDoesNotHideAMissingRequiredCheck(t *testing.T) {
 
 func TestPRNewSuiteHoldsCIPastAnHourOnOneHead(t *testing.T) {
 	p := newPRHarness(t)
+	w := p.watchOn(p.ada, prTarget7(), protocol.WatchCI).Watch
+	p.eventually("the first read", func() bool { return p.watchState(w.ID).LastCheckAt != nil })
+	// Stamped after the watch began: a check that finished in an earlier
+	// second is not announced.
 	done := p.stamp()
 	p.gh.set(func(f *fakeGitHub) {
 		f.checks[shaOne] = []fakeCheck{{ID: 1, Name: "build", Status: "completed", Conclusion: "success", Completed: done}}
 	})
-	w := p.watchOn(p.ada, prTarget7(), protocol.WatchCI).Watch
-	p.eventually("the first read", func() bool { return p.watchState(w.ID).LastCheckAt != nil })
+	p.poll(w.ID)
 	p.clock.advance(2 * time.Hour)
 	p.gh.set(func(f *fakeGitHub) {
 		f.suites = []map[string]any{{"id": 10, "status": "queued", "conclusion": nil, "latest_check_runs_count": 0, "updated_at": p.stamp(),

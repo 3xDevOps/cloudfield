@@ -42,7 +42,7 @@ type GitHub interface {
 	Credentials(ctx context.Context, member domain.MemberID) (string, github.Account, error)
 	PullRequestSnapshot(ctx context.Context, token, repo string, number int, prev *github.Snapshot) (github.Snapshot, error)
 	RequiredChecks(ctx context.Context, token string, prev, snap *github.Snapshot) error
-	MergeQueueRemoval(ctx context.Context, token, repo string, number int) (*github.QueueRemoval, error)
+	MergeQueueState(ctx context.Context, token, repo string, number int) (github.MergeQueue, error)
 }
 
 // PRStore is the persistence pull request watches use.
@@ -262,44 +262,44 @@ func (p *PRs) snapshot(ctx context.Context, member domain.MemberID, repo string,
 	return snap, moved, nil
 }
 
-// QueueRemoval is when a merge queue last removed repo#number without
-// merging it, read with member's credentials; nil while it is queued, was
-// never queued, or the queue merged it.
-func (p *PRs) QueueRemoval(ctx context.Context, member domain.MemberID, repo string, number int) (*github.QueueRemoval, error) {
+// MergeQueue is where repo#number stands with merging, read with member's
+// credentials: the queue's last removal of it without merging, and whether
+// GitHub says it is queued and can merge.
+func (p *PRs) MergeQueue(ctx context.Context, member domain.MemberID, repo string, number int) (github.MergeQueue, error) {
 	m := p.member(member)
 	if err := p.lock(ctx, m); err != nil {
-		return nil, err
+		return github.MergeQueue{}, err
 	}
 	defer p.unlock(m)
 	if m.queueLimit != nil && p.now().Before(m.queueLimit.retryAt) {
-		return nil, m.queueLimit
+		return github.MergeQueue{}, m.queueLimit
 	}
 	cached := m.token != ""
 	token, err := p.token(ctx, member, m, false)
 	if err != nil {
-		return nil, err
+		return github.MergeQueue{}, err
 	}
-	removal, err := p.github.MergeQueueRemoval(ctx, token, repo, number)
+	state, err := p.github.MergeQueueState(ctx, token, repo, number)
 	if errors.Is(err, github.ErrUnauthorized) && cached {
 		if token, err = p.token(ctx, member, m, true); err != nil {
-			return nil, err
+			return github.MergeQueue{}, err
 		}
-		removal, err = p.github.MergeQueueRemoval(ctx, token, repo, number)
+		state, err = p.github.MergeQueueState(ctx, token, repo, number)
 	}
 	var limited *github.RateLimitError
 	switch {
 	case err == nil:
-		return removal, nil
+		return state, nil
 	case errors.As(err, &limited):
 		m.queueLimit = &prError{msg: "GitHub GraphQL rate limit, retrying at " + limited.RetryAt.UTC().Format(time.RFC3339), transient: true, retryAt: limited.RetryAt}
-		return nil, m.queueLimit
+		return github.MergeQueue{}, m.queueLimit
 	case errors.Is(err, github.ErrUnauthorized):
 		m.token = ""
-		return nil, credentialsError(err)
+		return github.MergeQueue{}, credentialsError(err)
 	case ctx.Err() != nil:
-		return nil, err
+		return github.MergeQueue{}, err
 	}
-	return nil, &prError{msg: fmt.Sprintf("read the merge queue of pull request %s#%d: %v", repo, number, err), transient: true}
+	return github.MergeQueue{}, &prError{msg: fmt.Sprintf("read the merge queue of pull request %s#%d: %v", repo, number, err), transient: true}
 }
 
 // read reads repo#number conditionally against prev, and the required

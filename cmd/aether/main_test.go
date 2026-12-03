@@ -128,7 +128,7 @@ func TestSubcommandHelpShowsFlagDefaults(t *testing.T) {
 
 func TestFlagSetHelpAndErrors(t *testing.T) {
 	out, err := captureStdout(t, func() error { return dispatch([]string{"sessions", "--json", "-h"}) })
-	if err != nil || !strings.Contains(out, "\nflags:\n  -archived") {
+	if err != nil || !strings.Contains(out, "\nflags:\n  -all") {
 		t.Errorf("aether sessions --json -h = %q, %v; want the flags and no error", out, err)
 	}
 	err = dispatch([]string{"sessions", "--nope"})
@@ -207,6 +207,7 @@ func TestAbsolutePath(t *testing.T) {
 }
 
 func TestSteerUsage(t *testing.T) {
+	unlinked(t)
 	cases := []struct {
 		args []string
 		want string
@@ -220,8 +221,10 @@ func TestSteerUsage(t *testing.T) {
 		{[]string{"pause"}, "usage: cloudfield pause <session-id>"},
 		{[]string{"resume"}, "usage: cloudfield resume <session-id>"},
 		{[]string{"interrupt"}, "usage: cloudfield interrupt <session-id>"},
-		{[]string{"session", "set", "run-1"}, "usage: cloudfield session set <session-id> [--model <model>] [--effort <level>]\n   (give --model, --effort or both)"},
+		{[]string{"session", "set", "run-1"}, "usage: cloudfield session set <session-id> [--model <model>] [--effort <level>] [--permission-prompts allow|ask|follow]\n   (give at least one)"},
 		{[]string{"session", "set", "run-1", "--model", "opus", "high"}, "usage: cloudfield session set <session-id> [--model <model>] [--effort <level>]"},
+		{[]string{"session", "set", "run-1", "--model", "opus", "--permission-prompts="}, "--permission-prompts must be allow, ask or follow\nusage: cloudfield session set"},
+		{[]string{"session", "set", "run-1", "--permission-prompts="}, "--permission-prompts must be allow, ask or follow\nusage: cloudfield session set"},
 		{[]string{"message"}, "usage: cloudfield message [--steer] [--attach <path>]... <session-id> <message...>|-"},
 		{[]string{"message", "--steer", "run-1"}, "usage: cloudfield message [--steer] [--attach <path>]... <session-id> <message...>|-"},
 		{[]string{"close"}, "usage: cloudfield close <session-id> --outcome merged|abandoned"},

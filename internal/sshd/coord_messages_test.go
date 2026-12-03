@@ -3,6 +3,8 @@ package sshd
 import (
 	"context"
 	"errors"
+	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -140,5 +142,121 @@ func TestCoordMessagesListCarriesAReportBodyOnRequest(t *testing.T) {
 			list.Messages[0].ReportBodyBytes != len(report.Body) || list.Messages[0].ReportBody != want {
 			t.Fatalf("list with report_bodies=%v = %+v, want the size and body %q", bodies, list.Messages, want)
 		}
+	}
+}
+
+// reportLookups counts the server's report lookups. Serve needs the
+// handoff outbox.
+type reportLookups struct {
+	store.Store
+	store.HandoffOutboxStore
+	n *atomic.Int32
+}
+
+func (r reportLookups) GetRunCoordReport(ctx context.Context, run domain.RunID, id string) (*store.CoordReport, error) {
+	r.n.Add(1)
+	return r.Store.GetRunCoordReport(ctx, run, id)
+}
+
+func countReportLookups(n *atomic.Int32) func(*Config) {
+	return func(c *Config) {
+		c.Store = reportLookups{Store: c.Store, HandoffOutboxStore: c.Store.(store.HandoffOutboxStore), n: n}
+	}
+}
+
+func addReport(t *testing.T, e *testEnv, ws domain.WorkspaceID, run domain.RunID, key, body string) *store.CoordReport {
+	t.Helper()
+	report := &store.CoordReport{WorkspaceID: ws, RunID: run, Outcome: store.CoordOutcomeBlocked, Summary: "summary " + key,
+		NextAction: "next " + key, IdempotencyKey: key, Body: body}
+	if err := e.db.AppendCoordReport(context.Background(), report); err != nil {
+		t.Fatal(err)
+	}
+	return report
+}
+
+// A session's report is read whole with its body; another session's
+// report answers exactly as an id that does not exist, after one lookup.
+func TestRunReportGetReadsOnlyTheSessionsOwnReport(t *testing.T) {
+	var lookups atomic.Int32
+	e := newTestEnv(t, countReportLookups(&lookups))
+	other := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "other",
+		Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/other"}
+	if err := e.db.CreateRun(context.Background(), other); err != nil {
+		t.Fatal(err)
+	}
+	own := addReport(t, e, e.ws.ID, e.run.ID, "own", "1. x.go:12\n2. y.go:40")
+	theirs := addReport(t, e, e.ws.ID, other.ID, "theirs", "their findings")
+	_, viewer := addMember(t, e, "Vera", domain.RoleViewer, false)
+
+	var got protocol.RunReportGetResult
+	if err := handlerCallJSON(t, e, viewer.ID, protocol.MethodRunReportGet,
+		protocol.RunReportGetParams{RunID: string(e.run.ID), ReportID: own.ID}, &got); err != nil {
+		t.Fatal(err)
+	}
+	if r := got.Report; r.ID != own.ID || r.RunID != string(e.run.ID) || r.Outcome != "blocked" || r.Summary != own.Summary ||
+		r.NextAction != own.NextAction || r.Body != own.Body || r.CreatedAt == "" {
+		t.Fatalf("report = %+v, want %+v with its body", r, own)
+	}
+
+	refusal := func(id string) *protocol.Error {
+		t.Helper()
+		before := lookups.Load()
+		err := handlerCallJSON(t, e, viewer.ID, protocol.MethodRunReportGet, protocol.RunReportGetParams{RunID: string(e.run.ID), ReportID: id}, nil)
+		var perr *protocol.Error
+		if !errors.As(err, &perr) {
+			t.Fatalf("report %s = %v, want a refusal", id, err)
+		}
+		if n := lookups.Load() - before; n != 1 {
+			t.Fatalf("report %s took %d lookups, want 1", id, n)
+		}
+		return perr
+	}
+	missing, foreign := refusal("rep-missing"), refusal(theirs.ID)
+	if missing.Code != protocol.CodeNotFound || !reflect.DeepEqual(foreign, missing) {
+		t.Fatalf("another session's report = %+v, a missing one = %+v; want both the same not-found", foreign, missing)
+	}
+}
+
+// A member without View on the session, also one who lost it, is refused
+// as for a session that does not exist, before the report is looked up.
+func TestRunReportGetRefusesWithoutViewBeforeTheLookup(t *testing.T) {
+	var lookups atomic.Int32
+	e := newAccessEnv(t, countReportLookups(&lookups))
+	ctx := context.Background()
+	run := &domain.Run{WorkspaceID: e.wsA.ID, MemberID: e.a.ID, Task: "t", Harness: "claude", Mode: domain.LaunchTUI,
+		Status: domain.RunRunning, Branch: "aether/run-report"}
+	if err := e.db.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	report := addReport(t, e.testEnv, e.wsA.ID, run.ID, "k", "findings")
+	if err := e.db.GrantWorkspace(ctx, e.wsA.ID, e.u.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	get := func(member domain.MemberID, runID domain.RunID) *protocol.Error {
+		t.Helper()
+		err := handlerCallJSON(t, e.testEnv, member, protocol.MethodRunReportGet, protocol.RunReportGetParams{RunID: string(runID), ReportID: report.ID}, nil)
+		if err == nil {
+			return nil
+		}
+		var perr *protocol.Error
+		if !errors.As(err, &perr) {
+			t.Fatalf("run.report.get = %v, want a protocol error", err)
+		}
+		return perr
+	}
+	if perr := get(e.u.ID, run.ID); perr != nil || lookups.Load() != 1 {
+		t.Fatalf("granted collaborator = %v after %d lookups, want the report", perr, lookups.Load())
+	}
+	if err := e.db.RevokeWorkspaceGrant(ctx, e.wsA.ID, e.u.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, member := range []domain.MemberID{e.v.ID, e.u.ID} {
+		refused, absent := get(member, run.ID), get(member, "run-missing")
+		if refused == nil || refused.Code != protocol.CodeNotFound || !reflect.DeepEqual(refused, absent) {
+			t.Fatalf("member %s without View = %+v, on a missing session = %+v; want the same not-found", member, refused, absent)
+		}
+	}
+	if n := lookups.Load(); n != 1 {
+		t.Fatalf("report lookups = %d, want none after the granted read", n)
 	}
 }

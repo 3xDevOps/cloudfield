@@ -6,12 +6,14 @@ import (
 	"path/filepath"
 
 	"github.com/3xDevOps/cloudfield/internal/children"
+	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/coord"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/evidence"
 	"github.com/3xDevOps/cloudfield/internal/overlap"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -30,11 +32,17 @@ func init() {
 		if childSvc != nil {
 			childAuthority = childSvc
 		}
+		rooms, ok := d.SSH.Services.Rooms.(*collab.Service)
+		if !ok {
+			return nil, errors.New("coordination needs the collaboration service, which must register before it")
+		}
 		svc, err := coord.New(coord.Config{
 			Dir:              filepath.Join(d.DataDir, "coord"),
 			Disabled:         d.Config.CoordinationDisabled,
 			Store:            d.Store,
+			Self:             d.Spares.GetRun,
 			RetainsContainer: d.Runs.RetainsContainer,
+			Relaunchable:     scheduler.Relaunchable,
 			Mail:             mail,
 			Bus:              d.Bus,
 			Peers:            lazyRadar{ssh: d.SSH},
@@ -42,6 +50,7 @@ func init() {
 			// agent's own status reports land on it.
 			Reports:     d.Runs,
 			Waits:       d.Runs,
+			Held:        d.Runs,
 			Outcomes:    d.Runs,
 			Sudo:        d.Runs,
 			Development: d.Runs,
@@ -57,10 +66,13 @@ func init() {
 			WakeAdmission:     newCoordWakeAdmission(d),
 			Waker:             d.Runs,
 			ReminderAdmission: newCoordReminderAdmission(d),
+			HoldWake:          rooms.HoldWake,
+			WakeSweep:         d.Config.WakeSweep,
 		})
 		if err != nil {
 			return nil, err
 		}
+		rooms.SetWaker(svc.TypeHeldWake)
 		if childSvc != nil {
 			childSvc.SetMailer(svc)
 		}

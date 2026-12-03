@@ -66,6 +66,8 @@ func TestServerCapacityReportsTheMachineAndWhatWasCounted(t *testing.T) {
 		{At: now.Add(-2 * time.Minute), Kind: domain.CapacityRefusal, Op: "wake-auto", Cause: "unknown", Run: "run-guard", Text: "scheduler: host capacity unavailable: statfs /srv/private: permission denied"},
 		{At: now.Add(-time.Minute), Kind: domain.CapacityWaitEnd, Op: "subsession", Cause: "started", Waited: 90 * time.Second},
 		{At: now.Add(-20 * 24 * time.Hour), Kind: domain.CapacitySave, Op: "idle", VMBytes: 7},
+		{At: now.Add(-time.Minute), Kind: domain.CapacityVMTime, Op: "awake", Waited: 3 * time.Hour},
+		{At: now.Add(-10 * 24 * time.Hour), Kind: domain.CapacityVMTime, Op: "awake", Waited: time.Hour},
 	} {
 		if err := e.db.CountCapacityEvent(t.Context(), ev); err != nil {
 			t.Fatal(err)
@@ -94,6 +96,14 @@ func TestServerCapacityReportsTheMachineAndWhatWasCounted(t *testing.T) {
 	}
 	if last := got.LastWakeRefusal; last == nil || last.RunID != "run-guard" || last.Op != "wake-auto" || !strings.Contains(last.Text, "/srv/private") {
 		t.Fatalf("last wake refusal = %+v, want the latest, the server's own, with its error for a super admin", last)
+	}
+	if got.AwakeVMSecondsDay != 3*3600 || got.AwakeVMSecondsFortnight != 4*3600 {
+		t.Fatalf("awake VM seconds = %d a day, %d a fortnight; want 3 and 4 hours", got.AwakeVMSecondsDay, got.AwakeVMSecondsFortnight)
+	}
+	for _, c := range append(got.Day, got.Fortnight...) {
+		if c.Kind == domain.CapacityVMTime {
+			t.Fatalf("the counters list the VMs' awake time: %+v", c)
+		}
 	}
 	count := func(counts []protocol.ServerCapacityCount, kind, op, cause string) protocol.ServerCapacityCount {
 		for _, c := range counts {

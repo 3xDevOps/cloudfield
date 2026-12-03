@@ -240,6 +240,7 @@ func (s *Service) Release(run domain.RunID) error {
 	delete(s.enhancedWoken, run)
 	delete(s.enhancedOpens, run)
 	delete(s.enhancedRefusals, run)
+	delete(s.enhancedReads, run)
 	delete(s.enhancedOverlaps, run)
 	delete(s.enhancedWakeLocks, run)
 	delete(s.runs, run)
@@ -462,6 +463,7 @@ func (s *Service) serve(conn net.Conn, run domain.RunID) {
 		// Only valid envelopes for the exact background methods get their
 		// own budgets. Malformed and unknown requests spend foreground allowance.
 		req, resp, valid := protocol.ParseRequest(line)
+		var noted *turnRead
 		method := ""
 		if valid {
 			method = req.Method
@@ -484,7 +486,7 @@ func (s *Service) serve(conn net.Conn, run domain.RunID) {
 				s.serveSudo(connCtx, conn, r, capped, run, req, resp)
 				return
 			}
-			resp = s.handleParsed(connCtx, run, req, resp)
+			resp = s.handleParsed(context.WithValue(connCtx, notedRead{}, &noted), run, req, resp)
 		}
 		if connCtx.Err() != nil {
 			return
@@ -502,6 +504,9 @@ func (s *Service) serve(conn net.Conn, run domain.RunID) {
 		}
 		if _, err = conn.Write(append(out, '\n')); err != nil {
 			return
+		}
+		if noted != nil {
+			s.readWritten(run, noted)
 		}
 	}
 }
@@ -521,7 +526,7 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 	}
 	switch req.Method {
 	case protocol.MethodCoordStatus:
-		result, rpcErr = s.Status(ctx, run)
+		result, rpcErr = s.ownStatus(ctx, run)
 	case protocol.MethodCoordHookStatus:
 		if !hookWaitRequest(req) {
 			result, rpcErr = s.commandHookStatus(ctx, run)
@@ -674,7 +679,7 @@ func leavesRun(method string) bool {
 }
 
 func (s *Service) refuseIsolated(ctx context.Context, run domain.RunID, method string) *protocol.Error {
-	r, err := s.cfg.Store.GetRun(ctx, run)
+	r, err := s.cfg.Self(ctx, run)
 	if err != nil {
 		return &protocol.Error{Code: protocol.CodeInternal, Message: fmt.Sprintf("%s: read session %s: %v", method, run, err)}
 	}

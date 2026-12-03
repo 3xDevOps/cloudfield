@@ -281,6 +281,27 @@ func TestWorkTheAgentWaitsForKeepsAVMAwake(t *testing.T) {
 	e.stayAwake(t, run.ID, "the agent waited for its workflow")
 }
 
+// A subagent that still streams after its turn ended keeps a VM awake, and
+// the memory guard does not take its session for idle, also when Claude Code
+// reported no live task for it.
+func TestAStreamingSubagentKeepsAVMAwake(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newSaveEnv(t, false)
+	run := e.launchClaudeACP(t, acpmock.PromptStraySubagent)
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.waitIdle(t, run.ID)
+	if st := e.sched.acp.session(run.ID).State(); st.TurnInFlight || st.Background {
+		t.Fatalf("the session state = %+v, want no turn and nothing held", st)
+	}
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	e.sched.mu.Unlock()
+	if !e.sched.agentWorking(entry) {
+		t.Fatal("a save takes the session for idle while its subagent streams")
+	}
+	e.stayAwake(t, run.ID, "its subagent streamed")
+}
+
 // waitIdle waits until nothing in run's own state keeps it awake, so a sweep
 // reaches the probes of what runs in its container or VM.
 func (e *testEnv) waitIdle(t *testing.T, run domain.RunID) {
@@ -921,7 +942,7 @@ func TestARestartStopsAClosedVMWithoutSavingIt(t *testing.T) {
 	e.sched.mu.Lock()
 	entry := e.sched.runs[run.ID]
 	e.sched.mu.Unlock()
-	if err := e.sched.markAsleep(entry); err != nil {
+	if err := e.sched.markAsleep(entry, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	s2 := e.restartACP(t)
@@ -1009,14 +1030,11 @@ func TestDiskReclaimRemovesAClosedVMBeforeAnOpenSessionsSavedMemory(t *testing.T
 	e.sched.mu.Lock()
 	e.sched.runs[closed[0].ID].relaunching++
 	e.sched.mu.Unlock()
-	var steps []string
-	e.sched.reclaimSessions(t.Context(), "", func(step string) bool {
-		steps = append(steps, step)
-		return true
-	})
-	if !slices.Equal(steps, []string{"closed session container"}) || e.rt.byName(string(closed[1].ID)) != nil ||
-		e.rt.byName(string(closed[0].ID)) == nil || !sr.isSaved(e.cid(t, open.ID)) {
-		t.Fatalf("reclaim freed %q; want only the VM of the closed session nobody is relaunching, with the open session's saved memory kept", steps)
+	sandboxDisk(e, 100<<30, 1<<30, 79<<30, closed[1])
+	e.sched.reclaimDisk(t.Context(), "")
+	if e.rt.byName(string(closed[1].ID)) != nil || e.rt.byName(string(closed[0].ID)) == nil || !sr.isSaved(e.cid(t, open.ID)) {
+		t.Fatalf("reclaim left the closed VM %t, the one being relaunched %t and the open session's saved memory %t; want only the VM of the closed session nobody is relaunching freed",
+			e.rt.byName(string(closed[1].ID)) != nil, e.rt.byName(string(closed[0].ID)) != nil, sr.isSaved(e.cid(t, open.ID)))
 	}
 }
 

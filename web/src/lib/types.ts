@@ -2,6 +2,7 @@
 
 import type { RunChildrenSetting } from '@/lib/child-types'
 import type { DevArtifact } from '@/lib/development-types'
+import type { AutoAllowFrom } from '@/lib/session-types'
 export * from '@/lib/development-types'
 export * from '@/lib/run-repository-types'
 export * from '@/lib/child-types'
@@ -89,6 +90,8 @@ export interface AttentionRequest {
   options?: { id: string; label: string; kind?: string }[]
   schema?: unknown
   url?: string
+  /** The ACP kind of the tool call a permission request is about, such as `execute` or `switch_mode`; absent from older servers. */
+  tool_kind?: string
 }
 
 /** In the order the server checks a session, as internal/protocol/attention.go lists them. */
@@ -102,6 +105,7 @@ export type AttentionKind =
   | 'needs-input'
   | 'ready'
   | 'failed'
+  | 'ended'
 
 /** One session that waits on the caller, under the first Needs you row that holds for it. */
 export interface AttentionItem {
@@ -112,6 +116,8 @@ export interface AttentionItem {
   harness: string
   reason: string
   since?: string
+  /** The rule that holds a stalled session, on its `needs-input` item. */
+  stalled?: string
   request?: AttentionRequest
   message?: { id: string; body: string; from?: string }
 }
@@ -168,6 +174,26 @@ export interface RunCloseCheck {
 }
 
 /** One condition a run registered with `report --outcome waiting --until`. */
+/** `run.held`: what held a session's VM back for CPU or memory. `lines` are the server's sentences, empty when there is nothing to say. */
+export interface RunHeld {
+  lines: string[]
+  window_seconds?: number
+  periods?: number
+  throttled_periods?: number
+  limit_cpus?: number
+  cpu_waited_percent?: number
+  frozen_since?: string
+  frozen_before_restart?: boolean
+  last_frozen?: HeldSpan
+  memory_saved_at?: string
+  last_memory_save?: HeldSpan
+}
+
+export interface HeldSpan {
+  from: string
+  to: string
+}
+
 export interface WaitCondition {
   id: string
   revision: number
@@ -202,6 +228,15 @@ export interface WaitCondition {
   ended_by_member_id?: string
 }
 
+/** Why a session's permission requests are answered without a person; `set_at` is RFC 3339. */
+export interface AutoAllow {
+  from: AutoAllowFrom
+  set_by: string
+  set_at: string
+  source: 'card' | 'launch' | 'settings'
+  client: 'dashboard' | 'cli' | 'connector'
+}
+
 export interface Run {
   id: string
   /** Identifier of the Linear issue the run works on, such as ENG-123. */
@@ -232,6 +267,10 @@ export interface Run {
   /** The run's own child-run setting; absent follows the owner's. */
   children?: RunChildrenSetting
   task: string
+  /** Set on a `run.list` row whose `task` is only the task's start: its whole length in bytes. `run.get` has the whole task. */
+  task_bytes?: number
+  /** Set on a `run.list` row with finished subsessions; see `RunSubsessions`. */
+  subsessions?: RunSubsessions
   /** Latest terminal title, omitted by older servers and for empty titles. */
   title?: string
   harness: string
@@ -240,6 +279,14 @@ export interface Run {
   effort?: string
   /** Omitted by servers from before permission tiers, whose runs ran as root. */
   permission?: Permission
+  /** Set while Always allow answers the session's agent permission requests; absent while it asks and on older servers. */
+  auto_allow?: AutoAllow
+  /** `session` or `parent` while that session's own "off" keeps this one asking whatever its owner's setting is. */
+  auto_allow_off?: 'session' | 'parent'
+  /** The member whose Always allow choice the server ended because they could no longer steer the session; the session's own `off` stands for it. */
+  auto_allow_lost_by?: string
+  /** The member who launched the session; empty on sessions from before launchers were recorded. */
+  launched_by?: string
   /** The connector client, such as ChatGPT, the run was launched through. */
   via?: string
   /** The server drives the agent over ACP, so /ws/acp streams its session: every acp run and an ACP-driven headless run. */
@@ -249,6 +296,8 @@ export interface Run {
   state?: RunActivity | ''
   /** What chose `state`; absent on a run that is not live and from older servers. */
   cause?: RunStatusCause
+  /** The rule that holds a stalled run in Needs you, such as `owed-wake`; absent otherwise and from older servers. */
+  stalled?: string
   /** A live Enhanced run's turn, read from its agent session when the run was fetched; not pushed. */
   liveness?: RunLiveness
   /** Set while `state` is a wait the agent reported. */
@@ -285,6 +334,8 @@ export interface Run {
   waking?: boolean
   /** The last wake's failure while the session stays asleep. */
   wake_error?: string
+  /** When the wakes that failed without a break began. */
+  wake_error_since?: string
   /** Exact runtime grace deadline; files and results have separate lifetimes. */
   container_retained_until?: string
   cleanup_pending?: boolean
@@ -846,7 +897,7 @@ export interface RoomMessage {
   run_id: string
   actor_id: string
   actor_display_name?: string
-  /** The connector client, such as ChatGPT, the actor posted through. */
+  /** The connector client, such as ChatGPT, the actor posted through, or `agent mail` on the server's notice of a held mail wake. */
   via?: string
   kind: RoomMessageKind
   body: string
@@ -860,6 +911,10 @@ export interface RoomMessage {
   decided_at?: string
   delivered_at?: string
   agent_delivery?: 'queued' | 'delivered'
+  /** When the agent's running turn began, on a steer queued behind it for ten minutes or more. */
+  behind_turn_since?: string
+  /** Set on a steer the agent's session holds behind its running turn when the agent can take it into that turn. */
+  behind_turn_steerable?: boolean
   failure?: RoomMessageFailure
   /** Set only on a comment: who completed or deleted it, and when. */
   resolved_at?: string
@@ -897,6 +952,8 @@ export interface RoomPostResult {
   receipt?: RoomDeliveryReceipt
   /** What an enhanced run's agent did with a delivered steer. */
   outcome?: 'sent' | 'queued' | 'injected'
+  /** Why a repeat with steer of a queued message sent nothing; the message stays queued. */
+  not_delivered?: string
 }
 
 export interface RoomDecideResult {
@@ -986,6 +1043,7 @@ export interface RunStatusPayload {
   reason?: string
   state?: RunActivity | ''
   cause?: RunStatusCause
+  stalled?: string
   /** Only a newer read of the wait's sources; history leaves it out. */
   reread?: boolean
   wait?: RunWait
@@ -1043,6 +1101,7 @@ export interface RunSleepPayload {
   asleep_saved?: boolean
   waking?: boolean
   wake_error?: string
+  wake_error_since?: string
 }
 export interface RunProtectedPayload {
   protected: boolean
@@ -1204,23 +1263,86 @@ export interface RunDiffPayload {
   snapshot_error?: string
 }
 
-/** One other active run touching files a run also touches. */
+/**
+ * One other active run touching files a run also touches. `files` are the
+ * first shared paths and `file_count` counts them all; a server from before
+ * the count sends every path and no count.
+ */
 export interface OverlapPeer {
   run_id: string
   member_id: string
   files: string[]
+  file_count?: number
 }
 
-/** One run's whole overlap set, as `run.overlaps` reports it. */
+/** One run's whole overlap set, as `run.overlaps` reports it; `file_count` is the distinct files it shares. */
 export interface Overlap {
   run_id: string
+  file_count?: number
   with: OverlapPeer[]
 }
 
 /** The `run.overlap` event: the envelope run's overlaps at the moment they
  * changed, without the member ids the RPC result carries. */
 export interface OverlapPayload {
-  with?: { run_id: string; files: string[] }[]
+  with?: { run_id: string; files: string[]; file_count?: number }[]
+  file_count?: number
+}
+
+/** The files two runs share: the count when the server sends one, else the paths it sent. */
+export function overlapFileCount(peer: Pick<OverlapPeer, 'files' | 'file_count'>): number {
+  return peer.file_count ?? peer.files.length
+}
+
+/**
+ * The finished subsessions a list shows under a session, at any depth, as
+ * the server counts them; `failed` are those that ended failed or
+ * interrupted. `next_before` continues them past the page a `parents` read
+ * answered.
+ */
+export interface RunSubsessions {
+  finished: number
+  failed: number
+  next_before?: string
+}
+
+/** The params of `run.list`; see `RunListParams` in internal/protocol/wire.go. */
+export interface RunListParams {
+  workspace_id?: string
+  active_only?: boolean
+  archived?: boolean
+  query?: string
+  before?: string
+  ids?: string[]
+  top_level?: boolean
+  parents?: string[]
+  ancestors?: boolean
+}
+
+/**
+ * One workspace's finished sessions as a `run.list` answer left them:
+ * `finished` and `archived` count the rows of each list, and `failed` and
+ * `archived_failed` the sessions of each that ended failed or interrupted,
+ * subsessions included even when `top_level` leaves them out of the rows.
+ */
+export interface RunHistory {
+  workspace_id: string
+  /** Continues past the page answered; absent when nothing older is left. */
+  next_before?: string
+  finished: number
+  finished_mine: number
+  archived: number
+  archived_mine: number
+  failed: number
+  failed_mine: number
+  archived_failed: number
+  archived_failed_mine: number
+}
+
+/** `history` is absent from a server that answers every session. */
+export interface RunListResult {
+  runs: Run[]
+  history?: RunHistory[]
 }
 
 /** GET /api/v1/run/<id>/patch - the run's diff against its fork point. */
@@ -2088,6 +2210,18 @@ export interface PendingServerUpdate {
   requested_at: string
   /** The server scheduled it itself, when its release check found a newer build on its channel. */
   by_server?: boolean
+  /** The automatic-updates setting a server-scheduled update applies under. */
+  rule?: AutoUpdate
+}
+
+/** When the server applies a release by itself: never, once idle, or as soon as its check finds one. */
+export type AutoUpdate = 'off' | 'idle' | 'available'
+
+/** server.auto_update_set. `retired` is the server's own pending update that turning the setting off cleared. */
+export interface ServerAutoUpdateSet {
+  auto_update: AutoUpdate
+  previous: AutoUpdate
+  retired?: string
 }
 
 /** What a pending update is still waiting for. Paused runs are reported
@@ -2096,6 +2230,10 @@ export interface ServerUpdateWaiting {
   runs: number
   paused: number
   shells: number
+  /** Launches, wakes and reopens not finished: all an update under "available" waits for. */
+  starting?: number
+  /** RFC3339 time an "available" update tries again after a starting session undid an attempt. */
+  retry_at?: string
 }
 
 /** The outcome of the last update the server tried. */
@@ -2104,6 +2242,8 @@ export interface ServerUpdateAttempt {
   outcome: 'applied' | 'failed'
   /** The real error behind a failed attempt. */
   detail?: string
+  /** The automatic-updates setting that applied an update the server scheduled itself. */
+  rule?: AutoUpdate
   at: string
 }
 
@@ -2116,6 +2256,12 @@ export interface ServerUpdateStatus {
   server_hotfix?: number
   /** The release channel the server follows; absent on servers from before channels. */
   channel?: ReleaseChannel
+  /** Absent on servers from before the setting, which update themselves when idle. */
+  auto_update?: AutoUpdate
+  /** A server that updated itself before the setting existed, until a super admin chooses: `dropped` when the upgrade cancelled the update it had scheduled. */
+  auto_update_note?: 'off' | 'dropped'
+  /** The release an "off" server asks its super admins to apply. */
+  prompt?: string
   /** The server has not chosen a channel yet and follows beta. */
   channel_pending?: boolean
   /** The running build is above the channel's: the server stays on it until the channel reaches it. */
@@ -2246,6 +2392,9 @@ export interface ServerCapacity {
   last_wake_refusal?: ServerCapacityRefusal
   day: ServerCapacityCount[]
   fortnight: ServerCapacityCount[]
+  /** Seconds session VMs were awake or frozen over the hours of `day` and `fortnight`, summed over the VMs; absent when zero. */
+  awake_vm_seconds_day?: number
+  awake_vm_seconds_fortnight?: number
 }
 
 export interface ServerCapacityDisk {
@@ -2307,6 +2456,8 @@ export type ServerUpdatePhase =
   | 'failed'
   | 'rolled_back'
   | 'cancelled'
+  /** An "off" server's prompt for a release: no update is in progress. */
+  | 'available'
 
 /** The server.update event payload: one moment of a self-update. */
 export interface ServerUpdatePayload {
@@ -2316,6 +2467,8 @@ export interface ServerUpdatePayload {
   /** The real error behind a failed or rolled_back phase. */
   detail?: string
   from_version?: string
+  /** The automatic-updates setting behind a phase the server caused itself. */
+  rule?: AutoUpdate
 }
 
 
@@ -2754,3 +2907,6 @@ export interface LaunchWaiting {
 
 /** The `server.info` feature of a server that keeps launches with `wait`. */
 export const launchWaitFeature = 'launch-wait'
+
+/** The `server.info` feature of a server that holds a launch's limits to its own. */
+export const launchLimitsFeature = 'launch-limits'

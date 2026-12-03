@@ -4,6 +4,7 @@ package domain
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -132,6 +133,22 @@ const (
 	ActivityIdle RunActivity = "idle"
 )
 
+// MergeOrQueueIt ends the reason of a run stalled on a pull request that can
+// merge and is not queued: what unsticks it is not a message to the agent.
+const MergeOrQueueIt = ": merge or queue it"
+
+// InterruptOrWait ends the reason of a run with a message behind a turn that
+// shows no progress: what unsticks it is not a message, which would wait
+// behind the same turn.
+const InterruptOrWait = ": interrupt the turn, or wait for it"
+
+// WaitNoticeLead starts the mail that tells a run its wait resolved.
+const WaitNoticeLead = "Cloudfield: your wait "
+
+// WaitNoticeRead starts that mail's second line, which says when Cloudfield
+// took the reading it reports.
+const WaitNoticeRead = "Read at "
+
 // NeedsInputReasonPrefix starts the reason of a run that asked its owner a
 // question.
 const NeedsInputReasonPrefix = "needs input: "
@@ -160,6 +177,22 @@ const (
 	WaitBrokenReasonPrefix   = "wait broken: "
 )
 
+// Stall names the fact that makes a live run stalled: nothing but a person
+// moves it. Empty on a run that is not stalled.
+type Stall string
+
+const (
+	// StallOwedWake: mail the run was to be woken by sat unread and no turn
+	// started.
+	StallOwedWake Stall = "owed-wake"
+	// StallReadyNotQueued: the run waits for a pull request to merge that
+	// GitHub says can merge and that nobody queued or merged.
+	StallReadyNotQueued Stall = "ready-not-queued"
+	// StallMessageBehindTurn: a message for the run has waited behind a
+	// turn that shows no progress.
+	StallMessageBehindTurn Stall = "message-behind-turn"
+)
+
 // RunReview is whether the run's owner has dealt with the success its agent
 // reported: empty when no success awaits them.
 type RunReview string
@@ -182,6 +215,11 @@ const ReportedSuccessReason = "agent reported success"
 // ReportedFailureReason is the reason of a run its agent's failure report
 // parked or ended, before any retention suffix.
 const ReportedFailureReason = "agent reported failure"
+
+// RetainedReasonSuffix ends the reason a run is closed or reported with
+// while the server keeps its container. It words the reason only: which
+// runs keep a container is the scheduler's record (Scheduler.Owned).
+const RetainedReasonSuffix = "; retained container"
 
 // NeedsAttention is the one rule for whether a run needs a member, which
 // push notifications, assistant follow notices, aether sessions --needs-you and
@@ -331,6 +369,11 @@ type LaunchOptions struct {
 	// Admitted; a replayed or refused launch never calls it.
 	Created         func(RunID)
 	ExtraWorkspaces []WorkspaceID
+	// PermissionPrompts is a person's choice for the session's permission
+	// requests, made from PermissionPromptsClient (a domain.AutoAllowClient
+	// value); empty follows the member's setting.
+	PermissionPrompts       PermissionPrompts
+	PermissionPromptsClient string
 	// ReservedRunID creates the run under an ID minted beforehand.
 	ReservedRunID RunID
 	// Retry marks a launch tried again unasked after the server had no
@@ -354,6 +397,9 @@ type LaunchOptions struct {
 	Queue bool
 	// LinearIssueURL is recorded on the run as its Linear issue.
 	LinearIssueURL string
+	// Scheduled marks a launch a template's schedule fired, which says
+	// nothing of the member being at work.
+	Scheduled bool
 }
 
 // RunLimits caps one run's container. A zero field is unset: the run
@@ -909,6 +955,8 @@ type Run struct {
 	// is not archived. Only an Archivable run can be archived. Archiving does
 	// not schedule deletion.
 	ArchivedAt *time.Time
+	// Spare is a session made ahead of a launch, hidden from every member until a launch claims it.
+	Spare bool
 	// OutcomeUnseen is true while a run an agent's report finished
 	// (completed or failed) has not been opened by its owner. Any later
 	// status change clears it.
@@ -1005,6 +1053,52 @@ func ViaFrom(ctx context.Context) string {
 	return via
 }
 
+// ViaAgentMail is the Via of the room message the server writes to show a
+// member in control the wake it owes their session's agent for unread mail.
+// No connector client posts under it.
+const ViaAgentMail = "agent mail"
+
+type wakeApprovedKey struct{}
+
+// WithWakeApproved marks ctx as the member in control of a session asking
+// for the mail wake held for them to be typed now.
+func WithWakeApproved(ctx context.Context) context.Context {
+	return context.WithValue(ctx, wakeApprovedKey{}, true)
+}
+
+// WakeApproved reports whether WithWakeApproved marked ctx.
+func WakeApproved(ctx context.Context) bool {
+	approved, _ := ctx.Value(wakeApprovedKey{}).(bool)
+	return approved
+}
+
+type wakeShownKey struct{}
+
+// WithWakeShown marks ctx as typing a held mail wake that the member in
+// control of the session was shown and did not ask for.
+func WithWakeShown(ctx context.Context) context.Context {
+	return context.WithValue(ctx, wakeShownKey{}, true)
+}
+
+// WakeShown reports whether WithWakeShown marked ctx.
+func WakeShown(ctx context.Context) bool {
+	shown, _ := ctx.Value(wakeShownKey{}).(bool)
+	return shown
+}
+
+// ErrWakeHeld means a typed wake wrote nothing because its terminal cannot
+// take the line now. The wake stays owed and a later try may type it.
+var ErrWakeHeld = errors.New("typed wake held")
+
+// ErrWakeDraft is the ErrWakeHeld of a terminal whose member in control
+// typed and has not pressed Enter since: the line would be submitted with
+// what they left in the agent's input box.
+var ErrWakeDraft = fmt.Errorf("%w: the terminal may have text that was not sent; send it with Enter and the line is typed after that", ErrWakeHeld)
+
+// AgentMailReason is why a session with a held mail wake needs its member
+// in control, on every surface.
+const AgentMailReason = "The agent has unread mail. Cloudfield will type a line telling it to read its inbox."
+
 // AccountMember returns the member whose agent account backs the run.
 func (r *Run) AccountMember() MemberID {
 	if r.AccountMemberID != "" {
@@ -1036,12 +1130,16 @@ type ServerBusy struct {
 	Unknown bool
 	Runs    int
 	Paused  int
+	// Starting is the launches, wakes and reopens that have not finished,
+	// from admission, before a session exists, until its agent has
+	// started: a restart cuts each, where a started session carries on.
+	Starting int
 	// Shells is live interactive terminal attaches; a restart would drop each.
 	Shells int
 }
 
 func (b ServerBusy) Idle() bool {
-	return !b.Unknown && b.Runs == 0 && b.Shells == 0
+	return !b.Unknown && b.Runs == 0 && b.Shells == 0 && b.Starting == 0
 }
 
 type RunRepo struct {

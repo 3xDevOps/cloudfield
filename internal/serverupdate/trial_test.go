@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 	"github.com/3xDevOps/cloudfield/internal/version"
@@ -238,7 +240,7 @@ func TestRollbackRestoresTheDatabaseOnlyWhenTheSchemaMoved(t *testing.T) {
 		if _, err := os.Stat(snap); migrated == (err == nil) {
 			t.Fatalf("migrated=%v: snapshot present = %v", migrated, err == nil)
 		}
-		if restored := strings.Contains(e.record(t).Error, "database restored to its snapshot of"); restored != migrated {
+		if restored := strings.Contains(e.record(t).Error, "database restored to the copy taken at"); restored != migrated {
 			t.Fatalf("migrated=%v: error %q, want the restore named only when it happened", migrated, e.record(t).Error)
 		}
 	}
@@ -282,7 +284,7 @@ func TestThePreviousBinaryRestoresAMigratedDatabase(t *testing.T) {
 	if got := schemaOf(t, dbPath); got != before {
 		t.Fatalf("schema = %d, want %d", got, before)
 	}
-	if rec := e.record(t); rec.Phase != recordRolledBack || !strings.Contains(rec.Error, "database restored to its snapshot of") {
+	if rec := e.record(t); rec.Phase != recordRolledBack || !strings.Contains(rec.Error, "database restored to the copy taken at") {
 		t.Fatalf("record = %+v", rec)
 	}
 }
@@ -394,7 +396,7 @@ type refusingStore struct {
 	calls int
 }
 
-func (r *refusingStore) SetLastServerUpdate(context.Context, store.ServerUpdateAttempt) error {
+func (r *refusingStore) RecordServerUpdateOutcome(context.Context, store.ServerUpdateAttempt, time.Time, domain.MemberID) error {
 	r.calls++
 	return errors.New("database is locked")
 }
@@ -572,9 +574,9 @@ type stagingStore struct {
 	stage func()
 }
 
-func (s stagingStore) SetLastServerUpdate(ctx context.Context, a store.ServerUpdateAttempt) error {
+func (s stagingStore) RecordServerUpdateOutcome(ctx context.Context, a store.ServerUpdateAttempt, swapped time.Time, by domain.MemberID) error {
 	s.stage()
-	return s.Store.SetLastServerUpdate(ctx, a)
+	return s.Store.RecordServerUpdateOutcome(ctx, a, swapped, by)
 }
 
 func TestCommitKeepsTheRecordOfAnUpdateStagedMeanwhile(t *testing.T) {
@@ -591,5 +593,68 @@ func TestCommitKeepsTheRecordOfAnUpdateStagedMeanwhile(t *testing.T) {
 	}
 	if rec := e.record(t); rec.Phase != recordVerifying || rec.ToVersion != "v9.9.9" {
 		t.Fatalf("record = %+v, want the update staged during the commit", rec)
+	}
+}
+
+// hookStore runs afterGet once after the first read of the update state
+// and beforeRecord before each outcome is written.
+type hookStore struct {
+	store.Store
+	afterGet     func()
+	beforeRecord func()
+}
+
+func (h *hookStore) GetServerUpdate(ctx context.Context) (store.ServerUpdate, error) {
+	state, err := h.Store.GetServerUpdate(ctx)
+	if after := h.afterGet; after != nil {
+		h.afterGet = nil
+		after()
+	}
+	return state, err
+}
+
+func (h *hookStore) SetLastServerUpdate(ctx context.Context, last store.ServerUpdateAttempt) error {
+	if h.beforeRecord != nil {
+		h.beforeRecord()
+	}
+	return h.Store.SetLastServerUpdate(ctx, last)
+}
+
+// slotHeld reports whether an update is still applying.
+func (s *Service) slotHeld() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.applying
+}
+
+func TestFailedUpdateIsRecordedBeforeTheSlotIsReleased(t *testing.T) {
+	e := newEnv(t, true)
+	held := false
+	e.svc.cfg.Store = &hookStore{Store: e.db, beforeRecord: func() { held = e.svc.slotHeld() }}
+	if _, _, err := e.svc.Update(t.Context(), "mem_a", protocol.ServerUpdateParams{Version: "v0.2.0", When: protocol.ServerUpdateNow}); err == nil {
+		t.Fatal("the update of a poisoned release succeeded")
+	}
+	if !held {
+		t.Fatal("the applying slot was released before the failure was recorded")
+	}
+	if e.svc.slotHeld() {
+		t.Fatal("the applying slot is still held after the failure")
+	}
+}
+
+func TestUndoneUpdateIsRecordedBeforeTheSlotIsReleased(t *testing.T) {
+	e := newEnv(t, false)
+	held := false
+	e.svc.cfg.Store = &hookStore{Store: e.db, beforeRecord: func() { held = e.svc.slotHeld() }}
+	_, restart, err := e.svc.Update(t.Context(), "mem_a", protocol.ServerUpdateParams{Version: "v0.2.0", When: protocol.ServerUpdateNow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restart()
+	if !held {
+		t.Fatal("the applying slot was released before the rollback was recorded")
+	}
+	if e.svc.slotHeld() {
+		t.Fatal("the applying slot is still held after the rollback")
 	}
 }

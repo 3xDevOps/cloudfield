@@ -25,8 +25,8 @@ const reportFinishDeadline = 2 * time.Minute
 const (
 	reportedSuccessReason         = domain.ReportedSuccessReason
 	reportedFailureReason         = domain.ReportedFailureReason
-	reportedSuccessRetainedReason = reportedSuccessReason + "; retained container"
-	reportedFailureRetainedReason = reportedFailureReason + "; retained container"
+	reportedSuccessRetainedReason = reportedSuccessReason + domain.RetainedReasonSuffix
+	reportedFailureRetainedReason = reportedFailureReason + domain.RetainedReasonSuffix
 	blockedReasonPrefix           = domain.BlockedReasonPrefix
 	needsInputReasonPrefix        = domain.NeedsInputReasonPrefix
 	exitedCompletedReason         = "agent exited; results committed"
@@ -76,6 +76,9 @@ type closeSpec struct {
 	// reportedOnly closes only a live run whose reported success awaits
 	// review, checked under the locks Relaunch and setReview take.
 	reportedOnly bool
+	// note is written on the timeline of a live session this close ends
+	// with its work committed and its sandbox kept, and of no other.
+	note string
 }
 
 func (c closeSpec) cause() finishCause {
@@ -117,6 +120,12 @@ func retentionValid(mode domain.LaunchMode, status domain.RunStatus, reason stri
 	return mode.Interactive() && retainedReason(status, reason)
 }
 
+// Relaunchable reports whether Relaunch takes run: a closed interactive
+// session whose row still promises its sandbox.
+func Relaunchable(run *domain.Run) bool {
+	return retentionValid(run.Mode, run.Status, run.Reason)
+}
+
 // releasedReason is the reason a retained run keeps once its container is
 // gone, and whether the row needs it.
 func releasedReason(status domain.RunStatus, reason, closed string) (string, bool) {
@@ -154,6 +163,7 @@ func (s *Scheduler) relabelLocked(ctx context.Context, run domain.RunID, workspa
 	if err != nil {
 		return err
 	}
+	s.judgeExposed(ctx, run, status)
 	s.publish(ctx, events.Event{
 		WorkspaceID: workspace,
 		RunID:       run,
@@ -414,6 +424,7 @@ func (s *Scheduler) overrideExitLocked(ctx context.Context, run domain.RunID, re
 	if writeErr != nil {
 		return fmt.Errorf("scheduler: finish reported session %s over its exit: %w", run, writeErr)
 	}
+	s.judgeExposed(ctx, run, outcome)
 	if e := s.runs[run]; e != nil {
 		e.status, e.reason, e.activity, e.cause = outcome, reason, "", ""
 	}

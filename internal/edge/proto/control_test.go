@@ -32,9 +32,12 @@ func validMessages(t *testing.T) []Message {
 		Hello{Version: Version, HostKey: signer.PublicKey().Marshal(), Signature: sig, Name: "devbox", AccessPolicy: PolicyApprovedDevices},
 		Ready{ServerID: ServerID(signer.PublicKey()), State: StateUnclaimed, EdgeKey: edgeKey(1).Public().(ed25519.PublicKey)},
 		Ready{ServerID: ServerID(signer.PublicKey()), State: StateClaimed, EdgeKey: edgeKey(1).Public().(ed25519.PublicKey)},
+		Ready{ServerID: ServerID(signer.PublicKey()), State: StateClaimed, EdgeKey: edgeKey(1).Public().(ed25519.PublicKey),
+			RegionalRelays: []string{"https://relay.example", "https://relay2.example:8443"}},
 		Open{ConnID: conn, Ticket: NewToken(), Kind: KindSSH, Grant: "payload.sig", ClientAddr: "192.0.2.1:5555"},
 		Open{ConnID: conn, Ticket: NewToken(), Kind: KindClaim, Grant: "payload.sig"},
 		Open{ConnID: conn, Ticket: NewToken(), Kind: KindHTTP},
+		Open{ConnID: conn, Ticket: NewToken(), Kind: KindSSH, Grant: "payload.sig", RegionalRelay: "https://relay.example", RegionalPass: "payload.sig"},
 		OpenResult{ConnID: conn},
 		OpenResult{ConnID: conn, Error: "device is pending approval: run aether device approve fake"},
 		Claimed{ConnID: conn, Owner: Principal{Type: PrincipalAccount, Provider: ProviderGitHub, Subject: "1001"}},
@@ -54,6 +57,15 @@ func validMessages(t *testing.T) []Message {
 		Unenroll{},
 		Drain{},
 		Drain{RetryAfterMS: 3000, JitterMS: 5000},
+		Home{},
+		Home{RegionalRelay: "https://relay.example"},
+		ConnClosed{ConnID: conn},
+		ConnClosed{ConnID: conn, Error: "dial https://relay.example: connection refused"},
+		CloseConn{ConnID: conn},
+		Carried{Conns: []CarriedConn{}},
+		Carried{Conns: []CarriedConn{{ConnID: conn}, {ConnID: NewConnID()}}},
+		// More than an edge holds for one server today: a server still reads it.
+		Carried{Conns: slices.Repeat([]CarriedConn{{ConnID: conn}}, MaxSSHConnsPerServer+1)},
 		Ping{},
 		Pong{},
 	}
@@ -151,6 +163,17 @@ func TestDecodeControlRefusals(t *testing.T) {
 		{"transfer result with escape in error", `{"type":"owner_transfer_result","id":"` + conn + `","owner":{"type":"account","provider":"github","subject":"1"},"error":"\u001b[2J"}`, false},
 		{"directory with bad entry", `{"type":"directory","entries":[{"kind":"member","provider":"github","role":"admin"}]}`, false},
 		{"device revoked without id", `{"type":"device_revoked"}`, false},
+		{"open naming a relay without a pass", `{"type":"open","conn_id":"` + conn + `","ticket":"` + NewToken() + `","kind":"ssh","grant":"a.b","regional_relay":"https://relay.example"}`, false},
+		{"open with a pass and no relay", `{"type":"open","conn_id":"` + conn + `","ticket":"` + NewToken() + `","kind":"ssh","grant":"a.b","regional_pass":"a.b"}`, false},
+		{"open naming a relay with its default port", `{"type":"open","conn_id":"` + conn + `","ticket":"` + NewToken() + `","kind":"ssh","grant":"a.b","regional_relay":"https://relay.example:443","regional_pass":"a.b"}`, false},
+		{"open naming a relay by a path", `{"type":"open","conn_id":"` + conn + `","ticket":"` + NewToken() + `","kind":"ssh","grant":"a.b","regional_relay":"https://relay.example/x","regional_pass":"a.b"}`, false},
+		{"open with an oversize pass", `{"type":"open","conn_id":"` + conn + `","ticket":"` + NewToken() + `","kind":"ssh","grant":"a.b","regional_relay":"https://relay.example","regional_pass":"` + strings.Repeat("a", MaxGrantSize+1) + `"}`, false},
+		{"claim open naming a relay", `{"type":"open","conn_id":"` + conn + `","ticket":"` + NewToken() + `","kind":"claim","grant":"a.b","regional_relay":"https://relay.example","regional_pass":"a.b"}`, false},
+		{"http open naming a relay", `{"type":"open","conn_id":"` + conn + `","ticket":"` + NewToken() + `","kind":"http","regional_relay":"https://relay.example","regional_pass":"a.b"}`, false},
+		{"conn closed with path in conn id", `{"type":"conn_closed","conn_id":"../` + conn[3:] + `"}`, false},
+		{"conn closed with escape in error", `{"type":"conn_closed","conn_id":"` + conn + `","error":"\u001b[2J"}`, false},
+		{"close conn without conn id", `{"type":"close_conn"}`, false},
+		{"carried with a bad conn id", `{"type":"carried","conns":[{"conn_id":"x"}]}`, false},
 	}
 	for _, tt := range tests {
 		_, err := DecodeControl([]byte(tt.data))
@@ -254,14 +277,24 @@ func TestDecodesVersion1Fixtures(t *testing.T) {
 		"hello_notice_nonce":              withNonce,
 		"hello_bad_notice_nonce":          hello,
 		"hello_notice_nonce_not_a_string": hello,
-		"open":                            Open{ConnID: conn, Ticket: "S2-Wb5bWULbHSO81DjrP99AnnrLlBv2KKS_-qolTRqI", Kind: "ssh", Grant: "payload.sig", ClientAddr: "192.0.2.1:5555"},
-		"open_result":                     OpenResult{ConnID: conn},
-		"owner_transfer_result":           OwnerTransferResult{ID: conn, Owner: account("1002")},
-		"owner_transferred":               OwnerTransferred{ID: conn, Owner: account("1002")},
-		"ownerless":                       Ownerless{},
-		"ping":                            Ping{},
-		"pong":                            Pong{},
-		"ready":                           Ready{ServerID: "7ozstx3hvprfzhna3cakjwhdnw", State: StateUnclaimed, EdgeKey: unb64(t, "zswVB9wd3XKVlRwpCIjwla25BE0bc9aW5t8GXWg71Pw=")},
+		"home":                            Home{RegionalRelay: "https://relay.example"},
+		"home_edge":                       Home{},
+		"conn_closed":                     ConnClosed{ConnID: conn},
+		"conn_closed_error":               ConnClosed{ConnID: conn, Error: "dial https://relay.example/v1/relay/conn/" + conn + ": 503 Service Unavailable"},
+		"close_conn":                      CloseConn{ConnID: conn},
+		"carried":                         Carried{Conns: []CarriedConn{{ConnID: conn}}},
+		"carried_empty":                   Carried{Conns: []CarriedConn{}},
+		"carried_unknown_fields":          Carried{Conns: []CarriedConn{{ConnID: conn}}},
+		"open_regional": Open{ConnID: conn, Ticket: "S2-Wb5bWULbHSO81DjrP99AnnrLlBv2KKS_-qolTRqI", Kind: "ssh", Grant: "payload.sig", ClientAddr: "192.0.2.1:5555",
+			RegionalRelay: "https://relay.example", RegionalPass: "payload.sig"},
+		"open":                  Open{ConnID: conn, Ticket: "S2-Wb5bWULbHSO81DjrP99AnnrLlBv2KKS_-qolTRqI", Kind: "ssh", Grant: "payload.sig", ClientAddr: "192.0.2.1:5555"},
+		"open_result":           OpenResult{ConnID: conn},
+		"owner_transfer_result": OwnerTransferResult{ID: conn, Owner: account("1002")},
+		"owner_transferred":     OwnerTransferred{ID: conn, Owner: account("1002")},
+		"ownerless":             Ownerless{},
+		"ping":                  Ping{},
+		"pong":                  Pong{},
+		"ready":                 Ready{ServerID: "7ozstx3hvprfzhna3cakjwhdnw", State: StateUnclaimed, EdgeKey: unb64(t, "zswVB9wd3XKVlRwpCIjwla25BE0bc9aW5t8GXWg71Pw=")},
 		"ready_notices": Ready{ServerID: "7ozstx3hvprfzhna3cakjwhdnw", State: StateClaimed, EdgeKey: unb64(t, "zswVB9wd3XKVlRwpCIjwla25BE0bc9aW5t8GXWg71Pw="),
 			RelayOrigins: []string{"https://edge.example", "https://edge2.example"}, Notices: Notices{retiring, retired}, NoticesSignature: noticesSig},
 		"ready_bad_notices": Ready{ServerID: "7ozstx3hvprfzhna3cakjwhdnw", State: StateClaimed, EdgeKey: unb64(t, "zswVB9wd3XKVlRwpCIjwla25BE0bc9aW5t8GXWg71Pw="),
@@ -272,6 +305,8 @@ func TestDecodesVersion1Fixtures(t *testing.T) {
 			Notices: Notices{{State: NoticeRetiring, Origin: "https://edge.example", Replacement: "https://edge2.example"}}},
 		"ready_notices_not_a_list": Ready{ServerID: "7ozstx3hvprfzhna3cakjwhdnw", State: StateClaimed, EdgeKey: unb64(t, "zswVB9wd3XKVlRwpCIjwla25BE0bc9aW5t8GXWg71Pw="),
 			NoticesSignature: []byte("sig")},
+		"ready_regional_relays": Ready{ServerID: "7ozstx3hvprfzhna3cakjwhdnw", State: StateClaimed, EdgeKey: unb64(t, "zswVB9wd3XKVlRwpCIjwla25BE0bc9aW5t8GXWg71Pw="),
+			RegionalRelays: []string{"https://relay.example", "https://relay2.example:8443"}},
 		"unenroll": Unenroll{},
 	}
 	files, err := filepath.Glob("testdata/v1/*.json")
@@ -353,5 +388,30 @@ func TestReadyTellsUnusableOriginsFromNone(t *testing.T) {
 		if got := m.(Ready).RelayOrigins; (got == nil) != tc.wantNil || len(got) != 0 {
 			t.Errorf("relay_origins %v: decoded %#v, want nil %v and empty", tc.origins, got, tc.wantNil)
 		}
+	}
+}
+
+// TestReadyKeepsUsableRegionalRelays decodes a ready whose regional_relays
+// a later edge might send: more entries than MaxRegionalRelays and forms
+// that are not canonical. The ready is accepted, with the canonical
+// origins, MaxRegionalRelays at most.
+func TestReadyKeepsUsableRegionalRelays(t *testing.T) {
+	var sent []string
+	for i := range MaxRegionalRelays + 4 {
+		sent = append(sent, fmt.Sprintf("https://relay%d.example.test", i))
+	}
+	sent = append([]string{"https://relay.example.test:443", "https://RELAY.example.test", "relay.example.test", "https://relay.example.test/v1",
+		"http://relay.example.test"}, sent...)
+	data, err := json.Marshal(map[string]any{"type": "ready", "server_id": "7ozstx3hvprfzhna3cakjwhdnw", "state": StateClaimed,
+		"edge_key": edgeKey(1).Public(), "regional_relays": sent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := DecodeControl(data)
+	if err != nil {
+		t.Fatalf("ready with unusable regional relays refused: %v", err)
+	}
+	if got := m.(Ready).RegionalRelays; !slices.Equal(got, sent[5:5+MaxRegionalRelays]) {
+		t.Fatalf("regional relays kept %v, want the first %d canonical ones", got, MaxRegionalRelays)
 	}
 }

@@ -1,5 +1,5 @@
 import { useId, useState } from 'react'
-import { automaticWords, kindWords, loginAgent, LoginPerUseBadge, names, shareWords, SwitchRow, useLoginControls } from '@/components/agents/agent-logins'
+import { automaticWords, kindWords, loginAgent, LoginPerUseBadge, names, perUsePayer, shareWords, SwitchRow, useLoginControls } from '@/components/agents/agent-logins'
 import { SignInTerminal } from '@/components/assistant/sign-in'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -10,7 +10,7 @@ import { useClock } from '@/lib/clock'
 import { message } from '@/lib/format'
 import type { AgentLogin, Member } from '@/lib/types'
 import { sameIdentity } from '@/store'
-import { useHeaderPrimary } from '@/store/hooks'
+import { useHeaderPrimary, usePerUseUnsharedServer } from '@/store/hooks'
 import type { LoginSignIn, LoginSignInOutcome } from '@/store/login-sign-in'
 
 // The server refuses a second sign-in while one runs, naming it; its terminal reattaches until it ends.
@@ -50,7 +50,13 @@ function AddedSwitches({ login, sharedWith, client, onChanged }: {
       />
       <SwitchRow
         label="Use for shares"
-        detail={login.automatic ? shareWords(login, sharedWith) : 'No new teammate session starts or moves onto it while Automatic is off; one already on it keeps running.'}
+        detail={
+          !login.automatic ? 'No new teammate session starts or moves onto it while Automatic is off; one already on it keeps running.'
+            : login.per_use && !login.shared ? (sharedWith?.length
+              ? `Off, because sessions of ${names(sharedWith)} here would be charged per use to ${perUsePayer(login)}. Turn it on to let them run here.`
+              : `Off, because a teammate's session here would be charged per use to ${perUsePayer(login)}. Turn it on to let sessions of teammates you share your account with run here.`)
+              : shareWords(login, sharedWith)
+        }
         checked={login.shared}
         pending={`shared:${login.id}` in pending}
         onChange={(on) => act(`shared:${login.id}`, '', client.agentLoginShare(loginAgent, login.id, on))}
@@ -79,6 +85,7 @@ export function AddLogin({ client, sharedWith, logins, onChanged, running, ended
   onOpened: (id: string) => void
   onClose: () => void
 }) {
+  const perUseUnshared = usePerUseUnsharedServer()
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -205,10 +212,17 @@ export function AddLogin({ client, sharedWith, logins, onChanged, running, ended
         <p className="text-ui-sm text-muted">Lowercase letters, digits and <span className="font-code">-</span>, up to 32 characters.</p>
       </div>
       <p className="text-ui-sm text-text">
+        {perUseUnshared ? <>
+          <span className="font-medium">Automatic</span> starts on, so Cloudfield may start or move your sessions onto it.{' '}
+          <span className="font-medium">Use for shares</span> lets {sharedWith?.length ? `sessions of ${names(sharedWith)}` : 'sessions of teammates you share your account with'} run
+          on it; it starts on for a subscription and off for a Console account, which charges your organisation per use. Change
+          either on the next screen.
+        </> : <>
         Automatic and Use for shares both start on: Cloudfield may start or move your sessions onto it, and
         {sharedWith?.length ? ` sessions of ${names(sharedWith)} can run on it too.` : ' teammates you share your account with can use it too.'} If
         you sign in to a Console account, its organisation is charged per use for those sessions, yours and theirs. You can
         turn either off on the next screen as soon as the login is added.
+        </>}
       </p>
       {error && (
         <Callout tone="failed" role="alert" title="Sign-in not started">

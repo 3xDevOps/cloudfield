@@ -14,6 +14,7 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
@@ -195,7 +196,7 @@ func (c *Client) send(ctx context.Context, text string, steer bool) error {
 	}
 	turn, _ := c.runningTurn(ctx, thread)
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
 	if turn != "" && !steer {
 		return errors.New("codex app-server: a turn is running")
@@ -209,6 +210,11 @@ func (c *Client) send(ctx context.Context, text string, steer bool) error {
 		_, err := acp.SendRequest[json.RawMessage](c.conn, ctx, "turn/steer", map[string]any{"threadId": thread, "expectedTurnId": turn, "input": input})
 		if err == nil {
 			return nil
+		}
+		if ctx.Err() != nil {
+			// Unanswered, the steer may still be applied, and a start
+			// would then submit the text a second time.
+			return fmt.Errorf("codex app-server: steer the running turn: %w", err)
 		}
 		// The turn ended before the steer reached it.
 	}

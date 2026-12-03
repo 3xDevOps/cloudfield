@@ -8,6 +8,7 @@ import type { AttentionItem } from '@/lib/types'
 import { sameIdentity, useStore } from '@/store'
 import { queuedSteers } from '@/store/collaboration'
 import { useCapability, useDeviceNeeds, useIsSuperAdmin } from '@/store/hooks'
+import { useHeldRuns } from '@/store/run-history'
 import { byChange, type RunTree, type SidebarGroup } from '@/store/selectors'
 
 interface Attention {
@@ -23,6 +24,11 @@ useStore.subscribe((state, previous) => {
   if (state.identityKey !== previous.identityKey) useAttention.setState({ items: null, error: undefined, unsupported: false })
   // A reconnect may reach an upgraded server, so it asks for the list again.
   else if (state.connection !== previous.connection && state.connection === 'live') useAttention.setState({ unsupported: false })
+})
+
+useAttention.subscribe((state, previous) => {
+  if (state.items === previous.items) return
+  useStore.getState().setEndedItems(state.items && Object.fromEntries(state.items.filter((item) => item.kind === 'ended').map((item) => [item.run_id, item.reason])))
 })
 
 const rank = (item: AttentionItem) => {
@@ -113,10 +119,11 @@ export function byAttention(groups: SidebarGroup[], items: AttentionItem[] | nul
 const readTimeoutMs = 15_000
 
 let fetches = 0
-let inFlight: Promise<void> | null = null
+let inFlight: Promise<boolean> | null = null
 let again = false
 
-async function read() {
+/** True when this read's items are the ones the page now shows. */
+async function read(): Promise<boolean> {
   const attempt = ++fetches
   const same = sameIdentity()
   const current = () => attempt === fetches && same()
@@ -125,16 +132,19 @@ async function read() {
       api.attentionList(),
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`attention.list: no answer in ${readTimeoutMs / 1000}s`)), readTimeoutMs)),
     ])
-    if (current()) useAttention.setState({ items, error: undefined })
+    if (!current()) return false
+    useAttention.setState({ items, error: undefined })
+    return true
   } catch (err) {
-    if (!current()) return
+    if (!current()) return false
     if (err instanceof ApiError && err.code === codeMethodNotFound) useAttention.setState({ unsupported: true })
     else useAttention.setState({ error: message(err) })
+    return false
   }
 }
 
 /** One read at a time; a call during a read asks for one more after it. */
-export function refreshAttention(): Promise<void> {
+export function refreshAttention(): Promise<boolean> {
   if (inFlight) {
     again = true
     return inFlight
@@ -149,17 +159,40 @@ export function refreshAttention(): Promise<void> {
   return inFlight
 }
 
+/** Whether a read that starts after this call succeeds: one already in flight began before it and does not count. */
+export async function freshAttention(): Promise<boolean> {
+  while (inFlight) await inFlight
+  return refreshAttention()
+}
+
 // Every field the server's Needs you rows read: status_seq moves with status, state and reason;
 // requests, outcome flags, pause, owner, room messages (opened here or not) and their decisions,
-// review and control move apart from it. A reconnect retries a failed read.
+// review, control and whether a finished one was opened move apart from it. A listed session
+// the store does not hold changes only by its events, and a pull request changes an ended
+// session's words. A reconnect retries a failed read.
 const changeKey = (s: ReturnType<typeof useStore.getState>) => {
   let key = `${s.identityKey}|${s.connection}|${s.roomEvents}`
+  for (const item of useAttention.getState().items ?? []) key += `|${item.run_id}:${s.openedSeq[item.run_id]}:${s.prSeq[item.run_id]}`
   for (const run of Object.values(s.runs)) {
     const messages = s.roomMessages[run.id]
-    key += `|${run.id}:${run.member_id}:${run.status_seq}:${run.state}:${run.review}:${run.outcome_unseen}:${run.unanswered_questions}:${run.controller_member_id}:${run.archived_at}:${s.pausedRuns[run.id] ?? run.paused}`
+    key += `|${run.id}:${run.member_id}:${run.status_seq}:${run.state}:${run.review}:${run.outcome_unseen}:${run.unanswered_questions}:${run.controller_member_id}:${run.archived_at}:${run.finish_unopened}:${s.pausedRuns[run.id] ?? run.paused}`
     key += `:${run.pending_inputs?.map((input) => input.id).join(',')}:${messages && queuedSteers(messages).length}:${messages?.length}:${s.roomStatus[run.id]?.queued_steers}`
   }
   return key
+}
+
+/**
+ * Holds the session of each `ended` item, with the sessions it is listed under, so the session
+ * list shows it: one the server ended may be older than the finished sessions a load reads, or a
+ * subsession. A desktop window reads the list for this once when nothing has.
+ */
+export function useEndedRuns() {
+  const supported = useAttentionSupported()
+  const items = useAttention((s) => s.items)
+  useEffect(() => {
+    if (supported && items === null) void refreshAttention()
+  }, [supported, items])
+  useHeldRuns(useMemo(() => (items ?? []).filter((item) => item.kind === 'ended').map((item) => item.run_id), [items]))
 }
 
 /** A gateway older than attention.list has no Needs you page; the phone lands on the board. */

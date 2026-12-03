@@ -187,6 +187,12 @@ func TestIntegrationConnectorFlows(t *testing.T) {
 	}
 	tool("aether_message_session", map[string]any{"run_id": ids[2], "message": "use a token bucket", "idempotency_key": "msg-1"})
 	waitPrompted(ctx, t, env.srv, domain.RunID(ids[2]), "use a token bucket")
+	if got := tool("aether_get_session", map[string]any{"run_id": ids[2], "idempotency_key": "msg-1"}); got["run"] != nil || got["message"].(map[string]any)["state"] != "sent" {
+		t.Fatalf("the read of the message by its key = %v, want only its stored state, sent", got)
+	}
+	if got := tool("aether_get_session", map[string]any{"run_id": ids[3], "idempotency_key": "msg-1"}); got["message"].(map[string]any)["state"] != "none" {
+		t.Fatalf("the same key read for another session = %v, want none", got)
+	}
 	tool("aether_message_session", map[string]any{"run_id": ids[3], "message": acpmock.PromptAskPermission, "idempotency_key": "msg-2"})
 
 	var permission map[string]any
@@ -221,9 +227,18 @@ func TestIntegrationConnectorFlows(t *testing.T) {
 		t.Fatalf("aether_get_session after resume = %v, want not paused", got)
 	}
 	tool("aether_session_history", map[string]any{"run_id": ids[1]})
+	said := tool("aether_session_history", map[string]any{"run_id": ids[2], "view": "messages"})
+	rows := said["untrusted"].(map[string]any)["messages"].([]any)
+	if len(rows) == 0 {
+		t.Fatalf("aether_session_history view messages = %v, want the agent's messages", said)
+	}
+	if text, _ := rows[len(rows)-1].(map[string]any)["text"].(string); text == "" {
+		t.Fatalf("aether_session_history view messages = %v, want the text of the agent's last message", said)
+	}
+	tool("aether_session_history", map[string]any{"run_id": ids[2], "view": "reports"})
 
 	for _, id := range ids {
-		tool("aether_stop_session", map[string]any{"run_id": id})
+		tool("aether_stop_session", map[string]any{"run_id": id, "acknowledge": true})
 	}
 	for _, id := range ids {
 		for {

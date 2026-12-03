@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/edge/addrlimit"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/coder/websocket"
 )
@@ -114,6 +115,13 @@ type Config struct {
 	DirectoryInterval time.Duration
 	// ReturnWait overrides edgeproto.HTTPReturnWait. Zero keeps it.
 	ReturnWait time.Duration
+	// RegionalRelays are the regional relays servers choose from, each
+	// written as edgeproto.CanonicalOrigin writes it. Every Ready lists
+	// them, and the relay probes each every edgeproto.PingInterval.
+	RegionalRelays []string
+	// RegionalProbeInterval overrides edgeproto.PingInterval between two
+	// probes of the regional relays. Zero keeps it.
+	RegionalProbeInterval time.Duration
 }
 
 const (
@@ -138,11 +146,6 @@ const (
 	// control socket for up to UnclaimedTTL, and the limits per address
 	// block do not bound a sender holding many blocks.
 	maxUnclaimed = 10000
-	// maxConnsPerAddress bounds the public listener's open connections
-	// from one edgeproto.RateLimitKey block. It sits far above what an
-	// office behind one NAT address holds: MaxConnsPerDevice SSH streams
-	// per install, plus sign-in pages.
-	maxConnsPerAddress = 1024
 	// drainRetryAfter and drainJitter are the reconnect hint drain gives
 	// servers: long enough for a restarted edge to listen again, and
 	// spread so its servers do not enroll at once.
@@ -172,16 +175,15 @@ type Relay struct {
 	flushed   chan struct{}
 
 	// Durations, rates and limits that tests shorten.
-	attachDeadline     time.Duration
-	httpConnWait       time.Duration
-	returnWait         time.Duration
-	unclaimedTTL       time.Duration
-	pingInterval       time.Duration
-	idleTimeout        time.Duration
-	directoryInterval  time.Duration
-	throttleRate       int64
-	maxUnclaimed       int
-	maxConnsPerAddress int
+	attachDeadline    time.Duration
+	httpConnWait      time.Duration
+	returnWait        time.Duration
+	unclaimedTTL      time.Duration
+	pingInterval      time.Duration
+	idleTimeout       time.Duration
+	directoryInterval time.Duration
+	throttleRate      int64
+	maxUnclaimed      int
 
 	mu      sync.Mutex
 	closing bool
@@ -218,8 +220,19 @@ type Relay struct {
 	// waits for before the store behind connectors closes.
 	recording sync.WaitGroup
 
-	addrMu    sync.Mutex
-	addrConns map[netip.Prefix]int
+	addrs *addrlimit.Limiter
+
+	// regionalRelays are Config.RegionalRelays, regionals the state of
+	// each by origin, and probe the client that probes them every
+	// probeInterval.
+	regionalRelays []string
+	regionals      map[string]*regionalState
+	probe          *http.Client
+	probeInterval  time.Duration
+	// carriedDrops holds, per server without a control channel, the timer
+	// that ends its carried connections once it stayed away carriedGrace.
+	carriedDrops map[string]*time.Timer
+	carriedGrace time.Duration
 
 	// http pools the http connections of every server, keyed by server
 	// id as the host of the request URL.
@@ -262,6 +275,16 @@ func New(ctx context.Context, cfg Config) (*Relay, error) {
 	if len(cfg.Notices) > edgeproto.MaxRelayOrigins {
 		return nil, fmt.Errorf("relay: %d notices, limit %d", len(cfg.Notices), edgeproto.MaxRelayOrigins)
 	}
+	if len(cfg.RegionalRelays) > edgeproto.MaxRegionalRelays {
+		return nil, fmt.Errorf("relay: %d regional relays, limit %d", len(cfg.RegionalRelays), edgeproto.MaxRegionalRelays)
+	}
+	regionals := map[string]*regionalState{}
+	for _, o := range cfg.RegionalRelays {
+		if _, err := edgeproto.Origin(o); err != nil || edgeproto.CanonicalOrigin(o) != o || regionals[o] != nil {
+			return nil, fmt.Errorf("relay: regional relay %q is not a canonical origin, or is listed twice", o)
+		}
+		regionals[o] = &regionalState{reason: "not probed yet"}
+	}
 	for _, n := range cfg.Notices {
 		if !edgeproto.NoticeOrigin(n.Origin) || !edgeproto.NoticeOrigin(n.Replacement) {
 			return nil, fmt.Errorf("relay: the notice for %s names %s; a notice names origins of at most 267 bytes without a leading zero in the port", n.Origin, n.Replacement)
@@ -291,40 +314,44 @@ func New(ctx context.Context, cfg Config) (*Relay, error) {
 		return nil, fmt.Errorf("relay: load egress for %s: %w", month, err)
 	}
 	r := &Relay{
-		origin:             origin,
-		origins:            origins,
-		announced:          announced,
-		notices:            cfg.Notices,
-		key:                cfg.EdgeKey,
-		pub:                cfg.EdgeKey.Public().(ed25519.PublicKey),
-		dir:                cfg.Directory,
-		store:              cfg.Egress,
-		budget:             cfg.EgressBudget,
-		flushed:            make(chan struct{}),
-		attachDeadline:     edgeproto.AttachDeadline,
-		httpConnWait:       edgeproto.HTTPConnWait,
-		returnWait:         cmp.Or(cfg.ReturnWait, edgeproto.HTTPReturnWait),
-		unclaimedTTL:       edgeproto.UnclaimedTTL,
-		pingInterval:       edgeproto.PingInterval,
-		idleTimeout:        edgeproto.ControlIdleTimeout,
-		directoryInterval:  directoryInterval,
-		throttleRate:       throttledRate,
-		maxUnclaimed:       maxUnclaimed,
-		maxConnsPerAddress: maxConnsPerAddress,
-		servers:            map[string]*registration{},
-		conns:              map[string]*relayConn{},
-		httpWaiting:        map[string]int{},
-		httpLimited:        map[string]time.Time{},
-		away:               map[string]*absence{},
-		claims:             map[string]claimGrant{},
-		directories:        map[string]*directoryWrite{},
-		revoking:           map[string]bool{},
-		connectors:         cfg.Connectors,
-		connectorUsed:      map[connectorUse]time.Time{},
-		connectorPruneAt:   connectorPruneMin,
-		addrConns:          map[netip.Prefix]int{},
-		refusalsMap:        map[string]uint64{},
-		connectorMap:       map[ConnectorKey]uint64{},
+		origin:            origin,
+		origins:           origins,
+		announced:         announced,
+		notices:           cfg.Notices,
+		key:               cfg.EdgeKey,
+		pub:               cfg.EdgeKey.Public().(ed25519.PublicKey),
+		dir:               cfg.Directory,
+		store:             cfg.Egress,
+		budget:            cfg.EgressBudget,
+		flushed:           make(chan struct{}),
+		attachDeadline:    edgeproto.AttachDeadline,
+		httpConnWait:      edgeproto.HTTPConnWait,
+		returnWait:        cmp.Or(cfg.ReturnWait, edgeproto.HTTPReturnWait),
+		unclaimedTTL:      edgeproto.UnclaimedTTL,
+		pingInterval:      edgeproto.PingInterval,
+		idleTimeout:       edgeproto.ControlIdleTimeout,
+		directoryInterval: directoryInterval,
+		throttleRate:      throttledRate,
+		maxUnclaimed:      maxUnclaimed,
+		servers:           map[string]*registration{},
+		conns:             map[string]*relayConn{},
+		httpWaiting:       map[string]int{},
+		httpLimited:       map[string]time.Time{},
+		away:              map[string]*absence{},
+		claims:            map[string]claimGrant{},
+		directories:       map[string]*directoryWrite{},
+		revoking:          map[string]bool{},
+		connectors:        cfg.Connectors,
+		connectorUsed:     map[connectorUse]time.Time{},
+		connectorPruneAt:  connectorPruneMin,
+		addrs:             addrlimit.New(addrlimit.MaxOpen),
+		regionalRelays:    cfg.RegionalRelays,
+		regionals:         regionals,
+		probeInterval:     cmp.Or(cfg.RegionalProbeInterval, edgeproto.PingInterval),
+		carriedDrops:      map[string]*time.Timer{},
+		carriedGrace:      edgeproto.CarriedGrace,
+		refusalsMap:       map[string]uint64{},
+		connectorMap:      map[ConnectorKey]uint64{},
 	}
 	if cfg.DirectoryInterval > 0 {
 		r.directoryInterval = cfg.DirectoryInterval
@@ -336,9 +363,20 @@ func New(ctx context.Context, cfg Config) (*Relay, error) {
 		IdleConnTimeout:     edgeproto.HTTPIdleTimeout,
 		DisableCompression:  true,
 	}
+	// HTTP/1.1 only: an HTTP/2 stream buffers up to 4 MiB of body however
+	// little the probe reads.
+	var h1 http.Protocols
+	h1.SetHTTP1(true)
+	r.probe = &http.Client{
+		Transport:     &http.Transport{Proxy: http.ProxyFromEnvironment, DisableKeepAlives: true, MaxResponseHeaderBytes: 64 << 10, Protocols: &h1},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 	r.egress.month, r.egress.used = month, used
 	r.ctx, r.stop = context.WithCancelCause(context.Background())
 	go r.flushLoop()
+	if len(r.regionalRelays) > 0 {
+		go r.watchRegionals()
+	}
 	return r, nil
 }
 
@@ -417,10 +455,11 @@ type Metrics struct {
 	// MCPWaiting counts connector requests waiting for a connection of
 	// their server or for it to enroll again.
 	MCPWaiting int
-	// Splices counts attached connections.
+	// Splices counts attached connections the edge carries itself.
 	Splices int
-	// BytesRelayed counts bytes sent to either side since the relay
-	// started; EgressThisMonth the calendar month's total, persisted.
+	// BytesRelayed counts bytes the edge sent to either side since it
+	// started; EgressThisMonth the calendar month's total, persisted,
+	// with what the edge's probes found its regional relays carried.
 	BytesRelayed    uint64
 	EgressThisMonth int64
 	Throttled       bool
@@ -433,6 +472,9 @@ type Metrics struct {
 	// version of the server they were for, 0 when it was not connected.
 	ServersByOrigin   map[string]int
 	ConnectorRequests map[ConnectorKey]uint64
+	// Regionals is the state of each regional relay, as Config listed
+	// them.
+	Regionals []Regional
 }
 
 // ConnectorKey is a ConnectorRequests counter.
@@ -447,11 +489,13 @@ func (r *Relay) Metrics() Metrics {
 	for _, o := range r.origins {
 		m.ServersByOrigin[o] = 0
 	}
+	homes, carried := map[string]int{}, map[string]int{}
 	r.mu.Lock()
 	m.Draining = r.closing
 	for _, reg := range r.servers {
 		m.ServersByProtocol[reg.version]++
 		m.ServersByOrigin[reg.origin]++
+		homes[reg.home]++
 		if reg.claimed {
 			m.Servers++
 		} else {
@@ -462,6 +506,15 @@ func (r *Relay) Metrics() Metrics {
 		if c.spliced {
 			m.Splices++
 		}
+		carried[c.carrier]++
+	}
+	for _, o := range r.regionalRelays {
+		g := Regional{Origin: o, State: RegionalDown, Reason: r.regionals[o].reason, Servers: homes[o],
+			Connections: carried[o], Handoffs: r.regionals[o].handoffs}
+		if r.regionals[o].up {
+			g.State = RegionalUp
+		}
+		m.Regionals = append(m.Regionals, g)
 	}
 	for _, n := range r.httpWaiting {
 		m.MCPWaiting += n
@@ -521,7 +574,8 @@ func (r *Relay) CloseServer(serverID string) {
 }
 
 // Unenroll tells serverID that its owner removed it at the edge, closes
-// its control channel and closes its connections.
+// its control channel and closes its connections. The server closes those
+// a regional relay carries when it reads the message.
 func (r *Relay) Unenroll(serverID string) {
 	r.mu.Lock()
 	reg := r.servers[serverID]
@@ -566,7 +620,9 @@ func (r *Relay) closeConns(match func(*relayConn) bool, cause error) []*registra
 // connections, sends drain to every server while relayed connections get
 // spliceGrace to finish, closes every control channel and connection, and
 // saves the egress counter. A drain still unsent when ctx ends is
-// abandoned.
+// abandoned. A connection a regional relay carries is neither waited for
+// nor closed: its server closes it when it next enrolls, at an edge that
+// no longer holds it.
 func (r *Relay) Shutdown(ctx context.Context) error {
 	r.mu.Lock()
 	r.closing = true
@@ -595,8 +651,9 @@ func (r *Relay) Shutdown(ctx context.Context) error {
 	return r.flushEgress(ctx, time.Now())
 }
 
-// closeSplices waits up to spliceGrace, or until ctx ends, for relayed
-// connections to end on their own, then closes the rest.
+// closeSplices waits up to spliceGrace, or until ctx ends, for the
+// connections the edge carries itself to end on their own, then closes the
+// rest.
 func (r *Relay) closeSplices(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, spliceGrace)
 	defer cancel()
@@ -604,8 +661,14 @@ func (r *Relay) closeSplices(ctx context.Context) {
 	defer t.Stop()
 	for {
 		r.mu.Lock()
-		if len(r.conns) == 0 || ctx.Err() != nil {
-			for _, c := range r.conns {
+		var own []*relayConn
+		for _, c := range r.conns {
+			if c.carrier == "" {
+				own = append(own, c)
+			}
+		}
+		if len(own) == 0 || ctx.Err() != nil {
+			for _, c := range own {
 				c.cancel(edgeproto.RefusalNotConnected)
 			}
 			r.mu.Unlock()

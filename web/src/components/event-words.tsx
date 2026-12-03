@@ -9,6 +9,7 @@ import { liveStateOf, stateLabel } from '@/lib/status'
 import type { BudgetState, Event, RoomMessageKind, RoomMessageState, RunActivity, RunStatus } from '@/lib/types'
 import { modeLabel } from '@/routes/run/agent-name'
 import { useStore } from '@/store'
+import { agentMailVia } from '@/store/collaboration'
 
 type Payload = Record<string, unknown>
 
@@ -76,7 +77,7 @@ function statusLine(p: Payload): string {
 }
 
 const steerStates: Record<RoomMessageState, string> = {
-  queued: 'is waiting for the controller',
+  queued: 'is waiting for the member in control',
   sent: 'reached the agent',
   not_sent: 'was not sent',
   uncertain: 'may not have reached the agent',
@@ -99,6 +100,7 @@ function roomLine(p: Payload, actor: string): ReactNode {
       return 'Cloudfield added a note'
     case 'steer_request': {
       const state = steerStates[text(p.state) as RoomMessageState]
+      if (p.via === agentMailVia) return `A line telling the agent to read its inbox ${p.state === 'denied' ? 'was dismissed' : state ?? 'was held'}`
       return state ? <>A message from <Who id={p.actor_id} object /> {state}</> : <>{who} messaged the agent</>
     }
     default:
@@ -171,16 +173,28 @@ const presenceWords: Record<string, string> = {
 }
 
 const updateWords: Record<string, (version: string) => string> = {
+  available: (v) => `Server update${v} is available`,
   scheduled: (v) => `Server update${v} scheduled for when no session is active`,
+  applied: (v) => `Server updated${v}`,
+  rolled_back: (v) => `Server update${v} rolled back`,
   applying: (v) => `Downloading the server update${v}`,
   restarting: (v) => `Server restarting${v}`,
   failed: (v) => `Server update${v} failed`,
   cancelled: (v) => `Server update${v} cancelled`,
 }
 
+const updateRule: Record<string, string> = {
+  off: 'automatic updates are off',
+  idle: 'automatic updates: when idle',
+  available: 'automatic updates: as soon as released',
+}
+
 function updateLine(p: Payload): string {
   const version = text(p.version) ? ` to ${text(p.version)}` : ''
-  const line = (updateWords[text(p.phase)] ?? ((v: string) => `Server update${v}`))(version)
+  const immediate = text(p.phase) === 'scheduled' && text(p.rule) === 'available'
+  const words = immediate ? (v: string) => `Server update${v} scheduled for as soon as no session is starting` : updateWords[text(p.phase)]
+  const rule = updateRule[text(p.rule)]
+  const line = `${(words ?? ((v: string) => `Server update${v}`))(version)}${rule ? ` (${rule})` : ''}`
   return text(p.detail) ? `${line}: ${text(p.detail)}` : line
 }
 

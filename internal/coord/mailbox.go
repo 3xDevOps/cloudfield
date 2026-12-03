@@ -53,6 +53,16 @@ var coordinationCapabilities = []string{
 	protocol.MethodCoordReport,
 }
 
+// ownStatus is Status with what held the run's own VM back, for the
+// agent's status command. Hooks read Status and are not told.
+func (s *Service) ownStatus(ctx context.Context, run domain.RunID) (protocol.CoordStatusResult, *protocol.Error) {
+	status, rpcErr := s.Status(ctx, run)
+	if rpcErr == nil && s.cfg.Held != nil {
+		status.VMHeldBack = s.cfg.Held.Held(run).Lines
+	}
+	return status, rpcErr
+}
+
 // Status answers coord.status for run: who it is, exactly the peers it
 // may message, and how many messages are waiting.
 func (s *Service) Status(ctx context.Context, run domain.RunID) (protocol.CoordStatusResult, *protocol.Error) {
@@ -392,6 +402,7 @@ func (s *Service) Inbox(ctx context.Context, run domain.RunID, p protocol.CoordI
 	if s.cfg.Disabled {
 		return protocol.CoordInboxResult{}, unavailable(method)
 	}
+	begun := s.turnBegun(run)
 	if !s.enterRun(run) {
 		return protocol.CoordInboxResult{}, runClosing(method)
 	}
@@ -511,12 +522,23 @@ func (s *Service) Inbox(ctx context.Context, run domain.RunID, p protocol.CoordI
 	if err != nil {
 		return protocol.CoordInboxResult{}, internalError(method, err)
 	}
+	s.noteRead(ctx, run, begun, out)
 	return protocol.CoordInboxResult{Messages: out, AckToken: token, Acked: acked, More: more}, nil
 }
 
-// resolveRun loads a run, mapping the unknown case to CodeNotFound.
+// resolveRun loads the run that calls, mapping the unknown case to
+// CodeNotFound.
 func (s *Service) resolveRun(ctx context.Context, method string, run domain.RunID) (*domain.Run, *protocol.Error) {
-	r, err := s.cfg.Store.GetRun(ctx, run)
+	return resolveWith(ctx, method, run, s.cfg.Self)
+}
+
+// resolvePeer is resolveRun for a run the caller names.
+func (s *Service) resolvePeer(ctx context.Context, method string, run domain.RunID) (*domain.Run, *protocol.Error) {
+	return resolveWith(ctx, method, run, s.cfg.Store.GetRun)
+}
+
+func resolveWith(ctx context.Context, method string, run domain.RunID, get func(context.Context, domain.RunID) (*domain.Run, error)) (*domain.Run, *protocol.Error) {
+	r, err := get(ctx, run)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, unknownRun(method, run)
 	}
@@ -1233,7 +1255,7 @@ func (s *Service) sendMessage(ctx context.Context, method string, from, to domai
 		if rpcErr != nil {
 			return nil, "", rpcErr
 		}
-		target, rpcErr := s.resolveRun(ctx, method, to)
+		target, rpcErr := s.resolvePeer(ctx, method, to)
 		if rpcErr != nil {
 			return nil, "", rpcErr
 		}
@@ -1257,7 +1279,7 @@ func (s *Service) sendMessage(ctx context.Context, method string, from, to domai
 	if rpcErr != nil {
 		return nil, "", rpcErr
 	}
-	target, rpcErr := s.resolveRun(ctx, method, to)
+	target, rpcErr := s.resolvePeer(ctx, method, to)
 	if rpcErr != nil {
 		return nil, "", rpcErr
 	}
@@ -1267,10 +1289,22 @@ func (s *Service) sendMessage(ctx context.Context, method string, from, to domai
 		}
 	}
 	if target.Status.Terminal() {
-		return nil, "", &protocol.Error{
-			Code:    protocol.CodeUnavailable,
-			Message: fmt.Sprintf("%s: session %s has finished", method, to),
+		ended := string(target.Status)
+		if target.Reason != "" {
+			ended += ": " + target.Reason
 		}
+		msg := fmt.Sprintf("%s: session %s has finished (%s) and reads no mail", method, to, ended)
+		if target.Branch != "" {
+			next := "it cannot be reopened, but its owner can launch a session on that branch"
+			if s.cfg.Relaunchable != nil && s.cfg.Relaunchable(target) {
+				next = fmt.Sprintf("its owner can reopen it with Relaunch or `cloudfield reopen %s` while its sandbox is kept, or launch a session on that branch", to)
+			}
+			msg += fmt.Sprintf(". Its work is on branch %s: %s", target.Branch, next)
+			if target.OutcomeHeld() {
+				msg += fmt.Sprintf("; its parent session fetches that work with `aether-internal subsession fetch --run-id %s`, merges it and starts a new subsession", to)
+			}
+		}
+		return nil, "", &protocol.Error{Code: protocol.CodeUnavailable, Message: msg}
 	}
 	if !correlated {
 		if rpcErr := s.authorize(ctx, method, sender, target); rpcErr != nil {

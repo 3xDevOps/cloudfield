@@ -35,7 +35,7 @@ test('an Enhanced run streams, answers a permission, takes a message and stops o
   await expect(page.getByText('Answer the request above to continue.')).toBeVisible()
   await page.getByRole('toolbar', { name: 'Session actions' }).getByRole('button', { name: 'Answer' }).click()
   await expect(card).toBeFocused()
-  await expect(card.getByRole('radio')).toHaveText(['Just once', 'Always'])
+  await expect(card.getByRole('radio')).toHaveText(['Just once', "Agent's own rule"])
   await expect(card.getByRole('button', { name: 'Reject', exact: true })).toHaveAttribute('aria-keyshortcuts', '2')
   await expect(card.getByRole('button', { name: 'Allow', exact: true })).toHaveAttribute('aria-keyshortcuts', '1')
   await expect(page.getByRole('log', { name: 'Chat' }).getByText('Waiting for your approval: rm -rf build')).toBeVisible()
@@ -94,9 +94,11 @@ test('an Enhanced run streams, answers a permission, takes a message and stops o
   await box.press('ControlOrMeta+Shift+Enter')
   const queued = log.locator('[data-slot="message-row"]', { hasText: 'after the wait' })
   await expect(queued).toContainText('Queued')
+  await expect(log.getByRole('button', { name: 'Deliver now' })).toBeVisible()
   await interrupt.click()
   await expect(log.getByText(/^Cancelled/)).toBeVisible()
   await expect(queued).not.toContainText('Queued')
+  await expect(log.getByRole('button', { name: 'Deliver now' })).toHaveCount(0)
   await expect.poll(async () => {
     const { messages } = await alice.api.rpc<{ messages: { body: string; state: string; agent_delivery?: string }[] }>(
       'run.room.list', { workspace_id: workspaces[0].id, run_id: run.id },

@@ -132,6 +132,15 @@ func (s *Service) Start(ctx context.Context) error {
 				return
 			case <-s.kick:
 				timer.Stop()
+				// A release whose schedule is failing keeps to its backoff.
+				s.checkMu.Lock()
+				failing := s.scheduleFails > 0
+				s.checkMu.Unlock()
+				if !failing && s.reschedule.Swap(false) {
+					scheduleCtx, cancel := context.WithTimeout(ctx, checkTimeout)
+					s.schedule(scheduleCtx)
+					cancel()
+				}
 				continue
 			case <-timer.C:
 			}

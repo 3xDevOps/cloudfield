@@ -502,7 +502,7 @@ describe('queue', () => {
     await userEvent.type(box, 'then the docs')
     expect(within(aside).getByRole('button', { name: 'Stop' })).toBeDefined()
     await userEvent.click(within(aside).getByRole('button', { name: /^Queue/ }))
-    expect(api.assistantPrompt).toHaveBeenCalledWith('then the docs', expect.any(String), expect.anything(), undefined, expect.any(AbortSignal))
+    await waitFor(() => expect(api.assistantPrompt).toHaveBeenCalledWith('then the docs', expect.any(String), expect.anything(), undefined, expect.any(AbortSignal)))
     session.send({ status: status({ state: 'running', queue: [
       { id: 'turn-1', state: 'running', text: 'Install Rust', origin: { door: 'dashboard' }, created_at: at },
       { id: 'turn-2', state: 'queued', text: 'then the docs', origin: { door: 'phone' }, created_at: at },

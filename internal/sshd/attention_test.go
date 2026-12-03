@@ -65,6 +65,12 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 	asks := newRun(e.member.ID, domain.LaunchTUI, domain.RunNeedsAttention, "needs input: which database?", domain.ActivityNeedsYou)
 	interrupted := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "turn interrupted", domain.ActivityNeedsYou)
 	stranded := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "wait broken: pr:o/r#12:checks resolved, but the agent was not woken", domain.ActivityNeedsYou)
+	late := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "wait broken: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn", domain.ActivityNeedsYou)
+	e.runs.mu.Lock()
+	unqueued := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "wait broken: a pull request this session waits on can merge and is not queued: merge or queue it", domain.ActivityNeedsYou)
+	behind := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it", domain.ActivityNeedsYou)
+	e.runs.stalls = map[domain.RunID]domain.Stall{late.ID: domain.StallOwedWake, unqueued.ID: domain.StallReadyNotQueued, behind.ID: domain.StallMessageBehindTurn}
+	e.runs.mu.Unlock()
 	disconnected := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "enhanced session ended: eof", domain.ActivityDisconnected)
 	blocked := newRun(e.member.ID, domain.LaunchTUI, domain.RunNeedsAttention, "blocked: no credentials", domain.ActivityNeedsYou)
 	paused := newRun(e.member.ID, domain.LaunchTUI, domain.RunNeedsAttention, "needs input: still there?", domain.ActivityNeedsYou)
@@ -115,6 +121,9 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 		asks.ID:         {protocol.AttentionKindNeedsInput, "Agent asks: which database?"},
 		interrupted.ID:  {protocol.AttentionKindNeedsInput, "Turn interrupted · reply to continue"},
 		stranded.ID:     {protocol.AttentionKindNeedsInput, "Wait broken: pr:o/r#12:checks resolved, but the agent was not woken · reply to continue"},
+		late.ID:         {protocol.AttentionKindNeedsInput, "Stalled: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn · reply to continue"},
+		unqueued.ID:     {protocol.AttentionKindNeedsInput, "Stalled: a pull request this session waits on can merge and is not queued: merge or queue it"},
+		behind.ID:       {protocol.AttentionKindNeedsInput, "Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it"},
 		disconnected.ID: {protocol.AttentionKindDisconnected, "Agent disconnected: eof"},
 		blocked.ID:      {protocol.AttentionKindBlocked, "Blocked: no credentials"},
 		failed.ID:       {protocol.AttentionKindFailed, "Agent reported failure; review the result. Session remains open for follow-up."},
@@ -131,6 +140,13 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 		if item, ok := got[id]; ok {
 			t.Errorf("session %s listed for Ada: %+v", id, item)
 		}
+	}
+	if got[unqueued.ID].Stalled != string(domain.StallReadyNotQueued) {
+		t.Errorf("stalled = %q on the session whose pull request nobody queued", got[unqueued.ID].Stalled)
+	}
+	if got[late.ID].Stalled != string(domain.StallOwedWake) || got[stranded.ID].Stalled != "" || got[asks.ID].Stalled != "" {
+		t.Errorf("stalled = %q on the stalled session, %q on a broken wait and %q on a question, want it on the first only",
+			got[late.ID].Stalled, got[stranded.ID].Stalled, got[asks.ID].Stalled)
 	}
 	raw, perr := callJSON(t, e, e.member.ID, protocol.MethodAttentionList, protocol.AttentionListParams{})
 	if perr != nil {
@@ -240,6 +256,18 @@ func TestAttentionListFindsRoomRequestsBeyondTheNewestPage(t *testing.T) {
 	}
 	if q := got[e.run.ID]; q.Kind != protocol.AttentionKindQueuedMessage || q.Reason != "Ada sent a message, approve to deliver" || q.Message == nil || q.Message.ID != steer.ID {
 		t.Errorf("queued message = %+v, want %s", q, steer.ID)
+	}
+
+	wake := &store.RoomMessage{WorkspaceID: e.ws.ID, RunID: bobs.ID, ActorID: bob.ID, Kind: store.RoomMessageSteerRequest, Body: "1 unread message from another agent.", IdempotencyKey: "wake", Via: domain.ViaAgentMail}
+	if err := e.store.CreateRoomMessage(ctx, wake); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.srv.cfg.Control.Acquire(string(bobs.ID), string(bob.ID), "bob-tab", false); err != nil {
+		t.Fatal(err)
+	}
+	if q := attentionItems(t, e, bob.ID, protocol.AttentionListParams{})[bobs.ID]; q.Kind != protocol.AttentionKindQueuedMessage || q.Message == nil || q.Message.ID != wake.ID ||
+		q.Message.Via != domain.ViaAgentMail || q.Reason != domain.AgentMailReason {
+		t.Errorf("a held mail wake on the controller's own session = %+v, want it listed as agent mail", q)
 	}
 
 	e.srv.cfg.Store = noOpenRoomRequests{e.store}

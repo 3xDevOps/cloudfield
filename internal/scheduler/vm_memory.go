@@ -83,6 +83,13 @@ func (s *Scheduler) checkVMMemory(ctx context.Context) (uint64, bool) {
 		slog.Warn("scheduler: memory guard: measure host memory", "error", err)
 		return 0, false
 	}
+	// Spares go before any member's session is saved, and before one the
+	// guard saved waits longer; the next check measures what that freed.
+	// As after a save, only a stall that lasts again calls for more.
+	if (available < 2*floor || lasting || s.savedWaits()) && s.dropSpares(ctx, false, nil) {
+		s.vmMemoryStallSince = time.Time{}
+		return 0, false
+	}
 	calm := available >= 2*floor && stall < memoryStallLimit
 	switch {
 	case (available < floor || lasting) && !s.vmMemoryLow:
@@ -423,6 +430,7 @@ func (s *Scheduler) saveCandidate(ctx context.Context, c memoryCandidate, workin
 	}
 	c.e.sleeping = true
 	c.e.sleepDone = make(chan struct{})
+	since := time.Now().UTC()
 	s.mu.Unlock()
 	defer s.endFrozenSave(c.e, cid)
 	frozen := s.vmFrozen(cid) && s.freezeToSave(c.e, cid)
@@ -441,17 +449,23 @@ func (s *Scheduler) saveCandidate(ctx context.Context, c memoryCandidate, workin
 	if frozen {
 		wake, working = true, true
 	}
-	if err := s.markAsleep(c.e); err != nil {
+	if err := s.markAsleep(c.e, since); err != nil {
 		s.endSleep(c.e, false)
 		slog.Warn("scheduler: memory guard: save a session VM", "run", c.e.runID, "error", err)
 		return false
 	}
+	// Read once a working VM is frozen: the agent's state can be slow to
+	// read, and the freeze must not wait for it.
+	var tasks bool
+	defer func() { s.countBackgroundSave(c.e, causeMemory, tasks) }()
 	if !working {
+		tasks = s.agentTasksAlive(c.e.runID)
 		return s.savedForMemory(ctx, c.e, s.saveLive(ctx, c.e, saver), memorySavedIdleNote)
 	}
 	if !frozen {
 		frozen = s.freezeToSave(c.e, cid)
 	}
+	tasks = s.agentTasksAlive(c.e.runID)
 	// A turn the agent started since the candidates were listed carries on
 	// after the wake.
 	note := memorySavedIdleNote
@@ -478,7 +492,14 @@ func (s *Scheduler) savedForMemory(ctx context.Context, e *supervised, err error
 	s.mu.Lock()
 	saved := !e.asleepSince.IsZero() && (e.asleepSaved || e.retained && err == nil)
 	wakeAt := e.memorySaved
+	if saved && note != "" {
+		e.memorySavedAt = time.Now()
+	}
+	cid := e.containerID
 	s.mu.Unlock()
+	if saved {
+		s.thawedVM(cid)
+	}
 	if err != nil && !errors.Is(err, errStayAwake) {
 		slog.Warn("scheduler: memory guard: save a session VM", "run", e.runID, "error", err)
 	}

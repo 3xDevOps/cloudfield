@@ -199,7 +199,7 @@ ANDROID_AAB   := aether-android-unsigned.aab
 ANDROID_BUILT := app-release-unsigned.apk
 endif
 
-.PHONY: all build proto chatgpt-plugin claude-connector agents-image browser-image browser-smoke edge-image test test-store test-agents test-integration test-e2e test-edge-upgrade test-scripts test-native-hooks vet lint lint-workflows vulncheck fmt-check public-audit dashboard android android-cli android-debug release release-binaries deploy clean
+.PHONY: all build proto chatgpt-plugin claude-connector agents-image browser-image browser-smoke edge-image test test-shards test-shards-1of2 test-shards-2of2 test-shard-rest test-store test-agents test-integration test-integration-apart test-e2e test-edge-upgrade test-scripts test-native-hooks vet lint vet-client lint-workflows vulncheck fmt-check public-audit dashboard android android-cli android-debug release release-binaries deploy clean
 
 all: build
 
@@ -225,23 +225,60 @@ browser-smoke:
 	$(BROWSER_RUN) /opt/aether-browser/smoke.mjs
 	$(BROWSER_RUN) --test /opt/aether-browser/companion.test.mjs
 
-test:
-	go test $(TEST_RACE)$(if $(TEST_RACE), $(SQLITE_NOCHECKPTR)) -parallel 16 -timeout 20m $(TEST_PKGS)
+GO_TEST = go test $(TEST_RACE)$(if $(TEST_RACE), $(SQLITE_NOCHECKPTR))$(if $(TEST_P), -p $(TEST_P)) -parallel 16 -timeout 20m
 
-# internal/store under the race detector, as CI's store-tests job runs it.
+test:
+	$(GO_TEST) $(TEST_PKGS)
+
+# `make test` in four processes, for packages where one is slow: a test
+# that does not call t.Parallel runs alone in its process, on one CPU however
+# many there are. `make -j4 test-shards TEST_PKGS=./internal/scheduler` runs
+# the four at once. Each process takes the tests whose names end in a letter
+# of one TEST_SHARDS range; the last skips every range instead, so a test of
+# any name runs in exactly one of them. The last letter, because a third of
+# internal/scheduler's test time is in names that start with A.
+# test-shards-1of2 and test-shards-2of2 are half of the processes each, for
+# two machines.
+TEST_SHARDS = a-e f-n o-s
+empty :=
+space := $(empty) $(empty)
+TEST_SHARD_TARGETS = $(TEST_SHARDS:%=test-shard-%) test-shard-rest
+test-shards: $(TEST_SHARD_TARGETS)
+test-shards-1of2: $(wordlist 1,2,$(TEST_SHARD_TARGETS))
+test-shards-2of2: $(wordlist 3,$(words $(TEST_SHARD_TARGETS)),$(TEST_SHARD_TARGETS))
+test-shard-rest:
+	$(GO_TEST) -skip '[$(subst $(space),,$(TEST_SHARDS))]$$' $(TEST_PKGS)
+test-shard-%:
+	$(GO_TEST) -run '[$*]$$' $(TEST_PKGS)
+
+# internal/store under the race detector, as the two halves of CI's
+# store-tests job run it between them.
 test-store:
-	go test -race $(SQLITE_NOCHECKPTR) -parallel 16 -timeout 20m ./internal/store
+	+$(MAKE) test-shards TEST_RACE=-race TEST_PKGS=./internal/store
 
 # The `integration`-tagged tests (real Docker, real git), in the packages that
 # carry them - the unit tests are `make test`'s job. CI shards it with
 # INTEGRATION_PKGS, INTEGRATION_SKIP, INTEGRATION_RUN, and
 # INTEGRATION_SKIP_PATTERN. The run and skip patterns are optional; they are
 # quoted so the shell does not interpret their metacharacters.
-# A non-empty INTEGRATION_NORACE turns the race detector off.
+# A non-empty INTEGRATION_NORACE turns the race detector off; with it on,
+# checkptr is off for the SQLite library's packages, as in `test`.
+# INTEGRATION_SHARDS is a number of processes to spread each package's tests
+# over, all running at once (scripts/go-test-shards.sh); `test-agents` reads
+# it too.
+INTEGRATION_EXEC = $(if $(INTEGRATION_SHARDS),-exec "sh '$(CURDIR)/scripts/go-test-shards.sh' $(INTEGRATION_SHARDS)")
+
 test-integration:
-	go test $(if $(INTEGRATION_NORACE),,-race) -timeout=30m -tags integration $(INTEGRATION_PKGS) \
+	go test $(if $(INTEGRATION_NORACE),,-race $(SQLITE_NOCHECKPTR)) -timeout=30m -tags integration $(INTEGRATION_EXEC) $(INTEGRATION_PKGS) \
 		$(if $(INTEGRATION_RUN),-run '$(INTEGRATION_RUN)') \
 		$(if $(INTEGRATION_SKIP_PATTERN),-skip '$(INTEGRATION_SKIP_PATTERN)')
+
+# One package's integration tests, each top-level test in a process of its
+# own, one per CPU and at most six at once (scripts/go-test-apart.sh), for tests that wait on
+# containers more than they compute. INTEGRATION_PKGS names the one package
+# and INTEGRATION_RUN the tests.
+test-integration-apart:
+	sh scripts/go-test-apart.sh $(INTEGRATION_PKGS) '$(INTEGRATION_RUN)' $(if $(INTEGRATION_NORACE),,-race) -tags integration
 
 agents-image:
 	docker build --tag '$(AGENTS_IMAGE)' --build-arg 'BASE=$(AGENTS_BASE)' --file images/agents/Dockerfile .
@@ -249,8 +286,8 @@ agents-image:
 # Real Claude Code and Codex runs in AGENTS_IMAGE against a mock model. It
 # needs Docker and real git, and `make agents-image` first.
 test-agents:
-	AETHER_AGENTS_IMAGE='$(AGENTS_IMAGE)' go test $(if $(INTEGRATION_NORACE),,-race) -count=1 -timeout=15m -tags integration \
-		-run '^(TestIntegrationRealAgents|TestIntegrationSilentModelParksAsPossibleStall|TestIntegrationClaudeEnhancedSleepsAndWakes)$$' -v ./internal/server
+	AETHER_AGENTS_IMAGE='$(AGENTS_IMAGE)' go test $(if $(INTEGRATION_NORACE),,-race $(SQLITE_NOCHECKPTR)) -count=1 -timeout=40m -tags integration $(INTEGRATION_EXEC) \
+		-run '^(TestIntegrationRealAgents|TestIntegrationSilentModelParksAsPossibleStall|TestIntegrationClaudeEnhancedSleepsAndWakes|TestIntegrationAlwaysAllowAnswersClaudeCodesPermissionRequests|TestIntegrationWaitWakesASleeper|TestIntegrationRefusedWakeIsKept|TestIntegrationClaudeQueuedMessage)$$' -v ./internal/server
 
 # The dashboard end-to-end suite drives the built SPA in a real browser
 # against a real `aether gui` gateway and a real aether-server, so it runs on
@@ -274,6 +311,7 @@ test-edge-upgrade:
 test-scripts:
 	cd desktop && node --test
 	sh scripts/install-test.sh
+	sh scripts/go-test-apart-test.sh
 	sh scripts/install-sysbox-test.sh
 	sh scripts/deploy-test.sh
 	sh scripts/publish-release-test.sh
@@ -282,6 +320,7 @@ test-scripts:
 	sh scripts/nightly-plan-test.sh
 	sh scripts/nightly-prune-test.sh
 	sh scripts/create-release-tag-test.sh
+	sh scripts/release-tag-commit-test.sh
 	sh scripts/edge-attestation-test.sh
 	sh scripts/edge-channel-takes-test.sh
 	sh scripts/require-admin-test.sh
@@ -293,6 +332,7 @@ test-scripts:
 	sh scripts/ci-classify-areas-test.sh
 	sh scripts/ci-queue-verdict-test.sh
 	sh scripts/ci-reap-queue-runs-test.sh
+	sh scripts/go-test-shards-test.sh
 	sh scripts/edge-go-version-test.sh
 	sh scripts/bump-agent-pins-test.sh
 	sh scripts/edge-nginx-test.sh
@@ -327,6 +367,21 @@ lint:
 	$(GOLANGCI_LINT) run
 	$(GOLANGCI_LINT) run --build-tags edgeupgrade ./internal/edge/edgetest/
 	$(GOLANGCI_LINT) run --build-tags kvm $(KVM_PKGS)
+	$(MAKE) vet-client
+
+# The client ships for Windows and macOS too. Before the merge queue, whose
+# Windows job vets and tests it there and whose release build compiles it
+# for both, nothing type-checks it or its tests for either: a test that
+# builds on Linux alone fails the Windows job for every entry queued behind
+# it. The packages are listed for the system they are vetted for, under the
+# toolchain go.mod pins, as the linter runs, and without cgo, as the release
+# is built. Only the system changes: a file for one of the arm64 builds alone
+# is first compiled by the queue's release build.
+vet-client:
+	set -e; for os in windows darwin; do \
+		pkgs=$$(GOOS=$$os CGO_ENABLED=0 GOTOOLCHAIN=$(GO_TOOLCHAIN) go list -deps -f '{{if .Module}}{{if .Module.Main}}{{.ImportPath}}{{end}}{{end}}' ./cmd/aether); \
+		GOOS=$$os CGO_ENABLED=0 GOTOOLCHAIN=$(GO_TOOLCHAIN) go vet $$pkgs; \
+	done
 
 lint-workflows:
 	@command -v shellcheck >/dev/null 2>&1 || { \

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -50,6 +51,10 @@ type Session struct {
 type stored struct {
 	Token string `json:"token"`
 	Session
+	// RegionalFailed is when a regional relay this edge named last failed
+	// this machine's connection; for regionalRetry after it the client
+	// asks the edge for none.
+	RegionalFailed time.Time `json:"regional_relay_failed,omitzero"`
 }
 
 type tokensFile struct {

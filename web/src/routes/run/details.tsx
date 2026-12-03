@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
-import { Copy } from '@/components/icons'
+import { flushSync } from 'react-dom'
+import { ArrowUp, Copy, TriangleAlert } from '@/components/icons'
 import { MessageRow } from '@/components/messages/message-row'
 import { Avatar } from '@/components/ui/avatar'
 import { PerUseBadge } from '@/components/per-use-badge'
@@ -12,10 +13,10 @@ import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/request-choice'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { SectionLabel } from '@/components/ui/section-label'
-import { api } from '@/lib/api'
+import { api, ApiError, codeMethodNotFound } from '@/lib/api'
 import { useClock } from '@/lib/clock'
 import { isRetainedRun } from '@/lib/commands'
-import { errorSentence, formatBytes } from '@/lib/format'
+import { errorSentence, formatBytes, message } from '@/lib/format'
 import { memberName, resolveMember } from '@/lib/member-name'
 import { needsYou } from '@/lib/needs-you'
 import { plainReason } from '@/lib/reasons'
@@ -23,6 +24,7 @@ import { stateTone } from '@/lib/status'
 import type { RoomMessage } from '@/lib/types'
 import { modeLabel } from '@/routes/run/agent-name'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
+import { AutoAllowStatus, autoAllowShown, useAutoAllowSupported } from '@/routes/run/auto-allow-status'
 import { ChildRuns } from '@/routes/run/child-runs'
 import { RetryRead } from '@/routes/run/retry-read'
 import { usePrimaryAction, type RunNavigation } from '@/routes/run/header'
@@ -72,7 +74,7 @@ const recentMessages = 5
 function AgentMessages({ run, inset }: { run: RunRecord; inset: boolean }) {
   const scope: MessageScope = { kind: 'run', workspaceID: run.workspace_id, runID: run.id }
   const key = messageScopeKey(scope)
-  const messages = useStore(useShallow((s) => (s.messageLists[key]?.ids ?? []).map((id) => s.runMessages[id]!)))
+  const messages = useStore(useShallow((s) => (s.messageLists[key]?.ids ?? []).map((id) => s.runMessages[id]!).reverse()))
   const olderCursor = useStore((s) => s.messageLists[key]?.nextBefore)
   const error = useStore((s) => s.messageErrors[key])
   const [all, setAll] = useState(false)
@@ -80,11 +82,41 @@ function AgentMessages({ run, inset }: { run: RunRecord; inset: boolean }) {
   const [retrying, setRetrying] = useState(false)
   const readable = useCapability().hasMethod('coord.messages.list')
   const hidden = useStore((s) => s.hiddenAgentMessages[run.id] === true)
+  const [aboveList, setAboveList] = useState<HTMLElement | null>(null)
+  const list = useRef<HTMLOListElement>(null)
+  // The messages listed when the reader scrolled past the top of the list.
+  // Mail that arrives after that waits behind the cue, so the rows being
+  // read stay where they are. Older pages, which go below them, do not wait.
+  const [seen, setSeen] = useState<ReadonlySet<string>>()
+  const lastSeen = seen ? messages.reduce((last, m, i) => (seen.has(m.id) ? i : last), -1) : -1
+  const read = messages.filter((m, i) => i > lastSeen || seen!.has(m.id))
+  const waiting = messages.length - read.length
+  // What the last render listed: the store can already hold mail that is not on screen yet.
+  const listed = useRef<string[]>([])
+  useEffect(() => {
+    listed.current = messages.map((m) => m.id)
+  })
   useMessageList(useStore, api, scope)
+  useEffect(() => {
+    if (!aboveList) return
+    const observer = new IntersectionObserver((entries) => {
+      const atTop = entries.at(-1)!.isIntersecting
+      setSeen((held) => (atTop ? undefined : (held ?? new Set(listed.current))))
+    })
+    observer.observe(aboveList)
+    return () => observer.disconnect()
+  }, [aboveList])
   // A gateway without the method has nothing to retry.
   if (messages.length === 0 && (!error || !readable)) return null
   const label = (id: string) => (id === run.id ? 'This session' : undefined)
-  const shown = all ? messages : messages.slice(-recentMessages)
+  const shown = all ? read : read.slice(0, recentMessages)
+  const showNew = () => {
+    // Focus moves to the list before the cue is removed, so it never falls back to the page.
+    list.current?.focus({ preventScroll: true })
+    flushSync(() => setSeen(undefined))
+    // 'nearest' moves only the scroller the list is in; 'start' would also shift every clipped ancestor.
+    list.current?.firstElementChild?.scrollIntoView({ block: 'nearest' })
+  }
   const older = async () => {
     setLoading(true)
     await loadMessagePage(useStore, api, scope, true)
@@ -103,17 +135,29 @@ function AgentMessages({ run, inset }: { run: RunRecord; inset: boolean }) {
           <RetryRead retrying={retrying} onRetry={() => void retry()} />
         </div>
       )}
+      <div role="status" className="sticky top-2 z-10 -mb-2 flex h-0 justify-center">
+        {waiting > 0 && (
+          <Button size="pill" variant="secondary" className="border-accent shadow-overlay hover:not-aria-disabled:shadow-overlay" onClick={showNew}>
+            <ArrowUp className="text-accent" />
+            {waiting === 1 ? '1 new message' : `${waiting} new messages`}
+          </Button>
+        )}
+      </div>
+      <div className="relative">
+        {/* Reaches from the list's top up past any scroller's top edge, so it leaves the view only when the list's top does, upward. */}
+        <span ref={setAboveList} aria-hidden className="pointer-events-none invisible absolute bottom-full h-[100000px] w-px" />
+        <ol ref={list} tabIndex={-1} className="flex flex-col gap-3">
+          {shown.map((m) => (
+            <li key={m.id} className="scroll-mt-9">
+              <MessageRow message={m} label={label} flush />
+            </li>
+          ))}
+        </ol>
+      </div>
       {all && olderCursor && (
         <Button size="sm" variant="ghost" disabled={loading} onClick={() => void older()}>{loading ? 'Loading…' : 'Show older'}</Button>
       )}
-      <ol className="flex flex-col gap-3">
-        {shown.map((m) => (
-          <li key={m.id}>
-            <MessageRow message={m} label={label} flush />
-          </li>
-        ))}
-      </ol>
-      {!all && (messages.length > recentMessages || olderCursor) && (
+      {!all && (read.length > recentMessages || olderCursor) && (
         <Button size="sm" variant="ghost" onClick={() => setAll(true)}>Show all</Button>
       )}
       {messages.length > 0 && (
@@ -168,7 +212,7 @@ function Notes({ run, room, nav, inset, focus, onFocused, wide }: { run: RunReco
   )
 }
 
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
+function Row({ label, children }: { label: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-2 py-0.5">
       <dt className="text-muted">{label}</dt>
@@ -188,6 +232,69 @@ function container(run: RunRecord): string {
   return run.asleep_saved ? 'Saved to disk, kept for reopening' : 'Stopped, kept for reopening'
 }
 
+export const heldPollMs = 10_000
+
+const heldLabel = (
+  <span className="inline-flex items-center gap-1">
+    Held back
+    <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-needs-you" />
+  </span>
+)
+
+// AbortSignal.any is missing on older Android WebViews; there a read is bounded by nothing but closing Details.
+const heldSignal = (stop: AbortSignal) =>
+  typeof AbortSignal.any === 'function' ? AbortSignal.any([stop, AbortSignal.timeout(heldPollMs)]) : stop
+
+/** The server's own sentences on what held the session's VM back for CPU or memory, re-read while the session runs. */
+export function Held({ run }: { run: RunRecord }) {
+  const live = useCapability().hasMethod('run.held') && !isTerminal(run.status)
+  // Mounted only while it may ask, so a finished session drops what it read.
+  return live ? <HeldLines key={run.id} runID={run.id} /> : null
+}
+
+function HeldLines({ runID }: { runID: string }) {
+  const [held, setHeld] = useState<{ lines: string[]; error?: string; absent?: boolean }>()
+  useEffect(() => {
+    const stop = new AbortController()
+    let timer: number | undefined
+    const read = () => {
+      // A stalled call must not end the reads, so each is bounded by the interval.
+      api.runHeld(runID, heldSignal(stop.signal)).then(
+        (answer) => {
+          if (stop.signal.aborted) return
+          setHeld({ lines: answer.lines })
+          timer = window.setTimeout(read, heldPollMs)
+        },
+        (err) => {
+          if (stop.signal.aborted) return
+          // The web gateway lists every method, so an older server is found out only by asking.
+          if (err instanceof ApiError && err.code === codeMethodNotFound) {
+            setHeld({ lines: [], absent: true })
+            return
+          }
+          setHeld((last) => ({ lines: last?.lines ?? [], error: err instanceof ApiError ? message(err) : `run.held: ${message(err)}` }))
+          timer = window.setTimeout(read, heldPollMs)
+        },
+      )
+    }
+    read()
+    return () => {
+      stop.abort()
+      window.clearTimeout(timer)
+    }
+  }, [runID])
+  if (!held || held.absent) return null
+  if (held.lines.length === 0 && !held.error) return null
+  return (
+    <Row label={held.lines.length > 0 ? heldLabel : 'Held back'}>
+      <span className="flex flex-col gap-1.5">
+        {held.lines.map((line) => <span key={line}>{line}</span>)}
+        {held.error && <span className="text-muted">{held.lines.length > 0 ? `Could not refresh: ${held.error}` : held.error}</span>}
+      </span>
+    </Row>
+  )
+}
+
 function Facts({ run, agent, agentName, inset }: { run: RunRecord; agent: AgentTerminal; agentName: string; inset: boolean }) {
   const status = useStore((s) => s.roomStatus[run.id])
   const selfID = useStore((s) => s.info?.member.id)
@@ -195,6 +302,7 @@ function Facts({ run, agent, agentName, inset }: { run: RunRecord; agent: AgentT
   const containerBytes = useStore((s) => s.info?.disk?.containers?.find((c) => c.owner_kind === 'run' && c.owner_id === run.id)?.bytes)
   const login = runLoginName(run)
   const payer = useRunPayer(run)
+  const autoAllow = autoAllowShown(run, useAutoAllowSupported())
   return (
     <Section id="details-people" title="Details" inset={inset}>
       {run.task.trim() && <p className="max-h-48 overflow-y-auto break-words whitespace-pre-wrap text-ui text-text">{run.task}</p>}
@@ -203,6 +311,7 @@ function Facts({ run, agent, agentName, inset }: { run: RunRecord; agent: AgentT
         {run.account_member_id && run.account_member_id !== run.member_id && <Row label="Agent account"><Person id={run.account_member_id} /></Row>}
         {(login || payer) && <Row label="Login">{login || 'default'}{payer && <PerUseBadge className="ml-1.5" title={payer.title} />}</Row>}
         <Row label="Agent">{agentName} · {modeLabel[run.mode] ?? run.mode}</Row>
+        {autoAllow && <Row label="Permission prompts"><AutoAllowStatus run={run} /></Row>}
         <Row label="Branch">
           <Button variant="quiet" size="sm" hint="Copy branch name" aria-label={`Copy branch ${run.branch}`} className="max-w-full" onClick={(event) => void copyText(run.branch, event.currentTarget)}>
             <span className="min-w-0 truncate font-code">{run.branch}</span>
@@ -222,6 +331,7 @@ function Facts({ run, agent, agentName, inset }: { run: RunRecord; agent: AgentT
             : 'Nobody else'}
         </Row>
         <Row label="Sandbox">{container(run)}</Row>
+        <Held run={run} />
         {containerBytes !== undefined && (
           <Row label="Sandbox size">{formatBytes(containerBytes)} <span className="text-muted">outside the mounted home, checkout and cache</span></Row>
         )}

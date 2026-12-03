@@ -39,15 +39,13 @@ $scanningFlags = @('DisableRealtimeMonitoring', 'DisableIOAVProtection', 'Disabl
 foreach ($flag in $scanningFlags) {
     if ($initialPreferences.$flag) { throw "Defender $flag is enabled; scanning would be incomplete." }
 }
-# The one exclusion scripts/windows-defender.ps1 -Mode Prepare leaves: GitHub's hosted runner agent.
-$agentExclusion = "$env:SystemDrive\Users\*\AppData\Local\Temp\provjobd.exe*"
-if (($initialPreferences.ExclusionPath -join "`0") -ne $agentExclusion -or $initialPreferences.ExclusionProcess -or $initialPreferences.ExclusionExtension) {
-    throw "Run this scenario in a disposable runner whose only Defender exclusion is $agentExclusion."
+# The two exclusions scripts/windows-defender.ps1 -Mode Prepare -FakeRelease leaves: GitHub's
+# hosted runner agent and the fake release server, a test fixture that nothing ships.
+$exclusions = @("$env:SystemDrive\Users\*\AppData\Local\Temp\provjobd.exe*", [IO.Path]::GetFullPath($FakeRelease)) | Sort-Object
+if ((($initialPreferences.ExclusionPath | Sort-Object) -join "`0") -ne ($exclusions -join "`0") -or $initialPreferences.ExclusionProcess -or $initialPreferences.ExclusionExtension) {
+    throw "Run this scenario in a disposable runner whose only Defender exclusions are $($exclusions -join ' and ')."
 }
 $knownDetections = @(Get-MpThreatDetection | ForEach-Object { $_.DetectionID })
-. (Join-Path $PSScriptRoot 'defender-fixture.ps1')
-& (Join-Path $PSScriptRoot 'defender-fixture-test.ps1')
-$fixtureResource = Get-FixtureResource $FakeRelease
 $node = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
 $installer = Join-Path $PSScriptRoot 'install.ps1'
 
@@ -247,12 +245,11 @@ function Set-Slow([string]$Delay) {
 }
 
 function Assert-NoNewDetections([string]$When) {
-    $new = @(Get-MpThreatDetection | Where-Object { $_.DetectionID -notin $knownDetections })
-    $detections = @(Select-CountedDetections $new $fixtureResource $When)
+    $detections = @(Get-MpThreatDetection | Where-Object { $_.DetectionID -notin $knownDetections })
     if ($detections.Count -gt 0) {
         throw ("Defender detected threats $When, even if remediated: " + ($detections | Format-List | Out-String))
     }
-    Write-Host "ok: Get-MpThreatDetection has no new detection that counts $When"
+    Write-Host "ok: Get-MpThreatDetection has no new detection $When"
 }
 
 # The updater pins https://github.com. A fake-release instance answers
@@ -421,6 +418,9 @@ function Assert-ReleaseResources([string]$Path, [string]$What) {
 
 # GitHub's release downloads answer 5xx now and then.
 function Get-ReleaseAsset([string]$Tag, [string]$Name, [string]$OutFile) {
+    # Windows PowerShell's progress bar slows Invoke-WebRequest by an order
+    # of magnitude; this local preference ends with the function.
+    $ProgressPreference = 'SilentlyContinue'
     for ($try = 1; ; $try++) {
         try {
             Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$Tag/$Name" -OutFile $OutFile
@@ -944,7 +944,7 @@ exit 1
             throw "The scenario changed Defender $property."
         }
     }
-    Write-Host "Defender real-time protection stayed on, with no exclusion but $agentExclusion, through every update."
+    Write-Host "Defender real-time protection stayed on, with no exclusion but $($exclusions -join ' and '), through every update."
 } catch {
     Write-Host $_.ScriptStackTrace
     & "$PSScriptRoot/defender-diagnostics.ps1"
