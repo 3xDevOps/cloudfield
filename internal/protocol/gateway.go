@@ -46,7 +46,8 @@ type RunPatchResult struct {
 
 // ServerDiskResult keeps whole-filesystem headroom separate from Aether's
 // de-duplicated file sizes. SnapshotBytes is a subset of WorktreeBytes, and
-// VMStateBytes, the saved memory of sleeping session VMs, of VMBytes.
+// VMStateBytes, the memory files of sleeping and woken session VMs, of
+// VMBytes.
 type ServerDiskResult struct {
 	UsedBytes       uint64            `json:"used_bytes"`
 	TotalBytes      uint64            `json:"total_bytes"`

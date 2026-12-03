@@ -344,6 +344,7 @@ test('inspect describes the element under a point without touching the page or r
   let { page } = await call('/command', { operation: 'open', url: origin, width: 800, height: 600 });
   const native = session.pages.get(page.page_id).page;
   await native.waitForLoadState('load');
+  page = (await call('/command', { operation: 'pages' })).pages.find((entry) => entry.page_id === page.page_id);
   await native.locator('#pass').evaluate((input) => { input.value = 'hunter2-typed'; });
   const before = await native.evaluate(() => document.documentElement.outerHTML);
   const inspect = async (x, y) => (await call('/command', { ...page, operation: 'inspect', x, y })).element;
