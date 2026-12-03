@@ -80,8 +80,7 @@ check_old_name() {
 }
 
 check_old_name 'internal/edge/service/templates' 'packaging/claude-connector' \
-	'packaging/chatgpt-plugin' 'android/listing' 'docs' ':(exclude)docs/plans' \
-	':(exclude)docs/assets'
+	'packaging/chatgpt-plugin' 'android/listing' 'docs' ':(exclude)docs/plans'
 # Comment lines in dashboard source are not copy.
 if matches=$(check_old_name 'web/src' 'web/public/sw.js' ':(exclude)web/src/test' \
 	':(exclude)web/src/*.test.ts' ':(exclude)web/src/*.test.tsx' |

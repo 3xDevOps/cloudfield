@@ -289,12 +289,21 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	defer context.AfterFunc(s.authCtx(), cancel)()
-	// A member merge brings a waiting launch's key without the receipt that
-	// held its request, so no receipt refuses another request under it.
-	// This does, before that request reserves the key for itself.
+	// A member merge by a server that did not move the receipt with it
+	// brought a launch's key without the receipt that held its request, so
+	// no receipt refuses another request under it. This does, before that
+	// request reserves the key for itself. A started launch keeps no
+	// request to compare, so any request under its key is refused.
 	if attempt == nil && key != "" {
-		if prior, err := s.cfg.Store.LaunchIntentByKey(ctx, member, key); err == nil && prior.State.Open() && !sameRequest(prior.Params, p) {
-			return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("%s: idempotency_key %q is the key of a launch with other params that is waiting for room; use a new key for a new launch", protocol.MethodRunLaunch, key)}
+		if prior, err := s.cfg.Store.LaunchIntentByKey(ctx, member, key); err == nil {
+			switch {
+			case prior.State.Open() && !sameRequest(prior.Params, p):
+				return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("%s: idempotency_key %q is the key of a launch with other params that is waiting for room; use a new key for a new launch", protocol.MethodRunLaunch, key)}
+			case prior.State == domain.IntentStarted:
+				if _, _, rerr := s.cfg.Store.LaunchReceipt(ctx, member, key); errors.Is(rerr, store.ErrNotFound) {
+					return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("%s: idempotency_key %q is the key of a launch that waited for room and started as session %s, and its request is no longer kept to compare with this one; use a new key for a new launch", protocol.MethodRunLaunch, key, prior.ID)}
+				}
+			}
 		}
 	}
 	var skipped []protocol.SkippedAccount

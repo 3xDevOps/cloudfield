@@ -211,7 +211,7 @@ export function TerminalView({ run, agent, shells, onCaptures }: {
             imageUploadEnabled={!agent.starting && state.connection === 'live' && state.write && !state.steerDenied}
             replaying={replaying}
           >
-            {agent.starting && <TerminalSpinner label="Starting the session's sandbox" />}
+            {agent.starting ? <TerminalSpinner label="Starting the session's sandbox" /> : controller.held && <TerminalSpinner label="Loading the latest state" />}
           </TerminalPane>
           </div>
           {watching && <Presence run={run} agent={agent} watching />}

@@ -203,9 +203,18 @@ func (a *Agent) Run(ctx context.Context) {
 			down = time.Now()
 		}
 		a.state.writeStatus(Status{Edge: a.origin, Error: err.Error(), Since: down})
+		window := backoff
+		a.mu.Lock()
+		if a.grace != nil {
+			// Half the grace is left for the enrollment that brings the
+			// Carried, so the backoff alone never closes the connections
+			// at regional relays.
+			window = min(window, a.carriedGrace/2-a.minBackoff)
+		}
+		a.mu.Unlock()
 		// The window is never empty, so servers an edge restart dropped
 		// together do not redial together.
-		wait := a.minBackoff + rand.N(backoff)
+		wait := a.minBackoff + rand.N(window)
 		var drain drained
 		if errors.As(err, &drain) {
 			// The hint only lengthens the wait: an edge that drains on

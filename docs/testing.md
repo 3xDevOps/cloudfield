@@ -948,12 +948,14 @@ sh scripts/edge-nginx-test.sh
 
 `internal/edge/edgetest` runs real regional relays
 (`internal/edge/regional`) on loopback origins beside its edge, with a proxy
-that makes the path to the edge 300ms long so servers choose a relay. One test,
-`TestRelayedSessionEndsWhenItsServerStaysAway`, waits out the real 30-second
-grace. `cmd/aether-edge` runs `aether-edge serve` and two `aether-edge relay`
-processes with a server's edge agent and the client's dialer, one connection
-through each relay; it needs `127.0.0.2` and `127.0.0.3` as loopback
-addresses and skips without them:
+that makes the path to the edge 300ms long so servers choose a relay.
+`TestRelayedSessionEndsWhenItsServerStaysAway` waits out the real 30-second
+grace, and `TestRelayedSessionOutlivesAFlappingControlChannel` the server's
+real reconnect backoff, about a minute. `cmd/aether-edge` runs
+`aether-edge serve` and two `aether-edge relay` processes with a server's
+edge agent and the client's dialer, one connection through each relay; it
+needs `127.0.0.2` and `127.0.0.3` as loopback addresses and skips without
+them:
 
 ```sh
 go test -race ./internal/edge/relay/ ./internal/edge/agent/ ./internal/edge/edgetest/
@@ -1436,15 +1438,31 @@ runs every package that has them:
 | --- | --- | --- |
 | `internal/vmimage` | `TestKVMStandardImageRunsDocker` | The standard image from store disks, with Docker inside ([The guest kernel](#the-guest-kernel)) |
 | `internal/guest/helper` | `TestKVMHelper` | The helper as PID 1, driven through its client ([The VM helper](#the-vm-helper)) |
-| `internal/runtime/vm` | `TestKVM...` in each `kvm_*_test.go` | Sessions through the engine, with real systemd units and the server binary as monitor and helper: lifecycle, a guest reboot, the home, the checkout, the helper keeping the console and outliving connections hung up at birth, a redialing client noticing the helper before one left to its backoff, the network, Save environment, cold memory returning to the host, the memory a wake loads back, a freeze stopping VMs that fill their memory at once, a shutdown letting go of a frozen VM's agent keeper, Docker answering a command run right after a launch that did not wait for dockerd, the steps a launch and a wake log |
-| `internal/runtime/vm` | `TestKVMSleepWakeChain` | One 5 GiB session saved and woken twelve times, every other wake with its memory file out of the host page cache. After every wake the guest must be the one that slept: the same boot and processes, a 1024 MiB pattern whose every page names its index and the generation that last wrote it and most of which lies past 4 GiB of guest memory, where Cloud Hypervisor maps it apart from the first 3 GiB, the sha256 of a file in `/dev/shm`, a loop that takes and frees memory turning again, a kernel log with no trouble, the saved state deleted. On cycles 1, 6 and 12 the saved state is loaded as a wake loads it and saved again while paused; the two memory files may differ only in the 12 bytes at the address in the guest's `MSR_KVM_WALL_CLOCK_NEW`, which KVM rewrites on a restore. Two controls must fail: the generation check after a wake from the save before the last, and a wake from a memory file cut to half its length, which must end in an error or in a guest that fails the checks |
+| `internal/runtime/vm` | `TestKVM...` in each `kvm_*_test.go` | Sessions through the engine, with real systemd units and the server binary as monitor and helper: lifecycle, a guest reboot, the home, the checkout, the helper keeping the console and outliving connections hung up at birth, a redialing client noticing the helper before one left to its backoff, the network, Save environment, cold memory returning to the host, the memory a booted VM holds, a guest with an older helper sleeping unpunched, a freeze stopping VMs that fill their memory at once, a shutdown letting go of a frozen VM's agent keeper, Docker answering a command run right after a launch that did not wait for dockerd, the steps a launch and a wake log |
+| `internal/runtime/vm` | `TestKVMSleepWakeChain` | One 5 GiB session saved and woken twelve times, every wake mapping the saved memory file while another process reads the new monitor's guest memory through `/proc/<pid>/mem`, every other wake with that file out of the host page cache. After every wake the guest must be the one that slept: the same boot and processes, a 1024 MiB pattern whose every page names its index and the generation that last wrote it and most of which lies past 4 GiB of guest memory, where Cloud Hypervisor maps it apart from the first 3 GiB, the sha256 of a file in `/dev/shm`, two loops that take, check and free 64 and 16 MiB through every save and wake, a kernel log with no trouble. Its memory must be a private mapping of the saved file, each save of a woken guest must write under a quarter of the guest's memory to the disk, and the file must stay under half the guest's memory and 100000 extents. On the saves of cycles 2, 7 and 12 the guest lists its free frames and is paused, all of its memory is read through the monitor, the frames are punched, the guest is saved and the new file is read from the disk: a page may differ only if its frame was listed free and it reads as zero. Three controls must fail: the generation check after a wake from the save before the last, a wake from a memory file cut to half its length, and both the page check and the woken guest after a punch from a range table shifted by 256 MiB |
 | `internal/scheduler` | `TestKVM...` in `kvm_test.go` | An Enhanced session of the mock agent, launched by the scheduler on the VM runtime; needs Docker too: the agent killed mid-session restarts with its conversation, commands that fill the session's memory are killed before the agent, and the agent starts a process during a fork bomb and answers after a memory bomb |
 
 It needs root on a Linux x86-64 host with `/dev/kvm`, `cloud-hypervisor`,
-`qemu-img`, `mkfs.ext4`, `virtiofsd` at `/usr/libexec/virtiofsd`, systemd,
-iptables and network access to pull images. `sudo cloudfield-server vm install
---vm-kernel dist/aether-vmlinux-x86_64` installs them the way a server does,
-as CI's `kvm` job does. `make test-kvm` fails, naming what is missing,
+`qemu-img`, `mkfs.ext4`, `filefrag`, `mkfs.xfs` (the `xfsprogs` package),
+`virtiofsd` at `/usr/libexec/virtiofsd`, systemd, iptables and network
+access to pull images. `sudo cloudfield-server vm install --vm-kernel
+dist/aether-vmlinux-x86_64 --data-dir <a directory on XFS with reflink>`
+installs all but `xfsprogs` the way a server does, as CI's `kvm` job does.
+`vm install` refuses a data directory that is not on XFS with reflink,
+with `clone a file in <directory>: operation not supported` on ext4, so on
+such a host make one for it first, 1G is enough, and pass its mount point
+as `--data-dir`:
+
+```sh
+truncate -s 1G data.xfs && mkfs.xfs -q -m reflink=1 data.xfs
+sudo mkdir /mnt/aether-data && sudo mount -o loop data.xfs /mnt/aether-data
+```
+
+Session VMs need their data directory on XFS with reflink
+([install.md](install.md#hosts-for-vm-sessions)), so the target makes one:
+a sparse file of `KVM_DISK` under `$TMPDIR`, formatted and mounted over the
+test directory for the run. A host whose own filesystem is ext4 needs
+nothing else. `make test-kvm` fails, naming what is missing,
 rather than skip. It runs only the tests named `TestKVM...`: the
 unit tests already run in `make test`, and the helper's reap every child of
 the test binary, the VM monitor's too. Build the kernel first:
@@ -1460,14 +1478,38 @@ sudo env "PATH=$PATH" "HOME=$HOME" make test-kvm KVM_RUN='^TestKVMHelper$' KVM_S
 | `KVM_KERNEL` | `dist/aether-vmlinux-x86_64` | The guest kernel |
 | `KVM_IMAGE` | `ghcr.io/3xdevops/aether-standard:latest` | The image the store and helper tests boot; the engine tests boot `ubuntu:24.04` |
 | `KVM_RUN` | `^TestKVM` | Passed to `go test -run` |
+| `KVM_SKIP_TESTS` | none | Passed to `go test -skip` |
 | `KVM_SKIP` | none | Packages to leave out |
+| `KVM_DISK` | `48G` | The size of the XFS the tests run on, a sparse file |
+| `KVM_SHARD` | none | One shard of the table below; it sets the three above |
+| `KVM_TIMEOUT` | `40m` | Passed to `go test -timeout`; a CI shard uses `25m`, under its job's 30 minutes |
+
+CI's `kvm` job runs the tests in seven shards, each on a runner of its own
+and one package at a time there. A shard is the tests it names, so
+`make test-kvm KVM_SHARD=memory` runs on your host what that runner ran:
+
+| `KVM_SHARD` | Package | Tests, each after `TestKVM` |
+| --- | --- | --- |
+| `sleepwake` | `internal/runtime/vm` | `SleepWakeChain` |
+| `checkout` | `internal/runtime/vm` | `BootForCaptureCommitsAStoppedVMsWork`, `CheckoutLivesOnTheVMDisk`, `GitServiceBesideAFullSession`, `PreparedCheckoutDiskOutlivesItsLastCheckout`, `DockerAnswersRightAfterLaunch` |
+| `memory` | `internal/runtime/vm` | `ColdMemoryReturnsToTheHost`, `BuildCacheReturnsToTheHost`, `SaveWritesOnlyWhatTheSessionUses` |
+| `mid` | `internal/runtime/vm` | `GuestConsoleFloodStaysBounded`, `BrowserInTheSessionVM`, `BrowserPagesSurviveASave`, `Network`, `SaveOfAFullVMNeverReachesTheUnitsMemoryLimit`, `ASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain`, `AResumeAfterASnapshotGivesTheUnitItsMemoryLimitBack` |
+| `state` | `internal/runtime/vm` | `LoginFilesAreCurrentAcrossVMs`, `SavesAVMAnOlderServerLeftPaused`, `DiskUseFollowsWhatTheGuestKeeps`, `ClosedSessionStartsAgainFromItsDisks`, `GuestFullOfMemoryKeepsItsVM`, `HomeReadsFast`, `CacheStartsFromTheMembersLastSession`, `SaveEnvironmentWhileTheTerminalRuns` |
+| `vm-rest` | `internal/runtime/vm` | Every test no row above names, which is where a test with a new name lands |
+| `packages` | Every other package | All of them, which is where a new package lands |
+
+The lists are the `KVM_TESTS_...` variables in `vm.mk`: change both
+together. `make test-scripts` (`scripts/kvm-shards-test.sh`) fails when a
+test is in no shard or in two, when a list names a test that does not
+exist, or when `kvm.yml` runs other shards than `vm.mk` defines.
 
 The target builds the test binaries and `aether-server` with
 `CGO_ENABLED=0`: the binaries also run inside the VMs, where there are no
 libraries. It builds them, and keeps the disks, in a new private directory
-under `$TMPDIR` (default `/tmp`) that it removes at the end: root runs that
-server, so no other user may be able to replace it. A VM in the default run gets at most 5 GiB; on a CI runner the tests take
-about 24 minutes.
+under `$TMPDIR` (default `/tmp`), the mount point of that XFS, and unmounts
+and removes both at the end: root runs that
+server, so no other user may be able to replace it. A VM in the default run gets at most 5 GiB; on one CI runner the tests take
+about 28 minutes, and CI's slowest shard, `sleepwake`, six to seven.
 
 `TestKVMASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain` runs
 `systemctl daemon-reload` during a save only when
@@ -1475,8 +1517,27 @@ about 24 minutes.
 applies the settings of every unit on the host again, so leave it unset on
 a host that runs sessions.
 
+One test runs only when asked, and three more variables shape the sleep
+and wake chains:
+
+| Variable | Test |
+| --- | --- |
+| `AETHER_VM_TEST_LONG_CHAIN=<cycles>` and `AETHER_VM_TEST_LONG_CHAIN_MIB=<MiB>` | `TestKVMSleepWakeLongChain` saves and wakes one VM that many times, 110 at least, and fails if the median save or wake of the last 50 cycles is over 1.25 times that of cycles 11 to 60, the memory file after the last cycle over 1.25 times its size after cycle 50, or its extents over 100000. `gh workflow run kvm.yml --ref <branch> -f long_chain=300` runs it on a 2 GiB and an 8 GiB VM; give `make test-kvm` a `KVM_TIMEOUT` to match. |
+| `AETHER_VM_TEST_LONG_CHAIN_VMS=<n>` | `TestKVMSleepWakeLongChain` runs that many such VMs at once, each through all the cycles. |
+| `AETHER_VM_TEST_CHAIN_CPUS=<n>` | The VMs of `TestKVMSleepWakeChain`, `TestKVMSleepWakeLongChain` and `TestKVMAGuestWithAnOlderHelperSleepsAndWakesUnpunched` get that many vCPUs in place of 2. |
+| `AETHER_VM_TEST_CHAIN_MIB=<MiB>` | `TestKVMSleepWakeChain` gives its VM that memory limit in place of 5120. A session's default, 8 vCPUs and 8192 MiB, is `AETHER_VM_TEST_CHAIN_CPUS=8 AETHER_VM_TEST_CHAIN_MIB=8192`. |
+
 On a KVM host without Go, build on your machine, copy the directory over,
-and run each test binary there with the variables `make test-kvm` sets:
+and run each test binary there with the variables `make test-kvm` sets.
+`AETHER_VM_TEST_DIR` must be on XFS with reflink; on any other filesystem
+make one first:
+
+```sh
+truncate -s 48G kvm.xfs && mkfs.xfs -q -m reflink=1 kvm.xfs
+sudo mkdir /mnt/aether-kvm && sudo mount -o loop kvm.xfs /mnt/aether-kvm
+```
+
+Then, with `AETHER_VM_TEST_DIR=/mnt/aether-kvm/engine`:
 
 ```sh
 CGO_ENABLED=0 go test -c -tags kvm -o kvm/ ./internal/vmimage ./internal/guest/helper ./internal/runtime/vm
@@ -1487,7 +1548,7 @@ scp -r kvm <host>:
 # on the host, in kvm/; then the same for helper.test and vmimage.test
 sudo env AETHER_TEST_KERNEL="$PWD/aether-vmlinux-x86_64" \
   AETHER_TEST_IMAGE=ghcr.io/3xdevops/aether-standard:latest \
-  AETHER_VM_TEST_KERNEL="$PWD/aether-vmlinux-x86_64" AETHER_VM_TEST_DIR="$(sudo mktemp -d)" \
+  AETHER_VM_TEST_KERNEL="$PWD/aether-vmlinux-x86_64" AETHER_VM_TEST_DIR=/mnt/aether-kvm/engine \
   AETHER_VM_TEST_SERVER="$PWD/aether-server" ./vm.test -test.run TestKVM -test.v
 ```
 
@@ -1519,7 +1580,10 @@ The clients those jobs build embed the dashboard that the workflow's
 `dashboard for the Windows jobs` job builds once on Linux from the same
 commit. `.github/actions/dashboard-artifact` waits for that run's
 `windows-dashboard` artifact and unpacks it into `web/dist`, and fails when
-the build ended without one.
+the build ended without one. When the download fails, it logs a warning and
+downloads once more after 10 s: GitHub's artifact service can list an
+artifact and, a moment later, not find it by id
+([actions/download-artifact#505](https://github.com/actions/download-artifact/issues/505)).
 
 When `update-smoke.ps1` cannot move `aether.exe` because another process
 holds it open, it prints the processes Windows Restart Manager names and
@@ -1661,7 +1725,7 @@ for it, prints `df -h /` and fails the job if `rm` failed.
 | `windows`, `windows (Defender scan of the release binaries)`, `windows-install` | [Windows](#windows); the scan job scans `release-build`'s Windows binaries with Defender once that job has ended, and the `windows-install` install (zip) and update legs package and launch the Windows desktop zip on amd64 and arm64 | |
 | `release-build (binaries, desktop, android)` | `make release-binaries`, `cloudfield gui build` on Linux with and without Node on `PATH`, `make android` | `make release-binaries`, [Desktop shell](../CONTRIBUTING.md#desktop-shell), `make android` |
 | `edge-image` | [The edge image](#the-edge-image) and [qualification](#edge-upgrade-qualification) | |
-| `kvm` | [VM tests](#vm-tests) on a hosted runner, which has `/dev/kvm` (`.github/workflows/kvm.yml`) | `make kernel`, then `make test-kvm` as root |
+| `kvm`: `guest kernel`, then `make test-kvm (<shard>)` for each of [seven shards](#vm-tests) | [VM tests](#vm-tests) on hosted runners, which have `/dev/kvm` (`.github/workflows/kvm.yml`) | `make kernel`, then `make test-kvm KVM_SHARD=<shard>` as root |
 
 `.github/workflows/azure-job.yml` runs one Linux amd64 job on the
 organization's own Azure runners when the run is trusted (a push to `main`, a
@@ -1699,9 +1763,13 @@ the VM tests on every pull request. The merge queue classifies the files
 GitHub's compare lists between `main` and the group, because a group also
 carries the entries ahead of it; a push compares with the commit before it;
 past its 300-file limit, or when the lookup fails, `kvm` runs. The guest
-kernel takes up to six minutes to build, so `kvm` restores it from a cache
-keyed by a hash of `images/kernel/` and the `make kernel` recipe, and builds
-it only on a miss; runs on `main` save it.
+kernel takes up to six minutes to build, so `kvm`'s `guest kernel` job gets
+it once for every shard. It is an artifact named by a hash of
+`images/kernel/` and the `make kernel` recipe: the job takes the one an
+earlier push, scheduled or manual run on `main` uploaded, and builds only when
+there is none. A run on `main` keeps its artifact for 30 days and the
+nightly run renews it. It is not in the Actions cache, which is over its
+size limit and evicted it within a day.
 
 The classifier runs from the pull request's (or merge group's) base revision,
 so a pull request cannot change its own classification, and a renamed file
