@@ -99,9 +99,9 @@ func fence() error {
 	rules := fmt.Sprintf(`table inet %[1]s
 delete table inet %[1]s
 table inet %[1]s {
-  chain pre { type filter hook prerouting priority -400; iifname "aethervm*" drop; }
-  chain fwd { type filter hook forward priority -400; iifname "aethervm*" drop; oifname "aethervm*" drop; }
-  chain out { type filter hook output priority -400; oifname "aethervm*" drop; }
+  chain vmin { type filter hook prerouting priority -400; iifname "aethervm*" drop; }
+  chain vmfwd { type filter hook forward priority -400; iifname "aethervm*" drop; oifname "aethervm*" drop; }
+  chain vmout { type filter hook output priority -400; oifname "aethervm*" drop; }
 }
 `, fenceTable)
 	cmd := exec.Command("nft", "-f", "-")
@@ -181,10 +181,10 @@ func FreezeGroupMain(args []string) error {
 // installTimer writes the timer and its service. The agent restarts the
 // timer at each heartbeat answer, so it elapses grace after the last one.
 func installTimer(dir, self string) error {
-	timer := fmt.Sprintf("[Unit]\nDescription=spike: freeze the VMs' group when the host agent stops answering\n\n[Timer]\nOnActiveSec=%ds\nAccuracySec=50ms\n", int(grace.Seconds()))
+	timer := fmt.Sprintf("[Unit]\nDescription=spike: freeze the VMs' group when the host agent stops answering\n# Restarted every 2 s: the default start limit (5 in 10 s) would fail it.\nStartLimitIntervalSec=0\n\n[Timer]\nOnActiveSec=%ds\nAccuracySec=50ms\n", int(grace.Seconds()))
 	service := fmt.Sprintf("[Unit]\nDescription=spike: freeze the VMs' group\n\n[Service]\nType=oneshot\nExecStart=%s freeze-group --dir %s\n", self, dir)
 	// A daemon-reload re-arms the timer from now, so only when the files change.
-	if old, err := os.ReadFile("/run/systemd/system/" + freezeUnit + ".service"); err == nil && string(old) == service {
+	if old, err := os.ReadFile("/run/systemd/system/" + freezeUnit + ".timer"); err == nil && string(old) == timer {
 		return nil
 	}
 	if err := os.WriteFile("/run/systemd/system/"+freezeUnit+".timer", []byte(timer), 0o644); err != nil {
