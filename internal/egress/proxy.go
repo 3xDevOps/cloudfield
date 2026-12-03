@@ -233,7 +233,7 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if kept := p.unblocked(addrs); len(kept) < len(addrs) {
 		if len(kept) == 0 {
-			p.deny(w, r, run, host, fmt.Sprintf("aether: egress to %s denied: it resolves to %s, and the proxy never connects to the primary this machine runs sessions for", host, joinAddrs(resolved)))
+			p.deny(w, r, run, host, fmt.Sprintf("cloudfield: egress to %s denied: it resolves to %s, and the proxy never connects to the primary this machine runs sessions for", host, joinAddrs(resolved)))
 			return
 		}
 		addrs = kept
