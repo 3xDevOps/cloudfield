@@ -161,7 +161,8 @@ in `<data-dir>/host/freeze.jsonl`.
 
 A server never freezes its slice: the freeze refuses a server's data
 directory, a machine with `/etc/systemd/system/aether-server.service` and
-one where root runs `aether-server serve`, and `host freeze-group` and
+one where root runs `cloudfield-server serve` under either of the
+binary's names, and `host freeze-group` and
 `aether-host.service` stop with that error.
 
 ## What a host is not
