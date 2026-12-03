@@ -3,11 +3,13 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	crand "crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -16,11 +18,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/coder/websocket"
@@ -38,6 +42,23 @@ type identity struct {
 	token    string
 	signer   ssh.Signer
 	serverID string
+}
+
+// tokenFor is the device token of account i: fixed, so a generator on
+// another machine needs no copy of the database to present it.
+func tokenFor(i int) string {
+	sum := sha256.Sum256([]byte("edgescale-token-" + strconv.Itoa(i)))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+// makeIdentity is account i, as seed writes it, without the database.
+func makeIdentity(i int) *identity {
+	now := time.Now()
+	a := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: strconv.Itoa(9_000_000 + i),
+		Login: "user" + strconv.Itoa(i), Email: "user" + strconv.Itoa(i) + "@example.test", Name: "User " + strconv.Itoa(i), IdentityAt: now}
+	id := &identity{idx: i, account: a, signer: serverKey(i), token: tokenFor(i)}
+	id.serverID = edgeproto.ServerID(id.signer.PublicKey())
+	return id
 }
 
 func serverKey(i int) ssh.Signer {
@@ -86,7 +107,7 @@ func seed(dataDir string, from, n int, devices bool) ([]*identity, error) {
 			if err = st.DecideDeviceAuth(ctx, user, rowID, true, now); err != nil {
 				return nil, err
 			}
-			id.token = edgeproto.NewToken()
+			id.token = tokenFor(i)
 			if _, err = st.RedeemDeviceAuth(ctx, code, edgestore.Device{ID: edgeproto.NewConnID(), TokenHash: edgeproto.HashToken(id.token)}, false, now); err != nil {
 				return nil, err
 			}
@@ -116,26 +137,125 @@ type driver struct {
 	// right after ready (agent/session.go:373, :386): its owner again
 	// (OwnerTransferred) and its directory (one member entry, the owner).
 	agentMsgs bool
+	// members is how many member entries that directory holds, the owner
+	// among them; 0 means 1.
+	members int
+	// srcAddrs, when set, are the local addresses dials bind to in turn,
+	// instead of the 200 loopback addresses.
+	srcAddrs []net.IP
+	// host, when set, is the Host header of every request.
+	host string
+	// restartAt is when the edge under test started again, unix nanoseconds;
+	// 0 before. A control channel that is established after it and then
+	// closed counts in closedByEdge.
+	restartAt    atomic.Int64
+	closedByEdge atomic.Int64
+	reasons      sync.Map // "kind: text" -> *atomic.Int64
+}
+
+// count adds one to the counter named key.
+func (d *driver) count(key string) {
+	v, _ := d.reasons.LoadOrStore(key, new(atomic.Int64))
+	v.(*atomic.Int64).Add(1)
+}
+
+// snapshot is the counters of reasons now.
+func (d *driver) snapshot() map[string]int64 {
+	out := map[string]int64{}
+	d.reasons.Range(func(k, v any) bool {
+		out[k.(string)] = v.(*atomic.Int64).Load()
+		return true
+	})
+	return out
 }
 
 const sourceAddrs = 200
 
+type hostTransport struct {
+	d  *driver
+	rt http.RoundTripper
+}
+
+type srcKey struct{}
+
+// RoundTrip names the relay host and, with source addresses, picks the one
+// this request binds to and sends it as X-Forwarded-For: the edge under test
+// runs behind --proxy-listen and counts its per-address limits on that header.
+func (t hostTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if t.d.host != "" {
+		req.Host = t.d.host
+	}
+	if n := uint64(len(t.d.srcAddrs)); n > 0 {
+		ip := t.d.srcAddrs[t.d.dials.Add(1)%n]
+		req = req.WithContext(context.WithValue(req.Context(), srcKey{}, ip))
+		req.Header.Set("X-Forwarded-For", ip.String())
+	}
+	return t.rt.RoundTrip(req)
+}
+
 func newDriver(origin string) *driver {
 	d := &driver{origin: origin}
 	dialer := func(ctx context.Context, network, addr string) (net.Conn, error) {
-		// Distinct loopback source addresses: the TLS listener admits 1024
+		// Distinct source addresses: the edge admits 1024 open
 		// connections per address (internal/edge/addrlimit), and one
 		// address has about 28,000 ephemeral ports.
-		n := d.dials.Add(1) % sourceAddrs
-		nd := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 1, byte(n/250), byte(1+n%250))}, Timeout: 10 * time.Second}
+		ip, ok := ctx.Value(srcKey{}).(net.IP)
+		if !ok {
+			n := d.dials.Add(1)
+			ip = net.IPv4(127, 1, byte(n%sourceAddrs/250), byte(1+n%sourceAddrs%250))
+		}
+		nd := net.Dialer{LocalAddr: &net.TCPAddr{IP: ip}, Timeout: 10 * time.Second}
 		return nd.DialContext(ctx, network, addr)
 	}
 	d.client = &http.Client{
-		Transport: &http.Transport{DialContext: dialer, TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // loopback self-signed
-			MaxIdleConns: 1, IdleConnTimeout: time.Second},
+		Transport: hostTransport{d: d, rt: &http.Transport{DialContext: dialer, TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // loopback self-signed
+			MaxIdleConns: 1, IdleConnTimeout: time.Second}},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	return d
+}
+
+// statusErr is a refused upgrade, with the status the edge answered.
+type statusErr struct {
+	err  error
+	code int
+	body string
+}
+
+func (e *statusErr) Error() string { return fmt.Sprintf("%v: %d %s", e.err, e.code, e.body) }
+func (e *statusErr) Unwrap() error { return e.err }
+
+// classify names why a dial or handshake failed, for counting: the HTTP
+// status and the edge's text, the WebSocket close status and reason, or a
+// short name for a transport error.
+func classify(err error) string {
+	return idText.ReplaceAllString(classifyRaw(err), "<id>")
+}
+
+// idText matches a server id, which would make every reason its own count.
+var idText = regexp.MustCompile(`[a-z2-7]{26}`)
+
+func classifyRaw(err error) string {
+	var se *statusErr
+	if errors.As(err, &se) {
+		return fmt.Sprintf("HTTP %d %.110s", se.code, se.body)
+	}
+	if cs := websocket.CloseStatus(err); cs != -1 {
+		var ce websocket.CloseError
+		_ = errors.As(err, &ce)
+		return fmt.Sprintf("close %d %.110s", cs, ce.Reason)
+	}
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "connection refused"
+	case errors.Is(err, syscall.ECONNRESET):
+		return "connection reset"
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return "EOF"
+	}
+	return "other: " + fmt.Sprintf("%.60s", err)
 }
 
 func (d *driver) fail(err error) {
@@ -149,7 +269,7 @@ func (d *driver) dialWS(ctx context.Context, url string, h http.Header) (*websoc
 	if err != nil {
 		if resp != nil {
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-			return nil, fmt.Errorf("%w: %d %s", err, resp.StatusCode, strings.TrimSpace(string(body)))
+			return nil, &statusErr{err: err, code: resp.StatusCode, body: strings.TrimSpace(string(body))}
 		}
 		return nil, err
 	}
@@ -208,7 +328,7 @@ func (d *driver) session(ctx context.Context, id *identity, up func()) (connecte
 		hcancel()
 		return 0, fmt.Errorf("edge sent %T, want a challenge", m)
 	}
-	sig, err := edgeproto.SignEnrollment(id.signer, d.origin, ch.Nonce)
+	sig, err := edgeproto.SignEnrollment(id.signer, cmp.Or(ch.Origin, d.origin), ch.Nonce)
 	if err != nil {
 		hcancel()
 		return 0, err
@@ -282,11 +402,23 @@ func (d *driver) session(ctx context.Context, id *identity, up func()) (connecte
 	}
 }
 
+// directory is the member list the agent pushes: the owner, then members
+// who have no account at the edge, d.members entries in all.
+func (d *driver) directory(id *identity) []edgeproto.DirectoryEntry {
+	entries := []edgeproto.DirectoryEntry{{Kind: edgeproto.EntryMember, Provider: id.account.Provider, Subject: id.account.Subject, Role: "admin"}}
+	for j := 1; j < d.members; j++ {
+		entries = append(entries, edgeproto.DirectoryEntry{Kind: edgeproto.EntryMember, Provider: id.account.Provider,
+			Subject: strconv.Itoa(50_000_000 + id.idx*1000 + j), Role: "member"})
+	}
+	return entries
+}
+
 func (d *driver) attach(ctx context.Context, m edgeproto.Open) {
 	actx, cancel := context.WithTimeout(ctx, edgeproto.AttachDeadline)
 	c, err := d.dialWS(actx, d.origin+edgeproto.DataPath(m.ConnID), http.Header{"Authorization": {"Bearer " + m.Ticket}})
 	cancel()
 	if err != nil {
+		d.count("attach: " + classify(err))
 		d.fail(fmt.Errorf("attach: %w", err))
 		return
 	}
@@ -322,11 +454,19 @@ func (d *driver) runServer(ctx context.Context, id *identity) {
 		if ctx.Err() != nil {
 			return
 		}
+		var dr drainErr
+		switch {
+		case connected == 0:
+			d.count("handshake: " + classify(err))
+		case errors.As(err, &dr):
+		case time.Now().Add(-connected).UnixNano() > d.restartAt.Load() && d.restartAt.Load() != 0:
+			d.closedByEdge.Add(1)
+			d.count("closed: " + classify(err))
+		}
 		if connected >= maxB {
 			backoff = minB
 		}
 		wait := minB + rand.N(backoff)
-		var dr drainErr
 		if errors.As(err, &dr) {
 			clamp := func(ms int64) time.Duration {
 				return time.Duration(min(max(ms, 0), maxB.Milliseconds())) * time.Millisecond
