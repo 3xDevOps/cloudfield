@@ -141,6 +141,41 @@ func TestDialContinuesWithoutUnresponsiveAgent(t *testing.T) {
 	}
 }
 
+type deadlineConn struct {
+	net.Conn
+	deadlines []time.Time
+}
+
+func (c *deadlineConn) SetDeadline(t time.Time) error {
+	c.deadlines = append(c.deadlines, t)
+	return c.Conn.SetDeadline(t)
+}
+
+func TestAgentSignersBoundsAgentExchange(t *testing.T) {
+	client, server := net.Pipe()
+	_ = server.Close()
+	conn := &deadlineConn{Conn: client}
+	var budget time.Duration
+	setDialAgent(t, func(timeout time.Duration) (net.Conn, error) {
+		budget = timeout
+		return conn, nil
+	})
+
+	before := time.Now()
+	_, _, _ = agentSigners()
+	elapsed := time.Since(before)
+
+	if budget <= 0 || budget > sshAgentTimeout {
+		t.Fatalf("agent dial budget = %v, want (0, %v]", budget, sshAgentTimeout)
+	}
+	if len(conn.deadlines) == 0 || conn.deadlines[0].IsZero() {
+		t.Fatalf("agent deadlines = %v, want a deadline before the first exchange", conn.deadlines)
+	}
+	if got, limit := conn.deadlines[0].Sub(before), sshAgentTimeout+elapsed; got <= 0 || got > limit {
+		t.Fatalf("agent deadline %v after the call, want (0, %v]", got, limit)
+	}
+}
+
 func TestDialInviteRejectsInvalidKeyBeforeDialing(t *testing.T) {
 	disableAgent(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
