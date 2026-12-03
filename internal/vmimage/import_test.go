@@ -25,8 +25,8 @@ func TestStoreImportsAnImageItWasSent(t *testing.T) {
 	const ref = "aether/member-a:1"
 	saved := func() *bytes.Buffer {
 		var b bytes.Buffer
-		if err := tarball.Write(name.MustParseReference(ref), img, &b); err != nil {
-			t.Fatal(err)
+		if writeErr := tarball.Write(name.MustParseReference(ref), img, &b); writeErr != nil {
+			t.Fatal(writeErr)
 		}
 		return &b
 	}

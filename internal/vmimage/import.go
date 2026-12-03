@@ -42,13 +42,10 @@ func (s *Store) ImportImage(ctx context.Context, ref, id string, r io.Reader) (B
 		return Base{}, fmt.Errorf("vmimage: base disk for %s: %w", ref, err)
 	}
 	s.mu.Lock()
-	err = s.tagLocked(ref, id)
-	s.mu.Unlock()
-	if err != nil {
+	defer s.mu.Unlock()
+	if err = s.tagLocked(ref, id); err != nil {
 		return Base{}, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	return s.load(id)
 }
 
