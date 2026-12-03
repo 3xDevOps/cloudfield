@@ -1685,7 +1685,9 @@ also fails with `-32602`, writing nothing, for a file that is not format
 an export can, escapes half of a UTF-16 surrogate pair, or holds, in a
 section it reads, a key that section does not have, a key twice, or a key
 not in lowercase as `cloudfield export` writes it; its message never
-quotes the file. Sections it does not read are left alone unchecked. A `leave_out` entry that is empty,
+quotes the file. The size, UTF-8 and surrogate checks cover the whole
+file; the item count and key checks cover only the sections it reads. A
+`leave_out` entry that is empty,
 repeated, also a key of `workspaces`, or not the workspace of any item in
 the sections imported fails with `-32602`, naming the entry by position.
 The plan covers the `leave_out` list, so a write sending another list
