@@ -16,8 +16,9 @@ import (
 )
 
 // newPushedProxy serves the proxy on loopback to a session at 127.0.0.1
-// whose lists come from the returned Pushed, with the link up.
-func newPushedProxy(t *testing.T) (testProxy, *Pushed, *time.Time) {
+// whose lists come from the returned Pushed, with the link up. Every name
+// resolves to the upstream at 127.0.0.1.
+func newPushedProxy(t *testing.T) (testProxy, *Pushed, *time.Time, *Proxy) {
 	t.Helper()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "upstream "+r.URL.Path+"\n")
@@ -39,11 +40,11 @@ func newPushedProxy(t *testing.T) (testProxy, *Pushed, *time.Time) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return testProxy{bus: bus, proxy: proxy, port: fmt.Sprint(upstreamAddr.Port())}, pushed, &now
+	return testProxy{bus: bus, proxy: proxy, port: fmt.Sprint(upstreamAddr.Port())}, pushed, &now, p
 }
 
 func TestPushedListsAnswerTheProxy(t *testing.T) {
-	tp, pushed, _ := newPushedProxy(t)
+	tp, pushed, _, _ := newPushedProxy(t)
 	if resp, body, _, _ := tp.connect(t, "allowed.test:"+tp.port); resp.StatusCode != http.StatusBadGateway || !strings.Contains(body, "the primary has pushed no egress list for session run-1") {
 		t.Fatalf("CONNECT before any list = %s %q, want 502 naming the missing list", resp.Status, body)
 	}
@@ -74,7 +75,7 @@ func TestPushedListsAnswerTheProxy(t *testing.T) {
 }
 
 func TestPushedRefusesNewConnectionsOnceTheLinkIsDown(t *testing.T) {
-	tp, pushed, now := newPushedProxy(t)
+	tp, pushed, now, _ := newPushedProxy(t)
 	if err := pushed.Set("run-1", List{WorkspaceID: "ws-1", Hosts: []string{"allowed.test"}, Generation: 1, Version: 1}); err != nil {
 		t.Fatal(err)
 	}
@@ -178,5 +179,21 @@ func TestPushedKeepsTheNewestList(t *testing.T) {
 	pushed.Remove("run-3")
 	if _, err := pushed.GetWorkspace(t.Context(), "ws-1"); err == nil {
 		t.Fatal("the workspace's list outlived its last session")
+	}
+}
+
+func TestProxyNeverConnectsToBlockedAddresses(t *testing.T) {
+	tp, pushed, _, p := newPushedProxy(t)
+	if err := pushed.Set("run-1", List{WorkspaceID: "ws-1", Hosts: []string{"allowed.test"}, Generation: 1, Version: 1}); err != nil {
+		t.Fatal(err)
+	}
+	p.Block([]netip.Addr{netip.MustParseAddr("::ffff:127.0.0.1")})
+	const denied = "aether: egress to allowed.test denied: it resolves to 127.0.0.1, and the proxy never connects to the primary this machine runs sessions for"
+	if resp, body, _, _ := tp.connect(t, "allowed.test:"+tp.port); resp.StatusCode != http.StatusForbidden || body != denied+"\n" {
+		t.Fatalf("CONNECT to the primary's address = %s %q, want 403 %q", resp.Status, body, denied)
+	}
+	p.Block(nil)
+	if resp, body, _, _ := tp.connect(t, "allowed.test:"+tp.port); resp.StatusCode != http.StatusOK {
+		t.Fatalf("CONNECT with nothing blocked = %s %q, want 200", resp.Status, body)
 	}
 }
