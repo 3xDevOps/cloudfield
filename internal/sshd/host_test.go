@@ -142,10 +142,10 @@ func TestHostJoinsWithCodeAndLinks(t *testing.T) {
 		t.Fatalf("hello reply = %+v", reply)
 	}
 	ctx := context.Background()
-	if _, err := pc.Heartbeat(ctx, &hostpb.HeartbeatRequest{Seq: 7, LastRttMicros: 1500}); err != nil {
+	if _, err = pc.Heartbeat(ctx, &hostpb.HeartbeatRequest{Seq: 7, LastRttMicros: 1500}); err != nil {
 		t.Fatalf("heartbeat: %v", err)
 	}
-	if _, err := pc.Report(ctx, &hostpb.MachineReport{MemTotalBytes: 1 << 30, CpuCount: 4}); err != nil {
+	if _, err = pc.Report(ctx, &hostpb.MachineReport{MemTotalBytes: 1 << 30, CpuCount: 4}); err != nil {
 		t.Fatalf("report: %v", err)
 	}
 	link := e.srv.hosts.State(h.ID)
@@ -246,7 +246,7 @@ func TestHostKeyRefusals(t *testing.T) {
 	if err == nil || strings.TrimSpace(banner) != "this key is a host's: it signs in no member" {
 		t.Fatalf("host key as a member = %v, banner %q", err, banner)
 	}
-	if err := e.db.RemoveHost(context.Background(), h.ID, "", time.Now()); err != nil {
+	if err = e.db.RemoveHost(context.Background(), h.ID, "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	_, banner, err = e.dialHost(hostproto.UserLink, signer, "")
@@ -297,7 +297,7 @@ func TestHostConnectionServesOnlyItsChannels(t *testing.T) {
 	}
 	// Nothing is answered before Hello, and a host older than the minimum
 	// is refused with the text it shows.
-	if _, err := pc.Heartbeat(context.Background(), &hostpb.HeartbeatRequest{}); status.Code(err) != codes.FailedPrecondition {
+	if _, err = pc.Heartbeat(context.Background(), &hostpb.HeartbeatRequest{}); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("heartbeat before hello = %v", err)
 	}
 	_, err = pc.Hello(context.Background(), &hostpb.HelloRequest{Protocol: hostproto.MinVersion - 1})
@@ -323,7 +323,7 @@ func TestSecondCopyOfHostKeyIsRefused(t *testing.T) {
 	}
 	hello(t, pc)
 	bulk := e.linkHost(t, signer)
-	if _, _, err := bulk.OpenChannel(hostproto.ChannelBulk, nil); err != nil {
+	if _, _, err = bulk.OpenChannel(hostproto.ChannelBulk, nil); err != nil {
 		t.Fatalf("bulk: %v", err)
 	}
 	_, err = openControl(t, e.linkHost(t, signer))
@@ -360,7 +360,7 @@ func TestRemovedHostIsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	hello(t, pc)
-	if err := e.db.RemoveHost(context.Background(), h.ID, "", time.Now()); err != nil {
+	if err = e.db.RemoveHost(context.Background(), h.ID, "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	_, err = pc.Heartbeat(context.Background(), &hostpb.HeartbeatRequest{Seq: 1})
@@ -369,8 +369,12 @@ func TestRemovedHostIsClosed(t *testing.T) {
 	}
 	waitClosed(t, client)
 
+	// Once a channel is open the connection is the host's, and Close ends it.
 	other, h2 := e.joinHost(t, "box-2")
 	client = e.linkHost(t, other)
+	if _, _, err = client.OpenChannel(hostproto.ChannelBulk, nil); err != nil {
+		t.Fatal(err)
+	}
 	e.srv.hosts.Close(h2.ID)
 	waitClosed(t, client)
 }

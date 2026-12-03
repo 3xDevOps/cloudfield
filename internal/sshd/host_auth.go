@@ -66,8 +66,8 @@ func addressHost(addr string) string {
 }
 
 // authenticateHost is the public key callback for the two host user
-// names. It also runs for unsigned probes, so it writes nothing; a join's
-// code is spent in verifiedKey.
+// names. It also runs for unsigned probes, so it writes nothing: a join's
+// code is spent, and a refusal kept, in verifiedKey.
 func (s *Server) authenticateHost(ctx context.Context, cm ssh.ConnMetadata, key ssh.PublicKey, kind hostproto.UserKind) (*ssh.Permissions, error) {
 	if kind == hostproto.UserHostInvalid {
 		return nil, hostRefusal(errors.New("sshd: host join without a well-formed code"),
@@ -86,16 +86,24 @@ func (s *Server) authenticateHost(ctx context.Context, cm ssh.ConnMetadata, key 
 	if err != nil {
 		return nil, fmt.Errorf("sshd: resolve host key: %w", err)
 	}
+	return &ssh.Permissions{Extensions: map[string]string{hostIDExtension: string(h.ID)}}, nil
+}
+
+// admitHost refuses a host that proved its key from an untagged tailnet
+// node or while its connections leave no room, and keeps why for the host
+// list. It runs after the signature verified, so only the key's holder
+// leaves a refusal there.
+func (s *Server) admitHost(ctx context.Context, cm ssh.ConnMetadata, id domain.HostID) error {
 	now := time.Now()
 	if err := s.checkHostTailnet(ctx, cm); err != nil {
-		s.hosts.refused(h.ID, BannerHostUntagged, now)
-		return nil, err
+		s.hosts.refused(id, BannerHostUntagged, now)
+		return err
 	}
-	if s.hosts.full(h.ID, now) {
-		s.hosts.refused(h.ID, BannerSecondHostCopy, now)
-		return nil, hostRefusal(fmt.Errorf("sshd: host %s already has its connections", h.ID), BannerSecondHostCopy)
+	if s.hosts.full(id, now) {
+		s.hosts.refused(id, BannerSecondHostCopy, now)
+		return hostRefusal(fmt.Errorf("sshd: host %s already has its connections", id), BannerSecondHostCopy)
 	}
-	return &ssh.Permissions{Extensions: map[string]string{hostIDExtension: string(h.ID)}}, nil
+	return nil
 }
 
 // checkHostTailnet refuses a host connection from a tailnet node that is
@@ -113,14 +121,24 @@ func (s *Server) checkHostTailnet(ctx context.Context, cm ssh.ConnMetadata) erro
 	return hostRefusal(fmt.Errorf("sshd: host connection from untagged tailnet node %s", id.NodeID), BannerHostUntagged)
 }
 
-// verifiedKey runs once the client signed with key: it spends a join's
-// code, which therefore only the holder of the key can use up.
+// verifiedKey runs once the client signed with key: it admits a host and
+// spends a join's code, which therefore only the holder of the key can use
+// up.
 func (s *Server) verifiedKey(cm ssh.ConnMetadata, key ssh.PublicKey, perms *ssh.Permissions, _ string) (*ssh.Permissions, error) {
-	if perms == nil || perms.Extensions[hostJoinExtension] == "" {
+	if perms == nil {
 		return perms, nil
 	}
 	ctx, cancel := context.WithTimeout(s.authCtx(), authTimeout)
 	defer cancel()
+	if id := perms.Extensions[hostIDExtension]; id != "" {
+		if err := s.admitHost(ctx, cm, domain.HostID(id)); err != nil {
+			return nil, err
+		}
+		return perms, nil
+	}
+	if perms.Extensions[hostJoinExtension] == "" {
+		return perms, nil
+	}
 	_, code := hostproto.ParseUser(cm.User())
 	h := &domain.Host{Name: joinName(cm), PublicKey: string(ssh.MarshalAuthorizedKey(key)), JoinedAddr: cm.RemoteAddr().String()}
 	err := s.cfg.Store.JoinHost(ctx, hostproto.HashJoinCode(code), h, time.Now())
