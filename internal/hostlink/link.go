@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"os"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -35,7 +36,9 @@ type linker struct {
 	signer      ssh.Signer
 	// heartbeat, report and grace are hostproto's; tests shorten them.
 	heartbeat, report, grace, refusedRetry time.Duration
-	status                                 Status
+
+	mu     sync.Mutex
+	status Status
 }
 
 // Serve keeps this machine's link to the primary it joined until ctx
@@ -57,7 +60,7 @@ func newLinker(dataDir string, minFreeDisk int64) (*linker, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := os.Stat(KeyPath(dataDir)); err != nil {
+	if _, err = os.Stat(KeyPath(dataDir)); err != nil {
 		return nil, fmt.Errorf("this machine's key: %w; join again with `sudo cloudfield-server host join <address>`", err)
 	}
 	signer, err := sshd.LoadOrCreateHostKey(KeyPath(dataDir))
@@ -73,6 +76,21 @@ func newLinker(dataDir string, minFreeDisk int64) (*linker, error) {
 
 func (l *linker) run(ctx context.Context) {
 	l.save()
+	// The status file is written on its own clock: a dial, a heartbeat or
+	// a report can block for seconds, and `host status` takes a file older
+	// than three report intervals for a stopped `host serve`.
+	go func() {
+		tick := time.NewTicker(l.report)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				l.save()
+			}
+		}
+	}()
 	var backoff time.Duration
 	for {
 		start := time.Now()
@@ -101,23 +119,15 @@ func (l *linker) run(ctx context.Context) {
 	}
 }
 
-// wait waits d, or less if ctx ends first, which it reports. It keeps the
-// status file fresh meanwhile, so `host status` can tell a waiting link
-// from a stopped `host serve`.
+// wait waits d, or less if ctx ends first, which it reports.
 func (l *linker) wait(ctx context.Context, d time.Duration) bool {
 	done := time.NewTimer(d)
 	defer done.Stop()
-	tick := time.NewTicker(l.report)
-	defer tick.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return false
-		case <-done.C:
-			return true
-		case <-tick.C:
-			l.save()
-		}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-done.C:
+		return true
 	}
 }
 
@@ -130,6 +140,7 @@ func (l *linker) session(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	defer context.AfterFunc(ctx, func() { _ = control.Close() })()
 	pc, closePC, err := primaryClient(control)
 	// The SSH connection closes first: a gRPC close on a stalled link
 	// waits for a write that never ends.
@@ -151,10 +162,13 @@ func (l *linker) session(ctx context.Context) error {
 		return err
 	}
 	defer bulk.Close() //nolint:errcheck // a lost connection is reported by Wait
+	defer context.AfterFunc(ctx, func() { _ = bulk.Close() })()
 	if _, err := openChannel(bulk, hostproto.ChannelBulk); err != nil {
 		return err
 	}
+	l.mu.Lock()
 	l.status.Mode, l.status.PrimaryRelease = reply.GetMode(), reply.GetRelease()
+	l.mu.Unlock()
 	l.setState(StateConnected, "")
 	slog.Info("hostlink: linked to the primary", "primary", l.link.Primary, "host", reply.GetHostId(), "mode", reply.GetMode(), "release", reply.GetRelease())
 
@@ -219,7 +233,6 @@ func (l *linker) session(ctx context.Context) error {
 					}
 				}()
 			}
-			l.save()
 		case at := <-bulkProbe:
 			bulkHeard, probing = at, false
 		}
@@ -241,8 +254,10 @@ func (l *linker) beat(ctx context.Context, pc hostpb.PrimaryClient, seq uint64, 
 		return false, nil
 	}
 	*rtt = time.Since(start)
+	l.mu.Lock()
 	l.status.Mode = reply.GetMode()
 	l.status.RoundTripMillis = float64(rtt.Microseconds()) / 1000
+	l.mu.Unlock()
 	return true, nil
 }
 
@@ -260,6 +275,7 @@ func (l *linker) sendReport(ctx context.Context, pc hostpb.PrimaryClient) error 
 }
 
 func (l *linker) setState(state, why string) {
+	l.mu.Lock()
 	if l.status.State != state {
 		l.status.State, l.status.Since = state, time.Now()
 	}
@@ -267,10 +283,13 @@ func (l *linker) setState(state, why string) {
 	if state != StateConnected {
 		l.status.RoundTripMillis = 0
 	}
+	l.mu.Unlock()
 	l.save()
 }
 
 func (l *linker) save() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.status.UpdatedAt = time.Now()
 	if err := writeJSON(statusPath(l.dataDir), l.status); err != nil {
 		slog.Warn("hostlink: write the link's status", "error", err)

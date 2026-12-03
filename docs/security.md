@@ -1049,9 +1049,10 @@ for it. In this release it runs none: it joins and keeps a link.
   connected host is disconnected within a few seconds.
 
 What a host cannot protect yet: a new host is in mode `joined` and the server
-sends it nothing, so compare the fingerprint `host join` printed with the one
-in Settings → Machines before anyone turns it on. Whoever is root on a host
-holds its key.
+sends it nothing, and a super admin compares the fingerprint `host join`
+printed with the one the server lists before turning it on; the list and
+turning a host on come in a later release. Whoever is root on a host holds
+its key.
 
 ## Edge remote access
 

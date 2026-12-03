@@ -224,7 +224,7 @@ func hostJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, addr s
 	} else if err := startHostService(w, dataDir); err != nil {
 		return fmt.Errorf("joined as host %s, but %w", joined.HostID, err)
 	}
-	_, _ = fmt.Fprintf(w, "this machine's key: %s\ncompare it in Settings → Machines before you turn this machine on\n", joined.Fingerprint)
+	_, _ = fmt.Fprintf(w, "this machine's key: %s\nthe server lists this host under that fingerprint; compare the two before you turn this machine on\n", joined.Fingerprint)
 	return nil
 }
 
@@ -232,7 +232,8 @@ func startHostService(w io.Writer, dataDir string) error {
 	if err := serversetup.InstallHostUnit(serversetup.HostUnitPath, dataDir); err != nil {
 		return err
 	}
-	for _, args := range [][]string{{"daemon-reload"}, {"enable", "--now", serversetup.HostServiceName}} {
+	// restart, not enable --now: a running host serve read the old link.json.
+	for _, args := range [][]string{{"daemon-reload"}, {"enable", serversetup.HostServiceName}, {"restart", serversetup.HostServiceName}} {
 		if out, err := exec.Command("systemctl", args...).CombinedOutput(); err != nil {
 			return fmt.Errorf("systemctl %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 		}

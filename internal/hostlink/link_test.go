@@ -225,3 +225,54 @@ func TestRefuseServerDataDir(t *testing.T) {
 		t.Fatalf("empty dir = %v", err)
 	}
 }
+
+// A primary that completes the SSH handshake and then answers nothing
+// leaves the status file fresh, and host serve still stops when told.
+func TestStalledPrimaryKeepsStatusFreshAndStops(t *testing.T) {
+	t.Parallel()
+	key := newKey(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	cfg := &ssh.ServerConfig{PublicKeyCallback: func(ssh.ConnMetadata, ssh.PublicKey) (*ssh.Permissions, error) { return &ssh.Permissions{}, nil }}
+	cfg.AddHostKey(key)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				sconn, chans, reqs, err := ssh.NewServerConn(c, cfg)
+				if err != nil {
+					return
+				}
+				defer sconn.Close() //nolint:errcheck // test
+				go ssh.DiscardRequests(reqs)
+				for range chans {
+				}
+			}()
+		}
+	}()
+	l := &linker{
+		dataDir: t.TempDir(), link: Link{Primary: ln.Addr().String(), ServerID: edgeproto.ServerID(key.PublicKey()), HostID: "host-test"}, signer: newKey(t),
+		heartbeat: 50 * time.Millisecond, report: 100 * time.Millisecond, grace: 600 * time.Millisecond, refusedRetry: time.Minute,
+	}
+	l.status = Status{State: StateConnecting, Since: time.Now()}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	start := time.Now()
+	go func() {
+		l.run(ctx)
+		close(done)
+	}()
+	waitStatus(t, l, "written a second into the stall", func(s Status) bool { return s.UpdatedAt.After(start.Add(time.Second)) })
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("host serve did not stop while a channel open stalled")
+	}
+}

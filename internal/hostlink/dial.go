@@ -82,7 +82,11 @@ func dial(ctx context.Context, addr, serverID, user string, signer ssh.Signer) (
 // openChannel opens one of the link's channels; a refusal from the
 // primary comes back as Refused.
 func openChannel(client *ssh.Client, kind string) (ssh.Channel, error) {
+	stalled := time.AfterFunc(dialTimeout, func() { _ = client.Close() })
 	ch, reqs, err := client.OpenChannel(kind, nil)
+	if !stalled.Stop() {
+		return nil, fmt.Errorf("the primary did not answer opening %s within %s", kind, dialTimeout)
+	}
 	var open *ssh.OpenChannelError
 	if errors.As(err, &open) && open.Reason == ssh.Prohibited {
 		return nil, &Refused{Reason: open.Message}

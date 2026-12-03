@@ -31,8 +31,14 @@ port (2222 unless you set `addr`).
    binary (`update the server first`), because it must not change the
    schema under a running server.
 
-2. On the new machine, install the `cloudfield-server` binary as for a
-   server ([install.md](install.md)), then join:
+2. On the new machine, install the `cloudfield-server` binary without
+   setting up a server ([install.md](install.md#the-install-script)):
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --server --role none
+   ```
+
+   Then join:
 
    ```sh
    sudo cloudfield-server host join server.example:2222
@@ -58,11 +64,11 @@ port (2222 unless you set `addr`).
    directory that holds `aether.db` or `homes/` is a server's and is refused:
    a machine is a server or a host, not both.
 
-3. Compare the fingerprint it printed, `SHA256:...`, with the one the
-   primary lists in Settings → Machines before you turn the machine on. A
-   new host is in mode `joined`: the primary sends it nothing until a super
-   admin turns it on. Settings → Machines and turning a host on come in a
-   later release; until then a host stays `joined`.
+3. Keep the fingerprint it printed, `SHA256:...`. A new host is in mode
+   `joined`: the primary sends it nothing until a super admin turns it on,
+   after comparing this fingerprint with the one the primary lists for the
+   host. The list and turning a host on come in a later release; until
+   then a host stays `joined`.
 
 ## The link
 
@@ -86,8 +92,8 @@ journal (`journalctl -u aether-host`):
 
 | What the host shows | What happened |
 | --- | --- |
-| `this machine is not a host of this server` | The key is not a host's, or a super admin removed the host. Join again with a new code. |
-| `another machine is connected with this host's key` | A second machine holds a copy of this key and is connected. The primary records when, for Settings → Machines. |
+| `this machine is not a host of this server` | The key is not a host's, or a super admin removed the host. A removed host's key stays refused: delete `<data-dir>/ssh/host_ed25519_key` so `host join` makes a new one, then join with a new code. |
+| `another machine is connected with this host's key` | A second machine holds a copy of this key and is connected. The primary records when. |
 | `a host on a tailnet must be a tagged node` | The connection came over a tailnet from a node without a tag ([networking.md](networking.md#hosts-on-a-tailnet)). |
 | `this machine speaks host protocol ... update it` | The primary needs a newer host protocol: update this machine's binary. |
 | `the machine at ... is not the Cloudfield server the join code named` | The primary's SSH host key changed, or the address now reaches another machine. |
