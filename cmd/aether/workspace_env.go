@@ -106,7 +106,7 @@ func parseWorkspaceEnvSet(args []string) (workspace string, plain []protocol.Wor
 	if *asSecret {
 		// A value on the command line would stay in shell history.
 		if fs.NArg() != 1 || strings.Contains(fs.Arg(0), "=") {
-			return "", nil, "", errors.New("--secret takes one NAME and reads its value from stdin, never from the command line:\n  aether workspace env set --secret <NAME> < <file>")
+			return "", nil, "", errors.New("--secret takes one NAME and reads its value from stdin, never from the command line:\n  cloudfield workspace env set --secret <NAME> < <file>")
 		}
 		return *named, nil, fs.Arg(0), nil
 	}

@@ -20,7 +20,7 @@ func TestCloseSessionWarns(t *testing.T) {
 	}{
 		{name: "no terminal", closed: true},
 		{name: "force", force: true, interactive: true, closed: true},
-		{name: "declined", interactive: true, answer: "n\n", wantErr: "aether close: run-1 was not closed"},
+		{name: "declined", interactive: true, answer: "n\n", wantErr: "cloudfield close: run-1 was not closed"},
 		{name: "confirmed", interactive: true, answer: "y\n", closed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -55,7 +55,7 @@ func TestCloseSessionCheckFails(t *testing.T) {
 	closeReply := &fakeReply{result: protocol.RunResult{Run: protocol.Run{ID: "run-1", Status: "abandoned"}}}
 	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodRunCloseCheck: check, protocol.MethodRunClose: closeReply})
 	var out, errOut bytes.Buffer
-	if err := closeSession(c, "run-1", "abandoned", false, true, strings.NewReader("n\n"), &out, &errOut); err == nil || err.Error() != "aether close: run-1 was not closed" {
+	if err := closeSession(c, "run-1", "abandoned", false, true, strings.NewReader("n\n"), &out, &errOut); err == nil || err.Error() != "cloudfield close: run-1 was not closed" {
 		t.Fatalf("closeSession = %v, want it to ask and stop", err)
 	}
 	if !strings.Contains(errOut.String(), "store: database is locked") || closeReply.params() != nil {

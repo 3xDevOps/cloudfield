@@ -33,7 +33,7 @@ cloudfield link my-server
 
 Tailscale proves who they are, and the server adds them as a pending
 collaborator with no workspaces. `cloudfield link` prints `linked to <server> as <name> (collaborator,
-pending); an admin runs: aether member approve <member-id>`. Until an admin
+pending); an admin runs: cloudfield member approve <member-id>`. Until an admin
 does, their commands fail with `membership pending admin approval; ask an admin
 to run: aether member approve <member-id>`.
 
@@ -111,7 +111,7 @@ sudo cloudfield-server device review           # on the server
 device gets that member's access. There is no flag that skips the question.
 Any answer other than `y`, or no answer on stdin, fails with `device approve:
 not approved; a person must check the device shown above and confirm with y in
-their own terminal: aether device approve <code or device-id>, or approve it
+their own terminal: cloudfield device approve <code or device-id>, or approve it
 from the dashboard's Needs you card`. If the only super admin has no approved device,
 the refusal includes a code, and they run `sudo cloudfield-server device
 approve <code>` on the server. At most 10 devices wait per account.
@@ -247,7 +247,7 @@ already open: a demoted member's live attach drops with `detached: you can no
 longer control this session`. An approval, removal, role or owner change,
 grant, revocation or session limit change that was already running re-reads
 its caller's role as it writes, so a demotion landing first refuses it with
-`aether: rpc error -32003: store: conflict: member <id> is no longer a super
+`cloudfield: rpc error -32003: store: conflict: member <id> is no longer a super
 admin` (or `... no longer an admin`, `... no longer administers workspace
 <id>`). Member approvals, removals and role changes,
 account shares and connector writes are kept in the audit history; `cloudfield
@@ -258,7 +258,7 @@ The last super admin cannot be removed or demoted. A member who owns workspaces
 cannot be removed or demoted below admin until a super admin reassigns the
 workspaces. Commands your role may not run in a workspace fail the way an
 unknown workspace does ([below](#what-an-unreachable-workspace-looks-like)); a
-command no workspace can allow fails with `aether: rpc error -32001: <method>
+command no workspace can allow fails with `cloudfield: rpc error -32001: <method>
 requires the admin role`.
 
 ### After an upgrade
@@ -460,7 +460,7 @@ the event feed. A command that names it, by id, fails exactly as for an id that
 never existed:
 
 ```
-aether: rpc error -32000: store: not found
+cloudfield: rpc error -32000: store: not found
 ```
 
 The same holds for `git fetch` and `git push` to its remote. This is on purpose:

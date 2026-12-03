@@ -26,7 +26,7 @@ func main() {
 	err := dispatch(os.Args[1:])
 	var silent exitCode
 	if err != nil && !errors.As(err, &silent) {
-		fmt.Fprintln(os.Stderr, "aether:", err)
+		fmt.Fprintln(os.Stderr, "cloudfield:", err)
 		if output := setupOutput(err); output != "" {
 			fmt.Fprintf(os.Stderr, "setup script output:\n%s\n", strings.TrimRight(output, "\n"))
 		}

@@ -55,7 +55,7 @@ func runChildren(args []string) error {
 		}
 		fmt.Printf("subsessions  %s\n", onOffWord(out.Enabled))
 		if !out.Enabled {
-			fmt.Println("Your sessions' agents cannot start subsessions. aether session --children on allows one session.")
+			fmt.Println("Your sessions' agents cannot start subsessions. cloudfield session --children on allows one session.")
 		}
 		printChildChoices(out)
 		return nil

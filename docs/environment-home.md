@@ -281,7 +281,7 @@ created 1, replaced 0, skipped 1 identical, refused 1, left out 4 in ~/.claude (
 - A file the secret scanner flags is left out on your computer, so its bytes
   never leave it. There is no override.
 - A file over 64 MiB is left out with `<size> bytes is over the 64 MiB upload
-  limit; copy it onto the server from aether terminal`.
+  limit; copy it onto the server from cloudfield terminal`.
 - A file the server has with different content is refused and the server's
   copy stays. `--overwrite` replaces it, and applies to every path in the
   command, so name only the files you mean to replace.
@@ -290,13 +290,13 @@ created 1, replaced 0, skipped 1 identical, refused 1, left out 4 in ~/.claude (
 A push with a refused file uploads the rest, then exits non-zero:
 
 ```text
-aether: refused 1: the server has a different file at each of those paths; read it with aether config cat claude <path>, then push with --overwrite to replace it
+cloudfield: refused 1: the server has a different file at each of those paths; read it with cloudfield config cat claude <path>, then push with --overwrite to replace it
 ```
 
 If the server stops answering mid-push, the files it may not have are printed
-as `unconfirmed <path>`, and the error ends with `aether config ls -r <agent>
+as `unconfirmed <path>`, and the error ends with `cloudfield config ls -r <agent>
 shows what the server has`. A server older than the CLI fails with `the server
-is older than this CLI, and an admin updates it with aether server update`.
+is older than this CLI, and an admin updates it with cloudfield server update`.
 
 The upload writes your own home, so your environment and active sessions see it at
 once. The agent may need to reload. Nothing watches the local directory: push

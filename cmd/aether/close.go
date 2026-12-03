@@ -68,7 +68,7 @@ func closeSession(c *protocol.Client, runID, outcome string, force, interactive 
 	if ask && interactive && !force {
 		_, _ = fmt.Fprint(errOut, "Close anyway? [y/N]: ")
 		if !yesAnswer(bufio.NewReader(in)) {
-			return fmt.Errorf("aether close: %s was not closed", runID)
+			return fmt.Errorf("cloudfield close: %s was not closed", runID)
 		}
 	}
 	var res protocol.RunResult

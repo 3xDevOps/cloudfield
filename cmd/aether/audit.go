@@ -67,7 +67,7 @@ func runAudit(args []string) error {
 			if *connector != "" {
 				filter = " --connector " + *connector
 			}
-			fmt.Printf("Older: aether audit%s --before %d\n", filter, res.NextBefore)
+			fmt.Printf("Older: cloudfield audit%s --before %d\n", filter, res.NextBefore)
 		}
 		return nil
 	})

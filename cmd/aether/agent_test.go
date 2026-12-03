@@ -46,7 +46,7 @@ func TestPrintAgentsNamesASignedOutLoginAndTheWayBackIn(t *testing.T) {
 		"claude  shipped  yes        installed      signed out\n" +
 		"codex   shipped  yes        not installed  found\n" +
 		"claude is signed out: ~/.claude/.credentials.json: Claude OAuth access token is missing or invalid\n" +
-		"  sign in again: a human runs in a terminal: aether agent login claude\n"
+		"  sign in again: a human runs in a terminal: cloudfield agent login claude\n"
 	if b.String() != want {
 		t.Fatalf("output =\n%s\nwant\n%s", b.String(), want)
 	}
@@ -128,7 +128,7 @@ func TestAgentInstallGuidance(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			agent := protocol.AgentInfo{Name: tc.name, InstallScript: tc.script, EnhancedInstallScript: tc.enhanced}
 			got := terminalGuidanceError("open the terminal", errors.New("dial: refused"), agentInstallScript(agent, true)).Error()
-			if !strings.Contains(got, "aether terminal") || !strings.Contains(got, tc.want) {
+			if !strings.Contains(got, "cloudfield terminal") || !strings.Contains(got, tc.want) {
 				t.Fatalf("guidance = %q, want terminal and %q", got, tc.want)
 			}
 		})
@@ -258,7 +258,7 @@ func TestParseAgentAddLoginUnderLocalHome(t *testing.T) {
 func TestTerminalGuidanceErrorKeepsTheCause(t *testing.T) {
 	cause := errors.New("start terminal: image pull failed")
 	err := terminalGuidanceError("open the environment terminal", cause, "npm install codex")
-	if !errors.Is(err, cause) || !strings.Contains(err.Error(), "image pull failed") || !strings.Contains(err.Error(), "aether terminal") || !strings.Contains(err.Error(), "npm install codex") {
+	if !errors.Is(err, cause) || !strings.Contains(err.Error(), "image pull failed") || !strings.Contains(err.Error(), "cloudfield terminal") || !strings.Contains(err.Error(), "npm install codex") {
 		t.Fatalf("err = %v, want the cause and the guidance", err)
 	}
 }

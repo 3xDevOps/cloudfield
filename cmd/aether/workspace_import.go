@@ -32,8 +32,8 @@ func workspaceImport(args []string) error {
 		return importGitHub(owner, repo, *name)
 	}
 	if strings.Contains(source, "://") || strings.HasPrefix(source, "git@") {
-		return fmt.Errorf("workspace import: %s is not a GitHub repository; from another Git host, run aether workspace add <name> --base <branch>, "+
-			"then aether workspace mirror configure --workspace <name> --source <https or ssh URL> --auth public|deploy-key", source)
+		return fmt.Errorf("workspace import: %s is not a GitHub repository; from another Git host, run cloudfield workspace add <name> --base <branch>, "+
+			"then cloudfield workspace mirror configure --workspace <name> --source <https or ssh URL> --auth public|deploy-key", source)
 	}
 	info, err := os.Stat(source)
 	if err != nil {
@@ -174,13 +174,13 @@ func importGitHub(owner, repo, name string) error {
 			Name: name, SourceURL: source, Origin: source, Auth: string(domain.MirrorAuthGitHub),
 		}, &res); err != nil {
 			if strings.Contains(strings.ToLower(err.Error()), "github") {
-				return fmt.Errorf("%w; if your GitHub connection is not set up, run aether github connect, then import again", err)
+				return fmt.Errorf("%w; if your GitHub connection is not set up, run cloudfield github connect, then import again", err)
 			}
 			return adminRefusal(err, "")
 		}
 		fmt.Printf("workspace %s %s\n", res.Workspace.ID, res.Workspace.Name)
 		if res.Error != "" {
-			return fmt.Errorf("workspace import: the workspace exists, but fetching %s failed: %s; fix that, then run: aether workspace mirror refresh --workspace %s",
+			return fmt.Errorf("workspace import: the workspace exists, but fetching %s failed: %s; fix that, then run: cloudfield workspace mirror refresh --workspace %s",
 				source, res.Error, res.Workspace.ID)
 		}
 		printAdoptStep(os.Stdout, res.Workspace, res.Mirror)
@@ -199,15 +199,15 @@ func resumeGitHubImport(c *protocol.Client, w io.Writer, matched []protocol.Work
 			return err
 		}
 		if !mirror.Enabled {
-			_, _ = fmt.Fprintf(w, "workspace %s %s came from a local clone and does not follow GitHub; to follow it: aether workspace mirror configure --workspace %s --source <url> --auth github\n", ws.ID, ws.Name, ws.ID)
+			_, _ = fmt.Fprintf(w, "workspace %s %s came from a local clone and does not follow GitHub; to follow it: cloudfield workspace mirror configure --workspace %s --source <url> --auth github\n", ws.ID, ws.Name, ws.ID)
 			continue
 		}
 		if mirror.ObservedCommit == "" {
 			if err := c.Call(protocol.MethodWorkspaceMirrorRefresh, params, &mirror); err != nil {
-				return fmt.Errorf("workspace import: fetching workspace %s again failed: %w; fix that, then run: aether workspace mirror refresh --workspace %s", ws.ID, err, ws.ID)
+				return fmt.Errorf("workspace import: fetching workspace %s again failed: %w; fix that, then run: cloudfield workspace mirror refresh --workspace %s", ws.ID, err, ws.ID)
 			}
 			if mirror.ObservedCommit == "" {
-				return fmt.Errorf("workspace import: fetching workspace %s again failed: %s; fix that, then run: aether workspace mirror refresh --workspace %s",
+				return fmt.Errorf("workspace import: fetching workspace %s again failed: %s; fix that, then run: cloudfield workspace mirror refresh --workspace %s",
 					ws.ID, cmp.Or(mirror.LastError, "status "+mirror.Status), ws.ID)
 			}
 		}
@@ -220,14 +220,14 @@ func printAdoptStep(w io.Writer, ws protocol.Workspace, m protocol.WorkspaceMirr
 	if m.Generation <= 0 || m.ObservedCommit == "" || m.ObservedCommit == m.AcceptedCommit {
 		return
 	}
-	_, _ = fmt.Fprintf(w, "fetched %s at %s; review it, then make it the base with:\n  aether workspace mirror adopt --workspace %s --generation %d --commit %s --yes\n",
+	_, _ = fmt.Fprintf(w, "fetched %s at %s; review it, then make it the base with:\n  cloudfield workspace mirror adopt --workspace %s --generation %d --commit %s --yes\n",
 		m.Branch, m.ObservedCommit, ws.ID, m.Generation, m.ObservedCommit)
 }
 
 func adminRefusal(err error, then string) error {
 	var perr *protocol.Error
 	if errors.As(err, &perr) && perr.Code == protocol.CodeDenied {
-		return fmt.Errorf("%w; an admin must add the workspace: aether workspace import <path|url>%s", err, then)
+		return fmt.Errorf("%w; an admin must add the workspace: cloudfield workspace import <path|url>%s", err, then)
 	}
 	return err
 }

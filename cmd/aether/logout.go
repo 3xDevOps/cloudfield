@@ -118,7 +118,7 @@ func printStillSignedIn(w io.Writer, dir string) error {
 		return err
 	}
 	for _, o := range signedIn {
-		_, _ = fmt.Fprintf(w, "still signed in to %s; sign out there with: aether logout --edge %s\n", edgeclient.HostOf(o), o)
+		_, _ = fmt.Fprintf(w, "still signed in to %s; sign out there with: cloudfield logout --edge %s\n", edgeclient.HostOf(o), o)
 	}
 	return nil
 }
@@ -136,13 +136,13 @@ func deleteEdgeAccount(ctx context.Context, client *edgeclient.Client, out io.Wr
 		return err
 	}
 	_, _ = fmt.Fprintf(out, "account %s at %s\n", accountName(sum.Account.Account), client.Host())
-	printServers(out, "servers it owns (each becomes ownerless: transfer first with `aether member transfer <member id>` on that server)", sum.Owned)
+	printServers(out, "servers it owns (each becomes ownerless: transfer first with `cloudfield member transfer <member id>` on that server)", sum.Owned)
 	printServers(out, "servers it is a member of", sum.Member)
 	_, _ = fmt.Fprintf(out, "deleting it ends its sign-ins and device tokens, and each server above removes this account's identity and\n"+
 		"its edge devices. No server loses a member, a role or data: an SSH key or tailnet identity of yours keeps\n"+
 		"working there until an admin removes it. An admin gives a server left without an owner an owner again with\n"+
-		"Settings › Remote access › Connect my GitHub account in the dashboard, or `aether edge connect`.\n"+
-		"delete it in a browser at %s%s: sign in with GitHub there and type %s. Then run `aether logout` here to\n"+
+		"Settings › Remote access › Connect my GitHub account in the dashboard, or `cloudfield edge connect`.\n"+
+		"delete it in a browser at %s%s: sign in with GitHub there and type %s. Then run `cloudfield logout` here to\n"+
 		"delete this machine's token.\n", session.SigninOrigin, edgeproto.PathAccountPage, sum.Confirm)
 	return nil
 }

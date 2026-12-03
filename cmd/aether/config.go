@@ -145,7 +145,7 @@ func configRoot(c *protocol.Client, agent string) (protocol.ConfigRoot, error) {
 			return root, nil
 		}
 	}
-	return protocol.ConfigRoot{}, fmt.Errorf("aether holds no configuration for agent %q; aether config ls lists the agents it does", agent)
+	return protocol.ConfigRoot{}, fmt.Errorf("cloudfield holds no configuration for agent %q; cloudfield config ls lists the agents it does", agent)
 }
 
 func configLocalDir(root protocol.ConfigRoot) (string, error) {
@@ -258,7 +258,7 @@ func configCat(c *protocol.Client, out io.Writer, agent, file string) error {
 		return err
 	}
 	if result.Binary || result.Truncated {
-		return fmt.Errorf("%s is %d bytes that are not text; aether config cat prints text files of up to 64 MiB", rel, result.Size)
+		return fmt.Errorf("%s is %d bytes that are not text; cloudfield config cat prints text files of up to 64 MiB", rel, result.Size)
 	}
 	_, err = io.WriteString(out, result.Content)
 	return err
@@ -410,7 +410,7 @@ args:
 }
 
 func configTooLarge(size int64) string {
-	return fmt.Sprintf("%d bytes is over the 64 MiB upload limit; copy it onto the server from aether terminal", size)
+	return fmt.Sprintf("%d bytes is over the 64 MiB upload limit; copy it onto the server from cloudfield terminal", size)
 }
 
 // configRead reads f through local, which refuses a file swapped for a
@@ -541,7 +541,7 @@ func configPush(c *protocol.Client, out io.Writer, agent string, paths []string,
 			if err := c.Call(protocol.MethodConfigStat, protocol.ConfigStatParams{Harness: root.Harness, Paths: statPaths}, &stat); err != nil {
 				var rpc *protocol.Error
 				if errors.As(err, &rpc) && rpc.Code == protocol.CodeMethodNotFound {
-					return fmt.Errorf("%w; the server is older than this CLI, and an admin updates it with aether server update", err)
+					return fmt.Errorf("%w; the server is older than this CLI, and an admin updates it with cloudfield server update", err)
 				}
 				return err
 			}
@@ -586,7 +586,7 @@ func configPush(c *protocol.Client, out io.Writer, agent string, paths []string,
 		if len(send) > 0 {
 			var result protocol.ConfigImportResult
 			if err := c.Call(protocol.MethodConfigImport, protocol.ConfigImportParams{Harness: root.Harness, Files: send, Overwrite: opts.overwrite}, &result); err != nil {
-				stopped = fmt.Errorf("config.import: %w; the %d unconfirmed files may or may not be on the server, and later files were not sent; aether config ls -r %s shows what the server has", err, len(send), root.Harness)
+				stopped = fmt.Errorf("config.import: %w; the %d unconfirmed files may or may not be on the server, and later files were not sent; cloudfield config ls -r %s shows what the server has", err, len(send), root.Harness)
 				for i := range batch {
 					if batch[i].sent {
 						batch[i].state = "unconfirmed"
@@ -670,7 +670,7 @@ func configPush(c *protocol.Client, out io.Writer, agent string, paths []string,
 	_, _ = fmt.Fprintf(out, "created %d, replaced %d, skipped %d identical, refused %d, left out %d in %s (%d bytes uploaded)\n",
 		counts[pushCreated], counts[pushReplaced], counts[pushSkipped], counts[pushRefused], counts[pushLeftOut], root.Path, uploadBytes)
 	if counts[pushRefused] > 0 {
-		return fmt.Errorf("refused %d: the server has a different file at each of those paths; read it with aether config cat %s <path>, then push with --overwrite to replace it", counts[pushRefused], root.Harness)
+		return fmt.Errorf("refused %d: the server has a different file at each of those paths; read it with cloudfield config cat %s <path>, then push with --overwrite to replace it", counts[pushRefused], root.Harness)
 	}
 	return nil
 }

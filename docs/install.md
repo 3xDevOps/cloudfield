@@ -826,7 +826,7 @@ it, and restart the service. The old binaries stay as `aether-server.prev` and
 the new server does not finish starting, it restores both and records why.
 Sessions keep going. An attached terminal's stream ends: the dashboard's
 terminals reconnect and `cloudfield attach` exits. `cloudfield sync --live`
-stops with `aether: event stream lost; stopping sync`.
+stops with `cloudfield: event stream lost; stopping sync`.
 
 An update from a client or the dashboard admits no launch, wake or reopen
 from the moment it commits until the new server is up
@@ -1112,7 +1112,7 @@ time the new server takes to reconnect its sessions. During it:
   `cloudfield attach` exits. The agent in it keeps running.
 - An SSH connection into a session is cut with `client_loop: send
   disconnect: Broken pipe`, and what ran in it is gone. `cloudfield sync`
-  stops with `aether: event stream lost; stopping sync`.
+  stops with `cloudfield: event stream lost; stopping sync`.
 - The server waits for launches it has admitted, since a restart fails
   them, as it does for a wake or a reopen under way, and looks again once
   the release has downloaded. When one is starting then, the update is put
@@ -1242,7 +1242,7 @@ server, it installs the server's release instead. When the server is behind
 and you are a super admin, it refuses unless you pass `--force`:
 
 ```
-aether: update the server first: aether server update (the server runs v0.8.0 and this installs v0.9.0; --force skips this check)
+cloudfield: update the server first: cloudfield server update (the server runs v0.8.0 and this installs v0.9.0; --force skips this check)
 ```
 
 It never asks for privileges. A CLI in a directory you cannot write, such as
@@ -1291,7 +1291,7 @@ pointer mark is in `update.json` beside `config.json`.
 A server refuses any client older than itself. The CLI prints this and exits 1:
 
 ```
-aether: rpc error -32005: this aether is v0.7.0-alpha.11 and the server runs v0.8.0; update this client first: run `aether update` (desktop: Update in the app; Android: install the latest aether-android.apk), then retry
+cloudfield: rpc error -32005: this aether is v0.7.0-alpha.11 and the server runs v0.8.0; update this client first: run `aether update` (desktop: Update in the app; Android: install the latest aether-android.apk), then retry
 ```
 
 Run `cloudfield update`, or **Update now** on the dashboard's update screen, then

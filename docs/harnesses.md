@@ -90,9 +90,9 @@ You do this once per agent, per person.
    `cloudfield terminal` opens, types the vendor's install command and leaves you in
    that shell. Without a terminal (an agent's shell, CI), it runs the install
    on the server, waits up to 10 minutes, prints the end of the install log and
-   `installed <name>`, then `sign in with: aether agent login <name>`. A failed
+   `installed <name>`, then `sign in with: cloudfield agent login <name>`. A failed
    install exits 1 after the log with
-   `aether: agent <name>: the install command exited <n>; its output is above`.
+   `cloudfield: agent <name>: the install command exited <n>; its output is above`.
    The agent installs into `~/.local/bin`, which persists in your home. Add
    `--enhanced` to install the Enhanced adapter too (see
    [Enhanced adapters](#enhanced-adapters)). In the dashboard, **Set up** on the
@@ -127,7 +127,7 @@ You do this once per agent, per person.
    `codex login --device-auth` in a new terminal tab, `login-codex-<id>`,
    prints its output as plain text as it arrives, so the URL and code reach
    you, and waits for it to end. It then prints
-   `codex: login file found; aether account usage checks that the vendor accepts it`,
+   `codex: login file found; cloudfield account usage checks that the vendor accepts it`,
    or exits 1 naming Codex's exit status. Running it again starts a new
    sign-in with a new code. Ctrl-C stops only the CLI; the sign-in runs on in
    its tab until it ends or the code expires. The token stays in your home on
@@ -137,8 +137,8 @@ You do this once per agent, per person.
    y/N), so without a terminal the command exits 1 at once:
 
    ```text
-   aether: claude signs in with claude auth login, which needs typed input, so it needs a terminal. The human runs this in their own terminal:
-     aether agent login claude
+   cloudfield: claude signs in with claude auth login, which needs typed input, so it needs a terminal. The human runs this in their own terminal:
+     cloudfield agent login claude
    An API key stored as a workspace secret works instead: docs/harnesses.md#use-an-api-key
    ```
 

@@ -55,7 +55,7 @@ func runMCP(args []string) error {
 func olderServer(err error) error {
 	var rpc *protocol.Error
 	if errors.As(err, &rpc) && rpc.Code == protocol.CodeMethodNotFound {
-		return fmt.Errorf("%w; the server is older than this CLI, and an admin updates it with aether server update", err)
+		return fmt.Errorf("%w; the server is older than this CLI, and an admin updates it with cloudfield server update", err)
 	}
 	return err
 }
@@ -100,7 +100,7 @@ func printConnectors(w io.Writer, list protocol.ConnectorListResult, code *proto
 		return err
 	}
 	if list.UniversalURL != "" && connectorURL != list.UniversalURL {
-		_, _ = fmt.Fprintf(w, "To use the one URL %s instead, link a GitHub account: aether member link --github <login>\n", list.UniversalURL)
+		_, _ = fmt.Fprintf(w, "To use the one URL %s instead, link a GitHub account: cloudfield member link --github <login>\n", list.UniversalURL)
 	}
 	return printConnected(w, list, connectorURL, code == nil, now)
 }
@@ -150,19 +150,19 @@ func printConnected(w io.Writer, list protocol.ConnectorListResult, connectorURL
 		}
 	}
 	if len(own) > 0 && connectorURL == list.UniversalURL {
-		_, _ = fmt.Fprintf(w, "Move %s to the universal URL: connect again at %s, then aether mcp revoke <id>\n", strings.Join(own, ", "), list.UniversalURL)
+		_, _ = fmt.Fprintf(w, "Move %s to the universal URL: connect again at %s, then cloudfield mcp revoke <id>\n", strings.Join(own, ", "), list.UniversalURL)
 	}
 	if (len(own) > 0 || ownPath) && signIn {
-		_, _ = fmt.Fprintln(w, "Reconnecting one at the server's own URL asks for a code: aether mcp code")
+		_, _ = fmt.Fprintln(w, "Reconnecting one at the server's own URL asks for a code: cloudfield mcp code")
 	}
-	_, _ = fmt.Fprintln(w, "Remove one: aether mcp revoke <id>")
+	_, _ = fmt.Fprintln(w, "Remove one: cloudfield mcp revoke <id>")
 	return nil
 }
 
 // noticeLine is what the edge says about the address connector c was
 // added at, and what to do.
 func noticeLine(c protocol.Connector) string {
-	revoke := "aether mcp revoke " + c.ID
+	revoke := "cloudfield mcp revoke " + c.ID
 	if c.Notice.State == edgeproto.NoticeRetired {
 		if c.Notice.URL == "" {
 			return "retired: remove it in the app, then: " + revoke

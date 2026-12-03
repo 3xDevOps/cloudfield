@@ -77,10 +77,10 @@ func filesCat(target, path string) error {
 		}
 		_, _ = fmt.Fprint(os.Stdout, result.Content)
 		if result.Binary {
-			_, _ = fmt.Fprintln(os.Stderr, "aether: binary file")
+			_, _ = fmt.Fprintln(os.Stderr, "cloudfield: binary file")
 		}
 		if result.Truncated {
-			_, _ = fmt.Fprintln(os.Stderr, "aether: truncated at 512 KiB")
+			_, _ = fmt.Fprintln(os.Stderr, "cloudfield: truncated at 512 KiB")
 		}
 		return nil
 	})

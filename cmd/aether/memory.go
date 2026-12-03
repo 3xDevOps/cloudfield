@@ -381,7 +381,7 @@ func printMemoryAdded(w io.Writer, p protocol.MemoryAddParams, res protocol.Memo
 	case item.PinnedAt != nil:
 		line += "; pinned, " + memoryPinned(item)
 	default:
-		line += "; searchable now, in briefs once pinned: aether memory pin " + item.ID
+		line += "; searchable now, in briefs once pinned: cloudfield memory pin " + item.ID
 	}
 	if _, err := fmt.Fprintln(w, line); err != nil {
 		return err

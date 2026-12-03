@@ -78,9 +78,9 @@ func runInvite(args []string) error {
 }
 
 const inviteUsage = "usage: cloudfield invite [--ttl <seconds>]\n" +
-	"       aether invite --github <login> | --email <address> [--role super_admin|admin|collaborator|viewer]\n" +
-	"       aether invite ... [--workspace <workspace>]...\n" +
-	"       aether invite list | revoke <invitation-id>"
+	"       cloudfield invite --github <login> | --email <address> [--role super_admin|admin|collaborator|viewer]\n" +
+	"       cloudfield invite ... [--workspace <workspace>]...\n" +
+	"       cloudfield invite list | revoke <invitation-id>"
 
 // parseInviteArgs reads an invite command line: the invitation of an edge
 // account, or nil and the lifetime of a one-time invite code. A flag of

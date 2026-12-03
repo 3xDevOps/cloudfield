@@ -91,36 +91,36 @@ func parseServerUpdate(args []string) (serverUpdateOptions, error) {
 
 	if seen["auto"] {
 		if len(seen) > 2 || len(seen) == 2 && !seen["yes"] {
-			return serverUpdateOptions{}, errors.New("aether server update: --auto combines with --yes only")
+			return serverUpdateOptions{}, errors.New("cloudfield server update: --auto combines with --yes only")
 		}
 		if _, ok := autoUpdateMeaning[*auto]; !ok {
-			return serverUpdateOptions{}, errors.New(`aether server update: --auto must be "off", "idle" or "available"`)
+			return serverUpdateOptions{}, errors.New(`cloudfield server update: --auto must be "off", "idle" or "available"`)
 		}
 		return serverUpdateOptions{auto: *auto, yes: *yes}, nil
 	}
 	if *status {
 		if seen["version"] || seen["when"] || seen["cancel"] || seen["yes"] || seen["allow-downgrade"] {
-			return serverUpdateOptions{}, errors.New("aether server update: --status cannot be combined with other flags")
+			return serverUpdateOptions{}, errors.New("cloudfield server update: --status cannot be combined with other flags")
 		}
 		return serverUpdateOptions{status: true}, nil
 	}
 	if *cancel {
 		if seen["when"] {
-			return serverUpdateOptions{}, errors.New("aether server update: --cancel and --when cannot be used together")
+			return serverUpdateOptions{}, errors.New("cloudfield server update: --cancel and --when cannot be used together")
 		}
 		if seen["version"] {
-			return serverUpdateOptions{}, errors.New("aether server update: --cancel and --version cannot be used together")
+			return serverUpdateOptions{}, errors.New("cloudfield server update: --cancel and --version cannot be used together")
 		}
 		if seen["allow-downgrade"] {
-			return serverUpdateOptions{}, errors.New("aether server update: --cancel and --allow-downgrade cannot be used together")
+			return serverUpdateOptions{}, errors.New("cloudfield server update: --cancel and --allow-downgrade cannot be used together")
 		}
 		return serverUpdateOptions{when: protocol.ServerUpdateCancel}, nil
 	}
 	if *when != protocol.ServerUpdateNow && *when != protocol.ServerUpdateIdle {
-		return serverUpdateOptions{}, errors.New(`aether server update: --when must be "now" or "idle"`)
+		return serverUpdateOptions{}, errors.New(`cloudfield server update: --when must be "now" or "idle"`)
 	}
 	if *allowDowngrade && *when == protocol.ServerUpdateIdle {
-		return serverUpdateOptions{}, errors.New("aether server update: --allow-downgrade applies now only; drop --when idle")
+		return serverUpdateOptions{}, errors.New("cloudfield server update: --allow-downgrade applies now only; drop --when idle")
 	}
 	return serverUpdateOptions{version: *version, when: *when, yes: *yes, allowDowngrade: *allowDowngrade}, nil
 }
@@ -476,7 +476,7 @@ func awaitServerVersion(ctx context.Context, w io.Writer, target string, probe s
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("the server did not come back on %s: %s; check with: aether server update --status", target, last)
+			return fmt.Errorf("the server did not come back on %s: %s; check with: cloudfield server update --status", target, last)
 		case <-time.After(interval):
 		}
 	}

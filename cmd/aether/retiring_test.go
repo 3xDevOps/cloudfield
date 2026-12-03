@@ -292,21 +292,21 @@ func TestLogoutAtARetiredAddress(t *testing.T) {
 			notified + "Device dev-1 may still be signed in; ask whoever runs the edge for the address of its Devices page and revoke it there.\n", ""},
 		{"retired, signed in at the replacement", http.StatusGone, retired, map[string]string{newEdge: "https://auth.new.example.test"}, "dev-1",
 			notified + "Device dev-1 may still be signed in; revoke it on https://auth.new.example.test/devices.\n" +
-				"still signed in to new.example.test; sign out there with: aether logout --edge https://new.example.test\n", ""},
+				"still signed in to new.example.test; sign out there with: cloudfield logout --edge https://new.example.test\n", ""},
 		{"retired, signed in at two spellings of the replacement", http.StatusGone, retired,
 			map[string]string{newEdge + ":443": "https://other.new.example.test", newEdge: "https://auth.new.example.test"}, "dev-1",
 			notified + "Device dev-1 may still be signed in; revoke it on https://auth.new.example.test/devices.\n" +
-				"still signed in to new.example.test; sign out there with: aether logout --edge https://new.example.test\n" +
-				"still signed in to new.example.test:443; sign out there with: aether logout --edge https://new.example.test:443\n", ""},
+				"still signed in to new.example.test; sign out there with: cloudfield logout --edge https://new.example.test\n" +
+				"still signed in to new.example.test:443; sign out there with: cloudfield logout --edge https://new.example.test:443\n", ""},
 		{"retired, a malformed record at the other spelling", http.StatusGone, retired,
 			map[string]string{newEdge + ":443": "not an origin", newEdge: "https://auth.new.example.test"}, "dev-1",
 			notified + "Device dev-1 may still be signed in; revoke it on https://auth.new.example.test/devices.\n" +
-				"still signed in to new.example.test; sign out there with: aether logout --edge https://new.example.test\n" +
-				"still signed in to new.example.test:443; sign out there with: aether logout --edge https://new.example.test:443\n", ""},
+				"still signed in to new.example.test; sign out there with: cloudfield logout --edge https://new.example.test\n" +
+				"still signed in to new.example.test:443; sign out there with: cloudfield logout --edge https://new.example.test:443\n", ""},
 		{"retired, signed in at the replacement's other spelling", http.StatusGone, retired,
 			map[string]string{newEdge + ":443": "https://other.new.example.test"}, "dev-1",
 			notified + "Device dev-1 may still be signed in; revoke it on https://other.new.example.test/devices.\n" +
-				"still signed in to new.example.test:443; sign out there with: aether logout --edge https://new.example.test:443\n", ""},
+				"still signed in to new.example.test:443; sign out there with: cloudfield logout --edge https://new.example.test:443\n", ""},
 		{"retired, a device id an older release stored", http.StatusGone, retired, nil, "dev-1\u202e\x1b[2J",
 			notified + "Device dev-1??[2J may still be signed in; ask whoever runs the edge for the address of its Devices page and revoke it there.\n", ""},
 		{"gone without retired", http.StatusGone, `{"error":"gone"}`, nil, "dev-1", "", "sign out: SIGNIN refused: gone (HTTP 410); the token is still valid and kept in "},
@@ -377,8 +377,8 @@ func TestEdgeSSHPrintsTheNoticeOnce(t *testing.T) {
 		t.Fatalf("edge-ssh = %v, want exit status 255; stderr: %s", err, stderr.String())
 	}
 	out := stderr.String()
-	if strings.Count(out, "says it is retiring") != 1 || strings.Count(out, "aether edge-ssh: ") != 1 || strings.Contains(out, "aether: exit status") ||
-		strings.Index(out, "aether edge-ssh: ") > strings.Index(out, "says it is retiring") {
+	if strings.Count(out, "says it is retiring") != 1 || strings.Count(out, "cloudfield edge-ssh: ") != 1 || strings.Contains(out, "cloudfield: exit status") ||
+		strings.Index(out, "cloudfield edge-ssh: ") > strings.Index(out, "says it is retiring") {
 		t.Fatalf("stderr = %q, want the refusal, then the notice once", out)
 	}
 }

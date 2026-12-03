@@ -49,19 +49,19 @@ func repoFailure(runID, message string, out protocol.RunRepoCommandOutput, actua
 		}
 	}
 	if actual != nil {
-		lines = append(lines, fmt.Sprintf("the checkout is now on %s at %s; review it, then run aether publish %s again", actual.Branch, actual.Head, runID))
+		lines = append(lines, fmt.Sprintf("the checkout is now on %s at %s; review it, then run cloudfield publish %s again", actual.Branch, actual.Head, runID))
 	}
 	return errors.New(strings.Join(lines, "\n"))
 }
 
 // publishGap words each gap as web/src/routes/diff/publish-push.tsx does.
 func publishGap(runID string, st protocol.RunGitStatusResult, push protocol.RunGitPushTarget) error {
-	terminal := fmt.Sprintf("in the session's terminal (aether attach %s), then run aether publish %s again", runID, runID)
+	terminal := fmt.Sprintf("in the session's terminal (cloudfield attach %s), then run cloudfield publish %s again", runID, runID)
 	switch {
 	case len(st.Remotes) == 0:
 		return fmt.Errorf("this checkout has no remote. Add one with git %s", terminal)
 	case push.Remote == "":
-		return fmt.Errorf("this workspace sets no checkout Origin, so no destination is chosen for you. Set one with aether workspace origin <url>, or set the branch's upstream with git %s", terminal)
+		return fmt.Errorf("this workspace sets no checkout Origin, so no destination is chosen for you. Set one with cloudfield workspace origin <url>, or set the branch's upstream with git %s", terminal)
 	case push.Repository == "":
 		return fmt.Errorf("remote %s does not have exactly one push URL. Leave one with git remote set-url %s", push.Remote, terminal)
 	}
@@ -74,7 +74,7 @@ func publish(c *protocol.Client, w, notes io.Writer, runID, repoName string) err
 		return err
 	}
 	if !domain.RunStatus(r.Status).Live() {
-		return fmt.Errorf("session %s is %s and publishing needs its sandbox. A session closed or reported within the last 30 days keeps it: aether reopen %s, then aether publish %s. An interrupted session, or one that failed without reporting, cannot be reopened. Either way aether pull %s fetches the branch", r.ID, r.Status, r.ID, r.ID, r.ID)
+		return fmt.Errorf("session %s is %s and publishing needs its sandbox. A session closed or reported within the last 30 days keeps it: cloudfield reopen %s, then cloudfield publish %s. An interrupted session, or one that failed without reporting, cannot be reopened. Either way cloudfield pull %s fetches the branch", r.ID, r.Status, r.ID, r.ID, r.ID)
 	}
 	var list protocol.WorkspaceListResult
 	if err := c.Call(protocol.MethodWorkspaceList, struct{}{}, &list); err != nil {
@@ -109,11 +109,11 @@ func publish(c *protocol.Client, w, notes io.Writer, runID, repoName string) err
 		return repoFailure(r.ID, st.Error, st.Output, nil)
 	}
 	if st.Detached || st.Branch == "" {
-		return fmt.Errorf("the checkout is on a detached HEAD at %s. Check out a branch in the session's terminal (aether attach %s), then run aether publish %s again", st.Head, r.ID, r.ID)
+		return fmt.Errorf("the checkout is on a detached HEAD at %s. Check out a branch in the session's terminal (cloudfield attach %s), then run cloudfield publish %s again", st.Head, r.ID, r.ID)
 	}
 	if repo == "" && st.Head == r.BaseCommit {
 		if len(st.Changes) > 0 {
-			return fmt.Errorf("session %s's branch %s has no commit beyond its base %s, and %s uncommitted; publish pushes commits only. Ask the agent to commit (aether message %s \"commit your changes\"), then run aether publish %s again", r.ID, st.Branch, r.BaseCommit, plural(len(st.Changes), "change"), r.ID, r.ID)
+			return fmt.Errorf("session %s's branch %s has no commit beyond its base %s, and %s uncommitted; publish pushes commits only. Ask the agent to commit (cloudfield message %s \"commit your changes\"), then run cloudfield publish %s again", r.ID, st.Branch, r.BaseCommit, plural(len(st.Changes), "change"), r.ID, r.ID)
 		}
 		return fmt.Errorf("session %s's branch %s has no commit beyond its base %s; nothing to publish", r.ID, st.Branch, r.BaseCommit)
 	}
@@ -122,7 +122,7 @@ func publish(c *protocol.Client, w, notes io.Writer, runID, repoName string) err
 		return err
 	}
 	if len(st.Changes) > 0 {
-		_, _ = fmt.Fprintf(notes, "%s not pushed; aether message %s asks the agent to commit them\n", plural(len(st.Changes), "uncommitted change"), r.ID)
+		_, _ = fmt.Fprintf(notes, "%s not pushed; cloudfield message %s asks the agent to commit them\n", plural(len(st.Changes), "uncommitted change"), r.ID)
 	}
 	expected := protocol.RunGitExpected{Branch: st.Branch, Head: st.Head}
 	var mirror protocol.WorkspaceMirrorResult
@@ -140,14 +140,14 @@ func publish(c *protocol.Client, w, notes io.Writer, runID, repoName string) err
 			return repoFailure(r.ID, cmp.Or(found.Error, "the checkout moved"), found.Output, found.Actual)
 		}
 		if !prInReview(found.PullRequest) && strings.TrimSpace(st.HeadSubject) == "" {
-			return fmt.Errorf("a pull request needs a title, and the head commit %s has no subject. Amend it in the session's terminal (aether attach %s), then run aether publish %s again", st.Head, r.ID, r.ID)
+			return fmt.Errorf("a pull request needs a title, and the head commit %s has no subject. Amend it in the session's terminal (cloudfield attach %s), then run cloudfield publish %s again", st.Head, r.ID, r.ID)
 		}
 		if found.Identity == "" {
 			detail := ""
 			if st.IdentityError != "" {
 				detail = " (" + st.IdentityError + ")"
 			}
-			return fmt.Errorf("a pull request is opened with the session account's GitHub login, and it has none%s. Connect GitHub (gh auth login in aether terminal, then aether github connect), then run aether publish %s again", detail, r.ID)
+			return fmt.Errorf("a pull request is opened with the session account's GitHub login, and it has none%s. Connect GitHub (gh auth login in cloudfield terminal, then cloudfield github connect), then run cloudfield publish %s again", detail, r.ID)
 		}
 	}
 
@@ -185,7 +185,7 @@ func publish(c *protocol.Client, w, notes io.Writer, runID, repoName string) err
 		_, err := fmt.Fprintf(w, "%s pull request #%d into %s:%s: %s\n", verb, created.PullRequest.Number, target.Repository, target.BaseBranch, created.PullRequest.URL)
 		return err
 	case created.CreationUncertain:
-		return repoFailure(r.ID, fmt.Sprintf("creation outcome is uncertain: %s\nthe push stands. Run aether publish %s again: it looks for the pull request before it opens one", created.Error, r.ID), created.Output, created.Actual)
+		return repoFailure(r.ID, fmt.Sprintf("creation outcome is uncertain: %s\nthe push stands. Run cloudfield publish %s again: it looks for the pull request before it opens one", created.Error, r.ID), created.Output, created.Actual)
 	}
 	return repoFailure(r.ID, cmp.Or(created.Error, "the pull request was not opened")+"\nthe push stands", created.Output, created.Actual)
 }

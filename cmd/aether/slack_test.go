@@ -20,15 +20,15 @@ func TestPrintSlack(t *testing.T) {
 				Bot: "aether", Team: "Acme"}, now)
 		}, "Send this code to aether in Slack workspace Acme in a direct message:\n  ABCD-EFGH   one use, expires in 10 minutes\n"},
 		{"not set up", func(w *strings.Builder) error { return printSlackStatus(w, protocol.SlackStatusResult{}) },
-			"This server has no Slack bot; an admin sets one up with: sudo aether-server slack setup (docs/slack.md)\n"},
+			"This server has no Slack bot; an admin sets one up with: sudo cloudfield-server slack setup (docs/slack.md)\n"},
 		{"not linked", func(w *strings.Builder) error {
 			return printSlackStatus(w, protocol.SlackStatusResult{Configured: true, Error: "slack: auth.test: invalid_auth"})
 		}, "Slack bot  (unknown yet) in workspace (unknown yet), not connected: slack: auth.test: invalid_auth\n" +
-			"Your link  none; link your Slack account with: aether slack link\n"},
+			"Your link  none; link your Slack account with: cloudfield slack link\n"},
 		{"linked", func(w *strings.Builder) error {
 			return printSlackStatus(w, protocol.SlackStatusResult{Configured: true, Connected: true, Bot: "aether", Team: "Acme",
 				Link: &protocol.SlackLink{UserID: "U1", TeamID: "T1", LinkedAt: now.UTC().Format(time.RFC3339)}})
-		}, "Slack bot  aether in workspace Acme, connected\nYour link  Slack user U1, since 2026-10-25\nUnlink it: aether slack unlink\n"},
+		}, "Slack bot  aether in workspace Acme, connected\nYour link  Slack user U1, since 2026-10-25\nUnlink it: cloudfield slack unlink\n"},
 	} {
 		var out strings.Builder
 		if err := tc.print(&out); err != nil {

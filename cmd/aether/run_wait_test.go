@@ -35,7 +35,7 @@ func TestLaunchWaitsForRoomAndSaysWhy(t *testing.T) {
 	}}
 	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodRunLaunch: launch})
 	var said strings.Builder
-	res, err := launchWaiting(c, protocol.RunLaunchParams{Task: "wait", IdempotencyKey: "k-w", Wait: true}, &said, time.Millisecond, "aether session --idempotency-key k-w -- wait")
+	res, err := launchWaiting(c, protocol.RunLaunchParams{Task: "wait", IdempotencyKey: "k-w", Wait: true}, &said, time.Millisecond, "cloudfield session --idempotency-key k-w -- wait")
 	if err != nil || res.Run.ID != "run-w" || res.Run.Status != "running" || res.Replayed || calls != 6 {
 		t.Fatalf("launchWaiting = %+v, %v after %d calls; want the running session, as this command's own launch, after six", res, err, calls)
 	}
@@ -56,7 +56,7 @@ func TestAWaitedLaunchThatFailsIsAnError(t *testing.T) {
 	launch := &fakeReply{byParams: func(json.RawMessage) any { calls++; return answers[calls-1] }}
 	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodRunLaunch: launch})
 	var said strings.Builder
-	_, err := launchWaiting(c, protocol.RunLaunchParams{Task: "wait", Wait: true}, &said, time.Millisecond, "aether session -- wait")
+	_, err := launchWaiting(c, protocol.RunLaunchParams{Task: "wait", Wait: true}, &said, time.Millisecond, "cloudfield session -- wait")
 	if err == nil || !strings.Contains(err.Error(), "run-w") || !strings.Contains(err.Error(), "ended failed: image pull failed") {
 		t.Fatalf("a waited launch that failed = %v, want an error naming the session and why", err)
 	}
@@ -80,8 +80,8 @@ func TestALostWaitSaysHowToFollowTheLaunch(t *testing.T) {
 		launch.mu.Unlock()
 	}()
 	var said strings.Builder
-	_, err := launchWaiting(c, protocol.RunLaunchParams{Task: "wait", Wait: true}, &said, 20*time.Millisecond, "aether session --idempotency-key k -- wait")
-	if err == nil || !strings.Contains(err.Error(), "database is locked") || !strings.Contains(err.Error(), "the launch may still be waiting") || !strings.Contains(err.Error(), "aether session --idempotency-key k -- wait") {
+	_, err := launchWaiting(c, protocol.RunLaunchParams{Task: "wait", Wait: true}, &said, 20*time.Millisecond, "cloudfield session --idempotency-key k -- wait")
+	if err == nil || !strings.Contains(err.Error(), "database is locked") || !strings.Contains(err.Error(), "the launch may still be waiting") || !strings.Contains(err.Error(), "cloudfield session --idempotency-key k -- wait") {
 		t.Fatalf("a failed look at a waiting launch = %v, want the error, that it may still wait, and the command to follow it", err)
 	}
 }
@@ -102,7 +102,7 @@ func TestInterruptCancelsAWaitingLaunch(t *testing.T) {
 		<-said
 		interruptSelf(t)
 	}()
-	_, err := launchWaiting(c, protocol.RunLaunchParams{Task: "wait", Wait: true}, said, time.Hour, "aether session -- wait")
+	_, err := launchWaiting(c, protocol.RunLaunchParams{Task: "wait", Wait: true}, said, time.Hour, "cloudfield session -- wait")
 	var ended *errWaitEnded
 	if !errors.As(err, &ended) || !strings.Contains(err.Error(), "run-w") || !strings.Contains(err.Error(), "nothing started") {
 		t.Fatalf("an interrupted wait = %v, want the launch cancelled", err)
@@ -135,7 +135,7 @@ func TestInterruptBeforeTheAnswerEndsAtOnce(t *testing.T) {
 	}()
 	var said strings.Builder
 	params := protocol.RunLaunchParams{Harness: "claude", WorkspaceID: "ws_1", Task: "wait", IdempotencyKey: "k-w", Wait: true}
-	_, err := launchWaiting(c, params, &said, time.Hour, "aether session -- wait")
+	_, err := launchWaiting(c, params, &said, time.Hour, "cloudfield session -- wait")
 	if !errors.Is(err, errInterrupted) {
 		t.Fatalf("an interrupt before the answer = %v, want the command interrupted", err)
 	}
@@ -192,10 +192,10 @@ func TestARefusedCancelSaysHowToFollowTheLaunch(t *testing.T) {
 		<-said
 		interruptSelf(t)
 	}()
-	_, err := launchWaiting(c, protocol.RunLaunchParams{Task: "wait", Wait: true}, said, time.Hour, "aether session --idempotency-key k -- wait")
+	_, err := launchWaiting(c, protocol.RunLaunchParams{Task: "wait", Wait: true}, said, time.Hour, "cloudfield session --idempotency-key k -- wait")
 	var status *exitStatusError
 	if exit := launchError(err, protocol.RunLaunchParams{Wait: true}, false); !errors.As(exit, &status) || status.code != 130 ||
-		!strings.Contains(exit.Error(), "database is locked") || !strings.Contains(exit.Error(), "may still be waiting") || !strings.Contains(exit.Error(), "aether session --idempotency-key k -- wait") {
+		!strings.Contains(exit.Error(), "database is locked") || !strings.Contains(exit.Error(), "may still be waiting") || !strings.Contains(exit.Error(), "cloudfield session --idempotency-key k -- wait") {
 		t.Fatalf("an interrupt whose cancel was refused = %v, want status 130, the error, and the command that follows the launch", exit)
 	}
 }
@@ -225,9 +225,9 @@ func TestACancelThatMeetsAStartedLaunchNamesTheSession(t *testing.T) {
 		<-said
 		interruptSelf(t)
 	}()
-	_, err := launchWaiting(c, protocol.RunLaunchParams{Task: "wait", Wait: true}, said, time.Hour, "aether session -- wait")
+	_, err := launchWaiting(c, protocol.RunLaunchParams{Task: "wait", Wait: true}, said, time.Hour, "cloudfield session -- wait")
 	var ended *errWaitEnded
-	if !errors.As(err, &ended) || ended.code != 130 || !strings.Contains(err.Error(), "session run-w has started: aether kill run-w") || strings.Contains(err.Error(), "may still be waiting") {
+	if !errors.As(err, &ended) || ended.code != 130 || !strings.Contains(err.Error(), "session run-w has started: cloudfield kill run-w") || strings.Contains(err.Error(), "may still be waiting") {
 		t.Fatalf("a cancel that met a started launch = %v, want the session and how to stop it", err)
 	}
 }

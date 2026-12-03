@@ -53,11 +53,11 @@ func envSave() error {
 func envReset(yes, interactive bool, in io.Reader, out io.Writer) error {
 	if !yes {
 		if !interactive {
-			return errors.New("--yes is required because aether env reset destroys your Environment's sandbox, unsaved changes and saved image: aether env reset --yes")
+			return errors.New("--yes is required because cloudfield env reset destroys your Environment's sandbox, unsaved changes and saved image: cloudfield env reset --yes")
 		}
 		_, _ = fmt.Fprint(out, "This destroys your Environment's sandbox, unsaved changes and saved image. Your home stays. Reset? [y/N]: ")
 		if !yesAnswer(bufio.NewReader(in)) {
-			return errors.New("aether env reset: nothing was reset")
+			return errors.New("cloudfield env reset: nothing was reset")
 		}
 	}
 	return withControl(func(c *protocol.Client) error {

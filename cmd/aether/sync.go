@@ -59,7 +59,7 @@ func runSync(args []string) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	stopSignals := cancelOnSignal(func() {
-		fmt.Fprintln(os.Stderr, "aether: stopping sync")
+		fmt.Fprintln(os.Stderr, "cloudfield: stopping sync")
 		cancel()
 	})
 	defer stopSignals()
@@ -99,7 +99,7 @@ func runSync(args []string) error {
 		// Both members are notified through the server; the overlay is
 		// already paused and the local losing sides preserved.
 		if perr := publishSyncConflict(conn, runID, conflict); perr != nil {
-			fmt.Fprintf(os.Stderr, "aether: conflict notification failed: %v\n", perr)
+			fmt.Fprintf(os.Stderr, "cloudfield: conflict notification failed: %v\n", perr)
 		}
 	}
 	return runErr
@@ -164,7 +164,7 @@ func watchRunStatus(ctx context.Context, conn *cli.Conn, runID string, cancel co
 			line, rerr := protocol.ReadLine(r)
 			if rerr != nil {
 				if ctx.Err() == nil {
-					fmt.Fprintln(os.Stderr, "aether: event stream lost; stopping sync")
+					fmt.Fprintln(os.Stderr, "cloudfield: event stream lost; stopping sync")
 				}
 				return
 			}
@@ -177,7 +177,7 @@ func watchRunStatus(ctx context.Context, conn *cli.Conn, runID string, cancel co
 				continue
 			}
 			if payload.To.Terminal() {
-				fmt.Fprintf(os.Stderr, "aether: session is %s; stopping sync\n", payload.To)
+				fmt.Fprintf(os.Stderr, "cloudfield: session is %s; stopping sync\n", payload.To)
 				return
 			}
 		}

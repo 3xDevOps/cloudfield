@@ -344,7 +344,7 @@ func agentAdd(args []string) error {
 			}
 		}
 		if !interactive {
-			_, err = fmt.Fprintf(os.Stdout, "sign in with: aether agent login %s\n", selected.Name)
+			_, err = fmt.Fprintf(os.Stdout, "sign in with: cloudfield agent login %s\n", selected.Name)
 		}
 		return err
 	}
@@ -455,5 +455,5 @@ func agentInstallScript(agent protocol.AgentInfo, enhanced bool) string {
 }
 
 func terminalGuidanceError(step string, err error, command string) error {
-	return fmt.Errorf("%s: %w; run `aether terminal`, then paste:\n%s", step, err, command)
+	return fmt.Errorf("%s: %w; run `cloudfield terminal`, then paste:\n%s", step, err, command)
 }

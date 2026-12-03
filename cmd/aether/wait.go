@@ -300,7 +300,7 @@ func printWaited(w io.Writer, v runView, r protocol.Run, items []protocol.Attent
 	}
 	switch code {
 	case waitWaiting, waitBroken:
-		_, err := fmt.Fprintf(w, "  aether message %s \"<reply>\"\n", r.ID)
+		_, err := fmt.Fprintf(w, "  cloudfield message %s \"<reply>\"\n", r.ID)
 		return err
 	case waitNeedsYou:
 		for _, it := range items {
@@ -308,7 +308,7 @@ func printWaited(w io.Writer, v runView, r protocol.Run, items []protocol.Attent
 				return printNeeds(w, r.ID, items, r.NeedsYouSince != nil)
 			}
 		}
-		_, err := fmt.Fprintf(w, "  it waits on another member; aether sessions %s shows its state\n", r.ID)
+		_, err := fmt.Fprintf(w, "  it waits on another member; cloudfield sessions %s shows its state\n", r.ID)
 		return err
 	}
 	return nil

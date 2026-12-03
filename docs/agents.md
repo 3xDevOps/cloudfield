@@ -347,7 +347,7 @@ Adding a login needs a role that may launch sessions, collaborator or above
 ([teams.md](teams.md#roles)); a viewer is refused with `agent.login.add:
 permission denied: launching sessions requires the collaborator role`. It
 also needs Claude Code installed in your environment, or the CLI stops with
-`agent claude is not installed in your environment; run aether agent add
+`agent claude is not installed in your environment; run cloudfield agent add
 claude first`, and a server that advertises the `logins` feature; against an
 older one it stops with `--as: server <version> lacks the "logins" feature, so
 it keeps only the login in your home; update the server with cloudfield
