@@ -42,8 +42,9 @@ func (u stopsOnlyEnded) Stop(ctx context.Context, name string) error {
 }
 
 // killedByKernel stands in for the kernel: once something writes 1 to the
-// unit's cgroup.kill, the unit's processes are gone.
-func killedByKernel(t *testing.T, u *fakeUnits, key string) {
+// cgroup.kill of run-a's unit, its processes are gone.
+func killedByKernel(t *testing.T, u *fakeUnits) {
+	const key = "run-a"
 	t.Helper()
 	kill := filepath.Join(u.cgroup(unitName(key)), "cgroup.kill")
 	if err := os.WriteFile(kill, nil, 0o644); err != nil {
@@ -103,7 +104,7 @@ func TestHostEndKillsTheUnitInAFrozenGroupWithoutStoppingIt(t *testing.T) {
 	h.createStarted("run-a", sessionSpec("run-a"))
 	freezeGroup(t, h.units, "1")
 	h.engine.units = stopsRefused{h.units, t}
-	killedByKernel(t, h.units, "run-a")
+	killedByKernel(t, h.units)
 	if err := host.End(t.Context(), "run-a"); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +128,7 @@ func TestHostEndKillsAVMWhoseLockAStuckCallHolds(t *testing.T) {
 	h := newHarness(t)
 	host := &Host{e: h.engine}
 	h.createStarted("run-a", sessionSpec("run-a"))
-	killedByKernel(t, h.units, "run-a")
+	killedByKernel(t, h.units)
 	unlock := h.engine.lock("run-a")
 	ended := make(chan error, 1)
 	go func() { ended <- host.End(context.Background(), "run-a") }()
@@ -153,7 +154,7 @@ func TestHostEndKillsAVMWhoseLockAStuckCallHolds(t *testing.T) {
 		unlock()
 		t.Fatal(err)
 	}
-	killedByKernel(t, h.units, "run-a")
+	killedByKernel(t, h.units)
 	unlock()
 	if err := <-ended; err != nil {
 		t.Fatal(err)
@@ -287,7 +288,7 @@ func TestHostDestroyInAFrozenGroupKillsFirst(t *testing.T) {
 	h.createStarted("run-a", sessionSpec("run-a"))
 	freezeGroup(t, h.units, "1")
 	h.engine.units = stopsOnlyEnded{h.units, t}
-	killedByKernel(t, h.units, "run-a")
+	killedByKernel(t, h.units)
 	if err := host.Destroy(t.Context(), "run-a"); err != nil {
 		t.Fatal(err)
 	}

@@ -53,14 +53,16 @@ func (h *Host) Resume(ctx context.Context, key string) error  { return h.e.resum
 // The longest each call that needs a VM's monitor runs on a host, past
 // which the group freeze waits for it no longer: its own timers, some of
 // which run on after their caller gave up, and a minute for the untimed
-// rest (systemctl, fsync). A stop asks for the guest's state, resumes it,
-// thaws its session, signals Main twice and powers it off.
+// rest (systemctl, fsync). A pause or resume of the monitor is two of its
+// calls when the first fails (chAPI.move); a resume and a stop first ask
+// for its state. A stop then thaws the session, signals Main twice and
+// powers the VM off.
 const (
 	BootBound    = bootTimeout + time.Minute
 	RestoreBound = restoreTimeout + bootTimeout + time.Minute
-	PauseBound   = chAPITimeout + time.Minute
-	ResumeBound  = 2*chAPITimeout + sessionFreezeTimeout + time.Minute
-	StopBound    = 2*chAPITimeout + sessionFreezeTimeout + 2*helperCallTimeout + defaultStopGrace + killGrace + powerOffTimeout + time.Minute
+	PauseBound   = 2*chAPITimeout + time.Minute
+	ResumeBound  = 3*chAPITimeout + sessionFreezeTimeout + time.Minute
+	StopBound    = 3*chAPITimeout + sessionFreezeTimeout + 2*helperCallTimeout + defaultStopGrace + killGrace + powerOffTimeout + time.Minute
 	DestroyBound = destroySyncTimeout + powerOffTimeout + time.Minute
 )
 
