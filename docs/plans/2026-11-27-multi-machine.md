@@ -1085,7 +1085,7 @@ stateDiagram-v2
     grace --> reattaching: the link returns within the grace period
     grace --> frozen: the grace period passes, the group is frozen
     grace --> fenced: an engine operation is running, or the freeze is not confirmed
-    fenced --> frozen: the operation ended
+    fenced --> frozen: the operation ended, or a retried freeze is confirmed
     fenced --> reattaching: the link returns
     frozen --> reattaching: the link returns
     reattaching --> connected: List, VMs to hold or end handled, egress lists, Group thaw, sessions attached again
