@@ -61,7 +61,7 @@ func (f *fakeEngine) Start(ctx context.Context, key string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	_, f.bootDeadline = ctx.Deadline()
-	v.Booted = true
+	v.Booted, v.UnitActive = true, true
 	return nil
 }
 
@@ -118,6 +118,16 @@ func (f *fakeEngine) State(_ context.Context, key string) (vm.VM, error) {
 	return vm.VM{}, runtime.ErrNotFound
 }
 
+func (f *fakeEngine) Freeze(key string) (bool, error) {
+	f.record("freeze", key).Frozen = true
+	return true, nil
+}
+
+func (f *fakeEngine) Thaw(key string) error {
+	f.record("thaw", key).Frozen = false
+	return nil
+}
+
 func (f *fakeEngine) List(context.Context) ([]vm.VM, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -160,23 +170,28 @@ func (f *fakeEgress) has(run string) bool {
 }
 
 type fakeHolds struct {
-	mu     sync.Mutex
-	frozen bool
-	held   map[string][]string
-	busy   map[string]int
-	ops    int
+	mu         sync.Mutex
+	frozen     bool
+	generation map[string]int64
+	held       map[string][]string
+	ops        []string
+	open       int
 }
 
-func (f *fakeHolds) Busy(run string) func() {
+func newFakeHolds() *fakeHolds {
+	return &fakeHolds{generation: map[string]int64{}, held: map[string][]string{}}
+}
+
+func (f *fakeHolds) Operation(kind string, bound time.Duration) (func(), error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.busy[run]++
-	f.ops++
+	f.ops = append(f.ops, kind+" "+bound.String())
+	f.open++
 	return func() {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		f.busy[run]--
-	}
+		f.open--
+	}, nil
 }
 
 func (f *fakeHolds) Group(_ context.Context, req *hostpb.GroupRequest) (*hostpb.GroupReply, error) {
@@ -191,9 +206,10 @@ func (f *fakeHolds) Group(_ context.Context, req *hostpb.GroupRequest) (*hostpb.
 	return &hostpb.GroupReply{Frozen: f.frozen}, nil
 }
 
-func (f *fakeHolds) Hold(run string, _ int64, reason string) error {
+func (f *fakeHolds) Hold(run string, generation int64, reason string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.generation[run] = generation
 	f.held[run] = append(f.held[run], reason)
 	return nil
 }
@@ -205,10 +221,10 @@ func (f *fakeHolds) Release(run string, _ int64, reason string) error {
 	return nil
 }
 
-func (f *fakeHolds) Of(run string) []string {
+func (f *fakeHolds) Of(run string) (int64, []string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return slices.Clone(f.held[run])
+	return f.generation[run], slices.Clone(f.held[run])
 }
 
 type fixture struct {
@@ -391,7 +407,7 @@ func TestHoldsAndTheGroupWaitForTheirOwner(t *testing.T) {
 		t.Error("group with no holds answered")
 	}
 
-	holds := &fakeHolds{held: map[string][]string{}, busy: map[string]int{}}
+	holds := newFakeHolds()
 	f.holds = holds
 	_ = f.svc.Close()
 	f.open()
@@ -414,11 +430,74 @@ func TestHoldsAndTheGroupWaitForTheirOwner(t *testing.T) {
 	if r := f.send(&hostpb.CallRequest{RunId: run, Op: "release", HoldReason: "admin"}); r.GetStatus() != hostcall.StatusDone || len(r.GetState().GetHolds()) != 0 {
 		t.Errorf("release = %v", r)
 	}
+}
+
+func TestAHeldVMIsFrozenAndRunsOnlyOnceReleased(t *testing.T) {
+	f := newFixture(t)
+	holds := newFakeHolds()
+	f.holds = holds
+	_ = f.svc.Close()
+	f.open()
+	const run = "run-kkkkkkkkkk"
+	f.call(run, "create", hostSpec(run))
 	f.call(run, "boot", nil)
+	if r := f.send(&hostpb.CallRequest{RunId: run, Op: "hold", HoldReason: "admin"}); r.GetStatus() != hostcall.StatusDone || !r.GetState().GetFrozen() {
+		t.Fatalf("hold = %v", r)
+	}
+	for _, op := range []string{"stop", "pause", "resume", "boot", "restore"} {
+		if r := f.call(run, op, nil); r.GetStatus() != hostcall.StatusRefused || !strings.Contains(r.GetError(), "is held (admin)") {
+			t.Errorf("%s of a held VM = %v", op, r)
+		}
+	}
+	f.send(&hostpb.CallRequest{RunId: run, Op: "hold", HoldReason: "unknown"})
+	if r := f.send(&hostpb.CallRequest{RunId: run, Op: "release", HoldReason: "admin"}); !r.GetState().GetFrozen() {
+		t.Errorf("released one of two holds = %v; want it still frozen", r)
+	}
+	if r := f.send(&hostpb.CallRequest{RunId: run, Op: "release", HoldReason: "unknown"}); r.GetStatus() != hostcall.StatusDone || r.GetState().GetFrozen() {
+		t.Errorf("released the last hold = %v; want it thawed", r)
+	}
+	if r := f.call(run, "stop", nil); r.GetStatus() != hostcall.StatusDone {
+		t.Errorf("stop after the release = %v", r)
+	}
+	if calls := strings.Join(f.engine.called(), ","); strings.Count(calls, "boot "+run) != 1 || strings.Count(calls, "freeze "+run) != 1 || strings.Count(calls, "thaw "+run) != 1 {
+		t.Errorf("engine calls = %v; want one boot, one freeze and one thaw", calls)
+	}
+}
+
+func TestAHoldAboutAnotherGenerationLeavesTheVMRunning(t *testing.T) {
+	f := newFixture(t)
+	holds := newFakeHolds()
+	f.holds = holds
+	_ = f.svc.Close()
+	f.open()
+	const run = "run-llllllllll"
+	f.call(run, "create", hostSpec(run))
+	f.call(run, "boot", nil)
+	holds.generation[run], holds.held[run] = 7, []string{"admin"}
+	if r := f.call(run, "stop", nil); r.GetStatus() != hostcall.StatusDone || len(r.GetState().GetHolds()) != 0 {
+		t.Errorf("stop with a hold of generation 7 = %v", r)
+	}
+}
+
+func TestEachOperationTellsTheFreezeHowLongItRuns(t *testing.T) {
+	f := newFixture(t)
+	holds := newFakeHolds()
+	f.holds = holds
+	_ = f.svc.Close()
+	f.open()
+	const run = "run-mmmmmmmmmm"
+	f.call(run, "create", hostSpec(run))
+	f.engine.vms[run].MemoryMiB = 2048
+	for _, op := range []string{"boot", "pause", "resume", "save", "restore", "stop", "end", "destroy"} {
+		if r := f.call(run, op, nil); r.GetStatus() != hostcall.StatusDone {
+			t.Fatalf("%s = %v", op, r)
+		}
+	}
+	want := []string{"create " + opTimeout.String(), "boot " + vm.BootBound.String(), "save " + vm.SaveBound(2048).String(), "restore " + vm.RestoreBound.String()}
 	holds.mu.Lock()
 	defer holds.mu.Unlock()
-	if holds.ops != 4 || holds.busy[run] != 0 {
-		t.Errorf("busy marks = %d calls, %d still open; want 4 and 0", holds.ops, holds.busy[run])
+	if !slices.Equal(holds.ops, want) || holds.open != 0 {
+		t.Errorf("operations = %v, %d open; want %v, none open", holds.ops, holds.open, want)
 	}
 }
 

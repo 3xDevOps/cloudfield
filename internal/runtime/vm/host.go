@@ -50,6 +50,23 @@ func (h *Host) Restore(ctx context.Context, key string) error { return h.e.resto
 func (h *Host) Pause(ctx context.Context, key string) error   { return h.e.pause(ctx, key) }
 func (h *Host) Resume(ctx context.Context, key string) error  { return h.e.resume(ctx, key) }
 
+// The longest a boot, a restore and a save run on a host, past which the
+// group freeze waits for them no longer: their own timers, some of which
+// run on after their caller gave up, and a minute for the rest.
+const (
+	BootBound    = bootTimeout + time.Minute
+	RestoreBound = restoreTimeout + bootTimeout + time.Minute
+)
+
+// SaveBound is a save's of a VM whose unit has memoryMiB (VM.MemoryMiB): two
+// guest syncs and the wait between them, the pause, the snapshot's own
+// timer, and as long again as the pause for the untimed fsync, renames and
+// unit stop.
+func SaveBound(memoryMiB int64) time.Duration {
+	snapshot := chAPITimeout + time.Duration(memoryMiB<<20/snapshotRate)*time.Second
+	return 2*syncTimeout + reportTimeout + 2*chAPITimeout + snapshot
+}
+
 // End kills the VM without asking the guest; see engine.end.
 func (h *Host) End(ctx context.Context, key string) error { return h.e.end(ctx, key) }
 
@@ -131,6 +148,8 @@ type VM struct {
 	WorkingDir   string
 	Sudo         bool
 	MountTargets []string
+	// MemoryMiB is the unit's memory, the guest's and the monitor's.
+	MemoryMiB int64
 }
 
 // State reads key's VM, recording a booted one whose unit is gone as lost,
@@ -167,6 +186,7 @@ func (h *Host) State(ctx context.Context, key string) (VM, error) {
 	vm.Exited, vm.ExitCode, vm.Saved, vm.Paused = rec.Exited, rec.ExitCode, rec.Saved, rec.Frozen || halted
 	vm.Image, vm.Fingerprint, vm.User, vm.Env = rec.Image, rec.Fingerprint, rec.User, rec.Env
 	vm.WorkingDir, vm.Sudo, vm.MountTargets = rec.WorkingDir, rec.Sudo, mountTargets(rec)
+	vm.MemoryMiB = unitMemoryMiB(rec)
 	return vm, nil
 }
 

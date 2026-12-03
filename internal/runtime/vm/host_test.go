@@ -123,6 +123,41 @@ func TestHostEndKillsTheUnitInAFrozenGroupWithoutStoppingIt(t *testing.T) {
 	}
 }
 
+func TestHostEndKillsAVMWhoseLockAStuckCallHolds(t *testing.T) {
+	h := newHarness(t)
+	host := &Host{e: h.engine}
+	h.createStarted("run-a", sessionSpec("run-a"))
+	killedByKernel(t, h.units, "run-a")
+	unlock := h.engine.lock("run-a")
+	ended := make(chan error, 1)
+	go func() { ended <- host.End(context.Background(), "run-a") }()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		if up, err := h.engine.running(t.Context(), "run-a"); err == nil && !up {
+			break
+		}
+		if time.Now().After(deadline) {
+			unlock()
+			t.Fatal("the VM still runs while a call holds its lock")
+		}
+	}
+	select {
+	case err := <-ended:
+		t.Fatalf("end returned before the call let go of the VM: %v", err)
+	default:
+	}
+	unlock()
+	if err := <-ended; err != nil {
+		t.Fatal(err)
+	}
+	vm, err := host.State(t.Context(), "run-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vm.UnitActive || !vm.Exited || vm.ExitCode != killedExitCode {
+		t.Errorf("state after end = %+v", vm)
+	}
+}
+
 func TestHostEndWaitsForADeactivatingUnit(t *testing.T) {
 	h := newHarness(t)
 	host := &Host{e: h.engine}
