@@ -8,8 +8,8 @@ tag that release was cut from.
 
 These notices cover the Android APK, dashboard assets, the edge binary
 (`aether-edge`), the separately distributed standard-environment and
-browser-companion images, and the agent skills in the repository. The APK does not
-contain the server or these container images. Each bundled dependency keeps its
+browser-companion images, and the agent skills in the repository. The APK
+does not contain the server or these container images. Each bundled dependency keeps its
 own license; Cloudfield's GPL-3.0 license does not replace those terms.
 
 ## In the APK
