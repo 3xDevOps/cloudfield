@@ -1,0 +1,12 @@
+# 2026-12-03T08:36:55Z (main report was 08:18:32Z)
+run        run-qsy9zf8jg6
+status     Waiting for CI
+reason     Waiting for CI on acme/app#7
+wait       pr:acme/app#7:checks@1111111111111111111111111111111111111111 (checked 3m ago)
+workspace  project (ws-h4qvyjbark)
+branch     cloudfield/run-proof-main-wait-on-acme-app-7-ch-qsy9zf8jg6
+state      needs-attention
+agent      mock
+mode       enhanced
+until      wat-h1tw8m1h6j pr:acme/app#7:checks@1111111111111111111111111111111111111111 pending
+report     waiting: Waiting for CI on acme/app#7

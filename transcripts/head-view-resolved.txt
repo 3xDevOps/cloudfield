@@ -1,0 +1,64 @@
+# 2026-12-03T08:33:51Z
+run        run-tdfq6q13gt
+status     Waiting
+reason     turn ended without a report
+workspace  project (ws-xj55qt9tdv)
+branch     cloudfield/run-proof-head-wait-on-acme-app-7-ch-tdfq6q13gt
+state      needs-attention
+agent      mock
+mode       enhanced
+mail       1 not acknowledged, oldest sent 2026-12-03T08:32:57Z
+until      wat-1fpfjfnpzb pr:acme/app#7:checks@1111111111111111111111111111111111111111 conflicting
+report     waiting: Waiting for CI on acme/app#7
+evidence  /tmp/cloudfield-verify-evidence-1000/cfv-zaU3od/head-resolved-desktop
+2026-12-03T08:33:52.279Z drive /tmp/proof/drives/wait-view.ts on desktop (1280x720, dark), run /tmp/cfv-zaU3od
+2026-12-03T08:33:52.284Z step open session run-tdfq6q13gt and its Waiting until panel
+2026-12-03T08:33:54.908Z   ok (2624 ms)
+2026-12-03T08:33:54.908Z step shoot it
+2026-12-03T08:33:55.030Z shot /tmp/cloudfield-verify-evidence-1000/cfv-zaU3od/head-resolved-desktop/01-head-resolved.png
+2026-12-03T08:33:55.030Z   ok (122 ms)
+2026-12-03T08:33:55.030Z step second view: run.get wait_conditions
+{
+  "status": "needs-attention",
+  "waits": [
+    {
+      "spec": "pr:acme/app#7:checks@1111111111111111111111111111111111111111",
+      "state": "resolved",
+      "outcome": "conflicting",
+      "summary": "checks 0 passed on head commit 1111111 (required checks); required checks not reported; acme/app#7 read as conflicting with its base branch since 2026-12-03T08:27:50Z, and GitHub starts no pull_request workflow while it conflicts",
+      "detail": "required checks not reported: CI gate",
+      "head_sha": "1111111111111111111111111111111111111111",
+      "conflict_since": "2026-12-03T08:27:50Z",
+      "source_checked_at": "2026-12-03T08:32:57.5569563Z",
+      "delivered_at": "2026-12-03T08:32:57.566018041Z"
+    }
+  ]
+}
+2026-12-03T08:33:55.039Z   ok (9 ms)
+2026-12-03T08:33:59.848Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-zaU3od/head-resolved-desktop
+evidence  /tmp/cloudfield-verify-evidence-1000/cfv-zaU3od/head-resolved-phone
+2026-12-03T08:34:00.402Z drive /tmp/proof/drives/wait-view.ts on phone (412x839, dark), run /tmp/cfv-zaU3od
+2026-12-03T08:34:00.403Z step open session run-tdfq6q13gt and its Waiting until panel
+2026-12-03T08:34:02.341Z   ok (1938 ms)
+2026-12-03T08:34:02.341Z step shoot it
+2026-12-03T08:34:02.589Z shot /tmp/cloudfield-verify-evidence-1000/cfv-zaU3od/head-resolved-phone/01-head-resolved.png
+2026-12-03T08:34:02.589Z   ok (248 ms)
+2026-12-03T08:34:02.589Z step second view: run.get wait_conditions
+{
+  "status": "needs-attention",
+  "waits": [
+    {
+      "spec": "pr:acme/app#7:checks@1111111111111111111111111111111111111111",
+      "state": "resolved",
+      "outcome": "conflicting",
+      "summary": "checks 0 passed on head commit 1111111 (required checks); required checks not reported; acme/app#7 read as conflicting with its base branch since 2026-12-03T08:27:50Z, and GitHub starts no pull_request workflow while it conflicts",
+      "detail": "required checks not reported: CI gate",
+      "head_sha": "1111111111111111111111111111111111111111",
+      "conflict_since": "2026-12-03T08:27:50Z",
+      "source_checked_at": "2026-12-03T08:32:57.5569563Z",
+      "delivered_at": "2026-12-03T08:32:57.566018041Z"
+    }
+  ]
+}
+2026-12-03T08:34:02.595Z   ok (6 ms)
+2026-12-03T08:34:18.033Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-zaU3od/head-resolved-phone

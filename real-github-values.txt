@@ -1,0 +1,17 @@
+$ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T08:12:38Z
+
+$ gh api repos/kubernetes/kubernetes/pulls/141079 --jq {mergeable,mergeable_state,head:.head.sha}
+{"head":"63c438c95f9cc358f38d78a951a1a2e47cac96c0","mergeable":false,"mergeable_state":"dirty"}
+
+$ gh api repos/kubernetes/kubernetes/commits/63c438c95f9cc358f38d78a951a1a2e47cac96c0/check-runs --jq .total_count
+0
+
+$ gh api repos/kubernetes/kubernetes/commits/63c438c95f9cc358f38d78a951a1a2e47cac96c0/check-suites --jq {total_count, suites: [.check_suites[] | {app: .app.slug, status, conclusion}]}
+{"suites":[],"total_count":0}
+
+$ gh api repos/kubernetes/kubernetes/commits/63c438c95f9cc358f38d78a951a1a2e47cac96c0/status --jq {state, total_count}
+{"state":"failure","total_count":1}
+
+$ gh api repos/kubernetes/kubernetes/commits/63c438c95f9cc358f38d78a951a1a2e47cac96c0/status --jq "[.statuses[] | {context, state}]"
+[{"context":"tide","state":"error"}]

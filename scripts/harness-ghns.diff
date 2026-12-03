@@ -1,0 +1,15 @@
+diff --git a/web/e2e/harness/server.ts b/web/e2e/harness/server.ts
+index 97da94f62..8bed4db5b 100644
+--- a/web/e2e/harness/server.ts
++++ b/web/e2e/harness/server.ts
+@@ -109,8 +109,8 @@ export async function startServer(dir: string, options: ServerOptions = {}): Pro
+     execFileSync('git', ['-C', second, 'branch', '-m', 'main', 'trunk'])
+   }
+   const spawn = (): Child => start(
+-    options.githubProvider ? githubProviderServer() : binaries().server,
+-    options.githubProvider ? ['-test.run=^TestGitHubBrowserProviderHarness$', '-test.timeout=0'] : [
++    options.githubProvider ? githubProviderServer() : '/tmp/proof/ghns',
++    options.githubProvider ? ['-test.run=^TestGitHubBrowserProviderHarness$', '-test.timeout=0'] : [binaries().server,
+       'serve',
+       '--data-dir',
+       dataDir,

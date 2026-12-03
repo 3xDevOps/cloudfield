@@ -1,0 +1,17 @@
+# 2026-12-03T08:26:27Z (report was 08:18:32Z)
+run        run-qsy9zf8jg6
+status     Waiting for CI
+reason     Waiting for CI on acme/app#7
+wait       pr:acme/app#7:checks@1111111111111111111111111111111111111111 (checked 3m ago)
+workspace  project (ws-h4qvyjbark)
+branch     cloudfield/run-proof-main-wait-on-acme-app-7-ch-qsy9zf8jg6
+state      needs-attention
+agent      mock
+mode       enhanced
+until      wat-h1tw8m1h6j pr:acme/app#7:checks@1111111111111111111111111111111111111111 pending
+report     waiting: Waiting for CI on acme/app#7
+$ cloudfield logs run-qsy9zf8jg6 --limit 4
+user: Report your state with aether_report or aether-internal report (answered, waiting, needs-input, blocked, success or failure) before ending the turn.
+assistant: nothing to report
+user: run: cloudfield-internal report --outcome waiting --for ci --until 'pr:acme/app#7:checks@1111111111111111111111111111111111111111' --summary 'Waiting for CI on acme/app#7'
+assistant: idempotency-key: report-99cae10f1ee9672ddb6b6e07 {"schema_version":"v3","ok":true,"result":{"report_id":"","outcome":"waiting","summary":"Waiting for CI on acme/app#7","next_action":"end your turn; Cloudfield wakes you when pr:acme/app#7:checks@1111111111111111111111111111111111111111 resolves, or when mail or a prompt arrives"}}

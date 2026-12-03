@@ -1,0 +1,13 @@
+# 2026-12-03T08:36:50Z (control report was 08:28:02Z)
+run         run-f77a5v0n2g
+status      Waiting for CI
+reason      Waiting for CI on acme/app#8
+wait        pr:acme/app#8:checks@2222222222222222222222222222222222222222 (checked 1m ago)
+workspace   project (ws-xj55qt9tdv)
+branch      cloudfield/run-proof-head-control-wait-on-acme-f77a5v0n2g
+state       needs-attention
+agent       mock
+mode        enhanced
+controller  admin
+until       wat-aqg6kmpwbq pr:acme/app#8:checks@2222222222222222222222222222222222222222 pending
+report      waiting: Waiting for CI on acme/app#8

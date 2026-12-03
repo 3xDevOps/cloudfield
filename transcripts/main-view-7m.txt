@@ -1,0 +1,56 @@
+# 2026-12-03T08:26:08Z
+run        run-qsy9zf8jg6
+status     Waiting for CI
+reason     Waiting for CI on acme/app#7
+wait       pr:acme/app#7:checks@1111111111111111111111111111111111111111 (checked 2m ago)
+workspace  project (ws-h4qvyjbark)
+branch     cloudfield/run-proof-main-wait-on-acme-app-7-ch-qsy9zf8jg6
+state      needs-attention
+agent      mock
+mode       enhanced
+until      wat-h1tw8m1h6j pr:acme/app#7:checks@1111111111111111111111111111111111111111 pending
+report     waiting: Waiting for CI on acme/app#7
+evidence  /tmp/cloudfield-verify-evidence-1000/cfv-yOYyLQ/main-pending-early-b-desktop
+2026-12-03T08:26:10.207Z drive /tmp/proof/drives/wait-view.ts on desktop (1280x720, dark), run /tmp/cfv-yOYyLQ
+2026-12-03T08:26:10.209Z step open session run-qsy9zf8jg6 and its Waiting until panel
+2026-12-03T08:26:11.676Z   ok (1467 ms)
+2026-12-03T08:26:11.676Z step shoot it
+2026-12-03T08:26:11.773Z shot /tmp/cloudfield-verify-evidence-1000/cfv-yOYyLQ/main-pending-early-b-desktop/01-main-pending-early-b.png
+2026-12-03T08:26:11.773Z   ok (97 ms)
+2026-12-03T08:26:11.773Z step second view: run.get wait_conditions
+{
+  "status": "needs-attention",
+  "waits": [
+    {
+      "spec": "pr:acme/app#7:checks@1111111111111111111111111111111111111111",
+      "state": "pending",
+      "summary": "checks 0 passed on head commit 1111111 (required checks); required checks not reported: CI gate",
+      "head_sha": "1111111111111111111111111111111111111111",
+      "source_checked_at": "2026-12-03T08:23:17.066524882Z"
+    }
+  ]
+}
+2026-12-03T08:26:11.776Z   ok (3 ms)
+2026-12-03T08:26:14.723Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-yOYyLQ/main-pending-early-b-desktop
+evidence  /tmp/cloudfield-verify-evidence-1000/cfv-yOYyLQ/main-pending-early-b-phone
+2026-12-03T08:26:15.448Z drive /tmp/proof/drives/wait-view.ts on phone (412x839, dark), run /tmp/cfv-yOYyLQ
+2026-12-03T08:26:15.450Z step open session run-qsy9zf8jg6 and its Waiting until panel
+2026-12-03T08:26:17.029Z   ok (1579 ms)
+2026-12-03T08:26:17.029Z step shoot it
+2026-12-03T08:26:17.370Z shot /tmp/cloudfield-verify-evidence-1000/cfv-yOYyLQ/main-pending-early-b-phone/01-main-pending-early-b.png
+2026-12-03T08:26:17.370Z   ok (341 ms)
+2026-12-03T08:26:17.370Z step second view: run.get wait_conditions
+{
+  "status": "needs-attention",
+  "waits": [
+    {
+      "spec": "pr:acme/app#7:checks@1111111111111111111111111111111111111111",
+      "state": "pending",
+      "summary": "checks 0 passed on head commit 1111111 (required checks); required checks not reported: CI gate",
+      "head_sha": "1111111111111111111111111111111111111111",
+      "source_checked_at": "2026-12-03T08:23:17.066524882Z"
+    }
+  ]
+}
+2026-12-03T08:26:17.377Z   ok (7 ms)
+2026-12-03T08:26:18.078Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-yOYyLQ/main-pending-early-b-phone

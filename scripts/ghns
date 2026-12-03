@@ -1,0 +1,5 @@
+#!/bin/sh
+# Runs the server with api.github.com resolving to 127.0.0.1 and the proof's
+# test CA as its only trusted root, in a private mount namespace: no other
+# process on the machine sees either. Execs in place, so the pid is the server's.
+exec unshare -m --propagation private /bin/sh -c 'mount --bind /tmp/proof/hosts /etc/hosts && SSL_CERT_FILE=/tmp/proof/tls/ca.pem exec "$@"' ghns "$@"

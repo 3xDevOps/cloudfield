@@ -1,0 +1,15 @@
+# 2026-12-03T08:28:02Z
+message room-41g8sdh9sw delivered to session run-f77a5v0n2g
+user: run: cloudfield-internal report --outcome waiting --for ci --until 'pr:acme/app#8:checks@2222222222222222222222222222222222222222' --summary 'Waiting for CI on acme/app#8'
+assistant: idempotency-key: report-1632dbe809a1d471e8413a07 {"schema_version":"v3","ok":true,"result":{"report_id":"","outcome":"waiting","summary":"Waiting for CI on acme/app#8","next_action":"end your turn; Cloudfield wakes you when pr:acme/app#8:checks@2222222222222222222222222222222222222222 resolves, or when mail or a prompt arrives"}}
+run        run-f77a5v0n2g
+status     Waiting for CI
+reason     Waiting for CI on acme/app#8
+wait       pr:acme/app#8:checks@2222222222222222222222222222222222222222 (checked just now)
+workspace  project (ws-xj55qt9tdv)
+branch     cloudfield/run-proof-head-control-wait-on-acme-f77a5v0n2g
+state      needs-attention
+agent      mock
+mode       enhanced
+until      wat-aqg6kmpwbq pr:acme/app#8:checks@2222222222222222222222222222222222222222 pending
+report     waiting: Waiting for CI on acme/app#8

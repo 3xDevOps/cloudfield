@@ -1,0 +1,56 @@
+# 2026-12-03T08:36:27Z
+run        run-f77a5v0n2g
+status     Waiting for CI
+reason     Waiting for CI on acme/app#8
+wait       pr:acme/app#8:checks@2222222222222222222222222222222222222222 (checked just now)
+workspace  project (ws-xj55qt9tdv)
+branch     cloudfield/run-proof-head-control-wait-on-acme-f77a5v0n2g
+state      needs-attention
+agent      mock
+mode       enhanced
+until      wat-aqg6kmpwbq pr:acme/app#8:checks@2222222222222222222222222222222222222222 pending
+report     waiting: Waiting for CI on acme/app#8
+evidence  /tmp/cloudfield-verify-evidence-1000/cfv-zaU3od/control-pending-8m-desktop
+2026-12-03T08:36:36.848Z drive /tmp/proof/drives/wait-view.ts on desktop (1280x720, dark), run /tmp/cfv-zaU3od
+2026-12-03T08:36:36.859Z step open session run-f77a5v0n2g and its Waiting until panel
+2026-12-03T08:36:42.717Z   ok (5858 ms)
+2026-12-03T08:36:42.717Z step shoot it
+2026-12-03T08:36:43.047Z shot /tmp/cloudfield-verify-evidence-1000/cfv-zaU3od/control-pending-8m-desktop/01-control-pending-8m.png
+2026-12-03T08:36:43.047Z   ok (330 ms)
+2026-12-03T08:36:43.047Z step second view: run.get wait_conditions
+{
+  "status": "needs-attention",
+  "waits": [
+    {
+      "spec": "pr:acme/app#8:checks@2222222222222222222222222222222222222222",
+      "state": "pending",
+      "summary": "checks 0 passed, 1 pending on head commit 2222222 (required checks)",
+      "head_sha": "2222222222222222222222222222222222222222",
+      "source_checked_at": "2026-12-03T08:35:44.179353715Z"
+    }
+  ]
+}
+2026-12-03T08:36:43.058Z   ok (11 ms)
+2026-12-03T08:36:43.603Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-zaU3od/control-pending-8m-desktop
+evidence  /tmp/cloudfield-verify-evidence-1000/cfv-zaU3od/control-pending-8m-phone
+2026-12-03T08:36:45.444Z drive /tmp/proof/drives/wait-view.ts on phone (412x839, dark), run /tmp/cfv-zaU3od
+2026-12-03T08:36:45.453Z step open session run-f77a5v0n2g and its Waiting until panel
+2026-12-03T08:36:49.309Z   ok (3856 ms)
+2026-12-03T08:36:49.309Z step shoot it
+2026-12-03T08:36:50.297Z shot /tmp/cloudfield-verify-evidence-1000/cfv-zaU3od/control-pending-8m-phone/01-control-pending-8m.png
+2026-12-03T08:36:50.297Z   ok (988 ms)
+2026-12-03T08:36:50.297Z step second view: run.get wait_conditions
+{
+  "status": "needs-attention",
+  "waits": [
+    {
+      "spec": "pr:acme/app#8:checks@2222222222222222222222222222222222222222",
+      "state": "pending",
+      "summary": "checks 0 passed, 1 pending on head commit 2222222 (required checks)",
+      "head_sha": "2222222222222222222222222222222222222222",
+      "source_checked_at": "2026-12-03T08:35:44.179353715Z"
+    }
+  ]
+}
+2026-12-03T08:36:50.318Z   ok (21 ms)
+2026-12-03T08:36:50.629Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-zaU3od/control-pending-8m-phone
