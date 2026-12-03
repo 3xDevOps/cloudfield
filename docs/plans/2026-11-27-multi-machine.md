@@ -297,8 +297,8 @@ supervises it (E8 §6).
    specified ([What a freeze costs](#what-a-freeze-costs)): a terminal resumes at
    its byte offset and marks what the VM no longer holds as a gap; a git
    watch reads the current state again; a repeated home operation is
-   answered from its kept result, and fails only when it differs from the
-   kept call or its result is past the bound
+   answered from its kept result, and with none runs again only when
+   running it twice gives the same result, else fails with EIO
    ([Homes](#homes-and-agent-logins)).
 3. *One owner of retries per link.* The host agent alone redials. It
    probes a quiet link with a heartbeat before it replaces it, backs off
@@ -463,6 +463,16 @@ scheduler look at the VM's state and may drop its saved memory
   running it freezes at once. This leaves the engine's timers as they
   are, and the spike
   did not build a freeze that outlasts an operation (spike, Not shown).
+  Each bound is a number with a test of its own: create, boot and
+  restore 30 minutes, the host's cut on every engine call
+  (`internal/hostvm/hostvm.go:79`); inside it the engine times only parts
+  of boot (90 s each for the helper's first answer and the checkout
+  setup) and of restore (60 s for the load, 90 s for the guest's answer).
+  Save: `<BOUND: save>`; its snapshot write is not cut at 30 minutes and
+  has its own timer of 2 minutes plus 1 s per 20 MiB of the VM's memory
+  (`internal/runtime/vm/save.go:152`).
+- A fence not confirmed within its 5 s is reported by the host when the
+  link is back, never a silent state.
 - A host agent that died in the middle of a call finds it written down
   with no result and answers it *interrupted*. The primary then follows a
   rule per operation (spike, B3: 48 of 48 cuts passed with it): `create`
@@ -914,25 +924,32 @@ primary. The spike put it to three gates:
 
 Replay failed as built and passed with request ids and kept results, in
 a version that refused a repeat whose result was lost (spike, B6). Phase
-1 builds a different rule: a repeat with no kept result runs, because a
-call that never reached this service must not fail, and a local VM's
-home service is new after every sleep and wake. So a call cut by a
-restart of the service may run twice, as on one machine today. A repeat
-that differs from the kept call, or comes among calls run past the bound,
-fails with EIO. Results are not kept by time: the guest says which
-operations are done and the service drops them, up to 65,536 kept
-results per service. The spike did not test this rule. Speed passed to
-about 11 ms round trip as built, and at 41 ms only with the helper's exec
-trampoline run without preemption, which phase 1 does on every VM.
-Refresh failed for a login shared by two VMs, with stand-in writers and
-no real login, and the same loss happens on one machine today (#1493);
-the far home was not shown to be worse, except in one unresolved run of
-Claude Code's `mkdir` lock. So phase 1 serves one home from the primary
-with no limit per login, and lock calls in the file service (#1493) will
-serve local and far homes alike. The fallback, a home per machine,
-applies if a far home is shown to be worse than a local one. This was
-changed after the spike and awaits the owner's confirmation
-([decision 2](#decisions-for-the-owner)).
+1 keeps that refusal only where a second run differs: a repeat whose
+operation id has no kept result runs only for an operation that gives
+the same result run twice (a read, a stat, a write at an offset, a
+truncate to a length); it fails with EIO for an exclusive create, an
+append, a rename, an unlink. A repeat that differs from the kept call,
+or comes among calls run past the bound, fails with EIO. Results are not
+kept by time: the guest says which operations are done and the service
+drops them, up to 65,536 kept results per service. `<REPLAY RESULT>`
+Speed passed to about 11 ms round trip as built, and at 41 ms only with
+the helper's exec trampoline run without preemption, which phase 1 does
+on every VM. Refresh failed for a login shared by two VMs, with
+stand-in writers and no real login, and the same loss happens on one
+machine today (#1493); the far home was not shown to be worse, except in
+one unresolved run of Claude Code's `mkdir` lock (590 of 600 kept against
+600 locally, two VMs on one host). So phase 1 serves one home from the
+primary with no limit per login. Lock calls in the file service (#1493)
+are not built in step 1c; when built, they serve local and far homes
+alike. The fallback, a home per machine, applies if a far home is shown
+to be worse than a local one. This was changed after the spike,
+confirmed by the owner's liaison 2026-12-03
+([decision 2](#decisions-for-the-owner)), with one gate of step 1c:
+before the first remote launch merges, the `mkdir` lock gate runs on two
+real machines at the link delays the plan allows, enough times to say
+whether the far home loses updates the local one does not; a difference
+goes to the liaison with numbers before 1c merges. The gate with a real
+login stays open for the owner ([Not established](#not-established)).
 
 Today the file service runs inside the VM's own systemd unit
 (`docs/vm-guest.md:219-221`), whose mount namespace hides the rest of the
@@ -1088,7 +1105,7 @@ stateDiagram-v2
     fenced --> frozen: the operation ended, or a retried freeze is confirmed
     fenced --> reattaching: the link returns
     frozen --> reattaching: the link returns
-    reattaching --> connected: List, VMs to hold or end handled, egress lists, Group thaw, sessions attached again
+    reattaching --> connected: List with any fence not confirmed, VMs to hold or end handled, egress lists, Group thaw, sessions attached again
     grace --> lost: a super admin declares it lost
     fenced --> lost: a super admin declares it lost
     frozen --> lost: a super admin declares it lost
@@ -1129,7 +1146,9 @@ never reaches these states.
   (`internal/runtime/vm/unit.go:20-21`). The timer then checks the
   group's `frozen` event. If it cannot confirm the freeze within 5 s it cuts the
   VMs' network at the host firewall and keeps trying, which bounds what a
-  running copy can reach without ending its processes.
+  running copy can reach without ending its processes. A fence not
+  confirmed within its 5 s is reported by the host when the link is
+  back, never a silent state.
 
 What this does not give:
 
@@ -1380,7 +1399,7 @@ not shown, is
 | --- | --- |
 | 1a. A machine and a generation on session rows; every sweep in E1 §6 given its rule for an unreachable machine; recovery that does not wait for hosts. **Merged:** #1436, #1459 | Nothing new. Needed by everything after |
 | 1b. Join, the host identity and its handler, the two connections, heartbeat, reports, the Machines page, the allow lists and caps. **Merged:** #1437 | See a second machine in **Settings → Machines**. It runs nothing yet |
-| 1c. The first whole slice: numbered host calls, the tunnel, image and checkout staging, per-host network, egress and DNS, the group freeze, the primary's memory guard for a host (without it a host's brake freezes VMs that nothing saves: spike, A2), reattaching, the home path the spike chose, *declare lost* and *fork* | Start a session on machine two by naming it, use it, lose the link and get it back, and lose the machine |
+| 1c. The first whole slice: numbered host calls, the tunnel, image and checkout staging, per-host network, egress and DNS, the group freeze with a bound and a test for each engine operation, the primary's memory guard for a host (without it a host's brake freezes VMs that nothing saves: spike, A2), reattaching, the home path the spike chose, its replay rule tested across a restart of the file service, and its `mkdir` lock gate on two real machines before the first remote launch merges, *declare lost* and *fork* | Start a session on machine two by naming it, use it, lose the link and get it back, and lose the machine |
 | 1d. Placement by room, the queue across machines, a primary that takes no sessions | Stop choosing machines |
 
 Cost: about 20 pull requests; 1c is most of them and cannot be split into
@@ -1446,11 +1465,14 @@ delegated them: each as recommended.
    cut to examine is a host that supervises its own sessions.
    **Decided: yes.** A host freezes its VMs when it loses the primary, and
    on a primary restart, if the spike passes.
-   **Changed after the spike; awaiting the owner's confirmation:** while
-   an engine operation is running when the grace period ends, the host
-   cuts its VMs' network at once and freezes the group when the operation
-   ends, since the engine's boot and restore timers keep
-   counting in a frozen group ([Calls to a host](#calls-to-a-host)).
+   **Changed after the spike, confirmed by the owner's liaison
+   2026-12-03:** while an engine operation is running when the grace
+   period ends, the host cuts its VMs' network at once and freezes the
+   group when the operation ends, since the engine's boot and restore
+   timers keep counting in a frozen group. The wait is bounded by a
+   number for each of create, boot, save and restore, each with a test,
+   and a fence not confirmed within its 5 s is reported by the host when
+   the link is back ([Calls to a host](#calls-to-a-host)).
 2. **One home served from the primary, or a home and a sign-in per
    machine?** Recommended: one home, for machines the team trusts as much
    as the primary, if it passes its gates. People sign in once and no
@@ -1460,12 +1482,14 @@ delegated them: each as recommended.
    sign-in per machine, and is the fallback if a gate fails.
    **Decided: one member home served from the primary,** for machines the
    owner trusts.
-   **Changed after the spike; awaiting the owner's confirmation:** the
-   Refresh gate failed for a login shared by two VMs, and the same loss
-   happens on one machine today (#1493). Phase 1 serves one home from the
-   primary with no limit per login; a home per machine is the fallback if
-   a far home is shown to be worse than local
-   ([Homes](#homes-and-agent-logins)).
+   **Changed after the spike, confirmed by the owner's liaison
+   2026-12-03:** the Refresh gate failed for a login shared by two VMs,
+   and the same loss happens on one machine today (#1493). Phase 1 serves
+   one home from the primary with no limit per login; a home per machine
+   is the fallback if a far home is shown to be worse than local. Before
+   the first remote launch merges, the `mkdir` lock gate runs on two real
+   machines; a difference goes to the liaison with numbers before 1c
+   merges ([Homes](#homes-and-agent-logins)).
 3. **May a host link run through the hosted edge?** Recommended: no. The
    link needs LAN-grade speed, and the relay is capped and metered.
    **Decided: no.** Hosts do not connect through the hosted edge.
