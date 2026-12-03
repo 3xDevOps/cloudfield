@@ -369,6 +369,7 @@ it('moves a Claude Code connector by its client, whatever loopback port it retur
   expect(client.connectorRevoke).not.toHaveBeenCalled()
   await vi.advanceTimersByTimeAsync(3000)
   await waitFor(() => expect(client.connectorRevoke).toHaveBeenCalledWith('con-claude00001'))
+  expect((await screen.findByText('Claude Code (127.0.0.1:60222) connected')).closest('[role="status"]')?.textContent).toContain('Then remove your old entry with claude mcp remove <old name>.')
 })
 
 it('reconnects a Claude Code connector on the server’s own URL with the terminal steps there', async () => {

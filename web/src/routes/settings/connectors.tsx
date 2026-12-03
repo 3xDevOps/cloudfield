@@ -209,7 +209,7 @@ function Setup({
           ? (
               <>
                 <Step n={1}>
-                  <p>In a terminal, add Cloudfield to Claude Code as <Code>{entry}</Code>. Keep your current entry until step 4.</p>
+                  <p>In a terminal, add Cloudfield to Claude Code as <Code>{entry}</Code>, in the same scope as your current entry: in its project directory, or with <Code>--scope user</Code> if it is in your user config. Keep your current entry until step 4.</p>
                   {url ? <CopyableCommand wrap command={`claude mcp add --transport http ${entry} ${url}`} /> : missing}
                   <p className="text-muted">If it answers that <Code>{entry}</Code> already exists, left from a move or reconnect that did not finish, run <Code>claude mcp remove {entry}</Code> and add it again.</p>
                   {urlNotes}
@@ -290,6 +290,8 @@ function Connectors({ client }: { client: Api }) {
   const [pollError, setPollError] = useState<Failure | null>(null)
   const [expired, setExpired] = useState(false)
   const [connected, setConnected] = useState<Connector | null>(null)
+  // A finished Claude Code move or reconnect leaves the old entry in Claude Code until the member removes it.
+  const [removeOld, setRemoveOld] = useState(false)
   const [busy, setBusy] = useState(false)
   const [mintError, setMintError] = useState<Failure | null>(null)
   const [confirming, setConfirming] = useState<{ connector: Connector; action: 'reconnect' | 'move' | 'revoke' } | null>(null)
@@ -394,6 +396,7 @@ function Connectors({ client }: { client: Api }) {
       if (added.last_used_at) {
         finish()
         setTarget(null)
+        setRemoveOld(isClaudeCode(old))
         client.connectorRevoke(old.id).then(
           () => setConnectors((list) => list && list.filter((c) => c.id !== old.id)),
           (err: unknown) => setPollError(failure(err)),
@@ -436,6 +439,7 @@ function Connectors({ client }: { client: Api }) {
     setMintError(null)
     setPollError(null)
     setConnected(null)
+    setRemoveOld(false)
     setExpired(false)
     const run = ++starts.current
     const shown = connectors
@@ -551,9 +555,22 @@ function Connectors({ client }: { client: Api }) {
             <Callout
               tone="done"
               title={`${label(connected)} connected`}
-              actions={<Button ref={done} size="sm" variant="secondary" onClick={() => setConnected(null)}>Done</Button>}
+              actions={(
+                <Button
+                  ref={done}
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    setConnected(null)
+                    setRemoveOld(false)
+                  }}
+                >
+                  Done
+                </Button>
+              )}
             >
               With {scopeList(connected)}. Ask it “What needs me in Cloudfield?”
+              {removeOld && <> Then remove your old entry with <Code>claude mcp remove &lt;old name&gt;</Code>.</>}
             </Callout>
           )}
         </div>
