@@ -292,7 +292,7 @@ func (t *processes) start(p *process, spec spawnSpec, program, dir string, env [
 			if spec.passed != nil {
 				fds = append(fds, spec.passed.Fd())
 			}
-			pid, err = syscall.ForkExec("/proc/self/exe", argv, &syscall.ProcAttr{Dir: "/", Files: fds, Sys: attr})
+			pid, err = syscall.ForkExec("/proc/self/exe", argv, &syscall.ProcAttr{Dir: "/", Env: spikeTrampolineEnv(), Files: fds, Sys: attr})
 			_ = environ.Close()
 		}
 		_ = statusW.Close()
