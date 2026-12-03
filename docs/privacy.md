@@ -515,8 +515,12 @@ it and when. Notes reach the store two ways:
   rewrites it and clears its pin. Nothing is written while the session's
   owner is a viewer.
 
-Every member of the server, viewers included, can read every note, and
-every session in the workspace can search them. The first line of each pinned
+Every member who reaches the workspace, viewers included, can read its
+notes, and every session in the workspace can search them
+([workspace access](teams.md#workspace-access)). A note of a session with an
+extra repository in a workspace the member does not reach is left out, and
+the notes of a deleted session reach only super admins
+([team memory](memory.md)). The first line of each pinned
 note also goes into the brief each new session in the workspace receives at
 launch; a note a member pinned for themselves goes only into their own sessions'
 briefs. That limits whose briefs carry the note, not who reads it: team
