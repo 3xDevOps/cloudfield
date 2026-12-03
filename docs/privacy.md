@@ -620,7 +620,8 @@ its agent finds a `cloudfield` CLI login in your home: the server cannot
 tell that call from one you made, so keep CLI logins out of the homes your
 sessions mount ([security.md](security.md#always-allow)). Each export is
 recorded in the audit history (`cloudfield audit`), which you and super
-admins read, with the file's SHA-256 as its target and none of its content.
+admins read, with the file's SHA-256 as its target and none of its content. A dry run
+and a refused export are recorded too, with no target.
 
 Once written, the file is outside Cloudfield: forgetting a preference or
 removing a note later does not reach it. Delete it yourself.
