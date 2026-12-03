@@ -27,7 +27,7 @@ The maintained recipes for verifying what a Cloudfield user does. Read this inde
 - Shoot the action and the resulting state, not only the end screen.
 - Check each mutation from a second view (`rpc`, `cloudfield ...`, `docker`).
 - Record the feature id (for example `launch-dashboard`) and the entry point with every artifact; the `--label` of `drive` names the evidence directory.
-- An entry point you could not reach is a failure with the command tried and the missing precondition. Never report it verified through another path.
+- An entry point you could not reach is a failure with the command tried and the missing precondition. Never report it verified through another path. In a drive, call `unreached(entry, reason)`: the drive's last line then reads `partial`, not `passed`.
 
 ## Feature entry contract
 

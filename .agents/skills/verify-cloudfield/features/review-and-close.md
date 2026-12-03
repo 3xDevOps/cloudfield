@@ -32,9 +32,9 @@ Preconditions:
 
 ## Gotchas
 
-- `cloudfield close` lists warnings (open pull request, unmerged commits) on stderr before it closes and asks `Close anyway? [y/N]` on a terminal. Through `$H cli` there is no terminal: when it refuses, re-run with `--force` only if closing anyway is the journey.
+- `cloudfield close` lists warnings (open pull request, unmerged commits) on stderr before it closes, and asks `Close anyway? [y/N]` only on a terminal without `--force` (cmd/aether/close.go:68). Through `$H cli` there is no terminal, so it prints the warnings and closes anyway; read stderr in `cli-transcript.txt`.
 - A closed session's container is stopped and kept ("asleep"); its branch stays on the server.
 - `cloudfield sessions <id>` for a closed session prints a hint naming `aether reopen`; the command people type is `cloudfield reopen` (a product fault reported separately, cmd/aether/runs.go:261).
 - Publishing a pull request (`Publish…`, `cloudfield publish`) needs GitHub and is not reachable on this instance. Report it unreachable, never verified.
-- The Finish region's wording is covered by `web/e2e/finish-box.spec.ts` with planted answers; on this instance a `mock` session never reports success, so `Mark complete` is the button it offers, not `Close as merged`.
+- Region `Finish` does not show on this instance: it needs a session whose agent reported success (`completable`, web/src/lib/commands.ts:673-675, checked in web/src/routes/run/finish-box.tsx:61), and the `mock` never reports. Close through `More` > `Close session…`, and report the Finish entry point (`Close as merged`, `Mark complete`, `Close anyway`) unreachable for that reason. Its wording is covered by `web/e2e/finish-box.spec.ts` with planted answers.
 - Phone: this recipe was driven on desktop only, so a phone run is unverified until one covers it. Its key entry points are unreachable there (README, "Driving conventions"); a phone has the bottom bar `Main navigation` (`Needs you`, `Sessions`, `New session`, `Assistant`, `More pages`), not the desktop top bar.

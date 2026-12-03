@@ -1,11 +1,13 @@
 #!/usr/bin/env bun
 // features/message-and-permission.md, every entry point in the order that
-// feature file gives: send, ask and answer (key, click, Needs you, board,
-// `u`), queue and interrupt, then the same from the CLI.
+// feature file gives: send, ask and answer (Needs you, board, `u`, keys,
+// click), queue and interrupt, then the same from the CLI. Entry points a
+// viewport cannot reach are reported with unreached().
 // Run: control-cloudfield drive <run> drives/message-permission.ts [--viewport phone]
 
-export default async function ({ page, open, step, shot, rpc, cli, note, expect, viewport, state }) {
+export default async function ({ page, open, step, shot, rpc, cli, note, unreached, expect, viewport, state }) {
   const phone = viewport === 'phone'
+  unreached('cloudfield message --steer', 'the mock accepts a steer and does not change its turn, so steering is not provable here')
   const press = async (locator) => (phone ? locator.tap() : locator.click())
   // A new name per drive, so a re-run on the same instance finds only its own session in the lists.
   const task = `Message and permission on ${viewport} ${Date.now().toString(36)}`
@@ -71,7 +73,7 @@ export default async function ({ page, open, step, shot, rpc, cli, note, expect,
   await shot('board-needs-you')
 
   if (phone) {
-    note('unreached_u', 'u needs a keyboard; a phone has none (web/src/lib/keybindings.ts next-needs-you)')
+    unreached('u (next session that needs you)', 'needs a keyboard; a phone has none')
     await step('reopen the session', async () => {
       await open('run=' + id)
       await expect(card).toContainText('rm -rf build')
@@ -95,33 +97,36 @@ export default async function ({ page, open, step, shot, rpc, cli, note, expect,
   const answerButton = phone
     ? page.getByRole('main').getByRole('button', { name: 'Answer', exact: true })
     : page.getByRole('toolbar', { name: 'Session actions' }).getByRole('button', { name: 'Answer', exact: true })
-  // One phone drive in five saw the first Answer leave the card unfocused (cause not established), so a miss is noted and Answer pressed again.
   const answer = async () => {
-    await expect(async () => {
-      await press(answerButton)
-      await expect(card).toBeFocused({ timeout: 3000 }).catch(async (err) => {
-        note('answer_missed_focus', await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 200) ?? 'none'))
-        throw err
-      })
-    }).toPass({ timeout: 30_000 })
+    await press(answerButton)
+    await expect(card).toBeFocused()
   }
   if (phone) {
-    note('unreached_keys', 'the 1/2 answer keys need a keyboard; a phone has none')
+    unreached('keys 1 and 2 on the card', 'need a keyboard; a phone has none')
     await step('permission-dashboard: tap Answer, then Allow on the card', async () => {
       await answer()
       await card.getByRole('button', { name: 'Allow', exact: true }).tap()
       await expect(newest).toContainText('permission: allow', { timeout: 30_000 })
       await expect(card).toHaveCount(0)
     })
+    await shot('answered-allow')
   } else {
-    await step('permission-dashboard: Answer focuses the card, 1 allows', async () => {
+    await step('permission-dashboard: Answer focuses the card, 2 rejects', async () => {
+      await answer()
+      await page.keyboard.press('2')
+      await expect(newest).toContainText('permission: reject', { timeout: 30_000 })
+      await expect(card).toHaveCount(0)
+    })
+    await shot('answered-key-2')
+    await step('permission-dashboard: ask again, Answer, 1 allows', async () => {
+      await ask()
       await answer()
       await page.keyboard.press('1')
       await expect(newest).toContainText('permission: allow', { timeout: 30_000 })
       await expect(card).toHaveCount(0)
     })
+    await shot('answered-key-1')
   }
-  await shot('answered-allow')
 
   await step('permission-dashboard: ask again, click Reject', async () => {
     await ask()
@@ -137,13 +142,14 @@ export default async function ({ page, open, step, shot, rpc, cli, note, expect,
     await expect(interrupt).toBeVisible({ timeout: 30_000 })
     await box.fill('after the wait')
     await expect(interrupt).toBeHidden()
+    // The mock can steer, so the pill reads Steer until the queue chord is held (pillFor, composer-state.ts).
+    await expect(page.getByRole('button', { name: 'Steer', exact: true })).toBeVisible()
   })
   if (phone) {
-    await step('message-queue: UNREACHED on a phone (pill reads Steer, no Queue control)', async () => {
-      await expect(page.getByRole('button', { name: 'Steer', exact: true })).toBeVisible()
+    await step('message-queue: a phone has no Queue control', async () => {
       await expect(page.getByRole('button', { name: 'Queue', exact: true })).toHaveCount(0)
-      note('unreached_queue', 'a coarse pointer has no Queue control: the pill reads Steer while the agent steers, and Ctrl/Cmd+Shift+Enter needs a keyboard')
     })
+    unreached('message-queue', 'a coarse pointer has no Queue control: the pill reads Steer while the agent steers, and Ctrl/Cmd+Shift+Enter needs a keyboard')
     await shot('queue-unreached')
     await box.fill('')
   } else {

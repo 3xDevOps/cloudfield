@@ -14,20 +14,31 @@ Cloudfield runs coding agents in sandboxes on a server. Terms used below:
 - **session**: one agent working on its own branch in its own sandbox. **Enhanced** mode shows the agent's conversation in the dashboard's Chat; **Standard** shows its terminal.
 - **environment**: the member's own sandbox, whose saved image new sessions start from.
 
-A dev build names the binaries `dist/aether` and `dist/aether-server`. An installed host links them as `cloudfield` and `cloudfield-server`, the names a person types. The helper puts `cloudfield` and `cloudfield-server` links to `dist/` in the run's own `bin/`, so every command in this skill uses the typed names.
+A dev build names the binaries `dist/aether` and `dist/aether-server`. An installed host links them as `cloudfield` and `cloudfield-server`, the names a person types. The helper puts `cloudfield` and `cloudfield-server` links to `dist/` in the run's own `bin/`, so every command in this skill uses the typed names. The CLI also makes those two links in `dist/` itself whenever it starts (`linkSecondName`, `cmd/aether/secondname.go`), so the first `dist/aether version` adds `dist/cloudfield` and `dist/cloudfield-server`; `dist/` is git-ignored.
 
 ## The hard rule: only drive an instance this skill started
 
 Real people work on every other Cloudfield server, including the one your own session may be running on. Never drive, link to, restart or read the data of a server this skill did not launch. Do not run `cloudfield link`, `cloudfield-internal` or `aether-internal`, do not read `/run/aether`, `~/.config/aether` or `~/.config/cloudfield`, and do not open a dashboard URL you did not get from this helper.
 
-The helper enforces this in code. Every subcommand except `launch` takes a run directory and refuses unless it matches `/tmp/cfv-XXXXXX` and holds the `meta.json` and `state.json` that `launch` wrote. `doctor` checks that the recorded pids still run this run's binaries on its data directory and ports. `cli` runs only `cloudfield`, with `HOME` and `AETHER_CONFIG_DIR` set to the run's test member. It refuses `link`, `init`, `gui`, `update`, `server`, `login`, `logout`, `edge`, `edge-ssh`, `servers`, `daemon`, `mcp`, `github` and `slack`, which re-point the profile, reach an outside service or replace a binary. The stack starts with `env -i`, so a Cloudfield session's `AETHER_*` variables never reach it.
+The helper enforces this in code:
+
+- Every subcommand except `launch` takes a run directory and refuses unless it matches `/tmp/cfv-XXXXXX`, is a mode-700 directory you own, and holds a `meta.json` you own that records your uid as the launcher, and (after startup) the `state.json` the stack wrote for you. A copied or another user's run is refused.
+- `stack` runs only when `launch` starts it, once, on the run directory it just made: it needs the launch's one-time value in its environment and refuses when `state.json`, `supervisor.pid` or `data/` already exist.
+- `drive` and `cli` first check, as `doctor` does, that the recorded supervisor, server and gateway pids still run this run's command lines on loopback, and refuse otherwise. `doctor` stops before sending the gateway token once one of those checks, the gateway's commit or its link fails.
+- `cli` runs only the `cloudfield` commands the feature map uses: `status`, `sessions`, `session`, `message`, `interrupt`, `answer`, `close`, `pull`, `reopen`, `memory`, `terminal`, `env`, `wait`, `logs`, with `HOME` and `AETHER_CONFIG_DIR` set to the run's test member. It refuses every other command (`link` and `gui` among them) and `message --attach`, which uploads a host file. To allow another command, check that it takes no host path or outside address, add it to `allowedCommands` in `cfv.ts` and to the feature file that drives it.
+- A drive's `local()` calls only the gateway verbs that read: `link.status`, `daemon.status`, `edge.status`, `forward.status`, `sync.status`, `update.status`, `git.identity`. The others (`link.apply`, `link.repo`, `link.switch`, `repo.push`, `forward.start`, ... in `internal/localgw/local.go`) re-link the gateway, push, forward or reach an outside service.
+- The stack starts with `env -i`, so a Cloudfield session's `AETHER_*` variables never reach it.
 
 **Never share a Docker daemon with another Cloudfield server.** Most of what a server does in Docker is keyed on its own store: run containers by run id, environment images `aether/member-<member-id>`, terminals and updaters by member id, dictation engines by data directory, and all ids are random. Two paths are not, so a private server on a daemon a real server uses can break that server's sessions:
 
-- At startup and in its hourly sweep, the server untags every `ghcr.io/3xdevops/aether-standard` tag that its own store does not reference (`sweepUnusedImages`, `internal/scheduler/environment_save.go`; called from `sweepCaches`, `internal/scheduler/cache.go`). Docker refuses only for an image a container uses, so the other server's standard image goes and its next session waits for a pull. This happens even with `--standard-image busybox:1.36`, because the sweep keys on the build's default image.
+- At startup and in its hourly sweep, the server untags every `ghcr.io/3xdevops/aether-standard` tag that its own store does not reference (`sweepUnusedImages`, `internal/scheduler/environment_save.go`; called from `sweepCaches`, `internal/scheduler/cache.go`), and on a release-tagged build every `ghcr.io/3xdevops/aether-browser` tag too. Docker refuses only for an image a container uses, so the other server's image goes and its next session waits for a pull. This happens even with `--standard-image busybox:1.36`, because the sweep keys on the build's default image.
 - Every server's egress proxy listens on the gateway of the shared network `aether-egress`, port 3128 (`internal/egress/proxy.go`, `listen`). The first to bind it serves every server's egress-limited sessions, and looks their runs up in its own store; the other server's sessions get `look up session ...` errors (`source`). The server tries to bind at startup when the network exists (`internal/server/server.go`, "resume the egress proxy").
 
-So `launch` refuses, before it creates anything, when the daemon shows a container labelled `aether.managed=true` that mounts nothing under `/tmp/cfv-*` or the e2e harness's `$TMPDIR/aether-e2e-*`, any `ghcr.io/3xdevops/aether-standard` image, or a listener on the `aether-egress` gateway's port 3128. It lists what it found. Use a machine or session sandbox whose Docker daemon holds nothing else; if a listed image is your own and unused, `docker rmi` it. Another verification run or `make test-e2e` on the same daemon does not trip the refusal.
+So `launch` refuses, before it creates anything, when the daemon shows a container labelled `aether.managed=true` that mounts nothing under `/tmp/cfv-*` or the e2e harness's `$TMPDIR/aether-e2e-*`, any `ghcr.io/3xdevops/aether-standard` or `ghcr.io/3xdevops/aether-browser` image, or a listener on the `aether-egress` gateway's port 3128. It lists what it found. If a listed image is your own and unused, `docker rmi` it.
+
+The check sees only those signs, so passing it does not prove the daemon is yours: an idle server on a custom standard image with no containers yet and no egress network passes, and its later egress-limited sessions could then meet this run's proxy. Use a machine or session sandbox whose Docker daemon you know holds nothing else. The listener check cannot tell whose proxy listens. Network `aether-egress` appears only when some server starts an egress-limited session (`ensureNetwork`, `internal/runtime/docker.go`; this skill's `mock` sessions are not), and from then on every server binds port 3128 on it at startup. So another verification run or `make test-e2e` on the same daemon passes the check until one of them starts an egress-limited session; after that the next launch is refused. Two launches side by side were tried: both passed the check and `doctor`.
+
+`launch` also refuses when `DOCKER_HOST` or `DOCKER_CONTEXT` is set to anything else, or the current `docker context` is not `default`: the server, started with `env -i`, always uses `unix:///var/run/docker.sock`, and every `docker` call of the helper names that socket too, so the checks, the server and `cleanup` see one daemon.
 
 ## Surfaces
 
@@ -42,14 +53,15 @@ So `launch` refuses, before it creates anything, when the daemon shows a contain
 | --- | --- |
 | Go (for `make build` and the mock agent) | `go version` |
 | Bun, the version in `web/.bun-version` | `curl -fsSL https://bun.sh/install \| bash -s bun-v$(cat web/.bun-version)`, then `export PATH=$HOME/.bun/bin:$PATH` |
+| Node.js 22 or later (`make dashboard` refuses without it, Makefile:494-496) | `node --version` prints `v22` or higher |
 | Dashboard dependencies | `cd web && bun install --frozen-lockfile` |
 | Chromium for Playwright | `cd web && bunx playwright install chromium`; in a container also `sudo env "PATH=$PATH" "HOME=$HOME" bunx playwright install-deps chromium` |
-| Docker daemon | `docker info --format '{{.ServerVersion}}'` prints a version |
-| `busybox:1.36` | pulled by the first session if missing; `cleanup` removes it again only when this run pulled it |
+| Docker daemon your user can reach on `/var/run/docker.sock` | `docker info --format '{{.ServerVersion}}'` prints a version, with `DOCKER_HOST` and `DOCKER_CONTEXT` unset |
+| `busybox:1.36` | pulled by the first session if missing; `cleanup` leaves it |
 | Build from this checkout | `make build` (writes `dist/aether`, `dist/aether-server`, `dist/aether-edge` with the dashboard embedded) |
 | Root | `sudo -n true` succeeds, or you are root. Why: see Launch |
 
-Inside a Cloudfield session, build with the session's variables removed: `env $(env | grep -o '^AETHER_[A-Z_]*' | sed 's/^/-u /') make build` (docs/testing.md, "Running the Docker suites inside a session"). The proof runs built with `GOTOOLCHAIN=go1.26.11`, the `toolchain` line of `go.mod`; the mock agent built fine with the sandbox's Go 1.27.0. If `docker info` fails there, the session has no daemon yet: start `sudo dockerd` in a separate long-lived terminal and make the socket reachable (`sudo chmod 666 /var/run/docker.sock` was what the proof sandbox used).
+Inside a Cloudfield session, build with the session's variables removed: `env $(env | grep -o '^AETHER_[A-Z_]*' | sed 's/^/-u /') make build` (docs/testing.md, "Running the Docker suites inside a session"). The proof runs built with `GOTOOLCHAIN=go1.26.11`, the `toolchain` line of `go.mod`; the mock agent built fine with the sandbox's Go 1.27.0. If `docker info` fails there, the session has no daemon yet: start `sudo dockerd` in a separate long-lived terminal. Your user then needs access to the socket: membership of its group (`sudo usermod -aG docker "$USER"`, then a new login). The proof ran in a throwaway single-user sandbox and took a shortcut, `sudo chmod 666 /var/run/docker.sock`, which gives every local user control of the daemon until it restarts; never do that on a shared machine.
 
 Rebuild with `make build` after every change to `cmd/`, `internal/` or `web/src`: the CLI serves the dashboard embedded at build time, so a stale `dist/` proves the old code. `launch` refuses a `dist/` built from another commit; it cannot see uncommitted edits, and `doctor` prints a note when there are some.
 
@@ -64,23 +76,26 @@ $H launch
 
 It prints the run directory (`/tmp/cfv-XXXXXX`) and the evidence directory, then:
 
-1. Checks that `dist/aether` and `dist/aether-server` report the checkout's `HEAD` commit (`dist/aether version` prints `aether <version> (<commit>)`), that `docker info` answers, and that the daemon shows no other Cloudfield server (see the hard rule).
-2. Writes `meta.json` (who launched, the commit, which shared Docker networks and images already existed).
+1. Checks that `dist/aether` and `dist/aether-server` report an abbreviation of the checkout's `HEAD` commit (`dist/aether version` prints `aether <version> (<commit>)`; its length follows `git rev-parse --short`), that `docker` resolves to the default socket and answers, and that the daemon shows no other Cloudfield server (see the hard rule).
+2. Writes `meta.json` (mode 600: your uid, the full commit, whether root steps use sudo, a one-time value that lets only this launch start the stack).
 3. Links `bin/cloudfield` and `bin/cloudfield-server` to `dist/`, and builds the mock agent: `CGO_ENABLED=0 go build -o <run>/bin/acp-mock ./internal/acphost/acpmock/agent`.
 4. Starts `cfv.ts stack` in the background, as root through `sudo -n` when needed. It reuses the e2e harness in `web/e2e/harness/`: `startServer` runs `aether-server serve --data-dir <run>/data --addr 127.0.0.1:<port> --config <run>/server-options --standard-image busybox:1.36` with `AETHER_FAKE_AGENT` and `AETHER_NO_UPDATE_CHECK=1`. `startGateway` runs `aether gui --json --port <port>` with its own `HOME` and `AETHER_CONFIG_DIR` under `<run>/alice/`. `seedRepo` and `seedWorkspace` create `<run>/repos/project`, link member `alice` (the first member, so `super_admin`), create workspace `project` and push `main`. The stack then copies the mock agent into the member's home on the server and registers it as agent `mock` (`agent.register`).
-5. Waits up to 180 s for `<run>/state.json`, then prints the server and gateway addresses and pids, the member id, the workspace id and the clone path. The gateway's tokened URL stays in `state.json` (mode 600) and is never printed.
+5. Waits up to 180 s for `<run>/state.json`, then prints the server and gateway addresses and pids, the member id, the workspace id and the clone path. The gateway's tokened URL stays in `state.json` (mode 600) and is never printed. If the stack exits or the wait runs out, launch prints the last 30 lines of `<run>/stack.log` and runs `cleanup` itself.
 
-Ports come from a random block between 10000 and 24999 with the harness's claim files in `/tmp/aether-e2e-ports`, so two runs, or a run beside `make test-e2e`, do not collide. Launch took about 15 s in the proof sandbox; each drive of `drives/launch-session.ts` about 25 s on a warm daemon. A loaded machine stretches every step: a cold reader at load average 15-20 saw pages hold `Not connected` or `Loading session details…` for over a minute and drives take 100 s or more. Check `uptime` before driving (see Doctor).
+The stack handles `SIGTERM` from its first line, so `cleanup` at any moment after `launch` began stops whatever has started: the server and gateway the stack has spawned, whether or not `state.json` exists yet.
+
+Ports come from a random block between 10000 and 24999 with the harness's claim files in `/tmp/aether-e2e-ports`, so two runs, or a run beside `make test-e2e`, do not collide. Launch took 10 to 30 s in the proof sandbox and for a reviewer; each drive of `drives/launch-session.ts` about 25 s on a warm daemon. A loaded machine stretches every step: a cold reader at load average 15-20 saw pages hold `Not connected` or `Loading session details…` for over a minute and drives take 100 s or more. Check `uptime` before driving (see Doctor).
 
 **Why root.** Before it admits a launch, the server checks Docker's disk use and `lstat`s `<DockerRootDir>/engine-id` (`verifyLocalDocker`, `internal/runtime/docker_disk.go`). On a stock Docker that file is `-rw------- root` under `drwx--x--- /var/lib/docker`, so a server run as your user refuses every session with:
 
 ```
 scheduler: host capacity unavailable: runtime filesystems and host memory: Docker capacity filesystem discovery unavailable: local daemon identity could not be verified: lstat [redacted]: permission denied.
+the server's operator can check Docker with: sudo systemctl status docker
 ```
 
 `launch` checks whether your user can read that file. If it cannot, the stack, `cli` and `cleanup` run their root steps with `sudo -n`. The browser and the evidence stay with your user.
 
-When launch fails it prints the last 30 lines of `<run>/stack.log` and the cleanup command. Run that cleanup before trying again.
+When launch fails before the stack starts (a refused check, a failed mock-agent build), it prints the cleanup command. Run that cleanup before trying again.
 
 ## Doctor
 
@@ -90,7 +105,7 @@ Read-only. Run it before the first drive, and again after anything surprising:
 $H doctor /tmp/cfv-XXXXXX
 ```
 
-Each line is `ok` or `FAIL`. It checks that the supervisor, server and gateway pids run this run's command lines, that `dist/aether` matches `HEAD` and the launch commit, that the gateway answers this run's token (`GET /api/v1/capabilities`, version and commit), that `link.status` points at this run's server, that `server.info` signs in as this run's member, that workspace `project` exists, that agent `mock` is installed, and that `docker info` answers. It ends with `worth driving` (exit 0) or `not worth driving` (exit 1). On a FAIL, clean up and launch again rather than repairing by hand.
+Each line is `ok` or `FAIL`. It checks that the supervisor, server and gateway pids run this run's command lines on loopback, that `dist/aether` reports an abbreviation of both `HEAD` and the launch commit, and only then, stopping at the first FAIL, that the gateway answers this run's token (`GET /api/v1/capabilities`, version and commit), that `link.status` points at this run's server, that `server.info` signs in as this run's member, that workspace `project` exists, that agent `mock` is installed, and that `docker info` answers. It ends with `worth driving` (exit 0) or `not worth driving` (exit 1). On a FAIL, clean up and launch again rather than repairing by hand.
 
 Doctor cannot see a browser. The sidebar's `Not connected` (the dashboard has no `server.info` answer yet) and `Loading session details…` are the page waiting on the same gateway calls doctor makes, so doctor times its `server.info` call and reads the load average. When the load average is above the CPU count or the call took over 2 s, it prints a `note` line (not a FAIL): wait until `uptime` drops, run doctor again, and expect such pages until then. A drive does not wait for the dashboard to connect; its `expect` calls wait up to 30 s each.
 
@@ -110,9 +125,10 @@ $H drive /tmp/cfv-XXXXXX <script.ts> [--viewport desktop|phone] [--label name]
 | `open(query?)` | opens the tokened dashboard URL, adding `&<query>`, for example `open('run=' + id)` or `open('page=needs-you')` |
 | `step(title, fn)` | awaits `fn`, logs `ok` with its time or `FAIL` with the error, and rethrows, so the first failing step ends the drive (`failure.png`, exit 1) |
 | `shot(name)` | saves `NN-name.png` and the page's ARIA snapshot `NN-name.aria.txt` |
-| `rpc(method, params)`, `local(verb, params)` | a second view through the same gateway: `POST /api/v1/<method>` and `/local/v1/<verb>` |
+| `rpc(method, params)`, `local(verb, params)` | a second view through the same gateway: `POST /api/v1/<method>` and `/local/v1/<verb>`; `local` throws for a verb that is not read-only (see the hard rule) |
 | `cli(...args)` | runs `cloudfield <args>` through `$H cli` synchronously (no `await`), returns `{ code, stdout, stderr }`; it does not throw on a non-zero `code` |
-| `note(key, value)` | writes `values.json` |
+| `note(key, value)` | writes `values.json`, token redacted |
+| `unreached(entry, reason)` | records an entry point this viewport cannot reach: logs `unreached: <entry>: <reason>`, adds it to `values.json` under `unreached`, and the drive's last line then reads `partial (N entry points unreached ...)` instead of `passed` (exit 0) |
 | `viewport`, `state` | `desktop` or `phone`; `{ member_id, workspace_id, server_addr, repo }` |
 
 `rpc` answers are the protocol's JSON (`internal/protocol/wire.go`); for example `run.launch` answers `{ run: { id, ... } }`.
@@ -132,7 +148,7 @@ Prefer ARIA roles and names, route parameters and the mock agent's prompt string
 $H cli /tmp/cfv-XXXXXX -- cloudfield <command> [args]
 ```
 
-It runs `<run>/bin/cloudfield` as the test member, with the clone `<run>/repos/project` as the working directory, so commands that need a workspace find `project`. It prints the output and appends `$ cloudfield ...`, the output and `[exit N]` to `cli-transcript.txt` in the evidence directory. Interactive commands (`attach`, `terminal` without `exec`, `ssh`) have no terminal here; use their non-interactive forms. Examples that ran in the proof:
+It runs `<run>/bin/cloudfield` as the test member, with the clone `<run>/repos/project` as the working directory, so commands that need a workspace find `project`. It prints the output and appends `$ cloudfield ...`, the output and `[exit N]` to `cli-transcript.txt` in the evidence directory. `terminal` without `exec` is interactive and has no terminal here; use `terminal exec`. Commands outside the allowed list (see the hard rule) are refused. Examples that ran in the proof:
 
 ```sh
 $H cli /tmp/cfv-XXXXXX -- cloudfield status
@@ -142,9 +158,9 @@ $H cli /tmp/cfv-XXXXXX -- cloudfield memory add --kind convention "Use bun in we
 
 ## Evidence
 
-Everything lands in `/tmp/cloudfield-verify-evidence/<cfv-XXXXXX>/`, which `cleanup` never removes:
+Everything lands in `/tmp/cloudfield-verify-evidence-<uid>/<cfv-XXXXXX>/`, one root per user (`<uid>` is `id -u`), mode 700, which `cleanup` never removes. `launch` refuses when that root exists and is not yours.
 
-- `<label>-<viewport>/`: `steps.log` (each step, its time and result), `NN-name.png`, `NN-name.aria.txt`, `video.webm`, `values.json`, and `failure.png` when a drive failed. A drive never reuses a directory: a second drive with the same label and viewport writes `<label>-<viewport>-2/`, then `-3/`, and prints the directory first. The label defaults to the script's file name.
+- `<label>-<viewport>/` (mode 700): `steps.log` (each step, its time and result), `NN-name.png`, `NN-name.aria.txt`, `video.webm`, `values.json`, and `failure.png` when a drive failed. A drive never reuses a directory: a second drive with the same label and viewport writes `<label>-<viewport>-2/`, then `-3/`, and prints the directory first. The label defaults to the script's file name; `--label` takes one name of letters, digits, `.`, `_` and `-`.
 - The drive's own output is `steps.log`. For a transcript of every command you ran, pipe each through `2>&1 | tee -a <file>`; the token never reaches the terminal, so the file holds none.
 - `cli-transcript.txt`: every `cli` call, its output and exit code.
 - `server.log` and `stack.log`: copied by `cleanup` from the run directory.
@@ -155,7 +171,7 @@ A proof meets these standards:
 - It shows the action and the state after it: a shot before and after, not only the final screen.
 - It checks the side effect from a second view: `run.get`, `cloudfield sessions <id>`, `memory.brief`, `docker images`.
 - It names the feature id and the entry point used, and calls an unreached entry point a failure with the missing precondition, never "verified" through another path.
-- It holds test data only and never the gateway token. Page screenshots do not include an address bar. `drive` replaces the token with `[token]` in its logs and ARIA snapshots and refuses to finish if a text file still holds it. Check before sharing: `grep -rl 'token=' /tmp/cloudfield-verify-evidence/<cfv-XXXXXX>` prints nothing. `state.json` holds the token and is scratch, removed by cleanup.
+- It holds test data only and never the gateway token. Page screenshots do not include an address bar. `drive`, `note` and `cli` replace the token, and any `token=<value>`, with `[token]` before they write, and a drive that still finds the token in one of its text files deletes that file and fails. Check before sharing: `grep -rl 'token=' /tmp/cloudfield-verify-evidence-$(id -u)/<cfv-XXXXXX>` prints nothing. `state.json` holds the token and is scratch, removed by cleanup.
 
 For a pull request's "What it looks like" (docs/testing.md, "Pictures for a pull request"), the shots are already dark mode at desktop and phone width. Turn `video.webm` into a GIF with the commands there.
 
@@ -167,13 +183,14 @@ $H cleanup /tmp/cfv-XXXXXX
 
 Run it after every run, failed ones included. It acts only on what this run recorded or owns, never on a process name:
 
-1. Sends `SIGTERM` to the recorded supervisor pid. The supervisor asks the server for its members and runs (`member.list`, `run.list`), stops the gateway, then the server (`SIGTERM`, `SIGKILL` after 10 s), removes the containers `aether-run-<run-id>` and `aether-run-aether-terminal-<member-id>`, the agent updater containers and the saved environment images `aether/member-<member-id>`, and deletes its port claims. After 120 s without exit, the supervisor is killed, and so are the recorded server and gateway pids if they still run this run's command lines.
-2. Removes any container labelled `aether.managed=true` that mounts a path under the run directory, and `aether/member-<member-id>` images.
-3. Removes the `aether-agents` and `aether-egress` networks only if they did not exist before launch and `docker ps -a --filter network=<name>` lists no container: Docker removes a network that only stopped containers use, and they cannot start again. Removes `busybox:1.36` only if it did not exist before launch, and otherwise prints `keeping image busybox:1.36: it existed before launch`; Docker refuses while any container, stopped included, uses it, and a run that needs it later pulls it again.
-4. Copies `server.log` and `stack.log` into the evidence directory, then removes the run directory with `rm -rf --one-file-system` (as root when the run used root).
-5. Prints whether any root-owned file is left in the checkout, and lists the evidence directory.
+1. Sends `SIGTERM` to the recorded supervisor pid, after noting its child processes. The supervisor asks the server for its members and runs (`member.list`, `run.list`), stops the gateway, then the server (`SIGTERM`, `SIGKILL` after 10 s), then any child it started that had no handle yet (a cleanup in the middle of launch), removes the containers `aether-run-<run-id>` and `aether-run-aether-terminal-<member-id>`, the agent updater containers and the saved environment images `aether/member-<member-id>:<tag>` by tag, and deletes its own two port claims in `/tmp/aether-e2e-ports` (a regular file holding its pid; it reads no other entry there). After 120 s without exit, the supervisor is killed, and so are the children it had and the recorded server and gateway pids if they still run the same command lines.
+2. Removes any container labelled `aether.managed=true` that mounts a path under the run directory, and the member's `aether/member-<member-id>` tags (`docker rmi <tag>`, never by image id).
+3. Leaves `busybox:1.36` and the networks `aether-agents` and `aether-egress` alone: other runs on the daemon share them, they are cheap, and the next run reuses them.
+4. Copies `server.log` and `stack.log` into the evidence directory.
+5. When a process of this run still runs, Docker cannot be asked, or a removal fails, it prints what is left, keeps the run directory (so the same command can run again) and exits 1. Otherwise it removes the run directory with `rm -rf --one-file-system` (as root when the run used root).
+6. Prints whether any root-owned file is left in the checkout, and lists the evidence directory.
 
-Check afterwards: `docker ps -a` shows no `aether-run-` container of this run, `ls /tmp/cfv-XXXXXX` fails, and `git status --short` in the checkout is as before. The helper writes nothing in the checkout: state lives in the run directory and evidence outside it.
+Check afterwards: `docker ps -a` shows no `aether-run-` container of this run, `ls /tmp/cfv-XXXXXX` fails, and `git status --short` in the checkout is as before. The helper writes nothing tracked in the checkout: state lives in the run directory and evidence outside it, and the only files it causes in the checkout are the CLI's own `dist/cloudfield` and `dist/cloudfield-server` links (git-ignored).
 
 ## What a session sandbox can run, and what the proof did not do
 
@@ -189,7 +206,7 @@ Every step below differs from a real installation. A behavior that depends on on
 - A loopback gateway in headless Chromium stands in for the desktop app, the Android shell, the edge and the tailnet dashboard. No edge sign-in, invite through the edge or device approval is exercised.
 - The member is linked through the gateway's `link.apply` (the call the onboarding wizard's Connect step makes), not by clicking through the wizard, and the workspace comes from a local repository pushed with `repo.push`, not from GitHub. Publishing a pull request needs GitHub and is not reachable.
 - One member only. Multiplayer flows need a second gateway, which the helper does not start.
-- The Docker daemon is the sandbox's own and holds no other Cloudfield server; `launch` refuses one that does (see the hard rule). Two verification runs, or a run beside `make test-e2e`, share the networks `aether-agents` and `aether-egress`, the egress proxy port and the host's memory and disk; only the first server to bind port 3128 serves egress-limited sessions, so test those with one run on the daemon.
+- The Docker daemon is the sandbox's own and holds no other Cloudfield server; `launch` refuses the signs it can see of one (see the hard rule). Two verification runs, or a run beside `make test-e2e`, share the networks `aether-agents` and `aether-egress`, the egress proxy port and the host's memory and disk; only the first server to bind port 3128 serves egress-limited sessions, so test those with one run on the daemon.
 
 ## Helpers
 

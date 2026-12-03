@@ -3,9 +3,10 @@
 // documents every subcommand.
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import {
-  accessSync, chmodSync, chownSync, closeSync, constants, copyFileSync, existsSync, mkdirSync,
-  openSync, readFileSync, readdirSync, symlinkSync, writeFileSync,
+  accessSync, chmodSync, chownSync, closeSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync,
+  openSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs'
 import { createConnection } from 'node:net'
 import { availableParallelism, tmpdir } from 'node:os'
@@ -13,26 +14,31 @@ import path from 'node:path'
 import { createRequire } from 'node:module'
 
 import { GatewayClient } from '../../../web/e2e/harness/client'
-import { removeContainers, removeMemberImages, removeUpdaters, runContainer, terminalContainer } from '../../../web/e2e/harness/docker'
+import { removeContainers, removeUpdaters, runContainer, terminalContainer } from '../../../web/e2e/harness/docker'
 import { startGateway } from '../../../web/e2e/harness/gateway'
 import { seedRepo } from '../../../web/e2e/harness/git'
 import { binaries, repoRoot } from '../../../web/e2e/harness/paths'
-import { dockerReachable, standardImage, startServer } from '../../../web/e2e/harness/server'
+import { dockerReachable, startServer } from '../../../web/e2e/harness/server'
 import { memberID, seedWorkspace } from '../../../web/e2e/harness/setup'
 
 const skillDir = import.meta.dir
 const helper = path.join(skillDir, 'control-cloudfield')
 const madeBy = 'verify-cloudfield'
 const runPattern = /^\/tmp\/cfv-[A-Za-z0-9]{6}$/
-const evidenceRoot = '/tmp/cloudfield-verify-evidence'
+const uid = process.getuid?.() ?? 0
+const evidenceRoot = `/tmp/cloudfield-verify-evidence-${uid}`
 const claimsDir = '/tmp/aether-e2e-ports'
-const sharedNetworks = ['aether-agents', 'aether-egress']
-const publishedStandardRepo = 'ghcr.io/3xdevops/aether-standard'
+const defaultSocket = 'unix:///var/run/docker.sock'
+// The server's image sweep untags these repositories; the browser one only on a release-tagged build.
+const sweptRepos = ['ghcr.io/3xdevops/aether-standard', 'ghcr.io/3xdevops/aether-browser']
 const testRunPrefixes = ['/tmp/cfv-', path.join(tmpdir(), 'aether-e2e-')]
-const refusedCommands = new Set([
-  'link', 'init', 'gui', 'update', 'server', 'login', 'logout', 'edge', 'edge-ssh',
-  'servers', 'daemon', 'mcp', 'github', 'slack',
+// The commands the feature map uses. To allow another, add it here and to the feature file that drives it.
+const allowedCommands = new Set([
+  'status', 'sessions', 'session', 'message', 'interrupt', 'answer', 'close', 'pull', 'reopen',
+  'memory', 'terminal', 'env', 'wait', 'logs',
 ])
+// Gateway verbs that only read. Every other /local/v1 verb re-links the gateway, pushes, forwards or reaches an outside service.
+const readOnlyLocal = new Set(['link.status', 'daemon.status', 'edge.status', 'forward.status', 'sync.status', 'update.status', 'git.identity'])
 
 interface Meta {
   made_by: string
@@ -42,7 +48,7 @@ interface Meta {
   owner: { uid: number; gid: number }
   sudo: boolean
   commit: string
-  baseline: { networks: string[]; images: string[] }
+  launch_nonce: string
 }
 
 interface State {
@@ -67,7 +73,7 @@ function readJSON<T>(file: string): T {
 
 function redact(text: string, token?: string): string {
   const out = token ? text.replaceAll(token, '[token]') : text
-  return out.replace(/token=[^&\s"'<>]+/g, 'token=[token]')
+  return out.replace(/token=[^&\s"'<>]+/g, '[token]')
 }
 
 function alive(pid: number): boolean {
@@ -102,8 +108,15 @@ function childrenOf(parent: number): number[] {
   return out
 }
 
+// Every docker call names the default local socket, the one the server (started with `env -i`) uses.
+function dockerEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env, DOCKER_HOST: defaultSocket }
+  delete env.DOCKER_CONTEXT
+  return env
+}
+
 function docker(args: string[]): string {
-  return execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 }).trim()
+  return execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000, env: dockerEnv() }).trim()
 }
 
 function commitOf(binary: string): string {
@@ -113,25 +126,67 @@ function commitOf(binary: string): string {
   return match[1]
 }
 
-// Any run directory a subcommand acts on must be one `launch` made, so the
-// helper can never be pointed at a server it did not start.
+function ownedByCaller(file: string, kind: 'directory' | 'file'): string | undefined {
+  let st
+  try {
+    st = lstatSync(file)
+  } catch {
+    return `${file} is missing`
+  }
+  if (kind === 'directory' ? !st.isDirectory() : !st.isFile()) return `${file} is not a plain ${kind}`
+  if (st.uid !== uid) return `${file} belongs to uid ${st.uid}, not to you (uid ${uid})`
+  return undefined
+}
+
+// Any run directory a subcommand acts on must be one `launch` made for this
+// user, so the helper can never be pointed at a server it did not start.
 function ownRun(run: string | undefined): { run: string; meta: Meta } {
   if (!run) fail('name the run directory that `launch` printed, for example /tmp/cfv-Ab12Cd')
   const resolved = path.resolve(run)
   if (!runPattern.test(resolved)) fail(`${resolved} is not a run directory this helper made (/tmp/cfv-XXXXXX); refusing`)
   const metaFile = path.join(resolved, 'meta.json')
-  if (!existsSync(metaFile)) fail(`${metaFile} is missing: ${resolved} was not made by \`control-cloudfield launch\`; refusing`)
+  for (const problem of [ownedByCaller(resolved, 'directory'), ownedByCaller(metaFile, 'file')]) {
+    if (problem) fail(`${problem}: ${resolved} is not a run you launched; refusing`)
+  }
+  if ((lstatSync(resolved).mode & 0o077) !== 0) fail(`${resolved} is open to other users; a run directory launch made is mode 700; refusing`)
   const meta = readJSON<Meta>(metaFile)
   if (meta.made_by !== madeBy || meta.run !== resolved) fail(`${metaFile} does not describe ${resolved}; refusing`)
+  if (meta.owner.uid !== uid) fail(`${metaFile} records uid ${meta.owner.uid} as the launcher, not you (uid ${uid}); refusing`)
   return { run: resolved, meta }
 }
 
 function ownState(run: string): State {
   const file = path.join(run, 'state.json')
   if (!existsSync(file)) fail(`${file} is missing: the instance never became ready; read ${run}/stack.log, then run cleanup`)
+  const problem = ownedByCaller(file, 'file')
+  if (problem) fail(`${problem}; refusing`)
   const state = readJSON<State>(file)
   if (state.made_by !== madeBy || state.run !== run) fail(`${file} does not describe ${run}; refusing`)
   return state
+}
+
+// The checks doctor prints first; drive and cli refuse unless every one holds.
+function liveChecks(run: string, state: State): [boolean, string][] {
+  const has = (pid: number, ...words: string[]) => alive(pid) && words.every((w) => cmdline(pid).includes(w))
+  let url: URL | undefined
+  try {
+    url = new URL(state.gateway.url)
+  } catch {
+    // Reported below.
+  }
+  return [
+    [has(state.supervisor_pid, path.join(skillDir, 'cfv.ts'), 'stack', run), `supervisor pid ${state.supervisor_pid} runs cfv.ts stack ${run}`],
+    [has(state.server.pid, 'serve', '--data-dir', state.server.data_dir, '--addr', state.server.addr),
+      `server pid ${state.server.pid} serves ${state.server.addr} from ${state.server.data_dir}`],
+    [has(state.gateway.pid, 'gui', '--json', state.gateway.addr.split(':')[1]), `gateway pid ${state.gateway.pid} serves ${state.gateway.addr}`],
+    [state.server.addr.startsWith('127.0.0.1:') && state.gateway.addr.startsWith('127.0.0.1:') && url?.protocol === 'http:' && url.host === state.gateway.addr,
+      `server and gateway are on loopback and the dashboard URL names the gateway ${state.gateway.addr}`],
+  ]
+}
+
+function refuseUnlessLive(run: string, state: State): void {
+  const failed = liveChecks(run, state).filter(([ok]) => !ok)
+  if (failed.length > 0) fail(`refusing: ${failed.map(([, what]) => `not true: ${what}`).join('; ')}; run doctor`)
 }
 
 function asRoot(meta: Meta, argv: string[]): string[] {
@@ -142,7 +197,7 @@ function asRoot(meta: Meta, argv: string[]): string[] {
 // (internal/runtime/docker_disk.go verifyLocalDocker); a stock Docker keeps
 // that file readable by root only.
 function needsSudo(): boolean {
-  if (process.getuid?.() === 0) return false
+  if (uid === 0) return false
   const root = docker(['info', '--format', '{{.DockerRootDir}}'])
   try {
     accessSync(path.join(root, 'engine-id'), constants.R_OK)
@@ -169,9 +224,21 @@ function answers(host: string, port: number): Promise<boolean> {
   })
 }
 
+// The caller's docker must resolve to the socket the server will use.
+function dockerSelection(): string | undefined {
+  if (process.env.DOCKER_HOST && process.env.DOCKER_HOST !== defaultSocket) return `DOCKER_HOST is ${process.env.DOCKER_HOST}`
+  if (process.env.DOCKER_CONTEXT && process.env.DOCKER_CONTEXT !== 'default') return `DOCKER_CONTEXT is ${process.env.DOCKER_CONTEXT}`
+  const env = { ...process.env }
+  delete env.DOCKER_HOST
+  delete env.DOCKER_CONTEXT
+  const context = spawnSync('docker', ['context', 'show'], { encoding: 'utf8', env }).stdout?.trim()
+  if (context && context !== 'default') return `the current docker context is ${context}`
+  return undefined
+}
+
 // Evidence that a Cloudfield server this helper did not start uses the
 // daemon. SKILL.md, "The hard rule", says what each sign would let the
-// private server break.
+// private server break and what the check cannot see.
 async function otherServers(): Promise<string[]> {
   const found: string[] = []
   for (const id of listNames(['ps', '-aq', '--filter', 'label=aether.managed=true'])) {
@@ -180,17 +247,27 @@ async function otherServers(): Promise<string[]> {
       found.push(`container ${name.replace(/^\//, '')} carries aether.managed=true and mounts nothing under ${testRunPrefixes.map((p) => p + '*').join(' or ')}`)
     }
   }
-  for (const image of listNames(['images', publishedStandardRepo, '--format', '{{.Repository}}:{{.Tag}}'])) {
-    found.push(`image ${image} is present; the private server's image sweep would untag it unless a container uses it`)
+  for (const repo of sweptRepos) {
+    for (const image of listNames(['images', repo, '--format', '{{.Repository}}:{{.Tag}}'])) {
+      found.push(`image ${image} is present; the private server's image sweep would untag it unless a container uses it`)
+    }
   }
   if (listNames(['network', 'ls', '--format', '{{.Name}}']).includes('aether-egress')) {
     for (const gateway of docker(['network', 'inspect', 'aether-egress', '--format', '{{range .IPAM.Config}}{{.Gateway}} {{end}}']).split(' ')) {
       if (/^\d+\.\d+\.\d+\.\d+$/.test(gateway) && await answers(gateway, 3128)) {
-        found.push(`something listens on ${gateway}:3128, the egress proxy address on network aether-egress`)
+        found.push(`something listens on ${gateway}:3128, the egress proxy address on network aether-egress (another Cloudfield server, a verification run or make test-e2e included)`)
       }
     }
   }
   return found
+}
+
+function evidenceDir(): string {
+  if (!existsSync(evidenceRoot)) mkdirSync(evidenceRoot, { mode: 0o700 })
+  const problem = ownedByCaller(evidenceRoot, 'directory')
+  if (problem) fail(`${problem}; the evidence root must be yours alone`)
+  chmodSync(evidenceRoot, 0o700)
+  return evidenceRoot
 }
 
 async function launch(): Promise<void> {
@@ -198,8 +275,10 @@ async function launch(): Promise<void> {
   const head = execFileSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
   for (const binary of [bins.cli, bins.server]) {
     const commit = commitOf(binary)
-    if (!head.startsWith(commit)) fail(`${binary} is built from ${commit}, the checkout is at ${head.slice(0, 9)}; run \`make build\` first`)
+    if (!head.startsWith(commit)) fail(`${binary} is built from ${commit}, the checkout is at ${head.slice(0, 12)}; run \`make build\` first`)
   }
+  const selected = dockerSelection()
+  if (selected) fail(`${selected}, but the server always uses ${defaultSocket}; unset it so the checks and the server see the same daemon`)
   try {
     docker(['info', '--format', '{{.ServerVersion}}'])
   } catch (err) {
@@ -208,7 +287,7 @@ async function launch(): Promise<void> {
   const others = await otherServers()
   if (others.length > 0) {
     fail(`refusing to launch: this Docker daemon shows a Cloudfield server this helper did not start:\n${others.map((o) => `  - ${o}\n`).join('')}`
-      + 'A private server on the same daemon can untag that server\'s standard image and take over its egress proxy, so its sessions could break. '
+      + 'A private server on the same daemon can untag that server\'s images and take over its egress proxy, so its sessions could break. '
       + 'Run this skill on a machine or session sandbox whose Docker daemon holds nothing else. '
       + `If a listed image is your own and no server uses it, remove it with \`docker rmi <image>\` and launch again.`)
   }
@@ -218,22 +297,19 @@ async function launch(): Promise<void> {
   }
 
   const run = execFileSync('mktemp', ['-d', '/tmp/cfv-XXXXXX'], { encoding: 'utf8' }).trim()
-  const evidence = path.join(evidenceRoot, path.basename(run))
-  mkdirSync(evidence, { recursive: true })
+  const evidence = path.join(evidenceDir(), path.basename(run))
+  mkdirSync(evidence, { mode: 0o700 })
   const meta: Meta = {
     made_by: madeBy,
     run,
     repo: repoRoot,
     evidence,
-    owner: { uid: process.getuid?.() ?? 0, gid: process.getgid?.() ?? 0 },
+    owner: { uid, gid: process.getgid?.() ?? 0 },
     sudo,
-    commit: head.slice(0, 9),
-    baseline: {
-      networks: listNames(['network', 'ls', '--format', '{{.Name}}']).filter((n) => sharedNetworks.includes(n)),
-      images: listNames(['images', '--format', '{{.Repository}}:{{.Tag}}']).filter((i) => i === standardImage),
-    },
+    commit: head,
+    launch_nonce: randomBytes(16).toString('hex'),
   }
-  writeFileSync(path.join(run, 'meta.json'), JSON.stringify(meta, null, 2) + '\n')
+  writeFileSync(path.join(run, 'meta.json'), JSON.stringify(meta, null, 2) + '\n', { mode: 0o600 })
   console.log(`run       ${run}`)
   console.log(`evidence  ${evidence}`)
 
@@ -256,6 +332,7 @@ async function launch(): Promise<void> {
     `CLOUDFIELD_E2E_PORT_BASE=${portBase}`,
     'AETHER_NO_UPDATE_CHECK=1',
     `CFV_OWNER=${meta.owner.uid}:${meta.owner.gid}`,
+    `CFV_LAUNCH=${meta.launch_nonce}`,
   ]
   const argv = asRoot(meta, ['env', '-i', ...env, process.execPath, path.join(skillDir, 'cfv.ts'), 'stack', run])
   console.log(`starting the stack${sudo ? ' as root (sudo -n)' : ''}; log: ${run}/stack.log`)
@@ -268,7 +345,9 @@ async function launch(): Promise<void> {
   while (!existsSync(stateFile)) {
     if (child.exitCode !== null || Date.now() > deadline) {
       const tail = readFileSync(path.join(run, 'stack.log'), 'utf8').split('\n').slice(-30).join('\n')
-      fail(`the stack did not become ready:\n${redact(tail)}\nrun \`${helper} cleanup ${run}\``)
+      console.error(`control-cloudfield: the stack did not become ready:\n${redact(tail)}\ncleaning up`)
+      await cleanup(run)
+      process.exit(1)
     }
     await new Promise((resolve) => setTimeout(resolve, 500))
   }
@@ -281,16 +360,52 @@ async function launch(): Promise<void> {
   console.log(`next: ${helper} doctor ${run}`)
 }
 
-async function stack(run: string): Promise<void> {
-  const meta = readJSON<Meta>(path.join(run, 'meta.json'))
-  const [uid, gid] = (process.env.CFV_OWNER ?? '0:0').split(':').map(Number)
-  writeFileSync(path.join(run, 'supervisor.pid'), String(process.pid))
+// Removes `aether/member-<id>` images by their own tags, never by image id.
+function removeOwnImages(memberIDs: string[]): string[] {
+  const failed: string[] = []
+  for (const id of memberIDs) {
+    for (const tag of listNames(['images', '--filter', `reference=aether/member-${id}`, '--format', '{{.Repository}}:{{.Tag}}'])) {
+      const res = spawnSync('docker', ['rmi', tag], { encoding: 'utf8', env: dockerEnv() })
+      if (res.status === 0) console.log(`removed image ${tag}`)
+      else failed.push(`image ${tag}: ${res.stderr.trim()}`)
+    }
+  }
+  return failed
+}
+
+// Deletes this run's own port claims: regular files holding the supervisor's pid.
+function dropClaims(ports: string[], pid: number, remove: (file: string) => void): void {
+  for (const port of ports) {
+    const file = path.join(claimsDir, port)
+    try {
+      if (lstatSync(file).isFile() && readFileSync(file, 'utf8') === String(pid)) remove(file)
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
+async function stack(run: string | undefined): Promise<void> {
+  // Only launch starts the stack, once, on the run directory it just made.
+  if (!run || !runPattern.test(run)) fail('stack is started by launch only')
+  const metaFile = path.join(run, 'meta.json')
+  if (!existsSync(metaFile)) fail('stack is started by launch only')
+  const meta = readJSON<Meta>(metaFile)
+  if (meta.made_by !== madeBy || meta.run !== run || !process.env.CFV_LAUNCH || process.env.CFV_LAUNCH !== meta.launch_nonce) fail('stack is started by launch only')
+  for (const name of ['state.json', 'supervisor.pid', 'data']) {
+    if (existsSync(path.join(run, name))) fail(`${run}/${name} exists: this run already started; stack is started by launch only`)
+  }
+  const [ownerUid, ownerGid] = (process.env.CFV_OWNER ?? '0:0').split(':').map(Number)
+  writeFileSync(path.join(run, 'supervisor.pid'), String(process.pid), { flag: 'wx' })
   const serverLog = path.join(run, 'server.log')
   let server: Awaited<ReturnType<typeof startServer>> | undefined
   let gateway: Awaited<ReturnType<typeof startGateway>> | undefined
   let flush: ReturnType<typeof setInterval> | undefined
+  let stopping: Promise<void> | undefined
 
-  const teardown = async () => {
+  // A signal during startup and the failed startup it causes share one teardown.
+  const teardown = () => (stopping ??= tearDown())
+  const tearDown = async () => {
     if (flush) clearInterval(flush)
     let containers: string[] = []
     let members: string[] = []
@@ -310,23 +425,34 @@ async function stack(run: string): Promise<void> {
       await server.stop()
       writeFileSync(serverLog, server.output(), { mode: 0o644 })
     }
+    // A child that started before startServer or startGateway returned has no handle yet.
+    const signal = (pid: number, sig: NodeJS.Signals) => {
+      try {
+        process.kill(pid, sig)
+      } catch {
+        // It ended on its own.
+      }
+    }
+    const left = childrenOf(process.pid)
+    for (const pid of left) signal(pid, 'SIGTERM')
+    const until = Date.now() + 10_000
+    while (left.some(alive) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 200))
+    for (const pid of left.filter(alive)) signal(pid, 'SIGKILL')
     if (dockerReachable()) {
       await removeContainers(containers)
       await removeUpdaters(members)
-      await removeMemberImages(members)
+      for (const problem of removeOwnImages(members)) console.error(`teardown: ${problem}`)
     }
-    if (existsSync(claimsDir)) {
-      for (const port of readdirSync(claimsDir)) {
-        const file = path.join(claimsDir, port)
-        try {
-          if (readFileSync(file, 'utf8') === String(process.pid)) execFileSync('rm', ['-f', file])
-        } catch {
-          // Another run's claim changed under us; it is not ours.
-        }
-      }
-    }
+    const ports = [server?.addr, gateway?.addr].filter((a): a is string => Boolean(a)).map((a) => a.split(':')[1])
+    dropClaims(ports, process.pid, (file) => rmSync(file))
     console.log('teardown: done')
   }
+  const stop = async () => {
+    await teardown()
+    process.exit(0)
+  }
+  process.on('SIGTERM', stop)
+  process.on('SIGINT', stop)
 
   try {
     server = await startServer(run)
@@ -361,7 +487,7 @@ async function stack(run: string): Promise<void> {
     }
     const tmp = path.join(run, 'state.json.tmp')
     writeFileSync(tmp, JSON.stringify(state, null, 2) + '\n', { mode: 0o600 })
-    chownSync(tmp, uid, gid)
+    chownSync(tmp, ownerUid, ownerGid)
     execFileSync('mv', [tmp, path.join(run, 'state.json')])
     console.log(`ready: server ${server.addr}, gateway ${gateway.addr}, member ${id}, workspace ${workspaces[0].id} (meta commit ${meta.commit})`)
   } catch (err) {
@@ -369,13 +495,6 @@ async function stack(run: string): Promise<void> {
     await teardown()
     process.exit(1)
   }
-
-  const stop = async () => {
-    await teardown()
-    process.exit(0)
-  }
-  process.on('SIGTERM', stop)
-  process.on('SIGINT', stop)
 }
 
 async function doctor(runArg: string | undefined): Promise<void> {
@@ -386,16 +505,19 @@ async function doctor(runArg: string | undefined): Promise<void> {
     console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`)
     if (!ok) failed = true
   }
-  const has = (pid: number, ...words: string[]) => alive(pid) && words.every((w) => cmdline(pid).includes(w))
-  check(has(state.supervisor_pid, path.join(skillDir, 'cfv.ts'), 'stack', run), `supervisor pid ${state.supervisor_pid} runs cfv.ts stack ${run}`)
-  check(has(state.server.pid, 'serve', '--data-dir', state.server.data_dir, '--addr', state.server.addr),
-    `server pid ${state.server.pid} serves ${state.server.addr} from ${state.server.data_dir}`)
-  check(has(state.gateway.pid, 'gui', '--json', state.gateway.addr.split(':')[1]), `gateway pid ${state.gateway.pid} serves ${state.gateway.addr}`)
+  const stopIfFailed = () => {
+    if (!failed) return
+    console.log(`not worth driving: fix the FAIL lines or run \`${helper} cleanup ${run}\` and launch again`)
+    process.exit(1)
+  }
+  for (const [ok, what] of liveChecks(run, state)) check(ok, what)
   const head = execFileSync('git', ['-C', meta.repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
   const built = commitOf(binaries().cli)
-  check(head.startsWith(built) && built === meta.commit, `dist/aether is built from ${built}; checkout HEAD ${head.slice(0, 9)}; launched at ${meta.commit}`)
+  check(head.startsWith(built) && meta.commit.startsWith(built), `dist/aether is built from ${built}; checkout HEAD ${head.slice(0, 12)}; launched at ${meta.commit.slice(0, 12)}`)
   const dirty = execFileSync('git', ['-C', meta.repo, 'status', '--porcelain', '--', 'cmd', 'internal', 'web/src', 'go.mod', 'go.sum'], { encoding: 'utf8' }).trim()
   if (dirty) console.log(`note uncommitted changes under cmd/, internal/ or web/src: dist/ holds them only if \`make build\` ran after them`)
+  // The bearer goes only to a gateway whose identity has held so far.
+  stopIfFailed()
   const api = new GatewayClient(state.gateway.addr, state.gateway.token)
   const ask = async <T>(what: string, call: () => Promise<T>): Promise<T | undefined> => {
     try {
@@ -413,12 +535,15 @@ async function doctor(runArg: string | undefined): Promise<void> {
     return res.json() as Promise<{ version: string; commit: string }>
   })
   if (caps) check(caps.commit === built, `gateway answers this run's token; it serves the dashboard of ${caps.version} (${caps.commit})`)
+  stopIfFailed()
   const link = await ask('local link.status', () => api.local<{ linked: boolean; addr: string }>('link.status'))
   if (link) check(link.addr === state.server.addr, `gateway is linked to ${link.addr}, this run's server is ${state.server.addr}`)
+  stopIfFailed()
   const asked = Date.now()
   const info = await ask('server.info', () => api.rpc<{ server_version: string; member: { id: string; role: string } }>('server.info'))
   const took = Date.now() - asked
   if (info) check(info.member.id === state.member.id, `signed in as ${state.member.name} ${info.member.id} (${info.member.role}) on server ${info.server_version} in ${took} ms`)
+  stopIfFailed()
   const ws = await ask('workspace.list', () => api.rpc<{ workspaces: { id: string; name: string }[] }>('workspace.list'))
   if (ws) check(ws.workspaces.some((w) => w.id === state.workspace.id), `workspace ${state.workspace.name} ${state.workspace.id} exists`)
   const agents = await ask('agent.list', () => api.rpc<{ agents: { name: string; installed: boolean }[] }>('agent.list'))
@@ -429,22 +554,20 @@ async function doctor(runArg: string | undefined): Promise<void> {
   } catch {
     dockerOK = false
   }
-  check(dockerOK, 'docker info answers (sessions need it)')
+  check(dockerOK, `docker info answers on ${defaultSocket} (sessions need it)`)
   const load = Number(readFileSync('/proc/loadavg', 'utf8').split(' ')[0])
   const cpus = availableParallelism()
   if (load > cpus || took > 2000) {
     console.log(`note load average ${load} on ${cpus} CPUs, server.info took ${took} ms: pages can show \`Not connected\` or \`Loading session details…\` for a minute; wait until \`uptime\` drops below ${cpus}, then run doctor again`)
   }
-  if (failed) {
-    console.log(`not worth driving: fix the FAIL lines or run \`${helper} cleanup ${run}\` and launch again`)
-    process.exit(1)
-  }
+  stopIfFailed()
   console.log('worth driving')
 }
 
 async function drive(runArg: string | undefined, script: string | undefined, rest: string[]): Promise<void> {
   const { run, meta } = ownRun(runArg)
   const state = ownState(run)
+  refuseUnlessLive(run, state)
   if (!script) fail('name a drive script, for example drives/launch-session.ts')
   let viewport = 'desktop'
   let label = path.basename(script).replace(/\.[^.]+$/, '')
@@ -454,9 +577,19 @@ async function drive(runArg: string | undefined, script: string | undefined, res
     else fail(`unknown drive flag ${rest[i]}`)
   }
   if (viewport !== 'desktop' && viewport !== 'phone') fail('--viewport is desktop or phone')
-  let out = path.join(meta.evidence, `${label}-${viewport}`)
-  for (let n = 2; existsSync(out); n++) out = path.join(meta.evidence, `${label}-${viewport}-${n}`)
-  mkdirSync(out, { recursive: true })
+  if (!/^[A-Za-z0-9._-]+$/.test(label) || label.startsWith('.')) fail('--label is one name of letters, digits, `.`, `_` and `-`')
+  const ownerProblem = ownedByCaller(meta.evidence, 'directory')
+  if (ownerProblem) fail(`${ownerProblem}; refusing`)
+  let out = ''
+  for (let n = 1; !out; n++) {
+    const candidate = path.join(meta.evidence, n === 1 ? `${label}-${viewport}` : `${label}-${viewport}-${n}`)
+    try {
+      mkdirSync(candidate, { mode: 0o700 })
+      out = candidate
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
+    }
+  }
   console.log(`evidence  ${out}`)
   const token = state.gateway.token
   const logFile = path.join(out, 'steps.log')
@@ -477,6 +610,8 @@ async function drive(runArg: string | undefined, script: string | undefined, res
   page.on('pageerror', (err: Error) => log(`pageerror ${err.message}`))
   const api = new GatewayClient(state.gateway.addr, token)
   const values: Record<string, unknown> = {}
+  const unreached: { entry: string; reason: string }[] = []
+  const saveValues = () => writeFileSync(path.join(out, 'values.json'), redact(JSON.stringify(values, null, 2), token) + '\n')
   let shots = 0
   let failed = false
   const t = {
@@ -488,7 +623,10 @@ async function drive(runArg: string | undefined, script: string | undefined, res
       await page.goto(query ? `${state.gateway.url}&${query}` : state.gateway.url)
     },
     rpc: <T>(method: string, params: unknown = {}) => api.rpc<T>(method, params),
-    local: <T>(verb: string, params: unknown = {}) => api.local<T>(verb, params),
+    local: <T>(verb: string, params: unknown = {}) => {
+      if (!readOnlyLocal.has(verb)) throw new Error(`local('${verb}') is refused: it re-links the gateway, pushes, forwards or reaches an outside service; drives may call ${[...readOnlyLocal].join(', ')}`)
+      return api.local<T>(verb, params)
+    },
     cli: (...args: string[]) => {
       const res = spawnSync(helper, ['cli', run, '--', 'cloudfield', ...args], { encoding: 'utf8' })
       log(`cli cloudfield ${args.join(' ')} -> exit ${res.status}`)
@@ -496,7 +634,13 @@ async function drive(runArg: string | undefined, script: string | undefined, res
     },
     note: (key: string, value: unknown) => {
       values[key] = value
-      writeFileSync(path.join(out, 'values.json'), JSON.stringify(values, null, 2) + '\n')
+      saveValues()
+    },
+    unreached: (entry: string, reason: string) => {
+      unreached.push({ entry, reason })
+      values.unreached = unreached
+      saveValues()
+      log(`unreached: ${entry}: ${reason}`)
     },
     shot: async (name: string) => {
       const base = path.join(out, `${String(++shots).padStart(2, '0')}-${name}`)
@@ -534,22 +678,26 @@ async function drive(runArg: string | undefined, script: string | undefined, res
   }
   for (const file of readdirSync(out)) {
     if (/\.(txt|log|json)$/.test(file) && readFileSync(path.join(out, file), 'utf8').includes(token)) {
-      fail(`${path.join(out, file)} holds the gateway token; delete it before sharing the evidence`)
+      rmSync(path.join(out, file))
+      fail(`${path.join(out, file)} held the gateway token and was deleted`)
     }
   }
-  log(`${failed ? 'FAILED' : 'passed'}; evidence in ${out}`)
+  const verdict = failed ? 'FAILED' : unreached.length > 0 ? `partial (${unreached.length} entry points unreached, listed in values.json)` : 'passed'
+  log(`${verdict}; evidence in ${out}`)
   if (failed) process.exit(1)
 }
 
 function cli(runArg: string | undefined, rest: string[]): void {
   const { run, meta } = ownRun(runArg)
   const state = ownState(run)
-  if (!alive(state.server.pid)) fail(`this run's server (pid ${state.server.pid}) is not running; run doctor`)
+  refuseUnlessLive(run, state)
   const args = rest[0] === '--' ? rest.slice(1) : rest
   if (args[0] !== 'cloudfield') fail('usage: control-cloudfield cli <run> -- cloudfield <command> [args]; only the client CLI runs here')
-  if (refusedCommands.has(args[1] ?? '')) {
-    fail(`refusing \`cloudfield ${args[1]}\`: it re-links this profile, reaches an outside service or replaces a binary, and a verification run must stay on its own server`)
+  if (!allowedCommands.has(args[1] ?? '')) {
+    fail(`refusing \`cloudfield ${args[1] ?? ''}\`: cli runs only the commands the feature map uses (${[...allowedCommands].join(', ')}). `
+      + 'To allow another, check it takes no host path or outside address, add it to allowedCommands in cfv.ts and to the feature file that drives it')
   }
+  if (args[1] === 'message' && args.some((a) => /^--?attach(=|$)/.test(a))) fail('refusing `cloudfield message --attach`: it uploads a file from this host, and no feature uses it')
   const home = path.join(run, 'alice', 'home')
   const env = [
     `HOME=${home}`,
@@ -567,8 +715,8 @@ function cli(runArg: string | undefined, rest: string[]): void {
   const res = spawnSync(argv[0], argv.slice(1), { cwd: state.repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 300_000 })
   const output = redact((res.stdout ?? '') + (res.stderr ?? ''), state.gateway.token)
   process.stdout.write(output)
-  const entry = `$ ${args.join(' ')}\n${output}${output.endsWith('\n') || output === '' ? '' : '\n'}[exit ${res.status}]\n\n`
-  writeFileSync(path.join(meta.evidence, 'cli-transcript.txt'), entry, { flag: 'a' })
+  const entry = `$ ${redact(args.join(' '), state.gateway.token)}\n${output}${output.endsWith('\n') || output === '' ? '' : '\n'}[exit ${res.status}]\n\n`
+  writeFileSync(path.join(meta.evidence, 'cli-transcript.txt'), entry, { flag: 'a', mode: 0o600 })
   process.exit(res.status ?? 1)
 }
 
@@ -579,10 +727,17 @@ async function cleanup(runArg: string | undefined): Promise<void> {
     return spawnSync(full[0], full.slice(1), { encoding: 'utf8' })
   }
   const pidFile = path.join(run, 'supervisor.pid')
+  // launch has started the stack (stack.log exists) but the stack has not yet written its pid.
+  for (const until = Date.now() + 10_000; existsSync(path.join(run, 'stack.log')) && !existsSync(pidFile) && Date.now() < until;) {
+    await new Promise((resolve) => setTimeout(resolve, 200))
+  }
   const supervisor = existsSync(pidFile) ? Number(readFileSync(pidFile, 'utf8')) : 0
   const state = existsSync(path.join(run, 'state.json')) ? ownState(run) : undefined
   const ours = (pid: number, ...words: string[]) => pid > 0 && alive(pid) && words.every((w) => cmdline(pid).includes(w))
+  const left: string[] = []
   if (ours(supervisor, 'stack', run)) {
+    // Its children, read now: if it has to be killed, they are stopped by hand.
+    const kids = childrenOf(supervisor).map((pid) => ({ pid, argv: cmdline(pid) }))
     console.log(`stopping the stack (pid ${supervisor}); it stops the gateway, the server and their containers`)
     root(['kill', '-TERM', String(supervisor)])
     const deadline = Date.now() + 120_000
@@ -591,73 +746,57 @@ async function cleanup(runArg: string | undefined): Promise<void> {
       console.log(`the stack did not stop in 120 s; killing pid ${supervisor}`)
       root(['kill', '-KILL', String(supervisor)])
     }
+    for (const kid of kids) {
+      if (alive(kid.pid) && cmdline(kid.pid).join('\0') === kid.argv.join('\0')) {
+        console.log(`killing ${kid.argv.slice(0, 2).join(' ')} (pid ${kid.pid}), left by the stack`)
+        root(['kill', '-KILL', String(kid.pid)])
+      }
+    }
   }
   if (state) {
-    const left = [
+    const procs = [
       { what: 'server', pid: state.server.pid, words: ['serve', '--data-dir', state.server.data_dir] },
       { what: 'gateway', pid: state.gateway.pid, words: ['gui', '--json', state.gateway.addr.split(':')[1]] },
     ]
-    for (const { what, pid, words } of left) {
+    for (const { what, pid, words } of procs) {
       if (ours(pid, ...words)) {
         console.log(`killing the ${what} left behind (pid ${pid})`)
         root(['kill', '-KILL', String(pid)])
       }
     }
   }
+  const stillOurs = () => [
+    ...(ours(supervisor, 'stack', run) ? [supervisor] : []),
+    ...(state && ours(state.server.pid, 'serve', '--data-dir', state.server.data_dir) ? [state.server.pid] : []),
+    ...(state && ours(state.gateway.pid, 'gui', '--json', state.gateway.addr.split(':')[1]) ? [state.gateway.pid] : []),
+  ]
+  for (const until = Date.now() + 5000; stillOurs().length > 0 && Date.now() < until;) await new Promise((resolve) => setTimeout(resolve, 200))
+  for (const pid of stillOurs()) left.push(`process ${pid} (${cmdline(pid).slice(0, 3).join(' ')})`)
 
   try {
-    const managed = listNames(['ps', '-aq', '--filter', 'label=aether.managed=true'])
-    for (const id of managed) {
+    for (const id of listNames(['ps', '-aq', '--filter', 'label=aether.managed=true'])) {
       const sources = docker(['inspect', '--format', '{{range .Mounts}}{{.Source}} {{end}}', id]).split(' ')
-      if (sources.some((s) => s === run || s.startsWith(`${run}/`))) {
-        console.log(`removing container ${id}: it mounts ${run}`)
-        docker(['rm', '-f', id])
-      }
+      if (!sources.some((s) => s === run || s.startsWith(`${run}/`))) continue
+      console.log(`removing container ${id}: it mounts ${run}`)
+      const res = spawnSync('docker', ['rm', '-f', id], { encoding: 'utf8', env: dockerEnv() })
+      if (res.status !== 0) left.push(`container ${id}: ${res.stderr.trim()}`)
     }
-    if (state) {
-      for (const image of listNames(['images', '--filter', `reference=aether/member-${state.member.id}`, '--format', '{{.ID}}'])) {
-        console.log(`removing image ${image} (aether/member-${state.member.id})`)
-        docker(['rmi', '-f', image])
-      }
-    }
-    for (const network of sharedNetworks) {
-      if (meta.baseline.networks.includes(network) || !listNames(['network', 'ls', '--format', '{{.Name}}']).includes(network)) continue
-      // Docker removes a network that only stopped containers reference, and
-      // they cannot start again: another run's sleeping session would not wake.
-      const users = listNames(['ps', '-aq', '--filter', `network=${network}`])
-      if (users.length > 0) {
-        console.log(`keeping network ${network}: containers this run did not create still use it (${users.join(' ')})`)
-        continue
-      }
-      console.log(`removing network ${network}: it did not exist at launch and no container uses it`)
-      spawnSync('docker', ['network', 'rm', network], { stdio: 'inherit' })
-    }
-    if (meta.baseline.images.includes(standardImage)) {
-      console.log(`keeping image ${standardImage}: it existed before launch`)
-    } else if (listNames(['images', '--format', '{{.Repository}}:{{.Tag}}']).includes(standardImage)) {
-      console.log(`removing image ${standardImage}: this run pulled it`)
-      spawnSync('docker', ['rmi', standardImage], { stdio: 'inherit' })
-    }
+    if (state) left.push(...removeOwnImages([state.member.id]))
   } catch (err) {
-    console.error(`docker sweep failed: ${(err as { stderr?: string }).stderr ?? String(err)}`)
+    left.push(`Docker could not be asked (${((err as { stderr?: string }).stderr ?? String(err)).trim()}); containers and images of this run may remain`)
   }
 
-  if (supervisor > 0 && existsSync(claimsDir)) {
-    for (const port of readdirSync(claimsDir)) {
-      const file = path.join(claimsDir, port)
-      try {
-        if (readFileSync(file, 'utf8') === String(supervisor)) root(['rm', '-f', file])
-      } catch {
-        // Not ours, or already gone.
-      }
-    }
-  }
+  if (state) dropClaims([state.server.addr, state.gateway.addr].map((a) => a.split(':')[1]), supervisor, (file) => root(['rm', '-f', file]))
 
   for (const name of ['server.log', 'stack.log']) {
     const file = path.join(run, name)
     if (existsSync(file)) {
-      writeFileSync(path.join(meta.evidence, name), redact(readFileSync(file, 'utf8'), state?.gateway.token))
+      writeFileSync(path.join(meta.evidence, name), redact(readFileSync(file, 'utf8'), state?.gateway.token), { mode: 0o600 })
     }
+  }
+  if (left.length > 0) {
+    console.error(`control-cloudfield: cleanup is not finished; kept ${run} so it can run again. Left:\n${left.map((l) => `  - ${l}\n`).join('')}Fix the cause and run \`${helper} cleanup ${run}\` again.`)
+    process.exit(1)
   }
   const removed = root(['rm', '-rf', '--one-file-system', run])
   if (removed.status !== 0 || existsSync(run)) fail(`could not remove ${run}: ${removed.stderr}`)
