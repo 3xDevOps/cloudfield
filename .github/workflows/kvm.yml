@@ -51,13 +51,16 @@ jobs:
           ARTIFACT: ${{ steps.kernel.outputs.artifact }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$ARTIFACT&per_page=100" --jq '.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == (env.GITHUB_REPOSITORY_ID | tonumber) and .workflow_run.head_branch == "main") | "\(.id) \(.workflow_run.id) \(.workflow_run.head_sha)"' > "$RUNNER_TEMP/candidates"
+          # The branch by its full name, and then by its commit: a tag
+          # could be named main too.
+          main=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
           id=
           while read -r artifact run sha; do
             event=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .event) || continue
             case $event in push | schedule | workflow_dispatch) ;; *) continue ;; esac
             # main seen from that commit: ahead of it or the same when main
             # contains it, diverged or behind when it has commits main lacks.
-            main_is=$(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...main" --jq .status) || continue
+            main_is=$(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...$main" --jq .status) || continue
             case $main_is in ahead | identical) id=$artifact; break ;; esac
           done < "$RUNNER_TEMP/candidates"
           if [ -z "$id" ]; then

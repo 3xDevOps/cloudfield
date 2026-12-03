@@ -1461,9 +1461,9 @@ sudo env "PATH=$PATH" "HOME=$HOME" make test-kvm KVM_RUN='^TestKVMHelper$' KVM_S
 | `KVM_IMAGE` | `ghcr.io/3xdevops/aether-standard:latest` | The image the store and helper tests boot; the engine tests boot `ubuntu:24.04` |
 | `KVM_RUN` | `^TestKVM` | Passed to `go test -run` |
 | `KVM_SKIP_TESTS` | none | Passed to `go test -skip` |
-| `KVM_TIMEOUT` | `40m` | Passed to `go test -timeout`; a CI shard uses `25m`, under its job's 30 minutes |
 | `KVM_SKIP` | none | Packages to leave out |
 | `KVM_SHARD` | none | One shard of the table below; it sets the three above |
+| `KVM_TIMEOUT` | `40m` | Passed to `go test -timeout`; a CI shard uses `25m`, under its job's 30 minutes |
 
 CI's `kvm` job runs the tests in seven shards, each on a runner of its own
 and one package at a time there. A shard is the tests it names, so
