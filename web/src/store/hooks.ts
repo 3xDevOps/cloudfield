@@ -74,7 +74,7 @@ export function useRunPresentation(run: RunRecord): RunPresentation {
   }, [key])
 }
 
-/** When the state `run` shows began, as its sidebar row counts it. */
+/** When the state `run` shows began; a need counts as its sidebar row does. */
 export function useRunSince(run: RunRecord, state: PresentationState): string {
   const now = useClock()
   const since = useStore((s) => {
