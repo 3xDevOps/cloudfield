@@ -620,6 +620,29 @@ func TestConfigTreeAllowsOmittedRootPath(t *testing.T) {
 	}
 }
 
+// Not parallel: it sets the package's rename hook.
+func TestHomeUploadNeverReplacesAFileCreatedDuringTheWrite(t *testing.T) {
+	manager, err := New(filepath.Join(t.TempDir(), "homes"), t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, err := manager.Path("member-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs := filepath.Join(home, "recipe.sh")
+	beforeConfigRename = func() {
+		if writeErr := os.WriteFile(theirs, []byte("theirs"), 0o600); writeErr != nil {
+			t.Error(writeErr)
+		}
+	}
+	t.Cleanup(func() { beforeConfigRename = func() {} })
+	err = manager.HomeUpload("member-a", "recipe.sh", []byte("mine"), false, 0o755)
+	if content, _ := os.ReadFile(theirs); !errors.Is(err, ErrConfigConflict) || string(content) != "theirs" {
+		t.Fatalf("HomeUpload over a file created before its rename = %v, file %q; want a conflict and the file kept", err, content)
+	}
+}
+
 func TestHomeAndConfigWritesShareOneLockPerMember(t *testing.T) {
 	manager, err := New(filepath.Join(t.TempDir(), "homes"), t.TempDir(), nil)
 	if err != nil {

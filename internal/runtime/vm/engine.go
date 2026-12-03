@@ -115,6 +115,7 @@ type engine struct {
 	reserved  map[int]bool
 	dns       *dnsRelay
 	listenDNS func() (*dnsRelay, error)
+	primary   []netip.Addr
 
 	promotions sync.WaitGroup
 	builds     sync.WaitGroup

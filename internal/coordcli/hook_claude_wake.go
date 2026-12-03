@@ -65,9 +65,11 @@ func claudeWake(ctx context.Context, cfg Config, input hookEvent) (code int, err
 		data, err := os.ReadFile(claim)
 		return err == nil && string(data) == pid
 	}
-	// On SessionStart no unread mail has had a turn, so a resumed idle
-	// session with mail waiting wakes at once. At Stop, mail a hook only
-	// announced mid-turn still wakes.
+	// On startup, resume or clear no unread mail has had a turn, so an idle
+	// session with mail waiting wakes at once. After compaction, as at Stop,
+	// only mail no earlier wake started a turn for wakes; the SessionStart
+	// inbox hook re-announces the rest. At Stop, mail a hook only announced
+	// mid-turn still wakes.
 	var woken []string
 
 	ctx, cancel := context.WithTimeout(ctx, claudeWakeLifetime)
@@ -111,7 +113,7 @@ func claudeWake(ctx context.Context, cfg Config, input hookEvent) (code int, err
 		}
 		failures = 0
 		ids := wake.UnreadMessageIDs
-		if input.Name == "Stop" {
+		if input.Name == "Stop" || input.Source == "compact" {
 			woken = readHookNotices(wokenRecord).Mail
 		}
 		if wake.WakeAdmitted && hasNewMail(hookNotices{Unread: len(ids), Mail: ids}, woken) && owns() {

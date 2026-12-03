@@ -293,7 +293,7 @@ func TestIntegrationGitHubConnect(t *testing.T) {
 	}
 	// No gh anywhere means the image is what has to change, and the
 	// member still has to reopen the container it starts.
-	if missing.Remedy != "aether terminal stop" || missing.AdminRemedy == "" {
+	if missing.Remedy != "cloudfield terminal stop" || missing.AdminRemedy == "" {
 		t.Errorf("remedy = (%q, %q), want the reopen and an admin command", missing.Remedy, missing.AdminRemedy)
 	}
 	err = ctrl.Call(protocol.MethodGitHubConnect, struct{}{}, nil)

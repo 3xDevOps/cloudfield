@@ -2928,7 +2928,7 @@ describe('connect', () => {
   it('reports a rejected credential rather than an unreachable server', async () => {
     // The WebSocket upgrade rejects a bad token with no body, so the probe is
     // the only place that can say what went wrong.
-    const denial = 'a valid gateway token is required; restart `aether gui` for a fresh URL'
+    const denial = 'a valid gateway token is required; restart `cloudfield gui` for a fresh URL'
     const store = createRootStore()
     const stop = connect(
       store,
