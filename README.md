@@ -11,9 +11,7 @@
 
 [Quickstart](docs/quickstart.md) · [Install](docs/install.md) · [Docs](docs/) · [Contributing](CONTRIBUTING.md)
 
-<!-- Goes live once docs/media/demo.gif exists. Shot list and recording recipe: docs/media/README.md.
-![Cloudfield demo](docs/media/demo.gif)
--->
+![Cloudfield demo: launch a session from the Board, answer the agent's permission question, watch it edit a file, read the result](https://raw.githubusercontent.com/3xDevOps/cloudfield/5b3289279f1048481ac108ed6da6641427eb5bef/demo.gif)
 
 </div>
 
