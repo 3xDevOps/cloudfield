@@ -2,7 +2,9 @@ package webgate
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -12,9 +14,13 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/net/http2"
+	"golang.org/x/net/http2/hpack"
 
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -395,44 +401,29 @@ func TestConfigImportRefusalDoesNotMarkBackendFailuresUnstarted(t *testing.T) {
 	}
 }
 
+// Only the limit under test can answer before the client's two-second
+// read deadline: the other one is set far past it.
 func TestConfigImportBodyDeadlines(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		idle    time.Duration
-		total   time.Duration
-		trickle bool
+		name  string
+		idle  time.Duration
+		total time.Duration
 	}{
-		{name: "idle", idle: 80 * time.Millisecond, total: time.Second},
-		{name: "whole body", idle: 3 * time.Second, total: 500 * time.Millisecond, trickle: true},
+		{name: "idle", idle: 80 * time.Millisecond, total: time.Minute},
+		{name: "whole body", idle: time.Minute, total: 500 * time.Millisecond},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := importTestServer(t, &importTestBackend{}, tc.idle, tc.total)
-			conns := make([]net.Conn, 2)
 			readers := make([]*bufio.Reader, 2)
-			for i := range conns {
-				conns[i], readers[i] = importTestConn(t, server)
-				if _, err := fmt.Fprint(conns[i], "POST /api/v1/config.import HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 1000000\r\nExpect: 100-continue\r\n\r\n"); err != nil {
+			for i := range readers {
+				var conn net.Conn
+				conn, readers[i] = importTestConn(t, server)
+				if _, err := fmt.Fprint(conn, "POST /api/v1/config.import HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 1000000\r\nExpect: 100-continue\r\n\r\n"); err != nil {
 					t.Fatal(err)
 				}
 				importTestResponse(t, readers[i], http.StatusContinue)
-			}
-			if tc.trickle {
-				// Stop sending before the server closes the timed-out socket:
-				// a later write can reset it and discard the 408 on Windows.
-				for range 4 {
-					for _, conn := range conns {
-						if _, err := io.WriteString(conn, " "); err != nil {
-							t.Fatal(err)
-						}
-					}
-					time.Sleep(50 * time.Millisecond)
-				}
-				// An idle-only implementation must not satisfy this check.
-				deadline := time.Now().Add(2 * time.Second)
-				for _, conn := range conns {
-					if err := conn.SetReadDeadline(deadline); err != nil {
-						t.Fatal(err)
-					}
+				if err := conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+					t.Fatal(err)
 				}
 			}
 			for _, reader := range readers {
@@ -441,6 +432,155 @@ func TestConfigImportBodyDeadlines(t *testing.T) {
 			if status := importTestPost(t, server, "config.import", "{}"); status != http.StatusOK {
 				t.Fatalf("import after timed-out bodies = %d", status)
 			}
+		})
+	}
+}
+
+// stallBackend answers an import whose params ask for it with a result or
+// an error far larger than the socket buffers, once the test releases it;
+// entered receives one value per such call, after its admission.
+func stallBackend() (backend *importTestBackend, entered, release chan struct{}) {
+	large := strings.Repeat("x", 32<<20)
+	entered, release = make(chan struct{}, 2), make(chan struct{})
+	return &importTestBackend{call: func(_ context.Context, _ string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+		switch string(params) {
+		case `{"large":"result"}`:
+			entered <- struct{}{}
+			<-release
+			return json.RawMessage(`"` + large + `"`), nil
+		case `{"large":"error"}`:
+			entered <- struct{}{}
+			<-release
+			return nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: large}
+		}
+		return nil, nil
+	}}, entered, release
+}
+
+// stallImports starts two imports with body, whose clients never read the
+// reply, and checks that they hold both slots and then free them once the
+// stalled reply times out.
+func stallImports(t *testing.T, client *http.Client, url string, entered, release chan struct{}, start func(body string), body string, within time.Duration) {
+	t.Helper()
+	start(body)
+	start(body)
+	for range 2 {
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("stalled import never reached the backend")
+		}
+	}
+	if status := postImport(t, client, url); status != http.StatusServiceUnavailable {
+		t.Fatalf("config.import while two imports are admitted = %d, want 503", status)
+	}
+	close(release)
+	for end := time.Now().Add(within); postImport(t, client, url) != http.StatusOK; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("slots still held %s after the stalled replies started", within)
+		}
+	}
+}
+
+func postImport(t *testing.T, client *http.Client, url string) int {
+	t.Helper()
+	res, err := client.Post(url+"/api/v1/config.import", "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, res.Body)
+	_ = res.Body.Close()
+	return res.StatusCode
+}
+
+// An admitted import whose client stops reading a large reply, a result or
+// an error, frees its slot once a write stalls past the idle limit.
+func TestImportResultWriteDeadline(t *testing.T) {
+	for _, body := range []string{`{"large":"result"}`, `{"large":"error"}`} {
+		t.Run(body, func(t *testing.T) {
+			backend, entered, release := stallBackend()
+			server := importTestServer(t, backend, 2*time.Second, time.Minute)
+			start := func(body string) {
+				conn, _ := importTestConn(t, server)
+				// Without a small receive buffer the kernel may absorb the reply.
+				if err := conn.(*net.TCPConn).SetReadBuffer(4 << 10); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := fmt.Fprintf(conn, "POST /api/v1/config.import HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(body), body); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stallImports(t, server.Client(), server.URL, entered, release, start, body, 8*time.Second)
+		})
+	}
+}
+
+// Over HTTP/2 a client that grants a huge flow-control window and then
+// stops reading its TLS socket blocks the connection's frame writer, which
+// a stream's write deadline cannot unblock; the write-byte timeout must.
+func TestImportResultWriteDeadlineOverHTTP2(t *testing.T) {
+	for _, body := range []string{`{"large":"result"}`, `{"large":"error"}`} {
+		t.Run(body, func(t *testing.T) {
+			backend, entered, release := stallBackend()
+			g, err := New(Config{Authorize: admitAll(backend)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if g.srv.HTTP2 == nil || g.srv.HTTP2.WriteByteTimeout != g.configImportIdle {
+				t.Fatalf("HTTP/2 config = %+v, want a write-byte timeout of %s", g.srv.HTTP2, g.configImportIdle)
+			}
+			// Only the connection's timeout is shortened: the 30-second
+			// write deadline would hold the slot past this test's wait.
+			g.srv.HTTP2.WriteByteTimeout = 2 * time.Second
+			server := httptest.NewUnstartedServer(nil)
+			server.Config = g.srv
+			server.EnableHTTP2 = true
+			server.StartTLS()
+			t.Cleanup(func() {
+				server.Close()
+				_ = g.Close()
+			})
+			tlsConfig := server.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+			tlsConfig.NextProtos = []string{"h2"}
+			tlsConfig.ServerName = "127.0.0.1"
+			start := func(body string) {
+				tcp, err := net.Dial("tcp", server.Listener.Addr().String())
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = tcp.Close() })
+				conn := tls.Client(tcp, tlsConfig)
+				if err := conn.Handshake(); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := io.WriteString(conn, http2.ClientPreface); err != nil {
+					t.Fatal(err)
+				}
+				framer := http2.NewFramer(conn, conn)
+				if err := framer.WriteSettings(http2.Setting{ID: http2.SettingInitialWindowSize, Val: 1 << 30}); err != nil {
+					t.Fatal(err)
+				}
+				if err := framer.WriteWindowUpdate(0, 1<<30); err != nil {
+					t.Fatal(err)
+				}
+				var block bytes.Buffer
+				enc := hpack.NewEncoder(&block)
+				for _, f := range [][2]string{
+					{":method", "POST"}, {":scheme", "https"}, {":authority", server.Listener.Addr().String()},
+					{":path", "/api/v1/config.import"}, {"content-type", "application/json"}, {"content-length", strconv.Itoa(len(body))},
+				} {
+					if err := enc.WriteField(hpack.HeaderField{Name: f[0], Value: f[1]}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := framer.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: block.Bytes(), EndHeaders: true}); err != nil {
+					t.Fatal(err)
+				}
+				if err := framer.WriteData(1, true, []byte(body)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stallImports(t, server.Client(), server.URL, entered, release, start, body, 10*time.Second)
 		})
 	}
 }
