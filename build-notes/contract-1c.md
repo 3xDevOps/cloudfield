@@ -69,6 +69,27 @@ picks another option alone.
     `image:<config digest>`, `program:sha256:<disk bytes>`,
     `pack:<base commit id>`.
 
+14. **Changed 2026-12-03 (home stream, after review):** decision 12's
+    refusal is narrowed: a repeat with no kept result runs (it never
+    reached this service, or reached an earlier one). EIO only for a
+    repeat whose request differs from the kept call and for a repeat among
+    calls run past the 65,536 bound.
+15. **C2, a call left unknown across a primary restart:** the primary
+    sends a status-only repeat (the op id alone); the host answers from
+    its journal or `refused: the host never received op <id>` and writes
+    nothing; the primary records that and the rule per operation continues
+    with a new sequence number. While the primary lives it resends the
+    whole request. Pruning `host_ops` keeps the newest row per run and
+    generation.
+16. **R1:** a hold or release about a run the primary has no `host_ops`
+    rows for takes its position from `List`'s `VMState.seq` first.
+17. **Replies carry no secrets:** `CallReply.state` never carries env,
+    user, working_dir or sudo (the primary reads them from `List`), and
+    the journal strips state anyway.
+18. **Engine split:** E2a (`internal/hostvm`), E2b (`host serve` wiring),
+    E2c (admit and reservations). Home: H3a (a renamed-away node answers
+    ESTALE) is built; H3b (locks) is a written plan in #1493.
+
 Rule for every pull request, unchanged: a server with no host row behaves
 exactly as today, and its recovery does not wait for anything; a test
 proves it. Nothing reaches a host until L1. Migration numbers are
