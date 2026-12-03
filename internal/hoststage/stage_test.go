@@ -26,6 +26,9 @@ func (f *fakeImages) ImportImage(_ context.Context, ref, id string, r io.Reader)
 	if err != nil {
 		return vmimage.Base{}, err
 	}
+	if ref == "aether/long:1" {
+		return vmimage.Base{}, errors.New(strings.Repeat("\"", 3*maxError))
+	}
 	if string(data) != "saved "+ref {
 		return vmimage.Base{}, errors.New("vmimage: image " + ref + " has config digest sha256:other")
 	}
@@ -152,6 +155,14 @@ func TestServeRefusesBadHeaders(t *testing.T) {
 	}
 	if err := Send(ch, Header{Kind: KindProgram, Digest: digest("p"), Size: 1}, strings.NewReader("p")); err != nil {
 		t.Fatalf("a transfer after refused headers = %v", err)
+	}
+	frame(t, ch, `{"kind":"image","digest":"`+digest("abc")+`","size":3,"ref":"ubuntu:24.04"}`, "abc")
+	if got, want := readAnswer(t, ch), `{"error":"image \"ubuntu:24.04\" is not one only the primary has; the host pulls it itself"}`; got != want {
+		t.Fatalf("answer to a public image = %s, want %s", got, want)
+	}
+	err := Send(ch, Header{Kind: KindImage, Digest: digest("abc"), Size: 3, Ref: "aether/long:1"}, strings.NewReader("abc"))
+	if err == nil || !strings.HasSuffix(err.Error(), strings.Repeat("\"", maxError)+"…") {
+		t.Fatalf("a refusal with a long error = %.200v", err)
 	}
 	frame(t, ch, "not json", "")
 	if got := readAnswer(t, ch); !strings.HasPrefix(got, `{"error":"transfer header \"not json\": invalid character`) {

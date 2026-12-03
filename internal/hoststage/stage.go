@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // The kinds of transfer.
@@ -22,7 +24,13 @@ const (
 )
 
 // maxHeader bounds a transfer's header; a real one is under 300 bytes.
-const maxHeader = 4096
+// maxError bounds the error an answer carries, and maxAnswer the answer,
+// which JSON escaping may make up to six times as long.
+const (
+	maxHeader = 4096
+	maxError  = 8 << 10
+	maxAnswer = 6*maxError + 64
+)
 
 // Header comes before a transfer's Size bytes. Digest is the image's config
 // digest for an image, and the sha256 of the bytes for a program disk or a
@@ -54,8 +62,8 @@ func (h Header) check() error {
 	}
 	switch h.Kind {
 	case KindImage:
-		if h.Ref == "" {
-			return errors.New("an image transfer names no tag")
+		if !runtime.LocalOnlyImage(h.Ref) {
+			return fmt.Errorf("image %q is not one only the primary has; the host pulls it itself", h.Ref)
 		}
 	case KindProgram:
 	case KindPack:
@@ -106,7 +114,7 @@ func Send(ch io.ReadWriter, h Header, body io.Reader) error {
 	if err != nil {
 		return fmt.Errorf("hoststage: send %s: %w", h.Staged(), err)
 	}
-	line, err := bufio.NewReader(io.LimitReader(ch, maxHeader)).ReadBytes('\n')
+	line, err := bufio.NewReader(io.LimitReader(ch, maxAnswer)).ReadBytes('\n')
 	if err != nil {
 		return fmt.Errorf("hoststage: read the host's answer to %s: %w", h.Staged(), err)
 	}
@@ -162,6 +170,9 @@ func reply(ch io.Writer, err error, last bool) error {
 	a := answer{OK: err == nil}
 	if err != nil {
 		a.Error = err.Error()
+		if len(a.Error) > maxError {
+			a.Error = a.Error[:maxError] + "…"
+		}
 	}
 	line, _ := json.Marshal(a)
 	if _, writeErr := ch.Write(append(line, '\n')); writeErr != nil {
