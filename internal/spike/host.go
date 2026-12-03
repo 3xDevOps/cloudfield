@@ -17,6 +17,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 )
 
@@ -47,6 +49,7 @@ type vmSeq struct{ gen, seq int64 }
 
 type host struct {
 	eng     *vm.Spike
+	git     *gitengine.Engine
 	capture *stepCapture
 	dir     string
 
@@ -98,11 +101,11 @@ func HostMain(args []string) error {
 		return err
 	}
 	capture := installStepCapture()
-	eng, err := vm.NewSpike(*dir, *kernel, *server)
+	eng, git, err := vm.NewSpikeGit(*dir, *kernel, *server)
 	if err != nil {
 		return err
 	}
-	h := &host{eng: eng, capture: capture, dir: *dir, ops: map[string]*hostOp{}, vms: map[string]vmSeq{}, needs: map[string]bool{}, homes: map[string]net.Listener{}}
+	h := &host{eng: eng, git: git, capture: capture, dir: *dir, ops: map[string]*hostOp{}, vms: map[string]vmSeq{}, needs: map[string]bool{}, homes: map[string]net.Listener{}}
 	if err = h.openJournal(); err != nil {
 		return err
 	}
@@ -303,6 +306,13 @@ func (h *host) do(c Call) Result {
 		return fail(h.eng.Thaw(c.VM))
 	case "state":
 		return res
+	case "create-git":
+		spec, base, err := h.gitSpec(c)
+		if err != nil {
+			return fail(err)
+		}
+		res.Note = base
+		c.Op, c.Spec = "create", spec
 	}
 	steps, err := engineOp(h.eng, h.capture, c)
 	res.Steps = steps
@@ -313,6 +323,8 @@ func (h *host) do(c Call) Result {
 	}
 	if err == nil && c.Op == "destroy" {
 		h.closeHome(c.VM)
+		_ = h.git.RemoveRunCheckout(context.Background(), domain.RunID(c.VM))
+		_ = h.git.RemoveRunHistory(context.Background(), domain.RunID(c.VM))
 	}
 	return fail(err)
 }

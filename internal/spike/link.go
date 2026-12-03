@@ -88,6 +88,7 @@ type Result struct {
 	VMs         []VMInfo `json:"vms,omitempty"`
 	GroupFrozen bool     `json:"group_frozen,omitempty"`
 	Fenced      bool     `json:"fenced,omitempty"`
+	Note        string   `json:"note,omitempty"`
 }
 
 type streamRequest struct {

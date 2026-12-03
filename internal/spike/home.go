@@ -173,7 +173,7 @@ func homeUnit(vm string) string { return "spike-home-" + vm }
 
 func (d *daemon) homeRoot(vm string) string { return filepath.Join(d.p.dir, "homes", vm) }
 
-// homeCommand: home-start <vm> [-kept], home-stop <vm>, home-drop <vm>
+// homeCommand: home-start <vm> [-kept] [-shared <name>], home-stop <vm>, home-drop <vm>
 // <Method> [lose], b6-bench <vm>, b6-turn <vm> [n].
 func (d *daemon) homeCommand(ctx context.Context, w io.Writer, name string, rest []string) error {
 	if len(rest) == 0 {
@@ -187,17 +187,27 @@ func (d *daemon) homeCommand(ctx context.Context, w io.Writer, name string, rest
 	switch name {
 	case "home-start":
 		root := d.homeRoot(vm)
+		kept := false
+		for i := 1; i < len(rest); i++ {
+			switch {
+			case rest[i] == "-kept":
+				kept = true
+			case rest[i] == "-shared" && i+1 < len(rest) && filepath.Base(rest[i+1]) == rest[i+1]:
+				root = filepath.Join(d.p.dir, "homes", "shared-"+rest[i+1])
+				i++
+			}
+		}
 		if err := os.MkdirAll(filepath.Join(root, ".local", "bin"), 0o755); err != nil {
 			return err
 		}
-		for _, f := range [][2]string{{"spike-fsbench", "spike-fsbench"}, {"acp-mock", ".local/bin/acp-mock"}} {
+		for _, f := range [][2]string{{"spike-fsbench", "spike-fsbench"}, {"spike-writer", "spike-writer"}, {"acp-mock", ".local/bin/acp-mock"}} {
 			if out, err := exec.Command("cp", "/var/lib/aether/spike-bin/"+f[0], filepath.Join(root, f[1])).CombinedOutput(); err != nil {
 				return fmt.Errorf("cp %s: %w: %s", f[0], err, out)
 			}
 		}
 		self, _ := os.Executable()
 		argv := []string{"systemd-run", "--quiet", "--collect", "--unit=" + homeUnit(vm), self, "homeserve", "--sock", sock, "--root", root}
-		if len(rest) > 1 && rest[1] == "-kept" {
+		if kept {
 			argv = append(argv, "--kept")
 		}
 		_ = exec.Command("systemctl", "stop", homeUnit(vm)).Run()
@@ -236,7 +246,7 @@ func (d *daemon) homeCommand(ctx context.Context, w io.Writer, name string, rest
 		printJSON(w, map[string]any{"vm": vm, "turns": n, "start": dist(starts), "turn": dist(turns), "total": dist(totals)})
 		return nil
 	}
-	return fmt.Errorf("unknown command %q", name)
+	return d.b5Command(ctx, w, name, rest)
 }
 
 // turnPrompt stands in for what an agent does to its home in a turn: read

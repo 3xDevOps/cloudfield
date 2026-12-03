@@ -9,6 +9,9 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
 )
@@ -18,11 +21,37 @@ import (
 type Spike struct{ e *engine }
 
 func NewSpike(dataDir, kernel, server string) (*Spike, error) {
+	s, _, err := NewSpikeGit(dataDir, kernel, server)
+	return s, err
+}
+
+// NewSpikeGit is NewSpike with a git engine, as kvm_checkout_test.go builds
+// it: a session checkout made by CreateRunCheckoutAt goes on a disk of the
+// VM, served by its git service.
+func NewSpikeGit(dataDir, kernel, server string) (*Spike, *gitengine.Engine, error) {
 	images, err := vmimage.Open(filepath.Join(dataDir, "vm", "images"), kernel, nil, -1)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return &Spike{e: newEngine(Config{DataDir: dataDir, Images: images, Monitor: []string{server, MonitorCommand}, Helper: server, MinFreeDisk: -1}, SystemdUnits{}, dialHelper)}, nil
+	var git *gitengine.Engine
+	e := newEngine(Config{DataDir: dataDir, Images: images, Monitor: []string{server, MonitorCommand}, Helper: server, MinFreeDisk: -1,
+		CheckoutDisks: func(ctx context.Context, path, target string, uid, gid int) (string, guest.Checkout, bool, error) {
+			return git.VMCheckoutDisk(ctx, path, target, uid, gid)
+		},
+	}, SystemdUnits{}, dialHelper)
+	vms := &Runtime{vms: e}
+	bus, err := events.NewInProc(context.Background(), nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	git, err = gitengine.New(gitengine.Config{
+		ReposDir: filepath.Join(dataDir, "repos"), CheckoutsDir: filepath.Join(dataDir, "checkouts"), Bus: bus,
+		VM: &gitengine.VM{Disks: images, Guest: vms.Git},
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return &Spike{e: e}, git, nil
 }
 
 func (s *Spike) Create(ctx context.Context, key string, spec runtime.Spec) error {
