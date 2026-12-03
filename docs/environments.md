@@ -117,13 +117,14 @@ pushed to a registry.
   still uses is removed by the hourly cleanup after that container is gone.
   To fix a bad save, repair it and save again, or reset.
 - The new image also records the standard image your environment started
-  from, and its id where the runtime has one, as the labels
+  from, and the id the runtime reports for it, as the labels
   `aether.standard-image` and `aether.standard-image-id`; later saves keep
   them. An image saved before Cloudfield recorded them has neither, and a
   [recipe](#recipe) drafted from it names no standard image. The
-  standard image lists its own manual apt packages, apt sources and the
-  paths under `/usr/local` and `/opt` in `/usr/share/aether/baseline`, and
-  every image saved from it keeps that list.
+  standard image lists its own manual apt packages, the SHA-256 of each of
+  its apt source files, and the paths under `/usr/local` and `/opt` in
+  `/usr/share/aether/baseline`, and every image saved from it keeps that
+  list.
 - Every save is checked before it becomes your saved image
   ([Saved image checks](#saved-image-checks)).
 - Saving needs a running terminal. If it is stopped, `cloudfield env save` fails
@@ -633,8 +634,7 @@ What changes:
   and with `docker` each is removed before the next is created.
 - **Save environment** freezes the terminal's root filesystem while it
   copies the root disk, which holds only the changes since the image (well
-  under a second on a host whose filesystem can share blocks, such as XFS or
-  Btrfs), then builds a new base disk from the copy over the image while
+  under a second on the XFS with reflink session VMs need), then builds a new base disk from the copy over the image while
   the terminal goes on. A session started from a saved image gets a
   copy-on-write layer over it, as over any image. Writes to `/` wait
   meanwhile; the home and `/tmp` stay writable. A copy that takes longer

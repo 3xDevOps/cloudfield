@@ -210,8 +210,8 @@ type Program struct {
 type ContainerInfo struct {
 	// Image is the image reference captured when the container was created.
 	Image string
-	// ImageID is the id of that image: the config digest of a pulled
-	// image on both runtimes, local:<hex> for a VM's saved image.
+	// ImageID is the id the runtime reports for that image: Docker's image
+	// ID, or the VM image store's base id. The two are not comparable.
 	ImageID string
 	// User is the configured uid:gid (empty means the image default).
 	User string
