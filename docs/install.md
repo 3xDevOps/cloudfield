@@ -146,11 +146,11 @@ update alike. Any error of the check refuses the VM, a full data disk
 included (`no space left on device`), and the next VM starts once the
 check passes again.
 
-A server that [updates by itself](#automatic-updates) declines the build
-that rolled back and tries the next one: on a nightly channel every new
-build restarts the server, fails its first start and rolls back again.
-Set `AETHER_NO_UPDATE_CHECK=1` in `/etc/aether/aether-server.env` and
-restart the server to stop that until the data directory has moved.
+A server set to apply releases by itself, which is off by default
+([Automatic updates](#automatic-updates)), declines the build that rolled
+back and tries the next one: on a nightly channel every new build restarts
+the server, fails its first start and rolls back again. Turn that off with
+`cloudfield server update --auto off` until the data directory has moved.
 [Moving the data directory to XFS](#moving-the-data-directory-to-xfs)
 describes the move for a server installed on another filesystem.
 
@@ -235,8 +235,9 @@ A server whose data directory is on ext4, Btrfs or XFS without reflink
 must move it before it takes a release that needs XFS with reflink: on
 such a host the update rolls back. The move stops the server. A session VM
 that is asleep comes through it; one that still runs is stopped as on a
-host reboot, and its session starts again from its disks without its
-processes.
+host reboot: its session ends as `interrupted` with its work committed and
+its branch published, and cannot be reopened
+([failure-handling.md](failure-handling.md#what-happens-when)).
 
 1. Wait until the sessions are idle and asleep. No command saves every VM
    at once; `systemctl list-units 'aether-vm-*'` lists the VMs that still
@@ -307,16 +308,16 @@ processes.
 
 7. Wake a session that slept through the move. Once it answers, remove
    `/var/lib/aether.old`, or reuse the old filesystem's device.
-8. Take the release. A server whose own update rolled back on the old
-   filesystem has declined that build and waits for a newer one
+8. Take the release. A server that applied it by itself and rolled back on
+   the old filesystem has declined that build and waits for a newer one
    ([Automatic updates](#automatic-updates)):
 
    ```sh
    sudo cloudfield-server update
    ```
 
-   Remove `AETHER_NO_UPDATE_CHECK=1` from `/etc/aether/aether-server.env`
-   if you set it for the move, and restart the server.
+   Set automatic updates back if you turned them off for the move, for
+   example `cloudfield server update --auto idle`.
 
 ## The install script
 
