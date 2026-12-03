@@ -130,10 +130,10 @@ func New(cfg Config) (*Gateway, error) {
 			static.ServeHTTP(w, r)
 		}
 	}))
-	// Over HTTP/2 a write deadline cannot unblock a handler whose frames
-	// wait behind a full socket; only closing the connection frees it.
 	g.srv = &http.Server{Handler: g, ReadHeaderTimeout: httpReadHeaderTimeout,
-		HTTP2: &http.HTTP2Config{WriteByteTimeout: g.configImportIdle}}
+		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
+			return context.WithValue(ctx, connKey{}, c)
+		}}
 	return g, nil
 }
 
