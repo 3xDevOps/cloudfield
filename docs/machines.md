@@ -121,7 +121,9 @@ runs in the systemd slice `aether.slice`, and a host freezes that whole
 slice (writes `1` to `/sys/fs/cgroup/aether.slice/cgroup.freeze`) when:
 
 - `host serve` starts: the VMs stay frozen until the primary thaws them
-  over the link;
+  over the link. This release's primary does not send that thaw yet, so
+  `aether.slice` stays frozen on a joined host; the thaw arrives with the
+  primary's `Group` call, before the first VM launch on a host;
 - no heartbeat was answered for 30 seconds: `host serve` restarts
   `aether-host-freeze.timer` at every answer, and when it stops (its
   process died, or the link is down or stalled) the timer runs
