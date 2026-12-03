@@ -509,7 +509,8 @@ func (e *Engine) gitIn(ctx context.Context, dir string, env []string, args ...st
 
 // gitEnv is the sanitized environment for every git invocation: PATH for
 // tool discovery, no user or system config, no inherited GIT_* variables;
-// the configuration it adds is Config.GitConfig, then maintenance.auto=false.
+// the configuration it adds is Config.GitConfig, then settings, then
+// maintenance.auto=false.
 //
 // GIT_TERMINAL_PROMPT stops git itself from asking; the askpass pair stops
 // ssh-keygen from asking. A member home is agent-writable, so the signing
@@ -520,8 +521,8 @@ func (e *Engine) gitIn(ctx context.Context, dir string, env []string, args ...st
 // A fetch or push runs git maintenance, which takes objects/maintenance.lock.
 // git 2.56 runs it detached, so the lock outlives the fetch and a concurrent
 // clone --local of that repository fails to link it. maintenance.auto=false
-// comes last so Config.GitConfig cannot turn it back on.
-func (e *Engine) gitEnv() []string {
+// comes last so no other setting can turn it back on.
+func (e *Engine) gitEnv(settings ...string) []string {
 	return append([]string{
 		"PATH=" + os.Getenv("PATH"),
 		"HOME=" + os.TempDir(),
@@ -531,7 +532,7 @@ func (e *Engine) gitEnv() []string {
 		"SSH_ASKPASS=/bin/false",
 		"SSH_ASKPASS_REQUIRE=force",
 		"LC_ALL=C",
-	}, ConfigEnv(slices.Concat(e.cfg.GitConfig, []string{"maintenance.auto=false"}))...)
+	}, ConfigEnv(slices.Concat(e.cfg.GitConfig, settings, []string{"maintenance.auto=false"}))...)
 }
 
 // ConfigEnv gives git the settings, each "key=value", through its
