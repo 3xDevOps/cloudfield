@@ -89,7 +89,7 @@ func (s *Server) homeRemove(_ context.Context, member domain.MemberID, params js
 
 func (s *Server) homeUpload(_ context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
 	return homeCall(s, params, func(homes *memberhome.Manager, p protocol.HomeUploadParams) (struct{}, error) {
-		return struct{}{}, homes.HomeUpload(member, p.Path, p.Content, p.Overwrite)
+		return struct{}{}, homes.HomeUpload(member, p.Path, p.Content, p.Overwrite, 0o644)
 	})
 }
 

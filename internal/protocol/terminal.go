@@ -122,6 +122,21 @@ type EnvSaveResult struct {
 	Image string `json:"image"`
 }
 
+// EnvRecipePath is the member's environment recipe, relative to their home.
+const EnvRecipePath = ".aether/environment.sh"
+
+// EnvDraftParams replaces an existing recipe only with Overwrite.
+type EnvDraftParams struct {
+	Overwrite bool `json:"overwrite"`
+}
+
+// EnvDraftResult is the drafted recipe and whether it was written to
+// EnvRecipePath.
+type EnvDraftResult struct {
+	Draft   string `json:"draft"`
+	Written bool   `json:"written"`
+}
+
 // TerminalReader decodes the ordered records requested by Framed. Output is
 // streamed into p without allocating a frame-sized buffer; geometry and
 // control records are returned before the next output record.

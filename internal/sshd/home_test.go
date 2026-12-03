@@ -292,10 +292,39 @@ func TestHomeRPCRequiresLaunchAndOwnHome(t *testing.T) {
 	for _, method := range []string{
 		protocol.MethodHomeTree, protocol.MethodHomeRead, protocol.MethodHomeWrite, protocol.MethodHomeMkdir,
 		protocol.MethodHomeRename, protocol.MethodHomeRemove, protocol.MethodHomeUpload, protocol.MethodHomeDownload,
+		protocol.MethodEnvDraft,
 	} {
 		var pe *protocol.Error
 		if err := viewer.Call(method, struct{}{}, nil); !errors.As(err, &pe) || pe.Code != protocol.CodeDenied {
 			t.Errorf("viewer %s = %v, want CodeDenied", method, err)
 		}
+	}
+}
+
+func TestEnvDraftWritesTheRecipeOnlyWhenThereIsNone(t *testing.T) {
+	t.Parallel()
+	e := newHomeEnv(t)
+	recipe := filepath.Join(e.home, filepath.FromSlash(protocol.EnvRecipePath))
+	want := "#!/bin/sh\nset -e\n# drafted for " + string(e.member.ID) + "\n"
+	var got protocol.EnvDraftResult
+	if err := e.client.Call(protocol.MethodEnvDraft, protocol.EnvDraftParams{}, &got); err != nil || !got.Written || got.Draft != want {
+		t.Fatalf("env.draft = %+v, %v, want %q written", got, err, want)
+	}
+	if info, err := os.Stat(recipe); err != nil || info.Mode().Perm() != 0o755 {
+		t.Fatalf("recipe = %v, %v, want mode 0755", info, err)
+	}
+
+	e.seed(t, protocol.EnvRecipePath, "#!/bin/sh\nmine\n")
+	if err := e.client.Call(protocol.MethodEnvDraft, protocol.EnvDraftParams{}, &got); err != nil || got.Written || got.Draft != want {
+		t.Fatalf("env.draft over a recipe = %+v, %v, want the draft, not written", got, err)
+	}
+	if content, err := os.ReadFile(recipe); err != nil || string(content) != "#!/bin/sh\nmine\n" {
+		t.Fatalf("recipe after a refused draft = %q, %v, want it unchanged", content, err)
+	}
+	if err := e.client.Call(protocol.MethodEnvDraft, protocol.EnvDraftParams{Overwrite: true}, &got); err != nil || !got.Written {
+		t.Fatalf("env.draft --overwrite = %+v, %v", got, err)
+	}
+	if content, err := os.ReadFile(recipe); err != nil || string(content) != want {
+		t.Fatalf("recipe after overwrite = %q, %v, want the draft", content, err)
 	}
 }

@@ -24,6 +24,9 @@ The home survives every stop, save, reset and server restart:
 - Agent logins and other files the agent writes.
 - Agent configuration, uploaded with `cloudfield config push` or edited in
   **Files**.
+- Your environment recipe, `~/.aether/environment.sh`: the setup script that
+  rebuilds what you installed outside the home
+  ([environments.md](environments.md#recipe)).
 - The GitHub login in `~/.config/gh/hosts.yml`, the public signing key
   `~/.ssh/aether_signing.pub`, and `~/.gitconfig` (git identity, gh's
   credential helper, signing settings). The private signing key stays on the

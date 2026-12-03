@@ -987,6 +987,13 @@ func (f *fakeRuns) ResetEnvironment(_ context.Context, member domain.MemberID) e
 	return f.record(fmt.Sprintf("env-reset:%s", member))
 }
 
+func (f *fakeRuns) DraftEnvironment(_ context.Context, member domain.MemberID) (string, error) {
+	if err := f.record(fmt.Sprintf("env-draft:%s", member)); err != nil {
+		return "", err
+	}
+	return "#!/bin/sh\nset -e\n# drafted for " + string(member) + "\n", nil
+}
+
 func (f *fakeRuns) InstallAgent(_ context.Context, member domain.MemberID, command string) (string, int, error) {
 	if err := f.record(fmt.Sprintf("agent-install:%s:%s", member, command)); err != nil {
 		return "", 0, err

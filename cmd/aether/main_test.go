@@ -233,6 +233,7 @@ func TestSteerUsage(t *testing.T) {
 		{[]string{"env"}, "usage: cloudfield env save|reset"},
 		{[]string{"env", "save", "extra"}, "usage: cloudfield env save|reset"},
 		{[]string{"env", "reset", "extra"}, "usage: cloudfield env save|reset"},
+		{[]string{"env", "draft", "--force"}, "usage: cloudfield env save|reset [--yes]|draft [--overwrite]"},
 	}
 	for _, tc := range cases {
 		err := dispatch(tc.args)

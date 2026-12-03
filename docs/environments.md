@@ -119,7 +119,8 @@ pushed to a registry.
 - The new image also records the standard image your environment started
   from, and its id where the runtime has one, as the labels
   `aether.standard-image` and `aether.standard-image-id`; later saves keep
-  them. An image saved before Cloudfield recorded them has neither. The
+  them. An image saved before Cloudfield recorded them has neither, and a
+  [recipe](#recipe) drafted from it names no standard image. The
   standard image lists its own manual apt packages, apt sources and the
   paths under `/usr/local` and `/opt` in `/usr/share/aether/baseline`, and
   every image saved from it keeps that list.
@@ -234,6 +235,70 @@ scheduler: saved environment image "<tag>" is missing from the runtime; run aeth
 ```
 
 Cloudfield does not fall back to the standard image silently. Run `cloudfield env reset`.
+
+## Recipe
+
+A recipe is a setup script you keep in your home at `~/.aether/environment.sh`
+and run yourself. It is how your environment moves to a newer standard image
+or to another server, where a saved image cannot follow. Cloudfield never runs
+it.
+
+Draft one from what your environment holds:
+
+```sh
+cloudfield env draft
+```
+
+The command starts your environment if it is stopped, as `cloudfield terminal
+exec` does, and runs read-only commands in it through a login shell. It prints
+the draft on standard output and the next step on standard error. It writes
+the draft to `~/.aether/environment.sh`, executable, only when that file does
+not exist; otherwise nothing changes, and `cloudfield env draft --overwrite`
+replaces it.
+
+The draft starts with `#!/bin/sh` and `set -e`, and its header names the
+standard image your environment started from. It holds:
+
+- apt packages marked manual (`apt-mark showmanual`) that the standard image
+  does not mark manual, as `sudo apt-get install -y`. Names only, no versions.
+- Files in `/etc/apt/sources.list.d` the standard image does not have, as
+  comments and a command that writes each again. Keys are never copied: a
+  `TODO` line names the key file from `signed-by`, which you fetch with the
+  vendor's documented command. A key written inside a `.sources` file is left
+  out.
+- Global npm packages: from your own prefix as `npm install -g`, from the
+  image's Node as `sudo npm install -g`. npm, corepack and the agents and
+  adapters Cloudfield installs are left out.
+- Paths under `/usr/local` and `/opt`, two levels deep, that no apt package
+  owns and the standard image does not have, as comments with their size.
+  Nothing says how they were installed: add that command yourself.
+
+Anything else is missing: a file copied to `/usr/bin`, an edit in `/etc`, a pip
+or cargo install outside your home.
+
+The standard image lists its own packages, sources and paths in
+`/usr/share/aether/baseline`. An environment from an image without that list,
+a standard image built before it or a saved image made from one, gets no
+packages and no paths in its draft, because compared with the wrong base most
+of them would be wrong. Its sources are listed as comments only.
+`grep Commandline: /var/log/apt/history.log` in your environment shows the
+apt commands run there.
+
+Edit the recipe in **Files** or the terminal, then run it in a fresh
+environment and save:
+
+```sh
+cloudfield env reset
+cloudfield terminal
+bash ~/.aether/environment.sh
+cloudfield env save
+```
+
+On another server, put the file in your home there and run it the same way.
+
+A recipe runs as you, with passwordless `sudo`, beside your agent and GitHub
+logins, outside [egress control](#egress-control). Anyone who can write your
+home can change it, your own sessions included. Read it before you run it.
 
 ## Docker inside sessions
 

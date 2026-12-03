@@ -115,6 +115,12 @@ func TestInstallCommand(t *testing.T) {
 	if got := omp.InstallCommand(true); got != omp.InstallScript {
 		t.Fatalf("native agent InstallCommand(true) = %q, want its own install", got)
 	}
+	for _, p := range Profiles() {
+		npm := strings.Contains(p.InstallScript, "npm install -g")
+		if npm != (p.NPMPackage != "") || npm && !strings.Contains(p.InstallScript, " "+p.NPMPackage+";") {
+			t.Errorf("%s: NPMPackage %q does not name the package of %q", p.Name, p.NPMPackage, p.InstallScript)
+		}
+	}
 }
 
 // The adapter half of an update script leaves a member without the adapter
