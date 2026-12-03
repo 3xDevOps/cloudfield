@@ -116,11 +116,9 @@ func (f *Freezer) setHold(run string, generation int64, reason string, held bool
 	for k, v := range f.holds {
 		next[k] = v
 	}
-	if len(h.Reasons) == 0 {
-		delete(next, run)
-	} else {
-		next[run] = h
-	}
+	// A run with no reason left keeps its generation, so a late hold from
+	// an older one is still refused.
+	next[run] = h
 	b, err := json.MarshalIndent(next, "", "  ")
 	if err != nil {
 		return err

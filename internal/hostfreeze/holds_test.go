@@ -79,4 +79,7 @@ func TestHolds(t *testing.T) {
 	if h := f.Of("run-a"); len(h.Reasons) != 0 {
 		t.Fatalf("hold after the last release %+v", h)
 	}
+	if err := f.Hold("run-a", 2, HoldUnknown); err == nil {
+		t.Fatal("after the last release, took a late hold from an older generation")
+	}
 }
