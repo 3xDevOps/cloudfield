@@ -35,4 +35,9 @@ describe('launchTitle', () => {
     expect(launchTitle({ summary: 'Launch template "triage" in Payments: "Phase 2": claude (acp) on your account: "triage issue 42…"', task: 'triage issue 42\nthen label it', params: { workspace_id: 'ws_1', name: 'triage' } }))
       .toBe('Launch template "triage" in Payments: "Phase 2": claude (acp) on your account')
   })
+
+  it("trims the same characters as the server's strings.TrimSpace", () => {
+    expect(launchTitle(launch('Launch claude (acp) in api: "\uFEFFFix it"', '\uFEFFFix it'))).toBe('Launch claude (acp) in api')
+    expect(launchTitle(launch('Launch claude (acp) in api: "Fix it…"', '\u0085Fix it\u0085\nthen open a PR'))).toBe('Launch claude (acp) in api')
+  })
 })
