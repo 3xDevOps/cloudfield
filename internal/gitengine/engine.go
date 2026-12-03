@@ -522,7 +522,8 @@ func (e *Engine) gitIn(ctx context.Context, dir string, env []string, args ...st
 // and repacks. git 2.56 runs it detached, so it outlives the fetch, and a
 // concurrent clone --local of that repository fails to link a file it
 // removes. git 2.43's receive-pack runs gc --auto itself unless
-// receive.autoGC is false. These come last so no other setting can turn them back on.
+// receive.autoGC is false. These come last so Config.GitConfig and the
+// caller's settings cannot turn them back on.
 func (e *Engine) gitEnv(settings ...string) []string {
 	return append([]string{
 		"PATH=" + os.Getenv("PATH"),
