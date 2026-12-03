@@ -420,7 +420,9 @@ func signalChildren(signal unix.Signal) error {
 		return err
 	}
 	for _, pid := range children {
-		if err := unix.Kill(pid, signal); err != nil && !errors.Is(err, unix.ESRCH) {
+		// A descendant that gained privileges, such as through sudo, refuses
+		// the signal; the reap deadline still bounds the wait for it.
+		if err := unix.Kill(pid, signal); err != nil && !errors.Is(err, unix.ESRCH) && !errors.Is(err, unix.EPERM) {
 			return err
 		}
 	}
