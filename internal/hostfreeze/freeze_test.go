@@ -293,6 +293,40 @@ func TestFreezeDuringAnOperationFencesThenWaits(t *testing.T) {
 	}
 }
 
+// A freeze that comes while the first VM is created, before systemd has
+// made the slice, waits for the create and freezes the slice it made.
+func TestFreezeDuringTheFirstCreateFreezesTheNewSlice(t *testing.T) {
+	f, _, group := newTestFreezer(t)
+	writeFile(t, filepath.Join(group, "cgroup.events"), "populated 1\nfrozen 1\n")
+	made := group + ".later"
+	if err := os.Rename(group, made); err != nil {
+		t.Fatal(err)
+	}
+	end, err := f.Operation("create", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- f.Freeze(context.Background(), "timer", true, 0) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for !f.fenced(t.Context()) {
+		if time.Now().After(deadline) {
+			t.Fatal("not fenced while the create runs")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err := os.Rename(made, group); err != nil {
+		t.Fatal(err)
+	}
+	end()
+	if err = <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, filepath.Join(group, "cgroup.freeze")); got != "1" {
+		t.Fatalf("the slice the create made is not frozen: cgroup.freeze %q", got)
+	}
+}
+
 // The primary's thaw while the timer's freeze waits for an operation ends
 // the wait: the primary is back, and a late freeze would stop its VMs.
 func TestAThawSupersedesAWaitingFreeze(t *testing.T) {

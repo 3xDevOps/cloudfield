@@ -158,10 +158,6 @@ func (f *Freezer) hostDir() string { return filepath.Join(f.dataDir, "host") }
 func (f *Freezer) Freeze(ctx context.Context, by string, waitOps bool, keepTrying time.Duration) error {
 	thaws := f.thaws()
 	superseded := func() bool { return waitOps && f.thaws() != thaws }
-	if _, err := os.Stat(f.group); errors.Is(err, fs.ErrNotExist) {
-		f.log(map[string]any{"event": "no-group", "by": by})
-		return nil
-	}
 	unlock := f.exclusive(ctx, by, waitOps, superseded)
 	if err := ctx.Err(); err != nil {
 		unlock()
@@ -170,6 +166,13 @@ func (f *Freezer) Freeze(ctx context.Context, by string, waitOps bool, keepTryin
 	if superseded() {
 		unlock()
 		f.log(map[string]any{"event": "superseded", "by": by})
+		return nil
+	}
+	// systemd makes the slice with its first VM unit, so a create that
+	// was running may have made it.
+	if _, err := os.Stat(f.group); errors.Is(err, fs.ErrNotExist) {
+		unlock()
+		f.log(map[string]any{"event": "no-group", "by": by})
 		return nil
 	}
 	err := f.freezeOnce(ctx)
