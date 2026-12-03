@@ -441,8 +441,8 @@ func TestDialLinkedReportsARegionalRelayFailure(t *testing.T) {
 				return out
 			}
 			out := dial()
-			first := fmt.Sprintf("aether: connect to server %s through a regional relay: %s: ", w.serverID(), relay)
-			last := fmt.Sprintf("\naether: reached server %s through %s instead\n", w.serverID(), strings.TrimPrefix(edge.URL, "http://"))
+			first := fmt.Sprintf("cloudfield: connect to server %s through a regional relay: %s: ", w.serverID(), relay)
+			last := fmt.Sprintf("\ncloudfield: reached server %s through %s instead\n", w.serverID(), strings.TrimPrefix(edge.URL, "http://"))
 			if !strings.HasPrefix(out, first) || !strings.HasSuffix(out, last) || strings.Count(out, "\n") != 2 {
 				t.Fatalf("stderr = %q, want the relay's failure, then the edge that carried the connection", out)
 			}

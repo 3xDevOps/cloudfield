@@ -156,9 +156,9 @@ func (s *Scheduler) loginRefused(account domain.Account, agent, stamp string, ca
 // shipped agent has a login command.
 func signInSteps(agent string, profile harness.Profile) string {
 	if profile.LoginCommand == "" {
-		return "aether terminal, then " + agent + "'s own sign-in"
+		return "cloudfield terminal, then " + agent + "'s own sign-in"
 	}
-	return "dashboard Agents page, or aether agent login " + agent
+	return "dashboard Agents page, or cloudfield agent login " + agent
 }
 
 // environmentSignsIn reports whether a variable the workspace sets signs
@@ -406,7 +406,7 @@ func (s *Scheduler) loginRefusedAdvice(login runLogin, cause error, how refusedH
 	case login.fileProblem != "":
 		return fmt.Sprintf("%s's %s is signed out. Sign in: %s", login.owner, which, steps)
 	case how == refusedRestarting:
-		return fmt.Sprintf("Cloudfield restarted the agent to reread %s's login: send the message again. Refused again? Sign in: %s", login.owner, steps)
+		return fmt.Sprintf("Cloudfield restarted the agent to reread %s's login: send it again. Refused again? Sign in: %s", login.owner, steps)
 	case how == refusedAfterRestart:
 		return fmt.Sprintf("a restart did not help. Start a new session, or if %s's %s is signed out, sign in: %s", login.owner, which, steps)
 	}

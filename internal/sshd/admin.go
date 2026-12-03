@@ -408,7 +408,7 @@ func (s *Server) refuseOwner(ctx context.Context, m *domain.Member, action strin
 
 func ownerRefusal(action string, id domain.MemberID, owned []string) *protocol.Error {
 	return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-		"%s %s is refused while they own workspaces %s; give each a new owner first: aether workspace owner <workspace> <member-id>",
+		"%s %s is refused while they own workspaces %s; give each a new owner first: cloudfield workspace owner <workspace> <member-id>",
 		action, id, strings.Join(owned, ", "))}
 }
 
