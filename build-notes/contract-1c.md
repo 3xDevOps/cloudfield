@@ -49,6 +49,18 @@ picks another option alone.
     proposed text; `host_ops` rows are pruned by age (30 days for answered
     rows, open rows kept).
 
+12. **Home request ids (changed 2026-12-03 on the home stream's finding).**
+    The service refuses only a repeat that this service instance could
+    have run: it records, per guest boot, the lowest operation number seen
+    as a first attempt; a repeat below it (or before any first attempt)
+    runs as today; at or above it with no kept result it fails EIO; a
+    repeat whose request differs from the kept one fails EIO. Results are
+    not kept by time: the guest sends `cloudfield-op-done-below` and the
+    service drops results below it and a previous boot's results; hard cap
+    65,536 kept results per service. Reason: a local VM's home service is
+    new after every sleep and wake, so the draft's rule failed calls main
+    re-runs, and a 3-minute timer bounds neither memory nor a long sleep.
+
 Rule for every pull request, unchanged: a server with no host row behaves
 exactly as today, and its recovery does not wait for anything; a test
 proves it. Nothing reaches a host until L1. Migration numbers are
