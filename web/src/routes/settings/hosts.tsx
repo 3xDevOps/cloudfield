@@ -222,8 +222,8 @@ function HomeRow({ host: h, client, saved }: { host: Host; client: HostsClient; 
       label="Let this machine serve my home"
       labelFor={id}
       help={joined
-        ? 'A machine that serves your home can read and write your agent logins and your files there. You can allow it once a super admin picks its mode.'
-        : 'A machine that serves your home can read and write your agent logins and your files there.'}
+        ? 'A machine that serves your home can read and write all of it: your agent logins, your gh token, and files your sessions on every machine use. You can allow it once a super admin picks its mode.'
+        : 'A machine that serves your home can read and write all of it: your agent logins, your gh token, and files your sessions on every machine use.'}
       control={(
         <Switch
           id={id}

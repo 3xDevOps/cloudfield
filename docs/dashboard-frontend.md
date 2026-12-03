@@ -8349,7 +8349,8 @@ Categories:
       at once (`host.set`).
     - **Let this machine serve my home**, every member's own switch
       (`host.member.set`): a machine that serves your home can read and
-      write your agent logins and your files there.
+      write all of it: your agent logins, your gh token, and files your
+      sessions on every machine use.
     - **Session cap**: a number and **Save** for a super admin
       (`host.set`), the number for anyone else.
     - **Workspaces**, for a super admin: one checkbox per workspace,
