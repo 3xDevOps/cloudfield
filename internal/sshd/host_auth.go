@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"os"
 	"strings"
 	"time"
 
@@ -91,12 +92,13 @@ func (s *Server) admitHost(ctx context.Context, cm ssh.ConnMetadata, id domain.H
 // checkHostTailnet refuses a host connection from a tailnet node that is
 // not tagged, at the join and at every connection. An address the
 // resolver does not know is not on the tailnet, unless it is a tailnet
-// address: then the refusal fails closed, as it does with no resolver,
-// which a server that started before tailscaled has.
+// address: then the refusal fails closed. A server with no resolver
+// checks nothing, unless tailscaled started after it: then a connection
+// from a tailnet address may be a tailnet node it cannot see.
 func (s *Server) checkHostTailnet(ctx context.Context, cm ssh.ConnMetadata) error {
 	if s.cfg.WhoIs == nil {
-		if tailnetAddress(cm.RemoteAddr()) {
-			return hostRefusal(fmt.Errorf("sshd: host connection from tailnet address %s with no tailscaled resolver", cm.RemoteAddr()), BannerHostUntagged+": this server started without tailscaled, so it cannot tell; restart it")
+		if _, err := os.Stat(s.tailscaledSocket); err == nil && tailnetAddress(cm.RemoteAddr()) {
+			return hostRefusal(fmt.Errorf("sshd: host connection from tailnet address %s; tailscaled started after this server", cm.RemoteAddr()), BannerHostUntagged+": tailscaled started after this server, so it cannot tell; restart the server")
 		}
 		return nil
 	}

@@ -288,6 +288,9 @@ type Server struct {
 
 	// hosts is what the server knows of its hosts' links.
 	hosts *hostRegistry
+	// tailscaledSocket is where a host check looks for a tailscaled that
+	// started after this server.
+	tailscaledSocket string
 }
 
 // New builds a server, loading (or generating) the host key.
@@ -351,6 +354,7 @@ func New(cfg Config) (*Server, error) {
 		baseCtx:          context.Background(),
 		launchRoom:       make(chan struct{}, 1),
 		hosts:            newHostRegistry(),
+		tailscaledSocket: DefaultTailscaledSocket,
 	}
 	sc := &ssh.ServerConfig{PublicKeyCallback: s.authenticate, VerifiedPublicKeyCallback: s.verifiedKey}
 	if cfg.WhoIs != nil {

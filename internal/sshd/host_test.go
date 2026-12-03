@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -432,7 +434,7 @@ func TestEdgeRefusesHostUsers(t *testing.T) {
 		if err == nil || banner == "" {
 			t.Fatalf("relayed %s = %v, banner %q; want refused", strings.SplitN(user, ":", 2)[0], err, banner)
 		}
-		if _, secret, ok := strings.Cut(user, "-"); ok && strings.Contains(banner, secret) {
+		if i := strings.LastIndex(user, "-"); strings.HasPrefix(user, "host-join:") && strings.Contains(banner, user[i+1:]) {
 			t.Fatalf("relayed join's refusal repeats the code's secret: %q", banner)
 		}
 	}
@@ -538,10 +540,20 @@ func TestHostTailnetOutageFailsClosed(t *testing.T) {
 		t.Fatalf("recorded refusal = %q; want the lookup failure", got)
 	}
 
-	// A server that started before tailscaled has no resolver at all.
+	// A server with no resolver admits any address while there is no
+	// tailscaled, as on a network that uses 100.64.0.0/10 without
+	// Tailscale, and refuses tailnet addresses once tailscaled started
+	// after it.
 	bare := newTestEnv(t, nil)
-	if err := bare.srv.checkHostTailnet(context.Background(), tailnet); err == nil || !strings.Contains(err.Error(), "no tailscaled resolver") {
-		t.Fatalf("tailnet address with no resolver = %v; want refused", err)
+	bare.srv.tailscaledSocket = filepath.Join(t.TempDir(), "tailscaled.sock")
+	if err := bare.srv.checkHostTailnet(context.Background(), tailnet); err != nil {
+		t.Fatalf("100.64 address with no resolver and no tailscaled = %v; want admitted", err)
+	}
+	if err := os.WriteFile(bare.srv.tailscaledSocket, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := bare.srv.checkHostTailnet(context.Background(), tailnet); err == nil || !strings.Contains(err.Error(), "tailscaled started after this server") {
+		t.Fatalf("tailnet address once tailscaled started = %v; want refused", err)
 	}
 	if err := bare.srv.checkHostTailnet(context.Background(), lan); err != nil {
 		t.Fatalf("LAN address with no resolver = %v; want admitted", err)
