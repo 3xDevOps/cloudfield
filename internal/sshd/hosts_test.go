@@ -1,0 +1,271 @@
+package sshd
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+func joinTestHost(t *testing.T, e *testEnv, name string) *domain.Host {
+	t.Helper()
+	ctx := context.Background()
+	if err := e.db.SetHostJoinCode(ctx, "hash-"+name, time.Now().Add(time.Hour), 5); err != nil {
+		t.Fatal(err)
+	}
+	h := &domain.Host{Name: name, PublicKey: string(ssh.MarshalAuthorizedKey(newSigner(t).PublicKey()))}
+	if err := e.db.JoinHost(ctx, "hash-"+name, h, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+func hostCall(t *testing.T, caller *Local, method string, params any) (json.RawMessage, *protocol.Error) {
+	t.Helper()
+	raw, err := json.Marshal(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return caller.Call(context.Background(), method, raw)
+}
+
+func listHostsAs(t *testing.T, caller *Local) []protocol.Host {
+	t.Helper()
+	raw, perr := hostCall(t, caller, protocol.MethodHostList, struct{}{})
+	if perr != nil {
+		t.Fatalf("host.list: %v", perr)
+	}
+	var res protocol.HostListResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		t.Fatal(err)
+	}
+	return res.Hosts
+}
+
+// A server with no host answers host.list with an empty list, records no
+// audit entry for it, and has no host after.
+func TestHostListWithNoHost(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	asSuperAdmin(t, e)
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	for _, caller := range []*Local{e.srv.Local(e.member.ID), e.srv.Local(bob.ID)} {
+		raw, perr := hostCall(t, caller, protocol.MethodHostList, struct{}{})
+		if perr != nil || string(raw) != `{"hosts":[]}` {
+			t.Fatalf("host.list = %s, %v; want an empty list", raw, perr)
+		}
+	}
+	entries, err := e.db.ListAudit(context.Background(), store.AuditQuery{Limit: 50})
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("audit = %v, %v; want none", entries, err)
+	}
+	if hosts, err := e.db.ListHosts(context.Background()); err != nil || len(hosts) != 0 {
+		t.Fatalf("hosts = %v, %v", hosts, err)
+	}
+}
+
+// Every host method, from every kind of caller: a member, an admin and a
+// super admin on the dashboard, the super admin's assistant, a connector
+// with every scope, a super admin on an edge device nobody approved, and
+// a member waiting for approval.
+func TestHostMethodsAuthorization(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	asSuperAdmin(t, e)
+	ctx := context.Background()
+	_, collab := addMember(t, e, "Cleo", domain.RoleCollaborator, false)
+	_, admin := addMember(t, e, "Abe", domain.RoleAdmin, false)
+	_, pending := addMember(t, e, "Pat", domain.RoleSuperAdmin, true)
+	if err := identities(t, e).BindIdentity(ctx, &domain.Identity{Member: e.member.ID, Provider: "github", Subject: "3003", Login: "sup"}); err != nil {
+		t.Fatal(err)
+	}
+	dev := &domain.Device{Member: e.member.ID, Provider: "github", Subject: "3003",
+		Credential: edgeproto.DeviceKeyLine(newSigner(t).PublicKey()), Label: "laptop", Status: domain.DevicePending}
+	if err := identities(t, e).RegisterDevice(ctx, dev); err != nil {
+		t.Fatal(err)
+	}
+	h := joinTestHost(t, e, "box")
+	id := string(h.ID)
+	mode := "named"
+	params := map[string]any{
+		protocol.MethodHostList:         struct{}{},
+		protocol.MethodHostSet:          protocol.HostSetParams{HostID: id, Mode: &mode},
+		protocol.MethodHostWorkspaceSet: protocol.HostWorkspaceSetParams{HostID: id, WorkspaceID: string(e.ws.ID), Allowed: true},
+		protocol.MethodHostMemberSet:    protocol.HostMemberSetParams{HostID: id, Allowed: true},
+		protocol.MethodHostRemove:       protocol.HostRemoveParams{HostID: id},
+	}
+	// host.remove last: after it the host is gone.
+	methods := []string{protocol.MethodHostList, protocol.MethodHostSet, protocol.MethodHostWorkspaceSet,
+		protocol.MethodHostMemberSet, protocol.MethodHostRemove}
+	const (
+		ok          = ""
+		superOnly   = "requires the super_admin role"
+		noAssistant = "the assistant cannot change a host"
+		noConnector = "cannot call this method; no connector can"
+		noDevice    = "needs an approved device"
+		isPending   = "membership pending admin approval"
+	)
+	connector := e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "ChatGPT",
+		[]string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl})
+	device := func(method string, raw json.RawMessage) *protocol.Error {
+		_, perr := e.srv.dispatch(withDevice(e.member.ID, dev), e.member.ID, method, raw)
+		return perr
+	}
+	for _, tc := range []struct {
+		name string
+		call func(method string, raw json.RawMessage) *protocol.Error
+		want map[string]string
+	}{
+		{"collaborator", localCall(e.srv.Local(collab.ID)), map[string]string{
+			protocol.MethodHostSet: superOnly, protocol.MethodHostWorkspaceSet: superOnly, protocol.MethodHostRemove: superOnly}},
+		{"admin", localCall(e.srv.Local(admin.ID)), map[string]string{
+			protocol.MethodHostSet: superOnly, protocol.MethodHostWorkspaceSet: superOnly, protocol.MethodHostRemove: superOnly}},
+		{"assistant", localCall(e.srv.AssistantLocal(e.member.ID)), map[string]string{
+			protocol.MethodHostSet: noAssistant, protocol.MethodHostWorkspaceSet: noAssistant,
+			protocol.MethodHostMemberSet: noAssistant, protocol.MethodHostRemove: noAssistant}},
+		{"connector", localCall(connector), map[string]string{protocol.MethodHostList: noConnector,
+			protocol.MethodHostSet: noConnector, protocol.MethodHostWorkspaceSet: noConnector,
+			protocol.MethodHostMemberSet: noConnector, protocol.MethodHostRemove: noConnector}},
+		{"unapproved device", device, map[string]string{
+			protocol.MethodHostSet: noDevice, protocol.MethodHostWorkspaceSet: noDevice,
+			protocol.MethodHostMemberSet: noDevice, protocol.MethodHostRemove: noDevice}},
+		{"pending member", localCall(e.srv.Local(pending.ID)), map[string]string{protocol.MethodHostList: isPending,
+			protocol.MethodHostSet: isPending, protocol.MethodHostWorkspaceSet: isPending,
+			protocol.MethodHostMemberSet: isPending, protocol.MethodHostRemove: isPending}},
+		{"super admin", localCall(e.srv.Local(e.member.ID)), map[string]string{}},
+	} {
+		for _, method := range methods {
+			raw, err := json.Marshal(params[method])
+			if err != nil {
+				t.Fatal(err)
+			}
+			perr := tc.call(method, raw)
+			want := tc.want[method]
+			switch {
+			case want == ok && perr != nil:
+				t.Errorf("%s %s = %v, want success", tc.name, method, perr)
+			case want != ok && (perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, want)):
+				t.Errorf("%s %s = %v, want CodeDenied %q", tc.name, method, perr, want)
+			}
+		}
+	}
+	if got, err := e.db.GetHost(ctx, h.ID); err != nil || got.RemovedAt == nil || got.Mode != domain.HostNamed {
+		t.Fatalf("host after the super admin's calls = %+v, %v", got, err)
+	}
+}
+
+func localCall(l *Local) func(string, json.RawMessage) *protocol.Error {
+	return func(method string, raw json.RawMessage) *protocol.Error {
+		_, perr := l.Call(context.Background(), method, raw)
+		return perr
+	}
+}
+
+// A super admin sees each host's allowed workspaces and a member does not;
+// each member's own switch is theirs alone, and nobody's call sets
+// another's.
+func TestHostListShapesForTheCaller(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	asSuperAdmin(t, e)
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	h := joinTestHost(t, e, "box")
+	super, member := e.srv.Local(e.member.ID), e.srv.Local(bob.ID)
+	raw, perr := hostCall(t, super, protocol.MethodHostWorkspaceSet,
+		protocol.HostWorkspaceSetParams{HostID: string(h.ID), WorkspaceID: string(e.ws.ID), Allowed: true})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	var set protocol.Host
+	if err := json.Unmarshal(raw, &set); err != nil || !slices.Equal(set.Workspaces, []string{string(e.ws.ID)}) {
+		t.Fatalf("host.workspace.set = %s, %v", raw, err)
+	}
+	// A member_id in the params is not a field: Bob's call sets Bob's.
+	if _, perr := member.Call(context.Background(), protocol.MethodHostMemberSet,
+		json.RawMessage(`{"host_id":"`+string(h.ID)+`","allowed":true,"member_id":"`+string(e.member.ID)+`"}`)); perr != nil {
+		t.Fatal(perr)
+	}
+	mine := listHostsAs(t, member)
+	if len(mine) != 1 || !mine[0].HomeAllowed || mine[0].Workspaces != nil || mine[0].Link != protocol.HostLinkNever ||
+		mine[0].Mode != string(domain.HostJoined) || !strings.HasPrefix(mine[0].Fingerprint, "SHA256:") {
+		t.Fatalf("member's host.list = %+v", mine)
+	}
+	theirs := listHostsAs(t, super)
+	if len(theirs) != 1 || theirs[0].HomeAllowed || !slices.Equal(theirs[0].Workspaces, []string{string(e.ws.ID)}) {
+		t.Fatalf("super admin's host.list = %+v", theirs)
+	}
+	mode := "joined"
+	if _, perr := hostCall(t, super, protocol.MethodHostSet, protocol.HostSetParams{HostID: string(h.ID), Mode: &mode}); perr == nil ||
+		perr.Code != protocol.CodeInvalidParams {
+		t.Fatalf("host.set back to joined = %v, want CodeInvalidParams", perr)
+	}
+	if _, perr := hostCall(t, super, protocol.MethodHostSet, protocol.HostSetParams{HostID: "host-none", Mode: new("off")}); perr == nil ||
+		perr.Code != protocol.CodeNotFound {
+		t.Fatalf("host.set of no host = %v, want CodeNotFound", perr)
+	}
+}
+
+// Each change is audited whoever makes it, as a security entry naming the
+// host; host.list is not.
+func TestHostChangesAreAudited(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	asSuperAdmin(t, e)
+	h := joinTestHost(t, e, "box")
+	id := string(h.ID)
+	super := e.srv.Local(e.member.ID)
+	calls := []struct {
+		method string
+		params any
+	}{
+		{protocol.MethodHostList, struct{}{}},
+		{protocol.MethodHostSet, protocol.HostSetParams{HostID: id, SessionCap: new(3)}},
+		{protocol.MethodHostWorkspaceSet, protocol.HostWorkspaceSetParams{HostID: id, WorkspaceID: string(e.ws.ID), Allowed: true}},
+		{protocol.MethodHostMemberSet, protocol.HostMemberSetParams{HostID: id, Allowed: true}},
+		{protocol.MethodHostRemove, protocol.HostRemoveParams{HostID: id}},
+	}
+	for _, c := range calls {
+		if _, perr := hostCall(t, super, c.method, c.params); perr != nil {
+			t.Fatalf("%s: %v", c.method, perr)
+		}
+	}
+	entries, err := e.db.ListAudit(context.Background(), store.AuditQuery{Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, a := range entries {
+		if a.Target != id || !a.Security || a.Member != e.member.ID || a.Via != ViaDashboard {
+			t.Errorf("audit entry = %+v", a)
+		}
+		if a.Method == protocol.MethodHostWorkspaceSet && a.WorkspaceID != string(e.ws.ID) {
+			t.Errorf("host.workspace.set entry workspace = %q", a.WorkspaceID)
+		}
+		got = append(got, a.Method)
+	}
+	slices.Sort(got)
+	want := []string{protocol.MethodHostMemberSet, protocol.MethodHostRemove, protocol.MethodHostSet, protocol.MethodHostWorkspaceSet}
+	if !slices.Equal(got, want) {
+		t.Fatalf("audited %v, want %v", got, want)
+	}
+}
+
+// No host method is open to a connector: connectorMethodScopes is an
+// allow list.
+func TestNoHostMethodIsAConnectorScope(t *testing.T) {
+	for _, method := range []string{protocol.MethodHostList, protocol.MethodHostSet, protocol.MethodHostRemove,
+		protocol.MethodHostWorkspaceSet, protocol.MethodHostMemberSet} {
+		if _, listed := connectorMethodScopes[method]; listed {
+			t.Errorf("connectorMethodScopes lists %s", method)
+		}
+	}
+}

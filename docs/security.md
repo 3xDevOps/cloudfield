@@ -1067,6 +1067,39 @@ The edge operator sees server ids and host names, account identities, device
 labels, client addresses, timing and byte counts
 ([privacy.md](privacy.md#what-an-edge-stores)).
 
+## Hosts
+
+A **host** is a machine that runs session VMs for a Cloudfield server, the
+**primary**. Who may change what, checked by the primary on every call:
+
+| Change | Who | Method |
+| --- | --- | --- |
+| Turn a host on (`named` or `on`) or `off`, rename it, set its session cap | a super admin | `host.set` |
+| Remove a host and close its connections | a super admin; on the primary, `sudo cloudfield-server host remove <host-id>` | `host.remove` |
+| Allow or withdraw one workspace on a host | a super admin | `host.workspace.set` |
+| Let a host serve your home, or withdraw that | each member, for their own home only | `host.member.set` |
+
+- A host joins in mode `joined` and takes nothing until a super admin moves
+  it to `named`, `on` or `off`; it never goes back to `joined`. Before you
+  turn it on, compare the fingerprint `host.list` shows with the one the
+  host printed when it joined.
+- A host that serves your home can read and write your agent logins there.
+  Nobody else, a super admin included, can turn that on for you:
+  `host.member.set` names no member.
+- The built-in assistant and every connector are refused all five host
+  methods, `host.list` included. A connection that signed in with an edge
+  device nobody approved is refused the four changes.
+- Each change is kept in the [audit history](connectors.md#audit-history)
+  with the host's id, whoever made it.
+- `host.list` is open to every member. A member who is not a super admin
+  does not see the workspaces a host is allowed, and sees a fixed sentence
+  in place of the reason a host cannot run session VMs, which can name a
+  path on the host. Nobody sees a host's address there.
+- A removed host keeps its row, so its key is refused from then on.
+- On the primary, `sudo cloudfield-server host list` prints the hosts from
+  the database. Whether each is connected lives in the running server's
+  memory, so the console prints `unknown from the console` for it.
+
 ## ChatGPT and Claude connectors
 
 A [connector](connectors.md) lets ChatGPT or Claude act as one member through
