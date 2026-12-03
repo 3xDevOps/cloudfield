@@ -373,7 +373,9 @@ export function buildLanes(input: LanesInput): LanesModel {
       const listed = unit.group === 'finished' ? unit.members : unit.members.filter((lane) => !isFinished(lane) || lane.card === unit.root)
       const loose = unit.members.filter((lane) => !listed.includes(lane))
       for (const lane of listed) push(lane, level, parentKey)
-      fold(loose, `${unit.key}:finished`, level, parentKey, () => { for (const lane of loose) push(lane, level + 1, `${unit.key}:finished`) })
+      // The family's own key, so the choice holds while its parent is out of the window.
+      const looseKey = `family:${unit.key}:finished`
+      fold(loose, looseKey, level, parentKey, () => { for (const lane of loose) push(lane, level + 1, looseKey) })
       return
     }
     const familyKey = `family:${unit.key}`
