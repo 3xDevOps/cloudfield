@@ -47,7 +47,7 @@ func memberMerge(args []string) error {
 				return err
 			}
 			fmt.Printf("merge code %s, valid until %s\n", res.Code, res.ExpiresAt)
-			fmt.Printf("on your other sign-in run: cloudfield member merge %s, or open Profile > Sign-ins > Merge in the dashboard\n", res.Code)
+			fmt.Printf("on your other sign-in run: aether member merge %s, or open Profile > Sign-ins > Merge in the dashboard\n", res.Code)
 			fmt.Println("Anyone who enters this code can propose joining their sign-ins to your member; you will be asked to accept.")
 			fmt.Println("then accept here: cloudfield member merge accept")
 			return nil
@@ -81,7 +81,7 @@ func memberMerge(args []string) error {
 			return err
 		}
 		fmt.Printf("proposed merge %s, open until %s\n", res.ID, res.ExpiresAt)
-		fmt.Printf("on the sign-in that minted the code, member %s, run: cloudfield member merge accept\n", res.MintedID)
+		fmt.Printf("on the sign-in that minted the code, member %s, run: aether member merge accept\n", res.MintedID)
 		return nil
 	})
 }

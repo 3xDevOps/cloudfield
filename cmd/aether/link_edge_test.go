@@ -107,7 +107,7 @@ func TestLinkFromEdgeShowsWhatItPinsAndAsks(t *testing.T) {
 	}
 	for _, want := range []string{
 		`server "prod"`, id, ssh.FingerprintSHA256(host.PublicKey()),
-		"comes from " + client.Host(), "cloudfield-server edge status", "link and pin this server? [y/N]",
+		"comes from " + client.Host(), "aether-server edge status", "link and pin this server? [y/N]",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output %q lacks %q", out.String(), want)
@@ -170,7 +170,7 @@ func TestParseLinkArgsClaimLink(t *testing.T) {
 		{[]string{"--claim", link, "--edge", "https://other.example"}, "the claim link names the edge https://edge.example; drop --edge"},
 		{[]string{"--claim", "aether://claim?server=" + testServerID + "#abcdefghijklmnop"}, "a claim link looks like aether://claim?edge="},
 		{[]string{link}, "a claim link goes after --claim: aether link --claim '<claim link>'"},
-		{[]string{code}, "that is a claim code, which goes after --claim: cloudfield link --claim <code>"},
+		{[]string{code}, "that is a claim code, which goes after --claim: aether link --claim <code>"},
 		{[]string{"https://edge.example/join/" + testServerID}, "a join link looks like https://<edge host>/join/"},
 		{[]string{"aether://nothing"}, "an address looks like host[:port], and a claim link goes after --claim"},
 	} {

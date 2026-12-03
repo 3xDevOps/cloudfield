@@ -288,7 +288,7 @@ func prebuiltDesktop(ctx context.Context, goos, tag, zipPath string, source bool
 		return nil, release, nil
 	case err != nil:
 		unlock()
-		return nil, release, fmt.Errorf("%w; cloudfield gui build --source builds the app on this machine instead", err)
+		return nil, release, fmt.Errorf("%w; aether gui build --source builds the app on this machine instead", err)
 	}
 	return localops.DesktopFromZip(archive), func() { _ = os.Remove(archive); unlock() }, nil
 }

@@ -1214,7 +1214,7 @@ a server update is already being applied: v0.9.0-nightly.13 is applying now and 
 
 An update whose download could not be undone refuses the next one until
 `cloudfield-server` restarts and puts the previous binaries back. `--when idle`
-cannot go with `--allow-downgrade`; the CLI refuses with `aether server
+cannot go with `--allow-downgrade`; the CLI refuses with `cloudfield server
 update: --allow-downgrade applies now only; drop --when idle`. A release that is not above the running build is refused
 without `--allow-downgrade`:
 
@@ -1291,7 +1291,7 @@ pointer mark is in `update.json` beside `config.json`.
 A server refuses any client older than itself. The CLI prints this and exits 1:
 
 ```
-cloudfield: rpc error -32005: this aether is v0.7.0-alpha.11 and the server runs v0.8.0; update this client first: run `aether update` (desktop: Update in the app; Android: install the latest aether-android.apk), then retry
+aether: rpc error -32005: this aether is v0.7.0-alpha.11 and the server runs v0.8.0; update this client first: run `aether update` (desktop: Update in the app; Android: install the latest aether-android.apk), then retry
 ```
 
 Run `cloudfield update`, or **Update now** on the dashboard's update screen, then

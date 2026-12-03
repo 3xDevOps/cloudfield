@@ -296,7 +296,7 @@ cloudfield: refused 1: the server has a different file at each of those paths; r
 If the server stops answering mid-push, the files it may not have are printed
 as `unconfirmed <path>`, and the error ends with `cloudfield config ls -r <agent>
 shows what the server has`. A server older than the CLI fails with `the server
-is older than this CLI, and an admin updates it with cloudfield server update`.
+is older than this CLI, and an admin updates it with aether server update`.
 
 The upload writes your own home, so your environment and active sessions see it at
 once. The agent may need to reload. Nothing watches the local directory: push

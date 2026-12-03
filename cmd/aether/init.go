@@ -68,8 +68,8 @@ func runInit(args []string) error {
 	fmt.Printf("  cloudfield-server serve --data-dir %s --addr :2222\n", abs)
 	fmt.Println()
 	fmt.Println("then from a client:")
-	fmt.Println("  cloudfield link <host>:2222")
-	fmt.Println("  cloudfield link <host>:2222 --invite <code>   # non-tailnet join")
+	fmt.Println("  aether link <host>:2222")
+	fmt.Println("  aether link <host>:2222 --invite <code>   # non-tailnet join")
 	return nil
 }
 

@@ -33,7 +33,7 @@ cloudfield link my-server
 
 Tailscale proves who they are, and the server adds them as a pending
 collaborator with no workspaces. `cloudfield link` prints `linked to <server> as <name> (collaborator,
-pending); an admin runs: cloudfield member approve <member-id>`. Until an admin
+pending); an admin runs: aether member approve <member-id>`. Until an admin
 does, their commands fail with `membership pending admin approval; ask an admin
 to run: aether member approve <member-id>`.
 

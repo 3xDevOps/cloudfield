@@ -66,7 +66,7 @@ func workspaceEnvEgress(args []string) error {
 		// A server from before egress control ignores the change and
 		// answers without the host list.
 		if res.EgressHosts == nil {
-			return errors.New("this server has no egress control; update cloudfield-server, then run the command again")
+			return errors.New("this server has no egress control; update aether-server, then run the command again")
 		}
 		if err = printWorkspaceEgress(os.Stdout, ws, res); err != nil || verb == "list" {
 			return err

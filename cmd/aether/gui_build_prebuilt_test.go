@@ -105,7 +105,7 @@ func TestPrebuiltDesktopReportsAnUnreachableRelease(t *testing.T) {
 	serveReleases(t, http.NotFound)
 	_, remove, err := prebuiltDesktop(context.Background(), "windows", "v1.2.3", "", false, t.TempDir(), &bytes.Buffer{}, func(string) {})
 	remove()
-	if err == nil || !strings.Contains(err.Error(), "404") || !strings.Contains(err.Error(), "cloudfield gui build --source") {
+	if err == nil || !strings.Contains(err.Error(), "404") || !strings.Contains(err.Error(), "aether gui build --source") {
 		t.Fatalf("err = %v, want the 404 and the --source hint", err)
 	}
 }

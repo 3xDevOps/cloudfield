@@ -72,9 +72,9 @@ type linkOptions struct {
 }
 
 const linkUsage = "usage: cloudfield link <addr | server id> [--invite] [--key] [--name] [--repo] [--workspace] [--edge] [--addr]\n" +
-	"       cloudfield link <join link> [--addr] [--name] [--repo] [--workspace]\n" +
+	"       aether link <join link> [--addr] [--name] [--repo] [--workspace]\n" +
 	"       cloudfield link --from-edge <server id> [--yes] [--edge] [--addr] [--name] [--repo] [--workspace]\n" +
-	"       cloudfield link --claim <code | claim link> [--edge] [--addr] [--name] [--repo] [--workspace]"
+	"       aether link --claim <code | claim link> [--edge] [--addr] [--name] [--repo] [--workspace]"
 
 func parseLinkArgs(args []string) (linkOptions, error) {
 	fs := newFlagSet("link")
@@ -112,7 +112,7 @@ func parseLinkArgs(args []string) (linkOptions, error) {
 	case strings.HasPrefix(strings.ToLower(addr), "aether://claim"):
 		return linkOptions{}, errors.New("link: a claim link goes after --claim: aether link --claim '<claim link>'")
 	case codeErr == nil:
-		return linkOptions{}, errors.New("link: that is a claim code, which goes after --claim: cloudfield link --claim <code>")
+		return linkOptions{}, errors.New("link: that is a claim code, which goes after --claim: aether link --claim <code>")
 	case strings.Contains(addr, "://"):
 		return linkOptions{}, fmt.Errorf("link: %w; an address looks like host[:port], and a claim link goes after --claim", joinErr)
 	}
@@ -227,7 +227,7 @@ func runLink(args []string) error {
 		fmt.Printf("joined server %s as %s (%s)\n", cfg.ServerID, who, member.Role)
 	}
 	if member.Pending {
-		fmt.Printf("linked to %s as %s (%s, pending); an admin runs: cloudfield member approve %s\n", linkTarget(cfg), who, member.Role, member.ID)
+		fmt.Printf("linked to %s as %s (%s, pending); an admin runs: aether member approve %s\n", linkTarget(cfg), who, member.Role, member.ID)
 	} else {
 		fmt.Printf("linked to %s as %s (%s)\n", linkTarget(cfg), who, member.Role)
 	}
@@ -285,7 +285,7 @@ func linkClone(cfg cli.Config, workspaceID, repo string) (string, error) {
 }
 
 func linkRepoCommand(cfg cli.Config, workspaceID, repo string) string {
-	return fmt.Sprintf("cloudfield link %s --repo %s --workspace %s",
+	return fmt.Sprintf("aether link %s --repo %s --workspace %s",
 		shellquote.Quote(cmp.Or(cfg.ServerID, cfg.Addr)), shellquote.Quote(repo), workspaceID)
 }
 
@@ -387,7 +387,7 @@ func confirmFromEdge(ctx context.Context, client *edgeclient.Client, serverID st
 	_, _ = fmt.Fprintf(out, "server %q\n  id:       %s\n  host key: %s\n  access:   %s: %s\n", s.Name, s.ID, fingerprint, s.AccessPolicy, policyMeaning(s.AccessPolicy))
 	_, _ = fmt.Fprintf(out, "This id comes from %s. From now on cloudfield accepts only this host key for the link, directly\n"+
 		"and through the edge. An edge that lists a false id can send a first link to another server: compare the\n"+
-		"id with the one the server's admin gives you, or that cloudfield-server edge status prints on the server.\n", client.Host())
+		"id with the one the server's admin gives you, or that aether-server edge status prints on the server.\n", client.Host())
 	if yes {
 		return nil
 	}

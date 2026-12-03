@@ -429,7 +429,7 @@ are these:
    then through edge-new.example.com as ...` whichever path answered, since
    the direct address is tried first. To see the relay work, link once
    without `--addr`, then again with it. A member who waits for approval
-   gets `(<role>, pending); an admin runs: cloudfield member approve <member
+   gets `(<role>, pending); an admin runs: aether member approve <member
    id>`.
 
    Every `link` makes its server the default link, and `--name` also
@@ -624,8 +624,8 @@ them prints no such line. Nothing moves or revokes a marked connector for
 you. Each text below drops ` on <date>` when the operator set none.
 
 - `cloudfield mcp` prints a marked connector with `at <url>`, at `/mcp`
-  too, and one line under it. `aether mcp` in these lines is the same
-  command under its old name:
+  too, and one line under it. A CLI older than this one prints `aether mcp`
+  in these lines: the same command under its old name:
 
   ```
   Connected:

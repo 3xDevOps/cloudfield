@@ -85,7 +85,7 @@ func profilePush(args []string) error {
 		// version, so print the command rather than leave it to be
 		// retyped.
 		if s.Reason == cliprofile.ExcludeVendoredSecret {
-			fmt.Printf("  to send it anyway: cloudfield profile push --agent %s --allow-secret %s --workspace <workspace>\n",
+			fmt.Printf("  to send it anyway: aether profile push --agent %s --allow-secret %s --workspace <workspace>\n",
 				*agent, shellquote.Path(s.Path))
 		}
 	}
@@ -157,8 +157,8 @@ func secretRefusal(harnessName string, flagged []cliprofile.Exclusion) error {
 	b.WriteString(head)
 	for _, f := range flagged {
 		fmt.Fprintf(&b, "\n  %s: %s", f.Path, f.Detail)
-		fmt.Fprintf(&b, "\n    leave it out:   cloudfield profile push --agent %s --skip-secret %s", harnessName, shellquote.Path(f.Path))
-		fmt.Fprintf(&b, "\n    send it anyway: cloudfield profile push --agent %s --allow-secret %s --workspace <workspace>",
+		fmt.Fprintf(&b, "\n    leave it out:   aether profile push --agent %s --skip-secret %s", harnessName, shellquote.Path(f.Path))
+		fmt.Fprintf(&b, "\n    send it anyway: aether profile push --agent %s --allow-secret %s --workspace <workspace>",
 			harnessName, shellquote.Path(f.Path))
 	}
 	return errors.New(b.String())
