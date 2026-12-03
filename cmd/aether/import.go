@@ -185,7 +185,7 @@ func visible(s string) string {
 	var b strings.Builder
 	for _, r := range printable(s) {
 		switch {
-		case !unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point, unicode.Zl, unicode.Zp) && r != '⠀':
+		case !unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point, unicode.Zl, unicode.Zp) && r != '\u2800':
 			b.WriteRune(r)
 		case r > 0xffff:
 			_, _ = fmt.Fprintf(&b, "\\U%08x", r)
