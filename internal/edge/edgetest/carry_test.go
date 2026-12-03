@@ -248,10 +248,12 @@ func TestOlderPeersGoThroughTheEdge(t *testing.T) {
 }
 
 // TestRegionalRelayThatRefusesConnections has a relay answer its info
-// and refuse connections. The client falls back through the edge and
-// connects; the server reports the failed attach and no relay, so the
-// edge forgets the connection, counts the failure and carries the next
-// connections itself.
+// and refuse connections. The server reports the failed attach and no
+// relay, so the edge forgets the connection, counts the failure and
+// carries the next connections itself. The first client connects through
+// the edge either way: it is handed off and falls back after the relay
+// refuses it, or the failed attach reaches the edge before the hand-off
+// and the edge carries the connection itself.
 func TestRegionalRelayThatRefusesConnections(t *testing.T) {
 	t.Parallel()
 	h, g := carrying(t)
@@ -276,9 +278,13 @@ func TestRegionalRelayThatRefusesConnections(t *testing.T) {
 	// A client that has not met the failure asks for a relay and gets none.
 	bo := h.login(bob)[0]
 	h.join(h.control(al, s), bo, s, "collaborator")
+	handoffs := h.regional(g.origin).Handoffs
+	if handoffs > 1 {
+		t.Fatalf("%d hand-offs before the later connection, want at most the first", handoffs)
+	}
 	alive(t, "a later connection", h.mustDial(bo, s))
-	if r := h.regional(g.origin); r.Handoffs != 1 {
-		t.Fatalf("%d hand-offs to a relay the server left", r.Handoffs)
+	if r := h.regional(g.origin); r.Handoffs != handoffs {
+		t.Fatalf("%d hand-offs to a relay the server left", r.Handoffs-handoffs)
 	}
 }
 
