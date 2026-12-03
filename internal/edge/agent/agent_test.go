@@ -39,6 +39,9 @@ type fakeEdge struct {
 	hellos   chan edgeproto.Hello
 	// relayOrigins and regionalRelays are Ready's.
 	relayOrigins, regionalRelays []string
+	// infoDelay is how long the edge takes to answer its info, so a server
+	// measuring it chooses a regional relay that answers faster.
+	infoDelay time.Duration
 	// refuseBadSignatures closes a connection whose enrollment signature
 	// does not verify with a policy violation, as a relay does, instead of
 	// failing the test.
@@ -94,6 +97,7 @@ func newFakeEdgeWithKey(t *testing.T, priv ed25519.PrivateKey) *fakeEdge {
 	mux.HandleFunc(edgeproto.PathServerControl, e.control)
 	mux.HandleFunc(edgeproto.PathServerData, e.dataSocket)
 	mux.HandleFunc(edgeproto.PathEdgeInfo, func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(e.infoDelay)
 		_ = json.NewEncoder(w).Encode(edgeproto.EdgeInfo{SigninOrigin: e.origin, Key: e.pub,
 			Fingerprint: edgeproto.EdgeKeyFingerprint(e.pub), Version: edgeproto.Version, MinVersion: edgeproto.MinVersion})
 	})
