@@ -91,12 +91,47 @@ export function useLaunchRows(method: string, params: unknown, defaults?: Assist
   return useMemo(() => (JSON.parse(key) as [string, string][] | null) ?? undefined, [key])
 }
 
+/** Go's `strings.TrimSpace`: unlike `String.trim`, it keeps U+FEFF and trims U+0085. */
+const goTrim = (text: string) => {
+  const space = (ch: string) => ch === '\u0085' || (ch !== '\uFEFF' && /\s/.test(ch))
+  let start = 0
+  let end = text.length
+  while (start < end && space(text[start])) start++
+  while (end > start && space(text[end - 1])) end--
+  return text.slice(start, end)
+}
+
+/** The task's first line as the server quotes it in a summary (`firstLine`, internal/assistant/tools/tools.go). */
+function quotedLine(task: string): string {
+  const [first, ...rest] = goTrim(task).split('\n')
+  const line = goTrim(first)
+  const runes = Array.from(line)
+  if (runes.length > 120) return runes.slice(0, 120).join('') + '…'
+  return rest.length ? `${line}…` : line
+}
+
+/** What the server appends after the quoted task for saved defaults (`defaultsNote`, internal/assistant/tools/tools.go). */
+function defaultsNote(d: AssistantConfirmation['defaults']): string {
+  const parts = [
+    ...(d?.applied?.length ? [`From your saved defaults: ${d.applied.join(', ')}`] : []),
+    ...(d?.skipped ?? []).map((n) => `Saved ${n.field} not used: ${n.reason}`),
+    ...(d?.unchecked ?? []).map((n) => `Saved ${n.field} not checked: ${n.reason}`),
+  ]
+  return parts.length ? `. ${parts.join('. ')}` : ''
+}
+
 /**
- * A launch card's title. The summary quotes the task, which the rows already
- * show in full, so the title stops before it and leaves the rows room on a
- * phone.
+ * A launch card's title. The summary quotes the task, then any saved-defaults
+ * note and the assistant's reason, all of which the rows show, so the title
+ * stops before the task and leaves the rows room on a phone. The cut is found
+ * from the card's own task, defaults and reason, since a workspace name or a
+ * task may hold `: "` too.
  */
-export function launchTitle(summary: string): string {
-  const quoted = summary.indexOf(': "')
-  return quoted > 0 ? summary.slice(0, quoted) : summary
+export function launchTitle(c: Pick<AssistantConfirmation, 'summary' | 'task' | 'params' | 'defaults' | 'reason'>): string {
+  const task = c.task ?? (c.params !== null && typeof c.params === 'object' ? str((c.params as Params).task) : undefined) ?? ''
+  const quoted = `: "${quotedLine(task)}"${defaultsNote(c.defaults)}`
+  // The reason is Go-quoted, so its text holds no bare `"` and cannot hold this marker.
+  const tail = c.reason ? `${quoted}. The assistant's reason: "` : quoted
+  const at = c.summary.lastIndexOf(tail)
+  return at > 0 && (c.reason || at + tail.length === c.summary.length) ? c.summary.slice(0, at) : c.summary
 }
