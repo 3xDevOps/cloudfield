@@ -70,6 +70,18 @@ func TestRegionalProbeReasons(t *testing.T) {
 		{"clock behind", "https://example.com", good(func(i *edgeproto.RegionalInfo) { i.Time = time.Now().Add(-edgeproto.ClockSkew - 15*time.Second) }), http.StatusOK, "clock off by -45s"},
 		{"draining", "https://example.com", good(func(i *edgeproto.RegionalInfo) { i.Draining = true }), http.StatusOK, "draining"},
 		{"refusing", "https://example.com", good(nil), http.StatusServiceUnavailable, "GET https://example.com/v1/relay answered 503 Service Unavailable"},
+		{"up, the relay holding this edge's key second", "https://example.com",
+			good(func(i *edgeproto.RegionalInfo) {
+				i.Fingerprint, i.Fingerprints = "SHA256:other", []string{"SHA256:other", fingerprint}
+			}), http.StatusOK, ""},
+		{"two keys, neither this edge's", "https://example.com",
+			good(func(i *edgeproto.RegionalInfo) {
+				i.Fingerprint, i.Fingerprints = "SHA256:other", []string{"SHA256:other", "SHA256:third"}
+			}), http.StatusOK,
+			`other edge key: the relay holds "SHA256:other" and "SHA256:third", this edge's is ` + fingerprint},
+		{"two keys, this edge's only in the field older relays fill", "https://example.com",
+			good(func(i *edgeproto.RegionalInfo) { i.Fingerprints = []string{"SHA256:other", "SHA256:third"} }), http.StatusOK,
+			`other edge key: the relay holds "SHA256:other" and "SHA256:third", this edge's is ` + fingerprint},
 	} {
 		mu.Lock()
 		info, status = tt.info, tt.status

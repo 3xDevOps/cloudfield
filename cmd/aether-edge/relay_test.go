@@ -119,13 +119,21 @@ func testEdgeKey(t *testing.T) string {
 	return base64.StdEncoding.EncodeToString(pub)
 }
 
+func fingerprintOf(t *testing.T, key string) string {
+	raw, err := base64.StdEncoding.DecodeString(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return edgeproto.EdgeKeyFingerprint(raw)
+}
+
 func TestRelayOptions(t *testing.T) {
 	public := map[string]string{"CLOUDFIELD_EDGE_REGIONAL_ORIGIN": "https://Relay.example.test:443", "AETHER_EDGE_PUBLIC_KEY": testEdgeKey(t)}
 	o, err := parseRelayOptions(nil, envOf(public))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o.origin != "https://relay.example.test" || o.listen != ":443" || len(o.edgeKey) != ed25519.PublicKeySize {
+	if o.origin != "https://relay.example.test" || o.listen != ":443" || len(o.edgeKeys) != 1 || len(o.edgeKeys[0]) != ed25519.PublicKeySize {
 		t.Fatalf("parsed %+v", o)
 	}
 	with := func(name, value string) map[string]string {
@@ -133,10 +141,25 @@ func TestRelayOptions(t *testing.T) {
 		env[name] = value
 		return env
 	}
+	k1, k2 := testEdgeKey(t), testEdgeKey(t)
+	o, err = parseRelayOptions([]string{"--public-key", k2 + "," + k1}, envOf(public))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(o.edgeKeys) != 2 || base64.StdEncoding.EncodeToString(o.edgeKeys[0]) != k2 || base64.StdEncoding.EncodeToString(o.edgeKeys[1]) != k1 {
+		t.Fatalf("parsed two keys as %v", o.edgeKeys)
+	}
+	if o, err = parseRelayOptions(nil, envOf(with("CLOUDFIELD_EDGE_PUBLIC_KEY", k1+","+k2))); err != nil || len(o.edgeKeys) != 2 {
+		t.Fatalf("two keys in CLOUDFIELD_EDGE_PUBLIC_KEY: %v, %v", o.edgeKeys, err)
+	}
 	// Points of order 1 and 4: passes forged without any key verify under
 	// them.
 	identity := base64.StdEncoding.EncodeToString(append([]byte{1}, make([]byte, ed25519.PublicKeySize-1)...))
 	zero := base64.StdEncoding.EncodeToString(make([]byte, ed25519.PublicKeySize))
+	// k1 with an unused bit of its last character set: the same 32 bytes.
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	k1Again := k1[:42] + string(alphabet[strings.IndexByte(alphabet, k1[42])^1]) + "="
+	three := k1 + "," + k2 + "," + testEdgeKey(t)
 	for _, tt := range []struct {
 		name string
 		env  map[string]string
@@ -149,6 +172,12 @@ func TestRelayOptions(t *testing.T) {
 		{"short key", with("AETHER_EDGE_PUBLIC_KEY", "AAAA"), `--public-key "AAAA" is not an Ed25519 public key in base64`},
 		{"the identity as key", with("AETHER_EDGE_PUBLIC_KEY", identity), `--public-key "` + identity + `" is not an Ed25519 public key in base64`},
 		{"a key of order 4", with("AETHER_EDGE_PUBLIC_KEY", zero), `--public-key "` + zero + `" is not an Ed25519 public key in base64`},
+		{"a key of order 4 second", with("AETHER_EDGE_PUBLIC_KEY", k1+","+zero), `--public-key "` + zero + `" is not an Ed25519 public key in base64`},
+		{"an empty second key", with("AETHER_EDGE_PUBLIC_KEY", k1+","), `--public-key "" is not an Ed25519 public key in base64`},
+		{"a space after the comma", with("AETHER_EDGE_PUBLIC_KEY", k1+", "+k2), `--public-key " ` + k2 + `" is not an Ed25519 public key in base64`},
+		{"three keys", with("AETHER_EDGE_PUBLIC_KEY", three), "--public-key holds 3 keys; set it or AETHER_EDGE_PUBLIC_KEY to one key, or two separated by a comma"},
+		{"one key twice", with("AETHER_EDGE_PUBLIC_KEY", k1+","+k1), "--public-key names the key " + fingerprintOf(t, k1) + " twice; set it or AETHER_EDGE_PUBLIC_KEY to one key, or two different keys"},
+		{"one key twice, written two ways", with("AETHER_EDGE_PUBLIC_KEY", k1+","+k1Again), "--public-key names the key " + fingerprintOf(t, k1) + " twice"},
 	} {
 		if _, err := parseRelayOptions(nil, envOf(tt.env)); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: %v, want %q", tt.name, err, tt.want)
