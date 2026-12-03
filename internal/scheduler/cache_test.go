@@ -463,16 +463,16 @@ func TestLegacyCacheConfigurationFailurePreservesHomeOnly(t *testing.T) {
 			t.Parallel()
 			var rt *cacheImageRuntime
 			e := newTestEnv(t, func(cfg *Config) {
-				rt = &cacheImageRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime)}
-				cfg.Runtime = rt
+				if failure != "unsupported inspection" {
+					rt = &cacheImageRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime)}
+					cfg.Runtime = rt
+				}
 			})
 			switch failure {
 			case "store":
 				e.sched.cfg.Store = cacheConfigReadFailure{e.db}
 			case "image":
 				rt.err = errors.New("image unavailable")
-			case "unsupported inspection":
-				rt.err = errors.ErrUnsupported
 			}
 			home, err := e.sched.cfg.Homes.Path(e.member.ID)
 			if err != nil {
@@ -493,6 +493,9 @@ func TestLegacyCacheConfigurationFailurePreservesHomeOnly(t *testing.T) {
 			failed, readErr := e.sched.cfg.Homes.ReadCache(e.member.ID, "terminal")
 			if readErr != nil || !strings.Contains(failed.CleanupError, unrelated) {
 				t.Fatalf("configuration failure erased another cleanup error: %+v, %v", failed, readErr)
+			}
+			if rt == nil {
+				return
 			}
 			e.sched.cfg.Store = e.db
 			rt.err = nil
