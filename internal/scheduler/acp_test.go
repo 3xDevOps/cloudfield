@@ -1538,7 +1538,7 @@ func TestStandardDriverKeepsImageReferencesAndSubmitSequence(t *testing.T) {
 		t.Fatal(err)
 	}
 	injected := e.pty.injected()
-	want := "caption\n\n--- AETHER ATTACHMENTS ---\n- " + prompt.Attachments[0] + "\n--- END AETHER ATTACHMENTS ---"
+	want := "caption\n\n--- CLOUDFIELD ATTACHMENTS ---\n- " + prompt.Attachments[0] + "\n--- END CLOUDFIELD ATTACHMENTS ---"
 	if len(injected) != 1 || injected[0].message != want || injected[0].submit != "\r" {
 		t.Fatalf("terminal delivery = %+v", injected)
 	}

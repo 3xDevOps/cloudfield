@@ -78,8 +78,6 @@ stays 'web/src/index\.css' "'Aether Symbols'" # browsers: the bundled symbol fon
 stays 'web/src/index\.css' "'Aether Nerd Symbols'" # browsers: the bundled Nerd symbol font's family
 stays 'docs/styles\.md' '`Aether Symbols`' # people matching index.css: the font family
 stays 'docs/styles\.md' '`Aether Nerd Symbols`' # people matching index.css: the font family
-stays 'android/listing/README\.md' 'The Aether mark and wordmark' # listing editors: the feature graphic still shows it
-stays 'android/listing/README\.md' 'The Aether board on a phone' # listing editors: screenshot 1 is not shot again
 stays 'docs/edge\.md' "[\`']Aether-Edge-Version" # edges and servers: an edge header, rename plan "What stays"
 stays 'docs/edge\.md' "[\`']Aether-Edge-Browser" # edges and servers: an edge header, rename plan "What stays"
 stays 'docs/edge\.md' "[\`']Aether-Edge-Relay-Origin" # edges and servers: an edge header, rename plan "What stays"
@@ -124,9 +122,6 @@ stays 'internal/coordhooks/opencode-v2\.js' "Error\\('Aether mailbox wake was ca
 stays 'android/app/src/main/AndroidManifest\.xml' 'Theme\.Aether' # the Android build: a resource identifier
 stays 'android/app/src/main/res/values/themes\.xml' 'Theme\.Aether' # the Android build: a resource identifier
 stays 'android/app/src/main/res/values-night/themes\.xml' 'Theme\.Aether' # the Android build: a resource identifier
-stays 'scripts/make-icons\.py' 'from the Aether mark and wordmark' # people: true until the Play graphic is replaced
-stays 'scripts/make-icons\.py' 'still shows the Aether name' # people: true until the Play graphic is replaced
-stays 'CONTRIBUTING\.md' 'graphic still shows the Aether mark and name' # people: true until the Play graphic is replaced
 
 # The server compares the installed unit and slice with unit.go byte for
 # byte (warnIfUnitOutdated, fileOutdated), and tests pin the packaged files

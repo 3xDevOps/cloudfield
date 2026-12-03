@@ -97,7 +97,7 @@ func New(network Network, store Store, bus Publisher) *Proxy {
 			DisableKeepAlives: true,
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			http.Error(w, fmt.Sprintf("aether: forward to %s: %v", r.URL.Host, err), http.StatusBadGateway)
+			http.Error(w, fmt.Sprintf("cloudfield: forward to %s: %v", r.URL.Host, err), http.StatusBadGateway)
 		},
 	}
 	return p
@@ -191,7 +191,7 @@ func (p *Proxy) Close() error {
 
 func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 	if (r.Method != http.MethodConnect && r.URL.Scheme != "http") || r.URL.Host == "" {
-		refuse(w, r, http.StatusBadRequest, "aether: the egress proxy takes CONNECT and absolute http:// URLs")
+		refuse(w, r, http.StatusBadRequest, "cloudfield: the egress proxy takes CONNECT and absolute http:// URLs")
 		return
 	}
 	host := strings.TrimSuffix(strings.ToLower(r.URL.Hostname()), ".")
@@ -203,7 +203,7 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if _, err := strconv.ParseUint(port, 10, 16); err != nil {
-		refuse(w, r, http.StatusBadRequest, fmt.Sprintf("aether: %q is not a port", port))
+		refuse(w, r, http.StatusBadRequest, fmt.Sprintf("cloudfield: %q is not a port", port))
 		return
 	}
 	// A client that half-closes after its CONNECT cancels r.Context(); it
@@ -215,7 +215,7 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, errUnknownSource) {
 			status = http.StatusForbidden
 		}
-		refuse(w, r, status, "aether: "+err.Error())
+		refuse(w, r, status, "cloudfield: "+err.Error())
 		return
 	}
 	if !allowed(runHosts(run, ws), host) {
@@ -228,7 +228,7 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	resolved, addrs, err := p.lookup(ctx, host)
 	if err != nil {
-		refuse(w, r, http.StatusBadGateway, "aether: "+err.Error())
+		refuse(w, r, http.StatusBadGateway, "cloudfield: "+err.Error())
 		return
 	}
 	if kept := p.unblocked(addrs); len(kept) < len(addrs) {
@@ -311,13 +311,13 @@ func (p *Proxy) deny(w http.ResponseWriter, r *http.Request, run *domain.Run, ho
 func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request, run *domain.Run, host, port string) {
 	upstream, err := dialChecked(r.Context(), "tcp", net.JoinHostPort(r.URL.Hostname(), port))
 	if err != nil {
-		refuse(w, r, http.StatusBadGateway, fmt.Sprintf("aether: connect to %s: %v", r.URL.Host, err))
+		refuse(w, r, http.StatusBadGateway, fmt.Sprintf("cloudfield: connect to %s: %v", r.URL.Host, err))
 		return
 	}
 	defer func() { _ = upstream.Close() }()
 	conn, buffered, err := http.NewResponseController(w).Hijack()
 	if err != nil {
-		http.Error(w, "aether: "+err.Error(), http.StatusInternalServerError)
+		http.Error(w, "cloudfield: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	defer func() { _ = conn.Close() }()

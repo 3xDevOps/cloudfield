@@ -90,8 +90,9 @@ cloudfield: rpc error -32003: memory.pin: pinned workspace notes use 949 of 1024
 ```
 
 > [!WARNING]
-> `--me` limits which briefs carry a note, not who can read it. Every member,
-> viewers included, and every session in the workspace can still search it. Keep
+> `--me` limits which briefs carry a note, not who can read it. Every member who
+> reaches the workspace, viewers included, and every session in the workspace can
+> still search it, apart from [the exceptions above](#team-memory). Keep
 > anything you would not show the team out of notes.
 
 ### Who may change a note
@@ -179,7 +180,7 @@ naming who made it.
 ## Limits
 
 The CLI prints errors as `cloudfield: rpc error <code>: <message>`. Agents see
-`<message> [aether error <code>]`.
+`<message> [cloudfield error <code>]`.
 
 | Limit | Error |
 | --- | --- |

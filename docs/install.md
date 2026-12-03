@@ -446,8 +446,8 @@ In Windows PowerShell 5.1 or PowerShell 7, download the installer, review it,
 then run it:
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.ps1 -OutFile "$env:TEMP\aether-install.ps1"
-powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\aether-install.ps1"
+Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.ps1 -OutFile "$env:TEMP\cloudfield-install.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\cloudfield-install.ps1"
 ```
 
 Windows runs only the client, so the script asks nothing. It downloads the
@@ -1517,7 +1517,11 @@ The server keeps all its state in `/var/lib/aether`, or the `data-dir` you set.
 | Path | Contents |
 | --- | --- |
 | `aether.db` | The SQLite database: members, workspaces, sessions and their history. |
-| `ssh/`, `edge/`, `push/` | The SSH host key, which clients pin and the edge knows the server by; edge enrollment; and the push notification key, without which every device must turn notifications off and on again. |
+| `ssh/` | The server's SSH host key, `host_ed25519_key`. Clients pin it, and the edge knows the server by it. |
+| `edge/` | Edge enrollment: the pinned edge key, the owner and the claim state ([edge.md](edge.md)). |
+| `push/` | The Web Push key, `vapid_key.pem`. Each device's subscription is tied to it. |
+| `slack/` | The Slack bot's `app-token` and `bot-token` ([slack.md](slack.md)). |
+| `preference-tombstones` | A file of deleted preferences, kept beside the database so that restoring an older database does not bring them back. |
 | `repos/` | One bare git repository per workspace. |
 | `checkouts/` | One git worktree per session, and each session's recorded diff history in `<run-id>.diffsnap/`. With `session-runtime vm`, `<run-id>/` holds the session's checkout disk instead of a worktree. |
 | `transcripts/` | Terminal recordings and Enhanced conversation logs, kept until you delete the session. |
@@ -1526,26 +1530,95 @@ The server keeps all its state in `/var/lib/aether`, or the `data-dir` you set.
 | `signing-keys/` | Each member's private commit signing key, which no container mounts. Without a backup, each member runs `cloudfield github connect` again for a new key. |
 | `linear/` | Each member's personal Linear API key, `<member-id>.key`, readable only by the server's user and never mounted into a container ([linear.md](linear.md#where-the-key-is-stored)). Without a backup, each member saves a new key. |
 | `workspace-secrets/` | Secret workspace variables in plain text, readable only by the server's user. |
-| `mirrors/` | Source mirror settings and deploy keys. |
+| `merged/` | The home and signing key of each member a member merge absorbed ([teams.md](teams.md)). |
+| `evidence/` | The terminal transcripts and captures kept with evidence packets, for 30 days. |
+| `assistant/` | Each member's assistant: its conversation (`<member>/items.jsonl`), and its home, which holds its own agent sign-in and the files that resume the conversation ([assistant.md](assistant.md)). |
+| `connector/` | `hmac.key`, which signs the consent form of an MCP connector. |
+| `invites/` | One file per open invite code; a code is valid 24 hours by default. |
+| `scheduler/`, `coord/`, `sign/`, `runtime/`, `omp-broker/` | Per-session supervision records, coordination and signing sockets, the CLI copy containers mount, and (with `session-runtime vm`) each omp login broker's home. |
+| `mirrors/` | Each source mirror's deploy key and `known_hosts`, per workspace. The mirror's settings are in `aether.db`. |
 | `server-update/` | Update state, and the database copy taken before an update that changes its schema. |
 | `home-caches/`, `scratch/` | Package caches and each container's `/tmp`. Rebuildable; no backup needed. |
 | `vm/` | With `session-runtime vm`: each VM's disks, logs and saved memory in `<key>/`, and in `images/` the disks VMs boot from, package caches, and the environments members saved (`images/tags.json` and `images/bases/local-*/`). |
 | `dictation/` | The speech-to-text engine and model `cloudfield-server dictation install` downloaded. Reinstallable; no backup needed. |
 
-The other directories hold internal server state. To recover a server, back
-up `aether.db`, `repos/`, `checkouts/*.diffsnap/`, `transcripts/`, `homes/`, `logins/`,
-`signing-keys/`, `linear/`, `mirrors/` and `workspace-secrets/`. Each
-`<run-id>.diffsnap/` of an ended session reads its fork point from `repos/`,
-so back up and restore the two together. With
-`session-runtime vm`, also back up `vm/images/tags.json` and
-`vm/images/bases/local-*/`, the environments members saved; they are sparse
-disks, so copy them with `tar --sparse` or `cp --sparse=always`. Like
-containers, each VM's own disks and saved memory are left out: a recovered
-server keeps those sessions' branches and history, and cannot reopen them.
+To recover a server, back up `aether.db`, `preference-tombstones`, `ssh/`,
+`edge/`, `push/`, `slack/`, `repos/`, `checkouts/*.diffsnap/`, `transcripts/`,
+`homes/`, `logins/`, `signing-keys/`, `linear/`, `mirrors/`,
+`workspace-secrets/`, `merged/`, `evidence/` and `assistant/`. Stop the server
+first (`sudo systemctl stop aether-server`): the database runs in WAL mode, so
+a copy of `aether.db` taken while it runs can miss committed transactions.
+Each `<run-id>.diffsnap/` of an ended session reads its fork point from
+`repos/`, so back up and restore the two together. While a session's
+checkout still exists, its `.diffsnap/` reads objects from
+`checkouts/<run-id>/.git`, so back up that checkout with it. With `session-runtime vm`, also back
+up `vm/images/tags.json` and `vm/images/bases/local-*/`, the environments
+members saved; they are sparse disks, so copy them with `tar --sparse` or
+`cp --sparse=always`. Like containers, each VM's own disks and saved memory
+are left out: a recovered server keeps those sessions' branches and history,
+and cannot reopen them.
+Outside the data directory, also back up `/etc/aether/server.conf`, the
+server's options, and `/etc/aether/aether-server.env`, the API keys of
+key-based agents.
+
+With the Docker runtime, a saved environment is an image in the Docker daemon
+(`aether/member-<member-id>:<name>`), not in the data directory. With
+`session-runtime vm`, a member whose saved image is still a Docker image has
+the same tag in the daemon, and the VM host builds its base disk from it on
+first use. After a move
+to a new Docker daemon, every session and terminal of a member who saved one
+fails with an error that ends:
+
+```
+scheduler: saved environment image "aether/member-<member-id>:<name>" is missing from the runtime; run cloudfield env reset to return to the standard image
+```
+
+Either carry the images, or each such member runs `cloudfield env reset`,
+which discards the saved image and returns them to the standard image; their
+home stays ([environments.md](environments.md#reset-to-standard)). To carry
+them:
+
+```sh
+# on the old server
+sudo docker save -o member-images.tar $(sudo docker images --filter 'reference=aether/member-*' --format '{{.Repository}}:{{.Tag}}')
+# on the new server
+sudo docker load -i member-images.tar
+```
+
+An image runs only on the CPU architecture it was saved on (`uname -m`);
+between architectures, each member runs `cloudfield env reset`.
+
+What you leave out is recreated on start, with these effects:
+
+- `ssh/`: the server makes a new host key. `cloudfield link` to an
+  address linked before fails with `knownhosts: key mismatch` until each person
+  runs the `ssh-keygen -R ... -f ...` command the error prints, then links
+  again ([Troubleshooting](#troubleshooting)). The server id comes from this key,
+  so the edge sees a new server, which must be claimed and linked again
+  ([edge.md](edge.md#server-id-and-claiming)).
+- `edge/`: the server pins the key its edge presents on the next connection
+  and has no owner until a super admin uses **Connect my GitHub account**, or
+  you run `sudo cloudfield-server edge claim-code --admin <member id>` and
+  that member opens the claim link it prints
+  ([edge.md](edge.md#checking-the-connection)).
+- `push/`: the server makes a new push key. Each device turns notifications
+  off and on again to subscribe with it.
+- `slack/`: the Slack bot stays off until `sudo cloudfield-server slack setup`
+  runs again and the server restarts.
+- `invites/`: an invite code issued before the move is refused with `no
+  Cloudfield member for this key`; mint a new one.
+- `connector/`: a connector consent form open during the move answers `This
+  form was not issued by this server. Start the connection again from ChatGPT
+  or Claude.`
+- `scheduler/`, `coord/`, `sign/`, `runtime/` and `omp-broker/` describe
+  sessions and sockets of the old host. `home-caches/` and `scratch/` are
+  rebuilt; reinstall dictation with `sudo cloudfield-server dictation install`,
+  adding `--gpu` if you installed it that way.
 
 > [!WARNING]
 > These backups hold every member's agent logins, GitHub tokens, Linear keys
-> and signing keys, the mirror deploy keys and the workspace secrets. Encrypt them,
+> and signing keys, the mirror deploy keys, the workspace secrets, the Slack
+> tokens and the agent API keys in `aether-server.env`. Encrypt them,
 > restrict who can read them, and never attach them to an issue
 > ([security.md](security.md#github-credentials-and-signing-keys)).
 

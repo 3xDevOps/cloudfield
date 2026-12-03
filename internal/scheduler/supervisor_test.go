@@ -54,7 +54,7 @@ func TestSupervisorSwapsItsChild(t *testing.T) {
 	p.waitForOutput(t, "harness-term")
 	p.waitForOutput(t, "resumed-up")
 	waitState("n1 exited 7")
-	p.waitForOutput(t, "[aether] harness exited with code 7")
+	p.waitForOutput(t, "[cloudfield] harness exited with code 7")
 	signalChild := "exec " + shellquote.QuoteAlways(testBinary) + " '-test.run=^TestSupervisorSignalChild$' -- "
 	if _, err := p.master.Write([]byte(signalChild + "fallback\n")); err != nil {
 		t.Fatal(err)
@@ -87,7 +87,7 @@ func TestSupervisorSwapsItsChild(t *testing.T) {
 	}
 	p.waitForOutput(t, "after-kill-ok")
 
-	if got := strings.Count(p.output.String(), "[aether] harness exited with code"); got != 1 {
+	if got := strings.Count(p.output.String(), "[cloudfield] harness exited with code"); got != 1 {
 		t.Fatalf("harness exit lines = %d, output = %q", got, p.output.String())
 	}
 }
@@ -175,7 +175,7 @@ func TestSupervisorRecordsThatItsAgentExited(t *testing.T) {
 	if _, err := p.master.Write([]byte("quit\n")); err != nil {
 		t.Fatal(err)
 	}
-	p.waitForOutput(t, "[aether] harness exited with code 3")
+	p.waitForOutput(t, "[cloudfield] harness exited with code 3")
 	waitFor(t, "the agent's exit in the supervisor state", func() bool {
 		got, _ := os.ReadFile(state)
 		return string(got) == "exited 3\n"
@@ -210,7 +210,7 @@ func TestSupervisorIgnoresServedSwap(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.waitForOutput(t, "served-input:finish")
-	p.waitForOutput(t, "[aether] harness exited with code 7")
+	p.waitForOutput(t, "[cloudfield] harness exited with code 7")
 	if got, _ := os.ReadFile(starts); string(got) != "up\n" {
 		t.Fatalf("a SIGALRM for a served request restarted the child: starts = %q", got)
 	}
