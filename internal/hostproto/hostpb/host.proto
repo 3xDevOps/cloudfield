@@ -16,6 +16,8 @@ service Primary {
   rpc Heartbeat(HeartbeatRequest) returns (HeartbeatReply);
   // Sent every 5 s and on change.
   rpc Report(MachineReport) returns (ReportReply);
+  // A connection a VM's egress list refused, for the session's timeline.
+  rpc Denied(DeniedRequest) returns (DeniedReply);
 }
 
 message HelloRequest {
@@ -68,6 +70,227 @@ message MachineReport {
   bool kvm = 15;
   // Why this machine cannot run session VMs, if it cannot.
   string vm_host_error = 16;
+  // What the host holds, so that the primary sends only what is missing:
+  // "image:<config digest>", "program:sha256:<disk sum>" or
+  // "pack:<base commit id>".
+  repeated string staged = 17;
 }
 
 message ReportReply {}
+
+message DeniedRequest {
+  string run_id = 1;
+  int64 generation = 2;
+  // The host name the VM asked for.
+  string host = 3;
+  // The refusal as the proxy answered it.
+  string message = 4;
+}
+
+message DeniedReply {}
+
+// The calls a primary makes to a host on the cloudfield-host-down@1 channel
+// the host opens on its control connection after Hello.
+service Host {
+  // One numbered operation on one session's VM. The host writes it down
+  // before it acts and answers a repeat of its op_id from what it wrote.
+  rpc Call(CallRequest) returns (CallReply);
+  // The VMs as the host sees them.
+  rpc List(ListRequest) returns (ListReply);
+  // Sets one VM's egress list.
+  rpc Egress(EgressRequest) returns (EgressReply);
+  // Freezes, thaws or reads the group of every VM on the host.
+  rpc Group(GroupRequest) returns (GroupReply);
+}
+
+message CallRequest {
+  // The primary's host_ops id; the same id is the same call.
+  string op_id = 1;
+  string run_id = 2;
+  // runs.vm_generation on the primary.
+  int64 generation = 3;
+  // Grows by 1 per call on one run and generation.
+  int64 seq = 4;
+  // admit | create | boot | stop | save | restore | pause | resume |
+  // destroy | end | hold | release
+  string op = 5;
+  // create only.
+  HostSpec spec = 6;
+  // create: the token admit returned.
+  bytes reservation = 7;
+  // hold and release: admin | ended | unknown. The host sets memory itself.
+  string hold_reason = 8;
+}
+
+message CallReply {
+  string op_id = 1;
+  // done | failed | refused | interrupted | running
+  string status = 2;
+  // The engine's error text, as it said it.
+  string error = 3;
+  // Answered from what the host wrote down, not run again.
+  bool repeat = 4;
+  // The VM after the call, for any call on a VM. A repeat answered after
+  // the host agent restarted has none: List gives it.
+  VMState state = 5;
+  // admit: the token create spends, and when it stops being good.
+  bytes reservation = 6;
+  int64 reservation_expires_unix = 7;
+}
+
+message VMState {
+  string run_id = 1;
+  int64 generation = 2;
+  // The last call the host wrote down for this run and generation.
+  int64 seq = 3;
+  // A directory with no vm.json: a create that did not finish.
+  bool partial = 4;
+  bool booted = 5;
+  bool exited = 6;
+  bool saved = 7;
+  // The saved memory is on disk.
+  bool snapshot = 8;
+  bool unit_active = 9;
+  // This VM's own cgroup.freeze.
+  bool frozen = 10;
+  // memory | admin | ended | unknown
+  repeated string holds = 11;
+  // What the primary's guest client needs, from the VM's record.
+  string user = 12;
+  repeated string env = 13;
+  string working_dir = 14;
+  bool sudo = 15;
+  int32 boots = 16;
+  int32 exit_code = 17;
+  // Pause froze the session; frozen is the cgroup alone.
+  bool paused = 18;
+  // A boot is in progress.
+  bool booting = 19;
+  string image = 20;
+  // HostSpec.fingerprint the VM was created with.
+  string fingerprint = 21;
+  repeated string mount_targets = 22;
+}
+
+message ListRequest {}
+
+message ListReply {
+  repeated VMState vms = 1;
+  bool group_frozen = 2;
+  // The network of every VM is cut.
+  bool fenced = 3;
+}
+
+message EgressRequest {
+  string run_id = 1;
+  int64 generation = 2;
+  // The host names the VM may reach, as the primary computed them.
+  repeated string hosts = 3;
+  // Grows with every change of the run's list on the primary; the host
+  // keeps the newest generation and version and ignores an older push.
+  int64 version = 4;
+  // For the text of a denial.
+  string workspace_id = 5;
+  // The session reaches only its agent's own hosts.
+  bool isolated = 6;
+}
+
+message EgressReply {
+  // The version the host now holds for the VM.
+  int64 version = 1;
+}
+
+message GroupRequest {
+  // freeze | thaw | state
+  string action = 1;
+  // Why, for the host's freeze log.
+  string reason = 2;
+}
+
+message GroupReply {
+  bool frozen = 1;
+  bool fenced = 2;
+  // Why the group is not as asked, as the host found it.
+  string error = 3;
+}
+
+// What a host needs to create one session's VM. No message names a path on
+// the primary or on the host: every path is one inside the VM, and the
+// host resolves every kind of disk and socket to its own.
+message HostSpec {
+  string image = 1;
+  // The image's config digest, for an image only the primary had and sent.
+  string image_digest = 2;
+  // Numeric uid:gid.
+  string user = 3;
+  // KEY=value.
+  repeated string env = 4;
+  string working_dir = 5;
+  repeated string command = 6;
+  bool tty = 7;
+  string setup_script = 8;
+  // The env names whose values are masked in output; the host never writes
+  // their values to its journal.
+  repeated string secret_env = 9;
+  bool nested_docker = 10;
+  bool sudo = 11;
+  double cpu_limit = 12;
+  int64 memory_limit_bytes = 13;
+  int64 pids_limit = 14;
+  bool egress = 15;
+  // The VM's first egress list.
+  EgressRequest egress_list = 16;
+  reserved 17;
+  repeated GuestSocket sockets = 18;
+  repeated HomeShare home = 19;
+  // The session's repositories, the main one first.
+  repeated CheckoutStage checkouts = 20;
+  // A cache disk from the host's own pool.
+  bool cache = 21;
+  // A state disk of the session's own, under the VM's directory.
+  bool state_disk = 22;
+  repeated ProgramStage programs = 23;
+  // runtime.Spec.Fingerprint, kept in the VM's record.
+  string fingerprint = 24;
+}
+
+// A socket the VM reaches the primary by, through a tunnel stream.
+message GuestSocket {
+  // The vsock port; also 127.0.0.1:port in the VM when loopback is set.
+  uint32 port = 1;
+  // Where the socket appears in the VM; a guest path only.
+  string path = 2;
+  bool loopback = 3;
+}
+
+// A part of the member's home the primary serves to the VM.
+message HomeShare {
+  // A guest path only.
+  string target = 1;
+  bool read_only = 2;
+}
+
+// A checkout the host makes from a pack the primary staged.
+message CheckoutStage {
+  // sha256:<hex> of the staged pack.
+  string pack_digest = 1;
+  // The base commit; the host holds its pack as "pack:<commit>".
+  string commit = 2;
+  string branch = 3;
+  // Where the checkout appears in the VM; a guest path only.
+  string target = 4;
+  uint32 uid = 5;
+  uint32 gid = 6;
+  // The workspace branch the base came from: origin/<base_branch> in the
+  // checkout points at the base, as after a clone. Empty: no such ref.
+  string base_branch = 7;
+}
+
+// A program disk the host holds.
+message ProgramStage {
+  // sha256:<hex> of the staged disk.
+  string digest = 1;
+  // Where the program appears in the VM; a guest path only.
+  string target = 2;
+  string executable = 3;
+}

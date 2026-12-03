@@ -92,7 +92,7 @@ and `~/.ssh/known_hosts`. So `./dist/aether link` changes what the installed
 CLI and a running desktop app connect to. Ports do not clash: every
 `cloudfield gui`, the desktop app's included, binds a free port on 127.0.0.1
 unless you pass `--port`, and a taken `--port` fails with
-`aether: localgw: listen: listen tcp 127.0.0.1:8080: bind: address already in use`.
+`cloudfield: localgw: listen: listen tcp 127.0.0.1:8080: bind: address already in use`.
 
 To give the dev CLI its own key and links on Linux or macOS, point `HOME` and
 `CLOUDFIELD_CONFIG_DIR` at an empty directory and unset `SSH_AUTH_SOCK` for every

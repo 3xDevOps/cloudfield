@@ -622,7 +622,7 @@ func (e *engine) inspect(ctx context.Context, key string) (runtime.ContainerInfo
 		return runtime.ContainerInfo{}, err
 	}
 	info := runtime.ContainerInfo{
-		Image: rec.Image, User: rec.User, Env: append([]string(nil), rec.Env...), MountTargets: mountTargets(rec),
+		Image: rec.Image, ImageID: rec.Base.ID, User: rec.User, Env: append([]string(nil), rec.Env...), MountTargets: mountTargets(rec),
 		Fingerprint: rec.Fingerprint, Exited: rec.Exited,
 	}
 	if rec.Exited {

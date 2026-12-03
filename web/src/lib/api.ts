@@ -135,6 +135,8 @@ import type {
   ServerUpdateStatus,
   RunLimits,
   ServerCapacity,
+  Host,
+  HostMode,
   ServerRunLimits,
   SysboxStatus,
   ServerUpdateWhen,
@@ -869,6 +871,19 @@ export const api = {
   /** What the server measures before it starts or wakes a session, its
    * session VMs and what it did for want of memory or disk. */
   serverCapacity: (signal?: AbortSignal) => call<ServerCapacity>('server.capacity', undefined, signal),
+  /** Every host not removed. A super admin also gets each host's allowed workspaces. */
+  hostList: (signal?: AbortSignal) => call<{ hosts: Host[] }>('host.list', undefined, signal),
+  /** Super admin: a host's mode or session cap. */
+  hostSet: (hostID: string, change: { mode?: Exclude<HostMode, 'joined'>; session_cap?: number }) =>
+    call<Host>('host.set', { host_id: hostID, ...change }),
+  /** Super admin: revokes a host's key and closes its connections. */
+  hostRemove: (hostID: string) => call<unknown>('host.remove', { host_id: hostID }),
+  /** Super admin: lets a host run one workspace's sessions, or stops that. */
+  hostWorkspaceSet: (hostID: string, workspaceID: string, allowed: boolean) =>
+    call<unknown>('host.workspace.set', { host_id: hostID, workspace_id: workspaceID, allowed }),
+  /** Lets a host serve the caller's own home, or stops that. */
+  hostMemberSet: (hostID: string, allowed: boolean) =>
+    call<unknown>('host.member.set', { host_id: hostID, allowed }),
   /** Reads the server-wide run limits; with a field set, an admin changes
    * them. Zero clears a field. */
   serverRunLimits: (params: { cpus?: number; memory_bytes?: number; pids?: number } = {}) =>
