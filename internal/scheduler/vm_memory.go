@@ -24,6 +24,11 @@ const (
 	// memorySaveRetry is how long a save that failed keeps its VM out of
 	// the guard's reach, the VMs' default sleep delay.
 	memorySaveRetry = 5 * time.Minute
+	// saveRefusedRetry is how long the sleep sweep leaves a VM whose save
+	// bookSave refused, or its sleep delay when that is shorter. Nothing
+	// was detached or written, and the room can be back when a write under
+	// way ends.
+	saveRefusedRetry = time.Minute
 	// memorySaveHold is the longest one VM's save holds up the guard's
 	// saves of the others. A frozen VM's save took about a second on a
 	// 29 GiB host.

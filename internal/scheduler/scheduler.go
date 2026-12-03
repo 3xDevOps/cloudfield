@@ -711,13 +711,16 @@ type supervised struct {
 	// a wake restores with every process. asleepRunning is set while a
 	// sleeping VM recovery did not save still runs, so a wake only resumes
 	// it. saveFailedAt is the last failed save, which the sleep sweep waits
-	// a full sleep delay after.
+	// a full sleep delay after. saveRefusedAt is the last save bookSave did
+	// not let start, which the sleep sweep waits saveRefusedRetry after and
+	// the memory guard does not wait for.
 	// memorySaving counts the saves running that sleeping does not mark: one
 	// the memory guard or an admission started, also once heldSave stopped
 	// waiting for it, and the save again after a failed wake.
 	asleepSaved   bool
 	asleepRunning bool
 	saveFailedAt  time.Time
+	saveRefusedAt time.Time
 	memorySaving  int
 	// frozenNotedAt is when the timeline last said the memory brake froze
 	// the session's VM. frozenSave is set while the memory guard saves the

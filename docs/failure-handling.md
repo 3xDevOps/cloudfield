@@ -458,8 +458,10 @@ refused with up to that much really free above its line. On the first host
 in the table below, a launch needs 50 GiB free; while a 35 GB cache disk is
 written back it needs 82.6 GiB, and a memory save needs 32.6 GiB above the
 reserve plus its own size. Six idle sleeps of 4 GiB each at once raise the
-lines by 24 GiB the same way. The refused write is admitted once those
-writes end. A checkout disk books the clone of its repository and the copy
+lines by 24 GiB the same way. A refused write is not queued: it is
+admitted when it is asked again after those writes end, if what they wrote
+still leaves its room. The server asks an idle sleep again a minute later.
+A checkout disk books the clone of its repository and the copy
 of that clone into the disk before it clones. Each kind of write must leave
 a line free, above what is booked by writes under way:
 
@@ -1737,7 +1739,10 @@ lost, so more sessions sleep, sooner:
   or a quiet download or remote `ssh` job freezes with it and may lose its
   connection, so keep such a session in use, or set `--run-sleep-after` to
   `0`. A save that fails leaves the session running; Cloudfield tries again
-  after another `--run-sleep-after`. A message, or any other use, that
+  after another `--run-sleep-after`. A save refused before it starts, for
+  room on disk or because the VM's memory could not be read, is asked again
+  a minute later, and does not keep the memory guard from saving the VM.
+  A message, or any other use, that
   arrives while a VM is being saved ends that sleep if the guest has not
   stopped yet, and the session stays awake. A save the server makes
   because the host is short of memory is not ended.

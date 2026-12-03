@@ -93,15 +93,32 @@ func (b bookedSaver) Save(ctx context.Context, cid runtime.ID) error {
 // most. The save of a woken VM writes less, a clone of its memory file and
 // the pages it changed, which are part of what it holds, unless Cloud
 // Hypervisor cannot clone the file and writes all of the guest's memory.
-// A save of unknown size is refused: it could write anything.
+// A save of unknown size is refused: it could write anything. Every error
+// is a saveRefused.
 func (s *Scheduler) bookSave(memory uint64) (release func(), err error) {
 	if memory == 0 {
-		return nil, errors.New("scheduler: the memory the VM holds could not be read, so its save is not started")
+		return nil, saveRefused{errors.New("scheduler: the memory the VM holds could not be read, so its save is not started")}
 	}
 	if release, err = s.cfg.Ledger.Book(disk.Save, memory, "a memory save"); err != nil {
-		return nil, fmt.Errorf("scheduler: no room on disk to save the VM's memory: %w", err)
+		return nil, saveRefused{fmt.Errorf("scheduler: no room on disk to save the VM's memory: %w", err)}
 	}
 	return release, nil
+}
+
+// saveRefused is a save bookSave did not let start.
+type saveRefused struct{ error }
+
+func (e saveRefused) Unwrap() error { return e.error }
+
+// stampSaveLocked records when entry's save ended in err. A refused save
+// did not fail: the memory guard, which asks saveFits at every check, may
+// still save the VM. Caller holds s.mu.
+func stampSaveLocked(entry *supervised, err error) {
+	if errors.As(err, new(saveRefused)) {
+		entry.saveRefusedAt = time.Now().UTC()
+		return
+	}
+	entry.saveFailedAt = time.Now().UTC()
 }
 
 func (s *Scheduler) entrySaver(entry *supervised) (runtime.SaveRuntime, bool) {
@@ -132,7 +149,7 @@ func (s *Scheduler) saveLive(ctx context.Context, entry *supervised, saver runti
 	release, err := s.bookSave(s.vmMemoryUse(ctx)[cid])
 	if err != nil {
 		s.mu.Lock()
-		entry.saveFailedAt = time.Now().UTC()
+		stampSaveLocked(entry, err)
 		s.mu.Unlock()
 		return errors.Join(err, s.unmarkAsleep(entry))
 	}
@@ -227,7 +244,7 @@ func (s *Scheduler) saveMarked(ctx context.Context, entry *supervised, saver run
 	if aborted {
 		entry.quietFrom = time.Now().UTC()
 	} else {
-		entry.saveFailedAt = time.Now().UTC()
+		stampSaveLocked(entry, saveErr)
 	}
 	entry.paused = false
 	s.mu.Unlock()
@@ -555,7 +572,7 @@ func (s *Scheduler) saveRecoveredAsleep(ctx context.Context, entry *supervised, 
 	s.mu.Unlock()
 	if err := saver.Save(ctx, cid); err != nil {
 		s.mu.Lock()
-		entry.saveFailedAt = time.Now().UTC()
+		stampSaveLocked(entry, err)
 		s.mu.Unlock()
 		return fmt.Errorf("save the sleeping session: %w", err)
 	}
