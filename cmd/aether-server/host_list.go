@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
+	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode"
 
 	"golang.org/x/crypto/ssh"
 
@@ -22,7 +25,7 @@ const (
 )
 
 func hostList(args []string) error {
-	db, err := openHostStore("host list", args, hostListUsage)
+	db, err := openHostStore("host list", args, hostListUsage, store.OpenReadOnly)
 	if err != nil {
 		return err
 	}
@@ -34,7 +37,7 @@ func hostRemove(args []string) error {
 	if len(args) < 1 {
 		return errors.New(hostRemoveUsage)
 	}
-	db, err := openHostStore("host remove", args[1:], hostRemoveUsage)
+	db, err := openHostStore("host remove", args[1:], hostRemoveUsage, store.Open)
 	if err != nil {
 		return err
 	}
@@ -42,7 +45,10 @@ func hostRemove(args []string) error {
 	return removeHost(context.Background(), os.Stdout, db, domain.HostID(args[0]), time.Now())
 }
 
-func openHostStore(name string, args []string, usage string) (*store.DB, error) {
+// openHostStore opens the database with open once its schema is this
+// binary's, so that a binary newer than the running server never migrates
+// that server's database under it.
+func openHostStore(name string, args []string, usage string, open func(string) (*store.DB, error)) (*store.DB, error) {
 	o, _, rest, err := loadOptions(name, args, nil)
 	if err != nil {
 		return nil, err
@@ -50,7 +56,16 @@ func openHostStore(name string, args []string, usage string) (*store.DB, error) 
 	if len(rest) != 0 {
 		return nil, errors.New(usage)
 	}
-	return store.Open(server.StorePath(*o.dataDir))
+	path := server.StorePath(*o.dataDir)
+	v, err := store.ReadSchemaVersion(path)
+	if err != nil {
+		return nil, err
+	}
+	if v < store.SchemaVersion() {
+		return nil, fmt.Errorf("the database at %s has schema version %d and this binary needs %d; update the server first, %s does not migrate a running server's database",
+			path, v, store.SchemaVersion(), name)
+	}
+	return open(path)
 }
 
 // listHosts prints the hosts not removed. Their links live in the running
@@ -67,8 +82,8 @@ func listHosts(ctx context.Context, w io.Writer, db *store.DB) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "ID\tNAME\tMODE\tSESSION CAP\tFINGERPRINT\tRELEASE\tJOINED\tLAST SEEN")
 	for _, h := range hosts {
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\n", h.ID, h.Name, h.Mode, h.SessionCap,
-			hostFingerprint(h.PublicKey), orDash(h.Release), h.JoinedAt.UTC().Format(time.RFC3339), lastSeen(h.LastSeenAt))
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\n", h.ID, printable(h.Name), h.Mode, h.SessionCap,
+			hostFingerprint(h.PublicKey), orDash(printable(h.Release)), h.JoinedAt.UTC().Format(time.RFC3339), lastSeen(h.LastSeenAt))
 	}
 	if err = tw.Flush(); err != nil {
 		return err
@@ -88,12 +103,12 @@ func removeHost(ctx context.Context, w io.Writer, db *store.DB, id domain.HostID
 		return err
 	}
 	if h.RemovedAt != nil {
-		return fmt.Errorf("host %s (%s) was removed at %s", h.ID, h.Name, h.RemovedAt.UTC().Format(time.RFC3339))
+		return fmt.Errorf("host %s (%s) was removed at %s", h.ID, printable(h.Name), h.RemovedAt.UTC().Format(time.RFC3339))
 	}
 	if err = db.RemoveHost(ctx, id, "", now); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(w, "Removed host %s (%s). Its key is refused from its next connection.\n", h.ID, h.Name)
+	_, err = fmt.Fprintf(w, "Removed host %s (%s). Its key is refused from now on; a connected host is disconnected at its next heartbeat.\n", h.ID, printable(h.Name))
 	return err
 }
 
@@ -110,6 +125,15 @@ func lastSeen(at *time.Time) string {
 		return "never"
 	}
 	return at.UTC().Format(time.RFC3339)
+}
+
+// printable quotes a name or release the host chose when it holds a
+// character a terminal would act on.
+func printable(s string) string {
+	if strings.IndexFunc(s, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+		return strconv.Quote(s)
+	}
+	return s
 }
 
 func orDash(s string) string {

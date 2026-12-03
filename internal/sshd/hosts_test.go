@@ -194,6 +194,18 @@ func TestHostListShapesForTheCaller(t *testing.T) {
 		json.RawMessage(`{"host_id":"`+string(h.ID)+`","allowed":true,"member_id":"`+string(e.member.ID)+`"}`)); perr != nil {
 		t.Fatal(perr)
 	}
+	for method, params := range map[string]string{
+		protocol.MethodHostMemberSet:    `{"host_id":"` + string(h.ID) + `"}`,
+		protocol.MethodHostWorkspaceSet: `{"host_id":"` + string(h.ID) + `","workspace_id":"` + string(e.ws.ID) + `","allowed":null}`,
+	} {
+		caller := super
+		if method == protocol.MethodHostMemberSet {
+			caller = member
+		}
+		if _, perr := caller.Call(context.Background(), method, json.RawMessage(params)); perr == nil || perr.Code != protocol.CodeInvalidParams {
+			t.Fatalf("%s without allowed = %v, want CodeInvalidParams", method, perr)
+		}
+	}
 	mine := listHostsAs(t, member)
 	if len(mine) != 1 || !mine[0].HomeAllowed || mine[0].Workspaces != nil || mine[0].Link != protocol.HostLinkNever ||
 		mine[0].Mode != string(domain.HostJoined) || !strings.HasPrefix(mine[0].Fingerprint, "SHA256:") {
@@ -267,5 +279,29 @@ func TestNoHostMethodIsAConnectorScope(t *testing.T) {
 		if _, listed := connectorMethodScopes[method]; listed {
 			t.Errorf("connectorMethodScopes lists %s", method)
 		}
+	}
+}
+
+// A connected host's link state reaches every member, but only a super
+// admin reads why it cannot run session VMs, which can name a path.
+func TestHostWireShapesTheLinkState(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 3, 4, 0, 0, 0, time.UTC)
+	h := &domain.Host{ID: "host-a", Name: "box", Mode: domain.HostOn, JoinedAt: at}
+	link := HostLinkState{Link: protocol.HostLinkConnected, Since: at, RoundTrip: 1500 * time.Microsecond,
+		Report: &protocol.HostReport{MemTotalBytes: 8 << 30, VMHostError: "open /dev/kvm: permission denied"}, ReportAt: at,
+		Refusal: "another machine is connected with this host's key", RefusalAt: at}
+	member := hostView{home: []domain.HostID{"host-a"}}.wire(h, link)
+	if member.Link != protocol.HostLinkConnected || member.RoundTripMillis != 1.5 || !member.HomeAllowed ||
+		member.Refusal != link.Refusal || member.Report.MemTotalBytes != 8<<30 ||
+		strings.Contains(member.Report.VMHostError, "/dev/kvm") || member.Report.VMHostError == "" {
+		t.Fatalf("member's host = %+v, report %+v", member, member.Report)
+	}
+	super := hostView{superAdmin: true, workspaces: map[domain.HostID][]domain.WorkspaceID{"host-a": {"ws-1"}}}.wire(h, link)
+	if super.Report.VMHostError != link.Report.VMHostError || !slices.Equal(super.Workspaces, []string{"ws-1"}) || super.HomeAllowed {
+		t.Fatalf("super admin's host = %+v, report %+v", super, super.Report)
+	}
+	if link.Report.VMHostError != "open /dev/kvm: permission denied" {
+		t.Fatal("wire changed the link's own report")
 	}
 }

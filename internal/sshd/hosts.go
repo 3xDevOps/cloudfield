@@ -102,6 +102,7 @@ func (v hostView) wire(h *domain.Host, link HostLinkState) protocol.Host {
 		SessionCap: h.SessionCap, Release: h.Release, Protocol: h.Protocol,
 		Link: link.Link, LinkSince: timePtr(link.Since), RoundTripMillis: float64(link.RoundTrip) / float64(time.Millisecond),
 		NeedsUpdate: link.NeedsUpdate, SecondConnectionAt: timePtr(link.SecondConnectionAt),
+		Refusal: link.Refusal, RefusalAt: timePtr(link.RefusalAt),
 		JoinedAt: h.JoinedAt, HomeAllowed: slices.Contains(v.home, h.ID),
 	}
 	if link.Report != nil {
@@ -146,7 +147,7 @@ func (s *Server) hostAsIs(ctx context.Context, member domain.MemberID, id domain
 // a super admin.
 func (s *Server) hostChange(ctx context.Context, member domain.MemberID, method, hostID string, superAdmin bool) *protocol.Error {
 	if fromAssistant(ctx) {
-		return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": the assistant cannot change a host; a person does, in Settings → Machines"}
+		return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": the assistant cannot change a host; a person does"}
 	}
 	if superAdmin {
 		if perr := s.requireSuperAdmin(ctx, member, method); perr != nil {
@@ -218,6 +219,9 @@ func (s *Server) hostWorkspaceSet(ctx context.Context, member domain.MemberID, r
 	if p.WorkspaceID == "" {
 		return nil, invalidParams("host.workspace.set: workspace_id is required")
 	}
+	if perr := requireAllowed(protocol.MethodHostWorkspaceSet, raw); perr != nil {
+		return nil, perr
+	}
 	ws := domain.WorkspaceID(p.WorkspaceID)
 	if err := s.cfg.Store.SetHostWorkspace(ctx, domain.HostID(p.HostID), ws, p.Allowed, member, time.Now()); err != nil {
 		return nil, rpcError(err)
@@ -237,9 +241,24 @@ func (s *Server) hostMemberSet(ctx context.Context, member domain.MemberID, raw 
 	if perr := s.hostChange(ctx, member, protocol.MethodHostMemberSet, p.HostID, false); perr != nil {
 		return nil, perr
 	}
+	if perr := requireAllowed(protocol.MethodHostMemberSet, raw); perr != nil {
+		return nil, perr
+	}
 	if err := s.cfg.Store.SetHostMember(ctx, domain.HostID(p.HostID), member, p.Allowed, time.Now()); err != nil {
 		return nil, rpcError(err)
 	}
 	noteChange(ctx)
 	return s.hostAsIs(ctx, member, domain.HostID(p.HostID))
+}
+
+// requireAllowed refuses params with no allowed, which would otherwise
+// read as a withdrawal.
+func requireAllowed(method string, raw json.RawMessage) *protocol.Error {
+	var p struct {
+		Allowed *bool `json:"allowed"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil || p.Allowed == nil {
+		return invalidParams(method + ": allowed is required, true or false")
+	}
+	return nil
 }
