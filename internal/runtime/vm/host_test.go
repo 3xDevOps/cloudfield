@@ -25,6 +25,20 @@ func (u stopsRefused) Stop(_ context.Context, name string) error {
 	return errors.New("refused")
 }
 
+// stopsOnlyEnded fails the test on a systemd stop of a unit that still
+// runs, which a Destroy in a frozen slice must kill first.
+type stopsOnlyEnded struct {
+	*fakeUnits
+	t *testing.T
+}
+
+func (u stopsOnlyEnded) Stop(ctx context.Context, name string) error {
+	if up, _ := u.State(ctx, name); up.Active {
+		u.t.Errorf("running unit %s stopped through systemd", name)
+	}
+	return u.fakeUnits.Stop(ctx, name)
+}
+
 // killedByKernel stands in for the kernel: once something writes 1 to the
 // unit's cgroup.kill, the unit's processes are gone.
 func killedByKernel(t *testing.T, u *fakeUnits, key string) {
@@ -132,12 +146,45 @@ func TestHostDestroyInAFrozenGroupKillsFirst(t *testing.T) {
 	host := &Host{e: h.engine}
 	h.createStarted("run-a", sessionSpec("run-a"))
 	freezeGroup(t, h.units, "1")
+	h.engine.units = stopsOnlyEnded{h.units, t}
 	killedByKernel(t, h.units, "run-a")
 	if err := host.Destroy(t.Context(), "run-a"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(h.engine.dir("run-a")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("VM directory after destroy: %v", err)
+	}
+}
+
+func TestHostRefusesAKeyThatLeavesTheVMsSlice(t *testing.T) {
+	h := newHarness(t)
+	host := &Host{e: h.engine}
+	outside := filepath.Join(h.units.cgroups, "system.slice", "sshd.service")
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"cgroup.kill", "cgroup.freeze"} {
+		if err := os.WriteFile(filepath.Join(outside, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key := "x/../../system.slice/sshd"
+	if err := host.End(t.Context(), key); err == nil {
+		t.Error("end of a key outside the slice succeeded")
+	}
+	if _, err := host.Freeze(key); err == nil {
+		t.Error("freeze of a key outside the slice succeeded")
+	}
+	if err := host.Thaw(key); err == nil {
+		t.Error("thaw of a key outside the slice succeeded")
+	}
+	if _, err := host.VsockPath(key); err == nil {
+		t.Error("vsock path of a key outside the slice")
+	}
+	for _, name := range []string{"cgroup.kill", "cgroup.freeze"} {
+		if data, _ := os.ReadFile(filepath.Join(outside, name)); len(data) != 0 {
+			t.Errorf("%s outside the slice was written: %q", name, data)
+		}
 	}
 }
 

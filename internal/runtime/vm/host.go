@@ -75,11 +75,28 @@ func (h *Host) Destroy(ctx context.Context, key string) error {
 
 // VsockPath is the host side of the VM's vsock device, which guest.Dial
 // takes.
-func (h *Host) VsockPath(key string) string { return h.e.path(key, vsockSocket) }
+func (h *Host) VsockPath(key string) (string, error) {
+	if err := checkKey(key); err != nil {
+		return "", err
+	}
+	return h.e.path(key, vsockSocket), nil
+}
 
-// Freeze and Thaw are the memory brake's freeze of one VM (freeze.go).
-func (h *Host) Freeze(key string) (bool, error) { return h.e.freeze(key) }
-func (h *Host) Thaw(key string) error           { return h.e.thaw(key) }
+// Freeze and Thaw are the memory brake's freeze of one VM (freeze.go). The
+// key names a cgroup path, so it is checked first.
+func (h *Host) Freeze(key string) (bool, error) {
+	if err := checkKey(key); err != nil {
+		return false, err
+	}
+	return h.e.freeze(key)
+}
+
+func (h *Host) Thaw(key string) error {
+	if err := checkKey(key); err != nil {
+		return err
+	}
+	return h.e.thaw(key)
+}
 
 // groupFrozen reads the freezer of the slice that holds every VM.
 func (h *Host) groupFrozen() bool {

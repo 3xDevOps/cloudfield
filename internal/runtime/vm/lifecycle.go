@@ -292,6 +292,9 @@ func (e *engine) kill(ctx context.Context, key string) {
 // first runs the guest again. A VM with no unit, or no record, is only
 // waited for.
 func (e *engine) end(ctx context.Context, key string) error {
+	if err := checkKey(key); err != nil {
+		return err
+	}
 	unlock := e.lock(key)
 	defer unlock()
 	e.forgetHelper(key)
@@ -308,7 +311,10 @@ func (e *engine) end(ctx context.Context, key string) error {
 		}
 		select {
 		case <-waitCtx.Done():
-			return fmt.Errorf("vm runtime: end VM %s: its unit %s is still active %s after its processes were killed", key, unitName(key), endTimeout)
+			if err == nil {
+				err = fmt.Errorf("its unit %s is still active", unitName(key))
+			}
+			return fmt.Errorf("vm runtime: end VM %s after killing its processes: %w (%w)", key, err, waitCtx.Err())
 		case <-time.After(powerOffPoll):
 		}
 	}
