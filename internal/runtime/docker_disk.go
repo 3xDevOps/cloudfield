@@ -26,19 +26,24 @@ func (d *Docker) StorageUsage(ctx context.Context, dataDir string) disk.DockerUs
 	var out disk.DockerUsage
 	opts := client.DiskUsageOptions{Images: true, Containers: true, Volumes: true, BuildCache: true, Verbose: true}
 	usage, err := d.cli.DiskUsage(ctx, opts)
+	measured := err == nil
 	for read := 1; read < dockerUsageReads && dockerUsageRacedRemoval(usage, err); read++ {
 		select {
 		case <-ctx.Done():
 		case <-time.After(dockerUsageRereadPause):
-			usage, err = d.cli.DiskUsage(ctx, opts)
+			next, nextErr := d.cli.DiskUsage(ctx, opts)
+			if err = nextErr; err == nil {
+				usage, measured = next, true
+			}
 			continue
 		}
 		break
 	}
-	if err != nil {
-		out.Error = dockerStorageError("disk usage", err)
-	} else {
+	if measured {
 		out = dockerCategoryUsage(usage)
+	}
+	if err != nil {
+		out.Error = strings.TrimSpace(out.Error + " " + dockerStorageError("disk usage", err))
 	}
 	info, err := d.cli.Info(ctx, client.InfoOptions{})
 	if err != nil {
@@ -99,9 +104,9 @@ func containerSizes(items []container.Summary) map[string]uint64 {
 	return sizes
 }
 
-// The daemon keeps a removed container listed after its layer is gone, under
-// 300 ms for 99.5% of removals measured on one loaded CPU; a reading taken
-// sooner fails on the same container again. Three readings and two pauses fit
+// The daemon keeps a removed container listed for a while after its layer is
+// gone, and a reading taken at once fails on the same container again. On one
+// loaded CPU that window was 219 ms at p99. Three readings and two pauses fit
 // the 5 s limit.
 const (
 	dockerUsageReads       = 3

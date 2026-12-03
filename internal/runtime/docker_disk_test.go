@@ -10,9 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/moby/moby/api/types/build"
 	"github.com/moby/moby/api/types/container"
@@ -175,21 +175,23 @@ func TestDockerStorageRereadsUsageThatRacedAContainerRemoval(t *testing.T) {
 		otherFail = `{"message":"failed to retrieve container list: database is locked"}`
 	)
 	for _, tc := range []struct {
-		name      string
-		answers   []string
-		reads     int32
-		measured  bool
-		wantError string
-		limit     time.Duration
+		name        string
+		answers     []string
+		reads       int32
+		containers  bool
+		images      bool
+		wantError   string
+		cancelFirst bool
 	}{
-		{"vanished snapshot then success", []string{vanished, measured}, 2, true, "", 0},
-		{"vanished init snapshot then success", []string{initKey, measured}, 2, true, "", 0},
-		{"vanished layer snapshot then success", []string{layerGone, measured}, 2, true, "", 0},
-		{"negative size then success", []string{negative, measured}, 2, true, "", 0},
-		{"vanished snapshot every time", []string{vanished, vanished, vanished, measured}, dockerUsageReads, false, "rw layer snapshot not found for container 0123abcd", 0},
-		{"negative size every time", []string{negative, negative, negative, measured}, dockerUsageReads, false, "unknown category sizes", 0},
-		{"other error", []string{otherFail, measured}, 1, false, "database is locked", 0},
-		{"limit ends during the pause", []string{vanished, measured}, 1, false, "rw layer snapshot not found for container 0123abcd", dockerUsageRereadPause / 3},
+		{"vanished snapshot then success", []string{vanished, measured}, 2, true, true, "", false},
+		{"vanished init snapshot then success", []string{initKey, measured}, 2, true, true, "", false},
+		{"vanished layer snapshot then success", []string{layerGone, measured}, 2, true, true, "", false},
+		{"negative size then success", []string{negative, measured}, 2, true, true, "", false},
+		{"vanished snapshot every time", []string{vanished, vanished, vanished, measured}, dockerUsageReads, false, false, "rw layer snapshot not found for container 0123abcd", false},
+		{"negative size every time", []string{negative, negative, negative, measured}, dockerUsageReads, false, true, "unknown category sizes", false},
+		{"negative size then other error", []string{negative, otherFail, measured}, 2, false, true, "database is locked", false},
+		{"other error", []string{otherFail, measured}, 1, false, false, "database is locked", false},
+		{"limit ends during the pause", []string{vanished, measured}, 1, false, false, "rw layer snapshot not found for container 0123abcd", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -210,27 +212,58 @@ func TestDockerStorageRereadsUsageThatRacedAContainerRemoval(t *testing.T) {
 				}
 			}))
 			defer api.Close()
-			cli, err := client.New(client.WithHost("tcp://"+api.Listener.Addr().String()), client.WithAPIVersion("1.51"))
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			// The client closes a response body only after it has decoded the
+			// reading, so the limit ends between the first reading and the pause.
+			transport := cancelOnFirstClose{cancel: cancel, enabled: tc.cancelFirst}
+			cli, err := client.New(
+				client.WithHost("tcp://"+api.Listener.Addr().String()),
+				client.WithHTTPClient(&http.Client{Transport: &transport}),
+				client.WithAPIVersion("1.51"),
+			)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer func() { _ = cli.Close() }()
-			ctx := t.Context()
-			if tc.limit > 0 {
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithTimeout(ctx, tc.limit)
-				defer cancel()
-			}
 			u := (&Docker{cli: cli}).StorageUsage(ctx, t.TempDir())
 			if got := reads.Load(); got != tc.reads {
 				t.Fatalf("usage read %d times, want %d", got, tc.reads)
 			}
-			if got := u.ContainersBytes != nil && *u.ContainersBytes == 30 && u.ImagesBytes != nil && *u.ImagesBytes == 100; got != tc.measured {
-				t.Fatalf("layers measured = %v, want %v: %+v", got, tc.measured, u)
+			if got := u.ContainersBytes != nil && *u.ContainersBytes == 30; got != tc.containers {
+				t.Fatalf("containers measured = %v, want %v: %+v", got, tc.containers, u)
+			}
+			if got := u.ImagesBytes != nil && *u.ImagesBytes == 100; got != tc.images {
+				t.Fatalf("images measured = %v, want %v: %+v", got, tc.images, u)
 			}
 			if tc.wantError == "" && strings.Contains(u.Error, "disk usage") || !strings.Contains(u.Error, tc.wantError) {
 				t.Fatalf("error = %q, want %q", u.Error, tc.wantError)
 			}
 		})
 	}
+}
+
+type cancelOnFirstClose struct {
+	cancel  context.CancelFunc
+	enabled bool
+	once    sync.Once
+}
+
+func (c *cancelOnFirstClose) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := http.DefaultTransport.RoundTrip(r)
+	if err == nil && c.enabled && strings.HasSuffix(r.URL.Path, "/system/df") {
+		resp.Body = cancelOnClose{ReadCloser: resp.Body, cancel: func() { c.once.Do(c.cancel) }}
+	}
+	return resp, err
+}
+
+type cancelOnClose struct {
+	io.ReadCloser
+	cancel func()
+}
+
+func (c cancelOnClose) Close() error {
+	err := c.ReadCloser.Close()
+	c.cancel()
+	return err
 }
