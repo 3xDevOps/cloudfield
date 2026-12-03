@@ -458,3 +458,95 @@ func TestWorkspaceWithACloudfieldBranchKeepsTheAetherPrefix(t *testing.T) {
 		t.Errorf("WorkspaceBranchCommit(%q): %v; want the branch reserved", branch, err)
 	}
 }
+
+// raceGit points e at a git that counts its clones and fails the first one
+// with stderr, exiting 128 as git's die() does, then runs the real git. An
+// empty stderr fails none.
+func raceGit(t *testing.T, e *Engine, stderr string) (clones func() int) {
+	t.Helper()
+	gitBin, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	count, failed := filepath.Join(dir, "clones"), filepath.Join(dir, "failed")
+	script := "#!/bin/sh\n" +
+		"case \" $* \" in *\" clone \"*)\n" +
+		"  echo clone >> '" + count + "'\n" +
+		"  if [ ! -e '" + failed + "' ]; then : > '" + failed + "'; echo \"" + stderr + "\" >&2; exit 128; fi;;\n" +
+		"esac\n" +
+		"exec '" + gitBin + "' \"$@\"\n"
+	wrapper := filepath.Join(dir, "git")
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if stderr == "" {
+		if err := os.WriteFile(failed, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.cfg.GitPath = wrapper
+	return func() int {
+		data, err := os.ReadFile(count)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Count(string(data), "clone\n")
+	}
+}
+
+func TestLaunchCloneRetriesAWalkLostToAConcurrentWrite(t *testing.T) {
+	const lost = "fatal: hardlink different from source at '/checkouts/run/.git/objects/pack/tmp_pack_X'"
+	for _, prepared := range []bool{false, true} {
+		e := newUnitEngine(t)
+		seedEvidenceWorkspace(t, e, "ws1")
+		repo, err := e.repoPath("ws1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		base, err := e.git(t.Context(), repo, "rev-parse", "main")
+		if err != nil {
+			t.Fatal(err)
+		}
+		clones := raceGit(t, e, lost)
+		if prepared {
+			err = e.fillPreparedCheckout(t.Context(), "ws1", repo, base, filepath.Join(t.TempDir(), "prepared"), os.Getuid(), os.Getgid())
+		} else {
+			_, _, err = e.CreateRunCheckout(t.Context(), "ws1", "run1", "main", "launch", "")
+		}
+		if err != nil {
+			t.Fatalf("prepared %v: a clone that lost its walk once failed the launch: %v", prepared, err)
+		}
+		if n := clones(); n != 2 {
+			t.Fatalf("prepared %v: %d clones, want 2", prepared, n)
+		}
+	}
+}
+
+func TestLaunchCloneDoesNotRetryOtherErrors(t *testing.T) {
+	for _, stderr := range []string{
+		"fatal: repository '/repos/ws1.git' does not exist",
+		"fatal: failed to create link '/checkouts/run/.git/objects/pack/pack-X.pack': Invalid cross-device link",
+	} {
+		e := newUnitEngine(t)
+		seedEvidenceWorkspace(t, e, "ws1")
+		clones := raceGit(t, e, stderr)
+		_, _, err := e.CreateRunCheckout(t.Context(), "ws1", "run1", "main", "launch", "")
+		if err == nil || !strings.Contains(err.Error(), stderr) {
+			t.Fatalf("CreateRunCheckout = %v, want git's own %q", err, stderr)
+		}
+		if n := clones(); n != 1 {
+			t.Fatalf("%q: %d clones, want 1", stderr, n)
+		}
+	}
+	e := newUnitEngine(t)
+	clones := raceGit(t, e, "")
+	missing := filepath.Join(t.TempDir(), "missing.git")
+	err := e.fillPreparedCheckout(t.Context(), "ws1", missing, strings.Repeat("0", 40), filepath.Join(t.TempDir(), "prepared"), os.Getuid(), os.Getgid())
+	if err == nil || !strings.Contains(err.Error(), "does not exist") {
+		t.Fatalf("clone of a missing repository = %v, want git's error", err)
+	}
+	if n := clones(); n != 1 {
+		t.Fatalf("clone of a missing repository ran %d times, want 1", n)
+	}
+}

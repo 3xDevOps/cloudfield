@@ -220,11 +220,7 @@ func (e *Engine) prepareSlots(ws domain.WorkspaceID, repo, base string) {
 // clone copies the objects, so the ownership change never reaches the
 // workspace repository.
 func (e *Engine) fillPreparedCheckout(ctx context.Context, ws domain.WorkspaceID, repo, base, dir string, uid, gid int) error {
-	lock := e.repoLock(ws)
-	lock.RLock()
-	_, err := e.git(ctx, "", "clone", "--quiet", "--no-hardlinks", "--no-checkout", repo, dir)
-	lock.RUnlock()
-	if err != nil {
+	if err := e.cloneRepo(ctx, ws, dir, "--quiet", "--no-hardlinks", "--no-checkout", repo, dir); err != nil {
 		return err
 	}
 	if _, err := e.git(ctx, dir, "checkout", "--quiet", "-b", PreparedBranch, base); err != nil {
