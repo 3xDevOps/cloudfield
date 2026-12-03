@@ -30,9 +30,14 @@ type fakeRuns struct {
 	mu     sync.Mutex
 	inputs map[domain.RunID][]domain.RunInputRequest
 	paused atomic.Bool
+	// beforeInputs runs once, at the next PendingInputs, before it reads.
+	beforeInputs atomic.Pointer[func()]
 }
 
 func (f *fakeRuns) PendingInputs(run domain.RunID) []domain.RunInputRequest {
+	if hook := f.beforeInputs.Swap(nil); hook != nil {
+		(*hook)()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.inputs[run]
@@ -565,6 +570,46 @@ func TestANeedThatClearedBehindASlowSendIsNotSent(t *testing.T) {
 	phone.expect(t, idle)
 	phone.expectNone(t, testQuiet)
 	slow.expectNone(t, testQuiet)
+}
+
+func TestARequestClosedDuringAReadIsNotAnnouncedAsAStatusNeed(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	heard := &sink{heard: make(chan string, 64)}
+	h.sink = heard
+	if err := h.svc.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	h.start()
+	phone := h.subscribe(h.ada)
+	run := h.run(h.ada, "Upgrade the linter", domain.LaunchACP)
+
+	h.runs.set(run.ID, domain.RunInputRequest{ID: "p1", SessionID: "s1", Kind: "permission"})
+	h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, "")
+	phone.expect(t, notification{Title: "Upgrade the linter", Body: "Permission requested", Run: string(run.ID)})
+	heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", run.ID, "Permission requested", "p1"))
+	phone.expectNone(t, testQuiet)
+
+	// The scheduler closes the request and moves the row in one step; it
+	// lands after the read of the row and before the read of requests.
+	closeRequest := func() {
+		h.runs.set(run.ID)
+		if _, err := h.db.UpdateRunStatus(h.ctx, run.ID, domain.RunRunning, "agent resumed", domain.ActivityWorking, nil, nil); err != nil {
+			t.Errorf("UpdateRunStatus: %v", err)
+		}
+	}
+	h.runs.beforeInputs.Store(&closeRequest)
+	h.publish(run, events.RunStatusPayload{From: domain.RunNeedsAttention, To: domain.RunNeedsAttention, Activity: domain.ActivityNeedsYou})
+	phone.expect(t, notification{Title: "Upgrade the linter", Body: clearedBody, Run: string(run.ID), Clear: true})
+	if h.runs.beforeInputs.Load() != nil {
+		t.Fatal("the read never reached the requests")
+	}
+	phone.expectNone(t, testQuiet)
+	for len(heard.heard) > 0 {
+		if got := <-heard.heard; got != string(run.ID)+" needs nothing" {
+			t.Fatalf("sink heard %q, want only that the session needs nothing", got)
+		}
+	}
 }
 
 // A handoff commits while the former owner's first device is still being
