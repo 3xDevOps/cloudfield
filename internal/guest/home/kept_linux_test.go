@@ -325,9 +325,46 @@ func TestKeptResultsAreBounded(t *testing.T) {
 	if _, err := k.intercept(ctx, &guestpb.HomeHandleRequest{}, info, handler); !lost(err) {
 		t.Errorf("the repeat of a call past the bound = %v, want its result lost", err)
 	}
+	ctx = metadata.NewIncomingContext(t.Context(), metadata.Pairs(OpIDKey, "00000000000000b1-"+strconv.Itoa(maxKept+1), AttemptKey, "2", DoneBelowKey, "1", ServiceKey, k.service))
+	if _, err := k.intercept(ctx, &guestpb.HomeHandleRequest{}, info, handler); !lost(err) {
+		t.Errorf("the repeat of a call past the bound naming this service = %v, want its result lost", err)
+	}
 	ctx = metadata.NewIncomingContext(t.Context(), metadata.Pairs(OpIDKey, "00000000000000b1-"+strconv.Itoa(maxKept+3), AttemptKey, "2", DoneBelowKey, strconv.Itoa(maxKept+2)))
 	if _, err := k.intercept(ctx, &guestpb.HomeHandleRequest{}, info, handler); err != nil || k.unkeptHigh != 0 {
 		t.Errorf("once done-below passes the calls not kept, a repeat = %v with %d..%d not kept, want it run", err, k.unkeptLow, k.unkeptHigh)
+	}
+}
+
+// The stamp lets a lost repeat run only when this service run never saw its
+// first attempt; any other stamp gets sameTwice's answer, here an append's.
+func TestOnlyThisServicesStampRunsALostAppend(t *testing.T) {
+	k := newKept()
+	info := &grpc.UnaryServerInfo{FullMethod: "/guestpb.Home/Write"}
+	appendX := &guestpb.HomeWriteRequest{Path: "0/a", Handle: handle(1, unix.O_WRONLY|unix.O_APPEND), Data: []byte("x")}
+	runs := 0
+	handler := func(context.Context, any) (any, error) { runs++; return &guestpb.HomeWriteReply{Written: 1}, nil }
+	repeat := func(n, below int, heard string) error {
+		ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(OpIDKey, "00000000000000b1-"+strconv.Itoa(n),
+			AttemptKey, "2", DoneBelowKey, strconv.Itoa(below), ServiceKey, heard))
+		_, err := k.intercept(ctx, appendX, info, handler)
+		return err
+	}
+	for _, c := range []struct {
+		name  string
+		n     int
+		heard string
+		runs  bool
+	}{
+		{"another service run's stamp", 10, newKept().service, false},
+		{"no stamp", 11, "", false},
+		{"this service run's stamp", 12, k.service, true},
+		{"this service run's stamp below done-below", 5, k.service, false},
+	} {
+		before := runs
+		err := repeat(c.n, 10, c.heard)
+		if ran := runs > before; ran != c.runs || !c.runs && !lost(err) || c.runs && err != nil {
+			t.Errorf("%s: ran %v, %v; want ran %v", c.name, ran, err, c.runs)
+		}
 	}
 }
 
@@ -411,14 +448,14 @@ func TestRepeatWithoutAResultRunsOnlyWhatGivesTheSameResultTwice(t *testing.T) {
 		{"Open", &guestpb.HomeOpenRequest{Path: "0/a", Handle: handle(1, unix.O_RDONLY)}, true},
 		{"Open", &guestpb.HomeOpenRequest{Path: "0/a", Handle: handle(1, unix.O_WRONLY|unix.O_CREAT|unix.O_TRUNC), Create: true}, true},
 		{"Setattr", &guestpb.HomeSetattrRequest{Path: "0/a", Size: &size}, true},
+		{"Setattr", &guestpb.HomeSetattrRequest{Path: "0/a", MtimeNs: &mtime}, true},
+		{"Setattr", &guestpb.HomeSetattrRequest{Path: "0/a", AtimeNow: true, MtimeNow: true}, true},
 		{"Fsync", &guestpb.HomeHandleRequest{Path: "0/a", Handle: handle(1, unix.O_WRONLY)}, true},
 		{"Release", &guestpb.HomeHandleRequest{Handle: handle(1, unix.O_WRONLY)}, true},
 		{"Write", &guestpb.HomeWriteRequest{Path: "0/a", Handle: handle(1, unix.O_WRONLY|unix.O_APPEND), Data: []byte("x")}, false},
 		{"Open", &guestpb.HomeOpenRequest{Path: "0/a", Handle: handle(1, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL), Create: true}, false},
 		{"Open", &guestpb.HomeOpenRequest{Path: "0/a", Handle: handle(1, unix.O_WRONLY|unix.O_APPEND)}, false},
 		{"Setattr", &guestpb.HomeSetattrRequest{Path: "0/a", Mode: &mode}, false},
-		{"Setattr", &guestpb.HomeSetattrRequest{Path: "0/a", MtimeNs: &mtime}, false},
-		{"Setattr", &guestpb.HomeSetattrRequest{Path: "0/a", MtimeNow: true}, false},
 		{"Mknod", &guestpb.HomeMknodRequest{Path: "0/d", Mode: unix.S_IFDIR | 0o755}, false},
 		{"Mknod", &guestpb.HomeMknodRequest{Path: "0/f", Mode: unix.S_IFREG | 0o644}, false},
 		{"Symlink", &guestpb.HomeSymlinkRequest{Path: "0/l", Target: []byte("a")}, false},

@@ -273,25 +273,27 @@ mounted. It is package `internal/guest/home`, API
   loads in a quarter of the round trips. From 1 MiB on, a session that
   fills its memory can thrash for minutes, refaulting its own program,
   instead of being killed.
-- The helper repeats an operation whose connection dropped under it. Each
-  attempt carries the operation's id, the attempt number, and the id of
-  the service run the helper last heard from before the first attempt. The
-  service keeps the result of every call that changes something (`Open`,
-  `Write`, `Release`, `Fsync`, `Setattr`, `Mknod`, `Symlink`, `Link`,
-  `Remove`, `Rename`) until the helper reports the operation finished, and
-  answers a repeat from it, so an exclusive create, an append or a rename
-  runs once. A repeat it holds no result for runs when the helper had heard
-  from this same service run before the first attempt: that attempt never
-  reached it, as when a dropped link loses a call just sent. Otherwise the
-  first attempt may have run on an earlier service run, since a restore
-  starts a new monitor, so the repeat runs only if a second run leaves what
-  one run leaves:
+- The helper repeats an operation whose connection dropped under it, with
+  the operation's id and attempt number. The service keeps the result of
+  every call that changes something (`Open`, `Write`, `Release`, `Fsync`,
+  `Setattr`, `Mknod`, `Symlink`, `Link`, `Remove`, `Rename`) until the
+  helper reports the operation finished, and answers a repeat from it, so
+  an exclusive create, an append or a rename runs once. A repeat it holds
+  no result for is decided by one rule:
+  - Each run of the service has an id it sends with every reply, and the
+    helper sends with each attempt the id it last heard before the first.
+  - A repeat naming this run of the service, and not yet reported
+    finished, runs: this service never received its first attempt, as when
+    a dropped link loses a call just sent.
+  - Any other repeat may have run on an earlier run of the service, since
+    a restore starts a new monitor, so it runs only if a second run leaves
+    what one run leaves:
 
   | Runs again | Fails with `EIO` |
   | --- | --- |
   | `Write` | `Write` on a handle opened with `O_APPEND` |
   | `Open` | `Open` with `O_EXCL` or `O_APPEND` |
-  | `Setattr` of the size | `Setattr` of the mode or the times |
+  | `Setattr` of the size or the times | `Setattr` of the mode |
   | `Fsync`, `Release` | `Mknod`, `Symlink`, `Link`, `Remove`, `Rename` |
 
   Reads (`Lookup`, `Getattr`, `Readlink`, `Readdir`, `Read`, `Statfs`)
