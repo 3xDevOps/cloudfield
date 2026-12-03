@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -290,6 +291,10 @@ func TestJoinKeepsTheLinkWhenHelloFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
+	// A status an earlier join left behind names that join's host.
+	if err = writeJSON(statusPath(dir), Status{State: StateRefused, HostID: "host-removed"}); err != nil {
+		t.Fatal(err)
+	}
 	j, err := Join(context.Background(), dir, p.ln.Addr().String(), code)
 	if err != nil || j.HelloErr == nil || j.HostID != "" {
 		t.Fatalf("join = %+v, %v; want joined with the hello error", j, err)
@@ -297,6 +302,9 @@ func TestJoinKeepsTheLinkWhenHelloFails(t *testing.T) {
 	link, err := ReadLink(dir)
 	if err != nil || link.Primary != p.ln.Addr().String() || link.ServerID != serverID {
 		t.Fatalf("link.json = %+v, %v", link, err)
+	}
+	if _, err = ReadStatus(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("status after a new join = %v; want the earlier join's status gone", err)
 	}
 	p.mu.Lock()
 	p.refuse = nil

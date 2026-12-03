@@ -2,7 +2,9 @@ package hostlink
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strings"
 
@@ -52,6 +54,10 @@ func Join(ctx context.Context, dataDir, addr, code string) (*Joined, error) {
 	j := &Joined{
 		Link:        Link{Primary: addr, ServerID: serverID},
 		Fingerprint: ssh.FingerprintSHA256(signer.PublicKey()),
+	}
+	// A status left by an earlier join would describe that join's host.
+	if err = os.Remove(statusPath(dataDir)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("the primary joined this machine, but %w", err)
 	}
 	if err = writeJSON(linkPath(dataDir), j.Link); err != nil {
 		return nil, fmt.Errorf("the primary joined this machine, but %w", err)
