@@ -478,8 +478,10 @@ question can open during a running turn, which changes no status, so a row
 waiting on one counts from the record's `needs_you_since`, the opening of the
 oldest request it lists. The store keeps that time with the requests it was
 read with: a `run.input` event that leaves requests open, and changes them,
-reads the session again, and a read whose requests differ from the held ones
-keeps the held time. A server that sends no `needs_you_since` leaves the
+reads the session before it applies them and takes the time only from a read
+of the same requests (`id`, `session_id` and `kind`). A read of other requests
+keeps the held time, and one of the same requests never moves it earlier: an
+id can return for a later dialog. A server that sends no `needs_you_since` leaves the
 status change, and a resume, which brings no `run.input`, reads a session the
 store holds without one. The board card, the row's hover ("Waiting since"),
 the All workspaces list, the session header and its tab show the same time

@@ -53,6 +53,7 @@ import { laneEventTypes } from '@/store/lanes'
 import { scheduleBudgetRead, type BudgetPayload } from '@/store/cost'
 import { touchChildren } from '@/store/child-touches'
 import { readRunList, readRunsByID, rereadRuns, watchActiveHistory } from '@/store/run-history'
+import { sameRequests } from '@/store/runs'
 import { inMessageScope, loadMessagePage, unreadMessageScopes } from '@/store/messages'
 import { watchOutcomeSeen } from '@/store/outcome-seen'
 import { serverUpdateApplying, type UnreachableKind } from '@/store/server'
@@ -608,10 +609,23 @@ export async function applyEvent(
     case 'run.input': {
       if (!(await readRun(store, client, ev.run_id, signal, { gone: true }))) return false
       const p = ev.payload as RunInputPayload
-      store.getState().applyRunInput(ev.run_id, p.pending_inputs)
-      // No event carries when a request opened: the session's record does, with the requests it read.
-      const run = store.getState().runs[ev.run_id]
-      if (run?.pending_inputs?.length && !run.needs_you_since && !(await readRun(store, client, ev.run_id, signal, { gone: true, held: true }))) return false
+      const held = store.getState().runs[ev.run_id]
+      let since = held?.pending_inputs && sameRequests(held.pending_inputs, p.pending_inputs) ? held.needs_you_since : undefined
+      // No event carries when a request opened; the session's record does. Read before applying, so the
+      // requests never show without their time, and take it only from a read of these same requests.
+      if (held && p.pending_inputs.length > 0 && !since) {
+        try {
+          const fresh = await client.runGet(ev.run_id)
+          if (sameRequests(p.pending_inputs, fresh.pending_inputs)) since = fresh.needs_you_since
+        } catch (err) {
+          if (!(err instanceof ApiError && err.status === 404)) {
+            noteUnreachable(store, client, err, signal)
+            return false
+          }
+        }
+        if (signal?.aborted) return false
+      }
+      store.getState().applyRunInput(ev.run_id, p.pending_inputs, since)
       break
     }
     case 'run.title': {

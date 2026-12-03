@@ -1212,6 +1212,29 @@ describe('applyEvent', () => {
     expect(since()).toBe('2026-08-14T11:00:00Z')
   })
 
+  it('shows new requests only with their time, which a late read of the same ids never moves back', async () => {
+    const store = createRootStore()
+    const dialog = { id: 'ui-prompt:7', session_id: 'pi', kind: 'extension_ui' as const }
+    const old = run({ pending_inputs: [dialog], needs_you_since: '2026-08-14T10:02:00Z' })
+    await hydrate(store, fakeApi({ runList: vi.fn(async () => ({ runs: [run()] })) }))
+    const record = () => store.getState().runs.run_1
+    await applyEvent(store, statusEvent({ seq: 1, type: 'run.input', payload: { pending_inputs: [] } }), fakeApi())
+    // While the time is read, the store still holds no request: no row ages it from the turn.
+    const runGet = vi.fn(async () => {
+      expect(record().pending_inputs).toEqual([])
+      return run({ pending_inputs: [dialog], needs_you_since: '2026-08-14T11:30:00Z' })
+    })
+    await applyEvent(store, statusEvent({ seq: 2, type: 'run.input', payload: { pending_inputs: [dialog] } }), fakeApi({ runGet }))
+    expect(runGet).toHaveBeenCalledTimes(1)
+    expect(record().needs_you_since).toBe('2026-08-14T11:30:00Z')
+    // A list sent while the same id named the earlier dialog lands late.
+    store.getState().addRuns([old])
+    expect(record().needs_you_since).toBe('2026-08-14T11:30:00Z')
+    // A request of another kind under the same id is not the one held.
+    store.getState().upsertRun(run({ pending_inputs: [{ ...dialog, kind: 'question' }], needs_you_since: '2026-08-14T12:00:00Z' }))
+    expect(record().needs_you_since).toBe('2026-08-14T11:30:00Z')
+  })
+
   it('reads a resumed session for the time its paused record left out', async () => {
     const store = createRootStore()
     const request = { id: 'p1', session_id: 'foreground', kind: 'permission' as const }
