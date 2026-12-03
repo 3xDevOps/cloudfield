@@ -120,7 +120,10 @@ func TestCallWithoutAnOperationIDRunsEveryTime(t *testing.T) {
 	}
 }
 
-func TestRepeatWithoutItsResultIsRefused(t *testing.T) {
+// A repeat of a call the service never got, as when the connection dropped
+// before the call reached it, runs; one that differs from the call kept under
+// its number fails.
+func TestRepeatWithoutAResultRunsAndOneThatDiffersIsRefused(t *testing.T) {
 	_, s := fixture(t)
 	c := &keptCall{t: t, s: s, k: newKept()}
 	write := func(n uint64, data string) *guestpb.HomeWriteRequest {
@@ -129,18 +132,14 @@ func TestRepeatWithoutItsResultIsRefused(t *testing.T) {
 	if _, err := c.do("b1", 5, 5, 1, write(5, "a")); err != nil {
 		t.Fatal(err)
 	}
-	runs := c.runs
-	if _, err := c.do("b1", 6, 5, 2, write(6, "b")); !lost(err) || c.runs != runs {
-		t.Errorf("a repeat of a call this service never saw, after an earlier one = %v, ran %v", err, c.runs != runs)
+	if _, err := c.do("b1", 6, 5, 2, write(6, "b")); err != nil || c.runs != 2 {
+		t.Errorf("a repeat of a call this service never got = %v, runs %d, want it run", err, c.runs)
 	}
-	if _, err := c.do("b1", 5, 5, 2, write(5, "other")); !lost(err) || c.runs != runs {
-		t.Errorf("a repeat that differs from the call under its number = %v, ran %v", err, c.runs != runs)
+	if _, err := c.do("b1", 5, 5, 2, write(5, "other")); !lost(err) || c.runs != 2 {
+		t.Errorf("a repeat that differs from the call under its number = %v, ran %v", err, c.runs != 2)
 	}
 	if _, err := c.do("b1", 9, 8, 1, write(9, "c")); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := c.do("b1", 5, 8, 2, write(5, "a")); !lost(err) {
-		t.Errorf("a repeat below done-below = %v, want its result lost", err)
 	}
 	if len(c.k.results) != 1 {
 		t.Errorf("%d results kept, want 1: those below done-below are dropped", len(c.k.results))
@@ -170,19 +169,8 @@ func TestRepeatAfterASaveAndRestoreRunsAgain(t *testing.T) {
 	if data, _ := os.ReadFile(filepath.Join(dir, "home/a.txt")); string(data) != "helloxx" {
 		t.Errorf("the file = %q, want helloxx", data)
 	}
-	read := func(id uint64) *guestpb.HomeOpenRequest {
-		return &guestpb.HomeOpenRequest{Path: "0/a.txt", Handle: handle(id, unix.O_RDONLY)}
-	}
-	if errno := restored.errno("b1", 10, 3, 1, read(10)); errno != 0 {
-		t.Fatal(errno)
-	}
-	if errno := restored.errno("b1", 3, 3, 2, read(3)); errno != 0 || restored.runs != 3 {
-		t.Errorf("a repeat numbered before the new service's first call = %v, runs %d, want it run", errno, restored.runs)
-	}
-	if _, err := restored.do("b1", 11, 3, 2, read(11)); !lost(err) {
-		t.Errorf("a repeat numbered after the new service's first call = %v, want its result lost", err)
-	}
-	if errno := restored.errno("b2", 1, 1, 2, read(12)); errno != 0 || len(restored.k.results) != 1 {
+	read := &guestpb.HomeOpenRequest{Path: "0/a.txt", Handle: handle(12, unix.O_RDONLY)}
+	if errno := restored.errno("b2", 1, 1, 1, read); errno != 0 || len(restored.k.results) != 1 {
 		t.Errorf("a new boot's first call = %v with %d results kept, want only its own", errno, len(restored.k.results))
 	}
 }
@@ -270,6 +258,10 @@ func TestKeptResultsAreBounded(t *testing.T) {
 	if _, err := k.intercept(ctx, &guestpb.HomeHandleRequest{}, info, handler); !lost(err) {
 		t.Errorf("the repeat of a call past the bound = %v, want its result lost", err)
 	}
+	ctx = metadata.NewIncomingContext(t.Context(), metadata.Pairs(OpIDKey, "b1-"+strconv.Itoa(maxKept+3), AttemptKey, "2", DoneBelowKey, strconv.Itoa(maxKept+2)))
+	if _, err := k.intercept(ctx, &guestpb.HomeHandleRequest{}, info, handler); err != nil || k.unkeptHigh != 0 {
+		t.Errorf("once done-below passes the calls not kept, a repeat = %v with %d..%d not kept, want it run", err, k.unkeptLow, k.unkeptHigh)
+	}
 }
 
 // The guest's client and the service together: a write whose answer was
@@ -301,24 +293,39 @@ func TestCallRepeatsAWriteWhoseAnswerWasLost(t *testing.T) {
 	}); errno != 0 {
 		t.Fatalf("open = %v", errno)
 	}
-	req := &guestpb.HomeWriteRequest{Path: "0/a.txt", Handle: h, Data: []byte("x")}
 	var attempts []string
-	r, errno := call(ctx, fsys, func(ctx context.Context) (*guestpb.HomeWriteReply, error) {
-		md, _ := metadata.FromOutgoingContext(ctx)
-		attempts = append(attempts, md.Get(OpIDKey)[0]+" "+md.Get(AttemptKey)[0]+" "+md.Get(DoneBelowKey)[0])
-		r, err := fsys.api.Write(ctx, req)
-		if len(attempts) == 1 && err == nil {
-			return nil, status.Error(codes.Unavailable, "the connection dropped before the answer")
+	for _, cut := range []struct {
+		name   string
+		before bool
+	}{{"before the answer", false}, {"before the call reached the service", true}} {
+		attempts = nil
+		req := &guestpb.HomeWriteRequest{Path: "0/a.txt", Handle: h, Data: []byte("x")}
+		r, errno := call(ctx, fsys, func(ctx context.Context) (*guestpb.HomeWriteReply, error) {
+			md, _ := metadata.FromOutgoingContext(ctx)
+			attempts = append(attempts, md.Get(OpIDKey)[0]+" "+md.Get(AttemptKey)[0])
+			if len(attempts) == 1 && cut.before {
+				return nil, status.Error(codes.Unavailable, "the connection dropped "+cut.name)
+			}
+			r, err := fsys.api.Write(ctx, req)
+			if len(attempts) == 1 && err == nil {
+				return nil, status.Error(codes.Unavailable, "the connection dropped "+cut.name)
+			}
+			return r, err
+		})
+		id := attempts[0][:len(attempts[0])-2]
+		if errno != 0 || r.GetWritten() != 1 || len(attempts) != 2 || attempts[0] != id+" 1" || attempts[1] != id+" 2" {
+			t.Errorf("a write cut %s = %v, %d written, attempts sent %q", cut.name, errno, r.GetWritten(), attempts)
 		}
-		return r, err
-	})
-	if errno != 0 || r.GetWritten() != 1 {
-		t.Fatalf("write = %v, %d written", errno, r.GetWritten())
 	}
-	if len(attempts) != 2 || attempts[0] != o.boot+"-2 1 2" || attempts[1] != o.boot+"-2 2 2" {
-		t.Errorf("id, attempt and done-below sent: %q", attempts)
+	if data, _ := os.ReadFile(filepath.Join(dir, "home/a.txt")); string(data) != "helloxx" {
+		t.Errorf("the file = %q, want helloxx: each write ran once", data)
 	}
-	if data, _ := os.ReadFile(filepath.Join(dir, "home/a.txt")); string(data) != "hellox" {
-		t.Errorf("the file = %q, want hellox: the write ran once", data)
+	var below []string
+	if _, errno := call(ctx, fsys, func(ctx context.Context) (*guestpb.HomeErrnoReply, error) {
+		md, _ := metadata.FromOutgoingContext(ctx)
+		below = append(below, md.Get(OpIDKey)[0]+" "+md.Get(DoneBelowKey)[0])
+		return fsys.api.Fsync(ctx, &guestpb.HomeHandleRequest{Path: "0/a.txt", Handle: h})
+	}); errno != 0 || len(below) != 1 || below[0] != o.boot+"-4 4" {
+		t.Errorf("fsync = %v, id and done-below sent %q, want %q", errno, below, o.boot+"-4 4")
 	}
 }

@@ -279,13 +279,13 @@ mounted. It is package `internal/guest/home`, API
   `Write`, `Release`, `Fsync`, `Setattr`, `Mknod`, `Symlink`, `Link`,
   `Remove`, `Rename`) until the helper reports the operation finished, and
   answers a repeat from it, so an exclusive create, an append or a rename
-  runs once. A repeat whose first attempt reached an earlier service, as
-  one cut by a save does (a restore starts a new monitor), runs again and
-  may run twice, as on NFS. A repeat this service could have run but whose
-  result it does not hold, or that differs from the call it kept under that
-  id, fails with `EIO`, and the VM's `monitor.log` shows `its result is
-  lost, so it is not run again`. The service keeps at most 65,536 results;
-  the repeat of a call made past that fails the same way.
+  runs once. A repeat it holds no result for runs: its first attempt never
+  reached the service, or reached an earlier one, as a call cut by a save
+  does (a restore starts a new monitor), and then it may run twice, as on
+  NFS. A repeat that differs from the call kept under its id fails with
+  `EIO`, and the VM's `monitor.log` shows `its result is lost, so it is not
+  run again`. The service keeps at most 65,536 results; a repeat numbered
+  among the calls it ran past that fails the same way.
 - `flock` and `fcntl` locks hold only within one VM, and memory maps are not
   shared across VMs. A SQLite database or a lock file in the home is not
   protected against the member's other sessions, as it is under Docker;

@@ -295,8 +295,9 @@ func (t *processes) start(p *process, spec spawnSpec, program, dir string, env [
 			// Go's exec is a raw system call, so the runtime's preemption
 			// signal cuts a trampoline's execve that waits on the file
 			// service for over 10 ms, and cuts every retry again.
-			env := []string{"GODEBUG=asyncpreemptoff=1"}
-			pid, err = syscall.ForkExec("/proc/self/exe", argv, &syscall.ProcAttr{Dir: "/", Env: env, Files: fds, Sys: attr})
+			pid, err = syscall.ForkExec("/proc/self/exe", argv, &syscall.ProcAttr{
+				Dir: "/", Env: []string{"GODEBUG=asyncpreemptoff=1"}, Files: fds, Sys: attr,
+			})
 			_ = environ.Close()
 		}
 		_ = statusW.Close()

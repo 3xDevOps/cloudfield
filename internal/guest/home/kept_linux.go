@@ -19,7 +19,7 @@ import (
 )
 
 // maxKept bounds the results one VM's service keeps; past it a new result is
-// not kept, and its repeat fails.
+// not kept, and a repeat numbered among those not kept fails.
 const maxKept = 65536
 
 // mutating are the calls a second run could answer differently, as an
@@ -30,19 +30,20 @@ var mutating = map[string]bool{
 }
 
 // kept answers a repeated mutating call with the result of its first run.
-// A repeat whose first attempt reached an earlier service, as one for a VM
-// restored after a save does, runs again as before; one that reached this
-// service, whose result is gone, fails rather than run twice.
+// A repeat it holds no result for runs, as before: its first attempt never
+// reached this service, or reached an earlier one, as for a VM restored
+// after a save. A repeat whose result it did not keep, past maxKept, or that
+// differs from the call kept under its number, fails rather than run twice.
 type kept struct {
 	seed maphash.Seed
 
-	mu   sync.Mutex
-	boot string
-	// first is the lowest operation number of this boot that reached this
-	// service as a first attempt, 0 for none yet.
-	first   uint64
+	mu      sync.Mutex
+	boot    string
 	below   uint64
 	results map[uint64]*result
+	// unkeptLow and unkeptHigh span the operations of this boot that ran
+	// without their results kept, both 0 for none.
+	unkeptLow, unkeptHigh uint64
 }
 
 type result struct {
@@ -113,7 +114,7 @@ func (k *kept) admit(op operation, sum uint64) (*result, bool) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if op.boot != k.boot {
-		k.boot, k.first, k.below = op.boot, 0, 0
+		k.boot, k.below, k.unkeptLow, k.unkeptHigh = op.boot, 0, 0, 0
 		clear(k.results)
 	}
 	if op.below > k.below {
@@ -123,21 +124,29 @@ func (k *kept) admit(op operation, sum uint64) (*result, bool) {
 				delete(k.results, n)
 			}
 		}
+		if k.below > k.unkeptHigh {
+			k.unkeptLow, k.unkeptHigh = 0, 0
+		}
 	}
-	r := k.results[op.n]
-	switch {
-	case op.attempt > 1 && r != nil && r.sum == sum:
-		return r, false
-	case op.attempt > 1 && (r != nil || k.first != 0 && op.n >= k.first):
-		return nil, false
-	case op.attempt == 1 && (k.first == 0 || op.n < k.first):
-		k.first = op.n
+	r, held := k.results[op.n]
+	if op.attempt > 1 {
+		switch {
+		case held && r.sum == sum:
+			return r, false
+		case held, k.unkeptHigh != 0 && op.n >= k.unkeptLow && op.n <= k.unkeptHigh:
+			return nil, false
+		}
 	}
 	// A first attempt replaces a result kept under its number: a VM
 	// restored twice from one snapshot numbers its operations again.
 	r = &result{sum: sum, done: make(chan struct{})}
-	if _, held := k.results[op.n]; held || len(k.results) < maxKept {
+	switch {
+	case held || len(k.results) < maxKept:
 		k.results[op.n] = r
+	case k.unkeptHigh == 0:
+		k.unkeptLow, k.unkeptHigh = op.n, op.n
+	default:
+		k.unkeptLow, k.unkeptHigh = min(k.unkeptLow, op.n), max(k.unkeptHigh, op.n)
 	}
 	return r, true
 }
