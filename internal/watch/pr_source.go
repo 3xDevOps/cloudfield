@@ -244,6 +244,8 @@ func (p *PRs) snapshot(ctx context.Context, member domain.MemberID, repo string,
 	if snap, err = p.read(ctx, member, m, repo, number, prev, ci, recent, create); err != nil {
 		return github.Snapshot{}, false, err
 	}
+	// A recent snapshot is read again only for the required checks.
+	snap.Reused = recent
 	snap.HeadSince = p.now()
 	if prev != nil && prev.HeadSHA == snap.HeadSHA && !prev.HeadSince.IsZero() {
 		snap.HeadSince = prev.HeadSince
