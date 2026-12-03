@@ -88,7 +88,7 @@ func listHosts(ctx context.Context, w io.Writer, db *store.DB) error {
 	if err = tw.Flush(); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintln(w, "\nWhether each host is connected now is unknown from the console; Settings → Machines shows it.")
+	_, err = fmt.Fprintln(w, "\nWhether each host is connected now is unknown from the console: the running server holds it in memory.")
 	return err
 }
 
