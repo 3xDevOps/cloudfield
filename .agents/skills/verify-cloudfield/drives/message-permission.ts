@@ -21,7 +21,10 @@ export default async function ({ page, open, step, shot, rpc, cli, note, unreach
   const newest = log.getByRole('article').last()
   const box = page.getByRole('combobox', { name: 'Message the agent' })
   const card = page.locator(`[id="session-request-docked-${id}"]`)
+  const interrupt = page.getByRole('button', { name: 'Interrupt the agent' })
   const send = async (text) => {
+    // A message sent while a turn runs steers it, and the mock drops a steer: wait for the turn to end.
+    await expect(interrupt).toBeHidden({ timeout: 60_000 })
     await box.fill(text)
     if (phone) await page.getByRole('button', { name: 'Send', exact: true }).tap()
     else await box.press('Enter')
@@ -136,7 +139,6 @@ export default async function ({ page, open, step, shot, rpc, cli, note, unreach
   })
   await shot('answered-reject')
 
-  const interrupt = page.getByRole('button', { name: 'Interrupt the agent' })
   await step('message-queue: type during a running turn', async () => {
     await send('wait')
     await expect(interrupt).toBeVisible({ timeout: 30_000 })
@@ -193,12 +195,19 @@ export default async function ({ page, open, step, shot, rpc, cli, note, unreach
     const sent = cli('message', id, 'ask permission')
     if (sent.code !== 0) throw new Error(JSON.stringify(sent))
     await expect(card).toContainText('rm -rf build', { timeout: 60_000 })
-    const waiting = cli('sessions', '--needs-you')
-    if (!waiting.stdout.includes(id)) throw new Error(`cloudfield sessions --needs-you lacks ${id}: ${waiting.stdout}${waiting.stderr}`)
+    // The server lists the session a moment after the card shows.
+    await expect.poll(() => cli('sessions', '--needs-you').stdout, { timeout: 30_000 }).toContain(id)
     const shown = cli('sessions', id)
     const found = shown.stdout.match(/pending\s+permission\s+(\S+)/)
     if (!found || !/status\s+Needs you/.test(shown.stdout)) throw new Error(`cloudfield sessions ${id}: ${shown.stdout}${shown.stderr}`)
     requestID = found[1]
+    // One command per once option, and an --always line under allow (cmd/aether/answer.go answerOptions).
+    for (const option of ['allow', 'allow --always', 'reject']) {
+      if (!shown.stdout.includes(`answer ${id} ${requestID} ${option} `)) throw new Error(`cloudfield sessions ${id} has no answer command for ${option}: ${shown.stdout}${shown.stderr}`)
+    }
+    const always = cli('answer', id, requestID, 'allow-always')
+    note('answer_allow_always', always)
+    if (always.code === 0) throw new Error(`cloudfield answer ... allow-always was accepted: ${JSON.stringify(always)}`)
     note('request_id', requestID)
   })
   await shot('cli-permission-card')

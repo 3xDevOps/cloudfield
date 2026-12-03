@@ -78,6 +78,8 @@ export default async function ({ page, open, step, shot, rpc, cli, note, unreach
 
   await step('send demo and watch the turn finish', async () => {
     const box = page.getByRole('combobox', { name: 'Message the agent' })
+    // A message sent while the first turn still runs steers it, and the mock drops a steer.
+    await expect(page.getByRole('button', { name: 'Interrupt the agent' })).toBeHidden({ timeout: 60_000 })
     await box.fill('demo')
     // On a touch screen Enter is a new line; the Send button sends.
     if (phone) await page.getByRole('button', { name: 'Send', exact: true }).tap()
