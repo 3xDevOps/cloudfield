@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -686,8 +687,8 @@ func importTestH2Request(t *testing.T, server *httptest.Server, framer *http2.Fr
 	}
 }
 
-// importTestH2Read reads frames until stream id ends, returning how many
-// body bytes it carried.
+// importTestH2Read reads frames until stream id ends or is reset, returning
+// how many body bytes it carried.
 func importTestH2Read(t *testing.T, framer *http2.Framer, id uint32) int {
 	t.Helper()
 	n := 0
@@ -698,6 +699,9 @@ func importTestH2Read(t *testing.T, framer *http2.Framer, id uint32) int {
 		}
 		if f.Header().StreamID != id {
 			continue
+		}
+		if _, ok := f.(*http2.RSTStreamFrame); ok {
+			return n
 		}
 		if d, ok := f.(*http2.DataFrame); ok {
 			n += len(d.Data())
@@ -745,6 +749,113 @@ func TestImportReplyWaitingForCreditOverHTTP2(t *testing.T) {
 		}
 	}
 	stallImports(t, server.Client(), server.URL, entered, release, start)
+}
+
+// An import admitted while another reply on its HTTP/2 connection is
+// already blocked writing to a client that stopped reading frees its slot:
+// admission bounds the write in progress.
+func TestImportBoundsAWritePendingAtAdmission(t *testing.T) {
+	backend, entered, release := stallBackend(t)
+	stall := backend.call
+	backend.call = func(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+		if method == "large.result" {
+			return json.RawMessage(`"` + strings.Repeat("x", 8<<20) + `"`), nil
+		}
+		return stall(ctx, method, params)
+	}
+	// Longer than the other stall tests: the bound starts at admission,
+	// before the 503 probe.
+	server := importTestUnstarted(t, backend, 5*time.Second, time.Minute)
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	start := func() {
+		framer := importTestH2Conn(t, server, 1<<30)
+		importTestH2Request(t, server, framer, 1, "large.result", "{}")
+		// On loopback the 8 MiB reply fills the socket buffers within
+		// milliseconds and blocks the frame writer.
+		time.Sleep(time.Second)
+		importTestH2Request(t, server, framer, 3, "config.import", `{"large":"result"}`)
+		importTestH2Request(t, server, framer, 5, "config.import", `{"large":"result"}`)
+	}
+	stallImports(t, server.Client(), server.URL, entered, release, start)
+}
+
+// An import whose server takes longer than the idle limit still gets its
+// reply: the deadline set at admission is renewed by each write.
+func TestImportReplyAfterASlowBackend(t *testing.T) {
+	idle := 200 * time.Millisecond
+	server := importTestServer(t, &importTestBackend{call: func(context.Context, string, json.RawMessage) (json.RawMessage, *protocol.Error) {
+		time.Sleep(3 * idle)
+		return json.RawMessage(`{"imported":true}`), nil
+	}}, idle, time.Minute)
+	res, err := server.Client().Post(server.URL+"/api/v1/config.import", "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	body, err := io.ReadAll(res.Body)
+	if res.StatusCode != http.StatusOK || err != nil || string(body) != `{"imported":true}` {
+		t.Fatalf("reply after a slow import = %d %q, %v", res.StatusCode, body, err)
+	}
+}
+
+// A reply cut short at the import's total limit ends as a truncated body,
+// not as a complete response carrying only a prefix of the JSON.
+func TestImportReplyCutAtTotalLimitIsTruncated(t *testing.T) {
+	server := importTestServer(t, &importTestBackend{call: func(context.Context, string, json.RawMessage) (json.RawMessage, *protocol.Error) {
+		return json.RawMessage(`"` + strings.Repeat("x", 8<<20) + `"`), nil
+	}}, 30*time.Second, 300*time.Millisecond)
+	conn, reader := importTestConn(t, server)
+	if _, err := io.WriteString(conn, "POST /api/v1/config.import HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"); err != nil {
+		t.Fatal(err)
+	}
+	// The reply's first pieces fill the socket buffers; the total limit
+	// passes while the next one waits.
+	time.Sleep(time.Second)
+	res, err := http.ReadResponse(reader, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(res.Body)
+	if res.StatusCode != http.StatusOK || !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("reply cut at the total limit: status %d, %d of %d bytes, error %v", res.StatusCode, len(body), 8<<20+2, err)
+	}
+}
+
+// Over HTTP/2 a reader that keeps granting credit at about one TLS record
+// per idle limit keeps its reply: the stream deadline covers one piece.
+func TestImportReplyKeepsASlowReaderOverHTTP2(t *testing.T) {
+	size := 80 << 10
+	server := importTestUnstarted(t, &importTestBackend{call: func(context.Context, string, json.RawMessage) (json.RawMessage, *protocol.Error) {
+		return json.RawMessage(`"` + strings.Repeat("x", size-2) + `"`), nil
+	}}, 3*time.Second, time.Minute)
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	framer := importTestH2Conn(t, server, 0)
+	importTestH2Request(t, server, framer, 1, "config.import", "{}")
+	done := make(chan struct{})
+	granted := make(chan struct{})
+	go func() {
+		defer close(granted)
+		// 16 KiB a second: a 16 KiB piece takes one, a 64 KiB piece four.
+		for tick := time.NewTicker(250 * time.Millisecond); ; {
+			select {
+			case <-done:
+				tick.Stop()
+				return
+			case <-tick.C:
+				if framer.WriteWindowUpdate(1, 4<<10) != nil {
+					return
+				}
+			}
+		}
+	}()
+	n := importTestH2Read(t, framer, 1)
+	close(done)
+	<-granted
+	if n != size {
+		t.Fatalf("a reader granting 16 KiB a second got %d of %d bytes", n, size)
+	}
 }
 
 // stallListener's connections block every write that stall matches until

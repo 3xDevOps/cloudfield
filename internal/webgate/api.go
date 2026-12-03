@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -33,6 +34,9 @@ const (
 	// A member.import request carries an export file of up to 4 MiB
 	// (portable.MaxBytes) in base64, plus its options.
 	maxMemberImportRequestBody = 4*(4<<20)/3 + MaxRequestBody
+	// One TLS record, so a reader taking a record per idle limit keeps an
+	// import's reply going on every protocol.
+	importReplyPiece = 16 << 10
 )
 
 // importMethods are the imports that share the gateway's two admission
@@ -100,7 +104,13 @@ func (g *Gateway) handleAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		select {
 		case g.configImports <- struct{}{}:
-			conn.begin()
+			if err = conn.begin(); err != nil {
+				<-g.configImports
+				WriteError(w, http.StatusInternalServerError, &protocol.Error{
+					Code: protocol.CodeInternal, Message: "bound an import's writes: " + err.Error(), Data: refusalData,
+				})
+				return
+			}
 			defer func() {
 				conn.end()
 				<-g.configImports
@@ -220,9 +230,11 @@ func (g *Gateway) writeImportReply(w http.ResponseWriter, r *http.Request, statu
 	if len(result) == 0 {
 		result = []byte("{}")
 	}
+	// A reply cut short at the total limit must not end cleanly.
+	w.Header().Set("Content-Length", strconv.Itoa(len(result)))
 	w.WriteHeader(status)
 	for len(result) > 0 {
-		n := min(len(result), 64<<10)
+		n := min(len(result), importReplyPiece)
 		if arm() != nil {
 			return
 		}
