@@ -2892,6 +2892,26 @@ CREATE TABLE host_members (
 );
 CREATE INDEX idx_host_members_member ON host_members(member_id);
 `,
+	// v128: every call this server made to a host, written before the call
+	// leaves and updated with its answer. seq counts the calls on one
+	// session's VM at one generation; a call about the host has run_id ''
+	// and seq 0. Times are nanoseconds.
+	`
+CREATE TABLE host_ops (
+	id TEXT PRIMARY KEY,
+	host_id TEXT NOT NULL REFERENCES hosts(id),
+	run_id TEXT NOT NULL DEFAULT '',
+	generation INTEGER NOT NULL DEFAULT 0,
+	seq INTEGER NOT NULL DEFAULT 0,
+	op TEXT NOT NULL CHECK (op IN ('admit', 'create', 'boot', 'stop', 'save', 'restore', 'pause', 'resume', 'destroy', 'end', 'hold', 'release', 'egress', 'thaw', 'freeze', 'list', 'state')),
+	state TEXT NOT NULL CHECK (state IN ('sent', 'done', 'failed', 'refused', 'interrupted', 'unknown')),
+	error TEXT NOT NULL DEFAULT '',
+	sent_at INTEGER NOT NULL,
+	answered_at INTEGER
+);
+CREATE INDEX idx_host_ops_run ON host_ops(run_id, generation, seq);
+CREATE INDEX idx_host_ops_open ON host_ops(host_id) WHERE state IN ('sent', 'unknown');
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
