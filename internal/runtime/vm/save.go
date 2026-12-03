@@ -531,9 +531,11 @@ func (e *engine) loadSaved(ctx context.Context, rec *record) error {
 	if err != nil {
 		return err
 	}
+	// The restore does not boot the kernel, so a missing one only goes
+	// unbound.
 	kernel, err := e.cfg.Images.Kernel()
 	if err != nil {
-		return fmt.Errorf("vm runtime: guest kernel: %w", err)
+		kernel = ""
 	}
 	l := launch{Home: booted.Home, Reveal: recordReveal(booted.Reveal, revealPaths(e.dir(key), kernel, rec, recordPlan(rec))), Args: []string{
 		"--api-socket", "path=" + e.path(key, apiSocket), "--event-monitor", "path=" + e.path(key, eventsFile),

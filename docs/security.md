@@ -77,8 +77,9 @@ limits what a flaw in them reaches:
   which hides `/home`, `/root` and `/run/user`, unless the data directory or
   the guest kernel lives under one of those (a server run from a home
   directory), since that setting hides a path past every bind.
-- A tmpfs hides the whole data directory, so the database and every other
-  VM's disks and files are gone from the unit. Only the paths this VM needs
+- A tmpfs hides the whole data directory, so the database is gone from the
+  unit, and on systemd 257 and later so are every other VM's disks and
+  files. Only the paths this VM needs
   are bound back, writable only where it writes: its own directory, its state
   disk, each checkout's directory, the home and shares the session mounts,
   and the directories of the sockets forwarded into it, those read-only. Its
@@ -87,7 +88,8 @@ limits what a flaw in them reaches:
   and the record and launch files the server trusts across a restart or
   restore are bound read-only inside the writable directories, so the unit
   cannot rewrite them to reach another VM's disks or the database on its next
-  boot. Only regular files with the names the server gives them,
+  boot. The server writes the record and launch files through a temporary
+  file outside every VM's directory. Only regular files with the names the server gives them,
   `program-<n>.img` and `<disk>.<base id>.base`, are bound as such links. The
   server builds the list of bound paths from the VM's record, at a wake as at
   a boot, waits for the VM's last unit to be gone, and checks each path before
@@ -114,8 +116,9 @@ limits what a flaw in them reaches:
 - A VM with a virtio-fs share may hold 1,000,000 open files
   (`LimitNOFILE=1000000`): `virtiofsd` holds one for each file the guest
   has looked up in the share.
-- What it does not stop: it reads the host outside the data directory as
-  root, outside `/home`, `/root`, `/run`, `/tmp` and `/var/tmp`.
+- What it does not stop, on systemd 257 and later: it reads the host
+  outside the data directory as root, outside `/home`, `/root`, `/run`,
+  `/tmp` and `/var/tmp`.
   `CAP_NET_ADMIN` still lets
   a compromised Cloud Hypervisor change host interfaces and routes through
   `ioctl`. A mount of one file inside a directory, as an Isolated session's

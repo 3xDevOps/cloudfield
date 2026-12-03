@@ -179,7 +179,7 @@ func basePin(name string, disks []string) bool {
 // IPC objects, /dev/shm, /run, /tmp and /var/tmp, and, with pids, its own
 // PID namespace. The monitor binary systemd execs is bound back wherever it
 // lives.
-func sandbox(dataDir, monitor string, rec *record, l launch, pids bool) []string {
+func sandbox(dataDir, realDataDir, monitor string, rec *record, l launch, pids bool) []string {
 	caps := slices.Clone(fileCaps)
 	if len(l.Shares) > 0 {
 		caps = append(caps, shareCaps...)
@@ -213,8 +213,15 @@ func sandbox(dataDir, monitor string, rec *record, l launch, pids bool) []string
 	// directory, the monitor binary systemd execs, or anything the VM needs
 	// lives under one (a server run from a home directory); the
 	// data-directory tmpfs still hides Aether's own data either way.
-	if hideHome(dataDir, monitor, l.Reveal) {
+	protectHome := hideHome(dataDir, monitor, l.Reveal)
+	if protectHome {
 		props = append(props, "ProtectHome=yes")
+	}
+	// Inside the unit a link under a replaced tree is gone, so the
+	// data-directory tmpfs lands in that tree, not over where the link
+	// leads. Under ProtectHome a home directory is hidden already.
+	if realDataDir != dataDir && under(dataDir, replacedDirs) && !under(realDataDir, replacedDirs) && (!protectHome || !underHidden(realDataDir)) {
+		props = append(props, "TemporaryFileSystem="+realDataDir+":ro")
 	}
 	// A path that is gone is skipped rather than failing the unit, as the
 	// file service reports a missing share to the guest. Sorted so the unit
@@ -297,10 +304,17 @@ func hideHome(dataDir, monitor string, reveal map[string]bool) bool {
 }
 
 func underHidden(path string) bool {
-	for _, hidden := range hiddenDirs {
-		if path == hidden || strings.HasPrefix(path, hidden+"/") {
+	return under(path, hiddenDirs)
+}
+
+func under(path string, dirs []string) bool {
+	for _, dir := range dirs {
+		if path == dir || strings.HasPrefix(path, dir+"/") {
 			return true
 		}
 	}
 	return false
 }
+
+// replacedDirs are the trees the unit gets an empty tmpfs over.
+var replacedDirs = []string{"/dev/shm", "/run", "/tmp", "/var/tmp"}

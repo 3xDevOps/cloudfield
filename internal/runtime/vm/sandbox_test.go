@@ -7,9 +7,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
+	"golang.org/x/sys/unix"
 )
 
 func property(props []string, key string) []string {
@@ -110,7 +112,7 @@ func TestVMUnitsWriteOnlyTheirOwnPathsAndKeepFewCapabilities(t *testing.T) {
 			t.Fatalf("unit properties %v lack one deny-list SystemCallFilter", props)
 		}
 		denied := strings.Fields(strings.TrimPrefix(filter[0], "~"))
-		for _, call := range []string{"open_by_handle_at", "ptrace", "process_vm_readv", "process_vm_writev", "pidfd_getfd"} {
+		for _, call := range []string{"open_by_handle_at", "ptrace", "process_vm_readv", "process_vm_writev", "pidfd_getfd", "perf_event_open", "bpf"} {
 			if !slices.Contains(denied, call) {
 				t.Errorf("the unit's filter %v allows %s", denied, call)
 			}
@@ -124,7 +126,7 @@ func TestVMUnitsWriteOnlyTheirOwnPathsAndKeepFewCapabilities(t *testing.T) {
 // tmpfs and the binds stay.
 func TestVMUnitDropsProtectHomeWhenItWouldHideWhatTheVMNeeds(t *testing.T) {
 	rec := &record{Net: offline}
-	under := sandbox("/home/runner/work/data", "/usr/local/bin/aether-server", rec, launch{Reveal: map[string]bool{"/home/runner/work/data/vm/run-a": true}}, false)
+	under := sandbox("/home/runner/work/data", "/home/runner/work/data", "/usr/local/bin/aether-server", rec, launch{Reveal: map[string]bool{"/home/runner/work/data/vm/run-a": true}}, false)
 	if slices.Contains(under, "ProtectHome=yes") {
 		t.Errorf("a data directory under /home kept ProtectHome=yes: %v", under)
 	}
@@ -133,17 +135,43 @@ func TestVMUnitDropsProtectHomeWhenItWouldHideWhatTheVMNeeds(t *testing.T) {
 			t.Errorf("unit %v lacks %s; the tmpfs and binds must stay", under, want)
 		}
 	}
-	out := sandbox("/var/lib/aether", "/usr/local/bin/aether-server", rec, launch{Reveal: map[string]bool{"/root/.ssh": false}}, false)
+	out := sandbox("/var/lib/aether", "/var/lib/aether", "/usr/local/bin/aether-server", rec, launch{Reveal: map[string]bool{"/root/.ssh": false}}, false)
 	if slices.Contains(out, "ProtectHome=yes") {
 		t.Errorf("a revealed path under /root kept ProtectHome=yes: %v", out)
 	}
-	home := sandbox("/var/lib/aether", "/home/me/aether-server", rec, launch{Reveal: map[string]bool{"/var/lib/aether/vm/run-a": true}}, false)
+	home := sandbox("/var/lib/aether", "/var/lib/aether", "/home/me/aether-server", rec, launch{Reveal: map[string]bool{"/var/lib/aether/vm/run-a": true}}, false)
 	if slices.Contains(home, "ProtectHome=yes") {
 		t.Errorf("a monitor binary under /home kept ProtectHome=yes: %v", home)
 	}
-	ok := sandbox("/var/lib/aether", "/usr/local/bin/aether-server", rec, launch{Reveal: map[string]bool{"/var/lib/aether/vm/run-a": true}}, false)
+	ok := sandbox("/var/lib/aether", "/var/lib/aether", "/usr/local/bin/aether-server", rec, launch{Reveal: map[string]bool{"/var/lib/aether/vm/run-a": true}}, false)
 	if !slices.Contains(ok, "ProtectHome=yes") {
 		t.Errorf("a data directory, monitor and reveals outside the home directories lack ProtectHome=yes: %v", ok)
+	}
+}
+
+// TestVMUnitHidesWhereALinkedDataDirectoryLeads checks that a data
+// directory reached through a link under a tree the unit replaces gets a
+// tmpfs over where the link leads too, and that no other one does.
+func TestVMUnitHidesWhereALinkedDataDirectoryLeads(t *testing.T) {
+	rec := &record{Net: offline}
+	for _, c := range []struct {
+		dataDir, realDataDir string
+		reveal               string
+		want                 bool
+	}{
+		{"/tmp/data", "/srv/data", "/tmp/data/vm/run-a", true},
+		{"/run/aether", "/var/lib/aether", "/run/aether/vm/run-a", true},
+		{"/srv/link", "/srv/data", "/srv/link/vm/run-a", false},
+		{"/tmp/data", "/var/tmp/data", "/tmp/data/vm/run-a", false},
+		{"/tmp/data", "/home/me/data", "/tmp/data/vm/run-a", false},
+	} {
+		props := sandbox(c.dataDir, c.realDataDir, "/usr/local/bin/aether-server", rec, launch{Reveal: map[string]bool{c.reveal: true}}, false)
+		if !slices.Contains(props, "TemporaryFileSystem="+c.dataDir+":ro") {
+			t.Errorf("unit %v lacks the tmpfs over %s", props, c.dataDir)
+		}
+		if got := slices.Contains(props, "TemporaryFileSystem="+c.realDataDir+":ro"); got != c.want {
+			t.Errorf("a data directory %s leading to %s: tmpfs over the target %v, want %v: %v", c.dataDir, c.realDataDir, got, c.want, props)
+		}
 	}
 }
 
@@ -164,10 +192,10 @@ func TestVMUnitGetsItsOwnPIDsWhereTheManagerCanGiveThem(t *testing.T) {
 	}
 	rec := &record{Net: offline}
 	l := launch{Reveal: map[string]bool{"/var/lib/aether/vm/run-a": true}}
-	if props := sandbox("/var/lib/aether", "/usr/local/bin/aether-server", rec, l, true); !slices.Contains(props, "PrivatePIDs=yes") {
+	if props := sandbox("/var/lib/aether", "/var/lib/aether", "/usr/local/bin/aether-server", rec, l, true); !slices.Contains(props, "PrivatePIDs=yes") {
 		t.Errorf("a unit whose manager has PrivatePIDs lacks it: %v", props)
 	}
-	if props := sandbox("/var/lib/aether", "/usr/local/bin/aether-server", rec, l, false); slices.Contains(props, "PrivatePIDs=yes") {
+	if props := sandbox("/var/lib/aether", "/var/lib/aether", "/usr/local/bin/aether-server", rec, l, false); slices.Contains(props, "PrivatePIDs=yes") {
 		t.Errorf("a unit whose manager lacks PrivatePIDs has it: %v", props)
 	}
 }
@@ -242,7 +270,7 @@ func TestVMUnitBindPathsReadBackAsTheirPaths(t *testing.T) {
 	for _, path := range paths {
 		reveal[path] = false
 	}
-	props := sandbox("/var/lib/aether", "/usr/local/bin/aether-server", &record{Net: offline}, launch{Reveal: reveal}, false)
+	props := sandbox("/var/lib/aether", "/var/lib/aether", "/usr/local/bin/aether-server", &record{Net: offline}, launch{Reveal: reveal}, false)
 	var got []string
 	for _, value := range property(props, "BindReadOnlyPaths") {
 		word, ok := unquoteBind(value)
@@ -291,5 +319,75 @@ func TestVMUnitWakesWithTheRecordsPaths(t *testing.T) {
 	}
 	if !reveal[h.engine.dir("run-a")] {
 		t.Errorf("a woken VM does not write its own directory: %v", reveal)
+	}
+}
+
+// TestVMUnitWakesWithoutItsKernel checks that a saved VM wakes after the
+// guest kernel is gone, since the restore does not boot it.
+func TestVMUnitWakesWithoutItsKernel(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	if err := h.engine.save(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	h.images.mu.Lock()
+	h.images.kernelErr = os.ErrNotExist
+	h.images.mu.Unlock()
+	if err := h.engine.restore(t.Context(), "run-a"); err != nil {
+		t.Fatalf("a VM whose kernel is gone does not wake: %v", err)
+	}
+	if _, ok := h.units.last().launch.Reveal["/k/vmlinux"]; ok {
+		t.Errorf("a woken VM binds a kernel that is gone: %v", h.units.last().launch.Reveal)
+	}
+}
+
+// TestVMRecordIsWrittenWithoutATemporaryFileInTheVMsDirectory checks that
+// storing a record makes no file in the VM's directory but the record.
+func TestVMRecordIsWrittenWithoutATemporaryFileInTheVMsDirectory(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	rec, err := h.engine.load("run-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fd, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = unix.Close(fd) }()
+	if _, err = unix.InotifyAddWatch(fd, h.engine.dir("run-a"), unix.IN_CREATE|unix.IN_MOVED_TO); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.engine.store(rec); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 64*unix.SizeofInotifyEvent)
+	n, err := unix.Read(fd, buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for off := 0; off+unix.SizeofInotifyEvent <= n; {
+		ev := (*unix.InotifyEvent)(unsafe.Pointer(&buf[off]))
+		name := buf[off+unix.SizeofInotifyEvent : off+unix.SizeofInotifyEvent+int(ev.Len)]
+		names = append(names, strings.TrimRight(string(name), "\x00"))
+		off += unix.SizeofInotifyEvent + int(ev.Len)
+	}
+	if !slices.Equal(names, []string{recordFile}) {
+		t.Errorf("storing a record made %q in the VM's directory, want only %s", names, recordFile)
+	}
+}
+
+// TestVMUnitRefusesToStartWhileItsLastUnitHasProcesses checks the refusal
+// names the VM and says what is wrong.
+func TestVMUnitRefusesToStartWhileItsLastUnitHasProcesses(t *testing.T) {
+	h := newHarness(t)
+	h.engine.cgroupRoot = t.TempDir()
+	if err := os.MkdirAll(filepath.Join(h.engine.cgroupRoot, runtime.SessionSlice, unitName("run-a")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	err := h.engine.stopUnit(t.Context(), "run-a")
+	if err == nil || err.Error() != "vm runtime: the last unit of VM run-a still has processes after it stopped" {
+		t.Errorf("stopUnit with the unit's cgroup left = %v", err)
 	}
 }

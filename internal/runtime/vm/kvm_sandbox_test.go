@@ -92,7 +92,7 @@ func TestKVMUnitSandboxHoldsAgainstRootInIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := []string{"--quiet", "--wait", "--pipe", "--collect", "--unit=aether-vm-sandbox-probe"}
-	for _, p := range sandbox(filepath.Dir(e.root), e.cfg.Monitor[0], rec, booted, ownPIDs(t)) {
+	for _, p := range sandbox(filepath.Dir(e.root), filepath.Dir(e.root), e.cfg.Monitor[0], rec, booted, ownPIDs(t)) {
 		args = append(args, "--property="+p)
 	}
 	source, err := exec.Command("findmnt", "-no", "SOURCE", "-T", e.root).Output()
@@ -204,10 +204,10 @@ func TestKVMFilteredCallInUnit(t *testing.T) {
 // of the VM's processes in it, while the server still finds the VM's Cloud
 // Hypervisor.
 func TestKVMUnitSeesOnlyItsOwnProcesses(t *testing.T) {
+	e := kvmEngine(t)
 	if !ownPIDs(t) {
 		t.Skip("runs where units get a PID namespace of their own")
 	}
-	e := kvmEngine(t)
 	const key = "run-vmpids"
 	kvmSession(t, e, key)
 	if out, code := vmRun(t, e, key, "echo up"); code != 0 || strings.TrimSpace(out) != "up" {
@@ -224,6 +224,13 @@ func TestKVMUnitSeesOnlyItsOwnProcesses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	hostNS, err := os.Readlink("/proc/self/ns/pid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vmNS == hostNS {
+		t.Errorf("the VM's unit runs in the host's PID namespace %s", hostNS)
+	}
 	rec, err := e.load(key)
 	if err != nil {
 		t.Fatal(err)
@@ -233,7 +240,7 @@ func TestKVMUnitSeesOnlyItsOwnProcesses(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := []string{"--quiet", "--wait", "--pipe", "--collect", "--unit=aether-vm-pids-probe"}
-	for _, p := range sandbox(filepath.Dir(e.root), e.cfg.Monitor[0], rec, booted, true) {
+	for _, p := range sandbox(filepath.Dir(e.root), filepath.Dir(e.root), e.cfg.Monitor[0], rec, booted, true) {
 		args = append(args, "--property="+p)
 	}
 	probe := `echo "ns=$(readlink /proc/self/ns/pid)"
