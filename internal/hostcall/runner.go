@@ -108,7 +108,8 @@ func (r *Runner) advance(req *hostpb.CallRequest) {
 // Call answers req: a repeat of an op_id from its recorded answer, after
 // waiting for it while it runs (until ctx ends, then StatusRunning); a call
 // that is not after the run's last with StatusRefused; any other after
-// writing it down, by do, once the run's earlier calls have finished.
+// writing it down, by do, once the run's earlier calls have finished;
+// an end does not wait for them.
 func (r *Runner) Call(ctx context.Context, req *hostpb.CallRequest) *hostpb.CallReply {
 	r.mu.Lock()
 	if c := r.calls[req.GetOpId()]; c != nil {
@@ -136,6 +137,12 @@ func (r *Runner) Call(ctx context.Context, req *hostpb.CallRequest) *hostpb.Call
 	run := req.GetRunId()
 	prev := r.tail[run]
 	r.tail[run] = c.done
+	if req.GetOp() == "end" && prev != nil {
+		// An end cuts a stuck VM: it starts at once, and what comes after
+		// it waits for it and for every call before it.
+		r.tail[run] = r.joined(run, prev, c.done)
+		prev = nil
+	}
 	r.mu.Unlock()
 
 	if prev != nil {
@@ -161,11 +168,30 @@ func (r *Runner) Call(ctx context.Context, req *hostpb.CallRequest) *hostpb.Call
 	return proto.CloneOf(reply)
 }
 
+// joined returns a channel closed once a and b are, and drops it from
+// the run's tail then if it is still there.
+func (r *Runner) joined(run string, a, b chan struct{}) chan struct{} {
+	both := make(chan struct{})
+	go func() {
+		<-a
+		<-b
+		r.mu.Lock()
+		if r.tail[run] == both {
+			delete(r.tail, run)
+		}
+		r.mu.Unlock()
+		close(both)
+	}()
+	return both
+}
+
 // admit refuses a call the runner cannot take. Called with mu held.
 func (r *Runner) admit(req *hostpb.CallRequest) error {
 	switch {
 	case r.broken != nil:
 		return r.broken
+	case req.GetOpId() != "" && req.GetRunId() == "" && req.GetOp() == "":
+		return fmt.Errorf("%s%s", neverReceived, req.GetOpId())
 	case req.GetOpId() == "" || req.GetRunId() == "":
 		return errors.New("hostcall: a call names its op_id and run_id")
 	case !ops[req.GetOp()]:

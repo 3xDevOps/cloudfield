@@ -285,3 +285,43 @@ func TestCallsOfOneRunRunInOrder(t *testing.T) {
 		t.Fatalf("then carried out %s, want op-2", got)
 	}
 }
+
+// An end does not wait behind a stuck call of its run, and a call after
+// the end waits for both.
+func TestEndDoesNotWaitBehindTheRun(t *testing.T) {
+	t.Parallel()
+	stuck := make(chan struct{})
+	started := make(chan string, 3)
+	r := openRunner(t, filepath.Join(t.TempDir(), "journal.jsonl"), func(ctx context.Context, q *hostpb.CallRequest) *hostpb.CallReply {
+		started <- q.GetOpId()
+		if q.GetOpId() == "op-1" {
+			<-stuck
+		}
+		return done(ctx, q)
+	}, time.Now())
+	ctx := context.Background()
+	go r.Call(ctx, req("op-1", "run-a", 1, 1, "boot"))
+	if got := <-started; got != "op-1" {
+		t.Fatalf("first call carried out = %s", got)
+	}
+	if got := r.Call(ctx, req("op-2", "run-a", 1, 2, "end")); got.GetStatus() != StatusDone {
+		t.Fatalf("end while a boot is stuck = %v; want done at once", got)
+	}
+	<-started
+	after := make(chan *hostpb.CallReply)
+	go func() { after <- r.Call(ctx, req("op-3", "run-a", 1, 3, "destroy")) }()
+	select {
+	case id := <-started:
+		t.Fatalf("%s began before the stuck call finished", id)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(stuck)
+	if got := <-after; got.GetStatus() != StatusDone {
+		t.Fatalf("the call after the end = %v; want done", got)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.tail) != 0 {
+		t.Fatalf("tail after every call finished = %v; want empty", r.tail)
+	}
+}

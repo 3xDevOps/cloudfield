@@ -1,0 +1,216 @@
+package hostcall
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// link is a HostClient that reaches a Runner in this process. drop loses
+// the next request before the host sees it; lose loses the next answer
+// after the host ran the call.
+type link struct {
+	hostpb.HostClient
+	runner     *Runner
+	drop, lose bool
+	seen       func(*hostpb.CallRequest)
+}
+
+func (l *link) Call(ctx context.Context, req *hostpb.CallRequest, _ ...grpc.CallOption) (*hostpb.CallReply, error) {
+	if l.seen != nil {
+		l.seen(req)
+	}
+	cut := status.Error(codes.Unavailable, "the link closed")
+	if l.drop {
+		l.drop = false
+		return nil, cut
+	}
+	reply := l.runner.Call(ctx, req)
+	if l.lose {
+		l.lose = false
+		return nil, cut
+	}
+	return reply, nil
+}
+
+func setup(t *testing.T) (*store.DB, domain.HostID, *link) {
+	t.Helper()
+	db, err := store.Open(filepath.Join(t.TempDir(), "aether.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := context.Background()
+	now := time.Now()
+	if err = db.SetHostJoinCode(ctx, "hash", now.Add(time.Hour), 1); err != nil {
+		t.Fatal(err)
+	}
+	h := &domain.Host{Name: "rack-2", PublicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAm9hT6p2y1yZ8L1J0lJ4b0aWq8d8iVt3fL6m1o3s9Qx"}
+	if err = db.JoinHost(ctx, "hash", h, now); err != nil {
+		t.Fatal(err)
+	}
+	return db, h.ID, &link{runner: openRunner(t, filepath.Join(t.TempDir(), "journal.jsonl"), done, now)}
+}
+
+func states(t *testing.T, db *store.DB, host domain.HostID) []string {
+	t.Helper()
+	open, err := db.OpenHostOps(context.Background(), host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, op := range open {
+		out = append(out, op.Op+"/"+op.State)
+	}
+	return out
+}
+
+func TestCallIsRecordedBeforeItLeaves(t *testing.T) {
+	t.Parallel()
+	db, host, l := setup(t)
+	ctx := context.Background()
+	l.seen = func(req *hostpb.CallRequest) {
+		if got := states(t, db, host); !slices.Equal(got, []string{"create/sent"}) {
+			t.Errorf("records when the call left = %v; want it sent", got)
+		}
+	}
+	c := NewCaller(db)
+	req := &hostpb.CallRequest{RunId: "run-a", Generation: 1, Op: "create", Spec: &hostpb.HostSpec{Image: "ubuntu"}}
+	reply, err := c.Call(ctx, host, l, req)
+	if err != nil || reply.GetStatus() != StatusDone || req.GetOpId() == "" || req.GetSeq() != 1 {
+		t.Fatalf("Call = %v, %v with op %s seq %d; want done, an op id and seq 1", reply, err, req.GetOpId(), req.GetSeq())
+	}
+	if got := states(t, db, host); len(got) != 0 {
+		t.Fatalf("open records after the answer = %v; want none", got)
+	}
+}
+
+func TestUnansweredCallGoesAgainWhole(t *testing.T) {
+	t.Parallel()
+	db, host, l := setup(t)
+	ctx := context.Background()
+	c := NewCaller(db)
+	for _, lost := range []string{"request", "answer"} {
+		l.drop, l.lose = lost == "request", lost == "answer"
+		run := "run-" + lost
+		req := &hostpb.CallRequest{RunId: run, Generation: 1, Op: "create", Spec: &hostpb.HostSpec{Image: "ubuntu"}}
+		if _, err := c.Call(ctx, host, l, req); !errors.Is(err, ErrUnknown) {
+			t.Fatalf("lost %s: Call = %v; want ErrUnknown", lost, err)
+		}
+		open, err := db.OpenHostOps(ctx, host)
+		if err != nil || len(open) != 1 || open[0].State != store.HostOpUnknown {
+			t.Fatalf("lost %s: open records = %v, %v; want one unknown", lost, states(t, db, host), err)
+		}
+		var spec *hostpb.HostSpec
+		l.seen = func(req *hostpb.CallRequest) { spec = req.GetSpec() }
+		reply, err := c.Resend(ctx, l, open[0])
+		l.seen = nil
+		if err != nil || reply.GetStatus() != StatusDone || reply.GetRepeat() != (lost == "answer") || spec.GetImage() != "ubuntu" {
+			t.Fatalf("lost %s: Resend = %v, %v, spec %v; want done, sent whole", lost, reply, err, spec)
+		}
+		if got := states(t, db, host); len(got) != 0 {
+			t.Fatalf("lost %s: open records after the resend = %v; want none", lost, got)
+		}
+	}
+}
+
+// After this server restarts it has only the record: it asks by op_id,
+// and the host answers from its journal or says it never got the call.
+func TestResendAfterRestartAsksByID(t *testing.T) {
+	t.Parallel()
+	db, host, l := setup(t)
+	ctx := context.Background()
+	before := NewCaller(db)
+	l.lose = true
+	if _, err := before.Call(ctx, host, l, &hostpb.CallRequest{RunId: "run-a", Generation: 1, Op: "boot"}); !errors.Is(err, ErrUnknown) {
+		t.Fatal(err)
+	}
+	l.drop = true
+	if _, err := before.Call(ctx, host, l, &hostpb.CallRequest{RunId: "run-b", Generation: 1, Op: "create"}); !errors.Is(err, ErrUnknown) {
+		t.Fatal(err)
+	}
+	after := NewCaller(db)
+	open, err := db.OpenHostOps(ctx, host)
+	if err != nil || len(open) != 2 {
+		t.Fatalf("open records = %v, %v; want two", states(t, db, host), err)
+	}
+	ran, err := after.Resend(ctx, l, open[0])
+	if err != nil || ran.GetStatus() != StatusDone || !ran.GetRepeat() {
+		t.Fatalf("Resend of a call the host ran = %v, %v; want its answer", ran, err)
+	}
+	never, err := after.Resend(ctx, l, open[1])
+	if err != nil || !NeverReceived(never) {
+		t.Fatalf("Resend of a call the host never got = %v, %v; want never received", never, err)
+	}
+	if got := states(t, db, host); len(got) != 0 {
+		t.Fatalf("open records after both = %v; want none", got)
+	}
+	next, err := after.Call(ctx, host, l, &hostpb.CallRequest{RunId: "run-b", Generation: 1, Op: "create"})
+	if err != nil || next.GetStatus() != StatusDone {
+		t.Fatalf("the create sent again with a new seq = %v, %v; want done", next, err)
+	}
+}
+
+func TestAfterAnInterruptedCall(t *testing.T) {
+	t.Parallel()
+	saved := &hostpb.VMState{Saved: true, Snapshot: true}
+	for _, tc := range []struct {
+		op   string
+		vm   *hostpb.VMState
+		want []string
+		err  error
+	}{
+		{"create", nil, []string{"destroy", "admit", "create"}, nil},
+		{"boot", &hostpb.VMState{}, []string{"boot"}, nil},
+		{"save", saved, nil, nil},
+		{"save", &hostpb.VMState{Saved: true}, []string{"save"}, nil},
+		{"restore", saved, []string{"restore"}, nil},
+		{"restore", &hostpb.VMState{Exited: true}, nil, ErrRestoreLost},
+		{"stop", nil, []string{"stop"}, nil},
+		{"destroy", nil, []string{"destroy"}, nil},
+		{"end", nil, []string{"end"}, nil},
+	} {
+		got, err := After(tc.op, tc.vm)
+		if !slices.Equal(got, tc.want) || !errors.Is(err, tc.err) {
+			t.Errorf("After(%s, %v) = %v, %v; want %v, %v", tc.op, tc.vm, got, err, tc.want, tc.err)
+		}
+	}
+}
+
+// prunes is a HostOpStore that only counts calls.
+type prunes struct {
+	store.HostOpStore
+	calls atomic.Int32
+}
+
+func (p *prunes) PruneHostOps(context.Context, time.Time) (int64, error) {
+	p.calls.Add(1)
+	return 0, nil
+}
+
+// With no host, Prune makes one store call, at start, and nothing else:
+// any other method of the embedded nil store would panic.
+func TestPruneOnAServerWithNoHost(t *testing.T) {
+	t.Parallel()
+	p := &prunes{}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if err := NewCaller(p).Prune(ctx); err != nil {
+		t.Fatalf("Prune = %v", err)
+	}
+	if n := p.calls.Load(); n != 1 {
+		t.Fatalf("Prune called the store %d times in its first day, want once", n)
+	}
+}
