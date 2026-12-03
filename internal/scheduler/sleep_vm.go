@@ -71,9 +71,9 @@ func (s *Scheduler) saver(cid runtime.ID) (runtime.SaveRuntime, bool) {
 	return bookedSaver{SaveRuntime: saver, s: s}, true
 }
 
-// bookedSaver books the memory a VM holds in the disk ledger while its save
-// writes it. A save the data filesystem has no room for above its reserve
-// fails before it starts, and the VM runs on.
+// bookedSaver books the memory a VM holds in the disk ledger for as long as
+// its save runs. A save the data filesystem has no room for above its
+// reserve fails before it starts, and the VM runs on.
 type bookedSaver struct {
 	runtime.SaveRuntime
 	s *Scheduler
@@ -88,9 +88,12 @@ func (b bookedSaver) Save(ctx context.Context, cid runtime.ID) error {
 	return b.SaveRuntime.Save(ctx, cid)
 }
 
-// bookSave books memory bytes of a VM's memory, which a save writes to the
-// data filesystem, until release. A save of unknown size is refused: it
-// could write anything.
+// bookSave books memory, the host memory a VM holds, on the data filesystem
+// until release. That is what the save of a VM that never slept writes at
+// most. The save of a woken VM writes less, a clone of its memory file and
+// the pages it changed, which are part of what it holds, unless Cloud
+// Hypervisor cannot clone the file and writes all of the guest's memory.
+// A save of unknown size is refused: it could write anything.
 func (s *Scheduler) bookSave(memory uint64) (release func(), err error) {
 	if memory == 0 {
 		return nil, errors.New("scheduler: the memory the VM holds could not be read, so its save is not started")

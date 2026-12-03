@@ -20,8 +20,8 @@ const (
 	// Save is a save of VM memory, or what a session that exists must
 	// write to start. It leaves Lines.Reserve free.
 	Save
-	// Wake is the start of a session whose disks exist. It is held to no
-	// line: refusing it would keep a saved VM's memory on disk.
+	// Wake is the start of a session whose disks exist, which builds no
+	// session disk. It is held to no line.
 	Wake
 )
 
