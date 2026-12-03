@@ -306,7 +306,7 @@ func (r retryable) Unwrap() error { return r.error }
 // failOrRetry records err, except that a scheduled update whose failure is
 // retryable stays pending for the next idle poll, up to maxRetries times. A
 // database copy refused only for what writes under way have booked counts
-// toward none of them: the room is held until they end, not missing. Its
+// toward none of them: the room is booked, not missing. Its
 // attempt is taken back on the feed as scheduled, with the refusal, and
 // the next one waits out a pause.
 func (s *Service) failOrRetry(ctx context.Context, pending store.PendingServerUpdate, scheduled bool, err error) error {
@@ -354,7 +354,7 @@ func (s *Service) failOrRetry(ctx context.Context, pending store.PendingServerUp
 }
 
 // bookedOnly reports whether err is a write refused only for what writes
-// under way have booked: it would fit once they end.
+// under way have booked: it would fit with nothing booked.
 func bookedOnly(err error) bool {
 	var short *disk.Shortage
 	return errors.As(err, &short) && short.Lacking() == 0
@@ -459,7 +459,7 @@ func bookSnapshot(p Plan, tag, snap, after string) (func(), error) {
 	var short *disk.Shortage
 	switch {
 	case bookedOnly(err):
-		return nil, fmt.Errorf("%s migrates the database, and its copy for a rollback (%s) does not fit: %w. %s. Nothing has to be freed for it now: writes under way hold the room until they end",
+		return nil, fmt.Errorf("%s migrates the database, and its copy for a rollback (%s) does not fit: %w. %s. Nothing has to be freed for it now: writes under way have booked the room, and what they write may still leave too little free once they end",
 			tag, snap, err, after)
 	case errors.As(err, &short):
 		return nil, fmt.Errorf("%s migrates the database, and its copy for a rollback (%s) does not fit: %w. %s. Free at least %d bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>) or with Free retained sandboxes in the dashboard, then update again",

@@ -554,8 +554,8 @@ The end says what disk cleanup is doing: the above after a pass that freed
 all it could, `disk cleanup is running now` during one, and otherwise `disk
 cleanup runs again within <poll interval>`. A launch that every filesystem
 would hold but for what writes under way have booked ends `no disk space has
-to be freed for it now: writes under way hold the room until they end`
-instead. It says nothing of memory, which is checked after disk. A
+to be freed for it now: writes under way have booked the room, and what they
+write may still leave too little free once they end` instead. It says nothing of memory, which is checked after disk. A
 filesystem that lacks room is named ahead of one that only bookings hold.
 Any other write the ledger
 refuses reports the same figures with its own name in place of `a launch`.

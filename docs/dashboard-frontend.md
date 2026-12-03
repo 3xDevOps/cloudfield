@@ -8282,7 +8282,8 @@ Categories:
     free plus the least a launch needs), or the server's memory stall at
     its limit. A disk under its line only for what writes under way have
     booked says so, and when nothing else refuses the launch the verdict
-    ends *Nothing has to be freed now; launch again once they end.*
+    ends *Launch again once they end; what they write may still leave too
+    little free, and this page then says how much.*
   - **Memory** and each **Disk** show free against total as a meter marked
     at the launch line. A disk's line counts what is booked by the server's writes
     under way (`booked_bytes`), which the caption names apart from what is kept free, and the row says how much of what

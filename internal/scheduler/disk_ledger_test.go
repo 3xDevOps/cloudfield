@@ -204,7 +204,7 @@ func TestALaunchRefusedOnlyForBookedWritesSaysNothingHasToBeFreed(t *testing.T) 
 	_, err = e.sched.reserveLaunch(t.Context(), "", false, nil)
 	want := "scheduler: insufficient disk headroom: Cloudfield data filesystem has 18253611008 free bytes and 2147483648 bytes booked by writes under way; " +
 		"a launch needs 1073741824 bytes above the 16106127360 kept free (the 5368709120 reserve, 10737418240 for saving session VM memory): 1073741824 bytes short; " +
-		"no disk space has to be freed for it now: writes under way hold the room until they end"
+		"no disk space has to be freed for it now: writes under way have booked the room, and what they write may still leave too little free once they end"
 	if !errors.Is(err, ErrDiskFull) || err.Error() != want {
 		t.Fatalf("a launch into room a save has booked:\n%v\nwant\n%s", err, want)
 	}

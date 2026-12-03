@@ -1003,7 +1003,8 @@ The server's own update must also fit the copy above what is booked by the
 server's writes under way, each at its full size until it ends, so a large
 write can refuse the copy until it ends. When the copy would fit with
 nothing booked, the refusal ends `Nothing has to be freed for it now:
-writes under way hold the room until they end; update again then` instead
+writes under way have booked the room, and what they write may still leave
+too little free once they end; update again then` instead
 of naming bytes to free. A scheduled update refused that way stays
 scheduled, and its refusal ends `the server tries again by itself`: the
 next try is no sooner than 5 minutes later, doubling up to an hour with each

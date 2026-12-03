@@ -119,7 +119,7 @@ func TestAScheduledUpdateRefusedOnlyForBookedWritesWaitsForThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _, err = e.svc.Update(t.Context(), "mem_admin", protocol.ServerUpdateParams{Version: releaseTagUnderTest, When: protocol.ServerUpdateNow})
-	if err == nil || !strings.HasSuffix(err.Error(), "Nothing was replaced or stopped. Nothing has to be freed for it now: writes under way hold the room until they end; update again then") || strings.Contains(err.Error(), "deleting sessions") {
+	if err == nil || !strings.HasSuffix(err.Error(), "Nothing was replaced or stopped. Nothing has to be freed for it now: writes under way have booked the room, and what they write may still leave too little free once they end; update again then") || strings.Contains(err.Error(), "deleting sessions") {
 		t.Fatalf("an update refused only for a write under way = %v, want it to ask for nothing to be freed", err)
 	}
 	_, _, err = e.svc.Update(t.Context(), "mem_a", protocol.ServerUpdateParams{Version: releaseTagUnderTest, When: protocol.ServerUpdateIdle})
@@ -137,7 +137,7 @@ func TestAScheduledUpdateRefusedOnlyForBookedWritesWaitsForThem(t *testing.T) {
 				t.Fatalf("phase = %+v, want %s", p, want)
 			}
 		}
-		if p := e.phase(t); p.Phase != events.ServerUpdateScheduled || !strings.HasSuffix(p.Detail, "writes under way hold the room until they end; the server tries again by itself") {
+		if p := e.phase(t); p.Phase != events.ServerUpdateScheduled || !strings.HasSuffix(p.Detail, "writes under way have booked the room, and what they write may still leave too little free once they end; the server tries again by itself") {
 			t.Fatalf("phase = %+v, want the attempt taken back as scheduled, with the refusal", p)
 		}
 		if st := e.status(t); st.Waiting == nil || st.Waiting.RetryAt != e.now.Add(pause).UTC().Format(time.RFC3339) {

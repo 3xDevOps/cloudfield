@@ -268,7 +268,7 @@ func (s *Scheduler) reserve(ctx context.Context, claim *memoryClaim) (release fu
 		var short *disk.Shortage
 		switch {
 		case errors.As(err, &short) && short.Lacking() == 0:
-			err = fmt.Errorf("%w; no disk space has to be freed for it now: writes under way hold the room until they end", err)
+			err = fmt.Errorf("%w; no disk space has to be freed for it now: writes under way have booked the room, and what they write may still leave too little free once they end", err)
 		case errors.Is(err, ErrDiskFull):
 			err = fmt.Errorf("%w; %s", err, s.reclaimState())
 		}

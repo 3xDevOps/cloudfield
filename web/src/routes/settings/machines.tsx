@@ -169,8 +169,8 @@ function refusalNow(r: ServerCapacity): string | null {
   if (unmeasured.length === 0 && short.length === 0 && held.length === 0 && !r.disk_error) return null
   const lead = [unmeasured.length && `${joinWords(unmeasured)} could not be measured`, r.disk_error && r.disk_unchecked && 'the container or VM runtime could not be asked'].filter(Boolean).join(', and ')
   const why = [lead, joinWords([...short, ...held])].filter(Boolean).join(', and ')
-  // Room the bookings hold comes back when they end, but other writes may take it first.
-  const wait = lead === '' && short.length === 0 ? ' Nothing has to be freed now; launch again once they end.' : ''
+  // A booking ends with its bytes written, so the room it held is back only as far as the write took less.
+  const wait = lead === '' && short.length === 0 ? ' Launch again once they end; what they write may still leave too little free, and this page then says how much.' : ''
   return `${why.charAt(0).toUpperCase()}${why.slice(1)}.${wait}`
 }
 
