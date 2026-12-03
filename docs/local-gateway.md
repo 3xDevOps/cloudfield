@@ -787,14 +787,14 @@ longer steer the session (a lower role, a revoked grant, a new workspace
 owner, `steer_others`, protection, removal or a merge) loses the choice
 there for good, in any mode and on closed sessions too: at the next request,
 at the next read of the session while it runs, before the call that took the
-right returns (`aether-server member role` included), right after a turn-on
+right returns (`cloudfield-server member role` included), right after a turn-on
 for every session it covers, and when the server starts. A choice that did
 not decide for a session while its member could not steer it there, because
 a choice of the session's own decided, is judged when it becomes the
 deciding one (closing the session or `inherit` removes that own choice),
 not before. The server sets the
 session's own `off` and notes "Always allow was turned off: <member> may no
-longer steer this session" on its timeline; when `aether-server member role`
+longer steer this session" on its timeline; when `cloudfield-server member role`
 or a merge ended it, at the session's next request, read (in any status),
 turn-on, or server sweep. The right coming back does
 not turn it on again; only `run.auto_allow.set` with `was: "off"` or an
@@ -2864,7 +2864,7 @@ the server snapshot from loading.
   2. It runs `/usr/bin/osascript -e 'do shell script "<command>" with
      prompt "<text>" with administrator privileges'`, which shows macOS's
      standard administrator dialog: titled `osascript`, Cloudfield's text
-     beneath it (`Cloudfield wants to replace /usr/local/bin/aether with aether
+     beneath it (`Cloudfield wants to replace /usr/local/bin/aether with Cloudfield
      v1.3.0. macOS shows this request as osascript, the tool Cloudfield asks
      through. Cloudfield never sees your password.`), and the system's own
      last line, "Touch ID or enter your password to allow this." The

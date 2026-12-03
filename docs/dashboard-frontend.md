@@ -7543,7 +7543,7 @@ There are three shapes. A gh the member installed into their own home
 directory - which the probe reports as `path`, and which comes first on PATH
 and survives every image - is named as the file it is, with no image command
 at all. A member on their own saved image is offered the install-and-save that
-keeps it first, and told that `aether env reset` removes it. A member on the
+keeps it first, and told that `cloudfield env reset` removes it. A member on the
 server's standard image is told an admin runs the command, or just to reopen
 the terminal when the image has already moved without them. Every remedy the
 copy names is reachable from the dock right below: **Save environment**, or

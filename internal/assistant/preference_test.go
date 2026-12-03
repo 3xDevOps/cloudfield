@@ -122,8 +122,8 @@ func errCode(err error) int {
 	if err == nil {
 		return 0
 	}
-	if i := strings.LastIndex(err.Error(), "[aether error "); i >= 0 {
-		_, _ = fmt.Sscanf(err.Error()[i:], "[aether error %d]", &code)
+	if i := strings.LastIndex(err.Error(), "[cloudfield error "); i >= 0 {
+		_, _ = fmt.Sscanf(err.Error()[i:], "[cloudfield error %d]", &code)
 	}
 	return code
 }

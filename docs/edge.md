@@ -1881,7 +1881,7 @@ Check from another machine:
    sudo cloudfield-server edge claim-code
    ```
 
-   Then `cloudfield link --claim <code> --edge https://<relay-host>` and `aether
+   Then `cloudfield link --claim <code> --edge https://<relay-host>` and `cloudfield
    sessions` on the laptop.
 
 ### Monitoring
