@@ -60,8 +60,8 @@ func defaultHostAddress(listen string) (string, error) {
 // this binary must be updated first, or the command would change the
 // schema under it.
 func hostJoinCode(ctx context.Context, w io.Writer, dataDir, address string, now time.Time) error {
-	if _, _, err := net.SplitHostPort(address); err != nil {
-		return fmt.Errorf("--address %q: want host:port: %w", address, err)
+	if host, port, err := net.SplitHostPort(address); err != nil || host == "" || port == "" {
+		return fmt.Errorf("--address %q: want the host:port a host dials, such as server.example:2222", address)
 	}
 	path := server.StorePath(dataDir)
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {

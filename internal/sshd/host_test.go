@@ -24,13 +24,12 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-func (e *testEnv) dialHost(user string, signer ssh.Signer, clientVersion string) (*ssh.Client, string, error) {
+func (e *testEnv) dialHost(user string, signer ssh.Signer) (*ssh.Client, string, error) {
 	var banner strings.Builder
 	client, err := ssh.Dial("tcp", e.addr, &ssh.ClientConfig{
 		User:            user,
 		Auth:            []ssh.AuthMethod{ssh.PublicKeys(signer)},
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
-		ClientVersion:   clientVersion,
 		Timeout:         5 * time.Second,
 		BannerCallback: func(m string) error {
 			banner.WriteString(m)
@@ -59,11 +58,11 @@ func (e *testEnv) newJoinCode(t *testing.T, expires time.Time) string {
 	return user
 }
 
-// joinHost joins a new host named name and returns its key and row.
-func (e *testEnv) joinHost(t *testing.T, name string) (ssh.Signer, *domain.Host) {
+// joinHost joins a new host and returns its key and row.
+func (e *testEnv) joinHost(t *testing.T) (ssh.Signer, *domain.Host) {
 	t.Helper()
 	signer := newSigner(t)
-	client, banner, err := e.dialHost(e.newJoinCode(t, time.Now().Add(time.Hour)), signer, HostJoinClientVersion(name))
+	client, banner, err := e.dialHost(e.newJoinCode(t, time.Now().Add(time.Hour)), signer)
 	if err != nil {
 		t.Fatalf("join: %v, banner %q", err, banner)
 	}
@@ -77,7 +76,7 @@ func (e *testEnv) joinHost(t *testing.T, name string) (ssh.Signer, *domain.Host)
 
 func (e *testEnv) linkHost(t *testing.T, signer ssh.Signer) *ssh.Client {
 	t.Helper()
-	client, banner, err := e.dialHost(hostproto.UserLink, signer, "")
+	client, banner, err := e.dialHost(hostproto.UserLink, signer)
 	if err != nil {
 		t.Fatalf("link: %v, banner %q", err, banner)
 	}
@@ -123,11 +122,11 @@ func hello(t *testing.T, pc hostpb.PrimaryClient) *hostpb.HelloReply {
 func TestHostJoinsWithCodeAndLinks(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
-	signer, h := e.joinHost(t, "box-1")
-	if h.Name != "box-1" || h.Mode != domain.HostJoined || h.RemovedAt != nil {
-		t.Fatalf("joined host = %+v; want box-1 in mode joined", h)
+	signer, h := e.joinHost(t)
+	if h.Name != "" || h.Mode != domain.HostJoined || h.RemovedAt != nil {
+		t.Fatalf("joined host = %+v; want no name yet, in mode joined", h)
 	}
-	_, banner, err := e.dialHost(hostproto.UserLink+"-join:x", newSigner(t), "")
+	_, banner, err := e.dialHost(hostproto.UserLink+"-join:x", newSigner(t))
 	if err == nil || !strings.Contains(banner, "not a join code") {
 		t.Fatalf("malformed join user = %v, banner %q", err, banner)
 	}
@@ -156,7 +155,7 @@ func TestHostJoinsWithCodeAndLinks(t *testing.T) {
 		t.Fatalf("link past the grace period = %+v; want unreachable, no report", later)
 	}
 	stored, err := e.db.GetHost(ctx, h.ID)
-	if err != nil || stored.Release != "v9.9.9 (test)" || stored.Protocol != hostproto.Version || stored.LastAddr == "" || stored.LastSeenAt == nil {
+	if err != nil || stored.Name != "box" || stored.Release != "v9.9.9 (test)" || stored.Protocol != hostproto.Version || stored.LastAddr == "" || stored.LastSeenAt == nil {
 		t.Fatalf("stored host = %+v, %v; want the hello recorded", stored, err)
 	}
 }
@@ -166,7 +165,7 @@ func TestHostJoinCodeRefusals(t *testing.T) {
 	e := newTestEnv(t, nil)
 	join := func(user string) string {
 		t.Helper()
-		_, banner, err := e.dialHost(user, newSigner(t), "")
+		_, banner, err := e.dialHost(user, newSigner(t))
 		if err == nil {
 			t.Fatalf("join as %q was accepted", user)
 		}
@@ -180,10 +179,13 @@ func TestHostJoinCodeRefusals(t *testing.T) {
 			t.Fatalf("probe of a well-formed join = %v", err)
 		}
 	}
-	for i := range hostproto.JoinCodeAttempts {
+	for i := range hostproto.JoinCodeAttempts - 1 {
 		if got := join(other); got != "wrong join code" {
 			t.Fatalf("wrong try %d banner = %q", i+1, got)
 		}
+	}
+	if got := join(other); got != "this join code has no attempts left: "+newJoinCode {
+		t.Fatalf("the wrong try that spends the last attempt: banner %q", got)
 	}
 	if got := join(user); got != "this join code has no attempts left: "+newJoinCode {
 		t.Fatalf("right code after five wrong ones: banner %q", got)
@@ -196,7 +198,7 @@ func TestHostJoinCodeRefusals(t *testing.T) {
 		t.Fatalf("no code banner %q", got)
 	}
 	// A member's key cannot join as a host.
-	_, banner, err := e.dialHost(e.newJoinCode(t, time.Now().Add(time.Hour)), e.signer, "")
+	_, banner, err := e.dialHost(e.newJoinCode(t, time.Now().Add(time.Hour)), e.signer)
 	if err == nil || strings.TrimSpace(banner) != "this machine's key already signs in a member, a device or a host of this server" {
 		t.Fatalf("member key joining = %v, banner %q", err, banner)
 	}
@@ -233,23 +235,23 @@ func (m fakeConnMeta) RemoteAddr() net.Addr {
 func TestHostKeyRefusals(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
-	_, banner, err := e.dialHost(hostproto.UserLink, newSigner(t), "")
+	_, banner, err := e.dialHost(hostproto.UserLink, newSigner(t))
 	if err == nil || strings.TrimSpace(banner) != BannerNotAHost {
 		t.Fatalf("unknown host key = %v, banner %q", err, banner)
 	}
-	_, banner, err = e.dialHost(hostproto.UserLink, e.signer, "")
+	_, banner, err = e.dialHost(hostproto.UserLink, e.signer)
 	if err == nil || strings.TrimSpace(banner) != BannerNotAHost {
 		t.Fatalf("member key as host = %v, banner %q", err, banner)
 	}
-	signer, h := e.joinHost(t, "box")
-	_, banner, err = e.dialHost("aether", signer, "")
+	signer, h := e.joinHost(t)
+	_, banner, err = e.dialHost("aether", signer)
 	if err == nil || strings.TrimSpace(banner) != "this key is a host's: it signs in no member" {
 		t.Fatalf("host key as a member = %v, banner %q", err, banner)
 	}
 	if err = e.db.RemoveHost(context.Background(), h.ID, "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	_, banner, err = e.dialHost(hostproto.UserLink, signer, "")
+	_, banner, err = e.dialHost(hostproto.UserLink, signer)
 	if err == nil || strings.TrimSpace(banner) != BannerNotAHost {
 		t.Fatalf("removed host = %v, banner %q", err, banner)
 	}
@@ -261,12 +263,12 @@ func TestHostKeyNeverBootstraps(t *testing.T) {
 	e := newFreshTestEnv(t, nil)
 	signer := newSigner(t)
 	user := e.newJoinCode(t, time.Now().Add(time.Hour))
-	client, banner, err := e.dialHost(user, signer, "")
+	client, banner, err := e.dialHost(user, signer)
 	if err != nil {
 		t.Fatalf("join on a fresh server: %v, %q", err, banner)
 	}
 	_ = client.Close()
-	_, banner, err = e.dialHost("aether", signer, "")
+	_, banner, err = e.dialHost("aether", signer)
 	if err == nil || !strings.Contains(banner, "this key is a host's") {
 		t.Fatalf("host key on a fresh server = %v, banner %q", err, banner)
 	}
@@ -278,7 +280,7 @@ func TestHostKeyNeverBootstraps(t *testing.T) {
 func TestHostConnectionServesOnlyItsChannels(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
-	signer, _ := e.joinHost(t, "box")
+	signer, _ := e.joinHost(t)
 	client := e.linkHost(t, signer)
 	for _, kind := range []string{"session", "direct-tcpip", "cloudfield-host-down@1"} {
 		_, _, err := client.OpenChannel(kind, nil)
@@ -316,7 +318,7 @@ func TestHostConnectionServesOnlyItsChannels(t *testing.T) {
 func TestSecondCopyOfHostKeyIsRefused(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
-	signer, h := e.joinHost(t, "box")
+	signer, h := e.joinHost(t)
 	pc, err := openControl(t, e.linkHost(t, signer))
 	if err != nil {
 		t.Fatal(err)
@@ -333,7 +335,7 @@ func TestSecondCopyOfHostKeyIsRefused(t *testing.T) {
 	// The live bulk connection answers its probe, so a second one is
 	// refused: at the channel, or at the handshake while the refused
 	// control connection still counts against the cap.
-	second, banner, err := e.dialHost(hostproto.UserLink, signer, "")
+	second, banner, err := e.dialHost(hostproto.UserLink, signer)
 	if err == nil {
 		defer second.Close() //nolint:errcheck // test cleanup
 		_, _, err = second.OpenChannel(hostproto.ChannelBulk, nil)
@@ -353,7 +355,7 @@ func TestSecondCopyOfHostKeyIsRefused(t *testing.T) {
 func TestRemovedHostIsClosed(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
-	signer, h := e.joinHost(t, "box")
+	signer, h := e.joinHost(t)
 	client := e.linkHost(t, signer)
 	pc, err := openControl(t, client)
 	if err != nil {
@@ -370,7 +372,7 @@ func TestRemovedHostIsClosed(t *testing.T) {
 	waitClosed(t, client)
 
 	// Once a channel is open the connection is the host's, and Close ends it.
-	other, h2 := e.joinHost(t, "box-2")
+	other, h2 := e.joinHost(t)
 	client = e.linkHost(t, other)
 	if _, _, err = client.OpenChannel(hostproto.ChannelBulk, nil); err != nil {
 		t.Fatal(err)
@@ -383,14 +385,14 @@ func TestHostTailnetRules(t *testing.T) {
 	t.Parallel()
 	whois := &fakeWhoIs{err: errors.New("not on the tailnet")}
 	e := newTestEnv(t, func(c *Config) { c.WhoIs = whois })
-	signer, h := e.joinHost(t, "box")
+	signer, h := e.joinHost(t)
 
 	whois.set(WhoIsIdentity{Login: "ada@example.com", NodeID: "n1"}, nil)
-	_, banner, err := e.dialHost(hostproto.UserLink, signer, "")
+	_, banner, err := e.dialHost(hostproto.UserLink, signer)
 	if err == nil || !strings.Contains(banner, BannerHostUntagged) {
 		t.Fatalf("host on an untagged node = %v, banner %q", err, banner)
 	}
-	_, banner, err = e.dialHost(e.newJoinCode(t, time.Now().Add(time.Hour)), newSigner(t), "")
+	_, banner, err = e.dialHost(e.newJoinCode(t, time.Now().Add(time.Hour)), newSigner(t))
 	if err == nil || !strings.Contains(banner, BannerHostUntagged) {
 		t.Fatalf("join from an untagged node = %v, banner %q", err, banner)
 	}
@@ -404,7 +406,7 @@ func TestHostTailnetRules(t *testing.T) {
 	// A host's address gets no tailnet identity.
 	whois.set(WhoIsIdentity{Login: "ada@example.com", NodeID: "n1"}, nil)
 	addr := &net.TCPAddr{IP: net.IPv4(100, 64, 0, 9), Port: 41000}
-	if err := e.db.SetHostHello(context.Background(), h.ID, "v1", 1, addr.String()); err != nil {
+	if err := e.db.SetHostHello(context.Background(), h.ID, "", "v1", 1, addr.String()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.srv.TailnetMember(context.Background(), "100.64.0.9:5555"); !errors.Is(err, ErrTaggedNode) {
@@ -431,5 +433,90 @@ func TestEdgeRefusesHostUsers(t *testing.T) {
 	}
 	if err := e.db.JoinHost(context.Background(), "x", &domain.Host{Name: "n", PublicKey: string(ssh.MarshalAuthorizedKey(signer.PublicKey()))}, time.Now()); !errors.Is(err, store.ErrJoinCodeWrong) {
 		t.Fatalf("join code after relayed attempts = %v; want it still waiting", err)
+	}
+}
+
+// A Hello without a release is answered, not a crash of the server.
+func TestHelloWithoutRelease(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	signer, h := e.joinHost(t)
+	pc, err := openControl(t, e.linkHost(t, signer))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pc.Hello(context.Background(), &hostpb.HelloRequest{Protocol: hostproto.Version}); err != nil {
+		t.Fatalf("hello without a release: %v", err)
+	}
+	if st := e.srv.hosts.State(h.ID); st.Link != protocol.HostLinkConnected || st.NeedsUpdate {
+		t.Fatalf("state = %+v", st)
+	}
+}
+
+// A host removed before its connection is registered, where Close cannot
+// find it, is still closed, and so is one removed by another process.
+func TestHostRemovedBeforeItsChannelIsClosed(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	signer, h := e.joinHost(t)
+	client := e.linkHost(t, signer)
+	if err := e.db.RemoveHost(context.Background(), h.ID, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	waitClosed(t, client)
+}
+
+// A key holder cannot pile up connections past the cap while no control
+// connection answers.
+func TestHostConnectionCap(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	signer, _ := e.joinHost(t)
+	for range maxHostConns {
+		e.linkHost(t, signer)
+	}
+	waitClosed(t, e.linkHost(t, signer))
+}
+
+// A control connection that has not said Hello does not show the link up
+// on the last one's heartbeat.
+func TestReconnectIsNotConnectedBeforeHello(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	signer, h := e.joinHost(t)
+	first := e.linkHost(t, signer)
+	pc, err := openControl(t, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hello(t, pc)
+	_ = first.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for e.srv.hosts.State(h.ID).Link == protocol.HostLinkConnected {
+		if time.Now().After(deadline) {
+			t.Fatal("still connected after the control connection closed")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err = openControl(t, e.linkHost(t, signer)); err != nil {
+		t.Fatal(err)
+	}
+	if st := e.srv.hosts.State(h.ID); st.Link != protocol.HostLinkUnreachable {
+		t.Fatalf("state before the new Hello = %+v; want unreachable", st)
+	}
+}
+
+// When tailscaled cannot answer for a tailnet address, a host is refused.
+func TestHostTailnetOutageFailsClosed(t *testing.T) {
+	t.Parallel()
+	whois := &fakeWhoIs{err: errors.New("tailscaled is down")}
+	e := newTestEnv(t, func(c *Config) { c.WhoIs = whois })
+	tailnet := fakeConnMeta{addr: &net.TCPAddr{IP: net.IPv4(100, 101, 1, 2), Port: 4000}}
+	if err := e.srv.checkHostTailnet(context.Background(), tailnet); err == nil || !strings.Contains(err.Error(), "whois") {
+		t.Fatalf("tailnet address with tailscaled down = %v; want refused", err)
+	}
+	lan := fakeConnMeta{addr: &net.TCPAddr{IP: net.IPv4(192, 168, 1, 2), Port: 4000}}
+	if err := e.srv.checkHostTailnet(context.Background(), lan); err != nil {
+		t.Fatalf("LAN address = %v; want admitted", err)
 	}
 }

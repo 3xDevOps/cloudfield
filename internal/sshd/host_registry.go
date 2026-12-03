@@ -97,10 +97,27 @@ func (r *hostRegistry) full(id domain.HostID, now time.Time) bool {
 	return l != nil && len(l.conns) >= maxHostConns && l.live(now)
 }
 
-func (r *hostRegistry) add(id domain.HostID, c *hostConn) {
+// add registers c unless the host's connections leave no room. Room is
+// made by evicting the control and bulk connections of a host whose
+// control stopped answering; evict are the ones to close.
+func (r *hostRegistry) add(id domain.HostID, c *hostConn, now time.Time) (ok bool, evict []*hostConn) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.link(id).conns[c] = struct{}{}
+	l := r.link(id)
+	if len(l.conns) >= maxHostConns && !l.live(now) {
+		for _, old := range []*hostConn{l.control, l.bulk} {
+			if old != nil {
+				delete(l.conns, old)
+				evict = append(evict, old)
+			}
+		}
+		l.control, l.bulk = nil, nil
+	}
+	if len(l.conns) >= maxHostConns {
+		return false, evict
+	}
+	l.conns[c] = struct{}{}
+	return true, evict
 }
 
 // drop forgets c and says whether it was the control connection that had
@@ -195,7 +212,8 @@ func (r *hostRegistry) reported(id domain.HostID, c *hostConn, report *hostpb.Ma
 // olderRelease says whether a host's release, as version.String() put it,
 // is older than ours. Either one unparsable is not older.
 func olderRelease(host, ours string) bool {
-	return selfupdate.Behind(strings.Fields(host + " ")[0], ours)
+	release, _, _ := strings.Cut(host, " ")
+	return selfupdate.Behind(release, ours)
 }
 
 // HostLinkState is what this server knows of one host's link.
@@ -236,7 +254,7 @@ func (r *hostRegistry) stateAt(id domain.HostID, now time.Time) HostLinkState {
 	v := HostLinkState{Link: protocol.HostLinkNever, RoundTrip: l.roundTrip, NeedsUpdate: l.needsUpdate,
 		SecondConnectionAt: l.secondConnectionAt, Refusal: l.refusal, RefusalAt: l.refusalAt}
 	switch {
-	case !l.up.IsZero() && l.control != nil && now.Sub(l.heard) <= hostproto.Grace:
+	case !l.up.IsZero() && l.control != nil && !l.up.Before(l.claimed) && now.Sub(l.heard) <= hostproto.Grace:
 		v.Link, v.Since = protocol.HostLinkConnected, l.up
 	case !l.up.IsZero():
 		v.Link, v.Since = protocol.HostLinkUnreachable, l.heard

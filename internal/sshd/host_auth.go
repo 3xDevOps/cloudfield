@@ -6,8 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"regexp"
-	"strings"
+	"net/netip"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -35,27 +34,6 @@ const (
 
 func hostRefusal(err error, message string) *ssh.BannerError {
 	return &ssh.BannerError{Err: err, Message: message + "\n"}
-}
-
-// hostJoinVersion starts the SSH version line of a join; the joining
-// machine's name follows it, as the name the host is listed under.
-const hostJoinVersion = "SSH-2.0-CloudfieldHost"
-
-// HostJoinClientVersion is the SSH version line a machine named hostname
-// joins with.
-func HostJoinClientVersion(hostname string) string {
-	return hostJoinVersion + " " + hostname
-}
-
-var hostNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
-
-// joinName is the name a joining host is listed under: the machine name
-// its version line carries, or its address.
-func joinName(cm ssh.ConnMetadata) string {
-	if rest, ok := strings.CutPrefix(string(cm.ClientVersion()), hostJoinVersion+" "); ok && hostNamePattern.MatchString(rest) {
-		return rest
-	}
-	return "host at " + addressHost(cm.RemoteAddr().String())
 }
 
 func addressHost(addr string) string {
@@ -108,13 +86,17 @@ func (s *Server) admitHost(ctx context.Context, cm ssh.ConnMetadata, id domain.H
 
 // checkHostTailnet refuses a host connection from a tailnet node that is
 // not tagged, at the join and at every connection. An address the
-// resolver does not know is not on the tailnet; with no resolver nothing
-// is checked.
+// resolver does not know is not on the tailnet, unless it is a tailnet
+// address: then the refusal fails closed. With no resolver nothing is
+// checked.
 func (s *Server) checkHostTailnet(ctx context.Context, cm ssh.ConnMetadata) error {
 	if s.cfg.WhoIs == nil {
 		return nil
 	}
 	id, err := s.cfg.WhoIs.WhoIs(ctx, cm.RemoteAddr().String())
+	if err != nil && tailnetAddress(cm.RemoteAddr()) {
+		return hostRefusal(fmt.Errorf("sshd: whois of host connection from tailnet address %s: %w", cm.RemoteAddr(), err), BannerHostUntagged+": tailscaled could not say whether this node is tagged")
+	}
 	if err != nil || id.Tagged {
 		return nil
 	}
@@ -140,7 +122,7 @@ func (s *Server) verifiedKey(cm ssh.ConnMetadata, key ssh.PublicKey, perms *ssh.
 		return perms, nil
 	}
 	_, code := hostproto.ParseUser(cm.User())
-	h := &domain.Host{Name: joinName(cm), PublicKey: string(ssh.MarshalAuthorizedKey(key)), JoinedAddr: cm.RemoteAddr().String()}
+	h := &domain.Host{PublicKey: string(ssh.MarshalAuthorizedKey(key)), JoinedAddr: cm.RemoteAddr().String()}
 	err := s.cfg.Store.JoinHost(ctx, hostproto.HashJoinCode(code), h, time.Now())
 	if message := joinRefusal(err); message != "" {
 		return nil, hostRefusal(fmt.Errorf("sshd: host join: %w", err), message)
@@ -197,4 +179,20 @@ func (s *Server) hostAtAddress(ctx context.Context, remoteAddr string) (bool, er
 		}
 	}
 	return false, nil
+}
+
+// Tailscale gives its nodes addresses from these ranges.
+var tailnetRanges = []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("fd7a:115c:a1e0::/48")}
+
+func tailnetAddress(addr net.Addr) bool {
+	ap, err := netip.ParseAddrPort(addr.String())
+	if err != nil {
+		return false
+	}
+	for _, r := range tailnetRanges {
+		if r.Contains(ap.Addr().Unmap()) {
+			return true
+		}
+	}
+	return false
 }

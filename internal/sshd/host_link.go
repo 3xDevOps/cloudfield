@@ -19,6 +19,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostlink/chanconn"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
@@ -35,11 +36,20 @@ const hostProbeTimeout = 5 * time.Second
 func (s *Server) serveHost(ctx context.Context, id domain.HostID, sconn *ssh.ServerConn,
 	chans <-chan ssh.NewChannel, reqs <-chan *ssh.Request, abort func()) {
 	c := &hostConn{sconn: sconn, abort: abort}
-	s.hosts.add(id, c)
+	ok, evict := s.hosts.add(id, c, time.Now())
+	for _, old := range evict {
+		old.abort()
+	}
 	defer s.hostDisconnected(id, c)
+	if !ok {
+		s.hosts.refused(id, BannerSecondHostCopy, time.Now())
+		return
+	}
+	s.spawn(func() { s.watchHost(ctx, id, abort) })
 	s.spawn(func() { ssh.DiscardRequests(reqs) })
 	idle := time.AfterFunc(s.cfg.handshakeTimeout, abort)
 	defer idle.Stop()
+	var refused string
 	for nc := range chans {
 		kind := nc.ChannelType()
 		if kind != hostproto.ChannelControl && kind != hostproto.ChannelBulk {
@@ -47,10 +57,14 @@ func (s *Server) serveHost(ctx context.Context, id domain.HostID, sconn *ssh.Ser
 			continue
 		}
 		idle.Stop()
-		if refused := s.claimHostChannel(id, c, kind); refused != "" {
+		if refused != "" {
+			_ = nc.Reject(ssh.Prohibited, refused)
+			continue
+		}
+		if refused = s.claimHostChannel(id, c, kind); refused != "" {
 			_ = nc.Reject(ssh.Prohibited, refused)
 			// The host closes on the refusal; this ends a host that does not.
-			idle.Reset(refusedLinger)
+			time.AfterFunc(refusedLinger, abort)
 			continue
 		}
 		ch, chReqs, err := nc.Accept()
@@ -67,6 +81,27 @@ func (s *Server) serveHost(ctx context.Context, id domain.HostID, sconn *ssh.Ser
 			continue
 		}
 		s.spawn(func() { s.serveHostControl(ctx, id, c, ch, abort) })
+	}
+}
+
+// watchHost closes the connection of a host that is removed: one removed
+// before the connection was registered, which Close could not find, and
+// one removed by another process, such as a console command.
+func (s *Server) watchHost(ctx context.Context, id domain.HostID, abort func()) {
+	tick := time.NewTicker(s.cfg.revalidateInterval)
+	defer tick.Stop()
+	for {
+		h, err := s.cfg.Store.GetHost(ctx, id)
+		if errors.Is(err, store.ErrNotFound) || err == nil && h.RemovedAt != nil {
+			slog.Info("sshd: closing a removed host's connection", "host", id)
+			abort()
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
 	}
 }
 
@@ -198,13 +233,13 @@ func (p *primaryService) Hello(ctx context.Context, req *hostpb.HelloRequest) (*
 		return nil, err
 	}
 	addr := p.conn.sconn.RemoteAddr().String()
-	if err := p.s.cfg.Store.SetHostHello(ctx, p.id, req.GetRelease(), int(req.GetProtocol()), addr); err != nil {
-		return nil, status.Errorf(codes.Unavailable, "record this host's hello: %v", err)
-	}
 	now := time.Now()
 	current, touch := p.s.hosts.hello(p.id, p.conn, req.GetRelease(), now)
 	if !current {
 		return nil, p.replaced()
+	}
+	if err := p.s.cfg.Store.SetHostHello(ctx, p.id, req.GetHostname(), req.GetRelease(), int(req.GetProtocol()), addr); err != nil {
+		return nil, status.Errorf(codes.Unavailable, "record this host's hello: %v", err)
 	}
 	p.hello.Store(true)
 	p.touch(ctx, touch, now)
