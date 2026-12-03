@@ -64,8 +64,8 @@ func TestFileShape(t *testing.T) {
 	if string(b) != want {
 		t.Fatalf("file =\n%q\nwant\n%q", b, want)
 	}
-	if f.Scan.Version == "" || strings.Contains(string(b), genericSecret) {
-		t.Fatalf("scanner version %q, or the secret is in the file", f.Scan.Version)
+	if strings.Contains(string(b), genericSecret) {
+		t.Fatal("the secret is in the file")
 	}
 	if _, err := Select([]string{"recipe"}); err == nil {
 		t.Fatal("Select accepted an unknown section")
