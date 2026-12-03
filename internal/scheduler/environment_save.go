@@ -44,7 +44,7 @@ func (s *Scheduler) SaveEnvironment(ctx context.Context, member domain.MemberID)
 
 	sup := s.lookupLiveTerminal(member)
 	if sup == nil {
-		return "", fmt.Errorf("%w: open it with `aether terminal` (or the dashboard), check your changes are there, then save", ErrTerminalNotRunning)
+		return "", fmt.Errorf("%w: open it with `cloudfield terminal` (or the dashboard), check your changes are there, then save", ErrTerminalNotRunning)
 	}
 	m, err := s.cfg.Store.GetMember(ctx, member)
 	if err != nil {
@@ -95,7 +95,7 @@ func (s *Scheduler) SaveEnvironment(ctx context.Context, member domain.MemberID)
 		if _, ok := errors.AsType[*errImageOwners](checkErr); ok || errors.Is(checkErr, runtime.ErrUnstartableImage) {
 			problem = "would not start"
 		}
-		err := fmt.Errorf("scheduler: save environment: nothing was saved, because the committed image %s: %w. Your environment and its unsaved changes are kept, and new sessions still start from %s. Run aether env save again; if it fails the same way, see \"Saved image checks\" in docs/environments.md", problem, checkErr, current)
+		err := fmt.Errorf("scheduler: save environment: nothing was saved, because the committed image %s: %w. Your environment and its unsaved changes are kept, and new sessions still start from %s. Run cloudfield env save again; if it fails the same way, see \"Saved image checks\" in docs/environments.md", problem, checkErr, current)
 		if removeErr := s.cfg.Runtime.RemoveImage(context.WithoutCancel(ctx), pending); removeErr != nil {
 			err = errors.Join(err, fmt.Errorf("scheduler: remove the unusable image: %w", removeErr))
 		}

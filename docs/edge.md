@@ -351,7 +351,7 @@ This binds your GitHub account to your own member, changes no role, and adds the
 edge to the current link. If the server already has an owner it prints `this
 server is already connected to <edge url> as github <login>` and changes
 nothing. Any other claim on a server with members is refused with `server is
-already claimed`. `cloudfield link --claim` adds `; link it with: aether link
+already claimed`. `cloudfield link --claim` adds `; link it with: cloudfield link
 <server id>`, which is also the answer when you run a claim again after it
 succeeded. Until the edge has recorded the server, `cloudfield invite
 --github|--email`, the Invite dialog and `cloudfield member link` are refused with
@@ -1598,8 +1598,8 @@ byte. When the relay fails, the client connects through the edge once more,
 asking for no relay, and prints:
 
 ```
-aether: connect to server <server id> through a regional relay: <the relay's error, naming its host>
-aether: reached server <server id> through <edge host> instead
+cloudfield: connect to server <server id> through a regional relay: <the relay's error, naming its host>
+cloudfield: reached server <server id> through <edge host> instead
 ```
 
 For the next 10 minutes it asks that edge for no relay; the time of the

@@ -1077,7 +1077,7 @@ func TestUnclaimedServerRefusesInvitationsAndOwnerlessOneDoesNot(t *testing.T) {
 	var pe *protocol.Error
 	for method, params := range calls {
 		if err := admin.Call(method, params, nil); !errors.As(err, &pe) || pe.Code != protocol.CodeInvalidState ||
-			!strings.HasPrefix(pe.Message, method+": the edge has not recorded this server yet") || !strings.Contains(pe.Message, "aether edge connect") {
+			!strings.HasPrefix(pe.Message, method+": the edge has not recorded this server yet") || !strings.Contains(pe.Message, "cloudfield edge connect") {
 			t.Fatalf("%s on an unclaimed server = %v, want CodeInvalidState", method, err)
 		}
 	}

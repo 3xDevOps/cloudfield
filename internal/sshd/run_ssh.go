@@ -342,7 +342,7 @@ func (c *runSSHConn) session(ctx context.Context, nc ssh.NewChannel) {
 			if spec.TTY {
 				eol = "\r\n"
 			}
-			_, _ = fmt.Fprintf(ch.Stderr(), "aether: %s%s", rpcError(startErr).Message, eol)
+			_, _ = fmt.Fprintf(ch.Stderr(), "cloudfield: %s%s", rpcError(startErr).Message, eol)
 			sendExitStatus(ch, 255)
 			return false
 		}

@@ -519,10 +519,13 @@ func TestALaunchCancelsAStartingSpareAndDoesNotWaitForItsRemoval(t *testing.T) {
 	})
 	// The launch leaves a spare of its own, and nothing of the cancelled one.
 	next := e.waitSpare(t)
-	spares, err := e.sched.cfg.Store.ListSpareRuns(t.Context())
-	if err != nil || len(spares) != 1 || spares[0].ID != next {
-		t.Fatalf("spare sessions = %v, %v; want only %s", runIDsOf(spares), err, next)
-	}
+	waitFor(t, "the cancelled spare's session to go", func() bool {
+		spares, err := e.sched.cfg.Store.ListSpareRuns(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(spares) == 1 && spares[0].ID == next
+	})
 }
 
 func (r *spareRuntime) DiskUse(context.Context) (map[runtime.ID]int64, error) {

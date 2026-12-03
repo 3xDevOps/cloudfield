@@ -169,7 +169,7 @@ func (g *Gateway) authorize(r *http.Request, handshake bool) (webgate.Backend, *
 			Status: http.StatusUnauthorized,
 			Error: &protocol.Error{
 				Code:    protocol.CodeDenied,
-				Message: "a valid gateway token is required; restart `aether gui` for a fresh URL",
+				Message: "a valid gateway token is required; restart `cloudfield gui` for a fresh URL",
 			},
 		}
 	}

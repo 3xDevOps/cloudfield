@@ -1,0 +1,128 @@
+# Machines
+
+A Cloudfield server can take more machines. A **host** is a machine that
+joined a Cloudfield server to run session VMs for it; the server it joined
+is its **primary**. A host keeps no database, no members and no dashboard:
+people keep using the primary as before.
+
+> [!NOTE]
+> A host runs nothing yet. This release joins a machine and keeps its link
+> to the primary, so the primary knows it, its health and its key. Sessions
+> start on hosts from step 1c of
+> [the several-machines plan](plans/2026-11-27-multi-machine.md); until then
+> every session runs on the primary.
+
+## Add a machine
+
+You need root on both machines, and the host must reach the primary's SSH
+port (2222 unless you set `addr`).
+
+1. On the primary, print a join code:
+
+   ```sh
+   sudo cloudfield-server host join-code --address server.example:2222
+   ```
+
+   `--address` is the address the host dials; without it the command
+   prints this machine's name and the SSH port. The code is
+   `<server id>-<secret>`: the server id names the primary's SSH host key,
+   and the host pins it. The code works once, for 30 minutes and 5
+   attempts, and replaces any earlier code: four wrong tries answer
+   `wrong join code`, and the fifth already answers `this join code has no
+   attempts left`. Only its hash is stored. The command refuses to run
+   while the database is older than the binary (`update the server
+   first`), because it must not change the schema under a running server.
+
+2. On the new machine, install the `cloudfield-server` binary without
+   setting up a server ([install.md](install.md#the-install-script)):
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --server --role none
+   ```
+
+   Then join:
+
+   ```sh
+   sudo cloudfield-server host join server.example:2222
+   ```
+
+   It asks for the code with input hidden, or reads it from stdin; the code
+   is never an argument, so it stays out of the shell history and the
+   process list. It shows the primary's address and server id and asks
+   before it joins (`--yes` skips that, for scripts). Then it:
+
+   - creates this machine's key at `<data-dir>/ssh/host_ed25519_key`;
+   - dials the primary and checks that its SSH host key is the one the
+     code names, before it sends anything: a code from another server, or a
+     machine pretending to be the primary, is refused;
+   - joins, writes `<data-dir>/host/link.json` (the primary's address, its
+     server id, this host's id; mode `0600`). The server joins the key as
+     soon as it authenticates: if the first hello fails after that, the
+     command says so and carries on, and `host serve` says hello again;
+   - installs and restarts `aether-host.service`, which runs
+     `cloudfield-server host serve --data-dir <data-dir>`. With
+     `--no-service` it does neither, and you run `host serve` yourself;
+   - prints this machine's key fingerprint.
+
+   The data directory is `/var/lib/aether` unless you pass `--data-dir`. A
+   directory that holds `aether.db` or `homes/` is a server's and is refused:
+   a machine is a server or a host, not both.
+
+3. Keep the fingerprint it printed, `SHA256:...`. A new host is in mode
+   `joined`: the primary sends it nothing until a super admin turns it on,
+   after comparing this fingerprint with the one the primary lists for the
+   host. The list and turning a host on come in a later release; until
+   then a host stays `joined`.
+
+## The link
+
+`host serve` keeps two SSH connections to the primary, both as the reserved
+user `host` with this machine's key, and checks the primary's key against
+the server id at every dial:
+
+- the **control** connection carries the calls a host makes: a hello with
+  its protocol version and release, a heartbeat every 2 seconds, and every 5
+  seconds a report of its memory, disk, load and whether it can run session
+  VMs (`/dev/kvm`);
+- the **bulk** connection is held open for the images and data step 1c
+  sends.
+
+The link is up while a heartbeat was answered within 30 seconds, on both
+sides, without waiting for TCP to notice a cut: 30 seconds after the last
+answer, give or take one heartbeat, the host calls it unreachable; the
+primary calls it unreachable then too, and closes the connection within 3
+seconds more. When the primary cannot be reached (a refused dial, a timeout, a reset, no answer
+for 30 seconds), `host serve` dials again after a wait that grows from 1
+to 30 seconds. When the primary refuses this machine, it keeps the
+primary's words, tries again every 5 minutes and logs each refusal in the
+journal (`journalctl -u aether-host`):
+
+| What the host shows | What happened |
+| --- | --- |
+| `this machine is not a host of this server` | The key is not a host's, or a super admin removed the host. A removed host's key stays refused: delete `<data-dir>/ssh/host_ed25519_key` so `host join` makes a new one, then join with a new code. |
+| `another machine is connected with this host's key` | A second machine holds a copy of this key and is connected. The primary records when. |
+| `a host on a tailnet must be a tagged node` | The connection came over a tailnet from a node without a tag ([networking.md](networking.md#hosts-on-a-tailnet)). |
+| `this machine speaks host protocol ... update it` | The primary needs a newer host protocol: update this machine's binary. |
+| `the machine at ... is not the Cloudfield server the join code named` | The primary's SSH host key changed, or the address now reaches another machine. |
+
+`host status` prints the link as `host serve` last saw it, and exits 0 when
+connected and 3 when not:
+
+```sh
+sudo cloudfield-server host status
+```
+
+## What a host is not
+
+- It is not a member and signs in as none: a host's key under any other SSH
+  user name is refused, and the user names `host` and `host-join:<code>`
+  never reach member sign-in.
+- It reaches only the calls above. It cannot open a terminal, push to a
+  workspace, read sessions or call any dashboard method.
+- One key is one host. A key that already signs in a member or a device
+  cannot join.
+- A removed host keeps its row on the primary, so its key is refused for
+  good. A host removed while connected is disconnected within a few
+  seconds.
+
+[security.md](security.md#hosts) lists what a joined host can and cannot do.

@@ -64,7 +64,7 @@ func newMergeCode() (string, error) {
 func mergeCodeHash(code string) (string, *protocol.Error) {
 	norm := strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(code))
 	if _, err := base32.StdEncoding.DecodeString(norm); err != nil || len(norm) != 16 {
-		return "", invalidParams("code must be the 16 characters aether member merge start printed, like ABCD-EFGH-IJKL-MNOP")
+		return "", invalidParams("code must be the 16 characters cloudfield member merge start printed, like ABCD-EFGH-IJKL-MNOP")
 	}
 	sum := sha256.Sum256([]byte(norm))
 	return hex.EncodeToString(sum[:]), nil
@@ -160,7 +160,7 @@ func (s *Server) refuseRetainedRuns(ctx context.Context, ms store.MergeStore, a,
 		return nil
 	}
 	return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-		"stop these first, then merge: finished sessions %s still keep their sandboxes, which mount the members' agent logins; merge once the server releases them, or delete the sessions (aether delete <session-id>)",
+		"stop these first, then merge: finished sessions %s still keep their sandboxes, which mount the members' agent logins; merge once the server releases them, or delete the sessions (cloudfield delete <session-id>)",
 		strings.Join(kept, ", "))}
 }
 
@@ -278,7 +278,7 @@ func (s *Server) memberMergeAccept(ctx context.Context, member domain.MemberID, 
 		}
 		if status.Running {
 			return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-				"stop these first, then merge: the Environment terminal of member %s (aether terminal stop on that sign-in)", m)}
+				"stop these first, then merge: the Environment terminal of member %s (cloudfield terminal stop on that sign-in)", m)}
 		}
 	}
 	accept := store.MergeAccept{ProposalID: p.ProposalID, Caller: member, Digest: p.PlanDigest, KeepAdmin: p.KeepAdmin,
@@ -377,11 +377,11 @@ func acceptable(pending []*store.PendingMerge, p protocol.MemberMergeAcceptParam
 		}
 		switch {
 		case pm.Minted != member:
-			return nil, refuse("only member %s, which minted the code, accepts this proposal: run aether member merge accept on that sign-in", pm.Minted)
+			return nil, refuse("only member %s, which minted the code, accepts this proposal: run cloudfield member merge accept on that sign-in", pm.Minted)
 		case pm.Refusal != "":
 			return nil, refuse("%s", pm.Refusal)
 		case pm.Digest != p.PlanDigest:
-			return nil, refuse("this is not the plan that was proposed; read it again with aether member merge accept")
+			return nil, refuse("this is not the plan that was proposed; read it again with cloudfield member merge accept")
 		}
 		return pm, nil
 	}

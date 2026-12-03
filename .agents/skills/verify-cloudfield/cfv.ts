@@ -6,7 +6,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import {
   accessSync, chmodSync, chownSync, closeSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync,
-  openSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync,
+  openSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs'
 import { createConnection } from 'node:net'
 import { availableParallelism, tmpdir } from 'node:os'
@@ -91,6 +91,51 @@ function cmdline(pid: number): string[] {
   } catch {
     return []
   }
+}
+
+// The pid and start time (field 22 of /proc/<pid>/stat) name one process, whatever path started it and however pids are reused.
+function identity(pid: number): string | undefined {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+    return `${pid} ${stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]}`
+  } catch {
+    return undefined
+  }
+}
+
+function zombie(pid: number): boolean {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+    return stat.slice(stat.lastIndexOf(')') + 2).startsWith('Z')
+  } catch {
+    return true
+  }
+}
+
+function recordedAlive(file: string): number | undefined {
+  if (!existsSync(file)) return undefined
+  const recorded = readFileSync(file, 'utf8').trim()
+  const pid = Number(recorded.split(' ')[0])
+  return pid > 0 && identity(pid) === recorded ? pid : undefined
+}
+
+// Stops a whole process group, so go's compile and link children go with it. A group that is already gone counts as stopped.
+async function stopGroup(pgid: number): Promise<void> {
+  const signal = (sig: NodeJS.Signals | 0) => {
+    try {
+      process.kill(-pgid, sig)
+      return true
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ESRCH') return false
+      throw err
+    }
+  }
+  if (!signal('SIGTERM')) return
+  for (const until = Date.now() + 10_000; Date.now() < until;) {
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    if (!signal(0)) return
+  }
+  signal('SIGKILL')
 }
 
 function childrenOf(parent: number): number[] {
@@ -251,6 +296,14 @@ function dockerSelection(): string | undefined {
   return undefined
 }
 
+// launch and cleanup, and the harness calls they make, all use the socket the server uses.
+function pinDocker(): void {
+  const selected = dockerSelection()
+  if (selected) fail(`${selected}, but the server always uses ${defaultSocket}; unset it so the helper and the server see the same daemon`)
+  process.env.DOCKER_HOST = defaultSocket
+  delete process.env.DOCKER_CONTEXT
+}
+
 // Evidence that a Cloudfield server this helper did not start uses the
 // daemon. SKILL.md, "The hard rule", says what each sign would let the
 // private server break and what the check cannot see.
@@ -292,8 +345,7 @@ async function launch(): Promise<void> {
     const commit = commitOf(binary)
     if (!head.startsWith(commit)) fail(`${binary} is built from ${commit}, the checkout is at ${head.slice(0, 12)}; run \`make build\` first`)
   }
-  const selected = dockerSelection()
-  if (selected) fail(`${selected}, but the server always uses ${defaultSocket}; unset it so the checks and the server see the same daemon`)
+  pinDocker()
   try {
     docker(['info', '--format', '{{.ServerVersion}}'])
   } catch (err) {
@@ -311,10 +363,37 @@ async function launch(): Promise<void> {
     fail('the server must read Docker\'s engine-id, which only root can read here, and `sudo -n true` failed: run this as root or allow sudo without a password')
   }
 
+  // From here until it prints readiness, launch alone owns the run: `cleanup` refuses while the
+  // `launching` marker names this live process, and a signal or failure ends in launch's own cleanup.
+  // Signal handlers run only at an await, so the run, its meta.json and the marker exist by then.
+  let run = ''
+  let build: ReturnType<typeof spawn> | undefined
+  let aborting: Promise<never> | undefined
+  const abort = (why: string): Promise<never> => (aborting ??= (async (): Promise<never> => {
+    console.error(`control-cloudfield: ${why}`)
+    if (!run) process.exit(1)
+    if (build?.pid !== undefined && build.exitCode === null && build.signalCode === null) {
+      const running = build
+      const exited = new Promise((resolve) => running.once('exit', resolve))
+      await stopGroup(build.pid)
+      await exited
+    }
+    console.error('cleaning up')
+    await cleanup(run, true)
+    process.exit(1)
+  })())
+  const onSignal = (signal: NodeJS.Signals) => void abort(`launch stopped by ${signal}`)
+  process.on('SIGINT', onSignal)
+  process.on('SIGTERM', onSignal)
+  const stillLaunching = async () => {
+    if (aborting) await aborting
+  }
+
   const evidenceParent = evidenceDir()
-  const run = execFileSync('mktemp', ['-d', '/tmp/cfv-XXXXXX'], { encoding: 'utf8' }).trim()
+  run = execFileSync('mktemp', ['-d', '/tmp/cfv-XXXXXX'], { encoding: 'utf8' }).trim()
+  const marker = path.join(run, 'launching')
+  writeFileSync(marker, identity(process.pid)!, { mode: 0o600 })
   const evidence = path.join(evidenceParent, path.basename(run))
-  mkdirSync(evidence, { mode: 0o700 })
   const meta: Meta = {
     made_by: madeBy,
     run,
@@ -329,65 +408,71 @@ async function launch(): Promise<void> {
   console.log(`run       ${run}`)
   console.log(`evidence  ${evidence}`)
 
-  const bin = path.join(run, 'bin')
-  mkdirSync(bin)
-  symlinkSync(bins.cli, path.join(bin, 'cloudfield'))
-  symlinkSync(bins.server, path.join(bin, 'cloudfield-server'))
-  console.log('building the mock agent (go build ./internal/acphost/acpmock/agent)')
-  // Built outside the run, so a cleanup during the build cannot have go re-create the run directory.
-  const built = `${run}.acp-mock`
-  const build = spawnSync('go', ['build', '-o', built, './internal/acphost/acpmock/agent'], {
-    cwd: repoRoot, env: { ...process.env, CGO_ENABLED: '0' }, stdio: 'inherit',
-  })
-  if (build.status !== 0) {
-    rmSync(built, { force: true })
-    fail(`go build of the mock agent failed; run \`${helper} cleanup ${run}\``)
-  }
-  let log: number
   try {
-    if (!existsSync(path.join(run, 'meta.json'))) throw new Error(`${run}/meta.json is gone`)
-    renameSync(built, path.join(bin, 'acp-mock'))
-    log = openSync(path.join(run, 'stack.log'), 'a')
-  } catch (err) {
-    rmSync(built, { force: true })
-    fail(`${run} was cleaned up while the mock agent built (${(err as Error).message}); nothing is left, launch again`)
-  }
-  const portBase = 10000 + Math.floor(Math.random() * 30) * 500
-  const env = [
-    `PATH=${path.dirname(process.execPath)}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`,
-    `HOME=${path.join(run, 'home')}`,
-    'BUN_RUNTIME_TRANSPILER_CACHE_PATH=0',
-    `CLOUDFIELD_E2E_PORT_BASE=${portBase}`,
-    'AETHER_NO_UPDATE_CHECK=1',
-    `CFV_OWNER=${meta.owner.uid}:${meta.owner.gid}`,
-    `CFV_LAUNCH=${meta.launch_nonce}`,
-  ]
-  const argv = asRoot(meta, ['env', '-i', ...env, process.execPath, path.join(skillDir, 'cfv.ts'), 'stack', run])
-  console.log(`starting the stack${sudo ? ' as root (sudo -n)' : ''}; log: ${run}/stack.log`)
-  const child = spawn(argv[0], argv.slice(1), { detached: true, stdio: ['ignore', log, log] })
-  child.unref()
-  closeSync(log)
+    mkdirSync(evidence, { mode: 0o700 })
+    const bin = path.join(run, 'bin')
+    mkdirSync(bin)
+    symlinkSync(bins.cli, path.join(bin, 'cloudfield'))
+    symlinkSync(bins.server, path.join(bin, 'cloudfield-server'))
+    console.log('building the mock agent (go build ./internal/acphost/acpmock/agent)')
+    // Its own process group, so an abort stops go's compile and link children too; its scratch stays in the run.
+    const goTmp = path.join(run, 'go-tmp')
+    mkdirSync(goTmp)
+    build = spawn('go', ['build', '-o', path.join(bin, 'acp-mock'), './internal/acphost/acpmock/agent'], {
+      cwd: repoRoot, env: { ...process.env, CGO_ENABLED: '0', GOTMPDIR: goTmp }, stdio: 'inherit', detached: true,
+    })
+    const built = build
+    // A cleanup after a killed launch stops this build by its recorded identity.
+    if (built.pid !== undefined) writeFileSync(path.join(run, 'build.pid'), identity(built.pid) ?? String(built.pid), { mode: 0o600 })
+    const ended = await new Promise<string>((resolve) => {
+      built.once('exit', (code, signal) => resolve(code === 0 ? '' : `go build of the mock agent failed (${signal ? `signal ${signal}` : `exit ${code}`})`))
+      built.once('error', (err) => resolve(`could not start go build: ${err.message}`))
+    })
+    await stillLaunching()
+    if (ended) await abort(ended)
 
-  const deadline = Date.now() + 180_000
-  const stateFile = path.join(run, 'state.json')
-  while (!existsSync(stateFile)) {
-    if (child.exitCode !== null || Date.now() > deadline) {
-      // Exit 0 before ready: a signal stopped the stack, so the cleanup that sent it finishes the run.
-      if (child.exitCode === 0 || !existsSync(path.join(run, 'meta.json'))) fail(`the stack was stopped by a cleanup of ${run} during launch`)
-      const tail = readFileSync(path.join(run, 'stack.log'), 'utf8').split('\n').slice(-30).join('\n')
-      console.error(`control-cloudfield: the stack did not become ready:\n${redact(tail)}\ncleaning up`)
-      await cleanup(run)
-      process.exit(1)
+    const log = openSync(path.join(run, 'stack.log'), 'a')
+    const portBase = 10000 + Math.floor(Math.random() * 30) * 500
+    const env = [
+      `PATH=${path.dirname(process.execPath)}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`,
+      `HOME=${path.join(run, 'home')}`,
+      'BUN_RUNTIME_TRANSPILER_CACHE_PATH=0',
+      `CLOUDFIELD_E2E_PORT_BASE=${portBase}`,
+      'AETHER_NO_UPDATE_CHECK=1',
+      `CFV_OWNER=${meta.owner.uid}:${meta.owner.gid}`,
+      `CFV_LAUNCH=${meta.launch_nonce}`,
+    ]
+    const argv = asRoot(meta, ['env', '-i', ...env, process.execPath, path.join(skillDir, 'cfv.ts'), 'stack', run])
+    console.log(`starting the stack${sudo ? ' as root (sudo -n)' : ''}; log: ${run}/stack.log`)
+    const child = spawn(argv[0], argv.slice(1), { detached: true, stdio: ['ignore', log, log] })
+    child.once('error', (err) => void abort(`could not start the stack: ${err.message}`))
+    child.unref()
+    closeSync(log)
+
+    const deadline = Date.now() + 180_000
+    const stateFile = path.join(run, 'state.json')
+    while (!existsSync(stateFile)) {
+      const exited = child.exitCode !== null ? `exited with code ${child.exitCode}` : child.signalCode !== null ? `was killed by ${child.signalCode}` : ''
+      if (exited || Date.now() > deadline) {
+        const tail = readFileSync(path.join(run, 'stack.log'), 'utf8').split('\n').slice(-30).join('\n')
+        await abort(`the stack ${exited || 'was not ready after the 180 s limit'}; the end of ${run}/stack.log:\n${redact(tail)}`)
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      await stillLaunching()
     }
-    await new Promise((resolve) => setTimeout(resolve, 500))
+    const state = ownState(run)
+    process.off('SIGINT', onSignal)
+    process.off('SIGTERM', onSignal)
+    rmSync(marker)
+    console.log(`server    ${state.server.addr} (pid ${state.server.pid}, data ${state.server.data_dir})`)
+    console.log(`gateway   ${state.gateway.addr} (pid ${state.gateway.pid}); its tokened URL stays in ${stateFile}`)
+    console.log(`member    ${state.member.name} ${state.member.id}`)
+    console.log(`workspace ${state.workspace.name} ${state.workspace.id}, clone ${state.repo}`)
+    console.log(`agent     mock (the acpmock agent, Enhanced mode)`)
+    console.log(`next: ${helper} doctor ${run}`)
+  } catch (err) {
+    await abort(`launch failed: ${(err as Error).message}`)
   }
-  const state = ownState(run)
-  console.log(`server    ${state.server.addr} (pid ${state.server.pid}, data ${state.server.data_dir})`)
-  console.log(`gateway   ${state.gateway.addr} (pid ${state.gateway.pid}); its tokened URL stays in ${stateFile}`)
-  console.log(`member    ${state.member.name} ${state.member.id}`)
-  console.log(`workspace ${state.workspace.name} ${state.workspace.id}, clone ${state.repo}`)
-  console.log(`agent     mock (the acpmock agent, Enhanced mode)`)
-  console.log(`next: ${helper} doctor ${run}`)
 }
 
 // Removes `aether/member-<id>` images by their own tags, never by image id.
@@ -431,9 +516,14 @@ async function stack(run: string | undefined): Promise<void> {
   writeFileSync(pidFile, String(process.pid), { flag: 'wx' })
   chownSync(pidFile, ownerUid, ownerGid)
   const serverLog = path.join(run, 'server.log')
+  // A failed copy is reported, never thrown: teardown must go on to stop children and drop claims.
   const saveServerLog = (output: string) => {
-    writeFileSync(serverLog, output, { mode: 0o600 })
-    chownSync(serverLog, ownerUid, ownerGid)
+    try {
+      writeFileSync(serverLog, output, { mode: 0o600 })
+      chownSync(serverLog, ownerUid, ownerGid)
+    } catch (err) {
+      console.error(`saving ${serverLog} failed: ${String(err)}`)
+    }
   }
   let server: Awaited<ReturnType<typeof startServer>> | undefined
   let gateway: Awaited<ReturnType<typeof startGateway>> | undefined
@@ -714,16 +804,27 @@ async function drive(runArg: string | undefined, script: string | undefined, res
     log(`drive failed: ${(err as Error).message}`)
     await page.screenshot({ path: path.join(out, 'failure.png') }).catch(() => {})
   }
-  const video = page.video()
-  await context.close()
-  await browser.close()
-  if (video) {
-    const recorded = await video.path()
-    execFileSync('mv', [recorded, path.join(out, 'video.webm')])
+  try {
+    const video = page.video()
+    await context.close()
+    await browser.close()
+    if (video) {
+      const recorded = await video.path()
+      execFileSync('mv', [recorded, path.join(out, 'video.webm')])
+    }
+  } finally {
+    // Every file the drive left, whatever closing the browser did.
+    let leaked: string[] = []
+    try {
+      const needle = Buffer.from(token)
+      leaked = readdirSync(out, { recursive: true, encoding: 'utf8' }).map((f) => path.join(out, f))
+        .filter((file) => lstatSync(file).isFile() && readFileSync(file).includes(needle))
+      for (const file of leaked) rmSync(file)
+    } catch (err) {
+      fail(`could not check ${out} for the gateway token (${String(err)}); treat that evidence as unsafe to share`)
+    }
+    if (leaked.length > 0) fail(`these files held the gateway token and were deleted: ${leaked.join(', ')}`)
   }
-  const leaked = readdirSync(out).filter((file) => /\.(txt|log|json)$/.test(file) && readFileSync(path.join(out, file), 'utf8').includes(token))
-  for (const file of leaked) rmSync(path.join(out, file))
-  if (leaked.length > 0) fail(`these files held the gateway token and were deleted: ${leaked.map((f) => path.join(out, f)).join(', ')}`)
   const verdict = failed ? 'FAILED' : unreached.length > 0 ? `partial (${unreached.length} entry points unreached, listed in values.json)` : 'passed'
   log(`${verdict}; evidence in ${out}`)
   if (failed) process.exit(1)
@@ -754,8 +855,9 @@ async function cli(runArg: string | undefined, rest: string[]): Promise<void> {
     `PATH=${path.join(run, 'bin')}:/usr/bin:/bin`,
     'TERM=dumb',
   ]
-  const argv = asRoot(meta, ['env', '-i', ...env, ...args])
-  const res = spawnSync(argv[0], argv.slice(1), { cwd: state.repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 300_000 })
+  // env changes directory after sudo: root may have made the clone's parents unsearchable to you.
+  const argv = asRoot(meta, ['env', '-i', '-C', state.repo, ...env, ...args])
+  const res = spawnSync(argv[0], argv.slice(1), { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 300_000 })
   const output = redact((res.stdout ?? '') + (res.stderr ?? ''), state.gateway.token)
   process.stdout.write(output)
   const entry = `$ ${redact(args.join(' '), state.gateway.token)}\n${output}${output.endsWith('\n') || output === '' ? '' : '\n'}[exit ${res.status}]\n\n`
@@ -763,14 +865,29 @@ async function cli(runArg: string | undefined, rest: string[]): Promise<void> {
   process.exit(res.status ?? 1)
 }
 
-async function cleanup(runArg: string | undefined): Promise<void> {
+// launch's own abort passes pinned: it already chose the socket, and a context switched since must not stop its cleanup.
+async function cleanup(runArg: string | undefined, pinned = false): Promise<void> {
   const { run, meta } = ownRun(runArg)
+  let launcher = recordedAlive(path.join(run, 'launching'))
+  // A killed launch whose parent never reaps it stays in /proc as a zombie; it is as gone as a reaped one.
+  if (launcher !== undefined && zombie(launcher)) launcher = undefined
+  if (launcher !== undefined && launcher !== process.pid) {
+    fail(`launch ${launcher} is still starting ${run}; wait for it to finish or fail (the stack gets 180 s after the mock agent builds), `
+      + `or stop it with \`kill -INT ${launcher}\` or \`kill -TERM ${launcher}\` and it cleans up after itself`)
+  }
+  if (!pinned) pinDocker()
+  // A launch killed during the build leaves go running, and go would write into the run after its removal.
+  const build = recordedAlive(path.join(run, 'build.pid'))
+  if (build !== undefined && launcher === undefined) {
+    console.log(`stopping the mock agent build of the dead launch (process group ${build})`)
+    await stopGroup(build)
+  }
   const root = (argv: string[]) => {
     const full = asRoot(meta, argv)
     return spawnSync(full[0], full.slice(1), { encoding: 'utf8' })
   }
   const pidFile = path.join(run, 'supervisor.pid')
-  // launch has started the stack (stack.log exists) but the stack has not yet written its pid.
+  // A launch that started the stack (stack.log exists) just before it stopped: the stack writes its pid first thing.
   for (const until = Date.now() + 10_000; existsSync(path.join(run, 'stack.log')) && !existsSync(pidFile) && Date.now() < until;) {
     await new Promise((resolve) => setTimeout(resolve, 200))
   }
@@ -831,10 +948,13 @@ async function cleanup(runArg: string | undefined): Promise<void> {
 
   if (state) dropClaims([state.server.addr, state.gateway.addr].map((a) => a.split(':')[1]), supervisor, (file) => root(['rm', '-f', file]))
 
+  // Losing a log copy is reported; it never keeps the run's processes or directory alive.
   for (const name of ['server.log', 'stack.log']) {
     const file = path.join(run, name)
-    if (existsSync(file)) {
-      writeFileSync(path.join(meta.evidence, name), redact(readFileSync(file, 'utf8'), state?.gateway.token), { mode: 0o600 })
+    try {
+      if (existsSync(file)) writeFileSync(path.join(meta.evidence, name), redact(readFileSync(file, 'utf8'), state?.gateway.token), { mode: 0o600 })
+    } catch (err) {
+      console.error(`evidence: could not copy ${file} to ${meta.evidence}: ${String(err)}`)
     }
   }
   if (left.length > 0) {
@@ -853,9 +973,9 @@ async function cleanup(runArg: string | undefined): Promise<void> {
     }
     removed = removeAllButMeta()
   }
-  if (removed.status !== 0) fail(`could not remove everything in ${run}; kept it and its meta.json, fix the cause and run cleanup again:\n${removed.stderr}`)
+  if (removed.status !== 0) fail(`could not remove everything in ${run}; kept it and its meta.json; fix the cause and run \`${helper} cleanup ${run}\` again:\n${removed.stderr}`)
   removed = root(['rm', '-rf', '--one-file-system', run])
-  if (removed.status !== 0 || existsSync(run)) fail(`could not remove ${run}: ${removed.stderr}`)
+  if (removed.status !== 0 || existsSync(run)) fail(`could not remove ${run}: ${removed.stderr}; fix the cause, then remove it by hand (its meta.json is gone, so cleanup refuses it)`)
   console.log(`removed ${run}`)
   const rootOwned = spawnSync('find', [meta.repo, '-xdev', '-path', path.join(meta.repo, '.git'), '-prune', '-o', '-uid', '0', '-print', '-quit'], { encoding: 'utf8' }).stdout.trim()
   console.log(rootOwned ? `WARNING root-owned file in the checkout: ${rootOwned}` : `no root-owned file in ${meta.repo}`)

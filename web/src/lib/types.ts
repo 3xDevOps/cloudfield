@@ -2431,6 +2431,57 @@ export interface ServerCapacityCount {
   last_at: string
 }
 
+/** host.list, from internal/protocol/hosts.go: a machine that joined this
+ * server to run its session VMs. */
+export interface Host {
+  id: string
+  name: string
+  /** SHA256 fingerprint of the host's key, as `cloudfield-server host join` printed it. */
+  fingerprint: string
+  mode: HostMode
+  session_cap: number
+  release?: string
+  protocol?: number
+  link: 'connected' | 'unreachable' | 'never'
+  link_since?: string
+  round_trip_ms?: number
+  needs_update?: boolean
+  second_connection_at?: string
+  /** The last reason this server refused a connection made with the host's key, until it next says hello. */
+  refusal?: string
+  refusal_at?: string
+  /** Absent when the last report is older than the grace period. */
+  report?: HostReport
+  report_at?: string
+  joined_at: string
+  /** Whether the caller lets this host serve their home. */
+  home_allowed: boolean
+  /** Super admin only. */
+  workspaces?: string[]
+}
+
+/** `joined` until a super admin compares the fingerprint and picks one of the others. */
+export type HostMode = 'joined' | 'named' | 'on' | 'off'
+
+export interface HostReport {
+  mem_total_bytes: number
+  mem_available_bytes: number
+  mem_floor_bytes: number
+  stall_avg60: number
+  stall_measured: boolean
+  disk_total_bytes: number
+  disk_free_bytes: number
+  disk_floor_bytes: number
+  cpu_count: number
+  load1: number
+  vms_awake: number
+  vms_paused: number
+  vms_frozen: number
+  vms_saved: number
+  kvm: boolean
+  vm_host_error?: string
+}
+
 /** When an update applies: immediately, at the next idle moment, or never
  * (which clears the pending one). */
 export type ServerUpdateWhen = 'now' | 'idle' | 'cancel'

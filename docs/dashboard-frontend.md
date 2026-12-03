@@ -7565,7 +7565,7 @@ rest on the server; success names the account and the signing key's
 fingerprint, and **Close** returns to the page, whose **GitHub** disclosure
 then opens on "Connected in this session as `<login>`" - the connection is
 React state that a reload loses. Server refusals - most often `github: not
-logged in to github.com in the environment terminal; run aether github
+logged in to github.com in the environment terminal; run cloudfield github
 connect` - render verbatim in the same
 monospace pane the Repository step gives git's output, because gh's answer
 runs to several lines, and leave the screen open to retry.
@@ -8109,7 +8109,7 @@ while one of its entries is visible, so the nav and search never disagree.
 | You | Usage (`usage`) | Subscription usage (`subscription-usage`) |
 | This computer | This computer (`this-computer`) | Link (`link`); Syncing: Sync daemon (`sync-daemon`), Mirror session files (`mirror`); Danger zone (`danger-zone`) |
 | Server | Server (`server`) | Status: Version (`version`), Tailnet dashboard, Disk and performance (`disk`); Admin: Docker inside sessions (`docker`), Retained sandboxes (`retained-containers`) |
-| Server | Machines (`machines`) | The server's machine (`machine`), Last refusals, Last 24 hours and 14 days |
+| Server | Machines (`machines`) | The server's machine (`machine`), titled This server (primary) once a host exists; one section per host; Last refusals, Last 24 hours and 14 days |
 | Server | Remote access (`remote-access`) | Edge (`edge`) |
 
 **Addressing.** The route is `{name: "settings", params: {section}}`, and
@@ -8358,6 +8358,52 @@ Categories:
     connected, it says so and **Refresh** is disabled. A failed read shows the error verbatim with **Try again**
     and keeps the last figures, saying they are from the last good read.
 
+  - **Hosts.** A host is a machine that joined the server with
+    `cloudfield-server host join` to run its session VMs. When the server
+    answers `host.list` (`hosts.tsx`), the page reads it on the same
+    schedule as `server.capacity`. With no host, and no failed read of
+    them, the page is exactly the one above; so is it when `host.list`
+    answers `method not found`. Above the hosts: `A host runs no sessions in this
+    release. Turning one on does not start sessions there yet.` With one, the first section is
+    titled **This server (primary)**, and each host follows it as its own
+    section, titled with its name, its mode as a badge (`Joined, not taking
+    sessions`, `Off`, `Only when named`, `On`):
+    - **Link**: `Connected` with the round trip, `Unreachable` since when,
+      or `Not connected` since the server started; the server's last
+      refusal of the host's key (`refusal`) verbatim; and, when
+      `second_connection_at` is set, that another machine connected with
+      the host's key while it was connected and the server closed it.
+    - **Release**, with `Needs update` when `needs_update` is set.
+    - **Fingerprint** of the host's key, with a copy button. A `joined`
+      host says a super admin compares it with the one the join command
+      printed, then turns the machine on; a super admin's card also
+      carries `Not checked yet`.
+    - **Mode**, for a super admin: **Off**, **Only when named** and **On**
+      as pills, each with one line on what it means. A `joined` host has
+      none chosen; picking one opens **Is this the machine you joined?**
+      with the fingerprint, and **They match** saves it. Later picks save
+      at once (`host.set`).
+    - **Let this machine serve my home**, every member's own switch
+      (`host.member.set`): a machine that serves your home can read and
+      write all of it: your agent logins, your gh token, and files your
+      sessions on every machine use.
+    - **Session cap**: a number and **Save** for a super admin
+      (`host.set`), the number for anyone else.
+    - **Workspaces**, for a super admin: one checkbox per workspace,
+      saved on click (`host.workspace.set`). A workspace the super admin
+      does not reach shows by its id.
+    - **Memory** and **Disk** from the host's last report, as meters marked
+      at what the host keeps free, and **Session VMs** with
+      `vm_host_error` verbatim. With no current report the page says when
+      the last one arrived, or that none has, and shows no figure.
+    - **Remove this machine**, for a super admin, behind a confirmation
+      that says what removing does not erase (`host.remove`).
+
+    Not connected to the server, the page says the hosts are as last read.
+    A failed read of an empty list leaves the page hostless.
+    On a `joined` host the switch, the cap and the workspaces are disabled
+    until a super admin picks a mode. A failed change shows the server's
+    error under its control.
   [failure-handling.md](failure-handling.md#what-the-server-did-for-want-of-memory-or-disk)
   defines the counters.
 - **Session limits**, a row in **Server › Admin**, for admins when the server

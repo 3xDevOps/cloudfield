@@ -237,6 +237,9 @@ type RunController interface {
 	DropSpares(ctx context.Context, member domain.MemberID, wait bool)
 	SaveEnvironment(ctx context.Context, member domain.MemberID) (string, error)
 	ResetEnvironment(ctx context.Context, member domain.MemberID) error
+	// DraftEnvironment returns a recipe drafted from what member's
+	// environment terminal holds, starting it if needed.
+	DraftEnvironment(ctx context.Context, member domain.MemberID) (string, error)
 	// InstallAgent returns the end of the install command's output and its
 	// exit code.
 	InstallAgent(ctx context.Context, member domain.MemberID, command string) (string, int, error)

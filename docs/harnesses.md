@@ -90,9 +90,9 @@ You do this once per agent, per person.
    `cloudfield terminal` opens, types the vendor's install command and leaves you in
    that shell. Without a terminal (an agent's shell, CI), it runs the install
    on the server, waits up to 10 minutes, prints the end of the install log and
-   `installed <name>`, then `sign in with: aether agent login <name>`. A failed
+   `installed <name>`, then `sign in with: cloudfield agent login <name>`. A failed
    install exits 1 after the log with
-   `aether: agent <name>: the install command exited <n>; its output is above`.
+   `cloudfield: agent <name>: the install command exited <n>; its output is above`.
    The agent installs into `~/.local/bin`, which persists in your home. Add
    `--enhanced` to install the Enhanced adapter too (see
    [Enhanced adapters](#enhanced-adapters)). In the dashboard, **Set up** on the
@@ -127,7 +127,7 @@ You do this once per agent, per person.
    `codex login --device-auth` in a new terminal tab, `login-codex-<id>`,
    prints its output as plain text as it arrives, so the URL and code reach
    you, and waits for it to end. It then prints
-   `codex: login file found; aether account usage checks that the vendor accepts it`,
+   `codex: login file found; cloudfield account usage checks that the vendor accepts it`,
    or exits 1 naming Codex's exit status. Running it again starts a new
    sign-in with a new code. Ctrl-C stops only the CLI; the sign-in runs on in
    its tab until it ends or the code expires. The token stays in your home on
@@ -137,8 +137,8 @@ You do this once per agent, per person.
    y/N), so without a terminal the command exits 1 at once:
 
    ```text
-   aether: claude signs in with claude auth login, which needs typed input, so it needs a terminal. The human runs this in their own terminal:
-     aether agent login claude
+   cloudfield: claude signs in with claude auth login, which needs typed input, so it needs a terminal. The human runs this in their own terminal:
+     cloudfield agent login claude
    An API key stored as a workspace secret works instead: docs/harnesses.md#use-an-api-key
    ```
 
@@ -244,7 +244,7 @@ While the server knows a login is signed out:
 | **Agents** page, **Settings → Agents** | **Signed out** or **Sign-in refused** with the problem, and **Log in** |
 | Launch dialog | **Signed out** or **Sign-in refused** on the account or agent, with the problem and the way to sign in |
 | `cloudfield agent list` | `signed out` under `LOGIN`, then `claude is signed out: <problem>` and `sign in again: ...` |
-| `cloudfield status` | `agent: claude: installed, signed out: <problem>` and `next:` naming `aether agent login claude` |
+| `cloudfield status` | `agent: claude: installed, signed out: <problem>` and `next:` naming `cloudfield agent login claude` |
 | `cloudfield agent list --json`, `agent.list` | `login_problem`, and `login_blocks_launch` |
 | Connector `aether_launch_options`, `aether_list_workspaces` | `signed_in: false` and `signed_out` with the problem, the way to sign in, and whether a launch is refused until then |
 | A refused turn or open | The session's reason ends with whose login it is and where to sign in ([enhanced-sessions.md](enhanced-sessions.md)) |
@@ -257,7 +257,7 @@ A new launch, including a sub-session, is refused before anything is created
 when the login file is signed out:
 
 ```text
-Ada's Claude Code login is signed out: ~/.claude/.credentials.json: Claude OAuth access token is missing or invalid. Sign in, then launch again: dashboard Agents page, or aether agent login claude
+Ada's Claude Code login is signed out: ~/.claude/.credentials.json: Claude OAuth access token is missing or invalid. Sign in, then launch again: dashboard Agents page, or cloudfield agent login claude
 ```
 
 A refusal only warns: the refusing agent can hold a stale copy of a sound
@@ -582,7 +582,7 @@ history. Sessions already going keep going. A mode switch, resume, reattach or u
 fallback that needs the removed agent fails until you set it up again, as do
 templates that name it. Removal only touches your own home. It
 is refused while an install or an update runs in the home. A launch of a removed
-agent you defined answers `unknown harness "x"; register it with: aether agent add x`.
+agent you defined answers `unknown harness "x"; register it with: cloudfield agent add x`.
 
 ### Updates before launch
 
