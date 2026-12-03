@@ -471,8 +471,9 @@ scheduler look at the VM's state and may drop its saved memory
   VM's memory, about 14.5 minutes at 8 GiB (two guest syncs and the
   report, 100 s; the pause, 2 minutes; the snapshot write's own timer of
   2 minutes plus 1 s per 20 MiB, `internal/runtime/vm/save.go:152`; 2
-  minutes for the steps after it, which have no timer); create
-  `<BOUND: create>`. Past its bound the freeze goes ahead and the
+  minutes for the steps after it, which have no timer); create 30
+  minutes, the host's cut on every engine call, because create has no
+  timer of its own and may convert an image. Past its bound the freeze goes ahead and the
   operation finishes frozen or fails; the freeze logs which operation
   outlived it.
 - A fence not confirmed within its 5 s is reported by the host when the
