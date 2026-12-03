@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { loweredText, parseLimits } from '@/components/launch/run-limits'
 import type { Api } from '@/lib/api'
 import type { ServerRunLimits } from '@/lib/types'
 import { ServerSection } from '@/routes/settings/server'
@@ -52,5 +53,15 @@ describe('Run limits row', () => {
     fireEvent.change(screen.getByLabelText('Processes'), { target: { value: '1.5' } })
     expect(screen.getByRole('alert').textContent).toBe('Processes must be a whole number above 0.')
     expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  test('never prints the asked memory as the number it is held to', () => {
+    const over = (limit: number, typed: string) => {
+      const { limits } = parseLimits({ cpus: '', memory: typed, pids: '' })
+      return loweredText(limits!, { memory_bytes: limit })
+    }
+    expect(over(12_000_000_000, '11.176')).toBe('11.18 GiB memory, not 11.176')
+    expect(over(100 * 2 ** 20, '0.0977')).toBe('0.098 GiB memory, not 0.0977')
+    expect(over(12_000_000_000, '16')).toBe('11.18 GiB memory, not 16')
   })
 })

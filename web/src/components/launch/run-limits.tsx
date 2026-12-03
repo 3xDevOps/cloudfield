@@ -7,10 +7,13 @@ import type { RunLimits, ServerRunLimits } from '@/lib/types'
 
 const gib = 2 ** 30
 
-/** Bytes as GiB to two decimals, or to two significant digits under 1 GiB. */
-function gibText(bytes: number): string {
+/** Bytes as GiB to two decimals, or to two significant digits under 1 GiB; more digits until the text is not `apart`. */
+function gibText(bytes: number, apart?: string): string {
   const value = bytes / gib
-  return String(Number(value < 1 ? value.toPrecision(2) : value.toFixed(2)))
+  for (let extra = 0; ; extra++) {
+    const text = String(Number(value < 1 ? value.toPrecision(2 + extra) : value.toFixed(2 + extra)))
+    if (text !== apart) return text
+  }
 }
 
 /** What the three inputs hold; memory is in GiB. Empty is unset. */
@@ -63,7 +66,7 @@ export function heldLimits(asked: RunLimits, limit: RunLimits): RunLimits {
 export function loweredText(asked: RunLimits, limit: RunLimits): string {
   return (['cpus', 'memory_bytes', 'pids'] as const)
     .filter((key) => (asked[key] ?? 0) > (limit[key] ?? Infinity))
-    .map((key) => `${limitsText({ [key]: limit[key] })}, not ${key === 'memory_bytes' ? gibText(asked[key] ?? 0) : asked[key]}`)
+    .map((key) => `${limitsText({ [key]: limit[key] })}, not ${key === 'memory_bytes' ? gibText(asked[key] ?? 0, gibText(limit[key] ?? 0)) : asked[key]}`)
     .join('; ')
 }
 
