@@ -65,11 +65,12 @@ CREATE TABLE host_members (                  -- a member lets this host serve th
   step 1d; until then it behaves as `named`), `off` (keeps its VMs, takes no
   new session). Leaving `joined` is the act that follows the fingerprint
   check and is super-admin only.
-- A key is unique across `members.public_key`, `member_devices.credential`
-  and `hosts.public_key` (removed hosts included): enforce in the store
-  functions that write each, inside the write's transaction, and test all six
-  directions. Prefer that to triggers unless the store has no single write
-  path for one of them; say which you chose.
+- A host's key is kept apart from people's keys, four directions: a
+  member's key or a device's credential is never a host's key, and a host's
+  key (removed hosts included) is never a member's or a device's. Member
+  versus device stays as today (decided in #1437's review: adding it would
+  refuse sign-ins on a server with no host). Enforced in the store writes,
+  inside each write's transaction.
 - The host's last report (memory, disk, VMs) is not stored: the primary keeps
   it in memory per connected host. `last_seen_at` is written at most once a
   minute and on disconnect.
