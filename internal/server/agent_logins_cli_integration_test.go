@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -224,11 +225,18 @@ func (u *cliUser) terminal(answers map[string]string, closeAt string, args ...st
 	select {
 	case waitErr = <-done:
 	case <-time.After(time.Minute):
+		goroutines := make([]byte, 8<<20)
+		goroutines = goroutines[:goruntime.Stack(goroutines, true)]
+		_ = cmd.Process.Signal(syscall.SIGQUIT)
+		select {
+		case <-read:
+		case <-time.After(10 * time.Second):
+		}
 		_ = cmd.Process.Kill()
 		mu.Lock()
 		shown := seen.String()
 		mu.Unlock()
-		t.Fatalf("aether %v on a terminal did not end; it showed:\n%s", args, shown)
+		t.Fatalf("aether %v on a terminal did not end; it showed, then its goroutines on SIGQUIT:\n%s\ngoroutines of the test process, the server's among them:\n%s", args, shown, goroutines)
 	}
 	<-read
 	code := 0
