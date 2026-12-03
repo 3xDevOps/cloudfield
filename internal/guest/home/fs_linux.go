@@ -50,6 +50,10 @@ const (
 // VM powers off. dial connects to the service; it runs again whenever the
 // connection drops, as it does across a save and restore.
 func Mount(dir string, dial func(context.Context) (net.Conn, error)) error {
+	o, err := newOps()
+	if err != nil {
+		return err
+	}
 	conn, err := grpc.NewClient("passthrough:///home",
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return dial(ctx) }),
@@ -59,13 +63,9 @@ func Mount(dir string, dial func(context.Context) (net.Conn, error)) error {
 		}),
 		grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: 10 * time.Second, Timeout: 5 * time.Second, PermitWithoutStream: true}),
 		grpc.WithDefaultCallOptions(grpc.WaitForReady(true), grpc.MaxCallRecvMsgSize(maxMessage), grpc.MaxCallSendMsgSize(maxRequest)),
+		grpc.WithUnaryInterceptor(o.hear),
 	)
 	if err != nil {
-		return err
-	}
-	o, err := newOps()
-	if err != nil {
-		_ = conn.Close()
 		return err
 	}
 	ttl := cacheTTL
@@ -114,6 +114,8 @@ type ops struct {
 	mu     sync.Mutex
 	last   uint64
 	flying map[uint64]struct{}
+	// heard is the service run that answered last.
+	heard string
 }
 
 func newOps() (*ops, error) {
@@ -124,12 +126,25 @@ func newOps() (*ops, error) {
 	return &ops{boot: hex.EncodeToString(b[:]), flying: map[uint64]struct{}{}}, nil
 }
 
-func (o *ops) begin() uint64 {
+// begin numbers an operation and returns the service run heard before it.
+func (o *ops) begin() (uint64, string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.last++
 	o.flying[o.last] = struct{}{}
-	return o.last
+	return o.last, o.heard
+}
+
+// hear notes the service run each reply names.
+func (o *ops) hear(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+	var md metadata.MD
+	err := invoker(ctx, method, req, reply, cc, append(opts, grpc.Header(&md))...)
+	if s := md.Get(ServiceKey); len(s) == 1 {
+		o.mu.Lock()
+		o.heard = s[0]
+		o.mu.Unlock()
+	}
+	return err
 }
 
 func (o *ops) end(n uint64) {
@@ -158,12 +173,12 @@ type reply interface{ GetErrno() int32 }
 func call[R reply](ctx context.Context, fsys *filesystem, op func(context.Context) (R, error)) (R, syscall.Errno) {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
-	n := fsys.ops.begin()
+	n, heard := fsys.ops.begin()
 	defer fsys.ops.end(n)
 	id := fsys.ops.boot + "-" + strconv.FormatUint(n, 10)
 	for attempt := 1; ; attempt++ {
 		r, err := op(metadata.AppendToOutgoingContext(ctx, OpIDKey, id, AttemptKey, strconv.Itoa(attempt),
-			DoneBelowKey, strconv.FormatUint(fsys.ops.doneBelow(), 10)))
+			DoneBelowKey, strconv.FormatUint(fsys.ops.doneBelow(), 10), ServiceKey, heard))
 		if err == nil {
 			return r, syscall.Errno(r.GetErrno())
 		}

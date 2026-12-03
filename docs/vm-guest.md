@@ -273,19 +273,33 @@ mounted. It is package `internal/guest/home`, API
   loads in a quarter of the round trips. From 1 MiB on, a session that
   fills its memory can thrash for minutes, refaulting its own program,
   instead of being killed.
-- The helper repeats an operation whose connection dropped under it, and
-  sends each attempt with the operation's id and attempt number. The
+- The helper repeats an operation whose connection dropped under it. Each
+  attempt carries the operation's id, the attempt number, and the id of
+  the service run the helper last heard from before the first attempt. The
   service keeps the result of every call that changes something (`Open`,
   `Write`, `Release`, `Fsync`, `Setattr`, `Mknod`, `Symlink`, `Link`,
   `Remove`, `Rename`) until the helper reports the operation finished, and
   answers a repeat from it, so an exclusive create, an append or a rename
-  runs once. A repeat it holds no result for runs: its first attempt never
-  reached the service, or reached an earlier one, as a call cut by a save
-  does (a restore starts a new monitor), and then it may run twice, as on
-  NFS. A repeat that differs from the call kept under its id fails with
-  `EIO`, and the helper logs `its result is lost, so it is not run again`
-  on the console. The service keeps at most 65,536 results; a repeat numbered
-  among the calls it ran past that fails the same way.
+  runs once. A repeat it holds no result for runs when the helper had heard
+  from this same service run before the first attempt: that attempt never
+  reached it, as when a dropped link loses a call just sent. Otherwise the
+  first attempt may have run on an earlier service run, since a restore
+  starts a new monitor, so the repeat runs only if a second run leaves what
+  one run leaves:
+
+  | Runs again | Fails with `EIO` |
+  | --- | --- |
+  | `Write` | `Write` on a handle opened with `O_APPEND` |
+  | `Open` | `Open` with `O_EXCL` or `O_APPEND` |
+  | `Setattr` of the size | `Setattr` of the mode or the times |
+  | `Fsync`, `Release` | `Mknod`, `Symlink`, `Link`, `Remove`, `Rename` |
+
+  Reads (`Lookup`, `Getattr`, `Readlink`, `Readdir`, `Read`, `Statfs`)
+  always run. A repeat that differs from the call kept under its id fails
+  with `EIO` too, as does a repeat numbered among the calls the service ran
+  past the 65,536 results it keeps. For each such failure the helper logs
+  `its result is lost, so it is not run again` on the console. A program
+  sees `EIO` from its `write`, `open`, `rename` or other call.
 - `flock` and `fcntl` locks hold only within one VM, and memory maps are not
   shared across VMs. A SQLite database or a lock file in the home is not
   protected against the member's other sessions, as it is under Docker;

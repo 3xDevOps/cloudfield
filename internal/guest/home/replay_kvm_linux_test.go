@@ -15,6 +15,8 @@ import (
 
 	"golang.org/x/sys/unix"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
@@ -23,11 +25,13 @@ import (
 // results, each time one stops. Its fault stops the service after the next
 // call cut matches has run, before the answer leaves, as a crash of the
 // file service or of the unit serving a home from another machine does.
+// Its loss drops the next call lose matches before the service reads it, as
+// a link cut just after the guest sent it does.
 type restarting struct {
 	t              *testing.T
 	share, socket  string
 	mu             sync.Mutex
-	cut            func(method string, req any) bool
+	cut, lose      func(method string, req any) bool
 	restarts       int
 	current        *grpc.Server
 	stopped, ended chan struct{}
@@ -51,6 +55,19 @@ func (r *restarting) fault(ctx context.Context, req any, info *grpc.UnaryServerI
 	return nil, ctx.Err()
 }
 
+func (r *restarting) loss(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+	r.mu.Lock()
+	lose := r.lose != nil && r.lose(filepath.Base(info.FullMethod), req)
+	if lose {
+		r.lose = nil
+	}
+	r.mu.Unlock()
+	if lose {
+		return nil, status.Error(codes.Unavailable, "the link dropped the call")
+	}
+	return handler(ctx, req)
+}
+
 func (r *restarting) serve() {
 	defer close(r.ended)
 	for {
@@ -64,7 +81,7 @@ func (r *restarting) serve() {
 			return
 		}
 		s := newServer(Config{Shares: []Share{{Source: r.share}}}, Reserve{MinFree: -1})
-		g := newGRPC(s, newKept().intercept, r.fault)
+		g := newGRPC(s, r.loss, newKept().intercept, r.fault)
 		r.mu.Lock()
 		r.current = g
 		r.mu.Unlock()
@@ -85,9 +102,9 @@ func (r *restarting) serve() {
 // across a restart of the file service: each operation runs, the service
 // stops before its answer leaves, and the guest's repeat reaches a new
 // service that holds no result for it. Each fails with EIO and none runs
-// twice. It needs no VM, only root for the FUSE mount, so it runs in make
-// test-kvm.
-func TestKVMRepeatAcrossARestartOfTheFileServiceRunsNothingTwice(t *testing.T) {
+// twice. An append the same service never read runs once. It needs no VM,
+// only root for the FUSE mount, so it runs in make test-kvm.
+func TestKVMRepeatedCallsRunAtMostOnce(t *testing.T) {
 	dir := t.TempDir()
 	share, mnt := filepath.Join(dir, "home"), filepath.Join(dir, "mnt")
 	for _, d := range []string{share, mnt} {
@@ -169,5 +186,19 @@ func TestKVMRepeatAcrossARestartOfTheFileServiceRunsNothingTwice(t *testing.T) {
 	}
 	if _, err = os.Stat(filepath.Join(share, "ra")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("rename: ra is still there: %v", err)
+	}
+
+	r.mu.Lock()
+	r.lose = func(method string, req any) bool {
+		w, ok := req.(*guestpb.HomeWriteRequest)
+		return ok && w.GetPath() == "0/app"
+	}
+	r.mu.Unlock()
+	cmd := exec.Command("sh", "-c", "echo third >> app")
+	cmd.Dir = filepath.Join(mnt, "0")
+	out, err := cmd.CombinedOutput()
+	t.Logf("append lost before the service read it: %v: %s", err, out)
+	if got, _ := os.ReadFile(filepath.Join(share, "app")); err != nil || string(got) != "first\nsecond\nthird\n" {
+		t.Errorf("an append the service never read = %v: %s; app = %q, want it run once", err, out, got)
 	}
 }

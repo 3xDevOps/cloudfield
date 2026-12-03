@@ -20,6 +20,10 @@ const (
 	OpIDKey      = "cloudfield-op-id"
 	AttemptKey   = "cloudfield-attempt"
 	DoneBelowKey = "cloudfield-op-done-below"
+	// ServiceKey names one run of the service: it sends its id in the
+	// header of every reply, and the guest sends with every attempt of an
+	// operation the id it last heard before the first attempt.
+	ServiceKey = "cloudfield-service"
 )
 
 // Port is the vsock port the helper reaches the service on; Cloud

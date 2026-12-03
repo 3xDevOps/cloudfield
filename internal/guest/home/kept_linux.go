@@ -2,6 +2,7 @@ package home
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/binary"
 	"hash/maphash"
 	"path"
@@ -53,12 +54,17 @@ func sameTwice(req any) bool {
 }
 
 // kept answers a repeated mutating call with the result of its first run.
-// A repeat it holds no result for may have run on a service before this
-// one, as for a VM restored after a save, so it runs again only when
-// sameTwice. A repeat whose result it did not keep, past maxKept, or that
-// differs from the call kept under its number, fails rather than run twice.
+// A repeat it holds no result for runs when the guest had heard from this
+// service before the first attempt: the service keeps every call it admits
+// before running it, so that attempt reached no service. Otherwise it may
+// have run on a service before this one, as for a VM restored after a
+// save, and runs again only when sameTwice. A repeat whose result it did
+// not keep, past maxKept, or that differs from the call kept under its
+// number, fails rather than run twice.
 type kept struct {
 	seed maphash.Seed
+	// service names this run of the service to the guest.
+	service string
 
 	mu      sync.Mutex
 	boot    string
@@ -77,13 +83,14 @@ type result struct {
 }
 
 type operation struct {
-	id       string
-	boot     string
-	n, below uint64
-	attempt  int
+	id, boot, heard string
+	n, below        uint64
+	attempt         int
 }
 
-func newKept() *kept { return &kept{seed: maphash.MakeSeed(), results: map[uint64]*result{}} }
+func newKept() *kept {
+	return &kept{seed: maphash.MakeSeed(), service: rand.Text(), results: map[uint64]*result{}}
+}
 
 func operationOf(ctx context.Context) (operation, bool) {
 	md, _ := metadata.FromIncomingContext(ctx)
@@ -102,6 +109,9 @@ func operationOf(ctx context.Context) (operation, bool) {
 		return operation{}, false
 	}
 	op.n, op.attempt, op.below = n, a, b
+	if heard := md.Get(ServiceKey); len(heard) == 1 {
+		op.heard = heard[0]
+	}
 	return op, true
 }
 
@@ -115,6 +125,7 @@ func bootID(s string) bool {
 }
 
 func (k *kept) intercept(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+	_ = grpc.SetHeader(ctx, metadata.Pairs(ServiceKey, k.service))
 	method := path.Base(info.FullMethod)
 	op, ok := operationOf(ctx)
 	if !ok {
@@ -126,7 +137,7 @@ func (k *kept) intercept(ctx context.Context, req any, info *grpc.UnaryServerInf
 		k.mu.Unlock()
 		return handler(ctx, req)
 	}
-	r, run := k.admit(op, k.sum(method, req), sameTwice(req))
+	r, run := k.admit(op, k.sum(method, req), sameTwice(req) || op.heard == k.service)
 	switch {
 	case r == nil && !run:
 		// The guest logs it; a line here per refusal would let the VM fill

@@ -23,18 +23,20 @@ import (
 
 // keptCall runs one call of s through k as the service does, with the
 // operation's metadata unless n is 0, and counts the runs of its handler.
+// heard is the service run the guest names as heard before the operation.
 type keptCall struct {
-	t    *testing.T
-	s    *server
-	k    *kept
-	runs int
+	t     *testing.T
+	s     *server
+	k     *kept
+	heard string
+	runs  int
 }
 
 func (c *keptCall) do(boot string, n, below uint64, attempt int, req any) (any, error) {
 	ctx := c.t.Context()
 	if n != 0 {
 		ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(OpIDKey, boot+"-"+strconv.FormatUint(n, 10),
-			AttemptKey, strconv.Itoa(attempt), DoneBelowKey, strconv.FormatUint(below, 10)))
+			AttemptKey, strconv.Itoa(attempt), DoneBelowKey, strconv.FormatUint(below, 10), ServiceKey, c.heard))
 	}
 	var method string
 	var handler grpc.UnaryHandler
@@ -174,6 +176,7 @@ func TestRepeatOfAnAppendAfterASaveAndRestoreFails(t *testing.T) {
 
 	restored := &keptCall{t: t, s: newServer(Config{UID: uint32(os.Getuid()), GID: uint32(os.Getgid()), Shares: []Share{{Source: filepath.Join(dir, "home")}}}, Reserve{MinFree: -1}), k: newKept()}
 	t.Cleanup(restored.s.close)
+	restored.heard = saved.k.service
 	if _, err := restored.do("00000000000000b1", 2, 2, 2, write); !lost(err) || restored.runs != 0 {
 		t.Errorf("the repeat of an append cut by the save = %v, runs %d, want its result lost", err, restored.runs)
 	}
@@ -192,7 +195,9 @@ func TestDoneBelowWaitsForTheOldestOperation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, b, c := o.begin(), o.begin(), o.begin()
+	a, _ := o.begin()
+	b, _ := o.begin()
+	c, _ := o.begin()
 	for _, step := range []struct {
 		end  uint64
 		want uint64
@@ -227,6 +232,7 @@ func TestKeptResultsFollowTheHighestDoneBelow(t *testing.T) {
 func TestLateFirstAttemptIsAnsweredFromItsRepeat(t *testing.T) {
 	dir, s := fixture(t)
 	c := &keptCall{t: t, s: s, k: newKept()}
+	c.heard = c.k.service
 	h := handle(1, unix.O_WRONLY|unix.O_APPEND)
 	if errno := c.errno("00000000000000b1", 1, 1, 1, &guestpb.HomeOpenRequest{Path: "0/a.txt", Handle: h}); errno != 0 {
 		t.Fatalf("open = %v", errno)
@@ -337,15 +343,15 @@ func TestCallRepeatsAWriteWhoseAnswerWasLost(t *testing.T) {
 		_ = Serve(l, Config{Shares: []Share{{Source: filepath.Join(dir, "home")}}}, Reserve{MinFree: -1})
 	}()
 	t.Cleanup(func() { _ = l.Close() })
-	conn, err := grpc.NewClient("unix://"+l.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
 	o, err := newOps()
 	if err != nil {
 		t.Fatal(err)
 	}
+	conn, err := grpc.NewClient("unix://"+l.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithUnaryInterceptor(o.hear))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
 	fsys := &filesystem{api: guestpb.NewHomeClient(conn), ops: o}
 	ctx := t.Context()
 	h := handle(1, unix.O_WRONLY|unix.O_APPEND)
