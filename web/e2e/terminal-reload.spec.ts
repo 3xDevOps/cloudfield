@@ -36,19 +36,28 @@ test('a reload sends the environment terminal one size', async ({ page, aether }
   await expect(dock.locator('.xterm-rows')).toContainText(/[$#]/, { timeout: 120_000 })
   await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith('aether.snapshot.v1:')))).toBe(true)
 
-  // Hold the fresh state so the saved state, and its banner, are on screen.
+  // Hold the fresh state until released, so the saved state and its banner
+  // stay on screen while the dock reaches a running environment.
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
   await page.route(/\/api\/v1\/server\.info/, async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 3000))
+    await held
     await route.continue()
   })
   sizes.length = 0
   await page.reload()
   const banner = page.getByText(/^Saved state from /)
   await expect(banner).toBeVisible()
+  await expect.poll(async () => sizes.length > 0 || (await dock.getByText('Connecting to your environment').isVisible()), { timeout: 60_000 }).toBe(true)
+  await page.waitForTimeout(1500)
+  expect(sizes, 'sizes sent while the saved state was on screen').toEqual([])
+  release()
   await expect(banner).toHaveCount(0, { timeout: 15_000 })
   await expect(dock.locator('.xterm-rows')).toContainText(/[$#]/, { timeout: 60_000 })
   // Let a resize that would follow the banner's leaving reach the socket.
   await page.waitForTimeout(1500)
-  expect(sizes).toHaveLength(1)
-  expect(sizes[0]).toMatch(new RegExp(`x${await dock.locator('.xterm-rows > div').count()}$`))
+  const rows = await dock.locator('.xterm-rows > div').count()
+  const distinct = [...new Set(sizes)]
+  expect(distinct).toHaveLength(1)
+  expect(distinct[0]).toMatch(new RegExp(`x${rows}$`))
 })

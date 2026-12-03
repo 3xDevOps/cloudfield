@@ -33,6 +33,7 @@ function mount(
   const View = terminalRoute()
   useStore.getState().upsertRun(run(over))
   useStore.setState({
+    hydrated: true,
     info: serverInfo,
     terminals: { run_1: { ...initialTerminal, ...seed } },
   })
