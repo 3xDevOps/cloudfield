@@ -293,7 +293,7 @@ func VerifyManifest(data, sig []byte, tag string) (Manifest, error) {
 		return Manifest{}, fmt.Errorf("parse %s for %s: %w", ManifestName, tag, err)
 	}
 	if m.Schema != ManifestSchema {
-		return Manifest{}, fmt.Errorf("%s for %s has schema %d; this aether reads schema %d", ManifestName, tag, m.Schema, ManifestSchema)
+		return Manifest{}, fmt.Errorf("%s for %s has schema %d; this cloudfield reads schema %d", ManifestName, tag, m.Schema, ManifestSchema)
 	}
 	if m.Version != tag {
 		return Manifest{}, fmt.Errorf("%s fetched for %s describes %s; do not install it", ManifestName, tag, m.Version)

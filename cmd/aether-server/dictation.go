@@ -45,7 +45,7 @@ func dictationCmd(args []string) error {
 		defer stop()
 		if *o.sessionRuntime == server.SessionRuntimeVM {
 			if *gpu {
-				return errors.New("aether-server dictation install: --gpu needs session-runtime docker: the engine cannot use a GPU in a VM")
+				return errors.New("cloudfield-server dictation install: --gpu needs session-runtime docker: the engine cannot use a GPU in a VM")
 			}
 			// The server turns the image into the engine VM's disk itself.
 			return dictation.Install(ctx, dir, runtime.GOARCH, false, noPull{}, os.Stdout)

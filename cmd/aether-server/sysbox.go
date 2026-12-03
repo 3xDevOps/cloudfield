@@ -19,7 +19,7 @@ var (
 	sysboxInstall = sysbox.Install
 )
 
-const sysboxManual = "sudo aether-server sysbox install"
+const sysboxManual = "sudo cloudfield-server sysbox install"
 
 const sysboxNeedsDocker = "Skipping Docker inside sessions (Sysbox), which needs Docker; once Docker answers: " + sysboxManual
 
@@ -44,7 +44,7 @@ func installSysbox(w io.Writer) {
 	switch {
 	case err == nil:
 	case errors.As(err, &detached):
-		_, _ = fmt.Fprintf(w, "Stopped waiting for Sysbox: %v\nOnce it has, check Docker inside sessions with: aether-server sysbox status\n", err)
+		_, _ = fmt.Fprintf(w, "Stopped waiting for Sysbox: %v\nOnce it has, check Docker inside sessions with: cloudfield-server sysbox status\n", err)
 	case errors.As(err, &unsupported):
 		_, _ = fmt.Fprintf(w, "Docker inside sessions is unavailable on this host: %s\n", unsupported.Reason)
 	default:

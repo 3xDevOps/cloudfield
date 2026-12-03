@@ -92,7 +92,7 @@ func main() {
 		exitOn(codexapp.Bridge(context.Background(), os.Stdin, os.Stdout))
 	case "package-exchange":
 		if len(args) != 2 {
-			exitOn(fmt.Errorf("usage: aether-server package-exchange <installed> <staged>"))
+			exitOn(fmt.Errorf("usage: cloudfield-server package-exchange <installed> <staged>"))
 		}
 		exitOn(harness.ExchangePackages(args[0], args[1]))
 	case "serve":
@@ -122,7 +122,7 @@ func main() {
 	case "status":
 		exitOn(statusCmd(args))
 	default:
-		_, _ = fmt.Fprintf(os.Stderr, "aether-server: unknown command %q\n", cmd)
+		_, _ = fmt.Fprintf(os.Stderr, "cloudfield-server: unknown command %q\n", cmd)
 		usage(os.Stderr)
 		os.Exit(2)
 	}
@@ -233,7 +233,7 @@ func exitOn(err error) {
 	if err == nil {
 		return
 	}
-	_, _ = fmt.Fprintln(os.Stderr, "aether-server:", err)
+	_, _ = fmt.Fprintln(os.Stderr, "cloudfield-server:", err)
 	switch {
 	case errors.Is(err, serverupdate.ErrRestartUnit):
 		os.Exit(75)
@@ -486,7 +486,7 @@ func serve(args []string) error {
 	// are still in place; on any other start the server keeps serving.
 	if *o.sessionRuntime == server.SessionRuntimeVM && os.Getenv("INVOCATION_ID") != "" {
 		if _, nerr := serversetup.ExcludeVMsFromNeedrestart(serversetup.NeedrestartDir); nerr != nil {
-			slog.Error("session VMs: the next package upgrade may restart every running VM; `sudo aether-server vm install` retries", "error", nerr)
+			slog.Error("session VMs: the next package upgrade may restart every running VM; `sudo cloudfield-server vm install` retries", "error", nerr)
 		}
 		vmCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		err = ensureVMFiles(vmCtx, *o.vmKernel)
@@ -495,7 +495,7 @@ func serve(args []string) error {
 			return trial.Fail(errors.Join(fmt.Errorf("install this release's files for session VMs: %w", err), srv.Close()))
 		}
 		if err != nil {
-			slog.Error("session VMs: could not install this release's Cloud Hypervisor and guest kernel; `sudo aether-server vm install` retries", "error", err)
+			slog.Error("session VMs: could not install this release's Cloud Hypervisor and guest kernel; `sudo cloudfield-server vm install` retries", "error", err)
 		}
 	}
 	go commitWhenServing(ctx, srv, trial)
@@ -633,7 +633,7 @@ func warnIfUnitOutdated() {
 	}
 	if outdated {
 		slog.Warn("the installed systemd unit differs from this release's; apply it with: "+
-			"sudo aether-server install --sysbox=false && sudo systemctl daemon-reload && sudo systemctl restart "+serversetup.ServiceName,
+			"sudo cloudfield-server install --sysbox=false && sudo systemctl daemon-reload && sudo systemctl restart "+serversetup.ServiceName,
 			"unit", serversetup.UnitPath)
 		return
 	}
@@ -658,6 +658,6 @@ func warnIfUnitOutdated() {
 	}
 	if applies {
 		slog.Warn("the systemd slice for session containers is missing or differs from this release's; apply it, without a restart, with: " +
-			"sudo aether-server install --sysbox=false && sudo systemctl daemon-reload")
+			"sudo cloudfield-server install --sysbox=false && sudo systemctl daemon-reload")
 	}
 }

@@ -145,11 +145,11 @@ func Render(values map[string]string) string {
 	b.WriteString("# Options for the aether-server service.\n")
 	b.WriteString("#\n" +
 		"# This file is operator-owned: binary updates and unit reinstalls never\n" +
-		"# rewrite it. Keys are exactly the `aether-server serve` flag names\n" +
+		"# rewrite it. Keys are exactly the `cloudfield-server serve` flag names\n" +
 		"# without their leading dashes, and a flag passed on the command line\n" +
 		"# wins over the value here.\n" +
 		"#\n" +
-		"# Change it with `aether-server config set <key> <value>`, then\n" +
+		"# Change it with `cloudfield-server config set <key> <value>`, then\n" +
 		"# `systemctl restart aether-server` to apply.\n\n")
 	for _, key := range slices.Sorted(maps.Keys(values)) {
 		fmt.Fprintf(&b, "%s = %s\n", key, values[key])

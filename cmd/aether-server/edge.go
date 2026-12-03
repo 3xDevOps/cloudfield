@@ -122,7 +122,7 @@ func edgeCmd(args []string) error {
 		}
 	}
 	if edgeURL == "" {
-		return fmt.Errorf("the edge is off: edge-url is empty in %s; turn it on with:\n  %saether-server config set edge-url %s%s",
+		return fmt.Errorf("the edge is off: edge-url is empty in %s; turn it on with:\n  %scloudfield-server config set edge-url %s%s",
 			configPath, sudoPrefix(), edgeagent.DefaultURL, configFlag(configPath))
 	}
 	switch sub {
@@ -225,9 +225,9 @@ func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, policy edgepro
 		}
 		_, _ = fmt.Fprintf(tw, "retiring\t%s\n", line)
 	}
-	_, _ = fmt.Fprintf(tw, "connector\t%s  (add it to ChatGPT or Claude; get a code: aether mcp)\n", origin+edgeproto.MCPPath(id))
+	_, _ = fmt.Fprintf(tw, "connector\t%s  (add it to ChatGPT or Claude; get a code: cloudfield mcp)\n", origin+edgeproto.MCPPath(id))
 	if status.Connected && stale == nil && status.Protocol >= edgeproto.VersionUniversalMCP {
-		_, _ = fmt.Fprintf(tw, "universal\t%s  (the connector URL for members with a GitHub account linked; aether mcp prints each member's)\n",
+		_, _ = fmt.Fprintf(tw, "universal\t%s  (the connector URL for members with a GitHub account linked; cloudfield mcp prints each member's)\n",
 			origin+edgeproto.PathUniversalMCP)
 	}
 	if r := status.Regional; status.Connected && stale == nil && r != nil {
@@ -260,7 +260,7 @@ func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, policy edgepro
 	case hasClaim && claim.Usable(now):
 		_, _ = fmt.Fprintf(tw, "owner\tnone; claim code %s, %d attempts left\n", validFor(claim.ExpiresAt, now), claim.AttemptsLeft)
 	default:
-		_, _ = fmt.Fprintln(tw, "owner\tnone; get a claim code with `aether-server edge claim-code`")
+		_, _ = fmt.Fprintln(tw, "owner\tnone; get a claim code with `cloudfield-server edge claim-code`")
 	}
 	switch {
 	case !ran:
@@ -375,8 +375,8 @@ func refuseClaimWithMembers(dataDir string) error {
 		return err
 	}
 	return fmt.Errorf("the server has members, so a claim without --admin would be refused; "+
-		"name the admin to connect: aether-server edge claim-code --admin <member id>; the admins are: %s; "+
-		"an admin reaches the same result from the dashboard: Settings › Remote access › Connect my GitHub account, or aether edge connect",
+		"name the admin to connect: cloudfield-server edge claim-code --admin <member id>; the admins are: %s; "+
+		"an admin reaches the same result from the dashboard: Settings › Remote access › Connect my GitHub account, or cloudfield edge connect",
 		adminsOf(members))
 }
 
@@ -453,7 +453,7 @@ func edgeTrust(w io.Writer, in io.Reader, dataDir, edgeURL string) error {
 		return err
 	}
 	if owner == nil {
-		_, _ = fmt.Fprintln(w, "The server keeps its owner per edge key and has none for this one. If the edge records an owner, the server reports itself ownerless when it reconnects; `aether-server edge claim-code` gives a code to claim it.")
+		_, _ = fmt.Fprintln(w, "The server keeps its owner per edge key and has none for this one. If the edge records an owner, the server reports itself ownerless when it reconnects; `cloudfield-server edge claim-code` gives a code to claim it.")
 	} else {
 		_, _ = fmt.Fprintf(w, "owner with this key: %s\n", describeAccount(*owner))
 	}
@@ -565,7 +565,7 @@ func applyMove(w io.Writer, dataDir, edgeURL, configPath string, snapshot map[st
 	_, _ = fmt.Fprintln(w, enrolled)
 	_, _ = written.WriteTo(w)
 	if !m.Retired && !m.Retiring {
-		_, _ = fmt.Fprintf(w, "to move back:\n  %saether-server edge move %s%s\n", sudoPrefix(), shellquote.Quote(edgeURL), configFlag(configPath))
+		_, _ = fmt.Fprintf(w, "to move back:\n  %scloudfield-server edge move %s%s\n", sudoPrefix(), shellquote.Quote(edgeURL), configFlag(configPath))
 	}
 	return nil
 }
@@ -581,7 +581,7 @@ func edgeLeave(w io.Writer, dataDir, edgeURL string, policy edgeproto.AccessPoli
 		return err
 	}
 	if err := agent.Leave(context.Background()); err != nil {
-		return fmt.Errorf("%w\nto stop using the edge without telling it, run:\n  aether-server config set edge-url \"\"", err)
+		return fmt.Errorf("%w\nto stop using the edge without telling it, run:\n  cloudfield-server config set edge-url \"\"", err)
 	}
 	_, _ = fmt.Fprintf(w, "left %s; members keep direct and tailnet access\n", edgeURL)
 	return configSet(w, configPath, "edge-url", "")
@@ -639,7 +639,7 @@ func deviceApprove(ctx context.Context, w io.Writer, in io.Reader, db deviceStor
 	case errors.Is(err, store.ErrNotFound):
 		return fmt.Errorf("no device is waiting for approval with code %q", code)
 	case errors.Is(err, store.ErrConflict):
-		return fmt.Errorf("%w; approve the right one with `sudo aether-server device review`", err)
+		return fmt.Errorf("%w; approve the right one with `sudo cloudfield-server device review`", err)
 	case err != nil:
 		return err
 	}
@@ -763,7 +763,7 @@ func deviceReview(ctx context.Context, w io.Writer, in io.Reader, db deviceStore
 		_, _ = fmt.Fprintf(w, "   %sd\n", action)
 	}
 
-	_, _ = fmt.Fprintln(w, "\nThese reach the server whatever edge-access says; an admin removes them with `aether member remove <id>`:")
+	_, _ = fmt.Fprintln(w, "\nThese reach the server whatever edge-access says; an admin removes them with `cloudfield member remove <id>`:")
 	listed := false
 	for _, m := range members {
 		if m.PublicKey != "" {

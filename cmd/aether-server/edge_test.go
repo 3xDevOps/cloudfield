@@ -79,7 +79,7 @@ func TestEdgeStatusAndClaimCode(t *testing.T) {
 		t.Fatalf("status of a server that never connected = %v, want %v", err, errNotConnected)
 	}
 	for _, want := range []string{id, edgeproto.EdgeKeyFingerprint(pub), "valid for 30 min, until ", "5 attempts left", "edge access  approved-devices",
-		"connector    https://edge.cloudfield.ai/mcp/" + id + "  (add it to ChatGPT or Claude; get a code: aether mcp)\n",
+		"connector    https://edge.cloudfield.ai/mcp/" + id + "  (add it to ChatGPT or Claude; get a code: cloudfield mcp)\n",
 		"connection   never connected: no server using " + dir + " has recorded an attempt to reach the edge\n",
 		"why          the service is not running, is still starting, exits during startup, or started before edge-url was set and needs a restart\n",
 		"next         sudo systemctl status aether-server; sudo journalctl -u aether-server -n 50 --no-pager"} {
@@ -108,7 +108,7 @@ func TestEdgeStatusReportsAStaleConnection(t *testing.T) {
 		{"fresh", edgeagent.Status{Connected: true, Since: since, PID: os.Getpid(), Heartbeat: now.Add(-5 * time.Second)},
 			[]string{"connection   connected since", "the edge last answered 5s ago"}, nil},
 		{"universal connector", edgeagent.Status{Connected: true, Since: since, PID: os.Getpid(), Heartbeat: now, Protocol: edgeproto.VersionUniversalMCP},
-			[]string{"connector    https://edge.cloudfield.ai/mcp/", "universal    https://edge.cloudfield.ai/mcp  (the connector URL for members with a GitHub account linked; aether mcp prints each member's)"}, nil},
+			[]string{"connector    https://edge.cloudfield.ai/mcp/", "universal    https://edge.cloudfield.ai/mcp  (the connector URL for members with a GitHub account linked; cloudfield mcp prints each member's)"}, nil},
 		{"regional relay chosen", edgeagent.Status{Edge: edgeagent.DefaultURL, Connected: true, Since: since, PID: os.Getpid(), Heartbeat: now,
 			Regional: &edgeagent.Regional{Relay: "https://relay-eu.example.test", At: now.Add(-2 * time.Minute), Times: []edgeagent.Timing{
 				{Origin: edgeagent.DefaultURL, Took: 85 * time.Millisecond},
@@ -184,7 +184,7 @@ func TestClaimCodeForAnAdmin(t *testing.T) {
 	for id, want := range map[domain.MemberID]string{
 		viewer.ID: "is viewer; console recovery restores an admin",
 		"nobody":  "no member nobody; the admins are: " + string(admin.ID) + " (Ada)",
-		"": "the server has members, so a claim without --admin would be refused; name the admin to connect: aether-server edge claim-code --admin <member id>; " +
+		"": "the server has members, so a claim without --admin would be refused; name the admin to connect: cloudfield-server edge claim-code --admin <member id>; " +
 			"the admins are: " + string(admin.ID) + " (Ada); an admin reaches the same result from the dashboard",
 	} {
 		if err := edgeClaimCode(&out, dir, "https://edge.example", id); err == nil || !strings.Contains(err.Error(), want) {
@@ -353,7 +353,7 @@ func TestApplyMoveAndThePendingRestart(t *testing.T) {
 		"the edge announces " + from + " too, so links and connectors made there keep working\n" +
 		path + ": edge-url = " + to + " (was " + from + ")\n" +
 		"apply it with:\n  sudo systemctl restart aether-server\n" +
-		"to move back:\n  sudo aether-server edge move " + from + " --config " + path + "\n"
+		"to move back:\n  sudo cloudfield-server edge move " + from + " --config " + path + "\n"
 	if out.String() != want {
 		t.Errorf("move output:\n%s\nwant:\n%s", out.String(), want)
 	}
@@ -593,7 +593,7 @@ func TestDeviceReview(t *testing.T) {
 		}
 	}
 	for _, want := range []string{`"device-0" of Octo`, "signed in as github octo", "registered, key SHA256:", "first seen", "last seen never",
-		"SSH key SHA256:", "of Ada", "admin", "aether member remove"} {
+		"SSH key SHA256:", "of Ada", "admin", "cloudfield member remove"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("review does not say %q:\n%s", want, out.String())
 		}
