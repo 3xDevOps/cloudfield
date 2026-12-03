@@ -15,6 +15,7 @@ while kill -0 "$pid" 2>/dev/null; do
 	[ "$fds" -gt "$peak_fds" ] && peak_fds=$fds
 	if [ "${rss:-0}" -gt "$RSS_GUARD_KB" ]; then
 		guard=1
+		[ -f /run/edgescale.guardat ] || date +%s%3N >/run/edgescale.guardat
 		kill -KILL "$pid"
 	fi
 	if [ "$(cat /run/edgescale.pid)" = "$pid" ]; then

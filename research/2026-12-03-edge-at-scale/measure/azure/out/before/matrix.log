@@ -1,0 +1,73 @@
+seeded 1000 in 1.1 s
+-rw------- 1 root root 847872 Dec  3 18:12 /dev/shm/edgescale/tpl/1000/edge.db
+2026-12-03T18:12:50Z start s1000-m5-c0-data-rec0-kill run 1
+2026-12-03T18:14:36Z end s1000-m5-c0-data-rec0-kill run 1 exit 0
+2026-12-03T18:14:56Z start s1000-m5-c0-data-rec0-kill run 2
+2026-12-03T18:16:44Z end s1000-m5-c0-data-rec0-kill run 2 exit 0
+seeded 2000 in 2.8 s
+-rw------- 1 root root 1531904 Dec  3 18:17 /dev/shm/edgescale/tpl/2000/edge.db
+2026-12-03T18:17:07Z start s2000-m5-c0-data-rec0-kill run 1
+2026-12-03T18:19:51Z end s2000-m5-c0-data-rec0-kill run 1 exit 0
+2026-12-03T18:20:11Z start s2000-m5-c0-data-rec0-kill run 2
+2026-12-03T18:22:49Z end s2000-m5-c0-data-rec0-kill run 2 exit 0
+seeded 5000 in 10.6 s
+-rw------- 1 root root 3571712 Dec  3 18:23 /dev/shm/edgescale/tpl/5000/edge.db
+2026-12-03T18:23:21Z start s5000-m5-c0-data-rec0-kill run 1
+2026-12-03T18:30:24Z end s5000-m5-c0-data-rec0-kill run 1 exit 0
+2026-12-03T18:30:44Z start s5000-m5-c0-data-rec0-kill run 2
+2026-12-03T18:37:46Z end s5000-m5-c0-data-rec0-kill run 2 exit 0
+seeded 10000 in 33.7 s
+-rw------- 1 root root 6995968 Dec  3 18:38 /dev/shm/edgescale/tpl/10000/edge.db
+2026-12-03T18:38:41Z start s10000-m5-c0-data-rec0-kill run 1
+2026-12-03T18:46:36Z end s10000-m5-c0-data-rec0-kill run 1 exit 0
+2026-12-03T18:46:56Z start s10000-m5-c0-data-rec0-kill run 2
+2026-12-03T18:54:51Z end s10000-m5-c0-data-rec0-kill run 2 exit 0
+-rw------- 1 root root 847872 Dec  3 18:12 /dev/shm/edgescale/tpl/1000/edge.db
+2026-12-03T18:55:12Z start s1000-m5-c4.8-data-rec0-kill run 1
+2026-12-03T19:02:54Z end s1000-m5-c4.8-data-rec0-kill run 1 exit 0
+2026-12-03T19:03:14Z start s1000-m5-c4.8-data-rec0-kill run 2
+2026-12-03T19:10:58Z end s1000-m5-c4.8-data-rec0-kill run 2 exit 0
+-rw------- 1 root root 1531904 Dec  3 18:17 /dev/shm/edgescale/tpl/2000/edge.db
+2026-12-03T19:11:18Z start s2000-m5-c4.8-data-rec0-kill run 1
+2026-12-03T19:20:35Z end s2000-m5-c4.8-data-rec0-kill run 1 exit 0
+2026-12-03T19:20:55Z start s2000-m5-c4.8-data-rec0-kill run 2
+2026-12-03T19:30:11Z end s2000-m5-c4.8-data-rec0-kill run 2 exit 0
+-rw------- 1 root root 3571712 Dec  3 18:23 /dev/shm/edgescale/tpl/5000/edge.db
+2026-12-03T19:30:31Z start s5000-m5-c4.8-data-rec0-kill run 1
+2026-12-03T19:44:27Z end s5000-m5-c4.8-data-rec0-kill run 1 exit 0
+2026-12-03T19:44:47Z start s5000-m5-c4.8-data-rec0-kill run 2
+2026-12-03T19:58:43Z end s5000-m5-c4.8-data-rec0-kill run 2 exit 0
+-rw------- 1 root root 6995968 Dec  3 18:38 /dev/shm/edgescale/tpl/10000/edge.db
+2026-12-03T19:59:03Z start s10000-m5-c4.8-data-rec0-kill run 1
+2026-12-03T20:20:43Z end s10000-m5-c4.8-data-rec0-kill run 1 exit 0
+2026-12-03T20:21:03Z start s10000-m5-c4.8-data-rec0-kill run 2
+2026-12-03T20:42:42Z end s10000-m5-c4.8-data-rec0-kill run 2 exit 0
+-rw------- 1 root root 1531904 Dec  3 18:17 /dev/shm/edgescale/tpl/2000/edge.db
+2026-12-03T20:43:03Z start s2000-m50-c4.8-data-rec0-kill run 1
+2026-12-03T20:52:19Z end s2000-m50-c4.8-data-rec0-kill run 1 exit 0
+2026-12-03T20:52:39Z start s2000-m50-c4.8-data-rec0-kill run 2
+2026-12-03T21:01:56Z end s2000-m50-c4.8-data-rec0-kill run 2 exit 0
+-rw------- 1 root root 3571712 Dec  3 18:23 /dev/shm/edgescale/tpl/5000/edge.db
+2026-12-03T21:02:16Z start s5000-m50-c4.8-data-rec0-kill run 1
+2026-12-03T21:16:12Z end s5000-m50-c4.8-data-rec0-kill run 1 exit 0
+2026-12-03T21:16:32Z start s5000-m50-c4.8-data-rec0-kill run 2
+2026-12-03T21:30:27Z end s5000-m50-c4.8-data-rec0-kill run 2 exit 0
+-rw------- 1 root root 1531904 Dec  3 18:17 /dev/shm/edgescale/tpl/2000/edge.db
+2026-12-03T21:30:48Z start s2000-m5-c4.8-tmpfs-rec0-kill run 1
+2026-12-03T21:40:02Z end s2000-m5-c4.8-tmpfs-rec0-kill run 1 exit 0
+2026-12-03T21:40:22Z start s2000-m5-c4.8-tmpfs-rec0-kill run 2
+2026-12-03T21:49:37Z end s2000-m5-c4.8-tmpfs-rec0-kill run 2 exit 0
+-rw------- 1 root root 3571712 Dec  3 18:23 /dev/shm/edgescale/tpl/5000/edge.db
+2026-12-03T21:49:57Z start s5000-m5-c4.8-tmpfs-rec0-kill run 1
+2026-12-03T22:03:51Z end s5000-m5-c4.8-tmpfs-rec0-kill run 1 exit 0
+2026-12-03T22:04:11Z start s5000-m5-c4.8-tmpfs-rec0-kill run 2
+2026-12-03T22:18:05Z end s5000-m5-c4.8-tmpfs-rec0-kill run 2 exit 0
+-rw------- 1 root root 1531904 Dec  3 18:17 /dev/shm/edgescale/tpl/2000/edge.db
+2026-12-03T22:18:26Z start s2000-m5-c4.8-data-rec1-kill run 1
+2026-12-03T22:27:42Z end s2000-m5-c4.8-data-rec1-kill run 1 exit 0
+2026-12-03T22:28:02Z start s2000-m5-c4.8-data-rec1-kill run 2
+2026-12-03T22:37:18Z end s2000-m5-c4.8-data-rec1-kill run 2 exit 0
+-rw------- 1 root root 1531904 Dec  3 18:17 /dev/shm/edgescale/tpl/2000/edge.db
+2026-12-03T22:37:39Z start s2000-m5-c4.8-data-rec0-term run 1
+2026-12-03T22:46:58Z end s2000-m5-c4.8-data-rec0-term run 1 exit 0
+2026-12-03T22:47:18Z matrix done

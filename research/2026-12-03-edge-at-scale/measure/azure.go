@@ -342,6 +342,11 @@ func cmdLG(args []string) error {
 	rec["edge_peak_rss_kb"], rec["edge_cpu_seconds"] = c.one(stat, "peak_rss_kb"), c.one(stat, "cpu_seconds")
 	rec["edge_peak_fds"], rec["edge_threads_at_end"] = c.one(stat, "peak_fds"), c.one(stat, "threads")
 	rec["edge_killed_by_rss_guard"], rec["edge_metrics"] = c.one(stat, "guard_killed"), stat["m"]
+	if g, u := c.one(stat, "guard_at_ms"), c.one(stat, "up_at_ms"); g != "" && u != "" {
+		gi, _ := strconv.ParseInt(g, 10, 64)
+		ui, _ := strconv.ParseInt(u, 10, 64)
+		rec["seconds_to_rss_guard_kill"] = float64(gi-ui) / 1000
+	}
 	rec["updater_rule_90pct_within_120s"] = marks["servers_90"] > 0 && marks["servers_90"] <= 120
 	rec["load_machine_cpu_mean"] = float64(busy1-busy0) / float64(max(1, tot1-tot0))
 	rec["load_machine_cpu_peak_1s_window"] = cpuMax

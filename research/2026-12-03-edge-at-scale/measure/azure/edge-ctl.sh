@@ -37,6 +37,8 @@ start() {
 		fi
 	done
 	echo UP
+	rm -f /run/edgescale.guardat
+	date +%s%3N >/run/edgescale.upat
 	setsid sh /opt/edgescale/watch.sh "$(cat /run/edgescale.pid)" >/dev/null 2>&1 </dev/null &
 }
 
@@ -115,6 +117,8 @@ stat)
 	echo "peak_rss_kb=${hwm:-${PEAK_RSS_KB:-}}"
 	echo "peak_fds=${PEAK_FDS:-}"
 	echo "guard_killed=${GUARD_KILLED:-0}"
+	echo "up_at_ms=$(cat /run/edgescale.upat)"
+	[ -f /run/edgescale.guardat ] && echo "guard_at_ms=$(cat /run/edgescale.guardat)"
 	curl -fs http://127.0.0.1:9100/metrics | grep '^aether_edge' | grep -v '^aether_edge_servers_by_protocol' | sed 's/^/m=/'
 	for p in "context deadline exceeded" "database is locked" "enrollment refused" "directory not stored"; do
 		echo "log_$(echo "$p" | tr ' ' '_')=$(grep -c "$p" "$LOG/edge2.log")"
