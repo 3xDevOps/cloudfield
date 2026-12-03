@@ -150,7 +150,7 @@ func buildAndInstall(buildDir, zipPath string, source bool, mode buildMode, note
 	found, _ := localops.DesktopFindsCLI(home)
 	if !found {
 		if explicit := envname.Getenv("AETHER_BIN"); explicit != "" {
-			return fmt.Errorf("cloudfield CLI is required to build the desktop app: AETHER_BIN %q is not an installed executable; install the CLI or set AETHER_BIN to its path (see docs/install.md)", explicit)
+			return fmt.Errorf("cloudfield CLI is required to build the desktop app: CLOUDFIELD_BIN %q is not an installed executable; install the CLI or set CLOUDFIELD_BIN to its path (see docs/install.md)", explicit)
 		}
 		return fmt.Errorf("cloudfield CLI is required to build the desktop app but was not found (PATH or %s); install the CLI first (see docs/install.md)", installDirs)
 	}

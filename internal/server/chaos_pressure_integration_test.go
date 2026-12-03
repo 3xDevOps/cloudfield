@@ -234,7 +234,7 @@ func TestIntegrationChaosDiskPressure(t *testing.T) {
 	waitOutput(t, retainedAtt, "got:finish")
 	// A clean harness exit enters the supervisor's reusable login-shell loop;
 	// it does not complete the TUI run.
-	waitOutput(t, retainedAtt, "[aether] harness exited with code 0")
+	waitOutput(t, retainedAtt, "[cloudfield] harness exited with code 0")
 	if err := env.ctrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
 		RunID: retained.Run.ID, Message: "printf 'pressure-login-shell-ready\\n'", IdempotencyKey: "pressure-retained-login",
 	}, nil); err != nil {
@@ -511,7 +511,7 @@ func (e *pressureEnv) retainedTUIFallback(t *testing.T, task string) {
 			}
 			_ = os.WriteFile(filepath.Join(c.spec.WorktreeHostPath, "result.txt"),
 				[]byte("hello-from-agent\n"), 0o644)
-			c.output("[aether] harness exited with code 0\r\n")
+			c.output("[cloudfield] harness exited with code 0\r\n")
 			for {
 				line, ok := c.readStdinLine()
 				if !ok {

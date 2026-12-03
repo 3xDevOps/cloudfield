@@ -158,9 +158,9 @@ function main() {
         'aether CLI not found',
         installedBy && !explicitBin
           ? `The CLI that installed this app is no longer executable at ${installedBy}.\n\n` +
-            'Restore it or set AETHER_BIN to the intended binary.'
+            'Restore it or set CLOUDFIELD_BIN to the intended binary.'
           : 'The desktop app needs the cloudfield CLI installed.\n\n' +
-            'Install it (see docs/install.md), or set AETHER_BIN to the binary.',
+            'Install it (see docs/install.md), or set CLOUDFIELD_BIN to the binary.',
       )
       return
     }
@@ -185,7 +185,7 @@ function main() {
     let handshakeTimer = setTimeout(() => {
       handshakeTimer = null
       if (parsed || spawned !== child) return
-      console.error('aether gui produced no handshake within 15s; killing it')
+      console.error('cloudfield gui produced no handshake within 15s; killing it')
       spawned.kill('SIGKILL')
     }, 15000)
     let relaunchPath = ''
@@ -203,7 +203,7 @@ function main() {
         msg = JSON.parse(line)
       } catch (err) {
         // Not the handshake line (a stray warning, say): keep waiting for it.
-        console.error('aether gui printed an unparseable line:', line, err)
+        console.error('cloudfield gui printed an unparseable line:', line, err)
         return
       }
       if (handshakeTimer) {
