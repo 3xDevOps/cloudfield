@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -445,28 +446,101 @@ func TestConfigImportBodyDeadlines(t *testing.T) {
 	}
 }
 
+type deadlineConn struct {
+	net.Conn
+	mu      sync.Mutex
+	pending time.Time
+	fault   error
+	reads   chan struct{}
+}
+
+func (c *deadlineConn) Read(p []byte) (int, error) {
+	c.mu.Lock()
+	if !c.pending.IsZero() && c.fault == nil {
+		c.fault = fmt.Errorf("read blocked on a deadline not refreshed after the read that returned at %v", c.pending)
+	}
+	c.mu.Unlock()
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		c.mu.Lock()
+		c.pending = time.Now()
+		c.mu.Unlock()
+		select {
+		case c.reads <- struct{}{}:
+		default:
+		}
+	}
+	return n, err
+}
+
+func (c *deadlineConn) SetReadDeadline(deadline time.Time) error {
+	c.mu.Lock()
+	if deadline.After(time.Now().Add(configImportTestIdle)) && c.fault == nil {
+		c.fault = fmt.Errorf("read deadline %v is further out than the idle limit", deadline)
+	}
+	if deadline.IsZero() || !deadline.Before(c.pending.Add(configImportTestIdle)) {
+		c.pending = time.Time{}
+	}
+	c.mu.Unlock()
+	return c.Conn.SetReadDeadline(deadline)
+}
+
+type deadlineListener struct {
+	net.Listener
+	conns chan *deadlineConn
+}
+
+func (l deadlineListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	wrapped := &deadlineConn{Conn: conn, reads: make(chan struct{}, 1)}
+	l.conns <- wrapped
+	return wrapped, nil
+}
+
+const configImportTestIdle = time.Minute
+
 func TestConfigImportProgressAndKeepalive(t *testing.T) {
-	idle := 200 * time.Millisecond
-	server := importTestServer(t, &importTestBackend{}, idle, 3*time.Second)
+	g, err := New(Config{Authorize: admitAll(&importTestBackend{})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.configImportIdle = configImportTestIdle
+	g.configImportDuration = time.Hour
+	server := httptest.NewUnstartedServer(g)
+	listener := deadlineListener{Listener: server.Listener, conns: make(chan *deadlineConn, 1)}
+	server.Listener = listener
+	server.Start()
+	t.Cleanup(func() {
+		server.Close()
+		_ = g.Close()
+	})
 	conn, reader := importTestConn(t, server)
+	serverConn := <-listener.conns
 	if _, err := fmt.Fprint(conn, "POST /api/v1/config.import HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 8\r\n\r\n"); err != nil {
 		t.Fatal(err)
 	}
-	// Total transfer exceeds idle, but each byte makes timely progress.
+	// Write each byte after the server has read the one before, so every
+	// byte is its own socket read and must push the idle deadline out
+	// again before the next read blocks.
 	for _, b := range []byte("      {}") {
+		<-serverConn.reads
 		if _, err := conn.Write([]byte{b}); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(50 * time.Millisecond)
 	}
 	importTestResponse(t, reader, http.StatusOK)
-	// The final body's read deadline must not leak into a later request
-	// on the same TCP connection.
-	time.Sleep(2 * idle)
 	if _, err := fmt.Fprint(conn, "POST /api/v1/run.list HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"); err != nil {
 		t.Fatal(err)
 	}
 	importTestResponse(t, reader, http.StatusOK)
+	serverConn.mu.Lock()
+	defer serverConn.mu.Unlock()
+	if serverConn.fault != nil {
+		t.Fatal(serverConn.fault)
+	}
 }
 
 func TestConfigImportAdmissionReleasedOnErrorAndDisconnect(t *testing.T) {
