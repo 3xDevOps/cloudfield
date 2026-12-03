@@ -19,7 +19,7 @@ func TestWorkspaceImportRefusesBeforeDialing(t *testing.T) {
 		want string
 	}{
 		{[]string{"workspace", "import"}, workspaceImportUsage},
-		{[]string{"workspace", "import", "https://gitlab.com/acme/app.git"}, "is not a GitHub repository; from another Git host, run aether workspace add"},
+		{[]string{"workspace", "import", "https://gitlab.com/acme/app.git"}, "is not a GitHub repository; from another Git host, run cloudfield workspace add"},
 		{[]string{"workspace", "import", filepath.Join(empty, "missing")}, filepath.Join(empty, "missing")},
 		{[]string{"workspace", "import", empty}, "not a git repository"},
 	} {
@@ -63,7 +63,7 @@ func TestImportAgainRefetchesAFailedGitHubImport(t *testing.T) {
 
 	replies[protocol.MethodWorkspaceMirrorRefresh].answer(protocol.WorkspaceMirrorResult{Enabled: true, Status: "offline", LastError: "dial tcp: timeout"})
 	err := resumeGitHubImport(fakeControlMethods(t, replies), &out, []protocol.Workspace{ws})
-	if err == nil || !strings.Contains(err.Error(), "dial tcp: timeout") || !strings.Contains(err.Error(), "aether workspace mirror refresh --workspace ws1") {
+	if err == nil || !strings.Contains(err.Error(), "dial tcp: timeout") || !strings.Contains(err.Error(), "cloudfield workspace mirror refresh --workspace ws1") {
 		t.Fatalf("err = %v, want the fetch error and the refresh command", err)
 	}
 }

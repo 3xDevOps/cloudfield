@@ -116,6 +116,14 @@ pushed to a registry.
   ones, and any saved image left in Docker without a tag. One a container
   still uses is removed by the hourly cleanup after that container is gone.
   To fix a bad save, repair it and save again, or reset.
+- The new image also records the standard image your environment started
+  from, and the id the runtime reports for it, as the labels
+  `aether.standard-image` and `aether.standard-image-id`; later saves keep
+  them. An image saved before Cloudfield recorded them has neither. The
+  standard image lists its own manual apt packages, the SHA-256 of each of
+  its apt source files, and the paths under `/usr/local` and `/opt` in
+  `/usr/share/aether/baseline`, and every image saved from it keeps that
+  list.
 - Every save is checked before it becomes your saved image
   ([Saved image checks](#saved-image-checks)).
 - Saving needs a running terminal. If it is stopped, `cloudfield env save` fails
@@ -210,9 +218,9 @@ home are lost. The next open and all new sessions use the standard image.
 
 On a terminal the command asks
 `This destroys your Environment's sandbox, unsaved changes and saved image. Your home stays. Reset? [y/N]: `.
-Anything but `y` or `yes` prints `aether: aether env reset: nothing was reset`
+Anything but `y` or `yes` prints `cloudfield: cloudfield env reset: nothing was reset`
 and exits 1. Without a terminal it needs `--yes`, or it fails with
-`aether: --yes is required because aether env reset destroys your Environment's sandbox, unsaved changes and saved image: aether env reset --yes`.
+`cloudfield: --yes is required because cloudfield env reset destroys your Environment's sandbox, unsaved changes and saved image: cloudfield env reset --yes`.
 
 **Stop environment…** (`cloudfield terminal stop`) only stops the container. Your
 home, saved image and unsaved changes stay.
@@ -661,7 +669,7 @@ dependencies here and leave builds and tests to the agent.
 If the script exits non-zero, the container is removed and the launch fails:
 
 ```
-aether: rpc error -32603: provisioning: start container: runtime: setup script exited 1
+cloudfield: rpc error -32603: provisioning: start container: runtime: setup script exited 1
 setup script output:
 npm error code E401
 ```
