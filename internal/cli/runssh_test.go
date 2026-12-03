@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -44,7 +45,7 @@ func TestInstallSSHConfigIncludesItsOwnFileAndLeavesTheRestAlone(t *testing.T) {
 		proxyHost = `"%h"`
 	}
 	for _, want := range []string{
-		"\nHost *.aether\n  HostName %h\n  ProxyCommand ",
+		"\nHost *.aether *.cloudfield\n  HostName %h\n  ProxyCommand ",
 		" ssh --stdio " + proxyHost + "\n",
 		"\n  UserKnownHostsFile \"" + filepath.ToSlash(filepath.Join(home, ".ssh", "aether_known_hosts")) + "\"\n",
 		"\n  HostKeyAlias aether\n",
@@ -146,9 +147,15 @@ func TestInstallSSHConfigRefusesAHomeSSHCannotName(t *testing.T) {
 }
 
 func TestRunHostIDAcceptsOnlyARunID(t *testing.T) {
-	for _, host := range []string{"run-gejd5cbk74", "run-gejd5cbk74.aether", "01j9z3k8q0000000000000000a.aether"} {
-		if id, err := RunHostID(host); err != nil || id != strings.TrimSuffix(host, ".aether") {
-			t.Errorf("RunHostID(%q) = %q %v", host, id, err)
+	for host, want := range map[string]string{
+		"run-gejd5cbk74":                        "run-gejd5cbk74",
+		"run-gejd5cbk74.aether":                 "run-gejd5cbk74",
+		"run-gejd5cbk74.cloudfield":             "run-gejd5cbk74",
+		"01j9z3k8q0000000000000000a.aether":     "01j9z3k8q0000000000000000a",
+		"01j9z3k8q0000000000000000a.cloudfield": "01j9z3k8q0000000000000000a",
+	} {
+		if id, err := RunHostID(host); err != nil || id != want {
+			t.Errorf("RunHostID(%q) = %q %v, want %q", host, id, err, want)
 		}
 	}
 	for _, host := range []string{
@@ -156,6 +163,8 @@ func TestRunHostIDAcceptsOnlyARunID(t *testing.T) {
 		"a|b.aether", "a&b.aether", "a>b.aether", "a\nb.aether", "*.aether", "../etc.aether", "a/b.aether", "a%h.aether",
 		"-oProxyCommand=id.aether", "-run.aether", "run-.aether", "Run-ABC.aether", "run_1.aether", "run.other.aether",
 		"run-gejd5cbk74.aether.aether", strings.Repeat("a", 64) + ".aether",
+		".cloudfield", "*.cloudfield", "$(touch pwned).cloudfield", "run.other.cloudfield", "run-gejd5cbk74.cloudfield.aether",
+		"run-gejd5cbk74.aether.cloudfield", "run-gejd5cbk74.cloudfield.cloudfield", "-oProxyCommand=id.cloudfield",
 	} {
 		if id, err := RunHostID(host); err == nil {
 			t.Errorf("RunHostID(%q) = %q, want it refused", host, id)
@@ -172,20 +181,196 @@ func newHostKey(t *testing.T) ssh.Signer {
 	return signer
 }
 
-func TestTrustRunHostKeyRecordsEachKeyOnce(t *testing.T) {
+// The first line is what v0.10.0 and earlier record; every later key goes
+// under both names into both files, and OpenSSH finds each under either.
+func TestTrustRunHostKeyRecordsEachKeyOnceUnderBothNames(t *testing.T) {
 	home := testhome.Isolate(t)
 	one, two := newHostKey(t).PublicKey(), newHostKey(t).PublicKey()
+	old := filepath.Join(home, ".ssh", "aether_known_hosts")
+	if err := os.MkdirAll(filepath.Dir(old), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	released := "aether " + string(ssh.MarshalAuthorizedKey(one))
+	if err := os.WriteFile(old, []byte(released), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, key := range []ssh.PublicKey{one, one, two} {
 		if err := TrustRunHostKey(key); err != nil {
 			t.Fatal(err)
 		}
 	}
-	known, err := os.ReadFile(filepath.Join(home, ".ssh", "aether_known_hosts"))
+	both := "cloudfield,aether " + string(ssh.MarshalAuthorizedKey(one)) + "cloudfield,aether " + string(ssh.MarshalAuthorizedKey(two))
+	for file, want := range map[string]string{"aether_known_hosts": released + both, "cloudfield_known_hosts": both} {
+		path := filepath.Join(home, ".ssh", file)
+		known, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(known) != want {
+			t.Fatalf("%s:\n%s\nwant:\n%s", file, known, want)
+		}
+		if _, err = exec.LookPath("ssh-keygen"); err != nil {
+			continue
+		}
+		for _, name := range []string{"aether", "cloudfield"} {
+			out, err := exec.Command("ssh-keygen", "-F", name, "-f", path).Output()
+			for _, key := range []ssh.PublicKey{one, two} {
+				if err != nil || !strings.Contains(string(out), string(ssh.MarshalAuthorizedKey(key))) {
+					t.Fatalf("ssh-keygen -F %s -f %s = %v, lacks %s:\n%s", name, file, err, ssh.FingerprintSHA256(key), out)
+				}
+			}
+		}
+	}
+}
+
+// sshG is what OpenSSH resolves host to under the person's ~/.ssh/config:
+// the options a run host depends on, read with ssh -G.
+func sshG(t *testing.T, home, host string) map[string]string {
+	t.Helper()
+	out, err := exec.Command("ssh", "-G", "-F", filepath.Join(home, ".ssh", "config"), host).Output()
+	if err != nil {
+		t.Fatalf("ssh -G %s: %v", host, err)
+	}
+	got := map[string]string{}
+	for _, line := range strings.Split(string(out), "\n") {
+		key, value, _ := strings.Cut(line, " ")
+		if key == "proxycommand" || key == "hostkeyalias" || key == "userknownhostsfile" {
+			got[key] = value
+		}
+	}
+	return got
+}
+
+func needOpenSSH(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the ssh -G check runs on Linux and macOS")
+	}
+	if _, err := exec.LookPath("ssh"); err != nil {
+		t.Skip("no ssh on PATH")
+	}
+}
+
+// releasedRunHosts is the block file v0.9.0 and v0.10.0 wrote: their own
+// header and Host line, then the same options.
+func releasedRunHosts(t *testing.T) string {
+	t.Helper()
+	options, err := RunSSHOptions()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(known) != "aether "+string(ssh.MarshalAuthorizedKey(one))+"aether "+string(ssh.MarshalAuthorizedKey(two)) {
-		t.Fatalf("known hosts:\n%s", known)
+	block := "# Written by `aether ssh-config`. Run it again instead of editing this file.\nHost *.aether\n"
+	for _, o := range options {
+		block += "  " + o.Key + " " + o.Value + "\n"
+	}
+	return block
+}
+
+func TestRunHostsResolveUnderBothSuffixesWithOpenSSH(t *testing.T) {
+	needOpenSSH(t)
+	resolves := func(t *testing.T, home, host string) {
+		t.Helper()
+		got := sshG(t, home, host)
+		if !strings.Contains(got["proxycommand"], " ssh --stdio '%h'") || got["hostkeyalias"] != "aether" ||
+			got["userknownhostsfile"] != filepath.Join(home, ".ssh", "aether_known_hosts") {
+			t.Fatalf("ssh -G %s = %v, want this CLI's ProxyCommand, HostKeyAlias aether and aether_known_hosts", host, got)
+		}
+	}
+	unresolved := func(t *testing.T, home, host string) {
+		t.Helper()
+		if got := sshG(t, home, host); got["proxycommand"] != "" || got["hostkeyalias"] != "" {
+			t.Fatalf("ssh -G %s = %v, want no run options", host, got)
+		}
+	}
+	install := func(t *testing.T) (string, string) {
+		t.Helper()
+		home := testhome.Isolate(t)
+		result, err := InstallSSHConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return home, result.Hosts
+	}
+
+	t.Run("written by ssh-config", func(t *testing.T) {
+		home, _ := install(t)
+		resolves(t, home, "run-gejd5cbk74.aether")
+		resolves(t, home, "run-gejd5cbk74.cloudfield")
+	})
+	t.Run("written by a release, then a start", func(t *testing.T) {
+		home, hosts := install(t)
+		if err := os.WriteFile(hosts, []byte(releasedRunHosts(t)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		resolves(t, home, "run-gejd5cbk74.aether")
+		unresolved(t, home, "run-gejd5cbk74.cloudfield")
+		if err := AcceptNewRunHosts(); err != nil {
+			t.Fatal(err)
+		}
+		resolves(t, home, "run-gejd5cbk74.aether")
+		resolves(t, home, "run-gejd5cbk74.cloudfield")
+	})
+	t.Run("the person's own block", func(t *testing.T) {
+		home, hosts := install(t)
+		own := strings.Replace(releasedRunHosts(t), "# Written by `aether ssh-config`.", "# mine", 1)
+		if err := os.WriteFile(hosts, []byte(own), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := AcceptNewRunHosts(); err != nil {
+			t.Fatal(err)
+		}
+		resolves(t, home, "run-gejd5cbk74.aether")
+		unresolved(t, home, "run-gejd5cbk74.cloudfield")
+	})
+}
+
+func TestAcceptNewRunHostsRewritesOnlyAnOldBlockSSHConfigWrote(t *testing.T) {
+	released := releasedRunHosts(t)
+	unreleased := strings.Replace(released, "`aether ssh-config`", "`cloudfield ssh-config`", 1)
+	accepted := strings.Replace(unreleased, "Host *.aether\n", "Host *.aether *.cloudfield\n", 1)
+	for name, tc := range map[string]struct{ before, after string }{
+		"v0.9.0 and v0.10.0":      {released, strings.Replace(released, "Host *.aether\n", "Host *.aether *.cloudfield\n", 1)},
+		"main before this change": {unreleased, accepted},
+		"already accepted":        {accepted, accepted},
+		"no header":               {released[strings.Index(released, "\n")+1:], released[strings.Index(released, "\n")+1:]},
+		"header not first":        {"\n" + released, "\n" + released},
+		"another Host line":       {strings.Replace(released, "Host *.aether\n", "Host *.aether *.example\n", 1), strings.Replace(released, "Host *.aether\n", "Host *.aether *.example\n", 1)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(testhome.Isolate(t), ".ssh", "aether_config")
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(tc.before), 0o640); err != nil {
+				t.Fatal(err)
+			}
+			if err := AcceptNewRunHosts(); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tc.after {
+				t.Fatalf("after a start:\n%s\nwant:\n%s", got, tc.after)
+			}
+			if runtime.GOOS == "windows" {
+				return
+			}
+			if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o640 {
+				t.Fatalf("mode = %v, want the 0640 it had", info)
+			}
+		})
+	}
+}
+
+func TestAcceptNewRunHostsWithoutABlockFileWritesNothing(t *testing.T) {
+	home := testhome.Isolate(t)
+	if err := AcceptNewRunHosts(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".ssh")); !os.IsNotExist(err) {
+		t.Fatalf("a start with no block file wrote into %s: %v", home, err)
 	}
 }
 
