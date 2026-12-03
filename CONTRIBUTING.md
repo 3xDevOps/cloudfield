@@ -643,7 +643,7 @@ predecessor left without a release builds that tag again, but not
 before an hour has passed since the later of the tag and the newest failed
 `nightly.yml` run.
 
-A build publishes about 12 minutes after its run starts, so while new green
+A build publishes about 10 minutes after its run starts, so while new green
 commits arrive a nightly starts about every hour; a scheduled run GitHub
 starts late can put two about 45 minutes apart. GitHub delays and drops
 scheduled runs under load, so a quiet hour can also mean a run that never

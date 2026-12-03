@@ -17,9 +17,10 @@ script_dir=$(dirname -- "$0")
 # How far back from main's head a green commit is looked for, how long a
 # scheduled run waits after the newest nightly was published, and how long
 # after the last try it retries a failed one. Runs start every 30 minutes
-# and a build publishes about 12 minutes after its run starts, so a
-# 30-minute wait starts a nightly about every hour. A try is counted from
-# its run's start, so its wait is the full hour.
+# and a build publishes about 10 minutes after its run starts, so a
+# 30-minute wait starts a nightly about every hour. A failed run's try is
+# counted from that run's start, so a 30-minute retry wait would retry at
+# every run; an hour keeps retries to about one an hour.
 walk="${NIGHTLY_WALK:-30}"
 wait_seconds=1800
 retry_seconds=3600
@@ -86,9 +87,9 @@ resume=$(value resume-tag)
 if [ -n "$resume" ]; then
 	commit=$(value resume-commit)
 	green "$commit" || fail "$resume was tagged without a published release, but its commit $commit is not a main commit with green push CI: $(cat "$tmp/ci-err" 2>/dev/null)"
-	# A failure after tagging that persists is retried every hour, as often
-	# as a nightly is built, not at every run, counted from the tag or the
-	# newest failed run, whichever is later; build now retries at once.
+	# A failure after tagging that persists is retried by the first run an
+	# hour or more after the tag or the newest failed run, whichever is
+	# later, usually 60 to 90 minutes; build now retries at once.
 	tried=$(git for-each-ref --format='%(taggerdate:iso-strict)' "refs/tags/$resume")
 	failed=$(gh api "repos/$repo/actions/workflows/nightly.yml/runs?status=failure&per_page=1" --jq '.workflow_runs[0].created_at // empty')
 	if [ -n "$failed" ] && [ -n "$tried" ] && [ "$(date -d "$failed" +%s)" -gt "$(date -d "$tried" +%s)" ]; then tried=$failed; fi

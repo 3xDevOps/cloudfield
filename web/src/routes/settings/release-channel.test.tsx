@@ -152,7 +152,7 @@ describe('release channel context', () => {
   it('hides the age when the server did not verify the pointer', () => {
     seed({ channel: 'nightly' })
     render(<ReleaseChannelSection client={fakeApi()} />)
-    expect(screen.getByText(/Built from main, about every hour\./).textContent).not.toContain('last published')
+    expect(screen.getByText(/Built from main, at most about every hour\./).textContent).not.toContain('last published')
   })
 
   it('shows a spinner line while the dry run is out', async () => {

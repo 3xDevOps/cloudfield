@@ -62,7 +62,7 @@ var autoUpdateMeaning = map[string]string{
 		"Agents keep working, except one the server cannot reattach to, such as one in a sandbox from before agent keepers: " +
 		"an Enhanced turn is interrupted and a Background task can be sent again to a new session; " +
 		"attached terminals and ssh connections into sessions are cut, a launch or wake that arrives while the server restarts is refused until it is back, " +
-		"and every older app and CLI must update before it connects again. Nightly publishes about once an hour and the server checks every 6 hours, " +
+		"and every older app and CLI must update before it connects again. Nightly publishes at most about once an hour and the server checks every 6 hours, " +
 		"so on nightly it takes about 4 a day by itself, more when someone checks for updates by hand or a release is rolled back",
 }
 

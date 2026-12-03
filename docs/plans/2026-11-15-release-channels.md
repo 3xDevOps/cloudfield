@@ -581,7 +581,7 @@ therefore also skips the wait when the Actions API lists a
 `workflow_dispatch` run of `nightly.yml` created after the newest
 nightly was published.
 
-A build publishes about 12 minutes after its run starts, so with runs
+A build publishes about 10 minutes after its run starts, so with runs
 every 30 minutes a nightly starts about every hour while new green commits
 arrive, and a late scheduled run can put two about 45 minutes apart. At
 most about 24 nightlies a day, and fewer on quiet days. One build took 67

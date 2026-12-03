@@ -8975,7 +8975,7 @@ from a nightly is not older than that nightly.
   changed the database the rollback restores the copy taken as the update
   began, so everything stored since, including what sessions reported, is
   lost, and the rollback's error says how long that was; and how often:
-  on nightly, *about once an hour* published, of which the server's
+  on nightly, *at most about once an hour* published, of which the server's
   6-hour check takes *about 4 a day, each a restart*, more when someone
   checks for updates by hand or a release is rolled back. Once saved,
   the row keeps the same list under **What an update interrupts**. When
