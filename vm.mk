@@ -17,6 +17,36 @@ KVM_PKGS = $(filter-out $(KVM_SKIP),$(shell \
   grep -rl --include='*_test.go' -E '^//go:build .*kvm' . \
   | xargs -n1 dirname | sed -e 's|^\./||' -e 's|^|./|' | sort -u))
 
+# KVM_SHARD runs one part of `test-kvm`; CI runs each on a runner of its own
+# (kvm.yml). The first five take tests of KVM_VM_PKG by name, as alternatives
+# after ^TestKVM. vm-rest runs every other test of that package, which is
+# where a test with a new name lands, and packages runs every other package.
+# scripts/kvm-shards-test.sh fails unless each test is in exactly one. The
+# table under "VM tests" in docs/testing.md spells the lists out: change
+# both together.
+KVM_SHARDS := sleepwake checkout memory mid state vm-rest packages
+KVM_VM_PKG := ./internal/runtime/vm
+KVM_TESTS_sleepwake := SleepWakeChain
+KVM_TESTS_checkout  := BootForCaptureCommitsAStoppedVMsWork|CheckoutLivesOnTheVMDisk|GitServiceBesideAFullSession|PreparedCheckoutDiskOutlivesItsLastCheckout|DockerAnswersRightAfterLaunch
+KVM_TESTS_memory    := ColdMemoryReturnsToTheHost|BuildCacheReturnsToTheHost|SaveWritesOnlyWhatTheSessionUses
+KVM_TESTS_mid       := GuestConsoleFloodStaysBounded|BrowserInTheSessionVM|BrowserPagesSurviveASave|Network|SaveOfAFullVMNeverReachesTheUnitsMemoryLimit|ASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain|AResumeAfterASnapshotGivesTheUnitItsMemoryLimitBack
+KVM_TESTS_state     := LoginFilesAreCurrentAcrossVMs|LoginFileNow|SavesAVMAnOlderServerLeftPaused|DiskUseFollowsWhatTheGuestKeeps|ClosedSessionStartsAgainFromItsDisks|GuestFullOfMemoryKeepsItsVM|HomeReadsFast|CacheStartsFromTheMembersLastSession|WakeLoadsBackWhatWasSaved|SaveEnvironmentWhileTheTerminalRuns
+ifneq ($(KVM_SHARD),)
+ifeq ($(filter $(KVM_SHARD),$(KVM_SHARDS)),)
+$(error KVM_SHARD is $(KVM_SHARD); it is one of: $(KVM_SHARDS))
+endif
+ifeq ($(KVM_SHARD),packages)
+KVM_SKIP += $(KVM_VM_PKG)
+else
+KVM_PKGS := $(KVM_VM_PKG)
+ifeq ($(KVM_SHARD),vm-rest)
+KVM_SKIP_TESTS := ^TestKVM($(subst $(subst ,, ),|,$(strip $(foreach s,$(KVM_SHARDS),$(KVM_TESTS_$(s))))))$$
+else
+KVM_RUN := ^TestKVM($(KVM_TESTS_$(KVM_SHARD)))$$
+endif
+endif
+endif
+
 # What `test-kvm` boots: the guest kernel `make kernel` builds and the image
 # the test VMs run.
 KVM_KERNEL ?= $(CURDIR)/$(DIST)/aether-vmlinux-x86_64
@@ -41,7 +71,8 @@ kernel:
 # on a host with /dev/kvm and `make kernel` first. The test binaries and the
 # server are static because they also run inside the VMs. Only the TestKVM
 # tests run: the helper's unit tests reap every child of the test binary,
-# the VM monitor's too. KVM_RUN replaces the -run pattern. The server and
+# the VM monitor's too. KVM_RUN replaces the -run pattern and KVM_SKIP_TESTS
+# is passed to -skip. The server and
 # the disks go in a new private directory: root starts that server, so no
 # other user may be able to replace it.
 test-kvm:
@@ -55,4 +86,4 @@ test-kvm:
 		AETHER_TEST_KERNEL='$(KVM_KERNEL)' AETHER_TEST_IMAGE='$(KVM_IMAGE)' \
 		AETHER_VM_TEST_KERNEL='$(KVM_KERNEL)' AETHER_VM_TEST_DIR="$$dir/engine" \
 		AETHER_VM_TEST_SERVER="$$dir/aether-server" \
-		go test -count=1 -p 1 -timeout=40m -tags kvm -run '$(or $(KVM_RUN),^TestKVM)' $(KVM_PKGS)
+		go test -count=1 -p 1 -timeout=40m -tags kvm -run '$(or $(KVM_RUN),^TestKVM)' $(if $(KVM_SKIP_TESTS),-skip '$(KVM_SKIP_TESTS)') $(KVM_PKGS)
