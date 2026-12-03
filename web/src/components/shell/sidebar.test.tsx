@@ -1010,7 +1010,7 @@ describe('phone shell', () => {
 describe('merge proposals', () => {
   const proposal = {
     id: 'prop_1', minted_id: alice.id, proposer_id: bob.id, keep_settings_of: bob.id, plan_digest: 'd',
-    expires_at: '2026-10-14T00:10:00Z', refusal: 'member mem_bob is pending; approve first: aether member approve mem_bob',
+    expires_at: '2026-10-14T00:10:00Z', refusal: 'member mem_bob is pending; approve first: cloudfield member approve mem_bob',
   }
 
   it('opens Profile at Sign-ins from the board card with the sidebar collapsed', async () => {

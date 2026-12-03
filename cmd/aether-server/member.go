@@ -56,7 +56,7 @@ func memberRole(ctx context.Context, w io.Writer, db *store.DB, id domain.Member
 	case errors.Is(err, store.ErrLastSuperAdmin):
 		return fmt.Errorf("refusing to demote the last approved super admin %s (%s); make another member super admin first", m.DisplayName, m.ID)
 	case errors.As(err, &owns):
-		return fmt.Errorf("refusing to demote %s (%s) to %s while they own workspaces %s; give each a new owner first: aether workspace owner <workspace> <member-id>",
+		return fmt.Errorf("refusing to demote %s (%s) to %s while they own workspaces %s; give each a new owner first: cloudfield workspace owner <workspace> <member-id>",
 			m.DisplayName, m.ID, role, strings.Join(owns.Workspaces, ", "))
 	case err != nil:
 		return err

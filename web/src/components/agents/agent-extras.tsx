@@ -54,8 +54,8 @@ export function AgentExtras({
           <GitHubSection client={client} connection={github} onOpen={onConnectGitHub} />
         ) : (
           <p className="text-ui text-text">
-            Log in with <code className="font-code">gh auth login</code> in <code className="font-code">aether terminal</code>, then run{' '}
-            <code className="font-code">aether github connect</code> from your linked computer.
+            Log in with <code className="font-code">gh auth login</code> in <code className="font-code">cloudfield terminal</code>, then run{' '}
+            <code className="font-code">cloudfield github connect</code> from your linked computer.
           </p>
         )}
       </Extra>

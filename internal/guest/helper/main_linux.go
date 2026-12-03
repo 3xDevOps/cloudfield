@@ -35,10 +35,11 @@ var forwarded = []os.Signal{
 // process. Go's ForkExec keeps one of the helper's Ps until the child's
 // exec, and a VM may have only one: a child that entered a directory or
 // executed a program on the file service, which the helper serves, would
-// hang the VM. The child starts in / with an empty environment, so its Go
-// runtime ignores the program's GOMEMLIMIT or GODEBUG. It sets no_new_privs
-// on itself when asked, since Go cannot set it between fork and exec, then
-// enters its working directory and executes the program.
+// hang the VM. The child starts in / with only its own GODEBUG in its
+// environment, so its Go runtime ignores the program's GOMEMLIMIT or
+// GODEBUG. It sets no_new_privs on itself when asked, since Go cannot set it
+// between fork and exec, then enters its working directory and executes the
+// program.
 const startArg = "start"
 
 // enterRootArg runs the helper binary as the first step of a process
@@ -198,6 +199,7 @@ func serve() error {
 	}
 	record(guest.RootStep, switchRoot())
 	record("mount system filesystems", mountSystem())
+	record("check the guest kernel", checkSaveKernel())
 	record("write the boot sysctls", writeBootSysctls())
 	record("raise the open-file limit", unix.Setrlimit(unix.RLIMIT_NOFILE, &unix.Rlimit{Cur: openFileLimit, Max: openFileLimit}))
 	cmdline, err := os.ReadFile("/proc/cmdline")
@@ -252,6 +254,7 @@ func serve() error {
 	svc := newService(procs, cgroup, rand.Text(), bootError)
 	svc.powerOff = func() error { return unix.Reboot(unix.LINUX_REBOOT_CMD_POWER_OFF) }
 	svc.reclaim = dropCaches
+	svc.freeFrames = func() ([]byte, error) { return freeFrames("/proc/iomem", "/proc/kpageflags") }
 	svc.setClock = func(t time.Time) error {
 		ts := unix.NsecToTimespec(t.UnixNano())
 		return unix.ClockSettime(unix.CLOCK_REALTIME, &ts)

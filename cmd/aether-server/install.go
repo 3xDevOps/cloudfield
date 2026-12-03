@@ -71,7 +71,7 @@ func refuseKeptChanges(configPath string, values map[string]string) error {
 	var sets []string
 	for _, key := range slices.Sorted(maps.Keys(values)) {
 		if options.Lookup(key).Value.String() != values[key] {
-			sets = append(sets, fmt.Sprintf("  %saether-server config set %s %s%s", sudoPrefix(), key, shellquote.Quote(values[key]), configFlag(configPath)))
+			sets = append(sets, fmt.Sprintf("  %scloudfield-server config set %s %s%s", sudoPrefix(), key, shellquote.Quote(values[key]), configFlag(configPath)))
 		}
 	}
 	if len(sets) == 0 {
@@ -102,13 +102,13 @@ func configFlag(configPath string) string {
 // host without KVM gets nothing written, and leaves Sysbox out: sessions
 // and environment terminals then run their own Docker daemon in their VM.
 func writeInstall(w io.Writer, unitPath, configPath string, values map[string]string, force, sysbox bool) error {
-	vm, kernel, err := installsVMs(configPath, values, force)
+	vm, kernel, dataDir, err := installsVMs(configPath, values, force)
 	if err != nil {
 		return err
 	}
 	if vm {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-		err = prepareVMHost(ctx, w, selfupdate.DefaultChecker().BaseURL(), kernel)
+		err = prepareVMHost(ctx, w, selfupdate.DefaultChecker().BaseURL(), kernel, dataDir)
 		stop()
 		if err != nil {
 			return err
@@ -142,17 +142,18 @@ func writeInstall(w io.Writer, unitPath, configPath string, values map[string]st
 
 // installsVMs reports whether the config file install leaves behind, the
 // kept one or the one written from values, runs sessions in VMs, and which
-// guest kernel it names.
-func installsVMs(configPath string, values map[string]string, force bool) (bool, string, error) {
+// guest kernel and data directory it names.
+func installsVMs(configPath string, values map[string]string, force bool) (vm bool, kernel, dataDir string, err error) {
 	options := serveFlagSet()
 	if _, err := os.Stat(configPath); err == nil && !force {
 		if options, err = configuredOptions(configPath); err != nil {
-			return false, "", err
+			return false, "", "", err
 		}
 	} else if _, err := serversetup.Apply(options, values); err != nil {
-		return false, "", err
+		return false, "", "", err
 	}
-	return options.Lookup("session-runtime").Value.String() == server.SessionRuntimeVM, options.Lookup("vm-kernel").Value.String(), nil
+	value := func(name string) string { return options.Lookup(name).Value.String() }
+	return value("session-runtime") == server.SessionRuntimeVM, value("vm-kernel"), value("data-dir"), nil
 }
 
 // The least a run needs to start, from internal/scheduler/capacity.go: 2
@@ -251,7 +252,7 @@ func writeAndReport(w io.Writer, unitPath, configPath string, values map[string]
 	} else {
 		_, _ = fmt.Fprintf(w, "wrote %s\n", res.ConfigPath)
 	}
-	_, _ = fmt.Fprintf(w, "\nchange options later with:\n  aether-server config set <key> <value>\n")
+	_, _ = fmt.Fprintf(w, "\nchange options later with:\n  cloudfield-server config set <key> <value>\n")
 	return nil
 }
 
@@ -349,7 +350,7 @@ func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, claim
 		computer = append(computer, relayFrom+": in the Cloudfield app's Connect step choose Cloudfield relay, sign in\n"+
 			"     with GitHub and paste the claim link above; in a terminal:\n       "+claim(claimCode))
 	case edgeURL != "" && owner == nil:
-		here = append(here, "on this machine, print a claim code:\n       "+show(sudo+"aether-server edge claim-code"+configFlag(configPath)))
+		here = append(here, "on this machine, print a claim code:\n       "+show(sudo+"cloudfield-server edge claim-code"+configFlag(configPath)))
 		computer = append(computer, relayFrom+", sign in and claim the server with that code:\n       "+claim("<code>"))
 	case !tailnet:
 		computer = append(computer, "on your computer (the first link on a fresh server becomes admin):\n       "+

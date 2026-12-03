@@ -476,6 +476,50 @@ func TestSupervisorReapsEscapedDescendants(t *testing.T) {
 	}
 }
 
+func TestSupervisorReapsOrphanStorm(t *testing.T) {
+	p := startSupervisor(t, "/bin/sh", "-c", `storm() {
+	i=0
+	while [ "$i" -lt 300 ]; do (sleep "$1" &); i=$((i + 1)); done
+}
+storm 0.1
+echo storm-started
+read -r _
+storm 0.05
+exit 42`)
+	if _, err := Control(t.Context(), p.key, p.request); err != nil {
+		t.Fatal(err)
+	}
+	p.line(t, "storm-started")
+	var children []int
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		var err error
+		if children, err = childrenOf(p.process.Pid); err != nil {
+			t.Fatal(err)
+		}
+		if len(children) == 1 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if len(children) != 1 {
+		t.Fatalf("supervisor still has %d children (root plus orphans or their zombies) after the storm", len(children))
+	}
+	status := p.request
+	status.Action = "status"
+	if state, err := Control(t.Context(), p.key, status); err != nil || !state.Running || state.Exited {
+		t.Fatalf("reaping orphans stopped the root command: %+v, %v", state, err)
+	}
+	if _, err := io.WriteString(p.pty, "exit now\n"); err != nil {
+		t.Fatal(err)
+	}
+	p.exited(t, 42)
+	state, err := Control(t.Context(), p.key, status)
+	if err != nil || !state.Exited || state.ExitCode == nil || *state.ExitCode != 42 {
+		t.Fatalf("root exit status after the storm = %+v, %v", state, err)
+	}
+}
+
 func TestSupervisorStopHangsUpInteractiveLoginShell(t *testing.T) {
 	for _, shell := range []string{"/bin/sh", "/bin/bash"} {
 		t.Run(filepath.Base(shell), func(t *testing.T) {

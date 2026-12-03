@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -116,5 +117,25 @@ func TestDestroyLeavesAStoppedDockerTerminal(t *testing.T) {
 	r.stopped.Store(runtime.ID("0123abcd"), true)
 	if err := r.Destroy(t.Context(), "0123abcd"); err != nil {
 		t.Fatalf("Destroy of a Docker terminal the server stopped = %v; it must leave it for a server switched back to docker", err)
+	}
+}
+
+// A host that fails its check starts no new VM, with the check's error, and
+// starts one again once the check passes: a full disk is no reason to
+// refuse VMs until the next restart.
+func TestCreateChecksTheHostBeforeEachNewVM(t *testing.T) {
+	h := newHarness(t)
+	hostErr := errors.New("session VMs need the data directory on XFS with reflink: write /data/vm/.reflink-check.1: no space left on device")
+	h.engine.cfg.HostCheck = func() error { return hostErr }
+	r := &Runtime{vms: h.engine}
+	if _, err := r.Create(t.Context(), sessionSpec("run-a")); !errors.Is(err, hostErr) {
+		t.Errorf("Create of a session VM = %v, want the host's error", err)
+	}
+	if _, err := h.engine.load("run-a"); !errors.Is(err, runtime.ErrNotFound) {
+		t.Errorf("the refused VM has a record: %v", err)
+	}
+	hostErr = nil
+	if _, err := r.Create(t.Context(), sessionSpec("run-a")); err != nil {
+		t.Errorf("Create once the host passes its check = %v", err)
 	}
 }

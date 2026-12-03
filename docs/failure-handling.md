@@ -38,6 +38,7 @@ shown beside the status says why it is there.
 | Your environment's main shell exits | The environment terminal closes. | Stops the terminal and keeps the stopped container. | Open the environment again. It starts the container, or rebuilds it from your saved image. |
 | An Enhanced session fails | **Disconnected**, with `enhanced session failed: <error>` or `enhanced session ended: ...`. | Keeps the session up on its login shell. | [Enhanced sessions](#enhanced-sessions). |
 | A session runs out of memory | Timeline note `Out of memory: the kernel killed a process in this session at its <n> GiB memory limit (peak <n> GiB)`. | In a VM, ranks an Enhanced Claude Code agent behind the session's processes at the default OOM score, a terminal's and nested containers included: the kernel kills the largest of those first, unless the agent holds half the session's memory and swap more than it ([vm-guest.md](vm-guest.md#limits-stats-and-the-clock)). Restarts an Enhanced agent the kernel killed, with its conversation ([Enhanced sessions](#enhanced-sessions)). Nothing else: the killed process may be a tool, a Standard agent or the shell. | Send the interrupted message again after **Agent killed**; otherwise check whether the agent, and what you started in a terminal or a nested container, is still running. Raise `--run-memory` if it keeps happening. |
+| A session reaches its process limit (`--run-pids`) | Commands print `fork: retry: Resource temporarily unavailable`; Go programs die with `runtime: failed to create new OS thread`. | The process that hosts an Enhanced agent, a terminal or another managed command in the session (`aether-internal dev-exec`) adopts the orphans its command leaves, such as a headless browser's helpers or a nested container's `containerd-shim`, and reaps them when they end; other orphans go to the sandbox's pid 1, which reaps them. Older servers' `dev-exec` reaped none on a kernel without `/proc/<pid>/task/<tid>/children`, as a session VM's: each stayed a zombie and counted against the limit, so a long session that runs browsers or containers filled it in hours. A session started before the fix keeps its old host process. | In the session, `cat /sys/fs/cgroup/session/procs/pids.current` against `pids.max` in a VM shows how full it is, and `ps -eo stat= \| grep -c '^Z'` counts zombies. Launch a new session. Closing and relaunching (`cloudfield reopen <session-id>`) also clears the zombies when the session's VM, or the container of a session launched and closed as Enhanced, starts again ([Relaunching a closed session](#relaunching-a-closed-session)), but a relaunched container keeps the server binary it was created with, so on such a kernel its zombies come back. Any other interactive session's container on a Docker host keeps its processes through a relaunch, and a Background session cannot be relaunched. |
 | A session in a virtual machine fills its `/tmp` | The tool that wrote fails with `No space left on device`. A switch between Standard and Enhanced is refused with `the session supervisor cannot record the switch in /tmp/aether-supervisor: ... No space left on device`. | Nothing automatic. The session keeps running and takes no more of the server's disk: `/tmp` is on the session's own 32 GiB disk ([vm-guest.md](vm-guest.md#kernel-command-line)). | Delete files under `/tmp` in the session. |
 | The kernel's file-watch limits are spent | Server log `gitengine: cannot watch checkout for file changes; polling for diff snapshots instead`. | Launches the session anyway and checks its files every 60 seconds. | [Raise file-watch limits](#raise-file-watch-limits). |
 | Another process holds the database at startup | `store: begin migration <n>: database is locked (5) (SQLITE_BUSY)` | The server exits. | Find and stop the other writer, then start again. Never delete the database. |
@@ -561,11 +562,14 @@ working below the reserve, and so does reopening a closed session whose containe
 is still there. Waking a sleeping session, or starting a closed one's stopped
 container, creates no session disk, so it needs only 1 GiB free for itself
 and each start in flight, not the reserve. With less it is refused with the
-error above, naming a reserve of 0 bytes. Waking a saved VM deletes its saved
-memory, but not for good: while the disk is this full the session's next
+error above, naming a reserve of 0 bytes. Waking a saved VM writes nothing
+to the data filesystem: the VM's memory is mapped from its saved memory
+file, which stays on disk for as long as the woken session runs and which
+disk reclaim cannot free. While the disk is this full the session's next
 idle sleep saves the VM again at once, and a wake that fails after the VM
 started always does, both with no free-space check
-([Sessions in VMs](#sessions-in-vms)). A start
+([Sessions in VMs](#sessions-in-vms)); such a save writes a clone of that
+file plus the memory that changed. A start
 from a VM's disks, as after disk reclaim deleted its saved memory, still
 writes to the data filesystem with no free-space check: the disk of an agent
 program that changed in the member's home since its last disk was built,
@@ -687,8 +691,8 @@ now.
   host once booted; what it grows to later is memory the next check sees as
   used.
 - The wake of a saved session VM takes the size of its saved memory on
-  disk, which the restore loads back: 918 MiB on disk for a VM that held
-  934 MiB, and 938 MiB held again after the wake. After the wake it keeps
+  disk, the most the woken guest reads back in: a wake maps the saved
+  memory and loads a page when the guest first uses it. After the wake it keeps
   counting what the VM has not loaded yet, until the VM holds all of it,
   stops, or has held no more for a minute, which the server measures every
   5 seconds. While that measurement fails, nothing changes but the minute.
@@ -1102,7 +1106,7 @@ in:
 ```text
 sessions cannot launch until an admin adopts revision <sha>
 check that it is the upstream commit you expect on <branch>, then run:
-  aether workspace mirror adopt --workspace <workspace-id> --generation <n> --commit <sha> --yes
+  cloudfield workspace mirror adopt --workspace <workspace-id> --generation <n> --commit <sha> --yes
 ```
 
 Compare `<sha>` with the upstream branch, for example with
@@ -1324,7 +1328,14 @@ the assistant's turn, could not be checked again when it started.
   a super admin cancels it. An ending its member did not choose is pushed
   to their devices and stays in `launch.waiting.list` for a day. A launch
   that ended keeps its agent and the first 200 bytes of its task, not its
-  request, and answers its idempotency key for 7 days.
+  request, and answers its idempotency key for 7 days. A member merge gives
+  the survivor the launch with its key: the survivor's retry of the same
+  request gets the answer the absorbed member's would, and another request
+  under that key is `-32003`. A key the survivor had used for a launch of
+  its own stays that launch's: the absorbed member's launch under it moves
+  without a key, and one still waiting starts as any other. A started
+  launch merged in by an earlier server, which left the key's record of
+  its request behind, answers every request under the key with `-32003`.
 - **Limits.** One member may have 8 launches waiting, and 200 that waited
   in the last 24 hours. Every launch the dashboard's gateway or a
   connector's edge accepts, a request of up to 1 MiB, can wait. The server
@@ -1393,10 +1404,10 @@ launch retried on an older image, is on the line twice.
 | `helper_boot_ms` | VM: the helper's `Boot`: the setup script, then the main process. |
 | `agent_ms` | Attaching to the agent. In a Docker container, also creating and starting the container. An Enhanced session's agent starts after the launch returned, on a line of its own. |
 | `wait_for_save_ms` | Wake: waiting for a save still in progress when the wake was asked for. |
-| `restore_ms` | Wake: Cloud Hypervisor loading the saved memory. |
+| `restore_ms` | Wake: Cloud Hypervisor mapping the saved memory. |
 | `resume_ms` | Wake: resuming the guest. |
 | `helper_ms` | Wake: until the guest's helper answers. |
-| `saved_state_ms` | Wake: setting the guest's clock, recording the wake and deleting the saved state. |
+| `saved_state_ms` | Wake: setting the guest's clock and recording the wake. The saved state stays: the guest's memory is mapped from it. |
 | `reattach_ms` | Wake: taking up the agent, its terminal, the diff watch and the terminals again. In a Docker container, also starting the container. |
 
 An Enhanced session's launch returns before its agent has started. The start
@@ -1457,8 +1468,8 @@ login shell stay up.
 | The agent's process exits | The turn in flight shows **Turn interrupted**; **Disconnected**, `enhanced session ended: the agent's ACP server exited with code <n>`, with `; stderr: <tail>` when it printed any. | **Retry Enhanced**. |
 | A signal kills the agent's process while the session runs: the kernel at the session's memory limit, or a command such as `pkill node` | The turn in flight shows **Turn interrupted**, then **Agent killed** with the signal and, when the session ran out of memory at its own limit, that limit, while Cloudfield starts the agent again and restores the conversation. Killed within 5 minutes of that restart: **Disconnected**, `enhanced session ended: the agent's ACP server exited with code <n>; ...; it was killed within 5 minutes of its last restart, so Cloudfield did not restart it again`. Host memory under the launch floor: **Disconnected**, `...; the host has <n> GiB of memory available, under the <n> GiB every launch keeps free, so Cloudfield did not restart it`. Claude Code cannot restore the conversation: **Disconnected**, `enhanced session failed: open the agent conversation: restore conversation <id>: ...`. | Send the interrupted message again; its commands and background tasks are gone. After a second kill, find what kills the agent, then **Retry Enhanced**. When the host was short of memory or the restore failed, free memory first, then **Retry Enhanced**, which restores the conversation the session still records. |
 | The agent drops its conversation but keeps running, as Claude's adapter does when Claude Code dies | **Prompt failed** with `Session not found`, then **Agent conversation lost** while Cloudfield restores the conversation. Lost again within 5 minutes: **Disconnected**, `enhanced session failed: the agent lost its conversation again within 5 minutes: ...`. | Send the failed message again. After a second loss, **Retry Enhanced**. |
-| The agent refuses a turn with `Authentication required` | **Sign-in refused**, or **Agent signed out** when the login file cannot sign the agent in, while Cloudfield restarts the agent in its container, then `enhanced turn failed: ... Authentication required ...; <owner>'s <agent> login is signed out. Sign in, then send the message again: dashboard Agents page, or aether agent login <agent>`, or `...; Cloudfield restarted the agent to reread <owner>'s login: send the message again. Refused again? Sign in: ...` when the login file looks sound. The account owner's dashboard shows **\<agent\> is signed out** or **\<agent\>'s sign-in was refused** until the login works again. | Send the message again when the reason says so. Otherwise the account's owner signs in on the **Agents** page or with `cloudfield agent login <agent>`, then you send it again ([harnesses.md](harnesses.md#when-a-login-is-signed-out)). |
-| `run.launch` answers `<owner>'s <agent> login is signed out: <problem>. Sign in, then launch again: dashboard Agents page, or aether agent login <agent>` | The login file on the account cannot sign the agent in. Nothing was created. | The account's owner signs in, then launch again. A workspace variable that signs the agent in, such as `ANTHROPIC_API_KEY`, lets the launch through ([harnesses.md](harnesses.md#use-an-api-key)). |
+| The agent refuses a turn with `Authentication required` | **Sign-in refused**, or **Agent signed out** when the login file cannot sign the agent in, while Cloudfield restarts the agent in its container, then `enhanced turn failed: ... Authentication required ...; <owner>'s <agent> login is signed out. Sign in, then send the message again: dashboard Agents page, or cloudfield agent login <agent>`, or `...; Cloudfield restarted the agent to reread <owner>'s login: send it again. Refused again? Sign in: ...` when the login file looks sound. The account owner's dashboard shows **\<agent\> is signed out** or **\<agent\>'s sign-in was refused** until the login works again. | Send the message again when the reason says so. Otherwise the account's owner signs in on the **Agents** page or with `cloudfield agent login <agent>`, then you send it again ([harnesses.md](harnesses.md#when-a-login-is-signed-out)). |
+| `run.launch` answers `<owner>'s <agent> login is signed out: <problem>. Sign in, then launch again: dashboard Agents page, or cloudfield agent login <agent>` | The login file on the account cannot sign the agent in. Nothing was created. | The account's owner signs in, then launch again. A workspace variable that signs the agent in, such as `ANTHROPIC_API_KEY`, lets the launch through ([harnesses.md](harnesses.md#use-an-api-key)). |
 | Root in one of your sessions took your shared home, for example a package install that ran `systemd-tmpfiles` | **Home restored** with the owner and mode Cloudfield found, before the agent starts again. If restoring fails: **Disconnected**, `enhanced session failed: the agent cannot read its home: ...`. | Send the refused message again. Run `sudo chown "$(id -u):$(id -g)" "$HOME" && sudo chmod u+rwx "$HOME"` in the session's **Terminal** tab, which runs as the session's user, when restoring failed, or when the agent stays connected while its tools fail with `permission denied` or exit status 127, which no restore covers. After a failed restore, press **Retry Enhanced**. |
 | The server restarts mid-turn | The turn keeps running in the adopted conversation; a message queued behind it is sent again unless the agent already had it. In a session VM, a name lookup made while the server is down fails: the server answers the VM's DNS. | Nothing. Run again a command that failed to resolve a name. |
 | The server restarts and cannot reattach to the agent's keeper, or the session's sandbox predates keepers | **Agent restarted** with the reason, then **Needs you**, `turn interrupted`. Background tasks the agent was running are gone; commands in its `cloudfield-internal terminal` terminals keep running. | Send a message to continue. |
@@ -1702,15 +1713,30 @@ sleeping session, Standard or Enhanced: mail, `cloudfield-internal report
 A Standard session's Chat and Terminal views, and an Enhanced session's
 Chat view, show **Asleep since** with a **Wake** button while it sleeps.
 
-A wake reads all of the saved memory before the VM runs. On a hosted test
-runner, a VM with 1.3 GiB of saved memory woke in 1.9 to 8.5 seconds with
-the file read from disk, and in about 1 second with it still in the host's
-page cache. Cloud Hypervisor can also load the memory on demand, which ran
-the first command 0.8 to 1.5 seconds after the wake began, and Cloudfield
-does not use it: through v55.0 Cloud Hypervisor takes a page that is already
-there as loaded, so with v54.1 a page anything on the host had touched first
-kept zeros, and VMs died as they woke
-([vm-guest.md](vm-guest.md#save-and-restore)). On a test host, a
+A wake maps the saved memory and reads none of it before the VM runs: the
+guest reads each page from its memory file when it first uses it
+([vm-guest.md](vm-guest.md#save-and-restore)). On a hosted test runner, a
+5 GiB VM whose memory file held 1.9 GiB woke in 1.1 seconds with the file
+out of the host's page cache and in 0.2 to 0.7 seconds with it cached
+(`TestKVMSleepWakeChain`). The cost moves to the first use of the memory:
+on that runner, which is itself a VM, the first write to 341 MiB the guest
+had not written since the wake took 5.5 to 10.8 seconds, and writing the
+same memory again 0.2 to 0.35 seconds.
+
+A woken session differs from one that never slept in three more ways:
+
+- Its memory file stays on disk for as long as it runs, about the size of
+  the memory the guest holds, and disk reclaim cannot free it
+  ([Recover from disk pressure](#recover-from-disk-pressure)).
+- It depends on the data filesystem while it runs: an I/O error there, or
+  XFS shutting down, kills the VM's monitor, and its processes with it.
+- The memory it has read and not written is page cache of that file, which
+  the host counts as available and drops under pressure. A host short of
+  memory so shows woken guests stalling on disk reads before available
+  memory reaches the floor, and the memory guard's stall trigger is what
+  acts on it ([Recover from memory pressure](#recover-from-memory-pressure)).
+
+On a test host, a
 message to a sleeping Claude Code or Codex session running a dev server and
 a `docker compose` stack was accepted 0.7 to 1.5 seconds after it was sent,
 and a start from disk after a failed restore took 5 seconds. The Chat view
@@ -1746,12 +1772,14 @@ what is kept, and the first line of the restore's error. A wake that then
 cannot reattach to the session says in its error that the session started
 from its disk without its processes, with that first line. A guest
 that keeps running but does not answer within 90 seconds holds the session
-from then on: its saved state is deleted, and the wake takes the guest up
-as it is, or saves it again when the agent cannot be reached. A wake also
+from then on: the record no longer says saved, its saved state stays on
+disk as the file the guest's memory is mapped from, and the wake takes the
+guest up as it is, or saves it again when the agent cannot be reached. A wake also
 ends as soon as the VM stops under it, with
 `the session's container exited with status <n> while the session woke`,
 rather than after its time runs out: 3 minutes, plus 1 second per 20 MiB
-of saved memory to read it back
+of saved memory, which is more than a wake needs now that it maps that
+memory and reads none of it
 ([vm-guest.md](vm-guest.md#save-and-restore)).
 
 A saved VM takes about as much disk as the memory its processes use, after

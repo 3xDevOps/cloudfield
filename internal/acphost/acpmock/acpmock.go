@@ -33,6 +33,9 @@ const (
 	// and reply with the outcome: "permission: <option id>" or
 	// "permission: cancelled".
 	PromptAskPermission = "ask permission"
+	// PromptAskPermissionTwice is PromptAskPermission twice in one turn:
+	// the second request opens once the first is answered.
+	PromptAskPermissionTwice = "ask permission twice"
 	// PromptWait makes the turn run until session/cancel arrives.
 	PromptWait = "wait"
 	// PromptChatter runs the turn until session/cancel arrives, sending
@@ -457,6 +460,36 @@ func (a *Agent) setOption(id string, value any) []map[string]any {
 	return a.options
 }
 
+// askPermission asks permission for a tool call and replies with the outcome.
+func (a *Agent) askPermission(ctx context.Context) *acp.RequestError {
+	a.mu.Lock()
+	session := a.session
+	a.mu.Unlock()
+	res, err := acp.SendRequest[struct {
+		Outcome struct {
+			Outcome  string `json:"outcome"`
+			OptionID string `json:"optionId"`
+		} `json:"outcome"`
+	}](a.conn, ctx, acp.ClientMethodSessionRequestPermission, map[string]any{
+		"sessionId": session,
+		"toolCall":  map[string]any{"toolCallId": "mock-tool", "title": "rm -rf build", "kind": "execute", "status": "pending"},
+		"options": []any{
+			map[string]any{"optionId": "allow-always", "name": "Always Allow", "kind": "allow_always"},
+			map[string]any{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+			map[string]any{"optionId": "reject", "name": "Reject", "kind": "reject_once"},
+		},
+	})
+	if err != nil {
+		return acp.NewInternalError(map[string]any{"error": err.Error()})
+	}
+	answer := res.Outcome.OptionID
+	if res.Outcome.Outcome == "cancelled" {
+		answer = "cancelled"
+	}
+	a.text(ctx, "permission: "+answer)
+	return nil
+}
+
 func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError) {
 	a.mu.Lock()
 	cancelled := a.turn.Done()
@@ -467,32 +500,16 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 		return nil, acp.NewAuthRequired(nil)
 	}
 	switch text {
-	case PromptAskPermission:
-		a.mu.Lock()
-		session := a.session
-		a.mu.Unlock()
-		res, err := acp.SendRequest[struct {
-			Outcome struct {
-				Outcome  string `json:"outcome"`
-				OptionID string `json:"optionId"`
-			} `json:"outcome"`
-		}](a.conn, ctx, acp.ClientMethodSessionRequestPermission, map[string]any{
-			"sessionId": session,
-			"toolCall":  map[string]any{"toolCallId": "mock-tool", "title": "rm -rf build", "kind": "execute", "status": "pending"},
-			"options": []any{
-				map[string]any{"optionId": "allow-always", "name": "Always Allow", "kind": "allow_always"},
-				map[string]any{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
-				map[string]any{"optionId": "reject", "name": "Reject", "kind": "reject_once"},
-			},
-		})
-		if err != nil {
-			return nil, acp.NewInternalError(map[string]any{"error": err.Error()})
+	case PromptAskPermission, PromptAskPermissionTwice:
+		asks := 1
+		if text == PromptAskPermissionTwice {
+			asks = 2
 		}
-		answer := res.Outcome.OptionID
-		if res.Outcome.Outcome == "cancelled" {
-			answer = "cancelled"
+		for range asks {
+			if rerr := a.askPermission(ctx); rerr != nil {
+				return nil, rerr
+			}
 		}
-		a.text(ctx, "permission: "+answer)
 		return map[string]any{"stopReason": "end_turn"}, nil
 	case PromptRefuse:
 		return nil, acp.NewAuthRequired(nil)

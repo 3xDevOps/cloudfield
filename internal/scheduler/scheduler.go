@@ -802,10 +802,17 @@ func (s *Scheduler) closeDone(entry *supervised) {
 // RetainsContainer reports whether a durable terminal row still owns a
 // container. It ignores in-memory state, TTL and close reason: coordination
 // recovery calls it on a fresh boot, and a sidecar with a container ID stays
-// an ownership reference until destruction is confirmed.
+// an ownership reference until destruction is confirmed. A row on another
+// machine counts as retained whatever its status: this server cannot tell.
 func (s *Scheduler) RetainsContainer(ctx context.Context, run domain.RunID) bool {
 	r, err := s.cfg.Store.GetRun(ctx, run)
-	if err != nil || !r.Status.Terminal() {
+	if err != nil {
+		return false
+	}
+	if elsewhere(r) {
+		return true
+	}
+	if !r.Status.Terminal() {
 		return false
 	}
 	sc, err := s.readSidecar(run)
@@ -963,7 +970,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	// A shutdown during either read is a clean stop, as during recovery.
 	if s.cfg.EventSeq != nil {
 		if start, err = s.cfg.EventSeq(ctx); err != nil {
-			return recoveryError(fmt.Errorf("scheduler: read the event log's position: %w", err))
+			return recoveryError(ctx, fmt.Errorf("scheduler: read the event log's position: %w", err))
 		}
 	}
 	limits, err := s.subscribeUsageLimits(ctx, start, true)
@@ -971,20 +978,20 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		return nil
 	}
 	if err != nil {
-		return recoveryError(fmt.Errorf("scheduler: subscribe to usage limits: %w", err))
+		return recoveryError(ctx, fmt.Errorf("scheduler: subscribe to usage limits: %w", err))
 	}
 	if err := s.recoverRuns(ctx); err != nil {
 		_ = limits.Close()
-		return recoveryError(err)
+		return recoveryError(ctx, err)
 	}
 	s.removeLeftoverSpares(ctx)
 	if err := s.recoverTerminals(ctx); err != nil {
 		_ = limits.Close()
-		return recoveryError(err)
+		return recoveryError(ctx, err)
 	}
 	if err := s.recoverDevelopment(ctx); err != nil {
 		_ = limits.Close()
-		return recoveryError(err)
+		return recoveryError(ctx, err)
 	}
 	s.recoveryReadyOnce.Do(func() { close(s.recoveryReady) })
 	s.recovering.Store(false)
@@ -1065,11 +1072,14 @@ func (s *Scheduler) Start(ctx context.Context) error {
 
 // recoveryError drops only the cancellation the caller's own shutdown caused,
 // so a stopped scheduler reports a clean shutdown while a real failure that
-// merely raced it still reaches Server.Run. Matching the error is exact:
-// modernc.org/sqlite and database/sql both surface an interrupted statement or
-// Rows as ctx.Err(), so it wraps context.Canceled.
-func recoveryError(err error) error {
+// merely raced it still reaches Server.Run. A store read cut short by the
+// shutdown usually wraps ctx.Err(), but can surface as SQLITE_INTERRUPT when
+// the cancel lands as the query returns its first row.
+func recoveryError(ctx context.Context, err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return nil
+	}
+	if ctx.Err() != nil && store.IsInterrupted(err) {
 		return nil
 	}
 	return err
@@ -1164,7 +1174,7 @@ func (s *Scheduler) adapterInstalled(member, account domain.MemberID, profile ha
 // errMemberDefinitionOnly refuses member's own harness definition on
 // another member's account. A member definition declares no login the
 // owner agreed to share, so only server-wide definitions can.
-var errMemberDefinitionOnly = errors.New("is your own agent definition, which runs only on your own account; on a shared account, only a server-wide definition (aether-server --agent-definitions) can declare the login it shares")
+var errMemberDefinitionOnly = errors.New("is your own agent definition, which runs only on your own account; on a shared account, only a server-wide definition (cloudfield-server serve --agent-definitions) can declare the login it shares")
 
 // launchProfile resolves the profile and argv templates. Precedence: the
 // server-wide admin spec, then member's stored definition, then the shipped
@@ -1212,7 +1222,7 @@ func (s *Scheduler) launchProfile(ctx context.Context, member, account domain.Me
 	case inRegistry:
 		tui, headless, acp = profile.TUIArgs, profile.HeadlessArgs, profile.ACPArgs
 	default:
-		return harness.Profile{}, nil, fmt.Errorf("scheduler: unknown harness %q; register it with: aether agent add %s", harnessName, harnessName)
+		return harness.Profile{}, nil, fmt.Errorf("scheduler: unknown harness %q; register it with: cloudfield agent add %s", harnessName, harnessName)
 	}
 	if memberDefined && account != member {
 		return harness.Profile{}, nil, fmt.Errorf("scheduler: harness %q %w", harnessName, errMemberDefinitionOnly)

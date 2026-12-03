@@ -27,6 +27,11 @@ func (s *Scheduler) sessionVMs() bool {
 	return ok
 }
 
+// elsewhere reports whether r's VM is on another machine. This server's
+// runtime and disks say nothing about such a session, so recovery and the
+// sweeps leave its row, sidecar and checkout as they are.
+func elsewhere(r *domain.Run) bool { return r.Machine != "" }
+
 // vmDatabasesDirName holds, in the scheduler's state directory, a directory
 // per session for the disk with its own copy of each agent database
 // directory. No container can write there: a disk path a guest could plant

@@ -4,8 +4,10 @@
 own. When one machine is short of memory, a new session or sub-session
 starts on another, and agents keep working together across machines.
 
-**Status:** proposed 2026-11-27. Research and a plan; nothing is built. The
-owner asked for it on 2026-11-26: "allowing for people to have multiple
+**Status:** proposed 2026-11-27. The spike ran on 2026-12-03
+([results](#the-spike-before-any-phase-1-code)); phase 1 is being built:
+1a is merged, and of 1b, #1437 ([The path](#phase-1-a-second-machine-takes-session-vms)).
+The owner asked for it on 2026-11-26: "allowing for people to have multiple
 machines they can run Cloudfield on, so that if one machine gets congested
 or is almost full with RAM or whatever, another machine can pick up the
 slack." [Decisions for the owner](#decisions-for-the-owner) lists what only
@@ -32,14 +34,18 @@ was read.
 2. Other machines join as **hosts**. A host runs session VMs and what they
    need on their machine: Cloud Hypervisor, the disks, the VM network, the
    memory brake. It has no scheduler and no database. It dials out to the
-   primary, and the primary drives each VM through that link with the
-   protocol it already speaks to a VM on its own disk.
+   primary, and the primary drives each VM through that link: the host
+   creates and boots it, making the boot-time guest calls itself, which
+   saves four or more round trips per launch (spike, B1), and the primary
+   then speaks to it with the protocol it already speaks to a VM on its own
+   disk.
 3. A session is placed once, at launch, on a machine that everyone whose
    data it carries allows and that has the most room, and stays there. A
    launch that fits nowhere for now waits in a queue in the primary's
    database; it is not refused.
 4. A host that loses its link for longer than a grace period freezes its
-   VMs until the link is back, and Cloudfield never starts a second copy
+   VMs until the link is back (while an engine operation runs, it cuts
+   their network instead and freezes them when the operation ends), and Cloudfield never starts a second copy
    of a session by itself. Work on a host pauses when the primary is down
    for longer than that.
 5. No job queue product. Ship the single-machine half first (a waiting
@@ -54,7 +60,7 @@ was read.
 | Primary | The Cloudfield server as it is today, plus the list of hosts. One per installation |
 | Host | A machine that runs session VMs for a primary. It has no database, members, dashboard or edge enrolment |
 | Host agent | The program on a host: `cloudfield-server` started in a host role |
-| Link | The one SSH connection a host keeps open to the primary. The host dials it |
+| Link | The two SSH connections, control and bulk, a host keeps open to the primary. The host dials them |
 | Placement | The primary's record of which machine a session's VM is on. Written once |
 | Machine | The primary or a host, when the difference does not matter |
 
@@ -236,7 +242,8 @@ together; "work never silently crosses environments" (E8 §3). Two servers
 can be joined by a one-way *peer link*, off by default and labelled beta:
 the linking server signs in to the other's MCP endpoint and can hand it a
 task, follow a thread there read-only, or move a thread (E8 §4). A move
-copies the conversation and a git bundle of at most 50 MiB, leaves ignored
+copies the conversation up to a cap and, for a git thread, a git bundle of
+at most 50 MiB, leaves ignored
 files behind, starts a new agent session at the destination and turns the
 source copy read-only (E8 §8). Placement is a function in the client,
 opt-in, for a draft that was not sent yet; when no machine qualifies the
@@ -251,13 +258,15 @@ supervises it (E8 §6).
   commits through one database and one process
   ([Agents talking across machines](#4-agents-talking-across-machines)).
   T3 Code's answer to the same need is the peer link, and its limits are
-  what shape (b) costs without a shared store: links do not chain, a
+  what shape (b) costs without a shared store: links below full access
+  do not chain, a
   remote launch carries no attachments, a linked thread's files stay on
   its machine, and a call whose reply is lost is handed to the agent as
   "outcome unknown" (E8 §4, §6). The cut does not change.
 - *Placement in the client.* A Cloudfield launch can come from an agent
   starting a sub-session, with no client involved, and a launch that fits
-  nowhere must wait
+  nowhere can wait in the primary's database instead of being refused (a
+  sub-session always does; another launch does when it asks to, unless the assistant made it)
   ([When nothing fits](#when-nothing-fits)). Placement stays in the
   primary.
 - *A login per machine.* It works there and it is this plan's fallback
@@ -265,8 +274,9 @@ supervises it (E8 §6).
 - *Identity by a self-reported id.* T3 Code compares an id the server
   reports about itself, over TLS or a tailnet (E8 §10). The link here
   pins SSH keys both ways, which is stronger.
-- *A link over a hosted relay.* T3 Code allows it and has to read a
-  tunnel's 5xx answer as a peer that is down (E8 §6). It supports
+- *A link over a hosted relay.* T3 Code allows it, and a tunnel's 5xx
+  answer cannot tell it whether the peer is down, restarting or slow, so
+  a call already sent ends as "outcome unknown" (E8 §6). It supports
   decision 3.
 
 **What Cloudfield takes.**
@@ -275,16 +285,22 @@ supervises it (E8 §6).
    The join code carries the primary's server id, the hash of its host
    key, and the host refuses a primary whose key does not hash to it. The
    same check runs at every redial, before the host authenticates, and
-   the primary accepts one connection per host key
-   ([What a person installs on machine two](#what-a-person-installs-on-machine-two),
+   the primary does not serve a second control connection for a key
+   whose control connection still answers heartbeats ([The link](#the-link),
+   [What a person installs on machine two](#what-a-person-installs-on-machine-two),
    [Who can join](#who-can-join)). T3 Code refuses an address that would
    take over an existing link unless the person picked that machine
-   (E8 §10); here a second connection with a connected key is never
+   (E8 §10); here a second control connection for a live key is not
    served.
-2. *Resume by a cursor with a cap, then one snapshot.* It is the rule for
-   each stream kind in [Reattaching](#reattaching): a terminal resumes at
+2. *Resume by a cursor with a cap, then one snapshot.* No stream kind
+   replays without a bound; each gets its own rule when the kinds are
+   specified ([What a freeze costs](#what-a-freeze-costs)): a terminal resumes at
    its byte offset and marks what the VM no longer holds as a gap; a git
-   watch reads the current state again; nothing replays without a bound.
+   watch reads the current state again; a repeated home operation is
+   answered from its kept result, and with none runs again only when
+   running it twice gives the same result or its first attempt never
+   reached the service, else fails with EIO
+   ([Homes](#homes-and-agent-logins)).
 3. *One owner of retries per link.* The host agent alone redials. It
    probes a quiet link with a heartbeat before it replaces it, backs off
    with jitter when the primary is not reachable, and stops and shows the
@@ -320,10 +336,24 @@ flowchart LR
         HA[Host agent: VMs, disks, network, memory brake]
         V1[Session VMs]
     end
-    SCH <-->|"guest protocol, tunnelled"| V1
-    H1 -->|"link: host dials"| P
-    H2[Another host] -->|link| P
+    subgraph CTRL["Control connection: the host dials"]
+        HB["Heartbeats and reports"]
+        DOWN["cloudfield-host-down@1, opened by the host: the primary's numbered calls"]
+        GUEST["cloudfield-host-guest@1, opened by the primary: a stream to a VM's port"]
+        STREAM["cloudfield-host-stream@1, opened by the host: a VM's connection to a socket on the primary"]
+    end
+    subgraph BULK["Bulk connection: the host dials"]
+        BK["cloudfield-host-bulk@1: images, program disks, checkout packs"]
+    end
+    HA --- CTRL --- SCH
+    HA --- BULK --- SCH
+    SCH <-.->|"guest protocol, through guest and stream channels"| V1
+    H2[Another host] -->|"the same two connections"| P
 ```
+
+The host opens one `cloudfield-host-down@1` channel per control
+connection, and only once its mode is no longer *joined*; each guest or stream channel carries one connection
+([Who connects to whom](#who-connects-to-whom)).
 
 ### What a person installs on machine two
 
@@ -423,17 +453,43 @@ scheduler look at the VM's state and may drop its saved memory
   "still running". A call for an older generation or an earlier sequence
   number is refused, so a command delayed past a reconnect cannot undo a
   newer one.
-- A link freeze stops the clock of every operation on the host. Today a
-  restore that outlives its timer kills the VM, and the wake then drops
-  the saved memory and starts from disk
-  (`internal/runtime/vm/save.go:330-343`,
-  `internal/scheduler/sleep_vm.go:261-295`). An operation cut by a freeze
-  is recorded as interrupted, resumes on thaw, and is never reported as
-  failed.
+- A link freeze never cuts an operation on the host. Today a restore that
+  outlives its timer kills the VM, and the wake then drops the saved
+  memory and starts from disk (`internal/runtime/vm/save.go:330-343`,
+  `internal/scheduler/sleep_vm.go:261-295`), and the engine's boot and
+  restore timers (90 s and 60 s) keep counting in a frozen group. So
+  when the grace period ends while an engine operation runs, the host
+  cuts the VMs' network at once and freezes the group when the operation
+  ends, a wait bounded by the bound that operation declares; with no operation
+  running it freezes at once. This leaves the engine's timers as they
+  are, and the spike
+  did not build a freeze that outlasts an operation (spike, Not shown).
+  The engine has no single timer for an operation, so each call on a host
+  declares its bound to the freeze, a named limit with a test of its
+  own: boot 2.5 minutes (the engine's 90 s boot timer plus a minute);
+  restore 3.5 minutes (60 s for the load, 90 s for the guest's answer,
+  plus a minute); save 7 minutes 40 seconds plus 1 s per 20 MiB of the
+  VM's memory, about 14.5 minutes at 8 GiB (two guest syncs and the
+  report, 100 s; the pause, 2 minutes; the snapshot write's own timer of
+  2 minutes plus 1 s per 20 MiB, `internal/runtime/vm/save.go:152`; 2
+  minutes for the steps after it, which have no timer); create 30
+  minutes, the host's cut on every engine call, because create has no
+  timer of its own and may convert an image. Past its bound the freeze goes ahead and the
+  operation finishes frozen or fails; the freeze logs which operation
+  outlived it.
+- A fence not confirmed within its 5 s is reported by the host when the
+  link is back, never a silent state.
 - A host agent that died in the middle of a call finds it written down
-  with no result. It reports that, and the primary inspects the VM as it
-  does after a restart today. This case stays a judgement from the VM's
-  state; the record only makes it visible.
+  with no result and answers it *interrupted*. The primary then follows a
+  rule per operation (spike, B3: 48 of 48 cuts passed with it): `create`
+  is destroyed and made again with a new sequence number; `boot` runs
+  again, since the guest can be up with no session; `save` runs again
+  unless the VM's state says saved with its snapshot present, since the
+  snapshot can be on disk with its record unsaved; `restore` runs again
+  only while the state says saved, and is never replaced by `boot`, which
+  discards the saved state. A record that
+  reads "exited" during a restore means nothing: it does so for the first
+  136 to 148 ms of every restore.
 - A call with no answer is *unknown*, not failed. The primary asks the
   same host again after reconnect. It never retries an unknown call on
   another machine. Only a refusal that came before anything was created
@@ -441,6 +497,27 @@ scheduler look at the VM's state and may drop its saved memory
 - A capacity reservation is a token the host issues with an expiry. The
   `create` call spends it. A restart of either side loses nothing: unused
   tokens expire, and used ones are rebuilt from the list of VMs.
+
+A launch on a host:
+
+```mermaid
+sequenceDiagram
+    participant P as Primary
+    participant H as Host agent
+    participant V as Session VM
+    Note over P: each call is written to host_ops as sent before it leaves
+    P->>H: admit (cloudfield-host-down@1)
+    H-->>P: reservation token with an expiry
+    P->>H: what the host lacks: a local-only image, program disks, checkout pack (cloudfield-host-bulk@1)
+    Note over H: a public registry image the host pulls itself
+    Note over P: generation grows (BumpVMGeneration)
+    P->>H: create (spends the reservation)
+    H-->>P: done
+    P->>H: boot
+    H->>V: boot-time guest calls: ping, prepare user, checkout setup, owned dirs, cache use, Boot
+    H-->>P: done, with the VM's state
+    P->>V: first guest stream (cloudfield-host-guest@1): helper API, start the agent
+```
 
 ### What breaks on machine one while a host joins
 
@@ -654,8 +731,8 @@ sequenceDiagram
     participant B as Child session (VM on the host)
     A->>P: child.start (its socket)
     P->>P: queue row, publish parent branch, place on host
-    P->>H: reserve, create and boot VM for the child
-    P->>B: send the base commit's pack, start agent (through the tunnel)
+    P->>H: reserve, send the base commit's pack (bulk), create and boot VM for the child
+    P->>B: start agent (through the tunnel)
     B->>P: coord.report success (its socket, through the tunnel)
     P->>B: read commits (guest git service)
     P->>P: store report, mail to parent
@@ -683,8 +760,12 @@ sequenceDiagram
 
 ### Who connects to whom
 
-The host dials the primary. The primary asks for a stream to a VM and
-port; the host opens an SSH channel on its own connection for it. Nothing
+The host dials the primary. The primary opens an SSH channel on the host's
+connection for each stream to a VM's port, and the host opens one for each
+connection a VM makes to a socket on the primary; each end checks the run,
+the generation and the port. Asking the host to open the primary's streams
+would cost a round trip per stream, and a bare launch, with no checkout,
+home or agent, already paid seven (spike, B1). Nothing
 dials a host, so a host behind NAT works, and two hosts never talk to each
 other. A message from a session on host A to a session on host B goes
 A → primary → B.
@@ -773,18 +854,36 @@ and no stronger:
 | Workspace repositories, session branches, diff history, evidence | `repos/`, `checkouts/<run>.diffsnap/`, `evidence/` | On the primary. The git engine reads a VM's commits through the guest git service already |
 | Transcripts and sidecar files | `transcripts/`, `scheduler/<run>.json` | On the primary |
 | VM disks: root, data, checkout, cache, agent state, saved memory | `vm/<run>/`, `checkouts/<run>/disk.qcow2`, `scheduler/vm-databases/<run>/` | On the VM's machine. Never copied |
-| The checkout's first contents | A prepared disk filled by a local clone of the workspace repository (`internal/gitengine/vm.go:118-143`) | The primary sends a pack of the base commit through the tunnel, as it already installs packs into a VM (`internal/gitengine/vm_commit.go:144-173`). A host has no git access to the primary and cannot push |
-| Images | `vm/images/` | Each host builds the standard image from the signed release. Saved environments and agent program disks (about 1 GB per member, `docs/environments.md:407-412`) are copied on first use, checked against a digest the primary holds |
+| The checkout's first contents | A prepared disk filled by a local clone of the workspace repository (`internal/gitengine/vm.go:118-143`) | The primary sends a pack of the base commit on the bulk connection, so a large pack does not delay heartbeats; later fetches use the guest git service through the tunnel, as the primary already installs packs into a VM (`internal/gitengine/vm_commit.go:144-173`). A host has no git access to the primary and cannot push |
+| Images | `vm/images/` | Each host builds the standard image from the signed release. Local-only images and agent program disks (about 1 GB per member, `docs/environments.md:407-412`) are copied on first use, checked against a digest the primary holds. A saved environment is a base disk, not an image, so phase 1 refuses to launch one on a host; sending base disks comes after phase 1 (#1523) |
 | Member home and agent logins | `homes/<member>/`, one copy; a VM reads it through the file service, by path (`docs/vm-guest.md:212-232`) | One copy, on the primary. See below |
 | Commit signing key | `signing-keys/<member>`; lent through an agent socket; the final commit of a VM session is signed on the server (`docs/vm-guest.md:682-699`) | Never leaves the primary. A host's VM reaches the socket only while its session lives |
 | Workspace secrets | A file per workspace; given to the VM at creation (`docs/security.md:552-564`) | Sent with the create call, to allowed machines only. They are then on the host's disk: the VM's record keeps its environment (`internal/runtime/vm/record.go:53-73`) |
 | Linear keys, Slack tokens, mirror deploy keys, push key, connector key | Files on the server | Stay on the primary |
 | Terminals and live streams | The terminal host fans out to clients (`internal/ptyhost/session.go:62`) | On the primary; it reads the VM through the tunnel |
 | Budgets and usage | Per workspace, in the database, checked at launch (`internal/cost/service.go:380-405`) | Unchanged |
-| Egress control and DNS | A proxy on the machine's VM network that reads the workspace's list per connection and closes connections once the list cannot be read (`internal/egress/proxy.go:228-252`, `320-333`) | Per host. The primary sends each VM's list with a version. A host that cannot confirm the current version blocks new connections, and applies the list before any VM thaws |
+| Egress control and DNS | A proxy on the machine's VM network that reads the workspace's list per connection and closes connections once the list cannot be read (`internal/egress/proxy.go:228-252`, `320-333`) | Per host. The primary sends each VM's list with a version. Once the link has been down longer than the proxy's recheck interval (10 s, `internal/egress/proxy.go:47`), the host blocks new connections of every VM; when the link returns the primary sends every list again before any VM thaws |
 | Edge enrolment | One per server id | The primary only |
 | Connector addresses | Embed the server id (`internal/server/server.go:736-745`) | Unchanged |
 | Push, Slack, watches, assistant, environment terminals | One per server process (E3 §12) | Stay on the primary |
+
+```mermaid
+flowchart LR
+    subgraph P["Primary's data directory"]
+        DB[("aether.db: sessions, placements, generations, host_ops (the primary's record of host calls), mail, the event log")]
+        HM["homes/#lt;member#gt;/: served to a remote VM by its own aether-home-#lt;run id#gt;.service"]
+        RP["repos/, checkouts/#lt;run#gt;.diffsnap/, evidence/, transcripts/"]
+        PV["Disks and saved memory of the primary's own VMs"]
+    end
+    subgraph H["Host's data directory"]
+        HV["VM disks (root, data, checkout, cache, agent state), saved memory, the VM record with its environment"]
+        JR["host/journal.jsonl: each call, begin and end"]
+        HD["host/holds.json, host/freeze.jsonl"]
+    end
+    RP -->|"base commit's pack, bulk connection"| HV
+    HV -->|"snapshots and moved HEADs, guest git service"| RP
+    HM <-->|"home file service, tunnel"| HV
+```
 
 ### Homes and agent logins
 
@@ -809,16 +908,14 @@ Two ways to give a VM on a host a home:
 | Link stall | Every home operation stalls | Nothing |
 
 Phase 1 uses the first, for machines the team trusts as much as the
-primary, and only if it passes these gates in the spike:
+primary. The spike put it to three gates:
 
 - **Replay.** The file service's client already retries a call that may
   have run: "may run twice, as on NFS"
   (`internal/guest/home/fs_linux.go:102-114`). Across a link that happens
   often. A replayed exclusive create fails, a replayed append writes
   twice, a replayed rename can be undone. So each request carries an id,
-  the primary keeps the result of each and returns it to a repeat, and an
-  operation whose result is lost for good fails with an error; it is
-  never run again blind.
+  and the service keeps the result of each and returns it to a repeat.
 - **Refresh.** File locks "hold only within one VM"
   (`docs/vm-guest.md:252-255`), so two VMs of one member can refresh the
   same login at once. That is true on one machine today; a link widens the
@@ -827,12 +924,46 @@ primary, and only if it passes these gates in the spike:
   a file lock
   (`docs/plans/2026-11-03-shared-account-credentials.md:42`, `55`), so the
   gate is per agent: two VMs on two machines refresh one login while the
-  link is cut mid-write, and the login survives. An agent that fails is
-  limited to one machine per login before the whole design falls back.
+  link is cut mid-write, and the login survives.
 - **Speed.** An agent starts and completes a turn with its home served at
   the link's round-trip time.
 
-If a gate fails, phase 1 uses a home per machine.
+Replay failed as built and passed with request ids and kept results, in
+a version that refused a repeat whose result was lost (spike, B6). Phase
+1 keeps that refusal only where a second run differs: a repeat whose
+operation id has no kept result runs only for an operation that gives
+the same result run twice (a read, a stat, a write at an offset, a
+truncate to a length); it fails with EIO for an exclusive create, an
+append, a rename, an unlink. A repeat that differs from the kept call,
+or comes among calls run past the bound, fails with EIO. Results are not
+kept by time: the guest says which operations are done and the service
+drops them, up to 65,536 kept results per service. A repeat also runs
+when the guest last heard from this same service run before its first
+attempt and the call is still in flight: that service keeps every first
+attempt it admits, so the attempt never arrived. The built rule was run
+through a real mount across a restart of the file service (#1524, 20 of
+20 runs, and again on a test server): an exclusive create, an append and
+a rename that had run before the restart each ran once and the guest's
+repeat got an I/O error; an append the service never read ran once and
+succeeded.
+Speed passed to about 11 ms round trip as built, and at 41 ms only with
+the helper's exec trampoline run without preemption, which phase 1 does
+on every VM. Refresh failed for a login shared by two VMs, with
+stand-in writers and no real login, and the same loss happens on one
+machine today (#1493); the far home was not shown to be worse, except in
+one unresolved run of Claude Code's `mkdir` lock (590 of 600 kept against
+600 locally, two VMs on one host). So phase 1 serves one home from the
+primary with no limit per login. Lock calls in the file service (#1493)
+are not built in step 1c; when built, they serve local and far homes
+alike. The fallback, a home per machine, applies if a far home is shown
+to be worse than a local one. This was changed after the spike,
+confirmed by the owner's liaison 2026-12-03
+([decision 2](#decisions-for-the-owner)), with one gate of step 1c:
+before the first remote launch merges, the `mkdir` lock gate runs on two
+real machines at the link delays the plan allows, enough times to say
+whether the far home loses updates the local one does not; a difference
+goes to the liaison with numbers before 1c merges. The gate with a real
+login stays open for the owner ([Not established](#not-established)).
 
 Today the file service runs inside the VM's own systemd unit
 (`docs/vm-guest.md:219-221`), whose mount namespace hides the rest of the
@@ -881,7 +1012,9 @@ primary's host key.
 
 Three rules.
 
-**A host with no link freezes its VMs.** Not each VM: the group that holds
+**A host with no link freezes its VMs.** While an engine operation runs
+it cuts their network instead and freezes them when the operation ends
+([Calls to a host](#calls-to-a-host)). Not each VM: the group that holds
 them all. A cgroup that is frozen freezes "all descendant cgroups", and "if
 any of ancestor cgroups is frozen, the cgroup will remain frozen"
 (<https://docs.kernel.org/admin-guide/cgroup-v2.html>). The memory brake
@@ -902,8 +1035,10 @@ does not know, one whose session ended or was forked while its host was
 away. The brake would thaw those too. So the host agent keeps, on disk,
 the reasons each VM is held (memory, an admin's decision, an ended
 session); a VM runs only when it has none, and the brake clears only its
-own. A VM whose session ended or was forked is stopped, not frozen, when
-its host reconnects.
+own. A VM whose session ended or was forked is killed through its unit's
+`cgroup.kill`, not frozen, when its host reconnects; a graceful stop of a
+frozen guest took 2 min 10 s, and systemd's stop of a unit thawed the
+whole group for up to 51 ms (spike, B7).
 
 **The primary never starts a second copy of a session by itself.** An
 unreachable machine is shown as unreachable and its sessions are left
@@ -923,10 +1058,11 @@ or cleanup acts on a machine's silence.
 
 ### What a freeze costs
 
-A frozen VM keeps its memory and disks. Whether it keeps time is not
-measured for a cgroup freeze. After a hypervisor pause of 5 s the guest's
-clock was 0.03 s behind (#1159), so the plan assumes the worst: when the
-VM thaws, every timeout inside it has passed.
+A frozen VM keeps its memory and disks, and its clock keeps time: across
+a 300 s cgroup freeze the guest's offset from the host moved 4 to 6 ms,
+and nothing had to set it (spike, A1). So when the VM thaws, every
+timeout inside it has passed; in A1 a loop's own clock stepped 303 s
+between two lines.
 
 - A model request in flight fails; the vendor may still have completed and
   billed it.
@@ -948,15 +1084,22 @@ VM thaws, every timeout inside it has passed.
 Today the server attaches a session's terminal, agent bridge and git watch
 in recovery after a restart, and on a wake
 (`internal/scheduler/recovery.go:1481-1491`, `internal/scheduler/sleep_vm.go:207`).
-Nothing reattaches one session while the server keeps running (E7 §1.4).
-Hosts need exactly that, and it is the largest new piece of phase 1:
+Nothing reattaches one session while the server keeps running (E7 §1.4),
+but the agent bridge's existing reattach, `connect(openRestore)`, adopted
+a session's agent when called again in under 2.5 s (spike, A1 R2), so
+hosts need a caller for it, not a new mechanism. What must change is
+recovery: today a restarted server that meets a silent Enhanced or
+Background-over-ACP guest waits 65 s per session, four at a time, then
+parks an Enhanced session `Disconnected` and leaves a Background one
+`Working` with its bridge lost, and nothing reattaches either at the thaw
+(spike, A1). A session on an
+unreachable host is left as it is instead. The steps:
 
 1. The link returns. The host presents its VMs with their generations.
 2. The primary compares them with its placements and applies the current
    egress lists and any revocation.
-3. The primary tells the host to thaw. The host's own clock sets each
-   guest's clock, as the server does after a restore
-   (`internal/runtime/vm/save.go:365-368`).
+3. The primary tells the host to thaw. The guests' clocks need no
+   setting after a freeze ([What a freeze costs](#what-a-freeze-costs)).
 4. The scheduler attaches each session again and marks the gap in its
    timeline.
 
@@ -964,18 +1107,45 @@ After a primary restart the same steps run per host as each reconnects.
 Recovery of the primary's own sessions does not wait for them; a session
 on a host that has not reconnected is *unreachable*, not `interrupted`.
 
+A host's states, as the primary and the host agent see them together:
+
+```mermaid
+stateDiagram-v2
+    [*] --> frozen: host serve starts with the group frozen
+    connected --> grace: no answer to a heartbeat
+    grace --> reattaching: the link returns within the grace period
+    grace --> frozen: the grace period passes, the group is frozen
+    grace --> fenced: an engine operation is running, or the freeze is not confirmed
+    fenced --> frozen: the operation ended or passed its bound, or a retried freeze is confirmed
+    fenced --> reattaching: the link returns
+    frozen --> reattaching: the link returns
+    reattaching --> connected: List with any fence not confirmed, VMs to hold or end handled, egress lists, Group thaw, sessions attached again
+    grace --> lost: a super admin declares it lost
+    fenced --> lost: a super admin declares it lost
+    frozen --> lost: a super admin declares it lost
+    lost --> lost: the link returns, VMs whose run has an end row are killed
+```
+
+A host is declared lost only while its link is not live, and a launch
+that names it is refused from then on. Holds are per VM: on reattaching,
+a VM the primary does not know, or at an older generation, is held and
+listed for an admin while the other VMs thaw. A second control
+connection for a key whose connection still answers is not served, so it
+never reaches these states.
+
 ### What happens when
+
 
 | What happens | What is lost | What recovers by itself | What a person does |
 | --- | --- | --- | --- |
 | The link drops for less than the grace period (30 s proposed) | In-flight calls end as *unavailable* and are retried | Streams reattach | Nothing |
-| The link is down longer | Time; requests in flight inside the VMs | The host freezes the group. Reattaching thaws it | Nothing |
+| The link is down longer | Time; requests in flight inside the VMs | The host freezes the group, or cuts the VMs' network until a running engine operation ends and then freezes it. Reattaching thaws it | Nothing |
 | The primary restarts or updates | A restart shorter than the grace period: nothing; the VMs ran that long with no supervisor. Longer: the same as a link drop, on every host at once | As above, per host | Nothing |
 | The primary's machine dies | Control of everything, until it is back | Hosts stay frozen | Restore the primary from its backup ([install.md](../install.md#what-lives-in-the-data-directory)). It is a single point of failure, as the server is today |
 | The primary is restored from an older backup | Sessions newer than the backup are unknown to it. Hosts removed since the backup are known to it again | Nothing is deleted: a VM the primary does not know is held and listed | An admin decides per VM, and removes again any host removed since the backup. The old primary must be off before the restored one is started |
 | A host loses power | The processes and memory of its VMs, including VMs paused in memory (#1159) | On boot the host reconnects. Saved VMs wake on their next use; the others start from disk or end, as after a server reboot today | Nothing, if it comes back |
 | A host is gone for good | What its sessions changed since the primary last recorded it | — | **Declare lost** in **Settings → Machines**. Its sessions end `interrupted`, their sub-session slots and reports are released, and each can be forked |
-| A host returns with older disks (a restored image), or a copy of a host connects | — | A host that presents an older generation, or a second host with a key that is already connected, is held and listed. A restored image at the same generation is caught per session: the primary knows the last snapshot it recorded, and a VM whose checkout is behind it is held and its branch is not moved back | An admin chooses |
+| A host returns with older disks (a restored image), or a copy of a host connects | — | A VM at an older generation is held and listed; a second control connection for a key that is already connected is listed and not served. A restored image at the same generation is caught per session: the primary knows the last snapshot it recorded, and a VM whose checkout is behind it is held and its branch is not moved back | An admin chooses |
 | A host has a VM the primary did not place there | — | It stays frozen and is listed. The host deletes it only on the primary's explicit call | An admin confirms |
 
 ### What "never twice" means, exactly
@@ -983,14 +1153,17 @@ on a host that has not reconnected is *unreachable*, not `interrupted`.
 - One scheduler issues every `create`, with a generation written first.
 - A placement is never rewritten. A session's disks exist on one machine.
 - Cloudfield never starts a second copy by itself.
-- A host without the primary freezes its VMs after the grace period. A
-  timer in systemd that the host agent pushes back while the link is up
+- A host without the primary freezes its VMs after the grace period;
+  while an engine operation runs it cuts their network at once and
+  freezes when the operation ends or passes its bound. A timer in systemd that the host agent pushes back while the link is up
   does the freeze, so it happens when the agent is the part that died; a
   VM lives in its own unit and outlives the agent
   (`internal/runtime/vm/unit.go:20-21`). The timer then checks the
-  group's `frozen` event. If it cannot confirm the freeze it cuts the
+  group's `frozen` event. If it cannot confirm the freeze within 5 s it cuts the
   VMs' network at the host firewall and keeps trying, which bounds what a
-  running copy can reach without ending its processes.
+  running copy can reach without ending its processes. A fence not
+  confirmed within its 5 s is reported by the host when the link is
+  back, never a silent state.
 
 What this does not give:
 
@@ -1004,7 +1177,8 @@ What this does not give:
 So there is no *safe* way to continue a session elsewhere while its
 machine is merely silent, and the plan does not offer one. **Fork** makes
 a new session, with a new id and a new branch, from the old one's last
-recorded commit; the old session ends `interrupted`, and the primary
+recorded commit in each of its repositories, extra repositories included;
+the old session ends `interrupted`, and the primary
 refuses everything its machine sends for it from then on. The dialog says
 the old copy may still be running if its machine is, and names what it
 holds: the member's login, the gh token and the workspace's secrets. Two
@@ -1045,12 +1219,14 @@ not established.
   address and asks before it joins.
 - A machine that was a Cloudfield server is refused as a host.
 - In phase 1 a host's key is replaced by removing the host and joining
-  again. Replacing it in place comes in phase 2. Only one connection per key is accepted, and a second is
-  listed for an admin and not served.
+  again. Replacing it in place comes in phase 2. A second control connection
+  for a key whose control connection still answers heartbeats is listed
+  for an admin and not served. For a new bulk connection, the primary
+  probes the old one before it replaces it.
 
 ### What a host may do
 
-A host is a machine, not a member. Its connection carries only:
+A host is a machine, not a member. Its connections carry only:
 
 - Answers to the primary's numbered calls, and its reports.
 - Tunnel streams for VMs the primary placed on it, to the sockets the
@@ -1060,6 +1236,30 @@ A host is a machine, not a member. Its connection carries only:
 - Images and packs the primary sends. A host asks the primary for nothing
   by name. It fetches only the signed release, from the release's own
   address, as any server does.
+
+```mermaid
+flowchart LR
+    subgraph H["Host"]
+        HA[Host agent]
+        VM[Session VMs]
+    end
+    SSH["Primary's SSH port"]
+    SOCK["Sockets the primary chose for that session"]
+    REL["The signed release's own address"]
+    ROUTE["Whatever the host routes to: the internet, its LAN, VPN routes, tailnet peers"]
+    LIST["The workspace's listed hosts, never a private, loopback or metadata address"]
+    DB[("Primary's database, git, signing keys, other members' homes")]
+    PADDR["Primary's addresses, directly"]
+    OH[Another host]
+    HA -->|"dials: control and bulk connections"| SSH
+    HA -->|"updates"| REL
+    VM -->|"tunnel streams, while the session lives"| SOCK
+    VM -->|"egress control off, the default"| ROUTE
+    VM -->|"egress control on, through the host's proxy"| LIST
+    VM --x|"dropped by the host's firewall"| PADDR
+    HA --x|"no call or channel reaches it"| DB
+    HA --x|"hosts never talk to each other"| OH
+```
 
 ### What a compromised host gets
 
@@ -1192,25 +1392,29 @@ Two real machines, scripts and results only, as the microVM plan's work
 item 1 was. It passes or fails, and failing sends the plan to
 [another cut](#where-to-cut-inside-a).
 
-| Question | Passes when |
-| --- | --- |
-| Home over the link | The three gates in [Homes](#homes-and-agent-logins) hold |
-| Freeze and thaw | A VM frozen 5 minutes mid-turn, with open terminal, agent bridge and git watch, comes back without ending its session, for Enhanced, Standard and Background |
-| Heartbeat under load | With a 4 GiB pack and a 1 GB image in transfer, no heartbeat is late by more than a third of the grace period |
-| The brake | A memory fill on the host while the primary holds a VM awake does not take the machine down |
-| Throughput | Terminal output and a launch on the far machine, with #1158's step log, are within a factor the owner accepts of the local figures |
-| The primary's cost | CPU, memory and disk on the primary per remote session, so a cap per primary can be stated |
-| Cut at the worst moment | The link is cut during a boot, a save and a restore, and the host agent is killed mid-call: no session is lost, no saved memory is dropped, no VM is created twice |
-| Suspend and return | A host that suspends, and a host that returns after one of its sessions was forked, end with every VM frozen or stopped as the plan says |
-| The link itself | Drops per day and round-trip time between the two machines, over a week |
+| Question | Passes when | Result |
+| --- | --- | --- |
+| Home over the link | The three gates in [Homes](#homes-and-agent-logins) hold | Replay: fail as built, pass with request ids and kept results. Speed: pass to about 11 ms round trip as built, at 41 ms only with the exec trampoline fix. Refresh: fail for a login shared by two VMs; the same loss happens on one machine today (#1493), so the far home is not shown to be worse, except one unresolved run of the `mkdir` lock (590 of 600 kept against 600 locally); run on one host, with stand-in writers; a real login not run |
+| Freeze and thaw | A VM frozen 5 minutes mid-turn, with open terminal, agent bridge and git watch, comes back without ending its session, for Enhanced, Standard and Background | Pass for a freeze alone in all modes. With a server restart while frozen: fail on today's code for Enhanced and Background over ACP; the existing reattach passes when called again |
+| Heartbeat under load | With a 4 GiB pack and a 1 GB image in transfer, no heartbeat is late by more than a third of the grace period | Two connections pass (worst 0.5 s on the slowest profile); one connection fails there (12.0 s) |
+| The brake | A memory fill on the host while the primary holds a VM awake does not take the machine down | Pass on one machine and on the host; the guard skipped VMs with a command in flight (fail) |
+| Throughput | Terminal output and a launch on the far machine, with #1158's step log, are within a factor the owner accepts of the local figures | A bare launch (no checkout, home or agent) within 2x local up to 20 ms added each way, not at 50 ms; echo passes at every delay; bulk terminal output falls steeply with delay |
+| The primary's cost | CPU, memory and disk on the primary per remote session, so a cap per primary can be stated | Numbers only: a busy terminal 0.32 core, 24 to 30 MiB per VM for the file service; the cap is set by CPU first |
+| Cut at the worst moment | The link is cut during a boot, a save and a restore, and the host agent is killed mid-call: no session is lost, no saved memory is dropped, no VM is created twice | Pass 48 of 48, once the primary's rule for an interrupted call was set per operation |
+| Suspend and return | A host that suspends, and a host that returns after one of its sessions was forked, end with every VM frozen or stopped as the plan says | Pass with suspend simulated; two faults: a graceful stop against a frozen guest took 2 min 10 s, and systemd's unit stop thawed the group for 36 to 51 ms |
+| The link itself | Drops per day and round-trip time between the two machines, over a week | Running since 2026-12-03; the first 3.5 hours inside one Azure region (0 drops, median 0.70 ms) are weak evidence |
+
+The record, with each measurement, what changes the build and what was
+not shown, is
+[`research/2026-11-27-multi-machine/spike/`](../../research/2026-11-27-multi-machine/spike/README.md).
 
 ### Phase 1: a second machine takes session VMs
 
 | Step | After it a person can |
 | --- | --- |
-| 1a. A machine and a generation on session rows; every sweep in E1 §6 given its rule for an unreachable machine; recovery that does not wait for hosts | Nothing new. Needed by everything after |
-| 1b. Join, the host identity and its handler, the two connections, heartbeat, reports, the Machines page, the allow lists and caps | See a second machine in **Settings → Machines**. It runs nothing yet |
-| 1c. The first whole slice: numbered host calls, the tunnel, image and checkout staging, per-host network, egress and DNS, the group freeze, reattaching, the home path the spike chose, *declare lost* and *fork* | Start a session on machine two by naming it, use it, lose the link and get it back, and lose the machine |
+| 1a. A machine and a generation on session rows; every sweep in E1 §6 given its rule for an unreachable machine; recovery that does not wait for hosts. **Merged:** #1436, #1459 | Nothing new. Needed by everything after |
+| 1b. Join, the host identity and its handler, the two connections, heartbeat, reports, the Machines page, the allow lists and caps. **Merged:** #1437 | See a second machine in **Settings → Machines**. It runs nothing yet |
+| 1c. The first whole slice: numbered host calls, the tunnel, image and checkout staging, per-host network, egress and DNS, the group freeze with a bound and a test for each engine operation, the primary's memory guard for a host (without it a host's brake freezes VMs that nothing saves: spike, A2), reattaching, the home path the spike chose, its replay rule tested across a restart of the file service, and its `mkdir` lock gate on two real machines before the first remote launch merges, *declare lost* and *fork* | Start a session on machine two by naming it, use it, lose the link and get it back, and lose the machine |
 | 1d. Placement by room, the queue across machines, a primary that takes no sessions | Stop choosing machines |
 
 Cost: about 20 pull requests; 1c is most of them and cannot be split into
@@ -1276,6 +1480,14 @@ delegated them: each as recommended.
    cut to examine is a host that supervises its own sessions.
    **Decided: yes.** A host freezes its VMs when it loses the primary, and
    on a primary restart, if the spike passes.
+   **Changed after the spike, confirmed by the owner's liaison
+   2026-12-03:** while an engine operation is running when the grace
+   period ends, the host cuts its VMs' network at once and freezes the
+   group when the operation ends, since the engine's boot and restore
+   timers keep counting in a frozen group. The wait is bounded by a
+   number for each of create, boot, save and restore, each with a test,
+   and a fence not confirmed within its 5 s is reported by the host when
+   the link is back ([Calls to a host](#calls-to-a-host)).
 2. **One home served from the primary, or a home and a sign-in per
    machine?** Recommended: one home, for machines the team trusts as much
    as the primary, if it passes its gates. People sign in once and no
@@ -1285,6 +1497,14 @@ delegated them: each as recommended.
    sign-in per machine, and is the fallback if a gate fails.
    **Decided: one member home served from the primary,** for machines the
    owner trusts.
+   **Changed after the spike, confirmed by the owner's liaison
+   2026-12-03:** the Refresh gate failed for a login shared by two VMs,
+   and the same loss happens on one machine today (#1493). Phase 1 serves
+   one home from the primary with no limit per login; a home per machine
+   is the fallback if a far home is shown to be worse than local. Before
+   the first remote launch merges, the `mkdir` lock gate runs on two real
+   machines; a difference goes to the liaison with numbers before 1c
+   merges ([Homes](#homes-and-agent-logins)).
 3. **May a host link run through the hosted edge?** Recommended: no. The
    link needs LAN-grade speed, and the relay is capped and metered.
    **Decided: no.** Hosts do not connect through the hosted edge.
@@ -1298,18 +1518,14 @@ delegated them: each as recommended.
 
 - What happened on 2026-11-26 beyond the brief's summary. Nothing in the
   repository records it (E1 §10).
-- Everything the spike asks: the file service's time per operation, local
-  or remote; whether agents work with a home across a link; whether a
-  login survives two machines refreshing it across a cut link; whether a
-  long freeze ends a session; the heartbeat under load; the brake with
-  remote holds; the primary's cost per remote session.
-- How Claude Code, Codex and OpenCode write their login and conversation
-  files (one write, or truncate then write), which decides what a cut link
-  can leave behind.
+- What the spike did not show (its "Not shown"): real agents refreshing a
+  real login, and whether `mkdir` and `flock` locks hold between two
+  machines; a real agent with a real model across a freeze; a freeze
+  longer than 5 minutes, and an idle session frozen; a cut that outlasts
+  the grace period during an operation that outlasts it; a real suspend;
+  the real server's cost per remote session; a link between two sites.
 - Whether a vendor revokes every token of a login when an old refresh
   token is used again.
-- Whether a VM's record can read "exited" partway through a restore, which
-  the rule for unknown calls depends on.
 - Whether a fork can resume an agent's conversation, per agent.
 - A host that supervises and records its own sessions and streams events
   to the primary: not sized against the code.
@@ -1364,7 +1580,8 @@ What they changed:
 A fourth reviewer, a fresh Opus, re-checked this revision
 ([`recheck.md`](../../research/2026-11-27-multi-machine/reviews/recheck.md)):
 15 findings, two blocking. They are fixed above: holds per VM that the
-brake cannot clear, operation clocks that stop during a link freeze,
+brake cannot clear, operations during a link freeze (since changed: the
+freeze waits for the operation, with the network fenced),
 when a generation changes, what a fork's old copy can still do, the tag
 check, withdrawing a machine, and eight places where the plan
 contradicted itself or its summary. That last round of fixes was not
@@ -1388,6 +1605,7 @@ What was rejected, and why:
 - **"Use one refresher or a broker per login."** A broker for Claude Code
   and Codex was built and removed after it failed its canary. The plan
   gates on a test per agent, limits a failing agent to one machine per
-  login, and falls back to a home per machine.
+  login, and falls back to a home per machine. [The spike changed this:
+  no limit per login; see [Homes](#homes-and-agent-logins).]
 - **"Do not count RPCs as effort."** Accepted in wording, but the counts
   stay: they are the only measure of the cuts that came from the code.

@@ -73,7 +73,7 @@ describe('signed-out login', () => {
     render(<SessionFailureCallout run={record} session={signedOutSession()} switchable={false} shells={shells} nav={{ go: vi.fn(), reveal: vi.fn(), focusComposer: vi.fn(), focusRequest: vi.fn() }} />)
     expect(screen.queryByRole('button', { name: 'Sign in on Agents' })).toBeNull()
     expect(screen.getByText('The agent is not signed in')).toBeDefined()
-    expect(screen.getByText(/This session signs in with another member's account\. They sign in again on their Agents page or with/).textContent).toContain('aether agent login claude')
+    expect(screen.getByText(/This session signs in with another member's account\. They sign in again on their Agents page or with/).textContent).toContain('cloudfield agent login claude')
   })
 })
 

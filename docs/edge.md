@@ -118,7 +118,7 @@ join links. To move it, at a quiet time:
    apply it with:
      sudo systemctl restart aether-server
    to move back:
-     sudo aether-server edge move https://edge.onaether.dev
+     sudo cloudfield-server edge move https://edge.onaether.dev
    ```
 
    A refusal prints one line from the table below, exits 1 and writes
@@ -159,7 +159,7 @@ the request came in on, which the edge still announces. Device tokens are
 stored per address, though, and join links, claim codes and connector URLs
 the server issues after the move name the new address. A member whose
 machine holds a token only for the old address gets `not signed in to
-edge.cloudfield.ai; run: aether login --edge https://edge.cloudfield.ai` from
+edge.cloudfield.ai; run: cloudfield login --edge https://edge.cloudfield.ai` from
 such a link, and runs that once.
 
 `edge move <address>` works for any edge that serves
@@ -351,7 +351,7 @@ This binds your GitHub account to your own member, changes no role, and adds the
 edge to the current link. If the server already has an owner it prints `this
 server is already connected to <edge url> as github <login>` and changes
 nothing. Any other claim on a server with members is refused with `server is
-already claimed`. `cloudfield link --claim` adds `; link it with: aether link
+already claimed`. `cloudfield link --claim` adds `; link it with: cloudfield link
 <server id>`, which is also the answer when you run a claim again after it
 succeeded. Until the edge has recorded the server, `cloudfield invite
 --github|--email`, the Invite dialog and `cloudfield member link` are refused with
@@ -384,14 +384,14 @@ unreadable because it ran without `sudo`:
 
 ```
 the edge is off: edge-url is empty in /etc/aether/server.conf; turn it on with:
-  sudo aether-server config set edge-url https://edge.cloudfield.ai
+  sudo cloudfield-server config set edge-url https://edge.cloudfield.ai
 ```
 
 When the edge's key changed, the server keeps retrying and logs this. Run `edge
 trust` only after the edge's operator confirms the new fingerprint:
 
 ```
-edge key changed: pinned SHA256:<old>, edge presents SHA256:<new>; if the edge's operator rotated its key, or edge-url now names another edge, run `aether-server edge trust`
+edge key changed: pinned SHA256:<old>, edge presents SHA256:<new>; if the edge's operator rotated its key, or edge-url now names another edge, run `cloudfield-server edge trust`
 ```
 
 The server has no owner under a key it was not claimed with, so it reports itself
@@ -1598,8 +1598,8 @@ byte. When the relay fails, the client connects through the edge once more,
 asking for no relay, and prints:
 
 ```
-aether: connect to server <server id> through a regional relay: <the relay's error, naming its host>
-aether: reached server <server id> through <edge host> instead
+cloudfield: connect to server <server id> through a regional relay: <the relay's error, naming its host>
+cloudfield: reached server <server id> through <edge host> instead
 ```
 
 For the next 10 minutes it asks that edge for no relay; the time of the
@@ -1712,10 +1712,10 @@ client the edge still sends there gets the relay's refusal, or no answer
 within 3 seconds, connects through the edge instead and says so
 ([Regional relays](#regional-relays)). A server that cannot attach a
 connection at the relay the edge named tells the edge at once that it has no
-relay, so the edge carries its connections from then on
-([How a server chooses](#how-a-server-chooses)); the edge counts each such
-failure in `aether_edge_refusals_total{reason="server did not attach at the
-regional relay"}` and logs it with the server's error.
+relay, so the edge carries its connections until that server's next
+measurement ([How a server chooses](#how-a-server-chooses)); the edge
+counts each such failure in `aether_edge_refusals_total{reason="server did
+not attach at the regional relay"}` and logs it with the server's error.
 
 `aether-edge relays list` reads the edge's `/readyz` on its metrics listener,
 as `healthcheck` does (`--metrics-listen`, `AETHER_EDGE_METRICS_LISTEN`), and
@@ -1766,8 +1766,12 @@ regional relays ignore the list, send nothing, and count as `edge`.
 
 The choice decides who carries the server's next connections; connections
 already open stay where they are. A server that could not attach a
-connection at a relay reports no relay at once, and measures that relay no
-more until its next control connection.
+connection at a relay reports no relay at once, and leaves that relay out
+until its next measurement, which measures it like any other. On a network
+that passes the server's `GET /v1/relay` but not its connection to the
+relay, that relay can win every measurement: the first connection after
+each fails there, and its client connects through the edge instead
+([Regional relays](#regional-relays)), about once every 10 minutes.
 
 `sudo cloudfield-server edge status` shows the latest measurement while the
 server is connected. The server writes it to `edge/status.json` in its data
@@ -1877,7 +1881,7 @@ Check from another machine:
    sudo cloudfield-server edge claim-code
    ```
 
-   Then `cloudfield link --claim <code> --edge https://<relay-host>` and `aether
+   Then `cloudfield link --claim <code> --edge https://<relay-host>` and `cloudfield
    sessions` on the laptop.
 
 ### Monitoring
@@ -2013,7 +2017,7 @@ docker exec aether-edge aether-edge backup - > edge-$(date -u +%Y%m%d).db
 rotate them and copy them off the machine. A lost `edge.db` forgets every
 account, device token and owner: each client runs `cloudfield login` again, and each
 server drops its owner and logs ``edge: the edge does not know this server's
-owner; claim it again with a code from `aether-server edge claim-code` ``.
+owner; claim it again with a code from `cloudfield-server edge claim-code` ``.
 Members, roles and devices live on the servers and survive. Restoring an older
 backup brings back device tokens revoked since; a device revoked on a server
 stays revoked there.
@@ -2170,10 +2174,9 @@ The empty `OnCalendar=` drops the unit's 04:00 time; without it the timer
 fires at both.
 
 A server that could not attach a connection at the relay while it restarted
-measures that relay no more until its next control connection
-([How a server chooses](#how-a-server-chooses)). When the edge updates after
-the relay, its restart gives every server one; otherwise such a server's
-connections go through the edge until its control connection next ends.
+sends its connections through the edge until its next measurement, within
+about 10 minutes, chooses the relay again
+([How a server chooses](#how-a-server-chooses)).
 
 #### First upgrade
 
