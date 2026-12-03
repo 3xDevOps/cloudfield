@@ -1,0 +1,1185 @@
+[
+ {
+  "id": "SH-4",
+  "row": "/var/lib/aether -> /var/lib/cloudfield (with aether.db, /etc/aether, aether-server.service, aether.slice, real server files, aether-omp)",
+  "group": "server-host",
+  "release": "R1",
+  "title": "test(server): run the server under a real systemd to prove the name move",
+  "does": "Adds the systemd harness (the trial): v0.10.0 binary and data directory under systemd 249/252/255 on the hosts of trials/01-systemd-harness.md section 2 (a systemd container only for its stand-in-unit cases); StateDirectory through a link, alias drop-ins and journalctl, slice alias, usermod with a busy broker, mount-point moves, restores, saved/running/cold VMs, kill-and-rerun. Cases needing no new code run against v0.10.0 first. Changes no name.",
+  "files": [
+   "internal/server/restart_integration_test.go",
+   "internal/server/upgrade_release_integration_test.go",
+   "internal/serverupdate/trial_test.go",
+   "cmd/aether-server/links_test.go",
+   "docs/testing.md"
+  ],
+  "depends_on": [],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "Trial cases of research/2026-12-03-names-under-the-hood/trials/01-systemd-harness.md against v0.10.0; results decide SH-1 and SH-3 (and decision 2 (a) or (c)).",
+  "size": "L",
+  "who": "opus"
+ },
+ {
+  "id": "SH-1",
+  "row": "/var/lib/aether -> /var/lib/cloudfield (with aether.db, /etc/aether, aether-server.service, aether.slice, real server files, aether-omp)",
+  "group": "server-host",
+  "release": "R1",
+  "title": "feat(server): read both the aether and cloudfield server layouts",
+  "does": "Every server reads /etc/cloudfield/server.conf else /etc/aether, either database name, either unit name, cloudfield.slice when its unit file exists else aether.slice, cloudfield-omp else aether-omp; start guards (a)-(e) refuse a start that would make a new database or host key; one schema step. Writes no new name on an existing host. The VM half (--slice= in internal/runtime/vm/unit.go:39) waits for the multi-machine VM unit pull request; the container half does not.",
+  "files": [
+   "internal/serversetup/config.go",
+   "internal/serversetup/unit.go",
+   "internal/serverunit/serverunit.go",
+   "internal/server/server.go",
+   "internal/serverupdate/trial.go",
+   "internal/serverupdate/apply.go",
+   "internal/runtime/docker_cgroup.go",
+   "internal/runtime/vm/unit.go",
+   "internal/runtime/vm/freeze.go",
+   "internal/runtime/vm/stats.go",
+   "internal/runtime/vm/save.go",
+   "internal/gitengine/files.go",
+   "internal/gitengine/safe_git.go",
+   "internal/serversetup/omp.go",
+   "internal/selfupdate/links.go",
+   "internal/store/migrate.go",
+   "cmd/aether-server/main.go"
+  ],
+  "depends_on": [
+   "SH-4"
+  ],
+  "blocked_by": "systemd trial",
+  "owner": "unassigned",
+  "gate": true,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "Open aether.db through a link, crash before checkpoint, the other name sees every row and the WAL is cloudfield.db-wal; each start guard refuses with its fix; old binary refuses the new schema (migrate.go:2959), preflight refuses the downgrade.",
+  "size": "L",
+  "who": "opus"
+ },
+ {
+  "id": "SH-2",
+  "row": "/var/lib/aether -> /var/lib/cloudfield (with aether.db, /etc/aether, aether-server.service, aether.slice, real server files, aether-omp)",
+  "group": "server-host",
+  "release": "R1",
+  "title": "feat(server): install new servers with the cloudfield layout",
+  "does": "Fresh installs get /var/lib/cloudfield, cloudfield.db, /etc/cloudfield/server.conf and cloudfield-server.env, a real cloudfield-server.service (new Description=, Documentation= at 3xDevOps/cloudfield, User= comment text) with aether-server.service as alias, only cloudfield.slice, cloudfield-omp, real cloudfield-server and cloudfield files with the old names as links. install.sh and deploy.sh resolve links before writing; a moved host refuses a release older than R1. --version older than R1 keeps today's layout; existing hosts change nothing.",
+  "files": [
+   "internal/serversetup/unit.go",
+   "internal/serversetup/config.go",
+   "internal/serversetup/install.go",
+   "internal/serversetup/omp.go",
+   "scripts/install.sh",
+   "scripts/deploy.sh",
+   "cmd/aether-server/update.go",
+   "packaging/systemd"
+  ],
+  "depends_on": [
+   "SH-1"
+  ],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": true,
+  "switch_gate": false,
+  "audit_exception": "PR #1591 stays lines for scripts/install.sh \"running aether-server setup\" and cmd/aether-server/update.go \"ExecStart does not run `aether-server serve`\", where they name the fresh-install file",
+  "tests": "PR 4 harness: fresh install starts by both unit names, ps -o comm= shows cloudfield-serv, install.sh --version over a moved host, deploy-test.sh, an old install run by hand writes old text through the link and the unit still starts.",
+  "size": "L",
+  "who": "opus"
+ },
+ {
+  "id": "SH-6",
+  "row": "server AETHER_* variables (AETHER_BROWSER_IMAGE, AETHER_AGENT_DEFINITIONS, AETHER_NO_UPDATE_CHECK)",
+  "group": "server-host",
+  "release": "R1",
+  "title": "fix(server): name the CLOUDFIELD_* variables in server help and docs",
+  "does": "serve --help and docs/install.md name CLOUDFIELD_BROWSER_IMAGE, CLOUDFIELD_AGENT_DEFINITIONS, CLOUDFIELD_NO_UPDATE_CHECK. AETHER_* stay read forever through internal/envname.",
+  "files": [
+   "cmd/aether-server/main.go",
+   "internal/serverupdate/check.go",
+   "cmd/aether-server/vm.go",
+   "docs/install.md"
+  ],
+  "depends_on": [],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "Existing internal/envname tests (readers_test.go); none added; text only, an older server prints the old help.",
+  "size": "S",
+  "who": "sonnet"
+ },
+ {
+  "id": "SH-3",
+  "row": "/var/lib/aether -> /var/lib/cloudfield (with aether.db, /etc/aether, aether-server.service, aether.slice, real server files, aether-omp)",
+  "group": "server-host",
+  "release": "R2",
+  "title": "feat(server): move an existing server to the cloudfield names on request",
+  "does": "Adds sudo cloudfield-server migrate-names and --undo: stops the server, takes the update lock, refuses an open swap record, checkpoints, exchanges each pair by renameat2 leaving the old name a link, rewrites stored /var/lib/aether/ paths (runs, run_repos, member_merges, vm.json, launch.json, alternates), renames .prev files and aether-omp, writes new unit and slice, prints mount-point steps. A start-up line names the command. Old names stay links and aliases forever. Steps are written from what SH-4 shows; built only if the trial passes (decision 2).",
+  "files": [
+   "cmd/aether-server/main.go",
+   "internal/serversetup/unit.go",
+   "internal/serverupdate/trial.go",
+   "internal/store/migrate.go",
+   "internal/runtime/vm/save.go",
+   "internal/harness/package_exchange_linux.go"
+  ],
+  "depends_on": [
+   "SH-1",
+   "SH-2",
+   "SH-4",
+   "GATE-1"
+  ],
+  "blocked_by": "systemd trial",
+  "owner": "unassigned",
+  "gate": true,
+  "switch_gate": true,
+  "audit_exception": "",
+  "tests": "PR 4 harness plus a fault injected between every step: move, kill after each step, rerun, --undo, rerun; restores of pre- and post-move archives; VM saved/running/cold woken after; trial rollback restores cloudfield.db.pre-update.",
+  "size": "L",
+  "who": "opus"
+ },
+ {
+  "id": "SH-5",
+  "row": "/var/lib/aether -> /var/lib/cloudfield (with aether.db, /etc/aether, aether-server.service, aether.slice, real server files, aether-omp)",
+  "group": "server-host",
+  "release": "R2",
+  "title": "docs(install): document the moved server layout, backup and restore",
+  "does": "docs/install.md, failure-handling.md, slack.md for the moved layout: manual rollback with cloudfield-server.prev, backup list with ssh/, edge/, push/, slack/, the restore steps on a plain directory and on a mount point, uninstall for both layouts, journal filters, pgrep -f cloudfield-server. Old-path lines stay where they describe an unmoved host.",
+  "files": [
+   "docs/install.md",
+   "docs/failure-handling.md",
+   "docs/slack.md"
+  ],
+  "depends_on": [
+   "SH-3"
+  ],
+  "blocked_by": "release R1 stable",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "PR #1591 stays lines for docs/failure-handling.md and docs/install.md \"'aether-server serve'\" and \"`aether-server (serve|mcp)` process\" (pgrep lines)",
+  "tests": "The restore blocks run by the PR 4 harness (cases F2, M1, M2) exactly as printed, from a sudoer's non-root shell against the 0700 data directory, with an archive that lacks an identity directory; make public-audit.",
+  "size": "M",
+  "who": "sonnet"
+ },
+ {
+  "id": "CLI-1",
+  "row": "real file aether on Linux and macOS, and the path written into ssh config, core.sshCommand, daemon unit",
+  "group": "client",
+  "release": "R1",
+  "title": "feat(cli): write cloudfield into ssh config, git and the daemon unit",
+  "does": "selfPath tries cloudfield then aether; the daemon unit, ProxyCommand and core.sshCommand name cloudfield when rewritten by ssh-config, link --repo or daemon install; aetherEdgeSSH also accepts cloudfield and cloudfield.exe. Old values keep working.",
+  "files": [
+   "internal/cli/edgessh.go",
+   "internal/localops/daemon.go",
+   "internal/localops/link.go",
+   "internal/cli/runssh.go",
+   "desktop/main.js"
+  ],
+  "depends_on": [],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "internal/cli edgessh_test.go, runssh_test.go, internal/localops daemon_test.go for both paths; client upgrade test from a released CLI's real config directory and back with update --version.",
+  "size": "M",
+  "who": "opus"
+ },
+ {
+  "id": "CLI-2",
+  "row": "real file aether on Linux and macOS, and the path written into ssh config, core.sshCommand, daemon unit",
+  "group": "client",
+  "release": "R1",
+  "title": "feat(selfupdate): make cloudfield the real CLI file and aether a link",
+  "does": "Where no aether-server sits beside the CLI, and cloudfield is absent, the link to aether that Link makes, or a hard link to aether's own file (a swap cut short), install and update swap by four renames so cloudfield is the real file and aether a relative link; each step leaves both names working; a root-owned directory prints the one sudo line. Anything else at cloudfield, including two regular files with different inodes, is left as it is and the CLI says once that both exist. Windows unchanged (decision 5).",
+  "files": [
+   "internal/selfupdate/update.go",
+   "internal/selfupdate/links.go",
+   "cmd/aether/update.go"
+  ],
+  "depends_on": [
+   "CLI-1"
+  ],
+  "blocked_by": "CLI swap trial",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "PR #1591 stays line for internal/selfupdate/update.go \"Cloudfield wants to replace %s with aether %s\" (the macOS dialog then names cloudfield)",
+  "tests": "internal/selfupdate link tests per swap state, including a same-inode cloudfield (finished) and a foreign cloudfield or two regular files with different inodes (neither changed), and the printed sudo line for a directory other than /usr/local/bin; client upgrade test, including update --version to an older release and back, and the mv -f installer case.",
+  "size": "M",
+  "who": "opus",
+  "state": "waits for trial 03 (CLI swap)"
+ },
+ {
+  "id": "CLI-3",
+  "row": "real file aether on Linux and macOS, and the path written into ssh config, core.sshCommand, daemon unit",
+  "group": "client",
+  "release": "R1 (main)",
+  "title": "feat(install): install the CLI as cloudfield with aether as a link",
+  "does": "scripts/install.sh writes cloudfield as the real file and aether as a link on Linux and macOS, under CLI-2's condition on what is at cloudfield; a rerun over the old layout converts it. The old name is never dropped.",
+  "files": [
+   "scripts/install.sh",
+   "scripts/install-test.sh"
+  ],
+  "depends_on": [
+   "CLI-2"
+  ],
+  "blocked_by": "CLI swap trial",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "make test-scripts (scripts/install-test.sh): new layout, a rerun over the old, and a foreign regular cloudfield left unchanged.",
+  "size": "M",
+  "who": "sonnet",
+  "state": "waits for trial 03 (CLI swap)"
+ },
+ {
+  "id": "CENV-1",
+  "row": "client variables AETHER_CONFIG_DIR, AETHER_BIN, AETHER_NO_UPDATE_CHECK",
+  "group": "client",
+  "release": "R1",
+  "title": "fix(cli): name the CLOUDFIELD_* variables in help and messages",
+  "does": "Help, usage, errors and docs name CLOUDFIELD_<NAME>; a message about a set variable names the one that is set. AETHER_* stay read forever.",
+  "files": [
+   "internal/selfupdate/check.go",
+   "cmd/aether/update.go",
+   "cmd/aether/gui_build.go",
+   "docs/install.md"
+  ],
+  "depends_on": [],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "cmd/aether update tests for the opt-out text; internal/envname/envname_test.go covers precedence; text only.",
+  "size": "S",
+  "who": "sonnet"
+ },
+ {
+  "id": "SSH-1",
+  "row": "~/.ssh/aether_config, its Include line, aether_known_hosts, HostKeyAlias aether",
+  "group": "client",
+  "release": "R1",
+  "title": "feat(cli): accept cloudfield session hosts beside aether in ssh files",
+  "does": "TrustRunHostKey writes cloudfield,aether into both known-hosts files; the block file matches *.cloudfield *.aether; every CLI start rewrites an old-only block file that carries the ssh-config header; RunHostID strips either suffix. A file without the header is left alone.",
+  "files": [
+   "internal/cli/runssh.go",
+   "cmd/aether/ssh.go",
+   "cmd/aether/main.go"
+  ],
+  "depends_on": [],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": true,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "runssh_test.go, cmd/aether ssh_test.go; new real-OpenSSH ssh -G check on old-only, new-only, both and shimmed layouts; installer case: after the first command of the new CLI, ssh -G <id>.cloudfield resolves.",
+  "size": "M",
+  "who": "opus"
+ },
+ {
+  "id": "SSH-2",
+  "row": "~/.ssh/aether_config, its Include line, aether_known_hosts, HostKeyAlias aether",
+  "group": "client",
+  "release": "R2",
+  "title": "feat(cli): write ~/.ssh/cloudfield_config from cloudfield ssh-config",
+  "does": "ssh-config writes cloudfield_config (HostKeyAlias cloudfield, both known-hosts files), turns aether_config into an Include of it, and replaces exactly its two lines in ~/.ssh/config; update prints the command once. Old files are never deleted; an edited Include still reaches the new block.",
+  "files": [
+   "internal/cli/runssh.go",
+   "cmd/aether/ssh.go"
+  ],
+  "depends_on": [
+   "SSH-1"
+  ],
+  "blocked_by": "release R1 stable",
+  "owner": "unassigned",
+  "gate": true,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "R2 layout in the client upgrade test and its installer case; downgrade to R1 works, to v0.10.0 fixed by aether ssh-config; ssh -G check.",
+  "size": "M",
+  "who": "opus"
+ },
+ {
+  "id": "HOST-1",
+  "row": "session host <id>.aether -> <id>.cloudfield",
+  "group": "client",
+  "release": "R1",
+  "title": "feat(desktop): open editor links for .cloudfield session hosts",
+  "does": "The desktop shell's allow-list takes editor links ending .cloudfield/workspace as well as .aether/workspace. Nothing emits the new suffix yet.",
+  "files": [
+   "desktop/main.js"
+  ],
+  "depends_on": [],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "desktop node --test (make test-scripts) for both suffixes.",
+  "size": "S",
+  "who": "sonnet"
+ },
+ {
+  "id": "HOST-2",
+  "row": "session host <id>.aether -> <id>.cloudfield",
+  "group": "client",
+  "release": "R3",
+  "title": "feat(dashboard): show sessions as <id>.cloudfield in ssh and editors",
+  "does": "RunHostSuffix becomes .cloudfield; the dashboard, ssh-config output and docs show it. .aether accepted for good.",
+  "files": [
+   "internal/cli/runssh.go",
+   "cmd/aether/ssh.go",
+   "web/src/routes/run/open-in-editor.tsx"
+  ],
+  "depends_on": [
+   "SSH-1",
+   "HOST-1"
+  ],
+  "blocked_by": "release R2 stable",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "runssh_test.go (both suffixes), dashboard unit test of runHost, the ssh -G check; a CLI back at R1 still resolves.",
+  "size": "M",
+  "who": "sonnet"
+ },
+ {
+  "id": "CLI-COPY",
+  "row": "Leftover text: CLI output (copy sweep), with aether-login-exit",
+  "group": "client",
+  "release": "R1",
+  "title": "fix(cli): say cloudfield in CLI, installer and docs output",
+  "does": "Copy sweep: 359 CLI string literals (error prefix aether:, version line, ErrNotLinked, daemon lines), install.sh and install.ps1 output, %TEMP%\\aether-install.ps1, docs naming the client group's names, aether-login-exit -> cloudfield-login-exit. Names a reader needs (old servers, Windows cloudfield.cmd) keep their PR #1591 stays line.",
+  "files": [
+   "cmd/aether",
+   "internal/localops",
+   "internal/cli",
+   "internal/selfupdate",
+   "internal/localgw",
+   "internal/syncd",
+   "scripts/install.sh",
+   "scripts/install.ps1",
+   "scripts/install-test.sh",
+   "docs/install.md",
+   "docs/terminal.md"
+  ],
+  "depends_on": [
+   "CENV-1",
+   "UPD-2",
+   "CLI-1"
+  ],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "PR #1591 stays lines this sweep makes untrue (for example cmd/aether/update.go \"refusing to install aether-server %s\"); each one kept must still name its reader",
+  "tests": "cmd/aether agent login tests; scripts/install-test.sh asserts the new install: prefix; text only, no upgrade case.",
+  "size": "L",
+  "who": "sonnet"
+ },
+ {
+  "id": "INT-1",
+  "row": "aether-internal in agent text, hook output and ps",
+  "group": "sessions",
+  "release": "R1",
+  "title": "feat(scheduler): tell agents in new sessions to run cloudfield-internal",
+  "does": "All role-card, usage and hook text goes through coordhooks.Named with the per-container choice, VM sessions included. The old path stays mounted in every container and is read forever.",
+  "files": [
+   "internal/coordhooks/guide.go",
+   "internal/scheduler/coauthors.go",
+   "internal/coordcli/cli.go",
+   "internal/scheduler/coordination.go"
+  ],
+  "depends_on": [
+   "GATE-1"
+  ],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": true,
+  "audit_exception": "",
+  "tests": "internal/coordhooks/guide_test.go keeps old-name.golden; a VM case in the containerCLI tests; base upgrade test from v0.10.0: old session keeps old text, new one gets new.",
+  "size": "M",
+  "who": "opus"
+ },
+ {
+  "id": "INT-2",
+  "row": "aether-internal in agent text, hook output and ps",
+  "group": "sessions",
+  "release": "R1",
+  "title": "feat(scheduler): run cloudfield-internal where the container has it",
+  "does": "Server execs use cloudfield-internal where the container has it; hook file prints the new path. Old containers keep aether-internal; hook copies in homes are not rewritten.",
+  "files": [
+   "internal/scheduler/acp_keeper.go",
+   "internal/runtime/vm/exec.go",
+   "internal/coordtransport/paths.go"
+  ],
+  "depends_on": [
+   "INT-1"
+  ],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": true,
+  "audit_exception": "",
+  "tests": "containerCLI tests for Docker and VM; base upgrade test and downgrade case (old binary execs the old path every container has).",
+  "size": "S",
+  "who": "opus"
+ },
+ {
+  "id": "OPT-1",
+  "row": "/opt/aether/aether-server mcp -> /opt/cloudfield/cloudfield-server",
+  "group": "sessions",
+  "release": "R1",
+  "title": "feat(scheduler): run the session MCP server from /opt/cloudfield",
+  "does": "New containers also mount the staged binary at /opt/cloudfield/cloudfield-server (after the fingerprint) and /opt/cloudfield is reserved; the server passes the new path where the container has it. /opt/aether stays in every container forever.",
+  "files": [
+   "internal/runtime/mounts.go",
+   "internal/scheduler/acp_driver.go",
+   "internal/assistant/assistant.go",
+   "internal/codexapp/launch.go",
+   "docs/mcp-bridge.md"
+  ],
+  "depends_on": [],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "PR #1591 stays line for docs/mcp-bridge.md \"`aether-server mcp --assistant`\" if the doc now names the new path",
+  "tests": "One unit test of the path choice; base tests (their probes call the bridge); downgrade: old binary passes /opt/aether, which new containers have.",
+  "size": "S",
+  "who": "opus"
+ },
+ {
+  "id": "RUN-1",
+  "row": "/run/aether and its files -> /run/cloudfield",
+  "group": "sessions",
+  "release": "R1",
+  "title": "feat(scheduler): mount session files at /run/cloudfield too",
+  "does": "Bind the same host directory at /run/cloudfield and reserve it; launch arguments, the supervisor's next-command and the co-author text pick the path per container. /run/aether stays mounted until R3.",
+  "files": [
+   "internal/runtime/mounts.go",
+   "internal/scheduler/coordination.go",
+   "internal/scheduler/supervisor.go",
+   "internal/scheduler/coauthors.go",
+   "internal/coordtransport/paths.go"
+  ],
+  "depends_on": [
+   "GATE-1"
+  ],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": true,
+  "audit_exception": "",
+  "tests": "internal/guest/helper/kvm_linux_test.go mounts /run/aether in a VM and gets the second target; base upgrade and downgrade tests.",
+  "size": "M",
+  "who": "opus"
+ },
+ {
+  "id": "RUN-2",
+  "row": "/run/aether and its files -> /run/cloudfield",
+  "group": "sessions",
+  "release": "R3",
+  "title": "feat(scheduler): stop mounting /run/aether in new sessions",
+  "does": "New containers no longer get /run/aether (decision 16); containers made from R1 to R3 keep both until they end. Carries a schema step so the downgrade is refused.",
+  "files": [
+   "internal/runtime/mounts.go",
+   "internal/scheduler/coordination.go",
+   "internal/store/migrate.go"
+  ],
+  "depends_on": [
+   "RUN-1"
+  ],
+  "blocked_by": "release R2 stable",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": true,
+  "audit_exception": "",
+  "tests": "Base upgrade test: an R1-made container keeps both mounts, a new one has only /run/cloudfield; downgrade refused by the schema step.",
+  "size": "S",
+  "who": "sonnet"
+ },
+ {
+  "id": "SENV-1",
+  "row": "AETHER_* variables set in sessions (AETHER_RUN_ID ...)",
+  "group": "sessions",
+  "release": "R1",
+  "title": "feat(scheduler): set CLOUDFIELD_* beside AETHER_* in new sessions",
+  "does": "createContainer sets each CLOUDFIELD_ twin to the server's value instead of empty, so a workspace variable still cannot stand in; the three names without a twin join the set; CLOUDFIELD_CACHE_DIR names /aether-cache as it is. AETHER_* set forever; docs name CLOUDFIELD_*.",
+  "files": [
+   "internal/scheduler/environment.go",
+   "internal/coordtransport/paths.go",
+   "internal/scheduler/scheduler.go",
+   "docs/environments.md"
+  ],
+  "depends_on": [],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "internal/envname/readers_test.go; base tests (kept terminals are not recreated).",
+  "size": "S",
+  "who": "sonnet"
+ },
+ {
+  "id": "CTR-1",
+  "row": "containers aether-run-*, volume aether-home-*",
+  "group": "sessions",
+  "release": "R1",
+  "title": "feat(runtime): name new session containers cloudfield-run-*",
+  "does": "New containers and volume handles are cloudfield-run-*, cloudfield-dictation-*, cloudfield-image-check-*, cloudfield-home-*; cleanup removes either name; code still finds containers by label. Running containers keep their names.",
+  "files": [
+   "internal/runtime/docker.go",
+   "internal/runtime/docker_image.go",
+   "internal/scheduler/terminal.go"
+  ],
+  "depends_on": [],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "Runtime test: a terminal is created once when an old-named container with the same creation key exists; TestIntegrationRestartWork.",
+  "size": "S",
+  "who": "sonnet"
+ },
+ {
+  "id": "GATE-1",
+  "row": "switch gate (no name)",
+  "group": "sessions",
+  "release": "R1",
+  "title": "feat(server): write new host names only after an update trial commits",
+  "does": "New host-side names are written only after trial.Commit; before it the binary reads both and writes old; a start that is not a trial writes new names at once. Each switching release carries a schema step. Writes no name itself.",
+  "files": [
+   "cmd/aether-server/main.go",
+   "internal/serverupdate/trial.go",
+   "internal/store/migrate.go"
+  ],
+  "depends_on": [],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": true,
+  "switch_gate": true,
+  "audit_exception": "",
+  "tests": "trial_test.go: gate closed until Commit; new integration case stages a real update, launches a session before commit (old names), kills the build, rollback finds no new name; second run commits and the next session gets new names.",
+  "size": "M",
+  "who": "opus"
+ },
+ {
+  "id": "IMG-1",
+  "row": "images ghcr.io/3xdevops/aether-standard, aether-browser",
+  "group": "releases",
+  "release": "R1",
+  "title": "build(release): publish session images under cloudfield-* names too",
+  "does": "The release pushes each image to both repositories with one index digest, attests both, renames the manifest images keys, and refuses to publish if both new images cannot be pulled anonymously. aether-* keeps receiving pushes until the floor.",
+  "files": [
+   ".github/workflows/release-build.yml",
+   "internal/selfupdate/manifest.go",
+   "scripts/nightly-prune.sh"
+  ],
+  "depends_on": [],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "The anonymous pull gate at the first nightly (owner makes the new packages public); scripts/nightly-prune-test.sh prunes both packages.",
+  "size": "M",
+  "who": "sonnet"
+ },
+ {
+  "id": "IMG-2",
+  "row": "images ghcr.io/3xdevops/aether-standard, aether-browser",
+  "group": "releases",
+  "release": "R1",
+  "title": "feat(server): pull session images as cloudfield-* and sweep both names",
+  "does": "The server pulls cloudfield-standard and cloudfield-browser at its version and sweeps unused tags in both repositories. Running sessions keep aether-standard; an old binary still pulls the old name.",
+  "files": [
+   "internal/server/server.go",
+   "internal/server/browser_config.go",
+   "internal/scheduler/environment_save.go",
+   "cmd/aether-server/main.go",
+   "vm.mk",
+   "Makefile",
+   "docs/install.md",
+   "docs/environments.md"
+  ],
+  "depends_on": [
+   "IMG-1"
+  ],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "internal/scheduler sweep tests (both repositories, in-use and pinned tags kept); restart acceptance adds a session from before the restart that keeps its old image.",
+  "size": "S",
+  "who": "sonnet"
+ },
+ {
+  "id": "INST-1",
+  "row": "installer variables AETHER_VERSION, AETHER_BIN_DIR ...",
+  "group": "releases",
+  "release": "R1 (main)",
+  "title": "fix(install): name the CLOUDFIELD_* variables in the installers' help",
+  "does": "install.sh --help and header, and Get-Help install.ps1, name CLOUDFIELD_* and say once that AETHER_* is still read. Both read forever.",
+  "files": [
+   "scripts/install.sh",
+   "scripts/install.ps1"
+  ],
+  "depends_on": [],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "scripts/install-test.sh and install-test.ps1 already cover both names; help text only.",
+  "size": "S",
+  "who": "sonnet"
+ },
+ {
+  "id": "UPD-1",
+  "row": "aether update in refusals and hints",
+  "group": "releases",
+  "release": "R1",
+  "title": "fix(server): tell an outdated client the update command it has",
+  "does": "The -32005 refusal says cloudfield update to a client at v0.8.7-beta.15 or later and aether update to an older or unversioned one; the Android clause becomes \"Update in the app\".",
+  "files": [
+   "internal/protocol/protocol.go",
+   "internal/sshd/clientgate.go",
+   "internal/cli/link.go",
+   "CONTRIBUTING.md",
+   "docs/install.md"
+  ],
+  "depends_on": [],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "PR #1591 stays lines for CONTRIBUTING.md/docs/install.md \"update this client first: run `aether update`\" and docs/local-gateway.md \"\\\"command\\\":\\\"aether update\\\"\"; the UpdateCommand = \"aether update\" line stays only if the legacy constant keeps that text",
+  "tests": "internal/protocol and internal/sshd client-gate tests below, at and above v0.8.7-beta.15 and with no version; old server sends aether update, which every client has.",
+  "size": "S",
+  "who": "sonnet"
+ },
+ {
+  "id": "UPD-2",
+  "row": "aether update in refusals and hints",
+  "group": "releases",
+  "release": "R1",
+  "title": "fix(cli): print cloudfield update where the cloudfield command exists",
+  "does": "Binaries naming themselves say cloudfield when selfupdate.Beside finds the link, else aether; the local gateway passes its choice to the dashboard; register.go matches both \"aether server update\" and \"cloudfield server update\".",
+  "files": [
+   "cmd/aether/update.go",
+   "cmd/aether/status.go",
+   "internal/localgw/update.go",
+   "internal/serverupdate/serverupdate.go",
+   "web/src/store/updates.ts",
+   "cmd/aether/register.go"
+  ],
+  "depends_on": [],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "cmd/aether tests with and without the link, register tests for both strings, the dashboard update-gate test.",
+  "size": "S",
+  "who": "sonnet"
+ },
+ {
+  "id": "E1",
+  "row": "command aether-edge and its aether-edge: prefix",
+  "group": "edge",
+  "release": "R1",
+  "title": "feat(edge): ship the edge command as cloudfield-edge beside aether-edge",
+  "does": "Every image has /usr/local/bin/cloudfield-edge and an aether-edge link; ENTRYPOINT and HEALTHCHECK name cloudfield-edge; the binary names itself from argv[0]. aether-edge never leaves the image (installed updaters call it); systemd hosts keep their names until that row is built.",
+  "files": [
+   "images/edge/Dockerfile",
+   "cmd/aether-edge/main.go",
+   "cmd/aether-edge/owner_unix.go",
+   "cmd/aether-edge/admin.go",
+   "scripts/edge-image-smoke.sh",
+   "scripts/edge-update-test.sh"
+  ],
+  "depends_on": [],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "edge-image-smoke.sh: both names run version --json and healthcheck; TestEdgeUpgrade updates and rolls back with the starting release's edge-update.sh; edge-update-test.sh hint on both prefixes.",
+  "size": "M",
+  "who": "sonnet"
+ },
+ {
+  "id": "E9",
+  "row": "AETHER_EDGE_*, AETHER_EDGE_UPDATE_* settings",
+  "group": "edge",
+  "release": "R1",
+  "title": "fix(edge): document edge settings as CLOUDFIELD_EDGE_*",
+  "does": "Examples, errors and docs write CLOUDFIELD_EDGE_*; AETHER_EDGE_* read forever. (The --rollback guard for pre-v0.8.7 releases is E4, not core.)",
+  "files": [
+   "cmd/aether-edge/main.go",
+   "docs/edge.md",
+   "packaging/edge"
+  ],
+  "depends_on": [],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "cmd/aether-edge/options_test.go covers both spellings; text only.",
+  "size": "S",
+  "who": "sonnet"
+ },
+ {
+  "id": "E12",
+  "row": "Leftover text in the edge area (copy sweep)",
+  "group": "edge",
+  "release": "R1",
+  "title": "fix(edge): say cloudfield in edge pages, errors and guides",
+  "does": "Copy sweep of 128 lines: docs/edge-retire.md, docs/edge.md, images/edge/Dockerfile labels (lines 41-42), 33 lines in internal/edge code and templates (aether-server, aether device approve hints). The aether-edge* systemd unit text stays (hash-recorded).",
+  "files": [
+   "docs/edge.md",
+   "docs/edge-retire.md",
+   "images/edge/Dockerfile",
+   "internal/edge/agent/claim.go",
+   "internal/edge/proto/refused.go",
+   "internal/edge/service"
+  ],
+  "depends_on": [
+   "E1",
+   "E9"
+  ],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "scripts/public-audit.sh stays_line images/edge/Dockerfile description and source labels (edge owner, #1421); PR #1591 stays lines for internal/edge/proto/refused.go, internal/edge/service/{account,pages}.go, internal/edge/relay/http.go and docs/edge.md that the sweep rewrites (see NOTES: #1591 keeps them on purpose)",
+  "tests": "make public-audit; edge unit tests that compare the text; text only.",
+  "size": "M",
+  "who": "sonnet"
+ },
+ {
+  "id": "MCP-1",
+  "row": "MCP server aether, tools aether_*, claude mcp add ... aether",
+  "group": "connectors",
+  "release": "R1",
+  "title": "feat(dashboard): read both server names, tool schemes and reminder leads",
+  "does": "The dashboard reads mcp__aether__ and mcp__cloudfield__ (and Codex mcp.aether./mcp.cloudfield.), tool names with or without aether_, and both report reminder leads; the legacy table stays behind the new strip layer. Old transcripts render unchanged.",
+  "files": [
+   "web/src/lib/assistant-actions.ts",
+   "web/src/store/session-steps.ts",
+   "web/src/routes/run/stall-recovery.tsx"
+  ],
+  "depends_on": [],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "bun run test: assistant-actions, session-rows, stall-recovery, action-cards tests for both schemes and both leads.",
+  "size": "M",
+  "who": "sonnet",
+  "state": "not built: decision 8, names stay (2026-12-03)"
+ },
+ {
+  "id": "MCP-2",
+  "row": "MCP server aether, tools aether_*, claude mcp add ... aether",
+  "group": "connectors",
+  "release": "R1",
+  "title": "feat(server): accept MCP calls by the old or the new tool name",
+  "does": "Names table (aether_<x> to <x>), both reminder leads matched, a receiving middleware that accepts a call by either name, per-container marker read (nothing writes it yet), CLOUDFIELD_MCP_LEAVE_OUT set empty everywhere; docs/connectors.md and docs/mcp-bridge.md give each deny/ask twin form. Ships the MCP trial script (trials/02-mcp-deny-rules.md), run by hand before MCP-3 to MCP-5.",
+  "files": [
+   "internal/ops/ops.go",
+   "internal/scheduler/acp_session.go",
+   "internal/scheduler/coordination.go",
+   "internal/runtime/runtime.go",
+   "internal/connector/connector.go",
+   "internal/mcpbridge/mcpbridge.go",
+   "internal/scheduler/environment.go",
+   "docs/connectors.md",
+   "docs/mcp-bridge.md"
+  ],
+  "depends_on": [],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": true,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "internal/ops: every old name dispatches to the same op on connector and assistant, TestConnectorToolList budget; internal/scheduler marker tests; trial Part A on v0.11.0-nightly.5 and \"also v0.10.0\" cases.",
+  "size": "L",
+  "who": "opus",
+  "state": "not built: decision 8, names stay (2026-12-03)"
+ },
+ {
+  "id": "MCP-3",
+  "row": "MCP server aether, tools aether_*, claude mcp add ... aether",
+  "group": "connectors",
+  "release": "R2",
+  "title": "feat(connector): serve the cloudfield MCP server with unprefixed tools",
+  "does": "New tool names in ops, connector and assistant lists, ServerName = \"cloudfield\", instructions.md, evals, plugin.json tools_triggered, connector docs, claude mcp add ... cloudfield with the remove-aether-first line. Old names still accepted in calls through MCP-2's middleware. Not built (decision 8, strict reading).",
+  "files": [
+   "internal/ops/ops.go",
+   "internal/connector/connector.go",
+   "internal/mcpbridge/mcpbridge.go",
+   "internal/assistant/instructions.md",
+   "packaging/chatgpt-plugin/plugin.json",
+   "docs/connectors.md"
+  ],
+  "depends_on": [
+   "MCP-2"
+  ],
+  "blocked_by": "MCP trial",
+  "owner": "unassigned",
+  "gate": true,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "TestConnectorToolList at 14492 bytes; old names dispatch; evals (sessioneval, assistant scenarios); trial connector part on a branch build of this PR (ChatGPT and Claude connectors added before, used after).",
+  "size": "L",
+  "who": "opus",
+  "state": "not built: decision 8, names stay (2026-12-03)"
+ },
+ {
+  "id": "MCP-5",
+  "row": "MCP server aether, tools aether_*, claude mcp add ... aether",
+  "group": "connectors",
+  "release": "R2",
+  "title": "fix(scheduler): keep aether MCP names where saved deny rules name them",
+  "does": "createContainer reads permissions.deny/ask in the member home and checkout Claude settings; an mcp__aether rule without its twin leaves the container unmarked (old names, timeline line); unreadable files keep old names; a new-name deny in a held or micro VM session becomes CLOUDFIELD_MCP_LEAVE_OUT and mcp --leave-out. Merged before MCP-4.",
+  "files": [
+   "internal/scheduler/environment.go",
+   "internal/memberhome/owner_login.go",
+   "internal/scheduler/acp_driver.go",
+   "internal/mcpbridge/mcpbridge.go",
+   "internal/scheduler/coordination.go"
+  ],
+  "depends_on": [
+   "MCP-2"
+  ],
+  "blocked_by": "MCP trial",
+  "owner": "unassigned",
+  "gate": true,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "Each deny/ask/twin/unreadable/allow case marks or holds as specified; leave-out for Docker and VM; upgrade test: a session launched after the switch with the deny saved calls aether_send and is refused.",
+  "size": "L",
+  "who": "opus",
+  "state": "not built: decision 8, names stay (2026-12-03)"
+ },
+ {
+  "id": "MCP-4",
+  "row": "MCP server aether, tools aether_*, claude mcp add ... aether",
+  "group": "connectors",
+  "release": "R2",
+  "title": "feat(scheduler): give new sessions the cloudfield MCP server name",
+  "does": "New containers get CLOUDFIELD_MCP_SERVER=cloudfield after workspace variables, behind the switch gate; bridge names, ACP name, CLAUDE_CODE_TERMINAL_MCP_TOOLS and coordhooks text switch; schema step; docs. Sessions from before, held sessions and VM sessions keep aether.",
+  "files": [
+   "internal/scheduler/environment.go",
+   "internal/scheduler/acp_driver.go",
+   "internal/harness/harness.go",
+   "internal/coordhooks/guide.go",
+   "internal/protocol/coord.go",
+   "internal/store/migrate.go",
+   "docs/mcp-bridge.md",
+   "docs/harnesses.md",
+   "docs/coordination.md"
+  ],
+  "depends_on": [
+   "MCP-3",
+   "MCP-5",
+   "GATE-1"
+  ],
+  "blocked_by": "MCP trial",
+  "owner": "unassigned",
+  "gate": true,
+  "switch_gate": true,
+  "audit_exception": "",
+  "tests": "TestIntegrationUpgradeFromReleaseMidTurn from v0.10.0: old session keeps aether, new gets cloudfield; rollback case keeps the marked container on cloudfield; restart acceptance with coordagent/soakagent taking names from tools/list.",
+  "size": "L",
+  "who": "opus",
+  "state": "not built: decision 8, names stay (2026-12-03)"
+ },
+ {
+  "id": "GIT-1",
+  "row": "remote aether, ssh://aether@..., edge.aether.invalid",
+  "group": "git",
+  "release": "R1",
+  "title": "feat(localops): accept a checkout remote named cloudfield or aether",
+  "does": "One resolver picks cloudfield or aether by URL; pull, compare, gateway and dashboard copy use the resolved name; daemon --remote/--user defaults empty and resolved at start; URL checks ignore the user; both edge domains and file names accepted. Still writes aether.",
+  "files": [
+   "internal/localops/push.go",
+   "internal/localops/pull.go",
+   "internal/localops/link.go",
+   "internal/localgw/local.go",
+   "cmd/aether/daemon.go",
+   "internal/syncd/syncd.go",
+   "internal/cli/config.go",
+   "internal/cli/edgessh.go",
+   "internal/cli/edge.go"
+  ],
+  "depends_on": [],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "internal/localops, syncd, localgw, cmd/aether link tests: both remotes same/different URL, foreign cloudfield remote, repo-only config, daemon unit with no --remote, both edge domains.",
+  "size": "M",
+  "who": "opus"
+ },
+ {
+  "id": "GIT-2",
+  "row": "remote aether, ssh://aether@..., edge.aether.invalid",
+  "group": "git",
+  "release": "R2",
+  "title": "feat(localops): rename the checkout remote to cloudfield on next use",
+  "does": "New links add cloudfield with user cloudfield and the new edge host; link, pull, push, compare and Add remote rename an existing clone in seven repeatable steps, print what moved, alias.* naming aether and the undo line, and mark the clone. Dashboard copy and docs switch. Old names read forever.",
+  "files": [
+   "internal/localops/link.go",
+   "internal/localops/push.go",
+   "internal/localops/pull.go",
+   "internal/cli/link.go",
+   "internal/cli/channel.go",
+   "internal/cli/edge.go",
+   "web/src/components/workspace-create.tsx",
+   "web/src/components/workspace-repository.tsx",
+   "docs/quickstart.md"
+  ],
+  "depends_on": [
+   "GIT-1"
+  ],
+  "blocked_by": "release R1 stable",
+  "owner": "unassigned",
+  "gate": true,
+  "switch_gate": false,
+  "audit_exception": "PR #1591 stays line [^:]* \"git ... aether \" (the aether remote) where docs and dashboard copy now say cloudfield; keep it for old checkouts if still needed",
+  "tests": "Clone linked by old code then touched; undo line restores it; web/e2e onboarding specs for the printed remote.",
+  "size": "L",
+  "who": "opus"
+ },
+ {
+  "id": "GIT-3",
+  "row": "remote aether, ssh://aether@..., edge.aether.invalid",
+  "group": "git",
+  "release": "R2",
+  "title": "test(localops): run a published CLI against a clone this build renamed",
+  "does": "Adds a variable beside CLOUDFIELD_UPGRADE_FROM naming a published CLI: link with it, touch with this build, run it again.",
+  "files": [
+   "internal/server/upgrade_release_integration_test.go",
+   "internal/localops",
+   "docs/testing.md"
+  ],
+  "depends_on": [
+   "GIT-2"
+  ],
+  "blocked_by": "release R1 stable",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "Old CLI's exact refusal, pull works, the undo line restores it, for a direct and an edge-linked clone.",
+  "size": "M",
+  "who": "sonnet"
+ },
+ {
+  "id": "GIT-4",
+  "row": "committer aether@localhost -> cloudfield@localhost",
+  "group": "git",
+  "release": "R1",
+  "title": "fix(gitengine): commit as Cloudfield <cloudfield@localhost>",
+  "does": "One constant replaces the five committer sites; new server-made commits use cloudfield@localhost. Old commits keep aether@localhost.",
+  "files": [
+   "internal/gitengine/checkout.go",
+   "internal/gitengine/files.go",
+   "internal/gitengine/vm_commit.go",
+   "internal/gitengine/evidence.go"
+  ],
+  "depends_on": [],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "github_integration_test.go:442, gitengine integration_test.go:275; upgrade test: the release's session ends with a commit by cloudfield@localhost.",
+  "size": "S",
+  "who": "sonnet"
+ },
+ {
+  "id": "GIT-5",
+  "row": "commit subject aether:  -> cloudfield: ",
+  "group": "git",
+  "release": "R1",
+  "title": "fix(scheduler): start Cloudfield's commit subjects with cloudfield:",
+  "does": "All writers (supervise, evidence, steer, hidden evidence subject) use cloudfield: ; wip: stays for failure.",
+  "files": [
+   "internal/scheduler/supervise.go",
+   "internal/scheduler/evidence.go",
+   "internal/scheduler/steer.go",
+   "internal/gitengine/evidence.go",
+   "docs/coordination.md"
+  ],
+  "depends_on": [],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "capture_boot_test.go:289, chaos_reboot_integration_test.go:135,275; upgrade test asserts the finished session's subject.",
+  "size": "S",
+  "who": "sonnet"
+ },
+ {
+  "id": "GIT-6",
+  "row": "aether: in push and fetch refusals",
+  "group": "git",
+  "release": "R1",
+  "title": "fix(gitengine): start the server's git refusals with cloudfield:",
+  "does": "The update hook and sshd stderr say cloudfield: ; each repository gets the new hook at its next fetch or push. Both texts protect aether/run-* and cloudfield/run-*.",
+  "files": [
+   "internal/gitengine/engine.go",
+   "internal/sshd/session.go",
+   "docs/teams.md"
+  ],
+  "depends_on": [],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "internal/sshd/workspace_streams_test.go:222; gitengine hook tests that compare the text; old server rewrites the old text on next touch.",
+  "size": "S",
+  "who": "sonnet",
+  "state": "done on main by #1577"
+ },
+ {
+  "id": "AND-1",
+  "row": "Android id io.aether.android -> ai.cloudfield.android (class c)",
+  "group": "apps",
+  "release": "R1",
+  "title": "build(android): build the app as ai.cloudfield.android",
+  "does": "Two APKs from one source by flavor: ai.cloudfield.android and io.aether.android (still a full app; shortcuts.xml per flavor). The .aab is the new id only.",
+  "files": [
+   "android/app/build.gradle.kts",
+   "android/app/src/main/res/xml/shortcuts.xml",
+   "scripts/android-verify-signature.sh"
+  ],
+  "depends_on": [],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "make android (JUnit, both APKs); android-verify-signature.sh on both; android-verify-signature-test.sh and android-version-code-test.sh.",
+  "size": "M",
+  "who": "sonnet"
+ },
+ {
+  "id": "AND-2",
+  "row": "Android id io.aether.android -> ai.cloudfield.android (class c)",
+  "group": "apps",
+  "release": "R1",
+  "title": "feat(android): tell people in the old app to install the new one",
+  "does": "The io.aether.android build shows \"Cloudfield moved to a new app\" with Download the new app and, once installed, Remove this app (needs a <queries> entry).",
+  "files": [
+   "android/app/src/main/kotlin/io/aether/android",
+   "android/app/src/main/AndroidManifest.xml"
+  ],
+  "depends_on": [
+   "AND-1"
+  ],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "JUnit for the banner state; one manual pass: install v0.10.0 aether-android.apk, update to R1, follow the banner, sign in, receive a notification, remove the old app.",
+  "size": "M",
+  "who": "sonnet"
+ },
+ {
+  "id": "REL-2",
+  "row": "Android id io.aether.android -> ai.cloudfield.android (class c) (pulled from: 15 release files aether-* -> cloudfield-*)",
+  "group": "releases",
+  "release": "R1",
+  "title": "feat(android): update each app only from its own release file",
+  "does": "UpdateTarget.kt returns each flavor's own file: ai.cloudfield.android from cloudfield-android.apk, io.aether.android from aether-android.apk. Releases PR 2, the only pull request of the non-core release files row in this build.",
+  "files": [
+   "android/app/src/main/kotlin/io/aether/android/UpdateTarget.kt"
+  ],
+  "depends_on": [
+   "AND-1"
+  ],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "A UpdateTargetTest.kt case per app; the old app never fetches cloudfield-android.apk.",
+  "size": "S",
+  "who": "sonnet"
+ },
+ {
+  "id": "AND-3",
+  "row": "Android id io.aether.android -> ai.cloudfield.android (class c)",
+  "group": "apps",
+  "release": "R1",
+  "title": "build(release): publish the new Android app beside the old one",
+  "does": "Each release publishes cloudfield-android.apk (new id) and aether-android.apk (old-id build, not a copy) until the floor; checksums and the manifest list both. Preflight still finds aether-android.apk.",
+  "files": [
+   ".github/workflows/release-build.yml",
+   "scripts/publish-release.sh"
+  ],
+  "depends_on": [
+   "AND-1",
+   "REL-2"
+  ],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "scripts/publish-release-test.sh with both APKs; the first nightly lists both files.",
+  "size": "S",
+  "who": "sonnet"
+ },
+ {
+  "id": "AND-4",
+  "row": "Android id io.aether.android -> ai.cloudfield.android (class c)",
+  "group": "apps",
+  "release": "R1",
+  "title": "docs(android): explain the move to the new Android app",
+  "does": "Install guide, Play listing notes, and both package ids in docs/privacy.md:7 and docs/notices.md:3.",
+  "files": [
+   "docs/install.md",
+   "android/listing/README.md",
+   "docs/privacy.md",
+   "docs/notices.md",
+   "README.md"
+  ],
+  "depends_on": [
+   "AND-3"
+  ],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "make public-audit; docs only.",
+  "size": "S",
+  "who": "sonnet"
+ }
+]

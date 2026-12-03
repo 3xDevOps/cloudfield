@@ -81,7 +81,7 @@ func hostCmd(args []string) error {
 	case "serve":
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		return hostlink.Serve(ctx, dir, 0)
+		return hostlink.Serve(ctx, dir, 0, hostlink.ServeOptions{})
 	case "status":
 		return hostStatus(os.Stdout, dir, time.Now())
 	}

@@ -18,6 +18,9 @@ name: Azure job
 # with more CPUs costs a quarter as much on 4 as on 16. There are pools of
 # 4, 8 and 16; a job that named a size no pool has would wait a day for a
 # runner, so any other number is rounded down to one of them.
+# AZURE_HOSTED_GROUPS names groups of jobs to keep on hosted runners all the
+# same: jobs that are no faster on Azure stay there while hosted runners
+# start them at once, and move by an edit of the variable when they do not.
 on:
   workflow_call:
     inputs:
@@ -37,6 +40,10 @@ on:
         description: CPUs of the Azure runner, 4, 8 or 16 (another number gets the largest of those it reaches, or 4); a hosted runner has what it has
         type: number
         default: 4
+      group:
+        description: A name the repository variable AZURE_HOSTED_GROUPS can list (names separated by commas, no spaces) to keep this job on hosted runners while the Azure runners are on
+        type: string
+        default: ''
       go-cache:
         description: The compiler cache lane to restore (.github/actions/go-cache), native or the lane of a job that builds differently, such as lint
         type: string
@@ -57,7 +64,8 @@ jobs:
   job:
     name: run
     runs-on: >-
-      ${{ (vars.AZURE_RUNNERS == 'true' && (
+      ${{ (vars.AZURE_RUNNERS == 'true' &&
+          (inputs.group == '' || !contains(format(',{0},', vars.AZURE_HOSTED_GROUPS), format(',{0},', inputs.group))) && (
             (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
             github.event_name == 'merge_group' ||
             github.event_name == 'workflow_dispatch' ||
