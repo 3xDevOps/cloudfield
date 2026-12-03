@@ -4,11 +4,49 @@
 
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
-import { seedWorkspace } from './harness/setup'
+import { memberID, seedWorkspace } from './harness/setup'
 
 test.skip(!dockerReachable(), 'the environment terminal needs a reachable Docker daemon')
 
 test.use({ viewport: { width: 1600, height: 1000 }, hasTouch: false })
+
+test('a reload keeps the session terminal under this tab and sends it one size', async ({ page, aether }) => {
+  const alice = await aether.member('alice')
+  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+  aether.installAgent(await memberID(alice), 'claude', 'while :; do echo agent-ready; sleep 2; done')
+  const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
+  const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaces[0].id, harness: 'claude', task: 'reload control' })
+
+  const sizes: string[] = []
+  page.on('websocket', (ws) => {
+    if (!/\/ws\/attach\//.test(ws.url())) return
+    ws.on('framesent', (frame) => {
+      if (typeof frame.payload !== 'string') return
+      try {
+        const message = JSON.parse(frame.payload) as { cols?: unknown; rows?: unknown }
+        if (typeof message.cols === 'number' && typeof message.rows === 'number') sizes.push(`${message.cols}x${message.rows}`)
+      } catch {
+        // Keystrokes, not a size.
+      }
+    })
+  })
+
+  await page.goto(`${alice.url}&run=${run.id}`)
+  const presence = page.getByRole('group', { name: 'Session presence' })
+  await expect(page.locator('.xterm-rows:visible')).toContainText('agent-ready', { timeout: 120_000 })
+  await expect(presence).toHaveText(/^You control(?! in another tab)/)
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith('aether.snapshot.v1:')))).toBe(true)
+
+  sizes.length = 0
+  await page.reload()
+  await expect(page.locator('.xterm-rows:visible')).toContainText('agent-ready', { timeout: 60_000 })
+  await expect(presence).toHaveText(/^You control(?! in another tab)/)
+  // Let a resize that a layout change after the ack would cause reach the socket.
+  await page.waitForTimeout(1500)
+  await expect(presence).toHaveText(/^You control(?! in another tab)/)
+  await expect(page.getByRole('button', { name: 'Take control' })).toHaveCount(0)
+  expect([...new Set(sizes)]).toHaveLength(1)
+})
 
 test('a reload sends the environment terminal one size', async ({ page, aether }) => {
   const alice = await aether.member('alice')
