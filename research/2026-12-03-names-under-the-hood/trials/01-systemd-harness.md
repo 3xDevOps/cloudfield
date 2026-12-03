@@ -15,7 +15,8 @@ throwaway cloud machines with systemd 249, 252 and 255, with the corrections
 to these commands listed there: results in
 [results-01-systemd.md](results-01-systemd.md), scripts in
 [scripts-01/](scripts-01/). No case gave an answer that sends decision 2 to
-(c); the plan's server-host steps now follow the results. The text below is
+(c); the results contradict the plan's server-host steps, whose corrections
+are written with the harness (server-host PR 4). The text below is
 the design as written before the run: its **not run** marks and expectations
 are left as they were.
 

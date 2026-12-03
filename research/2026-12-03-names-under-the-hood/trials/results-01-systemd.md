@@ -59,8 +59,8 @@ No case gave the answer that sends decision 2 to (c).
 | F1 | 249, 252, 255 | `RENAME_EXCHANGE` `ok` on ext4, xfs, btrfs (dir/link and file/link); open fd follows; self link: `Too many levels of symbolic links`; mount point: `EBUSY`; across filesystems: `EXDEV`. | as designed | No `EINVAL`: Q9 closes. |
 | F2 | 249, 255 | Pre-move list archive by the plan's steps: `tar: var/lib/aether: Cannot mkdir: File exists`, exit 2, then a new key, 0 rows, client `knownhosts: key mismatch`. Post-move list by old names: tar exit 0, archive holds `aether.db -> cloudfield.db`, no database. Pre-move whole, plain: lands in a real `/var/lib/aether` the server (`data-dir /var/lib/cloudfield`) does not read. Pre-move whole, steps: start on a missing `/var/lib/cloudfield` makes a new key. | differs (confirms the scratch run) | Restore steps: `mkdir /var/lib/aether` after removing the dangling link; never start before `migrate-names`; R2 note: back up by the new names. |
 | V0 | 255 | Saved VM, no move: wake, `agent-alive`, uptime continuous. | as designed | Baseline. |
-| V1 | 255 | Link only, `data-dir` old: wake works, `agent-alive`, same boot; `TemporaryFileSystem=/var/lib/aether:ro`, binds `/var/lib/aether/...`. Server warns `reconcile member logins error="memberhome: open logins root: rootfs: \"aether\" is not a directory"` and new sessions would fail (D1). | new | Warn operators: a link-only move keeps saved VMs but breaks new sessions. |
-| V3 | 255 | VM running at the move (B's rewrite): still running, `agent-alive`; saved after the move in about 100 s; woken: `agent-alive`, same boot; its `BindPaths` name no `/var/lib/aether/`. | as designed | None. |
+| V1 | 255 | Link only, `data-dir` old: wake works, `agent-alive`, `vcheck.sh` printed `same-boot`; `TemporaryFileSystem=/var/lib/aether:ro`, binds `/var/lib/aether/...`. Server warns `reconcile member logins error="memberhome: open logins root: rootfs: \"aether\" is not a directory"` and new sessions would fail (D1). Guest preservation unverified: the agent rewrites the boot id file `same-boot` compares against at each launch, and no uptime or `restore_ms` was recorded. | new (sessions); unverified (guest) | Warn operators: a link-only move breaks new sessions. Whether it keeps a saved VM's guest needs a boot id or uptime saved outside the guest before it sleeps. |
+| V3 | 255 | VM running at the move (B's rewrite): still running, `agent-alive`; saved after the move in about 100 s; woken: `agent-alive`, `vcheck.sh` printed `same-boot`; its `BindPaths` name no `/var/lib/aether/`. Guest preservation unverified, as in V1. | as designed (binds); unverified (guest) | Rerun with a boot id or uptime saved outside the guest before it sleeps. |
 | V4 | 255 | Cold start after the move: `BindPaths` and `TemporaryFileSystem` name only `/var/lib/cloudfield/...`; `launch.json`, `vm.json` hold no `/var/lib/aether/`. Relaunch of a pre-move session: not run. | as designed | None. |
 | U1 | 249, 255 | `v0.9.0` on layout H, `cloudfield-server update --version v0.10.0`: exit 0, restarted through the alias, real files `cloudfield-server`, `cloudfield` replaced, links kept, `.prev` take the real names; the unit runs the new file; status `applied v0.9.0 -> v0.10.0`. | as designed | Q19 closes. |
 | U2 | 249, 255 | (a) `mv: cannot stat '/usr/local/bin/aether-server.prev'`, nothing replaced. (b) `.prev` renamed back: the `mv` lines replace the `aether-server` and `aether` links with the `v0.9.0` files; the unit still runs `cloudfield-server` (`v0.10.0`); `aether-server version` prints `v0.9.0`. | as designed | The `.prev` rename and the new rollback line stand. |
@@ -155,6 +155,13 @@ V1, `v1.sh`: `resume exit 0`, `agent-alive`, `same-boot`;
 V3, `v3.sh`: `unit after the move: active`, `agent-alive`, `saved after the
 move: about 100s`, then `resume exit 0`, `agent-alive`, `same-boot`, `0`
 `BindPaths` entries naming `/var/lib/aether/`.
+
+In V1 and V3, `agent-alive` and `same-boot` do not show the guest was
+restored: a cold boot starts the agent again, which writes both
+`/tmp/agent.pid` and `/tmp/boot_id.at-start` anew
+(`setup-quiet-vm-session.sh`), so both checks pass then too. Neither run
+recorded the uptime or `restore_ms` V2 has. Guest preservation in V1 and V3
+is unverified.
 
 V4, `v4.sh`: `0` entries naming `/var/lib/aether/` in the cold unit's
 `TemporaryFileSystem`, `BindPaths`, `BindReadOnlyPaths`; `launch.json:0`,
@@ -368,8 +375,11 @@ their files when the disk moves (Q10); every interrupted by-hand block's
 undo left the original host key on the disk (Q11-Q13; where the server
 already ran on a new key, the undo had no stop and which key it then served
 was not checked); pre-move sessions keep running across a server restart
-and stand-in containers across a `docker restart` (Q14); a saved VM wakes after PR 3's rewrite (Q16). The host move
-can be made safe with these changes:
+and stand-in containers across a `docker restart` (Q14); a saved VM wakes after PR 3's rewrite (Q16). The results
+contradict the plan's server-host steps in the places below. These are
+what the cases showed, not reviewed designs: the corrections are written
+with the harness (server-host PR 4), and that the host move can be made
+safe is not yet shown.
 
 1. PR 2's `StateDirectory=cloudfield` must be in the unit before
    `/var/lib/aether` becomes a link: on 249 and 252 any unit with
@@ -390,8 +400,7 @@ can be made safe with these changes:
    after `usermod -l` the name `aether-omp` is gone).
 6. By-hand mount block: `umount` is no session check for containers, and is
    blocked by any VM unit, including closed sessions' ones; add
-   `daemon-reload` after the `sed` (the plan puts it after `mkdir`, so a
-   start without the mount always finds both directories); the undo stops the server first, mounts
+   `daemon-reload` after the `sed`; the undo stops the server first, mounts
    only if `findmnt` finds nothing, and moves aside files a start left under
    the mount point; the "started too early" text says systemd re-mounts the
    disk at `/var/lib/aether` (fstab) or a new identity is made (no fstab, or a
