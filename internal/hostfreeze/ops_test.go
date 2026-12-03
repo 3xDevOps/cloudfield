@@ -110,6 +110,18 @@ func TestAnUnconfirmedFenceIsRecorded(t *testing.T) {
 	if u := Unconfirmed(f.dataDir); !strings.Contains(u, "did not read frozen within") || !strings.HasPrefix(u, "since ") {
 		t.Fatalf("recorded %q", u)
 	}
+	// A later freeze that is confirmed clears it.
+	writeFile(t, filepath.Join(vm, "cgroup.events"), "populated 1\nfrozen 1\n")
+	if err := f.Freeze(t.Context(), "agent-start", false, 0); err != nil {
+		t.Fatal(err)
+	}
+	if u := Unconfirmed(f.dataDir); u != "" {
+		t.Fatalf("still recorded after a confirmed freeze: %q", u)
+	}
+	writeFile(t, filepath.Join(vm, "cgroup.events"), "populated 1\nfrozen 0\n")
+	if err := f.Freeze(t.Context(), "timer", true, 0); err == nil {
+		t.Fatal("confirmed a freeze a VM did not take")
+	}
 	if err := f.Up(); err != nil {
 		t.Fatal(err)
 	}
@@ -118,6 +130,28 @@ func TestAnUnconfirmedFenceIsRecorded(t *testing.T) {
 	}
 	if u := Unconfirmed(f.dataDir); u != "" {
 		t.Fatalf("still recorded after the thaw: %q", u)
+	}
+}
+
+// An operation's file is never seen before it is locked: a freeze waiting
+// meanwhile skips the unnamed one and never deletes a live operation's.
+func TestAnOperationFileIsLockedBeforeItIsNamed(t *testing.T) {
+	f, _, _ := newTestFreezer(t)
+	if err := os.MkdirAll(f.opsDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(f.opsDir(), "7-1.tmp"), "")
+	end, err := f.Operation("save", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer end()
+	if _, due := f.outlived(); due {
+		t.Fatal("a live save inside its bound read as outlived")
+	}
+	entries, _ := os.ReadDir(f.opsDir())
+	if got := names(entries); len(got) != 2 || !slices.Contains(got, "7-1.tmp") {
+		t.Fatalf("operation files %v: want the live one and the unnamed one left alone", got)
 	}
 }
 

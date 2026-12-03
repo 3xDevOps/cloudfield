@@ -143,10 +143,10 @@ A freeze counts when the slice's `cgroup.events` reads `frozen 1`, or its
 `frozen 1`. When neither shows within 5 seconds, the host drops every
 packet to and from the VMs' network devices (the nft table
 `inet aether_host_fence`), and the timer's freeze keeps trying for 10
-minutes. While that fence stands for a freeze not confirmed,
-`host status` prints `session VMs: network cut, freeze not confirmed,
-since <time>: <error>` and the host says the same to the primary in each
-report once the link is back.
+minutes. Until a freeze is confirmed or the primary thaws the VMs,
+`host status` prints `session VMs: freeze not confirmed, since <time>:
+<error>` (the error says whether the fence failed too), and the host says
+the same to the primary in each report once the link is back.
 
 A freeze that comes while the host creates, boots, saves or restores a VM
 cuts the VMs' network at once and freezes when that operation ends, or

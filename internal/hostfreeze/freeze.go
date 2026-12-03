@@ -159,14 +159,13 @@ func (f *Freezer) Freeze(ctx context.Context, by string, waitOps bool, keepTryin
 	err := f.freezeOnce(ctx)
 	unlock()
 	if err == nil {
+		f.setUnconfirmed(nil)
 		f.log(map[string]any{"event": "frozen", "by": by})
 		return nil
 	}
 	f.log(map[string]any{"event": "unconfirmed", "by": by, "error": err.Error()})
 	fenceErr := f.fence(ctx, by)
-	if fenceErr == nil {
-		f.setUnconfirmed(err)
-	}
+	f.setUnconfirmed(errors.Join(err, fenceErr))
 	for deadline := time.Now().Add(keepTrying); time.Now().Before(deadline); {
 		if !sleep(ctx, time.Second) {
 			return errors.Join(err, fenceErr, ctx.Err())
@@ -339,8 +338,8 @@ func sleep(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// unconfirmed is what <data-dir>/host/fence.json holds while the VMs are
-// fenced because their freeze could not be confirmed.
+// unconfirmed is what <data-dir>/host/fence.json holds while the VMs'
+// freeze is not confirmed: they are fenced, or the error says why not.
 type unconfirmed struct {
 	Since time.Time `json:"since"`
 	Error string    `json:"error"`
@@ -348,8 +347,8 @@ type unconfirmed struct {
 
 func fencePath(dataDir string) string { return filepath.Join(dataDir, "host", "fence.json") }
 
-// setUnconfirmed records a fence that stands for a freeze not confirmed,
-// or with nil that there is none.
+// setUnconfirmed records a freeze not confirmed, or with nil that there
+// is none.
 func (f *Freezer) setUnconfirmed(cause error) {
 	var err error
 	if cause == nil {
@@ -367,8 +366,8 @@ func (f *Freezer) setUnconfirmed(cause error) {
 }
 
 // Unconfirmed says, for host status and the host's report, whether the
-// VMs are fenced because their freeze could not be confirmed: "since
-// <RFC3339>: <error>", or "" when they are not.
+// VMs' freeze is not confirmed: "since <RFC3339>: <error>", or "" when it
+// is.
 func Unconfirmed(dataDir string) string {
 	b, err := os.ReadFile(fencePath(dataDir))
 	if err != nil {

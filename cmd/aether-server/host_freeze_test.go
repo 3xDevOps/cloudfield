@@ -45,7 +45,7 @@ func TestHostStatusShowsAnUnconfirmedFence(t *testing.T) {
 	if err := hostStatus(&out, dir, now); err != nil {
 		t.Fatal(err)
 	}
-	if want := "session VMs: network cut, freeze not confirmed, since 2026-12-03T10:00:00Z: /sys/fs/cgroup/aether.slice did not read frozen within 5s\n"; !strings.Contains(out.String(), want) {
+	if want := "session VMs: freeze not confirmed, since 2026-12-03T10:00:00Z: /sys/fs/cgroup/aether.slice did not read frozen within 5s\n"; !strings.Contains(out.String(), want) {
 		t.Fatalf("status lacks %q:\n%s", want, out.String())
 	}
 }

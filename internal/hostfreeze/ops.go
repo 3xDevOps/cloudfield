@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -60,21 +61,26 @@ func (f *Freezer) Operation(kind string, bound time.Duration) (end func(), err e
 }
 
 // openOpFile writes an operation's file and holds its lock, which tells a
-// live operation from one whose agent died.
+// live operation from one whose agent died. The file takes its name only
+// once locked and written, so a freeze never reads one in between.
 func (f *Freezer) openOpFile(path string, body []byte) (*os.File, error) {
 	if err := os.MkdirAll(f.opsDir(), 0o700); err != nil {
 		return nil, err
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	tmp := strings.TrimSuffix(path, ".json") + ".tmp"
+	file, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, err
 	}
 	if err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX); err == nil {
 		_, err = file.Write(body)
 	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
 	if err != nil {
 		_ = file.Close()
-		_ = os.Remove(path)
+		_ = os.Remove(tmp)
 		return nil, err
 	}
 	return file, nil
@@ -98,6 +104,9 @@ func (f *Freezer) outlived() ([]string, bool) {
 	var kinds []string
 	now := bootNow()
 	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
 		path := filepath.Join(f.opsDir(), e.Name())
 		file, err := os.Open(path)
 		if err != nil {
