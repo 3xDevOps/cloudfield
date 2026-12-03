@@ -80,6 +80,7 @@ recent=$(date -u -d '-20 minutes' +%Y-%m-%dT%H:%M:%SZ)
 old=$(date -u -d '-40 minutes' +%Y-%m-%dT%H:%M:%SZ)
 tried=$(date -u -d '-40 minutes' +%Y-%m-%dT%H:%M:%SZ)
 retry=$(date -u -d '-70 minutes' +%Y-%m-%dT%H:%M:%SZ)
+older=$(date -u -d '-90 minutes' +%Y-%m-%dT%H:%M:%SZ)
 
 reset() {
 	export STATE="$tmp/state"
@@ -209,8 +210,8 @@ want tag=v0.9.0-nightly.2 "old resume"
 # A re-run of an older run counts by its latest attempt, not its creation.
 cat >"$STATE/failed.json" <<EOF
 {"workflow_runs":[
-{"created_at":"$tried","run_started_at":"$retry"},
-{"created_at":"$retry","run_started_at":"$tried"}]}
+{"created_at":"$retry","run_started_at":"$retry"},
+{"created_at":"$older","run_started_at":"$tried"}]}
 EOF
 plan schedule || fail "recently failed resume: $(cat "$tmp/err")"
 want run=false "recently failed resume"
