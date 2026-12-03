@@ -168,7 +168,7 @@ describe('invitations', () => {
 
     expect(text).toContain('When signing in is enough for this server')
     expect(text).toContain('When the server admits approved devices only')
-    expect(text).toContain('aether device approve')
+    expect(text).toContain('cloudfield device approve')
   })
 
   it('lists a new invitation as creating and labels Invite until the server answers, then the server row and its link', async () => {

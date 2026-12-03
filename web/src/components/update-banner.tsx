@@ -289,7 +289,7 @@ function ShellBanner() {
             Rebuild instructions
           </CollapsibleTrigger>
           <CollapsibleContent>
-            <CopyableCommand command="aether gui build" />
+            <CopyableCommand command="cloudfield gui build" />
           </CollapsibleContent>
         </Collapsible>
       </div>
@@ -468,7 +468,7 @@ function ServerRow({ client, target }: { client: Api; target: UpdateTarget }) {
           <p className="font-medium">{headline}</p>
           {target.state === 'available' ? (
             <p className="text-ui-sm text-muted">
-              The server runs {running}. Ask an admin to run <Code>aether server update</Code>; this client
+              The server runs {running}. Ask an admin to run <Code>cloudfield server update</Code>; this client
               updates after it.
             </p>
           ) : (

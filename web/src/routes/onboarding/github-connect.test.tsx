@@ -292,7 +292,7 @@ describe('member publishing GitHub connection', { timeout: 20_000 }, () => {
           detail:
             'OCI runtime exec failed: exec failed: unable to start container process: exec: "gh": executable file not found in $PATH',
           image: 'ghcr.io/3xdevops/aether-standard:latest',
-          remedy: 'aether terminal stop',
+          remedy: 'cloudfield terminal stop',
           admin_remedy: 'docker pull ghcr.io/3xdevops/aether-standard:latest',
         })),
       }),
@@ -308,7 +308,7 @@ describe('member publishing GitHub connection', { timeout: 20_000 }, () => {
     expect(
       screen.getByText('docker pull ghcr.io/3xdevops/aether-standard:latest'),
     ).toBeDefined()
-    expect(screen.getByText('aether terminal stop')).toBeDefined()
+    expect(screen.getByText('cloudfield terminal stop')).toBeDefined()
     // The real error stays on screen.
     expect(screen.getByText(/executable file not found in \$PATH/)).toBeDefined()
   })
@@ -323,7 +323,7 @@ describe('member publishing GitHub connection', { timeout: 20_000 }, () => {
           detail: 'sh: 1: gh: not found',
           image: 'aether/member-mbr_1:1788827030',
           saved_image: 'aether/member-mbr_1:1788827030',
-          remedy: 'aether env reset',
+          remedy: 'cloudfield env reset',
         })),
       }),
     )
@@ -336,7 +336,7 @@ describe('member publishing GitHub connection', { timeout: 20_000 }, () => {
         /Install a current gh in the terminal below and press Save environment, or press Reset to standard - which removes your saved aether\/member-mbr_1:1788827030\./,
       ),
     ).toBeDefined()
-    expect(screen.getByText('aether env reset')).toBeDefined()
+    expect(screen.getByText('cloudfield env reset')).toBeDefined()
   })
 
   it('names the gh it found and the oldest one that works', async () => {
@@ -349,8 +349,8 @@ describe('member publishing GitHub connection', { timeout: 20_000 }, () => {
           minimum: '2.81.0',
           detail: 'gh version 2.45.0 (2025-07-18 Ubuntu 2.45.0-1ubuntu0.3)',
           image: 'ghcr.io/3xdevops/aether-standard:v0.2.0-alpha.5',
-          remedy: 'aether terminal stop',
-          admin_remedy: 'aether server update',
+          remedy: 'cloudfield terminal stop',
+          admin_remedy: 'cloudfield server update',
         })),
       }),
     )
@@ -364,7 +364,7 @@ describe('member publishing GitHub connection', { timeout: 20_000 }, () => {
     ).toBeDefined()
     // A release-tagged standard image never moves in the registry, so
     // repulling it is not the answer; a newer server is.
-    expect(screen.getByText('aether server update')).toBeDefined()
+    expect(screen.getByText('cloudfield server update')).toBeDefined()
   })
 
   it('offers the check again from the remedy, not only from a failure', async () => {
@@ -375,7 +375,7 @@ describe('member publishing GitHub connection', { timeout: 20_000 }, () => {
       detail: 'sh: 1: gh: not found',
       image: 'aether/member-mbr_1:1788827030',
       saved_image: 'aether/member-mbr_1:1788827030',
-      remedy: 'aether env reset',
+      remedy: 'cloudfield env reset',
     }))
     renderStep(runningApi({ githubProbe: probe }))
     await open()
@@ -407,7 +407,7 @@ describe('member publishing GitHub connection', { timeout: 20_000 }, () => {
     expect(screen.getByText(/gh 2\.45\.0 at \/root\/\.local\/bin\/gh/)).toBeDefined()
     expect(screen.getByText('rm /root/.local/bin/gh')).toBeDefined()
     // No image remedy: that file survives every one of them.
-    expect(screen.queryByText(/docker pull|aether server update|aether terminal stop/)).toBeNull()
+    expect(screen.queryByText(/docker pull|cloudfield server update|cloudfield terminal stop/)).toBeNull()
   })
 
   it('says a gh that will not run is there, not missing', async () => {
@@ -419,7 +419,7 @@ describe('member publishing GitHub connection', { timeout: 20_000 }, () => {
           minimum: '2.81.0',
           detail: 'gh --version exited 126: permission denied',
           image: 'ghcr.io/3xdevops/aether-standard:latest',
-          remedy: 'aether terminal stop',
+          remedy: 'cloudfield terminal stop',
           admin_remedy: 'docker pull ghcr.io/3xdevops/aether-standard:latest',
         })),
       }),
@@ -489,9 +489,9 @@ describe('member publishing GitHub connection', { timeout: 20_000 }, () => {
     await open()
 
     expect(screen.queryByRole('region', { name: 'Environment terminal' })).toBeNull()
-    expect(screen.getByText('aether terminal')).toBeDefined()
+    expect(screen.getByText('cloudfield terminal')).toBeDefined()
     expect(screen.getByText(githubLoginCommand)).toBeDefined()
-    expect(screen.getByText('aether github connect')).toBeDefined()
+    expect(screen.getByText('cloudfield github connect')).toBeDefined()
     // The whole flow is the CLI's here: there is no terminal to log in
     // through, so the screen never offers to finish it from the browser.
     expect(

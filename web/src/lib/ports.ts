@@ -20,7 +20,7 @@ export function portAddress(port: DevPort): string {
 
 /** What forwards the port to the machine it is typed on. */
 export function forwardCommand(runID: string, port: number): string {
-  return `aether forward ${runID} ${port}`
+  return `cloudfield forward ${runID} ${port}`
 }
 
 /** Forwards a run's port to this computer and opens it in the person's own

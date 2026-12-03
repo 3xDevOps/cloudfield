@@ -34,7 +34,7 @@ describe('ConnectionError', () => {
     expect(screen.getByText(/server host is running/)).toBeDefined()
     // A phone has neither.
     expect(screen.queryByText(/desktop app/i)).toBeNull()
-    expect(screen.queryByText(/aether gui/i)).toBeNull()
+    expect(screen.queryByText(/cloudfield gui/i)).toBeNull()
   })
 
   it('sends the desktop user back to the gateway they can restart', () => {
@@ -44,7 +44,7 @@ describe('ConnectionError', () => {
       screen.getByRole('heading', { name: 'Cannot reach the dashboard gateway' }),
     ).toBeDefined()
     expect(screen.getByText(/Restart the desktop app/)).toBeDefined()
-    expect(screen.getByText('aether gui')).toBeDefined()
+    expect(screen.getByText('cloudfield gui')).toBeDefined()
   })
 
   it('frames a 403 as the gateway refusing this device and keeps the reason', () => {
@@ -87,7 +87,7 @@ describe('ConnectionError', () => {
     )
 
     expect(screen.getByRole('heading', { name: 'This dashboard link has expired' })).toBeDefined()
-    expect(screen.getByText(/aether gui/i)).toBeDefined()
+    expect(screen.getByText(/cloudfield gui/i)).toBeDefined()
   })
 
   describe('on a link through an edge', () => {
@@ -157,7 +157,7 @@ describe('ConnectionError', () => {
       expect(
         screen.getByRole('heading', { name: 'This computer is signed out of the edge' }),
       ).toBeDefined()
-      expect(screen.getByText('aether login --edge https://edge.example.test')).toBeDefined()
+      expect(screen.getByText('cloudfield login --edge https://edge.example.test')).toBeDefined()
     })
 
     it('names a retired edge address and keeps retry secondary', () => {

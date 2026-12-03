@@ -198,8 +198,8 @@ func TestUpdateApplyUnsupervisedKeepsServing(t *testing.T) {
 	if got.Restarting {
 		t.Error("restarting = true without a supervising shell")
 	}
-	if !strings.Contains(got.Note, "aether gui") {
-		t.Errorf("note = %q, want it to name aether gui", got.Note)
+	if !strings.Contains(got.Note, "cloudfield gui") {
+		t.Errorf("note = %q, want it to name cloudfield gui", got.Note)
 	}
 	select {
 	case <-g.Exit():
@@ -497,7 +497,7 @@ func TestUpdateApplyLeavesTheServerFirst(t *testing.T) {
 				return
 			}
 			perr := decodeError(t, rec.Body.Bytes())
-			if perr.Code != protocol.CodeInvalidState || !strings.HasPrefix(perr.Message, "update the server first: aether server update") || installed != "" {
+			if perr.Code != protocol.CodeInvalidState || !strings.HasPrefix(perr.Message, "update the server first: cloudfield server update") || installed != "" {
 				t.Fatalf("error = %d %q, installed %q; want the server-first refusal", perr.Code, perr.Message, installed)
 			}
 		})

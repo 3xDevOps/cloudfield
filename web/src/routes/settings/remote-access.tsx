@@ -86,8 +86,8 @@ export function RemoteAccessSection({ client }: { client: Api }) {
           ? <ConnectAccount client={client} edgeURL={edge.edge_url} serverID={edge.server_id} />
           : (
             <div className="flex min-w-0 flex-col gap-1.5 text-ui-sm text-muted">
-              <p>Run aether edge connect from a linked terminal</p>
-              <CopyableCommand command="aether edge connect" />
+              <p>Run cloudfield edge connect from a linked terminal</p>
+              <CopyableCommand command="cloudfield edge connect" />
             </div>
           ))}
       </SettingRow>
