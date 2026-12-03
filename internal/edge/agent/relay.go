@@ -182,18 +182,6 @@ func (a *Agent) closeRelayed() {
 // keeps the rest past the end of the control connection before s.
 func (a *Agent) carried(s *session, m edgeproto.Carried) error {
 	a.mu.Lock()
-	gone := a.carriedLocked(m)
-	a.mu.Unlock()
-	for _, id := range gone {
-		if err := s.send(edgeproto.ConnClosed{ConnID: id}); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// carriedLocked is carried's work under a.mu, which the caller holds.
-func (a *Agent) carriedLocked(m edgeproto.Carried) []string {
 	if a.grace != nil {
 		a.grace.Stop()
 		a.grace = nil
@@ -211,7 +199,13 @@ func (a *Agent) carriedLocked(m edgeproto.Carried) []string {
 			cancel()
 		}
 	}
-	return gone
+	a.mu.Unlock()
+	for _, id := range gone {
+		if err := s.send(edgeproto.ConnClosed{ConnID: id}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // sessionEnded starts the grace of the connections attached at regional
@@ -229,20 +223,26 @@ func (a *Agent) sessionEnded() {
 	t = time.AfterFunc(a.carriedGrace, func() {
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		// A Carried that arrived as t fired ended this grace.
-		if a.grace != t {
-			return
-		}
-		a.grace = nil
-		if len(a.relayed) == 0 {
-			return
-		}
-		slog.Warn("edge: no list of carried connections from the edge; closing the connections at regional relays", "edge", a.origin, "after", a.carriedGrace)
-		for _, cancel := range a.relayed {
-			cancel()
-		}
+		a.graceEndedLocked(t)
 	})
 	a.grace = t
+}
+
+// graceEndedLocked closes the connections at regional relays when the
+// grace timer t fires. The caller holds a.mu.
+func (a *Agent) graceEndedLocked(t *time.Timer) {
+	// A Carried that arrived as t fired ended this grace.
+	if a.grace != t {
+		return
+	}
+	a.grace = nil
+	if len(a.relayed) == 0 {
+		return
+	}
+	slog.Warn("edge: no list of carried connections from the edge; closing the connections at regional relays", "edge", a.origin, "after", a.carriedGrace)
+	for _, cancel := range a.relayed {
+		cancel()
+	}
 }
 
 // revokeDevice closes the relayed connections of a device whose token the
