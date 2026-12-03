@@ -175,7 +175,7 @@ Messages already sent stay in Slack ([privacy.md](privacy.md#slack)).
 
 | You see | Fix |
 | --- | --- |
-| `cloudfield slack link` fails with `slack.link: Slack is not set up on this server; an admin sets it up with: sudo aether-server slack setup (docs/slack.md)` | Ask an admin to set it up |
+| `cloudfield slack link` fails with `slack.link: Slack is not set up on this server; an admin sets it up with: sudo cloudfield-server slack setup (docs/slack.md)` | Ask an admin to set it up |
 | `cloudfield slack` shows `not connected: slack: auth.test: invalid_auth`, or `apps.connections.open` with `invalid_auth` or `not_authed` | A token was revoked or mistyped. Run `sudo cloudfield-server slack setup` again |
 | `cloudfield slack` shows `not connected:` with a network error | The server cannot reach slack.com. It honours `HTTPS_PROXY` from `/etc/aether/aether-server.env` |
 | The bot answers `your Slack link no longer works (...); run cloudfield slack link again` | The device or member behind the link is gone; link again |

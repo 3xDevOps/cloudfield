@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -77,6 +78,7 @@ type Proxy struct {
 	server   *http.Server
 	addr     netip.AddrPort
 	reported map[domain.RunID]map[string]bool
+	blocked  []netip.Addr
 }
 
 func New(network Network, store Store, bus Publisher) *Proxy {
@@ -157,6 +159,27 @@ func (p *Proxy) listen(gateway netip.Addr) (netip.AddrPort, error) {
 	return addr, nil
 }
 
+// Block makes the proxy refuse addrs as it refuses this server's own: on a
+// host, the primary's, which its VMs must not reach.
+func (p *Proxy) Block(addrs []netip.Addr) {
+	blocked := make([]netip.Addr, len(addrs))
+	for i, a := range addrs {
+		blocked[i] = a.Unmap()
+	}
+	p.mu.Lock()
+	p.blocked = blocked
+	p.mu.Unlock()
+}
+
+func (p *Proxy) unblocked(addrs []netip.Addr) []netip.Addr {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.blocked) == 0 {
+		return addrs
+	}
+	return slices.DeleteFunc(slices.Clone(addrs), func(a netip.Addr) bool { return slices.Contains(p.blocked, a.Unmap()) })
+}
+
 func (p *Proxy) Close() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -207,6 +230,13 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		refuse(w, r, http.StatusBadGateway, "aether: "+err.Error())
 		return
+	}
+	if kept := p.unblocked(addrs); len(kept) < len(addrs) {
+		if len(kept) == 0 {
+			p.deny(w, r, run, host, fmt.Sprintf("aether: egress to %s denied: it resolves to %s, and the proxy never connects to the primary this machine runs sessions for", host, joinAddrs(resolved)))
+			return
+		}
+		addrs = kept
 	}
 	if len(addrs) == 0 {
 		p.deny(w, r, run, host, fmt.Sprintf("cloudfield: egress to %s denied: it resolves to %s, and the proxy never connects to loopback, private, link-local or this server's addresses", host, joinAddrs(resolved)))
