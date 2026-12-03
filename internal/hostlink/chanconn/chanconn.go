@@ -3,11 +3,16 @@
 package chanconn
 
 import (
+	"context"
+	"errors"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 )
 
 // Conn is an ssh.Channel as a net.Conn. Deadlines are no-ops: the link's
@@ -72,3 +77,17 @@ func (l *Listener) Close() error {
 }
 
 func (l *Listener) Addr() net.Addr { return l.addr }
+
+// Client is a gRPC client connection over c alone: once c closes, every
+// call on it fails and none dials again.
+func Client(c *Conn) (*grpc.ClientConn, error) {
+	var used atomic.Bool
+	return grpc.NewClient("passthrough:///link",
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) {
+			if used.Swap(true) {
+				return nil, errors.New("chanconn: the channel is closed")
+			}
+			return c, nil
+		}))
+}

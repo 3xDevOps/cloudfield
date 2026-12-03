@@ -37,6 +37,10 @@ type hostConn struct {
 	// join marks the connection a join came on, which closes once the
 	// joining machine said Hello.
 	join bool
+	// down is set once the host opened its down channel on this control
+	// connection; calls is the client of the calls it serves there.
+	down  bool
+	calls hostpb.HostClient
 }
 
 type hostLink struct {
@@ -219,6 +223,51 @@ func (r *hostRegistry) reported(id domain.HostID, c *hostConn, report *hostpb.Ma
 	}
 	l.report, l.reportAt = report, now
 	return true
+}
+
+// helloed says whether c is the control connection and its Hello was
+// accepted.
+func (l *hostLink) helloed(c *hostConn) bool {
+	return l != nil && c != nil && l.control == c && !l.up.IsZero() && !l.up.Before(l.claimed)
+}
+
+// current returns the host's control connection once its Hello was
+// accepted, and the client of the calls the host serves on it, nil until
+// it opened its down channel.
+func (r *hostRegistry) current(id domain.HostID) (*hostConn, hostpb.HostClient) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	l := r.hosts[id]
+	if l == nil || !l.helloed(l.control) {
+		return nil, nil
+	}
+	return l.control, l.control.calls
+}
+
+func (r *hostRegistry) isCurrent(id domain.HostID, c *hostConn) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.hosts[id].helloed(c)
+}
+
+// claimDown marks the down channel opened on c, or returns why not.
+func (r *hostRegistry) claimDown(id domain.HostID, c *hostConn) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch {
+	case !r.hosts[id].helloed(c):
+		return errHostChannelEarly
+	case c.down:
+		return "a host connection carries one down channel"
+	}
+	c.down = true
+	return ""
+}
+
+func (r *hostRegistry) setCalls(c *hostConn, calls hostpb.HostClient) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c.calls = calls
 }
 
 // olderRelease says whether a host's release, as version.String() put it,
