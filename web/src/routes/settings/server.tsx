@@ -140,7 +140,10 @@ function RunLimitsRow({ client }: { client: Api }) {
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const identityKey = useStore((s) => s.identityKey)
-  useEffect(() => setDraft(null), [identityKey])
+  useEffect(() => {
+    setDraft(null)
+    setMemoryTyped(false)
+  }, [identityKey])
   if (!offered) return null
   if (!limits) {
     return (
