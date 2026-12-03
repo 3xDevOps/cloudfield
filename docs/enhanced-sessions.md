@@ -130,7 +130,7 @@ what you typed: Claude Code's adapter takes `Sonnet` as `sonnet`.
 refuses fails with its reason:
 
 ```text
-aether: rpc error -32603: set the session's model: acphost: session/set_config_option: {"code":-32603,"message":"Internal error","data":{"details":"Invalid value for config option model: xyz"}}
+cloudfield: rpc error -32603: set the session's model: acphost: session/set_config_option: {"code":-32603,"message":"Internal error","data":{"details":"Invalid value for config option model: xyz"}}
 ```
 
 The model is set first and stays changed if the effort then fails: the error
@@ -139,7 +139,7 @@ note names the model alone. The effort levels can depend on the model, and an
 agent with no option for one is refused:
 
 ```text
-aether: rpc error -32602: scheduler: the session's agent offers no such option: effort
+cloudfield: rpc error -32602: scheduler: the session's agent offers no such option: effort
 ```
 
 A paused session is refused, and the error names
@@ -147,7 +147,7 @@ A paused session is refused, and the error names
 its model and effort change only inside the agent's own terminal:
 
 ```text
-aether: rpc error -32002: run.option.set: session run-d6ay38tj8j is a Standard session, where the model and effort change only inside the agent's own terminal: run cloudfield attach run-d6ay38tj8j and change them there, or run cloudfield session switch run-d6ay38tj8j --mode enhanced first
+cloudfield: rpc error -32002: run.option.set: session run-d6ay38tj8j is a Standard session, where the model and effort change only inside the agent's own terminal: run cloudfield attach run-d6ay38tj8j and change them there, or run cloudfield session switch run-d6ay38tj8j --mode enhanced first
 ```
 
 The error names `cloudfield session switch` only when the session's agent can
@@ -805,9 +805,9 @@ waiting for its turn to end is not restarted. The session parks with the
 agent's error followed by what to do, one of:
 
 ```text
-enhanced turn failed: ... Authentication required ...; Ada's Claude Code login is signed out. Sign in, then send the message again: dashboard Agents page, or aether agent login claude
-enhanced turn failed: ... Authentication required ...; Cloudfield restarted the agent to reread Ada's login: send the message again. Refused again? Sign in: dashboard Agents page, or aether agent login claude
-enhanced turn failed: ... Authentication required ...; a restart did not help. Start a new session, or if Ada's Claude Code login is signed out, sign in: dashboard Agents page, or aether agent login claude
+enhanced turn failed: ... Authentication required ...; Ada's Claude Code login is signed out. Sign in, then send the message again: dashboard Agents page, or cloudfield agent login claude
+enhanced turn failed: ... Authentication required ...; Cloudfield restarted the agent to reread Ada's login: send it again. Refused again? Sign in: dashboard Agents page, or cloudfield agent login claude
+enhanced turn failed: ... Authentication required ...; a restart did not help. Start a new session, or if Ada's Claude Code login is signed out, sign in: dashboard Agents page, or cloudfield agent login claude
 ```
 
 The first is a login file that cannot sign the agent in; the notice quotes

@@ -124,7 +124,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			return nil, fmt.Errorf("scheduler: check saved environment image %q: %w", image, err)
 		}
 		if !exists {
-			return nil, fmt.Errorf("scheduler: saved environment image %q is missing from the runtime; run aether env reset to return to the standard image", image)
+			return nil, fmt.Errorf("scheduler: saved environment image %q is missing from the runtime; run cloudfield env reset to return to the standard image", image)
 		}
 	}
 	var imageNotice string

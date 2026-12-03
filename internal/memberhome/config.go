@@ -956,6 +956,9 @@ func readConfigBytes(root *os.Root, name string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, ConfigMaxFileBytes+1))
 }
 
+// beforeConfigRename lets a test create the target inside the last gap.
+var beforeConfigRename = func() {}
+
 func atomicConfigWrite(owner, root *os.Root, name string, content []byte, mode os.FileMode, expected string, expectedTarget fs.FileInfo) error {
 	parentName := path.Dir(name)
 	parent := root
@@ -1010,13 +1013,22 @@ func atomicConfigWrite(owner, root *os.Root, name string, content []byte, mode o
 				return ErrConfigConflict
 			}
 		}
-		// This is optimistic: an external writer can still race the stat/rename gap.
+		// Optimistic for a replace: an external writer can still race the
+		// stat/rename gap. A create renames without replacing.
 		if !configTargetMatches(parent, target, expectedTarget) {
 			_ = parent.Remove(tmp)
 			return ErrConfigConflict
 		}
-		if err := parent.Rename(tmp, target); err != nil {
+		beforeConfigRename()
+		rename := parent.Rename
+		if expectedTarget == nil {
+			rename = func(from, to string) error { return renameCacheEntry(parent, from, parent, to) }
+		}
+		if err := rename(tmp, target); err != nil {
 			_ = parent.Remove(tmp)
+			if errors.Is(err, fs.ErrExist) {
+				return ErrConfigConflict
+			}
 			return err
 		}
 		return nil

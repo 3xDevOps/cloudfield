@@ -127,7 +127,7 @@ describe('the server update banner', () => {
       const view = render(<UpdateHost client={other} />)
       expect(await screen.findByText('Server v1.3.0 is available.')).toBeTruthy()
       expect(screen.getByText(/Ask an admin to run/)).toBeTruthy()
-      expect(screen.getByText('aether server update')).toBeTruthy()
+      expect(screen.getByText('cloudfield server update')).toBeTruthy()
       expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull()
       expect(screen.queryByRole('button', { name: 'Update when idle' })).toBeNull()
       view.unmount()
@@ -764,7 +764,7 @@ describe('the desktop app rebuild notice', () => {
     render(<UpdateHost client={fakeApi()} />)
     expect(await screen.findByText(notice)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Rebuild instructions' }))
-    expect(screen.getByText(/aether gui build/)).toBeTruthy()
+    expect(screen.getByText(/cloudfield gui build/)).toBeTruthy()
   })
 
   // The flow it exists for: the update already ran, the CLI is current, and

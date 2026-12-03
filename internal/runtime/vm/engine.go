@@ -90,7 +90,9 @@ type engine struct {
 	root  string
 	units units
 	dial  func(vsockPath string) (helper, error)
-	run   func(ctx context.Context, name string, args ...string) error
+	// dialGit is guest.DialGit on the machine that runs the VM.
+	dialGit func(vsockPath string) (*guest.Git, error)
+	run     func(ctx context.Context, name string, args ...string) error
 
 	cgroupRoot string
 	procRoot   string
@@ -113,6 +115,7 @@ type engine struct {
 	reserved  map[int]bool
 	dns       *dnsRelay
 	listenDNS func() (*dnsRelay, error)
+	primary   []netip.Addr
 
 	promotions sync.WaitGroup
 	builds     sync.WaitGroup
@@ -120,7 +123,7 @@ type engine struct {
 
 func newEngine(cfg Config, u units, dial func(string) (helper, error)) *engine {
 	return &engine{
-		cfg: cfg, root: filepath.Join(cfg.DataDir, "vm"), units: u, dial: dial, run: runCommand,
+		cfg: cfg, root: filepath.Join(cfg.DataDir, "vm"), units: u, dial: dial, dialGit: guest.DialGit, run: runCommand,
 		locks: map[string]*sync.Mutex{}, helpers: map[string]helper{}, gits: map[string]*guest.Git{}, booting: map[string]bool{},
 		fresh: map[string]bool{}, capture: map[string]bool{}, events: map[string]runtime.MemoryEvents{}, relays: map[string]*relay{}, reserved: map[int]bool{},
 		frozenAt:   map[string]time.Time{},
@@ -178,7 +181,7 @@ func (e *engine) gitClient(key string) (*guest.Git, error) {
 	if g := e.gits[key]; g != nil {
 		return g, nil
 	}
-	g, err := guest.DialGit(e.path(key, vsockSocket))
+	g, err := e.dialGit(e.path(key, vsockSocket))
 	if err != nil {
 		return nil, fmt.Errorf("vm runtime: connect to the git service of VM %s: %w", key, err)
 	}

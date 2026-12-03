@@ -195,7 +195,7 @@ export function AgentSetup({
           ) : (
             <>
               <p className="text-ui text-text">Open your environment terminal from a computer with the CLI, then {canInstall ? `log in. ${login?.hint ?? ''}` : 'install the agent:'}</p>
-              <CodeBlock>{['aether terminal', canInstall ? login?.command : typedInstall].filter(Boolean).join('\n')}</CodeBlock>
+              <CodeBlock>{['cloudfield terminal', canInstall ? login?.command : typedInstall].filter(Boolean).join('\n')}</CodeBlock>
             </>
           )
         )}

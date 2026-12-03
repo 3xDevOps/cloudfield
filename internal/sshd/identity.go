@@ -251,7 +251,7 @@ func deviceByCode(ctx context.Context, ids store.IdentityStore, code string) (*d
 		return nil, noDeviceWithCode(code)
 	case errors.Is(err, store.ErrConflict):
 		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
-			"approval code %q names more than one waiting device, so it approves none; approve the right one on the server with `sudo aether-server device review`", code)}
+			"approval code %q names more than one waiting device, so it approves none; approve the right one on the server with `sudo cloudfield-server device review`", code)}
 	case err != nil:
 		return nil, rpcError(err)
 	}

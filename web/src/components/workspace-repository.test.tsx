@@ -235,7 +235,7 @@ describe('workspace repository ownership', () => {
     const instructions = screen.getByRole('region', { name: 'Local repository' })
     await waitFor(() => {
       const commands = instructions.querySelector('pre')!.textContent!
-      expect(commands).toMatch(/^aether link '[^']+' --repo \/absolute\/path\/to\/clone --workspace 'workspace with spaces'/)
+      expect(commands).toMatch(/^cloudfield link '[^']+' --repo \/absolute\/path\/to\/clone --workspace 'workspace with spaces'/)
       if (ownership === 'local' && role !== 'viewer') {
         expect(commands.split(' &&\n')).toHaveLength(2)
         expect(commands.split(' &&\n')[1]).toBe('git -C /absolute/path/to/clone push -u aether release/trunk')

@@ -115,7 +115,7 @@ func (s *Server) serverEdgeClaimCode(ctx context.Context, member domain.MemberID
 	}
 	if owner != nil {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-			"%s: this server is already owned at its edge by %s %s; aether member transfer moves ownership", method, owner.Provider, owner.Login)}
+			"%s: this server is already owned at its edge by %s %s; cloudfield member transfer moves ownership", method, owner.Provider, owner.Login)}
 	}
 	code, expires, err := edge.IssueClaimCode(member)
 	if err != nil {
@@ -136,5 +136,5 @@ func (s *Server) requireEdgeClaimed(method string) *protocol.Error {
 	}
 	return &protocol.Error{Code: protocol.CodeInvalidState, Message: method + ": the edge has not recorded this server yet, " +
 		"so it relays nothing for it and keeps no directory; connect your GitHub account first: " +
-		"Settings › Remote access › Connect my GitHub account in the dashboard, or aether edge connect"}
+		"Settings › Remote access › Connect my GitHub account in the dashboard, or cloudfield edge connect"}
 }

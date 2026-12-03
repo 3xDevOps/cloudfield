@@ -369,7 +369,7 @@ link. `https://edge-old.example.com:443` is the same address as
 `https://edge-old.example.com`, and the token file keeps the spelling it
 was signed in with: note it as printed, and give `--edge` that spelling
 in the last command. Another spelling selects the token stored under
-it, or with none answers `not signed in to <host>; run: aether login
+it, or with none answers `not signed in to <host>; run: cloudfield login
 --edge <origin>`. That command asks the edge: it lists
 your servers when the token for the old address still works. An entry in
 the file does not show that.
@@ -431,7 +431,7 @@ are these:
    then through edge-new.example.com as ...` whichever path answered, since
    the direct address is tried first. To see the relay work, link once
    without `--addr`, then again with it. A member who waits for approval
-   gets `(<role>, pending); an admin runs: aether member approve <member
+   gets `(<role>, pending); an admin runs: cloudfield member approve <member
    id>`.
 
    Every `link` makes its server the default link, and `--name` also
@@ -506,7 +506,7 @@ are these:
 
    ```
    signed out of edge-old.example.com: the device token is revoked at the edge and deleted here; the device key and your links stay
-   still signed in to edge-new.example.com; sign out there with: aether logout --edge https://edge-new.example.com
+   still signed in to edge-new.example.com; sign out there with: cloudfield logout --edge https://edge-new.example.com
    ```
 
 Check it: the first `jq` line no longer lists the old relay host in any
@@ -563,7 +563,7 @@ command at the old address is refused, whether its token was deleted or
 not, for example:
 
 ```
-aether: list servers: auth-old.example.com refused: https://auth-old.example.com is retired; this edge is at https://edge-new.example.com. Move a server with: cloudfield-server edge move https://edge-new.example.com. Sign a device in with: cloudfield login --edge https://edge-new.example.com (HTTP 410)
+cloudfield: list servers: auth-old.example.com refused: https://auth-old.example.com is retired; this edge is at https://edge-new.example.com. Move a server with: cloudfield-server edge move https://edge-new.example.com. Sign a device in with: cloudfield login --edge https://edge-new.example.com (HTTP 410)
 ```
 
 A connection to a server ends in `connect to server <server id>:
@@ -580,7 +580,7 @@ local token, though a retired address confirms no sign-out:
 ```
 deleted the device token for edge-old.example.com here, but the edge did not confirm the sign-out: it answered that this address is retired and that its new address is https://edge-new.example.com.
 Device <device id> may still be signed in; revoke it on https://auth-new.example.com/devices.
-still signed in to edge-new.example.com; sign out there with: aether logout --edge https://edge-new.example.com
+still signed in to edge-new.example.com; sign out there with: cloudfield logout --edge https://edge-new.example.com
 ```
 
 A retired address answers `410` before it reads a token, so the CLI
@@ -626,23 +626,23 @@ them prints no such line. Nothing moves or revokes a marked connector for
 you. Each text below drops ` on <date>` when the operator set none.
 
 - `cloudfield mcp` prints a marked connector with `at <url>`, at `/mcp`
-  too, and one line under it. `aether mcp` in these lines is the same
-  command under its old name:
+  too, and one line under it. A CLI older than this one prints `aether mcp`
+  in these lines: the same command under its old name:
 
   ```
   Connected:
     <id>  <client name> (<client host>)  scopes <scopes>  added <date>  never used  at https://edge-old.example.com/mcp
-      retiring on <date>: add it again at https://edge-new.example.com/mcp, check it works, remove the old one in the app, then: aether mcp revoke <id>
+      retiring on <date>: add it again at https://edge-new.example.com/mcp, check it works, remove the old one in the app, then: cloudfield mcp revoke <id>
   ```
 
   With no new URL named the line is `retiring on <date>: ask this server's
   admin where to add it again`. At a retired address it is `retired: add it
   again at https://edge-new.example.com/mcp if you still use it, remove the
-  old one in the app, then: aether mcp revoke <id>`, or with no new URL
-  `retired: remove it in the app, then: aether mcp revoke <id>`. When a
+  old one in the app, then: cloudfield mcp revoke <id>`, or with no new URL
+  `retired: remove it in the app, then: cloudfield mcp revoke <id>`. When a
   named URL is a server's own and the URL `cloudfield mcp` offers takes the
   edge sign-in, it adds `Reconnecting one at the server's own URL asks for a
-  code: aether mcp code`. When no code can be minted, it prints this list
+  code: cloudfield mcp code`. When no code can be minted, it prints this list
   before the error.
 - **Settings → ChatGPT and Claude** shows the connector as `Added at <url>`
   under the title `This address is retiring on <date>` or `This address is
@@ -651,7 +651,7 @@ you. Each text below drops ` on <date>` when the operator set none.
   in <client name> and select Revoke on this row.` (for a retired address,
   `This connector no longer works. Add it again in <client name> at this
   URL, then remove the old connector in <client name> and select Revoke on
-  this row.`), then `Its page asks for a code; run aether mcp code to get
+  this row.`), then `Its page asks for a code; run cloudfield mcp code to get
   one.` where that applies, `Its consent page is where you choose its
   scopes.` and the URL with a copy button. With none it is `It keeps working
   until the address is retired. Ask this server’s admin where to add it

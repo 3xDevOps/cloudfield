@@ -331,13 +331,13 @@ func openCode(ctx context.Context, tx *sql.Tx, hash string, now time.Time) (*mer
 	code, err := getMergeCode(ctx, tx, `code_hash = ?`, hash)
 	switch {
 	case errors.Is(err, ErrNotFound):
-		return nil, refuseMerge("merge code unknown: check it, or mint a new one with aether member merge start on your other sign-in")
+		return nil, refuseMerge("merge code unknown: check it, or mint a new one with cloudfield member merge start on your other sign-in")
 	case err != nil:
 		return nil, err
 	case code.consumed || code.proposalID != "":
-		return nil, refuseMerge("merge code already used; mint a new one with aether member merge start")
+		return nil, refuseMerge("merge code already used; mint a new one with cloudfield member merge start")
 	case !now.Before(code.expires):
-		return nil, refuseMerge("merge code expired at %s; mint a new one with aether member merge start", code.expires.Format(time.RFC3339))
+		return nil, refuseMerge("merge code expired at %s; mint a new one with cloudfield member merge start", code.expires.Format(time.RFC3339))
 	}
 	return code, nil
 }
@@ -373,7 +373,7 @@ func planInTx(ctx context.Context, tx *sql.Tx, hash string, minted, proposer dom
 	a, b := plan.Minted.Member, plan.Proposer.Member
 	for _, m := range []domain.Member{a, b} {
 		if m.Pending {
-			return nil, refuseMerge("member %s is pending; approve first: aether member approve %s", m.ID, m.ID)
+			return nil, refuseMerge("member %s is pending; approve first: cloudfield member approve %s", m.ID, m.ID)
 		}
 	}
 	if a.TailnetLogin != "" && b.TailnetLogin != "" {
@@ -438,10 +438,10 @@ func refuseLiveWork(ctx context.Context, tx *sql.Tx, a, b domain.MemberID) error
 		stop = append(stop, "handoffs "+strings.Join(handoffs, ", ")+" (they finish publishing on their own; retry in a minute)")
 	}
 	if len(runs) > 0 {
-		stop = append(stop, "sessions "+strings.Join(runs, ", ")+" (aether kill <session-id>, or aether close <session-id>)")
+		stop = append(stop, "sessions "+strings.Join(runs, ", ")+" (cloudfield kill <session-id>, or cloudfield close <session-id>)")
 	}
 	for _, m := range terminals {
-		stop = append(stop, "the Environment terminal of member "+m+" (aether terminal stop on that sign-in)")
+		stop = append(stop, "the Environment terminal of member "+m+" (cloudfield terminal stop on that sign-in)")
 	}
 	if len(stop) > 0 {
 		return refuseMerge("stop these first, then merge: %s", strings.Join(stop, "; "))
@@ -657,7 +657,7 @@ func (d *DB) PendingMerges(ctx context.Context, member domain.MemberID, policy s
 		case err != nil:
 			return nil, err
 		case pm.Plan.Digest != c.digest:
-			pm.Refusal = "the members changed since the proposal; cancel it with aether member merge cancel and propose again"
+			pm.Refusal = "the members changed since the proposal; cancel it with cloudfield member merge cancel and propose again"
 		}
 		out = append(out, pm)
 	}
@@ -689,11 +689,11 @@ func (d *DB) AcceptMerge(ctx context.Context, a MergeAccept) (_ *MemberMerge, er
 	}
 	switch {
 	case code.member != a.Caller:
-		return nil, refuseMerge("only member %s, which minted the code, accepts this proposal: run aether member merge accept on that sign-in", code.member)
+		return nil, refuseMerge("only member %s, which minted the code, accepts this proposal: run cloudfield member merge accept on that sign-in", code.member)
 	case !a.Now.Before(code.expires):
-		return nil, refuseMerge("merge proposal %s expired at %s; mint a new code with aether member merge start", a.ProposalID, code.expires.Format(time.RFC3339))
+		return nil, refuseMerge("merge proposal %s expired at %s; mint a new code with cloudfield member merge start", a.ProposalID, code.expires.Format(time.RFC3339))
 	case a.Digest != code.digest:
-		return nil, refuseMerge("this is not the plan that was proposed; read it again with aether member merge accept")
+		return nil, refuseMerge("this is not the plan that was proposed; read it again with cloudfield member merge accept")
 	}
 	plan, err := planInTx(ctx, tx, code.hash, code.member, code.proposer, a.Policy)
 	if err != nil {
@@ -701,7 +701,7 @@ func (d *DB) AcceptMerge(ctx context.Context, a MergeAccept) (_ *MemberMerge, er
 	}
 	switch {
 	case plan.Digest != code.digest:
-		return nil, refuseMerge("the members changed since the proposal; cancel it with aether member merge cancel and propose again")
+		return nil, refuseMerge("the members changed since the proposal; cancel it with cloudfield member merge cancel and propose again")
 	case a.KeepAdmin && !plan.Minted.Member.Role.Admin():
 		return nil, refuseMerge("keep_admin is the admin's to ask for, and you are %s", plan.Minted.Member.Role)
 	}
@@ -712,7 +712,7 @@ func (d *DB) AcceptMerge(ctx context.Context, a MergeAccept) (_ *MemberMerge, er
 	if !role.Admin() {
 		for _, side := range []MergeSnapshot{plan.Minted, plan.Proposer} {
 			if len(side.OwnedWorkspaces) > 0 {
-				return nil, refuseMerge("member %s owns workspaces %v, and the merged member would be %s, which cannot own one; give each a new owner first with aether workspace owner <workspace> <member-id>, or keep it admin with --keep-admin",
+				return nil, refuseMerge("member %s owns workspaces %v, and the merged member would be %s, which cannot own one; give each a new owner first with cloudfield workspace owner <workspace> <member-id>, or keep it admin with --keep-admin",
 					side.Member.ID, side.OwnedWorkspaces, role)
 			}
 		}
@@ -721,7 +721,7 @@ func (d *DB) AcceptMerge(ctx context.Context, a MergeAccept) (_ *MemberMerge, er
 		for _, side := range []MergeSnapshot{plan.Minted, plan.Proposer} {
 			for _, id := range side.Identities {
 				if id.Provider == a.OwnerProvider && id.Subject == a.OwnerSubject {
-					return nil, refuseMerge("%s account %s owns this server at its edge and the merged member would be %s; transfer ownership to another admin first with aether member transfer <member id>, or keep it admin",
+					return nil, refuseMerge("%s account %s owns this server at its edge and the merged member would be %s; transfer ownership to another admin first with cloudfield member transfer <member id>, or keep it admin",
 						id.Provider, identityName(id), role)
 				}
 			}
