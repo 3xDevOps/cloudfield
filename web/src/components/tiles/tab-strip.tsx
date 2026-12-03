@@ -18,7 +18,7 @@ import { cn } from '@/lib/utils'
 import { runViewIcon } from '@/routes/run/view-icons'
 import { runViewLabel } from '@/routes/run/views'
 import { useStore } from '@/store'
-import { useNeedsYouRuns, useRunPresentation } from '@/store/hooks'
+import { useNeedsYouRuns, useRunPresentation, useRunSince } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 import { activateTab, closeTab, closeTile, focusTile, maximizeTile, resolveView, tileList, visibleTiles, type Tile, type TileTab } from '@/store/tiles'
 
@@ -27,6 +27,7 @@ function TabLabel({ run, tab, background, narrow }: { run: RunRecord; tab: TileT
   const { layout, ctx } = useContext(TileAreaContext)!
   const shown = useRunPresentation(run)
   const asks = useNeedsYouRuns([run.id]).has(run.id)
+  const since = useRunSince(run, shown.state)
   const view = resolveView(tab, run, ctx.cap, ctx.memory)
   const several = tileList(layout.root).flatMap((tile) => tile.tabs).filter((other) => other.runId === run.id).length > 1
   const badge = asks && background && !narrow
@@ -37,7 +38,7 @@ function TabLabel({ run, tab, background, narrow }: { run: RunRecord; tab: TileT
       {!badge && <StatusDot tone={asks ? 'needs-you' : toneOf(shown)} />}
       {/* A background tab keeps its floor for the view's name. */}
       {!narrow && !(several && background) && <AgentGlyph agent={run.harness} />}
-      <span className={cn('min-w-[4ch] shrink-[100] truncate', background && 'max-w-60')} title={`${runLabel(run)}\n${stateTitle(shown, shown.state === 'ready' && run.review_changed_at ? run.review_changed_at : run.stateChangedAt)}`}>{runLabel(run)}</span>
+      <span className={cn('min-w-[4ch] shrink-[100] truncate', background && 'max-w-60')} title={`${runLabel(run)}\n${stateTitle(shown, since)}`}>{runLabel(run)}</span>
       {several && (
         <span data-slot="tab-view" className="flex shrink-0 items-center gap-1 text-muted">
           <span aria-hidden>·</span>

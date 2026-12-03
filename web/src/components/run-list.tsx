@@ -231,9 +231,9 @@ function Row({
         <RunInputIndicator run={run} />
       </span>
       <RelativeTime
-        at={run.stateChangedAt}
+        at={since}
         className="col-start-2 row-start-1 whitespace-nowrap text-right text-ui-sm tabular-nums text-muted md:col-auto md:row-auto"
-        title={run.stateChangedAt}
+        title={since}
       />
     </div>
   )

@@ -743,6 +743,9 @@ export async function applyEvent(
       // from the pause and resume steering entries.
       const paused = pausedFromTimeline(ev.payload)
       if (paused !== null && ev.run_id) store.getState().setPaused(ev.run_id, paused)
+      // A paused session's record has no needs_you_since, and a resume brings no run.input.
+      const resumed = paused === false && ev.run_id ? store.getState().runs[ev.run_id] : undefined
+      if (resumed?.pending_inputs?.length && !resumed.needs_you_since && !(await readRun(store, client, resumed.id, signal, { gone: true, held: true }))) return false
       // A handoff publishes no run.status event, so the new owner arrives
       // with nothing else to carry it: re-read the run.
       const { kind, message } = (ev.payload as { kind?: string; message?: string } | null) ?? {}

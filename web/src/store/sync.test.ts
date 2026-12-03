@@ -1212,6 +1212,16 @@ describe('applyEvent', () => {
     expect(since()).toBe('2026-08-14T11:00:00Z')
   })
 
+  it('reads a resumed session for the time its paused record left out', async () => {
+    const store = createRootStore()
+    const request = { id: 'p1', session_id: 'foreground', kind: 'permission' as const }
+    await hydrate(store, fakeApi({ runList: vi.fn(async () => ({ runs: [run({ pending_inputs: [request], paused: true })] })) }))
+    expect(store.getState().runs.run_1.needs_you_since).toBeUndefined()
+    const runGet = vi.fn(async () => run({ pending_inputs: [request], needs_you_since: '2026-08-14T10:00:00Z' }))
+    await applyEvent(store, statusEvent({ seq: 1, type: 'workspace.timeline', payload: { kind: 'resume' } }), fakeApi({ runGet }))
+    expect(store.getState().runs.run_1.needs_you_since).toBe('2026-08-14T10:00:00Z')
+  })
+
   it.each(['completed', 'failed'] as const)(
     'invalidates native requests on %s even without an input-clearing event',
     async (status) => {

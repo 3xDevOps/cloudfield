@@ -478,8 +478,10 @@ from the record's `needs_you_since`, the opening of the oldest request it lists.
 The store keeps that time with the requests it was read with: a `run.input`
 event that leaves requests open, and changes them, reads the session again,
 and a read whose requests differ from the held ones keeps the held time. A
-server that sends no `needs_you_since` leaves the status change. The board card
-and the row's hover ("Waiting since") show the same time. Only a snapshot without
+server that sends no `needs_you_since` leaves the status change, and a resume,
+which brings no `run.input`, reads a session the store holds without one. The
+board card, the row's hover ("Waiting since"), the All workspaces list, the
+session header and its tab show the same time (`useRunSince`). Only a snapshot without
 `status_changed_at` (see [Session state](#session-state)) leaves an estimate of that
 change, which counts a live session's age from its start until its next status
 event. The title truncates before anything to its right does. Paused, finished and other
