@@ -158,9 +158,9 @@ func TestRepeatWithoutAResultRunsAndOneThatDiffersIsRefused(t *testing.T) {
 }
 
 // A local VM's service runs in its monitor, which a save and restore starts
-// anew. A call cut by the save reached the earlier service, so the new one
-// runs its repeat, as before operation ids: it may run twice, as on NFS.
-func TestRepeatAfterASaveAndRestoreRunsAgain(t *testing.T) {
+// anew. A call cut by the save may have run on the earlier service, so the
+// new one refuses the repeat of an append rather than append twice.
+func TestRepeatOfAnAppendAfterASaveAndRestoreFails(t *testing.T) {
 	dir, s := fixture(t)
 	saved := &keptCall{t: t, s: s, k: newKept()}
 	h := handle(1, unix.O_WRONLY|unix.O_APPEND)
@@ -174,11 +174,11 @@ func TestRepeatAfterASaveAndRestoreRunsAgain(t *testing.T) {
 
 	restored := &keptCall{t: t, s: newServer(Config{UID: uint32(os.Getuid()), GID: uint32(os.Getgid()), Shares: []Share{{Source: filepath.Join(dir, "home")}}}, Reserve{MinFree: -1}), k: newKept()}
 	t.Cleanup(restored.s.close)
-	if errno := restored.errno("00000000000000b1", 2, 2, 2, write); errno != 0 || restored.runs != 1 {
-		t.Errorf("the repeat of a write cut by the save = %v, runs %d, want it run", errno, restored.runs)
+	if _, err := restored.do("00000000000000b1", 2, 2, 2, write); !lost(err) || restored.runs != 0 {
+		t.Errorf("the repeat of an append cut by the save = %v, runs %d, want its result lost", err, restored.runs)
 	}
-	if data, _ := os.ReadFile(filepath.Join(dir, "home/a.txt")); string(data) != "helloxx" {
-		t.Errorf("the file = %q, want helloxx", data)
+	if data, _ := os.ReadFile(filepath.Join(dir, "home/a.txt")); string(data) != "hellox" {
+		t.Errorf("the file = %q, want hellox: the append ran once", data)
 	}
 	read := &guestpb.HomeOpenRequest{Path: "0/a.txt", Handle: handle(12, unix.O_RDONLY)}
 	if errno := restored.errno("00000000000000b2", 1, 1, 1, read); errno != 0 || len(restored.k.results) != 1 {
@@ -388,5 +388,50 @@ func TestCallRepeatsAWriteWhoseAnswerWasLost(t *testing.T) {
 		return fsys.api.Fsync(ctx, &guestpb.HomeHandleRequest{Path: "0/a.txt", Handle: h})
 	}); errno != 0 || len(below) != 1 || below[0] != o.boot+"-4 4" {
 		t.Errorf("fsync = %v, id and done-below sent %q, want %q", errno, below, o.boot+"-4 4")
+	}
+}
+
+// A repeat that finds no kept result, as after a restart of the service,
+// runs again only when a second run leaves what one run leaves.
+func TestRepeatWithoutAResultRunsOnlyWhatGivesTheSameResultTwice(t *testing.T) {
+	size, mode, mtime := uint64(3), uint32(0o600), int64(1)
+	for _, c := range []struct {
+		method string
+		req    any
+		runs   bool
+	}{
+		{"Read", &guestpb.HomeReadRequest{Path: "0/a", Handle: handle(1, unix.O_RDONLY)}, true},
+		{"Write", &guestpb.HomeWriteRequest{Path: "0/a", Handle: handle(1, unix.O_WRONLY), Data: []byte("x")}, true},
+		{"Open", &guestpb.HomeOpenRequest{Path: "0/a", Handle: handle(1, unix.O_RDONLY)}, true},
+		{"Open", &guestpb.HomeOpenRequest{Path: "0/a", Handle: handle(1, unix.O_WRONLY|unix.O_CREAT|unix.O_TRUNC), Create: true}, true},
+		{"Setattr", &guestpb.HomeSetattrRequest{Path: "0/a", Size: &size}, true},
+		{"Fsync", &guestpb.HomeHandleRequest{Path: "0/a", Handle: handle(1, unix.O_WRONLY)}, true},
+		{"Release", &guestpb.HomeHandleRequest{Handle: handle(1, unix.O_WRONLY)}, true},
+		{"Write", &guestpb.HomeWriteRequest{Path: "0/a", Handle: handle(1, unix.O_WRONLY|unix.O_APPEND), Data: []byte("x")}, false},
+		{"Open", &guestpb.HomeOpenRequest{Path: "0/a", Handle: handle(1, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL), Create: true}, false},
+		{"Open", &guestpb.HomeOpenRequest{Path: "0/a", Handle: handle(1, unix.O_WRONLY|unix.O_APPEND)}, false},
+		{"Setattr", &guestpb.HomeSetattrRequest{Path: "0/a", Mode: &mode}, false},
+		{"Setattr", &guestpb.HomeSetattrRequest{Path: "0/a", MtimeNs: &mtime}, false},
+		{"Setattr", &guestpb.HomeSetattrRequest{Path: "0/a", MtimeNow: true}, false},
+		{"Mknod", &guestpb.HomeMknodRequest{Path: "0/d", Mode: unix.S_IFDIR | 0o755}, false},
+		{"Mknod", &guestpb.HomeMknodRequest{Path: "0/f", Mode: unix.S_IFREG | 0o644}, false},
+		{"Symlink", &guestpb.HomeSymlinkRequest{Path: "0/l", Target: []byte("a")}, false},
+		{"Link", &guestpb.HomeLinkRequest{Path: "0/a", NewPath: "0/b"}, false},
+		{"Remove", &guestpb.HomeRemoveRequest{Path: "0/a"}, false},
+		{"Remove", &guestpb.HomeRemoveRequest{Path: "0/d", Dir: true}, false},
+		{"Rename", &guestpb.HomeRenameRequest{Path: "0/a", NewPath: "0/b"}, false},
+	} {
+		runs := 0
+		handler := func(context.Context, any) (any, error) { runs++; return &guestpb.HomeErrnoReply{}, nil }
+		info := &grpc.UnaryServerInfo{FullMethod: "/guestpb.Home/" + c.method}
+		for attempt, k := range []*kept{newKept(), newKept()} {
+			ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(OpIDKey, "00000000000000b1-7", AttemptKey, strconv.Itoa(attempt+1), DoneBelowKey, "7"))
+			if _, err := k.intercept(ctx, c.req, info, handler); err != nil && (attempt == 0 || c.runs || !lost(err)) {
+				t.Errorf("%s %v attempt %d: %v", c.method, c.req, attempt+1, err)
+			}
+		}
+		if want := map[bool]int{true: 2, false: 1}[c.runs]; runs != want {
+			t.Errorf("%s %v: ran %d times across a restart of the service, want %d", c.method, c.req, runs, want)
+		}
 	}
 }

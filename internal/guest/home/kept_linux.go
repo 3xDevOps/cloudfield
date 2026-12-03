@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"golang.org/x/sys/unix"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -22,17 +23,39 @@ import (
 // not kept, and a repeat numbered among those not kept fails.
 const maxKept = 65536
 
-// mutating are the calls a second run could answer differently, as an
-// exclusive create, an append or a rename does.
+// mutating are the calls whose result is kept; every other call reads and
+// always runs.
 var mutating = map[string]bool{
 	"Setattr": true, "Mknod": true, "Symlink": true, "Link": true, "Remove": true,
 	"Rename": true, "Open": true, "Write": true, "Release": true, "Fsync": true,
 }
 
+// sameTwice reports whether a second run of a mutating call leaves what one
+// run leaves, so a repeat whose result is lost may run again:
+//
+//	runs again            fails with EIO
+//	Write                 Write on an O_APPEND handle
+//	Open                  Open with O_EXCL or O_APPEND
+//	Setattr of the size   Setattr of the mode or times
+//	Fsync, Release        Mknod, Symlink, Link, Remove, Rename
+func sameTwice(req any) bool {
+	switch r := req.(type) {
+	case *guestpb.HomeWriteRequest:
+		return r.GetHandle().GetFlags()&unix.O_APPEND == 0
+	case *guestpb.HomeOpenRequest:
+		return r.GetHandle().GetFlags()&(unix.O_EXCL|unix.O_APPEND) == 0
+	case *guestpb.HomeSetattrRequest:
+		return r.Mode == nil && r.AtimeNs == nil && r.MtimeNs == nil && !r.GetAtimeNow() && !r.GetMtimeNow()
+	case *guestpb.HomeHandleRequest:
+		return true
+	}
+	return false
+}
+
 // kept answers a repeated mutating call with the result of its first run.
-// A repeat it holds no result for runs, as before: its first attempt never
-// reached this service, or reached an earlier one, as for a VM restored
-// after a save. A repeat whose result it did not keep, past maxKept, or that
+// A repeat it holds no result for may have run on a service before this
+// one, as for a VM restored after a save, so it runs again only when
+// sameTwice. A repeat whose result it did not keep, past maxKept, or that
 // differs from the call kept under its number, fails rather than run twice.
 type kept struct {
 	seed maphash.Seed
@@ -103,7 +126,7 @@ func (k *kept) intercept(ctx context.Context, req any, info *grpc.UnaryServerInf
 		k.mu.Unlock()
 		return handler(ctx, req)
 	}
-	r, run := k.admit(op, k.sum(method, req))
+	r, run := k.admit(op, k.sum(method, req), sameTwice(req))
 	switch {
 	case r == nil && !run:
 		// The guest logs it; a line here per refusal would let the VM fill
@@ -125,7 +148,7 @@ func (k *kept) intercept(ctx context.Context, req any, info *grpc.UnaryServerInf
 
 // admit returns the result to answer op from and whether op runs to fill
 // it; no result and no run refuses op.
-func (k *kept) admit(op operation, sum uint64) (*result, bool) {
+func (k *kept) admit(op operation, sum uint64, again bool) (*result, bool) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.follow(op)
@@ -135,7 +158,7 @@ func (k *kept) admit(op operation, sum uint64) (*result, bool) {
 	// carried it was read late.
 	case held && r.sum == sum:
 		return r, false
-	case op.attempt > 1 && (held || k.unkeptHigh != 0 && op.n >= k.unkeptLow && op.n <= k.unkeptHigh):
+	case op.attempt > 1 && (held || !again || k.unkeptHigh != 0 && op.n >= k.unkeptLow && op.n <= k.unkeptHigh):
 		return nil, false
 	}
 	// A first attempt replaces a result kept under its number: a VM
