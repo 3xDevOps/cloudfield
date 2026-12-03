@@ -526,7 +526,15 @@ func TestConfigImportProgressAndKeepalive(t *testing.T) {
 	// byte is its own socket read and must push the idle deadline out
 	// again before the next read blocks.
 	for _, b := range []byte("      {}") {
-		<-serverConn.reads
+		select {
+		case <-serverConn.reads:
+		case <-time.After(5 * time.Second):
+			if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			importTestResponse(t, reader, http.StatusOK)
+			t.Fatal("the server stopped reading the body")
+		}
 		if _, err := conn.Write([]byte{b}); err != nil {
 			t.Fatal(err)
 		}
