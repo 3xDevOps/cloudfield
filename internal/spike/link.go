@@ -31,6 +31,7 @@ const linkUser = "cf-host"
 const (
 	chanCall   = "call"   // primary to host: one numbered call, answered on the channel
 	chanStream = "stream" // primary to host: bytes to one VM's vsock device
+	chanHome   = "home"   // host to primary: one connection of a VM's home client
 	reqBeat    = "hb"     // host to primary: heartbeat
 	reqPing    = "ping"   // primary to host: round trip, timed by the primary
 )
@@ -43,6 +44,21 @@ type Call struct {
 	Seq  int64         `json:"seq"`
 	Op   string        `json:"op"`
 	Spec *runtime.Spec `json:"spec,omitempty"`
+	// RemoteHome on create: the VM's home is served by the primary.
+	RemoteHome bool `json:"remote_home,omitempty"`
+	// Test hooks: KillAfterMS has the agent SIGKILL itself that long after
+	// it wrote the call down; Watch samples the VM's record during the call.
+	KillAfterMS float64 `json:"kill_after_ms,omitempty"`
+	Watch       bool    `json:"watch,omitempty"`
+}
+
+// VMInfo is one VM as the host presents it on a list call.
+type VMInfo struct {
+	Key      string         `json:"key"`
+	Gen      int64          `json:"gen"`
+	Seq      int64          `json:"seq"`
+	Snapshot bool           `json:"snapshot"`
+	State    *vm.SpikeState `json:"state,omitempty"`
 }
 
 // Result statuses.
@@ -66,6 +82,12 @@ type Result struct {
 	HostMS float64        `json:"host_ms"`
 	Steps  []Step         `json:"steps,omitempty"`
 	State  *vm.SpikeState `json:"state,omitempty"`
+	// Snapshot: the VM's saved memory is on disk.
+	Snapshot    bool     `json:"snapshot"`
+	Watch       []string `json:"watch,omitempty"`
+	VMs         []VMInfo `json:"vms,omitempty"`
+	GroupFrozen bool     `json:"group_frozen,omitempty"`
+	Fenced      bool     `json:"fenced,omitempty"`
 }
 
 type streamRequest struct {

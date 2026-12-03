@@ -39,7 +39,11 @@ type primary struct {
 	up      chan struct{} // closed while a link is up
 	journal *os.File
 	seq     map[string]int64
+	gen     map[string]int64
+	ended   map[string]bool
 	tunnels map[string]net.Listener
+	// onUp runs in its own goroutine each time a link comes up.
+	onUp func()
 }
 
 func newPrimary(dir, listen string) (*primary, error) {
@@ -50,7 +54,8 @@ func newPrimary(dir, listen string) (*primary, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &primary{dir: dir, up: make(chan struct{}), seq: map[string]int64{}, tunnels: map[string]net.Listener{}}
+	p := &primary{dir: dir, up: make(chan struct{}), seq: map[string]int64{}, gen: map[string]int64{}, ended: map[string]bool{}, tunnels: map[string]net.Listener{}}
+	p.readJournal()
 	if p.journal, err = os.OpenFile(filepath.Join(dir, "journal.jsonl"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err != nil {
 		return nil, err
 	}
@@ -101,7 +106,11 @@ func (p *primary) accept(tcp net.Conn, cfg *ssh.ServerConfig) {
 	}()
 	go func() {
 		for nc := range chans {
-			_ = nc.Reject(ssh.Prohibited, "the host opens no channel in this prototype")
+			if nc.ChannelType() != chanHome {
+				_ = nc.Reject(ssh.Prohibited, "the host opens only home channels")
+				continue
+			}
+			go p.serveHome(nc)
 		}
 	}()
 	p.mu.Lock()
@@ -111,8 +120,12 @@ func (p *primary) accept(tcp net.Conn, cfg *ssh.ServerConfig) {
 		close(p.up)
 	}
 	p.conn = conn
+	onUp := p.onUp
 	p.mu.Unlock()
 	slog.Info("spike-primary: link up")
+	if onUp != nil {
+		go onUp()
+	}
 	_ = conn.Wait()
 	p.mu.Lock()
 	if p.conn == conn {
@@ -296,6 +309,12 @@ func PrimaryMain(args []string) error {
 		}
 		fmt.Printf("%s", ssh.MarshalAuthorizedKey(signer.PublicKey()))
 		return nil
+	case "serve":
+		return serveMain(args[1:])
+	case "ctl":
+		return ctlMain(args[1:])
+	case "homeserve":
+		return homeServeMain(args[1:])
 	case "bench-local":
 		return benchLocalMain(args[1:])
 	case "bench-remote":

@@ -5,6 +5,7 @@ package vm
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -63,3 +64,51 @@ func (s *Spike) State(ctx context.Context, key string) (SpikeState, error) {
 }
 
 func (s *Spike) Keys() ([]string, error) { return s.e.keys() }
+
+// SpikeHomeSocket is where the host agent listens for a VM whose home is
+// served by the primary; the engine links vsock port 1023 to it instead of
+// the monitor's home.sock. spikeRemoteHomeMarker in the VM's directory
+// turns this on for the VM.
+const (
+	SpikeHomeSocket       = "spike-home.sock"
+	spikeRemoteHomeMarker = "spike-remote-home"
+)
+
+func spikeRemoteHome(e *engine, key string) bool {
+	_, err := os.Stat(e.path(key, spikeRemoteHomeMarker))
+	return err == nil
+}
+
+// SetRemoteHome marks key's VM, before its boot, as having its home served
+// through SpikeHomeSocket.
+func (s *Spike) SetRemoteHome(key string) error {
+	return os.WriteFile(s.e.path(key, spikeRemoteHomeMarker), nil, 0o600)
+}
+
+func (s *Spike) RemoteHome(key string) bool { return spikeRemoteHome(s.e, key) }
+
+// Path is a file in key's VM directory.
+func (s *Spike) Path(key, name string) string { return s.e.path(key, name) }
+
+// Freeze and Thaw are the memory brake's per-VM freeze (freeze.go).
+func (s *Spike) Freeze(key string) (bool, error) { return s.e.freeze(key) }
+func (s *Spike) Thaw(key string) error            { return s.e.thaw(key) }
+
+// FreezeFile is the per-VM cgroup.freeze the brake writes.
+func (s *Spike) FreezeFile(key string) string { return s.e.freezeFile(key) }
+
+// Record is what the record file alone says, read with no lock, so it can
+// be sampled while an operation holds the VM's lock.
+func (s *Spike) Record(key string) (booted, exited, saved, resumed bool, err error) {
+	rec, err := s.e.load(key)
+	if err != nil {
+		return false, false, false, false, err
+	}
+	return rec.Booted, rec.Exited, rec.Saved, rec.Resumed != nil, nil
+}
+
+// SnapshotPresent says whether key's saved memory is on disk.
+func (s *Spike) SnapshotPresent(key string) bool {
+	_, err := os.Stat(filepath.Join(s.e.path(key, snapshotDir), "config.json"))
+	return err == nil
+}

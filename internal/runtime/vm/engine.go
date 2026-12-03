@@ -485,6 +485,10 @@ func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
 	if err != nil {
 		return launch{}, err
 	}
+	remoteHome := spikeRemoteHome(e, rec.Key) && len(p.home) > 0
+	if remoteHome {
+		p.links[e.path(rec.Key, vsockSocket)+"_1023"] = e.path(rec.Key, SpikeHomeSocket)
+	}
 	if err = linkSockets(e.dir(rec.Key), p.links); err != nil {
 		return launch{}, err
 	}
@@ -574,6 +578,9 @@ func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
 		args = append(args, "--net", "id=net0,"+chNetArg(rec.Net, rec.Egress))
 	}
 	l := launch{Args: args, Shares: p.shares, Home: p.homeConfig(rec.User), Reveal: revealPaths(e.dir(rec.Key), kernel, rec, p)}
+	if remoteHome {
+		l.Home = nil
+	}
 	if len(p.shares) > 0 {
 		l.Args = append(l.Args, "--fs", "tag="+guest.ShareTag+",socket="+e.path(rec.Key, fsSocket))
 	}

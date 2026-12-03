@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -22,6 +24,10 @@ const (
 	beatEvery = 2 * time.Second
 	grace     = 30 * time.Second
 )
+
+// hostOps are calls about the host, not one VM's lifecycle: they skip the
+// generation check.
+var hostOps = map[string]bool{"list": true, "thaw-group": true, "freeze-group": true, "need": true, "unneed": true, "state": true, "hold": true, "release": true}
 
 // journalLine is one line of the host's journal: a call when it arrives,
 // before the host acts, and again with its result.
@@ -48,10 +54,19 @@ type host struct {
 	journal *os.File
 	ops     map[string]*hostOp
 	vms     map[string]vmSeq
+	needs   map[string]bool
+	conn    ssh.Conn
+	homes   map[string]net.Listener
 }
 
 // HostMain is cmd/spike-host.
 func HostMain(args []string) error {
+	if len(args) > 0 && args[0] == "freeze-group" {
+		return FreezeGroupMain(args[1:])
+	}
+	if len(args) > 0 && args[0] == "probe" {
+		return probeMain(args[1:])
+	}
 	fs := flag.NewFlagSet("spike-host", flag.ExitOnError)
 	dir := fs.String("dir", "/var/lib/aether/spike-host", "data directory; VMs go under <dir>/vm")
 	kernel := fs.String("kernel", "", "guest kernel")
@@ -59,8 +74,9 @@ func HostMain(args []string) error {
 	primary := fs.String("primary", "", "address of the primary's link port (the fault proxy)")
 	keyPath := fs.String("key", "", "this host's key; made when missing (default <dir>/host_key)")
 	primaryKey := fs.String("primary-key", "", "the primary's public host key, pinned (default <dir>/primary_key.pub)")
+	brake := fs.Bool("brake", true, "run the host's memory brake")
 	_ = fs.Parse(args)
-	if err := os.MkdirAll(*dir, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(*dir, "home-placeholder"), 0o755); err != nil {
 		return err
 	}
 	if *keyPath == "" {
@@ -86,9 +102,33 @@ func HostMain(args []string) error {
 	if err != nil {
 		return err
 	}
-	h := &host{eng: eng, capture: capture, dir: *dir, ops: map[string]*hostOp{}, vms: map[string]vmSeq{}}
+	h := &host{eng: eng, capture: capture, dir: *dir, ops: map[string]*hostOp{}, vms: map[string]vmSeq{}, needs: map[string]bool{}, homes: map[string]net.Listener{}}
 	if err = h.openJournal(); err != nil {
 		return err
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if err = installTimer(*dir, self); err != nil {
+		return fmt.Errorf("install the freeze timer: %w", err)
+	}
+	// The plan: after a restart the agent starts with the group frozen
+	// until the primary says otherwise.
+	if keys, _ := eng.Keys(); len(keys) > 0 {
+		if err := guardGroup(*dir, "agent-start", false, 0); err != nil {
+			slog.Warn("spike-host: freeze the group at start", "error", err)
+		}
+		for _, key := range keys {
+			if eng.RemoteHome(key) {
+				if err := h.listenHome(key); err != nil {
+					slog.Warn("spike-host: home socket", "vm", key, "error", err)
+				}
+			}
+		}
+	}
+	if *brake {
+		go h.brake(context.Background())
 	}
 	cfg := &ssh.ClientConfig{
 		User: linkUser, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)},
@@ -116,7 +156,7 @@ func (h *host) openJournal() error {
 			}
 			op := h.ops[l.Call.OpID]
 			if op == nil {
-				op = &hostOp{done: make(chan struct{}), res: Result{OpID: l.Call.OpID, Status: StatusInterrupted}}
+				op = &hostOp{done: make(chan struct{}), res: Result{OpID: l.Call.OpID, Status: StatusInterrupted, Err: "the host agent stopped during this call"}}
 				close(op.done)
 				h.ops[l.Call.OpID] = op
 				h.note(l.Call)
@@ -133,7 +173,7 @@ func (h *host) openJournal() error {
 }
 
 func (h *host) note(c Call) {
-	if c.Op != "state" {
+	if !hostOps[c.Op] && c.VM != "" {
 		h.vms[c.VM] = vmSeq{c.Gen, c.Seq}
 	}
 }
@@ -162,7 +202,7 @@ func (h *host) run(c Call) Result {
 		res.Repeat = true
 		return res
 	}
-	if last := h.vms[c.VM]; c.Op != "state" && (c.Gen < last.gen || c.Gen == last.gen && c.Seq <= last.seq) {
+	if last := h.vms[c.VM]; !hostOps[c.Op] && (c.Gen < last.gen || c.Gen == last.gen && c.Seq <= last.seq) {
 		h.mu.Unlock()
 		return Result{OpID: c.OpID, Status: StatusRefused, Err: fmt.Sprintf("generation %d sequence %d is not after %d/%d", c.Gen, c.Seq, last.gen, last.seq)}
 	}
@@ -175,14 +215,30 @@ func (h *host) run(c Call) Result {
 	h.note(c)
 	h.mu.Unlock()
 
-	start := time.Now()
-	steps, err := engineOp(h.eng, h.capture, c)
-	res := Result{OpID: c.OpID, Status: StatusDone, Steps: steps, HostMS: float64(time.Since(start).Microseconds()) / 1000}
-	if err != nil {
-		res.Status, res.Err = StatusFailed, err.Error()
+	if c.KillAfterMS > 0 {
+		// The test's kill of the agent mid-call: SIGKILL, as kill -9 would.
+		time.AfterFunc(time.Duration(c.KillAfterMS*float64(time.Millisecond)), func() {
+			slog.Warn("spike-host: killing myself mid-call, as the test asked", "op", c.Op, "vm", c.VM)
+			_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+		})
 	}
-	if st, stErr := h.eng.State(context.Background(), c.VM); stErr == nil {
-		res.State = &st
+	var watch *recordWatch
+	if c.Watch && c.VM != "" {
+		watch = h.watchRecord(c.VM)
+	}
+	start := time.Now()
+	res := h.do(c)
+	res.OpID = c.OpID
+	res.HostMS = ms(time.Since(start))
+	if watch != nil {
+		res.Watch = watch.stop()
+	}
+	if c.VM != "" && !hostOps[c.Op] || c.Op == "state" {
+		if st, stErr := h.eng.State(context.Background(), c.VM); stErr == nil {
+			st2 := st
+			res.State = &st2
+			res.Snapshot = h.eng.SnapshotPresent(c.VM)
+		}
 	}
 	h.mu.Lock()
 	op.res = res
@@ -192,6 +248,112 @@ func (h *host) run(c Call) Result {
 	h.mu.Unlock()
 	close(op.done)
 	return res
+}
+
+func (h *host) do(c Call) Result {
+	res := Result{Status: StatusDone}
+	fail := func(err error) Result {
+		if err != nil {
+			res.Status, res.Err = StatusFailed, err.Error()
+		}
+		return res
+	}
+	switch c.Op {
+	case "list":
+		keys, err := h.eng.Keys()
+		if err != nil {
+			return fail(err)
+		}
+		h.mu.Lock()
+		seqs := make(map[string]vmSeq, len(h.vms))
+		for k, v := range h.vms {
+			seqs[k] = v
+		}
+		h.mu.Unlock()
+		for _, key := range keys {
+			info := VMInfo{Key: key, Gen: seqs[key].gen, Seq: seqs[key].seq, Snapshot: h.eng.SnapshotPresent(key)}
+			if st, err := h.eng.State(context.Background(), key); err == nil {
+				info.State = &st
+			}
+			res.VMs = append(res.VMs, info)
+		}
+		frozen, _ := groupFrozen()
+		res.GroupFrozen, res.Fenced = frozen, fenced()
+		return res
+	case "thaw-group":
+		err := errors.Join(unfence(), thawGroup())
+		(&eventLog{path: filepath.Join(h.dir, "freeze.jsonl")}).add(map[string]any{"event": "thawed", "by": "primary", "error": fmt.Sprint(err)})
+		return fail(err)
+	case "freeze-group":
+		return fail(guardGroup(h.dir, "call", false, 0))
+	case "need", "unneed":
+		h.mu.Lock()
+		h.needs[c.VM] = c.Op == "need"
+		h.mu.Unlock()
+		if c.Op == "need" {
+			return fail(h.eng.Thaw(c.VM))
+		}
+		return res
+	case "hold":
+		// A hold is a per-VM freeze the brake never thaws: it thaws only
+		// the VMs it froze itself.
+		_, err := h.eng.Freeze(c.VM)
+		return fail(err)
+	case "release":
+		return fail(h.eng.Thaw(c.VM))
+	case "state":
+		return res
+	}
+	steps, err := engineOp(h.eng, h.capture, c)
+	res.Steps = steps
+	if err == nil && c.Op == "create" && c.RemoteHome {
+		if err = h.eng.SetRemoteHome(c.VM); err == nil {
+			err = h.listenHome(c.VM)
+		}
+	}
+	if err == nil && c.Op == "destroy" {
+		h.closeHome(c.VM)
+	}
+	return fail(err)
+}
+
+type recordWatch struct {
+	stopped chan struct{}
+	done    chan []string
+}
+
+// watchRecord samples key's record every 2 ms and keeps each change, to
+// see whether it ever reads exited partway through an operation.
+func (h *host) watchRecord(key string) *recordWatch {
+	w := &recordWatch{stopped: make(chan struct{}), done: make(chan []string, 1)}
+	go func() {
+		start := time.Now()
+		var seen []string
+		last := ""
+		for {
+			booted, exited, saved, resumed, err := h.eng.Record(key)
+			now := fmt.Sprintf("booted=%t exited=%t saved=%t resumed=%t", booted, exited, saved, resumed)
+			if err != nil {
+				now = "error: " + err.Error()
+			}
+			if now != last {
+				seen = append(seen, fmt.Sprintf("%.1fms %s", ms(time.Since(start)), now))
+				last = now
+			}
+			select {
+			case <-w.stopped:
+				w.done <- seen
+				return
+			case <-time.After(2 * time.Millisecond):
+			}
+		}
+	}()
+	return w
+}
+
+func (w *recordWatch) stop() []string {
+	close(w.stopped)
+	return <-w.done
 }
 
 func (h *host) serveLink(addr string, cfg *ssh.ClientConfig) error {
@@ -205,6 +367,16 @@ func (h *host) serveLink(addr string, cfg *ssh.ClientConfig) error {
 		return err
 	}
 	defer func() { _ = conn.Close() }()
+	h.mu.Lock()
+	h.conn = conn
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		if h.conn == conn {
+			h.conn = nil
+		}
+		h.mu.Unlock()
+	}()
 	slog.Info("spike-host: link up", "primary", addr)
 	go func() {
 		for req := range reqs {
@@ -266,10 +438,70 @@ func (h *host) serveStream(nc ssh.NewChannel) {
 	pipe(ch, conn)
 }
 
+// listenHome takes the guest's connections to its home (vsock port 1023,
+// which the engine links here) and opens a channel to the primary for
+// each. With no link it waits up to a minute for one: a home stalls while
+// the link is down.
+func (h *host) listenHome(key string) error {
+	path := h.eng.Path(key, vm.SpikeHomeSocket)
+	_ = os.Remove(path)
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		return err
+	}
+	h.mu.Lock()
+	if old := h.homes[key]; old != nil {
+		_ = old.Close()
+	}
+	h.homes[key] = l
+	h.mu.Unlock()
+	payload, _ := json.Marshal(streamRequest{VM: key})
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				var conn ssh.Conn
+				for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+					h.mu.Lock()
+					conn = h.conn
+					h.mu.Unlock()
+					if conn != nil {
+						break
+					}
+				}
+				if conn == nil {
+					_ = c.Close()
+					return
+				}
+				ch, reqs, err := conn.OpenChannel(chanHome, payload)
+				if err != nil {
+					_ = c.Close()
+					return
+				}
+				go ssh.DiscardRequests(reqs)
+				pipe(ch, c)
+			}()
+		}
+	}()
+	return nil
+}
+
+func (h *host) closeHome(key string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if l := h.homes[key]; l != nil {
+		_ = l.Close()
+		delete(h.homes, key)
+	}
+}
+
 // beat sends a heartbeat every two seconds and times each answer on this
-// machine's clock. It writes one line per answer to heartbeat.jsonl and
-// closes the link when no answer came for the grace period. Freezing the
-// VMs' group at that point is not built yet.
+// machine's clock. It writes one line per answer to heartbeat.jsonl and the
+// answer's time to last-answer, pushes the freeze timer back, and after the
+// grace period with no answer freezes the group and closes the link.
 func (h *host) beat(conn ssh.Conn) {
 	log, err := os.OpenFile(filepath.Join(h.dir, "heartbeat.jsonl"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
@@ -284,6 +516,19 @@ func (h *host) beat(conn ssh.Conn) {
 	defer tick.Stop()
 	closed := make(chan struct{})
 	go func() { _ = conn.Wait(); close(closed) }()
+	pushes := make(chan struct{}, 1)
+	go func() {
+		for {
+			select {
+			case <-closed:
+				return
+			case <-pushes:
+				if err := pushTimer(); err != nil {
+					slog.Warn("spike-host: freeze timer", "error", err)
+				}
+			}
+		}
+	}()
 	for seq := 1; ; seq++ {
 		select {
 		case <-closed:
@@ -294,7 +539,10 @@ func (h *host) beat(conn ssh.Conn) {
 		silent := time.Since(last)
 		mu.Unlock()
 		if silent > grace {
-			slog.Warn("spike-host: no heartbeat answer for the grace period; closing the link", "silent", silent)
+			slog.Warn("spike-host: no heartbeat answer for the grace period; freezing the group and closing the link", "silent", silent)
+			if err := guardGroup(h.dir, "agent", false, 0); err != nil {
+				slog.Error("spike-host: group freeze", "error", err)
+			}
 			_ = conn.Close()
 			return
 		}
@@ -310,7 +558,13 @@ func (h *host) beat(conn ssh.Conn) {
 			line := fmt.Sprintf("{\"at\":%q,\"seq\":%d,\"rtt_ms\":%.3f,\"late_ms\":%.3f}\n", now.UTC().Format(time.RFC3339Nano), seq,
 				float64(now.Sub(sent).Microseconds())/1000, float64(now.Sub(due).Microseconds())/1000)
 			_, _ = log.WriteString(line)
+			_ = os.WriteFile(filepath.Join(h.dir, "last-answer.tmp"), []byte(now.UTC().Format(time.RFC3339Nano)), 0o644)
+			_ = os.Rename(filepath.Join(h.dir, "last-answer.tmp"), filepath.Join(h.dir, "last-answer"))
 			mu.Unlock()
+			select {
+			case pushes <- struct{}{}:
+			default:
+			}
 		}()
 	}
 }
