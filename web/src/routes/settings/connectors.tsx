@@ -211,6 +211,7 @@ function Setup({
                 <Step n={1}>
                   <p>In a terminal, add Cloudfield to Claude Code as <Code>{entry}</Code>. Keep your current entry until step 4.</p>
                   {url ? <CopyableCommand wrap command={`claude mcp add --transport http ${entry} ${url}`} /> : missing}
+                  <p className="text-muted">If it answers that <Code>{entry}</Code> already exists, left from a move or reconnect that did not finish, run <Code>claude mcp remove {entry}</Code> and add it again.</p>
                   {urlNotes}
                 </Step>
                 <Step n={2}><p>In Claude Code, run <Code>/mcp</Code> and authenticate <Code>{entry}</Code>.</p></Step>
@@ -238,8 +239,7 @@ function Setup({
         </Step>
         {entry && (
           <Step n={4}>
-            <p>Once <Code>{entry}</Code> works, remove your old entry:</p>
-            <CopyableCommand wrap command="claude mcp remove <old name>" />
+            <p>Once <Code>{entry}</Code> works, remove your old entry with <Code>claude mcp remove &lt;old name&gt;</Code>.</p>
           </Step>
         )}
       </ol>

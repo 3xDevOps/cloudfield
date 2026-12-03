@@ -362,6 +362,7 @@ it('moves a Claude Code connector by its client, whatever loopback port it retur
   expect(await screen.findByText('Waiting for Claude Code to connect…')).toBeTruthy()
   const panel = screen.getByRole('tabpanel', { name: 'Claude' })
   expect(within(panel).getByText(`claude mcp add --transport http cloudfield-con-claude00001 ${universal}`)).toBeTruthy()
+  expect(within(panel).getByText('claude mcp remove cloudfield-con-claude00001')).toBeTruthy()
   expect(within(panel).queryByText(/Add custom connector/)).toBeNull()
   expect(within(panel).queryByText(/directory where it is listed/)).toBeNull()
   await vi.advanceTimersByTimeAsync(3000)
