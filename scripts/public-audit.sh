@@ -90,6 +90,53 @@ if matches=$(check_old_name 'web/src' 'web/public/sw.js' ':(exclude)web/src/test
 	failed=1
 fi
 
+# Strings in Go, the desktop and Android apps, scripts, images and unit
+# files, and the root guides. Tests and smoke scripts hold fixtures of old
+# installs, and comment lines are not copy. Every exception is a name that
+# has to stay, in this order:
+# - Wire names only programs read: the edge's headers, two gateway
+#   headers, the SSH banner and the name GitHub's API sees.
+# - Installed copies: the Windows install directory and the desktop app's
+#   old name, which gui and the installers find, stop and remove.
+# - The window class a window manager matches; no person reads it.
+# - The mailbox extension files, copied into member homes that containers
+#   of any server version share; a test pins each byte for byte.
+# - Unit text, which stays as installed on every host (the rename plan's
+#   "Server unit"), and the edge's units and image file, recorded by hash
+#   in packaging/edge/upgrade.json.
+# - Android resource identifiers only the build reads.
+# - The Play feature graphic, which shows the old mark until its owner
+#   replaces it; these lines say so.
+if matches=$(git grep --untracked -n -I -w -e Aether -- \
+	'cmd' 'internal' 'desktop' 'android/app/src/main' 'scripts' 'images' \
+	'packaging/systemd' 'web/dev-server.mjs' 'Makefile' '*.md' \
+	':(exclude)docs' ':(exclude)research' ':(exclude)android/listing' \
+	':(exclude)*_test.go' ':(exclude)*.test.js' ':(exclude)*_test.mjs' \
+	':(exclude)*-test.sh' ':(exclude)*-test.ps1' ':(exclude)scripts/*-smoke.*' \
+	':(exclude)internal/selfupdate/releasetest' ':(exclude)*/testdata/*' \
+	':(exclude)scripts/public-audit.sh' |
+	grep -v -E '^[^:]+:[0-9]+:[[:space:]]*(//|/\*|\*([[:space:]]|/|$)|#|<!--)' |
+	grep -v -E \
+		-e "^internal/edge/proto/(api|connector|notice)\\.go:[0-9]+:.*\"Aether-Edge-[A-Za-z-]+\"\$" \
+		-e "^scripts/edge-update\\.sh:[0-9]+:.*'Aether-Edge-Version: 1'" \
+		-e "^(images/browser/server\\.mjs|internal/browser/client\\.go|internal/webgate/history\\.go):[0-9]+:.*\"?'?X-Aether-(Metadata|Truncated-Before)" \
+		-e "^internal/(cli/dial|sshd/clientgate)\\.go:[0-9]+:.*\"SSH-2\\.0-Aether \"" \
+		-e "^internal/github/github\\.go:[0-9]+:.*\"User-Agent\", \"Aether\"" \
+		-e "^(cmd/aether/gui_build\\.go|internal/localops/desktop\\.go|desktop/main\\.js|scripts/install\\.ps1):[0-9]+:.*Programs(\\\\|\", \"|', ')Aether" \
+		-e "^internal/localops/desktop\\.go:[0-9]+:const legacyProductName = \"Aether\"\$" \
+		-e "^scripts/install\\.ps1:[0-9]+:.*@\\('Aether', 'Cloudfield' " \
+		-e "^internal/localops/desktop\\.go:[0-9]+:.*\"StartupWMClass=Aether\\\\n\"\$" \
+		-e "^internal/coordhooks/(omp|pi)\\.ts:[0-9]+:.*[\`']Aether mailbox: " \
+		-e "^internal/coordhooks/opencode-v[12]\\.js:[0-9]+:.*Error\\('Aether(: do not co-load| mailbox wake was cancelled)" \
+		-e "^(internal/serversetup/unit\\.go|packaging/systemd/aether[a-z-]*\\.(service|slice|timer)):[0-9]+:(Description=Aether |Documentation=https://github\\.com/3xDevOps/Aether/)" \
+		-e "^images/edge/Dockerfile:[0-9]+:[[:space:]]+org\\.opencontainers\\.image\\.(description=\"Aether edge: GitHub sign-in and relay for Aether servers\"|source=\"https://github\\.com/3xDevOps/Aether\")" \
+		-e "^android/app/src/main/(AndroidManifest\\.xml|res/values(-night)?/themes\\.xml):[0-9]+:.*Theme\\.Aether" \
+		-e "^scripts/make-icons\\.py:[0-9]+:.*(from the Aether mark and wordmark|still shows the Aether name)" \
+		-e "^CONTRIBUTING\\.md:[0-9]+:graphic still shows the Aether mark and name"); then
+	printf '%s\n' "$matches"
+	failed=1
+fi
+
 if [ "$failed" -ne 0 ]; then
 	echo 'public audit: FAIL' >&2
 	exit 1
