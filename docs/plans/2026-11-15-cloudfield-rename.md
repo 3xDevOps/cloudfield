@@ -14,6 +14,12 @@ of 2026-11-26, moves everything the project publishes to `cloudfield.ai`,
 the directory listings' connector address included. It supersedes the
 passages that kept the listings at the old address, and keeps the old
 addresses until the owner names a date.
+[Names under the hood](2026-12-03-names-under-the-hood.md), approved by
+the owner on 2026-12-03, supersedes decisions 1, 2, 3, 5 (the Android id
+only), 6, 8 (only if its MCP trial passes) and 9 and the list
+[What stays `aether`](#what-stays-aether), each as the line at that
+passage says; each old decision still describes the product until the
+rename of that name ships.
 
 ## The rule
 
@@ -169,6 +175,21 @@ they are.
   listings move to `https://edge.cloudfield.ai/mcp`.
 - The Android application id and the desktop app id
   ([decision 5](#5-android-application-id)).
+
+Superseded by [Names under the hood](2026-12-03-names-under-the-hood.md)
+(approved 2026-12-03) for the release file names (not
+`aether-release.json`, its `.sig` or `checksums.txt`), `/var/lib/aether`,
+`aether.db`, `/etc/aether`, `aether.slice`, container and network names,
+the local image prefix, the `aether.*` checkout keys, the git remote,
+the in-container paths, the edge image, binary, Compose service, host paths
+and metrics, the sync daemon's names and the Android id. Not superseded:
+the SSH banner, subsystems, headers and signing contexts, Docker labels,
+`refs/aether/*`, edge cookies, dashboard storage keys, service-worker
+messages, the promotion predicate type and the desktop app id. Its first
+build renames only the data and config paths and the slice (on existing
+servers only if its harness trial passes), container names,
+the git remote, `/run/aether` and `/opt/aether`, the edge command and the
+Android id; this list describes the product until each rename ships.
 
 ## Compatibility of each changed name
 
@@ -558,12 +579,25 @@ so it needs a window with the merge queue empty.
 | Brand only: copy, docs, logos, app names, website, domain | People install Cloudfield and type `aether` |
 | Everything: also release files, images, data paths, app ids, wire names | Doubles every release, adds migrations of `/var/lib/aether` and the database with rollback risk, and makes a second Android and desktop app. None of it is visible to a person |
 
+Superseded by [Names under the hood](2026-12-03-names-under-the-hood.md)
+(approved 2026-12-03): it takes most of "Everything" (release files,
+images, data paths, the Android id), not the wire names or the desktop id.
+Its first build is B-core and the Android id; release files and the edge
+image are not in it. Until each rename ships, this decision describes the
+product.
+
 ### 2. Command names
 
 `cloudfield`, `cloudfield-server` and `cloudfield-internal`. No short alias
 ships: `cf` is already the Cloud Foundry CLI and Cloudflare's CLI. The edge
 command stays `aether-edge`: it runs inside the edge's container, and the
 updater script on every edge host calls it by that name.
+
+Superseded by [Names under the hood](2026-12-03-names-under-the-hood.md)
+(approved 2026-12-03) for the edge command only: it becomes
+`cloudfield-edge`, with `aether-edge` kept in every image for the updaters;
+in the first build. The other command names stand. Until it ships, the
+edge command is `aether-edge`.
 
 ### 3. Old command names
 
@@ -575,6 +609,17 @@ People see `aether-server` in `ps` and in `/usr/local/bin`.
 | --- | --- |
 | New installs get real files under the new names | A downgrade to a release from before the rename writes through the links and corrupts the layout. Needs a floor on downgrades in both updaters and the install script |
 | Remove old names at 1.0 | Breaks scripts, hook files in member homes and every host installed before the rename. Needs a migration command |
+
+Superseded by [Names under the hood](2026-12-03-names-under-the-hood.md)
+(approved 2026-12-03): on Linux and macOS the real files become
+`cloudfield-server` and `cloudfield`, the old names links (on existing
+servers only through `migrate-names`, if its harness trial passes); in
+containers the new paths become the real ones, with `aether-internal`,
+`/opt/aether`, `/aether-cache` and `/home/aether` kept as mounts or links
+and `/run/aether` mounted in new containers until R3. Not superseded: old
+names keep working with no end date, Windows keeps `aether.exe` as the
+real file, and `AETHER_*` variables stay set and read. Until each rename
+ships, this decision describes the product.
 
 ### 4. Spelling
 
@@ -603,6 +648,12 @@ app, which never updates again, and each person would install the new one
 and link it again. A changed desktop id makes a second app and drops
 taskbar pins and notification permission.
 
+Superseded by [Names under the hood](2026-12-03-names-under-the-hood.md)
+(approved 2026-12-03) for the Android id only: `ai.cloudfield.android`
+before the first Play upload, in the first build, with the old app showing
+a move banner. The desktop id `io.aether.desktop` stays. Until the new id
+ships, the app is `io.aether.android`.
+
 ### 6. Release files and images
 
 The `aether-*` release files and image names stay. The release page and
@@ -612,6 +663,13 @@ The `aether-*` release files and image names stay. The release page and
 | --- | --- |
 | Publish release files under both names | 15 more files per release, with their verification time, with no end date: an old updater cannot learn the new names |
 | Rename | Strands every old install; a renamed manifest does so silently |
+
+Superseded by [Names under the hood](2026-12-03-names-under-the-hood.md)
+(approved 2026-12-03): release files become `cloudfield-*` with old-name
+copies until a floor, and images are published under both names.
+`aether-release.json` stays. Only the session images are in the first
+build; release files and the edge image wait for the owner's word, so the
+release page keeps its `aether-*` files until they are built.
 
 ### 7. Repository names and the old domain
 
@@ -632,11 +690,25 @@ until the owner names a date; none is named.
   characters on each of 55 names against a tool-description budget that is
   nearly full.
 
+Superseded by [Names under the hood](2026-12-03-names-under-the-hood.md)
+(approved 2026-12-03) for the MCP names only, and only if its scripted
+trial shows that saved deny and ask rules stay protected: then server
+`cloudfield` and unprefixed tools from R2. Otherwise this decision stands.
+The branch prefix stands. Until a rename ships, the names are `aether`
+and `aether_*`.
+
 ### 9. Micro VM names
 
 The `aether` names that stack introduces stay. An operator sees only
 `aether-vm-<key>.service`, next to an `aether.slice` that existing hosts
 keep anyway.
+
+Superseded by [Names under the hood](2026-12-03-names-under-the-hood.md)
+(approved 2026-12-03): VM units, the nft table, the guest kernel string and
+VM mounts are to be renamed; taps and `aether-vmproxy` stay. Only
+`aether.slice` (to `cloudfield.slice`) is in the first build; the rest
+waits for the owner's word, and this decision describes the product until
+it ships.
 
 ### 10. Moving existing servers to the new edge address
 

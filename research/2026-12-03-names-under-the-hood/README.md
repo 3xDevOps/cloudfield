@@ -18,6 +18,7 @@ holds. Counted on `main` at `204dfacdd`, 2026-12-03. Nothing here was built.
 | `design/BRIEF.md` | What each migration designer was asked. |
 | `design/<group>.md`, `.json` | Nine migration designs, written in parallel before the rulings. |
 | `reviews/` | Three reviews of the assembled plan and two rounds on the fixes, by reviewers who did not write it, and what was done with each finding. The fixes after the last round are not reviewed. |
+| `trials/` | The designs of the two trials the plan runs first: the systemd harness and the MCP deny-rule script. Not run. |
 
 ## How it was made
 
