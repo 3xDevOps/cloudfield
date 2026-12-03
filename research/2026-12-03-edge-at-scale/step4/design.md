@@ -1,202 +1,52 @@
 # Edge signing key rotation: an offline root certifies each key
 
-Nothing here is built. The plan of record is
-[`docs/plans/2026-12-03-edge-signing-key.md`](../../../docs/plans/2026-12-03-edge-signing-key.md).
-Part 1 is the summary the owner decided on.
-### What a server accepts
-A certificate signed by the edge's offline root key R: "for this edge,
-signing key K is number m". A server that pins R takes a new key at once
-when its certificate verifies under that R for that edge, its number is
-higher than the one it holds, and the edge proves on the connection that it
-holds the key. It keeps its owner and refuses every lower number for good.
-A server that missed several rotations goes straight to the newest key.
-### From whom
-Only R; the online key never names its successor, and `aether-edge serve`
-refuses R's private file in its data directory. New servers pin R at first
-connection only if the presented key signs "my root is R" (a proxy cannot
-forge that); `edge status` shows R's fingerprint, published beside the
-key's. Project-edge servers get R from the server release. Earlier
-self-hosted servers get it by `cloudfield-server edge root trust`, or by an
-introduction from the current key, repeated daily for 30 days, shown and
-refusable. An edge with no R, and servers on older releases, stay as today.
-### How a stolen current key is bounded
-A thief of `edge_key` cannot make a certificate, so it cannot move a server
-that pins R; it forges grants only while it also answers at the edge's
-address, as today. The operator certifies a new key with R the same day,
-and each server with R refuses the stolen key from its next connection to
-the real edge; servers without R are as today. In the introduction, the
-one place the current key still speaks, a thief must answer at the address
-nearly every day of 30, while the administrator is shown R's fingerprint and
-where to check it, and can refuse.
-### How a server that missed the rotation recovers
-At its next connection the edge presents its newest key and certificate;
-the server checks them against R and switches. Servers on older releases or
-without R keep the old key until the operator retires it, then need `edge
-trust` and a new claim, as today.
-### What the operator types
-Once, offline: `aether-edge root new --edge <name> <file>`, `aether-edge root
-certify` for the current key; on the edge `aether-edge root install <cert>`;
-publish R's fingerprint. One root per edge. Each rotation: `aether-edge key
-new`; `root certify` offline; add the new key to each regional relay;
-`aether-edge key install-cert <cert>`; restart; later, edge stopped, `aether-edge
-key retire`. A leak: the same, the same day. With a root installed,
-`aether-edge-update --rollback` refuses releases older than this design.
-### The decision that is the owner's
-Decided by the owner on 2026-12-03: each pick below, as written.
-1. Shape R against shape K as approved (the current key names its successor,
-servers switch after a wait). K: 9 PRs, no new key to keep; a leak still
-means `edge trust` everywhere; a key thief can stall rotations, or move
-servers by holding the address most of the wait. R: 7 PRs, servers move at
-once, a leak answered the same day; but R is a new crown key: for a
-self-hosted edge a stolen or lost R is recovered only by hand on every server,
-owners claimed again; R never changes without a person per server. Pick R.
-2. The project edge's R as a constant in the server binary: the owner first
-creates R offline and keeps it passphrase-encrypted with one offline copy,
-never on the edge host, brought out at each rotation. A later release can
-replace it: that is how a stolen hosted R is recovered, for servers that
-install the release. Pick yes.
-3. Introduction for earlier self-hosted servers, on by default or opt-in?
-Pick on: opt-in leaves nearly all without R; the thief it admits must already
-be the edge for a month, in the administrator's view.
-### What this does not do
-A thief of R who answers at the edge's address moves every server pinning R
-for good. Servers that never install the release keep today's `edge trust`.
-It changes nothing else in `docs/edge.md` "What an attacker can do", and
-rotates no host keys, device keys or TLS certificates.
+Nothing here is built. The plan of record, with the owner's decisions, is
+[`docs/plans/2026-12-03-edge-signing-key.md`](../../../docs/plans/2026-12-03-edge-signing-key.md);
+its "Terms" table defines signing key, root key (R), certificate, edge name
+and introduction. This file is the design a builder implements and a
+reviewer checks. Each rule is stated once, in the section named for it.
+Paths under `internal/edge/` are written without that prefix.
 
-## Part 2. Detail
+## 1. Facts this rests on (origin/main cb8369dc8)
 
-Version 3 of the design. Two adversarial reviews of earlier versions
-preceded it; their findings, labelled F1 to F10 and G1 to G7 below, are
-not published, and what each changed is stated where it applies. Paths
-under `internal/edge/` are written without that prefix.
+- One signing key, `edge_key` (`service/key.go:29` `loadKey`). It signs
+  grants and both sides' regional passes (`relay/connect.go`), connector
+  assertions (`service/universal.go`) and notices (`relay/relay.go`
+  `signNotices`). The edge writes `Ready.EdgeKey` and the notices
+  signature at `relay/control.go:258-259`.
+- The server pins the key of its first Ready (`agent/session.go:325`,
+  `State.pinFirst`) and verifies the notices under that key
+  (`agent/session.go:331`, `VerifyNotices`). The notices message
+  (`proto/notice.go:126`, `noticesMessage`) covers the server id, the
+  origin, the server's nonce and the notices; the edge signs it with one
+  of its own relay origins, chosen by the request's host
+  (`relay/relay.go:417` `originOf`), so a proxy at another origin cannot
+  pass it on.
+  This design uses that signature as proof that the edge holds the key.
+- Grants and passes are verified under the pinned key (`agent/relay.go:55`
+  for passes), connector assertions in `internal/connector/authorize.go:235`
+  through `VerifyConnectorAssertion`; regional relays hold one public key
+  (`cmd/aether-edge/relay.go:66` `parseRelayOptions`, `proto/api.go:323`
+  `RegionalInfo.Check`). Clients check no edge signature.
+- The owner and edge state are kept per pinned key under
+  `keys/sha256-<fp>/`; pinning a key again finds its owner
+  (`agent/state.go:54-56`). `claim.json`, `status.json` and
+  `access_policy.json` are top level.
+- Protocol `Version = 7`, `MinVersion = 1` (`proto/edgeproto.go:29-30`).
+  `TestUpgradeRecordMatchesTheCode`
+  (`cmd/release-edge/main_test.go:21`) fails when the protocol changes
+  without `packaging/edge/upgrade.json`.
+- `--regional-relays` comes from a flag or `AETHER_EDGE_REGIONAL_RELAYS`
+  (`cmd/aether-edge/options.go:120`), so only the serving process knows it.
+- `scripts/edge-update.sh`: `post_checks()` at 338, `revert()` at 484,
+  `rollback()` at 690 with the protocol-6 refusal at 693-697.
+- `aether-edge` is released for Linux only: `EDGE_PLATFORMS := linux/amd64
+  linux/arm64` (`Makefile:94`), and the release requires exactly
+  `aether-edge-linux-amd64` and `aether-edge-linux-arm64`
+  (`.github/workflows/release-build.yml:1090`).
+- The project edge's URL is `agent/agent.go:27` `DefaultURL`.
 
-### 2.0 The second review, checked and applied
-
-- G1, checked: true of v2. First use pins the key Ready presents
-  (`agent/session.go:333`, `State.pinFirst`), trusted on first use as
-  `docs/edge.md` says. The signature the server checks with that key
-  (`session.go:339`, `VerifyNotices`; message in `proto/notice.go:126`
-  `noticesMessage`) covers the server id, the dialed origin, the server's
-  nonce and the notices, so it does not cover a root field v2 added to
-  Ready. A proxy relaying the real edge at a new server's first connection
-  could have named its own R' beside the real K, since a v2 `RootCert`
-  carries no signature by K. Fixed as proposed (2.4, 2.7): first use pins R only
-  with a `RootIntro` naming R signed by the presented K; the binary
-  constant wins for listed keys; the edge flags a hello naming another
-  root; `edge status` shows `edge root SHA256:<R>`; "First start and
-  checks" step 2 publishes R's fingerprint beside the key's.
-- G2, checked: true of v2's design (2.5 `Hello.Seq` unsigned, 2.8
-  `install-cert` compared against it); no code exists yet. Fixed:
-  `Hello.Cert` carries the certificate the server holds; the edge counts
-  only certificates that verify under its own R for its own edge name, so
-  a server can report only a number R really issued.
-- G3: applied (2.9). Days are 24-hour spans of accumulated monotonic time;
-  the edge re-sends the intro in the session once per such day; any
-  enrollment or in-session check of a day without it makes the day
-  absent, and absent wins.
-- G4: applied. `root new --edge <name>` fixes the edge's name; every
-  certificate and intro carries it, the server stores it with R and
-  refuses another. One root per edge.
-- G5: applied with one correction. `scripts/edge-update.sh` `rollback()`
-  (around line 696) already refuses a previous release below protocol 6
-  while address pairs exist; the same function gains: refuse a previous
-  release whose `version --json` reports protocol below 8 while
-  `edge_key.next` or `edge_root.json` exists. The automatic rollback after
-  a failed update returns to the release that ran before that update, which
-  already ran with these files, so it needs no guard; an automatic
-  rollback reaches a protocol-7 release only when the failed update was
-  itself from 7, before any root could be installed.
-- G6: applied. For a pinned key in the binary's list, the constant
-  replaces a stored root whose source is `release` or `first-use`; never
-  one the administrator set by hand (`by-hand`) or that completed an
-  introduction (the edge is not the project's then). Self-hosted: a stolen
-  or lost R is recovered only by hand on every server (`edge trust`, `edge
-  root trust`, owner claimed again); R cannot be changed without a person
-  per server.
-- G7: applied. `edge trust` sets the stored number to that of the
-  certificate of the key it pins (0 when it has none from the stored root,
-  which also clears the root).
-- Also from the second review: R is refused when it equals any key the
-  server ever pinned, at first use as well as at intro.
-- Introduction default: on. Opt-in would leave nearly every earlier
-  self-hosted server without R, so those fleets keep `edge trust` by hand
-  for every rotation, which is the cost step 4 exists to remove. With G3 a
-  thief must be the endpoint of every enrollment and daily check on all but
-  two days of 30 while the notice shows; that thief already is the edge for
-  that month. The administrator can refuse, and `edge root trust` ends it
-  early either way. The edge serves an intro only once its operator ran
-  `root install`, so an edge with no R exposes its servers only to a thief
-  who holds both its key and its address for that month.
-
-### 2.1 Facts this rests on (origin/main 3d6f036ad)
-
-- One key `edge_key` (`service/key.go` `loadKey`); signing sites
-  `relay/connect.go` (`SignGrant`, `SignRegionalPass` both sides),
-  `service/universal.go` (`SignConnectorAssertion`), `relay/relay.go`
-  `signNotices`; `Ready.EdgeKey` from `relay/control.go`; first-use pin in
-  `agent/session.go` via `State.pinFirst` (`agent/state.go`); verification
-  in `agent/relay.go` and `internal/sshd/connector.go` under the pinned
-  key; `Ready.NoticesSignature` over the server's nonce is what this design
-  uses as proof that the edge holds the key; one-key regional relays
-  (`cmd/aether-edge/relay.go`, `regional/regional.go`,
-  `proto/api.go` `RegionalInfo.Check`); clients never check edge
-  signatures; protocol 7, `MinVersion` 1 (`proto/edgeproto.go`).
-- What a server keeps per pin and must carry: owner
-  (`keys/sha256-<fp>/owner.json`) and edge state (`edge_state.json`) are
-  copied; notices are not (bound to the pin file, re-sent each Ready);
-  `claim.json`, `status.json`, `access_policy.json` are top level and stay.
-  Members, devices, approvals and connector tokens are not keyed by the
-  edge key.
-
-### 2.2 The release channel claim, checked
-
-A review proposed carrying the project edge's R in the release-signed
-manifest servers already verify. Checked:
-
-- True that servers verify one: `internal/selfupdate/manifest.go`
-  `VerifyManifest` checks an ed25519 signature over `aether-release.json`
-  against keys built into the binary (`internal/selfupdate/keys.go`:
-  `releaseKeys`, and `nightlyKeys` valid only for a manifest whose signed
-  channel is nightly). Unknown manifest keys pass (`canonicalKeys`), so a
-  field could be added. `docs/security.md` "Release signing": the seed is
-  the secret `AETHER_RELEASE_SIGNING_KEY` in the `release` GitHub
-  environment; nightlies use `AETHER_NIGHTLY_SIGNING_KEY`
-  (`.github/workflows/release-build.yml`).
-- Not true for every server: a server with `AETHER_NO_UPDATE_CHECK=1`
-  fetches no manifest (`docs/install.md`), and a server reads a manifest
-  only when checking or applying an update.
-- Better, same trust: put the project edge's R in the server binary, in
-  `internal/edge/agent` as a constant beside `DefaultURL`, with the
-  fingerprints of that edge's signing keys it applies to. Any server that
-  runs a release containing it has it, however it was installed, and every
-  server must install such a release anyway to understand certificates.
-  It applies only to a server whose pinned key is one of those listed, so
-  no self-hosted edge's servers are touched.
-- Trust it adds: whoever can produce a release the server runs (the release
-  pipeline and its signing key, or the nightly key for nightly hosts) can
-  name the project edge's root for those servers. They can already ship
-  those servers any code, so no new power; it is a new use of that power,
-  and the docs must say so. It needs the hosted R made, and the current
-  hosted key certified, before the release that embeds it.
-
-### 2.3 Shapes compared
-
-| | Shape R (recommended) | Shape K (approved words, corrected) |
-| --- | --- | --- |
-| Planned rotation | One offline `root certify`; servers switch at once | `key rotate`; servers switch after the wait and re-assertion (2.9) |
-| Leak of the online key | Certify a new key the same day; servers refuse the old at their next real connection | Nothing; `edge trust` on every server, as today |
-| Thief of the online key | Cannot move any server | Can arm or freeze servers; bounded by wait, re-assertion, expiry, notices, refusal |
-| Straggler | Newest key in one step | Chain to head in one step, one wait, proof for the head only (F2) |
-| Restore, standby | Cannot equivocate: no edge mints certificates | Must refuse to mint over a number servers report (F7) |
-| Operator | An offline key file and a ceremony per rotation | Nothing offline; must keep the edge serving statements on most days for the wait |
-| Administrators | Nothing (or `edge root trust`) | Notices, out-of-band check, `accept <fp>`/`refuse` on doubt |
-| Existing self-hosted servers | One introduction of R on K1's word, slow | Every rotation on K1's word |
-| Pull requests | 7 | 9 |
-
-### 2.4 Signed objects (new file `internal/edge/proto/root.go`)
-
-Protocol `VersionRoot = 8` (`edgeproto.Version` 8, `MinVersion` 1).
+## 2. Signed objects (new `proto/root.go`)
 
 ```go
 const (
@@ -204,17 +54,16 @@ const (
 	rootIntroContext = "aether-edge-root-intro-v1\x00" // signed by the signing key
 )
 
-// RootCert: R certifies Key as signing key number Seq of the edge Edge.
+// RootCert: R certifies Key as signing key number Seq of edge Edge.
 type RootCert struct {
-	Edge     string            `json:"edge"`      // fixed by `root new --edge`, G4
+	Edge     string            `json:"edge"`
 	Root     ed25519.PublicKey `json:"root"`
-	Seq      uint64            `json:"seq"`       // 1 for the first key
+	Seq      uint64            `json:"seq"` // 1 for the first key
 	Key      ed25519.PublicKey `json:"key"`
 	IssuedAt time.Time         `json:"issued_at"` // display only
 }
 
-// RootIntro: signing key Key says the root of edge Edge is Root. Required
-// with the certificate at first use (G1) and for the introduction (2.9).
+// RootIntro: signing key Key says the root of edge Edge is Root.
 type RootIntro struct {
 	Edge     string            `json:"edge"`
 	Key      ed25519.PublicKey `json:"key"`
@@ -223,365 +72,404 @@ type RootIntro struct {
 }
 ```
 
-Both encoded as `signPayload` does (base64url payload "." signature), each
-at most `MaxGrantSize`. `Edge` is a short name the operator gives at `root
-new` (letters, digits, dots and dashes, at most 64 bytes), never an origin,
-which `edge move` changes. `VerifyRootCert(root, edge, signed)` refuses:
-another root or edge name, `Key == Root`, small-order `Key` or `Root` (the
-check `parseRelayOptions` uses), `Seq == 0`. `VerifyRootIntro(key, signed,
-cert)` requires the intro signed by `key`, `Root` different from every key
-the server ever pinned, and a `RootCert` from that `Root` for `key` with the
-same `Edge` (so R consented and both name the same edge).
+Both are encoded as `signPayload` does (`proto/grant.go:112`), each at most
+`MaxGrantSize`. `Edge` is letters, digits, dots and dashes, at most 64
+bytes, never an origin (which `edge move` changes).
+`VerifyRootCert(root, edge, signed)` refuses another root or edge name,
+`Key == Root`, a small-order `Key` or `Root` (the check
+`parseRelayOptions` uses) and `Seq == 0`. `VerifyRootIntro(key, signed)`
+refuses an intro not signed by `key` or whose `Key` is not `key`. Wherever
+an intro is used, a certificate from the intro's `Root` and `Edge` for the
+same key must verify beside it.
 
-Domain separation: the two contexts are prefix-free against
-`aether-edge-grant-v1\x00`, `-regional-pass-v1\x00`,
-`-connector-assertion-v1\x00`, `-notices-v1\x00` and the host key's
-`aether-edge-enroll-v1\x00`; no claim object is signed by an edge key
-(`proto/claim.go`). R signs nothing but certificates, and a certificate
-with `Key == Root` is refused, so R is never a grant key. Tests sign each
-existing object and check none verifies as a certificate or intro, and the
-reverse.
+The two contexts are prefix-free against the grant, regional-pass,
+connector-assertion and notices contexts and the host key's
+`aether-edge-enroll-v1\x00`. R signs only certificates, and a certificate
+with `Key == Root` is refused, so R never acts as a signing key.
 
-### 2.5 Wire
+## 3. Wire
 
-- `Ready.Root ed25519.PublicKey`, `Ready.Cert string` (the certificate of
-  `Ready.EdgeKey`), `Ready.Intro string` (the edge's `RootIntro` for the
-  key it presents, when it holds one). Older servers ignore them
-  (`DecodeControl` uses `json.Unmarshal`).
-- `Hello.Cert string`: the R-signed certificate of the key the server
-  pins, empty if it has none (G2: no bare number). `Hello.IntroRoot`:
-  fingerprint of an intro in progress. The edge verifies `Hello.Cert`
-  under its own R and edge name; one that does not verify, or names
-  another root, is counted as "foreign root" in `key status` (G1) and gets
-  no newer certificate. A server can only report a number R issued; a
-  missing or foreign certificate costs only that server.
-- Control message `root_intro` (edge to server, protocol 8): the same
-  signed `RootIntro`, sent in the session once per 24 hours of the
-  session's life (G3).
-- Edge choice (`relay/control.go` and the four signing sites): a hello
-  whose `Cert` verifies under the edge's R gets the newest certified key;
-  any other hello, including protocol < 8, gets the key in `edge_key` (the
-  one old servers pin) until it is retired. The control registry records the key
-  per server; grants, both regional passes, assertions and notices for that
-  server use it.
-- `GET /v1/edge` (`service/api.go` `apiEdgeInfo`, F6): `key` and
-  `fingerprint` stay the `edge_key` key until it is retired; new `next`,
-  `next_cert`, `root`, `root_fingerprint`, `edge_name`. `edge trust`
-  on any server version keeps pinning a key the edge serves it; the updater's
-  fingerprint check (`scripts/edge-update.sh`) needs no change, because
-  `key` changes only at `key retire`, which runs with the edge stopped.
-- `RegionalInfo.Fingerprints []string` beside `Fingerprint`; regional
-  `--public-key` takes up to two comma-separated keys; `RegionalInfo.Check`
-  takes the key a connection is signed with (2.8).
+- `Ready.Cert`: the certificate of `Ready.EdgeKey`, when the edge has one.
+  `Ready.Intro`: the edge's `RootIntro` for that key. Older servers ignore
+  both (`DecodeControl`, `proto/control.go:512`, uses `json.Unmarshal`).
+- `Hello.Root`: the root the server holds; `Hello.Cert`: the certificate
+  it stores; `Hello.IntroRoot`: the root of an introduction in progress.
+  All three are unsigned and each costs only the sending server if false.
+- Key choice at the edge (`relay/control.go` and every signing site): a
+  hello whose `Root` is the edge's R, or whose `Cert` verifies under the
+  edge's R and name, gets the newest certified key; any other hello,
+  including every protocol-7 server, gets `edge_key`. The control registry
+  records the key per server, and grants, passes, assertions and notices
+  for that server use it.
+- `GET /v1/edge` (`service/api.go:235` `apiEdgeInfo`): `key` and
+  `fingerprint` stay `edge_key`; new `cert` (the certificate of `key`),
+  `next`, `next_cert`, `root`, `root_fingerprint`, `edge_name`. `key`
+  changes only at `key retire`, which runs with the edge stopped, so the
+  updater's fingerprint check in `post_checks()` needs no change.
+- `RegionalInfo.Fingerprints []string` beside `Fingerprint`; a regional
+  relay's `--public-key` takes up to two comma-separated keys;
+  `RegionalInfo.Check` takes the key the connection is signed with.
 
-### 2.6 Storage
+## 4. Edge files and commands
 
-Edge data directory:
-- `edge_key`: the key old servers pin; `edge_key.next`: the newer
-  certified key during an overlap, mode 0600.
-- `edge_root.json`: R's public key, the certificates of the held keys, the
-  intro. Public, but lost means servers get no certificate: backed up with
-  the key.
-- `serve` refuses to start when the data directory holds `edge_root_key`,
-  the name `root new` writes (as `relay` refuses `edge.db`). It cannot
-  detect a renamed copy; the docs say never copy it to the host.
-- `backup --with-key` writes `<file>.key`, `<file>.next.key`,
-  `<file>.root.json`; `restore --key` takes `--next-key`, `--root`, under
-  the lock that pairs key and database. No `edge.db` change, so
-  `store_schema` and `store_compat_floor` stay; `upgrade.json` gets
-  `protocol.version` 8 only.
-- `scripts/edge-update.sh` `rollback()`: refuse a previous release below
-  protocol 8 while `edge_key.next` or `edge_root.json` exists (G5), beside
-  the protocol-6 address-pair check there.
-- `aether-edge root new --edge <name> <file>` writes `<file>`, R's private
-  key in OpenSSH format encrypted by the command itself with a passphrase
-  it reads twice from the terminal without echo (`golang.org/x/term`),
-  through `ssh.MarshalPrivateKeyWithPassphrase` (bcrypt KDF, aes256-ctr),
-  already in the `golang.org/x/crypto` the repository uses; it refuses an
-  empty passphrase, an existing file and a non-terminal input, and writes
-  mode 0600. It also writes `<file>.json` (public: edge name, R's public
-  key, numbers issued) and prints R's public key and fingerprint.
-  `root certify --root <file> <public key>` asks for the passphrase,
-  takes the next number from `<file>.json`, refuses to issue one twice,
-  and writes the certificate. The owner may wrap the file further with a
-  tool of his choice; the command does not rely on it.
+Data directory:
+- `edge_key`: the key protocol-7 servers pin. `edge_key.next`: the newer
+  key from `key new` to `key retire`, mode 0600.
+- `edge_root.json`: R, the edge name, the certificate and intro of each
+  held key. Public; backed up with the keys.
+- `edge_observed.json`, written by `serve` with a rename at each start and
+  whenever its content changes: the origins of `--regional-relays` it runs
+  with, and the highest-numbered certificate any server sent in
+  `Hello.Cert` that verifies under the edge's R and name, kept across
+  restarts. `key install-cert` and `key retire` read their relay list and
+  floor from it and refuse when it is missing: `start the edge once with
+  this release`.
+- `serve` refuses to start when the data directory holds `edge_root_key`.
+  It cannot detect a renamed copy.
+- `backup --with-key` also writes `<file>.next.key` and `<file>.root.json`;
+  `restore --key` takes `--next-key` and `--root`, under the lock that
+  pairs key and database. `edge.db` does not change.
 
-Server (`internal/edge/agent/state.go`), new top-level `root.json`:
-`{"edge": "<name>", "root": "<b64>", "source":
-"first-use|release|by-hand|introduced", "seq": <n>, "cert": "<signed>",
-"retired": ["SHA256:..."], "pinned_ever": ["SHA256:..."], "intro": {...}}`.
-New methods `State.Root()`, `State.pinRoot(edge, root, source)`,
-`State.succeed(next pin, cert)` (carries owner and edge state as 2.1
-lists, keyed on `cert.Seq`),
-and for the intro `recordIntro`, `refuseIntro`, `acceptIntro`.
-`State.Pin` (`edge trust`) sets `seq` and `cert` to the certificate of the
-key it pins when one from the stored root and edge is at hand, else clears
-the root (G7).
-- The binary's project-edge entry (`internal/edge/agent`, beside
-  `DefaultURL`): edge name, R, and the fingerprints of the project's
-  signing keys it applies to. At start, for a pinned key in that list, it
-  replaces a stored root whose source is `release` or `first-use` and
-  differs from the constant (G6); `by-hand` and `introduced` stay.
+Commands (`aether-edge root` runs on the offline machine except `root
+install`):
+- `root new --edge <name> <directory>` writes `<directory>/edge_root_key`,
+  R's private key in OpenSSH format encrypted with a passphrase it reads
+  twice from the terminal without echo (`golang.org/x/term`,
+  `ssh.MarshalPrivateKeyWithPassphrase`), mode 0600, and
+  `<directory>/edge_root_key.json` (edge name, R's public key, the numbers
+  issued). It refuses an empty passphrase, input that is not a terminal,
+  and a directory that already holds either file. It prints R's public key
+  and `SHA256:` fingerprint.
+- `root certify --root <directory> --info <file>`: `<file>` is the edge's
+  `/v1/edge` answer, saved on another machine and carried over. The
+  candidate is the file's `next`, or `key` when there is no `next`. It
+  refuses when the file names another root or edge name, or the candidate
+  already has a certificate in it. The number is one above the highest of
+  `edge_root_key.json`'s numbers and the numbers of the certificates in the
+  file that verify under R. It prints `certify SHA256:<candidate> as number
+  <m> of edge <name>?`, signs only after `yes`, writes
+  `<directory>/certificate-<m>` and records `m` in `edge_root_key.json`.
+  A stale `edge_root_key.json` can therefore reissue only a number the
+  edge never served, which no server holds.
+- `root install <certificate>` (on the edge) refuses unless the
+  certificate is for `edge_key`; writes `edge_root.json` with the
+  certificate and an intro it signs with `edge_key`; prints R's
+  fingerprint and the edge name. Over an installed root (a lost or stolen
+  R) it replaces it, printing both fingerprints and asking `yes`.
+- `key new` writes `edge_key.next` and refuses when it exists.
+- `key install-cert <certificate>` refuses unless the certificate verifies
+  under the edge's R and name, certifies `edge_key.next`, and its number is
+  above every number in `edge_root.json` and above `edge_observed.json`'s
+  reported certificate unless it is that same certificate byte for byte (a
+  restore). It probes every relay in `edge_observed.json` and refuses while
+  one does not list the new key. It adds the certificate and an intro
+  signed by `edge_key.next`. The edge serves the new key from its next
+  start.
+- `key retire`, with the edge stopped: probes every relay in
+  `edge_observed.json` (`GET /v1/relay`) and refuses while one lists the
+  old key or does not answer, naming the relay and
+  `AETHER_EDGE_PUBLIC_KEY=<new key>`; then moves `edge_key.next` to
+  `edge_key` and deletes the old key. After start, the edge's probe marks a
+  relay listing a retired key down with `lists retired key SHA256:<fp>` in
+  `relays list` and `key status`.
+- `key status`: held keys and numbers, servers by key, servers whose
+  `Hello.Cert` names another root, servers reporting an introduction of a
+  root the edge did not serve, relays listing a retired key.
 
-### 2.7 Server state machine
+## 5. Server state
 
-```
-Unpinned --K in the binary's list--> Pinned(K, R_project, source release)
-                                                        [the constant wins over Ready, G1]
-Unpinned --Ready.EdgeKey K, Ready.Intro signed by K naming R and edge E,
-          Ready.Cert(R, E, m, K) valid, notices proof-->
-          Pinned(K, R, E, seq m, source first-use)     [a relay cannot sign as K, G1]
-Unpinned --no Root, or intro or cert missing or invalid--> Pinned(K, no root) [as today]
-Pinned(K, R, first-use or release) --K in the list, constant differs--> Pinned(K, R_project, release) [G6]
-Pinned(K, no root) --K in the binary's project-edge list--> Pinned(K, R_project, source release)
-Pinned(K, no root) --`edge root trust`, admin typed yes--> Pinned(K, R, by-hand)
-Pinned(K, no root) --valid Ready.Intro--> Introducing(R, 2.9)
-Pinned(K, R, m) --Ready.EdgeKey K2, cert(R, E, m2 > m), NoticesSignature under K2 for this
-                  server, origin and nonce--> succeed: Pinned(K2, R, m2), K retired;
-                  owner and edge state carried; log info naming both fingerprints and m2
-Pinned(K, R, m) --Ready.EdgeKey K' without a valid newer cert--> refused:
-                  "edge key changed: pinned SHA256:<K> (certificate <m> from root SHA256:<R>);
-                   the edge presents SHA256:<K'> with <no certificate | certificate <m'>, not newer>"
-Pinned(K, R, m) --Ready.EdgeKey K, Ready.Cert for K with seq != m--> refused (another root
-                  numbering, or a replay)
-any --`edge trust`--> as today; seq set to the pinned key's certificate (G7, 2.6)
+New top-level `root.json` (`agent/state.go`):
+
+```json
+{"edge": "<name>", "root": "<b64>", "source": "first-use|release|by-hand|introduced",
+ "seq": 0, "cert": "<signed>", "refused": false, "intro": {...}}
 ```
 
-`edge status` gains `edge root  SHA256:<R> (edge <E>, <source>)` and
-`certificate  <m>`; `docs/edge.md` "First start and checks" step 2 has the
-operator publish R's fingerprint beside the key's.
+`seq` 0 means no certificate is stored, and `cert` is then empty.
+`source` is display only. `refused` and `intro` are used by section 9.
+New methods: `State.Root()`, `State.setRoot`, `State.succeed` (switch the
+pin and carry the owner and edge state), and `recordIntro`, `refuseIntro`,
+`acceptIntro`. `edge status` gains `edge root  SHA256:<R> (edge <name>,
+<source>)` and `certificate  <seq>`.
 
-Revocation is by number: once a server holds `m2`, every key certified
-below `m2` is refused. A server that missed rotations jumps to the newest
-in one step (F2). The edge presents the newest key only to servers whose
-hello names its R; it cannot present a stale one to them without losing
-them, so a stolen older key keeps working only against servers that have
-not yet seen the newer certificate.
+## 6. Server rules
 
-### 2.8 Rotation, overlap and relays
+### 6.1 Accepting a key, for a server that holds a root
+
+The edge presents key K' with certificate c' (number m', when it verifies
+under the server's root and edge name for K'). The server pins K and stores
+number s and certificate c.
+
+1. K' is K: connect as today. Store m' and c' when m' > s.
+2. K' is not K: switch to K' only when c' verifies, m' > s or c' is c byte
+   for byte, and `Ready.NoticesSignature` verifies under K' for this
+   server, the dialed origin and its nonce. Switching pins K', stores m'
+   and c', and copies the owner and edge state from K's directory into
+   K''s, replacing what was there. Log at info: both fingerprints and m'.
+3. Otherwise refuse: `edge key changed: pinned SHA256:<K> (certificate
+   <s> from root SHA256:<R>); the edge presents SHA256:<K'> with <no
+   certificate | certificate <m'>, not newer | a certificate from another
+   root>`.
+
+Every key certified below s is refused from then on, until `root.json` is
+restored from an older copy. Rule 2's byte-for-byte case returns a server
+to its certified key after an older release or `edge trust` pinned
+another (6.4).
+
+### 6.2 How a server gets a root
+
+1. First use (no pin): if the project entry (section 7) verifies c' for
+   K', pin K' with root R_p, s = m', source `release`. Else if
+   `Ready.Intro` is signed by K' and names R and E, and c' verifies under
+   R and E for K', pin K' with R, s = m', source `first-use`. Else pin K'
+   alone, as today.
+2. Project entry on a pinned server: section 7.
+3. `sudo cloudfield-server edge root trust [SHA256:<R>]`: fetches
+   `/v1/edge`, refuses unless `key` is the pinned key and `cert` verifies
+   under `root` and `edge_name` for it (and, when a fingerprint is given,
+   `root` has it); shows `root_fingerprint` and the edge name; on `yes`
+   stores the root, s and c from `cert`, source `by-hand`, clears
+   `refused` and any introduction.
+4. The introduction (section 9) completes: source `introduced`.
+
+A server never takes a root equal to a key that has a directory under
+`keys/`.
+
+### 6.3 `edge trust`
+
+Pins `/v1/edge` `key` as today. When a root is stored and `/v1/edge` `cert`
+verifies under it for `key`, it stores that number and certificate, even a
+lower one: the administrator chose the key. Otherwise it clears the root
+and keeps `refused`.
+
+### 6.4 An older server release
+
+A release before this design ignores `root.json`. During an overlap, such
+a server sends no `Hello.Cert`, is offered `edge_key` and, if it had
+switched to the newer key, is refused with `edge key changed`. The
+recovery is to run this release again, or for the operator to finish with
+`key retire`; `edge trust` is not needed, and if it was run, rule 6.1.2
+returns the server to its certified key at the first enrollment of this
+release.
+
+## 7. The project edge's entry in the server binary
+
+Beside `DefaultURL`: the edge name E_p, the root R_p, and a list of
+revoked project roots, empty at first. No signing key is listed.
+
+1. A server whose root is not R_p, or that has none, and whose edge
+   presents the key it pins with a certificate that verifies under R_p and
+   E_p, takes R_p as its root with that number, source `release`, whatever
+   root it held. A certificate under R_p therefore never moves such a
+   server to a different key; only rule 6.1 does that, once R_p is its
+   root.
+2. At start, a server whose stored root is in the revoked list replaces it
+   with R_p, s = 0, no certificate, pin and owner unchanged. At its next
+   enrollment the honest edge's key and certificate under R_p are newer
+   than 0, so rule 6.1 moves it to that key with the possession proof.
+
+A stolen or lost R_p is answered by a release with a new R_p and the old
+one revoked; servers that install it return to the honest edge without a
+person. What stays unrecoverable without a person at the server: a server
+that never installs that release, and every server of a self-hosted edge
+whose R is stolen or lost (`edge trust`, `edge root trust`, and a new
+claim unless the server pinned that key before).
+
+The trust this adds: whoever can produce a release a server runs (the
+release pipeline and its signing key, `internal/selfupdate/keys.go`) can
+name the project edge's root for that server. They can already ship it any
+code; `docs/security.md` "Release signing" must say so. A server with
+`AETHER_NO_UPDATE_CHECK=1` gets the constant from whatever release it
+installs, with no fetch.
+
+## 8. Rotation, overlap and relays
 
 | Who | Two keys | For how long |
 | --- | --- | --- |
-| Edge | holds `edge_key` (K1) and `edge_key.next` (K2) | from `key install-cert` to `key retire` |
+| Edge | `edge_key` (K1) and `edge_key.next` (K2) | from `key new` to `key retire`; K2 served from the start after `key install-cert` |
 | Regional relays | verify passes under K1 or K2 | K2 added before `key install-cert`; K1 removed before `key retire` |
-| Servers with R | never: switch at once | n/a |
-| Servers without R or below 8 | K1 only | until retire, then `edge trust` |
+| Servers with the root | switch at once | n/a |
+| Servers without it, or on an older release | K1 only | until `key retire`, then `edge trust` |
 | Clients | nothing | n/a |
 
-- `key install-cert` refuses unless the certificate verifies under the
-  edge's R and edge name, certifies `edge_key.next`, and its number is above
-  both the numbers it holds and the highest number among the certificates
-  servers sent in `Hello.Cert` since start that verify under the edge's R
-  (F7, G2: a server can report only what R issued, so no anonymous server
-  can block a rotation; the check catches the operator's own restore or
-  standby mistakes). It probes every
-  origin in `--regional-relays` and refuses while one does not list K2.
-- `key retire` runs with the edge stopped (so `/v1/edge` `key` changes only
-  at a start the operator makes, never under the updater). It probes every
-  relay's `GET /v1/relay` and refuses while one still lists K1 or does not
-  answer, naming the relay and `AETHER_EDGE_PUBLIC_KEY=<K2>` (F9, fails
-  closed); then moves `edge_key.next` to `edge_key` and deletes K1. After
-  start, the edge's probe marks a relay that lists a retired key down with
-  `lists retired key SHA256:<fp>` in `relays list` and `key status`, so it
-  carries nothing for the edge. A relay operator who never removes K1 still
-  verifies passes forged with K1; only that operator can stop it.
-- A leak: the same commands, then `key retire` the same day; servers below 8
-  or without R need `edge trust` after it.
+A leak: the same commands the same day, then `key retire`. A relay operator
+who never removes K1 still verifies passes signed with K1; only that
+operator can stop it.
 
-### 2.9 Introducing R to existing self-hosted servers (the only use of K1's word)
+## 9. The introduction
 
-Recommended: both ways, automatic on by default. By hand,
-`sudo cloudfield-server edge root trust` fetches `/v1/edge`, shows
-`root_fingerprint`, asks for `yes` (one person per server, once, no owner
-loss). Automatically, because otherwise most such servers never learn R and
-stay on today's `edge trust` for ever; the bound below makes it cost a thief
-a sustained hold of the address, which already gives them the edge.
+For a pinned server with no root. On by default.
 
-Rules (F1, F3, F4, F5, F8, G3):
-- A day is a 24-hour span of persisted accumulated monotonic time (sum of
-  `CLOCK_BOOTTIME` deltas written with each heartbeat), counted from the
-  first valid intro; the wall clock is not an input, so stepping it does
-  nothing. A reboot loses at most the delta since the last heartbeat,
-  which only delays.
-- Each day is present or absent. It is absent if any enrollment in it came
-  without the intro, or if the server was connected during it and no
-  `root_intro` message arrived in that session within it; it is present if
-  at least one enrollment or `root_intro` in it carried the intro and
-  nothing made it absent. Absent wins. A day with neither is not counted.
-- Completes when 30 days have elapsed, at least 20 are present, and the
-  completing enrollment carries the intro.
-- Expires, with a warning, at the third absent day.
-- A second intro naming another R: conflict; automatic completion stops;
-  the administrator picks with `edge root trust SHA256:<R>`, shown both
-  fingerprints. A conflict whose other side the edge stops serving expires
-  by the rule above.
-- Log, `edge status` row and Needs you entry name R's fingerprint, never
-  the signing key's, and where to check it: "compare SHA256:<R> with the
-  root fingerprint your edge's operator publishes, not with the edge
-  itself; if it differs run `sudo cloudfield-server edge root refuse` and
-  tell the operator". `refuse` is reversible by `edge root trust <fp>`.
-- Refused when `Root` equals any key the server ever pinned.
-- Hello reports the intro in progress (`Hello.IntroRoot`), so the real
-  edge flags one it did not serve in `key status`; a thief on the edge host
-  suppresses this.
-- The edge serves an intro only after its operator ran `root install`; an
-  edge with no R serves none.
+1. Start: not `refused`, no introduction in progress, and a Ready
+   presenting the pinned key K with an intro signed by K naming R and E and
+   a certificate under R and E for K. R must pass the rule at the end of
+   6.2. A Ready to which section 7.1 applies starts nothing here.
+2. Time: a day is 24 hours of the server's accumulated monotonic time
+   (`CLOCK_BOOTTIME` deltas, persisted in `root.json` with each heartbeat),
+   counted from the start. The wall clock is not an input.
+3. While an introduction is in progress, a connected server closes its
+   control connection and enrolls again when 24 hours of that time have
+   passed since its last enrollment. This interrupts what an edge restart
+   interrupts, once a day, and gives every day the server runs an
+   enrollment.
+4. Each enrollment presenting K is present (valid intro and certificate
+   naming the same R and E), conflicting (a valid intro naming another
+   root), or absent (anything else). A day is absent when it had an absent
+   enrollment, present when it had a present one and no absent one, and
+   uncounted when it had none.
+5. It completes at the enrollment that makes the 30th present day: the
+   server takes R with that enrollment's certificate number, source
+   `introduced`. It ends with a warning at the third absent day. A
+   conflicting enrollment ends the count; both roots are shown and only
+   `edge root trust SHA256:<R>` takes one.
+6. `sudo cloudfield-server edge root refuse` ends it and sets `refused`.
+   While `refused` is set no introduction starts; only `edge root trust`
+   clears it.
+7. While it runs, the log, the `edge status` row and the dashboard's Needs
+   you entry name R's fingerprint, never the signing key's: "compare
+   SHA256:<R> with the root fingerprint your edge's operator publishes, not
+   with the edge itself; if it differs run `sudo cloudfield-server edge
+   root refuse` and tell the operator".
+8. After it completes, R moves the server like any root (6.1). Undo:
+   `edge trust`, which clears a root that does not certify the key the edge
+   serves (6.3), or `edge root trust`; then `edge root refuse` to start no
+   other.
+9. The server reports the root in `Hello.IntroRoot`; the edge lists in `key
+   status` servers introducing a root it did not serve. A thief on the edge
+   host suppresses this.
 
-### 2.10 Threat table
+No release counts introductions before the release that shows them and
+offers `edge root refuse` (section 12, pull requests 6 and 7).
 
-"Address" means answering TLS at the edge's relay origin: DNS or BGP
-hijack with a certificate, a CDN or proxy in front, or the host. What a
-compromised edge can do today is in `docs/edge.md` "What an attacker can
-do"; this design changes none of it except as the table says.
+## 10. Updates and rollback
 
-| Attacker | Today | Shape R |
+- `edgeproto.Version` becomes 8, and `packaging/edge/upgrade.json`
+  `protocol.version` 8, in the pull request that gives the edge its key
+  ring and root files, together with the guard below. Earlier pull
+  requests leave both at 7.
+- `rollback()` and `revert()` in `scripts/edge-update.sh` read the target
+  release's protocol from `version --json`, as the protocol-6 check does.
+  When it is below 8 and the data directory holds `edge_root.json` or
+  `edge_key.next`, `rollback()` refuses and changes nothing; `revert()`
+  leaves the new release running, writes state `broken` and stops, naming
+  the files. `revert()` meets this only when `root install` or `key new`
+  ran during the `post_checks()` of an update from protocol 7.
+- A server rolled back below this design: 6.4.
+
+## 11. Threat table
+
+"Address" means answering TLS at the edge's relay origin. What an edge or
+its signing key can do today is what `docs/edge.md` "What an attacker can
+do" states; this table describes the new scheme.
+
+| Attacker | Today | With a root |
 | --- | --- | --- |
-| Online key only | Nothing: grants need the address | Same |
-| Online key + address | Forge grants while held | Same while held, and only to servers that have not seen a newer certificate. Cannot move a server. Against self-hosted servers without R: may start an intro of its own R'; must be the endpoint of every enrollment and daily check on all but two of 30 monotonic days, visible, refusable, conflicts with the real intro |
-| Address only, at a new server's first connection (proxy relaying the real edge) | The key is trusted on first use (`docs/edge.md`) | Cannot pin its own root: the intro must be signed by the real K (G1). Can strip the root: the server pins K alone, as today; the constant or intro fills it later |
-| Any enrolled server (anonymous) | n/a | Sends a foreign or bogus `Hello.Cert`: counted for itself only, blocks nothing (G2) |
-| R only | n/a | Nothing without the address |
-| R + address | n/a | Certifies its own key with a higher number: every R-pinning server it reaches moves for good. Project edge: a release with a new constant re-roots servers that install it (G6). Self-hosted: `edge trust` and `edge root trust` by hand on every server, owner claimed again. The crown key |
-| A second edge sharing R | n/a | Refused: certificates name the edge (G4); docs require one R per edge |
-| Edge release rolled back below 8 | n/a | `--rollback` refuses while a root or next key is installed (G5) |
-| Edge host (both online keys, no R) | Full impersonation while held | Same while held; cannot move servers; operator certifies a new key with R |
-| Network attacker without keys | Deny service | Same; replays of old certificates are refused by number; withholding delays a server's switch |
-| Malicious regional relay | Drop, delay, metadata | Same; lying about its keys only breaks its routing |
-| Old edge backup restored by the operator | Same key | Servers that saw a newer certificate refuse the old key (availability); restore `edge_root.json` and `.next.key` too |
-| Old backup stolen (retired key) | Is the live key | Retired key: only servers that never saw the newer certificate (below 8, without R) |
-| Release pipeline or signing key | Ships code to updating servers | Also names the project edge's root, through the same release |
+| Signing key only | As `docs/edge.md` states for the signing key | Until `key retire`, what `docs/edge.md` lists for the signing key, including, without the address, connector assertions that pass through the honest edge (`internal/connector/authorize.go:235`) and regional passes on relays that still list it. Servers with the root refuse it from their next enrollment after the new key is served; the rest after retire need `edge trust`. After a leak each server's administrator reviews the devices, members and MCP connectors admitted since the leak and revokes what they did not expect ("Revoking access") |
+| Signing key + address | As `docs/edge.md` states | The same while held, against servers that have not seen a newer certificate. Moves no server that holds a root. A new server that first connects during the hold pins the thief's key with the thief's root (6.2.1) and is not answered by a rotation: on the project edge rule 7.1 replaces that root at its next enrollment at the honest edge while the stolen key is still `edge_key`; otherwise `key status` lists it among foreign roots and its administrator runs `edge trust` and `edge root trust`. Against servers without a root: may start an introduction of its own root, and completes only by being the endpoint of the server's enrollments on 30 days with at most two others; then its root moves that server at will whenever it holds the address, until undone (9.8) |
+| Address only, at a new server's first connection | The key is trusted on first use | Presenting its own key, it can also present its own root, which the server pins as it pins any first key; only the published fingerprints show it. Relaying the real edge, it cannot name another root (the intro must be signed by the presented key) but can strip the root |
+| Any enrolled server | n/a | False `Hello` fields cost only that server |
+| R only | n/a | Moves no server. Can raise `key install-cert`'s floor by enrolling a server that sends a high-numbered certificate; the operator then issues above it and treats R as stolen |
+| R + address | n/a | Certifies its own key at any number: every server holding R that it reaches moves. Project edge: section 7.2. Self-hosted: `edge trust` and `edge root trust` by hand on every server |
+| A second edge sharing R | n/a | Refused: certificates name the edge; one R per edge |
+| Edge rolled back below protocol 8 | n/a | Refused by the updater (section 10); a binary swapped by hand costs availability |
+| Edge host (both signing keys, no R) | Full impersonation while held | The same while held; moves no server that holds a root; the operator certifies a new key |
+| Network attacker without keys | Deny service | The same; old certificates are refused by number; withholding delays a switch |
+| Malicious regional relay | Drop, delay, metadata | The same; lying about its keys breaks only its routing |
+| Old edge backup restored | Same key | Servers that saw a newer certificate refuse the old key until the operator restores `edge_root.json` and `.next.key` too |
+| Old backup stolen (a retired key) | Is the live key | Works only against servers that have not enrolled at the honest edge since the newer certificate: those without a root, on an older release, or with the root but offline since |
+| Release pipeline or signing key | Ships code to updating servers | Also names the project edge's root (section 7) |
 
-### 2.11 Pull requests (7)
+## 12. Pull requests (7)
 
-Nothing accepts a certificate or intro before its verifier and tests are
-in; R pin-on-first-use ships in the first server release that understands
-certificates; relays take two keys on every relay before the first
-`key install-cert`; nothing emits certificates before servers verify them.
+Nothing accepts a certificate before its verifier is tested; relays take
+two keys before the first `key install-cert`; protocol 8 ships with the
+edge features it names; no release counts introductions before it shows
+them.
 
-1. `feat(edgeproto)`: `root.go` (`RootCert`, `RootIntro` with `Edge`, the
-   `root_intro` message), verify functions, golden vectors in
-   `proto/testdata`. Failing-first tests: cert under another root or edge
-   name; `Key == Root`; small-order keys; `Seq` 0; a grant, pass,
-   assertion and notices signature presented as a cert or intro, and the
-   reverse; intro without R's cert for the key; intro and cert naming
-   different edges.
-2. `feat(regional)`: two keys, `RegionalInfo.Fingerprints`, per-key `Check`,
-   retired-key flag in the probe. Tests: pass under the second key; third
-   refused; old edge reading new info.
-3. `feat(edgeagent)`: server `root.json`; first-use pin of R only with the
-   intro signed by the presented key and the certificate (G1); switch at
-   once with the notices proof and carry-over; refusal by number and edge
-   name; `Hello.Cert`; `edge status` root rows; `edge root trust`; `edge
-   trust` setting the number (G7). Failing-first tests (edgetest fake
-   edge): a relay swapping `Ready.Root`/`Cert` for its own R' with the real
-   K and notices signature pins no root; first use with a valid intro pins
-   R; newer cert switches and keeps the owner; equal or lower number,
-   other edge name refused; cert without possession proof does not switch;
-   straggler two rotations behind jumps to head; `edge trust` to K1 during
-   overlap then K2 again works; concurrent `edge move` stops.
-4. `feat(edge)`: key ring, `edge_root.json`, Ready fields, `Hello.Cert`
-   verification and foreign-root count, per-server key choice at all
-   signing sites, `/v1/edge` fields, `root new|certify|install`, `key
-   new|install-cert|retire|status`, refusals of 2.8, `serve` refusing
-   `edge_root_key`, backup and restore, the updater's rollback guard (G5),
-   `upgrade.json` protocol 8; `TestEdgeUpgrade` gains a rotation across an
-   update and a refused rollback below 8. Failing-first test: a server
-   sending a `Hello.Cert` with a huge number under another root does not
-   block `install-cert` (G2). Split into edge protocol and commands if over
-   400 lines.
-5. `feat(edgeagent)`: the project edge's entry in the binary (after the
-   owner makes R and certifies the hosted key). Tests: listed key pins R;
-   another key does not; a stored `first-use` or `release` root that
-   differs is replaced; a `by-hand` one is not (G6).
-6. `feat(edgeagent)` + `feat(edge)`: the intro of 2.9, edge serving it in
-   Ready and as `root_intro` daily, `edge root refuse`, alarms in `key
-   status`. Security pass. Tests: wall clock stepped forward 20 times in
-   one afternoon completes nothing; 19 present days do not complete; a day
-   with one present and one absent enrollment is absent; a connected day
-   without `root_intro` is absent; third absent day expires; second R
-   conflicts; R equal to a pinned key refused.
-7. `feat(dashboard)`: Needs you entry and Remote access rows for the intro
-   and for the root, with design review.
+1. `feat(edgeproto)`: `root.go`, verifiers, golden vectors in
+   `proto/testdata`; protocol stays 7. Failing-first tests: certificate
+   under another root or edge name; `Key == Root`; small-order keys; `Seq`
+   0; each existing signed object presented as a certificate or intro, and
+   the reverse; intro whose `Key` is not the signer.
+2. `feat(regional)`: two keys, `RegionalInfo.Fingerprints`, per-key
+   `Check`, the retired-key mark. Tests: pass under the second key; a
+   third refused; an old edge reading the new info.
+3. `feat(edgeagent)`: section 5, 6, the `Hello` fields, `edge status`
+   rows, `edge root trust`. Failing-first tests with the `edgetest` fake
+   edge: a relay replacing `Ready.Cert` and `Ready.Intro` beside the real
+   key pins no root; first use with a valid intro pins R; a newer
+   certificate switches and keeps the owner; a lower number, or an equal
+   number with a different certificate for another key, is refused; the
+   identical certificate at equal number is accepted; a certificate
+   without the possession proof does not switch; a server two rotations
+   behind goes to the newest; `edge root trust` stores the number of
+   `/v1/edge` `cert`; `edge trust` to K1 during an overlap, then K2 again
+   at the next enrollment; `edge trust` under an older release, then this
+   one, returns to K2; a concurrent `edge move` stops.
+4. `feat(edge)`: section 3 edge side, 4, protocol 8 with `upgrade.json`,
+   section 10's guard. `TestEdgeUpgrade` gains a rotation across an update
+   and refused `rollback()` and `revert()` below 8. Failing-first tests:
+   a `Hello.Cert` under another root does not block `install-cert`;
+   `install-cert` accepts the identical reported certificate and refuses
+   another at that number; `key retire` without `edge_observed.json`
+   refuses; `root certify` with an `--info` file showing number 3 issues 4
+   from a ledger showing 2. Split into protocol and commands if over 400
+   lines.
+5. `feat(edgeagent)`: section 7, once the owner has created R. Tests: a
+   certificate under R_p for the pinned key replaces another root; a
+   certificate under R_p for another key moves nothing; a revoked root is
+   replaced at start with number 0 and the server moves at its next
+   enrollment.
+6. `feat(dashboard)` with `feat(edgeagent)`: the `edge status` row, log
+   line and Needs you entry for an introduction, Remote access rows for the
+   root, and `edge root refuse` with `refused`. Nothing counts yet. Design
+   review.
+7. `feat(edgeagent)` with `feat(edge)`: section 9's counting and daily
+   enrollment, and `key status`'s introduction alarm. Tests: the wall clock
+   stepped 30 times in an afternoon completes nothing; 29 present days do
+   not complete; a day with a present and an absent enrollment is absent;
+   reconnects every 12 hours count each day once; the third absent day
+   ends it; a conflict ends it; after `refuse`, a new intro starts nothing
+   until `edge root trust`.
 
-### 2.12 Shape K, corrected, for comparison
+## 13. Docs to change
 
-What "servers accept a successor signing key that the current key signed"
-needs to survive the reviews:
-- Chain to the head in one step, one wait from the first unapplied entry,
-  possession proof for the head key only (F2).
-- Wait counted in wall and accumulated monotonic time, no future
-  `first_seen` (F5); completes only if the edge kept serving the statement on
-  most days of the wait and on the switch enrollment; an unconfirmed
-  pending expires after 3 absent days (F1).
-- Conflict: the administrator picks by fingerprint, `edge successor accept
-  SHA256:<fp>`, owner carried; a side the edge stops serving expires (F3).
-- Notices name the out-of-band source; `refuse` reversible (F8).
-- `/v1/edge` `key` unchanged until retire, `next` beside it (F6).
-- `key rotate` refuses over a number servers report; restore pairs the
-  statements file with the keys (F7).
-- Retire checks relays, fails closed (F9).
-- An R pinned on K1's word takes the slow path and its own alarm text;
-  R pin-on-first-use ships with the first server release (F4).
-Cost: about 9 pull requests; bounds a planned rotation well; a leak still
-needs `edge trust` everywhere; a K1 thief can freeze rotations and, holding
-the address on most days for the wait, move servers. Operators: no offline
-key. Administrators: a notice to check on every rotation.
-
-### 2.13 Docs to change
-
-- `docs/edge.md`: "Checking the connection" (refusal texts by number,
-  root rows); "What an attacker can do" (add the root key);
-  "Backup and recovery" (the key now rotates; new files; R offline, never on
-  the host); "Regional relays" (two keys, order); "Upgrades" (`key retire`
-  with the edge stopped); "First start and checks" (making R, one per edge, and publishing its
-  fingerprint beside the key's in step 2); "Automatic updates" (the
-  rollback refusal below 8); "Operator
-  commands" (`root` and `key` commands; they are the exception to "None
-  grants anything"); new "Rotating the signing key" and "When the signing
-  key leaks".
-- `docs/security.md`: "Edge remote access" pin bullet; "Release signing":
-  the release also names the project edge's root.
+- `docs/edge.md`: "Checking the connection" (refusal texts, root rows);
+  "What an attacker can do" (the root key); "Backup and recovery" (the key
+  rotates; new files; R never on the host); "Regional relays" (two keys,
+  order); "Upgrades" and "Automatic updates" (`key retire` with the edge
+  stopped, the refusal below 8); "First start and checks" (making R,
+  publishing its fingerprint beside the key's in step 2); "Operator
+  commands" (`root` and `key`); new "Rotating the signing key" and "When
+  the signing key leaks", the latter with the review in section 11.
+- `docs/security.md`: the edge pin bullet; "Release signing" (section 7).
 - `docs/testing.md` "Edge upgrade qualification": the rotation step.
-- `docs/edge-retire.md`: `edge move` stops if the pin changes while it runs.
+- `docs/edge-retire.md`: `edge move` stops if the pin changes while it
+  runs.
 
-### 2.14 What the security pass should press on
+## 14. What the security pass should press on
 
-- That `Ready.EdgeKey` is trusted only through first use or a valid newer
-  certificate with the possession proof; `/v1/edge` stays untrusted except
-  in `edge trust`/`edge root trust` after a person's `yes`.
-- First use pins R only with an intro signed by the presented K (G1): is
-  there any path where a root from Ready is stored without it, including
-  `edge trust` and the constant?
-- The edge name: chosen by the operator, not secret; check it is compared
-  everywhere a certificate or intro is verified.
-- `Hello.Cert` counting (G2) and the foreign-root count: a flood of
-  bogus hellos must cost the edge bounded work (one signature check each,
-  after the enrollment signature).
-- The binary's project-edge list: binding by pinned key, not by URL; a
-  self-built binary can name any root, as it can run any code.
-- The intro rules: day counting, monotonic persistence across reboots and
-  restores of the server's data directory, expiry, conflict.
-- Seq: uint64 with no jump bound; a thief of R can choose any number. Is a
-  bound worth it (it does not help once R is stolen)?
-- `key retire` refusals and the relay probe when a relay is unreachable.
-- Hello fields are unsigned: confirm each only costs availability.
+- `Ready.EdgeKey` is trusted only at first use or through 6.1.2;
+  `/v1/edge` only in `edge trust` and `edge root trust` after a person's
+  `yes`.
+- No path stores a root from a Ready without the intro (6.2.1) or the
+  project entry (7.1).
+- The edge name is compared wherever a certificate or intro is verified.
+- `Hello.Cert` checking costs the edge one signature check per hello,
+  after the enrollment signature.
+- Section 9's day counting across reboots, restores of the server's data
+  directory, and the daily enrollment.
+- `Seq` has no jump bound; a thief of R can choose any number.
 
-### 2.15 What in the reviews is not taken, and why
+## 15. Alternatives not taken
 
-- F10, R in the release manifest: replaced by a constant in the server
-  binary, same trust, reaches servers with `AETHER_NO_UPDATE_CHECK=1`, no
-  fetch.
-- F10, dropping the possession proof: not taken, because it costs nothing
-  (notices are already signed per nonce) and stops a replayed certificate
-  from moving a server to a key no reachable edge holds (availability).
-- F10, a `not_before` in the certificate: no clock input is needed;
-  ordering is by number.
-- F7's restore refusal from server reports: under R a restored edge cannot
-  mint, so the refusal moves to `key install-cert`.
-- F1's present-on-most-days rule for shape K: applied to the intro as 20
-  of 30, since the intro is one-time and slower is cheap.
-- G5's automatic rollback case: the rollback after a failed update returns
-  to the release that ran before that update, which already ran with the
-  root files, so only `--rollback` (`rollback()` in
-  `scripts/edge-update.sh`) gets the guard (2.0).
-- Everything else in the second review is taken as proposed.
+- The current key naming its successor, servers switching after a wait:
+  a leak still needs `edge trust` everywhere, and a key thief can stall
+  rotations. The owner chose R.
+- R in the release-signed manifest (`internal/selfupdate/manifest.go`):
+  same trust as the constant, but a server with `AETHER_NO_UPDATE_CHECK=1`
+  fetches no manifest.
+- Dropping the possession proof: it costs nothing and stops a replayed
+  certificate moving a server to a key no reachable edge holds.
+- A signing key list in the binary: a server moved to an unlisted key
+  could not be re-rooted; section 7 keys on the root instead.
