@@ -58,8 +58,8 @@ files, location, or any OpenAI or Anthropic user id.
   GitHub usernames that wrote them, questions and messages, and
   team memory notes with their author's name.
 
-No tool returns member email addresses or logins. Every member of a Cloudfield
-server can read every run on it, so results can include your teammates'
+No tool returns member email addresses or logins. A member can read every
+run whose workspaces they all reach, so results can include your teammates'
 work. Once a result reaches OpenAI or Anthropic, its handling is governed
 by their policies, not this one.
 
