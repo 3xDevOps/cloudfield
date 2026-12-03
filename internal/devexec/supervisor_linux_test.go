@@ -541,10 +541,42 @@ func TestSupervisorStopHangsUpInteractiveLoginShell(t *testing.T) {
 				t.Fatal(err)
 			}
 			p.exited(t, 129)
-			if elapsed := time.Since(started); elapsed > 2*time.Second {
-				t.Fatalf("stop took %s of its 10s grace", elapsed)
+			if bound := firstHangUpRepeat + ReapTimeout; time.Since(started) > bound {
+				t.Fatalf("stop took %s, want the first repeated hang-up and the reap within %s", time.Since(started), bound)
 			}
 		})
+	}
+}
+
+func stopSupervisedScript(t *testing.T, script string, args ...string) time.Duration {
+	t.Helper()
+	p := startSupervisor(t, append([]string{"/bin/bash", "-c", script}, args...)...)
+	if _, err := Control(t.Context(), p.key, p.request); err != nil {
+		t.Fatal(err)
+	}
+	p.line(t, "armed")
+	request := p.request
+	request.Action, request.GraceMillis = "stop", 10000
+	started := time.Now()
+	if _, err := Control(t.Context(), p.key, request); err != nil {
+		t.Fatal(err)
+	}
+	p.exited(t, 129)
+	return time.Since(started)
+}
+
+func TestSupervisorStopRepeatsTheHangUpTheShellMissed(t *testing.T) {
+	elapsed := stopSupervisedScript(t, `trap 'trap - HUP' HUP; trap '' TERM; echo armed; while :; do sleep 0.05; done`)
+	if bound := firstHangUpRepeat + ReapTimeout; elapsed > bound {
+		t.Fatalf("stop took %s, want the first repeated hang-up and the reap within %s", elapsed, bound)
+	}
+}
+
+func TestSupervisorStopLetsTheShellFinishItsExitTrap(t *testing.T) {
+	done := filepath.Join(t.TempDir(), "done")
+	stopSupervisedScript(t, `trap 'sleep 1; echo done >"$0"' EXIT; trap '' TERM; echo armed; while :; do sleep 0.05; done`, done)
+	if _, err := os.Stat(done); err != nil {
+		t.Fatalf("the exit trap did not finish: %v", err)
 	}
 }
 

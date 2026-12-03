@@ -25,6 +25,13 @@ import (
 // descendant still holding the PTY open writes.
 const termDrain = time.Second
 
+// A repeated hang-up waits long enough for a shell's exit work, which a
+// second SIGHUP cuts short, and then comes every hangUpRepeat.
+const (
+	firstHangUpRepeat = 2 * time.Second
+	hangUpRepeat      = 500 * time.Millisecond
+)
+
 // ServeTerm runs a terminal keeper: as Serve, but argv runs as the session
 // leader of a PTY of cols by rows the keeper owns. A SIGTERM or SIGHUP to
 // the keeper hangs the terminal up, as stopping a terminal exec does. It
@@ -90,6 +97,9 @@ func ServeTerm(socket, user, home string, cols, rows uint16, argv []string) int 
 		}
 		cmd.Env = append(os.Environ(), "HOME="+home)
 	}
+	// A hang-up sent as soon as the keeper is ready reaches the program.
+	hangup := make(chan os.Signal, 1)
+	signal.Notify(hangup, syscall.SIGTERM, syscall.SIGHUP)
 	err = cmd.Start()
 	_ = slave.Close()
 	if err != nil {
@@ -109,12 +119,26 @@ func ServeTerm(socket, user, home string, cols, rows uint16, argv []string) int 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	t := NewTerm(TermConfig{Token: token, Input: ptyInput{raw}, Resize: resize, Cols: cols, Rows: rows, Logger: logger})
 
-	hangup := make(chan os.Signal, 1)
-	signal.Notify(hangup, syscall.SIGTERM, syscall.SIGHUP)
+	exited, hungUp := make(chan struct{}), make(chan struct{})
 	go func() {
-		for range hangup {
-			for _, sig := range []syscall.Signal{syscall.SIGHUP, syscall.SIGTERM} {
-				_ = syscall.Kill(-cmd.Process.Pid, sig)
+		defer close(hungUp)
+		// Bash can lose a SIGHUP that lands just before it blocks on input,
+		// so the hang-up repeats until the program exits.
+		var again <-chan time.Time
+		for {
+			select {
+			case <-hangup:
+				for _, sig := range []syscall.Signal{syscall.SIGHUP, syscall.SIGTERM} {
+					_ = syscall.Kill(-cmd.Process.Pid, sig)
+				}
+				if again == nil {
+					again = time.After(firstHangUpRepeat)
+				}
+			case <-again:
+				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGHUP)
+				again = time.After(hangUpRepeat)
+			case <-exited:
+				return
 			}
 		}
 	}()
@@ -142,6 +166,13 @@ func ServeTerm(socket, user, home string, cols, rows uint16, argv []string) int 
 			}
 		}
 	}()
+	// The program stays unreaped until the hang-ups stop, so its group's
+	// id cannot pass to another group while they are sent.
+	if err := waitExited(cmd.Process.Pid); err != nil {
+		logger.Warn("acpkeeper: wait for the terminal's program", "error", err)
+	}
+	close(exited)
+	<-hungUp
 	code := 0
 	if err := cmd.Wait(); err != nil {
 		var exit *exec.ExitError
@@ -163,6 +194,17 @@ func ServeTerm(socket, user, home string, cols, rows uint16, argv []string) int 
 	case <-time.After(exitHandover):
 	}
 	return code
+}
+
+// waitExited returns once pid has exited, leaving it to be reaped.
+func waitExited(pid int) error {
+	for {
+		var info unix.Siginfo
+		err := unix.Waitid(unix.P_PID, pid, &info, unix.WEXITED|unix.WNOWAIT, nil)
+		if !errors.Is(err, unix.EINTR) {
+			return err
+		}
+	}
 }
 
 // ptyInput writes to a non-blocking PTY master what fits.
