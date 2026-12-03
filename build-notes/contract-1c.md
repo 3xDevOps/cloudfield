@@ -102,6 +102,29 @@ picks another option alone.
     only the port-map path rule from T1; a home unit's memory limit is
     256 MiB.
 
+21. **Home repeats, replacing the "runs" half of 12/14 (the owner's
+    liaison, 2026-12-03):** a repeat whose operation id has no kept result
+    runs only for an operation that gives the same result run twice (read,
+    stat/getattr/lookup/readdir, write at an offset, truncate to a length,
+    fsync). It fails with EIO for an exclusive create, an append, a rename,
+    an unlink, rmdir, mkdir, link/symlink and anything not on the first
+    list. The spike's three replay cases run across a restart of the file
+    service against the built code; the result goes into the plan. H1 does
+    not merge without it.
+
+22. **The freeze (decision 4), confirmed with two conditions:** the wait
+    for a running engine operation is bounded by that operation's own
+    timer, a number in the plan and in a test for each of create, boot,
+    save and restore; a fence not confirmed within its 5 s is reported by
+    the host when the link is back (never a silent state).
+
+23. **The home with no per-login limit (decision 7), confirmed with one
+    condition:** before L1 (the first remote launch) merges, the `mkdir`
+    lock gate runs on two real machines at the link delays the plan
+    allows, enough times to say whether the far home loses updates the
+    local one does not; a difference goes to the liaison with numbers
+    before 1c merges. #1493 itself is not fixed in this train.
+
 Rule for every pull request, unchanged: a server with no host row behaves
 exactly as today, and its recovery does not wait for anything; a test
 proves it. Nothing reaches a host until L1. Migration numbers are
