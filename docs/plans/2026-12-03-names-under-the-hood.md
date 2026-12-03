@@ -7,9 +7,14 @@ only programs read.
 **Status.** Approved by the owner on 2026-12-03: B-core first, plus the
 Android id now; the MCP names stay (decision 8, settled the same day);
 existing servers move by `migrate-names` only if the harness trial passes
-(see [Decided](#decided-2026-12-03)); the CLI binary swap (rows CLI-2 and
+(see [Decided](#decided-2026-12-03)); the trial ran on 2026-12-03, no
+case forced fresh installs only, and its results contradict
+[The server host](#the-server-host) in places, so that section is not final
+and the condition is not yet called met; the CLI binary swap (rows CLI-2 and
 CLI-3) waits for trial 03 (see [The CLI swap waits for a
-trial](#the-cli-swap-waits-for-a-trial)). Nothing is built. Three
+trial](#the-cli-swap-waits-for-a-trial)). The build has started; its pull
+requests and their states are in
+`research/2026-12-03-names-under-the-hood/backlog.json`. Three
 adversarial reviews of the whole plan, two more rounds on the fixes, and the
 answers to them are in `research/2026-12-03-names-under-the-hood/reviews/`.
 The fixes made after the last round are not reviewed.
@@ -46,11 +51,15 @@ disagree, this one holds.
 The owner's choice for each of the 18 decisions in
 [Decisions that are the owner's](#decisions-that-are-the-owners):
 
-1. Size: B-core first (the rows marked core, 37 pull requests). The other
+1. Size: B-core first (the rows marked core, 38 pull requests). The other
    rows follow later at the owner's word; nothing in core may make them
    harder.
 2. Existing servers: (a) `sudo cloudfield-server migrate-names` after R2, if
-   the harness trial passes; else (c), fresh installs only.
+   the harness trial passes; else (c), fresh installs only. The trial ran on
+   2026-12-03 against `v0.10.0`: no case forced (c). The condition is not
+   yet called met: the results contradict the steps in [The server
+   host](#the-server-host), whose corrections are written with PR 4's
+   harness.
 3. Database file name: (a), the plan's pick.
 4. Session slice: (a), the plan's pick.
 5. Real binary files: (a), the plan's pick.
@@ -124,8 +133,10 @@ Android id row (marked *now*). Every other row waits for the owner's word.
    `v0.10.0` first), before the pull requests that depend on it. Of the MCP
    deny-rule trial only the cases that need no sign-in (A0.1, A0.2) run,
    as evidence for decision 8; they gate nothing. Trial 03, the CLI swap,
-   gates CLI-2 and CLI-3 only. Designs:
+   gates CLI-2 and CLI-3 only. Designs and results:
    [trials/](../../research/2026-12-03-names-under-the-hood/trials/README.md).
+   The systemd cases against `v0.10.0`, and A0.1 and A0.2, ran on
+   2026-12-03.
 2. R1's core rows: everything that is an alias, accept-both,
    new-install-only or text. Each row is its own small pull request through
    the full merge gate, behind the switch gate where this plan says so.
@@ -146,11 +157,13 @@ Rules for every pull request of the build:
 - Unit files for VM sessions are not touched until the pull request that
   changes the VM unit's sandbox settings (multi-machine work) has merged.
 
-The first build is **41 pull requests**: core 37 (R1 30, R2 5, R3 2, the 2
+The first build is **42 pull requests**: core 38 (R1 31, R2 5, R3 2, the 2
 copy-sweep pull requests included) and the Android id's 4 (R1). By release:
-R1 34, R2 5, R3 2. The Android id also needs releases PR 2, so the
-tracker schedules 42 (R1 35); see below. Decision 8 took the MCP row's 5
-pull requests (R1 2, R2 3) out of core, which held 42 (R1 32, R2 8) before.
+R1 35, R2 5, R3 2. The Android id also needs releases PR 2, so the
+tracker schedules 43 (R1 36); see below. Decision 8 took the MCP row's 5
+pull requests (R1 2, R2 3) out of core, which held 42 (R1 32, R2 8) before;
+the desktop package's maintainer address (A22, handed over by the name
+sweep on 2026-12-03) then added 1 (R1, `main`).
 
 Core rows that pull a non-core row with them: none. Each core row whose
 *Moves with* names a non-core row is built without it:
@@ -179,12 +192,13 @@ releases PR 2 (`feat(android)`: each app updates only from its own file).
 Without it the new app's update check fetches `aether-android.apk`, the old
 id's build. The other release files are not needed: the Android row's own
 PR 3 publishes `cloudfield-android.apk`. Counted as the owner counted, the
-first build is 41; counting releases PR 2 on its own, it is 42 (R1 35).
+first build is 42; counting releases PR 2 on its own, it is 43 (R1 36).
 
 ## How to read this
 
 - One table row per class a name or family. Rows marked **c** are class c
-  names the plan proposes to change anyway. The full data, 197 rows with
+  names the plan proposes to change anyway; the row marked **b** is a class
+  b name put in core (A22). The full data, 197 rows with
   members, rulings and release notes, is in
   [names.md](../../research/2026-12-03-names-under-the-hood/names.md) and
   `names.json`, rebuilt by `python3 -I merge.py`. Each group's steps are in
@@ -208,7 +222,7 @@ first build is 41; counting releases PR 2 on its own, it is 42 (R1 35).
 | Name (old -> new) | Where a person meets it | Advice | Risk | PRs | Release | Moves with | Core |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | **Server host** | | | | | | | |
-| `/var/lib/aether` -> `/var/lib/cloudfield` | setup question, `server.conf`, `df`, every backup line | rename; old path a link forever; existing hosts move with `sudo cloudfield-server migrate-names`, which also rewrites the stored `/var/lib/aether/` paths, VM `launch.json` files included; the server refuses to start on an unmounted data directory or on an old backup restored over the link, and its refusal names the restore steps (set the data directory aside, extract, copy back the host key, edge enrolment and push key if the backup lacks them, `migrate-names`); exact steps wait for a trial (see below the order). The move (PR 3) is built only if the trial passes (decision 2) | high | 5 | R1->R2 | the next six rows | yes |
+| `/var/lib/aether` -> `/var/lib/cloudfield` | setup question, `server.conf`, `df`, every backup line | rename; old path a link forever; existing hosts move with `sudo cloudfield-server migrate-names`, which also rewrites the stored `/var/lib/aether/` paths, VM `launch.json` files included; the server refuses to start on an unmounted data directory or on an old backup restored over the link, and its refusal names the restore steps (set the data directory aside, extract, copy back the host key, edge enrolment and push key if the backup lacks them, `migrate-names`); exact steps wait for the harness (PR 4), as trial 01's results (see below the order) contradict the current ones. The move (PR 3) is built only if the trial passes (decision 2) | high | 5 | R1->R2 | the next six rows | yes |
 | `aether.db` (+`-wal`, `-shm`, `.pre-update`) -> `cloudfield.db` | `ls`, `sqlite3` lines in docs, the update log | rename; `aether.db` a link | high | in row above | R1->R2 | data directory | yes |
 | `/etc/aether/server.conf`, `aether-server.env` -> `/etc/cloudfield/`, `cloudfield-server.env` | setup output, `config edit`, API keys | rename; links | medium | in row above | R1->R2 | unit, data directory | yes |
 | `aether-server.service`, `journalctl -u aether-server` -> `cloudfield-server.service` | `systemctl status` header, `journalctl -u`, `systemctl enable` | rename; old name an alias | medium | in row above | R1->R2 | binaries, `/etc`, data directory | yes |
@@ -257,7 +271,7 @@ first build is 41; counting releases PR 2 on its own, it is 42 (R1 35).
 | `checksums.txt`, `stable/beta/nightly.json` | release page | leave: no aether in the name | none | 0 | - | - | |
 | images `ghcr.io/3xdevops/aether-standard`, `aether-browser` | `docker ps`, `docker images`, `--standard-image` | rename; both pushed until the floor | medium | 2 | R1 | manifest keys | yes |
 | installer variables `AETHER_VERSION`, `AETHER_BIN_DIR` ... | `install.sh --help`, `Get-Help install.ps1` | alias and stop | low | 1 | R1 (main) | client variables | yes |
-| `aether update` in refusals and hints | every client older than its server | rename; pre-v0.8.7 clients still told `aether update` | low | 2 | R1 | - | yes |
+| `aether update` in refusals and hints | every client older than its server | rename; from `v0.8.7-beta.15` the refusal names `cloudfield update`, then `aether update` where `cloudfield` is not found; older clients still told `aether update` | low | 2 | R1 | - | yes |
 | **Edge** | | | | | | | |
 | command `aether-edge` and its `aether-edge:` prefix | `docker exec`, `sudo -u` lines, every edge log line | rename; both names in every image | medium | 1 | R1->R2 | release files | yes |
 | image `ghcr.io/3xdevops/aether-edge` | `docker ps`, `compose.yaml` | rename: both paths get every tag, no end date | high | 2 | R1->R2 | Compose layout | |
@@ -271,13 +285,14 @@ first build is 41; counting releases PR 2 on its own, it is 42 (R1 35).
 | `Aether-Edge-Browser` in one consent error; `/var/lib/aether-edge` inside the container | a rare error; `compose.yaml` bind line | leave: wire name forgeable via old edges; installed updaters hard-code the path | none | 0 | - | - | |
 | **Connectors** | | | | | | | |
 | MCP server `aether`, tools `aether_*`, `claude mcp add ... aether` in docs | permission prompts, `/mcp`, ChatGPT and Claude tool lists | leave (decision 8, 2026-12-03): a rename would make a saved deny or ask rule on `mcp__aether…` stop matching with nothing to tell the person, and sessions run with prompts skipped, so a denied tool would run; rules in files Cloudfield cannot read, and every rule for the remote connector in a person's own Claude Code, would stay protected only if the person added a twin by hand, which does not count | none | 0 | - | - | |
-| listing packages (`aether` in `plugin.json`, `mcp.json`, dist zips, `aether-demo`) | OpenAI portal, `dist/` | rename before submission | low | 1 | R1 (main) | - | |
+| listing packages (`aether` in `plugin.json`, `mcp.json`, dist zips) | OpenAI portal, `dist/` | rename before submission; the demo workspace `aether-demo` stays (A52) | low | 1 | R1 (main) | - | |
 | **Apps** | | | | | | | |
 | `aether://claim`, `aether://join` | setup output, edge join page button | rename; `aether://` read forever | medium | 2 | R1->R2 (button: hosted edge) | onboarding text | |
 | desktop app `aether-desktop` (process, launcher, data directory) | `ps`, Task Manager, `~/.config` | rename | medium | 2 | R1->R2 | desktop zip | |
 | **c** Android id `io.aether.android` -> `ai.cloudfield.android` | Play address, `adb`; nothing published yet | owner decision: new id before the first Play upload | high | 4 | R1 | APK files | now |
 | `aether-mark.png`, Play feature graphic | the Play listing, `CONTRIBUTING.md` | rename | low | 1 | R1 (main) | - | |
 | `make android` caches `~/.cache/aether/android-*` | a contributor's cache | rename | low | 1 | R1 (main) | client caches | |
+| **b** desktop package maintainer and author address `aether@users.noreply.github.com` (A22) | `dpkg -s` on a deb built by hand, `desktop/package.json` | rename only to an address the project is shown to control; finding that evidence is the first step, and without it the address stays | low | 1 | R1 (main) | - | yes |
 | old desktop names (`Aether.app`, `Aether.lnk` ...) | machines from before v0.8.7 | done (`RetireLegacyDesktop`, v0.8.7) | none | 0 | done | - | |
 | dashboard storage keys `aether.launch-draft.v1`, `aether.preferences.undone` ... | `docs/privacy.md:54,585` names them | leave: a rename drops each person's saved drafts and preferences unless every key is read under both names, and only the privacy policy shows them | none | 0 | - | - | |
 | **Git** | | | | | | | |
@@ -305,9 +320,9 @@ first build is 41; counting releases PR 2 on its own, it is 42 (R1 35).
 and stop, or fix copy), 14 leftover-text families, 70 class b, 6 class c.
 Decision 8 keeps the MCP row's 2 class a records (the server and tool
 family, and the `claude mcp add` line in docs), which `names.json` still
-advises renaming. Full B: **102 pull requests**: R1 83 (8 of them `main`
-only: 7 in the table's `(main)` rows and the class b identifiers PR), R2
-12, R3 3, outside 4. The table sums to 98; the other 4 are 2 copy-sweep PRs
+advises renaming. Full B: **103 pull requests**: R1 84 (9 of them `main`
+only: 8 in the table's `(main)` rows and the class b identifiers PR), R2
+12, R3 3, outside 4. The table sums to 99; the other 4 are 2 copy-sweep PRs
 (CLI, edge) and 2 class b renames (source identifiers, a header). The rest of the copy sweep
 rides inside the rename PRs; the designers counted no extra PRs for it, which
 is optimistic. The nine designs summed to 110; 5 PRs were counted twice (edge
@@ -315,10 +330,12 @@ release files, edge image, Play graphic, signing key, update text) and the
 switch gate (1) had no row; the reviews then added 2 (MCP deny rules R2, the
 R3 removal of old host install files) and removed 1 (the R3 profile-ignore
 text), which made 107 (R1 85, R2 15); decision 8 then removed the MCP
-row's 5 (R1 2, R2 3). B-core: **37** (the table's core rows 35, plus the 2
-copy-sweep PRs): R1 30, R2 5, R3 2. First build: **41**, B-core and the
-Android id's 4: R1 34, R2 5, R3 2 (42 if releases PR 2 is counted on its
-own; see [Decided](#decided-2026-12-03)).
+row's 5 (R1 2, R2 3), and A22 added 1 (R1, `main`), which made 103.
+B-core: **38** (the table's core rows 36, plus the 2
+copy-sweep PRs): R1 31, R2 5, R3 2. First build: **42**, B-core and the
+Android id's 4: R1 35, R2 5, R3 2 (43 if releases PR 2 is counted on its
+own; see [Decided](#decided-2026-12-03)). A22 is class b: the record counts
+above do not change.
 
 ## The order
 
@@ -449,14 +466,16 @@ two except the wording of "What this overturns". The fixes after round 3 are
 not reviewed.
 
 The owner approved the direction and the names of (i) (the Server host
-rows, decision 2); its exact steps, in "The detail", are not settled, and
-its first pull request is the trial. (ii) was settled without its trial:
+rows, decision 2); its exact steps, in "The detail", are not settled (the
+trial's results below contradict them), and its first pull request is the
+harness. (ii) was settled without its trial:
 decision 8 keeps the MCP names. Both trials are designed down to commands, cases and expected results in
 [research/2026-12-03-names-under-the-hood/trials/](../../research/2026-12-03-names-under-the-hood/trials/README.md):
 [01-systemd-harness.md](../../research/2026-12-03-names-under-the-hood/trials/01-systemd-harness.md)
 for (i) and
 [02-mcp-deny-rules.md](../../research/2026-12-03-names-under-the-hood/trials/02-mcp-deny-rules.md)
-for (ii). Neither has run.
+for (ii). On 2026-12-03 trial (i) ran against `v0.10.0`, and of (ii) the
+cases that need no sign-in ran; the results are beside the designs.
 
 A third trial was added after the third merge-gate review: the CLI binary
 swap (rows CLI-2 and CLI-3), whose design failed at the same place in two
@@ -481,9 +500,49 @@ a design stub that has not run.
   the command killed after each step, rerun and `--undo`. The cases that
   need no new code run against `v0.10.0` first, and PRs 1 and 3 are written
   from what they show. The VM cases reach systemd 255 only: session VMs
-  need Linux 6.8 or newer, and the stock kernels of Ubuntu 22.04 and Debian
-  12, which carry 249 and 252, are older (not checked; the trial records
-  `uname -r`).
+  need Linux 6.8 or newer; the trial's Ubuntu 22.04 host (249) ran a 6.8
+  cloud kernel, its Debian 12 host (252) 6.1, and neither was given the VM
+  runtime.
+
+  Ran on 2026-12-03 against `v0.10.0` (`v0.9.0` for one update case), on
+  throwaway cloud machines with systemd 249 (Ubuntu 22.04), 252 (Debian 12)
+  and 255 (Ubuntu 24.04), with no new code:
+  [results-01-systemd.md](../../research/2026-12-03-names-under-the-hood/trials/results-01-systemd.md),
+  scripts in `trials/scripts-01/`. No case gave the answer that sends
+  decision 2 to (c): systemd never replaced the link or started on a new
+  empty directory through it; the calls released updaters make work through
+  the unit alias; ext4, xfs and btrfs each exchange a directory and a file
+  with a link; container sessions keep their files when the data disk
+  moves; every interrupted by-hand block's undo left the original host key
+  on the disk (with no stop before it, which key a server already running
+  on a new one then offered was not checked: M3, M5); sessions from before
+  the move keep running across a server restart, and stand-in containers
+  across a `docker restart`; a VM saved before the move woke after PR 3's
+  rewrite of `vm.json` and `launch.json` and nothing more, with its guest
+  uptime unbroken and a restore in the wake log (V2); one running at the
+  move and one moved by the link only woke too, but whether their guests
+  were kept is unverified, as their only evidence is a boot id the agent
+  writes again at each launch (V1, V3); a cold one starts (V4).
+  On 249 and 252 an old unit text fails to start on a moved host
+  (`status=238/STATE_DIRECTORY`); it refuses rather than starting on an
+  empty directory, so it is not the (c) answer. The results contradict
+  [The server host](#the-server-host) in the places its status paragraph
+  lists; that section is not final, its corrections are written with this
+  harness, and decision 2's condition is not yet called met. One result
+  changes a step outside the server host, written into its row: the laptop
+  daemon move removes the old unit file before `enable` (S7).
+
+  Not run, still open: D1 with `sysbox-runc` on 252 (Sysbox refused to
+  install on Debian 12); the V cases on 249 and 252; V4's Relaunch of a
+  session from before the move (dashboard only); M5 at the lines where the
+  mount point does not change, and M5 on 252; F2's mount-point block
+  (`--strip-components=3`) and F2 on 252; a drop-in under the alias name
+  with a file name of its own, and through a link at the old directory
+  name (S3 used one file name in both directories); the original client
+  reconnecting after an undo that stops a server already running on a new
+  key; the named cases the reviews found (The server host, below its pull
+  request table); and every case that needs new code (`migrate-names`, its
+  faults and `--undo`, PR 1's guards), which PR 3 runs on PR 4's harness.
 - **(ii) A scripted check on a test server, in two parts**, with a real
   Enhanced Claude Code session and a ChatGPT and a Claude connector,
   designed for MCP PR 2: Part A on today's names, on `v0.11.0-nightly.5`
@@ -511,26 +570,43 @@ a design stub that has not run.
   add new-name rules. The cases that need no sign-in, A0.1 and A0.2, are
   still run on a test server, as evidence.
 
-  Pending: the results of A0.1 and A0.2, added here by a later pull request
-  that holds the trial results.
+  Evidence (2026-12-03,
+  [results-02-mcp.md](../../research/2026-12-03-names-under-the-hood/trials/results-02-mcp.md)):
+  A0.1 and A0.2 ran with no sign-in on a private test instance built from
+  `main`, with a stand-in session image (`busybox:1.36`) and a scripted
+  agent. A0.1: the agent runs as uid 1000 with `HOME=/root`, which holds
+  `.claude/`; `/workspace/.claude` exists only when the repository commits
+  it; `/etc/claude-code` is absent in the stand-in image (the published
+  image was not checked); the environment carries both `AETHER_*` and
+  `CLOUDFIELD_*` names. A0.2: the bridge serves the 12 `aether_*` tools
+  the design lists, and answers `tools/list` only while its input stays
+  open. A check added to the design, with Claude Code 2.1.335 and no login
+  (X1, X2): deny and ask rules on MCP tools of a server that is not loaded
+  (`mcp__aether__*`, `mcp__cloudfield__memory_add`, a `mcp__*__` glob)
+  load with no warning, while the "matches no known tool" warning fires
+  for a misspelt built-in tool, so a rule for a missing server is not
+  reported as a typo at start. Not run: the other 23 Part A cases, each of
+  which needs a signed-in agent, a claude.ai or ChatGPT account, or a test
+  edge; and Part B, which has no branch build to run on. Nothing here
+  changes decision 8.
 
 Neither adds a pull request to the build: the harness is server-host PR 4,
-and the MCP trial's results come in that later pull request.
+and both trials' results are in `trials/`.
 
 ## Size: full B or B-core
 
-**Full B** is the table: 102 pull requests over R1, R2, R3 and the outside
+**Full B** is the table: 103 pull requests over R1, R2, R3 and the outside
 steps. After it, the old names a person can still meet are the ones marked
 *leave* or *alias and stop*, each with its reason, plus old links and
 aliases kept so nothing breaks.
 
-**B-core** (rows marked *yes*, 37 pull requests: R1 30, R2 5, R3 2) is the
+**B-core** (rows marked *yes*, 38 pull requests: R1 31, R2 5, R3 2) is the
 names an operator or member meets every day: the server unit, journal, data
 and config paths, the binaries in `ps` and `ls`; the CLI file and its help;
 the ssh host and config; the in-session command, `/run` and `/opt` paths,
 container names; the session images; the update text; the edge command and
 settings; the git remote, committer, subject prefix and refusal prefix; the
-whole copy sweep; and the switch gate. The MCP server and tools, also met
+whole copy sweep; the switch gate; and the desktop package maintainer address (A22, class b). The MCP server and tools, also met
 every day, stay `aether` (decision 8).
 
 B-core leaves 52 class a records advised *rename* (72 counting those left or
@@ -547,13 +623,13 @@ meets every day" except the MCP names. Each of those can follow later at
 the cost in the table, because B-core's rows do not depend on them.
 
 **Chosen** (decision 1): B-core first, with the Android id added (decision
-9): 41 pull requests, R1 34, R2 5, R3 2. The Android id is then no longer
+9): 42 pull requests, R1 35, R2 5, R3 2. The Android id is then no longer
 among the names left for later.
 
 ## Decisions that are the owner's
 
 1. **Size.** (a) Full B, 107 PRs; (b) B-core, 42 PRs, 52 renames left for
-   later (as offered; decision 8 has since made them 102 and 37). Pick: (a), it is what "Aether is no longer used anywhere" asks.
+   later (as offered; decision 8 and A22 have since made them 103 and 38). Pick: (a), it is what "Aether is no longer used anywhere" asks.
    **Decided:** (b), B-core first; the other rows follow at the owner's
    word, and nothing in core may make them harder.
 2. **How existing servers move.** (a) the operator runs
@@ -674,9 +750,9 @@ among the names left for later.
    and the rest of B-core goes ahead as planned. Renaming only the
    in-session server while the connector keeps its names is not built
    either: two names for one server is worse than one old name. The trial's
-   cases that need no sign-in (A0.1, A0.2) still run; pending: their
-   results, added to "Two migrations that need a trial" by a later pull
-   request that holds the trial results.
+   cases that need no sign-in (A0.1, A0.2) ran on 2026-12-03 as evidence;
+   the evidence line is in "Two migrations that need a trial", and it
+   changes nothing here.
 
    A later rename would need clients that match a permission rule on an
    alias the server declares, so that a saved rule on the old name still
@@ -760,7 +836,8 @@ among the names left for later.
   `/var/lib/aether-edge` inside the edge container; omp's managed
   `aether.ts`; `refs/aether/*` and the temp names the uninstall line
   removes; the dashboard storage keys; the MCP server `aether` and its
-  `aether_*` tools (decision 8). Named beside the new name for good:
+  `aether_*` tools (decision 8); the review workspace `aether-demo` of the
+  listing packages (A52). Named beside the new name for good:
   `.aether-profile-ignore`. Reasons in the table.
 - Old names kept working on purpose, with no end date unless a decision
   above sets one: every link (`/var/lib/aether`, `/etc/aether`,
@@ -773,32 +850,18 @@ among the names left for later.
 
 Each could change a decision above; each says how it is found out.
 
-- **systemd with the moved layout**: how systemd 249, 252 and 255 treat
-  `StateDirectory=aether` when `/var/lib/aether` is a link, whether drop-ins
-  under an alias name still apply, whether `journalctl -u` or
-  `journalctl --user -u` follows an alias, and whether a slice can be
-  aliased at all. Found by the systemd test harness (server-host PR 4) and a
-  `ln -s aether.slice /etc/systemd/system/cloudfield.slice` check on a test
-  host. Also: whether a VM saved before the move resumes after it. The move
-  rewrites `vm.json` and `launch.json`, so its unit binds only
-  `/var/lib/cloudfield/...` under the `TemporaryFileSystem` of that path
-  and the question of how systemd orders a bind named through the link no
-  longer arises; but Cloud Hypervisor's own `snapshot/config.json`, each
-  qcow2 disk's backing-file name (absolute, `internal/vmimage/store.go:205-245`)
-  and the `vsock.sock_<port>` link targets (`internal/runtime/vm/share.go:145-160`)
-  still name `/var/lib/aether/...`, which the move leaves alone and which
-  resolve through the `/var/lib/aether` link, outside the tmpfs, into the
-  binds. Not run. Found by the harness case that saves a VM, moves, then
-  wakes it (server-host PR 4); if it fails, PR 3 rewrites those three as
-  well (`qemu-img rebase -u` for a backing name; Cloud Hypervisor's file
-  format for the snapshot), which is more work, not more pull requests.
-  And whether
-  `systemctl --user enable cloudfield-daemon` with
-  `Alias=aether-daemon.service` is refused while the real old unit file is
-  still there. Decisions 2, 4, 12.
-- **`usermod -l` on a busy user**: the busy check is in `/usr/sbin/usermod`
-  (its message is in the binary); not run. Found by the harness case with a
-  running broker. Decision 2.
+- **systemd with the moved layout**: answered by trial 01 on systemd 249,
+  252 and 255 (see "Two migrations that need a trial"): `StateDirectory=`
+  through a link, drop-ins of one file name under both names and
+  `journalctl -u` under an alias, the slice link, `usermod -l` and
+  `groupmod -n` on a busy user, a VM saved before the move and woken after
+  PR 3's rewrite (255 only), and `systemctl --user enable` of a unit whose
+  `Alias=` names an existing file. Still not run: `journalctl --user -u`
+  through a user unit's alias, drop-ins with file names of their own or
+  through a directory link, the VM cases on 249 and 252, and whether the
+  guest of a VM running at the move or moved by the link only is kept (V1
+  and V3 woke; the boot id they compared does not show it). Decisions 2, 4,
+  12.
 - **Windows junctions**: what `filepath.EvalSymlinks` and `os.Executable`
   return through a junction. Found by a test in the `windows-install`
   workflow. Decision 12.
@@ -872,6 +935,23 @@ reasoning, are in `research/2026-12-03-names-under-the-hood/design/`.
 
 ## The server host
 
+**Status (2026-12-03).** Trial 01 ran against `v0.10.0` on systemd 249,
+252 and 255
+([results](../../research/2026-12-03-names-under-the-hood/trials/results-01-systemd.md)).
+Its results contradict this section where the results' [What this means
+for the
+plan](../../research/2026-12-03-names-under-the-hood/trials/results-01-systemd.md#what-this-means-for-the-plan)
+lists: `StateDirectory=aether` on a moved host (item 1); `data-dir` naming
+the link (item 2); drop-ins under the alias name (item 3); `systemctl
+disable` in the unit exchange (item 4); `groupmod` on a busy user (item 5);
+the by-hand mount block and its undo (item 6); `var-lib-aether.mount` hosts
+(item 7); the restore steps and old-name backups (item 8). This section is
+therefore not final. Its corrections are written together with PR 4's
+harness on real systemd, and nothing of the host move ships on paper review
+alone. Decision 2's condition ("if the harness trial passes") is not yet
+called met: the results show no case that forces fresh installs only, and
+that is all that is claimed.
+
 Today an operator meets `aether` in the data directory, the database file,
 `/etc/aether`, the `systemctl status` header, `journalctl -u aether-server`, the
 session slice, `ls -l /usr/local/bin`, `ps` and the setup questions. From R1 a
@@ -890,6 +970,59 @@ References are to `main` at `204dfacdd`. Seven pull requests:
 | 5 | Docs for the moved layout, including the manual rollback, backup and restore, and uninstall blocks | R2 |
 | 6 | Server `CLOUDFIELD_*` names in help and docs | R1 |
 | 7 | Sysbox drop-in `cloudfield.conf` | R1 |
+
+**Harness cases from the reviews of #1676.** Two review rounds found these
+against host-move corrections that were then taken out of this plan
+(decision of 2026-12-03). Each case must exist, and fail against the
+design its finding traced, before the correction that makes it pass is
+written.
+No `migrate-names` text is final before these cases exist and pass. PR 4,
+on `v0.10.0`:
+
+- `undo-original-client`: after an early start made a new host key (M3,
+  M5), the undo with a stop first; the original pinned client connects on
+  the original key and reads an existing row (round 1, omp 4).
+- `dropin-own-name`: a drop-in under `aether-server.service.d/` with a file
+  name the real name's directory lacks, and one through a link at the old
+  directory name: whether each is loaded (round 1, omp 3; S3 used one file
+  name in both).
+- `vm-guest-restored`: V1 and V3 with the guest's boot id or uptime saved
+  outside the guest before it sleeps; a `same-boot` against a file the
+  agent rewrites at each launch does not count (round 1, omp 10; round 2,
+  omp 7).
+
+PR 3, on PR 4's harness (with PR 1's guards):
+
+- `guard-foreground-serve`: a plain-directory host, `migrate-names` killed
+  after its unit step, a systemd start that makes an empty
+  `/var/lib/cloudfield`, then `sudo cloudfield-server serve` in the
+  foreground (no `STATE_DIRECTORY` variable): no refusal names a step that
+  moves the real `/var/lib/aether` aside or mounts a disk that does not
+  exist (round 2, omp 1).
+- `guard-d-plain-dir`: the same state started by systemd: guard (d) names
+  `migrate-names` or `--undo`, not the mount undo block (round 1, Opus 1).
+- `fstab-start-after-reload`: an fstab host, the by-hand block stopped after
+  `daemon-reload` and before `mkdir`, then a start: refused, no new host key
+  (round 1, omp 2).
+- `bare-mount-start-before-mkdir`: a bare-mount host with no fstab line, a
+  start between `umount` and `mkdir`: refused, no new host key; and a
+  failed `umount` followed by the printed restart (round 2, omp 2).
+- `umount-held-not-vm`: `umount` held by a shell or backup with files on the
+  disk and no VM unit: the printed text names the holder by `fuser`, not
+  VM sessions (round 1, omp 11).
+- `omp-uid-pgrep`: after `usermod -l`, `pgrep -u aether-omp` names a missing
+  user (exit 2, not 1): the second check uses the UID taken first and
+  treats only exit 1 as clear (round 1, omp 7).
+- `omp-killed-after-usermod`: a kill after `usermod -l` and before
+  `groupmod`: the rerun and the by-hand text find the user by UID, check
+  `pgrep` again, rename only the group, and do not repeat `usermod`
+  (round 2, omp 4).
+- `dropin-provenance`: `a.conf` only under the old directory and `b.conf`
+  only under the new; a kill mid-move, then `--undo`: each file back in its
+  own directory (round 2, omp 5).
+- `rerun-no-database`: `migrate-names` rerun after the by-hand block's
+  `umount`, on the empty root-disk directory: refuses, creates no database
+  (round 2, Opus, noted outside that round's findings).
 
 No update renames anything. The trial rollback can run the OLD binary
 (`closeByHand`, `internal/serverupdate/trial.go:297-311`; `rollBack` on a
@@ -1702,7 +1835,10 @@ and `aether.exe` (`internal/localops/link.go:260-271`); desktop apps look up
 `aether` (`desktop/main.js:83,127`). Every released updater resolves its own
 path first (`update.go:154`; `:153` at `v0.8.7-beta.14`) and a client-only
 host has no companion, so an old updater writes the real file it started from.
-The `cloudfield` link exists from `v0.8.7-beta.15` (`links.go:22`).
+`Link` makes the `cloudfield` link from `v0.8.7-beta.15` (`links.go:22`),
+when that binary updates itself, and `install.sh` from `v0.9.0-beta.3`; a
+client carried past `v0.8.7-beta.15` by an older updater, or installed by
+an older `install.sh`, has none until then.
 **Steps.** 1 (R1): `selfPath` tries `cloudfield`, then `aether`; the daemon
 unit uses it; `aetherEdgeSSH` also accepts `cloudfield`, `cloudfield.exe`. New
 values name `cloudfield`; old values keep working and are rewritten when
@@ -2015,10 +2151,15 @@ hand-off ends and starts whichever task exists; `install.ps1` names both. 2
 `Alias=aether-daemon.service`, label `ai.cloudfield.daemon`, task
 `cloudfield-daemon`. `cloudfield update` and `daemon install` (never `daemon
 run`) migrate an old unit with its arguments re-rendered (new path,
-`--user`/`--remote` written out): new file, stop and disable old, enable and
-start new, remove old. Linux: `systemctl --user disable --now aether-daemon`,
+`--user`/`--remote` written out): new file, stop and disable old, remove
+old, enable and start new. Linux: `systemctl --user disable --now aether-daemon`,
+`rm ~/.config/systemd/user/aether-daemon.service`,
 `systemctl --user daemon-reload`,
-`systemctl --user enable --now cloudfield-daemon`. macOS:
+`systemctl --user enable --now cloudfield-daemon`. The old file goes before
+`enable`: with it present, enabling a unit whose `Alias=` names it fails
+(`Failed to enable unit: File ... already exists.`, exit 1) and still makes
+the `WantedBy=` link, so a failed `enable` is followed by `disable` (trial
+S7, systemd 249, 252, 255). macOS:
 `launchctl unload -w ~/Library/LaunchAgents/com.aether.daemon.plist`,
 `launchctl load -w ~/Library/LaunchAgents/ai.cloudfield.daemon.plist`.
 Windows: `schtasks /End /TN aether-daemon`,
@@ -2607,8 +2748,10 @@ cannot be moved back by `publish-pointer.sh`, which refuses a lower release
 install that missed the window: server from `v0.8.7` on, nothing; older
 server, `sudo aether-server update --version <B> && sudo cloudfield-server update`;
 CLI, what its server's refusal prints,
-`cloudfield update --version <B> && cloudfield update` (`aether ...` before
-`v0.8.7-beta.15`); Android app older than R1 (its Update button opens a 404),
+`cloudfield update --version <B> && cloudfield update`, with `aether` in
+place of `cloudfield` where `cloudfield` is not found (a client version
+does not prove the link exists: see `aether update` in refusals and hints)
+and always before `v0.8.7-beta.15`; Android app older than R1 (its Update button opens a 404),
 open `https://github.com/3xDevOps/cloudfield/releases/latest` on the phone
 and install `cloudfield-android.apk`.
 
@@ -2804,41 +2947,65 @@ row, folded here).
 
 **Readers.** People on a client older than its server; every client prints
 the server's message verbatim (`internal/cli/channel.go:301-304`). The
-command must exist there: `cloudfield` sits beside `aether` only after an
-updater from `v0.8.7-beta.15` or an installer from `v0.9.0-beta.3` ran
-(`internal/selfupdate/links.go:22`; `cloudfield.cmd` on Windows).
+command must exist there, and a client's version does not prove that
+`cloudfield` does. `selfupdate.Link` makes the `cloudfield` link
+(`internal/selfupdate/links.go:22`; `cloudfield.cmd` on Windows) from
+`v0.8.7-beta.15` on, but a client calls it only when that binary updates
+itself (`aether update`: `linkBinaries` and `reportBinary` in
+`cmd/aether/update.go`; the dashboard's Update: `internal/localgw/update.go`); `scripts/install.sh` makes it from `v0.9.0-beta.3` (the `for
+pair in aether:cloudfield ...` loop, absent at `v0.9.0-beta.2`). So a
+client at `v0.8.7-beta.15` or later has no `cloudfield` when an older
+updater carried it there and it has not updated itself since, or when an
+`install.sh` from before `v0.9.0-beta.3` installed it. Rule (decision of
+2026-12-03 on #1622): a refusal always names a command that works on the
+machine that reads it.
 
 **Steps.** All R1 except the last:
 
-1. The server sends `cloudfield update` to a client whose banner version is
-   `v0.8.7-beta.15` or later, `aether update` to an older or unversioned one
-   (`legacyClientVersion`, `clientgate.go:25,72`). The Android clause becomes
+1. The server's refusal to a client whose banner version is
+   `v0.8.7-beta.15` or later names `cloudfield update` first and then
+   `aether update` for when `cloudfield` is not found; to an older or
+   unversioned client (`legacyClientVersion`, `clientgate.go:25,72`) it
+   names `aether update` only. `data.command` is `aether update` for every
+   client, the one command every client has. The Android clause becomes
    "Android: Update in the app".
-2. A binary naming itself says `cloudfield` when `selfupdate.Beside(self,
-   "cloudfield")` (`links.go:29`) finds the link, else `aether`; the local
-   gateway passes its choice to the dashboard.
+2. A binary naming itself says `cloudfield` when the `cloudfield` beside
+   it is ours: a link that resolves to the running binary (the check
+   `linksTo` makes in `links.go`; `Beside` alone, `links.go:29`, finds any
+   file of that name, and `Link` leaves another program there alone), or
+   on Windows the `cloudfield.cmd` shim `Link` writes; else `aether`. The
+   local gateway passes its choice to the dashboard. This check runs on the
+   machine that reads the text, so it needs no fallback.
 3. `register.go` matches "aether server update" and "cloudfield server
    update" before server-host changes that wording.
-4. Floor (outside): release files PR 7 adds the two-step text.
+4. Floor (outside): release files PR 7 adds the two-step text, under the
+   same rule as step 1.
 
 **On a live server**: only refusals sent after the restart change; sessions
 see nothing. **Downgrade and trial rollback**: the old server sends
 `aether update` again, which exists on every client. **Half-finished**: not
 possible, text only.
 
-**By hand.** A client carried across `v0.8.7-beta.15` by an older updater and
-not updated since prints `cloudfield: command not found`; `aether update`
-adds the link. One troubleshooting line in `docs/install.md` says so.
+**By hand.** A client without the link that tries `cloudfield update`
+first gets `cloudfield: command not found`; the refusal's next command,
+`aether update`, works and makes the link. One troubleshooting line in
+`docs/install.md` says so.
 
-**What breaks.** A script that runs `data.command` gets `cloudfield update`
-only where the link exists; one that greps for "aether update" stops
-matching. No alias covers a grep.
+**What breaks.** A script that greps for "aether update" still matches the
+refusal of a newer server, but not the text a binary prints about itself
+once it finds the link. No alias covers a grep.
 
 **Tests.** `internal/protocol` and `internal/sshd` client-gate tests for a
-client below, at and above `v0.8.7-beta.15` and with no version; `cmd/aether`
-tests with and without the link, and register tests for both strings; the
-dashboard update-gate test. Samples at `CONTRIBUTING.md:245` and
-`docs/install.md:1284` change with it. Upgrade and restart suites not touched.
+client below, at and above `v0.8.7-beta.15` and with no version (at and
+above: both commands, `cloudfield update` first; `data.command` `aether
+update` for all); `cmd/aether` tests with the link, without it, and with
+another program at `cloudfield`; a case that must fail first,
+`foreign-cloudfield-on-path` (review of #1676, round 2, omp 3): both names
+installed together and an unrelated `cloudfield` earlier on `PATH`, where
+the hint must not name a command that runs the other program; and
+register tests for both strings; the dashboard update-gate test. Samples at
+`CONTRIBUTING.md:245` and `docs/install.md:1284` change with it. Upgrade
+and restart suites not touched.
 
 **Cost and risk.** 2 pull requests, R1. **Low**: text chosen by the reader's version.
 
@@ -2848,8 +3015,9 @@ dashboard update-gate test. Samples at `CONTRIBUTING.md:245` and
 **Moves with.** The floor's two-step text; the `systemctl ... aether-server`
 half of `serverupdate.go:82` (server-host).
 
-**Release note.** "An outdated client is told to run `cloudfield update`;
-clients from before v0.8.7 still see `aether update`."
+**Release note.** "An outdated client is told to run `cloudfield update`,
+or `aether update` where `cloudfield` is not found; clients from before
+v0.8.7 still see `aether update` only."
 
 ### Windows `aether.exe.old`, `OriginalFilename: aether.exe` (leave; Laptop row)
 
@@ -3764,7 +3932,7 @@ need re-review (`docs/plans/2026-11-15-cloudfield-rename.md`,
 
 **Release note.** None; the names stay.
 
-### Listing packages `aether`, `aether-demo` -> `cloudfield`, `cloudfield-demo`
+### Listing packages `aether` -> `cloudfield` (the demo workspace `aether-demo` stays)
 
 Members: `packaging/chatgpt-plugin/plugin.json:3` (`"name": "aether"`),
 `packaging/chatgpt-plugin/mcp.json:4` (server key `aether`),
@@ -3785,8 +3953,9 @@ not known.
 
 **Steps.** One PR, R1 (main): rename `name` and the `mcp.json` key to
 `cloudfield`, the zip to `dist/cloudfield-chatgpt-plugin.zip`, the directory to
-`dist/cloudfield-claude-connector`, `aether-demo` to `cloudfield-demo`, and the
-check lines. No overlap: nothing is submitted (`docs/chatgpt-plugin.md:58`).
+`dist/cloudfield-claude-connector`, and the check lines. The review
+workspace `aether-demo` stays, as the name sweep recorded on 2026-12-03
+(A52). No overlap: nothing is submitted (`docs/chatgpt-plugin.md:58`).
 Old names are not read afterwards.
 
 **On a live server.** Nothing; no server, session or update is involved.
@@ -3797,7 +3966,7 @@ Old names are not read afterwards.
 (`https://platform.openai.com/plugins`) for a plugin named Cloudfield Coding
 Agents or Aether Coding Agents, or an MCP `aether` (decision 18; plan C2,
 `docs/plans/2026-11-15-cloudfield-rename.md:917`). If one exists, its name is
-class c: change only the zip, directory and demo names.
+class c: change only the zip and directory names.
 
 **What breaks.** The plan's C1 check `jq -r .mcpServers.aether.url` becomes
 `.mcpServers.cloudfield.url`; nothing outside the repository.
@@ -4203,6 +4372,27 @@ started, leaving its data directory; shipped in `v0.8.7` (#980), tested by
 (`desktop.go:45`) stays as the retire target. Readers, steps, rollback, by
 hand, what breaks: nothing left. Cost 0. Release note: none.
 
+### Desktop package maintainer address `aether@users.noreply.github.com` (A22, class b, core)
+
+Handed over by the name sweep on 2026-12-03 and put in core with the other
+names programs read. The desktop package's author address
+(`desktop/package.json:10`) and the deb's `maintainer:`
+(`desktop/electron-builder.yml:70`, which a deb target needs). A person sees
+it with `dpkg -s` on a deb built by hand with electron-builder from
+`desktop/` (`cloudfield gui build` builds only the unpacked target,
+`internal/localops/desktop.go:194`), or in `desktop/package.json`; nothing publishes the deb (`publish: null`,
+`electron-builder.yml:88`). **Readers.** `electron-builder` at build time;
+`dpkg` and package managers from the built deb. Nothing in Cloudfield reads
+it. **Steps.** 1 (R1, `main`): first find evidence that the project controls
+an address: who receives its mail, shown by the project's owner. No
+address is proposed here. Then change both lines to it in one pull
+request. Without that evidence the address stays, and the row records why.
+**On a live server, downgrade, half-finished:** nothing; a deb built
+before keeps its address. **What breaks.** Nothing reads it. **Tests.**
+`make public-audit`; a deb built by hand shows the new address in
+`dpkg -s`. **Cost and risk.** 1 PR, **low**. **Moves
+with.** Nothing. **Release note.** None.
+
 ### Stays: only programs read these
 
 | Name | Why it stays | To see it |
@@ -4216,7 +4406,6 @@ hand, what breaks: nothing left. Cost 0. Release note: none.
 | Font families `Aether Symbols`, `Aether Nerd Symbols` (`web/src/index.css:71,78,85`) | renamed anyway by source's identifiers PR (R1 main), cost 0 here | developer tools > Computed > font-family |
 | Bridges `window.aetherDesktop` (`preload.js:55`), `window.AetherAndroid` (`PushBridge.kt:19`) | installed shells expose only these names | the app's developer console |
 | `resources/aether-cli.json`, `package.json` keys `aetherCliPath`, `aetherCliVersion` (`main.js:29`) | `oldApp` recognises apps of every version by the file (`rebuild.go:358`) | open the app's `resources` folder |
-| `aether@users.noreply.github.com` (`electron-builder.yml:70`, `package.json:10`) | metadata of a deb nobody publishes | `dpkg -s` on a hand-built deb |
 | Wake pattern `^(?:Aether\|Cloudfield) has …` (`web/src/store/session-rows.ts:80`) | already reads both; old transcripts keep the old word | read the file |
 | Dashboard cookies | none exist (`grep -rni cookie web/src internal/localgw internal/server`); `__Host-aether_edge_*` are the edge's | - |
 

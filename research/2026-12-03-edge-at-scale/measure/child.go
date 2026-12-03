@@ -252,7 +252,7 @@ func regionalChild(args []string) error {
 	if *useTLS {
 		scheme = "https"
 	}
-	rl := regional.New(regional.Config{Origin: scheme + "://" + ln.Addr().String(), EdgeKey: ed25519.PublicKey(raw)})
+	rl := regional.New(regional.Config{Origin: scheme + "://" + ln.Addr().String(), EdgeKeys: []ed25519.PublicKey{raw}})
 	web := webServer(rl.Handler())
 	serveLn := ln
 	if *useTLS {
