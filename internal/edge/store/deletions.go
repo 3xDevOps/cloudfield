@@ -59,7 +59,7 @@ func (s *Store) PendingDeletions(ctx context.Context, serverID string) ([]edgepr
 // DeletionApplied forgets a deletion owed to serverID once the server
 // applied it.
 func (s *Store) DeletionApplied(ctx context.Context, serverID string, d edgeproto.AccountDeleted) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM pending_account_deletions
+	if _, err := s.exec(ctx, `DELETE FROM pending_account_deletions
 		WHERE server_id = ? AND provider = ? AND subject = ?`, serverID, d.Provider, d.Subject); err != nil {
 		return fmt.Errorf("edgestore: forget deletion applied by %s: %w", serverID, err)
 	}
@@ -70,7 +70,7 @@ func (s *Store) DeletionApplied(ctx context.Context, serverID string, d edgeprot
 // may then hold a's identity: DeleteAccount owes that server the
 // deletion.
 func (s *Store) RecordReach(ctx context.Context, serverID string, a edgeproto.Account) error {
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO account_reach (provider, subject, server_id) VALUES (?, ?, ?)
+	if _, err := s.exec(ctx, `INSERT INTO account_reach (provider, subject, server_id) VALUES (?, ?, ?)
 		ON CONFLICT DO NOTHING`, a.Provider, a.Subject, serverID); err != nil {
 		return fmt.Errorf("edgestore: record that %s %s reached %s: %w", a.Provider, a.Subject, serverID, err)
 	}

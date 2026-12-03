@@ -3,7 +3,6 @@ package edgestore
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -12,35 +11,28 @@ import (
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 )
 
-// TestWritesQueueForOneConnection holds the write lock from another
-// connection, as an operator command does, while enrollments arrive: they
-// wait for the store's one writer connection instead of each opening a
-// connection that polls the lock, a read still answers, and every
-// enrollment is stored once the lock is released.
+// TestWritesQueueForOneConnection holds the writer connection inside a
+// write transaction, as a long operator command does, while enrollments
+// arrive: they wait for that one connection instead of each opening a
+// connection that polls SQLite's write lock, a read still answers, and
+// every enrollment is stored once the transaction ends.
 func TestWritesQueueForOneConnection(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "edge.db")
-	s, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close() //nolint:errcheck // test cleanup
+	s := openStore(t)
+	s.writerWait = time.Hour
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	const n = 32
-	if _, err = s.db.ExecContext(ctx, `WITH RECURSIVE i(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM i WHERE n + 1 < ?)
+	if _, err := s.db.ExecContext(ctx, `WITH RECURSIVE i(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM i WHERE n + 1 < ?)
 		INSERT INTO servers (id, name, kind, access_policy, claimed_at) SELECT 's' || n, 'old', 'self-hosted', 'account', 0 FROM i`, n); err != nil {
 		t.Fatal(err)
 	}
-	other, err := openRW(path)
+	if err := s.Ping(ctx); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := s.db.Conn(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer other.Close() //nolint:errcheck // test cleanup
-	lock, err := other.Conn(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer lock.Close() //nolint:errcheck // test cleanup
 	if _, err = lock.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
 		t.Fatal(err)
 	}
@@ -56,25 +48,26 @@ func TestWritesQueueForOneConnection(t *testing.T) {
 			errs <- enrollErr
 		}()
 	}
-	for st := s.db.Stats(); st.WaitCount < n-1; st = s.db.Stats() {
+	for st := s.db.Stats(); st.WaitCount < n; st = s.db.Stats() {
 		if st.OpenConnections > 1 {
-			t.Errorf("%d writer connections open while the write lock is held, %d enrollments waiting for one; want 1",
+			t.Errorf("%d writer connections open while a write holds one, %d enrollments waiting for one; want 1",
 				st.OpenConnections, st.WaitCount)
 			break
 		}
 		if ctx.Err() != nil {
-			t.Errorf("%d of %d enrollments waiting for the writer: %v", st.WaitCount, n-1, ctx.Err())
+			t.Errorf("%d of %d enrollments waiting for the writer: %v", st.WaitCount, n, ctx.Err())
 			break
 		}
 		time.Sleep(time.Millisecond)
 	}
-	readCtx, readCancel := context.WithTimeout(ctx, 2*time.Second)
-	if _, err = s.ServerAccess(readCtx, "s0", owner()); err != nil {
+	if _, err = s.ServerAccess(ctx, "s0", owner()); err != nil {
 		t.Errorf("read while enrollments wait for the writer: %v", err)
 	}
-	readCancel()
 
 	if _, err = lock.ExecContext(ctx, `ROLLBACK`); err != nil {
+		t.Fatal(err)
+	}
+	if err = lock.Close(); err != nil {
 		t.Fatal(err)
 	}
 	for range n {

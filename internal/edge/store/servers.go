@@ -67,7 +67,7 @@ func (e Enrollment) columns() (origin, build sql.NullString, at sql.NullInt64) {
 // is claimed. An unclaimed server records nothing.
 func (s *Store) EnrollServer(ctx context.Context, id, name string, policy edgeproto.AccessPolicy, e Enrollment) (claimed bool, err error) {
 	origin, build, at := e.columns()
-	err = oneRow(s.db.ExecContext(ctx, enrollQuery, name, policy, origin, build, at, id))
+	err = oneRow(s.exec(ctx, enrollQuery, name, policy, origin, build, at, id))
 	switch {
 	case errors.Is(err, ErrNotFound):
 		return false, nil
@@ -112,11 +112,11 @@ func ownerAccount(ctx context.Context, tx *sql.Tx, owner edgeproto.Principal) (i
 // ErrHasOwner.
 func (s *Store) RecordClaim(ctx context.Context, id, name string, policy edgeproto.AccessPolicy,
 	owner edgeproto.Principal, e Enrollment, now time.Time) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, end, err := s.begin(ctx)
 	if err != nil {
 		return fmt.Errorf("edgestore: record claim: %w", err)
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	defer end()
 	var blocked bool
 	if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM blocked_servers WHERE id = ?)`, id).
 		Scan(&blocked); err != nil {
@@ -157,11 +157,11 @@ func (s *Store) RecordClaim(ctx context.Context, id, name string, policy edgepro
 // claimed server id. It fails with ErrNotFound for a server that is not
 // claimed, ErrNoAccount or ErrAccountBlocked.
 func (s *Store) TransferOwner(ctx context.Context, id string, owner edgeproto.Principal) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, end, err := s.begin(ctx)
 	if err != nil {
 		return fmt.Errorf("edgestore: transfer owner: %w", err)
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	defer end()
 	ownerID, err := ownerAccount(ctx, tx, owner)
 	if err != nil {
 		return fmt.Errorf("edgestore: transfer owner: %w", err)
@@ -183,7 +183,7 @@ func (s *Store) TransferOwner(ctx context.Context, id string, owner edgeproto.Pr
 // DropOwner records that the claimed server id has no owner, or returns
 // ErrNotFound for a server that is not claimed.
 func (s *Store) DropOwner(ctx context.Context, id string) error {
-	err := oneRow(s.db.ExecContext(ctx, `UPDATE servers SET owner_type = NULL, owner_account_id = NULL WHERE id = ?`, id))
+	err := oneRow(s.exec(ctx, `UPDATE servers SET owner_type = NULL, owner_account_id = NULL WHERE id = ?`, id))
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		err = fmt.Errorf("edgestore: drop owner: %w", err)
 	}
@@ -206,7 +206,7 @@ func (s *Store) ServerOwned(ctx context.Context, id string) (bool, error) {
 
 // DeleteServer forgets a server with its directory.
 func (s *Store) DeleteServer(ctx context.Context, id string) error {
-	err := oneRow(s.db.ExecContext(ctx, `DELETE FROM servers WHERE id = ?`, id))
+	err := oneRow(s.exec(ctx, `DELETE FROM servers WHERE id = ?`, id))
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		err = fmt.Errorf("edgestore: delete server: %w", err)
 	}
@@ -216,11 +216,11 @@ func (s *Store) DeleteServer(ctx context.Context, id string) error {
 // ReplaceDirectory replaces a claimed server's directory with entries in
 // one transaction. The caller validates the entries.
 func (s *Store) ReplaceDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, end, err := s.begin(ctx)
 	if err != nil {
 		return fmt.Errorf("edgestore: replace directory: %w", err)
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	defer end()
 	var exists int
 	err = tx.QueryRowContext(ctx, `SELECT 1 FROM servers WHERE id = ?`, serverID).Scan(&exists)
 	if errors.Is(err, sql.ErrNoRows) {

@@ -44,11 +44,11 @@ type Run struct {
 // goes on when the edge's last recording run stopped cleanly
 // (StopRecording) within recordingGap, and starts at now otherwise.
 func (s *Store) RecordPairs(ctx context.Context, run Run, now time.Time) (SignIns, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, end, err := s.begin(ctx)
 	if err != nil {
 		return SignIns{}, fmt.Errorf("edgestore: record origin pairs: %w", err)
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	defer end()
 	var deleted SignIns
 	if run.Retire {
 		if deleted, err = deleteSignIns(ctx, tx, run.RetiredSignIns); err != nil {
@@ -80,7 +80,7 @@ func (s *Store) RecordPairs(ctx context.Context, run Run, now time.Time) (SignIn
 // StopRecording records that the edge, which records origins, stops at
 // now.
 func (s *Store) StopRecording(ctx context.Context, now time.Time) error {
-	if _, err := s.db.ExecContext(ctx, `UPDATE origin_recording SET stopped_at = ?`, unix(now)); err != nil {
+	if _, err := s.exec(ctx, `UPDATE origin_recording SET stopped_at = ?`, unix(now)); err != nil {
 		return fmt.Errorf("edgestore: record the end of origin recording: %w", err)
 	}
 	return nil
@@ -95,7 +95,7 @@ const useConnectorQuery = `INSERT INTO connector_use (server_id, relay_origin, l
 // serverID through the relay origin relay. A server that is not claimed
 // records nothing.
 func (s *Store) UseConnector(ctx context.Context, serverID, relay string, now time.Time) error {
-	if _, err := s.db.ExecContext(ctx, useConnectorQuery, relay, unix(now), serverID); err != nil {
+	if _, err := s.exec(ctx, useConnectorQuery, relay, unix(now), serverID); err != nil {
 		return fmt.Errorf("edgestore: record connector request to %s through %s: %w", serverID, relay, err)
 	}
 	return nil

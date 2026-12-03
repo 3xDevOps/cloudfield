@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"runtime"
+	"strconv"
 	"time"
 
 	sqlite "modernc.org/sqlite" // pure-Go sqlite driver
@@ -40,14 +41,22 @@ var (
 	ErrHasOwner  = errors.New("edgestore: server has an owner")
 )
 
+// ErrBusy reports a write that waited busyTimeout for the writer
+// connection, as SQLite's busy timeout bounds the wait for its write lock.
+var ErrBusy = errors.New("edgestore: database busy")
+
+const busyTimeout = 5 * time.Second
+
 // Store is the edge database. Every write goes through db, which holds one
-// connection, so writers wait for it in Go rather than each holding a
-// connection that polls SQLite's write lock; reads go through rdb, a pool
-// of read-only connections, so they never wait behind a write. No method
+// connection, so writers wait for it in Go, at most busyTimeout as SQLite
+// would, rather than each holding a connection that polls SQLite's write
+// lock; reads go through rdb, a pool of read-only connections, so they
+// never wait behind a write. No method
 // may use db while it holds a transaction on db: that would wait forever.
 type Store struct {
-	db  *sql.DB
-	rdb *sql.DB
+	db         *sql.DB
+	rdb        *sql.DB
+	writerWait time.Duration
 }
 
 // Open opens (creating if necessary) the database at path and applies
@@ -107,7 +116,46 @@ func withReaders(db *sql.DB, path string) (*Store, error) {
 	n := runtime.GOMAXPROCS(0)
 	rdb.SetMaxOpenConns(n)
 	rdb.SetMaxIdleConns(n)
-	return &Store{db: db, rdb: rdb}, nil
+	return &Store{db: db, rdb: rdb, writerWait: busyTimeout}, nil
+}
+
+// writer waits at most writerWait, or until ctx ends if that is sooner,
+// for the writer connection. Only the wait is bounded: the write that
+// follows runs under ctx alone. The caller closes the connection.
+func (s *Store) writer(ctx context.Context) (*sql.Conn, error) {
+	wctx, cancel := context.WithTimeout(ctx, s.writerWait)
+	defer cancel()
+	c, err := s.db.Conn(wctx)
+	if err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		return nil, fmt.Errorf("%w: another write held the writer connection for %s", ErrBusy, s.writerWait)
+	}
+	return c, err
+}
+
+func (s *Store) exec(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	c, err := s.writer(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close() //nolint:errcheck // returns the connection to the pool
+	return c.ExecContext(ctx, query, args...)
+}
+
+// begin starts a transaction on the writer connection; end rolls it back
+// unless it committed, and returns the connection.
+func (s *Store) begin(ctx context.Context) (tx *sql.Tx, end func(), err error) {
+	c, err := s.writer(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	if tx, err = c.BeginTx(ctx, nil); err != nil {
+		c.Close() //nolint:errcheck // the begin error takes precedence
+		return nil, nil, err
+	}
+	return tx, func() {
+		tx.Rollback() //nolint:errcheck // no-op after Commit
+		c.Close()     //nolint:errcheck // returns the connection to the pool
+	}, nil
 }
 
 func openRW(path string) (*sql.DB, error) {
@@ -122,7 +170,7 @@ func openRW(path string) (*sql.DB, error) {
 	// SQLite could not create its temporary files outside the data
 	// directory.
 	dsn := "file:" + url.PathEscape(path) +
-		"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=temp_store(memory)&_txlock=immediate"
+		"?_pragma=busy_timeout(" + strconv.FormatInt(busyTimeout.Milliseconds(), 10) + ")&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=temp_store(memory)&_txlock=immediate"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("edgestore: open %s: %w", path, err)
