@@ -430,14 +430,14 @@ pinned by digest, so it needs Docker and no Android SDK:
 ```sh
 make android         # JUnit tests, then dist/cloudfield-android-unsigned.apk,
                      # dist/aether-android-unsigned.apk and dist/aether-android-unsigned.aab
-make android-debug   # dist/cloudfield-android-debug.apk, without the tests
-adb install -r dist/cloudfield-android-debug.apk
+make android-debug   # dist/aether-android-debug.apk, without the tests
+adb install -r dist/aether-android-debug.apk
 ```
 
 One source builds two apps by Gradle flavor. `cloudfield-android.apk` and the
-`.aab` are `ai.cloudfield.android`; `aether-android.apk` is
-`io.aether.android`, the id the app had before the rename. Android treats
-them as separate installs. The `.aab` file keeps its `aether-` name until the
+`.aab` are `ai.cloudfield.android`; `aether-android.apk` and
+`aether-android-debug.apk` are `io.aether.android`, the id the app had before
+the rename. Android treats them as separate installs. The `.aab` file keeps its `aether-` name until the
 release workflow changes.
 
 `make android` first builds the dashboard and the CLI into

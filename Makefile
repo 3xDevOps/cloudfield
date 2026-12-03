@@ -452,13 +452,13 @@ android: android-cli
 		done; \
 	done
 	@for pair in $(ANDROID_APK_NEW):ai.cloudfield.android $(ANDROID_APK):io.aether.android; do \
-		got=$$(docker run --rm -v '$(CURDIR)/$(DIST)':/dist:ro $(ANDROID_IMAGE) \
+		got=$$(docker run --rm -v '$(abspath $(DIST))':/dist:ro $(ANDROID_IMAGE) \
 			$(ANDROID_AAPT2) dump packagename /dist/$${pair%%:*}) || exit 1; \
 		[ "$$got" = "$${pair#*:}" ] || { \
 			echo "make android: $(DIST)/$${pair%%:*} is package $$got, not $${pair#*:}" >&2; exit 1; }; \
 	done
 	@if [ -n '$(ANDROID_SIGNING)' ]; then \
-		docker run --rm -v '$(CURDIR)/$(DIST)':/dist:ro \
+		docker run --rm -v '$(abspath $(DIST))':/dist:ro \
 			-v '$(CURDIR)/scripts':/scripts:ro $(ANDROID_SIGNING) \
 			-e APKSIGNER=$(ANDROID_APKSIGNER) $(ANDROID_IMAGE) \
 			sh -c 'sh /scripts/android-verify-signature.sh /dist/$(ANDROID_APK_NEW) /dist/$(ANDROID_AAB) && \
@@ -474,9 +474,9 @@ android: android-cli
 # See docs/dashboard-frontend.md.
 android-debug: android-cli
 	@mkdir -p $(DIST) '$(ANDROID_GRADLE_HOME)'
-	$(ANDROID_RUN) $(ANDROID_IMAGE) ./gradlew --console=plain assembleCloudfieldDebug
-	cp android/app/build/outputs/apk/cloudfield/debug/app-cloudfield-debug.apk $(DIST)/cloudfield-android-debug.apk
-	@echo 'built $(DIST)/cloudfield-android-debug.apk; install it with: adb install -r $(DIST)/cloudfield-android-debug.apk'
+	$(ANDROID_RUN) $(ANDROID_IMAGE) ./gradlew --console=plain assembleAetherDebug
+	cp android/app/build/outputs/apk/aether/debug/app-aether-debug.apk $(DIST)/aether-android-debug.apk
+	@echo 'built $(DIST)/aether-android-debug.apk; install it with: adb install -r $(DIST)/aether-android-debug.apk'
 
 android-cli:
 	@[ 'go$(ANDROID_GO_VERSION)' = '$(GO_TOOLCHAIN)' ] || { \

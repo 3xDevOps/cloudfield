@@ -9940,7 +9940,7 @@ it.
 
 ```sh
 make android-debug
-adb install -r dist/cloudfield-android-debug.apk
+adb install -r dist/aether-android-debug.apk
 ```
 
 A debug APK allows `chrome://inspect` from a computer on the same USB
