@@ -117,6 +117,20 @@ The server's user must be able to read `/var/run/tailscale/tailscaled.sock`.
 The shipped unit runs as root. For another user, run `sudo tailscale set
 --operator=<user>`.
 
+### Hosts on a tailnet
+
+A [host](machines.md), a machine that runs session VMs for this server,
+signs in with its own SSH key, never by its tailnet identity. When the server
+can ask tailscaled about a host's connection, the host's node must be
+tagged, at the join and at every connection; an untagged one is refused with
+`a host on a tailnet must be a tagged node`, so a host cannot be a person's
+device. Tag it in your Tailscale ACLs, for example `tag:cloudfield-host`.
+
+The server also gives no tailnet identity to the address a host last
+connected from: a person on that machine gets `tagged tailnet node; key
+authentication required` and must use a key. A server that started without
+tailscaled checks none of this, as for members.
+
 ## Through an edge
 
 An edge is a relay on the public internet. The server and the client both dial
