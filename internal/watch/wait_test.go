@@ -1523,6 +1523,141 @@ func TestANamedCommitNeverSeenResolvesAsSuperseded(t *testing.T) {
 	}
 }
 
+// conflictSince is the pending and resolved words of a conflict first read
+// at the read stamped read.
+func conflictSince(t *testing.T, read string) string {
+	t.Helper()
+	at, err := time.Parse(time.RFC3339Nano, read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "; acme/app#7 read as conflicting with its base branch since " + at.UTC().Format(time.RFC3339) + ", and GitHub starts no pull_request workflow while it conflicts"
+}
+
+// A head that conflicts with its base gets no pull_request workflow, so
+// a checks wait with no check on it resolves 5 minutes after the first
+// read that found the conflict, counted across a server restart.
+func TestAConflictingHeadWithNoChecksResolvesAsConflicting(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(f *fakeGitHub)
+		check string
+	}{
+		{"no check at all", func(*fakeGitHub) {}, "no checks on head commit 1111111"},
+		{"a required check missing beside a skipped app check", func(f *fakeGitHub) {
+			f.required = []string{"CI gate"}
+			f.checks[shaOne] = []fakeCheck{{ID: 1, Name: "Proof", Status: "completed", Conclusion: "skipped", Completed: "2026-10-27T00:00:00Z"}}
+		}, "checks 0 passed on head commit 1111111 (required checks); required checks not reported: CI gate"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, gh := newWaitPRHarness(t)
+			gh.set(func(f *fakeGitHub) { f.conflict = true; tc.setup(f) })
+			owner := h.run(h.ada, "Pushed 1111")
+			h.mustReport(owner, "pr:acme/app#7:checks@"+shaOne)
+			first := h.only(owner.ID)
+			then := conflictSince(t, first.SourceCheckedAt)
+			pending := tc.check + then
+			if tc.check == "no checks on head commit 1111111" {
+				pending = tc.check + " yet" + then
+			}
+			if first.State != protocol.WaitPending || first.Summary != pending {
+				t.Fatalf("first read: wait = %+v, want pending with summary %q", first, pending)
+			}
+			h.restart()
+			h.clock.advance(PRPollIdle + PRPollIdle/5)
+			h.awaitWake(owner.ID)
+			w := h.only(owner.ID)
+			body := h.inbox.messages(owner.ID)[0].body
+			t.Logf("wake:\n%s", body)
+			if w.State != protocol.WaitResolved || w.Outcome != "conflicting" || w.Summary != tc.check+then || w.HeadSHA != shaOne {
+				t.Fatalf("wait = %+v, want conflicting with summary %q", w, tc.check+then)
+			}
+			if !strings.Contains(body, "resolved: conflicting.\n") ||
+				!strings.Contains(body, "\nNext: the pull request conflicts with its base branch, so GitHub starts no pull_request workflow for this commit; merge the base branch into it, push, then wait on the checks of the new head\n") {
+				t.Fatalf("message = %q", body)
+			}
+		})
+	}
+}
+
+// A conflict alone never ends a wait whose head has checks: finished ones
+// resolve it as before, and one running keeps it pending.
+func TestAConflictNeverEndsAChecksWaitWithChecksOnItsHead(t *testing.T) {
+	h, gh := newWaitPRHarness(t)
+	gh.set(func(f *fakeGitHub) {
+		f.conflict = true
+		f.checks[shaOne] = []fakeCheck{{ID: 1, Name: "test", Status: "completed", Conclusion: "success", Completed: "2026-10-27T00:00:00Z"}}
+	})
+	finished := h.run(h.ada, "Checked before the conflict")
+	if resolved := h.mustReport(finished, "pr:acme/app#7:checks@"+shaOne); len(resolved) != 1 || resolved[0].Outcome != "passed" {
+		t.Fatalf("resolved = %+v, want passed", resolved)
+	}
+	gh.set(func(f *fakeGitHub) { f.checks[shaOne] = []fakeCheck{{ID: 1, Name: "test", Status: "in_progress"}} })
+	running := h.run(h.ada, "Checks running")
+	h.mustReport(running, "pr:acme/app#7:checks@"+shaOne)
+	for range 3 {
+		before := h.only(running.ID).SourceCheckedAt
+		h.clock.advance(PRPollIdle + PRPollIdle/5)
+		h.eventually("a later read", func() bool { return h.only(running.ID).SourceCheckedAt != before })
+	}
+	h.settle()
+	if w := h.only(running.ID); w.State != protocol.WaitPending || w.Summary != "checks 0 passed, 1 pending on head commit 1111111 (all checks)" || len(h.inbox.messages(running.ID)) != 0 {
+		t.Fatalf("wait = %+v, want pending on the running check", w)
+	}
+}
+
+// The 5 minutes run from the first read that found the conflict on the
+// head. GitHub still computing neither starts them over nor ends the wait;
+// a read without the conflict, or a new head, starts them over.
+func TestAConflictCountsFromTheFirstReadOfItOnTheHead(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		steps []func(f *fakeGitHub)
+		since int
+		head  string
+	}{
+		{"GitHub computing keeps the start", []func(f *fakeGitHub){
+			func(f *fakeGitHub) { f.computing = true },
+			func(f *fakeGitHub) { f.computing = false },
+		}, 0, "1111111"},
+		{"a read without the conflict starts over", []func(f *fakeGitHub){
+			func(f *fakeGitHub) { f.conflict = false },
+			func(f *fakeGitHub) { f.conflict = true },
+			func(*fakeGitHub) {},
+		}, 2, "1111111"},
+		{"a new head starts over", []func(f *fakeGitHub){
+			func(f *fakeGitHub) { f.head = shaTwo },
+			func(*fakeGitHub) {},
+		}, 1, "2222222"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, gh := newWaitPRHarness(t)
+			gh.set(func(f *fakeGitHub) { f.conflict = true })
+			owner := h.run(h.ada, "Follows the head")
+			h.mustReport(owner, "pr:acme/app#7:checks")
+			reads := []string{h.only(owner.ID).SourceCheckedAt}
+			for i, step := range tc.steps {
+				gh.set(step)
+				h.clock.advance(PRPollIdle + PRPollIdle/5)
+				if i == len(tc.steps)-1 {
+					h.awaitWake(owner.ID)
+				} else {
+					h.eventually("a later read", func() bool { return h.only(owner.ID).SourceCheckedAt != reads[len(reads)-1] })
+				}
+				w := h.only(owner.ID)
+				reads = append(reads, w.SourceCheckedAt)
+				if i < len(tc.steps)-1 && (w.State != protocol.WaitPending || len(h.inbox.messages(owner.ID)) != 0) {
+					t.Fatalf("read %d: wait = %+v, want pending", i+1, w)
+				}
+			}
+			want := "no checks on head commit " + tc.head + conflictSince(t, reads[tc.since])
+			if w := h.only(owner.ID); w.Outcome != "conflicting" || w.Summary != want {
+				t.Fatalf("wait = %+v, want conflicting with summary %q", w, want)
+			}
+		})
+	}
+}
+
 // A report never applied loses its conditions after a day with its
 // receipt, so its retry registers them again.
 func TestARetryAfterThePurgeRegistersAgain(t *testing.T) {

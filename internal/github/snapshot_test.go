@@ -64,7 +64,7 @@ func (f *fakeGitHub) serve(r *http.Request) (*http.Response, error) {
 
 func pullBody(state, merged string) string {
 	return `{"number":7,"title":"Fix login","html_url":"https://github.com/acme/app/pull/7","state":"` + state + `","merged_at":` + merged +
-		`,"head":{"sha":"` + headSHA + `"},"base":{"ref":"main"}}`
+		`,"head":{"sha":"` + headSHA + `"},"base":{"ref":"main"},"mergeable":true,"mergeable_state":"clean"}`
 }
 
 func checkRun(id int64, name, status, conclusion string) string {
@@ -604,5 +604,31 @@ func TestPullRequestSnapshotDraft(t *testing.T) {
 	second, err := s.PullRequestSnapshot(context.Background(), testToken, "acme/app", 7, &first)
 	if err != nil || !second.Draft || f.notMod == 0 {
 		t.Fatalf("unchanged draft = %+v, %v after %d not-modified; want draft", second, err, f.notMod)
+	}
+}
+
+// A 304 keeps GitHub's last answer on whether the pull request conflicts;
+// a snapshot saved before that answer was read asks for it afresh.
+func TestPullRequestSnapshotKeepsMergeability(t *testing.T) {
+	f := newFakeGitHub(t)
+	standardPR(f)
+	f.bodies[pullPath] = strings.Replace(pullBody("open", "null"), `"mergeable":true,"mergeable_state":"clean"`, `"mergeable":false,"mergeable_state":"dirty"`, 1)
+	s := snapshotService(t, f)
+	conflicting := func(snap Snapshot) bool {
+		return snap.Mergeable != nil && !*snap.Mergeable && snap.MergeableState == "dirty"
+	}
+	first, err := s.PullRequestSnapshot(context.Background(), testToken, "acme/app", 7, nil)
+	if err != nil || !conflicting(first) {
+		t.Fatalf("first read = %+v, %v; want a conflict", first, err)
+	}
+	second, err := s.PullRequestSnapshot(context.Background(), testToken, "acme/app", 7, &first)
+	if err != nil || f.notMod != 5 || !conflicting(second) {
+		t.Fatalf("unchanged read = %+v, %v after %d not-modified; want the conflict kept", second, err, f.notMod)
+	}
+	saved := second
+	saved.Mergeable, saved.MergeableState = nil, ""
+	third, err := s.PullRequestSnapshot(context.Background(), testToken, "acme/app", 7, &saved)
+	if err != nil || f.notMod != 9 || !conflicting(third) {
+		t.Fatalf("read after an older snapshot = %+v, %v after %d not-modified; want the pull request read whole", third, err, f.notMod)
 	}
 }
