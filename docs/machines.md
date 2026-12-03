@@ -150,8 +150,9 @@ live link lifts the freeze and the fence. Each freeze, fence and thaw is a
 line in `<data-dir>/host/freeze.jsonl`.
 
 A server never freezes its slice: the freeze refuses a server's data
-directory and a machine with `/etc/systemd/system/aether-server.service`,
-and `host freeze-group` and `aether-host.service` stop with that error.
+directory, a machine with `/etc/systemd/system/aether-server.service` and
+one running `aether-server serve`, and `host freeze-group` and
+`aether-host.service` stop with that error.
 
 ## What a host is not
 

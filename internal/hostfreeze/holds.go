@@ -28,18 +28,22 @@ type Hold struct {
 
 func (f *Freezer) holdsPath() string { return filepath.Join(f.hostDir(), "holds.json") }
 
-func (f *Freezer) loadHolds() error {
-	f.holds = map[string]Hold{}
+// LoadHolds reads holds.json. host serve reads it after its freeze, and
+// freeze-group never reads it: a file it cannot read stops no freeze.
+func (f *Freezer) LoadHolds() error {
+	holds := map[string]Hold{}
 	b, err := os.ReadFile(f.holdsPath())
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if err := json.Unmarshal(b, &f.holds); err != nil {
-		return fmt.Errorf("read %s: %w", f.holdsPath(), err)
+	if err == nil {
+		if err := json.Unmarshal(b, &holds); err != nil {
+			return fmt.Errorf("read %s: %w", f.holdsPath(), err)
+		}
 	}
+	f.mu.Lock()
+	f.holds, f.holdsRead = holds, true
+	f.mu.Unlock()
 	return nil
 }
 
@@ -93,6 +97,9 @@ func (f *Freezer) setHold(run string, generation int64, reason string, held bool
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if !f.holdsRead {
+		return errors.New("the holds are not read yet")
+	}
 	h, ok := f.holds[run]
 	switch {
 	case ok && generation < h.Generation:

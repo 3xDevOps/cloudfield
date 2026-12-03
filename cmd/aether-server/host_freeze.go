@@ -69,6 +69,9 @@ func hostServe(ctx context.Context, dir string) error {
 	if err := f.Start(ctx); err != nil {
 		return err
 	}
+	if err := f.LoadHolds(); err != nil {
+		return err
+	}
 	return hostlink.Serve(ctx, dir, 0, hostlink.ServeOptions{Guard: f})
 }
 

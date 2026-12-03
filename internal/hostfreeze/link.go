@@ -54,9 +54,21 @@ func (f *Freezer) Up() error {
 		return err
 	}
 	f.mu.Lock()
+	f.link++
 	f.linked = true
 	f.mu.Unlock()
 	return nil
+}
+
+// Link is the number of the link that is up, 0 when none is. The primary's
+// thaw names the link it came on.
+func (f *Freezer) Link() uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.linked {
+		return 0
+	}
+	return f.link
 }
 
 // Answered pushes the freeze timer back after an answered heartbeat. A
@@ -99,15 +111,21 @@ func (f *Freezer) arm() error {
 		return nil
 	}
 	f.log(map[string]any{"event": "timer-failed", "error": err.Error()})
-	if ferr := f.Freeze(ctx, "timer-fault", true, 0); ferr != nil {
-		err = errors.Join(err, ferr)
+	// The freeze waits for operations with no deadline of the link's, so
+	// it runs on its own; the error ends the link now.
+	if f.faulting.CompareAndSwap(false, true) {
+		go func() {
+			defer f.faulting.Store(false)
+			_ = f.Freeze(context.Background(), "timer-fault", true, 0)
+		}()
 	}
 	return fmt.Errorf("push the freeze timer back: %w", err)
 }
 
-// Group runs the primary's freeze, thaw or state of the group. A thaw is
-// taken only on a link that is up.
-func (f *Freezer) Group(ctx context.Context, op string) (GroupState, error) {
+// Group runs the primary's freeze, thaw or state of the group, sent on
+// link (Link when that link came up). A thaw is taken only on the link
+// that is up.
+func (f *Freezer) Group(ctx context.Context, link uint64, op string) (GroupState, error) {
 	switch op {
 	case OpFreeze:
 		f.mu.Lock()
@@ -117,17 +135,14 @@ func (f *Freezer) Group(ctx context.Context, op string) (GroupState, error) {
 			return f.State(ctx), err
 		}
 	case OpThaw:
-		f.mu.Lock()
-		linked := f.linked
-		f.mu.Unlock()
-		if !linked {
+		if link == 0 || link != f.Link() {
 			return f.State(ctx), errors.New("the link to the primary is not up; only the primary's thaw on a live link thaws the VMs")
 		}
 		if err := f.thaw(ctx); err != nil {
 			return f.State(ctx), err
 		}
 		f.mu.Lock()
-		f.thawed = f.linked
+		f.thawed = f.linked && f.link == link
 		f.mu.Unlock()
 	case OpState:
 	default:

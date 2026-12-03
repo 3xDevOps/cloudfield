@@ -10,6 +10,12 @@ import (
 
 func TestHolds(t *testing.T) {
 	f, _, _ := newTestFreezer(t)
+	if err := f.Hold("run-a", 1, HoldAdmin); err == nil {
+		t.Fatal("held before the holds were read")
+	}
+	if err := f.LoadHolds(); err != nil {
+		t.Fatal(err)
+	}
 	if err := f.Hold("run-a", 1, HoldMemory); err == nil || !strings.Contains(err.Error(), "the host's own") {
 		t.Fatalf("the primary set the memory hold: %v", err)
 	}
@@ -42,8 +48,11 @@ func TestHolds(t *testing.T) {
 	if info.Mode().Perm() != 0o600 {
 		t.Fatalf("holds.json mode %v", info.Mode().Perm())
 	}
-	again, err := newFreezer(f.dataDir, filepath.Join(t.TempDir(), "none"), t.TempDir())
+	again, err := newFreezer(f.dataDir, filepath.Join(t.TempDir(), "none"), t.TempDir(), t.TempDir())
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err = again.LoadHolds(); err != nil {
 		t.Fatal(err)
 	}
 	if h := again.Of("run-a"); h.Generation != 2 || !slices.Equal(h.Reasons, []string{HoldAdmin, HoldMemory}) {

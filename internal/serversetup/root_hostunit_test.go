@@ -1,4 +1,4 @@
-//go:build kvm
+//go:build integration && linux
 
 package serversetup
 
@@ -15,8 +15,8 @@ import (
 // heartbeat answer, never hits systemd's start limit, and fires 30 s after
 // the last restart (spike B8: without StartLimitIntervalSec=0 it failed and
 // nothing froze).
-func TestKVMFreezeTimerFiresThirtySecondsAfterTheLastPush(t *testing.T) {
-	if os.Geteuid() != 0 {
+func TestRootFreezeTimerFiresThirtySecondsAfterTheLastPush(t *testing.T) {
+	if _, err := os.Stat("/run/systemd/system"); os.Geteuid() != 0 || err != nil {
 		t.Skip("needs root and systemd")
 	}
 	const name = "cf-freezetest"

@@ -1,4 +1,4 @@
-//go:build kvm
+//go:build integration && linux
 
 package hostfreeze
 
@@ -18,8 +18,8 @@ const testSlice = "cffreezetest.slice"
 
 func rootHost(t *testing.T) (*Freezer, string) {
 	t.Helper()
-	if os.Geteuid() != 0 {
-		t.Skip("needs root, systemd and cgroup v2")
+	if _, err := os.Stat("/run/systemd/system"); os.Geteuid() != 0 || err != nil {
+		t.Skip("needs root and systemd")
 	}
 	for _, tool := range []string{"systemd-run", "systemctl", "nft"} {
 		if _, err := exec.LookPath(tool); err != nil {
@@ -28,7 +28,7 @@ func rootHost(t *testing.T) (*Freezer, string) {
 	}
 	dataDir, _ := joinedHost(t)
 	group := filepath.Join(cgroupRoot, testSlice)
-	f, err := newFreezer(dataDir, filepath.Join(t.TempDir(), "aether-server.service"), group)
+	f, err := newFreezer(dataDir, filepath.Join(t.TempDir(), "aether-server.service"), t.TempDir(), group)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func unitEventsFrozen(group, unit string) bool {
 // The group freeze holds every VM unit, and a cgroup.kill of one unit ends
 // it without thawing the rest; the freezer still reads the group frozen
 // when cgroup.events says frozen 0 after the kill (spike B7, T14).
-func TestKVMGroupFreezeHoldsThroughAUnitKill(t *testing.T) {
+func TestRootGroupFreezeHoldsThroughAUnitKill(t *testing.T) {
 	f, group := rootHost(t)
 	startUnit(t, "aether-vm-ftest-a")
 	startUnit(t, "aether-vm-ftest-b")
@@ -111,7 +111,7 @@ func TestKVMGroupFreezeHoldsThroughAUnitKill(t *testing.T) {
 
 // The fence is a table nft takes, and the thaw removes it. It uses a
 // table and a device pattern of its own, so it cuts no real VM.
-func TestKVMFenceLoadsAndLifts(t *testing.T) {
+func TestRootFenceLoadsAndLifts(t *testing.T) {
 	f, _ := rootHost(t)
 	if err := f.fence(t.Context(), "test"); err != nil {
 		t.Fatal(err)

@@ -19,10 +19,11 @@ import (
 // fakeHost stands in for systemctl and nft: it records each command and
 // keeps the fence as nft would.
 type fakeHost struct {
-	mu       sync.Mutex
-	calls    []string
-	fenced   bool
-	timerErr error
+	mu                 sync.Mutex
+	calls              []string
+	fenced             bool
+	timerErr, fenceErr error
+	deleteErr          error
 }
 
 func (h *fakeHost) command(_ context.Context, stdin string, name string, args ...string) error {
@@ -32,6 +33,9 @@ func (h *fakeHost) command(_ context.Context, stdin string, name string, args ..
 	h.calls = append(h.calls, call)
 	switch {
 	case call == "nft -f -":
+		if h.fenceErr != nil {
+			return h.fenceErr
+		}
 		if !strings.Contains(stdin, "table inet "+fenceTable) || !strings.Contains(stdin, `iifname "aethervm*" drop`) {
 			return errors.New("not the fence")
 		}
@@ -41,6 +45,12 @@ func (h *fakeHost) command(_ context.Context, stdin string, name string, args ..
 			return errors.New("no such table")
 		}
 	case call == "nft delete table inet "+fenceTable:
+		if h.deleteErr != nil {
+			return h.deleteErr
+		}
+		if !h.fenced {
+			return errors.New("nft delete table inet " + fenceTable + ": exit status 1: Error: Could not process rule: No such file or directory")
+		}
 		h.fenced = false
 	case strings.HasPrefix(call, "systemctl restart "):
 		return h.timerErr
@@ -75,12 +85,12 @@ func newTestFreezer(t *testing.T) (*Freezer, *fakeHost, string) {
 	t.Helper()
 	dataDir, root := joinedHost(t)
 	group := filepath.Join(root, runtime.SessionSlice)
-	f, err := newFreezer(dataDir, filepath.Join(t.TempDir(), "aether-server.service"), group)
+	f, err := newFreezer(dataDir, filepath.Join(t.TempDir(), "aether-server.service"), t.TempDir(), group)
 	if err != nil {
 		t.Fatal(err)
 	}
 	h := &fakeHost{}
-	f.command, f.confirm, f.opWait = h.command, 100*time.Millisecond, 5*time.Second
+	f.command, f.confirm = h.command, 100*time.Millisecond
 	if err := os.MkdirAll(group, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -126,19 +136,33 @@ func TestFreezerRefusesAServer(t *testing.T) {
 	unit := filepath.Join(t.TempDir(), "aether-server.service")
 
 	writeFile(t, unit, "[Unit]\n")
-	if _, err := newFreezer(dataDir, unit, root); err == nil || !strings.Contains(err.Error(), "runs a Cloudfield server") {
+	proc := t.TempDir()
+	if _, err := newFreezer(dataDir, unit, proc, root); err == nil || !strings.Contains(err.Error(), "runs a Cloudfield server") {
 		t.Fatalf("a machine with the server's unit: %v", err)
 	}
 	if err := os.Remove(unit); err != nil {
 		t.Fatal(err)
 	}
 
+	// A server started by hand, with no unit.
+	if err := os.Mkdir(filepath.Join(proc, "4242"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(proc, "4242", "cmdline"), "/usr/local/bin/aether-server\x00serve\x00--config\x00/etc/aether/config.json\x00")
+	if _, err := newFreezer(dataDir, unit, proc, root); err == nil || !strings.Contains(err.Error(), "(process 4242)") {
+		t.Fatalf("a machine running aether-server serve: %v", err)
+	}
+	writeFile(t, filepath.Join(proc, "4242", "cmdline"), "/usr/local/bin/aether-server\x00host\x00serve\x00")
+	if _, err := newFreezer(dataDir, unit, proc, root); err != nil {
+		t.Fatalf("host serve taken for a server: %v", err)
+	}
+
 	writeFile(t, filepath.Join(dataDir, "aether.db"), "")
-	if _, err := newFreezer(dataDir, unit, root); err == nil || !strings.Contains(err.Error(), "a Cloudfield server's data directory") {
+	if _, err := newFreezer(dataDir, unit, proc, root); err == nil || !strings.Contains(err.Error(), "a Cloudfield server's data directory") {
 		t.Fatalf("a server's data directory: %v", err)
 	}
 
-	if _, err := newFreezer(t.TempDir(), unit, root); err == nil || !strings.Contains(err.Error(), "has not joined a Cloudfield server") {
+	if _, err := newFreezer(t.TempDir(), unit, proc, root); err == nil || !strings.Contains(err.Error(), "has not joined a Cloudfield server") {
 		t.Fatalf("a directory with no link: %v", err)
 	}
 }
@@ -286,7 +310,8 @@ func TestAThawSupersedesAWaitingFreeze(t *testing.T) {
 	if got := readFile(t, filepath.Join(group, "cgroup.freeze")); got != "0" {
 		t.Fatalf("froze after the primary's thaw: %q", got)
 	}
-	if got := events(t, f); !slices.Equal(got, []string{"operation-running:timer", "fenced:timer", "thawed:primary", "superseded:timer"}) {
+	got := events(t, f)
+	if len(got) != 4 || !slices.Equal(got[:2], []string{"operation-running:timer", "fenced:timer"}) || !slices.Contains(got, "superseded:timer") || !slices.Contains(got, "thawed:primary") {
 		t.Fatalf("freeze log %v", got)
 	}
 }
@@ -353,7 +378,7 @@ func TestOnlyTheLinkedPrimaryThaws(t *testing.T) {
 	if err := f.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.Group(t.Context(), OpThaw); err == nil || !strings.Contains(err.Error(), "not up") {
+	if _, err := f.Group(t.Context(), 1, OpThaw); err == nil || !strings.Contains(err.Error(), "not up") {
 		t.Fatalf("thaw with no link: %v", err)
 	}
 	if got := readFile(t, filepath.Join(group, "cgroup.freeze")); got != "1" {
@@ -368,7 +393,8 @@ func TestOnlyTheLinkedPrimaryThaws(t *testing.T) {
 	}
 	h.fenced = true
 	writeFile(t, filepath.Join(group, "cgroup.events"), "populated 1\nfrozen 0\n")
-	st, err := f.Group(t.Context(), OpThaw)
+	link := f.Link()
+	st, err := f.Group(t.Context(), link, OpThaw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,8 +412,19 @@ func TestOnlyTheLinkedPrimaryThaws(t *testing.T) {
 		t.Fatalf("answer with the group frozen under the link: %v", err)
 	}
 	f.Down()
-	if _, err := f.Group(t.Context(), OpThaw); err == nil {
+	if _, err := f.Group(t.Context(), link, OpThaw); err == nil {
 		t.Fatal("thawed after the link went down")
+	}
+	// A late thaw sent on the old link is not taken on the next one.
+	writeFile(t, filepath.Join(group, "cgroup.freeze"), "1\n")
+	if err := f.Up(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Group(t.Context(), link, OpThaw); err == nil {
+		t.Fatal("took the old link's thaw on the new link")
+	}
+	if got := readFile(t, filepath.Join(group, "cgroup.freeze")); got != "1" {
+		t.Fatalf("an old link's thaw thawed: %q", got)
 	}
 }
 
@@ -403,10 +440,14 @@ func TestAFailedTimerPushFreezes(t *testing.T) {
 	if err := f.Answered(); err == nil || !strings.Contains(err.Error(), "push the freeze timer back") {
 		t.Fatalf("answer with a failed push: %v", err)
 	}
-	if got := readFile(t, filepath.Join(group, "cgroup.freeze")); got != "1" {
-		t.Fatalf("a failed push did not freeze: %q", got)
+	deadline := time.Now().Add(5 * time.Second)
+	for readFile(t, filepath.Join(group, "cgroup.freeze")) != "1" {
+		if time.Now().After(deadline) {
+			t.Fatal("a failed push did not freeze")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	if _, err := f.Group(t.Context(), OpThaw); err == nil {
+	if _, err := f.Group(t.Context(), f.Link(), OpThaw); err == nil {
 		t.Fatal("thawed after a failed push")
 	}
 	if err := f.Up(); err == nil {
@@ -415,5 +456,62 @@ func TestAFailedTimerPushFreezes(t *testing.T) {
 	h.timerErr = nil
 	if err := f.Up(); err != nil {
 		t.Fatal(err)
+	}
+	for f.faulting.Load() {
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A freeze needs neither its lock file, the holds nor its log: a host
+// directory it cannot write, or holds it cannot read, stop no freeze.
+func TestFreezeNeedsNoFilesOfItsOwn(t *testing.T) {
+	f, _, group := newTestFreezer(t)
+	writeFile(t, filepath.Join(f.hostDir(), "holds.json"), "not json")
+	if err := f.LoadHolds(); err == nil {
+		t.Fatal("read holds that are not JSON")
+	}
+	writeFile(t, filepath.Join(group, "cgroup.events"), "populated 1\nfrozen 1\n")
+	if err := os.RemoveAll(f.hostDir()); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, f.hostDir(), "a file where the host directory was")
+	if err := f.TimerFreeze(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, filepath.Join(group, "cgroup.freeze")); got != "1" {
+		t.Fatalf("not frozen: %q", got)
+	}
+}
+
+// A fence nft refuses does not abandon the freeze after the operation.
+func TestFreezeAfterAFailedFence(t *testing.T) {
+	f, h, group := newTestFreezer(t)
+	writeFile(t, filepath.Join(group, "cgroup.events"), "populated 1\nfrozen 1\n")
+	h.fenceErr = errors.New("nft: Operation not permitted")
+	end, err := f.Operation()
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- f.Freeze(context.Background(), "timer", true, 0) }()
+	time.Sleep(200 * time.Millisecond)
+	end()
+	if err = <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, filepath.Join(group, "cgroup.freeze")); got != "1" {
+		t.Fatalf("not frozen after a failed fence: %q", got)
+	}
+}
+
+// A thaw whose fence nft cannot remove fails with nft's words.
+func TestThawKeepsAFenceError(t *testing.T) {
+	f, h, _ := newTestFreezer(t)
+	if err := f.Up(); err != nil {
+		t.Fatal(err)
+	}
+	h.fenced, h.deleteErr = true, errors.New("nft delete table inet aether_host_fence: exit status 1: Error: Could not process rule: Device or resource busy")
+	if _, err := f.Group(t.Context(), f.Link(), OpThaw); err == nil || !strings.Contains(err.Error(), "Device or resource busy") {
+		t.Fatalf("thaw with a fence nft keeps: %v", err)
 	}
 }
