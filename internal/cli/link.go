@@ -26,15 +26,24 @@ import (
 
 // LinkCommand is the `cloudfield link` command that links cfg's server
 // again: with --name for a named profile, whose key the link then uses
-// and which it saves into, and with --edge for an edge link whenever a
-// link by server id alone would pick another edge.
+// and which it saves into, with --edge for an edge link whenever a link
+// by server id alone would pick another edge, and with --addr for an edge
+// link that also has a direct address. With no server it names a
+// placeholder for one.
 func LinkCommand(cfg Config) string {
-	command := "cloudfield link " + shellquote.Quote(cmp.Or(cfg.ServerID, cfg.Addr))
+	target := "<server-address-or-id>"
+	if server := cmp.Or(cfg.ServerID, cfg.Addr); server != "" {
+		target = shellquote.Quote(server)
+	}
+	command := "cloudfield link " + target
 	if cfg.Active != "" {
 		command += " --name " + shellquote.Quote(cfg.Active)
 	}
 	if cfg.ServerID != "" && !SameEdge(defaultEdge(), cfg.EdgeURL) {
 		command += " --edge " + shellquote.Quote(cfg.EdgeURL)
+	}
+	if cfg.ServerID != "" && cfg.Addr != "" {
+		command += " --addr " + shellquote.Quote(cfg.Addr)
 	}
 	return command
 }

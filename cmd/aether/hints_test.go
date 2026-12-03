@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -71,12 +72,18 @@ func TestLinkRepoCommandNamesTheProfileAndItsEdge(t *testing.T) {
 		cfg      cli.Config
 		signedIn []string
 		edge     string
+		direct   string
 	}{
 		{cfg: cli.Config{Addr: "devbox.example.com:2222"}},
 		{cfg: cli.Config{Addr: "devbox.example.com:2222", Active: "prod"}},
 		{cfg: cli.Config{ServerID: id, EdgeURL: selfHosted}, signedIn: []string{selfHosted}},
 		{cfg: cli.Config{ServerID: id, EdgeURL: selfHosted, Active: "prod"}, signedIn: []string{edgeclient.DefaultURL, selfHosted}, edge: selfHosted},
 		{cfg: cli.Config{ServerID: id, EdgeURL: edgeclient.DefaultURL}, signedIn: []string{edgeclient.DefaultURL, selfHosted}},
+		{cfg: cli.Config{ServerID: id, EdgeURL: selfHosted, Addr: "lanhost:2222", Active: "prod"}, signedIn: []string{selfHosted}, direct: "lanhost:2222"},
+	}
+	repo, err := filepath.Abs(".")
+	if err != nil {
+		t.Fatal(err)
 	}
 	for _, c := range cases {
 		unlinked(t)
@@ -98,11 +105,10 @@ func TestLinkRepoCommandNamesTheProfileAndItsEdge(t *testing.T) {
 		if err = os.WriteFile(filepath.Join(dir, edgeclient.TokensFile), raw, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		repo := t.TempDir()
-		hint := linkRepoCommand(c.cfg, "wsp_1", repo)
+		hint := linkRepoCommand(c.cfg, "wsp_1", ".")
 		opts, err := parseLinkArgs(strings.Fields(hint)[2:])
-		if err != nil || opts.addr != c.cfg.ServerID+c.cfg.Addr || opts.name != c.cfg.Active || opts.edge != c.edge || opts.repo != repo || opts.workspace != "wsp_1" {
-			t.Errorf("signed in to %q: %q parses as %+v, %v; want profile %q and edge %q", c.signedIn, hint, opts, err, c.cfg.Active, c.edge)
+		if err != nil || opts.addr != cmp.Or(c.cfg.ServerID, c.cfg.Addr) || opts.name != c.cfg.Active || opts.edge != c.edge || opts.direct != c.direct || opts.repo != repo || opts.workspace != "wsp_1" {
+			t.Errorf("signed in to %q: %q parses as %+v, %v; want profile %q, edge %q and direct address %q", c.signedIn, hint, opts, err, c.cfg.Active, c.edge, c.direct)
 		}
 	}
 }
