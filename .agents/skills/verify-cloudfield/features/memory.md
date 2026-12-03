@@ -40,3 +40,4 @@ Preconditions:
 - Row pin buttons are invisible until hover or focus and hidden on touch screens.
 - The add hint names `aether memory pin`; people type `cloudfield memory pin` (a product fault reported separately, cmd/aether/memory.go:384).
 - Notes are limited to 1024 bytes and a 120-byte title; text that looks like a secret is rejected.
+- Phone: this recipe was driven on desktop only, so a phone run is unverified until one covers it. Its key entry points are unreachable there (README, "Driving conventions"); a phone has the bottom bar `Main navigation` (`Needs you`, `Sessions`, `New session`, `Assistant`, `More pages`), not the desktop top bar.

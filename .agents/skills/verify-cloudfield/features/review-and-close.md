@@ -37,3 +37,4 @@ Preconditions:
 - `cloudfield sessions <id>` for a closed session prints a hint naming `aether reopen`; the command people type is `cloudfield reopen` (a product fault reported separately, cmd/aether/runs.go:261).
 - Publishing a pull request (`Publish…`, `cloudfield publish`) needs GitHub and is not reachable on this instance. Report it unreachable, never verified.
 - The Finish region's wording is covered by `web/e2e/finish-box.spec.ts` with planted answers; on this instance a `mock` session never reports success, so `Mark complete` is the button it offers, not `Close as merged`.
+- Phone: this recipe was driven on desktop only, so a phone run is unverified until one covers it. Its key entry points are unreachable there (README, "Driving conventions"); a phone has the bottom bar `Main navigation` (`Needs you`, `Sessions`, `New session`, `Assistant`, `More pages`), not the desktop top bar.

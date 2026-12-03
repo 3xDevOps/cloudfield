@@ -14,6 +14,12 @@ The maintained recipes for verifying what a Cloudfield user does. Read this inde
 - Prefer ARIA roles and accessible names, route parameters (`&run=<id>`, `&view=changes`, `&page=needs-you`, `&page=memory`) and the mock agent's exact prompts.
 - Desktop has two navigations: `navigation "Cloudfield"` (sidebar: `New session`, sessions) and `navigation "Main navigation"` (top: `Board`, `Memory`, `Environment`, ...). On a phone `Main navigation` is the bottom bar with `New session` and `Sessions`.
 - On a phone, `tap()`, and send composer text with the `Send` button: Enter adds a new line on a coarse pointer.
+- A phone has no keyboard, so every key entry point is unreachable there: `n`, `u`, `g` sequences, `[`/`]`, the request keys `1`-`4` (`web/src/lib/keybindings.ts`) and composer chords such as Ctrl/Cmd+Shift+Enter. Report each as a failure with that missing precondition. A phone's start page (`open()` with no query) is Needs you, not the board; `open('page=board')` reaches the board on both.
+- Keys like `u` and `n` do nothing while a text field has focus (`keyboardBusy`, `web/src/lib/keys.ts`); click the page body first.
+- Chat (`log "Chat"`) renders only the rows near the bottom, so after a reload or in a long chat older rows are not in the page. Never assert a count of Chat matches; read the newest row, `log.getByRole('article').last()`, or a second view.
+- Board columns are regions inside `main`: `page.getByRole('main').getByRole('region', { name: 'Needs you', exact: true })` (also `Working`; `web/src/routes/board/column.tsx`), each card a heading named after the task. The sidebar and side panel also say `Needs you`, so a bare `getByText` proves nothing.
+- Second views lag the dashboard by a moment (a queued message reads `agent_delivery: 'queued'` just after an interrupt, then `delivered`). Read them with `expect.poll(() => rpc(...))`, not one immediate call.
+- Give each drive's session a task no earlier drive used (the shipped drives add a time stamp), so a re-run on the same instance finds only its own session in lists and Needs you.
 - Treat every quoted name and command as literal.
 
 ## Proof and skip reporting
@@ -42,7 +48,7 @@ Agent `mock` is `acpmock` (`internal/acphost/acpmock/acpmock.go`), a scripted AC
 | `run: <command>` | runs the command with `sh -c` in the sandbox and replies with its output |
 | `refuse`, `hit the usage limit`, `lose the session` | fail the turn the way an agent's auth error, usage limit or lost session does |
 
-The launch task reaches the agent wrapped in session instructions, so it is never a scripted prompt: send scripted prompts as chat messages after the first `pong`. The mock never reports an outcome, so each turn ends as `Turn ended` / `needs-attention` with reason `turn ended without a report`.
+The launch task reaches the agent wrapped in session instructions, so it is never a scripted prompt, even when it is `demo`: the first reply is always `pong`. Send scripted prompts as chat messages after it. The mock never reports an outcome, so each turn ends as `Turn ended` / `needs-attention` with reason `turn ended without a report`.
 
 ## Features
 

@@ -5,7 +5,8 @@
 // Run: control-cloudfield drive <run> drives/launch-session.ts [--viewport phone]
 
 export default async function ({ page, open, step, shot, rpc, cli, note, expect, viewport, state }) {
-  const task = viewport === 'phone' ? 'Summarize the README from a phone' : 'Summarize the README'
+  // A new name per drive, so a re-run on the same instance finds only its own session.
+  const task = `${viewport === 'phone' ? 'Summarize the README from a phone' : 'Summarize the README'} ${Date.now().toString(36)}`
 
   await step('open the dashboard', async () => {
     await open()

@@ -8,7 +8,7 @@ import {
   openSync, readFileSync, readdirSync, symlinkSync, writeFileSync,
 } from 'node:fs'
 import { createConnection } from 'node:net'
-import { tmpdir } from 'node:os'
+import { availableParallelism, tmpdir } from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 
@@ -415,8 +415,10 @@ async function doctor(runArg: string | undefined): Promise<void> {
   if (caps) check(caps.commit === built, `gateway answers this run's token; it serves the dashboard of ${caps.version} (${caps.commit})`)
   const link = await ask('local link.status', () => api.local<{ linked: boolean; addr: string }>('link.status'))
   if (link) check(link.addr === state.server.addr, `gateway is linked to ${link.addr}, this run's server is ${state.server.addr}`)
+  const asked = Date.now()
   const info = await ask('server.info', () => api.rpc<{ server_version: string; member: { id: string; role: string } }>('server.info'))
-  if (info) check(info.member.id === state.member.id, `signed in as ${state.member.name} ${info.member.id} (${info.member.role}) on server ${info.server_version}`)
+  const took = Date.now() - asked
+  if (info) check(info.member.id === state.member.id, `signed in as ${state.member.name} ${info.member.id} (${info.member.role}) on server ${info.server_version} in ${took} ms`)
   const ws = await ask('workspace.list', () => api.rpc<{ workspaces: { id: string; name: string }[] }>('workspace.list'))
   if (ws) check(ws.workspaces.some((w) => w.id === state.workspace.id), `workspace ${state.workspace.name} ${state.workspace.id} exists`)
   const agents = await ask('agent.list', () => api.rpc<{ agents: { name: string; installed: boolean }[] }>('agent.list'))
@@ -428,6 +430,11 @@ async function doctor(runArg: string | undefined): Promise<void> {
     dockerOK = false
   }
   check(dockerOK, 'docker info answers (sessions need it)')
+  const load = Number(readFileSync('/proc/loadavg', 'utf8').split(' ')[0])
+  const cpus = availableParallelism()
+  if (load > cpus || took > 2000) {
+    console.log(`note load average ${load} on ${cpus} CPUs, server.info took ${took} ms: pages can show \`Not connected\` or \`Loading session details…\` for a minute; wait until \`uptime\` drops below ${cpus}, then run doctor again`)
+  }
   if (failed) {
     console.log(`not worth driving: fix the FAIL lines or run \`${helper} cleanup ${run}\` and launch again`)
     process.exit(1)
@@ -447,8 +454,10 @@ async function drive(runArg: string | undefined, script: string | undefined, res
     else fail(`unknown drive flag ${rest[i]}`)
   }
   if (viewport !== 'desktop' && viewport !== 'phone') fail('--viewport is desktop or phone')
-  const out = path.join(meta.evidence, `${label}-${viewport}`)
+  let out = path.join(meta.evidence, `${label}-${viewport}`)
+  for (let n = 2; existsSync(out); n++) out = path.join(meta.evidence, `${label}-${viewport}-${n}`)
   mkdirSync(out, { recursive: true })
+  console.log(`evidence  ${out}`)
   const token = state.gateway.token
   const logFile = path.join(out, 'steps.log')
   const log = (line: string) => {
@@ -623,7 +632,9 @@ async function cleanup(runArg: string | undefined): Promise<void> {
       console.log(`removing network ${network}: it did not exist at launch and no container uses it`)
       spawnSync('docker', ['network', 'rm', network], { stdio: 'inherit' })
     }
-    if (!meta.baseline.images.includes(standardImage) && listNames(['images', '--format', '{{.Repository}}:{{.Tag}}']).includes(standardImage)) {
+    if (meta.baseline.images.includes(standardImage)) {
+      console.log(`keeping image ${standardImage}: it existed before launch`)
+    } else if (listNames(['images', '--format', '{{.Repository}}:{{.Tag}}']).includes(standardImage)) {
       console.log(`removing image ${standardImage}: this run pulled it`)
       spawnSync('docker', ['rmi', standardImage], { stdio: 'inherit' })
     }

@@ -8,34 +8,53 @@ While a session runs, its owner sends the agent messages from the composer or th
 - `message-queue` queues a message behind a running turn and delivers it.
 - `message-interrupt` stops a running turn.
 - `permission-dashboard` answers a permission request from the docked card, with a click or the `1`/`2` keys.
-- `permission-needs-you` shows the waiting request in Needs you.
+- `permission-needs-you` shows the waiting request in Needs you: the page, the board column and the `u` key.
 - `message-cli` and `permission-cli` do the same from `cloudfield message`, `cloudfield interrupt` and `cloudfield answer`.
 
 ## How to get to it (user POV)
 
-- Session page (`&run=<id>`), Chat view: combobox `Message the agent`, Enter to send, Ctrl/Cmd+Shift+Enter to queue; the pill button reads `Send`, `Steer`, `Queue` or `Interrupt` (accessible name `Interrupt the agent`).
-- Permission card docked above the composer (`[id^="session-request-docked"]`), buttons `Allow` (key `1`) and `Reject` (key `2`); toolbar `Session actions` > button `Answer` focuses it.
-- Needs you: `&page=needs-you`, the board column `Needs you`, or `u` for the next session that needs you.
-- Terminal: `cloudfield message [--steer] <session-id> <message>`, `cloudfield interrupt <session-id>`, `cloudfield sessions --needs-you`, `cloudfield sessions <session-id>` (prints `pending <kind> <request-id>`), `cloudfield answer <session-id> <request-id> <option-id>`.
+| Entry point | Desktop | Phone |
+| --- | --- | --- |
+| Send: combobox `Message the agent`, then Enter | yes | button `Send` (Enter adds a line) |
+| Queue: Ctrl/Cmd+Shift+Enter while a turn runs | yes | unreachable, see Gotchas |
+| Interrupt: button `Interrupt the agent` (shown while a turn runs and the composer is empty) | yes | yes |
+| Card docked above the composer (`[id="session-request-docked-<run-id>"]`, role `group`): buttons `Allow`, `Reject` | click | tap |
+| Keys `1` (Allow) / `2` (Reject) once the card has focus | yes | unreachable: needs a keyboard |
+| Button `Answer` focuses the card | in toolbar `Session actions` | in the session header (`main`), no toolbar |
+| Needs you page: `&page=needs-you` | yes | yes; also the phone's start page |
+| Board column: `&page=board`, `main` > region `Needs you` | yes | yes (the board lays out as a list) |
+| `u` opens the next session that needs you | yes, with focus outside a text field | unreachable: needs a keyboard |
+| `cloudfield message [--steer] <session-id> <message>`, `cloudfield interrupt <session-id>`, `cloudfield sessions --needs-you`, `cloudfield sessions <session-id>` (prints `pending <kind> <request-id>`), `cloudfield answer <session-id> <request-id> <option-id>` | `$H cli` | `$H cli` |
 
 ## Driving it with control-cloudfield
 
 Preconditions:
 
-- Baseline from [README.md](README.md), plus a running Enhanced `mock` session whose Chat shows `pong`: launch one with `rpc('run.launch', { workspace_id: state.workspace_id, harness: 'mock', mode: 'acp', task: 'demo' })` (setup, not the journey) or with feature [launch-session](launch-session.md), then `open('run=' + id)`.
+- Baseline from [README.md](README.md). The drive launches its own Enhanced `mock` session with `rpc('run.launch', { workspace_id, harness: 'mock', mode: 'acp', task })` (setup, not the journey; the answer is `{ run: { id, ... } }`), named `Message and permission on <viewport> <stamp>` so a re-run on the same instance finds only its own session. The launch task is wrapped, so the first reply is `pong` whatever the task says. Then `open('run=' + id)`.
+- Each request is answered once. Every answer step therefore starts with its own `ask permission`, and the Needs you checks run while a request waits.
+- Chat (`log "Chat"`) renders only the rows near the bottom and loads older ones on scroll (`virtua` in `web/src/routes/run/session-view.tsx`). Its rows are `article`s and the newest is `log.getByRole('article').last()`. Every result below is read from the newest row, never by counting matches.
 
-- **Ask.** Fill `Message the agent` with `ask permission` and press Enter. The card shows `rm -rf build`, the page says `Answer the request above to continue.`, and Chat shows `Waiting for your approval: rm -rf build`.
-- **Answer by key.** Click `Answer` in toolbar `Session actions`; the card takes focus. Press `1`. Chat shows `permission: allow`.
-- **Answer by click.** Send `ask permission` again and click `card.getByRole('button', { name: 'Allow', exact: true })`. `permission: allow` now appears twice.
-- **Needs you.** While a request waits, `open('page=needs-you')` shows heading `Needs you` and the session in `list "Needs you"`. Second view: `rpc('attention.list')` holds an item of kind `permission` for the run; after answering it has none.
-- **Queue and interrupt.** Send `wait`; button `Interrupt the agent` shows. Fill `after the wait` and press `ControlOrMeta+Shift+Enter`: the `[data-slot="message-row"]` with that text shows `Queued`. Click `Interrupt the agent`: Chat shows a line starting `Cancelled`. Second view: `rpc('run.room.list', { workspace_id, run_id })` has the message `after the wait` with `state: 'sent'` and `agent_delivery: 'delivered'`.
-- **CLI message.** Run `$H cli <run> -- cloudfield message <run-id> demo`. It prints `message room-<id> delivered to session <run-id>`; Chat shows the `demo` turn.
-- **CLI answer.** Send `ask permission` (dashboard or `cloudfield message`). `$H cli <run> -- cloudfield sessions <run-id>` prints `status      Needs you`, `pending     permission <request-id>` and one answer command per option. Run `$H cli <run> -- cloudfield answer <run-id> <request-id> allow`: it prints `session <run-id> permission <request-id>: answered allow (Allow)`, and Chat shows `permission: allow`.
-- **CLI interrupt.** Send `wait`, then `$H cli <run> -- cloudfield interrupt <run-id>`. It prints `sent an interrupt to session <run-id>`; Chat shows `Cancelled`.
-- **Proof.** `shot` the card before answering and Chat after; keep the `attention.list` and `run.room.list` answers with `note`; the CLI calls are in `cli-transcript.txt`.
+- **Drive it.** [`drives/message-permission.ts`](../drives/message-permission.ts) drives every entry point below, in this order: `$H drive <run> $(dirname $H)/drives/message-permission.ts`, then the same with `--viewport phone`. Each viewport passed in about 35 s on an unloaded machine. Write your own script only for a journey it does not cover, and copy its locators.
+- **Send.** Fill `Message the agent` with `demo` and press Enter. The newest row contains `The totals now round to cents before they are returned.`
+- **Ask.** Send `ask permission`. The card contains `rm -rf build`, the page says `Answer the request above to continue.`, and the newest row reads `Running rm -rf build` / `Waiting for approval` or, once the live row follows it, `Waiting for your approval: rm -rf build` (`liveActivity`, `web/src/store/session-rows.ts`). Second view: poll `rpc('attention.list')` until `items` holds one item with `run_id` of the session and `kind: 'permission'`.
+- **Needs you page.** `open('page=needs-you')`: heading `Needs you` (level 1), and `list "Needs you"` holds a `group` named after the task.
+- **Board column.** `open('page=board')`: `page.getByRole('main').getByRole('region', { name: 'Needs you', exact: true })` holds a heading named after the task, and region `Working` does not. (The sidebar and the session's side panel also say `Needs you`; text alone proves nothing.)
+- **`u` (desktop).** Click the page body so no text field has focus, press `u`: the address gets `run=<id>` and the card shows. `u` steps through the sidebar's Needs you group in turn, so with other sessions waiting press it again until it reaches this one.
+- **Answer by key (desktop).** Click `Answer`; the card has focus (`toBeFocused()`; it is `tabIndex=-1`). Press `1`. The newest row contains `permission: allow` and the card is gone. On a phone: tap `Answer`, then tap `Allow`.
+- **Answer by click.** Send `ask permission` again and click (phone: tap) `card.getByRole('button', { name: 'Reject', exact: true })`. The newest row contains `permission: reject`; `attention.list` has no item for the session (poll).
+- **Queue (desktop).** Send `wait`; `Interrupt the agent` shows. Fill `after the wait` (the pill now reads `Queue`) and press `ControlOrMeta+Shift+Enter`: `[data-slot="message-row"]` with that text shows `Queued`.
+- **Interrupt.** With the composer empty, click `Interrupt the agent`. A row starting `Cancelled in` shows. On desktop the queued message then goes to the agent: poll `rpc('run.room.list', { workspace_id, run_id })` until the message with body `after the wait` has `state: 'sent'` and `agent_delivery: 'delivered'` (it reads `queued` for a moment after the interrupt), and the newest row becomes `pong`.
+- **CLI message.** `$H cli <run> -- cloudfield message <run-id> "hello from the terminal"` prints `message room-<id> delivered to session <run-id>`. In the open page, without reloading, a row `hello from the terminal` shows and the newest row becomes `pong` (under a second in the proof).
+- **CLI answer.** `$H cli <run> -- cloudfield message <run-id> "ask permission"`; the card shows in the open page. `cloudfield sessions --needs-you` lists the session; `cloudfield sessions <run-id>` prints `status      Needs you`, `pending     permission <request-id>` and one answer command per option. `$H cli <run> -- cloudfield answer <run-id> <request-id> allow` prints `session <run-id> permission <request-id>: answered allow (Allow)`; the newest row contains `permission: allow` and the card is gone.
+- **CLI interrupt.** Send `wait`, then `$H cli <run> -- cloudfield interrupt <run-id>`. It prints `sent an interrupt to session <run-id>`; the newest row starts `Cancelled in`.
+- **Proof.** The drive shoots `message-send`, `permission-card`, `needs-you-page`, `board-needs-you`, `answered-allow`, `answered-reject`, `queued` (desktop) or `queue-unreached` (phone), `interrupted`, `cli-message`, `cli-permission-card`, `cli-answered`, `cli-interrupted`; `values.json` holds the run id, the waiting `attention.list` item, the queued message's delivery, the request id and the `unreached_*` entries; the CLI calls are in `cli-transcript.txt`.
 
 ## Gotchas
 
+- **Reported failure: `message-queue` is unreachable on a phone.** Precondition missing: a keyboard. The pill picks `Queue` only while Ctrl/Cmd+Shift is held or the agent cannot steer (`pillFor`, `web/src/routes/run/composer-state.ts`), and the composer's key bindings are off on a coarse pointer (`composer.tsx`). The mock advertises steering, so with text typed during a turn the phone pill reads `Steer` and `Interrupt the agent` is hidden. The phone drive asserts exactly that and records `unreached_queue`.
+- **Reported failure on a phone: the `1`/`2` keys and `u`.** Precondition missing: a keyboard. The phone drive answers with taps instead and records `unreached_keys` and `unreached_u`; never report those keys verified from a phone.
+- After a reload or in a long Chat, older rows are not in the page, so `toHaveCount(n)` on Chat text fails although the app is right. Read the newest row, or a second view.
+- One phone drive in five saw the first `Answer` tap leave the card unfocused, cause not established; the drive presses `Answer` again and notes `answer_missed_focus` when that happens.
 - The mock advertises steering but does not implement it: a `Steer` or `cloudfield message --steer` during a turn is accepted and does not change the turn. Steering is not provable with the mock.
 - Buttons that move while Chat re-measures miss clicks; open disclosures with `press('Enter')` as `web/e2e/run-session.spec.ts` does.
 - The mock's option labels are `Allow` and `Reject`; the radiogroup on the card reads `Just once` and `Agent's own rule`. A real agent supplies its own labels.
@@ -43,4 +62,3 @@ Preconditions:
 - The answer commands `cloudfield sessions <run-id>` prints start with `aether answer`; type `cloudfield answer` (a product fault reported separately, cmd/aether/answer.go:125).
 - The option ids are `allow`, `reject` and `allow-always` (`attention.list` shows them with labels `Allow`, `Reject`, `Always Allow`).
 - `cloudfield answer ... --always` also turns on Always allow for the session and every subsession; only use it when that is the journey.
-- On a phone send with button `Send`; the `1`/`2` keys need a keyboard.

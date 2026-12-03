@@ -70,7 +70,7 @@ It prints the run directory (`/tmp/cfv-XXXXXX`) and the evidence directory, then
 4. Starts `cfv.ts stack` in the background, as root through `sudo -n` when needed. It reuses the e2e harness in `web/e2e/harness/`: `startServer` runs `aether-server serve --data-dir <run>/data --addr 127.0.0.1:<port> --config <run>/server-options --standard-image busybox:1.36` with `AETHER_FAKE_AGENT` and `AETHER_NO_UPDATE_CHECK=1`. `startGateway` runs `aether gui --json --port <port>` with its own `HOME` and `AETHER_CONFIG_DIR` under `<run>/alice/`. `seedRepo` and `seedWorkspace` create `<run>/repos/project`, link member `alice` (the first member, so `super_admin`), create workspace `project` and push `main`. The stack then copies the mock agent into the member's home on the server and registers it as agent `mock` (`agent.register`).
 5. Waits up to 180 s for `<run>/state.json`, then prints the server and gateway addresses and pids, the member id, the workspace id and the clone path. The gateway's tokened URL stays in `state.json` (mode 600) and is never printed.
 
-Ports come from a random block between 10000 and 24999 with the harness's claim files in `/tmp/aether-e2e-ports`, so two runs, or a run beside `make test-e2e`, do not collide. Launch took about 15 s in the proof sandbox; each drive of `drives/launch-session.ts` about 25 s on a warm daemon.
+Ports come from a random block between 10000 and 24999 with the harness's claim files in `/tmp/aether-e2e-ports`, so two runs, or a run beside `make test-e2e`, do not collide. Launch took about 15 s in the proof sandbox; each drive of `drives/launch-session.ts` about 25 s on a warm daemon. A loaded machine stretches every step: a cold reader at load average 15-20 saw pages hold `Not connected` or `Loading session details…` for over a minute and drives take 100 s or more. Check `uptime` before driving (see Doctor).
 
 **Why root.** Before it admits a launch, the server checks Docker's disk use and `lstat`s `<DockerRootDir>/engine-id` (`verifyLocalDocker`, `internal/runtime/docker_disk.go`). On a stock Docker that file is `-rw------- root` under `drwx--x--- /var/lib/docker`, so a server run as your user refuses every session with:
 
@@ -92,6 +92,8 @@ $H doctor /tmp/cfv-XXXXXX
 
 Each line is `ok` or `FAIL`. It checks that the supervisor, server and gateway pids run this run's command lines, that `dist/aether` matches `HEAD` and the launch commit, that the gateway answers this run's token (`GET /api/v1/capabilities`, version and commit), that `link.status` points at this run's server, that `server.info` signs in as this run's member, that workspace `project` exists, that agent `mock` is installed, and that `docker info` answers. It ends with `worth driving` (exit 0) or `not worth driving` (exit 1). On a FAIL, clean up and launch again rather than repairing by hand.
 
+Doctor cannot see a browser. The sidebar's `Not connected` (the dashboard has no `server.info` answer yet) and `Loading session details…` are the page waiting on the same gateway calls doctor makes, so doctor times its `server.info` call and reads the load average. When the load average is above the CPU count or the call took over 2 s, it prints a `note` line (not a FAIL): wait until `uptime` drops, run doctor again, and expect such pages until then. A drive does not wait for the dashboard to connect; its `expect` calls wait up to 30 s each.
+
 ## Drive
 
 ### Browser
@@ -106,14 +108,16 @@ $H drive /tmp/cfv-XXXXXX <script.ts> [--viewport desktop|phone] [--label name]
 | --- | --- |
 | `page`, `expect` | Playwright's page and `expect` |
 | `open(query?)` | opens the tokened dashboard URL, adding `&<query>`, for example `open('run=' + id)` or `open('page=needs-you')` |
-| `step(title, fn)` | runs `fn`, logs `ok` with its time or `FAIL` with the error |
+| `step(title, fn)` | awaits `fn`, logs `ok` with its time or `FAIL` with the error, and rethrows, so the first failing step ends the drive (`failure.png`, exit 1) |
 | `shot(name)` | saves `NN-name.png` and the page's ARIA snapshot `NN-name.aria.txt` |
 | `rpc(method, params)`, `local(verb, params)` | a second view through the same gateway: `POST /api/v1/<method>` and `/local/v1/<verb>` |
-| `cli(...args)` | runs `cloudfield <args>` through `$H cli`, returns `{ code, stdout, stderr }` |
+| `cli(...args)` | runs `cloudfield <args>` through `$H cli` synchronously (no `await`), returns `{ code, stdout, stderr }`; it does not throw on a non-zero `code` |
 | `note(key, value)` | writes `values.json` |
 | `viewport`, `state` | `desktop` or `phone`; `{ member_id, workspace_id, server_addr, repo }` |
 
-Write your scripts outside the checkout (for example in `/tmp`). [`drives/launch-session.ts`](drives/launch-session.ts) is a complete example for feature 1. Copy its shape:
+`rpc` answers are the protocol's JSON (`internal/protocol/wire.go`); for example `run.launch` answers `{ run: { id, ... } }`.
+
+Write your scripts outside the checkout (for example in `/tmp`). [`drives/launch-session.ts`](drives/launch-session.ts) is a complete example for feature 1, and [`drives/message-permission.ts`](drives/message-permission.ts) drives every entry point of [message-and-permission](features/message-and-permission.md). Copy their shape:
 
 ```sh
 $H drive /tmp/cfv-XXXXXX $(dirname $H)/drives/launch-session.ts
@@ -140,7 +144,8 @@ $H cli /tmp/cfv-XXXXXX -- cloudfield memory add --kind convention "Use bun in we
 
 Everything lands in `/tmp/cloudfield-verify-evidence/<cfv-XXXXXX>/`, which `cleanup` never removes:
 
-- `<label>-<viewport>/`: `steps.log` (each step, its time and result), `NN-name.png`, `NN-name.aria.txt`, `video.webm`, `values.json`, and `failure.png` when a drive failed.
+- `<label>-<viewport>/`: `steps.log` (each step, its time and result), `NN-name.png`, `NN-name.aria.txt`, `video.webm`, `values.json`, and `failure.png` when a drive failed. A drive never reuses a directory: a second drive with the same label and viewport writes `<label>-<viewport>-2/`, then `-3/`, and prints the directory first. The label defaults to the script's file name.
+- The drive's own output is `steps.log`. For a transcript of every command you ran, pipe each through `2>&1 | tee -a <file>`; the token never reaches the terminal, so the file holds none.
 - `cli-transcript.txt`: every `cli` call, its output and exit code.
 - `server.log` and `stack.log`: copied by `cleanup` from the run directory.
 
@@ -164,7 +169,7 @@ Run it after every run, failed ones included. It acts only on what this run reco
 
 1. Sends `SIGTERM` to the recorded supervisor pid. The supervisor asks the server for its members and runs (`member.list`, `run.list`), stops the gateway, then the server (`SIGTERM`, `SIGKILL` after 10 s), removes the containers `aether-run-<run-id>` and `aether-run-aether-terminal-<member-id>`, the agent updater containers and the saved environment images `aether/member-<member-id>`, and deletes its port claims. After 120 s without exit, the supervisor is killed, and so are the recorded server and gateway pids if they still run this run's command lines.
 2. Removes any container labelled `aether.managed=true` that mounts a path under the run directory, and `aether/member-<member-id>` images.
-3. Removes the `aether-agents` and `aether-egress` networks only if they did not exist before launch and `docker ps -a --filter network=<name>` lists no container: Docker removes a network that only stopped containers use, and they cannot start again. Removes `busybox:1.36` only if it did not exist before launch; Docker refuses while any container, stopped included, uses it, and a run that needs it later pulls it again.
+3. Removes the `aether-agents` and `aether-egress` networks only if they did not exist before launch and `docker ps -a --filter network=<name>` lists no container: Docker removes a network that only stopped containers use, and they cannot start again. Removes `busybox:1.36` only if it did not exist before launch, and otherwise prints `keeping image busybox:1.36: it existed before launch`; Docker refuses while any container, stopped included, uses it, and a run that needs it later pulls it again.
 4. Copies `server.log` and `stack.log` into the evidence directory, then removes the run directory with `rm -rf --one-file-system` (as root when the run used root).
 5. Prints whether any root-owned file is left in the checkout, and lists the evidence directory.
 
@@ -193,6 +198,7 @@ Every step below differs from a real installation. A behavior that depends on on
 | `control-cloudfield` | `$H launch`, `$H doctor <run>`, `$H drive <run> <script> [--viewport desktop\|phone] [--label name]`, `$H cli <run> -- cloudfield <args>`, `$H cleanup <run>`. It finds `bun` on `PATH` or in `~/.bun/bin` and runs `cfv.ts`. |
 | `cfv.ts` | The subcommands above, plus `stack`, which only `launch` starts. |
 | `drives/launch-session.ts` | A drive script: `$H drive <run> $(dirname $H)/drives/launch-session.ts [--viewport phone]`. |
+| `drives/message-permission.ts` | A drive script: `$H drive <run> $(dirname $H)/drives/message-permission.ts [--viewport phone]`. |
 
 ## Feature map
 

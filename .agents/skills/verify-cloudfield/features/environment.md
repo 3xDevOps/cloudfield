@@ -37,3 +37,4 @@ Preconditions:
 - `cloudfield env save` with the terminal stopped fails with `environment terminal is not running`.
 - No end-to-end spec clicks `Save environment`; the handles above come from `web/src/routes/environment/terminal-dock.tsx` and were driven on this skill's instance, as were the CLI commands.
 - `cleanup` removes the `aether/member-<member-id>` images and the `aether-run-aether-terminal-<member-id>` container.
+- Phone: this recipe was driven on desktop only, so a phone run is unverified until one covers it. Its key entry points are unreachable there (README, "Driving conventions"); a phone has the bottom bar `Main navigation` (`Needs you`, `Sessions`, `New session`, `Assistant`, `More pages`), not the desktop top bar.
