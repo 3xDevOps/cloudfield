@@ -702,6 +702,22 @@ func TestNewHostNamesWaitForTheCommit(t *testing.T) {
 	}
 }
 
+// A swap record that cannot be read may still say verifying, so the start
+// it does not stop writes no new host names.
+func TestNewHostNamesStayClosedOverAnUnreadableRecord(t *testing.T) {
+	e := newTrialEnv(t)
+	if err := os.MkdirAll(recordPath(e.state), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	trial, err := Boot(e.state, e.host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if trial.NewHostNames() {
+		t.Fatal("a start over an unreadable swap record may write new host names")
+	}
+}
+
 func TestNewHostNamesAfterARollbackByHand(t *testing.T) {
 	e := newTrialEnv(t)
 	e.write(t, swapRecord{ToVersion: "v9.9.9"})

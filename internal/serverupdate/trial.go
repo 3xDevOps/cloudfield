@@ -253,14 +253,15 @@ func (t *Trial) NewHostNames() bool {
 // undone.
 func Boot(dir string, host Host) (*Trial, error) {
 	t := &Trial{dir: dir, host: host}
-	defer func() { t.newNames.Store(t.rec == nil || t.rec.Phase != recordVerifying) }()
 	rec, err := loadRecord(dir)
 	if err != nil {
 		// Refusing to start over an unreadable record would turn a torn
-		// file into an outage; the start is simply not a trial.
+		// file into an outage; the start is simply not a trial. It may
+		// still be one, so it writes no new host names.
 		slog.Error("serverupdate: ignoring the swap record", "error", err)
 		return t, nil
 	}
+	defer func() { t.newNames.Store(t.rec == nil || t.rec.Phase != recordVerifying) }()
 	t.rec = rec
 	switch {
 	case rec == nil:
