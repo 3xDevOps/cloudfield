@@ -129,9 +129,9 @@ func gatherStatus() (statusReport, error) {
 	}
 	cfg, err := cli.Load()
 	if errors.Is(err, cli.ErrNotLinked) {
-		r.Next = "aether link --claim <code>, or aether link <host:port>"
+		r.Next = "aether link --claim <code>, or cloudfield link <host:port>"
 		if len(r.Edges) == 0 {
-			r.Next = "aether login, then aether link --claim <code>; or aether link <host:port>"
+			r.Next = "cloudfield login, then aether link --claim <code>; or cloudfield link <host:port>"
 		}
 		return r, nil
 	}

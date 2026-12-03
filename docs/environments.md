@@ -241,8 +241,10 @@ Cloudfield does not fall back to the standard image silently. Run `cloudfield en
 
 A recipe is a setup script you keep in your home at `~/.aether/environment.sh`
 and run yourself. It is how your environment moves to a newer standard image
-or to another server, where a saved image cannot follow. Cloudfield never runs
-it.
+or to another Cloudfield server, where a saved image cannot follow (a server
+moved to hardware of the same CPU architecture can carry it:
+[install.md](install.md#what-lives-in-the-data-directory)). Cloudfield never
+runs it.
 
 Draft one from what your environment holds:
 
@@ -712,7 +714,8 @@ before the agent, **variables** set in the session's sandbox, and optional
 **egress control**, which limits the hosts sessions can reach. A variable can be
 marked **secret**.
 
-An admin edits both under **Environment** on the workspace's settings page
+The workspace's owner or a super admin
+([roles](teams.md#roles)) edits both under **Environment** on the workspace's settings page
 (workspace switcher → **Workspace settings**, or the workspace's **Settings**
 in **Manage workspaces**), or with `cloudfield workspace env`. Every
 member who reaches the workspace can read the script, the variable names and
@@ -788,8 +791,8 @@ cloudfield workspace env set --secret NPM_TOKEN < token.txt
 cloudfield workspace env set --secret NPM_TOKEN     # on a terminal: prompts, input hidden
 ```
 
-`cloudfield workspace env list` and the dashboard show only the name, to admins as
-well. To change a secret, set it again.
+`cloudfield workspace env list` and the dashboard show only the name, even to
+the workspace's owner or a super admin. To change a secret, set it again.
 
 Import a `.env` file to add many at once. Values are stored as secrets unless
 you pass `--plain`. The dashboard's **Import .env…** previews each line first.
@@ -818,7 +821,7 @@ one-off file in one session, upload it in that session's **Files**.
 
 ### Egress control
 
-Off by default. When an admin turns it on, the workspace's new sessions reach only
+Off by default. When the workspace's owner or a super admin turns it on, the workspace's new sessions reach only
 the hosts on its list, which starts as the hosts agents need (below):
 
 ```sh
@@ -862,7 +865,7 @@ cloudfield: egress to example.org denied; allow it with cloudfield workspace env
 
 The session's timeline gets the same line once per host, for up to 20 hosts.
 
-Until an admin edits it, the list is the hosts below. Agent telemetry, update
+Until the owner or a super admin edits it, the list is the hosts below. Agent telemetry, update
 checks and error reports are left out. pi, oh-my-pi and OpenCode need the host
 of whichever provider they sign in to. A
 [model gateway](harnesses.md#per-agent-setup) needs its host allowed, and one
