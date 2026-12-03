@@ -14,7 +14,7 @@ import { createDiffSlice, type DiffSlice } from '@/store/diff'
 import { createEdgeSlice, type EdgeSlice, watchEdge } from '@/store/edge'
 import { createFilesSlice, type FilesSlice } from '@/store/files'
 import { createEnvTerminalSlice, type EnvTerminalSlice } from '@/store/env-terminal'
-import { createLanesSlice, normalizeLaneHidden, normalizeLaneWindow, type LanesSlice } from '@/store/lanes'
+import { createLanesSlice, normalizeLaneHidden, normalizeLaneScopes, normalizeLaneWindow, type LanesSlice } from '@/store/lanes'
 import { createLinearSlice, type LinearSlice } from '@/store/linear'
 import { createLocalSlice, type LocalSlice } from '@/store/local'
 import { createMembersSlice, type MembersSlice } from '@/store/members'
@@ -129,6 +129,7 @@ const persistedUi = (s: RootState) => ({
   laneGroup: s.laneGroup,
   laneHidden: s.laneHidden,
   sessionsLanes: s.sessionsLanes,
+  laneScopes: s.laneScopes,
   savedLaunchDefaults: s.savedLaunchDefaults,
   savedRunViews: s.savedRunViews,
   savedTiles: s.savedTiles,
@@ -258,6 +259,7 @@ export function createRootStore() {
             laneGroup: stored.laneGroup === 'owner' ? 'owner' : 'status',
             laneHidden: normalizeLaneHidden(stored.laneHidden),
             sessionsLanes: stored.sessionsLanes === true,
+            laneScopes: normalizeLaneScopes(stored.laneScopes),
             savedTiles: normalizeSavedTiles(stored.savedTiles),
             sidebarWidth: Math.min(maxSidebarWidth, Math.max(minSidebarWidth, Number(stored.sidebarWidth) || current.sidebarWidth)),
             launchWidth: Math.min(maxLaunchWidth, Math.max(minLaunchWidth, Number(stored.launchWidth) || current.launchWidth)),
