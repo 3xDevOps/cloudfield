@@ -132,6 +132,9 @@ func New(cfg Config) (*Gateway, error) {
 	}))
 	g.srv = &http.Server{Handler: g, ReadHeaderTimeout: httpReadHeaderTimeout,
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
+			if tc, ok := c.(*tls.Conn); ok {
+				c = tc.NetConn()
+			}
 			return context.WithValue(ctx, connKey{}, c)
 		}}
 	return g, nil
@@ -177,6 +180,7 @@ func (g *Gateway) Serve(ln net.Listener) {
 	g.mu.Lock()
 	g.serving++
 	g.mu.Unlock()
+	ln = importListener{Listener: ln, idle: g.configImportIdle}
 	serve := g.srv.Serve
 	if g.tls {
 		serve = func(ln net.Listener) error { return g.srv.ServeTLS(ln, "", "") }

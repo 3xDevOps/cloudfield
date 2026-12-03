@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -232,14 +233,7 @@ func TestConfigImportAPIBoundsEncodedRequest(t *testing.T) {
 		calls <- method
 		return nil, nil
 	}}
-	g, err := New(Config{Authorize: admitAll(backend)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = g.Close() }()
-
-	server := httptest.NewServer(g)
-	defer server.Close()
+	server := importTestServer(t, backend, 30*time.Second, 15*time.Minute)
 	send := func(body io.Reader) int {
 		t.Helper()
 		res, err := server.Client().Post(server.URL+"/api/v1/config.import", "application/json", body)
@@ -309,8 +303,8 @@ func importTestServer(t *testing.T, backend Backend, idle, total time.Duration) 
 	return server
 }
 
-// importTestUnstarted serves the gateway's own http.Server, whose
-// connection context lets an overdue import reply close its connection.
+// importTestUnstarted serves the gateway's own http.Server through its
+// listener wrapper, as Serve does.
 func importTestUnstarted(t *testing.T, backend Backend, idle, total time.Duration) *httptest.Server {
 	t.Helper()
 	g, err := New(Config{Authorize: admitAll(backend)})
@@ -321,6 +315,7 @@ func importTestUnstarted(t *testing.T, backend Backend, idle, total time.Duratio
 	g.configImportDuration = total
 	server := httptest.NewUnstartedServer(nil)
 	server.Config = g.srv
+	server.Listener = importListener{Listener: server.Listener, idle: idle}
 	t.Cleanup(func() {
 		server.Close()
 		_ = g.Close()
@@ -563,13 +558,12 @@ func stallBackend(t *testing.T) (backend *importTestBackend, entered chan struct
 	}}, entered, release
 }
 
-// stallImports starts two imports with body, whose clients never read the
-// reply, and checks that they hold both slots and then free them once the
-// stalled reply times out.
-func stallImports(t *testing.T, client *http.Client, url string, entered chan struct{}, release func(), start func(body string), body string) {
+// stallImports runs start, which sends two imports whose clients never
+// read the reply, and checks that they hold both slots and then free them
+// once the stalled replies time out.
+func stallImports(t *testing.T, client *http.Client, url string, entered chan struct{}, release func(), start func()) {
 	t.Helper()
-	start(body)
-	start(body)
+	start()
 	for range 2 {
 		select {
 		case <-entered:
@@ -610,104 +604,160 @@ var importStallCases = [][2]string{
 }
 
 // An admitted import whose client stops reading a large reply, a result or
-// an error, frees its slot once a write stalls past the idle limit.
+// an error, frees its slot once a socket write stalls past the idle limit.
 func TestImportResultWriteDeadline(t *testing.T) {
 	for _, c := range importStallCases {
 		method, body := c[0], c[1]
 		t.Run(method+" "+body, func(t *testing.T) {
 			backend, entered, release := stallBackend(t)
 			server := importTestServer(t, backend, 2*time.Second, time.Minute)
-			start := func(body string) {
-				conn, _ := importTestConn(t, server)
-				// Without a small receive buffer the kernel may absorb the reply.
-				if err := conn.(*net.TCPConn).SetReadBuffer(4 << 10); err != nil {
-					t.Fatal(err)
-				}
-				if _, err := fmt.Fprintf(conn, "POST /api/v1/%s HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", method, len(body), body); err != nil {
-					t.Fatal(err)
+			start := func() {
+				for range 2 {
+					conn, _ := importTestConn(t, server)
+					// Without a small receive buffer the kernel may absorb the reply.
+					if err := conn.(*net.TCPConn).SetReadBuffer(4 << 10); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := fmt.Fprintf(conn, "POST /api/v1/%s HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", method, len(body), body); err != nil {
+						t.Fatal(err)
+					}
 				}
 			}
-			stallImports(t, server.Client(), server.URL, entered, release, start, body)
+			stallImports(t, server.Client(), server.URL, entered, release, start)
 		})
+	}
+}
+
+// importTestH2 opens a raw HTTP/2 connection to server that grants each
+// stream window bytes of flow-control credit, sends body to method on
+// each of streams streams, and then never reads.
+func importTestH2(t *testing.T, server *httptest.Server, window uint32, streams int, method, body string) {
+	t.Helper()
+	framer := importTestH2Conn(t, server, window)
+	for i := range streams {
+		importTestH2Request(t, server, framer, uint32(2*i+1), method, body)
+	}
+}
+
+func importTestH2Conn(t *testing.T, server *httptest.Server, window uint32) *http2.Framer {
+	t.Helper()
+	tlsConfig := server.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	tlsConfig.NextProtos = []string{"h2"}
+	tlsConfig.ServerName = "127.0.0.1"
+	tcp, err := net.Dial("tcp", server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tcp.Close() })
+	conn := tls.Client(tcp, tlsConfig)
+	if err := conn.Handshake(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(conn, http2.ClientPreface); err != nil {
+		t.Fatal(err)
+	}
+	framer := http2.NewFramer(conn, conn)
+	if err := framer.WriteSettings(http2.Setting{ID: http2.SettingInitialWindowSize, Val: window}); err != nil {
+		t.Fatal(err)
+	}
+	if err := framer.WriteWindowUpdate(0, 1<<30); err != nil {
+		t.Fatal(err)
+	}
+	return framer
+}
+
+func importTestH2Request(t *testing.T, server *httptest.Server, framer *http2.Framer, id uint32, method, body string) {
+	t.Helper()
+	var block bytes.Buffer
+	enc := hpack.NewEncoder(&block)
+	for _, f := range [][2]string{
+		{":method", "POST"}, {":scheme", "https"}, {":authority", server.Listener.Addr().String()},
+		{":path", "/api/v1/" + method}, {"content-type", "application/json"}, {"content-length", strconv.Itoa(len(body))},
+	} {
+		if err := enc.WriteField(hpack.HeaderField{Name: f[0], Value: f[1]}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := framer.WriteHeaders(http2.HeadersFrameParam{StreamID: id, BlockFragment: block.Bytes(), EndHeaders: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := framer.WriteData(id, true, []byte(body)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// importTestH2Read reads frames until stream id ends, returning how many
+// body bytes it carried.
+func importTestH2Read(t *testing.T, framer *http2.Framer, id uint32) int {
+	t.Helper()
+	n := 0
+	for {
+		f, err := framer.ReadFrame()
+		if err != nil {
+			t.Fatalf("stream %d after %d bytes: %v", id, n, err)
+		}
+		if f.Header().StreamID != id {
+			continue
+		}
+		if d, ok := f.(*http2.DataFrame); ok {
+			n += len(d.Data())
+		}
+		if f.Header().Flags.Has(http2.FlagDataEndStream) {
+			return n
+		}
 	}
 }
 
 // Over HTTP/2 a client that grants a huge flow-control window and then
 // stops reading its TLS socket blocks the connection's frame writer, which
-// a stream's write deadline cannot unblock; closing the connection must.
+// a stream's write deadline cannot unblock; the socket write deadline
+// does, for two imports on two connections or on one.
 func TestImportResultWriteDeadlineOverHTTP2(t *testing.T) {
 	for _, c := range importStallCases {
 		method, body := c[0], c[1]
-		t.Run(method+" "+body, func(t *testing.T) {
-			backend, entered, release := stallBackend(t)
-			server := importTestUnstarted(t, backend, 2*time.Second, time.Minute)
-			server.EnableHTTP2 = true
-			server.StartTLS()
-			tlsConfig := server.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
-			tlsConfig.NextProtos = []string{"h2"}
-			tlsConfig.ServerName = "127.0.0.1"
-			start := func(body string) {
-				tcp, err := net.Dial("tcp", server.Listener.Addr().String())
-				if err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(func() { _ = tcp.Close() })
-				conn := tls.Client(tcp, tlsConfig)
-				if err := conn.Handshake(); err != nil {
-					t.Fatal(err)
-				}
-				if _, err := io.WriteString(conn, http2.ClientPreface); err != nil {
-					t.Fatal(err)
-				}
-				framer := http2.NewFramer(conn, conn)
-				if err := framer.WriteSettings(http2.Setting{ID: http2.SettingInitialWindowSize, Val: 1 << 30}); err != nil {
-					t.Fatal(err)
-				}
-				if err := framer.WriteWindowUpdate(0, 1<<30); err != nil {
-					t.Fatal(err)
-				}
-				var block bytes.Buffer
-				enc := hpack.NewEncoder(&block)
-				for _, f := range [][2]string{
-					{":method", "POST"}, {":scheme", "https"}, {":authority", server.Listener.Addr().String()},
-					{":path", "/api/v1/" + method}, {"content-type", "application/json"}, {"content-length", strconv.Itoa(len(body))},
-				} {
-					if err := enc.WriteField(hpack.HeaderField{Name: f[0], Value: f[1]}); err != nil {
-						t.Fatal(err)
+		for _, conns := range []int{2, 1} {
+			t.Run(fmt.Sprintf("%s %s on %d connections", method, body, conns), func(t *testing.T) {
+				backend, entered, release := stallBackend(t)
+				server := importTestUnstarted(t, backend, 2*time.Second, time.Minute)
+				server.EnableHTTP2 = true
+				server.StartTLS()
+				start := func() {
+					for range conns {
+						importTestH2(t, server, 1<<30, 2/conns, method, body)
 					}
 				}
-				if err := framer.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: block.Bytes(), EndHeaders: true}); err != nil {
-					t.Fatal(err)
-				}
-				if err := framer.WriteData(1, true, []byte(body)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			stallImports(t, server.Client(), server.URL, entered, release, start, body)
-		})
+				stallImports(t, server.Client(), server.URL, entered, release, start)
+			})
+		}
 	}
+}
+
+// Over HTTP/2 a reply can wait for the client's flow-control credit with
+// no socket write pending; the stream's write deadline frees its slot.
+func TestImportReplyWaitingForCreditOverHTTP2(t *testing.T) {
+	backend, entered, release := stallBackend(t)
+	server := importTestUnstarted(t, backend, 2*time.Second, time.Minute)
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	start := func() {
+		for range 2 {
+			importTestH2(t, server, 0, 1, protocol.MethodConfigImport, `{"large":"result"}`)
+		}
+	}
+	stallImports(t, server.Client(), server.URL, entered, release, start)
 }
 
 // stallListener's connections block every write that stall matches until
 // the write deadline, as a socket whose peer stopped reading would, or
 // until the test ends. entered receives one value per such write as it
 // blocks; once its deadline has passed and probed is closed, the write
-// fails and expired receives one. stale is set when the connection starts
-// a read whose write deadline lags behind its read deadline.
+// fails and expired receives one.
 type stallListener struct {
 	net.Listener
 	stall            func([]byte) bool
 	entered, expired chan struct{}
 	probed           chan struct{}
-	stale            *atomic.Bool
 	done             chan struct{}
-}
-
-func newStallListener(t *testing.T, inner net.Listener, stall func([]byte) bool) stallListener {
-	done := make(chan struct{})
-	t.Cleanup(func() { close(done) })
-	return stallListener{Listener: inner, stall: stall, entered: make(chan struct{}, 8), expired: make(chan struct{}, 8),
-		probed: make(chan struct{}), stale: new(atomic.Bool), done: done}
 }
 
 func (l stallListener) Accept() (net.Conn, error) {
@@ -720,47 +770,23 @@ func (l stallListener) Accept() (net.Conn, error) {
 
 type stallConn struct {
 	net.Conn
-	l           stallListener
-	mu          sync.Mutex
-	read, write time.Time
-}
-
-func (c *stallConn) SetReadDeadline(t time.Time) error {
-	c.mu.Lock()
-	c.read = t
-	c.mu.Unlock()
-	return c.Conn.SetReadDeadline(t)
+	l        stallListener
+	mu       sync.Mutex
+	deadline time.Time
 }
 
 func (c *stallConn) SetWriteDeadline(t time.Time) error {
 	c.mu.Lock()
-	c.write = t
+	c.deadline = t
 	c.mu.Unlock()
 	return c.Conn.SetWriteDeadline(t)
 }
 
 func (c *stallConn) SetDeadline(t time.Time) error {
 	c.mu.Lock()
-	c.read, c.write = t, t
+	c.deadline = t
 	c.mu.Unlock()
 	return c.Conn.SetDeadline(t)
-}
-
-func (c *stallConn) writeDeadline() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.write
-}
-
-// Read compares the deadlines' order, not the clock, so a slow machine
-// cannot make a current deadline look stale.
-func (c *stallConn) Read(p []byte) (int, error) {
-	c.mu.Lock()
-	if !c.write.IsZero() && c.write.Before(c.read) {
-		c.l.stale.Store(true)
-	}
-	c.mu.Unlock()
-	return c.Conn.Read(p)
 }
 
 func (c *stallConn) Write(p []byte) (int, error) {
@@ -768,9 +794,12 @@ func (c *stallConn) Write(p []byte) (int, error) {
 		return c.Conn.Write(p)
 	}
 	c.l.entered <- struct{}{}
+	c.mu.Lock()
+	deadline := c.deadline
+	c.mu.Unlock()
 	var expired <-chan time.Time
-	if d := c.writeDeadline(); !d.IsZero() {
-		expired = time.After(time.Until(d))
+	if !deadline.IsZero() {
+		expired = time.After(time.Until(deadline))
 	}
 	select {
 	case <-expired:
@@ -786,6 +815,22 @@ func (c *stallConn) Write(p []byte) (int, error) {
 	case <-c.l.done:
 		return 0, net.ErrClosed
 	}
+}
+
+// importTestStall serves the gateway with a stallListener below its
+// listener wrapper, where the socket would be.
+func importTestStall(t *testing.T, idle time.Duration, stall func([]byte) bool) (*httptest.Server, stallListener) {
+	t.Helper()
+	server := importTestUnstarted(t, &importTestBackend{}, idle, time.Minute)
+	done := make(chan struct{})
+	t.Cleanup(func() { close(done) })
+	wrapper := server.Listener.(importListener)
+	l := stallListener{Listener: wrapper.Listener, stall: stall, entered: make(chan struct{}, 8), expired: make(chan struct{}, 8),
+		probed: make(chan struct{}), done: done}
+	wrapper.Listener = l
+	server.Listener = wrapper
+	server.Start()
+	return server, l
 }
 
 // stallTwo sends request on two connections whose replies stall, waits
@@ -824,12 +869,9 @@ func stallTwo(t *testing.T, server *httptest.Server, l stallListener, request st
 }
 
 // An HTTP/1 client that asks for 100 Continue and then stops reading
-// blocks that write, which happens inside the first body read.
+// blocks that write, which net/http makes inside the first body read.
 func TestImportContinueWriteDeadline(t *testing.T) {
-	server := importTestUnstarted(t, &importTestBackend{}, 2*time.Second, time.Minute)
-	l := newStallListener(t, server.Listener, func(p []byte) bool { return bytes.HasPrefix(p, []byte("HTTP/1.1 100 Continue")) })
-	server.Listener = l
-	server.Start()
+	server, l := importTestStall(t, 2*time.Second, func(p []byte) bool { return bytes.HasPrefix(p, []byte("HTTP/1.1 100 Continue")) })
 	stallTwo(t, server, l, "POST /api/v1/config.import HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 2\r\nExpect: 100-continue\r\n\r\n")
 }
 
@@ -837,67 +879,92 @@ func TestImportContinueWriteDeadline(t *testing.T) {
 // the trailer line, escaped to more than net/http buffers; its reply is
 // bounded like any other while the slot is held.
 func TestImportReadErrorReplyWriteDeadline(t *testing.T) {
-	server := importTestUnstarted(t, &importTestBackend{}, 2*time.Second, time.Minute)
-	l := newStallListener(t, server.Listener, func(p []byte) bool { return bytes.HasPrefix(p, []byte("HTTP/1.1 400")) })
-	server.Listener = l
-	server.Start()
+	server, l := importTestStall(t, 2*time.Second, func(p []byte) bool { return bytes.HasPrefix(p, []byte("HTTP/1.1 400")) })
 	stallTwo(t, server, l, "POST /api/v1/config.import HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\nX: "+strings.Repeat("\x01", 3000)+"\r\n\r\n")
 }
 
-// A body read over HTTP/1 can write (a TLS 1.3 KeyUpdate acknowledgement;
-// Go's client cannot be made to ask for one), and an expired TLS write
-// fails every later one, so a slow, live upload must never read under a
-// write deadline that has passed. Each read must carry the write deadline
-// forward with the read deadline; the idle limit is long so that no step
-// depends on timing.
-func TestImportBodyReadKeepsWriteDeadlineCurrent(t *testing.T) {
-	server := importTestUnstarted(t, &importTestBackend{}, 30*time.Second, time.Minute)
-	l := newStallListener(t, server.Listener, func([]byte) bool { return false })
-	server.Listener = l
-	server.Start()
-	conn, reader := importTestConn(t, server)
-	if _, err := fmt.Fprint(conn, "POST /api/v1/config.import HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 8\r\n\r\n"); err != nil {
-		t.Fatal(err)
+// Once the imports on a connection are done, its writes are as on any
+// other route: a large reply on the same HTTP/2 connection to a reader
+// that pauses past the idle limit is not cut.
+func TestImportLeavesOtherWritesUnbounded(t *testing.T) {
+	idle := 200 * time.Millisecond
+	server := importTestUnstarted(t, &importTestBackend{call: func(_ context.Context, method string, _ json.RawMessage) (json.RawMessage, *protocol.Error) {
+		if method == "large.result" {
+			return json.RawMessage(`"` + strings.Repeat("x", 8<<20) + `"`), nil
+		}
+		return nil, nil
+	}}, idle, time.Minute)
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	framer := importTestH2Conn(t, server, 1<<30)
+	importTestH2Request(t, server, framer, 1, "config.import", "{}")
+	importTestH2Read(t, framer, 1)
+	importTestH2Request(t, server, framer, 3, "large.result", "{}")
+	time.Sleep(5 * idle)
+	if n := importTestH2Read(t, framer, 3); n < 8<<20 {
+		t.Fatalf("a reply on a connection with no import in flight carried %d bytes", n)
 	}
-	for _, b := range []byte("      {}") {
-		time.Sleep(10 * time.Millisecond)
-		if _, err := conn.Write([]byte{b}); err != nil {
+}
+
+// captureListener hands every connection it accepts to conns.
+type captureListener struct {
+	net.Listener
+	conns chan net.Conn
+}
+
+func (l captureListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err == nil {
+		l.conns <- conn
+	}
+	return conn, err
+}
+
+// Every way an admitted import ends, a panic included, lowers its
+// connection's count back to zero.
+func TestImportCountReturnsToZero(t *testing.T) {
+	server := importTestUnstarted(t, &importTestBackend{call: func(_ context.Context, _ string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+		switch string(params) {
+		case `{"panic":true}`:
+			panic("test panic")
+		case `{"fail":true}`:
+			return nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "refused"}
+		}
+		return nil, nil
+	}}, 2*time.Second, time.Minute)
+	server.Config.ErrorLog = log.New(io.Discard, "", 0)
+	conns := make(chan net.Conn, 16)
+	server.Listener = captureListener{Listener: server.Listener, conns: conns}
+	server.Start()
+	for _, request := range []string{
+		"Content-Length: 2\r\n\r\n{}",
+		"Content-Length: 13\r\n\r\n{\"fail\":true}",
+		"Content-Length: 1\r\n\r\n{",
+		"Transfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\nX: \x01\r\n\r\n",
+		"Content-Length: 14\r\n\r\n{\"panic\":true}",
+	} {
+		conn, err := net.Dial("tcp", server.Listener.Addr().String())
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	importTestResponse(t, reader, http.StatusOK)
-	if l.stale.Load() {
-		t.Fatal("a body read started under a write deadline older than its read deadline")
-	}
-}
-
-type closeCounter struct {
-	net.Conn
-	closes atomic.Int32
-}
-
-func (c *closeCounter) Close() error {
-	c.closes.Add(1)
-	return nil
-}
-
-// A timer callback can start just as the write it guards is re-armed or
-// finishes; it must then leave the connection and its other requests be.
-func TestOverdueCloserIgnoresALateCallback(t *testing.T) {
-	conn := &closeCounter{}
-	c := &overdueCloser{conn: conn, timer: time.AfterFunc(time.Hour, func() {})}
-	defer c.timer.Stop()
-	c.arm(time.Now().Add(time.Hour))
-	c.fire()
-	c.disarm()
-	c.fire()
-	if n := conn.closes.Load(); n != 0 {
-		t.Fatalf("a late callback closed the connection %d times", n)
-	}
-	c.arm(time.Now().Add(-time.Millisecond))
-	c.fire()
-	if n := conn.closes.Load(); n != 1 {
-		t.Fatalf("an overdue write closed the connection %d times, want 1", n)
+		if _, err := io.WriteString(conn, "POST /api/v1/config.import HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\n"+request); err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		_, _ = io.Copy(io.Discard, conn)
+		_ = conn.Close()
+		ic := (<-conns).(*importConn)
+		for end := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+			ic.mu.Lock()
+			n := ic.imports
+			ic.mu.Unlock()
+			if n == 0 {
+				break
+			}
+			if time.Now().After(end) {
+				t.Fatalf("after %q the connection still counts %d imports", request, n)
+			}
+		}
 	}
 }
 
@@ -969,12 +1036,15 @@ func TestConfigImportCancellationInterruptsRead(t *testing.T) {
 	}
 	defer func() { _ = g.Close() }()
 	cancels := make(chan context.CancelFunc, 2)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithCancel(r.Context())
 		defer cancel()
 		cancels <- cancel
 		g.ServeHTTP(w, r.WithContext(ctx))
 	}))
+	server.Config.ConnContext = g.srv.ConnContext
+	server.Listener = importListener{Listener: server.Listener, idle: g.configImportIdle}
+	server.Start()
 	defer server.Close()
 	for range 3 {
 		conn, reader := importTestConn(t, server)
