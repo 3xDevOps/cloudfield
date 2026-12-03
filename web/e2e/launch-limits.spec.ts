@@ -39,3 +39,40 @@ test('a member who asks for more than the server limit is told before and after 
     : 'The launch waits and starts by itself, within the server limit: 0.5 CPUs, not 4.'
   await expect(page.locator('[data-sonner-toast]').filter({ hasText: toast })).toBeVisible()
 })
+
+// 12000000000 bytes is 11.175870895385742 GiB. The dashboard shows it to two
+// decimals. Saving another field keeps the bytes; a number typed is the number
+// typed, so 11.18 asks for more than the limit.
+test('a limit that is not a whole number of GiB is shown to two decimals and saved unchanged', async ({ browser, aether }) => {
+  const alice = await aether.member('alice')
+  const repo = await aether.seedRepo('shop')
+  await seedWorkspace(alice, aether.server.addr, repo)
+  await alice.api.rpc('server.run_limits', { memory_bytes: 12_000_000_000 })
+  const bob = await aether.member('bob')
+  await bob.api.local('link.apply', { addr: aether.server.addr, invite: await aether.invite(alice), name: 'bob' })
+  aether.installAgent(await memberID(bob), 'claude')
+
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' })
+  const settings = await context.newPage()
+  await settings.goto(`${alice.url}&page=settings&id=server`)
+  await expect(settings.getByText(/Now: [\d.]+ CPUs, 11\.18 GiB memory, 4096 processes\./)).toBeVisible()
+  await expect(settings.getByLabel('Memory (GiB)')).toHaveValue('11.18')
+  await settings.getByLabel('Processes').fill('2048')
+  await settings.getByRole('button', { name: 'Save' }).click()
+  await expect(settings.getByText(/11\.18 GiB memory, 2048 processes\./)).toBeVisible()
+  expect(await alice.api.rpc('server.run_limits')).toMatchObject({ limits: { memory_bytes: 12_000_000_000, pids: 2048 } })
+
+  const page = await context.newPage()
+  await page.goto(bob.url)
+  await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session' }).click()
+  const dialog = page.getByRole('dialog', { name: 'New session' })
+  await dialog.getByRole('button', { name: /Resource limits/ }).click()
+  await expect(dialog.getByLabel('Memory (GiB)')).toHaveAttribute('placeholder', '11.18')
+  await dialog.getByLabel('Memory (GiB)').fill('11.18')
+  await expect(dialog.getByText('This session gets 11.176 GiB memory, not 11.18: that is the server limit.', { exact: false })).toBeVisible()
+  await dialog.getByLabel('Memory (GiB)').fill('1.1')
+  await expect(dialog.getByRole('button', { name: /Resource limits/ })).toContainText('· 1.1 GiB memory')
+  await dialog.getByLabel('Memory (GiB)').fill('16')
+  await expect(dialog.getByText('This session gets 11.18 GiB memory, not 16: that is the server limit. A super admin can raise it in Settings → Server → Session limits.')).toBeVisible()
+  await expect(dialog.getByRole('button', { name: /Resource limits/ })).toContainText('11.18 GiB memory')
+})

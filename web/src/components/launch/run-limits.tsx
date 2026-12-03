@@ -7,6 +7,12 @@ import type { RunLimits, ServerRunLimits } from '@/lib/types'
 
 const gib = 2 ** 30
 
+/** Bytes as GiB to two decimals, or to two significant digits under 1 GiB; `extra` adds digits. */
+function gibText(bytes: number, extra = 0): string {
+  const value = bytes / gib
+  return String(Number(value < 1 ? value.toPrecision(2 + extra) : value.toFixed(2 + extra)))
+}
+
 /** What the three inputs hold; memory is in GiB. Empty is unset. */
 export type LimitsDraft = { cpus: string; memory: string; pids: string }
 
@@ -15,7 +21,7 @@ export const emptyLimits: LimitsDraft = { cpus: '', memory: '', pids: '' }
 export function draftOf(limits: RunLimits): LimitsDraft {
   return {
     cpus: limits.cpus ? String(limits.cpus) : '',
-    memory: limits.memory_bytes ? String(limits.memory_bytes / gib) : '',
+    memory: limits.memory_bytes ? gibText(limits.memory_bytes) : '',
     pids: limits.pids ? String(limits.pids) : '',
   }
 }
@@ -40,7 +46,7 @@ export function parseLimits(draft: LimitsDraft): { limits: RunLimits; error?: un
 export function limitsText(limits: RunLimits): string {
   return [
     limits.cpus !== undefined && `${limits.cpus} CPUs`,
-    limits.memory_bytes !== undefined && `${limits.memory_bytes / gib} GiB memory`,
+    limits.memory_bytes !== undefined && `${gibText(limits.memory_bytes)} GiB memory`,
     limits.pids !== undefined && `${limits.pids} processes`,
   ].filter(Boolean).join(', ')
 }
@@ -50,11 +56,16 @@ export function heldLimits(asked: RunLimits, limit: RunLimits): RunLimits {
   return Object.fromEntries((['cpus', 'memory_bytes', 'pids'] as const).filter((key) => asked[key] !== undefined).map((key) => [key, Math.min(asked[key] ?? 0, limit[key] ?? Infinity)]))
 }
 
-/** Each field of `asked` above `limit`, as "8 CPUs, not 64". */
+/** Each field of `asked` above `limit`, as "8 CPUs, not 64". Memory gives both the same digits, enough to tell them apart. */
 export function loweredText(asked: RunLimits, limit: RunLimits): string {
   return (['cpus', 'memory_bytes', 'pids'] as const)
     .filter((key) => (asked[key] ?? 0) > (limit[key] ?? Infinity))
-    .map((key) => `${limitsText({ [key]: limit[key] })}, not ${key === 'memory_bytes' ? (asked[key] ?? 0) / gib : asked[key]}`)
+    .map((key) => {
+      if (key !== 'memory_bytes') return `${limitsText({ [key]: limit[key] })}, not ${asked[key]}`
+      let extra = 0
+      while (gibText(limit[key] ?? 0, extra) === gibText(asked[key] ?? 0, extra)) extra++
+      return `${gibText(limit[key] ?? 0, extra)} GiB memory, not ${gibText(asked[key] ?? 0, extra)}`
+    })
     .join('; ')
 }
 
