@@ -167,7 +167,7 @@ collaborator or admin role ([teams.md](teams.md#roles)).
 | `cloudfield memory add --kind K [--pin] [--me] [--file P]... [--supersedes ID] TEXT` | Add a note; `--pin` pins it, `--me` limits it to your briefs |
 | `cloudfield memory pin [--me] ID` / `unpin ID` | Add a note to briefs or take it out; it stays searchable |
 | `cloudfield memory rm ID` / `rm --run SESSION` | Delete one note, or every note a session wrote |
-| `cloudfield memory brief [--member M]` | The brief your next session would get; `--member` (the workspace's owner or a super admin only) shows member M's, which holds their member pins |
+| `cloudfield memory brief [--member M]` | The brief your next session would get; `--member` shows member M's, which holds their member pins; another member's needs the workspace's owner or a super admin |
 | `cloudfield export [--only notes] [--out FILE] [--dry-run]` | Write the live notes you typed in workspaces you reach, with your preferences unless `--only notes`, to one file ([privacy.md](privacy.md#portable-export)) |
 
 The dashboard's **Memory** page has the same operations. Its **Add note**
