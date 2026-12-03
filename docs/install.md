@@ -1454,11 +1454,15 @@ pointer mark is in `update.json` beside `config.json`.
 A server refuses any client older than itself. The CLI prints this and exits 1:
 
 ```
-aether: rpc error -32005: this aether is v0.7.0-alpha.11 and the server runs v0.8.0; update this client first: run `aether update` (desktop: Update in the app; Android: install the latest aether-android.apk), then retry
+aether: rpc error -32005: this aether is v0.7.0-alpha.11 and the server runs v0.8.0; update this client first: run `aether update` (desktop or Android: Update in the app; an Android app without it: install the latest aether-android.apk), then retry
 ```
 
-Run `cloudfield update`, or **Update now** on the dashboard's update screen, then
-retry; both install the server's release. Updating and git fetch and push keep
+For a client from v0.8.7-beta.15 on, the refusal names `cloudfield update`,
+then `aether update` if `cloudfield` is not found: an older updater, or
+`install.sh` before v0.9.0-beta.3, leaves such a client with only `aether`.
+An older client, which has no `cloudfield` command, is told `aether update`
+alone. Run the command, or **Update now** on the dashboard's update screen,
+then retry; both install the server's release. Updating and git fetch and push keep
 working meanwhile. Rerun a refused `cloudfield link --repo` afterwards to set the
 git remote. Development builds (`dev` or a bare commit) are never refused.
 
