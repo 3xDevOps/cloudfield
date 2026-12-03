@@ -378,10 +378,10 @@ func TestPruneKeepsWhatAWaitingServerNeeds(t *testing.T) {
 	if want := "v0.9.0-nightly.1 " + commit(1) + "\nv0.9.0-nightly.3 " + commit(3) + "\n"; got != want {
 		t.Fatalf("prune = %q, want %q", got, want)
 	}
-	if got, err := pruneFor(w, "-keep", "720h"); err != nil || got != "" {
+	if got, err = pruneFor(w, "-keep", "720h"); err != nil || got != "" {
 		t.Fatalf("prune keeping 30 days = %q, %v; want nothing, every nightly is younger", got, err)
 	}
-	if got, err := pruneFor(w); err == nil || got != "" {
+	if got, err = pruneFor(w); err == nil || got != "" {
 		t.Fatalf("prune without -keep = %q, %v; want nothing and an error", got, err)
 	}
 
@@ -403,13 +403,13 @@ func TestPruneKeepsWhatAWaitingServerNeeds(t *testing.T) {
 	}
 	// v0.9.0 was promoted from nightly.3: its build and commit.
 	promoted := with("v0.9.0", now.AddDate(0, 0, -20), selfupdate.Manifest{Channel: "stable", Build: 4, Version: "v0.9.0", Commit: commit(3)}, releasetest.Key)
-	if got, err := prune(promoted); err != nil || got != "v0.9.0-nightly.1 "+commit(1)+"\n" {
+	if got, err = prune(promoted); err != nil || got != "v0.9.0-nightly.1 "+commit(1)+"\n" {
 		t.Fatalf("prune with a stable promoted from nightly.3 = %q, %v; want only nightly.1", got, err)
 	}
 	// A beta whose manifest does not verify, published between nightly.1
 	// and nightly.3, may have been promoted from nightly.1 only.
 	unverified := with("v0.9.0-beta.1", now.AddDate(0, 0, -28), selfupdate.Manifest{Channel: "beta", Build: 2, Version: "v0.9.0-beta.1", Commit: commit(1)}, releasetest.NightlyKey)
-	if got, err := prune(unverified); err != nil || got != "v0.9.0-nightly.3 "+commit(3)+"\n" {
+	if got, err = prune(unverified); err != nil || got != "v0.9.0-nightly.3 "+commit(3)+"\n" {
 		t.Fatalf("prune with an unverified beta after nightly.1 = %q, %v; want only nightly.3", got, err)
 	}
 
