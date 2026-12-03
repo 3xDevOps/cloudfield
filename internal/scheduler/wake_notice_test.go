@@ -1,6 +1,8 @@
 package scheduler
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
@@ -62,5 +64,33 @@ func TestAWakeRecordsItsNoticeBeforeItReleasesItsCallers(t *testing.T) {
 	}
 	if !noticed("Woke from sleep", "")(w.items) {
 		t.Fatal("WakeRun returned to the caller that waited on the wake before the wake's notice was in the conversation")
+	}
+}
+
+// A caller that comes while the wake posts its notice finds asleepSince
+// already clear; it must still wait for the wake, not take the awake path.
+func TestACallerDuringAWakesNoticeWaitsForTheWake(t *testing.T) {
+	t.Parallel()
+	e, _ := newSleepEnv(t)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	var late []error
+	e.pty.mu.Lock()
+	e.pty.onAnnotate = func(r domain.RunID, _ string) {
+		if r == run.ID {
+			late = append(late, e.sched.WakeRun(gone, run.ID, e.member.ID))
+		}
+	}
+	e.pty.mu.Unlock()
+
+	if err := e.sched.WakeRun(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatalf("the wake: %v", err)
+	}
+	if len(late) != 1 || !errors.Is(late[0], context.Canceled) {
+		t.Fatalf("a WakeRun with a cancelled context during the wake's notice returned %v, want once context.Canceled from waiting on the wake", late)
 	}
 }
