@@ -473,7 +473,7 @@ func serve(args []string) error {
 		// The one place a process is granted the right to replace itself
 		// and to ask systemd for a restart. Nothing else supplies it, so
 		// no test binary can reach the host's service manager.
-		SelfUpdate: serverupdate.Config{Host: host, Drain: drain},
+		SelfUpdate: serverupdate.Config{Host: host, Drain: drain, NewHostNames: trial.NewHostNames},
 
 		StallThreshold:   *o.stallThreshold,
 		FirstEventGrace:  *o.firstEventGrace,

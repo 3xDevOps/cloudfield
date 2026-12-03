@@ -111,6 +111,9 @@ type Config struct {
 	// cmd/aether-server closes every listener and the store before it
 	// executes argv (ExecAfterDrain). Nil re-executes in place.
 	Drain func(argv []string)
+	// NewHostNames is the start's Trial.NewHostNames. Nil means the start
+	// is not an update trial, which may write the new names at once.
+	NewHostNames func() bool
 	// Executable is the running aether-server binary. Empty resolves
 	// os.Executable.
 	Executable string

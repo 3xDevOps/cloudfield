@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -230,6 +231,16 @@ type Trial struct {
 
 	mu  sync.Mutex
 	rec *swapRecord
+
+	newNames atomic.Bool
+}
+
+// NewHostNames reports whether this start may write Cloudfield names that
+// outlive the process on the host. A trial start may not until it
+// commits: the binary its rollback restores cannot read them. Any other
+// start may at once. It never blocks, Commit included.
+func (t *Trial) NewHostNames() bool {
+	return t.newNames.Load()
 }
 
 // Boot reads the swap record under dir before anything else starts. A
@@ -242,6 +253,7 @@ type Trial struct {
 // undone.
 func Boot(dir string, host Host) (*Trial, error) {
 	t := &Trial{dir: dir, host: host}
+	defer func() { t.newNames.Store(t.rec == nil || t.rec.Phase != recordVerifying) }()
 	rec, err := loadRecord(dir)
 	if err != nil {
 		// Refusing to start over an unreadable record would turn a torn
@@ -413,6 +425,7 @@ func (t *Trial) Commit(ctx context.Context, st store.Store, bus events.Bus) erro
 			return err
 		}
 		t.rec = &rec
+		t.newNames.Store(true)
 		if snapshot != "" {
 			if err := os.Remove(snapshot); err != nil && !errors.Is(err, os.ErrNotExist) {
 				slog.Warn("serverupdate: remove the pre-update database snapshot", "path", snapshot, "error", err)
