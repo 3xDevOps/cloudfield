@@ -243,6 +243,61 @@ func TestDockerStorageRereadsUsageThatRacedAContainerRemoval(t *testing.T) {
 	}
 }
 
+func TestContainerSizesRereadsListThatRacedAContainerRemoval(t *testing.T) {
+	const (
+		measured  = `[{"Id":"c","SizeRw":30,"State":"exited","Labels":{"` + labelCreationKey + `":"k1"}}]`
+		vanished  = `{"message":"failed to retrieve container list: rw layer snapshot not found for container 0123abcd"}`
+		otherFail = `{"message":"failed to retrieve container list: database is locked"}`
+	)
+	for _, tc := range []struct {
+		name      string
+		answers   []string
+		reads     int32
+		measured  bool
+		wantError string
+	}{
+		{"vanished snapshot then success", []string{vanished, measured}, 2, true, ""},
+		{"vanished snapshot every time", []string{vanished, vanished, vanished, measured}, dockerUsageReads, false, "rw layer snapshot not found for container 0123abcd"},
+		{"other error", []string{otherFail, measured}, 1, false, "database is locked"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var reads atomic.Int32
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !strings.HasSuffix(r.URL.Path, "/containers/json") {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				answer := tc.answers[reads.Add(1)-1]
+				if strings.Contains(answer, `"message"`) {
+					w.WriteHeader(http.StatusInternalServerError)
+				}
+				_, _ = io.WriteString(w, answer)
+			}))
+			defer api.Close()
+			cli, err := client.New(client.WithHost("tcp://"+api.Listener.Addr().String()), client.WithAPIVersion("1.51"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = cli.Close() }()
+			sizes, err := (&Docker{cli: cli}).ContainerSizes(t.Context())
+			if got := reads.Load(); got != tc.reads {
+				t.Fatalf("list read %d times, want %d", got, tc.reads)
+			}
+			if tc.measured {
+				if err != nil || sizes["k1"] != 30 {
+					t.Fatalf("sizes = %v, err = %v, want k1=30", sizes, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("err = %v, want %q", err, tc.wantError)
+			}
+		})
+	}
+}
+
 type cancelOnFirstClose struct {
 	cancel  context.CancelFunc
 	enabled bool
