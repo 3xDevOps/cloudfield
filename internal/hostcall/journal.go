@@ -29,7 +29,8 @@ const (
 
 // line is one line of the journal: a call before the host acts on it, then
 // again with its answer. The call is written without its spec and the
-// answer without the VM's environment: both may hold secrets.
+// answer without the VM's state: the spec's and the state's environments
+// hold secrets.
 type line struct {
 	At    string          `json:"at"`
 	Phase string          `json:"phase"`
@@ -74,9 +75,7 @@ func marshalLine(at time.Time, phase string, req *hostpb.CallRequest, reply *hos
 	}
 	if reply != nil {
 		reply = proto.CloneOf(reply)
-		if reply.State != nil {
-			reply.State.Env = nil
-		}
+		reply.State = nil
 		if l.Reply, err = protojson.Marshal(reply); err != nil {
 			return nil, err
 		}

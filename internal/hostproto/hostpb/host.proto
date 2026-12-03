@@ -71,8 +71,8 @@ message MachineReport {
   // Why this machine cannot run session VMs, if it cannot.
   string vm_host_error = 16;
   // What the host holds, so that the primary sends only what is missing:
-  // "<kind>:<digest>", kind image, program or pack, such as
-  // "image:sha256:<config digest>".
+  // "image:<config digest>", "program:sha256:<disk sum>" or
+  // "pack:<base commit id>".
   repeated string staged = 17;
 }
 
@@ -130,7 +130,8 @@ message CallReply {
   string error = 3;
   // Answered from what the host wrote down, not run again.
   bool repeat = 4;
-  // The VM after the call, for any call on a VM.
+  // The VM after the call, for any call on a VM. A repeat answered after
+  // the host agent restarted has none: List gives it.
   VMState state = 5;
   // admit: the token create spends, and when it stops being good.
   bytes reservation = 6;
@@ -213,8 +214,9 @@ message GroupReply {
   string error = 3;
 }
 
-// What a host needs to create one session's VM. It names no path on the
-// primary: the host resolves every kind to its own.
+// What a host needs to create one session's VM. No message names a path on
+// the primary or on the host: every path is one inside the VM, and the
+// host resolves every kind of disk and socket to its own.
 message HostSpec {
   string image = 1;
   // The image's config digest, for an image only the primary had and sent.
@@ -256,13 +258,14 @@ message HostSpec {
 message GuestSocket {
   // The vsock port; also 127.0.0.1:port in the VM when loopback is set.
   uint32 port = 1;
-  // Where the socket appears in the VM.
+  // Where the socket appears in the VM; a guest path only.
   string path = 2;
   bool loopback = 3;
 }
 
 // A part of the member's home the primary serves to the VM.
 message HomeShare {
+  // A guest path only.
   string target = 1;
   bool read_only = 2;
 }
@@ -271,19 +274,23 @@ message HomeShare {
 message CheckoutStage {
   // sha256:<hex> of the staged pack.
   string pack_digest = 1;
+  // The base commit; the host holds its pack as "pack:<commit>".
   string commit = 2;
   string branch = 3;
-  // Where the checkout appears in the VM.
+  // Where the checkout appears in the VM; a guest path only.
   string target = 4;
   uint32 uid = 5;
   uint32 gid = 6;
+  // The workspace branch the base came from: origin/<base_branch> in the
+  // checkout points at the base, as after a clone. Empty: no such ref.
+  string base_branch = 7;
 }
 
 // A program disk the host holds.
 message ProgramStage {
   // sha256:<hex> of the staged disk.
   string digest = 1;
-  // Where the program appears in the VM.
+  // Where the program appears in the VM; a guest path only.
   string target = 2;
   string executable = 3;
 }

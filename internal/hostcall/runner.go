@@ -52,6 +52,9 @@ type Runner struct {
 	broken  error
 	calls   map[string]*call
 	last    map[string]position
+	// tail is the done channel of each run's last call taken: the calls of
+	// one run are carried out one at a time, in the order they were taken.
+	tail map[string]chan struct{}
 }
 
 type call struct {
@@ -84,7 +87,7 @@ func Open(path string, do Do, now time.Time) (*Runner, error) {
 	if err != nil {
 		return nil, fmt.Errorf("hostcall: open the journal: %w", err)
 	}
-	r := &Runner{do: do, journal: f, calls: map[string]*call{}, last: map[string]position{}}
+	r := &Runner{do: do, journal: f, calls: map[string]*call{}, last: map[string]position{}, tail: map[string]chan struct{}{}}
 	for _, e := range entries {
 		done := make(chan struct{})
 		close(done)
@@ -105,7 +108,7 @@ func (r *Runner) advance(req *hostpb.CallRequest) {
 // Call answers req: a repeat of an op_id from its recorded answer, after
 // waiting for it while it runs (until ctx ends, then StatusRunning); a call
 // that is not after the run's last with StatusRefused; any other after
-// writing it down, by do.
+// writing it down, by do, once the run's earlier calls have finished.
 func (r *Runner) Call(ctx context.Context, req *hostpb.CallRequest) *hostpb.CallReply {
 	r.mu.Lock()
 	if c := r.calls[req.GetOpId()]; c != nil {
@@ -130,8 +133,14 @@ func (r *Runner) Call(ctx context.Context, req *hostpb.CallRequest) *hostpb.Call
 	}
 	r.calls[req.GetOpId()] = c
 	r.advance(req)
+	run := req.GetRunId()
+	prev := r.tail[run]
+	r.tail[run] = c.done
 	r.mu.Unlock()
 
+	if prev != nil {
+		<-prev
+	}
 	reply := r.do(context.WithoutCancel(ctx), req)
 	if reply == nil {
 		reply = &hostpb.CallReply{Status: StatusFailed, Error: "hostcall: the call gave no answer"}
@@ -144,6 +153,9 @@ func (r *Runner) Call(ctx context.Context, req *hostpb.CallRequest) *hostpb.Call
 	// takes as "do it again"; until then no new call is taken.
 	_ = r.write(phaseEnd, req, reply)
 	c.reply = reply
+	if r.tail[run] == c.done {
+		delete(r.tail, run)
+	}
 	r.mu.Unlock()
 	close(c.done)
 	return proto.CloneOf(reply)

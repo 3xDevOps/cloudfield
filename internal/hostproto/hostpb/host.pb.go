@@ -321,8 +321,8 @@ type MachineReport struct {
 	// Why this machine cannot run session VMs, if it cannot.
 	VmHostError string `protobuf:"bytes,16,opt,name=vm_host_error,json=vmHostError,proto3" json:"vm_host_error,omitempty"`
 	// What the host holds, so that the primary sends only what is missing:
-	// "<kind>:<digest>", kind image, program or pack, such as
-	// "image:sha256:<config digest>".
+	// "image:<config digest>", "program:sha256:<disk sum>" or
+	// "pack:<base commit id>".
 	Staged        []string `protobuf:"bytes,17,rep,name=staged,proto3" json:"staged,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -736,7 +736,8 @@ type CallReply struct {
 	Error string `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
 	// Answered from what the host wrote down, not run again.
 	Repeat bool `protobuf:"varint,4,opt,name=repeat,proto3" json:"repeat,omitempty"`
-	// The VM after the call, for any call on a VM.
+	// The VM after the call, for any call on a VM. A repeat answered after
+	// the host agent restarted has none: List gives it.
 	State *VMState `protobuf:"bytes,5,opt,name=state,proto3" json:"state,omitempty"`
 	// admit: the token create spends, and when it stops being good.
 	Reservation            []byte `protobuf:"bytes,6,opt,name=reservation,proto3" json:"reservation,omitempty"`
@@ -1391,8 +1392,9 @@ func (x *GroupReply) GetError() string {
 	return ""
 }
 
-// What a host needs to create one session's VM. It names no path on the
-// primary: the host resolves every kind to its own.
+// What a host needs to create one session's VM. No message names a path on
+// the primary or on the host: every path is one inside the VM, and the
+// host resolves every kind of disk and socket to its own.
 type HostSpec struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Image string                 `protobuf:"bytes,1,opt,name=image,proto3" json:"image,omitempty"`
@@ -1628,7 +1630,7 @@ type GuestSocket struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The vsock port; also 127.0.0.1:port in the VM when loopback is set.
 	Port uint32 `protobuf:"varint,1,opt,name=port,proto3" json:"port,omitempty"`
-	// Where the socket appears in the VM.
+	// Where the socket appears in the VM; a guest path only.
 	Path          string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
 	Loopback      bool   `protobuf:"varint,3,opt,name=loopback,proto3" json:"loopback,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1688,9 +1690,10 @@ func (x *GuestSocket) GetLoopback() bool {
 
 // A part of the member's home the primary serves to the VM.
 type HomeShare struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Target        string                 `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
-	ReadOnly      bool                   `protobuf:"varint,2,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// A guest path only.
+	Target        string `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
+	ReadOnly      bool   `protobuf:"varint,2,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1744,12 +1747,16 @@ type CheckoutStage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// sha256:<hex> of the staged pack.
 	PackDigest string `protobuf:"bytes,1,opt,name=pack_digest,json=packDigest,proto3" json:"pack_digest,omitempty"`
-	Commit     string `protobuf:"bytes,2,opt,name=commit,proto3" json:"commit,omitempty"`
-	Branch     string `protobuf:"bytes,3,opt,name=branch,proto3" json:"branch,omitempty"`
-	// Where the checkout appears in the VM.
-	Target        string `protobuf:"bytes,4,opt,name=target,proto3" json:"target,omitempty"`
-	Uid           uint32 `protobuf:"varint,5,opt,name=uid,proto3" json:"uid,omitempty"`
-	Gid           uint32 `protobuf:"varint,6,opt,name=gid,proto3" json:"gid,omitempty"`
+	// The base commit; the host holds its pack as "pack:<commit>".
+	Commit string `protobuf:"bytes,2,opt,name=commit,proto3" json:"commit,omitempty"`
+	Branch string `protobuf:"bytes,3,opt,name=branch,proto3" json:"branch,omitempty"`
+	// Where the checkout appears in the VM; a guest path only.
+	Target string `protobuf:"bytes,4,opt,name=target,proto3" json:"target,omitempty"`
+	Uid    uint32 `protobuf:"varint,5,opt,name=uid,proto3" json:"uid,omitempty"`
+	Gid    uint32 `protobuf:"varint,6,opt,name=gid,proto3" json:"gid,omitempty"`
+	// The workspace branch the base came from: origin/<base_branch> in the
+	// checkout points at the base, as after a clone. Empty: no such ref.
+	BaseBranch    string `protobuf:"bytes,7,opt,name=base_branch,json=baseBranch,proto3" json:"base_branch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1826,12 +1833,19 @@ func (x *CheckoutStage) GetGid() uint32 {
 	return 0
 }
 
+func (x *CheckoutStage) GetBaseBranch() string {
+	if x != nil {
+		return x.BaseBranch
+	}
+	return ""
+}
+
 // A program disk the host holds.
 type ProgramStage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// sha256:<hex> of the staged disk.
 	Digest string `protobuf:"bytes,1,opt,name=digest,proto3" json:"digest,omitempty"`
-	// Where the program appears in the VM.
+	// Where the program appears in the VM; a guest path only.
 	Target        string `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
 	Executable    string `protobuf:"bytes,3,opt,name=executable,proto3" json:"executable,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2055,7 +2069,7 @@ const file_host_proto_rawDesc = "" +
 	"\bloopback\x18\x03 \x01(\bR\bloopback\"@\n" +
 	"\tHomeShare\x12\x16\n" +
 	"\x06target\x18\x01 \x01(\tR\x06target\x12\x1b\n" +
-	"\tread_only\x18\x02 \x01(\bR\breadOnly\"\x9c\x01\n" +
+	"\tread_only\x18\x02 \x01(\bR\breadOnly\"\xbd\x01\n" +
 	"\rCheckoutStage\x12\x1f\n" +
 	"\vpack_digest\x18\x01 \x01(\tR\n" +
 	"packDigest\x12\x16\n" +
@@ -2063,7 +2077,9 @@ const file_host_proto_rawDesc = "" +
 	"\x06branch\x18\x03 \x01(\tR\x06branch\x12\x16\n" +
 	"\x06target\x18\x04 \x01(\tR\x06target\x12\x10\n" +
 	"\x03uid\x18\x05 \x01(\rR\x03uid\x12\x10\n" +
-	"\x03gid\x18\x06 \x01(\rR\x03gid\"^\n" +
+	"\x03gid\x18\x06 \x01(\rR\x03gid\x12\x1f\n" +
+	"\vbase_branch\x18\a \x01(\tR\n" +
+	"baseBranch\"^\n" +
 	"\fProgramStage\x12\x16\n" +
 	"\x06digest\x18\x01 \x01(\tR\x06digest\x12\x16\n" +
 	"\x06target\x18\x02 \x01(\tR\x06target\x12\x1e\n" +

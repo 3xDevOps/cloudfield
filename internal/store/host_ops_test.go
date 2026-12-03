@@ -154,7 +154,8 @@ func TestBumpVMGeneration(t *testing.T) {
 	if err != nil || got.VMGeneration != 2 {
 		t.Fatalf("GetRun = generation %d, %v; want 2", got.VMGeneration, err)
 	}
-	got.Status = domain.RunProvisioning
+	// A whole-row update made from a copy read before the bumps.
+	got.Status, got.VMGeneration = domain.RunProvisioning, 0
 	if err = db.UpdateRun(ctx, got); err != nil {
 		t.Fatal(err)
 	}

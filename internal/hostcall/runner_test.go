@@ -153,8 +153,8 @@ func TestRestartAnswersAnUnfinishedCallInterrupted(t *testing.T) {
 		got.GetError() != "the host agent stopped during this call" || !got.GetRepeat() {
 		t.Fatalf("repeat of the unfinished call = %v; want interrupted", got)
 	}
-	if got := r.Call(ctx, req("op-1", "run-a", 1, 1, "create")); got.GetStatus() != StatusDone || !got.GetRepeat() {
-		t.Fatalf("repeat of the finished call = %v; want its answer", got)
+	if got := r.Call(ctx, req("op-1", "run-a", 1, 1, "create")); got.GetStatus() != StatusDone || !got.GetRepeat() || got.GetState() != nil {
+		t.Fatalf("repeat of the finished call = %v; want its answer, with no state after a restart", got)
 	}
 	if got := r.Call(ctx, req("op-3", "run-a", 1, 2, "boot")); got.GetStatus() != StatusRefused {
 		t.Fatalf("a call at the unfinished call's position = %v; want refused", got)
@@ -241,5 +241,47 @@ func TestClosedRunnerRefuses(t *testing.T) {
 	}
 	if got := r.Call(context.Background(), req("op-1", "run-a", 1, 1, "create")); got.GetStatus() != StatusRefused {
 		t.Fatalf("a call after Close = %v; want refused", got)
+	}
+}
+
+// A later call on the same run waits for the earlier one: a stop that is
+// slow to start never lands after the boot that followed it.
+func TestCallsOfOneRunRunInOrder(t *testing.T) {
+	t.Parallel()
+	release := make(chan struct{})
+	started := make(chan string, 3)
+	r := openRunner(t, filepath.Join(t.TempDir(), "journal.jsonl"), func(ctx context.Context, q *hostpb.CallRequest) *hostpb.CallReply {
+		started <- q.GetOpId()
+		if q.GetOpId() == "op-1" {
+			<-release
+		}
+		return done(ctx, q)
+	}, time.Now())
+	ctx := context.Background()
+	first := make(chan *hostpb.CallReply)
+	go func() { first <- r.Call(ctx, req("op-1", "run-a", 1, 1, "stop")) }()
+	if got := <-started; got != "op-1" {
+		t.Fatalf("first call carried out = %s, want op-1", got)
+	}
+	second := make(chan *hostpb.CallReply)
+	go func() { second <- r.Call(ctx, req("op-2", "run-a", 1, 2, "boot")) }()
+	if got := r.Call(ctx, req("op-3", "run-b", 1, 1, "boot")); got.GetStatus() != StatusDone {
+		t.Fatalf("another run's call = %v; want done while run-a's stop runs", got)
+	}
+	if got := <-started; got != "op-3" {
+		t.Fatalf("carried out %s while op-1 ran; want only another run's call", got)
+	}
+	select {
+	case id := <-started:
+		t.Fatalf("%s began before the run's earlier call finished", id)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	<-first
+	if got := <-second; got.GetStatus() != StatusDone {
+		t.Fatalf("the later call = %v; want done", got)
+	}
+	if got := <-started; got != "op-2" {
+		t.Fatalf("then carried out %s, want op-2", got)
 	}
 }
