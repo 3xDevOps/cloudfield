@@ -95,6 +95,8 @@ type Agent struct {
 	pingInterval, idleTimeout time.Duration
 	attachDeadline            time.Duration
 	directoryRefresh          time.Duration
+	homeInterval              time.Duration
+	carriedGrace              time.Duration
 
 	// slots holds one entry per relayed SSH or claim connection, and
 	// httpSlots one per http connection.
@@ -105,6 +107,11 @@ type Agent struct {
 	runCtx context.Context
 	conns  map[*relayConn]struct{}
 	seen   map[string]time.Time
+	// relayed holds, by connection id, what closes each connection an
+	// open had the server attach at a regional relay, from that open
+	// until the connection ended. grace, when set, closes them all.
+	relayed map[string]context.CancelFunc
+	grace   *time.Timer
 	// live is the enrolled control connection, nil between connections.
 	live *session
 	// edgeState is the edge's last reported state for this server,
@@ -160,10 +167,13 @@ func New(cfg Config) (*Agent, error) {
 		idleTimeout:      edgeproto.ControlIdleTimeout,
 		attachDeadline:   edgeproto.AttachDeadline,
 		directoryRefresh: directoryRefresh,
+		homeInterval:     edgeproto.RegionalMeasureInterval,
+		carriedGrace:     edgeproto.CarriedGrace,
 		slots:            make(chan struct{}, edgeproto.MaxSSHConnsPerServer),
 		httpSlots:        make(chan struct{}, edgeproto.MaxHTTPConnsPerServer),
 		conns:            make(map[*relayConn]struct{}),
 		seen:             make(map[string]time.Time),
+		relayed:          make(map[string]context.CancelFunc),
 		edgeState:        edgeState,
 	}, nil
 }
@@ -193,9 +203,18 @@ func (a *Agent) Run(ctx context.Context) {
 			down = time.Now()
 		}
 		a.state.writeStatus(Status{Edge: a.origin, Error: err.Error(), Since: down})
+		window := backoff
+		a.mu.Lock()
+		if a.grace != nil {
+			// Half the grace is left for the enrollment that brings the
+			// Carried, so the backoff alone never closes the connections
+			// at regional relays.
+			window = min(window, a.carriedGrace/2-a.minBackoff)
+		}
+		a.mu.Unlock()
 		// The window is never empty, so servers an edge restart dropped
 		// together do not redial together.
-		wait := a.minBackoff + rand.N(backoff)
+		wait := a.minBackoff + rand.N(window)
 		var drain drained
 		if errors.As(err, &drain) {
 			// The hint only lengthens the wait: an edge that drains on
@@ -220,6 +239,9 @@ func (a *Agent) stop() {
 	for rc := range a.conns {
 		conns = append(conns, rc)
 	}
+	if a.grace != nil {
+		a.grace.Stop()
+	}
 	a.mu.Unlock()
 	for _, rc := range conns {
 		_ = rc.Close()
@@ -229,7 +251,7 @@ func (a *Agent) stop() {
 
 // firstUse records a grant's connection id and refuses one already
 // recorded. An id stays recorded for as long as any grant naming it could
-// still verify.
+// still verify, and for as long as its connection is in a.relayed.
 func (a *Agent) firstUse(id string, now time.Time) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -238,7 +260,7 @@ func (a *Agent) firstUse(id string, now time.Time) error {
 			delete(a.seen, k)
 		}
 	}
-	if _, ok := a.seen[id]; ok {
+	if _, ok := a.seen[id]; ok || a.relayed[id] != nil {
 		return fmt.Errorf("grant for %s was already used", id)
 	}
 	if len(a.seen) >= maxSeenGrants {

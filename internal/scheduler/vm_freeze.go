@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -22,6 +23,52 @@ const (
 	memoryFrozenNoteEvery = 5 * time.Minute
 )
 
+// opThawed counts a brake freeze that ended, Waited its length.
+const opThawed = "thawed"
+
+// vmFreezes is when the memory brake froze each VM, zero for one a server
+// before this one froze, and the last freeze of each that ended. Its lock
+// guards only these maps.
+type vmFreezes struct {
+	mu    sync.Mutex
+	since map[runtime.ID]time.Time
+	last  map[runtime.ID]domain.HeldSpan
+}
+
+func (s *Scheduler) frozeVMs(ids []runtime.ID, at time.Time) {
+	s.vmFreezes.mu.Lock()
+	defer s.vmFreezes.mu.Unlock()
+	if s.vmFreezes.since == nil {
+		s.vmFreezes.since = map[runtime.ID]time.Time{}
+	}
+	for _, id := range ids {
+		s.vmFreezes.since[id] = at
+	}
+}
+
+// thawedVM ends id's brake freeze, if it has one, and counts it.
+func (s *Scheduler) thawedVM(id runtime.ID) {
+	now := time.Now()
+	s.vmFreezes.mu.Lock()
+	from, ok := s.vmFreezes.since[id]
+	delete(s.vmFreezes.since, id)
+	for vm, span := range s.vmFreezes.last {
+		if now.Sub(span.To) >= heldEarlier {
+			delete(s.vmFreezes.last, vm)
+		}
+	}
+	if ok && !from.IsZero() {
+		if s.vmFreezes.last == nil {
+			s.vmFreezes.last = map[runtime.ID]domain.HeldSpan{}
+		}
+		s.vmFreezes.last[id] = domain.HeldSpan{From: from, To: now}
+	}
+	s.vmFreezes.mu.Unlock()
+	if ok && !from.IsZero() {
+		s.countCapacity(domain.CapacityEvent{Kind: domain.CapacityFreeze, Op: opThawed, Waited: now.Sub(from).Round(time.Second)}, false)
+	}
+}
+
 const memoryFrozenNote = "Paused: the server was running out of memory. It carries on by itself once memory is free again. If it has to be saved to disk for that, it wakes with every process where it was."
 
 // watchVMBrake runs from before recovery, which takes up a VM a server left
@@ -33,7 +80,9 @@ func (s *Scheduler) watchVMBrake(ctx context.Context) {
 	if !ok {
 		return
 	}
-	s.vmMemoryBraked = len(vms.Frozen()) > 0
+	left := vms.Frozen()
+	s.vmMemoryBraked = len(left) > 0
+	s.frozeVMs(left, time.Time{})
 	defer func() {
 		if available, floor, err := s.hostMemory(); err == nil && available < 2*floor {
 			return
@@ -41,7 +90,9 @@ func (s *Scheduler) watchVMBrake(ctx context.Context) {
 		for _, id := range vms.Frozen() {
 			if err := vms.Thaw(id); err != nil {
 				slog.Warn("scheduler: memory guard: thaw a VM", "vm", id, "error", err)
+				continue
 			}
+			s.thawedVM(id)
 		}
 	}()
 	tick := time.NewTicker(vmMemoryBrake)
@@ -77,6 +128,7 @@ func (s *Scheduler) brakeVMMemory(ctx context.Context, vms runtime.FreezeRuntime
 				froze = append(froze, id)
 			}
 		}
+		s.frozeVMs(froze, time.Now())
 		// The spares' removal starts on the same check, after the freeze,
 		// which waits for no lock. Only a spare to remove is worth one.
 		if s.sparesKept.Load() > 0 {
@@ -153,6 +205,7 @@ func (s *Scheduler) settleFrozen(ctx context.Context, vms runtime.FreezeRuntime,
 		for _, id := range frozen {
 			err := vms.Thaw(id)
 			if err == nil {
+				s.thawedVM(id)
 				break
 			}
 			slog.Warn("scheduler: memory guard: thaw a VM", "vm", id, "error", err)
@@ -181,7 +234,9 @@ func (s *Scheduler) thawBraked(vms runtime.FreezeRuntime, cid runtime.ID) {
 	}
 	if err := vms.Thaw(cid); err != nil {
 		slog.Warn("scheduler: memory guard: thaw the VM of a session the server is working on", "vm", cid, "error", err)
+		return
 	}
+	s.thawedVM(cid)
 }
 
 // needGuest keeps the brake off cid's VM, and the guard from saving it,
@@ -261,5 +316,7 @@ func (s *Scheduler) endFrozenSave(entry *supervised, cid runtime.ID) {
 	}
 	if err := vms.Thaw(cid); err != nil {
 		slog.Warn("scheduler: memory guard: thaw a VM whose save failed", "run", entry.runID, "error", err)
+		return
 	}
+	s.thawedVM(cid)
 }

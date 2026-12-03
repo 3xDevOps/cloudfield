@@ -162,7 +162,8 @@ pull request so, and start over when a read finds otherwise. The stall
 begins at the first read that finds it so 30 minutes or more after that
 first one, so a pull request queued in the last minutes is not flagged. Whether the
 pull request can merge is GitHub's own answer (`mergeStateStatus: CLEAN`,
-`mergeable: MERGEABLE`), read with the session owner's GitHub login; an
+`mergeable: MERGEABLE`), read with the GitHub login of the member who
+launched the session, which a handoff does not change; an
 answer GitHub has not finished computing, and a read of the merge queue
 that fails, keep what the last read said, unless the pull request's own
 read shows a new head commit, a draft, or a check failing, cancelled or
@@ -200,8 +201,13 @@ item that first went unanswered, for as long as any mail stays overdue.
 `since` is when the server found the rule to hold, which is up to one
 refresh (30 seconds by default) after it began to, and later after a
 restart. Every surface shows
-the age from when the rule began to hold: the dashboard beside the reason,
-`attention.list` and the connector's `aether_needs_attention` as `since`. A
+the age from that time: the dashboard beside the reason,
+`attention.list` and the connector's `aether_needs_attention` as `since`.
+Each member gets one `attention.list` item for a session. For its owner an
+open question from a teammate is that item, and for the member in control a
+message waiting for their approval is, both without `stalled`; the stall's
+item follows once that is answered. The session's record carries `stalled`
+throughout. A
 stalled session's parent agent is told once, a minute later, through the
 notice for a stopped subsession ([teams.md](teams.md#subsessions)), with the
 reason in it. For `ready-not-queued` that notice says to merge or queue the pull
@@ -530,9 +536,11 @@ and it starts this cleanup like any other fall below the growth line plus
 4 GiB. So after the memory guard or idle sleeps have saved VMs into the save
 band, the next pass deletes the saved memory of the sessions asleep longest
 (step 1) until that line is free again, once the spares, prepared disks and
-closed sessions' sandboxes are gone. The band comes back that way and as
-sleeping sessions wake. While free space is below the growth line, the disk
-guard described below also pauses session VMs whose disks grow.
+closed sessions' sandboxes are gone. The band comes back that way, and not
+as sleeping sessions wake: a woken VM keeps its memory file, which no
+cleanup frees, until its session sleeps again, stops or starts from its
+disks. While free space is below the growth line, the disk guard described
+below also pauses session VMs whose disks grow.
 
 If that is not enough, the launch is refused:
 
@@ -612,10 +620,14 @@ working below the reserve, and so does reopening a closed session whose containe
 is still there. Waking a sleeping session, or starting a closed one's stopped
 container, creates no session disk, so it needs only 1 GiB free above what
 is booked by writes under way, not the reserve. With less it is refused with the
-error above, which then names nothing kept free. Waking a saved VM deletes
-its saved memory. Its next idle sleep, or the save after a wake that failed,
-writes that memory again only while the reserve stays free: a save without
-room is not started, the VM runs on, and the server logs
+error above, which then names nothing kept free. Waking a saved VM writes
+nothing to the data filesystem: the VM's memory is mapped from its saved
+memory file, which stays on disk for as long as the woken session runs and
+which disk reclaim cannot free. Its next idle sleep, or the save after a
+wake that failed, writes a clone of that file plus the memory that changed,
+and only while the reserve stays free: the server books all the memory
+the VM holds, which the changed memory is part of, a save without room is
+not started, the VM runs on, and the server logs
 `scheduler: no room on disk to save the VM's memory: ...` with the ledger's
 figures ([Sessions in VMs](#sessions-in-vms)). A start
 from a VM's disks, as after disk reclaim deleted its saved memory, books
@@ -742,8 +754,8 @@ now.
   host once booted; what it grows to later is memory the next check sees as
   used.
 - The wake of a saved session VM takes the size of its saved memory on
-  disk, which the restore loads back: 918 MiB on disk for a VM that held
-  934 MiB, and 938 MiB held again after the wake. After the wake it keeps
+  disk, the most the woken guest reads back in: a wake maps the saved
+  memory and loads a page when the guest first uses it. After the wake it keeps
   counting what the VM has not loaded yet, until the VM holds all of it,
   stops, or has held no more for a minute, which the server measures every
   5 seconds. While that measurement fails, nothing changes but the minute.
@@ -979,13 +991,13 @@ Enhanced Claude Code session frees its memory on its own after
 in a VM. A closed session VM or Enhanced session frees it as soon as it is
 closed. Running work in a container is never stopped to make room.
 
-## A session held back for CPU
+## A session held back for CPU or memory
 
 The server reads each session VM's unit cgroup on the host
 (`/sys/fs/cgroup/aether.slice/aether-vm-<run id>.service/`: `cpu.stat`,
 `cpu.pressure`, `cpu.max`) every 10 seconds and keeps about a minute.
 `run.held` ([local-gateway.md](local-gateway.md)) answers with up to two
-lines. They say "this session's VM" because the unit also runs Cloud
+CPU lines. They say "this session's VM" because the unit also runs Cloud
 Hypervisor's and the file server's threads, and they never name another
 session.
 
@@ -996,11 +1008,30 @@ session.
 
 Time the limit stops the unit counts as waiting too, so with both lines the
 second ends at "the last minute.". A window other than a minute is given in
-seconds. There are no lines for a VM waiting on the model or on disk, for a
+seconds. There are no CPU lines for a VM waiting on the model or on disk, for a
 frozen, paused, sleeping or stopped VM, in its first 30 seconds of readings, or for a
 session in a Docker container. The waiting line cannot tell other work from
 the VM's own threads queueing for fewer free CPUs than they number: two busy
 threads in one cgroup on a one-CPU host read as 100% waited.
+
+`run.held` also says when the [memory brake](#recover-from-memory-pressure)
+froze the VM or the memory guard saved it to disk, also while the VM is
+asleep. A line about a freeze or a save that ended stays for an hour.
+
+| Line | Shown when |
+| --- | --- |
+| `This session's VM has been frozen for 12 min: the server was running out of memory. It carries on by itself once memory is free again.` | The brake keeps the VM frozen. For a VM a server before this one froze, `for 12 min` reads `since before the server restarted` |
+| `This session's VM was frozen for 45 s, until 3 min ago: the server was running out of memory.` | The brake's last freeze ended, thawed or saved, in the last hour |
+| `This session's VM was saved to disk 4 min ago: the server was running out of memory. It wakes on its own once memory is free again.` | The VM sleeps, saved for memory. The last sentence is `It wakes on its next use.` when the guard does not wake it itself: the session was idle, or the guard's wake failed |
+| `This session's VM was saved to disk for memory for 10 min, until 2 min ago.` | The VM woke from a save for memory in the last hour |
+
+The guard freezes a VM for the length of its save too; that freeze has no
+line of its own. The server keeps these facts in memory only: after a
+restart it tells of a VM it finds frozen, and of no earlier freeze or save.
+
+The session's own agent reads the same lines as `vm_held_back` in `aether-internal
+status` and `aether_status` ([coordination.md](coordination.md)), as
+evidence, not proof, that a timeout was the machine's and not its work's.
 
 ## Capture an unresponsive host
 
@@ -1241,7 +1272,19 @@ holds the latest VM counts. A server start deletes counter rows older than
 | `wait-end` | One that waited stopped waiting | `launch`, `subsession` | `started`, `refused`, `cancelled`, `expired` (a launch only) |
 | `pass` | A launch was admitted while launches waited for room | `launch` | |
 | `freeze` | The memory brake froze at least one session VM, once each time it engages | | |
-| `save` | The memory guard, or an admission short of memory, saved a session VM to disk | `idle`, `working`, `closed` (a closed session's VM, stopped and not saved) | |
+| `freeze` | A session VM's brake freeze ended, thawed or saved; `waited_seconds` is how long it was frozen, to the nearest second, and for one that ended in a save until the save was done | `thawed` | |
+| `save` | The memory guard, or an admission short of memory, saved a session VM to disk | `idle`, `working`, `closed` (a closed session's VM, stopped and not saved). `working` is the agent's state when the guard listed the VMs it could save: a VM whose agent was idle then but whose guest was busy, or that was frozen, wakes as a working one yet counts `idle` | |
+| `save` | A session VM was saved to disk while its agent had a live background task it does not wait for, which only an Enhanced Claude Code session reports: by the idle sleep, or by the memory guard or an admission short of memory, which also count it above | `background` | `idle-sleep`, `memory` |
+| `vm-time` | Written about once a minute while session VMs are awake | `awake`: `waited_seconds` is the time session VMs were awake or frozen, summed over the VMs, counted every 5 seconds as the fewer of that count and the one before | |
+
+`vm-time awake` is not logged, and `server.capacity` and
+`cloudfield-server status` do not list it with the counters:
+`server.capacity` gives it as `awake_vm_seconds_day` and
+`awake_vm_seconds_fortnight`. Divide another counter by that / 3600, when it is there, for a
+rate per hour of awake VM: the seconds frozen (`freeze thawed`) or the saves
+of working VMs (`save working`), or the saves with a live background task
+(`save background`). A released dashboard lists `freeze thawed`
+under "All N counters".
 
 Each row holds the `count` and the sum of each event's figures, in bytes:
 
@@ -1261,7 +1304,8 @@ Each row holds the `count` and the sum of each event's figures, in bytes:
 - `vm_bytes`: what a saved VM held.
 - `waited_seconds` and `max_waited_seconds`: the total and the longest
   wait: for a launch from when it was asked for, for a subsession from its
-  first refusal for room, when its parent was told it waits. A subsession held behind a waiting sibling
+  first refusal for room, when its parent was told it waits; for
+  `freeze thawed` and `vm-time awake`, the time in the table above. A subsession held behind a waiting sibling
   that then starts at its first attempt is not counted.
 - `last_at`, `last_run` and `last_text`: the counter's latest event, with
   the refusal as its caller got it.
@@ -1274,6 +1318,15 @@ What the counts are not:
   that ask while a wake runs share it and its counter.
 - A waiting subsession's refusals are counted as `refusal` too (`launch`,
   then `launch-retry`), beside its `wait`.
+- `save background` reads the agent's tasks as the save begins and counts
+  only a save that succeeded. Only an Enhanced Claude Code session reports
+  its tasks; a Standard session, or a dev server run in a terminal, is never
+  counted. A task the agent waits for, such as a subagent or a workflow,
+  is not counted unless its wait was dismissed: it keeps the VM awake
+  through the idle check. The tasks counted are ones the agent does not wait
+  for: a background shell, which may be a finished-soon check or an idle dev
+  server alike. A guard save of a working VM with such a shell counts as
+  `working` and as `background`.
 - A disk refusal's figures are in its text. A refusal for browser CPU is
   not counted.
 - An event whose end falls in a server restart, such as a waiting
@@ -1407,10 +1460,10 @@ launch retried on an older image, is on the line twice.
 | `helper_boot_ms` | VM: the helper's `Boot`: the setup script, then the main process. |
 | `agent_ms` | Attaching to the agent. In a Docker container, also creating and starting the container. An Enhanced session's agent starts after the launch returned, on a line of its own. |
 | `wait_for_save_ms` | Wake: waiting for a save still in progress when the wake was asked for. |
-| `restore_ms` | Wake: Cloud Hypervisor loading the saved memory. |
+| `restore_ms` | Wake: Cloud Hypervisor mapping the saved memory. |
 | `resume_ms` | Wake: resuming the guest. |
 | `helper_ms` | Wake: until the guest's helper answers. |
-| `saved_state_ms` | Wake: setting the guest's clock, recording the wake and deleting the saved state. |
+| `saved_state_ms` | Wake: setting the guest's clock and recording the wake. The saved state stays: the guest's memory is mapped from it. |
 | `reattach_ms` | Wake: taking up the agent, its terminal, the diff watch and the terminals again. In a Docker container, also starting the container. |
 
 An Enhanced session's launch returns before its agent has started. The start
@@ -1716,15 +1769,30 @@ sleeping session, Standard or Enhanced: mail, `cloudfield-internal report
 A Standard session's Chat and Terminal views, and an Enhanced session's
 Chat view, show **Asleep since** with a **Wake** button while it sleeps.
 
-A wake reads all of the saved memory before the VM runs. On a hosted test
-runner, a VM with 1.3 GiB of saved memory woke in 1.9 to 8.5 seconds with
-the file read from disk, and in about 1 second with it still in the host's
-page cache. Cloud Hypervisor can also load the memory on demand, which ran
-the first command 0.8 to 1.5 seconds after the wake began, and Cloudfield
-does not use it: through v55.0 Cloud Hypervisor takes a page that is already
-there as loaded, so with v54.1 a page anything on the host had touched first
-kept zeros, and VMs died as they woke
-([vm-guest.md](vm-guest.md#save-and-restore)). On a test host, a
+A wake maps the saved memory and reads none of it before the VM runs: the
+guest reads each page from its memory file when it first uses it
+([vm-guest.md](vm-guest.md#save-and-restore)). On a hosted test runner, a
+5 GiB VM whose memory file held 1.9 GiB woke in 1.1 seconds with the file
+out of the host's page cache and in 0.2 to 0.7 seconds with it cached
+(`TestKVMSleepWakeChain`). The cost moves to the first use of the memory:
+on that runner, which is itself a VM, the first write to 341 MiB the guest
+had not written since the wake took 5.5 to 10.8 seconds, and writing the
+same memory again 0.2 to 0.35 seconds.
+
+A woken session differs from one that never slept in three more ways:
+
+- Its memory file stays on disk for as long as it runs, about the size of
+  the memory the guest holds, and disk reclaim cannot free it
+  ([Recover from disk pressure](#recover-from-disk-pressure)).
+- It depends on the data filesystem while it runs: an I/O error there, or
+  XFS shutting down, kills the VM's monitor, and its processes with it.
+- The memory it has read and not written is page cache of that file, which
+  the host counts as available and drops under pressure. A host short of
+  memory so shows woken guests stalling on disk reads before available
+  memory reaches the floor, and the memory guard's stall trigger is what
+  acts on it ([Recover from memory pressure](#recover-from-memory-pressure)).
+
+On a test host, a
 message to a sleeping Claude Code or Codex session running a dev server and
 a `docker compose` stack was accepted 0.7 to 1.5 seconds after it was sent,
 and a start from disk after a failed restore took 5 seconds. The Chat view
@@ -1760,12 +1828,14 @@ what is kept, and the first line of the restore's error. A wake that then
 cannot reattach to the session says in its error that the session started
 from its disk without its processes, with that first line. A guest
 that keeps running but does not answer within 90 seconds holds the session
-from then on: its saved state is deleted, and the wake takes the guest up
-as it is, or saves it again when the agent cannot be reached. A wake also
+from then on: the record no longer says saved, its saved state stays on
+disk as the file the guest's memory is mapped from, and the wake takes the
+guest up as it is, or saves it again when the agent cannot be reached. A wake also
 ends as soon as the VM stops under it, with
 `the session's container exited with status <n> while the session woke`,
 rather than after its time runs out: 3 minutes, plus 1 second per 20 MiB
-of saved memory to read it back
+of saved memory, which is more than a wake needs now that it maps that
+memory and reads none of it
 ([vm-guest.md](vm-guest.md#save-and-restore)).
 
 A saved VM takes about as much disk as the memory its processes use, after

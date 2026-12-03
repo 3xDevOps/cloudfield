@@ -2,11 +2,17 @@ package relay
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"errors"
+	"math"
 	"net"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
+
+	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
 )
 
 // shortWriter accepts two bytes of a write and fails the rest.
@@ -138,5 +144,39 @@ func TestEndedMonthIsSavedAfterAFailedWrite(t *testing.T) {
 	}
 	if got := store.months[monthOf(next)]; got != 7 {
 		t.Fatalf("new month saved %d, want 7", got)
+	}
+}
+
+// TestEgressStopsAtTheLargestCount has a regional relay report more bytes
+// than the month's count holds, on an edge that then relays bytes itself:
+// the count stays at its largest, the edge throttled, and what the store
+// saved loads again when the edge next starts.
+func TestEgressStopsAtTheLargestCount(t *testing.T) {
+	store, err := edgestore.Open(filepath.Join(t.TempDir(), "edge.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err = store.AddEgress(t.Context(), monthOf(time.Now()), 5); err != nil {
+		t.Fatal(err)
+	}
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{Origin: "https://edge.example", EdgeKey: key, Directory: &fakeDir{}, Egress: store, EgressBudget: 1}
+	for range 2 {
+		r, err := New(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.egress.add(math.MaxUint64)
+		r.count(1)
+		if m := r.Metrics(); m.EgressThisMonth != math.MaxInt64 || !m.Throttled {
+			t.Fatalf("egress %d, throttled %v; want the largest count, throttled", m.EgressThisMonth, m.Throttled)
+		}
+		if err := r.Shutdown(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

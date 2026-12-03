@@ -181,6 +181,10 @@ func TestUniversalConnectorThroughTheEdge(t *testing.T) {
 		t.Run(string(policy), func(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t)
+			// The connector is the same at an edge with regional relays.
+			if policy == edgeproto.PolicyAccount {
+				h.listRegionals(1)
+			}
 			client := newConnectorClient(t)
 			s1 := h.newConnectorServer(policy, client, sshd.Services{})
 			s2 := h.newConnectorServer(policy, client, sshd.Services{})

@@ -50,6 +50,7 @@ func init() {
 			// agent's own status reports land on it.
 			Reports:     d.Runs,
 			Waits:       d.Runs,
+			Held:        d.Runs,
 			Outcomes:    d.Runs,
 			Sudo:        d.Runs,
 			Development: d.Runs,
@@ -66,6 +67,7 @@ func init() {
 			Waker:             d.Runs,
 			ReminderAdmission: newCoordReminderAdmission(d),
 			HoldWake:          rooms.HoldWake,
+			WakeSweep:         d.Config.WakeSweep,
 		})
 		if err != nil {
 			return nil, err

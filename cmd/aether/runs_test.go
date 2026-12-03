@@ -146,7 +146,7 @@ func TestRunViewShowsReportAndAnswerableOptions(t *testing.T) {
 	r := protocol.Run{ID: "r1", WorkspaceID: "ws1", Status: "needs-attention", Activity: "needs-you", Reason: "needs input: which build dir?",
 		Branch: "aether/run-x", PendingInputs: []domain.RunInputRequest{{ID: "req-1", Kind: "permission"}},
 		Harness: "claude", Mode: "acp", Model: "opus", ParentRunID: "r0", RootRunID: "r0", ChildPurpose: "fix the build", Detached: true, Children: "off",
-		UnackedMessages: 2, OldestUnackedAt: &oldest, ControllerMemberID: "m1",
+		UnackedMessages: 2, OldestUnackedAt: &oldest, ControllerMemberID: "m1", Stalled: "owed-wake", NeedsYouSince: &oldest,
 		WaitConditions: []protocol.WaitCondition{{ID: "wat-1", Spec: "pr:acme/app#7:checks", Kind: protocol.WaitKindPRChecks, State: "resolved", Outcome: "failed"}}}
 	c := fakeControlMethods(t, map[string]*fakeReply{
 		protocol.MethodRunGet:        {result: protocol.RunResult{Run: r}},
@@ -167,7 +167,7 @@ func TestRunViewShowsReportAndAnswerableOptions(t *testing.T) {
 	}
 	want := map[string]any{
 		"id": "r1", "workspace_id": "ws1", "workspace": "demo", "status": "Needs you", "state": "needs-attention",
-		"reason": "needs input: which build dir?", "branch": "aether/run-x",
+		"reason": "needs input: which build dir?", "stalled": "owed-wake", "needs_you_since": oldest, "branch": "aether/run-x",
 		"pending_inputs": []any{map[string]any{"kind": "permission", "request_id": "req-1", "options": []any{
 			map[string]any{"id": "allow-1", "label": "Allow once", "kind": "allow_once"},
 			map[string]any{"id": "reject-1", "label": "Reject", "kind": "reject_once"},

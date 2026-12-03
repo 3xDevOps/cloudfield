@@ -81,7 +81,10 @@ func (h Hello) PublicKey() (ssh.PublicKey, error) {
 // member ignores it. Notices holds a Notice for each retiring or retired
 // relay origin, and NoticesSignature is SignNotices' over them, sent only
 // to a server whose hello had a NoticeNonce; a server that does not know
-// the members ignores them.
+// the members ignores them. RegionalRelays lists the regional relays of
+// the edge, each written as CanonicalOrigin writes it, for the server to
+// choose from with Home; a server that does not know the member ignores
+// it.
 type Ready struct {
 	ServerID         string            `json:"server_id"`
 	State            string            `json:"state"`
@@ -89,6 +92,7 @@ type Ready struct {
 	RelayOrigins     []string          `json:"relay_origins,omitempty"`
 	Notices          Notices           `json:"notices,omitempty"`
 	NoticesSignature OptionalBytes     `json:"notices_signature,omitempty"`
+	RegionalRelays   []string          `json:"regional_relays,omitempty"`
 }
 
 // MaxRelayOrigins bounds the relay origins an edge serves, and the
@@ -101,13 +105,19 @@ const MaxRelayOrigins = 16
 // is sent only to a server at VersionHTTP or later. ClientAddr is
 // edge-asserted, for logs and rate limits only, never for
 // authentication; an http open, which carries requests of many clients,
-// has none.
+// has none. RegionalRelay and RegionalPass are set together, on a KindSSH
+// open to a server at VersionRegionalRelay or later: the server then
+// attaches the connection at that regional relay, written as
+// CanonicalOrigin writes it, with RegionalPass, its SideServer
+// RegionalPass, instead of dialing the data socket.
 type Open struct {
-	ConnID     string `json:"conn_id"`
-	Ticket     string `json:"ticket"`
-	Kind       string `json:"kind"`
-	Grant      string `json:"grant,omitempty"`
-	ClientAddr string `json:"client_addr,omitempty"`
+	ConnID        string `json:"conn_id"`
+	Ticket        string `json:"ticket"`
+	Kind          string `json:"kind"`
+	Grant         string `json:"grant,omitempty"`
+	ClientAddr    string `json:"client_addr,omitempty"`
+	RegionalRelay string `json:"regional_relay,omitempty"`
+	RegionalPass  string `json:"regional_pass,omitempty"`
 }
 
 // OpenResult (server to edge) answers every open. An empty Error means the
@@ -192,6 +202,47 @@ type Drain struct {
 	JitterMS     int64 `json:"jitter_ms,omitempty"`
 }
 
+// Home (server to edge) names the regional relay, among those Ready
+// listed, that answered the server fastest, or none when the edge itself
+// did. The server sends one after each measurement. The edge takes a relay
+// it does not list as none, and an edge that does not know the message
+// skips it.
+type Home struct {
+	RegionalRelay string `json:"regional_relay,omitempty"`
+}
+
+// ConnClosed (server to edge) reports that the connection ConnID, which an
+// Open had the server attach at a regional relay, ended. Error is why the
+// server could not attach it, empty for a connection that ended later. A
+// server sends it on a control connection at VersionRegionalRelay or
+// later; the edge ignores one for a connection it does not hold at a
+// regional relay for that server.
+type ConnClosed struct {
+	ConnID string `json:"conn_id"`
+	Error  string `json:"error,omitempty"`
+}
+
+// CloseConn (edge to server) has the server close the connection ConnID
+// it attached at a regional relay. The server ignores one it does not
+// hold. Sent only to a server at VersionRegionalRelay or later.
+type CloseConn struct {
+	ConnID string `json:"conn_id"`
+}
+
+// Carried (edge to server) lists the connections the edge holds for the
+// server at regional relays. The edge sends it once, right after Ready, to
+// a server at VersionRegionalRelay or later. The server closes every
+// connection it attached at a regional relay that Conns does not list,
+// and answers ConnClosed for each it lists that the server does not hold.
+type Carried struct {
+	Conns []CarriedConn `json:"conns"`
+}
+
+// CarriedConn is one connection in Carried.
+type CarriedConn struct {
+	ConnID string `json:"conn_id"`
+}
+
 // Ping and Pong keep the control channel alive: see PingInterval and
 // ControlIdleTimeout.
 type (
@@ -214,6 +265,10 @@ func (AccountDeleted) controlType() string         { return "account_deleted" }
 func (AccountDeletionApplied) controlType() string { return "account_deletion_applied" }
 func (Unenroll) controlType() string               { return "unenroll" }
 func (Drain) controlType() string                  { return "drain" }
+func (Home) controlType() string                   { return "home" }
+func (ConnClosed) controlType() string             { return "conn_closed" }
+func (CloseConn) controlType() string              { return "close_conn" }
+func (Carried) controlType() string                { return "carried" }
 func (Ping) controlType() string                   { return "ping" }
 func (Pong) controlType() string                   { return "pong" }
 
@@ -282,6 +337,19 @@ func usableOrigins(list []string) []string {
 	return out
 }
 
+// usableRegionalRelays keeps the entries of list that are origins written
+// as CanonicalOrigin writes them, MaxRegionalRelays at most, so that, as
+// with usableOrigins, a list from a later edge never refuses the ready.
+func usableRegionalRelays(list []string) []string {
+	var out []string
+	for _, o := range list {
+		if _, err := Origin(o); err == nil && CanonicalOrigin(o) == o && len(out) < MaxRegionalRelays {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
 func (m Open) validate() error {
 	switch {
 	case !ValidConnID(m.ConnID):
@@ -301,6 +369,18 @@ func (m Open) validate() error {
 		if _, err := netip.ParseAddrPort(m.ClientAddr); err != nil {
 			return fmt.Errorf("client address: %w", err)
 		}
+	}
+	if m.RegionalRelay == "" && m.RegionalPass == "" {
+		return nil
+	}
+	_, err := Origin(m.RegionalRelay)
+	switch {
+	case m.Kind != KindSSH:
+		return fmt.Errorf("a %s open names a regional relay", m.Kind)
+	case err != nil || CanonicalOrigin(m.RegionalRelay) != m.RegionalRelay:
+		return fmt.Errorf("regional relay %q is not a canonical origin", m.RegionalRelay)
+	case m.RegionalPass == "" || len(m.RegionalPass) > MaxGrantSize:
+		return errors.New("an open that names a regional relay needs a regional pass")
 	}
 	return nil
 }
@@ -369,6 +449,30 @@ func (Drain) validate() error     { return nil }
 func (Ping) validate() error      { return nil }
 func (Pong) validate() error      { return nil }
 
+func (m ConnClosed) validate() error {
+	return validateReply(m.ConnID, m.Error)
+}
+
+func (m CloseConn) validate() error {
+	if !ValidConnID(m.ConnID) {
+		return fmt.Errorf("invalid conn id %q", m.ConnID)
+	}
+	return nil
+}
+
+func (m Carried) validate() error {
+	for _, c := range m.Conns {
+		if !ValidConnID(c.ConnID) {
+			return fmt.Errorf("invalid conn id %q", c.ConnID)
+		}
+	}
+	return nil
+}
+
+// A Home naming what the edge does not list counts as none there, so no
+// value ends the control channel.
+func (Home) validate() error { return nil }
+
 func validateReply(id, errText string) error {
 	if !ValidConnID(id) {
 		return fmt.Errorf("invalid id %q", id)
@@ -427,6 +531,7 @@ func DecodeControl(data []byte) (Message, error) {
 		}
 		r := m.(Ready)
 		r.RelayOrigins = usableOrigins(r.RelayOrigins)
+		r.RegionalRelays = usableRegionalRelays(r.RegionalRelays)
 		return r, nil
 	case "open":
 		return decodeAs[Open](data)
@@ -452,6 +557,14 @@ func DecodeControl(data []byte) (Message, error) {
 		return decodeAs[Unenroll](data)
 	case "drain":
 		return decodeAs[Drain](data)
+	case "home":
+		return decodeAs[Home](data)
+	case "conn_closed":
+		return decodeAs[ConnClosed](data)
+	case "close_conn":
+		return decodeAs[CloseConn](data)
+	case "carried":
+		return decodeAs[Carried](data)
 	case "ping":
 		return decodeAs[Ping](data)
 	case "pong":

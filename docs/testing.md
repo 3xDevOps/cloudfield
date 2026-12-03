@@ -23,8 +23,9 @@ pull request sessions are in
 | The role card or the guidance behind it (`internal/coordhooks/guide.go`, `internal/coordcli`, `internal/mcpbridge`) | [Session prompt eval](#session-prompt-eval) | Claude Code signed in, git, Go, spends tokens |
 | Native hook adapters (the `.mjs` files in `internal/coordhooks` and `internal/agentstatus`) | `make test-native-hooks` | Node 22.13+ |
 | `cmd/aether-edge`, `internal/edge` | `go test -race ./internal/edge/edgetest/` | Go |
+| `aether-edge relay`, `internal/edge/regional` | `go test -race ./internal/edge/regional/ ./cmd/aether-edge/` | Go |
 | `images/edge/Dockerfile` | [The edge image](#the-edge-image) | Docker, curl |
-| The edge store or `scripts/edge-update.sh` | `make test-edge-upgrade` | root, Docker with Compose and buildx, jq, curl |
+| The edge store or `scripts/edge-update.sh` | `make test-edge-upgrade` | root, Docker Engine 27 or later with Compose 2.19 or later and buildx, jq, curl |
 | `images/browser/` | `make browser-image && make browser-smoke` | Docker |
 | `android/` | `make android` | Docker |
 | `internal/vmimage` | `go test ./internal/vmimage`, then [`make test-kvm`](#vm-tests) | e2fsprogs, qemu-utils; root for the owner test |
@@ -42,7 +43,7 @@ checkptr, which `-race` turns on, is off for the SQLite library's packages
 and stays on for every other package. `make test TEST_RACE=` drops the race
 detector and those `-gcflags`; the SQLite driver is transpiled C, which the
 detector slows ten to twenty times (`internal/store` takes 26 s without it and
-over five minutes with it). In CI `make test` and `make test-store` run with
+over five minutes with it). In CI every unit test runs with
 `-race` on every event, pull requests included: a race that first showed in
 the merge queue failed every entry queued behind it.
 
@@ -52,15 +53,27 @@ with one CPU and memory to spare, where one measured run took 1160 s
 instead of 1880 s under the race detector, kept the CPU full and used
 1.2 GiB more memory.
 
-`make test-store` runs `internal/store` alone under `-race` with the same
-`-gcflags`. CI runs it on every event as the `store-tests` job and leaves
-`internal/store` out of `build-and-test`'s `make test`.
+`make test-shards` runs the same tests as `make test` in four processes, each
+with a share of every package's tests: the tests whose names end in a letter
+of one of the `TEST_SHARDS` ranges, and in the last process the tests no
+range names. A test that does not call `t.Parallel` runs alone in its
+process, so a package with many of them fills one CPU however many the
+machine has; `make -j4 test-shards TEST_PKGS=./internal/scheduler` runs the
+four processes at once, and `-O` keeps their output apart.
+`make test-shards-1of2` and `make test-shards-2of2` run two of the four
+processes each.
+
+`make test-store` is `make test-shards` for `internal/store` alone, always
+under `-race`. CI leaves `internal/store` out of `build-and-test`'s
+`make test` and runs it on every event as the two `store-tests` jobs, a half
+each.
 
 ```sh
 make test                                   # everything
 make test TEST_PKGS=./internal/store        # only these packages
 make test TEST_SKIP=./internal/ptyhost      # everything but these
 make test TEST_P=4                          # four packages at a time
+make -j4 -O test-shards TEST_PKGS=./internal/scheduler   # one package, four processes
 go test -race ./internal/scheduler -run '^TestName$' -v
 ```
 
@@ -153,6 +166,7 @@ when Docker is unreachable; it does not skip.
 | `INTEGRATION_SKIP` | Packages to leave out |
 | `INTEGRATION_RUN` | Passed to `go test -run` |
 | `INTEGRATION_SKIP_PATTERN` | Passed to `go test -skip` |
+| `INTEGRATION_SHARDS` | A number of processes to spread each package's tests over, all running at once ([Several processes for one package](#several-processes-for-one-package)); `make test-agents` reads it too |
 
 CI runs the suite as root. Run it the same way to match:
 
@@ -164,29 +178,58 @@ Without `sudo`, session containers use your uid, because the scheduler hands the
 checkout to the container user and an unprivileged process can only hand
 files to itself.
 
-`make test-integration` and `make test-agents` run with `-race`. A non-empty
-`INTEGRATION_NORACE` turns it off. CI runs the Docker suites with `-race`:
-once when a pull request is marked ready, in the merge queue and on `main`.
+`make test-integration` and `make test-agents` run with `-race` and the
+`-gcflags` of [`make test`](#unit-tests), which turn checkptr off for the
+SQLite library's packages. A non-empty `INTEGRATION_NORACE` drops both. CI
+runs the Docker suites with `-race`: once when a pull request is marked
+ready, in the merge queue and on `main`.
 
 CI splits the suite into four jobs. Each test of `./internal/server` runs in
 exactly one of them: three jobs take tests by name, and
 `integration (server-rest, browser)` skips those names, so it runs every
 other test in the package, a new one included. The name lists are the
-`SERVER_*_TESTS` variables at the top of `.github/workflows/ci-suite.yml`.
+`SERVER_*_TESTS` variables in `.github/server-test-lists.env`.
 To repeat a job that failed:
 
 | CI job | Variables |
 | --- | --- |
-| `integration (server-rest, browser)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SKIP_PATTERN='^TestIntegration(Chaos\|Coordination\|EndToEnd\|MultiMember\|ServerUpdate\|MailRead\|RepeatReports\|Restart)'` with the [browser image](#the-browser-companion) variables, after `make browser-smoke`, then the browser runtime tests |
-| `integration (server-restart, server-flows)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(MailRead\|RepeatReports\|Restart)'`, then `INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(EndToEnd\|MultiMember\|ServerUpdate)'` |
+| `integration (server-rest, browser)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_SKIP_PATTERN='^TestIntegration(Chaos\|Coordination\|EndToEnd\|MultiMember\|ServerUpdate\|MailRead\|RepeatReports\|Restart)'` with the [browser image](#the-browser-companion) variables, after `make browser-smoke`, then the browser runtime tests |
+| `integration (server-restart, server-flows)` | `make test-integration-apart INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(MailRead\|RepeatReports\|Restart\|EndToEnd\|MultiMember)'`, which runs each test in a process of its own, one per CPU and at most six at once (`make test-integration` with the same variables runs them one after another), then `make test-integration INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegrationServerUpdate'` |
 | `integration (scheduler, other packages)` | `INTEGRATION_SKIP="./internal/harness ./internal/server" INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'` |
-| `integration (server-chaos, agents, smoke)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(Chaos\|Coordination)'`, then `AETHER_ACP_IMAGE=aether-standard:local INTEGRATION_PKGS=./internal/scheduler INTEGRATION_RUN='^TestIntegrationAssistantIssuerMatchesTheBundledCLIs$'`, the [smoke tests](#real-agent-smoke-tests) and [`make test-agents`](#real-agents-against-a-mock-model) |
+| `integration (server-chaos, agents, smoke)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_RUN='^TestIntegration(Chaos\|Coordination)'`, then `AETHER_ACP_IMAGE=aether-standard:local INTEGRATION_PKGS=./internal/scheduler INTEGRATION_RUN='^TestIntegrationAssistantIssuerMatchesTheBundledCLIs$'`, the [smoke tests](#real-agent-smoke-tests) and [`make test-agents INTEGRATION_SHARDS=3`](#real-agents-against-a-mock-model) |
 
 The merge queue and `main` run the Docker suites on amd64 and also run the
 `arm64` job: the standard-image and browser-image builds, the smoke tests,
 `make browser-smoke` and the browser runtime tests on a native arm64 runner.
 
 CI sets `GOFLAGS=-v`, so each test's duration is in the job log.
+
+### Several processes for one package
+
+A test binary runs its tests one after another unless they call
+`t.Parallel`. `INTEGRATION_SHARDS=<n>` makes `go test` run each package's
+binary through `scripts/go-test-shards.sh` (`go test -exec`), which starts
+`n` processes of it at once. The binary's own `-test.list` names its
+top-level tests and test `i` of that list goes to process `i` modulo `n`, so
+each test runs in exactly one process and a new test needs no entry
+anywhere. A package with fewer than two tests runs as it does without the
+variable.
+
+The output of each process is printed whole once all have ended, under
+`ok process <i> (<seconds> s)` or `FAIL process <i> (<seconds> s)`, the
+failed ones last, and `go test` fails the package when any process failed.
+Without `-v`, `go test` prints it only for a package that failed.
+
+Use it for tests that wait on containers or timers more than they compute,
+as those of `internal/server` do. The processes share the host's CPUs and
+its Docker daemon, so timing-sensitive tests fail once the CPUs are busy: CI
+sets no `INTEGRATION_SHARDS` for `integration (scheduler, other packages)`,
+where 2 to 8 processes on three or four CPUs failed
+`TestIntegrationSharerPinDocker` and
+`TestTheMemoryBrakeLeavesASessionWhoseAgentStartsRunning` in
+`internal/scheduler` and
+`TestControlExpandedAdmissionSpansBlockedResponse` in `internal/sshd`.
+`INTEGRATION_RUN` must select top-level tests, not subtests.
 
 Some tests take an image from the environment:
 
@@ -528,12 +571,16 @@ a pull request's checks and one another's merge, read from a stand-in pull
 request source, and fall asleep. When the first condition resolves its
 session must be started and the model must receive the inbox prompt, once,
 with one inbox message naming the outcome, while the other session stays
-asleep until its own resolves. The count is taken after the woken session
-has been quiet for longer than the server's 30 second wake retry.
+asleep until its own resolves. These servers retry an owed wake every 2
+seconds instead of 30 and read a pull request every 4 seconds instead of
+every minute (`Config.WakeSweep`, `Config.WaitPoll`); the count is taken
+after the woken session has been quiet through five retries.
 `TestIntegrationRefusedWakeIsKept` resolves the condition while the runtime
 reports no available memory: the wake is refused with `scheduler:
 insufficient host memory headroom`, the session stays asleep, and once
-memory is back the server wakes it once without being asked.
+memory is back the server wakes it once without being asked. Memory stays
+short for 20 seconds, past the last of the retries a refused wake gets 1, 2,
+4 and 8 seconds apart, so only the periodic retry can land the wake.
 `TestIntegrationClaudeQueuedMessage` ends a turn with a shell command
 running in the background until a file exists. Only the turn of a plain
 message sent then creates the file, so the agent must take that message
@@ -887,12 +934,52 @@ from
 [`packaging/nginx/aether-edge.conf.example`](../packaging/nginx/aether-edge.conf.example)
 in front of the edge, and skips when `nginx` is not on `PATH`. It checks
 sign-in, a claim, a relayed connection held silent past nginx's 60-second
-read timeout, and that a request with a forged `X-Forwarded-For` is recorded
-under the address nginx saw. It takes about 80 seconds:
+read timeout, that nginx passes the edge's route answer to a
+[regional relay](edge.md#regional-relays) (a `200` with headers, to a
+request that asked for an upgrade) at once and the client then connects
+through that relay, and that a request with a forged `X-Forwarded-For` is
+recorded under the address nginx saw. It takes about 85 seconds:
 
 ```sh
 sh scripts/edge-nginx-test.sh
 ```
+
+### Regional relays
+
+`internal/edge/edgetest` runs real regional relays
+(`internal/edge/regional`) on loopback origins beside its edge, with a proxy
+that makes the path to the edge 300ms long so servers choose a relay.
+`TestRelayedSessionEndsWhenItsServerStaysAway` waits out the real 30-second
+grace, and `TestRelayedSessionOutlivesAFlappingControlChannel` the server's
+real reconnect backoff, about a minute. `cmd/aether-edge` runs
+`aether-edge serve` and two `aether-edge relay` processes with a server's
+edge agent and the client's dialer, one connection through each relay; it
+needs `127.0.0.2` and `127.0.0.3` as loopback addresses and skips without
+them:
+
+```sh
+go test -race ./internal/edge/relay/ ./internal/edge/agent/ ./internal/edge/edgetest/
+go test -race ./cmd/aether-edge/ -run '^TestServeHandsConnectionsToRelayProcesses$' -v
+```
+
+No test puts a relay on another machine than the edge. Before an edge that
+people use lists a relay, run two relays from
+[`packaging/edge/compose.relay.yaml`](../packaging/edge/compose.relay.yaml)
+on hosts in two regions, a throwaway edge that lists both, and a server
+near each, and check:
+
+| Check | How |
+| --- | --- |
+| Each server chose the relay near it | `sudo cloudfield-server edge status` on each server: the `regional` line |
+| A connection goes through the relay | `sudo -u aether-edge aether-edge relays list` on the edge's host counts it under `CONNECTIONS`, and `relayed_bytes` of `curl -fsS https://<regional-relay-host>/v1/relay` grows while it is used |
+| The relay sees client addresses, over IPv4 and IPv6 | The `curl -4` and `curl -6` check of [Regional relays](edge.md#regional-relays) |
+| A stopped relay costs one fallback | `sudo docker compose stop` on the relay's host, then connect: the client prints the two fallback lines once; 20 seconds later `relays list` shows the relay `down` and a new client connects without them |
+| The relay carries a fetch faster than the edge | In a repository linked with `cloudfield link`, `time git fetch aether` before the relay is stopped, and again within 10 minutes of the two fallback lines, while the client asks for no relay |
+| An idle connection stays open | Through each relay, leave `cloudfield terminal` open and untouched for 10 minutes, then type in it |
+| A revocation ends a connection at once | `cloudfield logout` on the client while a connection through the relay is open |
+| A server cut off from the edge closes its connections | Block the server's traffic to the edge's address only: connections through the relay close within about 90 seconds |
+| The edge's own proxy passes the route answer | Connect through the relay with the proxy the edge will run behind in front of it |
+| The updater updates and rolls back a relay | With [the updater](edge.md#updating-a-regional-relay) on a relay's host and `.env` pinned to a release before its channel's, `sudo aether-edge-update` prints `now running <release>`, `curl -fsS https://<regional-relay-host>/v1/relay` shows that `release`, and 20 seconds later `relays list` shows the relay `up`; `sudo aether-edge-update --rollback` does the same for the release before |
 
 ### The edge image
 
@@ -900,9 +987,11 @@ sh scripts/edge-nginx-test.sh
 [`images/edge/Dockerfile`](../images/edge/Dockerfile) image with fake GitHub
 credentials. It checks that the image runs as a non-root user with no shell,
 fails to start without configuration, passes its healthcheck, stops cleanly
-on `SIGTERM` without logging the secret, and keeps its key on its volume. It
-needs a container runtime, so it is not part of `make test-scripts`. The
-second argument names the runtime (default `docker`):
+on `SIGTERM` without logging the secret, and keeps its key on its volume, and
+that `relay` refuses the edge's volume, passes its healthcheck on one of its
+own and stops cleanly. It needs a container runtime, so it is not part of
+`make test-scripts`. The second argument names the runtime (default
+`docker`):
 
 ```sh
 make edge-image
@@ -926,7 +1015,9 @@ edge-go-version-test: images/edge/Dockerfile builds with golang:1.26.8, but go.m
 `TestEdgeUpgrade` updates real edge containers with
 [`scripts/edge-update.sh`](../scripts/edge-update.sh), from the releases
 edge hosts run to builds of this tree. It needs root (the data directory
-belongs to uid 65532), Docker with Compose and buildx, `jq`, `curl`, Go,
+belongs to uid 65532), Docker Engine 27 or later, which gives the regional
+relay's IPv6 network a subnet, with buildx and Compose 2.19 or later, which
+reads the `!reset` tag in the relay's override file, `jq`, `curl`, Go,
 network access to github.com, and git history with tags:
 
 ```sh
@@ -940,7 +1031,10 @@ names. While no pointer exists it starts from the previous tag
 (`git describe --tags HEAD^`). Each starting release is built in a
 `git worktree` into a local registry, runs from
 `packaging/edge/compose.yaml` behind nginx, has real servers enroll and be
-claimed, and is updated to this tree as `v99.0.1`. From the first starting
+claimed, and is updated to this tree as `v99.0.1`. Beside it a
+[regional relay](edge.md#regional-relays) runs `v99.0.1` from
+`packaging/edge/compose.relay.yaml` with its own updater, on the test network
+with the test's certificate, and the edge lists it. From the first starting
 point the test goes on through three more builds of this tree with an extra
 migration: one that fails, one that raises the compatibility floor and then
 fails, and one that succeeds. It checks that:
@@ -949,8 +1043,15 @@ fails, and one that succeeds. It checks that:
    time.
 2. A failure after a raised floor restores the pre-update backup.
 3. A good migration applies, with a backup from the edge and the updater.
-4. A server of the starting release still enrolls and relays.
-5. `aether-edge-update --rollback` returns to the old binary.
+4. A server of the starting release still enrolls and relays through the
+   edge.
+5. `aether-edge-update --rollback` returns the edge to the old binary.
+6. The relay's updater takes the build that migrates, with no backup, and
+   `--rollback` returns it to `v99.0.1`, each just before the edge, as
+   [the relay's timer](edge.md#updating-a-regional-relay) has it. Each time
+   the relay answers `GET /v1/relay` with that release and the edge's key,
+   and `aether-edge relays list` on the restarted edge, whose probes all
+   came after the relay's switch, shows it `up`.
 
 After each step the edge must keep its key and its accounts, and each owner
 must reach their server. Stub `cosign` and `docker` commands from
@@ -980,7 +1081,9 @@ bun run test                               # all of them
 bun run test src/routes/files/home.test.tsx
 ```
 
-Each test file runs in its own process. `bun run test` sets
+Each test file runs in its own process, two at a time locally and four at a
+time in CI (`CI` set). CI's three `dashboard` jobs each run a third of the
+files, `bun run test --shard=1/3` to `--shard=3/3`. `bun run test` sets
 `NODE_COMPILE_CACHE`, so Node keeps the code it compiles in
 `web/node_modules/.cache/node-compile` and each process after the first reads
 jsdom, React and testing-library from there.
@@ -1043,9 +1146,13 @@ run the files whose path under `web/e2e/` starts with a letter in their own
 class, and shard 3 negates both classes joined, so it runs every other file.
 A new spec is therefore always in a shard, and in exactly one while the two
 classes share no letter. The classes are chosen so the three take the same
-time, about 8 minutes of tests each when they were set. The job log prints
-each test's time; when the jobs drift apart, change the classes in the
-workflow and in the commands above.
+time. The job log prints each test's time; when the jobs drift apart, change
+the classes in the workflow and in the commands above.
+
+Locally the suite runs in one worker, one test after another. In CI (`CI`
+set) each job runs three workers on its 4-core runner, and a worker takes
+single tests, not whole files. To run that way locally, add `--workers=3` to
+`E2E_ARGS`.
 
 There are two projects. `chromium` runs every spec except
 `*.mobile.spec.ts` on a desktop viewport. `mobile` runs only those, as a
@@ -1106,7 +1213,11 @@ sudo env "PATH=$PATH" "HOME=$HOME" \
 - `web/playwright-report/` is the HTML report; open it with
   `cd web && bunx playwright show-report`. A failed test has the server's
   output attached.
-- `web/test-results/` holds traces and screenshots.
+- `web/test-results/` holds traces and screenshots. Locally every failed
+  test has a trace. In CI only a retry records one, because recording every
+  test took almost half the CPU time of a run: a test that failed twice has
+  the trace of its second attempt, and a flaky test has the trace of the
+  attempt that passed.
 - A failed test keeps its scratch directory, `/tmp/aether-e2e-*`. After a session
   as root it holds root-owned files; remove it with `sudo rm -rf`.
 - In CI each shard uploads `playwright-report-<shard>` and
@@ -1327,15 +1438,31 @@ runs every package that has them:
 | --- | --- | --- |
 | `internal/vmimage` | `TestKVMStandardImageRunsDocker` | The standard image from store disks, with Docker inside ([The guest kernel](#the-guest-kernel)) |
 | `internal/guest/helper` | `TestKVMHelper` | The helper as PID 1, driven through its client ([The VM helper](#the-vm-helper)) |
-| `internal/runtime/vm` | `TestKVM...` in each `kvm_*_test.go` | Sessions through the engine, with real systemd units and the server binary as monitor and helper: lifecycle, a guest reboot, the home, the checkout, the helper keeping the console and outliving connections hung up at birth, a redialing client noticing the helper before one left to its backoff, the network, Save environment, cold memory returning to the host, the memory a wake loads back, a freeze stopping VMs that fill their memory at once, a shutdown letting go of a frozen VM's agent keeper, Docker answering a command run right after a launch that did not wait for dockerd, the steps a launch and a wake log |
-| `internal/runtime/vm` | `TestKVMSleepWakeChain` | One 5 GiB session saved and woken twelve times, every other wake with its memory file out of the host page cache. After every wake the guest must be the one that slept: the same boot and processes, a 1024 MiB pattern whose every page names its index and the generation that last wrote it and most of which lies past 4 GiB of guest memory, where Cloud Hypervisor maps it apart from the first 3 GiB, the sha256 of a file in `/dev/shm`, a loop that takes and frees memory turning again, a kernel log with no trouble, the saved state deleted. On cycles 1, 6 and 12 the saved state is loaded as a wake loads it and saved again while paused; the two memory files may differ only in the 12 bytes at the address in the guest's `MSR_KVM_WALL_CLOCK_NEW`, which KVM rewrites on a restore. Two controls must fail: the generation check after a wake from the save before the last, and a wake from a memory file cut to half its length, which must end in an error or in a guest that fails the checks |
+| `internal/runtime/vm` | `TestKVM...` in each `kvm_*_test.go` | Sessions through the engine, with real systemd units and the server binary as monitor and helper: lifecycle, a guest reboot, the home, the checkout, the helper keeping the console and outliving connections hung up at birth, a redialing client noticing the helper before one left to its backoff, the network, Save environment, cold memory returning to the host, the memory a booted VM holds, a guest with an older helper sleeping unpunched, a freeze stopping VMs that fill their memory at once, a shutdown letting go of a frozen VM's agent keeper, Docker answering a command run right after a launch that did not wait for dockerd, the steps a launch and a wake log |
+| `internal/runtime/vm` | `TestKVMSleepWakeChain` | One 5 GiB session saved and woken twelve times, every wake mapping the saved memory file while another process reads the new monitor's guest memory through `/proc/<pid>/mem`, every other wake with that file out of the host page cache. After every wake the guest must be the one that slept: the same boot and processes, a 1024 MiB pattern whose every page names its index and the generation that last wrote it and most of which lies past 4 GiB of guest memory, where Cloud Hypervisor maps it apart from the first 3 GiB, the sha256 of a file in `/dev/shm`, two loops that take, check and free 64 and 16 MiB through every save and wake, a kernel log with no trouble. Its memory must be a private mapping of the saved file, each save of a woken guest must write under a quarter of the guest's memory to the disk, and the file must stay under half the guest's memory and 100000 extents. On the saves of cycles 2, 7 and 12 the guest lists its free frames and is paused, all of its memory is read through the monitor, the frames are punched, the guest is saved and the new file is read from the disk: a page may differ only if its frame was listed free and it reads as zero. Three controls must fail: the generation check after a wake from the save before the last, a wake from a memory file cut to half its length, and both the page check and the woken guest after a punch from a range table shifted by 256 MiB |
 | `internal/scheduler` | `TestKVM...` in `kvm_test.go` | An Enhanced session of the mock agent, launched by the scheduler on the VM runtime; needs Docker too: the agent killed mid-session restarts with its conversation, commands that fill the session's memory are killed before the agent, and the agent starts a process during a fork bomb and answers after a memory bomb |
 
 It needs root on a Linux x86-64 host with `/dev/kvm`, `cloud-hypervisor`,
-`qemu-img`, `mkfs.ext4`, `virtiofsd` at `/usr/libexec/virtiofsd`, systemd,
-iptables and network access to pull images. `sudo cloudfield-server vm install
---vm-kernel dist/aether-vmlinux-x86_64` installs them the way a server does,
-as CI's `kvm` job does. `make test-kvm` fails, naming what is missing,
+`qemu-img`, `mkfs.ext4`, `filefrag`, `mkfs.xfs` (the `xfsprogs` package),
+`virtiofsd` at `/usr/libexec/virtiofsd`, systemd, iptables and network
+access to pull images. `sudo cloudfield-server vm install --vm-kernel
+dist/aether-vmlinux-x86_64 --data-dir <a directory on XFS with reflink>`
+installs all but `xfsprogs` the way a server does, as CI's `kvm` job does.
+`vm install` refuses a data directory that is not on XFS with reflink,
+with `clone a file in <directory>: operation not supported` on ext4, so on
+such a host make one for it first, 1G is enough, and pass its mount point
+as `--data-dir`:
+
+```sh
+truncate -s 1G data.xfs && mkfs.xfs -q -m reflink=1 data.xfs
+sudo mkdir /mnt/aether-data && sudo mount -o loop data.xfs /mnt/aether-data
+```
+
+Session VMs need their data directory on XFS with reflink
+([install.md](install.md#hosts-for-vm-sessions)), so the target makes one:
+a sparse file of `KVM_DISK` under `$TMPDIR`, formatted and mounted over the
+test directory for the run. A host whose own filesystem is ext4 needs
+nothing else. `make test-kvm` fails, naming what is missing,
 rather than skip. It runs only the tests named `TestKVM...`: the
 unit tests already run in `make test`, and the helper's reap every child of
 the test binary, the VM monitor's too. Build the kernel first:
@@ -1351,14 +1478,38 @@ sudo env "PATH=$PATH" "HOME=$HOME" make test-kvm KVM_RUN='^TestKVMHelper$' KVM_S
 | `KVM_KERNEL` | `dist/aether-vmlinux-x86_64` | The guest kernel |
 | `KVM_IMAGE` | `ghcr.io/3xdevops/aether-standard:latest` | The image the store and helper tests boot; the engine tests boot `ubuntu:24.04` |
 | `KVM_RUN` | `^TestKVM` | Passed to `go test -run` |
+| `KVM_SKIP_TESTS` | none | Passed to `go test -skip` |
 | `KVM_SKIP` | none | Packages to leave out |
+| `KVM_DISK` | `48G` | The size of the XFS the tests run on, a sparse file |
+| `KVM_SHARD` | none | One shard of the table below; it sets the three above |
+| `KVM_TIMEOUT` | `40m` | Passed to `go test -timeout`; a CI shard uses `25m`, under its job's 30 minutes |
+
+CI's `kvm` job runs the tests in seven shards, each on a runner of its own
+and one package at a time there. A shard is the tests it names, so
+`make test-kvm KVM_SHARD=memory` runs on your host what that runner ran:
+
+| `KVM_SHARD` | Package | Tests, each after `TestKVM` |
+| --- | --- | --- |
+| `sleepwake` | `internal/runtime/vm` | `SleepWakeChain` |
+| `checkout` | `internal/runtime/vm` | `BootForCaptureCommitsAStoppedVMsWork`, `CheckoutLivesOnTheVMDisk`, `GitServiceBesideAFullSession`, `PreparedCheckoutDiskOutlivesItsLastCheckout`, `DockerAnswersRightAfterLaunch` |
+| `memory` | `internal/runtime/vm` | `ColdMemoryReturnsToTheHost`, `BuildCacheReturnsToTheHost`, `SaveWritesOnlyWhatTheSessionUses` |
+| `mid` | `internal/runtime/vm` | `GuestConsoleFloodStaysBounded`, `BrowserInTheSessionVM`, `BrowserPagesSurviveASave`, `Network`, `SaveOfAFullVMNeverReachesTheUnitsMemoryLimit`, `ASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain`, `AResumeAfterASnapshotGivesTheUnitItsMemoryLimitBack` |
+| `state` | `internal/runtime/vm` | `LoginFilesAreCurrentAcrossVMs`, `SavesAVMAnOlderServerLeftPaused`, `DiskUseFollowsWhatTheGuestKeeps`, `ClosedSessionStartsAgainFromItsDisks`, `GuestFullOfMemoryKeepsItsVM`, `HomeReadsFast`, `CacheStartsFromTheMembersLastSession`, `SaveEnvironmentWhileTheTerminalRuns` |
+| `vm-rest` | `internal/runtime/vm` | Every test no row above names, which is where a test with a new name lands |
+| `packages` | Every other package | All of them, which is where a new package lands |
+
+The lists are the `KVM_TESTS_...` variables in `vm.mk`: change both
+together. `make test-scripts` (`scripts/kvm-shards-test.sh`) fails when a
+test is in no shard or in two, when a list names a test that does not
+exist, or when `kvm.yml` runs other shards than `vm.mk` defines.
 
 The target builds the test binaries and `aether-server` with
 `CGO_ENABLED=0`: the binaries also run inside the VMs, where there are no
 libraries. It builds them, and keeps the disks, in a new private directory
-under `$TMPDIR` (default `/tmp`) that it removes at the end: root runs that
-server, so no other user may be able to replace it. A VM in the default run gets at most 5 GiB; on a CI runner the tests take
-about 24 minutes.
+under `$TMPDIR` (default `/tmp`), the mount point of that XFS, and unmounts
+and removes both at the end: root runs that
+server, so no other user may be able to replace it. A VM in the default run gets at most 5 GiB; on one CI runner the tests take
+about 28 minutes, and CI's slowest shard, `sleepwake`, six to seven.
 
 `TestKVMASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain` runs
 `systemctl daemon-reload` during a save only when
@@ -1366,8 +1517,27 @@ about 24 minutes.
 applies the settings of every unit on the host again, so leave it unset on
 a host that runs sessions.
 
+One test runs only when asked, and three more variables shape the sleep
+and wake chains:
+
+| Variable | Test |
+| --- | --- |
+| `AETHER_VM_TEST_LONG_CHAIN=<cycles>` and `AETHER_VM_TEST_LONG_CHAIN_MIB=<MiB>` | `TestKVMSleepWakeLongChain` saves and wakes one VM that many times, 110 at least, and fails if the median save or wake of the last 50 cycles is over 1.25 times that of cycles 11 to 60, the memory file after the last cycle over 1.25 times its size after cycle 50, or its extents over 100000. `gh workflow run kvm.yml --ref <branch> -f long_chain=300` runs it on a 2 GiB and an 8 GiB VM; give `make test-kvm` a `KVM_TIMEOUT` to match. |
+| `AETHER_VM_TEST_LONG_CHAIN_VMS=<n>` | `TestKVMSleepWakeLongChain` runs that many such VMs at once, each through all the cycles. |
+| `AETHER_VM_TEST_CHAIN_CPUS=<n>` | The VMs of `TestKVMSleepWakeChain`, `TestKVMSleepWakeLongChain` and `TestKVMAGuestWithAnOlderHelperSleepsAndWakesUnpunched` get that many vCPUs in place of 2. |
+| `AETHER_VM_TEST_CHAIN_MIB=<MiB>` | `TestKVMSleepWakeChain` gives its VM that memory limit in place of 5120. A session's default, 8 vCPUs and 8192 MiB, is `AETHER_VM_TEST_CHAIN_CPUS=8 AETHER_VM_TEST_CHAIN_MIB=8192`. |
+
 On a KVM host without Go, build on your machine, copy the directory over,
-and run each test binary there with the variables `make test-kvm` sets:
+and run each test binary there with the variables `make test-kvm` sets.
+`AETHER_VM_TEST_DIR` must be on XFS with reflink; on any other filesystem
+make one first:
+
+```sh
+truncate -s 48G kvm.xfs && mkfs.xfs -q -m reflink=1 kvm.xfs
+sudo mkdir /mnt/aether-kvm && sudo mount -o loop kvm.xfs /mnt/aether-kvm
+```
+
+Then, with `AETHER_VM_TEST_DIR=/mnt/aether-kvm/engine`:
 
 ```sh
 CGO_ENABLED=0 go test -c -tags kvm -o kvm/ ./internal/vmimage ./internal/guest/helper ./internal/runtime/vm
@@ -1378,7 +1548,7 @@ scp -r kvm <host>:
 # on the host, in kvm/; then the same for helper.test and vmimage.test
 sudo env AETHER_TEST_KERNEL="$PWD/aether-vmlinux-x86_64" \
   AETHER_TEST_IMAGE=ghcr.io/3xdevops/aether-standard:latest \
-  AETHER_VM_TEST_KERNEL="$PWD/aether-vmlinux-x86_64" AETHER_VM_TEST_DIR="$(sudo mktemp -d)" \
+  AETHER_VM_TEST_KERNEL="$PWD/aether-vmlinux-x86_64" AETHER_VM_TEST_DIR=/mnt/aether-kvm/engine \
   AETHER_VM_TEST_SERVER="$PWD/aether-server" ./vm.test -test.run TestKVM -test.v
 ```
 
@@ -1389,8 +1559,9 @@ others.
 ## Windows
 
 CI's `windows` job builds, vets and tests the client packages on Windows.
-The `windows-install` workflow runs `scripts/install-test.ps1` under Windows
-PowerShell 5.1 and PowerShell 7. You can run it on your own Windows machine
+The `windows-install` workflow's `install-test` jobs run
+`scripts/install-test.ps1` under Windows PowerShell 5.1 and PowerShell 7. You
+can run it on your own Windows machine
 with Go installed; it restores your `PATH` and environment when it ends:
 
 ```powershell
@@ -1404,6 +1575,12 @@ Start Menu and the registry, so they refuse to run unless
 `GITHUB_ACTIONS=true` and `RUNNER_ENVIRONMENT=github-hosted`. When one
 fails, `scripts/defender-diagnostics.ps1` prints Defender's detections in the
 job log. The screenshots are uploaded as `windows-desktop-*` artifacts.
+
+The clients those jobs build embed the dashboard that the workflow's
+`dashboard for the Windows jobs` job builds once on Linux from the same
+commit. `.github/actions/dashboard-artifact` waits for that run's
+`windows-dashboard` artifact and unpacks it into `web/dist`, and fails when
+the build ended without one.
 
 When `update-smoke.ps1` cannot move `aether.exe` because another process
 holds it open, it prints the processes Windows Restart Manager names and
@@ -1435,7 +1612,8 @@ it runs. Nothing Cloudfield ships is excluded.
 The `CI` workflow (`.github/workflows/ci.yml`) runs on every pull request,
 every merge queue entry, every push to `main` or a `release/X.Y` hotfix
 branch and nightly on `main` at 08:00 UTC. A pull request, draft or ready, runs `changes`, `audit`, `lint`,
-`build-and-test`, `store-tests` and `dashboard`. Every other job lives in
+`script-tests`, `build-and-test`, `unit-tests`, `store-tests` and
+`dashboard`. Every other job lives in
 `.github/workflows/ci-suite.yml`, which `ci.yml` calls as the `suite` job, so
 a run that skips them shows one skipped `suite` check; in a run that calls it
 each job shows as `suite / <job>`.
@@ -1473,7 +1651,10 @@ key, and the push that reuses the verdict downloads it in `changes`, saves it
 as a cache on `main` and deletes the ones it replaces. A failure there leaves
 the older cache in use and does not fail the push. Every other cache is
 refreshed by the nightly run and by a push that runs every job, so a session
-restores those up to a day old. The nightly run also
+restores those up to a day old. One of them is `lint`'s own compiler cache:
+only `lint` builds golangci-lint, compiles every package without the race
+detector for it, and vets the client for Windows and macOS. The nightly run
+also
 tests `main` against the newest agent CLIs and the latest published release;
 its result gates nothing, so read a red nightly `CI gate` on the `main` tip
 yourself. A merge queue run re-run after its push reused it does not change
@@ -1503,6 +1684,12 @@ merge queue jobs that install Ubuntu packages (`dashboard-e2e` and
 writes `/etc/apt/apt-mirrors.txt` with the ones that answered first, in that
 order. It also sets apt's timeout to 5 s with no retry of the same mirror, so
 a mirror that goes silent later costs 5 s a file before apt uses the next.
+`TestDockerSystemdTmpfilesLeavesTheSharedHome` in `internal/runtime` installs
+packages while it builds its own image, so its Dockerfile sets the same apt
+timeout and orders the same three mirrors by asking each for `InRelease` with
+`/usr/lib/apt/apt-helper download-file`. That build reaches the mirrors over
+http, where a silent one costs 10 s a file. The test fails after 3 minutes
+with the build's output instead of running into `go test`'s limit.
 
 Every job runs on a GitHub-hosted runner: `ubuntu-latest` and
 `ubuntu-24.04-arm` for the Linux jobs, `windows-latest` and `windows-11-arm`
@@ -1523,17 +1710,34 @@ for it, prints `df -h /` and fails the job if `rm` failed.
 | Job | Sessions | Locally |
 | --- | --- | --- |
 | `audit` | `scripts/public-audit.sh` | `make public-audit` |
-| `lint` | Formatting, workflow lint, `make lint` (golangci-lint, which includes `go vet` and shadow, then `make vet-client`, `go vet` of the client and the packages it is built from for Windows and macOS), then the script and native hook tests; `make vulncheck` as advice on every session that runs the full suite | `make fmt-check lint-workflows lint test-scripts test-native-hooks` |
-| `build-and-test` | Unit tests except `internal/store`, with `-race`, then `make build` | `make test TEST_SKIP=./internal/store build` |
-| `store-tests` | `internal/store`'s unit tests, always with `-race` | `make test-store` |
+| `lint` | Formatting, workflow lint, `make lint` (golangci-lint, which includes `go vet` and shadow, then `make vet-client`, `go vet` of the client and the packages it is built from for Windows and macOS); `make vulncheck` as advice on every session that runs the full suite | `make fmt-check lint-workflows lint` |
+| `script-tests` | The script and native hook tests | `make test-scripts test-native-hooks` |
+| `build-and-test` | Unit tests with `-race`, except `internal/store` and the packages of `unit-tests`, then `make build` | `make test TEST_SKIP="..." build`, with the packages `ci.yml` skips |
+| `unit-tests (scheduler 1/2)`, `(scheduler 2/2)`, `(sshd 1/2)`, `(sshd 2/2)`, `(cli)` | The unit tests of the packages `.github/unit-test-packages.env` lists as `SCHEDULER_PKGS`, `SSHD_PKGS` and `CLI_PKGS`, with `-race`; the first two lists in four processes, two on each runner | `make -j4 -O test-shards TEST_PKGS=./internal/scheduler`, `make -j4 -O test-shards TEST_PKGS="./internal/sshd ./internal/children"`, `make test TEST_PKGS="..."` |
+| `store-tests (1/2)`, `store-tests (2/2)` | `internal/store`'s unit tests, always with `-race`, in four processes, two on each runner | `make -j4 -O test-store` |
 | `integration (server-rest, browser)`, `integration (server-restart, server-flows)`, `integration (scheduler, other packages)`, `integration (server-chaos, agents, smoke)` | [Integration tests](#integration-tests), the [smoke tests](#real-agent-smoke-tests), [real agents against a mock model](#real-agents-against-a-mock-model) and [the browser companion](#the-browser-companion), on amd64 | See the table under Integration tests |
 | `arm64` | Standard and browser image builds, smoke tests and browser runtime tests on arm64 | Same commands on an arm64 host |
-| `dashboard` | `bun run typecheck` and `bun run test` | Same, from `web/` |
+| `dashboard` | `bun run test` in three shards, the first after `bun run typecheck` | `bun run typecheck` and `bun run test`, from `web/` |
 | `dashboard-e2e` | [End-to-end suite](#the-dashboard-end-to-end-suite) in three shards | `make test-e2e` with [one shard's filter](#the-dashboard-end-to-end-suite) |
-| `windows`, `windows-install` | [Windows](#windows); `windows` also scans `release-build`'s Windows binaries with Defender, and the `windows-install` install (zip) and update legs package and launch the Windows desktop zip on amd64 and arm64 | |
+| `windows`, `windows (Defender scan of the release binaries)`, `windows-install` | [Windows](#windows); the scan job scans `release-build`'s Windows binaries with Defender once that job has ended, and the `windows-install` install (zip) and update legs package and launch the Windows desktop zip on amd64 and arm64 | |
 | `release-build (binaries, desktop, android)` | `make release-binaries`, `cloudfield gui build` on Linux with and without Node on `PATH`, `make android` | `make release-binaries`, [Desktop shell](../CONTRIBUTING.md#desktop-shell), `make android` |
 | `edge-image` | [The edge image](#the-edge-image) and [qualification](#edge-upgrade-qualification) | |
-| `kvm` | [VM tests](#vm-tests) on a hosted runner, which has `/dev/kvm` (`.github/workflows/kvm.yml`) | `make kernel`, then `make test-kvm` as root |
+| `kvm`: `guest kernel`, then `make test-kvm (<shard>)` for each of [seven shards](#vm-tests) | [VM tests](#vm-tests) on hosted runners, which have `/dev/kvm` (`.github/workflows/kvm.yml`) | `make kernel`, then `make test-kvm KVM_SHARD=<shard>` as root |
+
+`.github/workflows/azure-job.yml` runs one Linux amd64 job on the
+organization's own Azure runners when the run is trusted (a push to `main`, a
+merge queue entry, a manual run, or a pull request from a branch of this
+repository) and the repository variable `AZURE_RUNNERS` is `true`; any other
+run uses a hosted runner. The `azure-trusted` runner group accepts only jobs
+that file defines at `main`, so a pull request cannot move itself onto those
+runners by editing a workflow. Its `size` input picks an Azure runner with
+4, 8 or 16 CPUs, `node` adds Node and bun, `go-cache` names the compiler
+cache lane to restore (`native` unless said), and `docker-cache` lets the
+job's commands read, and on `main` write, the Actions cache for image builds.
+`script-tests`, `unit-tests`, `store-tests`,
+`integration (scheduler, other packages)` and
+`integration (server-restart, server-flows)` run through it, so their checks
+are named `<job> / run`.
 
 A pull request that changes only `docs/**` or root-level `*.md` files runs
 `audit` and nothing else, unless it changes a Go file there,
@@ -1542,7 +1746,7 @@ A pull request that changes only `docs/**` or root-level `*.md` files runs
 
 | Mode | Jobs | True for |
 | --- | --- | --- |
-| `go` | `lint`, `build-and-test`, `store-tests` | Everything except `web/`, `android/` and `docs/`; within those, Go files, `web/public/`, `web/src/components/ui/agent-glyph.tsx`, `docs/agents.md` and `docs/harnesses.md` still count, because Go code embeds or checks them |
+| `go` | `lint`, `script-tests`, `build-and-test`, `unit-tests`, `store-tests` | Everything except `web/`, `android/` and `docs/`; within those, Go files, `web/public/`, `web/src/components/ui/agent-glyph.tsx`, `docs/agents.md` and `docs/harnesses.md` still count, because Go code embeds or checks them |
 | `web` | `dashboard` | `web/`, `cmd/aether/`, `internal/localgw/`, `internal/webgate/`, `go.mod`, `Makefile`, `.github/actions/`, `ci.yml` |
 | `caches` | The full suite on a push to `main` | `go.mod`, `go.sum`, `.golangci.yml`, `.github/`, `images/`, the fonts and licence the browser image copies from `web/src/fonts/` and `web/public/fonts/`, the web and desktop package manifests and lockfiles, `web/.bun-version`, the Gradle files |
 | `vm` | `kvm` in the merge queue and on a push to `main` | `internal/runtime/vm/`, `internal/vmimage/`, the packages the VM code runs (`internal/guest/`, `internal/acpkeeper/`, `internal/version/`, `internal/devexec/`, `internal/disk/`, `internal/egress/`, `internal/gitengine/`, `internal/rootfs/`), `images/kernel/`, the `kvm*_test.go` files, the files of `internal/runtime/` the VM engine shares (`session.go`, `stream.go`, `managed_exec.go`, `docker_image.go`, `docker_cgroup.go`), files named `vm*.go` or `*_vm.go` (and their tests) anywhere under `internal/`, the scheduler files that restart a killed agent and start its keeper (`acp_end.go`, `acp_keeper.go`), `go.mod`, `go.sum`, `vm.mk`, `kvm.yml` and `cmd/aether-server/vm.go` |
@@ -1556,9 +1760,13 @@ the VM tests on every pull request. The merge queue classifies the files
 GitHub's compare lists between `main` and the group, because a group also
 carries the entries ahead of it; a push compares with the commit before it;
 past its 300-file limit, or when the lookup fails, `kvm` runs. The guest
-kernel takes up to six minutes to build, so `kvm` restores it from a cache
-keyed by a hash of `images/kernel/` and the `make kernel` recipe, and builds
-it only on a miss; runs on `main` save it.
+kernel takes up to six minutes to build, so `kvm`'s `guest kernel` job gets
+it once for every shard. It is an artifact named by a hash of
+`images/kernel/` and the `make kernel` recipe: the job takes the one an
+earlier push, scheduled or manual run on `main` uploaded, and builds only when
+there is none. A run on `main` keeps its artifact for 30 days and the
+nightly run renews it. It is not in the Actions cache, which is over its
+size limit and evicted it within a day.
 
 The classifier runs from the pull request's (or merge group's) base revision,
 so a pull request cannot change its own classification, and a renamed file

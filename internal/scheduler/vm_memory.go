@@ -439,12 +439,18 @@ func (s *Scheduler) saveCandidate(ctx context.Context, c memoryCandidate, workin
 		slog.Warn("scheduler: memory guard: save a session VM", "run", c.e.runID, "error", err)
 		return false
 	}
+	// Read once a working VM is frozen: the agent's state can be slow to
+	// read, and the freeze must not wait for it.
+	var tasks bool
+	defer func() { s.countBackgroundSave(c.e, causeMemory, tasks) }()
 	if !working {
+		tasks = s.agentTasksAlive(c.e.runID)
 		return s.savedForMemory(ctx, c.e, s.saveLive(ctx, c.e, saver), memorySavedIdleNote)
 	}
 	if !frozen {
 		frozen = s.freezeToSave(c.e, cid)
 	}
+	tasks = s.agentTasksAlive(c.e.runID)
 	// A turn the agent started since the candidates were listed carries on
 	// after the wake.
 	note := memorySavedIdleNote
@@ -471,7 +477,14 @@ func (s *Scheduler) savedForMemory(ctx context.Context, e *supervised, err error
 	s.mu.Lock()
 	saved := !e.asleepSince.IsZero() && (e.asleepSaved || e.retained && err == nil)
 	wakeAt := e.memorySaved
+	if saved && note != "" {
+		e.memorySavedAt = time.Now()
+	}
+	cid := e.containerID
 	s.mu.Unlock()
+	if saved {
+		s.thawedVM(cid)
+	}
 	if err != nil && !errors.Is(err, errStayAwake) {
 		slog.Warn("scheduler: memory guard: save a session VM", "run", e.runID, "error", err)
 	}

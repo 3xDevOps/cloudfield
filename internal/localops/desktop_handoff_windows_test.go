@@ -78,27 +78,27 @@ func heldApp(t *testing.T) (dir string, held *os.File) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = held.Close() })
-	if err := os.Rename(dir, dir+".aside"); err == nil || !renameBusy(err) {
+	if err := os.Rename(dir, dir+".aside"); err == nil || !fileBusy(err) {
 		t.Fatalf("rename under an open handle = %v, want a busy error", err)
 	}
 	return dir, held
 }
 
-func TestRenameWhileBusyWaitsForTheAppToBeReleased(t *testing.T) {
+func TestRetryWhileBusyWaitsForTheAppToBeReleased(t *testing.T) {
 	dir, held := heldApp(t)
 	go func() {
 		time.Sleep(300 * time.Millisecond)
 		_ = held.Close()
 	}()
-	if err := renameWhileBusy(os.Rename, dir, dir+".aside", 10*time.Second); err != nil {
-		t.Fatalf("renameWhileBusy: %v", err)
+	if err := retryWhileBusy(func() error { return os.Rename(dir, dir+".aside") }, 10*time.Second); err != nil {
+		t.Fatalf("retryWhileBusy: %v", err)
 	}
 }
 
-func TestRenameWhileBusyReturnsTheErrorOfAnAppStillOpen(t *testing.T) {
+func TestRetryWhileBusyReturnsTheErrorOfAnAppStillOpen(t *testing.T) {
 	dir, _ := heldApp(t)
-	err := renameWhileBusy(os.Rename, dir, dir+".aside", 200*time.Millisecond)
-	if err == nil || !renameBusy(err) {
+	err := retryWhileBusy(func() error { return os.Rename(dir, dir+".aside") }, 200*time.Millisecond)
+	if err == nil || !fileBusy(err) {
 		t.Fatalf("err = %v, want the busy error itself", err)
 	}
 	if _, statErr := os.Stat(dir); statErr != nil {
@@ -114,7 +114,7 @@ func TestRetireLegacyDesktopWaitsForAJustQuitOldApp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Rename(f.legacy[0], f.legacy[0]+".probe"); !renameBusy(err) {
+	if err := os.Rename(f.legacy[0], f.legacy[0]+".probe"); !fileBusy(err) {
 		t.Fatalf("rename of a held app folder = %v, want a busy error", err)
 	}
 	go func() {

@@ -111,6 +111,11 @@ type RunWaits interface {
 	Wait(run domain.RunID, activity domain.RunActivity) *domain.RunWait
 }
 
+// RunHeld is what held a run's VM back for CPU or memory.
+type RunHeld interface {
+	Held(domain.RunID) domain.RunHeld
+}
+
 // Peers is the conflict radar's read side.
 type Peers interface {
 	Overlaps(ctx context.Context) ([]overlap.Entry, error)
@@ -170,6 +175,9 @@ type Config struct {
 	HoldWake func(ctx context.Context, run domain.RunID, key, notice string) (held, settled bool, err error)
 	// Waits judges a peer's reported wait (the scheduler); nil shows none.
 	Waits RunWaits
+	// Held tells a run's own agent what held its VM back (the scheduler);
+	// nil tells nothing.
+	Held RunHeld
 	// Reports is where run.report lands: the scheduler. Leaving it unset
 	// makes run.report an internal error rather than a silent success -
 	// the agent's hook would otherwise be told its state was recorded.
@@ -196,12 +204,12 @@ type Config struct {
 	Disabled bool
 	// Grace overrides DefaultGrace.
 	Grace time.Duration
+	// WakeSweep overrides wakeSweepInterval, for tests.
+	WakeSweep time.Duration
 	// now overrides the clock in tests.
 	now func() time.Time
 	// idle overrides idleTimeout in tests.
 	idle time.Duration
-	// wakeSweep overrides wakeSweepInterval in tests.
-	wakeSweep time.Duration
 }
 
 // Service is the coordination mailbox plus the per-run socket listeners.
@@ -286,8 +294,8 @@ func New(cfg Config) (*Service, error) {
 	if cfg.idle <= 0 {
 		cfg.idle = idleTimeout
 	}
-	if cfg.wakeSweep <= 0 {
-		cfg.wakeSweep = wakeSweepInterval
+	if cfg.WakeSweep <= 0 {
+		cfg.WakeSweep = wakeSweepInterval
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Service{

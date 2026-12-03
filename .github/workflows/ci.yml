@@ -3,9 +3,10 @@ name: CI
 on:
   push:
     branches: [main, 'release/[0-9]*.[0-9]*']
-  # A pull request runs changes, audit, lint, build-and-test, store-tests
-  # and dashboard only; ci-ready.yml runs the integration and dashboard
-  # end-to-end jobs once when it is marked ready. The merge queue and the nightly run on main run
+  # A pull request runs changes, audit, lint, script-tests, build-and-test,
+  # unit-tests, store-tests and dashboard only; ci-ready.yml runs the
+  # integration and dashboard end-to-end jobs once when it is marked ready.
+  # The merge queue and the nightly run on main run
   # every job, except that the merge queue boots VMs only for a change that
   # can affect them. A push to main runs only changes and CI gate when its
   # commit passed the merge queue and changed nothing a cache key hashes. A
@@ -23,6 +24,13 @@ permissions:
   # Explicit permissions replace the default token scope. The changes job
   # lists pull request files, which needs this in addition to contents.
   pull-requests: read
+
+# The packages build-and-test leaves to the unit-tests jobs are listed in
+# .github/unit-test-packages.env.
+# Many of the first two lists' tests do not call t.Parallel, so one process
+# runs them one at a time: each list's tests run in four processes, two on
+# each of two runners. A hosted runner's four CPUs are two cores, and four
+# such processes on one starved tests that wait on short timers.
 
 # A newer push to a pull request cancels that pull request's run in flight.
 # Pushes to main and merge queue entries group by commit, so none cancels or
@@ -44,7 +52,8 @@ concurrency:
 # owns Linux amd64 native Go and bun, windows owns Windows amd64 native Go,
 # arm64 owns Linux arm64 native Go, and the windows-install arm64 update leg
 # owns Windows arm64 Go. These four Go owners also save modules for their
-# host. Each windows-install update leg owns its architecture's Windows npm
+# host. lint owns the Linux amd64 lane of what only it builds. Each
+# windows-install update leg owns its architecture's Windows npm
 # caches. runner.environment stays in every go and bun key so a self-hosted
 # archive is never restored onto a hosted VM.
 
@@ -219,9 +228,14 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      # A lane of its own. The native lane holds what `go test -race`
+      # compiles; lint compiles the linters, which `go run` builds, every
+      # package without the race detector, and the client for Windows and
+      # macOS, and no other job does.
       - uses: ./.github/actions/go-cache
         with:
           mode: restore
+          variant: lint
       - name: Check formatting
         run: make fmt-check
       - name: Lint workflows
@@ -251,13 +265,26 @@ jobs:
         with:
           path: ~/.cache/golangci-lint
           key: golangci-lint-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', '.golangci.yml') }}-${{ github.sha }}
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/go-cache
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
         with:
-          node-version: 22
-      - name: Shell script tests
-        run: make test-scripts
-      - name: Native hook lifecycle tests
-        run: make test-native-hooks
+          mode: save
+          variant: lint
+
+  # Out of lint, whose linters fill the runner's CPUs while these tests
+  # mostly wait: one of them holds a connection idle for 75 seconds.
+  script-tests:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.go == 'true') }}
+    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    with:
+      timeout: 15
+      # The lint lane: edge-nginx-test.sh builds without the race detector.
+      go-cache: lint
+      node: true
+      run: |
+        make test-scripts
+        make test-native-hooks
 
   build-and-test:
     needs: changes
@@ -297,7 +324,9 @@ jobs:
       # With the race detector on a pull request too: a race that first
       # shows in the merge queue fails every entry queued behind it.
       - name: Unit tests
-        run: make test TEST_SKIP=./internal/store
+        run: |
+          . .github/unit-test-packages.env
+          make test TEST_SKIP="./internal/store $SCHEDULER_PKGS $SSHD_PKGS $CLI_PKGS"
       # Only root keeps other owners, set-user-ID bits and file capabilities
       # when it extracts an image, as the server does.
       - name: Image store tests as root
@@ -306,6 +335,13 @@ jobs:
           sudo env "PATH=$PATH" "$RUNNER_TEMP/vmimage.test" -test.run '^Test(Extract|Store)' -test.count=1 -test.v
       - name: Build binaries
         run: make build
+      # unit-tests and store-tests restore the archive saved below, and no
+      # step above compiles their packages' tests.
+      - name: Compile the tests other jobs run
+        if: ${{ !cancelled() && (github.ref == 'refs/heads/main' || github.event_name == 'merge_group') }}
+        run: |
+          . .github/unit-test-packages.env
+          GOFLAGS='-run=^$' make test TEST_PKGS="./internal/store $SCHEDULER_PKGS $SSHD_PKGS $CLI_PKGS"
       # Own the Linux amd64 module and native compiler archives, plus bun.
       # Other native Linux amd64 jobs restore only; cross-build jobs save
       # their own compiler variants without racing this module writer.
@@ -322,31 +358,72 @@ jobs:
         with:
           mode: save
 
-  # internal/store under -race, on every event, pull requests included.
-  store-tests:
+  unit-tests:
+    name: unit-tests (${{ matrix.name }})
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.go == 'true') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: false
-      - uses: ./.github/actions/go-cache
-        with:
-          mode: restore
-      - name: Store tests
-        run: make test-store
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: scheduler 1/2
+            packages: SCHEDULER_PKGS
+            target: test-shards-1of2
+            size: 8
+          - name: scheduler 2/2
+            packages: SCHEDULER_PKGS
+            target: test-shards-2of2
+            size: 8
+          - name: sshd 1/2
+            packages: SSHD_PKGS
+            target: test-shards-1of2
+            size: 8
+          - name: sshd 2/2
+            packages: SSHD_PKGS
+            target: test-shards-2of2
+            size: 8
+          - name: cli
+            packages: CLI_PKGS
+            target: test
+            size: 4
+    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    with:
+      size: ${{ matrix.size }}
+      # As in build-and-test: internal/scheduler's native status tests skip
+      # the harnesses whose runner, node or bun, is not installed.
+      node: true
+      run: |
+        . .github/unit-test-packages.env
+        packages=${{ matrix.packages }}
+        make -j2 -O ${{ matrix.target }} TEST_PKGS="${!packages}"
 
+  # internal/store under -race, on every event, pull requests included:
+  # half of its tests on each of two runners, in two processes at once.
+  store-tests:
+    name: store-tests (${{ matrix.half }}/2)
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.go == 'true') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [1, 2]
+    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    with:
+      run: make -j2 -O test-shards-${{ matrix.half }}of2 TEST_PKGS=./internal/store
+
+  # The SPA tests fill every core of a runner, so three runners each take a
+  # third of the test files (vitest's --shard, which gives every file to
+  # exactly one of them). The first also type-checks.
   dashboard:
+    name: dashboard (${{ matrix.shard }}/3)
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.web == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -365,10 +442,11 @@ jobs:
         run: bun install --frozen-lockfile
         working-directory: web
       - name: Typecheck
+        if: matrix.shard == 1
         run: bun run typecheck
         working-directory: web
       - name: SPA tests
-        run: bun run test
+        run: bun run test --shard=${{ matrix.shard }}/3
         working-directory: web
 
   # Everything else, in a workflow of its own so a run that skips it shows
@@ -392,7 +470,9 @@ jobs:
       - changes
       - audit
       - lint
+      - script-tests
       - build-and-test
+      - unit-tests
       - store-tests
       - dashboard
       - suite

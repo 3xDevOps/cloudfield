@@ -85,7 +85,7 @@ line. The base coordination method set is:
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `coord.status` | none | v3 wire version, this session's identity and assignment, authorized peers, unread count, and capabilities |
+| `coord.status` | none | v3 wire version, this session's identity and assignment, authorized peers, unread count, capabilities, and `vm_held_back` |
 | `coord.send` | `to_run_id`, `body`, `idempotency_key` | `message_id`, `recipient_status` |
 | `coord.inbox` | optional `ack_token`, optional `wait_seconds`, optional `ack_only` | oldest-first `messages`, the `ack_token` for that batch, and `more`, the unacknowledged messages after it |
 | `coord.ask` | `to_run_id`, `body`, `idempotency_key` | `question_id`, `recipient_status` |
@@ -147,6 +147,10 @@ IDs, the recorded task, each currently authorized peer, and the six base
 coordination capabilities when conflict coordination is enabled. Assignment
 capabilities extend that baseline; they do not replace it. Development
 capabilities come from the live development service, not the assignment.
+`vm_held_back` carries the `run.held` lines of the caller's own VM: when it was held back
+for CPU, frozen or saved to disk for memory
+([failure-handling.md](failure-handling.md#a-session-held-back-for-cpu-or-memory)).
+It is absent when there are none and never tells of another session.
 The sender is never a parameter. A session can open a conversation with
 `coord.send` or `coord.ask` only while its owner holds the `message`
 permission: a viewer's sessions, and sessions whose owner is no longer a member,
@@ -1151,7 +1155,7 @@ to avoid duplicate or wrong-base PRs. Follow the assignment's approval
 boundaries; discovery does not authorize PR merging,
 automatic screenshot publication, or disabling commit signing.
 
-Every pull request description ends with `Opened from Aether session <session id>`;
+Every pull request description ends with `Opened from Cloudfield session <session id>`;
 `skill git` prints that line with the session's `run_id` from `status` filled in.
 [Success rate](insights.md#success-rate) counts pull requests opened through Cloudfield, not this line.
 

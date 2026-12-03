@@ -58,13 +58,25 @@ type session struct {
 	announced []string
 	// since is when the session enrolled.
 	since time.Time
-	// beats holds the latest answered ping recordBeats has not written.
-	beats chan time.Time
+	// beats holds the latest answered ping recordBeats has not written, and
+	// measured wakes it to write a new measurement.
+	beats    chan time.Time
+	measured chan struct{}
+	// homeMu orders the Home messages and the changes to excluded, so that
+	// none sent after excludeRegional names the relay it left out, until a
+	// measurement that began after it.
+	homeMu sync.Mutex
 
 	mu sync.Mutex
 	// transfers holds, by report id, each transfer waiting for the edge's
 	// answer.
 	transfers map[string]chan edgeproto.OwnerTransferResult
+	// regional is the latest measurement of the edge and its regional
+	// relays, nil before the first. excluded are the relays the server
+	// could not attach a connection at since chooseRegional began its
+	// latest measurement, each with that failure.
+	regional *Regional
+	excluded []Timing
 }
 
 func (s *session) send(m edgeproto.Message) error {
@@ -333,6 +345,11 @@ func (a *Agent) session(ctx context.Context) (time.Duration, error) {
 	ready, protocol := e.ready, e.protocol
 	defer cancel()
 	defer c.CloseNow() //nolint:errcheck // the close error of a dead session is not actionable
+	defer a.sessionEnded()
+	if protocol < edgeproto.VersionRegionalRelay {
+		// Such an edge sends no Carried and closes nothing by id.
+		a.closeRelayed()
+	}
 	start := time.Now()
 	origins := []string{a.origin}
 	for _, o := range ready.RelayOrigins {
@@ -341,7 +358,7 @@ func (a *Agent) session(ctx context.Context) (time.Duration, error) {
 		}
 	}
 	s := &session{c: c, edgeKey: ready.EdgeKey, protocol: protocol, origins: origins, announced: ready.RelayOrigins, since: start, beats: make(chan time.Time, 1),
-		transfers: map[string]chan edgeproto.OwnerTransferResult{}}
+		measured: make(chan struct{}, 1), transfers: map[string]chan edgeproto.OwnerTransferResult{}}
 	if err = a.setEdgeState(ready.State); err != nil {
 		return time.Since(start), err
 	}
@@ -362,15 +379,17 @@ func (a *Agent) session(ctx context.Context) (time.Duration, error) {
 	// connected only once transfers and claims can use the session.
 	a.setLive(s)
 	defer a.setLive(nil)
-	a.state.writeStatus(a.connected(s, time.Now()))
+	heartbeat := time.Now()
+	a.state.writeStatus(a.connected(s, heartbeat))
 	slog.Info("edge: connected", "edge", a.origin, "server_id", a.serverID, "state", ready.State)
 	sctx, stop := context.WithCancel(ctx)
 	defer stop()
 	go a.pushDirectory(sctx, s)
 	go a.ping(sctx, s)
+	go a.chooseRegional(sctx, s, ready.RegionalRelays)
 	recorded := make(chan struct{})
 	go func() {
-		a.recordBeats(sctx, s)
+		a.recordBeats(sctx, s, heartbeat)
 		close(recorded)
 	}()
 	err = a.serve(ctx, sctx, s)
@@ -449,7 +468,10 @@ func (a *Agent) ping(ctx context.Context, s *session) {
 // connected is the status of live session s whose edge last answered at
 // heartbeat.
 func (a *Agent) connected(s *session, heartbeat time.Time) Status {
-	return Status{Edge: a.origin, Connected: true, Since: s.since, PID: os.Getpid(), Heartbeat: heartbeat, Protocol: s.protocol}
+	s.mu.Lock()
+	regional := s.regional
+	s.mu.Unlock()
+	return Status{Edge: a.origin, Connected: true, Since: s.since, PID: os.Getpid(), Heartbeat: heartbeat, Protocol: s.protocol, Regional: regional}
 }
 
 // answered queues the heartbeat at now for recordBeats, replacing one it
@@ -462,21 +484,24 @@ func (s *session) answered(now time.Time) {
 	s.beats <- now
 }
 
-// recordBeats writes s's heartbeats to the status file off the read loop,
-// which a slow disk must not stall. A run of failed writes logs once.
-func (a *Agent) recordBeats(ctx context.Context, s *session) {
+// recordBeats writes s's heartbeats, the first at heartbeat, and its
+// measurements to the status file off the read loop, which a slow disk
+// must not stall. It is the status file's one writer while s is live. A
+// run of failed writes logs once.
+func (a *Agent) recordBeats(ctx context.Context, s *session, heartbeat time.Time) {
 	failing := false
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case now := <-s.beats:
-			err := a.state.write(statusFile, a.connected(s, now))
-			if err != nil && !failing {
-				slog.Warn("edge: write status heartbeat; later failures are not logged until a write succeeds", "error", err)
-			}
-			failing = err != nil
+		case heartbeat = <-s.beats:
+		case <-s.measured:
 		}
+		err := a.state.write(statusFile, a.connected(s, heartbeat))
+		if err != nil && !failing {
+			slog.Warn("edge: write status; later failures are not logged until a write succeeds", "error", err)
+		}
+		failing = err != nil
 	}
 }
 
@@ -630,6 +655,16 @@ func (a *Agent) serve(run, ctx context.Context, s *session) error {
 			a.open(s, m)
 		case edgeproto.DeviceRevoked:
 			a.revokeDevice(m.DeviceID)
+		case edgeproto.Carried:
+			if err := a.carried(s, m); err != nil {
+				return err
+			}
+		case edgeproto.CloseConn:
+			a.mu.Lock()
+			if cancel := a.relayed[m.ConnID]; cancel != nil {
+				cancel()
+			}
+			a.mu.Unlock()
 		case edgeproto.OwnerTransferResult:
 			s.transferAnswered(m)
 		case edgeproto.AccountDeleted:
@@ -642,6 +677,7 @@ func (a *Agent) serve(run, ctx context.Context, s *session) error {
 				return err
 			}
 		case edgeproto.Unenroll:
+			a.closeRelayed()
 			if err := errors.Join(a.setEdgeState(edgeproto.StateUnclaimed), a.state.ClearOwner()); err != nil {
 				return err
 			}

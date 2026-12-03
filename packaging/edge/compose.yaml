@@ -33,6 +33,9 @@ services:
       # Retire the pair that was first after making the second the first
       # (docs/edge.md, "Retired"); keep its hosts in the router rule.
       #AETHER_EDGE_RETIRED_PAIRS: https://auth.example.com https://edge.example.com https://edge.example.net
+      # The regional relays servers may choose from, comma-separated, each
+      # on a host of its own (docs/edge.md, "Regional relays").
+      #AETHER_EDGE_REGIONAL_RELAYS: https://<regional-relay-host>
     secrets:
       - github-client-secret
       #- github-client-secret-2

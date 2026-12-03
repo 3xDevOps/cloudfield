@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -558,5 +559,43 @@ func TestRoomListByIdempotencyKeyNeedsViewOfTheSession(t *testing.T) {
 	missing := handlerCallJSON(t, e.testEnv, e.u.ID, protocol.MethodRunRoomList, protocol.RunRoomListParams{WorkspaceID: string(e.wsA.ID), RunID: "run-nope", IdempotencyKey: "key-u"}, nil)
 	if err == nil || missing == nil || err.Error() != strings.ReplaceAll(missing.Error(), "run-nope", string(run.ID)) {
 		t.Fatalf("after access was revoked the lookup answered %v; of a session that does not exist %v; want the same refusal", err, missing)
+	}
+}
+
+// A steer queued behind a running turn is marked steerable when its agent
+// can take it into that turn, and with the turn's start once it has waited
+// there for the ten minutes by the session's clock, whatever its row says.
+// The run's queue is read once for the page.
+func TestRoomListMarksASteerQueuedBehindARunningTurn(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	turn := now.Add(-time.Hour)
+	behind := func(ago time.Duration, steerable bool) acphost.Behind {
+		return acphost.Behind{QueuedAt: now.Add(-ago), TurnStartedAt: turn, Steerable: steerable}
+	}
+	runs := &fakeRuns{behind: map[string]acphost.Behind{
+		"long": behind(collab.QueuedBehindTurnAfter, true), "recent": behind(collab.QueuedBehindTurnAfter-time.Second, true),
+		"taken": behind(time.Hour, true), "unsteerable": behind(time.Hour, false),
+	}}
+	srv := &Server{cfg: Config{Runs: runs}}
+	old := collaborationTime(now.Add(-time.Hour))
+	queued := func(id string) protocol.RoomMessage {
+		return protocol.RoomMessage{ID: id, RunID: "run", State: protocol.RoomMessageSent, AgentDelivery: "queued", UpdatedAt: old}
+	}
+	taken := queued("taken")
+	taken.AgentDelivery = "delivered"
+	messages := []protocol.RoomMessage{queued("long"), queued("recent"), queued("unsteerable"), taken, queued("no-turn")}
+	srv.markBehindTurn(messages, now)
+	want := map[string]protocol.RoomMessage{
+		"long":        {BehindTurnSince: collaborationTime(turn), BehindTurnSteerable: true},
+		"recent":      {BehindTurnSteerable: true},
+		"unsteerable": {BehindTurnSince: collaborationTime(turn)},
+	}
+	for _, m := range messages {
+		if w := want[m.ID]; m.BehindTurnSince != w.BehindTurnSince || m.BehindTurnSteerable != w.BehindTurnSteerable {
+			t.Errorf("%s: behind_turn_since %q steerable %v, want %q %v", m.ID, m.BehindTurnSince, m.BehindTurnSteerable, w.BehindTurnSince, w.BehindTurnSteerable)
+		}
+	}
+	if runs.behindReads != 1 {
+		t.Errorf("the run's queue was read %d times for one page, want once", runs.behindReads)
 	}
 }

@@ -174,6 +174,26 @@ export interface RunCloseCheck {
 }
 
 /** One condition a run registered with `report --outcome waiting --until`. */
+/** `run.held`: what held a session's VM back for CPU or memory. `lines` are the server's sentences, empty when there is nothing to say. */
+export interface RunHeld {
+  lines: string[]
+  window_seconds?: number
+  periods?: number
+  throttled_periods?: number
+  limit_cpus?: number
+  cpu_waited_percent?: number
+  frozen_since?: string
+  frozen_before_restart?: boolean
+  last_frozen?: HeldSpan
+  memory_saved_at?: string
+  last_memory_save?: HeldSpan
+}
+
+export interface HeldSpan {
+  from: string
+  to: string
+}
+
 export interface WaitCondition {
   id: string
   revision: number
@@ -739,7 +759,7 @@ export interface DiskUsage {
   snapshot_bytes?: number
   /** Session VM disks and saved states; absent on a server that runs no VMs. */
   vm_bytes?: number
-  /** Saved memory of sleeping session VMs, included in vm_bytes. */
+  /** Memory files of sleeping and woken session VMs, included in vm_bytes. */
   vm_state_bytes?: number
   warnings?: string[]
   docker?: DockerDiskUsage
@@ -891,6 +911,10 @@ export interface RoomMessage {
   decided_at?: string
   delivered_at?: string
   agent_delivery?: 'queued' | 'delivered'
+  /** When the agent's running turn began, on a steer queued behind it for ten minutes or more. */
+  behind_turn_since?: string
+  /** Set on a steer the agent's session holds behind its running turn when the agent can take it into that turn. */
+  behind_turn_steerable?: boolean
   failure?: RoomMessageFailure
   /** Set only on a comment: who completed or deleted it, and when. */
   resolved_at?: string
@@ -928,6 +952,8 @@ export interface RoomPostResult {
   receipt?: RoomDeliveryReceipt
   /** What an enhanced run's agent did with a delivered steer. */
   outcome?: 'sent' | 'queued' | 'injected'
+  /** Why a repeat with steer of a queued message sent nothing; the message stays queued. */
+  not_delivered?: string
 }
 
 export interface RoomDecideResult {
@@ -2366,6 +2392,9 @@ export interface ServerCapacity {
   last_wake_refusal?: ServerCapacityRefusal
   day: ServerCapacityCount[]
   fortnight: ServerCapacityCount[]
+  /** Seconds session VMs were awake or frozen over the hours of `day` and `fortnight`, summed over the VMs; absent when zero. */
+  awake_vm_seconds_day?: number
+  awake_vm_seconds_fortnight?: number
 }
 
 export interface ServerCapacityDisk {

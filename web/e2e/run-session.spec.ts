@@ -94,9 +94,11 @@ test('an Enhanced run streams, answers a permission, takes a message and stops o
   await box.press('ControlOrMeta+Shift+Enter')
   const queued = log.locator('[data-slot="message-row"]', { hasText: 'after the wait' })
   await expect(queued).toContainText('Queued')
+  await expect(log.getByRole('button', { name: 'Deliver now' })).toBeVisible()
   await interrupt.click()
   await expect(log.getByText(/^Cancelled/)).toBeVisible()
   await expect(queued).not.toContainText('Queued')
+  await expect(log.getByRole('button', { name: 'Deliver now' })).toHaveCount(0)
   await expect.poll(async () => {
     const { messages } = await alice.api.rpc<{ messages: { body: string; state: string; agent_delivery?: string }[] }>(
       'run.room.list', { workspace_id: workspaces[0].id, run_id: run.id },

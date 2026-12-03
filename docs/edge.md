@@ -30,6 +30,11 @@ client and server, so the edge cannot read it. The edge says who signed in; the
 server alone decides what that person may do. Tailnet identities, member SSH
 keys, invite codes and `cloudfield gui` keep working beside the edge.
 
+An edge can list [regional relays](#regional-relays): hosts that carry a
+connection in place of the edge when its server chose one. The edge still
+signs people in, admits each connection and revokes it, and SSH still runs
+end to end.
+
 | Term | Meaning |
 | --- | --- |
 | Account | A person signed in to the edge with GitHub, identified by GitHub's numeric user id, never by login or email |
@@ -589,9 +594,13 @@ travels inside SSH). It can learn who connects to which server and deny service,
 and send a first `--from-edge` link to another server ([Signing in and
 linking](#signing-in-and-linking)). It can serve a join page whose script reads
 an invitation's secret, then accept that one invitation: under `account` with
-its role, under `approved-devices` as a pending device. A forged account
-deletion removes access and gains none. [MCP connector](#mcp-connectors) traffic
-is the exception to end to end encryption, under both policies.
+its role, under `approved-devices` as a pending device. The regional relay list
+in `ready` is unsigned, so a compromised edge can have every server send
+`GET /v1/relay`, without credentials, to up to 16 hosts of its choice every 10
+minutes and after each enrollment, which the edge can force by closing the
+control connection ([How a server chooses](#how-a-server-chooses)). A forged
+account deletion removes access and gains none. [MCP connector](#mcp-connectors)
+traffic is the exception to end to end encryption, under both policies.
 
 ### Revoking access
 
@@ -602,6 +611,14 @@ is the exception to end to end encryption, under both policies.
 | `cloudfield logout`, or revoking on the edge's Devices page | Closed at once | Stay open, and new ones are admitted: the device is still approved on the server |
 | Deleting the account ([Deleting an account](#deleting-an-account)) | Closed at once | Closed: each server removes the account's edge devices (when it next connects to the edge, if it is offline) |
 | `aether-edge accounts block` or `delete` by the edge's operator | Stay open until they end or the edge restarts | `delete` reaches each server at its next enrollment |
+
+A connection that a [regional relay](#regional-relays) carries is closed by
+its server, on the edge's word, so the edge's rows above hold while the
+server's control connection to the edge is up. A server cut off from the
+edge and not from the relay closes those connections itself, at most about
+90 seconds after the cut: up to 60 to notice a silent control connection and
+30 more without the edge's list of the connections it holds. When the server
+reconnects sooner, it closes at once the ones the edge no longer lists.
 
 A revocation made on a server works without the edge. To end a device
 completely, revoke it on both the edge and the server. A device token never
@@ -615,7 +632,11 @@ SSH keys and tailnet identities are unaffected.
 ### During an edge outage
 
 - Servers keep running and reconnect on their own. Running work is untouched.
-- Relayed connections drop. Links with `--addr`, tailnet members, member SSH keys,
+- Relayed connections drop: those the edge carries at once, and those a
+  [regional relay](#regional-relays) carries when their server next reaches
+  the edge, which then holds none of them, or about 90 seconds into an
+  outage at the latest. A regional relay keeps no connection up without the
+  edge. Links with `--addr`, tailnet members, member SSH keys,
   invite codes, `cloudfield gui` and the tailnet dashboard work as before.
 - Every revocation and approval made on a server works.
 - `cloudfield login`, `cloudfield servers`, `cloudfield logout` and account deletion fail with
@@ -865,7 +886,8 @@ at https://<relay host>/mcp; upgrade it ...` for a server at protocol 2.
 ### Limits
 
 - 48 concurrent SSH connections and 8 MCP connector requests per server, and 16
-  connections per device. A connector request past the 8 waits up to 15 seconds
+  connections per device. A connection that a regional relay carries counts
+  toward its device's 16 only at its own server. A connector request past the 8 waits up to 15 seconds
   for one to finish; at most 16 wait per server, counting those whose connection
   is being opened and those waiting up to 30 seconds for the server to return.
 - 4 connector tool calls per server running longer than 5 seconds, so calls
@@ -910,7 +932,8 @@ certificates for its names (`--listen`, the default).
 - A Linux host with systemd 248 or newer, or a container runtime, and a public
   IPv4 address. The edge limits requests by client address, so no other proxy or
   load balancer may sit between clients and the edge's own proxy.
-- Outbound HTTPS to `github.com`, `api.github.com` and Let's Encrypt.
+- Outbound HTTPS to `github.com`, `api.github.com`, Let's Encrypt and each
+  origin in `--regional-relays` ([Checking the relays](#checking-the-relays)).
 - Two DNS names and a GitHub OAuth app per address pair, and egress bandwidth ([Egress
   budget](#egress-budget)).
 
@@ -1147,6 +1170,7 @@ and names the problem, such as `no GitHub OAuth app is configured; set
 | `--origin-pairs` | `AETHER_EDGE_ORIGIN_PAIRS` | None. More origin pairs, each with its own GitHub OAuth app ([More than one address pair](#more-than-one-address-pair)) |
 | `--retiring-pairs` | `AETHER_EDGE_RETIRING_PAIRS` | None. Pairs that are retiring, each with its replacement and an optional date ([Retiring an address pair](#retiring-an-address-pair)) |
 | `--retired-pairs` | `AETHER_EDGE_RETIRED_PAIRS` | None. Pairs taken out of service, at most 16, each with its replacement; their hosts answer 410 ([Retired](#retired)) |
+| `--regional-relays` | `AETHER_EDGE_REGIONAL_RELAYS` | None. Origins of the [regional relays](#regional-relays) servers may choose, comma-separated, at most 16 |
 
 ### More than one address pair
 
@@ -1476,12 +1500,299 @@ tokens and sessions are not touched by this.
 
 [edge-retire.md](edge-retire.md) is the guide for moving off a retiring pair, and the operator's order of steps.
 
+### Regional relays
+
+A **regional relay** is `aether-edge relay` on a host of its own, which
+carries connections on a shorter path than through the edge's host. It is
+not the edge's relay origin, which the edge itself serves. The edge lists
+its regional relays to servers and checks them, each server measures which
+of them, or the edge, answers it fastest, and the edge hands a connection to
+the relay its server chose.
+
+The edge hands a connection to a regional relay when all of these hold, and
+carries it itself otherwise:
+
+- It is a member's SSH connection. Claim connections and
+  [MCP connector](#mcp-connectors) requests always go through the edge.
+- The client asked for a relay, with the request header
+  `Aether-Edge-Regional-Relay: accept`.
+- The server's control connection is at edge protocol 7 or later.
+- The relay the server chose last is `up`
+  ([Checking the relays](#checking-the-relays)).
+- The [egress budget](#egress-budget) is not spent.
+
+The edge authenticates and admits the client as for any connection. It then
+answers `200` with the relay's origin in `Aether-Edge-Regional-Relay` and a
+pass in `Aether-Edge-Regional-Pass` instead of upgrading the connection, and
+sends the server an `open` that names the relay with a pass of its own. The
+server dials the relay only after that pass verifies under the edge key it
+pinned. The edge keeps the connection in its own list until the server
+reports its end (`conn_closed`). When the edge closes it
+([Revoking access](#revoking-access)) while the server's control connection
+is up, it sends the server a `close_conn` message, or `unenroll` when the
+owner removed the server. After each `ready` the edge sends the server the connections it
+holds for it (`carried`): the server closes those it has that the list
+lacks, and all of them when no list arrives within 30 seconds of its control
+connection ending, or when it enrolls at an edge below protocol 7. So a
+control connection that drops and returns within those 30 seconds ends no
+connection, and neither does the enrollment `cloudfield-server edge move`
+makes from its own process to check an address, when the running server
+dials again in that time. While a server waits for that list it waits at
+most 15 seconds before it dials the edge again, however far its reconnect
+backoff has grown.
+An enrollment below protocol 7, such as `edge move` run from an
+older binary beside a running server, has the edge drop that server's
+connections at relays.
+
+Whoever controls a regional relay's host can drop, delay or corrupt the
+connections it carries, which SSH detects; see the addresses of their
+clients and servers, their connection ids and byte counts; connect a client
+to the server side of another connection, where SSH fails on the host key
+or the device key; hold the server side of a connection open after its
+client left, which keeps it counted toward its server's 48 connections and
+its device's 16 there ([Limits](#limits)), so that server can run out of
+connections through the edge too, until the relay is removed or the server
+restarts; and report a false byte count to the edge, which with an
+[egress budget](#egress-budget) set can spend it: the edge then paces its
+connections until the month ends, also once the relay is removed. They cannot
+open a connection, read SSH, learn an account, a device or a token, use a
+pass at another relay or for another connection, or stop a revocation,
+which travels from the edge to the server. To cut a relay off, remove it
+from `--regional-relays` and restart the edge. There is no key to rotate.
+
+Against an edge without regional relays, these differ:
+
+- The addresses, connection ids and byte counts of the connections a relay
+  carries are visible on that relay's host as well as the edge's.
+- A revocation made while a server cannot reach the edge takes up to about
+  90 seconds to close that server's connections at a relay
+  ([Revoking access](#revoking-access)).
+- A client and a server that both kept their passes can connect again at
+  the relay while the passes are valid, 60 seconds, without the edge knowing,
+  and only stopping the relay ends that connection. It takes the server's
+  cooperation, and a server already decides whom it admits.
+- The relay list a server gets and the relay a client is sent to are not
+  signed. A compromised edge can have servers and clients send HTTPS
+  requests to an origin it names, with a pass and no device token or key.
+
+It holds the edge's public key and its own TLS certificate: no database, no
+signing key and no device token, and it connects to nothing but Let's
+Encrypt. It takes the two sides of a connection at
+`GET /v1/relay/conn/<conn id>`, the client's socket and the server's, each
+with a pass the edge signs for that relay, connection and side, valid 60
+seconds and naming no account or device. It pairs them and copies bytes
+without decrypting them; SSH runs end to end. Each side waits up to 10
+seconds for the other: a client side alone gets `504 server did not
+attach`, and a server side alone is closed. A refused pass gets `403`, a
+second socket for one side `429`, and any host but its own `421`.
+`GET /v1/relay` answers its release, origin, the fingerprint of the edge key
+it holds, its clock, whether it is draining, and the bytes it copied since
+it started.
+
+When an edge answers a client's connection with a regional relay instead
+of carrying it, the client connects there with the pass the edge sent,
+never its device token. It needs outbound TCP 443 to the relay's host,
+through `HTTPS_PROXY` when that is set, and allows 3 seconds each for the
+TCP connect and the TLS handshake and 12 seconds until the server's first
+byte. When the relay fails, the client connects through the edge once more,
+asking for no relay, and prints:
+
+```
+aether: connect to server <server id> through a regional relay: <the relay's error, naming its host>
+aether: reached server <server id> through <edge host> instead
+```
+
+For the next 10 minutes it asks that edge for no relay; the time of the
+failure is `regional_relay_failed` in the edge's entry of
+`edge-tokens.json`. When the edge fails too, the error is the edge's, after
+the relay's. Claim connections never go through a regional relay.
+
+On the relay's host, point `<regional-relay-host>` at it with A and AAAA
+records and the CAA record of [DNS](#dns), allow inbound TCP 443, and run
+[`packaging/edge/compose.relay.yaml`](../packaging/edge/compose.relay.yaml),
+which serves its own Let's Encrypt certificate on `:8443` published as 443,
+as in [In a container](#in-a-container). Nothing may sit in front of it: it
+limits open connections by client address. Its network has IPv6 on, so
+Docker forwards IPv6 clients with their own address instead of handing them to
+a proxy process, which would make every one of them the network's gateway;
+that needs Docker Engine 27 or later with `ip6tables` left on in
+`/etc/docker/daemon.json`. `AETHER_EDGE_PUBLIC_KEY` is the `key` field the
+edge prints at `https://<relay-host>/v1/edge`:
+
+```sh
+curl -sS -H 'Aether-Edge-Version: 1' https://<relay-host>/v1/edge   # on any machine: copy "key"
+sudo install -d -m 0755 /opt/aether-edge && cd /opt/aether-edge
+sudo curl -fsSL -o compose.yaml https://raw.githubusercontent.com/3xDevOps/cloudfield/<release-tag>/packaging/edge/compose.relay.yaml
+sudoedit compose.yaml   # set AETHER_EDGE_REGIONAL_ORIGIN, AETHER_EDGE_PUBLIC_KEY and AETHER_EDGE_ACME_EMAIL
+sudo install -d -m 0700 -o 65532 -g 65532 data
+echo 'AETHER_EDGE_DIGEST=sha256:<digest>' | sudo tee .env
+sudo docker pull ghcr.io/3xdevops/aether-edge@sha256:<digest>
+sudo docker compose up -d --wait
+curl -fsS https://<regional-relay-host>/v1/relay   # "fingerprint" matches the edge's
+```
+
+To check that it sees client addresses, run `curl -6
+http://<regional-relay-host>:443/` on another machine, then `sudo docker logs
+aether-edge`: its last line names that machine's address, as in `TLS handshake
+error from [<address>]:<port>: client sent an HTTP request to an HTTPS
+server`. The network's gateway in its place means every client shares one
+address's limits. Do the same with `curl -4`.
+
+| Flag | Environment | Default |
+| --- | --- | --- |
+| `--regional-origin` | `AETHER_EDGE_REGIONAL_ORIGIN` | Required: `https://<regional-relay-host>`, the origin every pass must name |
+| `--public-key` | `AETHER_EDGE_PUBLIC_KEY` | Required: the edge's public key in base64 |
+| `--listen` | `AETHER_EDGE_LISTEN` | `:443`; `:8443` in the compose file |
+| `--data` | `AETHER_EDGE_DATA` | `/var/lib/aether-edge`: the ACME cache |
+| `--acme-email`, `--acme-directory`, `--metrics-listen`, `--dev-listen` | as for `serve` | as for `serve` |
+
+It refuses to start beside the edge's secrets: with `edge.db` or `edge_key` in
+its data directory, or with `AETHER_EDGE_SIGNIN_ORIGIN`,
+`AETHER_EDGE_RELAY_ORIGIN`, `AETHER_EDGE_ORIGIN_PAIRS`,
+`AETHER_EDGE_REVIEWER_ACCOUNT_FILE`, `AETHER_EDGE_REGIONAL_RELAYS` or a
+GitHub client setting in its environment. It also refuses `AETHER_EDGE_PROXY_LISTEN` and
+`AETHER_EDGE_TRUSTED_PROXIES`, since it ends TLS itself, and
+`AETHER_EDGE_EGRESS_BUDGET`, since it has no egress budget of its own. The
+error names the variable under its `AETHER_EDGE_` or `CLOUDFIELD_EDGE_` name,
+as in:
+
+```
+aether-edge: AETHER_EDGE_RELAY_ORIGIN is set: it configures the edge's sign-in service, aether-edge serve, and a regional relay holds none of its settings or secrets; remove it from this host's environment
+```
+
+On `SIGTERM` it answers new sockets and waiting client sides with `503`,
+closes waiting server sides, gives copies 2 seconds and closes the rest. Its
+`/readyz` checks the listener and draining, with no database, so
+`aether-edge healthcheck --ready` and the image's `HEALTHCHECK` work as for
+the edge. `/metrics` exports `aether_edge_splices`,
+`aether_edge_regional_waiting` (sides waiting for the other),
+`aether_edge_relayed_bytes_total`, `aether_edge_draining` and
+`aether_edge_refusals_total{reason}`. The edge reads the relay's byte count
+at each probe and adds it to its own [egress budget](#egress-budget).
+
+`aether-edge-update` keeps a relay on a release channel as it does the edge
+([Updating a regional relay](#updating-a-regional-relay)).
+
+#### Adding a relay to the edge
+
+List each relay's origin in `AETHER_EDGE_REGIONAL_RELAYS`
+(`--regional-relays`), comma-separated, at most 16, and restart the edge:
+
+```sh
+AETHER_EDGE_REGIONAL_RELAYS=https://<regional-relay-host-1>,https://<regional-relay-host-2>
+```
+
+The edge refuses to start on an origin that is not `https://host[:port]`
+(`http://` on a loopback host with `--dev-listen`), one named twice
+(`https://<host>:443` and `https://<host>` are one relay), or one on a host
+name of its own address pairs, served, retiring or retired:
+
+```
+aether-edge: --regional-relays: https://edge.example.com is on edge.example.com, a host of this edge's address pairs; a regional relay runs on a host of its own
+```
+
+The edge lists the relays in `regional_relays` of every `ready` it sends a
+server; a server that does not know the field ignores it. To remove a relay,
+remove its origin and restart the edge, then stop the relay. Adding or
+removing a relay restarts the edge, which ends every connection once.
+
+#### Checking the relays
+
+The edge probes each relay at `GET /v1/relay` when it starts and every 20
+seconds, waiting at most 5 seconds. A relay is `up` when it answers 200, is
+not draining, holds this edge's key, serves the origin as listed and has a
+clock within 30 seconds of the edge's. One failed probe marks it `down` and
+one good probe `up`; the edge logs each change once, as `relay: regional
+relay down` with the reason or `relay: regional relay up`. A down relay never
+makes the edge unready, and gets no connection: the edge carries the
+connections of the servers that chose it.
+
+Connections a relay carries end when it stops. Until the next probe, a
+client the edge still sends there gets the relay's refusal, or no answer
+within 3 seconds, connects through the edge instead and says so
+([Regional relays](#regional-relays)). A server that cannot attach a
+connection at the relay the edge named tells the edge at once that it has no
+relay, so the edge carries its connections until that server's next
+measurement ([How a server chooses](#how-a-server-chooses)); the edge
+counts each such failure in `aether_edge_refusals_total{reason="server did
+not attach at the regional relay"}` and logs it with the server's error.
+
+`aether-edge relays list` reads the edge's `/readyz` on its metrics listener,
+as `healthcheck` does (`--metrics-listen`, `AETHER_EDGE_METRICS_LISTEN`), and
+prints each relay's state, the reason when it is down, how many servers
+holding a control channel chose it last, and how many connections it carries:
+
+```sh
+sudo -u aether-edge aether-edge relays list    # in a container: sudo docker exec aether-edge aether-edge relays list
+```
+
+```
+REGIONAL RELAY                STATE  SERVERS  CONNECTIONS  REASON
+https://relay-eu.example.com  up     3        7            -
+https://relay-us.example.com  down   0        0            other edge key: the relay holds "SHA256:<fingerprint>", this edge's is SHA256:<fingerprint>; set the relay's AETHER_EDGE_PUBLIC_KEY to the key field of https://edge.example.com/v1/edge
+```
+
+The reason is the probe's own error, its first 512 bytes and `...` when
+longer, such as `Get
+"https://<host>/v1/relay": dial tcp ...: connection refused`, `GET
+https://<host>/v1/relay answered 503 Service Unavailable`, `draining`,
+`other origin: the relay serves "<origin>"` or `clock off by <duration>,
+more than 30s: set the clocks of the relay and the edge`. `--json` prints
+the `relays` list of `/readyz`: `[{"origin", "state", "reason",
+"servers", "connections"}]`. While the edge lists a relay, `/metrics` exports
+`aether_edge_regional_relay_up{relay}` (1 when up),
+`aether_edge_servers_by_regional_relay{relay}`, with `relay="edge"` for
+servers that chose none, `aether_edge_carried_connections{relay}` (the
+connections the relay carries now) and `aether_edge_handoffs_total{relay}`
+(the connections handed to it since the edge started). `aether_edge_splices`
+and `aether_edge_relayed_bytes_total` count only what the edge carries
+itself.
+
+#### How a server chooses
+
+After each `ready` that lists regional relays, and every 10 minutes while
+that control connection lasts, a server measures the edge (`GET /v1/edge`)
+and each relay (`GET /v1/relay`) at once. It sends two requests to each on
+one new connection and times the second, so DNS, TCP and TLS setup do not
+count, within 5 seconds and through `HTTPS_PROXY` when it is set. A relay
+answers only when it is not draining, holds the edge key the server pinned
+and serves the origin as listed, which the edge's probe also checks. The
+fastest to answer wins; the edge wins a tie, and when no relay answers. The
+server reports its choice in a `home` message after every measurement, and
+the edge counts a relay it does not list, and any choice sent on a control
+connection below protocol 7, as none. A server whose edge is at
+an `https://` origin never measures an `http://` relay. Servers from before
+regional relays ignore the list, send nothing, and count as `edge`.
+
+The choice decides who carries the server's next connections; connections
+already open stay where they are. A server that could not attach a
+connection at a relay reports no relay at once, and leaves that relay out
+until its next measurement, which measures it like any other. On a network
+that passes the server's `GET /v1/relay` but not its connection to the
+relay, that relay can win every measurement: the first connection after
+each fails there, and its client connects through the edge instead
+([Regional relays](#regional-relays)), about once every 10 minutes.
+
+`sudo cloudfield-server edge status` shows the latest measurement while the
+server is connected. The server writes it to `edge/status.json` in its data
+directory, and logs `edge: regional relay chosen` after its first
+measurement on each control connection and when its choice changes:
+
+```
+regional     https://relay-eu.example.com answered fastest (edge 85ms, https://relay-eu.example.com 12.3ms, https://relay-us.example.com: GET https://relay-us.example.com/v1/relay answered 503 Service Unavailable), measured 4m12s ago
+```
+
+When the edge answered fastest the line starts `none: the edge answered
+fastest`. A relay the server could not attach a connection at shows as
+`<relay origin>: no connection could be attached there: <the error>`.
+
 ### Firewall
 
 Allow inbound TCP 443 (IPv4 and IPv6), TCP 80 for certbot behind nginx, and SSH
 on TCP 22, and refuse everything else (`sudo ufw default deny incoming`, `sudo ufw
 allow` each port, `sudo ufw enable`). Without a reverse proxy, leave port 80
-closed.
+closed. A [regional relay](#regional-relays)'s host takes inbound TCP 443 and
+SSH only, and clients and servers must reach it on 443.
 
 > [!WARNING]
 > Never limit port 22 to a source address in `ufw`. When your address changes,
@@ -1584,7 +1895,8 @@ counts the `503 this server already has 8 MCP connector requests in progress`
 answers. `aether_edge_egress_month_bytes`,
 `aether_edge_github_errors_total` and `aether_edge_mcp_waiting` (connector
 requests waiting for a connection or for their server to return) are also
-exported.
+exported, and the series of each regional relay
+([Checking the relays](#checking-the-relays)).
 
 `aether-edge retiring` reads `edge.db` through a read-only connection, so it
 never migrates or writes, and prints who the edge last saw on each origin pair,
@@ -1660,6 +1972,20 @@ paced to 256 KiB/s (at most about 650 GiB more in a 31-day month) until the next
 month. Nothing is cut off. It does not count TLS framing, so a provider meters
 more than `aether_edge_egress_month_bytes` shows. For a provider ceiling of C bytes
 a month, set the budget below C minus 700 GiB (751619276800 bytes).
+
+The count includes what the edge's [regional relays](#regional-relays)
+copied: at each probe that finds a relay up, the edge adds the bytes the
+relay reports since the probe before, so the one budget covers the edge and
+its relays together and none has a ceiling of its own. The first probe after
+the edge starts only records the relay's total: what a relay copied between
+the last probe before a restart of the edge and that one is not counted.
+Once it is spent the edge hands off no more connections and carries new
+ones itself, paced. Connections already at a relay stay unpaced until they
+end. The edge takes a relay's count as reported and saves it in `edge.db`,
+so a count that spends the budget lasts until the next month. A relay's
+bytes leave the relay's host, not the edge's: with no budget set, or a
+budget above what a relay's provider allows, run relays where egress is
+flat-rate or capped by the provider.
 
 ### Backup and recovery
 
@@ -1740,8 +2066,9 @@ check first, run `docker run --rm -v <data>:/var/lib/aether-edge <old image> sch
 ### Automatic updates
 
 `aether-edge-update` ([`scripts/edge-update.sh`](../scripts/edge-update.sh))
-updates an edge that runs in Docker Compose to the newest release on a channel:
-`nightly`, `beta`, `stable` (the default) or `latest`.
+updates an edge, or a [regional relay](#updating-a-regional-relay), that runs in
+Docker Compose to the newest release on a channel: `nightly`, `beta`, `stable`
+(the default) or `latest`.
 A systemd timer runs it daily at 04:00 UTC with up to an hour's random delay. It
 never moves to a lower build number than the running release's signed manifest
 carries, whatever the version says (an edge whose image predates release
@@ -1761,7 +2088,9 @@ Logs are in `journalctl -u aether-edge-update`. It needs Docker with Compose,
 `curl`, `flock`, `jq` 1.6 or later and [cosign](https://github.com/sigstore/cosign)
 3 on the host, and the edge running from
 [`packaging/edge/compose.yaml`](../packaging/edge/compose.yaml) in
-`/opt/aether-edge` behind Traefik on the external network `proxy`. Give Traefik a
+`/opt/aether-edge` behind Traefik on the external network `proxy` (a relay runs
+from [`packaging/edge/compose.relay.yaml`](../packaging/edge/compose.relay.yaml)
+there, with nothing in front). Give Traefik a
 fixed address, put it in `AETHER_EDGE_TRUSTED_PROXIES`, and keep
 `forwardedHeaders.trustedIPs` and `forwardedHeaders.insecure` unset on the entry
 point the edge uses.
@@ -1773,10 +2102,11 @@ default.
 
 At the release tag you install, copy `scripts/edge-update.sh` to
 `/usr/local/sbin/aether-edge-update`, `packaging/edge/aether-edge-update.env.example`
-to `/etc/aether-edge-update.env` (set `AETHER_EDGE_UPDATE_RELAY_URL`; the file
-documents the other settings, such as `AETHER_EDGE_UPDATE_CHANNEL`, default
-`stable`), and the three `aether-edge-update*` units from `packaging/systemd/` to
-`/etc/systemd/system/`. Pin the running digest, check it, and start the timer:
+to `/etc/aether-edge-update.env` (on the edge's host, set
+`AETHER_EDGE_UPDATE_RELAY_URL`; the file documents the other settings, such as
+`AETHER_EDGE_UPDATE_CHANNEL`, default `stable`), and the three
+`aether-edge-update*` units from `packaging/systemd/` to `/etc/systemd/system/`.
+Pin the running digest, check it, and start the timer:
 
 ```sh
 echo 'AETHER_EDGE_DIGEST=sha256:<digest>' | sudo tee /opt/aether-edge/.env
@@ -1806,6 +2136,47 @@ An edge whose image predates `version --json`, `release-check`, `backup` and
 `schema` makes every run exit 1 with `<image>@<digest> predates aether-edge ...`.
 Upgrade it by hand once ([First upgrade](#first-upgrade)). To be told about
 failures, add `OnFailure=` to the service.
+
+#### Updating a regional relay
+
+On a [regional relay](#regional-relays)'s host, install the updater as above,
+without `AETHER_EDGE_UPDATE_RELAY_URL`, and start its timer as below. It
+updates a relay when the command of the `aether-edge` service in
+`/opt/aether-edge/compose.yaml` starts with `relay`, as in
+[`packaging/edge/compose.relay.yaml`](../packaging/edge/compose.relay.yaml). It
+pulls, checks the promotion attestation, runs `release-check` from the running
+image and switches with `docker compose up -d --wait`, then checks that the
+relay reports the new release and passes `aether-edge healthcheck --ready`;
+otherwise it rolls back to the previous digest and skips the new one from then
+on. A relay has no database, edge key or claimed servers, so there is no
+backup, no fingerprint or server check and no restore. `--rollback` returns to
+the previous release the same way. `release-check` holds a relay as it holds
+the edge, so a blocking manual step holds each relay with exit 3 until `sudo
+aether-edge-update --manual-steps-done` on its host
+([When an update stops](#when-an-update-stops)).
+
+Updating the edge and updating a relay each end the connections the relay
+carries. So that they do not end twice in the edge's window, 04:00 UTC plus up
+to an hour, run each relay's updater before it. Write the timer's drop-in
+before `systemctl enable --now`: a timer that has already run counts the new
+time from its last run, so when a 02:00 has passed since then it runs within
+the hour.
+
+```sh
+sudo mkdir -p /etc/systemd/system/aether-edge-update.timer.d
+printf '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 02:00:00 UTC\n' | sudo tee /etc/systemd/system/aether-edge-update.timer.d/window.conf
+sudo systemctl daemon-reload
+sudo systemctl enable --now aether-edge-update.timer aether-edge-update-recover.service
+systemctl list-timers aether-edge-update.timer   # NEXT: 02:00 UTC plus up to an hour
+```
+
+The empty `OnCalendar=` drops the unit's 04:00 time; without it the timer
+fires at both.
+
+A server that could not attach a connection at the relay while it restarted
+sends its connections through the edge until its next measurement, within
+about 10 minutes, chooses the relay again
+([How a server chooses](#how-a-server-chooses)).
 
 #### First upgrade
 
@@ -1932,8 +2303,10 @@ Run them as the edge's user: they refuse any other user than the owner of
 `edge.db`. `--data` (default `AETHER_EDGE_DATA`, else `/var/lib/aether-edge`) goes
 before the argument. They never migrate while an edge runs, so use the running
 edge's binary or image, as `docker exec <container> aether-edge servers list`
-does. None grants anything: no command approves a device, records an owner or
-admits an account to a server.
+does. `reviewer`, `relay` and `relays list` are the exceptions: none opens
+`edge.db`; `relay` runs on a host of its own and `relays list` reads only the
+metrics listener, as `healthcheck` does. None grants anything: no command
+approves a device, records an owner or admits an account to a server.
 
 ```sh
 sudo -u aether-edge aether-edge servers list
@@ -1946,6 +2319,7 @@ sudo -u aether-edge aether-edge accounts unblock github:<user id>
 sudo -u aether-edge aether-edge accounts delete github:<user id>
 sudo -u aether-edge aether-edge retiring [--origin <relay origin>] [--json]
 sudo -u aether-edge aether-edge reviewer --login <login> --server-id <server id> <file>
+sudo -u aether-edge aether-edge relays list [--json]
 ```
 
 | Command | Effect |
@@ -1956,6 +2330,8 @@ sudo -u aether-edge aether-edge reviewer --login <login> --server-id <server id>
 | `accounts delete` | What the person's own deletion does, except that it closes no live connection and each server receives the deletion at its next enrollment. A block stays |
 | `retiring` | Prints who the edge last saw on each origin pair ([Monitoring](#monitoring)). It changes nothing |
 | `reviewer` | Writes a [reviewer account](#reviewer-account) file, mode 0600, with a new random password, and prints the password once. It touches no database; the edge reads the file at start |
+| `relay` | Runs a [regional relay](#regional-relays). It reads no database and holds no signing key, so it grants nothing |
+| `relays list` | Prints the edge's regional relays as it last probed them ([Checking the relays](#checking-the-relays)). It changes nothing |
 
 `servers unblock` and `accounts unblock` lift a block. Connections already open
 stay up until they end or the edge restarts (`sudo systemctl restart

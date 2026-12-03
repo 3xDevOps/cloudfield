@@ -43,7 +43,7 @@ const (
 	capacityProbeTimeout        = 5 * time.Second
 	startupDiskBytes     uint64 = 1 << 30
 	// startupMemoryBytes covers what a session VM holds of the host once it
-	// has booted, which TestKVMWakeLoadsBackWhatWasSaved measures.
+	// has booted, which TestKVMABootedVMHoldsUnderAStartsMemory measures.
 	startupMemoryBytes uint64 = 512 << 20
 	// memoryLoadTime is how long what a woken VM holds stays flat before its
 	// claim ends: Cloud Hypervisor loads the rest of the saved memory in the

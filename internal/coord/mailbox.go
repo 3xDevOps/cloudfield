@@ -53,6 +53,16 @@ var coordinationCapabilities = []string{
 	protocol.MethodCoordReport,
 }
 
+// ownStatus is Status with what held the run's own VM back, for the
+// agent's status command. Hooks read Status and are not told.
+func (s *Service) ownStatus(ctx context.Context, run domain.RunID) (protocol.CoordStatusResult, *protocol.Error) {
+	status, rpcErr := s.Status(ctx, run)
+	if rpcErr == nil && s.cfg.Held != nil {
+		status.VMHeldBack = s.cfg.Held.Held(run).Lines
+	}
+	return status, rpcErr
+}
+
 // Status answers coord.status for run: who it is, exactly the peers it
 // may message, and how many messages are waiting.
 func (s *Service) Status(ctx context.Context, run domain.RunID) (protocol.CoordStatusResult, *protocol.Error) {

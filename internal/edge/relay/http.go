@@ -512,7 +512,7 @@ func (r *Relay) dialHTTP(ctx context.Context, _, addr string) (net.Conn, error) 
 	if err != nil {
 		return nil, err
 	}
-	c, server, err := r.open(ctx, edgeproto.KindHTTP, serverID, edgeproto.Account{}, edgeproto.Device{}, netip.AddrPort{}, "")
+	c, server, err := r.open(ctx, edgeproto.KindHTTP, serverID, edgeproto.Account{}, edgeproto.Device{}, netip.AddrPort{}, "", false)
 	if err != nil {
 		return nil, err
 	}

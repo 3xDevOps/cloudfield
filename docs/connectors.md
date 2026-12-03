@@ -215,7 +215,7 @@ Custom MCP servers are added on the web only, at chatgpt.com
 
 1. Open [ChatGPT Plugins](https://chatgpt.com/plugins).
 2. Select the plus button, then **Add custom MCP server**.
-3. Name it `Aether`, paste the URL from `cloudfield mcp` as the server URL
+3. Name it `Cloudfield`, paste the URL from `cloudfield mcp` as the server URL
    (if it starts with `https://edge.onaether.dev`, apply
    [Older edge address](#older-edge-address) first), and choose **OAuth**.
 4. Select **Create as a plugin**, then install it.
@@ -235,7 +235,7 @@ On claude.ai
 ([Anthropic: add a custom connector](https://claude.com/docs/connectors/custom/add-unlisted)):
 
 1. Free, Pro and Max: open **Customize → Connectors**, select **Add custom
-   connector**, name it `Aether`, paste the URL from `cloudfield mcp` (if it
+   connector**, name it `Cloudfield`, paste the URL from `cloudfield mcp` (if it
    starts with `https://edge.onaether.dev`, apply
    [Older edge address](#older-edge-address) first), leave **Advanced
    settings** empty and select **Add**. Free allows one custom connector.
@@ -305,8 +305,15 @@ starts a new connection: add Cloudfield again in the app with the universal URL
 [Older edge address](#older-edge-address)).
 Settings revokes the old connector once a new one from the same client, such as
 ChatGPT or Claude, connects at the universal URL and calls Cloudfield. If none
-calls within 10 minutes, it leaves the old one and says so. Remove the old
-Aether connector in ChatGPT or Claude yourself. From a terminal, connect again at the
+calls within 10 minutes, it leaves the old one and says so. For a Claude
+Code connector, Move and **Reconnect** show the terminal steps: add it again
+with `claude mcp add`, as in [Claude Code](#claude-code), under the name
+`cloudfield-<old connector id>` and in the old entry's scope (its project
+directory, or `--scope user`), run `/mcp` and authenticate the new entry.
+If Claude Code answers that the name already exists, left from a move that
+did not finish, run `claude mcp remove` with that name and add it again. Remove
+the old connector in ChatGPT or Claude yourself (in Claude Code, `claude mcp
+remove <old name>`). From a terminal, connect again at the
 universal URL, then run `cloudfield mcp revoke <old id>`.
 
 ### Self-hosted and custom edges
@@ -455,8 +462,10 @@ how many matched when they cut rows; `aether_needs_attention` returns at most 30
 items, pending permission requests and questions first, since a sudo request
 expires after 10 minutes, then the rest oldest first. A
 [stalled](failure-handling.md#stalled) session's item carries `stalled`, the
-rule's name, with `since`, when the rule began to hold, and is answered with
-`aether_message_session`. `aether_session_changes` lists 20 commits and up to 10 diff
+rule's name, with `since`, when the server found the rule to hold, and is
+answered with `aether_message_session`; a `message-behind-turn` item's
+`answer_with` names the dashboard instead, where its turn is interrupted,
+because a message would wait behind that turn. `aether_session_changes` lists 20 commits and up to 10 diff
 files of 6000 bytes, 12000 in all, per page, and returns `next_commits_offset`
 and `next_diff_file` for the next page, `diff_clipped_files` with the numbers of
 files cut at 6000 bytes, and `diff_truncated: true` when the server cut the diff
@@ -578,7 +587,14 @@ as that member, to that session, with that key is the same message, and
 repeating that call delivers it at most once; a message you sent as another
 member, such as one since merged into yours, is not found. A
 `sent` message with `agent_delivery: "queued"` is handed over and queued for
-the agent; the server has not recorded the agent taking it. `deliver_after`
+the agent; the server has not recorded the agent taking it. When its agent
+can take it into the running turn, the answer says so: repeating the
+`aether_message_session` call with its key and `steer: true` delivers it there
+now, at most once
+([enhanced-sessions.md](enhanced-sessions.md#permissions-and-input)); a repeat
+that cannot answers that the message is still queued, with the server's
+reason under `not_delivered`. After ten minutes queued behind that turn the
+answer gives `behind_turn_since`, the turn's start. `deliver_after`
 is given for a `queued` message, `delivered_at` for a `sent` one, and
 `agent_delivery` for a `sent` one or an `uncertain` one the agent took. The
 record of an `uncertain` message cannot say whether it was delivered, unless

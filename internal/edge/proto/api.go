@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // Edge HTTP paths. An edge answers on two origins, which one process may
@@ -56,8 +57,21 @@ const (
 	PathAccountPage = "/account"
 )
 
+// Paths served on a regional relay's origin. PathRegionalConn takes either
+// side of a connection, each with "Authorization: Bearer <pass>", its
+// RegionalPass; the side comes from the pass. PathRegionalInfo needs no
+// token.
+const (
+	PathRegionalInfo = "/v1/relay"
+	PathRegionalConn = "/v1/relay/conn/{conn_id}"
+)
+
 // DataPath is the path a server dials to attach the data socket of connID.
 func DataPath(connID string) string { return "/v1/server/data/" + connID }
+
+// RegionalConnPath is the path either side of connID dials at a regional
+// relay.
+func RegionalConnPath(connID string) string { return "/v1/relay/conn/" + connID }
 
 // ConnectPath is the path a client dials to reach serverID.
 func ConnectPath(serverID string) string { return "/v1/connect/" + serverID }
@@ -83,6 +97,17 @@ const HeaderClientAddr = "Aether-Edge-Client-Addr"
 // replaces any a client sends from VersionRelayOrigin on; an earlier one
 // passes it through, so a server ignores it below that version.
 const HeaderRelayOrigin = "Aether-Edge-Relay-Origin"
+
+// HeaderRegionalRelay is RegionalRelayAccept on a client's request to
+// ConnectPath: the client can follow the edge to a regional relay. The
+// edge may then answer 200 instead of the upgrade, with the relay's
+// origin in HeaderRegionalRelay and the client side's RegionalPass in
+// HeaderRegionalPass.
+const (
+	HeaderRegionalRelay = "Aether-Edge-Regional-Relay"
+	HeaderRegionalPass  = "Aether-Edge-Regional-Pass"
+	RegionalRelayAccept = "accept"
+)
 
 // MaxRequestBodySize bounds the JSON body of any edge API request.
 const MaxRequestBodySize = 64 << 10
@@ -273,6 +298,38 @@ type EdgeInfo struct {
 	MinVersion   int               `json:"min_version"`
 	Retiring     string            `json:"retiring,omitempty"`
 	RetiringDate string            `json:"retiring_date,omitempty"`
+}
+
+// RegionalInfo answers GET PathRegionalInfo on a regional relay: its
+// release, its own origin, the EdgeKeyFingerprint of the key it checks
+// passes against, its clock, whether it is draining, and the bytes it
+// copied, both directions together, since it started.
+type RegionalInfo struct {
+	Release      string    `json:"release"`
+	Origin       string    `json:"origin"`
+	Fingerprint  string    `json:"fingerprint"`
+	Time         time.Time `json:"time"`
+	Draining     bool      `json:"draining"`
+	RelayedBytes uint64    `json:"relayed_bytes"`
+}
+
+// ErrOtherEdgeKey is the error, wrapped, RegionalInfo.Check returns for a
+// regional relay that holds another edge's key.
+var ErrOtherEdgeKey = errors.New("other edge key")
+
+// Check returns nil when i is the answer of a regional relay that serves
+// origin, written as CanonicalOrigin writes it, checks passes against key
+// and is not draining, and otherwise says which of these is not so.
+func (i RegionalInfo) Check(origin string, key ed25519.PublicKey) error {
+	switch want := EdgeKeyFingerprint(key); {
+	case i.Draining:
+		return errors.New("draining")
+	case i.Fingerprint != want:
+		return fmt.Errorf("%w: the relay holds %q, this edge's is %s", ErrOtherEdgeKey, i.Fingerprint, want)
+	case CanonicalOrigin(i.Origin) != origin:
+		return fmt.Errorf("other origin: the relay serves %q", i.Origin)
+	}
+	return nil
 }
 
 // Validate checks that SigninOrigin is a canonical Origin, that Key is an

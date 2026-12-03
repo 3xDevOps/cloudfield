@@ -55,6 +55,18 @@ const (
 	ControlIdleTimeout  = 60 * time.Second
 	ReconnectMinBackoff = 1 * time.Second
 	ReconnectMaxBackoff = 60 * time.Second
+	// MaxRegionalRelays bounds the regional relays an edge lists, and the
+	// entries of Ready.RegionalRelays a server keeps.
+	MaxRegionalRelays = 16
+	// RegionalMeasureInterval is how often a server measures again, within
+	// one control connection, which of its edge and the regional relays the
+	// edge listed answers it fastest.
+	RegionalMeasureInterval = 10 * time.Minute
+	// CarriedGrace is how long a connection at a regional relay outlives
+	// the control channel of its server: the server closes those it holds
+	// unless the edge sends Carried within it, and the edge forgets those
+	// of a server that has not enrolled again within it.
+	CarriedGrace = 30 * time.Second
 )
 
 // Credential lifetimes.

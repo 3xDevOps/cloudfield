@@ -41,7 +41,7 @@ time.
 
 ```sh
 git clone https://github.com/3xDevOps/cloudfield
-cd Aether
+cd cloudfield
 make build
 ```
 
@@ -486,7 +486,7 @@ has the local check and how to force the CI jobs on a branch.
 Commit messages, pull request titles and code style follow
 [AGENTS.md](AGENTS.md#commits). Update the guide in `docs/` that a change
 affects in the same pull request. An agent working inside a Cloudfield session ends
-every pull request description with `Opened from Aether session <session id>`, using
+every pull request description with `Opened from Cloudfield session <session id>`, using
 the `run_id` that `cloudfield-internal status` reports.
 
 A pull request description follows `.github/pull_request_template.md`: the

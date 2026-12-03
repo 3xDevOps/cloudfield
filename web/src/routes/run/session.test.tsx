@@ -1,10 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type * as apiModule from '@/lib/api'
-import { api } from '@/lib/api'
+import { api, ApiError } from '@/lib/api'
 import { clockTime } from '@/lib/format'
 import type { SessionHistory } from '@/lib/session-types'
-import type { Run } from '@/lib/types'
+import type { RoomPostResult, Run } from '@/lib/types'
 import { lookupRoute } from '@/routes/registry'
 import '@/routes/run'
 import type { TakeoverState } from '@/routes/terminal/attach'
@@ -364,6 +364,114 @@ describe('the Enhanced session view', () => {
     })))
     expect(await within(log).findByText('Not sent')).toBeDefined()
     expect(within(log).getByText('acphost: agent connection closed')).toBeDefined()
+  })
+
+  describe('a message queued behind the running turn', () => {
+    const notes = `/home/alice/.aether/terminal-files/${'a'.repeat(32)}/notes.md`
+    const queued = roomMessage({ id: 'msg_q', kind: 'steer_request', body: 'and docs', state: 'sent', agent_delivery: 'queued', behind_turn_steerable: true, idempotency_key: 'key_q', attachments: [notes] })
+    const steering = { has_control: true, control_generation: 4, state: state({ turn_in_flight: true, steering: true }) }
+
+    async function openQueued(socket: Parameters<ScriptedSession['open']>[0] = steering, message = queued, over: Partial<Run> = {}) {
+      vi.mocked(api.runInject).mockReset()
+      open(over)
+      acpSocket().open(socket, [item('turn_start', 1)])
+      const log = await screen.findByRole('log', { name: 'Chat' })
+      act(() => useStore.getState().upsertRoomMessage(message))
+      await within(log).findByText(message.body)
+      return log
+    }
+
+    it('says since when the turn it waits behind has run', async () => {
+      const since = '2026-08-14T09:50:00Z'
+      const log = await openQueued(steering, { ...queued, behind_turn_since: since })
+      expect(within(log).getByText(`Queued behind a turn running since ${clockTime(since)}`)).toBeDefined()
+      expect(within(log).getByText('Queued')).toBeDefined()
+    })
+
+    it('offers its sender Deliver now on a message the agent can take into its turn', async () => {
+      const log = await openQueued()
+      expect(within(log).getByRole('button', { name: 'Deliver now' }).getAttribute('title')).toBe('Send this message into the running turn instead of after it')
+    })
+
+    it.each([
+      ['the server does not say the agent can take it into the turn', steering, { ...queued, behind_turn_steerable: undefined }, {}],
+      ['the session is protected', steering, queued, { protected: true }],
+      ['another member controls the session', { ...steering, has_control: false }, queued, { controller_member_id: bob.id }],
+      ['another member sent it', steering, { ...queued, actor_id: bob.id }, {}],
+      ['it is held for the controller instead', steering, { ...queued, state: 'queued' as const, agent_delivery: undefined, deliver_after: '2099-01-01T00:00:00Z' }, {}],
+    ])('offers no Deliver now when %s', async (_, socket, message, over) => {
+      const log = await openQueued(socket, message, over)
+      expect(within(log).queryByRole('button', { name: 'Deliver now' })).toBeNull()
+    })
+
+    it('repeats the send with steer and shows the message delivered', async () => {
+      const log = await openQueued()
+      const sent = Promise.withResolvers<RoomPostResult>()
+      vi.mocked(api.runInject).mockReturnValue(sent.promise)
+      await userEvent.click(within(log).getByRole('button', { name: 'Deliver now' }))
+      expect(api.runInject).toHaveBeenCalledWith('run_1', 'and docs', 'key_q', { steer: true, lease: expect.objectContaining({ control_generation: 4 }), attachments: [notes] })
+      expect((within(log).getByRole('button', { name: 'Delivering…' }) as HTMLButtonElement).disabled).toBe(true)
+      await act(async () => sent.resolve({ message: { ...queued, agent_delivery: 'delivered' }, receipt: 'sent', outcome: 'injected' }))
+      expect(await within(log).findByText('Sent')).toBeDefined()
+      expect(within(log).queryByRole('button', { name: /Deliver/ })).toBeNull()
+      expect(within(log).queryByRole('alert')).toBeNull()
+    })
+
+    it('says the server left it queued when the repeat changed nothing, and keeps since when', async () => {
+      const since = '2026-08-14T09:50:00Z'
+      const log = await openQueued(steering, { ...queued, behind_turn_since: since })
+      vi.mocked(api.runInject).mockResolvedValue({ message: queued, receipt: 'sent' })
+      await userEvent.click(within(log).getByRole('button', { name: 'Deliver now' }))
+      expect((await within(log).findByRole('alert')).textContent).toBe('The server left it queued.')
+      expect(within(log).getByText('Queued')).toBeDefined()
+      expect(within(log).getByText(`Queued behind a turn running since ${clockTime(since)}`)).toBeDefined()
+    })
+
+    it('claims nothing when the turn ended as the steer arrived, nor which turn it waits behind', async () => {
+      const since = '2026-08-14T09:50:00Z'
+      const log = await openQueued(steering, { ...queued, behind_turn_since: since })
+      vi.mocked(api.runInject).mockResolvedValue({ message: queued, receipt: 'sent', outcome: 'queued' })
+      await userEvent.click(within(log).getByRole('button', { name: 'Deliver now' }))
+      await waitFor(() => expect(within(log).queryByText(/^Queued behind a turn/)).toBeNull())
+      expect(within(log).getByRole('button', { name: 'Deliver now' })).toBeDefined()
+      expect(within(log).queryByRole('alert')).toBeNull()
+      expect(within(log).getByText('Queued')).toBeDefined()
+    })
+
+    it('shows an uncertain steer with its error', async () => {
+      const log = await openQueued()
+      const failure = { code: 'write_uncertain', message: 'deliver now: acphost: agent connection closed' }
+      vi.mocked(api.runInject).mockResolvedValue({ message: { ...queued, state: 'uncertain', failure }, receipt: 'uncertain' })
+      await userEvent.click(within(log).getByRole('button', { name: 'Deliver now' }))
+      expect(await within(log).findByText('Delivery uncertain')).toBeDefined()
+      expect(within(log).getByText(failure.message)).toBeDefined()
+      expect(within(log).queryByRole('button', { name: /Deliver/ })).toBeNull()
+    })
+
+    it('shows why the server sent nothing on the row and keeps the button', async () => {
+      const log = await openQueued()
+      const reason = 'only the member in control of the session can deliver a queued message into the running turn'
+      vi.mocked(api.runInject).mockResolvedValue({ message: queued, receipt: 'sent', not_delivered: reason })
+      await userEvent.click(within(log).getByRole('button', { name: 'Deliver now' }))
+      expect((await within(log).findByRole('alert')).textContent).toBe(`Not delivered now: ${reason}`)
+      expect(within(log).getByRole('button', { name: 'Deliver now' })).toBeDefined()
+    })
+
+    it('keeps why the server sent nothing when the row comes back no longer steerable', async () => {
+      const log = await openQueued()
+      const reason = 'prompt not sent: the session is paused; the message is delivered after it resumes and the turn ends'
+      vi.mocked(api.runInject).mockResolvedValue({ message: { ...queued, behind_turn_steerable: undefined }, receipt: 'sent', not_delivered: reason })
+      await userEvent.click(within(log).getByRole('button', { name: 'Deliver now' }))
+      expect((await within(log).findByRole('alert')).textContent).toBe(`Not delivered now: ${reason}`)
+      expect(within(log).queryByRole('button', { name: /Deliver/ })).toBeNull()
+    })
+
+    it('shows a failed call with its real error', async () => {
+      const log = await openQueued()
+      vi.mocked(api.runInject).mockRejectedValue(new ApiError(503, 'aether-server unreachable: dial unix /run/aether.sock: connect: connection refused'))
+      await userEvent.click(within(log).getByRole('button', { name: 'Deliver now' }))
+      expect((await within(log).findByRole('alert')).textContent).toBe('aether-server unreachable: dial unix /run/aether.sock: connect: connection refused')
+    })
   })
 
   it('holds an earlier prompt back until the items after it are loaded', async () => {

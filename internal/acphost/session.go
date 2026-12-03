@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -25,9 +26,21 @@ var ErrClosed = errors.New("acphost: agent connection closed")
 // the agent, so sending it on a new session cannot repeat it.
 var ErrPromptUnsent = fmt.Errorf("%w; the prompt was not sent", ErrClosed)
 
+// ErrPromptUnaccepted is ErrClosed for a prompt whose turn started, so it
+// was written or being written, before the agent accepted it.
+var ErrPromptUnaccepted = fmt.Errorf("%w before the agent accepted the prompt; the agent may have it", ErrClosed)
+
 // ErrUnsupportedImage means the agent does not accept image prompts; no input
 // was sent or queued.
 var ErrUnsupportedImage = errors.New("acphost: agent does not support image prompts")
+
+// ErrNotQueued means no prompt with the tag waits for a turn to end: the
+// agent already took it, or it was settled otherwise. Nothing was sent.
+var ErrNotQueued = errors.New("acphost: the message is no longer queued behind the turn")
+
+// ErrNoSteering means the agent cannot add input to a running turn; the
+// prompt stays queued.
+var ErrNoSteering = errors.New("acphost: the agent does not support adding a message to its running turn; the message stays queued until the turn ends")
 
 const subscriberBuffer = 1024
 
@@ -535,6 +548,26 @@ func (s *Session) Notice(severity, title, description string) error {
 func (s *Session) Record(n Notice) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.recordLocked(n)
+}
+
+// NoticeQueued records n, once, for the prompt queued under tag, and reports
+// whether it did: not for a prompt no longer queued or already noticed.
+func (s *Session) NoticeQueued(tag string, n Notice) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := slices.IndexFunc(s.queue, func(q queuedPrompt) bool { return q.tag == tag })
+	if tag == "" || i < 0 || s.queue[i].noticed || s.closingLocked() {
+		return false, nil
+	}
+	if err := s.recordLocked(n); err != nil {
+		return false, err
+	}
+	s.queue[i].noticed = true
+	return true, nil
+}
+
+func (s *Session) recordLocked(n Notice) error {
 	if s.closed || s.silent {
 		return ErrClosed
 	}
@@ -833,7 +866,7 @@ func (s *Session) watch() {
 	s.conn.drain()
 	s.mu.Lock()
 	if s.starting != nil {
-		s.resolveLocked(s.starting, ErrClosed)
+		s.resolveLocked(s.starting, ErrPromptUnaccepted)
 		s.starting = nil
 	}
 	for id := range s.taskCalls {

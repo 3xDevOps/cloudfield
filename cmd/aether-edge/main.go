@@ -39,7 +39,9 @@ const shutdownTimeout = 20 * time.Second
 var commands = map[string]func(args []string) error{
 	"version":     func(args []string) error { return versionCmd(args, os.Stdout) },
 	"serve":       serve,
+	"relay":       relayCmd,
 	"healthcheck": func(args []string) error { return healthcheck(args, envname.Getenv, os.Stdout) },
+	"relays":      func(args []string) error { return relays(args, envname.Getenv, os.Stdout) },
 	"servers":     func(args []string) error { return servers(args, envname.Getenv, os.Stdout) },
 	"accounts":    func(args []string) error { return accounts(args, envname.Getenv, os.Stdout) },
 	"retiring":    func(args []string) error { return retiring(args, envname.Getenv, os.Stdout) },
@@ -90,7 +92,9 @@ func usage() {
 
 commands:
   serve          run the edge (aether-edge serve -h lists its options)
+  relay          run a regional relay (aether-edge relay -h lists its options)
   healthcheck    exit 0 when the edge on this machine answers (--ready: is ready), 1 with the reason
+  relays         the regional relays of the edge on this machine, as it last probed them: relays list [--json]
   servers        list, remove, block and unblock servers
   accounts       list, block, unblock and delete accounts
   retiring       who the edge last saw on each origin pair: retiring [--origin <relay origin>] [--json]
@@ -146,7 +150,9 @@ func serve(args []string) (err error) {
 	defer func() { err = errors.Join(err, svc.Close()) }()
 	// Not ctx: a stop signal during startup ends the edge through the
 	// shutdown below, not with the load it interrupted.
-	rl, err := relay.New(context.Background(), svc.RelayConfig(o.egressBudget))
+	relayCfg := svc.RelayConfig(o.egressBudget)
+	relayCfg.RegionalRelays = o.regionalRelays
+	rl, err := relay.New(context.Background(), relayCfg)
 	if err != nil {
 		return err
 	}
@@ -167,10 +173,9 @@ func serve(args []string) (err error) {
 	switch {
 	case o.devListen != "":
 		var ln net.Listener
-		if ln, err = net.Listen("tcp", o.devListen); err != nil {
-			return fmt.Errorf("development listener: %w", err)
+		if ln, err = listenDev(o.devListen); err != nil {
+			return err
 		}
-		slog.Warn("aether-edge: development mode: plain HTTP, no certificates", "listen", ln.Addr())
 		edgeLn, serveEdge = ln, func() error { return listener.serve("edge", web, ln) }
 	case o.proxyListen != "":
 		var ln net.Listener
@@ -187,11 +192,8 @@ func serve(args []string) (err error) {
 		edgeLn, serveEdge = ln, func() error { return listener.serve("edge", web, ln) }
 	default:
 		tlsConfig := edgeTLS(o)
-		if public, err = net.Listen("tcp", o.listen); errors.Is(err, fs.ErrPermission) {
-			return fmt.Errorf("public listener: %w; ports below 1024 need a privilege this user lacks: "+
-				"listen on a higher port such as :8443 (--listen, AETHER_EDGE_LISTEN) and forward 443 to it", err)
-		} else if err != nil {
-			return fmt.Errorf("public listener: %w", err)
+		if public, err = listenPublic(o.listen); err != nil {
+			return err
 		}
 		edgeLn, serveEdge = public, func() error { return listener.serve("edge", web, tls.NewListener(rl.Listener(public), tlsConfig)) }
 	}
@@ -220,23 +222,54 @@ func serve(args []string) (err error) {
 			"signin", o.signinOrigin+edge.PathReviewerSignin)
 	}
 
+	// Servers hear the edge is stopping and when to reconnect instead of
+	// reading a dropped socket as an outage.
+	return waitAndDrain(ctx, stop, errc, rl.Shutdown, public, web, metrics)
+}
+
+// waitAndDrain waits for a stop signal, which ends ctx, or for errc, then
+// drains with drain, closes public and stops web and metrics, together
+// within shutdownTimeout.
+func waitAndDrain(ctx context.Context, stop context.CancelFunc, errc <-chan error, drain func(context.Context) error,
+	public net.Listener, web, metrics *http.Server) (err error) {
 	select {
 	case <-ctx.Done():
-		err = nil
 	case err = <-errc:
 	}
-	// A second signal during the drain kills the edge.
+	// A second signal during the drain kills the process.
 	stop()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	// Drain first: /readyz answers draining from here on, and servers hear
-	// the edge is stopping and when to reconnect instead of reading a
-	// dropped socket as an outage.
-	err = errors.Join(err, rl.Shutdown(shutdownCtx))
+	// Drain first: /readyz answers draining from here on.
+	err = errors.Join(err, drain(shutdownCtx))
 	if public != nil {
 		err = errors.Join(err, ignoreClosed(public.Close()))
 	}
-	return errors.Join(err, web.Shutdown(shutdownCtx), metrics.Shutdown(shutdownCtx))
+	// web serves on public. Until its Serve has seen public close, Shutdown
+	// closes it a second time and reports that.
+	return errors.Join(err, ignoreClosed(web.Shutdown(shutdownCtx)), metrics.Shutdown(shutdownCtx))
+}
+
+// listenDev is the plain HTTP listener of development mode on addr.
+func listenDev(addr string) (net.Listener, error) {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("development listener: %w", err)
+	}
+	slog.Warn("aether-edge: development mode: plain HTTP, no certificates", "listen", ln.Addr())
+	return ln, nil
+}
+
+// listenPublic is the public listener on addr, which serves TLS.
+func listenPublic(addr string) (net.Listener, error) {
+	ln, err := net.Listen("tcp", addr)
+	if errors.Is(err, fs.ErrPermission) {
+		return nil, fmt.Errorf("public listener: %w; ports below 1024 need a privilege this user lacks: "+
+			"listen on a higher port such as :8443 (--listen, AETHER_EDGE_LISTEN) and forward 443 to it", err)
+	} else if err != nil {
+		return nil, fmt.Errorf("public listener: %w", err)
+	}
+	return ln, nil
 }
 
 // webServer is the edge's HTTP server for handler. It has no read or
@@ -256,18 +289,26 @@ func webServer(o options, handler http.Handler) *http.Server {
 // edgeTLS obtains certificates for exactly the edge's host names with
 // TLS-ALPN-01.
 func edgeTLS(o options) *tls.Config {
-	cache := autocert.DirCache(filepath.Join(o.dataDir, "acme"))
+	cfg, cache := acmeTLS(o.dataDir, o.acmeEmail, o.acmeDirectory, certHosts(o))
+	cfg.GetCertificate = retiredCertificates(o, cache, time.Now, cfg.GetCertificate)
+	return cfg
+}
+
+// acmeTLS obtains certificates for exactly hosts with TLS-ALPN-01 from the
+// ACME directory, with email as the account's contact, and caches them in
+// the data directory's acme/.
+func acmeTLS(dataDir, email, directory string, hosts []string) (*tls.Config, autocert.Cache) {
+	cache := autocert.DirCache(filepath.Join(dataDir, "acme"))
 	m := &autocert.Manager{
 		Prompt:     autocert.AcceptTOS,
 		Cache:      cache,
-		HostPolicy: autocert.HostWhitelist(certHosts(o)...),
-		Email:      o.acmeEmail,
-		Client:     &acme.Client{DirectoryURL: o.acmeDirectory},
+		HostPolicy: autocert.HostWhitelist(hosts...),
+		Email:      email,
+		Client:     &acme.Client{DirectoryURL: directory},
 	}
 	cfg := m.TLSConfig()
 	cfg.MinVersion = tls.VersionTLS12
-	cfg.GetCertificate = retiredCertificates(o, cache, time.Now, cfg.GetCertificate)
-	return cfg
+	return cfg, cache
 }
 
 // certHosts are the host names of the served pairs, which the edge

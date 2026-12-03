@@ -76,7 +76,8 @@ async function explain() {
     console.log('clicked Update now')
     // The app may quit under us while the update finishes; that is the point.
     await page.waitForTimeout(3000).catch(() => {})
-    console.log('after:', (await page.getByRole('dialog').innerText().catch(() => '(window gone)')).replace(/\s+/g, ' '))
+    // A shell that stays open reloads without the dialog; the default wait for it is 30 s.
+    console.log('after:', (await page.getByRole('dialog').innerText({ timeout: 3000 }).catch(() => '(window gone)')).replace(/\s+/g, ' '))
   }
   await bounded('browser.close', 10000, browser.close()).catch((error) => log(error.message))
 })()

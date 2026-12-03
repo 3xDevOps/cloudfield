@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/evidence"
@@ -203,13 +204,48 @@ func (s *Server) runRoomList(ctx context.Context, member domain.MemberID, raw js
 			// with what remains of it.
 			msg.Body, msg.Attachments = "", nil
 		}
-		return protocol.RoomMessageListResult{Messages: []protocol.RoomMessage{protocol.RoomMessageFromStore(msg)}, ByKey: true}, nil
+		messages := []protocol.RoomMessage{protocol.RoomMessageFromStore(msg)}
+		s.markBehindTurn(messages, time.Now())
+		return protocol.RoomMessageListResult{Messages: messages, ByKey: true}, nil
 	}
 	page, err := rooms.List(ctx, domain.WorkspaceID(p.WorkspaceID), domain.RunID(p.RunID), p.Before, p.Limit)
 	if err != nil {
 		return nil, collaborationRPCError(err)
 	}
-	return protocol.RoomMessagePageFromStore(page), nil
+	result := protocol.RoomMessagePageFromStore(page)
+	s.markBehindTurn(result.Messages, time.Now())
+	return result, nil
+}
+
+// markBehindTurn marks each steer its agent's session holds queued behind a
+// running turn: behind_turn_steerable when the agent can take it into that
+// turn now, and behind_turn_since once it has waited there for
+// collab.QueuedBehindTurnAfter at now, by the session's clock as the notice
+// goes. It reads each run's queue once.
+func (s *Server) markBehindTurn(messages []protocol.RoomMessage, now time.Time) {
+	queues := map[string]map[string]acphost.Behind{}
+	for i := range messages {
+		m := &messages[i]
+		if m.State != protocol.RoomMessageSent || m.AgentDelivery != string(store.AgentQueued) {
+			continue
+		}
+		queue, read := queues[m.RunID]
+		if !read {
+			queue = map[string]acphost.Behind{}
+			for _, b := range s.cfg.Runs.QueuedBehindTurn(domain.RunID(m.RunID)) {
+				queue[b.Tag] = b
+			}
+			queues[m.RunID] = queue
+		}
+		behind, ok := queue[m.ID]
+		if !ok {
+			continue
+		}
+		m.BehindTurnSteerable = behind.Steerable
+		if now.Sub(behind.QueuedAt) >= collab.QueuedBehindTurnAfter {
+			m.BehindTurnSince = collaborationTime(behind.TurnStartedAt)
+		}
+	}
 }
 
 func (s *Server) runRoomStatus(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
@@ -380,7 +416,7 @@ func (s *Server) runRoomResolve(ctx context.Context, member domain.MemberID, raw
 }
 
 func roomMutationResult(result collab.Result) protocol.RunRoomPostResult {
-	out := protocol.RunRoomPostResult{Receipt: string(result.Receipt), Outcome: result.Outcome}
+	out := protocol.RunRoomPostResult{Receipt: string(result.Receipt), Outcome: result.Outcome, NotDelivered: result.NotDelivered}
 	if result.Message != nil {
 		out.Message = protocol.RoomMessageFromStore(result.Message)
 	}

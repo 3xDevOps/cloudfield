@@ -406,6 +406,35 @@ A message sent during a turn waits for it to end (**Queued**), or joins it with
 error. If the connection closes first, the transcript shows `Message not
 delivered: agent connection closed` and the message is not resent.
 
+Its sender can deliver a queued message into the running turn instead:
+**Deliver now** beside it in the dashboard, or the same `aether_message_session`
+call on a connector with the same `idempotency_key` and `steer: true`. Both
+repeat `run.inject` with the message's `idempotency_key` and `steer: true`.
+Nothing is sent unless the agent's session still holds the message queued, so
+the agent gets it once, in the turn or at its end. A room row the agent can
+take this way carries `behind_turn_steerable`. The repeat needs what a new
+steer needs now: **Steer** on the session, the session unprotected, and control
+of it, or no controller and being its owner. Like every `run.inject`, it first
+wakes a sleeping or saved session; a message kept while the VM was saved is
+then delivered into the turn of the agent that picks it up. A member without
+**Steer** is refused like any message to the session. Otherwise, when the
+session is protected or the member does not control it, the session is paused
+or has not come back from the wake yet, or the agent does not support
+steering, the call sends nothing: it returns the message as stored, still
+queued, with the reason in `not_delivered`. If the steer itself fails,
+the agent may have the message: it reads `uncertain` with the error and is not
+queued again. `cloudfield message` sends each call under a new key, so it
+cannot deliver a queued message now.
+
+A message still queued behind a running turn after ten minutes gets one notice
+in the session's history: `A message from <sender> has been queued behind a
+turn running since <YYYY-MM-DD HH:MM> UTC.`, followed by `Deliver now sends it
+into the turn.` when the agent supports steering and `It is delivered when the
+turn ends.` when it does not. Its row in `run.room.list` then carries
+`behind_turn_since`, the turn's start, and the dashboard reads **Queued behind
+a turn running since <time>** in your local time. A sender that is itself a
+session gets no mail about it.
+
 ### Always allow
 
 Always allow makes Cloudfield answer the agent's own permission requests to
@@ -701,8 +730,11 @@ a command it started still holds its output open. The server then logs **Agent r
 the agent, and restores the conversation in a fresh one, as **Reopen** after
 Close, a failed Close and **Retry Enhanced** always do. A turn cut off that way
 ends with a **Turn interrupted** notice, its pending permission requests are
-dropped, and the session parks with `turn interrupted`. Queued messages read
-**Not sent**: send them again. Background tasks end with the old adapter,
+dropped, and the session parks with `turn interrupted`. Queued messages the
+agent never got read **Not sent**: send them again. One whose turn had started
+when the agent went away, before the agent accepted it, reads **Delivery
+uncertain**: the agent may have it, so check the conversation before sending
+it again. Background tasks end with the old adapter,
 including commands the agent's own shell tool left running, and the log notes
 **Background work interrupted**. Commands in a terminal started with
 `cloudfield-internal terminal` keep running, and the terminal stays usable

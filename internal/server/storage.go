@@ -238,7 +238,7 @@ func attributeStorage(ctx context.Context, d Deps, u *disk.Usage, now time.Time)
 			e.OwnerKind, e.OwnerID = "run", string(run.ID)
 			switch e.Kind {
 			case "vm-state":
-				e.Reason = "Saved memory of a sleeping session VM; deleted when it wakes or its VM is deleted"
+				e.Reason = "Memory file of a session VM that has slept, which a woken VM keeps running from; deleted when the VM stops or is deleted"
 				continue
 			case "vm-db":
 				e.Reason = "Agent databases of a session VM; deleted with the session's VM, kept across an account move"

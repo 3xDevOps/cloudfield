@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
 import { flushSync } from 'react-dom'
-import { ArrowUp, Copy } from '@/components/icons'
+import { ArrowUp, Copy, TriangleAlert } from '@/components/icons'
 import { MessageRow } from '@/components/messages/message-row'
 import { Avatar } from '@/components/ui/avatar'
 import { PerUseBadge } from '@/components/per-use-badge'
@@ -13,10 +13,10 @@ import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/request-choice'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { SectionLabel } from '@/components/ui/section-label'
-import { api } from '@/lib/api'
+import { api, ApiError, codeMethodNotFound } from '@/lib/api'
 import { useClock } from '@/lib/clock'
 import { isRetainedRun } from '@/lib/commands'
-import { errorSentence, formatBytes } from '@/lib/format'
+import { errorSentence, formatBytes, message } from '@/lib/format'
 import { memberName, resolveMember } from '@/lib/member-name'
 import { needsYou } from '@/lib/needs-you'
 import { plainReason } from '@/lib/reasons'
@@ -212,7 +212,7 @@ function Notes({ run, room, nav, inset, focus, onFocused, wide }: { run: RunReco
   )
 }
 
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
+function Row({ label, children }: { label: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-2 py-0.5">
       <dt className="text-muted">{label}</dt>
@@ -230,6 +230,69 @@ function container(run: RunRecord): string {
   if (!isTerminal(run.status)) return 'Running'
   if (!isRetainedRun(run)) return 'Removed'
   return run.asleep_saved ? 'Saved to disk, kept for reopening' : 'Stopped, kept for reopening'
+}
+
+export const heldPollMs = 10_000
+
+const heldLabel = (
+  <span className="inline-flex items-center gap-1">
+    Held back
+    <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-needs-you" />
+  </span>
+)
+
+// AbortSignal.any is missing on older Android WebViews; there a read is bounded by nothing but closing Details.
+const heldSignal = (stop: AbortSignal) =>
+  typeof AbortSignal.any === 'function' ? AbortSignal.any([stop, AbortSignal.timeout(heldPollMs)]) : stop
+
+/** The server's own sentences on what held the session's VM back for CPU or memory, re-read while the session runs. */
+export function Held({ run }: { run: RunRecord }) {
+  const live = useCapability().hasMethod('run.held') && !isTerminal(run.status)
+  // Mounted only while it may ask, so a finished session drops what it read.
+  return live ? <HeldLines key={run.id} runID={run.id} /> : null
+}
+
+function HeldLines({ runID }: { runID: string }) {
+  const [held, setHeld] = useState<{ lines: string[]; error?: string; absent?: boolean }>()
+  useEffect(() => {
+    const stop = new AbortController()
+    let timer: number | undefined
+    const read = () => {
+      // A stalled call must not end the reads, so each is bounded by the interval.
+      api.runHeld(runID, heldSignal(stop.signal)).then(
+        (answer) => {
+          if (stop.signal.aborted) return
+          setHeld({ lines: answer.lines })
+          timer = window.setTimeout(read, heldPollMs)
+        },
+        (err) => {
+          if (stop.signal.aborted) return
+          // The web gateway lists every method, so an older server is found out only by asking.
+          if (err instanceof ApiError && err.code === codeMethodNotFound) {
+            setHeld({ lines: [], absent: true })
+            return
+          }
+          setHeld((last) => ({ lines: last?.lines ?? [], error: err instanceof ApiError ? message(err) : `run.held: ${message(err)}` }))
+          timer = window.setTimeout(read, heldPollMs)
+        },
+      )
+    }
+    read()
+    return () => {
+      stop.abort()
+      window.clearTimeout(timer)
+    }
+  }, [runID])
+  if (!held || held.absent) return null
+  if (held.lines.length === 0 && !held.error) return null
+  return (
+    <Row label={held.lines.length > 0 ? heldLabel : 'Held back'}>
+      <span className="flex flex-col gap-1.5">
+        {held.lines.map((line) => <span key={line}>{line}</span>)}
+        {held.error && <span className="text-muted">{held.lines.length > 0 ? `Could not refresh: ${held.error}` : held.error}</span>}
+      </span>
+    </Row>
+  )
 }
 
 function Facts({ run, agent, agentName, inset }: { run: RunRecord; agent: AgentTerminal; agentName: string; inset: boolean }) {
@@ -268,6 +331,7 @@ function Facts({ run, agent, agentName, inset }: { run: RunRecord; agent: AgentT
             : 'Nobody else'}
         </Row>
         <Row label="Sandbox">{container(run)}</Row>
+        <Held run={run} />
         {containerBytes !== undefined && (
           <Row label="Sandbox size">{formatBytes(containerBytes)} <span className="text-muted">outside the mounted home, checkout and cache</span></Row>
         )}

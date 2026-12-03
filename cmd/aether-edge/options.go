@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -56,6 +57,9 @@ type options struct {
 	openAIChallenge string
 	// reviewer is the reviewer account --reviewer-account-file names.
 	reviewer *edge.ReviewerAccount
+	// regionalRelays are the origins --regional-relays names, as
+	// edgeproto.CanonicalOrigin writes them.
+	regionalRelays []string
 }
 
 const maxSecretFileSize = 4 << 10
@@ -113,6 +117,8 @@ func parseOptions(args []string, getenv func(string) string) (options, error) {
 		"address pairs taken out of service, comma-separated, at most 16. Each is <sign-in origin> <relay origin> <replacement relay origin>: "+
 			"neither origin is served any more, every request to their hosts but /healthz gets 410 Gone naming the replacement, "+
 			"and at start the edge deletes the device tokens and browser sessions issued there and those with no recorded origin")
+	regionalRelays := fs.String("regional-relays", env("AETHER_EDGE_REGIONAL_RELAYS", ""),
+		fmt.Sprintf("origins of the regional relays, aether-edge relay on hosts of their own, that servers may choose, comma-separated, at most %d", edgeproto.MaxRegionalRelays))
 	if err := fs.Parse(args); err != nil {
 		return options{}, err
 	}
@@ -179,6 +185,11 @@ func parseOptions(args []string, getenv func(string) string) (options, error) {
 	}
 	if *retired != "" {
 		if o.retired, err = parseRetiredPairs(*retired, scheme, o.signinOrigin, o.relayOrigin, o.morePairs, o.retiring); err != nil {
+			return options{}, err
+		}
+	}
+	if *regionalRelays != "" {
+		if o.regionalRelays, err = parseRegionalRelays(*regionalRelays, scheme, o); err != nil {
 			return options{}, err
 		}
 	}
@@ -322,7 +333,7 @@ func servedRelay(flagName, origin, scheme string, relays, signinHosts map[string
 	}
 	r, ok := relays[host(origin)]
 	switch {
-	case ok && edge.CanonicalOrigin(r) != edge.CanonicalOrigin(origin):
+	case ok && edgeproto.CanonicalOrigin(r) != edgeproto.CanonicalOrigin(origin):
 		return "", fmt.Errorf("%s: %s has the host name of the relay origin %s; write that origin", flagName, origin, r)
 	case ok:
 		c, _ := edgeproto.Origin(r) // parseOptions checked it
@@ -388,7 +399,7 @@ func parseRetiredPairs(list, scheme, signin, relay string, more []edge.Pair, ret
 				return nil, fmt.Errorf("--retired-pairs: %s, the replacement of %s, is retiring; name a pair that stays", replacement, fields[1])
 			}
 		}
-		out = append(out, edge.Retired{SigninOrigin: edge.CanonicalOrigin(fields[0]), RelayOrigin: edge.CanonicalOrigin(fields[1]), Replacement: replacement})
+		out = append(out, edge.Retired{SigninOrigin: edgeproto.CanonicalOrigin(fields[0]), RelayOrigin: edgeproto.CanonicalOrigin(fields[1]), Replacement: replacement})
 	}
 	if len(out) > edgeproto.MaxRelayOrigins {
 		return nil, fmt.Errorf("--retired-pairs names %d pairs; an edge keeps at most %d", len(out), edgeproto.MaxRelayOrigins)
@@ -396,6 +407,39 @@ func parseRetiredPairs(list, scheme, signin, relay string, more []edge.Pair, ret
 	if n := len(out) + len(retiring); n > edgeproto.MaxRelayOrigins {
 		return nil, fmt.Errorf("--retiring-pairs and --retired-pairs name %d pairs together, and a server is sent at most %d notices: "+
 			"retire this pair once fewer pairs are retiring or retired", n, edgeproto.MaxRelayOrigins)
+	}
+	return out, nil
+}
+
+// parseRegionalRelays parses --regional-relays against o's pairs: each
+// entry an origin of scheme on a host that no pair of o serves or retired,
+// none named twice, and each written as edgeproto.CanonicalOrigin writes
+// it, so "https://host:443" and "https://host" are one relay.
+func parseRegionalRelays(list, scheme string, o options) ([]string, error) {
+	pairHosts := certHosts(o)
+	for _, r := range o.retired {
+		pairHosts = append(pairHosts, host(r.SigninOrigin), host(r.RelayOrigin))
+	}
+	var out []string
+	for entry := range strings.SplitSeq(list, ",") {
+		origin := strings.TrimSpace(entry)
+		if origin == "" {
+			return nil, fmt.Errorf("--regional-relays %q has an empty entry: remove the extra comma", list)
+		}
+		if err := checkOrigin("--regional-relays", origin, scheme); err != nil {
+			return nil, err
+		}
+		c := edgeproto.CanonicalOrigin(origin)
+		switch {
+		case slices.Contains(pairHosts, host(c)):
+			return nil, fmt.Errorf("--regional-relays: %s is on %s, a host of this edge's address pairs; a regional relay runs on a host of its own", origin, host(c))
+		case slices.Contains(out, c):
+			return nil, fmt.Errorf("--regional-relays names %s twice; keep one entry for it", c)
+		}
+		out = append(out, c)
+	}
+	if len(out) > edgeproto.MaxRegionalRelays {
+		return nil, fmt.Errorf("--regional-relays names %d regional relays; an edge lists at most %d", len(out), edgeproto.MaxRegionalRelays)
 	}
 	return out, nil
 }

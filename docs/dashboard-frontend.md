@@ -470,9 +470,14 @@ static `StatusDot`; the owner mark, a 6px right-pointing triangle filled
 with the colour of the session's owner (`member_id`, not the agent account and
 not the controller); the title; the row's age; the agent's monochrome glyph;
 and the avatars of whoever is on the session. The age is the compact form
-("15m", "3h", "2d") of the time the explorer sorts by: when a Needs you row
-began waiting on the viewer, else the session's last status change (`since` on
-the row, `src/store/selectors.ts`). Only a snapshot without
+("15m", "3h", "2d") of the time the explorer sorts by: when a queued message
+or a teammate's question was sent, once the session's room is loaded in this
+tab, else the session's last status change
+(`since` on the row, `src/store/selectors.ts`). A permission request or
+question that opened during a running turn is aged from that status change
+here, on the board and in the hover's "Waiting since"; only the Needs you
+page shows when the request opened (`since` on its `attention.list` item).
+Only a snapshot without
 `status_changed_at` (see [Session state](#session-state)) leaves an estimate of that
 change, which counts a live session's age from its start until its next status
 event. The title truncates before anything to its right does. Paused, finished and other
@@ -6269,7 +6274,19 @@ and applies again once there is room. Sections (`details.tsx`):
   call carries `was`, the session's own choice as last read (`ownChoice`); a
   refusal reads the session and the launch defaults again), Branch, Created, Changed, Last commit, In control,
   Watching, Sandbox ("Starting", "Running", "Stopped, kept for reopening"
-  or "Removed"), Sandbox size (what a Docker session wrote inside its container
+  or "Removed"), Held back (the `lines` of `run.held` verbatim in plain
+  text, one per line, with a warning icon in the needs-you colour by the
+  label when there is at least one; shown only when there are lines or a
+  read failed, on a server that offers `run.held`, for a session that has
+  not finished. It is read when Details opens and 10 s after each answer
+  while it stays open; closing Details cancels a read in flight, and each
+  read gives up after 10 s where the browser has `AbortSignal.any`. The web
+  gateway lists every method, so a method-not-found answer from an older
+  server hides the row and ends the reads. Any other failed read keeps the
+  last lines and shows its error under them in muted text, led by "Could
+  not refresh: " when there are lines; an error that names no call, such as
+  a timeout, is shown as `run.held: <message>`. Past and current lines look
+  alike: the answer does not say which line is which), Sandbox size (what a Docker session wrote inside its container
   outside the mounted home, checkout and cache; shown to the session's owner and
   admins once measured), Archived, and **Last reason**, the server's `run.reason`, so
   a parked error or stall detail the reason line leaves out is never hidden.
@@ -8292,8 +8309,24 @@ Categories:
     room, the mean and the longest wait that ended in a start, the share of
     the memory in use at memory and stall refusals that sessions idle over
     an hour or closed held, wakes refused (`wake` and `wake-auto`) and how
-    many of those the server tried by itself. **All N counters** opens the
-    raw counters. Nothing counted reads `Nothing counted in 14 days`.
+    many of those the server tried by itself. Then, unless the server
+    gives no awake time and counted no freeze or save (one whose sessions
+    are containers), the awake VM hours (`awake_vm_seconds_day` and
+    `awake_vm_seconds_fortnight` / 3600) and, per awake VM hour, to two
+    significant digits: the seconds frozen (`waited_seconds` of
+    `freeze thawed`), the saves of working VMs (`save working`), and the
+    saves with a background task the agent does not wait for, such as a
+    shell (`save background`, which only an Enhanced Claude Code session
+    reports), split by the idle sleep (`idle-sleep`) and by the memory
+    guard (`memory`). A column whose awake hours round to under one says
+    `rate from N h` under its first rate, and under the others for a screen
+    reader only. The fields are left out when zero, so beside a fortnight's
+    awake time a missing day reads `0 h` and plain zeros. Without the
+    fortnight's (a server before it, or no VM awake yet) both columns read
+    `–` for the hours and show totals marked `total`, and the labels drop
+    "per awake VM hour" and the frozen row's "3600 means frozen the whole
+    hour". **All N counters** opens the raw counters. Nothing counted
+    reads `Nothing counted in 14 days`.
   - The page reads `server.capacity` again every 5 seconds while it is
     open, the tab is visible and the connection is live, and has
     **Refresh**. After a failed read it asks less often, up to once a

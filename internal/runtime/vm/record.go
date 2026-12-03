@@ -33,12 +33,16 @@ const (
 	cacheDisk   = "cache.img"
 	// stateDiskFile is the session's state disk, in the directory its state
 	// mounts name.
-	stateDiskFile   = "disk.img"
-	consoleLog      = "console.log"
-	consolePipe     = "console.pipe"
-	eventsFile      = "events.json"
-	monitorLog      = "monitor.log"
-	snapshotDir     = "snapshot"
+	stateDiskFile = "disk.img"
+	consoleLog    = "console.log"
+	consolePipe   = "console.pipe"
+	eventsFile    = "events.json"
+	monitorLog    = "monitor.log"
+	snapshotDir   = "snapshot"
+	// nextSnapshotDir is where a save writes, and after its rename what it
+	// replaced; usedSnapshotDir is what a wake of an older release left.
+	// Outside a save both are leftovers.
+	nextSnapshotDir = "snapshot.next"
 	usedSnapshotDir = "snapshot.used"
 )
 
