@@ -26,7 +26,7 @@ actionlint (lint).
 
 Files: .github/workflows/nightly.yml, .github/workflows/release-build.yml,
 scripts/nightly-plan.sh, scripts/nightly-plan-test.sh, CONTRIBUTING.md,
-docs/edge.md, docs/plans/2026-11-15-release-channels.md.
+docs/edge.md, docs/install.md, docs/plans/2026-11-15-release-channels.md.
 
 
 (a) The schedule off the hour (withheld from #1630)
@@ -47,9 +47,9 @@ nightly.yml --event schedule).
 Changes: scripts/nightly-plan.sh: before anything else, if a promote.yml
 run has not ended (any status but completed, among its newest 100 runs),
 the plan prints run=false with "reason=a Promote run holds the channels
-group until it ends: <run URL>", for every event, build now included. The
-first run after the Promote ends builds. CONTRIBUTING.md and the plan doc
-say so.
+group until it ends: <run URL>", for every event, build now included,
+before it reads any pointer a Promote may be replacing. Once the Promote
+has ended, runs plan as usual. CONTRIBUTING.md and the plan doc say so.
 Why this and not "Promote takes channels only in its publishing job":
 GitHub's docs do not say whether a job waiting for an environment approval
 holds its job-level concurrency group, and the publishing job (release in
@@ -67,7 +67,7 @@ Promote for schedule, workflow_run and workflow_dispatch (run=false, the
 URL in the reason) and an ended one (builds); each test fails when the
 skip is removed or narrowed to queued runs.
 After merge: during the next Promote, Nightly runs end green with that
-reason in the step summary, and the first run after it builds.
+reason in the step summary, and runs after it plan as usual.
 
 
 (c) #1511: the edge image's SBOM
@@ -118,11 +118,20 @@ Changes: nightly.yml gains
 The policy job's if, and an exact case-sensitive step after it, admit a
 workflow_run start only when the CI run's event is push, its conclusion
 success, its head branch main and its head repository this repository;
-anything else skips the whole run (every job needs policy). The plan
+anything else skips the whole run (every job needs policy) and runs in
+its own concurrency group, nightly-skipped-<run id>: a run joins its group
+before any job's if is read, and GitHub's newest pending run in a group
+cancels the one before, so in nightly a skipped start would replace a
+waiting build now. Every CI completion on main (push, failed, the 08:00
+schedule) makes one Nightly run; those that pass policy also run the plan
+(a full-history checkout and a Go build), one at a time. The plan
 accepts EVENT=workflow_run and gives it a scheduled run's waits (30
 minutes after the newest nightly was published; an hour before a failed
-one is retried), so a burst of merges still makes about one nightly an
-hour; a merge whose plan finds the wait unmet is built by the next start.
+one is retried); a merge whose plan finds the wait unmet is built by the
+next start. Two nightlies therefore start at least about 40 minutes apart
+(30-minute wait plus about 10 minutes to publish), up to about 36 a day
+rather than the schedule's about 24; CONTRIBUTING.md and the plan doc say
+so, with the runner-hours (about 29 to 40 a day at most).
 Why: the schedule alone gave 1 to 5 runs a day.
 Cannot be started by a pull request or a fork: a pull_request CI run
 (including a fork's, even from a branch named main) has event
@@ -152,10 +161,46 @@ commits land.
 
 Reviews
 -------
-Round 1 (Opus, omp) and the security pass on (b) and (d): in progress.
+Round | Reviewer and model                     | Fixed | Answered without a change
+------|----------------------------------------|-------|--------------------------
+1     | Fresh Opus subagent (Opus 5.5)         | 3     | 0
+1     | omp, openai-codex/gpt-6.2-astra        | 3     | 1
+security | Fresh Opus subagent on (b) and (d)  | 1     | 0
+2     | Fresh Opus subagent on round 1's fixes | 1     | 0
+3     | none needed: round 2's fix was wording only
+
+Fixed:
+- security + Opus 1 (d): a workflow_run start that policy skips joined
+  the nightly group before policy ran, and as the newest pending run would
+  cancel a waiting build now (failed push CI on main, CI's 08:00
+  schedule, a fork PR from a branch named main). Such starts now take
+  nightly-skipped-<run id>.
+- Opus 1 (a): the cron comment named the half hour; GitHub's docs name
+  only the start of the hour.
+- Opus 1 (c): the SBOM steps' comment named the wrong pull step.
+- omp 1 (b): the Promote check ran after the pointers were read, so a
+  Promote mid-publish could fail the plan instead of skipping it. It now
+  runs right after the event check.
+- omp 1 (b): "the first run after the Promote ends builds" was false
+  (it still waits or finds nothing new); now "runs plan as usual".
+- omp 1 (d): the docs kept the schedule's cadence; with the push CI start
+  two nightlies can start about 40 minutes apart, up to about 36 a day.
+- Opus 2: install.md and the trigger's comment still said "at most about
+  every hour".
+
+Answered:
+- omp 1: a passed push CI on main can replace a pending 04:07 prune, so
+  that day's prune is lost. Pruning is off (NIGHTLY_PRUNE_ENABLED is not
+  set), and a lost prune only delays deleting old nightlies by a day; the
+  next day's prune deletes them.
+
+Not in this patch: the dashboard (web/src/routes/settings/auto-update.tsx,
+release-channel.tsx) and CLI (cmd/aether/serverupdate.go) say nightly
+publishes "at most about once an hour", which (d) makes about 40 minutes
+at the closest. They need their own pull request with pictures.
 
 diff --git a/.github/workflows/nightly.yml b/.github/workflows/nightly.yml
-index a8f2bfac6..18492770b 100644
+index a8f2bfac6..1dc96a5ce 100644
 --- a/.github/workflows/nightly.yml
 +++ b/.github/workflows/nightly.yml
 @@ -1,9 +1,10 @@
@@ -166,7 +211,7 @@ index a8f2bfac6..18492770b 100644
 -# nightly key in the nightly environment, moves nightly.json and
 -# aether-edge:nightly, and once a day prunes nightlies older than 14 days.
 +# Builds the newest main commit with green push CI as vX.Y.Z-nightly.N,
-+# about every hour (30 minutes after the last one was published) or at once
++# 30 minutes or more after the last one was published, or at once
 +# by an admin's "build now", signs it with the nightly key in the nightly
 +# environment, moves nightly.json and
 +# aether-edge:nightly, and once a day prunes nightlies older than 3 days.
@@ -178,16 +223,16 @@ index a8f2bfac6..18492770b 100644
  on:
    schedule:
 -    - cron: '*/30 * * * *'
-+    # Off the hour and the half hour, when GitHub delays and drops the most
++    # Off the start of the hour, when GitHub delays and drops the most
 +    # scheduled runs.
 +    - cron: '13,43 * * * *'
      # The daily prune.
      - cron: '7 4 * * *'
 +  # A push CI on main that passed starts a plan at once, since GitHub fires
-+  # the schedule only a few times a day; the plan's wait still holds it to
-+  # about one nightly an hour. workflow_run always runs this file as it is
-+  # on main, and the policy job skips any run but a push to this
-+  # repository's main.
++  # the schedule only a few times a day; the plan's wait still keeps two
++  # nightlies at least about 40 minutes apart. workflow_run always runs this
++  # file as it is on main, and the policy job skips any run but a push to
++  # this repository's main.
 +  workflow_run:
 +    workflows: [CI]
 +    types: [completed]
@@ -195,7 +240,24 @@ index a8f2bfac6..18492770b 100644
    workflow_dispatch:
  
  permissions: {}
-@@ -30,7 +42,11 @@ concurrency:
+@@ -23,14 +35,26 @@ defaults:
+     shell: bash
+ 
+ # One run at a time, never cancelled: a cancelled signer can leave a tag
+-# without its release, which the next run then resumes.
++# without its release, which the next run then resumes. A workflow_run
++# start that policy skips takes its own group: a run joins its group before
++# any job's if, and GitHub's newest pending run cancels the one before, so
++# in nightly it would replace a waiting build now and then do nothing.
+ concurrency:
+-  group: nightly
++  group: >-
++    ${{ (github.event_name != 'workflow_run' ||
++    (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' &&
++    github.event.workflow_run.head_branch == 'main' &&
++    github.event.workflow_run.head_repository.full_name == github.repository)) &&
++    'nightly' || format('nightly-skipped-{0}', github.run_id) }}
+   cancel-in-progress: false
  
  jobs:
    policy:
@@ -208,7 +270,7 @@ index a8f2bfac6..18492770b 100644
      permissions:
        contents: read
      runs-on: ubuntu-latest
-@@ -46,6 +62,19 @@ jobs:
+@@ -46,6 +70,19 @@ jobs:
              echo "::error::NIGHTLY_ENABLED is '$NIGHTLY_ENABLED', not true; set it with gh variable set NIGHTLY_ENABLED --body true, and check gh variable list --org for one of that name"
              exit 1
            fi
@@ -228,7 +290,7 @@ index a8f2bfac6..18492770b 100644
        - name: Require main
          run: |
            if [ "$GITHUB_REF" != refs/heads/main ]; then
-@@ -217,7 +246,7 @@ jobs:
+@@ -217,7 +254,7 @@ jobs:
            cache: false
        - name: Build main's nightly-plan
          run: go build -o "$RUNNER_TEMP/nightly-plan" ./scripts/nightly-plan
@@ -238,14 +300,14 @@ index a8f2bfac6..18492770b 100644
            GH_TOKEN: ${{ github.token }}
            NIGHTLY_PLAN: ${{ runner.temp }}/nightly-plan
 diff --git a/.github/workflows/release-build.yml b/.github/workflows/release-build.yml
-index 05cec9c4c..b38b9c6c9 100644
+index 05cec9c4c..b75054dc2 100644
 --- a/.github/workflows/release-build.yml
 +++ b/.github/workflows/release-build.yml
 @@ -514,10 +514,43 @@ jobs:
            subject-name: ghcr.io/3xdevops/aether-edge
            subject-digest: ${{ steps.verify.outputs.arm64 }}
            push-to-registry: true
-+      # Scanned from the image the step above pulled by its digest.
++      # Scanned from the image "Verify and pull both edge image architectures" pulled by its digest.
 +      - name: Generate the linux/amd64 SBOM
 +        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
 +        with:
@@ -261,7 +323,7 @@ index 05cec9c4c..b38b9c6c9 100644
 +          subject-digest: ${{ steps.verify.outputs.amd64 }}
 +          sbom-path: ${{ runner.temp }}/aether-edge-linux-amd64.spdx.json
 +          push-to-registry: true
-+      # Scanned from the image the step above pulled by its digest.
++      # Scanned from the image "Verify and pull both edge image architectures" pulled by its digest.
 +      - name: Generate the linux/arm64 SBOM
 +        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
 +        with:
@@ -304,7 +366,7 @@ index 05cec9c4c..b38b9c6c9 100644
        # credentials. Until the package is public, users cannot pull it.
        - name: Check anonymous availability of the edge image
 diff --git a/CONTRIBUTING.md b/CONTRIBUTING.md
-index 87d685a81..6dac41bb1 100644
+index 87d685a81..3ed83dd1e 100644
 --- a/CONTRIBUTING.md
 +++ b/CONTRIBUTING.md
 @@ -640,7 +640,8 @@ Promote then moves `aether-edge:beta` through `promote-edge.yml`
@@ -317,12 +379,19 @@ index 87d685a81..6dac41bb1 100644
  30 minutes after the last nightly was published unless an admin ran
  `gh workflow run nightly.yml` ("build now"), and has `release-build.yml` tag
  it `vX.Y.Z-nightly.N` with the next build number. `X.Y.Z` is the last stable
-@@ -655,8 +656,19 @@ before an hour has passed since the later of the tag and the newest failed
- A build publishes about 10 minutes after its run starts, so while new green
- commits arrive a nightly starts about every hour; a scheduled run GitHub
- starts late can put two about 45 minutes apart. GitHub delays and drops
+@@ -652,11 +653,23 @@ predecessor left without a release builds that tag again, but not
+ before an hour has passed since the later of the tag and the newest failed
+ `nightly.yml` run.
+ 
+-A build publishes about 10 minutes after its run starts, so while new green
+-commits arrive a nightly starts about every hour; a scheduled run GitHub
+-starts late can put two about 45 minutes apart. GitHub delays and drops
 -scheduled runs under load, so a quiet hour can also mean a run that never
 -started.
++A build publishes about 10 minutes after its run starts, and the next
++nightly starts with the first run 30 minutes or more after that, so two
++start at least about 40 minutes apart: about every hour on the schedule,
++sooner when a push CI on `main` passes just after the wait ends. GitHub delays and drops
 +scheduled runs under load; the start on a passed push CI does not depend
 +on the schedule, so a merge still starts a plan, which builds once the
 +30-minute wait has passed or leaves the commit to the next start. A
@@ -334,8 +403,8 @@ index 87d685a81..6dac41bb1 100644
 +not ended (`reason=a Promote run holds the channels group until it ends:
 +<run URL>`): a Promote holds the `channels` group through its approvals,
 +and a nightly queued behind it would hold the `nightly` group, stopping
-+every later nightly until the Promote is decided. The first run after the
-+Promote ends builds.
++every later nightly until the Promote is decided. Once it has ended, runs
++plan as usual.
  
  Before it builds, the `signing-key` job refuses a nightly key `main` does not
  trust, so a missing public key in `nightlyKeys` fails the run before
@@ -363,11 +432,35 @@ index bf43bf20f..33a5499b6 100644
  ### Configuration
  
  Every option is a flag whose default comes from the environment variable beside
+diff --git a/docs/install.md b/docs/install.md
+index fa6498f22..6317c3949 100644
+--- a/docs/install.md
++++ b/docs/install.md
+@@ -1121,7 +1121,7 @@ those of every channel above it in stability:
+ | --- | --- | --- |
+ | `stable` | stable releases | an admin promotes a beta |
+ | `beta` | beta and stable | an admin promotes a nightly |
+-| `nightly` | all three | the newest `main` commit whose CI is green, built at most about every hour |
++| `nightly` | all three | the newest `main` commit whose CI is green, built about every hour, at least about 40 minutes apart |
+ 
+ The tag shows the channel (`v0.9.0-nightly.12`, `v0.9.0-beta.2`, `v0.9.0`),
+ and the signed manifest carries it too ([Verified
+@@ -1300,8 +1300,8 @@ time the new server takes to reconnect its sessions. During it:
+   migration to finish starting; the rollback's error gives the copy's time and how long ago
+   that was.
+ 
+-On the nightly channel a scheduled release is published at most about every hour,
+-but the server checks only every 6 hours, so this setting restarts it
++On the nightly channel a release is published about every hour, at least
++about 40 minutes apart, but the server checks only every 6 hours, so this setting restarts it
+ up to about 4 times a day by itself, and once more for each check someone runs
+ by hand (**Check now**, or **Check for Updates…** in the desktop app) that
+ finds a newer nightly.
 diff --git a/docs/plans/2026-11-15-release-channels.md b/docs/plans/2026-11-15-release-channels.md
-index 76b784ade..c4a73b954 100644
+index 76b784ade..c012dbdd1 100644
 --- a/docs/plans/2026-11-15-release-channels.md
 +++ b/docs/plans/2026-11-15-release-channels.md
-@@ -560,24 +560,29 @@ it only with that run's attestation and a passing `release-check`.
+@@ -560,35 +560,41 @@ it only with that run's attestation and a passing `release-check`.
  
  `nightly.yml` runs:
  
@@ -403,6 +496,24 @@ index 76b784ade..c4a73b954 100644
  therefore also skips the wait when the Actions API lists a
  `workflow_dispatch` run of `nightly.yml` created after the newest
  nightly was published.
+ 
+-A build publishes about 10 minutes after its run starts, so with runs
+-every 30 minutes a nightly starts about every hour while new green commits
+-arrive, and a late scheduled run can put two about 45 minutes apart. At
+-most about 24 nightlies a day, and fewer on quiet days. One build ran 31
++A build publishes about 10 minutes after its run starts, and the next
++nightly starts with the first run 30 minutes or more after that, so two
++start at least about 40 minutes apart: about every hour on the schedule,
++sooner when a push CI on `main` passes just after the wait ends. At most
++about 36 nightlies a day, and fewer on quiet days. One build ran 31
+ jobs on GitHub-hosted runners for 47.7 runner-minutes, 67 with each job
+-rounded up to a whole minute (run 47016408105 on 2026-12-03), so 24 come
+-to about 19 to 27 runner-hours. Once its push CI is green, a merge is in a
++rounded up to a whole minute (run 47016408105 on 2026-12-03), so 36 come
++to about 29 to 40 runner-hours. Once its push CI is green, a merge is in a
+ nightly within about 1.5 hours when the scheduled runs come on time and
+ the build succeeds; "build now" skips the wait, not the build.
+ 
 diff --git a/scripts/nightly-plan-test.sh b/scripts/nightly-plan-test.sh
 index 2ea45724e..4a6cb0573 100644
 --- a/scripts/nightly-plan-test.sh
@@ -459,7 +570,7 @@ index 2ea45724e..4a6cb0573 100644
  # The first nightly: no newest, first-pointer passed on.
  reset
 diff --git a/scripts/nightly-plan.sh b/scripts/nightly-plan.sh
-index 59d8049fb..735fa1f44 100644
+index 59d8049fb..bb0d707dd 100644
 --- a/scripts/nightly-plan.sh
 +++ b/scripts/nightly-plan.sh
 @@ -1,7 +1,7 @@
@@ -472,16 +583,40 @@ index 59d8049fb..735fa1f44 100644
  # releases and the channels release's pointers, has nightly-plan
  # ($NIGHTLY_PLAN, built from main) verify them, and walks main back from
  # HEAD to the newest commit whose push CI passes release-ci-check.sh. Prints
-@@ -36,7 +36,7 @@ skip() {
+@@ -16,9 +16,10 @@ run_id="${RUN_ID:?nightly-plan: RUN_ID is empty}"
+ script_dir=$(dirname -- "$0")
+ # How far back from main's head a green commit is looked for, how long a
+ # scheduled run waits after the newest nightly was published, and how long
+-# after the last try it retries a failed one. Runs start every 30 minutes
+-# and a build publishes about 10 minutes after its run starts, so a
+-# 30-minute wait starts a nightly about every hour. A failed run's try is
++# after the last try it retries a failed one. Scheduled runs start every
++# 30 minutes, push CI on main starts more, and a build publishes about 10
++# minutes after its run starts, so two nightlies start at least about 40
++# minutes apart and about an hour on the schedule. A failed run's try is
+ # counted from that run's start, so a 30-minute retry wait would retry at
+ # every run; an hour keeps retries to about one an hour.
+ walk="${NIGHTLY_WALK:-30}"
+@@ -36,7 +37,17 @@ skip() {
  	exit 0
  }
  
 -case $event in schedule | workflow_dispatch) ;; *) fail "event $event is not schedule or workflow_dispatch" ;; esac
 +case $event in schedule | workflow_run | workflow_dispatch) ;; *) fail "event $event is not schedule, workflow_run or workflow_dispatch" ;; esac
++
++# A Promote holds the channels group from its start until it publishes,
++# through its approvals, and the build below joins that group while this
++# run holds the nightly group. Queuing behind a Promote that waits for a
++# person would stop every nightly until it is decided, so this run builds
++# nothing, before it reads the pointers a Promote may be replacing, and
++# later runs plan as usual once the Promote has ended.
++promote=$(gh api "repos/$repo/actions/workflows/promote.yml/runs?per_page=100" \
++	--jq '[.workflow_runs[] | select(.status != "completed")][0] | .html_url // empty')
++[ -z "$promote" ] || skip "a Promote run holds the channels group until it ends: $promote"
  
  tmp=$(mktemp -d)
  trap 'rm -rf "$tmp"' EXIT HUP INT TERM
-@@ -61,12 +61,12 @@ value() {
+@@ -61,12 +72,12 @@ value() {
  	sed -n "s/^$1=//p" "$tmp/state"
  }
  
@@ -499,19 +634,3 @@ index 59d8049fb..735fa1f44 100644
  	since=$(date -u -d "$1" +%Y-%m-%dT%H:%M:%SZ)
  	age=$(($(date +%s) - $(date -d "$since" +%s)))
  	[ "$age" -lt "$2" ] || return 0
-@@ -83,6 +83,15 @@ green() {
- 	sh "$script_dir/release-ci-check.sh" "$repo" "$1" >/dev/null 2>"$tmp/ci-err"
- }
- 
-+# A Promote holds the channels group from its start until it publishes,
-+# through its approvals, and the build below joins that group while this
-+# run holds the nightly group. Queuing behind a Promote that waits for a
-+# person would stop every nightly until it is decided, so this run builds
-+# nothing and a later run builds once the Promote has ended.
-+promote=$(gh api "repos/$repo/actions/workflows/promote.yml/runs?per_page=100" \
-+	--jq '[.workflow_runs[] | select(.status != "completed")][0] | .html_url // empty')
-+[ -z "$promote" ] || skip "a Promote run holds the channels group until it ends: $promote"
-+
- resume=$(value resume-tag)
- if [ -n "$resume" ]; then
- 	commit=$(value resume-commit)
