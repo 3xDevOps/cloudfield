@@ -11,8 +11,8 @@ run-name: ${{ github.event_name == 'workflow_dispatch' && 'Nightly, build now' |
 
 on:
   schedule:
-    # Every 30 minutes, off the hour and the half hour, where GitHub delays
-    # and drops the most scheduled runs.
+    # Every 30 minutes, off the start of the hour, when GitHub says scheduled
+    # runs are most likely to be delayed or dropped.
     - cron: '13,43 * * * *'
     # The daily prune.
     - cron: '7 4 * * *'
