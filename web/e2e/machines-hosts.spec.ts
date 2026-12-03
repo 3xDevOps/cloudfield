@@ -93,9 +93,9 @@ test('a super admin turns a joined host on after comparing its fingerprint, sets
   await expect(page.getByRole('heading', { name: "The server's machine" })).toBeVisible()
 
   const stored = db(aether.server.dataDir)
-  const row = stored.prepare('SELECT mode, session_cap, removed_at FROM hosts WHERE id = ?').get('host-e2etest001') as { mode: string; session_cap: number; removed_at: number | null }
+  const row = stored.prepare('SELECT mode, session_cap, removed_at IS NOT NULL AS removed FROM hosts WHERE id = ?').get('host-e2etest001') as { mode: string; session_cap: number; removed: number }
   stored.close()
   expect(row.mode).toBe('named')
   expect(row.session_cap).toBe(2)
-  expect(row.removed_at).not.toBeNull()
+  expect(row.removed).toBe(1)
 })

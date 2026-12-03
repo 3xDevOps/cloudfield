@@ -31,8 +31,8 @@ const modeLabel: Record<HostMode, string> = { joined: 'Joined, not taking sessio
 
 const modeMeaning: Record<Chosen, string> = {
   off: 'Takes no new session. Sessions already on it stay.',
-  named: 'Takes a session only when its launch names this machine.',
-  on: 'Takes a session when its launch names this machine; a later release also places sessions here by itself.',
+  named: 'Will take a session only when its launch names this machine.',
+  on: 'Will take a session when its launch names this machine, and later also when Cloudfield picks it.',
 }
 
 /** Shown under the list until hosts run sessions; the pull request that makes it false removes it. */
@@ -94,7 +94,7 @@ function HostSection({ host: h, client, refresh, patch }: { host: Host; client: 
     <SettingsSection title={h.name} scope={modeLabel[h.mode]}>
       <LinkRow host={h} />
       <ReleaseRow host={h} />
-      <FingerprintRow host={h} />
+      <FingerprintRow host={h} superAdmin={superAdmin} />
       {superAdmin ? <ModeRow host={h} client={client} saved={saved} /> : null}
       <HomeRow host={h} client={client} saved={saved} />
       <CapRow host={h} client={client} saved={saved} superAdmin={superAdmin} />
@@ -138,17 +138,19 @@ function LinkRow({ host: h }: { host: Host }) {
   )
 }
 
-function FingerprintRow({ host: h }: { host: Host }) {
+function FingerprintRow({ host: h, superAdmin }: { host: Host; superAdmin: boolean }) {
   const text = useRef<HTMLElement>(null)
   return (
     <SettingRow
       label="Fingerprint"
       help={h.mode === 'joined'
-        ? 'Joined, not taking sessions. Compare this fingerprint with the one the command printed, then turn the machine on.'
+        ? superAdmin
+          ? 'Joined, not taking sessions. Compare this fingerprint with the one the command printed, then turn the machine on.'
+          : 'Joined, not taking sessions. A super admin compares this fingerprint with the one the command printed, then turns the machine on.'
         : <>Of this machine&apos;s key, as <Code>cloudfield-server host join</Code> printed it.</>}
       control={(
         <>
-          {h.mode === 'joined' && <Badge tone="needs-you" className="bg-transparent ring-1 ring-current ring-inset">Check fingerprint</Badge>}
+          {h.mode === 'joined' && superAdmin && <Badge tone="needs-you" className="bg-transparent ring-1 ring-current ring-inset">Not checked yet</Badge>}
           <CopyButton text={h.fingerprint} label={`Copy the fingerprint of ${h.name}`} source={text} />
         </>
       )}

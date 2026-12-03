@@ -8339,8 +8339,9 @@ Categories:
       is connected with this host's key` when `second_connection_at` is set.
     - **Release**, with `Needs update` when `needs_update` is set.
     - **Fingerprint** of the host's key, with a copy button. A `joined`
-      host carries `Check fingerprint` and says to compare it with the one
-      the join command printed, then turn the machine on.
+      host says a super admin compares it with the one the join command
+      printed, then turns the machine on; a super admin's card also
+      carries `Not checked yet`.
     - **Mode**, for a super admin: **Off**, **Only when named** and **On**
       as pills, each with one line on what it means. A `joined` host has
       none chosen; picking one opens **Is this the machine you joined?**

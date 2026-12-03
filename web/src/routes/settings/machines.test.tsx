@@ -395,6 +395,12 @@ describe('Machines with hosts', () => {
     fireEvent.click(card.getByRole('switch', { name: 'Let this machine serve my home' }))
     await act(async () => {})
     expect(client.hostMemberSet).toHaveBeenCalledWith('host-0123456789', true)
+
+    cleanup()
+    await showHosts(hostsClient([host()]), bob)
+    const joined = within(screen.getByRole('region', { name: 'build-box' }))
+    expect(joined.getByText('Joined, not taking sessions. A super admin compares this fingerprint with the one the command printed, then turns the machine on.')).toBeDefined()
+    expect(joined.queryByText('Not checked yet')).toBeNull()
   })
 
   test('shows link trouble, a missing report, an old release and why VMs cannot run, as they are', async () => {
