@@ -193,8 +193,6 @@ func (d *acpDriver) endOneShot(entry *supervised, ok bool, idle agentstatus.Repo
 	if skip {
 		return
 	}
-	// A move that replaces the container meanwhile must not get this
-	// turn's end.
 	d.s.mu.Lock()
 	cid := entry.containerID
 	d.s.mu.Unlock()
@@ -202,24 +200,24 @@ func (d *acpDriver) endOneShot(entry *supervised, ok bool, idle agentstatus.Repo
 		// The signal is sent once: a frozen guest would never get it.
 		defer d.s.needGuest(cid)()
 		defer d.lockOp(entry.runID)()
+		// A move, a stop or a sleep takes this agent off the run before it
+		// touches the container, and the agent opened next, if any, ends the
+		// run: a session VM's replacement has the same ID.
 		d.mu.Lock()
 		current := d.runs[entry.runID] == r
 		d.mu.Unlock()
-		if current && live {
+		if !current {
+			return
+		}
+		if live {
 			if err := d.stopAdapterLocked(context.Background(), entry.runID); err != nil {
 				slog.Warn("scheduler: stop the background run's ACP server", "run", entry.runID, "error", err)
 			}
 		}
-		// A move stops the driver under this lock before it removes the
-		// container, and a session VM's replacement has the same ID.
-		d.s.mu.Lock()
-		stale := entry.moving || entry.containerID != cid
-		if !ok && entry.containerID == cid {
+		if !ok {
+			d.s.mu.Lock()
 			entry.exitDetail = idle.Reason
-		}
-		d.s.mu.Unlock()
-		if stale {
-			return
+			d.s.mu.Unlock()
 		}
 		signal := syscall.SIGUSR2
 		if ok {

@@ -149,12 +149,10 @@ func TestBackgroundRunOverACPFailsOnAnotherStop(t *testing.T) {
 	}
 }
 
-// A move that holds the session when its turn ends ends the old container
-// itself; a session VM's replacement has the same ID, so the turn's end must
-// not reach it.
-func TestBackgroundRunOverACPTurnEndSkipsAMovedContainer(t *testing.T) {
-	t.Parallel()
-	e, _ := newBackgroundEnv(t, enhancedAgent, true)
+// endTurnUnderLock ends a Background run's turn while the test holds its op
+// lock, so the turn's end waits for what the test does next.
+func (e *testEnv) endTurnUnderLock(t *testing.T) (*domain.Run, *supervised, func()) {
+	t.Helper()
 	run := e.launchBackground(t, enhancedAgent, acpmock.PromptWait)
 	waitFor(t, "the turn", func() bool {
 		return e.sched.acp.session(run.ID) != nil && e.sched.acp.session(run.ID).State().TurnInFlight
@@ -170,19 +168,66 @@ func TestBackgroundRunOverACPTurnEndSkipsAMovedContainer(t *testing.T) {
 	})
 	e.sched.mu.Lock()
 	entry := e.sched.runs[run.ID]
-	entry.finalizing, entry.moving, entry.moveFrom = true, true, entry.containerID
-	cid := entry.containerID
 	e.sched.mu.Unlock()
-	replacement := &fakeContainer{id: cid, state: "running", done: make(chan struct{})}
-	e.rt.mu.Lock()
-	e.rt.containers[cid] = replacement
-	e.rt.mu.Unlock()
+	return run, entry, unlock
+}
+
+// A move stops the agent before it replaces the container, and a session VM's
+// replacement has the same ID: the stopped agent's turn end must not reach
+// it, while the move runs or once it has ended.
+func TestBackgroundRunOverACPTurnEndSkipsAMovedContainer(t *testing.T) {
+	t.Parallel()
+	for name, moved := range map[string]bool{"moving": false, "moved": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, _ := newBackgroundEnv(t, enhancedAgent, true)
+			run, entry, unlock := e.endTurnUnderLock(t)
+			e.sched.mu.Lock()
+			entry.finalizing, entry.moving, entry.moveFrom = true, true, entry.containerID
+			cid := entry.containerID
+			e.sched.mu.Unlock()
+			if err := e.sched.acp.stopAdapterLocked(t.Context(), run.ID); err != nil {
+				t.Fatal(err)
+			}
+			replacement := &fakeContainer{id: cid, state: "running", done: make(chan struct{})}
+			e.rt.mu.Lock()
+			e.rt.containers[cid] = replacement
+			e.rt.mu.Unlock()
+			if moved {
+				e.sched.acp.setRun(run.ID, &acpRun{})
+				e.sched.mu.Lock()
+				entry.finalizing, entry.moving, entry.moveFrom = false, false, ""
+				e.sched.mu.Unlock()
+			}
+			unlock()
+			waitFor(t, "the turn's end to let go of the lock", func() bool {
+				e.sched.acp.mu.Lock()
+				defer e.sched.acp.mu.Unlock()
+				return e.sched.acp.ops[run.ID] == nil
+			})
+			if sent := e.rt.sent(); len(sent) != 0 || replacement.currentState() != "running" {
+				t.Fatalf("the replacement got %v and is %s, want no signal and running", sent, replacement.currentState())
+			}
+		})
+	}
+}
+
+// A revoke sweep claims a run, then gives it back untouched when its recheck
+// finds the account still shared: a turn that ended meanwhile still ends the
+// run.
+func TestBackgroundRunOverACPTurnEndOutlastsAReleasedMoveClaim(t *testing.T) {
+	t.Parallel()
+	e, _ := newBackgroundEnv(t, enhancedAgent, true)
+	run, entry, unlock := e.endTurnUnderLock(t)
+	e.sched.mu.Lock()
+	entry.finalizing, entry.moving, entry.moveFrom = true, true, entry.containerID
+	e.sched.mu.Unlock()
 	unlock()
-	waitFor(t, "the ACP server stopped", func() bool { return e.sched.acp.session(run.ID) == nil })
-	unlock = e.sched.acp.lockOp(run.ID)
-	unlock()
-	if sent := e.rt.sent(); len(sent) != 0 || replacement.currentState() != "running" {
-		t.Fatalf("the replacement got %v and is %s, want no signal and running", sent, replacement.currentState())
+	waitFor(t, "the turn's end to signal the container", func() bool { return len(e.rt.sent()) > 0 })
+	e.sched.releaseMoveClaim(entry)
+	e.waitStoreStatus(t, run.ID, domain.RunFailed)
+	if sent := e.rt.sent(); !slices.Equal(sent, []syscall.Signal{syscall.SIGUSR2}) {
+		t.Fatalf("the container was ended with %v, want SIGUSR2", sent)
 	}
 }
 
