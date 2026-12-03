@@ -589,16 +589,13 @@ func (s *Service) read(ctx context.Context, id domain.RunID) (*domain.Run, *need
 	var n *need
 	for {
 		inputs, paused := s.runs.PendingInputs(id), s.runs.Paused(id)
-		// The scheduler writes a run's open requests and its row together
-		// under the lock PendingInputs takes, so a row read after them is
-		// at least as new; an unchanged status_seq means the first read
-		// matched them. The later row is kept: a handoff moves the owner
-		// without moving status_seq.
-		seq := run.StatusSeq
+		// The requests belong with the row only if nothing the need is
+		// read from changed between a row read before them and one after.
+		before := needFactsOf(run)
 		if run, err = s.store.GetRun(ctx, id); err != nil {
 			return nil, nil, fmt.Errorf("read session %s: %w", id, err)
 		}
-		if run.StatusSeq == seq {
+		if needFactsOf(run) == before {
 			n = needOf(run, inputs, paused)
 			break
 		}
@@ -613,6 +610,27 @@ func (s *Service) read(ctx context.Context, id domain.RunID) (*domain.Run, *need
 		return run, nil, err
 	}
 	return run, n, nil
+}
+
+// needFacts is every field of a run's row that read and needOf depend on.
+// status_seq covers its status, activity, reason, review and outcome; a
+// handoff, a mode switch, a detach and an added repository move none of it.
+type needFacts struct {
+	statusSeq  int64
+	member     domain.MemberID
+	mode       domain.LaunchMode
+	acp        bool
+	parent     domain.RunID
+	detached   bool
+	workspaces string
+}
+
+func needFactsOf(run *domain.Run) needFacts {
+	var workspaces strings.Builder
+	for _, ws := range append([]domain.WorkspaceID{run.WorkspaceID}, run.ExtraWorkspaces()...) {
+		workspaces.WriteString(string(ws) + "\x00")
+	}
+	return needFacts{run.StatusSeq, run.MemberID, run.Mode, run.ACP, run.ParentRunID, run.Detached, workspaces.String()}
 }
 
 // reachesRun reports whether member still reaches every workspace of run:
