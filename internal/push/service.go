@@ -588,19 +588,20 @@ func (s *Service) read(ctx context.Context, id domain.RunID) (*domain.Run, *need
 	}
 	var n *need
 	for {
-		n = needOf(run, s.runs.PendingInputs(id), s.runs.Paused(id))
+		inputs, paused := s.runs.PendingInputs(id), s.runs.Paused(id)
 		// The scheduler writes a run's open requests and its row together
 		// under the lock PendingInputs takes, so a row read after them is
 		// at least as new; an unchanged status_seq means the first read
-		// matched them.
-		again, err := s.store.GetRun(ctx, id)
-		if err != nil {
+		// matched them. The later row is kept: a handoff moves the owner
+		// without moving status_seq.
+		seq := run.StatusSeq
+		if run, err = s.store.GetRun(ctx, id); err != nil {
 			return nil, nil, fmt.Errorf("read session %s: %w", id, err)
 		}
-		if again.StatusSeq == run.StatusSeq {
+		if run.StatusSeq == seq {
+			n = needOf(run, inputs, paused)
 			break
 		}
-		run = again
 	}
 	if n == nil {
 		return run, nil, nil
