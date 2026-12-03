@@ -64,8 +64,8 @@ Play store link: <https://play.google.com/store/apps/details?id=io.aether.androi
 Play wants between two and eight phone screenshots, JPEG or 24-bit PNG
 without alpha, up to 8 MB each, each side between 320 and 3840 pixels and
 the longer side no more than 2.3 times the shorter. To be eligible for
-Play's large-format recommendations, at least four 9:16 portrait screenshots
-at 1080x1920 or larger
+Play's large-format recommendations, at least four, each 9:16 portrait at
+1080x1920 or larger or 16:9 landscape at 1920x1080 or larger
 ([Add preview assets to showcase your app](https://support.google.com/googleplay/android-developer/answer/9866151),
 read 2026-12-03). Take them on a phone signed in to a tailnet with a
 running server, in this order, so the listing reads as a tour:
