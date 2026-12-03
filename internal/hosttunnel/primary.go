@@ -16,8 +16,11 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostlink/chanconn"
 )
 
-// A host may hold hostStreams open streams at once, and a session
-// portStreams on one port, as a local VM may on one forwarded socket.
+// A host's VMs may hold hostStreams open streams to this machine at once,
+// and a session portStreams on one port either way, as a local VM may on
+// one forwarded socket. The streams this machine opens do not count
+// against the host's: what the VMs open must not lock this machine out
+// of the others.
 const (
 	hostStreams = 256
 	portStreams = 16
@@ -65,6 +68,8 @@ type route struct {
 type stream struct {
 	route *route
 	port  uint32
+	// fromHost is a stream a VM opened, which counts against its host's.
+	fromHost bool
 
 	mu    sync.Mutex
 	ended bool
@@ -189,7 +194,7 @@ func (p *Primary) reserve(run string, port uint32, from *Target, host domain.Hos
 	} else if r == nil {
 		return nil, "", fmt.Errorf("%w: %s", ErrNoRoute, run)
 	}
-	if n := p.open[r.host]; n >= p.maxHost {
+	if n := p.open[r.host]; from != nil && n >= p.maxHost {
 		return nil, "", &refusal{ssh.ResourceShortage, fmt.Sprintf("this machine has %d tunnel streams open, the most a host may", n)}
 	}
 	n := 0
@@ -201,9 +206,11 @@ func (p *Primary) reserve(run string, port uint32, from *Target, host domain.Hos
 	if n >= p.maxPort {
 		return nil, "", &refusal{ssh.ResourceShortage, fmt.Sprintf("session %s has %d tunnel streams open on port %d, the most one port may", run, n, port)}
 	}
-	s := &stream{route: r, port: port}
+	s := &stream{route: r, port: port, fromHost: from != nil}
 	r.streams[s] = struct{}{}
-	p.open[r.host]++
+	if s.fromHost {
+		p.open[r.host]++
+	}
 	return s, path, nil
 }
 
@@ -214,6 +221,9 @@ func (p *Primary) release(s *stream) {
 		return
 	}
 	delete(s.route.streams, s)
+	if !s.fromHost {
+		return
+	}
 	if p.open[s.route.host]--; p.open[s.route.host] == 0 {
 		delete(p.open, s.route.host)
 	}

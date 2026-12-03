@@ -107,7 +107,7 @@ func fakeVM(c net.Conn) {
 		return
 	}
 	_, _ = io.WriteString(c, "OK 1073741824\n")
-	echo("vm"+port)(bufConn{c, r})
+	echo("vm" + port)(bufConn{c, r})
 }
 
 // bufConn reads what its reader buffered before the rest of Conn.
@@ -243,24 +243,43 @@ func (l *link) connect(t *testing.T) {
 
 // say writes a line on c and returns the answer, or the error.
 func say(c net.Conn, line string) (string, error) {
-	_ = c.SetReadDeadline(time.Now().Add(closedBound))
-	if _, err := fmt.Fprintf(c, "%s\n", line); err != nil {
-		return "", err
+	type answer struct {
+		line string
+		err  error
 	}
-	got, err := bufio.NewReader(c).ReadString('\n')
-	return strings.TrimSuffix(got, "\n"), err
+	done := make(chan answer, 1)
+	go func() {
+		if _, err := fmt.Fprintf(c, "%s\n", line); err != nil {
+			done <- answer{"", err}
+			return
+		}
+		got, err := bufio.NewReader(c).ReadString('\n')
+		done <- answer{strings.TrimSuffix(got, "\n"), err}
+	}()
+	select {
+	case a := <-done:
+		return a.line, a.err
+	case <-time.After(closedBound):
+		// Deadlines do nothing on a guest stream: closing it ends the read.
+		_ = c.Close()
+		return "", fmt.Errorf("no answer within %s", closedBound)
+	}
 }
 
 // closedWithin waits for c to read as closed.
 func closedWithin(t *testing.T, what string, c net.Conn, bound time.Duration) {
 	t.Helper()
 	start := time.Now()
-	_ = c.SetReadDeadline(time.Now().Add(bound + time.Second))
-	if _, err := io.Copy(io.Discard, c); err != nil && !errors.Is(err, net.ErrClosed) && !strings.Contains(err.Error(), "closed") && !errors.Is(err, io.EOF) {
-		var ne net.Error
-		if errors.As(err, &ne) && ne.Timeout() {
-			t.Fatalf("%s: still open after %s", what, time.Since(start))
-		}
+	done := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(io.Discard, c)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(bound):
+		_ = c.Close()
+		t.Fatalf("%s: still open after %s", what, bound)
 	}
 	if took := time.Since(start); took > bound {
 		t.Fatalf("%s: closed after %s; want within %s", what, took, bound)
@@ -282,8 +301,8 @@ func TestGuestStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := say(conn, "ping"); err != nil || got != "vm1024:ping" {
-		t.Fatalf("guest stream answered %q, %v", got, err)
+	if got, serr := say(conn, "ping"); serr != nil || got != "vm1024:ping" {
+		t.Fatalf("guest stream answered %q, %v", got, serr)
 	}
 	_ = conn.Close()
 	if _, err = l.primary.DialGuest(ctx, "run-a", 1025); err == nil || !strings.Contains(err.Error(), "port 1025 is not one the primary may open") {
@@ -312,21 +331,21 @@ func TestHostStream(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = lns.Close() })
 	dial := func(port uint32) net.Conn {
-		c, err := net.Dial("unix", vmSide(port))
-		if err != nil {
-			t.Fatal(err)
+		c, derr := net.Dial("unix", vmSide(port))
+		if derr != nil {
+			t.Fatal(derr)
 		}
 		t.Cleanup(func() { _ = c.Close() })
 		return c
 	}
-	if got, err := say(dial(1025), "hello"); err != nil || got != "agent:hello" {
-		t.Fatalf("stream to a forwarded socket answered %q, %v", got, err)
+	if got, serr := say(dial(1025), "hello"); serr != nil || got != "agent:hello" {
+		t.Fatalf("stream to a forwarded socket answered %q, %v", got, serr)
 	}
 	closedWithin(t, "a port the map does not hold", dial(1026), time.Second)
-	closedWithin(t, "a home socket that does not answer", dial(home.Port), time.Second)
+	closedWithin(t, "a home socket that is not there", dial(home.Port), time.Second)
 	serve(t, filepath.Join(l.dir, "run-a-home.sock"), echo("home"))
-	if got, err := say(dial(home.Port), "ls"); err != nil || got != "home:ls" {
-		t.Fatalf("stream to the home answered %q, %v", got, err)
+	if got, serr := say(dial(home.Port), "ls"); serr != nil || got != "home:ls" {
+		t.Fatalf("stream to the home answered %q, %v", got, serr)
 	}
 	l.primary.Route("run-b", "host-b", 1, map[uint32]string{1025: sock})
 	other, err := l.host.Listen("run-b", 1, map[uint32]string{1025: filepath.Join(l.dir, "other.sock")})
@@ -351,38 +370,77 @@ func TestHostStream(t *testing.T) {
 	closedWithin(t, "a stream at another generation", c, time.Second)
 }
 
-// Streams over the caps are refused with the reason; one that closes,
-// either way, makes room.
+// Streams over the caps are refused with the reason, and one that closes
+// makes room. The streams the VMs open never lock the primary out of a
+// VM.
 func TestStreamCaps(t *testing.T) {
 	t.Parallel()
 	l := newLink(t)
 	l.primary.maxPort, l.primary.maxHost = 2, 3
-	sock := filepath.Join(l.dir, "agent.sock")
-	serve(t, sock, echo("agent"))
-	l.primary.Route("run-a", host, 1, map[uint32]string{1025: sock})
-	vmSide := filepath.Join(l.dir, "vsock.sock_1025")
-	lns, err := l.host.Listen("run-a", 1, map[uint32]string{1025: vmSide})
+	ctx := context.Background()
+	sockets := map[uint32]string{}
+	vmSide := map[uint32]string{}
+	for _, port := range []uint32{1025, 1026} {
+		sockets[port] = filepath.Join(l.dir, fmt.Sprintf("s%d.sock", port))
+		serve(t, sockets[port], echo("agent"))
+		vmSide[port] = filepath.Join(l.dir, fmt.Sprintf("vsock.sock_%d", port))
+	}
+	l.primary.Route("run-a", host, 1, sockets)
+	lns, err := l.host.Listen("run-a", 1, vmSide)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = lns.Close() })
-	for i := range 4 {
-		deadline := time.Now().Add(closedBound)
-		for {
-			h, err := net.Dial("unix", vmSide)
-			if err != nil {
-				t.Fatal(err)
-			}
-			got, err := say(h, "x")
-			_ = h.Close()
-			if err == nil && got == "agent:x" {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("host stream %d after the ones before it closed: %q, %v", i, got, err)
-			}
-			time.Sleep(10 * time.Millisecond)
+	hostStream := func(port uint32) (net.Conn, error) {
+		c, derr := net.Dial("unix", vmSide[port])
+		if derr != nil {
+			t.Fatal(derr)
 		}
+		t.Cleanup(func() { _ = c.Close() })
+		if got, serr := say(c, "x"); serr != nil || got != "agent:x" {
+			return nil, fmt.Errorf("host stream answered %q, %v", got, serr)
+		}
+		return c, nil
+	}
+
+	var held []net.Conn
+	for _, port := range []uint32{1025, 1025, 1026} {
+		c, herr := hostStream(port)
+		if herr != nil {
+			t.Fatal(herr)
+		}
+		held = append(held, c)
+	}
+	if _, err = hostStream(1025); err == nil {
+		t.Fatal("a third stream on one port was carried")
+	}
+	if _, err = hostStream(1026); err == nil {
+		t.Fatal("a fourth stream from the host was carried")
+	}
+	for range 2 {
+		g, gerr := l.primary.DialGuest(ctx, "run-a", guest.APIPort)
+		if gerr != nil {
+			t.Fatalf("guest stream while the host's VMs fill their cap = %v", gerr)
+		}
+		t.Cleanup(func() { _ = g.Close() })
+	}
+	if _, err = l.primary.DialGuest(ctx, "run-a", guest.APIPort); err == nil || !strings.Contains(err.Error(), "has 2 tunnel streams open on port 1024, the most one port may") {
+		t.Fatalf("third guest stream on one port = %v", err)
+	}
+
+	_ = held[2].Close()
+	for deadline := time.Now().Add(closedBound); ; time.Sleep(10 * time.Millisecond) {
+		c, herr := hostStream(1026)
+		if herr == nil {
+			_ = c.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no room after a stream closed: %v", herr)
+		}
+	}
+	for _, c := range held[:2] {
+		_ = c.Close()
 	}
 	for deadline := time.Now().Add(closedBound); ; time.Sleep(10 * time.Millisecond) {
 		l.primary.mu.Lock()
@@ -394,45 +452,6 @@ func TestStreamCaps(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("%d streams still counted after every one closed", n)
 		}
-	}
-	l.primary.Route("run-b", host, 1, nil)
-	ctx := context.Background()
-	var open []net.Conn
-	for range 2 {
-		c, err := l.primary.DialGuest(ctx, "run-a", guest.APIPort)
-		if err != nil {
-			t.Fatal(err)
-		}
-		open = append(open, c)
-	}
-	if _, err := l.primary.DialGuest(ctx, "run-a", guest.APIPort); err == nil || !strings.Contains(err.Error(), "has 2 tunnel streams open on port 1024, the most one port may") {
-		t.Fatalf("third stream on one port = %v", err)
-	}
-	c, err := l.primary.DialGuest(ctx, "run-a", guest.GitPort)
-	if err != nil {
-		t.Fatal(err)
-	}
-	open = append(open, c)
-	h, err := net.Dial("unix", vmSide)
-	if err != nil {
-		t.Fatal(err)
-	}
-	closedWithin(t, "a host stream over the host's cap", h, time.Second)
-	if _, err = l.primary.DialGuest(ctx, "run-b", guest.APIPort); err == nil || err.Error() != "this machine has 3 tunnel streams open, the most a host may" {
-		t.Fatalf("fourth stream on the host = %v", err)
-	}
-	_ = open[0].Close()
-	deadline := time.Now().Add(closedBound)
-	for {
-		c, err = l.primary.DialGuest(ctx, "run-a", guest.APIPort)
-		if err == nil {
-			_ = c.Close()
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no room after a stream closed: %v", err)
-		}
-		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -452,19 +471,19 @@ func TestStreamsCloseWithTheirRunAndLink(t *testing.T) {
 	t.Cleanup(func() { _ = lns.Close() })
 	ctx := context.Background()
 	open := func() (net.Conn, net.Conn) {
-		g, err := l.primary.DialGuest(ctx, "run-a", guest.APIPort)
-		if err != nil {
-			t.Fatal(err)
+		g, gerr := l.primary.DialGuest(ctx, "run-a", guest.APIPort)
+		if gerr != nil {
+			t.Fatal(gerr)
 		}
-		if got, err := say(g, "a"); err != nil || got != "vm1024:a" {
-			t.Fatalf("guest stream answered %q, %v", got, err)
+		if got, serr := say(g, "a"); serr != nil || got != "vm1024:a" {
+			t.Fatalf("guest stream answered %q, %v", got, serr)
 		}
-		h, err := net.Dial("unix", vmSide)
-		if err != nil {
-			t.Fatal(err)
+		h, herr := net.Dial("unix", vmSide)
+		if herr != nil {
+			t.Fatal(herr)
 		}
-		if got, err := say(h, "b"); err != nil || got != "agent:b" {
-			t.Fatalf("host stream answered %q, %v", got, err)
+		if got, serr := say(h, "b"); serr != nil || got != "agent:b" {
+			t.Fatalf("host stream answered %q, %v", got, serr)
 		}
 		return g, h
 	}
