@@ -127,7 +127,7 @@ func (s *Store) writer(ctx context.Context) (*sql.Conn, error) {
 	defer cancel()
 	c, err := s.db.Conn(wctx)
 	if err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
-		return nil, fmt.Errorf("%w: another write held the writer connection for %s", ErrBusy, s.writerWait)
+		return nil, fmt.Errorf("%w: waited %s for the writer connection", ErrBusy, s.writerWait)
 	}
 	return c, err
 }
