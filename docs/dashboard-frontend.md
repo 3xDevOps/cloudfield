@@ -8075,6 +8075,7 @@ while one of its entries is visible, so the nav and search never disagree.
 | You | Connections (`connections`) | ChatGPT and Claude (`connectors`); GitHub (`github`) |
 | You | Notifications (`notifications`) | Push notifications (`push`); Watch notifications: push devices (`watch-push`), Quiet hours (`quiet-hours`); Slack (`slack`) |
 | You | Watches (`watches`) | Watches (`watch-list`) |
+| You | Memory (`memory`) | Export and import (`export-import`); Assistant: Use my preferences in the assistant (`preferences-enabled`); Preferences (`preference-list`) |
 | You | Assistant (`assistant`) | Approvals (`auto-approve`) |
 | You | Subsessions (`children`) | Subsessions (`child-runs`): the on/off switch, Limits (`child-limits`) |
 | You | Usage (`usage`) | Subscription usage (`subscription-usage`) |
@@ -8082,6 +8083,22 @@ while one of its entries is visible, so the nav and search never disagree.
 | Server | Server (`server`) | Status: Version (`version`), Tailnet dashboard, Disk and performance (`disk`); Admin: Docker inside sessions (`docker`), Retained sandboxes (`retained-containers`) |
 | Server | Machines (`machines`) | The server's machine (`machine`), Last refusals, Last 24 hours and 14 days |
 | Server | Remote access (`remote-access`) | Edge (`edge`) |
+
+**Export and import** (`memory-portable.tsx`) has two buttons.
+**Export…** opens a dialog that calls `member.export` with `dry_run` for
+each choice of sections and shows their counts, what was left out and why,
+what is never included and the secret scan; **Download** calls it again,
+checks the file's SHA-256 in the browser and saves
+`cloudfield-export-<YYYY-MM-DD>.json`, or saves nothing and shows the
+mismatch. **Import…** takes a file and shows `member.import`'s dry run item
+by item. A workspace name in the file that matches none, or several, of the
+member's workspaces gets a select that maps it, by id, to one of them or
+leaves its items out; each choice runs the dry run again. **Import** sends
+the same call without `dry_run`, then lists what was added, with **Pin for
+me** on an added note the file had pinned for its exporter, and reloads the
+preferences. The file stays in the dialog's own state: never in the store,
+local storage or a log. An imported preference reads **Imported** in the
+list.
 
 **Addressing.** The route is `{name: "settings", params: {section}}`, and
 the URL is `?page=settings&id=<id>`. A category id opens that category; a

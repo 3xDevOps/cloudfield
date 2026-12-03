@@ -2788,7 +2788,7 @@ export interface WatchChangedPayload {
 
 // Wire types of preference.* (internal/protocol/preference.go).
 
-export type PreferenceSource = 'assistant' | 'settings'
+export type PreferenceSource = 'assistant' | 'settings' | 'import'
 
 export interface Preference {
   id: string
@@ -2845,6 +2845,54 @@ export interface PreferenceResult {
 
 export interface PreferenceDeleteResult {
   deleted: Preference
+}
+
+// Wire types of member.export and member.import (internal/protocol/export.go).
+
+export type PortableSection = 'preferences' | 'notes'
+
+export interface MemberExportResult {
+  /** Absent on a dry run. */
+  content_base64?: string
+  size: number
+  sha256?: string
+  sections: PortableSection[]
+  preferences: number
+  notes: number
+  note_workspaces: number
+  scan: { scanner: string; version: string }
+  left_out: { item: string; reason: string }[]
+  never_included: string[]
+}
+
+export interface MemberImportParams {
+  content_base64: string
+  /** A workspace name in the file to a workspace name or id here. */
+  workspaces?: Record<string, string>
+  dry_run?: boolean
+}
+
+export interface MemberImportItem {
+  /** Its place in the file, such as `note 2`. */
+  item: string
+  /** Absent when the secret scanner left it out. */
+  text?: string
+  /** The name here, after any mapping. */
+  workspace?: string
+  kind?: string
+  enabled?: boolean
+  pinned_for_me?: boolean
+  outcome: 'add' | 'skip' | 'leave'
+  reason?: string
+  id?: string
+}
+
+export interface MemberImportResult {
+  sha256: string
+  exported_at: string
+  version: number
+  items: MemberImportItem[]
+  left_alone: string[]
 }
 
 /** The Linear issue a launch links its session to. */

@@ -15,10 +15,12 @@ import { errorSentence } from '@/lib/format'
 import { prefersReducedMotion, useDelayed } from '@/lib/hooks'
 import { type Restore, restorePreference } from '@/lib/preferences'
 import type { Preference } from '@/lib/types'
+import { PortableSection } from '@/routes/settings/memory-portable'
 import { forgetWarning, PreferenceRow, type Scope, ScopePills } from '@/routes/settings/memory-row'
 import { SettingRow, SettingsSection } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 import { assistantSessionID } from '@/store/assistant'
+import { useCapability } from '@/store/hooks'
 
 export const preferencesLabel = 'Use my preferences in the assistant'
 
@@ -40,6 +42,7 @@ export function MemorySection({ client }: { client: Api }) {
 
 function MemoryBody({ client }: { client: Api }) {
   const assistant = useAssistantAvailable()
+  const portable = useCapability().hasMethod('member.export')
   const entry = useStore((s) => (s.route.name === 'settings' ? s.route.params.entry : undefined))
   const workspaces = useStore((s) => s.workspaces)
   const activeWorkspace = useStore((s) => s.activeWorkspace)
@@ -183,6 +186,7 @@ function MemoryBody({ client }: { client: Api }) {
       </div>
       {load.kind === 'failed' && <FailureCallout error={load.error} onRetry={() => setAttempt((n) => n + 1)} />}
       {entry && load.kind === 'ready' && !found && <Callout tone="neutral">That preference no longer exists. It may have been forgotten.</Callout>}
+      {portable && <PortableSection client={client} onImported={() => setAttempt((n) => n + 1)} />}
       {assistant && (
         <SettingsSection title="Assistant" id="preferences-enabled" scope="Your account">
           <SettingRow
