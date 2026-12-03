@@ -124,7 +124,7 @@ export default async function ({ page, open, step, shot, rpc, cli, file, note, e
     const notes = preview.getByRole('list', { name: 'Team-memory notes' })
     await expect(notes.getByRole('listitem').filter({ hasText: importedNote })).toContainText('New')
     await expect(notes).toContainText('Left out')
-    await expect(notes).toContainText('no workspace named "docs" that you reach')
+    await expect(notes).toContainText('You chose to leave out "docs".')
     await expect(preview).toContainText('Imported notes are yours, unpinned, and readable by everyone in their workspace.')
     await expect(preview.getByRole('button', { name: 'Import 2 items' })).toBeEnabled()
   })
