@@ -89,8 +89,8 @@ func (a *Agent) reply(s *session, m edgeproto.Message) {
 // regional relay the open names, and hands the connection to sshd, or for
 // an http open to Config.HTTP. It holds the slot open took from slots
 // until the connection closes; ending ctx closes it. A regional relay
-// that cannot be attached at is left out of s's measurements, and the
-// edge told at once that this server has no relay.
+// that cannot be attached at is left out of s's choice until its next
+// measurement, and the edge told at once that this server has no relay.
 func (a *Agent) attach(ctx context.Context, s *session, m edgeproto.Open, grant edgeproto.Grant, slots chan struct{}) {
 	url, bearer := a.origin+edgeproto.DataPath(m.ConnID), m.Ticket
 	if m.RegionalRelay != "" {

@@ -1,0 +1,26 @@
+~/.codex
+   04:45:35.203 mkdir = -1 EEXIST (File exists)
+   04:45:35.333 mkdir = -1 EEXIST (File exists)
+   04:45:35.333 mkdir = -1 EEXIST (File exists)
+~/.codex/tmp/arg0-linux
+   04:45:35.203 mkdir = -1 EEXIST (File exists)
+   04:45:35.203 chmod = 0
+~/.codex/tmp/arg0-linux/codex-arg0r4IVJx
+   04:45:35.203 mkdir = 0
+~/.codex/tmp/arg0-linux/codex-arg0r4IVJx/.lock
+   04:45:35.203 open O_RDWR|O_CREAT|O_LARGEFILE|O_CLOEXEC = 3
+   04:45:35.203 flock(LOCK_EX|LOCK_NB) = 0
+~/.codex/tmp/arg0-linux/codex-arg0r4IVJx/apply_patch
+   04:45:35.203 symlink ~ -> ~/.codex/tmp/arg0-linux/codex-arg0r4IVJx/apply_patch = 0
+~/.codex/tmp/arg0-linux/codex-arg0r4IVJx/applypatch
+   04:45:35.203 symlink ~ -> ~/.codex/tmp/arg0-linux/codex-arg0r4IVJx/applypatch = 0
+~/.codex/tmp/arg0-linux/codex-arg0r4IVJx/codex-linux-sandbox
+   04:45:35.203 symlink ~ -> ~/.codex/tmp/arg0-linux/codex-arg0r4IVJx/codex-linux-sandbox = 0
+~/.codex/auth.lock
+   04:45:35.333 open O_RDWR|O_CREAT|O_LARGEFILE|O_CLOEXEC = 10
+   04:45:35.333 flock(LOCK_EX) = 0
+~/.codex/auth.json.lock
+   04:45:35.334 open O_RDWR|O_CREAT|O_LARGEFILE|O_CLOEXEC = 11
+   04:45:35.334 flock(LOCK_EX|LOCK_NB) = 0
+~/.codex/auth.json
+   04:45:35.334 unlink = 0
