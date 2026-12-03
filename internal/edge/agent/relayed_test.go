@@ -270,8 +270,8 @@ func TestCarriedReconciles(t *testing.T) {
 
 // TestCarriedEndsAGraceThatFired has the edge's Carried arrive when the
 // grace timer has fired and its callback has not run yet: here it waits
-// for a.mu, which the test holds and gives straight to carried. The
-// connection Carried lists stays open.
+// for a.mu, and the test handles the Carried with carriedLocked before it
+// lets go of a.mu. The connection Carried lists stays open.
 func TestCarriedEndsAGraceThatFired(t *testing.T) {
 	a := newAgent(t, "https://edge.example.test", t.TempDir(), newFakeSSH())
 	a.carriedGrace = 100 * time.Millisecond
