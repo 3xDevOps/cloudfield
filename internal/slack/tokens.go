@@ -30,7 +30,7 @@ func ReadTokens(dir string) (app, bot string, err error) {
 		return "", "", ErrNotSetUp
 	}
 	if err := errors.Join(appErr, botErr); err != nil {
-		return "", "", fmt.Errorf("%w; run sudo aether-server slack setup again", err)
+		return "", "", fmt.Errorf("%w; run sudo cloudfield-server slack setup again", err)
 	}
 	return app, bot, nil
 }

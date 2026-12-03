@@ -104,7 +104,7 @@ func TestMemoryAddSendsTheNoteAndPrintsTheReceipt(t *testing.T) {
 	for _, want := range []string{
 		coordhooks.MemoryRule + "\n",
 		"note-new0000000 saved, replacing note-old0000000.\n",
-		"Searchable now; reaches new sessions only after a member pins it: aether memory pin note-new0000000\n",
+		"Searchable now; reaches new sessions only after a member pins it: cloudfield memory pin note-new0000000\n",
 		"Similar notes:\nnote-sim0000000 gotcha agent ben 5m: Close the pool first.\n",
 	} {
 		if !strings.Contains(out, want) {
@@ -120,14 +120,14 @@ func TestMemoryCLIPrintsServerErrorsVerbatim(t *testing.T) {
 		exit int
 	}{
 		{[]string{"add", "--kind", "gotcha", "token=abc"}, protocol.Error{Code: protocol.CodeDenied, Message: "memory.add: rejected, gitleaks rule generic-api-key at 1:1; remove the secret and retry"}, ExitDenied},
-		{[]string{"add", "--kind", "convention", "--supersedes", "note-ab12", "Use bun"}, protocol.Error{Code: protocol.CodeDenied, Message: "memory.add: note-ab12 is pinned by dana; ask a member to replace it (aether memory add --supersedes note-ab12)"}, ExitDenied},
+		{[]string{"add", "--kind", "convention", "--supersedes", "note-ab12", "Use bun"}, protocol.Error{Code: protocol.CodeDenied, Message: "memory.add: note-ab12 is pinned by dana; ask a member to replace it (cloudfield memory add --supersedes note-ab12)"}, ExitDenied},
 		{[]string{"show", "note-gone000000"}, protocol.Error{Code: protocol.CodeNotFound, Message: "memory.show: note note-gone000000 not found"}, ExitMissing},
 		{[]string{"search", "bun"}, protocol.Error{Code: protocol.CodeUnavailable, Message: "memory.search: session has finished"}, ExitMissing},
 		{[]string{"brief"}, protocol.Error{Code: protocol.CodeInternal, Message: "memory.brief: database is locked"}, ExitFailure},
 	} {
 		s := newCLISocket(t, func(protocol.Request) protocol.Response { return protocol.Response{Error: &tc.err} })
 		code, out, errOut := runMemoryCLI(t, s.path, tc.args...)
-		if code != tc.exit || out != "" || errOut != fmt.Sprintf("%s [aether error %d]\n", tc.err.Message, tc.err.Code) {
+		if code != tc.exit || out != "" || errOut != fmt.Sprintf("%s [cloudfield error %d]\n", tc.err.Message, tc.err.Code) {
 			t.Fatalf("%v = %d, stdout %q, stderr %q", tc.args, code, out, errOut)
 		}
 	}

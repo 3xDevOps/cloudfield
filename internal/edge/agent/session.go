@@ -426,7 +426,7 @@ func (a *Agent) reconcileOwner(s *session, state string) error {
 		}
 		return s.send(edgeproto.OwnerTransferred{ID: edgeproto.NewConnID(), Owner: edgeproto.AccountPrincipal(*owner)})
 	}
-	slog.Warn("edge: the edge records an owner this server does not have for its key; reporting the server ownerless. Claim it with a code from `aether-server edge claim-code`",
+	slog.Warn("edge: the edge records an owner this server does not have for its key; reporting the server ownerless. Claim it with a code from `cloudfield-server edge claim-code`",
 		"edge", a.origin)
 	return s.send(edgeproto.Ownerless{})
 }
@@ -445,7 +445,7 @@ func (a *Agent) forgetOwner() error {
 	if err := a.state.ClearOwner(); err != nil {
 		return err
 	}
-	slog.Warn("edge: the edge does not know this server's owner; claim it again with a code from `aether-server edge claim-code`",
+	slog.Warn("edge: the edge does not know this server's owner; claim it again with a code from `cloudfield-server edge claim-code`",
 		"edge", a.origin, "owner_provider", owner.Provider, "owner_subject", owner.Subject)
 	return nil
 }

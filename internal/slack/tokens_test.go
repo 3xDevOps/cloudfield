@@ -33,8 +33,8 @@ func TestTokensRoundTrip(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, botTokenFile)); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := ReadTokens(dir); err == nil || errors.Is(err, ErrNotSetUp) || !strings.Contains(err.Error(), "aether-server slack setup") {
-		t.Fatalf("ReadTokens with one token = %v, want it to point to aether-server slack setup", err)
+	if _, _, err := ReadTokens(dir); err == nil || errors.Is(err, ErrNotSetUp) || !strings.Contains(err.Error(), "cloudfield-server slack setup") {
+		t.Fatalf("ReadTokens with one token = %v, want it to point to cloudfield-server slack setup", err)
 	}
 	if removed, err := RemoveTokens(dir); err != nil || !removed {
 		t.Fatalf("RemoveTokens = %v, %v; want true", removed, err)

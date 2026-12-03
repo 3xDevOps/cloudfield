@@ -196,7 +196,7 @@ function Setup({
       {at && !atUniversal(info, at) && <p className="text-muted">This is this server’s own URL, where the connector you are reconnecting was added. Its page asks for a code.</p>}
       {url && info.universal_url && !universal && !at && (
         <p className="text-muted">
-          This is this server’s own URL. To use the one URL <Code>{info.universal_url}</Code> instead, link a GitHub account in <strong>Profile › Sign-ins › Link a GitHub account</strong>, or run <Code>aether member link --github &lt;login&gt;</Code>.
+          This is this server’s own URL. To use the one URL <Code>{info.universal_url}</Code> instead, link a GitHub account in <strong>Profile › Sign-ins › Link a GitHub account</strong>, or run <Code>cloudfield member link --github &lt;login&gt;</Code>.
         </p>
       )}
     </>
@@ -623,7 +623,7 @@ function Connectors({ client }: { client: Api }) {
                 {c.notice.url
                   ? (
                       <div className="flex min-w-0 flex-col gap-1.5">
-                        <p>Add it again in {c.client_name} at this URL and check that it works, then remove the old connector in {c.client_name} and select <strong>Revoke</strong> on this row.{asksCode && <> Its page asks for a code; run <Code className="whitespace-nowrap">aether mcp code</Code> to get one.</>} Its consent page is where you choose its scopes.</p>
+                        <p>Add it again in {c.client_name} at this URL and check that it works, then remove the old connector in {c.client_name} and select <strong>Revoke</strong> on this row.{asksCode && <> Its page asks for a code; run <Code className="whitespace-nowrap">cloudfield mcp code</Code> to get one.</>} Its consent page is where you choose its scopes.</p>
                         <CopyableCommand command={c.notice.url} />
                       </div>
                     )
@@ -635,7 +635,7 @@ function Connectors({ client }: { client: Api }) {
                 {c.notice.url
                   ? (
                       <div className="flex min-w-0 flex-col gap-1.5">
-                        <p>This connector no longer works. Add it again in {c.client_name} at this URL, then remove the old connector in {c.client_name} and select <strong>Revoke</strong> on this row.{asksCode && <> Its page asks for a code; run <Code className="whitespace-nowrap">aether mcp code</Code> to get one.</>} Its consent page is where you choose its scopes.</p>
+                        <p>This connector no longer works. Add it again in {c.client_name} at this URL, then remove the old connector in {c.client_name} and select <strong>Revoke</strong> on this row.{asksCode && <> Its page asks for a code; run <Code className="whitespace-nowrap">cloudfield mcp code</Code> to get one.</>} Its consent page is where you choose its scopes.</p>
                         <CopyableCommand command={c.notice.url} />
                       </div>
                     )

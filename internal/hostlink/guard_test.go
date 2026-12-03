@@ -52,33 +52,13 @@ func (g *countingGuard) counts() (int, int, int) {
 	return g.ups, g.answers, g.downs
 }
 
-func startLinkWith(t *testing.T, addr, serverID string, g Guard) *linker {
-	t.Helper()
-	l := &linker{
-		dataDir: t.TempDir(), link: Link{Primary: addr, ServerID: serverID, HostID: "host-test"}, signer: newKey(t), guard: g,
-		heartbeat: 50 * time.Millisecond, report: 100 * time.Millisecond, grace: 600 * time.Millisecond, refusedRetry: 300 * time.Millisecond,
-	}
-	l.status = Status{State: StateConnecting, Since: time.Now()}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		l.run(ctx)
-		close(done)
-	}()
-	t.Cleanup(func() {
-		cancel()
-		<-done
-	})
-	return l
-}
-
 // The guard hears of each link and each answered heartbeat, and its error
 // replaces the link: no heartbeat goes out on it after the error.
 func TestGuardErrorEndsTheLink(t *testing.T) {
 	t.Parallel()
 	p := startPrimary(t)
 	g := &countingGuard{failAnswerAfter: 3}
-	l := startLinkWith(t, p.ln.Addr().String(), edgeproto.ServerID(p.key.PublicKey()), g)
+	l := startLinkWith(t, p.ln.Addr().String(), edgeproto.ServerID(p.key.PublicKey()), ServeOptions{Guard: g})
 	waitStatus(t, l, "connected", func(s Status) bool { return s.State == StateConnected })
 	deadline := time.Now().Add(10 * time.Second)
 	for {
@@ -109,7 +89,7 @@ func (c *reportClient) Report(_ context.Context, r *hostpb.MachineReport, _ ...g
 // Each report tells the primary of a freeze not confirmed.
 func TestTheReportCarriesAnUnconfirmedFreeze(t *testing.T) {
 	t.Parallel()
-	l := &linker{dataDir: t.TempDir(), guard: &countingGuard{}, grace: time.Second}
+	l := &linker{dataDir: t.TempDir(), opts: ServeOptions{Guard: &countingGuard{}}, grace: time.Second}
 	c := &reportClient{}
 	if err := l.sendReport(t.Context(), c); err != nil {
 		t.Fatal(err)

@@ -63,13 +63,13 @@ test('offers no button or command where the CLI cannot update itself', async () 
   render(<UpdateHost client={client} />)
 
   expect(
-    await screen.findByText(/This aether cannot update itself\. Install v1\.3\.0 from its release page\./),
+    await screen.findByText(/This cloudfield cannot update itself\. Install v1\.3\.0 from its release page\./),
   ).toBeTruthy()
   expect(screen.getByRole('link', { name: 'Release v1.3.0' }).getAttribute('href')).toBe(
     'https://github.com/3xDevOps/cloudfield/releases/tag/v1.3.0',
   )
   expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull()
-  expect(screen.queryByText(/aether update/)).toBeNull()
+  expect(screen.queryByText(/cloudfield update/)).toBeNull()
 })
 
 describe('a server that must update first', () => {
@@ -82,7 +82,7 @@ describe('a server that must update first', () => {
     seed()
     render(<UpdateHost client={client} />)
 
-    expect(await screen.findByText(/Update the server first, from its row above or with aether server update/)).toBeTruthy()
+    expect(await screen.findByText(/Update the server first, from its row above or with cloudfield server update/)).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull()
   })
 
@@ -93,7 +93,7 @@ describe('a server that must update first', () => {
     seed({ self: bob })
     render(<UpdateHost client={client} />)
 
-    expect(await screen.findByText(/Update the server first: ask an admin to run aether server update\./)).toBeTruthy()
+    expect(await screen.findByText(/Update the server first: ask an admin to run cloudfield server update\./)).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull()
   })
 
@@ -583,7 +583,7 @@ describe('the desktop-app rebuild the Update button waits on', () => {
     })
 
     expect(screen.getByText('npm install: exit status 1')).toBeTruthy()
-    expect(screen.getByText('aether gui build')).toBeTruthy()
+    expect(screen.getByText('cloudfield gui build')).toBeTruthy()
     // The polling loop stops itself once the phase is terminal.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3000)

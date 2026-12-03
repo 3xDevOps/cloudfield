@@ -315,7 +315,7 @@ func TestFreezeDuringTheFirstCreateFreezesTheNewSlice(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	if err := os.Rename(made, group); err != nil {
+	if err = os.Rename(made, group); err != nil {
 		t.Fatal(err)
 	}
 	end()

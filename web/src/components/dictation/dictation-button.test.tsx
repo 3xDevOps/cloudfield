@@ -121,6 +121,16 @@ describe('DictationButton', () => {
     expect(box.value).toBe('fix the bug')
   })
 
+  it.each(['cloudfield-server', 'aether-server'])('sets the %s install command apart in the server error', async (binary) => {
+    const command = `sudo ${binary} dictation install`
+    vi.mocked(api.dictationTranscribe).mockRejectedValue(new Error(`dictation is not installed; run: ${command}`))
+    mount()
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate', pressed: false }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Dictate', pressed: true }))
+
+    expect((await screen.findByText(command)).tagName).toBe('CODE')
+  })
+
   it('names a refused microphone by the browser error', async () => {
     getUserMedia.mockRejectedValueOnce(new DOMException('Permission denied', 'NotAllowedError'))
     mount()
