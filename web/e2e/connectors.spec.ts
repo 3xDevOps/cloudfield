@@ -85,6 +85,6 @@ test('Settings moves a Claude Code connector with the terminal steps', async ({ 
     await expect(section.getByText('Waiting for Claude Code to connect…')).toBeVisible({ timeout: 2000 })
   }).toPass()
   const panel = section.getByRole('tabpanel', { name: 'Claude' })
-  await expect(panel.getByText(`claude mcp add --transport http cloudfield-new ${universal}`)).toBeVisible()
+  await expect(panel.getByText(`claude mcp add --transport http cloudfield-con-7k2m9q4xbd ${universal}`)).toBeVisible()
   await expect(panel.getByText(/Add custom connector/)).toHaveCount(0)
 })

@@ -166,7 +166,7 @@ const signsInAt = (info: ListInfo, url?: string) => !!info.sign_in && (!url || s
 
 function Setup({
   app,
-  claudeCode,
+  entry,
   info,
   edgeNote,
   code,
@@ -177,7 +177,7 @@ function Setup({
   onMint,
 }: {
   app: App
-  claudeCode: boolean
+  entry?: string
   info: ListInfo
   edgeNote: ReactNode
   code: ConnectorCode | null
@@ -203,17 +203,17 @@ function Setup({
   )
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      {universal && !claudeCode && <p>Install Cloudfield from the {app === 'chatgpt' ? 'ChatGPT' : 'Claude'} directory where it is listed, or add it as a custom connector:</p>}
+      {universal && !entry && <p>Install Cloudfield from the {app === 'chatgpt' ? 'ChatGPT' : 'Claude'} directory where it is listed, or add it as a custom connector:</p>}
       <ol className="flex min-w-0 flex-col gap-3">
-        {claudeCode
+        {entry
           ? (
               <>
                 <Step n={1}>
-                  <p>In a terminal, add Cloudfield to Claude Code under a name of its own, and leave the working entry in place:</p>
-                  {url ? <CopyableCommand command={`claude mcp add --transport http cloudfield-new ${url}`} /> : missing}
+                  <p>In a terminal, add Cloudfield to Claude Code as <Code>{entry}</Code>. Keep your current entry until step 4.</p>
+                  {url ? <CopyableCommand wrap command={`claude mcp add --transport http ${entry} ${url}`} /> : missing}
                   {urlNotes}
                 </Step>
-                <Step n={2}><p>In Claude Code, run <Code>/mcp</Code> and authenticate the new entry.</p></Step>
+                <Step n={2}><p>In Claude Code, run <Code>/mcp</Code> and authenticate <Code>{entry}</Code>.</p></Step>
               </>
             )
           : (
@@ -236,8 +236,14 @@ function Setup({
                 </>
               )}
         </Step>
+        {entry && (
+          <Step n={4}>
+            <p>Once <Code>{entry}</Code> works, remove your old entry:</p>
+            <CopyableCommand wrap command="claude mcp remove <old name>" />
+          </Step>
+        )}
       </ol>
-      <p className="text-muted">{claudeCode ? <>Once the new entry works, remove the old one with <Code>claude mcp remove &lt;old name&gt;</Code>.</> : guide.note}</p>
+      {!entry && <p className="text-muted">{guide.note}</p>}
     </div>
   )
 }
@@ -517,7 +523,7 @@ function Connectors({ client }: { client: Api }) {
             </TabsList>
             {(['chatgpt', 'claude'] as const).map((value) => (
               <TabsContent key={value} value={value}>
-                <Setup app={value} claudeCode={value === 'claude' && isClaudeCode(target?.replaces)} info={info} edgeNote={edgeNote} code={attempt?.code ?? null} at={target?.at} watching={attempt !== null} busy={busy} expired={expired} onMint={() => void mint()} />
+                <Setup app={value} entry={value === 'claude' && target && isClaudeCode(target.replaces) ? `cloudfield-${target.replaces.id}` : undefined} info={info} edgeNote={edgeNote} code={attempt?.code ?? null} at={target?.at} watching={attempt !== null} busy={busy} expired={expired} onMint={() => void mint()} />
               </TabsContent>
             ))}
             {offline}
