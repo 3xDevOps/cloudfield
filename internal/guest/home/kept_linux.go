@@ -1,0 +1,159 @@
+package home
+
+import (
+	"context"
+	"hash/maphash"
+	"log/slog"
+	"path"
+	"strconv"
+	"strings"
+	"sync"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+)
+
+// maxKept bounds the results one VM's service keeps; past it a new result is
+// not kept, and its repeat fails.
+const maxKept = 65536
+
+// mutating are the calls a second run could answer differently, as an
+// exclusive create, an append or a rename does.
+var mutating = map[string]bool{
+	"Setattr": true, "Mknod": true, "Symlink": true, "Link": true, "Remove": true,
+	"Rename": true, "Open": true, "Write": true, "Release": true, "Fsync": true,
+}
+
+// kept answers a repeated mutating call with the result of its first run.
+// A repeat whose first attempt reached an earlier service, as one for a VM
+// restored after a save does, runs again as before; one that reached this
+// service, whose result is gone, fails rather than run twice.
+type kept struct {
+	seed maphash.Seed
+
+	mu   sync.Mutex
+	boot string
+	// first is the lowest operation number of this boot that reached this
+	// service as a first attempt, 0 for none yet.
+	first   uint64
+	below   uint64
+	results map[uint64]*result
+}
+
+type result struct {
+	sum   uint64
+	done  chan struct{}
+	reply any
+	err   error
+}
+
+type operation struct {
+	id       string
+	boot     string
+	n, below uint64
+	attempt  int
+}
+
+func newKept() *kept { return &kept{seed: maphash.MakeSeed(), results: map[uint64]*result{}} }
+
+func operationOf(ctx context.Context) (operation, bool) {
+	md, _ := metadata.FromIncomingContext(ctx)
+	id, attempt, below := md.Get(OpIDKey), md.Get(AttemptKey), md.Get(DoneBelowKey)
+	if len(id) != 1 || len(attempt) != 1 || len(below) != 1 {
+		return operation{}, false
+	}
+	op := operation{id: id[0]}
+	var number string
+	var ok bool
+	op.boot, number, ok = strings.Cut(id[0], "-")
+	n, errN := strconv.ParseUint(number, 10, 64)
+	a, errA := strconv.Atoi(attempt[0])
+	b, errB := strconv.ParseUint(below[0], 10, 64)
+	if !ok || op.boot == "" || errN != nil || n == 0 || errA != nil || a < 1 || errB != nil {
+		return operation{}, false
+	}
+	op.n, op.attempt, op.below = n, a, b
+	return op, true
+}
+
+func (k *kept) intercept(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+	method := path.Base(info.FullMethod)
+	op, ok := operationOf(ctx)
+	if !ok || !mutating[method] {
+		return handler(ctx, req)
+	}
+	r, run := k.admit(op, k.sum(method, req))
+	switch {
+	case r == nil && !run:
+		err := status.Errorf(codes.DataLoss, "%s %s attempt %d: its result is lost, so it is not run again", method, op.id, op.attempt)
+		slog.Warn("home: a repeated call is refused", "error", err)
+		return nil, err
+	case !run:
+		select {
+		case <-r.done:
+			return r.reply, r.err
+		case <-ctx.Done():
+			return nil, status.FromContextError(ctx.Err()).Err()
+		}
+	}
+	reply, err := handler(ctx, req)
+	r.reply, r.err = reply, err
+	close(r.done)
+	return reply, err
+}
+
+// admit returns the result to answer op from and whether op runs to fill
+// it; no result and no run refuses op.
+func (k *kept) admit(op operation, sum uint64) (*result, bool) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if op.boot != k.boot {
+		k.boot, k.first, k.below = op.boot, 0, 0
+		clear(k.results)
+	}
+	if op.below > k.below {
+		k.below = op.below
+		for n := range k.results {
+			if n < k.below {
+				delete(k.results, n)
+			}
+		}
+	}
+	r := k.results[op.n]
+	switch {
+	case op.attempt > 1 && r != nil && r.sum == sum:
+		return r, false
+	case op.attempt > 1 && (r != nil || k.first != 0 && op.n >= k.first):
+		return nil, false
+	case op.attempt == 1 && (k.first == 0 || op.n < k.first):
+		k.first = op.n
+	}
+	// A first attempt replaces a result kept under its number: a VM
+	// restored twice from one snapshot numbers its operations again.
+	r = &result{sum: sum, done: make(chan struct{})}
+	if _, held := k.results[op.n]; held || len(k.results) < maxKept {
+		k.results[op.n] = r
+	}
+	return r, true
+}
+
+// sum tells a repeat from another call under the same number. A write's
+// data is hashed where it is, not copied.
+func (k *kept) sum(method string, req any) uint64 {
+	var h maphash.Hash
+	h.SetSeed(k.seed)
+	_, _ = h.WriteString(method)
+	msg, _ := req.(proto.Message)
+	if w, ok := req.(*guestpb.HomeWriteRequest); ok {
+		_, _ = h.Write(w.GetData())
+		msg = &guestpb.HomeWriteRequest{Path: w.GetPath(), Handle: w.GetHandle(), Offset: w.GetOffset()}
+	}
+	b, _ := proto.MarshalOptions{Deterministic: true}.Marshal(msg)
+	_, _ = h.Write(b)
+	return h.Sum64()
+}

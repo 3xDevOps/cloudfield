@@ -273,6 +273,19 @@ mounted. It is package `internal/guest/home`, API
   loads in a quarter of the round trips. From 1 MiB on, a session that
   fills its memory can thrash for minutes, refaulting its own program,
   instead of being killed.
+- The helper repeats an operation whose connection dropped under it, and
+  sends each attempt with the operation's id and attempt number. The
+  service keeps the result of every call that changes something (`Open`,
+  `Write`, `Release`, `Fsync`, `Setattr`, `Mknod`, `Symlink`, `Link`,
+  `Remove`, `Rename`) until the helper reports the operation finished, and
+  answers a repeat from it, so an exclusive create, an append or a rename
+  runs once. A repeat whose first attempt reached an earlier service, as
+  one cut by a save does (a restore starts a new monitor), runs again and
+  may run twice, as on NFS. A repeat this service could have run but whose
+  result it does not hold, or that differs from the call it kept under that
+  id, fails with `EIO`, and the VM's `monitor.log` shows `its result is
+  lost, so it is not run again`. The service keeps at most 65,536 results;
+  the repeat of a call made past that fails the same way.
 - `flock` and `fcntl` locks hold only within one VM, and memory maps are not
   shared across VMs. A SQLite database or a lock file in the home is not
   protected against the member's other sessions, as it is under Docker;
@@ -447,9 +460,12 @@ the uid's passwd entry. `HOME`, Docker's default `PATH` and, on a terminal,
 `TERM=xterm` are added when the environment lacks them. A relative program
 is found from the working directory, which must exist; `Boot` creates the main
 process's, as Docker does. Every process starts as the helper binary in `/`
-with an empty environment, so its Go runtime ignores the program's
-`GOMEMLIMIT` or `GODEBUG`; it receives the program's environment on a
-memfd, enters the working directory and executes the program. Go's fork
+with only `GODEBUG=asyncpreemptoff=1` in its environment, so its Go runtime
+ignores the program's `GOMEMLIMIT` or `GODEBUG`; it receives the program's
+environment on a memfd, enters the working directory and executes the
+program. Go's runtime would otherwise interrupt an `execve` that waits on
+the file service for over 10 ms and every retry of it, so a program in a
+home served 40 ms away never started. Go's fork
 holds the helper until the child's exec, so a child that reached the
 [file service](#the-file-service) the helper serves would hang the VM; for
 the same reason the helper keeps no file on the file service open across

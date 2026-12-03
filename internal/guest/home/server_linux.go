@@ -52,6 +52,7 @@ func Serve(l net.Listener, cfg Config, reserve Reserve) error {
 	g := grpc.NewServer(
 		grpc.MaxRecvMsgSize(maxRequest), grpc.MaxSendMsgSize(maxMessage), grpc.MaxConcurrentStreams(maxStreams),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 5 * time.Second, PermitWithoutStream: true}),
+		grpc.UnaryInterceptor(newKept().intercept),
 	)
 	guestpb.RegisterHomeServer(g, s)
 	return g.Serve(l)
