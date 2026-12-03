@@ -305,7 +305,7 @@ func (d *DB) SupersedeMemory(ctx context.Context, old string, m *Memory, agent b
 		return false, false, err
 	}
 	if duplicate && agent {
-		return false, false, fmt.Errorf("%w: memory note %s already holds this text; ask a member to replace %s with it (aether memory add --supersedes %s)",
+		return false, false, fmt.Errorf("%w: memory note %s already holds this text; ask a member to replace %s with it (cloudfield memory add --supersedes %s)",
 			ErrConflict, m.ID, old, old)
 	}
 	if duplicate && prior.PinnedAt != nil {

@@ -2,6 +2,7 @@ package sshd
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"io"
 	"net"
@@ -339,17 +340,28 @@ func TestControlIdleChannelsRemainUsable(t *testing.T) {
 	assertControlInfo(t, openSubsystem(t, client, protocol.SubsystemControl, nil), e.member.ID)
 }
 
+type largeTaskRuns struct{ *fakeRuns }
+
+func (r largeTaskRuns) LaunchWithOptions(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode, opts domain.LaunchOptions) (*domain.Run, error) {
+	run, err := r.fakeRuns.LaunchWithOptions(ctx, workspace, member, account, task, harness, mode, opts)
+	if run != nil {
+		run.Task = strings.Repeat("t", 3<<20)
+	}
+	return run, err
+}
+
 func TestControlExpandedAdmissionSpansBlockedResponse(t *testing.T) {
 	e := newTestEnv(t, func(c *Config) {
 		c.controlReadIdleTimeout = 300 * time.Millisecond
-		c.controlFrameTimeout = 5 * time.Second
+		c.Runs = largeTaskRuns{&fakeRuns{}}
 	})
 	client := e.dial(t)
 	pipe := openSubsystem(t, client, protocol.SubsystemControl, nil)
-	// The fake run controller returns the task in its result. Exceed SSH's
-	// 2 MiB receive window so the response cannot finish until we drain it.
+	// The request only has to pass the pending cap to be expanded. The
+	// result exceeds SSH's 2 MiB receive window, so the response cannot
+	// finish until we drain it.
 	params, err := json.Marshal(protocol.RunLaunchParams{
-		WorkspaceID: string(e.ws.ID), Task: strings.Repeat("t", 3<<20), Harness: "claude",
+		WorkspaceID: string(e.ws.ID), Task: strings.Repeat("t", maxPendingLineBytes), Harness: "claude",
 	})
 	if err != nil {
 		t.Fatal(err)

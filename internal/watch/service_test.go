@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -242,9 +243,14 @@ type fakeRuns struct {
 	inputs  map[domain.RunID][]domain.RunInputRequest
 	pending map[domain.RunID][]acphost.Request
 	paused  map[domain.RunID]bool
+	// beforeInputs runs once, at the next PendingInputs, before it reads.
+	beforeInputs atomic.Pointer[func()]
 }
 
 func (f *fakeRuns) PendingInputs(run domain.RunID) []domain.RunInputRequest {
+	if hook := f.beforeInputs.Swap(nil); hook != nil {
+		(*hook)()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.inputs[run]
@@ -1092,6 +1098,40 @@ func TestConcurrentEvaluatorsRecordOneNotice(t *testing.T) {
 	wg.Wait()
 	if got := h.notices(w.ID); len(got) != 1 {
 		t.Fatalf("notices = %q, want one", bodies(got))
+	}
+}
+
+func TestARequestClosedDuringAReadIsNotReadAsAStatusNeed(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	run := h.run(h.ada, "Clean the build")
+	w := h.watch(h.ada, runTarget(run)).Watch
+	h.runs.request(run.ID, "p1", "permission", "rm -rf build")
+	if _, err := h.db.UpdateRunStatus(h.ctx, run.ID, domain.RunRunning, "", domain.ActivityNeedsYou, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.evaluate(h.ctx, w.ID); err != nil {
+		t.Fatalf("evaluate: %v", err)
+	}
+	h.settle()
+	// The scheduler closes the request and moves the row in one step; it
+	// lands after the evaluation read the row and before it reads requests.
+	closeRequest := func() {
+		h.runs.answer(run.ID)
+		if _, err := h.db.UpdateRunStatus(h.ctx, run.ID, domain.RunRunning, "", domain.ActivityWorking, nil, nil); err != nil {
+			t.Errorf("UpdateRunStatus: %v", err)
+		}
+	}
+	h.runs.beforeInputs.Store(&closeRequest)
+	if err := h.svc.evaluate(h.ctx, w.ID); err != nil {
+		t.Fatalf("evaluate: %v", err)
+	}
+	if h.runs.beforeInputs.Load() != nil {
+		t.Fatal("the evaluation never read the requests")
+	}
+	want := []string{protocol.WatchNeedsYou + ": Permission requested: rm -rf build"}
+	if got := bodies(h.notices(w.ID)); !slices.Equal(got, want) {
+		t.Fatalf("notices = %q, want %q", got, want)
 	}
 }
 

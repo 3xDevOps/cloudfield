@@ -1106,7 +1106,7 @@ in:
 ```text
 sessions cannot launch until an admin adopts revision <sha>
 check that it is the upstream commit you expect on <branch>, then run:
-  aether workspace mirror adopt --workspace <workspace-id> --generation <n> --commit <sha> --yes
+  cloudfield workspace mirror adopt --workspace <workspace-id> --generation <n> --commit <sha> --yes
 ```
 
 Compare `<sha>` with the upstream branch, for example with

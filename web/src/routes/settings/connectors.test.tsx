@@ -559,7 +559,7 @@ it('says the new own URL asks for a code while the universal URL takes the sign-
   const old: Connector = { ...chatgpt, resource: oldOwn, notice: notice(`{"state":"retiring","url":"${newOwn}"}`) }
   show({ connectorList: vi.fn().mockResolvedValue({ connectors: [old], ...movedEdge }) })
   const callout = (await screen.findByText('This address is retiring')).closest('[data-slot=callout]')
-  expect(callout?.textContent).toContain('select Revoke on this row. Its page asks for a code; run aether mcp code to get one.')
+  expect(callout?.textContent).toContain('select Revoke on this row. Its page asks for a code; run cloudfield mcp code to get one.')
   expect(within(callout as HTMLElement).getByText(newOwn)).toBeTruthy()
 })
 
