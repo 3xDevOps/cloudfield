@@ -27,6 +27,21 @@ const (
 	refusedRetry = 5 * time.Minute
 )
 
+// Guard keeps a host's VMs from running while the link is down. Up runs
+// once a link is set up, Answered after each answered heartbeat, Down when
+// the link ends; an error from Up or Answered ends the link.
+type Guard interface {
+	Up() error
+	Answered() error
+	Down()
+}
+
+// ServeOptions is what a host does with its link beyond keeping it.
+type ServeOptions struct {
+	// Guard, when not nil, is told of each link and each answer.
+	Guard Guard
+}
+
 // linker owns the link of one host: it alone dials, and dials again, both
 // of its connections.
 type linker struct {
@@ -34,6 +49,7 @@ type linker struct {
 	minFreeDisk int64
 	link        Link
 	signer      ssh.Signer
+	guard       Guard
 	// heartbeat, report and grace are hostproto's; tests shorten them.
 	heartbeat, report, grace, refusedRetry time.Duration
 
@@ -45,12 +61,14 @@ type linker struct {
 }
 
 // Serve keeps this machine's link to the primary it joined until ctx
-// ends. It writes the link's state where `host status` reads it.
-func Serve(ctx context.Context, dataDir string, minFreeDisk int64) error {
+// ends. It writes the link's state where `host status` reads it. The zero
+// ServeOptions links and does nothing more.
+func Serve(ctx context.Context, dataDir string, minFreeDisk int64, opts ServeOptions) error {
 	l, err := newLinker(dataDir, minFreeDisk)
 	if err != nil {
 		return err
 	}
+	l.guard = opts.Guard
 	l.run(ctx)
 	return nil
 }
@@ -172,6 +190,12 @@ func (l *linker) session(ctx context.Context) error {
 	if _, err := openChannel(bulk, hostproto.ChannelBulk); err != nil {
 		return err
 	}
+	if l.guard != nil {
+		if err := l.guard.Up(); err != nil {
+			return err
+		}
+		defer l.guard.Down()
+	}
 	l.mu.Lock()
 	l.status.Mode, l.status.PrimaryRelease, l.status.HostID = reply.GetMode(), reply.GetRelease(), reply.GetHostId()
 	l.mu.Unlock()
@@ -248,6 +272,11 @@ func (l *linker) session(ctx context.Context) error {
 			if a.ok {
 				rtt, heard = a.rtt, time.Now()
 				silence.Reset(l.grace)
+				if l.guard != nil {
+					if err := l.guard.Answered(); err != nil {
+						return err
+					}
+				}
 			}
 		case err := <-reports:
 			reporting = false
