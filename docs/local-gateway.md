@@ -2177,6 +2177,9 @@ Optional `used_bytes`, `total_bytes`, `free_bytes` and `shared_filesystem`
 require a verified local daemon whose measured storage roots share a
 filesystem. Classic layer directories and containerd content/snapshotter
 roots are checked separately; different filesystems have no single aggregate.
+Until Docker's first pull creates containerd's
+`io.containerd.content.v1.content` directory, the directory that will hold it
+is measured instead.
 Filesystem used totals must not be added together. An omitted measurement is
 unknown, not zero.
 `docker.error` retains diagnostic causes with private paths and credentials
