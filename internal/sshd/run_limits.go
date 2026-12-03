@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 
@@ -58,19 +57,30 @@ func limitsReceipt(given domain.RunLimits, asked *protocol.RunLimits) (limits, l
 	return limits, limitsAsked
 }
 
-// limitsText names the fields l sets, memory in GiB to two decimals.
-func limitsText(l domain.RunLimits) string {
-	var parts []string
-	if l.CPUs > 0 {
-		parts = append(parts, strconv.FormatFloat(l.CPUs, 'f', -1, 64)+" CPUs")
+// limitsTexts names the fields a and b set. Memory is in GiB to two
+// decimals, or as many more as it takes for unequal memory to read unequal.
+func limitsTexts(a, b domain.RunLimits) (string, string) {
+	decimals := 2
+	gib := func(bytes int64) string {
+		return strings.TrimRight(strings.TrimRight(strconv.FormatFloat(float64(bytes)/(1<<30), 'f', decimals, 64), "0"), ".")
 	}
-	if l.MemoryBytes > 0 {
-		parts = append(parts, strconv.FormatFloat(math.Round(float64(l.MemoryBytes)/(1<<30)*100)/100, 'f', -1, 64)+" GiB memory")
+	for a.MemoryBytes != b.MemoryBytes && gib(a.MemoryBytes) == gib(b.MemoryBytes) {
+		decimals++
 	}
-	if l.Pids > 0 {
-		parts = append(parts, strconv.FormatInt(l.Pids, 10)+" processes")
+	text := func(l domain.RunLimits) string {
+		var parts []string
+		if l.CPUs > 0 {
+			parts = append(parts, strconv.FormatFloat(l.CPUs, 'f', -1, 64)+" CPUs")
+		}
+		if l.MemoryBytes > 0 {
+			parts = append(parts, gib(l.MemoryBytes)+" GiB memory")
+		}
+		if l.Pids > 0 {
+			parts = append(parts, strconv.FormatInt(l.Pids, 10)+" processes")
+		}
+		return strings.Join(parts, ", ")
 	}
-	return strings.Join(parts, ", ")
+	return text(a), text(b)
 }
 
 func (s *Server) serverRunLimits(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {

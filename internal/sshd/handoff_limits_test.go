@@ -64,6 +64,27 @@ func TestAHandoffAboveTheServersLimitsGoesOnlyToASuperAdmin(t *testing.T) {
 	}
 }
 
+// The refusal never prints a memory limit that is above the server's as the
+// same number.
+func TestAHandoffRefusalTellsTheMemoryLimitsApart(t *testing.T) {
+	e := newTestEnv(t, func(c *Config) { c.RunLimits = domain.RunLimits{CPUs: 2, MemoryBytes: 1024 << 20, Pids: 1024} })
+	ctx := t.Context()
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	run := &domain.Run{
+		WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "a little more", Harness: "claude",
+		Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/run-a-little-more", Limits: domain.RunLimits{MemoryBytes: 1028 << 20},
+	}
+	if err := e.db.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	err := handlerCallJSON(t, e, e.member.ID, protocol.MethodRunHandoff, protocol.RunHandoffParams{RunID: string(run.ID), ToMemberID: string(bob.ID)}, nil)
+	var pe *protocol.Error
+	msg := "run.handoff: cannot hand off to Bob: the session's limits (1.004 GiB memory) are above the server's (2 CPUs, 1 GiB memory, 1024 processes); only a super admin can take it"
+	if !errors.As(err, &pe) || pe.Code != protocol.CodeDenied || pe.Message != msg {
+		t.Fatalf("hand a session with 1028 MiB to a collaborator over a 1024 MiB limit: %v; want denied with %q", err, msg)
+	}
+}
+
 // A field the session does not set, or sets at the server's limit, is not
 // above it.
 func TestAHandoffWithinTheServersLimitsGoesToAnyMember(t *testing.T) {

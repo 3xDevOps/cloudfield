@@ -943,8 +943,9 @@ func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params 
 			Pids:        cmp.Or(saved.Pids, auto.Pids),
 		}
 		if run.Limits.CPUs > server.CPUs || run.Limits.MemoryBytes > server.MemoryBytes || run.Limits.Pids > server.Pids {
+			sessionText, serverText := limitsTexts(run.Limits, server)
 			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("%s: cannot hand off to %s: the session's limits (%s) are above the server's (%s); only a super admin can take it",
-				protocol.MethodRunHandoff, recipient.DisplayName, limitsText(run.Limits), limitsText(server))}
+				protocol.MethodRunHandoff, recipient.DisplayName, sessionText, serverText)}
 		}
 	}
 	from := run.MemberID
