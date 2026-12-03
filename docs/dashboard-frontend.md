@@ -2189,6 +2189,8 @@ Map's scope picker (labelled **Lanes workspace scope**), **Mine** and
   the control then reads **Custom**.
 - **Show**: which relationships to draw (Agent messages, Overlaps).
 - **Group lanes by**: status or owner.
+- **Show finished**: a switch; off, finished sessions draw no lane at all
+  (see Sections). While **Archived** is on, it reads on and is disabled.
 - **Legend**: every bar fill, mail mark and link style with its meaning.
 - **Now**, shown only after panning into the past. While the window ends at
   now it follows now.
@@ -2203,17 +2205,19 @@ title, state dot, agent glyph and age. Titles stay in that column while the
 track pans; bars carry the state words, cut with an ellipsis. With a touch
 screen (`coarse` pointer) the time window's buttons are 44px wide. Everything else folds into one **Filters**
 popover: **Workspace** and **Group** selects, **Only mine** (with the line that it filters Working and Finished
-only) and **Archived (n)** switches, the **Show** checkboxes, **Legend** and **Reset**. The
+only) and **Archived (n)** switches, under **Show** a **Finished sessions** switch and the relationship checkboxes, **Legend** and **Reset**. The
 button counts the filters changed from their defaults (this workspace, not
-only mine, not archived, every relationship shown, by status) and turns
+only mine, finished shown, not archived, every relationship shown, by status) and turns
 accent while any is; Reset restores them. Axis labels that would touch are
 dropped. The track keeps the room the live mail arrow needs left of now.
 
 **Sections.** By status, sections follow the sidebar: Needs you (oldest wait
 first), Finished: review and Working (newest start first), then Finished
-(failed first, then latest end). Finished starts folded into one summary lane ("37
-finished · 3 failed") whose strip shows each moment's outcome. By owner, there
-is one section per owner, yours first. A section header counts the sessions that
+(failed first, then latest end). Finished starts folded into one summary lane ("34
+finished · 3 failed", failed ones counted apart) whose strip shows each moment's outcome. By owner, there
+is one section per owner, yours first; its finished sessions start folded into
+one such lane after the rest, and a folded owner section still lists the
+sessions that need you. A section header counts the sessions that
 ended before the window and offers the next wider window. The count includes
 the finished sessions the store has not read, which are all older than the
 window; it reads "N+" while finished rows are left whose subsessions the
@@ -2222,10 +2226,27 @@ the window, a line above the lanes says so; the axis stays, so panning and
 zooming still reach older sessions. A session with subsessions lists as a header lane
 (the session's title, "N subsessions" and their counts, with the Network glyph)
 followed by the session and its subsessions, oldest first, in the
-section of its most urgent member. A family starts open while live with eight subsessions or fewer, or when a
+section of its most urgent member. In a live family the finished subsessions
+fold into one summary lane after the others, a failed one counted there too;
+subsessions that work, await review or need you stay listed. A family starts
+open while live with eight unfinished subsessions or fewer, or when a
 subsession needs you; folded, it draws its parent's bar and a strip of its
 subsessions' most urgent state over time, and still lists any subsession that needs
-you. Disclosure choices last until the view unmounts.
+you or awaits review. Every summary lane and header has a chevron and opens and folds like any
+other tree item.
+
+With **Show finished** off there is no Finished section, no finished
+subsession in a family and no summary lane; a live session that has ended
+still heads its family. The "ended before this window" counts then leave out
+finished sessions, which a wider window would not bring back, and when only
+finished sessions reached the window the line above the lanes says so and
+offers **Show finished**.
+
+Fold choices and the switch are kept per scope (a workspace, or All
+workspaces) in `aether.ui` as `laneScopes`, across leaving the view and a
+reload; the newest 200 choices per scope are kept. Needs you is the
+exception: folding it lasts until the view unmounts, so a remembered fold
+never hides a session that newly needs you.
 
 **Bars.** A bar runs from the session's creation to its end or now. A dashed
 outline covers Starting (queued and provisioning); then each span takes the
@@ -2247,8 +2268,8 @@ pair within 24px) draws as marks joined by a hairline: a dot on the
 sender's bar and a ring on the recipient's, at the send time, on the bar
 edge facing the other lane, and a thin line between them under the bars.
 The hairlines are fainter below 768px. Marks within 8px on one edge merge
-and show their message count. Mail into a folded family or Finished marks its header. Mail with a session that
-has no lane in this view (another workspace, hidden by **Mine**) keeps its
+and show their message count. Mail into a folded family or a summary lane marks that lane. Mail with a session that
+has no lane in this view (another workspace, hidden by **Mine** or **Show finished**) keeps its
 drawn end, marked on the top edge. A mark's or link's tooltip names sender,
 recipient, time and how many messages are not yet acknowledged; a session
 folded into a family or Finished keeps its own name and counts.
