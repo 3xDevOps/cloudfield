@@ -486,9 +486,9 @@ type fakeVMM struct {
 	restored   bool
 	srv        *http.Server
 	listener   net.Listener
-	// snapshotFails refuses every snapshot. A snapshot sends on
-	// snapshotHold, when set, as it starts, and finishes once it receives
-	// from it.
+	// snapshotFails refuses every snapshot. A snapshot with snapshotHold
+	// set writes a partial memory file, sends on snapshotHold, and finishes
+	// once it receives from it, unless the monitor was stopped meanwhile.
 	snapshotFails  bool
 	snapshotHold   chan struct{}
 	refuseResumes  int
