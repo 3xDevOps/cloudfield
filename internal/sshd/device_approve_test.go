@@ -132,7 +132,7 @@ func TestDeviceApprovalIsAudited(t *testing.T) {
 		t.Fatalf("collaborator approving another member's device = %v, want CodeDenied", perr)
 	}
 	admin := controlClient(t, e)
-	if err := admin.Call(protocol.MethodMemberDeviceApprove, protocol.MemberDeviceApproveParams{DeviceID: laptopCode}, nil); err == nil {
+	if err := admin.Call(protocol.MethodMemberDeviceApprove, map[string]string{"device_id": laptopCode, "id": laptopCode}, nil); err == nil {
 		t.Fatal("approving with the approval code as device id succeeded")
 	}
 	if err := admin.Call(protocol.MethodMemberDeviceApprove, protocol.MemberDeviceApproveParams{DeviceID: string(laptop.ID)}, nil); err != nil {

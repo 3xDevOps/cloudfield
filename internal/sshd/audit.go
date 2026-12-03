@@ -183,9 +183,10 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		protocol.MethodMemberRemove, protocol.MethodMemberIdentityRemove, protocol.MethodWorkspaceAccessRevoke, protocol.MethodWorkspaceOwnerSet:
 		target = ids.MemberID
 	case protocol.MethodMemberDeviceApprove, protocol.MethodMemberDeviceRevoke:
+		target = ids.DeviceID
 		// A refused call may carry a live approval code as its device id.
-		if !store.IsApprovalCode(ids.DeviceID) {
-			target = ids.DeviceID
+		if store.IsApprovalCode(target) {
+			target = ""
 		}
 	case protocol.MethodMemberMergeAccept:
 		target = cmp.Or(res.Merge.AbsorbedID, ids.ProposalID)
@@ -198,7 +199,9 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 	case protocol.MethodHostSet, protocol.MethodHostRemove, protocol.MethodHostWorkspaceSet, protocol.MethodHostMemberSet:
 		target = ids.HostID
 	}
-	if workspace == "" && ids.RunID != "" {
+	// A device approval acts on no run; a run_id beside it would show the
+	// entry to that run's workspace admins.
+	if workspace == "" && ids.RunID != "" && method != protocol.MethodMemberDeviceApprove {
 		if r, err := s.cfg.Store.GetRun(ctx, domain.RunID(ids.RunID)); err == nil {
 			workspace = string(r.WorkspaceID)
 		}
