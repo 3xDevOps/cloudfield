@@ -1,0 +1,30 @@
+1796271226.025324121 launched S run-rqh6887vf4 agent=fake mode=standard
+1796271228.476176124 launched E run-9a68z18tv9 agent=claude mode=enhanced
+1796271231.373057956 launched B run-97dyncqqkb agent=fake mode=background
+1796271237.052763491 launched BA run-425fwq1ctw agent=codex mode=background
+1796271312.111166044 state before
+1796271314.804129855 froze kind=none
+1796271324.806804933 restarting the server
+1796271324.826797352 ssh client B 1 ended
+1796271324.830053411 ssh client BA 1 ended
+1796271324.837922843 attach client S 1 ended
+1796271324.899138087 ssh client S 1 ended
+1796271324.877860204 ssh client E 1 ended
+1796271326.052265305 restart returned
+1796271326.055131730 state before-thaw
+1796271326.400106734 thawed kind=none
+1796271326.826141940 logs client E 1 ended
+1796271326.828971012 logs client BA 1 ended
+1796271329.572277838 state thaw+few
+1796271357.494523621 state thaw+30
+1796271390.599387641 state thaw+60
+1796271433.289350729 state thaw+100
+1796271469.182973686 ssh client B 2 ended
+1796271503.518190734 state thaw+170
+1796271507.019688210 attach client S 2 ended
+1796271507.051507509 ssh client S 2 ended
+1796271507.173712725 ssh client E 2 ended
+1796271507.214730638 ssh client BA 2 ended
+1796271509.136445195 logs client E 2 ended
+1796271510.204460466 run done
+1796271511.823860507 logs client BA 2 ended

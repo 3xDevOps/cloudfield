@@ -25,6 +25,7 @@ beforeEach(() => {
   StubSocket.install()
   useStore.getState().upsertRun(run())
   useStore.setState({
+    hydrated: true,
     info: serverInfo,
     members: { [alice.id]: alice },
     workspaces: { [workspace.id]: workspace },

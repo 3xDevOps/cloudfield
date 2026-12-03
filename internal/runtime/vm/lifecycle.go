@@ -66,8 +66,10 @@ func (e *engine) requireRunning(ctx context.Context, key, action string) (*recor
 }
 
 // stop ends Main as docker stop ends a container's main process, and a
-// saved VM's saved state with it. Every helper call is bounded, so a guest
-// that stopped answering is killed instead of holding the VM's lock.
+// saved VM's saved state with it, as the memory file a woken guest was
+// mapped from goes once its monitor has ended. Every helper call is
+// bounded, so a guest that stopped answering is killed instead of holding
+// the VM's lock.
 func (e *engine) stop(ctx context.Context, key string, grace time.Duration) error {
 	unlock := e.lock(key)
 	defer unlock()
@@ -79,22 +81,26 @@ func (e *engine) stop(ctx context.Context, key string, grace time.Duration) erro
 	if err != nil {
 		return err
 	}
-	if up && rec.Exited || !up && !rec.Saved {
+	if up && rec.Exited {
 		return nil
 	}
-	// Up, a saved VM is a guest a wake resumed, which runs past its saved
-	// state.
-	if rec.Saved {
-		if err = os.RemoveAll(e.path(key, snapshotDir)); err != nil {
-			return fmt.Errorf("vm runtime: discard saved state: %w", err)
+	if !up {
+		if err = e.dropSnapshots(key, true); err != nil || !rec.Saved {
+			return err
 		}
 		rec.Saved, rec.Resumed = false, nil
 		if err = e.store(rec); err != nil {
 			return err
 		}
-		if !up {
-			e.retireCache(rec)
-			return errors.Join(e.releasePrograms(rec), e.store(rec))
+		e.retireCache(rec)
+		return errors.Join(e.releasePrograms(rec), e.store(rec))
+	}
+	// Up, a saved VM is a guest a wake resumed, which runs past its saved
+	// state and is mapped from its memory file until it is down.
+	if rec.Saved {
+		rec.Saved, rec.Resumed = false, nil
+		if err = e.store(rec); err != nil {
+			return err
 		}
 	}
 	_ = e.thaw(key)
@@ -173,16 +179,16 @@ func (e *engine) finish(ctx context.Context, rec *record, code int) error {
 	return nil
 }
 
-// shutDown powers the VM off, lets go of its program disks and, when retire
-// is set, of its cache disk, which becomes its pool's newest cache if the
-// VM went down clean.
+// shutDown powers the VM off, lets go of its program disks, of the memory
+// file a woken guest was mapped from and, when retire is set, of its cache
+// disk, which becomes its pool's newest cache if the VM went down clean.
 func (e *engine) shutDown(ctx context.Context, rec *record, retire bool) error {
 	clean, err := e.powerOff(ctx, rec)
 	if err != nil {
 		return err
 	}
 	rec.CacheSynced = clean
-	if err = errors.Join(e.releasePrograms(rec), e.store(rec)); err != nil {
+	if err = errors.Join(e.dropSnapshots(rec.Key, true), e.releasePrograms(rec), e.store(rec)); err != nil {
 		return err
 	}
 	if retire {
@@ -449,7 +455,7 @@ func (e *engine) destroy(ctx context.Context, key string) error {
 	if up && loadErr == nil && rec.State.Path != "" {
 		syncCtx, cancel := context.WithTimeout(ctx, destroySyncTimeout)
 		if state, stateErr := newCHAPI(e.path(key, apiSocket)).state(syncCtx); stateErr == nil && state != "Paused" {
-			e.syncGuest(syncCtx, key)
+			e.syncGuest(syncCtx, key, 0)
 		}
 		cancel()
 	}

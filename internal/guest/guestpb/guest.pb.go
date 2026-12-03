@@ -1707,9 +1707,10 @@ func (*FreezeSessionReply) Descriptor() ([]byte, []int) {
 }
 
 type SyncRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	ReportFreeFrames bool                   `protobuf:"varint,1,opt,name=report_free_frames,json=reportFreeFrames,proto3" json:"report_free_frames,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *SyncRequest) Reset() {
@@ -1742,10 +1743,22 @@ func (*SyncRequest) Descriptor() ([]byte, []int) {
 	return file_guest_proto_rawDescGZIP(), []int{31}
 }
 
+func (x *SyncRequest) GetReportFreeFrames() bool {
+	if x != nil {
+		return x.ReportFreeFrames
+	}
+	return false
+}
+
 type SyncReply struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One bit per page frame, from frame 0 to the end of the last range of
+	// RAM, lowest bit first, set where the page allocator holds the frame
+	// free. Empty unless asked for, and from a helper that knows no list.
+	FreeFrames      []byte `protobuf:"bytes,1,opt,name=free_frames,json=freeFrames,proto3" json:"free_frames,omitempty"`
+	FreeFramesError string `protobuf:"bytes,2,opt,name=free_frames_error,json=freeFramesError,proto3" json:"free_frames_error,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *SyncReply) Reset() {
@@ -1776,6 +1789,20 @@ func (x *SyncReply) ProtoReflect() protoreflect.Message {
 // Deprecated: Use SyncReply.ProtoReflect.Descriptor instead.
 func (*SyncReply) Descriptor() ([]byte, []int) {
 	return file_guest_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *SyncReply) GetFreeFrames() []byte {
+	if x != nil {
+		return x.FreeFrames
+	}
+	return nil
+}
+
+func (x *SyncReply) GetFreeFramesError() string {
+	if x != nil {
+		return x.FreeFramesError
+	}
+	return ""
 }
 
 type CacheUseRequest struct {
@@ -2078,9 +2105,13 @@ const file_guest_proto_rawDesc = "" +
 	"\x06frozen\x18\x01 \x01(\bR\x06frozen\".\n" +
 	"\x14FreezeSessionRequest\x12\x16\n" +
 	"\x06frozen\x18\x01 \x01(\bR\x06frozen\"\x14\n" +
-	"\x12FreezeSessionReply\"\r\n" +
-	"\vSyncRequest\"\v\n" +
-	"\tSyncReply\"\x11\n" +
+	"\x12FreezeSessionReply\";\n" +
+	"\vSyncRequest\x12,\n" +
+	"\x12report_free_frames\x18\x01 \x01(\bR\x10reportFreeFrames\"X\n" +
+	"\tSyncReply\x12\x1f\n" +
+	"\vfree_frames\x18\x01 \x01(\fR\n" +
+	"freeFrames\x12*\n" +
+	"\x11free_frames_error\x18\x02 \x01(\tR\x0ffreeFramesError\"\x11\n" +
 	"\x0fCacheUseRequest\"Q\n" +
 	"\rCacheUseReply\x12\x1f\n" +
 	"\vfree_blocks\x18\x01 \x01(\x04R\n" +

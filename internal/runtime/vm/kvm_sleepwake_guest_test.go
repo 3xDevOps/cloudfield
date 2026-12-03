@@ -24,10 +24,10 @@ const (
 	memcheckSock  = "/run/memcheck.sock"
 	memcheckPage  = 4096
 	memcheckChunk = 1 << 20
-	// memcheckChurn is what the live loop takes and frees each round. It
-	// stays under reportSettled, so a save never waits for its pages.
-	memcheckChurn = 8 << 20
-	memcheckGamma = 0x9e3779b97f4a7c15
+	// memcheckChurn is what the two live loops take and free each round:
+	// one holds its memory for up to 300 ms, the other frees it at once.
+	memcheckChurn, memcheckFastChurn = 64 << 20, 16 << 20
+	memcheckGamma                    = 0x9e3779b97f4a7c15
 )
 
 // TestKVMMemcheckNow runs inside a guest, from the test binary. With a
@@ -123,15 +123,18 @@ func memcheckHigh(mem []byte) (int, error) {
 }
 
 // memcheckServe holds mib MiB of locked memory, every page stamped with
-// its index and generation 1, beside a loop that takes, stamps, reads back
-// and frees memcheckChurn. Each connection sends one line:
+// its index and generation 1, beside two loops that take memory,
+// stamp it, read it back and free it, so page frames
+// change hands through every list of free frames, punch, save and wake.
+// Each connection sends one line:
 //
 //	rewrite <gen> <rem>  stamp every chunk whose index is rem modulo 3
 //	verify               read every page; report each chunk's generation
 //	                     in runs of gen*chunks, the pages that are bad and
 //	                     the pages past 4 GiB of guest memory
 //
-// Every answer starts with the process, the boot and the loop's rounds.
+// Every answer starts with the process, the boot, the loops' rounds, the
+// pages they read back changed and the new pages that were not zero.
 func memcheckServe(mib int) error {
 	mem, err := memcheckMap(mib * memcheckChunk)
 	if err != nil {
@@ -144,22 +147,25 @@ func memcheckServe(mib int) error {
 	}
 	memcheckFill(mem, 0, 1)
 	var rounds, torn atomic.Uint64
-	go func() {
+	churn := func(size int, first uint64, hold time.Duration) {
 		for round := uint64(1); ; round++ {
-			live, mapErr := memcheckMap(memcheckChurn)
+			live, mapErr := memcheckMap(size)
 			if mapErr != nil {
 				torn.Add(1)
+				time.Sleep(time.Second)
 				continue
 			}
-			memcheckFill(live, 0, round)
-			if gen, bad := memcheckRead(live, 0); gen != round || bad != 0 {
-				torn.Add(1)
+			memcheckFill(live, first, round)
+			time.Sleep(time.Duration(round%4) * hold)
+			if gen, bad := memcheckRead(live, first); gen != round || bad != 0 {
+				torn.Add(uint64(max(bad, 1)))
 			}
 			_ = unix.Munmap(live)
 			rounds.Add(1)
-			time.Sleep(50 * time.Millisecond)
 		}
-	}()
+	}
+	go churn(memcheckChurn, 1<<40, 100*time.Millisecond)
+	go churn(memcheckFastChurn, 2<<40, 0)
 	_ = os.Remove(memcheckSock)
 	l, err := net.Listen("unix", memcheckSock)
 	if err != nil {

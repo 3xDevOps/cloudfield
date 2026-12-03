@@ -95,6 +95,9 @@ var memberRefs = map[string]bool{
 	"workspace_grants.member_id":               true,
 	"workspace_grants.granted_by":              false,
 	"workspaces.owner_member_id":               true,
+	"host_members.member_id":                   false,
+	"host_workspaces.allowed_by":               false,
+	"hosts.enabled_by":                         false,
 }
 
 // notMemberRefs are the columns a member-reference name pattern matches

@@ -44,7 +44,7 @@ import { runViewLabel, type RunView } from '@/routes/run/views'
 import type { FrameTile } from '@/routes/run'
 import { useStore } from '@/store'
 import { agentMailVia, heldFor, unansweredQuestions } from '@/store/collaboration'
-import { useHeaderPrimary, useNeedsYouRuns, useRunPresentation } from '@/store/hooks'
+import { useHeaderPrimary, useNeedsYouRuns, useRunPresentation, useRunSince } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 import type { NavigateOptions } from '@/store/ui'
 import { agentState } from '@/store/subagents'
@@ -142,7 +142,7 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, controls, 
       ? Object.values(s.acpSessions[run.id]?.agents.agents ?? {}).filter((agent) => agentState(agent) === 'running').length
       : 0,
   )
-  const since = state === 'ready' && run.review_changed_at ? run.review_changed_at : run.stateChangedAt
+  const since = useRunSince(run, state)
   const words = stateWords(presentation, since, useClock())
   const detail = [
     subagents > 0 && !chip && `${subagents} ${subagents === 1 ? 'subagent' : 'subagents'} running`,
