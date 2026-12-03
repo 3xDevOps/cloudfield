@@ -45,10 +45,11 @@ func (s *Store) fromDocker(ctx context.Context, ref string) (v1.Image, func(), e
 		return nil, nil, err
 	}
 	img, cleanup, err := s.spoolImage(ref, "Docker", rc)
-	if err = errors.Join(err, rc.Close()); err != nil {
-		if cleanup != nil {
-			cleanup()
-		}
+	if closeErr := rc.Close(); closeErr != nil && err == nil {
+		cleanup()
+		err = fmt.Errorf("vmimage: read %s from Docker: %w", ref, closeErr)
+	}
+	if err != nil {
 		return nil, nil, err
 	}
 	return img, cleanup, nil

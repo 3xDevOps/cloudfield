@@ -2,6 +2,8 @@ package vmimage
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -13,8 +15,9 @@ import (
 )
 
 // ImportImage builds the base disk of an image sent to this machine as
-// `docker save` output, checks that its config digest is id, and tags it
-// ref. A host gets the images that exist only on its primary this way.
+// `docker save` output, checks that its config digest is id and that its
+// layers are the ones that config names, and tags it ref. A host gets the
+// images that exist only on its primary this way.
 func (s *Store) ImportImage(ctx context.Context, ref, id string, r io.Reader) (Base, error) {
 	img, cleanup, err := s.spoolImage(ref, "the primary", r)
 	if err != nil {
@@ -27,6 +30,9 @@ func (s *Store) ImportImage(ctx context.Context, ref, id string, r io.Reader) (B
 	}
 	if digest.String() != id {
 		return Base{}, fmt.Errorf("vmimage: image %s has config digest %s, not the %s it was sent as", ref, digest, id)
+	}
+	if err = checkLayers(img); err != nil {
+		return Base{}, fmt.Errorf("vmimage: image %s: %w", ref, err)
 	}
 	if _, err, _ = s.builds.Do("id:"+id, func() (any, error) {
 		buildCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), buildTimeout)
@@ -41,7 +47,41 @@ func (s *Store) ImportImage(ctx context.Context, ref, id string, r io.Reader) (B
 	if err != nil {
 		return Base{}, err
 	}
-	return s.LookupBase(ref)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.load(id)
+}
+
+// checkLayers reads every layer of img and compares it with the diff ID its
+// config names, which the config digest covers; a docker save archive's
+// layers are otherwise taken as they are.
+func checkLayers(img v1.Image) error {
+	file, err := img.ConfigFile()
+	if err != nil {
+		return err
+	}
+	layers, err := img.Layers()
+	if err != nil {
+		return err
+	}
+	if len(layers) != len(file.RootFS.DiffIDs) {
+		return fmt.Errorf("it has %d layers and its config names %d", len(layers), len(file.RootFS.DiffIDs))
+	}
+	for i, layer := range layers {
+		rc, err := layer.Uncompressed()
+		if err != nil {
+			return err
+		}
+		sum := sha256.New()
+		_, err = io.Copy(sum, rc)
+		if err = errors.Join(err, rc.Close()); err != nil {
+			return err
+		}
+		if got := "sha256:" + hex.EncodeToString(sum.Sum(nil)); got != file.RootFS.DiffIDs[i].String() {
+			return fmt.Errorf("layer %d has diff ID %s, and its config names %s", i+1, got, file.RootFS.DiffIDs[i])
+		}
+	}
+	return nil
 }
 
 // Images returns the config digests of the image base disks the store
