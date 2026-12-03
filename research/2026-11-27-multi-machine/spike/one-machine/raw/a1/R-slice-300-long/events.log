@@ -1,0 +1,5 @@
+1796274507.199197106 froze slice
+1796274512.200517369 restarting the server
+1796274521.240855529 restart returned
+1796274807.219956371 thawed slice
+1796274849.328116515 message to E: aether: message room-r6tgg25kth to session run-e376d71xbq was not sent: ptyhost: no terminal for session: scheduler: the Enhanced agent is not running: reattach to the agent's keeper: recover the keeper exec: runtime: managed execution unavailable: guest: status managed-79202ff764b91569: rpc error: code = DeadlineExceeded desc = latest balancer error: connection error: desc = "transport: Error while dialing: vsock connect to port 1024: read unix @->/var/lib/aether/vm/run-e376d71xbq/vsock.sock: i/o timeout"

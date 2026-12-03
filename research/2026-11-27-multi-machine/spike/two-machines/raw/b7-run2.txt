@@ -1,0 +1,53 @@
+== 05:35:08 power
+state: freeze mem disk; mem_sleep: [s2idle]
+can suspend: s "challenge"
+== 05:35:10 1. two VMs with a ticker
+{"error":"","launch":{"ms":630.755,"vm":"b7-x"}}
+1796276114.913582299
+exit 0 
+{"error":"","launch":{"ms":635.941,"vm":"b7-y"}}
+1796276118.337319075
+exit 0 
+sampler for 300 s
+05:35:22.304 group: populated 1 frozen 0  freeze=0
+  b7-x: unit active; populated 1 frozen 0 
+  b7-y: unit active; populated 1 frozen 0 
+== 05:35:23 2. suspend 70 s with the hook; the primary ends b7-x's generation 15 s in
+05:35:24.758 hook: spike-host freeze-group
+05:35:24.816 SIGSTOP 5 processes
+== 05:35:39 primary: ended b7-x
+05:36:34.844 SIGCONT
+== 05:36:34 3. returned; watching for the reattach (up to 200 s)
+05:38:47.657 group: populated 1 frozen 0  freeze=0
+  b7-x: unit inactive; no cgroup
+  b7-y: unit active; populated 1 frozen 0 
+05:33:28.992 reattach: b7-x's generation 1 ended: stop: done  <nil>
+05:33:29.003 reattach: thaw-group: done  <nil>
+05:38:45.935 reattach: b7-x's generation 1 ended: stop: done  <nil>
+05:38:45.944 reattach: thaw-group: done  <nil>
+{"error":"","ms":3.892,"vm":"b7-y"}
+gap 201.1 s from 1796276124.729846606
+now 1796276330.333509589
+exit 0 
+--- sampler
+05:35:19.485 frozen 0 freeze=0 x:frozen 0
+05:35:24.796 frozen 1 freeze=1 x:frozen 1
+05:38:45.888 frozen 0 freeze=0 x:frozen 0
+05:38:45.930 frozen 0 freeze=0 x:gone
+--- freeze log (last 8)
+{"at":"2026-12-03T05:30:07.821689159Z","by":"timer","event":"frozen","fake_unconfirmed":false,"frozen_ms_after_answer":997.911,"last_answer":"2026-12-03T05:30:06.823760097Z","started_ms_after_answer":992.413,"wrote_ms_after_answer":992.704}
+{"at":"2026-12-03T05:30:36.844883345Z","by":"timer","event":"frozen","fake_unconfirmed":false,"frozen_ms_after_answer":30021.116,"last_answer":"2026-12-03T05:30:06.823760097Z","started_ms_after_answer":30021.083,"wrote_ms_after_answer":30021.107}
+{"at":"2026-12-03T05:31:17.898000151Z","by":"agent","event":"frozen","fake_unconfirmed":false,"frozen_ms_after_answer":71074.234,"last_answer":"2026-12-03T05:30:06.823760097Z","started_ms_after_answer":71074.19,"wrote_ms_after_answer":71074.22}
+{"at":"2026-12-03T05:33:28.996349796Z","by":"primary","error":"\u003cnil\u003e","event":"thawed"}
+{"at":"2026-12-03T05:35:24.79082405Z","by":"timer","event":"frozen","fake_unconfirmed":false,"frozen_ms_after_answer":1880.708,"last_answer":"2026-12-03T05:35:22.910097063Z","started_ms_after_answer":1875.239,"wrote_ms_after_answer":1875.506}
+{"at":"2026-12-03T05:35:52.975978396Z","by":"timer","event":"frozen","fake_unconfirmed":false,"frozen_ms_after_answer":30065.878,"last_answer":"2026-12-03T05:35:22.910097063Z","started_ms_after_answer":30065.853,"wrote_ms_after_answer":30065.869}
+{"at":"2026-12-03T05:36:34.843521065Z","by":"agent","event":"frozen","fake_unconfirmed":false,"frozen_ms_after_answer":71933.419,"last_answer":"2026-12-03T05:35:22.910097063Z","started_ms_after_answer":71933.34,"wrote_ms_after_answer":71933.402}
+{"at":"2026-12-03T05:38:45.939352389Z","by":"primary","error":"\u003cnil\u003e","event":"thawed"}
+== 05:38:51 4. b7-x booted again: its ticks
+{"attempts":[{"at":"2026-12-03T05:38:52.212013512Z","result":{"op_id":"64a64c1a1fb51629","status":"done","host_ms":635.694,"steps":[{"name":"total","ms":635.7},{"name":"prepare","ms":4.8},{"name":"helper_disk","ms":0.1},{"name":"network","ms":17.7},{"name":"unit","ms":29.2},{"name":"hypervisor","ms":13},{"name":"guest_boot","ms":532.6},{"name":"guest_setup","ms":0},{"name":"helper_boot","ms":38.3}],"state":{"key":"b7-x","booted":true,"exited":false,"saved":false,"unit_active":true,"frozen":false},"snapshot":false}}],"call":{"op_id":"64a64c1a1fb51629","vm":"b7-x","gen":1,"seq":8,"op":"boot"},"error":"","result":{"op_id":"64a64c1a1fb51629","status":"done","host_ms":635.694,"steps":[{"name":"total","ms":635.7},{"name":"prepare","ms":4.8},{"name":"helper_disk","ms":0.1},{"name":"network","ms":17.7},{"name":"unit","ms":29.2},{"name":"hypervisor","ms":13},{"name":"guest_boot","ms":532.6},{"name":"guest_setup","ms":0},{"name":"helper_boot","ms":38.3}],"state":{"key":"b7-x","booted":true,"exited":false,"saved":false,"unit_active":true,"frozen":false},"snapshot":false}}
+last tick before this boot: 1796276124.447486267
+now 1796276333.753232963
+exit 0 
+== 05:38:53 5. clean up
+{"error":"","result":{"op_id":"1e78f1c596274c39","status":"done","host_ms":48.089,"steps":[{"name":"total","ms":48}],"snapshot":false}}
+{"error":"","result":{"op_id":"51eacf3d451a26e5","status":"done","host_ms":54.375,"steps":[{"name":"total","ms":54.3}],"snapshot":false}}
