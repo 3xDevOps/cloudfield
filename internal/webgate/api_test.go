@@ -690,13 +690,15 @@ func TestImportResultWriteDeadlineOverHTTP2(t *testing.T) {
 
 // stallListener's connections block every write that stall matches until
 // the write deadline, as a socket whose peer stopped reading would, or
-// until the test ends. entered and expired receive one value per such
-// write as it blocks and as its deadline passes. stale is set when the
-// connection reads while a write deadline it holds has already passed.
+// until the test ends. entered receives one value per such write as it
+// blocks; once its deadline has passed and probed is closed, the write
+// fails and expired receives one. stale is set when the connection starts
+// a read whose write deadline lags behind its read deadline.
 type stallListener struct {
 	net.Listener
 	stall            func([]byte) bool
 	entered, expired chan struct{}
+	probed           chan struct{}
 	stale            *atomic.Bool
 	done             chan struct{}
 }
@@ -704,7 +706,8 @@ type stallListener struct {
 func newStallListener(t *testing.T, inner net.Listener, stall func([]byte) bool) stallListener {
 	done := make(chan struct{})
 	t.Cleanup(func() { close(done) })
-	return stallListener{Listener: inner, stall: stall, entered: make(chan struct{}, 8), expired: make(chan struct{}, 8), stale: new(atomic.Bool), done: done}
+	return stallListener{Listener: inner, stall: stall, entered: make(chan struct{}, 8), expired: make(chan struct{}, 8),
+		probed: make(chan struct{}), stale: new(atomic.Bool), done: done}
 }
 
 func (l stallListener) Accept() (net.Conn, error) {
@@ -717,21 +720,28 @@ func (l stallListener) Accept() (net.Conn, error) {
 
 type stallConn struct {
 	net.Conn
-	l        stallListener
-	mu       sync.Mutex
-	deadline time.Time
+	l           stallListener
+	mu          sync.Mutex
+	read, write time.Time
+}
+
+func (c *stallConn) SetReadDeadline(t time.Time) error {
+	c.mu.Lock()
+	c.read = t
+	c.mu.Unlock()
+	return c.Conn.SetReadDeadline(t)
 }
 
 func (c *stallConn) SetWriteDeadline(t time.Time) error {
 	c.mu.Lock()
-	c.deadline = t
+	c.write = t
 	c.mu.Unlock()
 	return c.Conn.SetWriteDeadline(t)
 }
 
 func (c *stallConn) SetDeadline(t time.Time) error {
 	c.mu.Lock()
-	c.deadline = t
+	c.read, c.write = t, t
 	c.mu.Unlock()
 	return c.Conn.SetDeadline(t)
 }
@@ -739,13 +749,17 @@ func (c *stallConn) SetDeadline(t time.Time) error {
 func (c *stallConn) writeDeadline() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.deadline
+	return c.write
 }
 
+// Read compares the deadlines' order, not the clock, so a slow machine
+// cannot make a current deadline look stale.
 func (c *stallConn) Read(p []byte) (int, error) {
-	if d := c.writeDeadline(); !d.IsZero() && time.Now().After(d) {
+	c.mu.Lock()
+	if !c.write.IsZero() && c.write.Before(c.read) {
 		c.l.stale.Store(true)
 	}
+	c.mu.Unlock()
 	return c.Conn.Read(p)
 }
 
@@ -760,6 +774,13 @@ func (c *stallConn) Write(p []byte) (int, error) {
 	}
 	select {
 	case <-expired:
+	case <-c.l.done:
+		return 0, net.ErrClosed
+	}
+	// Holding the slot until the test has probed it keeps the 503 check
+	// independent of how long the probe takes.
+	select {
+	case <-c.l.probed:
 		c.l.expired <- struct{}{}
 		return 0, os.ErrDeadlineExceeded
 	case <-c.l.done:
@@ -792,6 +813,7 @@ func stallTwo(t *testing.T, server *httptest.Server, l stallListener, request st
 	if status := postImport(t, server.Client(), server.URL); status != http.StatusServiceUnavailable {
 		t.Fatalf("config.import while two imports are admitted = %d, want 503", status)
 	}
+	close(l.probed)
 	wait(l.expired, "reached its deadline")
 	within := 30 * time.Second
 	for end := time.Now().Add(within); postImport(t, server.Client(), server.URL) != http.StatusOK; time.Sleep(10 * time.Millisecond) {
@@ -825,10 +847,11 @@ func TestImportReadErrorReplyWriteDeadline(t *testing.T) {
 // A body read over HTTP/1 can write (a TLS 1.3 KeyUpdate acknowledgement;
 // Go's client cannot be made to ask for one), and an expired TLS write
 // fails every later one, so a slow, live upload must never read under a
-// write deadline that has passed.
+// write deadline that has passed. Each read must carry the write deadline
+// forward with the read deadline; the idle limit is long so that no step
+// depends on timing.
 func TestImportBodyReadKeepsWriteDeadlineCurrent(t *testing.T) {
-	idle := 200 * time.Millisecond
-	server := importTestUnstarted(t, &importTestBackend{}, idle, time.Minute)
+	server := importTestUnstarted(t, &importTestBackend{}, 30*time.Second, time.Minute)
 	l := newStallListener(t, server.Listener, func([]byte) bool { return false })
 	server.Listener = l
 	server.Start()
@@ -837,14 +860,14 @@ func TestImportBodyReadKeepsWriteDeadlineCurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, b := range []byte("      {}") {
-		time.Sleep(idle / 2)
+		time.Sleep(10 * time.Millisecond)
 		if _, err := conn.Write([]byte{b}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	importTestResponse(t, reader, http.StatusOK)
 	if l.stale.Load() {
-		t.Fatal("the upload was read under an expired write deadline")
+		t.Fatal("a body read started under a write deadline older than its read deadline")
 	}
 }
 
