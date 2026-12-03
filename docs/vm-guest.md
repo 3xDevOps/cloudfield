@@ -285,7 +285,10 @@ mounted. It is package `internal/guest/home`, API
   - A repeat naming this run of the service, and not yet reported
     finished, runs: its first attempt has run nowhere, as when a dropped
     link loses a call just sent. A first attempt that arrives late is
-    answered from the repeat's run.
+    answered from the repeat's run, or refused if that result is gone: the
+    service runs no call read from a connection older than the newest one
+    the guest has called on, since the guest dials again only after its
+    connection failed.
   - Any other repeat may have run on an earlier run of the service, since
     a restore starts a new monitor, so it runs only if a second run leaves
     what one run leaves:

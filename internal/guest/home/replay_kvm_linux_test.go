@@ -81,7 +81,8 @@ func (r *restarting) serve() {
 			return
 		}
 		s := newServer(Config{Shares: []Share{{Source: r.share}}}, Reserve{MinFree: -1})
-		g := newGRPC(s, r.loss, newKept().intercept, r.fault)
+		k := newKept()
+		g := newGRPC(s, k, r.loss, k.intercept, r.fault)
 		r.mu.Lock()
 		r.current = g
 		r.mu.Unlock()

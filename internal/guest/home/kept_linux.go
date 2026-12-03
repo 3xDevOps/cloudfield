@@ -9,11 +9,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"golang.org/x/sys/unix"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/stats"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
@@ -69,10 +71,16 @@ type kept struct {
 	seed maphash.Seed
 	// service names this run of the service to the guest.
 	service string
+	// conns numbers the connections in the order the service starts serving them.
+	conns atomic.Uint64
 
-	mu      sync.Mutex
-	boot    string
-	below   uint64
+	mu    sync.Mutex
+	boot  string
+	below uint64
+	// conn is the newest connection a call of boot came on. The guest
+	// dials anew only after its connection failed, so a call read from an
+	// older one is stale: its operation was repeated or has ended.
+	conn    uint64
 	results map[uint64]*result
 	// unkeptLow and unkeptHigh span the operations of this boot that ran
 	// without their results kept, both 0 for none.
@@ -88,9 +96,22 @@ type result struct {
 
 type operation struct {
 	id, boot, heard string
-	n, below        uint64
+	n, below, conn  uint64
 	attempt         int
 }
+
+type connKey struct{}
+
+// TagConn numbers each connection; kept is the service's stats.Handler.
+func (k *kept) TagConn(ctx context.Context, _ *stats.ConnTagInfo) context.Context {
+	return context.WithValue(ctx, connKey{}, k.conns.Add(1))
+}
+
+func (k *kept) HandleConn(context.Context, stats.ConnStats) {}
+
+func (k *kept) TagRPC(ctx context.Context, _ *stats.RPCTagInfo) context.Context { return ctx }
+
+func (k *kept) HandleRPC(context.Context, stats.RPCStats) {}
 
 func newKept() *kept {
 	return &kept{seed: maphash.MakeSeed(), service: rand.Text(), results: map[uint64]*result{}}
@@ -113,6 +134,7 @@ func operationOf(ctx context.Context) (operation, bool) {
 		return operation{}, false
 	}
 	op.n, op.attempt, op.below = n, a, b
+	op.conn, _ = ctx.Value(connKey{}).(uint64)
 	if heard := md.Get(ServiceKey); len(heard) == 1 {
 		op.heard = heard[0]
 	}
@@ -176,6 +198,8 @@ func (k *kept) admit(op operation, sum uint64, same bool) (*result, bool) {
 	// carried it was read late.
 	case held && r.sum == sum:
 		return r, false
+	case op.conn < k.conn:
+		return nil, false
 	case op.attempt > 1 && (held || !again || k.unkeptHigh != 0 && op.n >= k.unkeptLow && op.n <= k.unkeptHigh):
 		return nil, false
 	}
@@ -197,9 +221,10 @@ func (k *kept) admit(op operation, sum uint64, same bool) (*result, bool) {
 // k.mu is held.
 func (k *kept) follow(op operation) {
 	if op.boot != k.boot {
-		k.boot, k.below, k.unkeptLow, k.unkeptHigh = op.boot, 0, 0, 0
+		k.boot, k.below, k.conn, k.unkeptLow, k.unkeptHigh = op.boot, 0, 0, 0, 0
 		clear(k.results)
 	}
+	k.conn = max(k.conn, op.conn)
 	if op.below > k.below {
 		k.below = op.below
 		for n := range k.results {
