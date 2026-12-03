@@ -118,7 +118,7 @@ join links. To move it, at a quiet time:
    apply it with:
      sudo systemctl restart aether-server
    to move back:
-     sudo aether-server edge move https://edge.onaether.dev
+     sudo cloudfield-server edge move https://edge.onaether.dev
    ```
 
    A refusal prints one line from the table below, exits 1 and writes
@@ -351,7 +351,7 @@ This binds your GitHub account to your own member, changes no role, and adds the
 edge to the current link. If the server already has an owner it prints `this
 server is already connected to <edge url> as github <login>` and changes
 nothing. Any other claim on a server with members is refused with `server is
-already claimed`. `cloudfield link --claim` adds `; link it with: aether link
+already claimed`. `cloudfield link --claim` adds `; link it with: cloudfield link
 <server id>`, which is also the answer when you run a claim again after it
 succeeded. Until the edge has recorded the server, `cloudfield invite
 --github|--email`, the Invite dialog and `cloudfield member link` are refused with
@@ -384,7 +384,7 @@ unreadable because it ran without `sudo`:
 
 ```
 the edge is off: edge-url is empty in /etc/aether/server.conf; turn it on with:
-  sudo aether-server config set edge-url https://edge.cloudfield.ai
+  sudo cloudfield-server config set edge-url https://edge.cloudfield.ai
 ```
 
 When the edge's key changed, the server keeps retrying and logs this. Run `edge
@@ -1598,8 +1598,8 @@ byte. When the relay fails, the client connects through the edge once more,
 asking for no relay, and prints:
 
 ```
-aether: connect to server <server id> through a regional relay: <the relay's error, naming its host>
-aether: reached server <server id> through <edge host> instead
+cloudfield: connect to server <server id> through a regional relay: <the relay's error, naming its host>
+cloudfield: reached server <server id> through <edge host> instead
 ```
 
 For the next 10 minutes it asks that edge for no relay; the time of the

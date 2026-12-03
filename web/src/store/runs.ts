@@ -199,10 +199,24 @@ function countSubsessions(records: Record<string, RunRecord>, rows: Run[], asked
   }
 }
 
+export function sameRequests(a: RunInputRequest[], b: RunInputRequest[] | undefined): boolean {
+  return a.length === b?.length && a.every((r) => b.some((o) => o.id === r.id && o.session_id === r.session_id && o.kind === r.kind))
+}
+
+// A request id can return for a later dialog, so a read of the same requests that is older than the held one must not date it back.
+function later(a: string | undefined, b: string | undefined): string | undefined {
+  return a === undefined || (b !== undefined && Date.parse(b) > Date.parse(a)) ? b : a
+}
+
 /** A read's row over what the store holds. Events keep a held session's requests current, so a late read must not resurrect a resolved one. */
 function merged(run: Run, current: RunRecord | undefined): RunRecord {
   const next = toRecord(run, current)
   next.pending_inputs = isTerminal(next.status) ? [] : current?.pending_inputs ?? run.pending_inputs
+  // A read's time is its requests' own, so it replaces the held one only where it read the requests held.
+  const held = current?.pending_inputs
+  next.needs_you_since = isTerminal(next.status)
+    ? undefined
+    : !held || sameRequests(held, run.pending_inputs) ? later(run.needs_you_since, current?.needs_you_since) : current.needs_you_since
   // A move bumps no sequence, so a snapshot read before an applied run.account
   // event can be told only by a status change since; until then the event stands.
   if (current?.accountSeq !== undefined && run.status_seq <= current.accountSeq) {
@@ -288,7 +302,8 @@ export interface RunsSlice {
   deletingRuns: Record<string, RunRecord>
   /** Putting back leaves a run re-added since in place; `removeRun` drops the held record. */
   setDeleting: (runID: string, deleting: boolean) => void
-  applyRunInput: (runID: string, requests: RunInputRequest[]) => void
+  /** `since` is when the oldest of `requests` opened, read with them; absent when unknown. */
+  applyRunInput: (runID: string, requests: RunInputRequest[], since?: string) => void
   /** Ignores an event whose `status_seq` is not past the held one. */
   applyRunStatus: (runID: string, payload: RunStatusPayload, time: string) => void
   /** Ignores an event whose `status_seq` is not past the held one, as `applyRunStatus` does. */
@@ -481,11 +496,11 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
       return { runs: { ...s.runs, [runID]: { ...current, finish_unopened: false } } }
     }),
 
-  applyRunInput: (runID, requests) =>
+  applyRunInput: (runID, requests, since) =>
     set((s) => {
       const current = s.runs[runID]
       if (!current || isTerminal(current.status)) return {}
-      return { runs: { ...s.runs, [runID]: { ...current, pending_inputs: requests } } }
+      return { runs: { ...s.runs, [runID]: { ...current, pending_inputs: requests, needs_you_since: requests.length > 0 ? since : undefined } } }
     }),
 
   applyLastCommit: (runID, commit, time) =>

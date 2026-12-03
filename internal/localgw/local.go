@@ -331,7 +331,7 @@ func (g *Gateway) adoptLink(result cli.LinkResult, requested string) *protocol.E
 		if saved, err = cli.Load(); err == nil {
 			profile := slices.IndexFunc(saved.Links, func(link cli.NamedLink) bool { return link.Name == name })
 			if profile < 0 {
-				err = fmt.Errorf("named server %q no longer exists; restart aether gui", name)
+				err = fmt.Errorf("named server %q no longer exists; restart cloudfield gui", name)
 			} else {
 				link := &saved.Links[profile]
 				link.Addr, link.EdgeURL, link.ServerID = result.Config.Addr, result.Config.EdgeURL, result.Config.ServerID
@@ -570,7 +570,7 @@ func (g *Gateway) pickWorkspace(r *http.Request, wsID string) (protocol.Workspac
 	case 1:
 		return wl.Workspaces[0], nil
 	default:
-		return protocol.Workspace{}, &protocol.Error{Code: protocol.CodeInvalidState, Message: "multiple workspaces; link with `aether link --repo --workspace <name-or-id>`"}
+		return protocol.Workspace{}, &protocol.Error{Code: protocol.CodeInvalidState, Message: "multiple workspaces; link with `cloudfield link --repo --workspace <name-or-id>`"}
 	}
 }
 
@@ -587,7 +587,7 @@ func (g *Gateway) repoWorkspace(r *http.Request, body []byte) (cli.Config, proto
 	}
 	cfg := g.local.snapshot()
 	if cfg.Repo == "" {
-		return cfg, protocol.Workspace{}, &protocol.Error{Code: protocol.CodeInvalidState, Message: "no linked repo; re-run aether link --repo"}
+		return cfg, protocol.Workspace{}, &protocol.Error{Code: protocol.CodeInvalidState, Message: "no linked repo; re-run cloudfield link --repo"}
 	}
 	ws, perr := g.pickWorkspace(r, params.WorkspaceID)
 	if perr != nil {
@@ -738,7 +738,7 @@ func (g *Gateway) localPull(r *http.Request, body []byte) (any, *protocol.Error)
 	}
 	cfg := g.local.snapshot()
 	if cfg.Repo == "" {
-		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: "no linked repo; re-run aether link --repo"}
+		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: "no linked repo; re-run cloudfield link --repo"}
 	}
 	callParams, err := json.Marshal(protocol.RunIDParams{RunID: params.RunID})
 	if err != nil {
@@ -781,7 +781,7 @@ func (g *Gateway) localPullSwitch(r *http.Request, body []byte) (any, *protocol.
 	}
 	cfg := g.local.snapshot()
 	if cfg.Repo == "" {
-		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: "no linked repo; re-run aether link --repo"}
+		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: "no linked repo; re-run cloudfield link --repo"}
 	}
 	callParams, err := json.Marshal(protocol.RunIDParams{RunID: params.RunID})
 	if err != nil {
@@ -818,7 +818,7 @@ func (g *Gateway) localSyncStart(_ *http.Request, body []byte) (any, *protocol.E
 	defer g.local.switching.RUnlock()
 	cfg := g.local.snapshot()
 	if cfg.Repo == "" {
-		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: "no linked repo; re-run aether link --repo"}
+		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: "no linked repo; re-run cloudfield link --repo"}
 	}
 	err := g.local.sync.Start(cfg.Repo, params.RunID, params.Force, g.cfg.Backend.Sync, g.reportSyncConflict)
 	if err != nil {

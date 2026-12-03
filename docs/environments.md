@@ -116,6 +116,15 @@ pushed to a registry.
   ones, and any saved image left in Docker without a tag. One a container
   still uses is removed by the hourly cleanup after that container is gone.
   To fix a bad save, repair it and save again, or reset.
+- The new image also records the standard image your environment started
+  from, and the id the runtime reports for it, as the labels
+  `aether.standard-image` and `aether.standard-image-id`; later saves keep
+  them. An image saved before Cloudfield recorded them has neither, and a
+  [recipe](#recipe) drafted from it names no standard image. The
+  standard image lists its own manual apt packages, the SHA-256 of each of
+  its apt source files, and the paths under `/usr/local` and `/opt` in
+  `/usr/share/aether/baseline`, and every image saved from it keeps that
+  list.
 - Every save is checked before it becomes your saved image
   ([Saved image checks](#saved-image-checks)).
 - Saving needs a running terminal. If it is stopped, `cloudfield env save` fails
@@ -150,7 +159,7 @@ container starts from such an image. If any file has one, the save fails,
 for example:
 
 ```
-scheduler: save environment: nothing was saved, because the committed image would not start: 3 paths are owned by a uid or gid above 65535, which no container can map (3 owned by 231072:231072; for example /etc, /etc/passwd, /usr). Your environment and its unsaved changes are kept, and new sessions still start from your saved image <tag>. Run aether env save again; if it fails the same way, see "Saved image checks" in docs/environments.md
+scheduler: save environment: nothing was saved, because the committed image would not start: 3 paths are owned by a uid or gid above 65535, which no container can map (3 owned by 231072:231072; for example /etc, /etc/passwd, /usr). Your environment and its unsaved changes are kept, and new sessions still start from your saved image <tag>. Run cloudfield env save again; if it fails the same way, see "Saved image checks" in docs/environments.md
 ```
 
 The rejected image is removed. Your saved image does not change, and your
@@ -210,9 +219,9 @@ home are lost. The next open and all new sessions use the standard image.
 
 On a terminal the command asks
 `This destroys your Environment's sandbox, unsaved changes and saved image. Your home stays. Reset? [y/N]: `.
-Anything but `y` or `yes` prints `aether: aether env reset: nothing was reset`
+Anything but `y` or `yes` prints `cloudfield: cloudfield env reset: nothing was reset`
 and exits 1. Without a terminal it needs `--yes`, or it fails with
-`aether: --yes is required because aether env reset destroys your Environment's sandbox, unsaved changes and saved image: aether env reset --yes`.
+`cloudfield: --yes is required because cloudfield env reset destroys your Environment's sandbox, unsaved changes and saved image: cloudfield env reset --yes`.
 
 **Stop environment…** (`cloudfield terminal stop`) only stops the container. Your
 home, saved image and unsaved changes stay.
@@ -223,10 +232,93 @@ Saved images live only in the server's Docker. If an operator removes yours,
 your sessions and terminal fail with an error that names the missing tag:
 
 ```
-scheduler: saved environment image "<tag>" is missing from the runtime; run aether env reset to return to the standard image
+scheduler: saved environment image "<tag>" is missing from the runtime; run cloudfield env reset to return to the standard image
 ```
 
 Cloudfield does not fall back to the standard image silently. Run `cloudfield env reset`.
+
+## Recipe
+
+A recipe is a setup script you keep in your home at `~/.aether/environment.sh`
+and run yourself. It is how your environment moves to a newer standard image
+or to another server, where a saved image cannot follow. Cloudfield never runs
+it.
+
+Draft one from what your environment holds:
+
+```sh
+cloudfield env draft
+```
+
+The command starts your environment if it is stopped, as `cloudfield terminal
+exec` does, and runs read-only commands in it with `/bin/sh` and a fixed
+`PATH`, not your login shell, so your shell start-up files do not run. It
+prints the draft on standard output and the next step on standard error. It
+writes the draft to `~/.aether/environment.sh`, executable, only when that
+file does not exist; otherwise nothing changes, and `cloudfield env draft
+--overwrite` replaces it.
+
+The draft starts with `#!/bin/sh` and `set -e`, and its header names the
+standard image your environment started from, and says so when your saved
+image could not start and the environment runs an older one. It holds:
+
+- apt packages marked manual (`apt-mark showmanual`) that the standard image
+  does not mark manual, as `sudo apt-get install -y`. Names only, no versions.
+- A `TODO` line for each apt source file the standard image does not have, or
+  has with other content (`/etc/apt/sources.list` and the `.list` and
+  `.sources` files in `/etc/apt/sources.list.d`). Add those sources by hand
+  before the install line: the draft never copies a source, whose address
+  can hold a token, nor its key.
+- Global npm packages: from your npm prefix as `npm install -g`, from the
+  image's Node as `sudo npm install -g`. npm, corepack and the agents and
+  adapters Cloudfield installs are left out; a package `npm link` put there
+  gets a `TODO` line instead.
+- Paths under `/usr/local` and `/opt`, two levels deep, that no apt package
+  owns and the standard image does not have, as comments with their size.
+  Nothing says how they were installed: add that command yourself.
+
+A name that is not a valid package or source name, and a path with a control
+character, a Unicode format character or invalid UTF-8, is left out with a
+`# not listed, unexpected name` line that shows it quoted. When a command fails, the draft says
+`# Could not read the <what>; none are listed.` instead of listing nothing.
+Anything else is missing: a file copied to `/usr/bin`, an edit in `/etc`, a pip
+or cargo install outside your home.
+
+The standard image lists its own packages, the SHA-256 of its apt source
+files, and its paths in `/usr/share/aether/baseline`. An environment from an
+image without that list, a standard image built before it or a saved image
+made from one, gets no packages and no paths in its draft, because compared
+with the wrong base most of them would be wrong, and a `TODO` line for every
+apt source file. `grep Commandline: /var/log/apt/history.log` in your
+environment shows the apt commands run there.
+
+Edit the recipe in **Files** or the terminal, then rebuild a fresh
+environment from it. On your computer:
+
+```sh
+cloudfield env reset
+cloudfield terminal
+```
+
+In the environment's shell that opens:
+
+```sh
+bash ~/.aether/environment.sh
+```
+
+Leave that shell running: when the `main` shell exits, the environment stops,
+and a save needs it running. In another shell on your computer, or with
+**Save environment** in the dashboard:
+
+```sh
+cloudfield env save
+```
+
+On another server, put the file in your home there and do the same.
+
+A recipe runs as you, with passwordless `sudo`, beside your agent and GitHub
+logins, outside [egress control](#egress-control). Anyone who can write your
+home can change it, your own sessions included. Read it before you run it.
 
 ## Docker inside sessions
 
@@ -661,7 +753,7 @@ dependencies here and leave builds and tests to the agent.
 If the script exits non-zero, the container is removed and the launch fails:
 
 ```
-aether: rpc error -32603: provisioning: start container: runtime: setup script exited 1
+cloudfield: rpc error -32603: provisioning: start container: runtime: setup script exited 1
 setup script output:
 npm error code E401
 ```

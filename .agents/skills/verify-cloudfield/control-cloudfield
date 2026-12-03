@@ -1,0 +1,11 @@
+#!/bin/sh
+# Entry point of the verify-cloudfield skill; SKILL.md documents it.
+set -eu
+dir=$(cd "$(dirname "$0")" && pwd)
+bun=$(command -v bun || true)
+[ -n "$bun" ] || bun="$HOME/.bun/bin/bun"
+if [ ! -x "$bun" ]; then
+	echo "control-cloudfield: bun is not on PATH or in ~/.bun/bin; install the version in web/.bun-version" >&2
+	exit 1
+fi
+exec "$bun" "$dir/cfv.ts" "$@"

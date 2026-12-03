@@ -102,6 +102,14 @@ func checkImageOwners(r io.Reader) error {
 // image.
 const previousImageLabel = "aether.previous-image"
 
+// standardImageLabel and standardImageIDLabel name, on a saved image, the
+// standard image its first save started from, and that image's id where
+// the runtime has one. An image saved before they existed has neither.
+const (
+	standardImageLabel   = "aether.standard-image"
+	standardImageIDLabel = "aether.standard-image-id"
+)
+
 func isMemberImage(member domain.MemberID, image string) bool {
 	return strings.HasPrefix(image, memberImageRepo(member)+":")
 }

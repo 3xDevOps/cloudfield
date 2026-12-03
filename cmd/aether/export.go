@@ -1,0 +1,121 @@
+package main
+
+import (
+	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/portable"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+)
+
+const exportUsage = "cloudfield export [--out <file>] [--only <sections>] [--dry-run]"
+
+func init() {
+	register(command{
+		name:    "export",
+		short:   "a portable file of your preferences and notes; not a full copy of your data",
+		usage:   exportUsage,
+		example: "cloudfield export --only notes --out notes.json",
+		guides:  map[string]string{"export": "docs/privacy.md#portable-export"},
+		flags:   true,
+		run:     runExport,
+	})
+}
+
+func runExport(args []string) error {
+	fs := newFlagSet("export")
+	out := fs.String("out", "", "the file to write, never replaced; default cloudfield-export-<YYYY-MM-DD>.json in the current directory")
+	only := fs.String("only", "", "the sections to include, comma-separated: "+strings.Join(portable.Sections, ", ")+"; default all")
+	dryRun := fs.Bool("dry-run", false, "print what the file would hold and write nothing")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return errors.New("usage: " + exportUsage)
+	}
+	path := cmp.Or(*out, "cloudfield-export-"+time.Now().Format(time.DateOnly)+".json")
+	var sections []string
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "only" {
+			for _, s := range strings.Split(*only, ",") {
+				sections = append(sections, strings.TrimSpace(s))
+			}
+		}
+	})
+	if slices.Contains(sections, "") {
+		return errors.New("--only names no section; give " + strings.Join(portable.Sections, ", ") + ", or leave it out for all")
+	}
+	return withControl(func(c *protocol.Client) error {
+		return export(c, os.Stdout, path, sections, *dryRun)
+	})
+}
+
+// export asks the server for the caller's file and writes it to path,
+// refusing to replace anything there.
+func export(c *protocol.Client, w io.Writer, path string, sections []string, dryRun bool) error {
+	if _, err := os.Lstat(path); err == nil && !dryRun {
+		return fmt.Errorf("%s already exists; name another file with --out", path)
+	}
+	var res protocol.MemberExportResult
+	if err := c.Call(protocol.MethodMemberExport, protocol.MemberExportParams{Only: sections, DryRun: dryRun}, &res); err != nil {
+		return err
+	}
+	line := func(label, value string) { _, _ = fmt.Fprintf(w, "%-21s%s\n", label, value) }
+	if slices.Contains(res.Sections, portable.SectionPreferences) {
+		line("preferences", fmt.Sprint(res.Preferences))
+	}
+	if slices.Contains(res.Sections, portable.SectionNotes) {
+		where := ""
+		if res.Notes > 0 {
+			where = " in " + counted(res.NoteWorkspaces, "workspace")
+		}
+		line("notes", fmt.Sprintf("%d%s (typed by you)", res.Notes, where))
+	}
+	secrets := 0
+	for _, l := range res.LeftOut {
+		line("left out", l.Item+": "+l.Reason)
+		if l.Secret() {
+			secrets++
+		}
+	}
+	line("never included", strings.Join(res.NeverIncluded, ", "))
+	line("secret scan", fmt.Sprintf("%s: %s left out", strings.TrimSpace(res.Scan.Scanner+" "+res.Scan.Version), counted(secrets, "item")))
+	if dryRun {
+		_, _ = fmt.Fprintf(w, "would write %s (%d bytes); --dry-run wrote nothing\n", path, res.Size)
+		return nil
+	}
+	sum := sha256.Sum256(res.Content)
+	if got := hex.EncodeToString(sum[:]); got != res.SHA256 {
+		return fmt.Errorf("the file arrived damaged: its sha256 is %s, the server sent %s; nothing was written", got, res.SHA256)
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("%s already exists; name another file with --out", path)
+	}
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(res.Content)
+	if err = errors.Join(err, f.Close()); err != nil {
+		return errors.Join(fmt.Errorf("write %s: %w", path, err), os.Remove(path))
+	}
+	_, _ = fmt.Fprintf(w, "wrote %s (%d bytes)\nsha256 %s\n", path, len(res.Content), res.SHA256)
+	return nil
+}
+
+func counted(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
+}

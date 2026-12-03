@@ -322,7 +322,7 @@ func (s *Server) agentRemove(ctx context.Context, member domain.MemberID, raw js
 		return protocol.AgentRemoveResult{Removed: removed}, nil
 	}
 	if err := s.cfg.Store.DeleteHarnessDefinition(ctx, member, p.Name); errors.Is(err, store.ErrNotFound) {
-		return nil, invalidParams(fmt.Sprintf("you have no agent %q; aether agent list shows yours", p.Name))
+		return nil, invalidParams(fmt.Sprintf("you have no agent %q; cloudfield agent list shows yours", p.Name))
 	} else if err != nil {
 		return nil, rpcError(err)
 	}
