@@ -2848,6 +2848,70 @@ ALTER TABLE launch_intents ADD COLUMN limits TEXT NOT NULL DEFAULT '';
 ALTER TABLE runs ADD COLUMN machine TEXT NOT NULL DEFAULT '';
 ALTER TABLE runs ADD COLUMN vm_generation INTEGER NOT NULL DEFAULT 0;
 `,
+	// v127: the machines that run session VMs for this server (hosts), the
+	// one code a new host joins with, and who lets each host serve what. A
+	// removed host keeps its row so that its key stays refused. Times are
+	// nanoseconds.
+	`
+CREATE TABLE hosts (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	public_key TEXT NOT NULL UNIQUE,
+	mode TEXT NOT NULL DEFAULT 'joined' CHECK (mode IN ('joined', 'named', 'on', 'off')),
+	session_cap INTEGER NOT NULL DEFAULT 0,
+	joined_at INTEGER NOT NULL,
+	joined_addr TEXT NOT NULL DEFAULT '',
+	enabled_by TEXT NOT NULL DEFAULT '',
+	enabled_at INTEGER,
+	release TEXT NOT NULL DEFAULT '',
+	protocol INTEGER NOT NULL DEFAULT 0,
+	last_seen_at INTEGER,
+	last_addr TEXT NOT NULL DEFAULT '',
+	removed_at INTEGER,
+	lost_at INTEGER
+);
+CREATE TABLE host_join_codes (
+	id INTEGER PRIMARY KEY CHECK (id = 1),
+	hash TEXT NOT NULL,
+	expires_at INTEGER NOT NULL,
+	attempts_left INTEGER NOT NULL
+);
+CREATE TABLE host_workspaces (
+	host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+	workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+	allowed_by TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	PRIMARY KEY (host_id, workspace_id)
+);
+CREATE INDEX idx_host_workspaces_workspace ON host_workspaces(workspace_id);
+CREATE TABLE host_members (
+	host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	created_at INTEGER NOT NULL,
+	PRIMARY KEY (host_id, member_id)
+);
+CREATE INDEX idx_host_members_member ON host_members(member_id);
+`,
+	// v128: every call this server made to a host, written before the call
+	// leaves and updated with its answer. seq counts the calls on one
+	// session's VM at one generation; a call about the host has run_id ''
+	// and seq 0. Times are nanoseconds.
+	`
+CREATE TABLE host_ops (
+	id TEXT PRIMARY KEY,
+	host_id TEXT NOT NULL REFERENCES hosts(id),
+	run_id TEXT NOT NULL DEFAULT '',
+	generation INTEGER NOT NULL DEFAULT 0,
+	seq INTEGER NOT NULL DEFAULT 0,
+	op TEXT NOT NULL CHECK (op IN ('admit', 'create', 'boot', 'stop', 'save', 'restore', 'pause', 'resume', 'destroy', 'end', 'hold', 'release', 'egress', 'thaw', 'freeze', 'list', 'state')),
+	state TEXT NOT NULL CHECK (state IN ('sent', 'done', 'failed', 'refused', 'interrupted', 'unknown')),
+	error TEXT NOT NULL DEFAULT '',
+	sent_at INTEGER NOT NULL,
+	answered_at INTEGER
+);
+CREATE INDEX idx_host_ops_run ON host_ops(run_id, generation, seq);
+CREATE INDEX idx_host_ops_open ON host_ops(host_id) WHERE state IN ('sent', 'unknown');
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

@@ -315,13 +315,13 @@ func (s *Server) connectorCode(ctx context.Context, member domain.MemberID, _ js
 	if edge == nil {
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf(
 			"%s: this server has no edge (edge-url is empty), and ChatGPT and Claude reach a connector only through one; "+
-				"an admin turns it on with: sudo aether-server config set edge-url %s, then sudo systemctl restart aether-server",
+				"an admin turns it on with: sudo cloudfield-server config set edge-url %s, then sudo systemctl restart aether-server",
 			method, edgeclient.DefaultURL)}
 	}
 	switch version := edge.EdgeVersion(); {
 	case version == 0:
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf(
-			"%s: this server is not connected to its edge at %s; an admin sees why with: sudo aether-server edge status",
+			"%s: this server is not connected to its edge at %s; an admin sees why with: sudo cloudfield-server edge status",
 			method, edge.Origin())}
 	case version < edgeproto.VersionHTTP:
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf(
@@ -408,7 +408,7 @@ func (s *Server) checkReviewer(account edgeproto.Account, m *domain.Member) erro
 		return nil
 	case !s.cfg.EdgeReviewer:
 		return fmt.Errorf("%s does not take the edge's reviewer account: edge-reviewer is off. An admin turns it on on the server's host with "+
-			"sudo aether-server config set edge-reviewer true, then sudo systemctl restart aether-server", cmp.Or(s.cfg.Name, "this server"))
+			"sudo cloudfield-server config set edge-reviewer true, then sudo systemctl restart aether-server", cmp.Or(s.cfg.Name, "this server"))
 	case m.Role.Admin():
 		return fmt.Errorf("%s is bound to member %s, an admin, and a reviewer may act only as a viewer or collaborator; "+
 			"a super admin changes the member's role with aether member role", accountName(account), m.ID)
@@ -478,7 +478,7 @@ func (s *Server) connectorRevoke(ctx context.Context, member domain.MemberID, pa
 		return nil, perr
 	}
 	unknown := &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf(
-		"%s: no connector %s; aether mcp lists yours", method, p.ConnectorID)}
+		"%s: no connector %s; cloudfield mcp lists yours", method, p.ConnectorID)}
 	c, err := cs.GetConnector(ctx, p.ConnectorID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, unknown

@@ -449,7 +449,7 @@ func TestChangedEdgeKeyIsRefused(t *testing.T) {
 		t.Errorf("server sent %T to an edge whose key changed", m)
 	}
 	st := waitStatus(t, a.state, func(st Status) bool { return strings.Contains(st.Error, "edge key changed") })
-	for _, want := range []string{edgeproto.EdgeKeyFingerprint(old), edgeproto.EdgeKeyFingerprint(edge.pub), "aether-server edge trust"} {
+	for _, want := range []string{edgeproto.EdgeKeyFingerprint(old), edgeproto.EdgeKeyFingerprint(edge.pub), "cloudfield-server edge trust"} {
 		if !strings.Contains(st.Error, want) {
 			t.Errorf("refusal %q does not name %s", st.Error, want)
 		}
@@ -477,7 +477,7 @@ func TestEarlierLayoutPinIsNotSilentlyReplaced(t *testing.T) {
 		t.Errorf("server sent %T while an earlier pin is unread", m)
 	}
 	st := waitStatus(t, a.state, func(st Status) bool { return strings.Contains(st.Error, "earlier development build") })
-	for _, want := range []string{filepath.Join(earlier, pinFile), "sudo aether-server edge trust", "sudo rm -r " + earlier} {
+	for _, want := range []string{filepath.Join(earlier, pinFile), "sudo cloudfield-server edge trust", "sudo rm -r " + earlier} {
 		if !strings.Contains(st.Error, want) {
 			t.Errorf("refusal %q does not name %s", st.Error, want)
 		}

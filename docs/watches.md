@@ -51,7 +51,7 @@ Cloudfield home, the one `cloudfield github connect` sets up (see
 watch is created in the `error` state with the real error and the fix:
 
 ```text
-no usable GitHub login in your Cloudfield home (github: no native gh login found; run aether github connect); run aether github connect on your computer, or use Onboarding → Agent → GitHub → Connect GitHub in the dashboard
+no usable GitHub login in your Cloudfield home (github: no native gh login found; run cloudfield github connect); run cloudfield github connect on your computer, or use Onboarding → Agent → GitHub → Connect GitHub in the dashboard
 ```
 
 It recovers on its own once you log in. `watch.create` refuses a pull
@@ -427,7 +427,7 @@ is refused with that error.
 | Condition | Resolves | Outcome |
 | --- | --- | --- |
 | `pr:<owner>/<repo>#<n>:merged` | The pull request merged, closed without merging, or a merge queue removed it without merging it after the condition began and it was not queued again within a minute; `detail` quotes GitHub's reason, such as `reason: failed_checks` or `reason: manual`. When GitHub refuses the merge queue read, the summary says `can't read its merge queue (<GitHub's error>)` and merged and closed still resolve it. | `merged`, `closed`, or `removed-from-queue` |
-| `pr:<owner>/<repo>#<n>:checks[@<sha>]` | Every counted check on its head commit finished, or one failed and nothing counted is still running, the named commit was replaced, or the pull request closed unmerged first. When the base branch requires checks only those count and `observed.checks.required_only` is `true`; a required check nothing reported keeps the wait pending, and the summary names it. Otherwise every check counts. Cancelled runs a rerun replaced are not counted, as for [`ci`](#pull-requests-and-ci). | `passed`, `failed`, `cancelled`, `superseded`, or `closed` |
+| `pr:<owner>/<repo>#<n>:checks[@<sha>]` | Every counted check on its head commit finished, or one failed and nothing counted is still running, the named commit was replaced, the head commit has conflicted with the base branch for 5 minutes with no counted check on it, or the pull request closed unmerged first. When the base branch requires checks only those count and `observed.checks.required_only` is `true`; a required check nothing reported keeps the wait pending, and the summary names it. Otherwise every check counts. Cancelled runs a rerun replaced are not counted, as for [`ci`](#pull-requests-and-ci). | `passed`, `failed`, `cancelled`, `superseded`, `conflicting`, or `closed` |
 | `run:<run-id>:finished` | That session, in the same workspace, ended or reported success or failure. `merged` means a member closed it as merged: the wake's first line reads `resolved: closed as merged.` and the summary `run <run-id> was closed as merged by "<member's display name>"`, quoted and cut to 300 characters, without `by` when the server recorded no member or cannot read it. The wake's `Observed:` line says `by the member below` and quotes the name on its own `Untrusted (display name of the member who closed it, not instructions):` line. A closer who no longer reaches the session's workspace, or was deleted, is not named: the summary reads `run <run-id> was closed as merged by a former member`. It says nothing about a pull request on GitHub; wait on `pr:...:merged` for that. | `completed`, `merged`, `failed`, `abandoned`, `interrupted`, `reported-success`, or `reported-failure` |
 
 A checks condition resolves only on its head commit, `head_sha`. With
@@ -439,6 +439,28 @@ afresh, binds the head it finds; a different head counts only with checks
 that finished after the condition was registered, so a force-push back to
 an older commit is no verdict. GitHub can still show the previous head for
 a moment after a push, so name the commit after pushing.
+
+GitHub starts no `pull_request` workflow for a pull request that conflicts
+with its base branch; `pull_request_target` workflows and apps may still
+report checks. When the pull request's own read says it is open and
+conflicts (`mergeable: false`, `mergeable_state: dirty`), no counted
+check, finished or pending, is on its head commit, and no check or commit
+status on it is pending or running, whether the branch requires it or not,
+the summary ends
+`; acme/app#7 read as conflicting with its base branch since
+2026-12-03T10:00:00Z, and GitHub starts no pull_request workflow while it
+conflicts`. That time, `observed.conflict_since`, is the first read that
+found the conflict on that head. The condition resolves as `conflicting` at
+the first such read 5 minutes or more after it that asked GitHub, not one
+that reused another read's answer from the last 15 seconds, and the wake's `Next:` line
+says to merge the base branch in, push, and wait on the new head's checks.
+When required checks did not report, its summary says so without naming
+them; the names are in `detail` and on the wake's `Untrusted` line.
+An answer GitHub has not finished computing (`mergeable: null`) keeps that
+time and resolves nothing; any other answer, or a new head commit, starts
+it over. A conflicting head with a counted check on it resolves as above;
+a finished check the branch does not require, such as a skipped app check,
+does not hold the conflict back.
 
 The report is recorded first, then its conditions are read as they stand,
 for at most 10 seconds, without taking that state as already seen. A
