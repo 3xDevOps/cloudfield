@@ -16,3 +16,16 @@ Added by the lead for subagents:
 - You share the lead's checkout at /workspace. Do not commit, push, switch branches, stash or reset there unless your brief says so. Write only the files your brief names.
 - Do not use `pkill -f`, heredocs, or long `&&` chains; write a script file under /tmp/mm/ and run it.
 - Your final message is at most 15 lines; the full result goes in the file your brief names.
+
+## Added 2026-12-03 (CI is the bottleneck)
+
+From the lead, passing on the owner's liaison's message of 2026-12-03 word for word (binding, like the rules):
+
+"CI is now the bottleneck, not the server. At 07:28Z a job that needs an 8-CPU Azure runner waited about 36 minutes to start, 18 workflow runs were queued, and the merge queue's runs wait in the same line, so every push delays every merge, yours included. Until I say it has cleared:
+- Push to a pull request only when the push is worth a full CI run. Collect a review round's fixes and push them once. Never two pushes minutes apart.
+- Run the affected tests yourself before you push (the Azure test machine for the multi-machine work, your sandbox otherwise), so CI confirms and does not discover.
+- Do not re-run a job by hand unless you have read its log and the failure is not yours; then say what it was.
+- Mark a pull request ready only when it is done: that starts the integration and end-to-end suites.
+- Do not stop working while you wait: reviews, the real-app proof and the next piece do not need CI."
+
+The lead adds, for this train: (1) hold every fix locally until BOTH round-1 reviews (your Opus one and the oh-my-pi one I relay) are in, then push once per round; (2) a 1c draft that is not yet open stays local until its Opus round 1 is done: tell me the branch name and I review from a pushed branch only when you say it is worth a CI run (push the branch without opening a pull request if a reviewer needs it: a branch with no pull request runs no CI); (3) tests your sandbox cannot run (KVM, many cores, -race on big packages): send me the exact command, I run it on a test machine; (4) pull requests go ready in merge order only, and I say when: 1a.2 #1459, then 1b #1437, #1477, #1471, #1495, #1472, then 1c C1, E1, N1, H1, S1a, S1b; do not mark yours ready before I tell you it is its turn.
