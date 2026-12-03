@@ -127,7 +127,7 @@ func TestMemoryCLIPrintsServerErrorsVerbatim(t *testing.T) {
 	} {
 		s := newCLISocket(t, func(protocol.Request) protocol.Response { return protocol.Response{Error: &tc.err} })
 		code, out, errOut := runMemoryCLI(t, s.path, tc.args...)
-		if code != tc.exit || out != "" || errOut != fmt.Sprintf("%s [aether error %d]\n", tc.err.Message, tc.err.Code) {
+		if code != tc.exit || out != "" || errOut != fmt.Sprintf("%s [cloudfield error %d]\n", tc.err.Message, tc.err.Code) {
 			t.Fatalf("%v = %d, stdout %q, stderr %q", tc.args, code, out, errOut)
 		}
 	}

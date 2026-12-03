@@ -1,0 +1,19 @@
+log: storm-tmpfs-kill-2000.edge.log
+servers enrolled (lines): 8004
+enrollments refused (lines): 7075
+
+per minute: enrolled refused
+04:41 1552 0
+04:42 448 0
+04:43 2003 971
+04:44 320 23
+04:45 1493 4101
+04:46 187 0
+04:47 997 0
+04:48 1004 1980
+
+refusal reasons (server ids and addresses removed):
+   6656 "relay: claim state of <id>: edgestore: enroll server: context deadline exceeded"
+    279 "relay: send to server <id>: failed to write msg: failed to write frame: failed to flush: write tcp <addr>: write: broken pipe"
+    129 "relay: claim state of <id>: edgestore: read block of server <id>: context deadline exceeded"
+     11 "relay: send to server <id>: failed to write msg: use of closed network connection"

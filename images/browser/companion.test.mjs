@@ -136,6 +136,7 @@ test('physical input keeps live identity and the last observed title until obser
   assert.equal(navigated.page.url, `${origin}/next`);
   assert.notEqual(navigated.page.page_revision, page.page_revision);
   assert.equal(navigated.page.title, 'Observed title', 'navigation must not retain the previous document title');
+  await assert.rejects(session.execute({ ...page, operation: 'snapshot' }), { code: 'stale_target', message: 'Page navigated; list pages again for the current revision' });
 });
 
 test('physical pointer targeting survives an intervening DOM click elsewhere', { timeout: 120000 }, async (t) => {

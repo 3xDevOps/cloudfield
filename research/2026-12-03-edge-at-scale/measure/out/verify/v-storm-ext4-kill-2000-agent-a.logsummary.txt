@@ -1,0 +1,47 @@
+log: v-storm-ext4-kill-2000-agent-a.edge.log
+servers enrolled (lines): 4962
+enrollments refused (lines): 16347
+
+per minute: enrolled refused
+06:05 1461 1319
+06:06 1216 3179
+06:07 754 333
+06:08 38 0
+06:09 55 45
+06:10 201 4088
+06:11 587 6101
+06:12 650 1282
+
+refusal reasons (server ids and addresses removed):
+  11231 "relay: claim state of <id>: edgestore: enroll server: context deadline exceeded"
+   5050 "relay: claim state of <id>: edgestore: enroll server: database is locked (5) (SQLITE_BUSY)"
+     44 "relay: send to server <id>: failed to write msg: failed to write frame: failed to flush: write tcp <addr>: write: broken pipe"
+     12 "relay: claim state of <id>: edgestore: read block of server <id>: context deadline exceeded"
+     10 "relay: send to server <id>: failed to write msg: use of closed network connection"
+
+goroutine dump: 2440 goroutines; frames by count:
+   1115 github.com/3xDevOps/cloudfield/internal/edge/service.(*Service).Handler.func3
+   1115 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).serveControl-fm
+   1115 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).serveControl
+    709 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).serveRegistration.gowrap3()
+    709 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).serveRegistration
+    709 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).keepAlive
+    613 github.com/3xDevOps/cloudfield/internal/edge/relay.readControl
+    522 modernc.org/sqlite/lib._sqlite3Step
+    522 modernc.org/sqlite/lib.Xsqlite3_step
+    522 database/sql.withLock
+    521 modernc.org/sqlite/lib._sqlite3VdbeExec
+    520 modernc.org/sqlite/lib._sqlite3BtreeBeginTrans
+    520 modernc.org/sqlite/lib._btreeBeginTrans
+    520 database/sql.(*DB).retry
+    516 modernc.org/sqlite/lib._unixShmLock
+    516 modernc.org/sqlite/lib._sqlite3OsShmLock
+    516 modernc.org/sqlite/lib._pthreadMutexEnter
+    516 modernc.org/sqlite/lib.Xsqlite3_mutex_enter
+    515 modernc.org/sqlite/lib._sqlite3PagerSharedLock
+    515 modernc.org/sqlite/lib._pagerBeginReadTransaction
+    515 modernc.org/sqlite/lib._lockBtree
+    514 modernc.org/sqlite/lib._walTryBeginRead
+    514 modernc.org/sqlite/lib._walBeginReadTransaction
+    514 modernc.org/sqlite/lib._sqlite3WalBeginReadTransaction
+    513 modernc.org/sqlite/lib._walLockShared
