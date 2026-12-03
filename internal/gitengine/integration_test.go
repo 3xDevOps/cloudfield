@@ -222,7 +222,7 @@ func TestTransportImportPushFetch(t *testing.T) {
 
 func TestAPushThroughReceivePackLeavesItsPacksToTheEngine(t *testing.T) {
 	e := newTestEngine(t, nil)
-	e.cfg.GitConfig = []string{"receive.unpackLimit=1", "gc.autoPackLimit=1"}
+	e.cfg.GitConfig = []string{"receive.unpackLimit=1", "gc.autoPackLimit=1", "gc.autoDetach=false"}
 	url := serveTransport(t, e)
 	seedWorkspace(t, e, url, "wspacks")
 	clone := filepath.Join(t.TempDir(), "clone")
