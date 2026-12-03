@@ -63,7 +63,7 @@ func TestIntegrationHappyPathDocker(t *testing.T) {
 		t.Fatal("no pty session recorded")
 	}
 	waitFor(t, "harness exit", func() bool {
-		return strings.Contains(sess.output(), "[aether] harness exited with code 0")
+		return strings.Contains(sess.output(), "[cloudfield] harness exited with code 0")
 	})
 	if _, err := e.sched.Inject(ctx, run.ID, e.member.ID, domain.AgentPrompt{Text: "printf 'scheduler-login-shell-ready\\n'"}, false, nil); err != nil {
 		t.Fatalf("Inject login-shell probe: %v", err)

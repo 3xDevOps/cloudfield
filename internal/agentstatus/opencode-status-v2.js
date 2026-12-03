@@ -24,7 +24,7 @@ export default {
     const warn = error => {
       if (warned || lifetime.signal.aborted) return
       warned = true
-      console.error('[aether status reporter]', error.message ?? error)
+      console.error('[cloudfield status reporter]', error.message ?? error)
     }
     const dispose = () => {
       lifetime.abort()
