@@ -205,6 +205,7 @@ stays 'docs/mcp-bridge\.md' '`aether-server mcp --assistant`' # the member assis
 # An old client with no cloudfield name reads protocol.UpdateCommand:
 stays 'internal/protocol/protocol\.go' 'UpdateCommand = "aether update"' # a client older than the server
 stays '(CONTRIBUTING|docs/install)\.md' 'update this client first: run `aether update`' # people comparing the -32005 refusal
+stays '(CONTRIBUTING|docs/install)\.md' '`aether update` if `cloudfield` is not found|told `aether update`' # people comparing the -32005 refusal of a client with only aether
 stays 'docs/local-gateway\.md' '"command":"aether update"' # people comparing the 426 body
 # What an older build prints:
 stays 'docs/edge-retire\.md' '(aether-server: usage: aether-server edge|adds `to move back:` with `sudo aether-server edge move$|older than this one prints `aether mcp`)' # a reader on that older build
