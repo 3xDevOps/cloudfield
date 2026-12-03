@@ -113,7 +113,7 @@ func (s *Server) VerifyConnectorAssertion(signed, clientID, challenge, redirectU
 // alone, and only for an account bound to a member.
 func (s *Server) ConnectorAccountGrant(ctx context.Context, account edgeproto.Account) (ConnectorGrant, string, error) {
 	if s.cfg.EdgeAccess != edgeproto.PolicyAccount {
-		return ConnectorGrant{}, "", fmt.Errorf("%s admits approved devices only (edge-access %s), so a connector needs a code from cloudfield mcp",
+		return ConnectorGrant{}, "", fmt.Errorf("%s admits approved devices only (edge-access %s), so a connector needs a code from aether mcp",
 			cmp.Or(s.cfg.Name, "this server"), s.cfg.EdgeAccess)
 	}
 	ids, err := s.identityStore()
@@ -123,10 +123,10 @@ func (s *Server) ConnectorAccountGrant(ctx context.Context, account edgeproto.Ac
 	m, err := ids.GetMemberByIdentity(ctx, account.Provider, account.Subject)
 	switch {
 	case errors.Is(err, store.ErrNotFound) && account.Provider == edgeproto.ProviderReviewer:
-		return ConnectorGrant{}, "", fmt.Errorf("%s is bound to no member of %s; an admin binds it with cloudfield member link --reviewer %s <member-id>",
+		return ConnectorGrant{}, "", fmt.Errorf("%s is bound to no member of %s; an admin binds it with aether member link --reviewer %s <member-id>",
 			accountName(account), cmp.Or(s.cfg.Name, "this server"), account.Subject)
 	case errors.Is(err, store.ErrNotFound):
-		return ConnectorGrant{}, "", fmt.Errorf("%s is not a member of %s; an admin invites it, or a member connects with a code from cloudfield mcp",
+		return ConnectorGrant{}, "", fmt.Errorf("%s is not a member of %s; an admin invites it, or a member connects with a code from aether mcp",
 			accountName(account), cmp.Or(s.cfg.Name, "this server"))
 	}
 	if err != nil {
@@ -382,7 +382,7 @@ func (s *Server) CheckConnectorGrant(ctx context.Context, g ConnectorGrant) erro
 	}
 	account := edgeproto.Account{Provider: g.Provider, Subject: g.Subject}
 	if s.cfg.EdgeAccess != edgeproto.PolicyAccount {
-		return fmt.Errorf("it was authorized by signing in at the edge as %s, which edge-access %s does not admit; connect again with a code from cloudfield mcp",
+		return fmt.Errorf("it was authorized by signing in at the edge as %s, which edge-access %s does not admit; connect again with a code from aether mcp",
 			accountName(account), s.cfg.EdgeAccess)
 	}
 	ids, err := s.identityStore()
@@ -411,7 +411,7 @@ func (s *Server) checkReviewer(account edgeproto.Account, m *domain.Member) erro
 			"sudo cloudfield-server config set edge-reviewer true, then sudo systemctl restart aether-server", cmp.Or(s.cfg.Name, "this server"))
 	case m.Role.Admin():
 		return fmt.Errorf("%s is bound to member %s, an admin, and a reviewer may act only as a viewer or collaborator; "+
-			"a super admin changes the member's role with cloudfield member role", accountName(account), m.ID)
+			"a super admin changes the member's role with aether member role", accountName(account), m.ID)
 	}
 	return nil
 }

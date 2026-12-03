@@ -60,7 +60,7 @@ func (c *Conn) RunSSH(runID string) (io.ReadWriteCloser, ssh.PublicKey, error) {
 	var ack protocol.RunSSHResponse
 	out, err := c.openStream(protocol.SubsystemRunSSH, nil, protocol.RunSSHRequest{RunID: runID}, "ssh", &ack)
 	if errors.Is(err, errSubsystemRefused) {
-		return nil, nil, errors.New("the server does not support ssh into a session; update cloudfield-server")
+		return nil, nil, errors.New("the server does not support ssh into a session; update aether-server")
 	}
 	if err != nil {
 		return nil, nil, err

@@ -54,7 +54,7 @@ func (e *EdgePathError) Error() string {
 	case e.Layer != LayerRegistration:
 		return msg
 	case len(e.Online) == 0:
-		return msg + "\n  on the server, sudo cloudfield-server edge status shows its id and its connection to " + e.Edge
+		return msg + "\n  on the server, sudo aether-server edge status shows its id and its connection to " + e.Edge
 	}
 	ids := make([]string, len(e.Online))
 	for i, s := range e.Online {

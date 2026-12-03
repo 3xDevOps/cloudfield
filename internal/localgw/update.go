@@ -345,7 +345,7 @@ func applyError(err error, latest string) *protocol.Error {
 		// to show the dialog; the terminal it was started from does have
 		// sudo.
 		return &protocol.Error{Code: protocol.CodeInvalidState,
-			Message: err.Error() + "; run `sudo cloudfield update` in a terminal on this Mac"}
+			Message: err.Error() + "; run `sudo aether update` in a terminal on this Mac"}
 	case errors.Is(err, os.ErrPermission):
 		// Linux: the message already ends with the sudo command.
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}

@@ -114,7 +114,7 @@ func TestUpdateApplyNamesSudoWithoutAGUISession(t *testing.T) {
 	if perr.Code != protocol.CodeInvalidState {
 		t.Fatalf("code = %d, want %d", perr.Code, protocol.CodeInvalidState)
 	}
-	if !strings.Contains(perr.Message, "sudo cloudfield update") || !strings.Contains(perr.Message, "(-1713)") {
+	if !strings.Contains(perr.Message, "sudo aether update") || !strings.Contains(perr.Message, "(-1713)") {
 		t.Fatalf("message = %q, want the sudo command and osascript's line", perr.Message)
 	}
 }

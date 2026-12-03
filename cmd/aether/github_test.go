@@ -37,7 +37,7 @@ func (s *replySequence) MarshalJSON() ([]byte, error) {
 
 func TestGitHubConnect(t *testing.T) {
 	githubPollInterval = time.Millisecond
-	notLoggedIn := &protocol.Error{Code: protocol.CodeInvalidState, Message: "github: not logged in to github.com in the environment terminal; run aether github connect: not logged in"}
+	notLoggedIn := &protocol.Error{Code: protocol.CodeInvalidState, Message: "github: not logged in to github.com in the environment terminal; run cloudfield github connect: not logged in"}
 	pending := protocol.GitHubOAuthResult{State: "pending", SessionID: "s1", UserCode: "ABCD-1234",
 		VerificationURL: "https://github.com/login/device", ExpiresAt: "2026-10-25T06:30:00Z"}
 	connected := protocol.GitHubOAuthResult{State: "connected", SessionID: "s1", Login: "octocat",

@@ -127,7 +127,7 @@ describe('run list empty states', () => {
     useStore.setState({
       hydrated: false,
       hydrationError:
-        'a valid gateway token is required; restart `aether gui` for a fresh URL',
+        'a valid gateway token is required; restart `cloudfield gui` for a fresh URL',
       streamDead: true,
     })
     render(<RunList runs={[]} empty="No sessions yet" />)

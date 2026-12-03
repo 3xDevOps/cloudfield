@@ -29,7 +29,7 @@ func (c *Conn) Forward(target string, port uint32) (io.ReadWriteCloser, error) {
 	if err != nil {
 		var openErr *ssh.OpenChannelError
 		if errors.As(err, &openErr) && openErr.Reason == ssh.UnknownChannelType {
-			return nil, errors.New("the server does not support port forwarding; update cloudfield-server")
+			return nil, errors.New("the server does not support port forwarding; update aether-server")
 		}
 		return nil, err
 	}
