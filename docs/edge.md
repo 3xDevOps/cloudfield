@@ -1696,6 +1696,19 @@ edge key: the relay holds "<first fingerprint>", this edge's is
 fastest of the edge and its relays, so it may pick another relay rather
 than the edge.
 
+A second key is for the time of a key change only. While a key is listed,
+whoever holds its private key can sign passes this relay accepts for any
+connection: they can relay their own traffic through it, counted against
+the edge's [egress budget](#egress-budget) where one is set, and take one
+side of a connection whose id they know. Once the edge's `/v1/edge` answers
+the new key in `key`, wait 90 seconds (a pass lives at most 60 seconds, and
+the relay allows 30 seconds of clock skew), then set
+`AETHER_EDGE_PUBLIC_KEY` in `compose.yaml` to the new key alone and run
+`sudo docker compose up -d --wait` in `/opt/aether-edge`. If the old key
+leaked, remove it at once; connections being set up at that moment fail.
+`curl -fsS https://<regional-relay-host>/v1/relay` then lists one entry in
+`fingerprints`, equal to `fingerprint` and to the edge's.
+
 The relay refuses to start on a value that is not one or two keys, each a
 point of large order, with an error such as:
 
