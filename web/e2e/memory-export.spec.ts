@@ -142,6 +142,7 @@ test('a prepared file adds its items only after Import, into the workspace it is
   await preview.getByRole('combobox', { name: /"docs"/ }).click()
   await page.getByRole('option', { name: 'Leave its items out' }).click()
   await expect(preview.getByRole('button', { name: 'Import 3 items' })).toBeEnabled()
+  const docs = await alice.api.rpc<{ workspace: { id: string } }>('workspace.add', { name: 'docs', base_branch: 'main', environment: {} })
   await expect(preview.getByRole('list', { name: 'Preferences' })).toContainText('Already here')
   await expect(preview.getByRole('list', { name: 'Team-memory notes' })).toContainText('you chose to leave out workspace "docs"')
   await expect(preview).toContainText('Imported notes are yours, unpinned, and readable by everyone in their workspace.')
@@ -164,7 +165,7 @@ test('a prepared file adds its items only after Import, into the workspace it is
     ['Prefer table output for lists', true, '', 'import'],
     ['Use British spelling in docs', false, workspaces[0].id, 'import'],
   ])
-  const left = await alice.api.rpc<{ items: { body: string }[] }>('memory.search', { workspace_id: workspaces[0].id, words: 'second person' })
+  const left = await alice.api.rpc<{ items: { body: string }[] }>('memory.search', { workspace_id: docs.workspace.id, words: 'second person' })
   expect(left.items.map((n) => n.body)).not.toContain('Write guides in the second person.')
   const { items } = await alice.api.rpc<{ items: { body: string }[] }>('memory.search', { workspace_id: workspaces[0].id, words: 'Docker' })
   expect(items.map((n) => n.body)).toContain('Integration tests need Docker running.')
