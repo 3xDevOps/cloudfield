@@ -80,7 +80,7 @@ part before the `@` becomes the display name.
   server itself, so a port 2222 open beyond the tailnet cannot be used to take
   super admin first.
 - Everyone after that joins as a pending collaborator. `cloudfield link` prints
-  `linked to <server> as <name> (collaborator, pending); an admin runs: aether
+  `linked to <server> as <name> (collaborator, pending); an admin runs: cloudfield
   member approve <member-id>`, and every other command fails with `membership
   pending admin approval; ask an admin to run: aether member approve
   <member-id>` until one does. Roles change with `cloudfield member role`

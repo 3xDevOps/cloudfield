@@ -199,7 +199,7 @@ func TestChannelPointerIsVerified(t *testing.T) {
 			p := pointer("beta", "v0.9.0-beta.2", 412)
 			p.Schema = 2
 			publishPointer(t, rel, "beta", p, releasetest.Key)
-		}, "has schema 2; this aether reads schema 1"},
+		}, "has schema 2; this cloudfield reads schema 1"},
 		{"store schema mismatch", "beta", func(t *testing.T, rel *releasetest.Release) {
 			p := pointer("beta", "v0.9.0-beta.2", 412)
 			p.StoreSchema++
