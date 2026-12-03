@@ -118,14 +118,15 @@ describe('Docker inside runs row', () => {
     expect(screen.getByText('network down')).toBeTruthy()
   })
 
-  test('the not-root reason hides Install and offers the command', async () => {
+  test.each(['cloudfield-server', 'aether-server'])('the not-root reason from %s hides Install and offers the command', async (binary) => {
     seed()
-    const reason = 'aether-server is not root; run: sudo aether-server sysbox install'
+    const command = `sudo ${binary} sysbox install`
+    const reason = `${binary} is not root; run: ${command}`
     render(<ServerSection client={client([{ state: 'off', reason }])} />)
     await settle()
     expect(screen.getByText(reason)).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Install' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Copy sudo aether-server sysbox install' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: `Copy ${command}` })).toBeTruthy()
   })
 
   test('install, poll, then on announces the change', async () => {
@@ -239,17 +240,15 @@ describe('Docker nudge', () => {
     expect(screen.getByText(/isolated from this server/)).toBeTruthy()
   })
 
-  test.each(['sudo aether-server sysbox install', 'sudo cloudfield-server sysbox install'])(
-    'shows the off reason and the not-root command %s',
-    async (command) => {
-      seed()
-      render(<SysboxNudge client={client([{ state: 'off', reason: `run: ${command}` }])} />)
-      await settle()
-      expect(screen.getByText(`run: ${command}`)).toBeTruthy()
-      expect(screen.queryByRole('button', { name: 'Install' })).toBeNull()
-      expect(screen.getByRole('button', { name: `Copy ${command}` })).toBeTruthy()
-    },
-  )
+  test.each(['cloudfield-server', 'aether-server'])('shows the off reason and the not-root command from %s', async (binary) => {
+    seed()
+    const command = `sudo ${binary} sysbox install`
+    render(<SysboxNudge client={client([{ state: 'off', reason: `run: ${command}` }])} />)
+    await settle()
+    expect(screen.getByText(`run: ${command}`)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Install' })).toBeNull()
+    expect(screen.getByRole('button', { name: `Copy ${command}` })).toBeTruthy()
+  })
 
   test('stays hidden when on, unsupported, for non-admins and older servers', async () => {
     for (const [member, caps, state] of [

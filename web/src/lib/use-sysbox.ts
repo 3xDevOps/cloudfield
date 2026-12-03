@@ -7,15 +7,12 @@ import { useCapability, useIsSuperAdmin } from '@/store/hooks'
 
 const SYSBOX_POLL_MS = 2000
 
-const ROOT_COMMAND = 'sudo cloudfield-server sysbox install'
-const OLD_ROOT_COMMAND = 'sudo aether-server sysbox install'
+const ROOT_COMMAND = /sudo (?:aether|cloudfield)-server sysbox install/
 
 /** The command to run on the server host when the server cannot install
  * itself because it does not run as root. */
 export function rootCommand(status: SysboxStatus): string | undefined {
-  if (status.state !== 'off') return undefined
-  if (status.reason?.includes(ROOT_COMMAND)) return ROOT_COMMAND
-  return status.reason?.includes(OLD_ROOT_COMMAND) ? OLD_ROOT_COMMAND : undefined
+  return status.state === 'off' ? status.reason?.match(ROOT_COMMAND)?.[0] : undefined
 }
 
 /** The admin-only Docker-inside-runs state. `status` stays null for a

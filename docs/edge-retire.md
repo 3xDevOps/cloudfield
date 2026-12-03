@@ -369,7 +369,7 @@ link. `https://edge-old.example.com:443` is the same address as
 `https://edge-old.example.com`, and the token file keeps the spelling it
 was signed in with: note it as printed, and give `--edge` that spelling
 in the last command. Another spelling selects the token stored under
-it, or with none answers `not signed in to <host>; run: aether login
+it, or with none answers `not signed in to <host>; run: cloudfield login
 --edge <origin>`. That command asks the edge: it lists
 your servers when the token for the old address still works. An entry in
 the file does not show that.

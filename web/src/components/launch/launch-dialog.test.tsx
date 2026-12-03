@@ -1069,7 +1069,7 @@ describe('new run', () => {
   })
 
   it('gives an admin the adopt command and the way to the workspace settings page', async () => {
-    const command = 'aether workspace mirror adopt --workspace ' + workspace.id + ' --generation 3 --commit ' + 'a'.repeat(40) + ' --yes'
+    const command = 'cloudfield workspace mirror adopt --workspace ' + workspace.id + ' --generation 3 --commit ' + 'a'.repeat(40) + ' --yes'
     const text = 'gitengine: mirror no-candidate for branch "dev": revision ' + 'a'.repeat(40) + ' is waiting for an admin to adopt it; check that it is the upstream commit you expect, then run: ' + command
     vi.mocked(api.runLaunch).mockRejectedValueOnce(Object.assign(new Error(text), { data: { kind: 'no-candidate', adopt_command: command } }))
     await open()
@@ -1088,13 +1088,13 @@ describe('new run', () => {
 
   it('tells a non-admin to ask an admin to adopt the source mirror', async () => {
     useStore.setState({ info: { ...serverInfo, member: { ...alice, role: 'collaborator' } } })
-    vi.mocked(api.runLaunch).mockRejectedValueOnce(Object.assign(new Error('gitengine: mirror no-candidate'), { data: { kind: 'no-candidate', adopt_command: 'aether workspace mirror adopt' } }))
+    vi.mocked(api.runLaunch).mockRejectedValueOnce(Object.assign(new Error('gitengine: mirror no-candidate'), { data: { kind: 'no-candidate', adopt_command: 'cloudfield workspace mirror adopt' } }))
     await open()
     fireEvent.click(launchButton())
 
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('Ask an admin to adopt it with Review source mirror → Adopt candidate under Advanced on the workspace settings page.')
-    expect(within(alert).getByLabelText('Adopt command').textContent).toBe('aether workspace mirror adopt')
+    expect(within(alert).getByLabelText('Adopt command').textContent).toBe('cloudfield workspace mirror adopt')
     expect(within(alert).queryByRole('button', { name: 'Open workspace settings' })).toBeNull()
   })
 

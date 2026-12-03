@@ -1119,7 +1119,7 @@ func decideApproval(ctx context.Context, c calls, in decideInput) (string, any, 
 		}
 		said := fmt.Sprintf("%s the request once on session %s: %s.", verb, in.RunID, res.Status)
 		if in.Always && res.Status == protocol.RunInputRespondAnswered {
-			said += " Cloudfield now allows later requests to use a tool without asking in this session and every subsession under it, replacing a subsession's own choice; sudo requests, plan approvals and questions still ask. The user turns that off in the session's Details in the dashboard, or with aether session set " + in.RunID + " --permission-prompts ask."
+			said += " Cloudfield now allows later requests to use a tool without asking in this session and every subsession under it, replacing a subsession's own choice; sudo requests, plan approvals and questions still ask. The user turns that off in the session's Details in the dashboard, or with cloudfield session set " + in.RunID + " --permission-prompts ask."
 		}
 		return said, map[string]any{"run_id": in.RunID, "option": want, "status": res.Status, "always": params.Always != "" && res.Status == protocol.RunInputRespondAnswered,
 			"url": l.run(in.RunID), "untrusted": map[string]any{"action": clip(it.Request.Title, maxText)}}, nil
