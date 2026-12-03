@@ -103,8 +103,10 @@ number, since prereleases of one version differ:
 cloudfield-server edge
 ```
 
-It prints `aether-server: usage: cloudfield-server edge <status|claim-code
-[--admin <member id>]|trust|move <address>|leave> [--config <file>]`. With
+It prints `cloudfield-server: usage: cloudfield-server edge <status|claim-code
+[--admin <member id>]|trust|move <address>|leave> [--config <file>]`; a
+slightly older build prints `aether-server: usage: cloudfield-server edge
+...`. With
 `move <address>` in it, do steps 2 to 4. Without, as in v0.8.7's
 `aether-server: usage: aether-server edge <status|claim-code [--admin
 <member id>]|trust|leave> [--config <file>]`, or where the command is
@@ -213,7 +215,7 @@ Restart as in step 3 and check as in step 4.
 Without that notice it changes nothing and says what to do by hand:
 
 ```
-aether-server: dial https://edge-old.example.com/v1/server/control: 410 Gone: https://edge-old.example.com is retired; this edge is at https://edge-new.example.com; the edge at https://edge-new.example.com sends no notice signed with the pinned key that https://edge-old.example.com is retired, and a refusal alone does not show it, so nothing changed. If https://edge-old.example.com no longer answers for this edge: confirm https://edge-new.example.com and the edge key's fingerprint with whoever runs the edge, then run sudo cloudfield-server config set edge-url https://edge-new.example.com and sudo systemctl restart aether-server
+cloudfield-server: dial https://edge-old.example.com/v1/server/control: 410 Gone: https://edge-old.example.com is retired; this edge is at https://edge-new.example.com; the edge at https://edge-new.example.com sends no notice signed with the pinned key that https://edge-old.example.com is retired, and a refusal alone does not show it, so nothing changed. If https://edge-old.example.com no longer answers for this edge: confirm https://edge-new.example.com and the edge key's fingerprint with whoever runs the edge, then run sudo cloudfield-server config set edge-url https://edge-new.example.com and sudo systemctl restart aether-server
 ```
 
 It ends with the same steps when no connection to the old address could be
@@ -314,7 +316,7 @@ Type yes to pin the new key:
 Type `yes` only when the `presents` line is the fingerprint the operator
 gave you. It then prints `pinned SHA256:<fingerprint>; the server uses it
 when it next reconnects` and a line on the owner, and the other two
-commands run. Any other answer, or none, ends in `aether-server: not
+commands run. Any other answer, or none, ends in `cloudfield-server: not
 pinned; the edge key is unchanged`, and an address that does not answer in
 the error of the request. Nothing after it runs: the options file still
 names the old address and the service stays stopped. Stop there and ask

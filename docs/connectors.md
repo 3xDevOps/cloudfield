@@ -1127,13 +1127,17 @@ The server also keeps a durable audit history of:
 - [Always allow](enhanced-sessions.md#always-allow): `run.auto_allow.set`,
   `member.permission_prompts.set`, an answer that turned it on and a launch with
   `permission_prompts`, however they were made
+- changes to a [host](security.md#hosts): `host.set`, `host.remove`,
+  `host.workspace.set` and `host.member.set`, however they were made;
+  `cloudfield-server host remove` on the server writes the database
+  directly and is not recorded
 
 A connector whose refresh token lapsed after 30 days unused is deleted without
 an entry.
 
 An entry names the member, how the call arrived, the method, the workspace,
 the session, note, question, connector, member,
-device or Slack user it acted on (for an accepted merge, the absorbed member;
+device, Slack user or host it acted on (for an accepted merge, the absorbed member;
 for a refused one, the proposal), and `ok` or `error` with the error code. It never holds tokens, messages or other parameters. How a call arrived
 is `connector` with the client and connector id, `assistant`, `dashboard` for
 the server-hosted dashboard, or `cli` for any SSH client, including the

@@ -1,0 +1,73 @@
+// The calls a host, a machine that runs session VMs for a Cloudfield server,
+// makes to that server, its primary, on the control channel of its link.
+// internal/hostproto holds the rest of what the two agree on.
+syntax = "proto3";
+
+package cloudfield.host.v1;
+
+option go_package = "github.com/3xDevOps/cloudfield/internal/hostproto/hostpb";
+
+service Primary {
+  // First call on every control connection. The primary refuses a protocol
+  // below its minimum with FAILED_PRECONDITION and the text to show.
+  rpc Hello(HelloRequest) returns (HelloReply);
+  // Sent every 2 s. The link is up, on the host's clock, while an answer
+  // arrived within the grace period.
+  rpc Heartbeat(HeartbeatRequest) returns (HeartbeatReply);
+  // Sent every 5 s and on change.
+  rpc Report(MachineReport) returns (ReportReply);
+}
+
+message HelloRequest {
+  int32 protocol = 1;
+  int32 min_protocol = 2;
+  // version.String()
+  string release = 3;
+  string hostname = 4;
+  // /proc/sys/kernel/random/boot_id
+  string boot_id = 5;
+}
+
+message HelloReply {
+  string host_id = 1;
+  string server_id = 2;
+  int32 protocol = 3;
+  int32 min_protocol = 4;
+  string release = 5;
+  // joined | named | on | off
+  string mode = 6;
+  // 30
+  int32 grace_seconds = 7;
+}
+
+message HeartbeatRequest {
+  uint64 seq = 1;
+  int64 last_rtt_micros = 2;
+}
+
+message HeartbeatReply {
+  uint64 seq = 1;
+  string mode = 2;
+}
+
+message MachineReport {
+  uint64 mem_total_bytes = 1;
+  uint64 mem_available_bytes = 2;
+  uint64 mem_floor_bytes = 3;
+  double stall_avg60 = 4;
+  bool stall_measured = 5;
+  uint64 disk_total_bytes = 6;
+  uint64 disk_free_bytes = 7;
+  uint64 disk_floor_bytes = 8;
+  int32 cpu_count = 9;
+  double load1 = 10;
+  int32 vms_awake = 11;
+  int32 vms_paused = 12;
+  int32 vms_frozen = 13;
+  int32 vms_saved = 14;
+  bool kvm = 15;
+  // Why this machine cannot run session VMs, if it cannot.
+  string vm_host_error = 16;
+}
+
+message ReportReply {}

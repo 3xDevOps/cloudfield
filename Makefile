@@ -398,13 +398,16 @@ lint-workflows:
 vulncheck:
 	go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
 
-# The VM helper's API code (internal/guest/guestpb). buf compiles the .proto
-# in Go, so this needs no protoc; every tool is pinned here.
-BUF_TEMPLATE = {"version":"v2","plugins":[ \
-  {"local":["go","run","google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.11"],"out":"internal/guest/guestpb","opt":"paths=source_relative"}, \
-  {"local":["go","run","google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2"],"out":"internal/guest/guestpb","opt":"paths=source_relative"}]}
+# The generated API code of the VM helper (internal/guest/guestpb) and of
+# the link between a host and its primary (internal/hostproto/hostpb). buf
+# compiles the .proto in Go, so this needs no protoc; every tool is pinned
+# here.
+buf_template = {"version":"v2","plugins":[ \
+  {"local":["go","run","google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.11"],"out":"$(1)","opt":"paths=source_relative"}, \
+  {"local":["go","run","google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2"],"out":"$(1)","opt":"paths=source_relative"}]}
 proto:
-	go run github.com/bufbuild/buf/cmd/buf@v1.75.0 generate --template '$(BUF_TEMPLATE)' internal/guest/guestpb
+	go run github.com/bufbuild/buf/cmd/buf@v1.75.0 generate --template '$(call buf_template,internal/guest/guestpb)' internal/guest/guestpb
+	go run github.com/bufbuild/buf/cmd/buf@v1.75.0 generate --template '$(call buf_template,internal/hostproto/hostpb)' internal/hostproto/hostpb
 
 fmt-check:
 	@out=$$(gofmt -l .); if [ -n "$$out" ]; then echo "gofmt needed on:"; echo "$$out"; exit 1; fi
