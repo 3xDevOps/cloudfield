@@ -136,19 +136,24 @@ func (d *daemon) b5Git(ctx context.Context, w io.Writer, vm, base, mib string) e
 	cpu1, rss := usage()
 	info, _ := f.Stat()
 	// The server feeds the stream to git index-pack; time that apart.
-	idx := exec.Command("git", "index-pack", "--strict", file)
+	repo := filepath.Join(dir, "repo.git")
+	if _, err := os.Stat(repo); err != nil {
+		if out, err := exec.Command("git", "init", "--quiet", "--bare", repo).CombinedOutput(); err != nil {
+			return fmt.Errorf("git init: %w: %s", err, out)
+		}
+	}
+	idx := exec.Command("git", "--git-dir", repo, "index-pack", "--strict", file)
 	istart := time.Now()
 	iout, ierr := idx.CombinedOutput()
 	var icpu float64
-	var irss int64
 	if idx.ProcessState != nil {
 		ru := idx.ProcessState.SysUsage().(*syscall.Rusage)
-		icpu, irss = float64(ru.Utime.Nano()+ru.Stime.Nano())/1e9, ru.Maxrss
+		icpu = float64(ru.Utime.Nano()+ru.Stime.Nano()) / 1e9
 	}
 	_ = os.Remove(strings.TrimSuffix(file, ".pack") + ".idx")
 	printJSON(w, map[string]any{"vm": vm, "change_mib": mib, "head": strings.TrimSpace(head), "pack_bytes": info.Size(), "seconds": took.Seconds(),
 		"mib_per_s": float64(info.Size()) / (1 << 20) / took.Seconds(), "primary_cpu_s": (cpu1 - cpu0).Seconds(), "primary_peak_rss_kib": rss,
-		"index_pack_s": time.Since(istart).Seconds(), "index_pack_cpu_s": icpu, "index_pack_rss_kib": irss, "index_pack_error": errString(ierr), "index_pack_out": strings.TrimSpace(string(iout))})
+		"index_pack_s": time.Since(istart).Seconds(), "index_pack_cpu_s": icpu, "index_pack_error": errString(ierr), "index_pack_out": strings.TrimSpace(string(iout))})
 	return nil
 }
 
