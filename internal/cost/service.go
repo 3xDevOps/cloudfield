@@ -400,7 +400,7 @@ func (s *Service) Admit(ctx context.Context, workspace domain.WorkspaceID, membe
 		advisory = fmt.Sprintf(" (%d of %d sessions are unmetered, so the real spend is higher)",
 			st.Spend.Unmetered, st.Spend.Runs)
 	}
-	return fmt.Errorf("%w: %w: workspace %s has spent $%.2f of its $%.2f cap%s; an admin can raise the cap or set an override with `aether budget set`",
+	return fmt.Errorf("%w: %w: workspace %s has spent $%.2f of its $%.2f cap%s; an admin can raise the cap or set an override with `cloudfield budget set`",
 		permissions.ErrDenied, ErrBudgetExceeded, workspace, st.Spend.CostUSD, st.Budget.LimitUSD, advisory)
 }
 

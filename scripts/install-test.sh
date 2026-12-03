@@ -541,6 +541,7 @@ $guard env AETHER_TTY="$tmp/no-such-tty" sh "$script" --role server >"$out" 2>&1
 [ "$status" != 0 ] || fail "installer exited 0 without setting up the server"
 not_ran "aether-server setup"
 [ -x "$bindir/aether-server" ] || fail "the server binary was not installed"
+printed "did not set up the server: cloudfield-server setup asks questions and there is no terminal"
 printed "sudo cloudfield-server install --edge-url https://edge.cloudfield.ai --edge-access <account|approved-devices>"
 not_printed "This machine is your Cloudfield server"
 
@@ -559,7 +560,7 @@ plain
 
 reset "--role client, gui build fails"
 GUI_FAILS=1 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
-ends_with "aether install: the aether CLI is installed in $bindir; the desktop app is not: \`aether gui build\` exited 1; its error is above"
+ends_with "aether install: the aether CLI is installed in $bindir; the desktop app is not: \`cloudfield gui build\` exited 1; its error is above"
 not_printed "The desktop app was not built"
 
 # --- a client run from a terminal on the desktop opens the app -----------
@@ -642,7 +643,7 @@ printed "launcher $home/.local/share/applications/aether-desktop.desktop"
 not_ran "gio "
 not_printed "Cloudfield is starting"
 printed "  open Cloudfield from your applications to link your server, or in a terminal:"
-tail -n 1 "$out" | grep -q "^aether install: the desktop app is installed but did not open: \`aether gui build\` ran without its output being read: mkfifo: cannot create fifo '.*/gui-build.fifo': Operation not supported$" ||
+tail -n 1 "$out" | grep -q "^aether install: the desktop app is installed but did not open: \`cloudfield gui build\` ran without its output being read: mkfifo: cannot create fifo '.*/gui-build.fifo': Operation not supported$" ||
 	fail "the last line is not mkfifo's error"
 
 # The checks for someone to see the app come first, so a run nobody watches
@@ -655,7 +656,7 @@ not_opened
 reset "--role client whose build fails does not open the app"
 GUI_FAILS=1 DISPLAY=:0 AETHER_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 not_opened
-ends_with "aether install: the aether CLI is installed in $bindir; the desktop app is not: \`aether gui build\` exited 1; its error is above"
+ends_with "aether install: the aether CLI is installed in $bindir; the desktop app is not: \`cloudfield gui build\` exited 1; its error is above"
 
 reset "--role server on a desktop does not open the app"
 DISPLAY=:0 AETHER_TTY="$faketty" sh "$script" --role server >"$out" 2>&1 || fail "installer exited non-zero"
@@ -752,6 +753,14 @@ not_printed "warning"
 printed "  sudo aether-server setup       # on the server box"
 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 printed "  aether link <server-host>      # on a tailnet: the server's tailnet name"
+GUI_FAILS=1 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+ends_with "aether install: the aether CLI is installed in $bindir; the desktop app is not: \`aether gui build\` exited 1; its error is above"
+status=0
+# shellcheck disable=SC2086
+$guard env AETHER_TTY="$tmp/no-such-tty" sh "$script" --role server >"$out" 2>&1 || status=$?
+[ "$status" != 0 ] || fail "installer exited 0 without setting up the server"
+printed "did not set up the server: aether-server setup asks questions and there is no terminal"
+printed "sudo aether-server install --edge-url https://edge.cloudfield.ai --edge-access <account|approved-devices>"
 
 reset "a filesystem that refuses symlinks warns and installs"
 STUB_LN_FAIL=1 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"

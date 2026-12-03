@@ -372,7 +372,7 @@ func (s *State) publishPin(key ed25519.PublicKey) (pin, bool, error) {
 		p, oerr := openPin(s.path(pinFile))
 		if oerr == nil && p.Key == nil {
 			oerr = fmt.Errorf("edgeagent: %s exists but names no readable pin file, as a symbolic link to a missing file does; "+
-				"pin the edge's key with `aether-server edge trust`", s.path(pinFile))
+				"pin the edge's key with `cloudfield-server edge trust`", s.path(pinFile))
 		}
 		return p, false, oerr
 	}
@@ -410,7 +410,7 @@ func (s *State) refuseEarlierPins() error {
 		return nil
 	}
 	return fmt.Errorf("edgeagent: %s: an edge key pinned by an earlier development build, which this server does not read; "+
-		"pin the edge's key with `sudo aether-server edge trust`, or remove the old state with `sudo rm -r %s` to pin the key the edge presents at the next connection",
+		"pin the edge's key with `sudo cloudfield-server edge trust`, or remove the old state with `sudo rm -r %s` to pin the key the edge presents at the next connection",
 		strings.Join(earlier, ", "), strings.Join(dirs, " "))
 }
 
@@ -720,7 +720,7 @@ func (s *State) transferOwner(origin string, owner edgeproto.Account, report fun
 		return err
 	}
 	if prev == nil {
-		return fmt.Errorf("this server has no owner at %s; its administrator gives it one with a claim code from `aether-server edge claim-code`", origin)
+		return fmt.Errorf("this server has no owner at %s; its administrator gives it one with a claim code from `cloudfield-server edge claim-code`", origin)
 	}
 	if err := s.writeOwner(owner); err != nil {
 		return err

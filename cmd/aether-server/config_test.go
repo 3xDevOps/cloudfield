@@ -115,7 +115,7 @@ func TestConfigSetSessionRuntimeVMNamesVMInstall(t *testing.T) {
 	if err := configSet(&out, path, "session-runtime", "vm"); err != nil {
 		t.Fatal(err)
 	}
-	if want := "apply it with:\n  aether-server vm install --config " + path + " && systemctl restart aether-server\n"; !strings.HasSuffix(out.String(), want) {
+	if want := "apply it with:\n  cloudfield-server vm install --config " + path + " && systemctl restart aether-server\n"; !strings.HasSuffix(out.String(), want) {
 		t.Errorf("config set session-runtime vm printed:\n%s\nwant it to end with:\n%s", out.String(), want)
 	}
 }

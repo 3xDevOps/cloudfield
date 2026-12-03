@@ -113,7 +113,7 @@ func runChanges(args []string) error {
 // changesResume is the command that continues params' feed, naming the
 // workspace by ID so it still resolves after the workspace is deleted.
 func changesResume(p protocol.ChangesListParams) string {
-	resume := []string{"aether", "changes", "--since=" + p.Cursor}
+	resume := []string{"cloudfield", "changes", "--since=" + p.Cursor}
 	for _, f := range [][2]string{{"run", p.RunID}, {"workspace", p.WorkspaceID}, {"kinds", strings.Join(p.Kinds, ",")}} {
 		if f[1] != "" {
 			resume = append(resume, "--"+f[0]+"="+shellquote.Quote(f[1]))

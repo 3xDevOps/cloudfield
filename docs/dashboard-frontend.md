@@ -1607,7 +1607,7 @@ Removal also repairs the selection and open route before any refresh awaits.
   recorded the server's owner, and the server has not applied the claim to
   its live connection yet; says to retry), `edge-refused`
   (the edge's other refusals), `signed-out` (no valid device token; gives
-  the `aether login --edge` command), `not-member`, `device-revoked`,
+  the `cloudfield login --edge` command), `not-member`, `device-revoked`,
   `device-pending`, and `server-refused` for the server's other refusals.
   The `device-pending` page says an admin approves the device from Needs
   you, or the member from an approved device, and shows `sudo aether-server
@@ -3109,7 +3109,7 @@ shared account "<owner>'s Claude Code login is signed out" or "<owner>'s
 Claude Code sign-in was refused") with `login_problem` verbatim; on the member's own
 account it has **Sign in on Agents**, which closes the dialog and opens
 Agents, and on a shared one it says "<owner> signs in again on their Agents
-page or with `aether agent login <agent>`". While
+page or with `cloudfield agent login <agent>`". While
 the list is read again for another account the last one stays, dimmed and
 disabled, and Launch stays off until it answers. An agent
 that is not installed is not listed. **Install more agents...** below the
@@ -4710,7 +4710,7 @@ title is the alert's ("Claude Code is signed out" or "Claude Code's sign-in
 was refused"); a login-file problem shows verbatim, while a refusal is
 already the failure quoted below. On a run on another member's account it
 says that member signs in again on their Agents page or with
-`aether agent login <agent>`.
+`cloudfield agent login <agent>`.
 
 ### Dictation
 
@@ -5893,7 +5893,7 @@ localops: listen on 127.0.0.1:8000: bind: address already in use
 
 The server-hosted dashboard has no machine of the viewer's to open a port on.
 There the button is **Open on your own computer**, and it shows
-`aether forward <session-id> <port>` beside **Copy the command**.
+`cloudfield forward <session-id> <port>` beside **Copy the command**.
 
 **Control.** Input to the page is serialized by one lease per session browser
 (`dev.control.*`, surface `browser`). The server fences every mutation by the
@@ -7486,7 +7486,7 @@ install command appears above the dock. Use **Copy login command** or
 **Copy install command**, paste at a shell prompt, review the command, then
 press Enter. Resize the dock by dragging its visible top grip or using the expand/shrink button;
 both stop at the space available to the dock. A gateway without a terminal
-socket prints the `aether terminal` commands.
+socket prints the `cloudfield terminal` commands.
 **Check** re-reads `agent.list` and lists
 **Installed**, **Enhanced installed** and **Login found** or **No login
 found**, or **Signed out:** or **Sign-in refused:** with `login_problem` when
@@ -7565,13 +7565,13 @@ rest on the server; success names the account and the signing key's
 fingerprint, and **Close** returns to the page, whose **GitHub** disclosure
 then opens on "Connected in this session as `<login>`" - the connection is
 React state that a reload loses. Server refusals - most often `github: not
-logged in to github.com in the environment terminal; run aether github
+logged in to github.com in the environment terminal; run cloudfield github
 connect` - render verbatim in the same
 monospace pane the Repository step gives git's output, because gh's answer
 runs to several lines, and leave the screen open to retry.
 
 Where the gateway serves no terminal socket the screen gives the CLI path
-and nothing else: `aether terminal`, the same `gh auth login`, then `aether
+and nothing else: `cloudfield terminal`, the same `gh auth login`, then `cloudfield
 github connect`. There is no **I've logged in** button there - with no
 terminal to log in through, the whole flow is the CLI's. The login command
 itself lives in `src/lib/github.ts`, so the screen and the Playwright spec
@@ -7849,7 +7849,7 @@ link '<link>'`, then approve that device. **Merge with another member**
 opens a dialog with two tabs:
 
 - **Get a merge code** sends `member.merge.start` and shows the code, a
-  per-second expiry countdown and `aether member merge <code>`. Proposing
+  per-second expiry countdown and `cloudfield member merge <code>`. Proposing
   and cancelling publish no event, so `connect` re-reads
   `member.merge.pending` every 5 seconds while that code is valid or a
   proposal is open, dialog closed or not, and when the tab wakes. Only the
@@ -8066,7 +8066,7 @@ the script printed (`components/launch/setup-output.tsx`, from the error's
 `setup_output`).
 When the refusal is a pending source mirror with a revision to adopt (error
 data `adopt_command`), the New session dialog shows the server's reason with
-its closing `aether workspace mirror adopt` command moved into a code block
+its closing `cloudfield workspace mirror adopt` command moved into a code block
 with a copy button. An admin also gets **Open workspace settings**, which leads to
 **Review source mirror → Adopt candidate**; other members read where an admin
 adopts it.
@@ -8109,7 +8109,7 @@ while one of its entries is visible, so the nav and search never disagree.
 | You | Usage (`usage`) | Subscription usage (`subscription-usage`) |
 | This computer | This computer (`this-computer`) | Link (`link`); Syncing: Sync daemon (`sync-daemon`), Mirror session files (`mirror`); Danger zone (`danger-zone`) |
 | Server | Server (`server`) | Status: Version (`version`), Tailnet dashboard, Disk and performance (`disk`); Admin: Docker inside sessions (`docker`), Retained sandboxes (`retained-containers`) |
-| Server | Machines (`machines`) | The server's machine (`machine`), Last refusals, Last 24 hours and 14 days |
+| Server | Machines (`machines`) | The server's machine (`machine`), titled This server (primary) once a host exists; one section per host; Last refusals, Last 24 hours and 14 days |
 | Server | Remote access (`remote-access`) | Edge (`edge`) |
 
 **Addressing.** The route is `{name: "settings", params: {section}}`, and
@@ -8358,6 +8358,52 @@ Categories:
     connected, it says so and **Refresh** is disabled. A failed read shows the error verbatim with **Try again**
     and keeps the last figures, saying they are from the last good read.
 
+  - **Hosts.** A host is a machine that joined the server with
+    `cloudfield-server host join` to run its session VMs. When the server
+    answers `host.list` (`hosts.tsx`), the page reads it on the same
+    schedule as `server.capacity`. With no host, and no failed read of
+    them, the page is exactly the one above; so is it when `host.list`
+    answers `method not found`. Above the hosts: `A host runs no sessions in this
+    release. Turning one on does not start sessions there yet.` With one, the first section is
+    titled **This server (primary)**, and each host follows it as its own
+    section, titled with its name, its mode as a badge (`Joined, not taking
+    sessions`, `Off`, `Only when named`, `On`):
+    - **Link**: `Connected` with the round trip, `Unreachable` since when,
+      or `Not connected` since the server started; the server's last
+      refusal of the host's key (`refusal`) verbatim; and, when
+      `second_connection_at` is set, that another machine connected with
+      the host's key while it was connected and the server closed it.
+    - **Release**, with `Needs update` when `needs_update` is set.
+    - **Fingerprint** of the host's key, with a copy button. A `joined`
+      host says a super admin compares it with the one the join command
+      printed, then turns the machine on; a super admin's card also
+      carries `Not checked yet`.
+    - **Mode**, for a super admin: **Off**, **Only when named** and **On**
+      as pills, each with one line on what it means. A `joined` host has
+      none chosen; picking one opens **Is this the machine you joined?**
+      with the fingerprint, and **They match** saves it. Later picks save
+      at once (`host.set`).
+    - **Let this machine serve my home**, every member's own switch
+      (`host.member.set`): a machine that serves your home can read and
+      write all of it: your agent logins, your gh token, and files your
+      sessions on every machine use.
+    - **Session cap**: a number and **Save** for a super admin
+      (`host.set`), the number for anyone else.
+    - **Workspaces**, for a super admin: one checkbox per workspace,
+      saved on click (`host.workspace.set`). A workspace the super admin
+      does not reach shows by its id.
+    - **Memory** and **Disk** from the host's last report, as meters marked
+      at what the host keeps free, and **Session VMs** with
+      `vm_host_error` verbatim. With no current report the page says when
+      the last one arrived, or that none has, and shows no figure.
+    - **Remove this machine**, for a super admin, behind a confirmation
+      that says what removing does not erase (`host.remove`).
+
+    Not connected to the server, the page says the hosts are as last read.
+    A failed read of an empty list leaves the page hostless.
+    On a `joined` host the switch, the cap and the workspaces are disabled
+    until a super admin picks a mode. A failed change shows the server's
+    error under its control.
   [failure-handling.md](failure-handling.md#what-the-server-did-for-want-of-memory-or-disk)
   defines the counters.
 - **Session limits**, a row in **Server › Admin**, for admins when the server
@@ -8398,7 +8444,7 @@ Categories:
   after an install the admin started from it; it never shows for a plain
   `on` or `unsupported`. Dismissal is persisted as `sysboxNudgeDismissed`.
   Non-admins and older servers see neither. An `off` reason is shown
-  verbatim; the not-root reason, which contains `sudo aether-server sysbox
+  verbatim; the not-root reason, which contains `sudo cloudfield-server sysbox
   install`, hides **Install** and offers that command with a copy button.
 - **Remote access**, when the server answers `server.edge` (the `edge`
   store slice, read at hydration): the **Edge** URL or `Off`, the copyable
@@ -8415,7 +8461,7 @@ Categories:
   another server than the one shown (`The gateway now reaches another
   server; reload and try again.`), and reads `server.edge` again. A
   `token-revoked` or `not-signed-in` refusal from the claim signs in again
-  and repeats it once. Without those verbs it shows `aether edge connect` to
+  and repeats it once. Without those verbs it shows `cloudfield edge connect` to
   copy ([edge.md](edge.md#server-id-and-claiming)).
 
 Repository settings, base freshness and the source mirror live on the
@@ -8500,7 +8546,7 @@ first two:
 | off | no subscription, or one the server has dropped | unchecked |
 | blocked | `Notification.permission` is `denied` | how to allow notifications in the browser |
 | unsupported, `desktop` | the Electron shell | that the desktop app notifies by itself |
-| unsupported, `gateway` | any gateway but the server's own | that `aether gui` cannot be opened by a notification later |
+| unsupported, `gateway` | any gateway but the server's own | that `cloudfield gui` cannot be opened by a notification later |
 | unsupported, `home-screen` | no Web Push, on an iPhone or iPad outside a home-screen app | install steps in a dismissible callout (kept in `localStorage`) in place of the switch, and a link to [Add it to your home screen](networking.md#add-it-to-your-home-screen) |
 | unsupported, `browser` | no Web Push anywhere else, the Android app's WebView included | the same link |
 
@@ -8784,7 +8830,7 @@ code, and **Open link** opens it as a handed-over link, so a join or claim
 link can be given before signing in; anything else answers
 `That is not an invitation or claim link.` A join or claim link entered in
 the Tailscale or SSH address field opens the same way. A link whose member
-is pending says **Waiting for an admin to approve you** with the `aether
+is pending says **Waiting for an admin to approve you** with the `cloudfield
 member approve` command instead of **Connected**, and reconnects only on
 **Continue**, because a pending member's hydration fails. The relay panel
 stays mounted, hidden, while another card is shown, so a link in flight
@@ -8824,7 +8870,7 @@ else the first agent is the filled button, with **Skip for now** beside Back. A 
 a dash in the step list instead of a check. On a phone the setup
 sub-screen's Back row scrolls with the page rather than sticking over the
 cards. A gateway that cannot
-install agents says to run `aether agent add` from a terminal instead.
+install agents says to run `cloudfield agent add` from a terminal instead.
 
 First session is the launch form, not a copy of it: `RunFields` and
 `useAgentChoice` from `src/components/launch/run-fields.tsx` are what the
@@ -9090,12 +9136,12 @@ that runs a newer release than a client refuses that client
     While the server is behind (its row says *available*, or
     `update.check` reports `server_behind` because the server's own
     release check failed), the client row adds *Update the server first,
-    from its row above or with aether server update; this client updates
+    from its row above or with cloudfield server update; this client updates
     after it.* When `update.check` reports `server_first`, `update.apply`
     would refuse, so the client row drops **Update now**; a member is told
-    to ask an admin to run `aether server update`.
+    to ask an admin to run `cloudfield server update`.
   - **Members** see *Server X is available.* and *Ask an admin to run
-    `aether server update`; this client updates after it.*, with no
+    `cloudfield server update`; this client updates after it.*, with no
     buttons. A failed update shows the server's error and says to ask an
     admin.
 - **Server phases.** `server.update` events land on the `server` slice
@@ -9165,7 +9211,7 @@ that runs a newer release than a client refuses that client
 
   When `update.check`'s top-level `can_self_update` is not `true` (a packaged or a
   development build), there is no button and no
-  `aether update`. One line names `target_version`, such as *This aether cannot
+  `cloudfield update`. One line names `target_version`, such as *This cloudfield cannot
   update itself. Install vX from its release page.*, followed by a link to
   that tag's GitHub release page. The link appears only when the tag has
   the `vMAJOR.MINOR.PATCH[-PRERELEASE]` form.
@@ -9184,7 +9230,7 @@ that runs a newer release than a client refuses that client
   after the re-checks report this machine as current:
   - the paths replaced;
   - the `restart_command` for a co-located `cloudfield-server`;
-  - a rebuild still running, or its real error with `aether gui build`.
+  - a rebuild still running, or its real error with `cloudfield gui build`.
 
   A `403` answer means the macOS dialog was cancelled or the password
   refused: *Update cancelled, nothing was changed.*, muted, with the
@@ -9214,7 +9260,7 @@ that runs a newer release than a client refuses that client
   The reverse direction is `ServerTooOldBanner`: when the server release
   is older than this client's (release cores compared, so a source build of
   the same release does not count), `App` floats *This server is older than
-  this app*, the versions and `aether server update` over the mounted
+  this app*, the versions and `cloudfield server update` over the mounted
   shell. The check can answer while a form is half filled, so the warning
   never replaces the shell or takes focus. The server version is whichever
   was read last: `server.info` on a hydration, or the live server half of
@@ -9236,10 +9282,10 @@ that runs a newer release than a client refuses that client
   published release matches the server; the click then installs nothing
   and shows that error. Progress, the real error and a cancelled
   administrator prompt share one status live region. The manual command
-  (`aether update`, or `sudo aether update` for a *manual* install) is
+  (`cloudfield update`, or `sudo aether update` for a *manual* install) is
   chosen by the dashboard; the `command` a -32005 carries is ignored, so a
   server cannot choose what a member pastes into a terminal. It is
-  followed by what makes it take effect: *Then restart `aether gui` and
+  followed by what makes it take effect: *Then restart `cloudfield gui` and
   reload this page.*, or in the desktop shell *Then quit and reopen the
   desktop app.*, because the running gateway keeps the binary it started
   with. A client that cannot update itself gets neither button nor
@@ -9250,7 +9296,7 @@ that runs a newer release than a client refuses that client
   - under the desktop shell, the gateway relaunches and the page comes
     back on the new version;
   - in a browser tab, the gate says *Cloudfield X is installed.*, says to
-    restart `aether gui`, and offers **Reload**.
+    restart `cloudfield gui`, and offers **Reload**.
 
   A later `update.check` that reached the server (`server_version` set, no
   `server_error`) and reports `client_update_required: false` ends the

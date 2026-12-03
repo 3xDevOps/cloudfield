@@ -151,7 +151,7 @@ export function SignedOutNote({ agent, owner, onSignIn }: { agent: AgentInfo | u
     >
       <p className="font-code text-ui-sm">{agent.login_problem}</p>
       <p className="mt-1">
-        {owner ? <>{owner} signs in again on their Agents page or with <code className="font-code">aether agent login {agent.name}</code>.</> : 'Sign in again on the Agents page.'}
+        {owner ? <>{owner} signs in again on their Agents page or with <code className="font-code">cloudfield agent login {agent.name}</code>.</> : 'Sign in again on the Agents page.'}
         {agent.login_blocks_launch && ' Until then a launch here is refused, unless a workspace variable signs the agent in.'}
       </p>
     </Callout>

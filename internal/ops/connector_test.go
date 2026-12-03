@@ -1112,7 +1112,7 @@ func TestConnectorAnswerAndDecide(t *testing.T) {
 		protocol.MethodRunInputRespond, `{"run_id":"run-8","request_id":"req-8","option_id":"once","always":"session"}`)
 	if text, out := run(t, cs, "aether_decide_approval", map[string]any{"run_id": "run-4", "answer_id": "req-4", "decision": "allow", "action": "Run rm -rf build", "always": true}); out["always"] != true ||
 		!strings.Contains(text, " Cloudfield now allows later requests to use a tool without asking in this session and every subsession under it, replacing a subsession's own choice; sudo requests, plan approvals and questions still ask.") ||
-		!strings.Contains(text, "or with aether session set run-4 --permission-prompts ask.") {
+		!strings.Contains(text, "or with cloudfield session set run-4 --permission-prompts ask.") {
 		t.Fatalf("a decision with always = %q %v", text, out)
 	}
 
