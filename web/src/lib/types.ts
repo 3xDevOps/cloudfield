@@ -320,6 +320,8 @@ export interface Run {
   unanswered_questions?: number
   /** Correlated native requests; independent of execution status. */
   pending_inputs?: RunInputRequest[]
+  /** When the oldest of `pending_inputs` a person can answer opened; absent while paused and on older servers. */
+  needs_you_since?: string
   /** The run's latest coord.report until conditions, live or ended. */
   wait_conditions?: WaitCondition[]
   /** Last run.status reason, sanitized like the event payload. */
@@ -759,7 +761,7 @@ export interface DiskUsage {
   snapshot_bytes?: number
   /** Session VM disks and saved states; absent on a server that runs no VMs. */
   vm_bytes?: number
-  /** Saved memory of sleeping session VMs, included in vm_bytes. */
+  /** Memory files of sleeping and woken session VMs, included in vm_bytes. */
   vm_state_bytes?: number
   warnings?: string[]
   docker?: DockerDiskUsage
