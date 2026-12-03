@@ -1,0 +1,31 @@
+diff --git a/internal/runtime/vm/fakes_test.go b/internal/runtime/vm/fakes_test.go
+index 3f3551abc..31dbcea72 100644
+--- a/internal/runtime/vm/fakes_test.go
++++ b/internal/runtime/vm/fakes_test.go
+@@ -495,6 +495,8 @@ type fakeVMM struct {
+ 	rebootOnResume bool
+ 	resumeWrites   string
+ 	events         string
++	// killed is set once the unit stops: a dead monitor writes nothing more.
++	killed atomic.Bool
+ }
+ 
+ func startVMM(socket string, args []string, exit func()) (*fakeVMM, error) {
+@@ -557,6 +559,9 @@ func startVMM(socket string, args []string, exit func()) (*fakeVMM, error) {
+ 			if v.snapshotHold != nil {
+ 				v.snapshotHold <- struct{}{}
+ 				<-v.snapshotHold
++				if v.killed.Load() {
++					return
++				}
+ 			}
+ 			var req struct {
+ 				Destination string `json:"destination_url"`
+@@ -591,6 +596,7 @@ func startVMM(socket string, args []string, exit func()) (*fakeVMM, error) {
+ // Close alone leaves the listener to Serve when Serve has not tracked it yet,
+ // and Serve's late close would unlink the socket of the unit's next monitor.
+ func (v *fakeVMM) close() {
++	v.killed.Store(true)
+ 	_ = v.srv.Close()
+ 	_ = v.listener.Close()
+ }

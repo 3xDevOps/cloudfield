@@ -1,0 +1,60 @@
+diff --git a/go.mod b/go.mod
+index b57a2b1dd..5bd085637 100644
+--- a/go.mod
++++ b/go.mod
+@@ -152,3 +152,5 @@ require (
+ 	modernc.org/mathutil v1.7.1 // indirect
+ 	modernc.org/memory v1.12.1 // indirect
+ )
++
++replace github.com/hanwen/go-fuse/v2 => /tmp/lead/scratch/1594/go-fuse
+diff --git a/internal/guest/home/fs_linux.go b/internal/guest/home/fs_linux.go
+index 344906a6e..a19a0fb0d 100644
+--- a/internal/guest/home/fs_linux.go
++++ b/internal/guest/home/fs_linux.go
+@@ -204,6 +204,7 @@ type node struct {
+ 	// opened is the host file the guest's cache of the node is of: the one
+ 	// the node was created with, or last opened.
+ 	opened version
++	latest *file
+ }
+ 
+ // version tells apart two host files at one path, or one file before and
+@@ -307,6 +308,13 @@ func (n *node) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs
+ }
+ 
+ func (n *node) Getattr(ctx context.Context, f fs.FileHandle, out *fuse.AttrOut) syscall.Errno {
++	if _, ok := f.(*file); ok {
++		n.mu.Lock()
++		if n.latest != nil {
++			f = n.latest
++		}
++		n.mu.Unlock()
++	}
+ 	req := &guestpb.HomeNodeRequest{Path: n.path(), Handle: handleOf(f)}
+ 	r, errno := call(ctx, n.fsys, func(ctx context.Context) (*guestpb.HomeEntryReply, error) { return n.fsys.api.Getattr(ctx, req) })
+ 	if errno == 0 {
+@@ -431,6 +439,7 @@ func (n *node) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint32, s
+ 	f := &file{handle: h, inode: n.EmbeddedInode(), fsys: n.fsys}
+ 	n.mu.Lock()
+ 	v := versionOf(r.GetAttr())
++	n.latest = f
+ 	if v == n.opened {
+ 		n.mu.Unlock()
+ 		return f, fuse.FOPEN_KEEP_CACHE, 0
+@@ -510,6 +519,13 @@ func (f *file) Fsync(ctx context.Context, flags uint32) syscall.Errno {
+ func (f *file) Flush(context.Context) syscall.Errno { return 0 }
+ 
+ func (f *file) Release(ctx context.Context) syscall.Errno {
++	if n, ok := f.inode.Operations().(*node); ok {
++		n.mu.Lock()
++		if n.latest == f {
++			n.latest = nil
++		}
++		n.mu.Unlock()
++	}
+ 	req := &guestpb.HomeHandleRequest{Handle: f.handle}
+ 	_, errno := call(context.WithoutCancel(ctx), f.fsys, func(ctx context.Context) (*guestpb.HomeErrnoReply, error) { return f.fsys.api.Release(ctx, req) })
+ 	return errno
+untracked: internal/guest/home/held_scratch_linux_test.go
+untracked: internal/guest/home/torn_scratch_linux_test.go

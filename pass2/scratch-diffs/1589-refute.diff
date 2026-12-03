@@ -1,0 +1,46 @@
+diff --git a/internal/devexec/supervisor_linux_test.go b/internal/devexec/supervisor_linux_test.go
+index ae777143a..16254d68a 100644
+--- a/internal/devexec/supervisor_linux_test.go
++++ b/internal/devexec/supervisor_linux_test.go
+@@ -218,7 +218,27 @@ func (p *supervisorProcess) exited(t *testing.T, want int) {
+ 			t.Fatalf("supervisor exit = %v, want %d", err, want)
+ 		}
+ 	case <-time.After(8 * time.Second):
+-		t.Fatal("supervisor did not exit within cleanup bound")
++		out, _ := exec.Command("ps", "-eo", "pid,ppid,pgid,tpgid,stat,wchan:30,etimes,args", "--forest").CombinedOutput()
++		var b strings.Builder
++		for _, l := range strings.Split(string(out), "\n") {
++			if strings.Contains(l, strconv.Itoa(p.process.Pid)) || strings.Contains(l, "bash") || strings.Contains(l, "PID") {
++				b.WriteString(l + "\n")
++			}
++		}
++		kids, _ := childrenOf(p.process.Pid)
++		for _, k := range kids {
++			st, _ := os.ReadFile(fmt.Sprintf("/proc/%d/status", k))
++			for _, l := range strings.Split(string(st), "\n") {
++				if strings.HasPrefix(l, "Sig") || strings.HasPrefix(l, "Shd") || strings.HasPrefix(l, "State") || strings.HasPrefix(l, "Name") {
++					b.WriteString(fmt.Sprintf("%d %s\n", k, l))
++				}
++			}
++			stack, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stack", k))
++			wchan, _ := os.ReadFile(fmt.Sprintf("/proc/%d/wchan", k))
++			sc, _ := os.ReadFile(fmt.Sprintf("/proc/%d/syscall", k))
++			b.WriteString(fmt.Sprintf("%d wchan=%s syscall=%s stack=%s\n", k, wchan, sc, stack))
++		}
++		t.Fatalf("supervisor did not exit within cleanup bound\n%s", b.String())
+ 	}
+ }
+ 
+@@ -521,7 +541,11 @@ exit 42`)
+ }
+ 
+ func TestSupervisorStopHangsUpInteractiveLoginShell(t *testing.T) {
+-	for _, shell := range []string{"/bin/sh", "/bin/bash"} {
++	shells := []string{"/bin/sh", "/bin/bash"}
++	if s := os.Getenv("SCRATCH_BASH"); s != "" {
++		shells = []string{s}
++	}
++	for _, shell := range shells {
+ 		t.Run(filepath.Base(shell), func(t *testing.T) {
+ 			if _, err := os.Stat(shell); err != nil {
+ 				t.Skip(err)

@@ -1,0 +1,4 @@
+--- FAIL: TestSupervisorStopHangsUpInteractiveLoginShell (6.27s)
+    --- FAIL: TestSupervisorStopHangsUpInteractiveLoginShell/bash-delay2 (6.26s)
+        supervisor_linux_test.go:569: stop took 3.404950664s of its 10s grace
+FAIL

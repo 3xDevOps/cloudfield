@@ -1,0 +1,96 @@
+47158064381 144437655291 suite / integration (server-rest, browser)
+47158064381 144446676768 CI gate
+gh: Server Error (HTTP 502)
+47150762782 { 
+47150762782   "message": "Server Error" 
+47150762782 } 
+47131754304 144343162526 suite / integration (server-chaos, agents, smoke)
+47131754304 144352425083 CI gate
+47128719571 144332314376 build-and-test
+47128719571 144332316783 suite / windows-install / install (pwsh, Node downloaded, desktop source)
+47128719571 144341595836 CI gate
+47119436357 144299563982 suite / kvm / make test-kvm (memory)
+47119436357 144309610676 CI gate
+47106154561 144252506773 unit-tests (sshd 2/2) / run
+47106154561 144257632345 CI gate
+47096953579 144220475121 unit-tests (scheduler 1/2) / run
+47096953579 144225668649 CI gate
+47095402781 144215056237 suite / integration (scheduler, other packages) / run
+47095402781 144220021033 CI gate
+47090273808 144197182508 unit-tests (cli) / run
+47090273808 144202199255 CI gate
+47084716434 144177685691 build-and-test
+47084716434 144177685752 lint
+47084716434 144177686271 suite / integration (server-chaos, agents, smoke)
+47084716434 144177686496 suite / integration (server-rest, browser)
+47084716434 144177686535 suite / dashboard-e2e (3/3)
+47084716434 144177686601 suite / release-build (binaries, desktop, android)
+47084716434 144177686647 unit-tests (sshd 1/2) / run
+47084716434 144177686661 unit-tests (sshd 2/2) / run
+47084716434 144177686738 suite / integration (scheduler, other packages) / run
+47084716434 144177686756 unit-tests (cli) / run
+47084716434 144177686778 suite / dashboard-e2e (1/3)
+47084716434 144177686897 suite / edge-image / build, smoke and upgrade (amd64)
+47084716434 144177686944 suite / integration (server-restart, server-flows) / run
+47084716434 144177686945 suite / dashboard-e2e (2/3)
+47084716434 144182475627 CI gate
+47081332304 144165894615 script-tests / run
+47081332304 144171378141 CI gate
+47079524996 144159576930 build-and-test
+47079524996 144165615001 CI gate
+47069140475 144123877762 suite / windows
+47069140475 144128465431 CI gate
+47050687900 144061657269 suite / windows-install / install (powershell, Node on PATH, desktop zip)
+47050687900 144073835694 CI gate
+47042166194 144033026824 build-and-test
+47042166194 144036553780 CI gate
+47034381726 144006896521 suite / windows-install / install (powershell, Node on PATH, desktop zip)
+47034381726 144010459710 CI gate
+47027174299 143982905005 suite / integration (scheduler, other packages) / run
+47027174299 143992650065 CI gate
+47012365305 143933274572 suite / integration (scheduler, other packages) / run
+47012365305 143937392877 CI gate
+46994147398 143869022687 suite / arm64
+46994147398 143875005972 CI gate
+46984463427 143834393301 suite / windows
+46984463427 143843232845 CI gate
+gh: Server Error (HTTP 502)
+46981908548 { 
+46981908548   "message": "Server Error" 
+46981908548 } 
+46979369234 143815939525 suite / edge-image / build, smoke and upgrade (amd64)
+46979369234 143824613044 CI gate
+46976455091 143805308390 suite / integration (server-rest, browser)
+46976455091 143805308920 suite / edge-image / build, smoke and upgrade (amd64)
+46976455091 143815642650 CI gate
+46973115965 143793202621 suite / edge-image / build, smoke and upgrade (amd64)
+46973115965 143804707184 CI gate
+46958574876 143739890044 suite / windows-install / install (powershell, Node on PATH, desktop zip)
+46958574876 143754330402 CI gate
+46953135022 143719959092 suite / integration (scheduler, other packages)
+46953135022 143739310966 CI gate
+46948504415 143703381859 suite / dashboard-e2e (1/3)
+46948504415 143715885628 CI gate
+46422685041 141861699577 suite / integration (scheduler, other packages)
+46422685041 141880154627 CI gate
+46403271815 141795040778 suite / windows-install / update (amd64, running aether.exe and desktop)
+46403271815 141809614808 CI gate
+46397332445 141778658398 suite / windows
+46397332445 141783399229 CI gate
+46380957460 141719749238 lint
+46380957460 141728893631 CI gate
+46377927624 141709874131 build-and-test
+46377927624 141709874622 suite / integration (server-chaos, agents, smoke)
+46377927624 141718277922 CI gate
+gh: Server Error (HTTP 502)
+46371683888 { 
+46371683888   "message": "Server Error" 
+46371683888 } 
+46369264905 141684645167 suite / windows
+46369264905 141689500344 CI gate
+46365824179 141671230949 build-and-test
+46365824179 141681852448 CI gate
+46360352793 141653938123 suite / integration (server-chaos, agents, smoke)
+46360352793 141663505465 CI gate
+46353341024 141631732683 build-and-test
+46353341024 141636467725 CI gate

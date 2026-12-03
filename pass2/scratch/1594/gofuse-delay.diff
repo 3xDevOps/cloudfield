@@ -1,0 +1,22 @@
+diff --git a/aether-cache/go-mod/github.com/hanwen/go-fuse/v2@v2.12.1/fs/bridge.go b/tmp/lead/scratch/1594/go-fuse/fs/bridge.go
+index f1549ee86..e5cbf0293 100644
+--- a/aether-cache/go-mod/github.com/hanwen/go-fuse/v2@v2.12.1/fs/bridge.go
++++ b/tmp/lead/scratch/1594/go-fuse/fs/bridge.go
+@@ -9,6 +9,7 @@ import (
+ 	"log"
+ 	"sync"
+ 	"syscall"
++	"os"
+ 	"time"
+ 
+ 	"github.com/hanwen/go-fuse/v2/fuse"
+@@ -954,6 +955,9 @@ func (b *rawBridge) SetLkw(cancel <-chan struct{}, input *fuse.LkIn) fuse.Status
+ }
+ 
+ func (b *rawBridge) Release(cancel <-chan struct{}, input *fuse.ReleaseIn) {
++	if os.Getenv("SCRATCH_RELEASE_DELAY") != "" {
++		time.Sleep(20 * time.Millisecond)
++	}
+ 	e, f := b.releaseFileEntry(input.NodeId, input.Fh)
+ 	if f == nil {
+ 		return

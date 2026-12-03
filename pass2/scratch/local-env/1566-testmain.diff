@@ -1,0 +1,29 @@
+diff --git a/internal/coordcli/hooks_test.go b/internal/coordcli/hooks_test.go
+index 3a27bd70c..20a04c3ce 100644
+--- a/internal/coordcli/hooks_test.go
++++ b/internal/coordcli/hooks_test.go
+@@ -15,6 +15,7 @@ import (
+ 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
+ 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+ 	"github.com/3xDevOps/cloudfield/internal/domain"
++	"github.com/3xDevOps/cloudfield/internal/envname"
+ 	"github.com/3xDevOps/cloudfield/internal/events"
+ 	"github.com/3xDevOps/cloudfield/internal/overlap"
+ 	"github.com/3xDevOps/cloudfield/internal/protocol"
+@@ -31,6 +32,16 @@ func hookMailbox(t *testing.T) (*coord.Service, *store.DB, string, domain.RunID)
+ 	return hookRun(t, nil, true)
+ }
+ 
++// TestMain clears the variables a Cloudfield session sets, under both
++// names, so the tests behave the same when run inside a session.
++func TestMain(m *testing.M) {
++	for _, name := range coordtransport.SessionEnv {
++		_ = os.Unsetenv(name)
++		_ = os.Unsetenv(envname.New(name))
++	}
++	os.Exit(m.Run())
++}
++
+ // outsideEnhancedRun keeps an AETHER_ENHANCED inherited from an Aether run
+ // container from short-circuiting the hook under test.
+ func outsideEnhancedRun(t *testing.T) {

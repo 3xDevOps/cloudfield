@@ -1,0 +1,64 @@
+diff --git a/internal/edge/edgetest/carry_test.go b/internal/edge/edgetest/carry_test.go
+index 6f6f8cf64..805cb88a0 100644
+--- a/internal/edge/edgetest/carry_test.go
++++ b/internal/edge/edgetest/carry_test.go
+@@ -277,6 +277,15 @@ func TestRegionalRelayThatRefusesConnections(t *testing.T) {
+ 
+ 	// A client that has not met the failure asks for a relay and gets none.
+ 	handoffs := h.regional(g.origin).Handoffs
++	if os.Getenv("SCRATCH_REENROLL") != "" {
++		h.proxy.closeLinks()
++		eventually(t, "scratch: the server choosing the relay again", func() error {
++			if n := h.regional(g.origin).Servers; n != 1 {
++				return fmt.Errorf("%d", n)
++			}
++			return nil
++		})
++	}
+ 	bo := h.login(bob)[0]
+ 	h.join(h.control(al, s), bo, s, "collaborator")
+ 	alive(t, "a later connection", h.mustDial(bo, s))
+diff --git a/internal/edge/edgetest/regional_test.go b/internal/edge/edgetest/regional_test.go
+index cb283a932..7dfb5fad4 100644
+--- a/internal/edge/edgetest/regional_test.go
++++ b/internal/edge/edgetest/regional_test.go
+@@ -9,6 +9,7 @@ import (
+ 	"net"
+ 	"net/http"
+ 	"net/http/httptest"
++	"os"
+ 	"slices"
+ 	"sync"
+ 	"sync/atomic"
+@@ -46,6 +47,9 @@ func (h *harness) newRegional() *regionalRelay {
+ 	g.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+ 		if r.URL.Path == edgeproto.PathRegionalInfo {
+ 			time.Sleep(time.Duration(g.delay.Load()))
++			if os.Getenv("SCRATCH_SLOW_RELAY") != "" {
++				time.Sleep(350 * time.Millisecond)
++			}
+ 		} else if g.refusing.Load() {
+ 			http.Error(w, `{"error":"connections refused by the test"}`, http.StatusServiceUnavailable)
+ 			return
+diff --git a/internal/sshd/edge.go b/internal/sshd/edge.go
+index 75e193722..8b58f1117 100644
+--- a/internal/sshd/edge.go
++++ b/internal/sshd/edge.go
+@@ -7,6 +7,7 @@ import (
+ 	"fmt"
+ 	"log/slog"
+ 	"net"
++	"os"
+ 	"slices"
+ 	"strings"
+ 	"time"
+@@ -260,6 +261,9 @@ func (s *Server) admitEdge(ctx context.Context, grant edgeproto.Grant, key ssh.P
+ 	if err != nil {
+ 		return nil, err
+ 	}
++	if invitation != "" && os.Getenv("SCRATCH_STALL") != "" {
++		<-ctx.Done()
++	}
+ 	dev, err := s.edgeDevice(ctx, ids, m.ID, grant.Account, keyLine, label)
+ 	if err != nil {
+ 		return nil, err

@@ -1,0 +1,96 @@
+# Merge queue failures, 2026-12-02T17:30Z to 2026-12-03T17:40Z
+
+Source: `gh run list --event merge_group --status failure --created '>2026-12-02T17:30:00Z' --limit 200` on 3xDevOps/cloudfield.
+
+- Failed runs found: 27 (PR 1255, 1378, 1391 x2, 1392, 1395, 1396 x2, 1398, 1402, 1406, 1420 x2, 1470, 1476, 1477 x3, 1491, 1515, 1521, 1524, 1545, 1561, 1567, 1583, 1585). All 27 are named `CI`.
+- Failed jobs: 70 (27 are the `CI gate` job, which only reports the others; 43 are real jobs).
+- Read: for all 27 runs I fetched the job list and the `--log-failed` output of every failed job (saved under /tmp/lead/queue/log-<jobid>.txt), grepped it, and read the failing step's cause. For run 47084716434 (PR 1477, a compile error) I read the error in the sshd, scheduler-integration, dashboard, release-build, edge-image, unit and lint jobs by grep; I did not read each of its 16 failed jobs line by line. Gate-job logs were not read beyond their exit code.
+- "Merged unchanged" method: the queue branch is a one-parent squash commit on `main`, so the PR head at the time cannot be read from it. I used each PR's timeline (`gh api issues/<n>/timeline`): a run counts as "unchanged" when the PR has no `head_ref_force_pushed` or `committed` event after the run's creation time and it merged later. Files: /tmp/lead/scratch/queue/verdict.txt. This is inferred, not a sha comparison.
+- Of the 27 runs: 21 were on a PR that merged with no push after the run; 4 were on a PR that was pushed to afterwards (47079524996, 47084716434, 46984463427, 47081332304); 1 is PR 1583 (still open, no push after); PR 1477 run 47095402781 counts as unchanged.
+- No test run, issue opened, comment or re-run was done.
+
+## Failing tests
+
+Each row says "unchanged" when the PR merged later with no push after that run, "head changed" when it was pushed to afterwards.
+
+| Test (package or spec) | Failure message | Runs | Run ids / job ids | PRs removed, merged unchanged? | Existing issue |
+|---|---|---|---|---|---|
+| internal/edge/agent `TestCarriedEndsAGraceThatFired` | `relayed_test.go:284: the grace closed a connection the edge listed` (the other run reports it at :293) | 2 | 47042166194 / 144033026824 (build-and-test, Unit tests); 47128719571 / 144332314376 (build-and-test, Unit tests) | PR 1255: merged unchanged. PR 1524: merged unchanged | #1587 (open); also #1455 (open) |
+| `aether-edge-smoke` relay container step (suite / edge-image, "Smoke-test the edge image") | `edge-image-smoke: FAIL: aether-edge-smoke-<n>-6 exited 1 after SIGTERM, 0 s: ... INFO aether-edge: serving regional=https://relay.example.test ...` then `aether-edge: close tcp [::]:8443: use of closed network connection` | 3 | 46973115965 / 143793202621; 46979369234 / 143815939525; 46981908548 / 143825199542 | PR 1396: merged unchanged (both runs). PR 1395: merged unchanged | none |
+| Go module download from proxy.golang.org (internal error, not a test) | `golang.org/x/net@v0.60.0: read "https://proxy.golang.org/golang.org/x/net/@v/v0.60.0.zip": stream error: stream ID 119; INTERNAL_ERROR; received from peer` (`[setup failed]` for egress, gitengine, runrepo, runtime, scheduler, sshd). In the edge-image build: `golang.org/x/text@v0.42.0: read "https://proxy.golang.org/golang.org/x/text/@v/v0.42.0.zip": stream error: stream ID 33; INTERNAL_ERROR; received from peer` | 2 | 46953135022 / 143719959092 (integration scheduler, other packages); 46976455091 / 143805308920 (edge-image, Build the edge image) | PR 1392: merged unchanged. PR 1402: merged unchanged | none |
+| internal/server `TestIntegrationServerUpdatePreflightNamesTheMissingClient` (subtest `size`) and `TestIntegrationServerUpdateDowngradeGuards` | `serverupdate_integration_test.go:517: status = {ServerVersion:v0.1.0 ... Phase:preflight Error: ...}, want failed with the preflight error` (log also shows `release preflight failed: download the v0.2.0 manifest: ... aether-release.json.sig": context canceled`); `serverupdate_integration_test.go:540: allowed downgrade: rpc error -32003: a server update is already being applied` | 1 | 46981908548 / 143825198815 | PR 1396: merged unchanged | none |
+| web `e2e/sleep.spec.ts:13` "an idle session falls asleep, shows since when, and Wake brings it back" | `expect(locator).toBeVisible() failed; Locator: getByRole('log', { name: 'Chat' }).getByText('Woke from sleep'); Expected: visible; Timeout: 30000ms; Error: element(s) not found` (failed on retry #1 too) | 1 | 46948504415 / 143703381859 (dashboard-e2e 1/3) | PR 1391: merged unchanged | none (related text: #1486 closed 2026-12-03T17:09Z, #1565 open; I did not establish that either is this failure) |
+| internal/edge/client `TestRelayFailureFallsBackToTheEdgeOnce/unreachable` (Windows) | `regional_test.go:425: Fallback = connect to server ... through a regional relay: 127.0.0.1:53681: failed to WebSocket dial: ... connectex: No connection could be made because the target machine actively refused it., want the relay's failure: connection refused` | 1 | 46984463427 / 143834393301 (suite / windows, Client unit tests) | PR 1398: head changed after the run (1 push event), merged later | none |
+| internal/server `TestIntegrationSeveralLoginsEndToEnd` | `several_logins_integration_test.go:226: aether [agent login claude --as second] on a terminal did not end; it showed: ...` (61.70s) | 1 | 46976455091 / 143805308390 (integration server-rest, browser) | PR 1402: merged unchanged | #1448 (closed 2026-12-03T09:56Z, "failed once in the merge queue"); #1497 (open, related login text) |
+| companion `companion.test.mjs:319` "inspect describes the element under a point without touching the page or returning form values" (arm64) | `Error: Page navigated; take another snapshot` (at companion.test.mjs:180) | 1 | 46994147398 / 143869022687 (suite / arm64) | PR 1406: merged unchanged | #1450 (closed 2026-12-03T06:14Z, same test and line; this run is 23:23Z the day before it closed) |
+| internal/scheduler `TestEnhancedRunResumesAfterRestart` | `recovery_test.go:31: Start: scheduler: list terminal members: store: iterate rows: interrupted (9)` | 1 | 47027174299 / 143982905005 (integration scheduler, other packages) | PR 1420: merged unchanged | #1466 (closed 2026-12-03T11:58Z by #1536; run was 03:22Z, before the fix) |
+| internal/scheduler `TestALaunchCancelsAStartingSpareAndDoesNotWaitForItsRemoval` | `spare_test.go:524: spare sessions = [run-nswp9647tv run-n2tsksq5pw], <nil>; want only run-n2tsksq5pw` | 1 | 47012365305 / 143933274572 (integration scheduler, other packages) | PR 1378: merged unchanged | #1552 (open); #1538, #1465 closed |
+| Windows install: desktop exit | `Exception: ...install-smoke.ps1:309 ... The AppsFolder desktop did not exit after closing its window.` | 1 | 47128719571 / 144332316783 (suite / windows-install, powershell... desktop source) | PR 1524: merged unchanged | none (#1481 is a different symptom: onboarding did not render) |
+| Windows install: dashboard artifact | `Unable to download artifact(s): No artifacts found for ID: 15685366821` | 1 | 47034381726 / 144006896521 | PR 1420: merged unchanged | #1478 (open) |
+| Windows install: `bun install` | `error: Integrity check failed for tarball: @testing-library/dom` / `error: IntegrityCheckFailed extracting tarball from @testing-library/dom` | 1 | 46958574876 / 143739890044 (Build the embedded dashboard) | PR 1391: merged unchanged | none |
+| Windows install: goversioninfo | `go: github.com/josephspurrier/goversioninfo/cmd/goversioninfo@v1.7.0: ... Get "https://proxy.golang.org/github.com/josephspurrier/goversioninfo/cmd/@v/v1.7.0.info": dial tcp 172.253.156.141:443: bind: An operation on a socket could not be performed because the system lacked sufficient buffer space or because a queue was full.` | 1 | 47050687900 / 144061657269 (Build the Windows client with release metadata) | PR 1470: merged unchanged | none |
+| internal/localops `TestShellLinkLaunchesNativeConsumer` (Windows) | `shelllink_windows_test.go:91: launch shortcut through Start-Process after 30.0439961s: exit status 1 (context deadline exceeded); fixture marker: GetFileAttributesEx ...` | 1 | 47069140475 / 144123877762 (suite / windows, Client unit tests) | PR 1476: merged unchanged | #1480 (open); #1537 closed |
+| internal/edge/edgetest `TestRegionalRelayThatRefusesConnections` | `carry_test.go:281: 0 hand-offs to a relay the server left` (12.16s) | 1 | 47079524996 / 144159576930 (build-and-test, Unit tests) | PR 1477: head changed after the run (8 push events), merged later | #1527, #1568 (open) |
+| internal/runtime `TestDockerStorageReportsPersistentLayersWithoutCleanup` | `docker_integration_test.go:1383: Docker layers were not measured: {... Error:Docker disk usage unavailable: Error response from daemon: failed to retrieve container list: rw layer snapshot not found for container da54b072...}` | 1 | 47095402781 / 144215056237 (integration scheduler, other packages) | PR 1477: merged unchanged | #1562 (closed 2026-12-03T14:37Z by #1582; run was 11:23Z, before the fix) |
+| internal/runtime/vm `TestKVMBuildCacheReturnsToTheHost` | `kvm_memory_test.go:172: a write and a read in the home took 15.139289527s while the helper trimmed` | 1 | 47119436357 / 144299563982 (kvm, make test-kvm (memory)) | PR 1567: merged unchanged | #1584 (open) |
+| internal/server agents image build and real-agent tests | `#7 ERROR: process "/bin/sh -c npm install -g ... @anthropic-ai/claude-code ..." did not complete`: `npm error code EIDLETIMEOUT ... Idle timeout reached for host registry.npmjs.org:443`; then `TestIntegrationRealAgents`, `TestIntegrationWaitWakesASleeper`, `TestIntegrationClaudeQueuedMessage`, `TestIntegrationClaudeEnhancedSleepsAndWakes`, `TestIntegrationRefusedWakeIsKept`, `TestIntegrationSilentModelParksAsPossibleStall`, `TestIntegrationAlwaysAllowAnswersClaudeCodesPermissionRequests` fail with `image aether/agents:test is built locally and is missing from the daemon` | 1 | 47131754304 / 144343162526 (integration server-chaos, agents, smoke) | PR 1521: merged unchanged | none |
+| internal/runtime/vm `TestKVMLoginFilesAreCurrentAcrossVMs` | `kvm_login_test.go:194: stale 0 of 20 after a replace; while replaced: 1 torn and 0 older reads of 10504, last version seen 2000 of 2000` | 1 | 47150762782 / 144411710272 (kvm, make test-kvm (state)) | PR 1585: merged unchanged | #1594 (open) |
+| internal/server `TestIntegrationAssistantApprovalRule` | `assistant_rules_integration_test.go:92: launch the rule covers = rpc error -32603: session run-jp371c55d1 failed: provisioning: create checkout: ... git clone --local --no-checkout ...: exit status 128 ... .git/objects/maintenance.lock': No such file or directory` | 1 | 47158064381 / 144437655291 (integration server-rest, browser) | PR 1583: still open, no push after the run; not merged | #1598 (open) |
+| Compile error on the PR's queue entry (not a flake) | `internal/sshd/hosts.go:22:6: HostLinkState redeclared in this block` / `internal/sshd/host_registry.go:220:6: other declaration of HostLinkState` (build-failed in 16 jobs: build-and-test, lint, all integration, dashboard-e2e 1/3 2/3 3/3, release-build, edge-image, unit-tests cli, sshd 1/2, sshd 2/2) | 1 | 47084716434 (16 jobs, e.g. 144177685691 build-and-test, 144177685752 lint, 144177686738 integration scheduler) | PR 1477: head changed after the run (8 push events); the change under test did cause it | not applicable |
+
+Counts by most frequent: edge-image smoke 3; TestCarriedEndsAGraceThatFired 2; go proxy download 2; all others 1.
+
+## Not yet an issue
+
+Facts only. Skip any that a maintainer judges covered by an issue above.
+
+1. **ci(edge-image): relay smoke exits 1 after SIGTERM with "use of closed network connection"**
+   - Smoke script: `edge-image-smoke: FAIL: aether-edge-smoke-<n>-6 exited 1 after SIGTERM, 0 s: ... INFO aether-edge: serving regional=https://relay.example.test edge_key=SHA256:... metrics=127.0.0.1:9464` then `aether-edge: close tcp [::]:8443: use of closed network connection`.
+   - Seen 3 times in the window: runs 46973115965 (job 143793202621, 21:19Z), 46979369234 (143815939525, 21:54Z), 46981908548 (143825199542, 22:08Z). Earlier steps in the same job passed (`edge-image-smoke: ok: the relay is healthy`).
+   - PRs 1396 (twice) and 1395 merged afterwards with no push after those runs. No failure of this step in the later 19 hours of the window.
+
+2. **ci: go module downloads from proxy.golang.org fail with stream INTERNAL_ERROR**
+   - `golang.org/x/net@v0.60.0: read "https://proxy.golang.org/golang.org/x/net/@v/v0.60.0.zip": stream error: stream ID 119; INTERNAL_ERROR; received from peer` in run 46953135022 job 143719959092 (19:35Z); `golang.org/x/text@v0.42.0 ... stream ID 33; INTERNAL_ERROR` in run 46976455091 job 143805308920 (21:39Z, inside the edge-image docker build). A Windows job reached the same host with `bind: An operation on a socket could not be performed because the system lacked sufficient buffer space or because a queue was full.` (run 47050687900 job 144061657269).
+   - PRs 1392, 1402, 1470 merged afterwards with no push after the runs.
+
+3. **test(server): TestIntegrationServerUpdatePreflightNamesTheMissingClient and TestIntegrationServerUpdateDowngradeGuards fail together in server-restart, server-flows**
+   - Run 46981908548 job 143825198815 (22:17Z). Preflight test, subtest `size`: `serverupdate_integration_test.go:517: status = {... Phase:preflight Error: ... Last:0xc0009b0370 ManualCommands:[]}, want failed with the preflight error`; log line `scheduled update failed; retrying at the next idle poll ... release preflight failed: download the v0.2.0 manifest: ... aether-release.json.sig": context canceled`.
+   - Downgrade test: `serverupdate_integration_test.go:540: allowed downgrade: rpc error -32003: a server update is already being applied`.
+   - The log line `go-test-apart: failed: TestIntegrationServerUpdatePreflightNamesTheMissingClient TestIntegrationServerUpdateDowngradeGuards` shows both were rerun apart and failed. PR 1396 merged afterwards with no push after the run. Seen once.
+
+4. **test(dashboard): sleep.spec.ts:13 never shows "Woke from sleep" in the chat log**
+   - Run 46948504415 job 143703381859 (dashboard-e2e 1/3, 19:23Z). `Locator: getByRole('log', { name: 'Chat' }).getByText('Woke from sleep')`, `Expected: visible`, `Timeout: 30000ms`, `element(s) not found`; failed on the first attempt (45.0s) and on retry #1 (46.7s).
+   - PR 1391 merged afterwards with no push after the run. Seen once. Related issues #1486 (closed 17:09Z today) and #1565 (open) concern the wake notice's ordering; I did not check that they cover this failure.
+
+5. **test(edge): TestRelayFailureFallsBackToTheEdgeOnce/unreachable gets "actively refused" on Windows, wants "connection refused"**
+   - Run 46984463427 job 143834393301 (suite / windows, 22:25Z): `regional_test.go:425: Fallback = connect to server ... through a regional relay: 127.0.0.1:53681: failed to WebSocket dial: ... dial tcp 127.0.0.1:53681: connectex: No connection could be made because the target machine actively refused it., want the relay's failure: connection refused`.
+   - PR 1398 was pushed to once after this run, then merged, so whether the same code passed later is not shown.
+
+6. **ci(windows-install): bun install fails with IntegrityCheckFailed for @testing-library/dom**
+   - Run 46958574876 job 143739890044 (20:07Z), step "Build the embedded dashboard": `error: Integrity check failed for tarball: @testing-library/dom` and `error: IntegrityCheckFailed extracting tarball from @testing-library/dom`, `Process completed with exit code 1`. PR 1391 merged afterwards with no push after the run.
+
+7. **ci(windows-install): install-smoke.ps1:309 "The AppsFolder desktop did not exit after closing its window"**
+   - Run 47128719571 job 144332316783 (14:44Z). `Exception: ...scripts\install-smoke.ps1:309 ... The AppsFolder desktop did not exit after closing its window.` Defender diagnostics section of the log: `No Defender 1116/1117 events`. PR 1524 merged afterwards with no push after the run. Seen once; #1481 is a different symptom.
+
+8. **ci(integration): agents image build fails on npm EIDLETIMEOUT from registry.npmjs.org, then seven tests fail with "image aether/agents:test is built locally and is missing from the daemon"**
+   - Run 47131754304 job 144343162526 (15:01Z): `npm error code EIDLETIMEOUT`, `Invalid response body while trying to fetch https://registry.npmjs.org/@agentclientprotocol%2fclaude-agent-acp: Idle timeout reached for host registry.npmjs.org:443`, `ERROR: failed to build: failed to solve: process "/bin/sh -c npm install -g --prefix /usr/local ..."`. The job continued to the tests: TestIntegrationRealAgents, TestIntegrationWaitWakesASleeper, TestIntegrationClaudeQueuedMessage, TestIntegrationClaudeEnhancedSleepsAndWakes, TestIntegrationRefusedWakeIsKept, TestIntegrationSilentModelParksAsPossibleStall, TestIntegrationAlwaysAllowAnswersClaudeCodesPermissionRequests failed (the build-image step failed first, the test step still ran). PR 1521 merged afterwards with no push after the run.
+
+9. **test(web): arm64 companion test "inspect describes the element under a point" fails with "Page navigated"** - covered by #1450 (closed); recurred the day before it closed, so no new issue unless it appears again after 2026-12-03T06:14Z (not seen in this window after that time).
+
+10. **test(scheduler): TestEnhancedRunResumesAfterRestart and TestDockerStorageReportsPersistentLayersWithoutCleanup** - both match closed issues (#1466, #1562) whose fixes (#1536 at 11:58Z, #1582 at 14:36Z) merged after the failing runs (03:22Z, 11:23Z). No new issue.
+
+Not an issue: the PR 1477 compile break (`HostLinkState redeclared`, run 47084716434) is the change under test failing, and PR 1477 was pushed to afterwards.
+
+## Runner faults
+
+| Run | Job | Runner | Group | Job start / end | Message |
+|---|---|---|---|---|---|
+| 47081332304 (PR 1515) | 144165894615 script-tests / run | l4-6-1796292120 | azure-trusted | 2026-12-03T10:02:06Z / 10:02:15Z | `The runner has received a shutdown signal. This can happen when the runner service is stopped, or a manually started runner is canceled.` |
+| 47090273808 (PR 1545) | 144197182508 unit-tests (cli) / run | l4-3-1796295181 | azure-trusted | 10:53:07Z / 10:54:34Z | same |
+| 47096953579 (PR 1491) | 144220475121 unit-tests (scheduler 1/2) / run | l8-4-1796297662 | azure-trusted | 11:34:28Z / 11:35:10Z | same |
+| 47106154561 (PR 1561) | 144252506773 unit-tests (sshd 2/2) / run | l8-14-1796301173 | azure-trusted | 12:32:59Z / 12:33:06Z | same |
+
+- Four shutdown signals in 2.5 hours (10:02Z to 12:33Z), on four different runners; none before or after in the window. #1534 (open) covers the runner pool on this date.
+- PR 1515 was pushed to after run 47081332304; PRs 1545, 1491, 1561 merged with no push after their runs.
+- "No artifacts found": run 47034381726 job 144006896521 (windows-install, 04:21Z), `Unable to download artifact(s): No artifacts found for ID: 15685366821` for artifact `windows-dashboard`; tracked by #1478. Runner name not fetched for this job.
+- Not runner faults but network faults on the runner: proxy.golang.org, npm registry and `bind: ... buffer space` rows in the table above.

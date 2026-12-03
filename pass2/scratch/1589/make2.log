@@ -1,0 +1,83 @@
+/bin/sh ./support/mkversion.sh -b -S . -s release -d 5.2 -o newversion.h \
+	&& mv newversion.h version.h
+rm -f y.tab.o
+gcc  -DPROGRAM='"bash"' -DCONF_HOSTTYPE='"x86_64"' -DCONF_OSTYPE='"linux-gnu"' -DCONF_MACHTYPE='"x86_64-pc-linux-gnu"' -DCONF_VENDOR='"pc"' -DLOCALEDIR='"/usr/local/share/locale"' -DPACKAGE='"bash"' -DSHELL -DHAVE_CONFIG_H   -I.  -I. -I./include -I./lib  -Wno-parentheses -Wno-format-security   -g -O2 -c y.tab.c
+rm -f variables.o
+gcc  -DPROGRAM='"bash"' -DCONF_HOSTTYPE='"x86_64"' -DCONF_OSTYPE='"linux-gnu"' -DCONF_MACHTYPE='"x86_64-pc-linux-gnu"' -DCONF_VENDOR='"pc"' -DLOCALEDIR='"/usr/local/share/locale"' -DPACKAGE='"bash"' -DSHELL -DHAVE_CONFIG_H   -I.  -I. -I./include -I./lib  -Wno-parentheses -Wno-format-security   -g -O2 -c variables.c
+In file included from bashintl.h:30,
+                 from /usr/local/src/chet/src/bash/src/parse.y:43:
+/usr/local/src/chet/src/bash/src/parse.y: In function 'push_heredoc':
+./include/gettext.h:46:26: warning: passing argument 1 of 'report_syntax_error' discards 'const' qualifier from pointer target type [-Wdiscarded-qualifiers]
+   46 | # define gettext(Msgid) ((const char *) (Msgid))
+      |                         ~^~~~~~~~~~~~~~~~~~~~~~~
+bashintl.h:36:25: note: in expansion of macro 'gettext'
+   36 | #define _(msgid)        gettext(msgid)
+      |                         ^~~~~~~
+/usr/local/src/chet/src/bash/src/parse.y:2924:28: note: in expansion of macro '_'
+In file included from command.h:25,
+                 from shell.h:27,
+                 from /usr/local/src/chet/src/bash/src/parse.y:47:
+/usr/local/src/chet/src/bash/src/parse.y:210:41: note: expected 'char *' but argument is of type 'const char *'
+./include/stdc.h:33:28: note: in definition of macro 'PARAMS'
+   33 | #    define PARAMS(protos) protos
+      |                            ^~~~~~
+/usr/local/src/chet/src/bash/src/parse.y: In function 'report_syntax_error':
+/usr/local/src/chet/src/bash/src/parse.y:6261:8: warning: assignment discards 'const' qualifier from pointer target type [-Wdiscarded-qualifiers]
+rm -f version.o
+gcc  -DPROGRAM='"bash"' -DCONF_HOSTTYPE='"x86_64"' -DCONF_OSTYPE='"linux-gnu"' -DCONF_MACHTYPE='"x86_64-pc-linux-gnu"' -DCONF_VENDOR='"pc"' -DLOCALEDIR='"/usr/local/share/locale"' -DPACKAGE='"bash"' -DSHELL -DHAVE_CONFIG_H   -I.  -I. -I./include -I./lib  -Wno-parentheses -Wno-format-security   -g -O2 -c version.c
+make[1]: warning: -j2 forced in submake: resetting jobserver mode.
+make[1]: Entering directory '/tmp/lead/scratch/1589/src/build/builtins'
+make[1]: Nothing to be done for 'targets'.
+make[1]: Leaving directory '/tmp/lead/scratch/1589/src/build/builtins'
+gcc -DPROGRAM='"bash"' -DCONF_HOSTTYPE='"x86_64"' -DCONF_OSTYPE='"linux-gnu"' -DCONF_MACHTYPE='"x86_64-pc-linux-gnu"' -DCONF_VENDOR='"pc"' -DLOCALEDIR='"/usr/local/share/locale"' -DPACKAGE='"bash"' -DSHELL -DHAVE_CONFIG_H   -I.  -I. -I./include -I./lib  -Wno-parentheses -Wno-format-security  -g -O2  -DBUILDTOOL -c -o buildversion.o ./version.c
+make[1]: warning: -j2 forced in submake: resetting jobserver mode.
+make[1]: Entering directory '/tmp/lead/scratch/1589/src/build/builtins'
+make[1]: 'pipesize.h' is up to date.
+make[1]: Leaving directory '/tmp/lead/scratch/1589/src/build/builtins'
+gcc -DPROGRAM='"bash"' -DCONF_HOSTTYPE='"x86_64"' -DCONF_OSTYPE='"linux-gnu"' -DCONF_MACHTYPE='"x86_64-pc-linux-gnu"' -DCONF_VENDOR='"pc"' -DLOCALEDIR='"/usr/local/share/locale"' -DPACKAGE='"bash"' -DSHELL -DHAVE_CONFIG_H   -I.  -I. -I./include -I./lib  -Wno-parentheses -Wno-format-security  -g -O2   -L./lib/termcap -rdynamic -g -O2   -rdynamic -g -O2  -o bashversion ./support/bashversion.c buildversion.o 
+
+	  ***********************************************************
+	  *                                                         *
+	  * GNU bash, version 5.2.0(2)-release (x86_64-pc-linux-gnu)
+	  *                                                         *
+	  ***********************************************************
+
+making lib/glob/libglob.a in ./lib/glob
+making lib/sh/libsh.a in ./lib/sh
+make[1]: warning: -j2 forced in submake: resetting jobserver mode.
+make[1]: Entering directory '/tmp/lead/scratch/1589/src/build/lib/glob'
+make[1]: 'libglob.a' is up to date.
+make[1]: Leaving directory '/tmp/lead/scratch/1589/src/build/lib/glob'
+making lib/readline/libreadline.a in ./lib/readline
+make[1]: warning: -j2 forced in submake: resetting jobserver mode.
+make[1]: warning: -j2 forced in submake: resetting jobserver mode.
+make[1]: Entering directory '/tmp/lead/scratch/1589/src/build/lib/sh'
+make[1]: 'libsh.a' is up to date.
+make[1]: Leaving directory '/tmp/lead/scratch/1589/src/build/lib/sh'
+make[1]: Entering directory '/tmp/lead/scratch/1589/src/build/lib/readline'
+make[1]: 'libreadline.a' is up to date.
+make[1]: Leaving directory '/tmp/lead/scratch/1589/src/build/lib/readline'
+making lib/termcap/libtermcap.a in ./lib/termcap
+making lib/tilde/libtilde.a in ./lib/tilde
+make[1]: warning: -j2 forced in submake: resetting jobserver mode.
+make[1]: Entering directory '/tmp/lead/scratch/1589/src/build/lib/termcap'
+make[1]: 'libtermcap.a' is up to date.
+make[1]: Leaving directory '/tmp/lead/scratch/1589/src/build/lib/termcap'
+make[1]: warning: -j2 forced in submake: resetting jobserver mode.
+make[1]: Entering directory '/tmp/lead/scratch/1589/src/build/lib/tilde'
+make[1]: 'libtilde.a' is up to date.
+make[1]: Leaving directory '/tmp/lead/scratch/1589/src/build/lib/tilde'
+making lib/readline/libhistory.a in ./lib/readline
+make[1]: warning: -j2 forced in submake: resetting jobserver mode.
+make[1]: Entering directory '/tmp/lead/scratch/1589/src/build/lib/readline'
+make[1]: 'libhistory.a' is up to date.
+make[1]: Leaving directory '/tmp/lead/scratch/1589/src/build/lib/readline'
+rm -f bash
+gcc -L./builtins -L./lib/readline -L./lib/readline -L./lib/glob -L./lib/tilde  -L./lib/sh  -L./lib/termcap -rdynamic -g -O2   -o bash shell.o eval.o y.tab.o general.o make_cmd.o print_cmd.o  dispose_cmd.o execute_cmd.o variables.o copy_cmd.o error.o expr.o flags.o jobs.o subst.o hashcmd.o hashlib.o mailcheck.o trap.o input.o unwind_prot.o pathexp.o sig.o test.o version.o alias.o array.o arrayfunc.o assoc.o braces.o bracecomp.o bashhist.o bashline.o  list.o stringlib.o locale.o findcmd.o redir.o pcomplete.o pcomplib.o syntax.o xmalloc.o  -lbuiltins -lglob -lsh -lreadline -lhistory ./lib/termcap/libtermcap.a -ltilde     -ldl 
+/usr/bin/ld: ./lib/sh/libsh.a(tmpfile.o): in function `sh_mktmpname':
+/tmp/lead/scratch/1589/src/build/lib/sh/tmpfile.c:160:(.text+0x182): warning: the use of `mktemp' is dangerous, better use `mkstemp' or `mkdtemp'
+ls -l bash
+-rwxr-xr-x 1 ubuntu ubuntu 4500008 Dec  3 17:32 bash
+size bash
+   text	   data	    bss	    dec	    hex	filename
+1218107	  48172	  45048	1311327	 14025f	bash

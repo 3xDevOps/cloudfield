@@ -1,0 +1,288 @@
+=== log-143703381859.txt (2608 lines)
+      2     Timeout: 30000ms
+      2     Error: expect(locator).toBeVisible() failed
+      2     Error: element(s) not found
+      1 2026-12-02T19:25:01.0177593Z ##[error]Process completed with exit code 2.
+      1 2026-12-02T19:25:00.8792817Z     Error: element(s) not found
+      1 2026-12-02T19:25:00.8792617Z     Timeout: 30000ms
+      1 2026-12-02T19:25:00.8791837Z     Error: expect(locator).toBeVisible() failed
+      1 2026-12-02T19:25:00.8776762Z     Error: element(s) not found
+      1 2026-12-02T19:25:00.8776501Z     Timeout: 30000ms
+      1 2026-12-02T19:25:00.8775248Z     Error: expect(locator).toBeVisible() failed
+      1 2026-12-02T19:25:00.8774610Z   1) [chromium] › e2e/sleep.spec.ts:13:1 › an idle session falls asleep, shows since when, and Wake brings it back 
+      1 2026-12-02T19:23:11.7743540Z   ✘  53 [chromium] › e2e/sleep.spec.ts:13:1 › an idle session falls asleep, shows since when, and Wake brings it back (retry #1) (46.7s)
+=== log-143715885628.txt (87 lines)
+      1 2026-12-02T19:27:31.0538163Z ##[error]Process completed with exit code 1.
+=== log-143719959092.txt (1140 lines)
+      1 2026-12-02T19:36:56.7198457Z ##[error]Process completed with exit code 2.
+      1 2026-12-02T19:35:27.4108702Z FAIL	github.com/3xDevOps/cloudfield/internal/sshd [setup failed]
+      1 2026-12-02T19:35:27.4108254Z FAIL	github.com/3xDevOps/cloudfield/internal/scheduler [setup failed]
+      1 2026-12-02T19:35:27.4094459Z FAIL	github.com/3xDevOps/cloudfield/internal/runtime [setup failed]
+      1 2026-12-02T19:35:27.4094051Z FAIL	github.com/3xDevOps/cloudfield/internal/runrepo [setup failed]
+      1 2026-12-02T19:35:27.4030250Z FAIL	github.com/3xDevOps/cloudfield/internal/gitengine [setup failed]
+      1 2026-12-02T19:35:27.4028745Z FAIL	github.com/3xDevOps/cloudfield/internal/egress [setup failed]
+=== log-143739310966.txt (87 lines)
+      1 2026-12-02T20:00:35.0047582Z ##[error]Process completed with exit code 1.
+=== log-143739890044.txt (334 lines)
+      1 2026-12-02T20:07:36.9690528Z ##[error]Process completed with exit code 1.
+=== log-143754330402.txt (87 lines)
+      1 2026-12-02T20:22:22.8626014Z ##[error]Process completed with exit code 1.
+=== log-143793202621.txt (2317 lines)
+      1 2026-12-02T21:22:08.4701796Z ##[error]Process completed with exit code 1.
+=== log-143804707184.txt (100 lines)
+      1 2026-12-02T21:37:36.7738894Z ##[error]Process completed with exit code 1.
+=== log-143805308390.txt (2561 lines)
+      1 2026-12-02T21:49:50.6040960Z ##[error]Process completed with exit code 2.
+      1 2026-12-02T21:49:50.5610430Z FAIL	github.com/3xDevOps/cloudfield/internal/server	539.116s
+      1 2026-12-02T21:46:52.2224994Z --- FAIL: TestIntegrationSeveralLoginsEndToEnd (61.70s)
+=== log-143805308920.txt (2010 lines)
+      1 2026-12-02T21:39:24.4092583Z ##[error]buildx failed with: ERROR: failed to build: failed to solve: process "/bin/sh -c version=$(printf '%s' \"$VERSION\" | tr -cd 'A-Za-z0-9.+_-') &&     commit=$(printf '%s' \"$COMMIT\" | tr -cd 'A-Za-z0-9') &&     for n in \"
+      1 2026-12-02T21:39:24.2863508Z ERROR: failed to build: failed to solve: process "/bin/sh -c version=$(printf '%s' \"$VERSION\" | tr -cd 'A-Za-z0-9.+_-') &&     commit=$(printf '%s' \"$COMMIT\" | tr -cd 'A-Za-z0-9') &&     for n in \"$RELEASE_BUILD\" \"$RELEASE_H
+      1 2026-12-02T21:39:24.2670274Z #13 ERROR: process "/bin/sh -c version=$(printf '%s' \"$VERSION\" | tr -cd 'A-Za-z0-9.+_-') &&     commit=$(printf '%s' \"$COMMIT\" | tr -cd 'A-Za-z0-9') &&     for n in \"$RELEASE_BUILD\" \"$RELEASE_HOTFIX\"; do       case \"$n\" 
+=== log-143815642650.txt (100 lines)
+      1 2026-12-02T21:54:13.8284919Z ##[error]Process completed with exit code 1.
+=== log-143815939525.txt (2339 lines)
+      1 2026-12-02T21:55:58.1894443Z ##[error]Process completed with exit code 1.
+=== log-143824613044.txt (100 lines)
+      1 2026-12-02T22:08:13.7409703Z ##[error]Process completed with exit code 1.
+=== log-143825198815.txt (746 lines)
+      1 2026-12-02T22:17:23.5943597Z ##[error]Process completed with exit code 2.
+      1 2026-12-02T22:17:23.5904551Z --- FAIL: TestIntegrationServerUpdateDowngradeGuards (23.89s)
+      1 2026-12-02T22:17:23.5897414Z     --- FAIL: TestIntegrationServerUpdatePreflightNamesTheMissingClient/size (0.79s)
+      1 2026-12-02T22:17:23.5896064Z --- FAIL: TestIntegrationServerUpdatePreflightNamesTheMissingClient (19.25s)
+      1 2026-12-02T22:17:23.5890492Z     serverupdate_integration_test.go:517: status = {ServerVersion:v0.1.0 ServerBuild:0 ServerHotfix:0 Channel:beta AutoUpdate:off AutoUpdateNote: Prompt: ChannelPending:true ChannelWait:false Declined:<nil> DeclineNote: ScheduleErr
+=== log-143825199542.txt (2328 lines)
+      1 2026-12-02T22:10:18.5271313Z ##[error]Process completed with exit code 1.
+=== log-143833877437.txt (100 lines)
+      1 2026-12-02T22:22:54.6243730Z ##[error]Process completed with exit code 1.
+=== log-143834393301.txt (368 lines)
+      1 2026-12-02T22:27:03.5416690Z ##[error]Process completed with exit code 1.
+      1 2026-12-02T22:25:26.6572979Z FAIL	github.com/3xDevOps/cloudfield/internal/edge/client	13.347s
+      1 2026-12-02T22:25:26.6565939Z     --- FAIL: TestRelayFailureFallsBackToTheEdgeOnce/unreachable (0.06s)
+      1 2026-12-02T22:25:26.6565480Z --- FAIL: TestRelayFailureFallsBackToTheEdgeOnce (0.22s)
+=== log-143843232845.txt (100 lines)
+      1 2026-12-02T22:38:22.8155399Z ##[error]Process completed with exit code 1.
+=== log-143869022687.txt (2110 lines)
+      1 2026-12-02T23:26:08.8936907Z ##[error]Process completed with exit code 2.
+      1 2026-12-02T23:26:08.7512718Z   Error: Page navigated; take another snapshot
+=== log-143875005972.txt (97 lines)
+      1 2026-12-02T23:34:41.4530938Z ##[error]Process completed with exit code 1.
+=== log-143933274572.txt (11948 lines)
+      1 2026-12-03T01:38:02.1353419Z ##[error]Process completed with exit code 2.
+      1 2026-12-03T01:38:02.1175887Z --- PASS: TestTerminalHistoryHardTimeoutStopsWedgedHandler (2.03s)
+      1 2026-12-03T01:38:02.1175778Z === RUN   TestTerminalHistoryHardTimeoutStopsWedgedHandler
+      1 2026-12-03T01:38:02.1168889Z     --- PASS: TestTimedTakeoverAcceptAndServerTimeoutAcknowledgeBeforeGrant/racing-accept (0.16s)
+      1 2026-12-03T01:38:02.1168673Z     --- PASS: TestTimedTakeoverAcceptAndServerTimeoutAcknowledgeBeforeGrant/timeout (0.15s)
+      1 2026-12-03T01:38:02.1168313Z     --- PASS: TestTimedTakeoverAcceptAndServerTimeoutAcknowledgeBeforeGrant/accept (0.17s)
+      1 2026-12-03T01:38:02.1168118Z --- PASS: TestTimedTakeoverAcceptAndServerTimeoutAcknowledgeBeforeGrant (0.47s)
+      1 2026-12-03T01:38:02.1167978Z === RUN   TestTimedTakeoverAcceptAndServerTimeoutAcknowledgeBeforeGrant/racing-accept
+      1 2026-12-03T01:38:02.1167831Z === RUN   TestTimedTakeoverAcceptAndServerTimeoutAcknowledgeBeforeGrant/timeout
+      1 2026-12-03T01:38:02.1167693Z === RUN   TestTimedTakeoverAcceptAndServerTimeoutAcknowledgeBeforeGrant/accept
+      1 2026-12-03T01:38:02.1167556Z === RUN   TestTimedTakeoverAcceptAndServerTimeoutAcknowledgeBeforeGrant
+      1 2026-12-03T01:38:02.1059721Z --- PASS: TestControlIncompleteFrameTimeoutClosesHostileTransport (0.35s)
+=== log-143937392877.txt (97 lines)
+      1 2026-12-03T01:41:10.6793071Z ##[error]Process completed with exit code 1.
+=== log-143982905005.txt (11944 lines)
+      1 2026-12-03T03:28:56.7927441Z ##[error]Process completed with exit code 2.
+      1 2026-12-03T03:28:56.7733867Z --- PASS: TestTerminalHistoryHardTimeoutStopsWedgedHandler (2.03s)
+      1 2026-12-03T03:28:56.7733748Z === RUN   TestTerminalHistoryHardTimeoutStopsWedgedHandler
+      1 2026-12-03T03:28:56.7726245Z     --- PASS: TestTimedTakeoverAcceptAndServerTimeoutAcknowledgeBeforeGrant/racing-accept (0.15s)
+      1 2026-12-03T03:28:56.7726021Z     --- PASS: TestTimedTakeoverAcceptAndServerTimeoutAcknowledgeBeforeGrant/timeout (0.15s)
+      1 2026-12-03T03:28:56.7725812Z     --- PASS: TestTimedTakeoverAcceptAndServerTimeoutAcknowledgeBeforeGrant/accept (0.17s)
+      1 2026-12-03T03:28:56.7725606Z --- PASS: TestTimedTakeoverAcceptAndServerTimeoutAcknowledgeBeforeGrant (0.46s)
+      1 2026-12-03T03:28:56.7725455Z === RUN   TestTimedTakeoverAcceptAndServerTimeoutAcknowledgeBeforeGrant/racing-accept
+      1 2026-12-03T03:28:56.7725295Z === RUN   TestTimedTakeoverAcceptAndServerTimeoutAcknowledgeBeforeGrant/timeout
+      1 2026-12-03T03:28:56.7725148Z === RUN   TestTimedTakeoverAcceptAndServerTimeoutAcknowledgeBeforeGrant/accept
+      1 2026-12-03T03:28:56.7724999Z === RUN   TestTimedTakeoverAcceptAndServerTimeoutAcknowledgeBeforeGrant
+      1 2026-12-03T03:28:56.7610299Z --- PASS: TestControlIncompleteFrameTimeoutClosesHostileTransport (0.36s)
+=== log-143992650065.txt (65 lines)
+      1 2026-12-03T03:45:57.5442169Z ##[error]Process completed with exit code 1.
+=== log-144006896521.txt (420 lines)
+      1 2026-12-03T04:21:21.7603569Z ##[error]Unable to download artifact(s): No artifacts found for ID: 15685366821
+=== log-144010459710.txt (65 lines)
+      1 2026-12-03T04:28:13.4134183Z ##[error]Process completed with exit code 1.
+=== log-144033026824.txt (948 lines)
+      1 2026-12-03T05:28:14.5461598Z ##[error]Process completed with exit code 2.
+      1 2026-12-03T05:25:32.2514198Z FAIL	github.com/3xDevOps/cloudfield/internal/edge/agent	28.352s
+      1 2026-12-03T05:25:32.2511248Z --- FAIL: TestCarriedEndsAGraceThatFired (0.30s)
+      1 2026-12-03T05:25:32.2471437Z 2026/12/03 05:25:04 INFO edge: regional relay chosen edge=http://127.0.0.1:34231 regional_relay="none, the edge answered fastest" times="[{Origin:http://127.0.0.1:34231 Took:458.792µs Error:} {Origin:http://127.0.0.1:39657 Took:0s
+      1 2026-12-03T05:25:32.2468956Z 2026/12/03 05:25:04 INFO edge: regional relay chosen edge=http://127.0.0.1:34231 regional_relay=http://127.0.0.1:39657 times="[{Origin:http://127.0.0.1:34231 Took:415.381µs Error:} {Origin:http://127.0.0.1:39657 Took:384.823µs Er
+=== log-144036553780.txt (97 lines)
+      1 2026-12-03T05:31:47.4438871Z ##[error]Process completed with exit code 1.
+=== log-144061657269.txt (391 lines)
+      1 2026-12-03T06:32:53.4022925Z ##[error]Process completed with exit code 1.
+=== log-144073835694.txt (65 lines)
+      1 2026-12-03T06:59:53.3979493Z ##[error]Process completed with exit code 1.
+=== log-144123877762.txt (328 lines)
+      1 2026-12-03T08:47:08.3038421Z ##[error]Process completed with exit code 1.
+      1 2026-12-03T08:47:08.1817635Z FAIL	github.com/3xDevOps/cloudfield/internal/localops	73.330s
+      1 2026-12-03T08:47:08.1813472Z --- FAIL: TestShellLinkLaunchesNativeConsumer (30.44s)
+=== log-144128465431.txt (97 lines)
+      1 2026-12-03T08:52:37.0715387Z ##[error]Process completed with exit code 1.
+=== log-144159576930.txt (1942 lines)
+      1 2026-12-03T09:51:49.6504070Z ##[error]Process completed with exit code 2.
+      1 2026-12-03T09:51:03.1174884Z FAIL	github.com/3xDevOps/cloudfield/internal/edge/edgetest	117.949s
+      1 2026-12-03T09:51:03.1098268Z 2026/12/03 09:50:39 INFO edge: regional relay chosen edge=http://127.0.0.1:41977 regional_relay=http://127.0.0.1:44913 times="[{Origin:http://127.0.0.1:41977 Took:302.475618ms Error:} {Origin:http://127.0.0.1:44913 Took:362.956µs 
+      1 2026-12-03T09:51:03.1041709Z 2026/12/03 09:50:33 INFO edge: regional relay chosen edge=http://127.0.0.3:34791 regional_relay=http://127.0.0.1:44325 times="[{Origin:http://127.0.0.3:34791 Took:306.674368ms Error:} {Origin:http://127.0.0.1:44325 Took:272.58µs E
+      1 2026-12-03T09:51:03.1015814Z 2026/12/03 09:50:31 INFO edge: regional relay chosen edge=http://127.0.0.1:37459 regional_relay=http://127.0.0.1:34591 times="[{Origin:http://127.0.0.1:37459 Took:301.699658ms Error:} {Origin:http://127.0.0.1:34591 Took:259.931µs 
+      1 2026-12-03T09:51:03.1015231Z 2026/12/03 09:50:31 INFO edge: regional relay chosen edge=http://127.0.0.1:37459 regional_relay=http://127.0.0.1:34591 times="[{Origin:http://127.0.0.1:37459 Took:302.220803ms Error:} {Origin:http://127.0.0.1:34591 Took:264.358µs 
+      1 2026-12-03T09:51:03.1013087Z --- FAIL: TestRegionalRelayThatRefusesConnections (12.16s)
+      1 2026-12-03T09:51:03.1004779Z 2026/12/03 09:50:30 INFO edge: regional relay chosen edge=http://127.0.0.1:34325 regional_relay=http://127.0.0.1:38211 times="[{Origin:http://127.0.0.1:34325 Took:301.34161ms Error:} {Origin:http://127.0.0.1:38211 Took:1.039435ms E
+      1 2026-12-03T09:51:03.1003313Z 2026/12/03 09:50:30 INFO edge: regional relay chosen edge=http://127.0.0.1:41761 regional_relay=http://127.0.0.1:41917 times="[{Origin:http://127.0.0.1:41761 Took:301.056489ms Error:} {Origin:http://127.0.0.1:41917 Took:295.082µs 
+      1 2026-12-03T09:51:03.0998435Z 2026/12/03 09:50:29 INFO edge: regional relay chosen edge=http://127.0.0.1:35647 regional_relay=http://127.0.0.1:43871 times="[{Origin:http://127.0.0.1:35647 Took:302.052229ms Error:} {Origin:http://127.0.0.1:43871 Took:247.663µs 
+      1 2026-12-03T09:51:03.0997507Z 2026/12/03 09:50:29 INFO edge: regional relay chosen edge=http://127.0.0.1:35409 regional_relay=http://127.0.0.1:41479 times="[{Origin:http://127.0.0.1:35409 Took:301.456502ms Error:} {Origin:http://127.0.0.1:41479 Took:226.26µs E
+      1 2026-12-03T09:51:03.0991574Z 2026/12/03 09:50:28 INFO edge: regional relay chosen edge=http://127.0.0.1:35647 regional_relay=http://127.0.0.1:43871 times="[{Origin:http://127.0.0.1:35647 Took:301.708212ms Error:} {Origin:http://127.0.0.1:43871 Took:307.513µs 
+=== log-144165615001.txt (65 lines)
+      1 2026-12-03T09:58:05.6312702Z ##[error]Process completed with exit code 1.
+=== log-144165894615.txt (95 lines)
+      1 2026-12-03T10:02:13.2467048Z ##[error]The runner has received a shutdown signal. This can happen when the runner service is stopped, or a manually started runner is canceled.
+=== log-144171378141.txt (65 lines)
+      1 2026-12-03T10:07:53.3947191Z ##[error]Process completed with exit code 1.
+=== log-144177685691.txt (152 lines)
+      1 2026-12-03T10:25:08.4067377Z ##[error]Process completed with exit code 2.
+      1 2026-12-03T10:25:07.3635307Z FAIL	github.com/3xDevOps/cloudfield/cmd/aether-server [build failed]
+      1 2026-12-03T10:25:07.3634744Z FAIL	github.com/3xDevOps/cloudfield/cmd/aether [build failed]
+      1 2026-12-03T10:25:07.3633494Z FAIL	github.com/3xDevOps/cloudfield/internal/sshd [build failed]
+      1 2026-12-03T10:24:41.0066220Z ##[error]Process completed with exit code 2.
+      1 2026-12-03T10:23:31.9171360Z FAIL	github.com/3xDevOps/cloudfield/internal/slack [build failed]
+      1 2026-12-03T10:23:31.9166688Z FAIL	github.com/3xDevOps/cloudfield/internal/servergw [build failed]
+      1 2026-12-03T10:23:31.9166003Z FAIL	github.com/3xDevOps/cloudfield/internal/server [build failed]
+      1 2026-12-03T10:22:00.2649824Z FAIL	github.com/3xDevOps/cloudfield/internal/edge/edgetest [build failed]
+      1 2026-12-03T10:20:51.3905993Z FAIL	github.com/3xDevOps/cloudfield/internal/connector [build failed]
+=== log-144177685752.txt (211 lines)
+      1 2026-12-03T10:20:53.6067077Z ##[error]Process completed with exit code 2.
+=== log-144177686271.txt (1599 lines)
+      1 2026-12-03T10:24:19.5492735Z ##[error]Process completed with exit code 2.
+      1 2026-12-03T10:24:19.5083521Z FAIL	github.com/3xDevOps/cloudfield/internal/server [build failed]
+      1 2026-12-03T10:22:50.1934268Z ##[error]Process completed with exit code 2.
+      1 2026-12-03T10:22:50.1140766Z FAIL	github.com/3xDevOps/cloudfield/internal/server [build failed]
+=== log-144177686496.txt (1270 lines)
+      1 2026-12-03T10:20:41.5273326Z ##[error]Process completed with exit code 2.
+      1 2026-12-03T10:20:41.3387504Z FAIL	github.com/3xDevOps/cloudfield/internal/server [build failed]
+=== log-144177686535.txt (2282 lines)
+      1 2026-12-03T10:22:15.9947390Z ##[error]Process completed with exit code 2.
+      1 2026-12-03T10:19:26.4041638Z Acquire::https::Timeout "5";
+      1 2026-12-03T10:19:26.4041126Z Acquire::http::Timeout "5";
+      1 2026-12-03T10:19:25.6684848Z ^[[36;1mprintf 'Acquire::Retries "0";\nAcquire::http::Timeout "5";\nAcquire::https::Timeout "5";\n' | sudo tee /etc/apt/apt.conf.d/zzz-mirror-failover^[[0m
+=== log-144177686601.txt (2106 lines)
+      1 2026-12-03T10:21:01.2191623Z Acquire::https::Timeout "5";
+      1 2026-12-03T10:21:01.2191346Z Acquire::http::Timeout "5";
+      1 2026-12-03T10:20:58.5872871Z ^[[36;1mprintf 'Acquire::Retries "0";\nAcquire::http::Timeout "5";\nAcquire::https::Timeout "5";\n' | sudo tee /etc/apt/apt.conf.d/zzz-mirror-failover^[[0m
+      1 2026-12-03T10:20:56.8199337Z ##[error]Process completed with exit code 2.
+=== log-144177686647.txt (356 lines)
+      1 2026-12-03T10:20:56.3459152Z ##[error]Process completed with exit code 2.
+      1 2026-12-03T10:20:56.3456169Z FAIL	github.com/3xDevOps/cloudfield/internal/sshd [build failed]
+      1 2026-12-03T10:20:51.7547282Z FAIL	github.com/3xDevOps/cloudfield/internal/sshd [build failed]
+=== log-144177686661.txt (356 lines)
+      1 2026-12-03T10:21:01.9026565Z ##[error]Process completed with exit code 2.
+      1 2026-12-03T10:21:01.9023481Z FAIL	github.com/3xDevOps/cloudfield/internal/sshd [build failed]
+      1 2026-12-03T10:20:58.5775505Z FAIL	github.com/3xDevOps/cloudfield/internal/sshd [build failed]
+=== log-144177686738.txt (9125 lines)
+      1 2026-12-03T10:26:42.9850399Z ##[error]Process completed with exit code 2.
+      1 2026-12-03T10:26:42.9836706Z FAIL	github.com/3xDevOps/cloudfield/internal/sshd [build failed]
+      1 2026-12-03T10:26:42.9836456Z FAIL	github.com/3xDevOps/cloudfield/internal/scheduler	260.011s
+      1 2026-12-03T10:26:42.9582210Z --- PASS: TestHarnessUpdateTimeoutStillLaunches (0.08s)
+      1 2026-12-03T10:26:42.9582069Z === CONT  TestHarnessUpdateTimeoutStillLaunches
+      1 2026-12-03T10:26:42.9186279Z --- FAIL: TestIntegrationModeSwitchDocker (0.26s)
+      1 2026-12-03T10:26:42.9157159Z === PAUSE TestHarnessUpdateTimeoutStillLaunches
+      1 2026-12-03T10:26:42.9156983Z === RUN   TestHarnessUpdateTimeoutStillLaunches
+      1 2026-12-03T10:26:42.9077660Z --- FAIL: TestIntegrationDevelopmentTerminalSurvivesSchedulerRestart (0.23s)
+      1 2026-12-03T10:26:42.8824237Z --- FAIL: TestIntegrationAssistantContainerIsolationDocker (0.28s)
+      1 2026-12-03T10:26:42.8661051Z --- FAIL: TestIntegrationEnhancedRunSurvivesServerRestarts (0.26s)
+      1 2026-12-03T10:26:42.8658555Z --- FAIL: TestIntegrationEnhancedRunDocker (0.25s)
+=== log-144177686756.txt (350 lines)
+      1 2026-12-03T10:22:01.7680428Z ##[error]Process completed with exit code 2.
+      1 2026-12-03T10:22:01.7677683Z FAIL	github.com/3xDevOps/cloudfield/cmd/aether-server [build failed]
+      1 2026-12-03T10:22:01.7677367Z FAIL	github.com/3xDevOps/cloudfield/cmd/aether [build failed]
+=== log-144177686778.txt (2313 lines)
+      1 2026-12-03T10:22:26.8030388Z ##[error]Process completed with exit code 2.
+      1 2026-12-03T10:19:45.3528068Z Acquire::https::Timeout "5";
+      1 2026-12-03T10:19:45.3527880Z Acquire::http::Timeout "5";
+      1 2026-12-03T10:19:40.6164087Z ^[[36;1mprintf 'Acquire::Retries "0";\nAcquire::http::Timeout "5";\nAcquire::https::Timeout "5";\n' | sudo tee /etc/apt/apt.conf.d/zzz-mirror-failover^[[0m
+=== log-144177686897.txt (2240 lines)
+      1 2026-12-03T10:20:38.9736471Z ##[error]Process completed with exit code 2.
+      1 2026-12-03T10:20:38.9033908Z FAIL	github.com/3xDevOps/cloudfield/internal/edge/edgetest [build failed]
+=== log-144177686944.txt (302 lines)
+      1 2026-12-03T10:20:34.5359183Z ##[error]Process completed with exit code 1.
+      1 2026-12-03T10:20:34.5071088Z FAIL	github.com/3xDevOps/cloudfield/internal/server [build failed]
+=== log-144177686945.txt (2274 lines)
+      1 2026-12-03T10:22:33.4817074Z ##[error]Process completed with exit code 2.
+      1 2026-12-03T10:19:34.2466319Z Acquire::https::Timeout "5";
+      1 2026-12-03T10:19:34.2465656Z Acquire::http::Timeout "5";
+      1 2026-12-03T10:19:34.2230642Z curl: (28) Operation timed out after 5002 milliseconds with 131072 out of 135549 bytes received
+      1 2026-12-03T10:19:28.6490692Z ^[[36;1mprintf 'Acquire::Retries "0";\nAcquire::http::Timeout "5";\nAcquire::https::Timeout "5";\n' | sudo tee /etc/apt/apt.conf.d/zzz-mirror-failover^[[0m
+=== log-144182475627.txt (65 lines)
+      1 2026-12-03T10:26:51.8079470Z ##[error]Process completed with exit code 1.
+=== log-144197182508.txt (330 lines)
+      1 2026-12-03T10:54:32.3040956Z ##[error]The runner has received a shutdown signal. This can happen when the runner service is stopped, or a manually started runner is canceled.
+=== log-144202199255.txt (65 lines)
+      1 2026-12-03T11:00:56.6958049Z ##[error]Process completed with exit code 1.
+=== log-144215056237.txt (12097 lines)
+      1 2026-12-03T11:29:33.1706136Z ##[error]Process completed with exit code 2.
+      1 2026-12-03T11:29:33.1526307Z --- PASS: TestTerminalHistoryHardTimeoutStopsWedgedHandler (2.03s)
+      1 2026-12-03T11:29:33.1526195Z === RUN   TestTerminalHistoryHardTimeoutStopsWedgedHandler
+      1 2026-12-03T11:29:33.1518522Z     --- PASS: TestTimedTakeoverAcceptAndServerTimeoutAcknowledgeBeforeGrant/racing-accept (0.14s)
+      1 2026-12-03T11:29:33.1518311Z     --- PASS: TestTimedTakeoverAcceptAndServerTimeoutAcknowledgeBeforeGrant/timeout (0.14s)
+      1 2026-12-03T11:29:33.1518119Z     --- PASS: TestTimedTakeoverAcceptAndServerTimeoutAcknowledgeBeforeGrant/accept (0.16s)
+      1 2026-12-03T11:29:33.1517924Z --- PASS: TestTimedTakeoverAcceptAndServerTimeoutAcknowledgeBeforeGrant (0.44s)
+      1 2026-12-03T11:29:33.1517781Z === RUN   TestTimedTakeoverAcceptAndServerTimeoutAcknowledgeBeforeGrant/racing-accept
+      1 2026-12-03T11:29:33.1517636Z === RUN   TestTimedTakeoverAcceptAndServerTimeoutAcknowledgeBeforeGrant/timeout
+      1 2026-12-03T11:29:33.1517495Z === RUN   TestTimedTakeoverAcceptAndServerTimeoutAcknowledgeBeforeGrant/accept
+      1 2026-12-03T11:29:33.1517362Z === RUN   TestTimedTakeoverAcceptAndServerTimeoutAcknowledgeBeforeGrant
+      1 2026-12-03T11:29:33.1401173Z --- PASS: TestControlIncompleteFrameTimeoutClosesHostileTransport (0.35s)
+=== log-144220021033.txt (97 lines)
+      1 2026-12-03T11:32:11.6450191Z ##[error]Process completed with exit code 1.
+=== log-144220475121.txt (330 lines)
+      1 2026-12-03T11:35:08.3521002Z ##[error]The runner has received a shutdown signal. This can happen when the runner service is stopped, or a manually started runner is canceled.
+=== log-144225668649.txt (65 lines)
+      1 2026-12-03T11:42:21.7063501Z ##[error]Process completed with exit code 1.
+=== log-144252506773.txt (96 lines)
+      1 2026-12-03T12:33:05.3771707Z ##[error]The runner has received a shutdown signal. This can happen when the runner service is stopped, or a manually started runner is canceled.
+=== log-144257632345.txt (97 lines)
+      1 2026-12-03T12:38:49.3132449Z ##[error]Process completed with exit code 1.
+=== log-144299563982.txt (367 lines)
+      1 2026-12-03T13:55:21.0981179Z ##[error]Process completed with exit code 2.
+      1 2026-12-03T13:55:20.9542919Z FAIL	github.com/3xDevOps/cloudfield/internal/runtime/vm	312.275s
+      1 2026-12-03T13:54:03.6184981Z --- FAIL: TestKVMBuildCacheReturnsToTheHost (106.50s)
+=== log-144309610676.txt (65 lines)
+      1 2026-12-03T14:03:52.3100920Z ##[error]Process completed with exit code 1.
+=== log-144332314376.txt (484 lines)
+      1 2026-12-03T14:43:50.9605813Z ##[error]Process completed with exit code 2.
+      1 2026-12-03T14:39:57.0573166Z FAIL	github.com/3xDevOps/cloudfield/internal/edge/agent	27.436s
+      1 2026-12-03T14:39:57.0563519Z 2026/12/03 14:39:56 INFO edge: regional relay chosen edge=http://127.0.0.1:41259 regional_relay=http://127.0.0.1:40523 times="[{Origin:http://127.0.0.1:41259 Took:301.21918ms Error:} {Origin:http://127.0.0.1:40523 Took:248.18µs Er
+      1 2026-12-03T14:39:57.0553075Z 2026/12/03 14:39:54 INFO edge: regional relay chosen edge=http://127.0.0.1:41689 regional_relay=http://127.0.0.1:34657 times="[{Origin:http://127.0.0.1:41689 Took:301.120611ms Error:} {Origin:http://127.0.0.1:34657 Took:388.764µs 
+      1 2026-12-03T14:39:57.0521903Z --- FAIL: TestCarriedEndsAGraceThatFired (0.30s)
+      1 2026-12-03T14:39:57.0274972Z 2026/12/03 14:39:38 INFO edge: regional relay chosen edge=http://127.0.0.1:44377 regional_relay="none, the edge answered fastest" times="[{Origin:http://127.0.0.1:44377 Took:562.256µs Error:} {Origin:http://127.0.0.1:46277 Took:0s
+      1 2026-12-03T14:39:57.0271972Z 2026/12/03 14:39:38 INFO edge: regional relay chosen edge=http://127.0.0.1:44377 regional_relay=http://127.0.0.1:46277 times="[{Origin:http://127.0.0.1:44377 Took:443.443µs Error:} {Origin:http://127.0.0.1:46277 Took:367.116µs Er
+      1 2026-12-03T14:39:57.0269349Z 2026/12/03 14:39:38 INFO edge: regional relay chosen edge=http://127.0.0.1:44377 regional_relay="none, the edge answered fastest" times="[{Origin:http://127.0.0.1:44377 Took:520.209µs Error:} {Origin:http://127.0.0.1:46277 Took:66
+=== log-144332316783.txt (630 lines)
+      1 2026-12-03T14:44:56.2705932Z ##[error]Process completed with exit code 1.
+=== log-144341595836.txt (65 lines)
+      1 2026-12-03T14:50:37.9891189Z ##[error]Process completed with exit code 1.
+=== log-144343162526.txt (1715 lines)
+      1 2026-12-03T15:05:42.0310914Z ##[error]Process completed with exit code 2.
+      1 2026-12-03T15:05:41.9996643Z FAIL	github.com/3xDevOps/cloudfield/internal/server	19.647s
+      1 2026-12-03T15:05:41.9994627Z --- FAIL: TestIntegrationWaitWakesASleeper (0.83s)
+      1 2026-12-03T15:05:41.9987502Z --- FAIL: TestIntegrationSilentModelParksAsPossibleStall (14.93s)
+      1 2026-12-03T15:05:41.9948568Z --- FAIL: TestIntegrationClaudeEnhancedSleepsAndWakes (0.69s)
+      1 2026-12-03T15:05:41.9942261Z --- FAIL: TestIntegrationClaudeQueuedMessage (16.86s)
+      1 2026-12-03T15:05:41.9909089Z --- FAIL: TestIntegrationRefusedWakeIsKept (0.55s)
+      1 2026-12-03T15:05:41.9901456Z --- FAIL: TestIntegrationRealAgents (0.74s)
+      1 2026-12-03T15:05:41.9896361Z --- FAIL: TestIntegrationAlwaysAllowAnswersClaudeCodesPermissionRequests (17.19s)
+      1 2026-12-03T15:01:49.0388493Z ##[error]Process completed with exit code 2.
+      1 2026-12-03T15:01:48.0277542Z ERROR: failed to build: failed to solve: process "/bin/sh -c npm install -g --prefix /usr/local --no-fund --no-audit         \"@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}\"         \"@openai/codex@${CODEX_VERSION}\"         $(
+      1 2026-12-03T15:01:48.0033054Z #7 ERROR: process "/bin/sh -c npm install -g --prefix /usr/local --no-fund --no-audit         \"@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}\"         \"@openai/codex@${CODEX_VERSION}\"         $(node -p 'require(\"/tmp/acpregi
+=== log-144352425083.txt (97 lines)
+      1 2026-12-03T15:05:53.1392529Z ##[error]Process completed with exit code 1.
+=== log-144411710272.txt (408 lines)
+      1 2026-12-03T16:33:57.0884465Z ##[error]Process completed with exit code 2.
+      1 2026-12-03T16:33:56.9593768Z FAIL	github.com/3xDevOps/cloudfield/internal/runtime/vm	264.194s
+      1 2026-12-03T16:30:48.8645004Z --- FAIL: TestKVMLoginFilesAreCurrentAcrossVMs (16.79s)
+=== log-144417923986.txt (65 lines)
+      1 2026-12-03T16:36:46.4857930Z ##[error]Process completed with exit code 1.
+=== log-144437655291.txt (2588 lines)
+      1 2026-12-03T17:09:41.4793678Z ##[error]Process completed with exit code 2.
+      1 2026-12-03T17:09:41.4778103Z FAIL	github.com/3xDevOps/cloudfield/internal/server	171.782s
+      1 2026-12-03T17:09:41.4336531Z --- FAIL: TestIntegrationAssistantApprovalRule (1.54s)
+=== log-144446676768.txt (65 lines)
+      1 2026-12-03T17:17:12.2959401Z ##[error]Process completed with exit code 1.

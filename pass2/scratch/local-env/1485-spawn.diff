@@ -1,0 +1,29 @@
+diff --git a/internal/guest/helper/helper_linux_test.go b/internal/guest/helper/helper_linux_test.go
+index bfae15dd5..26285c44f 100644
+--- a/internal/guest/helper/helper_linux_test.go
++++ b/internal/guest/helper/helper_linux_test.go
+@@ -11,6 +11,7 @@ import (
+ 	"path/filepath"
+ 	"strings"
+ 	"sync"
++	"sync/atomic"
+ 	"syscall"
+ 	"testing"
+ 	"time"
+@@ -27,6 +28,7 @@ import (
+ var (
+ 	testProcs   = newProcesses(nil)
+ 	startReaper sync.Once
++	spawned     atomic.Uint64
+ )
+ 
+ func TestMain(m *testing.M) {
+@@ -110,7 +112,7 @@ var self = fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
+ 
+ func spawn(t *testing.T, client *guest.Client, spec guest.ProcessSpec) *guest.Process {
+ 	t.Helper()
+-	spec.ID = t.Name() + "/" + spec.ID
++	spec.ID = fmt.Sprintf("%s/%s-%d", t.Name(), spec.ID, spawned.Add(1))
+ 	spec.User = self
+ 	spec.Env = append(spec.Env, "PATH="+os.Getenv("PATH"))
+ 	p, err := client.Spawn(testContext(t), spec)

@@ -1,0 +1,4 @@
+17:40:29.430 stop: first SIGHUP
+17:40:30.264 resend SIGHUP
+17:40:30.762 resend SIGHUP
+17:40:30.956 root exited or grace over; begin kill

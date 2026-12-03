@@ -1,0 +1,33 @@
+2026/12/03 17:42:03 INFO relay: regional relay up regional=http://127.0.0.1:36123
+2026/12/03 17:42:11 INFO edge: access policy policy=account
+2026/12/03 17:42:11 INFO relay: server enrolled server=mrbc4qwevw7kdjc7vc2kr6jh7f state=unclaimed protocol=7 agent_version=dev origin=http://127.0.0.1:44839
+2026/12/03 17:42:11 INFO edge: pinned edge key edge=http://127.0.0.1:44839 fingerprint=SHA256:VCRnOOBwcuFDBCRaLgA94fq3JlMgfaeYBjb1Ab+wqb8
+2026/12/03 17:42:11 INFO edge: connected edge=http://127.0.0.1:44839 server_id=mrbc4qwevw7kdjc7vc2kr6jh7f state=unclaimed
+2026/12/03 17:42:12 INFO edge: regional relay chosen edge=http://127.0.0.1:44839 regional_relay=http://127.0.0.1:36123 times="[{Origin:http://127.0.0.1:44839 Took:315.079713ms Error:} {Origin:http://127.0.0.1:36123 Took:151.185µs Error:}]"
+2026/12/03 17:42:18 INFO sshd: claimed through the edge member=mem-yzhageezqv device=dev-hd4cp41z9c provider=github subject=1001 console_recovery=false
+2026/12/03 17:42:18 INFO edge: server claimed conn=95663b7dd36711b6b8e3d9865e73ae45 provider=github subject=1001 device=f8013abc328ce0acb28699e06c45e312
+2026/12/03 17:42:18 WARN edge: attach data socket conn=d0d46ff004ec1c6ef3d191535e2f7cec error="dial http://127.0.0.1:36123/v1/relay/conn/d0d46ff004ec1c6ef3d191535e2f7cec: 503 Service Unavailable: connections refused by the test"
+2026/12/03 17:42:18 INFO relay: server did not attach at the regional relay server=mrbc4qwevw7kdjc7vc2kr6jh7f conn=d0d46ff004ec1c6ef3d191535e2f7cec regional=http://127.0.0.1:36123 error="dial http://127.0.0.1:36123/v1/relay/conn/d0d46ff004ec1c6ef3d191535e2f7cec: 503 Service Unavailable: connections refused by the test"
+cloudfield: connect to server mrbc4qwevw7kdjc7vc2kr6jh7f through a regional relay: 127.0.0.1:36123 refused: connections refused by the test (HTTP 503)
+cloudfield: reached server mrbc4qwevw7kdjc7vc2kr6jh7f through 127.0.0.1:44839 instead
+2026/12/03 17:42:24 INFO sshd: invitation created actor=mem-yzhageezqv invitation=inv-dwptr602dv provider=github login=bob email="" role=collaborator link=""
+2026/12/03 17:42:24 INFO sshd: edge invitation accepted invitation=inv-dwptr602dv member=mem-c29sa3ctaq role=collaborator provider=github subject=1002
+2026/12/03 17:42:24 INFO sshd: edge device registered member=mem-c29sa3ctaq device=dev-j5envgednf status=registered key=SHA256:jAOSTO+JItiOhaBj1X5sj7IT+5T57CzY3CmyVYyE6nc
+2026/12/03 17:42:27 INFO relay: control channel closed server=mrbc4qwevw7kdjc7vc2kr6jh7f error="failed to get reader: failed to read frame header: EOF"
+2026/12/03 17:42:28 INFO relay: regional relay up regional=http://127.0.0.1:32877
+2026/12/03 17:42:28 INFO edge: access policy policy=account
+2026/12/03 17:42:28 INFO relay: server enrolled server=npmwy3t6rrhfxkcixjcdohcwwt state=unclaimed protocol=7 agent_version=dev origin=http://127.0.0.1:35649
+2026/12/03 17:42:28 INFO edge: pinned edge key edge=http://127.0.0.1:35649 fingerprint=SHA256:Li9cA8tgXqCWH9ksgqBCn18LSxeGevbvkT6uut/bswc
+2026/12/03 17:42:28 INFO edge: connected edge=http://127.0.0.1:35649 server_id=npmwy3t6rrhfxkcixjcdohcwwt state=unclaimed
+2026/12/03 17:42:29 INFO edge: regional relay chosen edge=http://127.0.0.1:35649 regional_relay=http://127.0.0.1:32877 times="[{Origin:http://127.0.0.1:35649 Took:301.744353ms Error:} {Origin:http://127.0.0.1:32877 Took:1.165861ms Error:}]"
+2026/12/03 17:42:36 INFO sshd: claimed through the edge member=mem-b2rcayq113 device=dev-5e9j4kx1ny provider=github subject=1001 console_recovery=false
+2026/12/03 17:42:36 INFO edge: server claimed conn=2463cce6694feb737fb80275acdb6f6f provider=github subject=1001 device=0568ccb6ab7344a9adad89e27bd0b6d2
+2026/12/03 17:42:36 WARN edge: attach data socket conn=257c673637d981e240391eaac641f3df error="dial http://127.0.0.1:32877/v1/relay/conn/257c673637d981e240391eaac641f3df: 503 Service Unavailable: connections refused by the test"
+2026/12/03 17:42:36 INFO relay: server did not attach at the regional relay server=npmwy3t6rrhfxkcixjcdohcwwt conn=257c673637d981e240391eaac641f3df regional=http://127.0.0.1:32877 error="dial http://127.0.0.1:32877/v1/relay/conn/257c673637d981e240391eaac641f3df: 503 Service Unavailable: connections refused by the test"
+cloudfield: connect to server npmwy3t6rrhfxkcixjcdohcwwt through a regional relay: 127.0.0.1:32877 refused: connections refused by the test (HTTP 503)
+cloudfield: reached server npmwy3t6rrhfxkcixjcdohcwwt through 127.0.0.1:35649 instead
+2026/12/03 17:42:42 INFO sshd: invitation created actor=mem-b2rcayq113 invitation=inv-dzw8n8sf9d provider=github login=bob email="" role=collaborator link=""
+2026/12/03 17:42:43 INFO sshd: edge invitation accepted invitation=inv-dzw8n8sf9d member=mem-pbya52tkym role=collaborator provider=github subject=1002
+2026/12/03 17:42:43 INFO sshd: edge device registered member=mem-pbya52tkym device=dev-c1vmmffjqm status=registered key=SHA256:n2NqBm54p3j6kxL1aF9hRKfPZ4qW2I3esQcfGS+5cfU
+2026/12/03 17:42:44 INFO relay: control channel closed server=npmwy3t6rrhfxkcixjcdohcwwt error="failed to get reader: failed to read frame header: EOF"
+PASS

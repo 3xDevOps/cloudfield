@@ -1,0 +1,11 @@
+2026/12/03 17:47:44 INFO relay: regional relay up regional=http://127.0.0.1:44259
+2026/12/03 17:47:49 INFO edge: access policy policy=account
+2026/12/03 17:47:49 INFO relay: server enrolled server=yduavuawhiupvmb6wcqr7vyk76 state=unclaimed protocol=7 agent_version=dev origin=http://127.0.0.1:46389
+2026/12/03 17:47:49 INFO edge: pinned edge key edge=http://127.0.0.1:46389 fingerprint=SHA256:187WZ2ZkuCwJ7DKbQ9DUl8aSxL/ljR2YLEadXrbWe6Q
+2026/12/03 17:47:49 INFO edge: connected edge=http://127.0.0.1:46389 server_id=yduavuawhiupvmb6wcqr7vyk76 state=unclaimed
+2026/12/03 17:47:50 INFO edge: regional relay chosen edge=http://127.0.0.1:46389 regional_relay="none, the edge answered fastest" times="[{Origin:http://127.0.0.1:46389 Took:301.836716ms Error:} {Origin:http://127.0.0.1:44259 Took:350.788328ms Error:}]"
+2026/12/03 17:48:09 WARN sshd: list pending handoffs error="store: list pending handoff outbox: context canceled"
+2026/12/03 17:48:10 INFO relay: control channel closed server=yduavuawhiupvmb6wcqr7vyk76 error="failed to get reader: failed to read frame header: EOF"
+--- FAIL: TestRegionalRelayThatRefusesConnections (29.11s)
+    carry_test.go:260: server yduavuawhiupvmb6wcqr7vyk76 choosing http://127.0.0.1:44259: still chose "", times [{Origin:http://127.0.0.1:46389 Took:301.836716ms Error:} {Origin:http://127.0.0.1:44259 Took:350.788328ms Error:}] after 20s
+FAIL
