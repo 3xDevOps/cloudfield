@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -40,20 +39,26 @@ func runImport(args []string) error {
 	fs.Var(&leaveOut, "leave-out", "leave out every item the file has in this workspace, named exactly as the file names it (repeatable)")
 	dryRun := fs.Bool("dry-run", false, "print the preview and write nothing")
 	yes := fs.Bool("yes", false, "import without asking, after printing the preview")
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		args = append(slices.Clone(args[1:]), args[0])
+	// The file may stand anywhere among the flags, so that adding --yes
+	// to the end of any command this prints is the same command.
+	var files []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		files, args = append(files, fs.Arg(0)), fs.Args()[1:]
 	}
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if fs.NArg() != 1 {
+	if len(files) != 1 {
 		return errors.New("usage: " + importUsage)
 	}
 	sections, err := onlySections(fs, *only)
 	if err != nil {
 		return err
 	}
-	content, err := readExportFile(fs.Arg(0))
+	content, err := readExportFile(files[0])
 	if err != nil {
 		return err
 	}

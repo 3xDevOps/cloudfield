@@ -122,3 +122,39 @@ func TestImportPreviewShowsInvisibleCharacters(t *testing.T) {
 		}
 	}
 }
+
+// The refusal without a terminal says to run the same command again with
+// --yes, which holds only if the file may stand anywhere among the flags.
+func TestImportTakesTheFileAnywhere(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "x.json")
+	if err := os.WriteFile(file, []byte(`{"format":"cloudfield-export","version":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var writes int
+	reply := &fakeReply{byParams: func(raw json.RawMessage) any {
+		var p protocol.MemberImportParams
+		_ = json.Unmarshal(raw, &p)
+		if !slices.Equal(p.Only, []string{"notes"}) || !slices.Equal(p.LeaveOut, []string{"web"}) {
+			return &protocol.Error{Code: protocol.CodeInvalidParams, Message: "unexpected params " + string(raw)}
+		}
+		if !p.DryRun {
+			writes++
+		}
+		return protocol.MemberImportResult{Plan: "plan-1", Version: 1, Items: []protocol.MemberImportItem{{Item: "note 1", Text: "x", Outcome: protocol.ImportAdd}}}
+	}}
+	fakeLinkedServer(t, map[string]*fakeReply{protocol.MethodMemberImport: reply})
+	for _, args := range [][]string{
+		{file, "--only", "notes", "--leave-out", "web", "--yes"},
+		{"--only", "notes", file, "--leave-out", "web", "--yes"},
+		{"--only", "notes", "--leave-out", "web", file, "--yes"},
+		{"--yes", "--only", "notes", file, "--leave-out", "web"},
+	} {
+		before := writes
+		if _, err := captureStdout(t, func() error { return runImport(args) }); err != nil || writes != before+1 {
+			t.Errorf("import %q = %v, %d writes; want one write", args, err, writes-before)
+		}
+	}
+	if err := runImport([]string{"--only", "notes", file, file, "--yes"}); err == nil || err.Error() != "usage: "+importUsage {
+		t.Errorf("import with two files = %v, want the usage line", err)
+	}
+}
