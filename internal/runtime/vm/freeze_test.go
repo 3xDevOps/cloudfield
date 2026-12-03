@@ -172,7 +172,7 @@ func TestAPausedGuestGetsItsUnitsMemoryLimitAsItRuns(t *testing.T) {
 	check("run-a", "after a resume", true)
 
 	halt("run-b")
-	cut := h.engine.path("run-b", snapshotDir)
+	cut := h.engine.path("run-b", nextSnapshotDir)
 	if err := errors.Join(os.Mkdir(cut, 0o700), h.units.SetProperty(t.Context(), unitName("run-b"), "MemoryMax=infinity")); err != nil {
 		t.Fatal(err)
 	}

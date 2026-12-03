@@ -518,7 +518,10 @@ checkouts, up to 96 MiB (a sixteenth of the VM's memory at most) for the
 does not keep from the helper, all stay outside the session. If the guest's
 `MemAvailable` when the helper starts, less those reserves, is below the
 limit, the session gets that instead. The swap file, a quarter of the
-limit, is the guest's own: the host never swaps a VM's memory.
+limit, is the guest's own: the host swaps none of a VM's memory. A guest
+woken from sleep holds the memory it has not written since as page cache of
+its memory file ([Save and restore](#save-and-restore)), which the host can
+drop under pressure and reads back from that file.
 A session that filled the VM would leave the helper no memory to
 serve the file service, and pages the session faults back in from it would
 never arrive, so the kernel would thrash instead of killing a process. The
@@ -613,8 +616,8 @@ can drop and counts what the guest's figure misses: guest page cache,
 which the guest counts as available but lives in the VM's RAM, and the
 memory of Cloud Hypervisor and the VM's file services. A VM whose cgroup
 cannot be read counts as its unit's cap, its guest's RAM plus 512 MiB.
-`SavedMemory` reports the disk a saved VM's state takes, which a restore
-loads back, after waiting for a save or restore of that VM under way. A
+`SavedMemory` reports the disk a saved VM's state takes, the most a woken
+guest reads back in, after waiting for a save or restore of that VM under way. A
 saved state that cannot be read counts as the unit's cap, one that is gone
 as nothing. A wake is admitted only when that fits
 ([failure-handling.md](failure-handling.md#recover-from-memory-pressure)).
@@ -633,7 +636,8 @@ Free page reporting hands the freed memory to the host in passes 2 seconds
 apart, each about a sixteenth of the guest's free memory, so the server
 waits until a 4-second check sees under 16 MiB more come back, at most 40
 seconds, then calls `Sync` again for what the session wrote meanwhile, and
-saves. The saved state then holds about what the session uses: a 2 GiB VM
+saves. That second `Sync` also asks a woken guest for its free page frames
+([Save and restore](#save-and-restore)). The saved state then holds about what the session uses: a 2 GiB VM
 whose page cache held 1400 MiB wrote 137 MiB of memory in a 21-second
 save, against 1228 to 1315 MiB in 7 seconds before the wait
 (`TestKVMSaveWritesOnlyWhatTheSessionUses`). The host has the memory back
@@ -646,10 +650,106 @@ its saved state holds its page cache too.
 ## Save and restore
 
 A save is Cloud Hypervisor's `vm.snapshot` of the paused VM: its
-configuration, its device state and a sparse file of the memory the host
-holds for it. A restore starts Cloud Hypervisor with `--restore` in its
-default mode, which writes every saved page into the guest's memory before
-the VM can be resumed.
+configuration, its device state and `memory-ranges`, a file of the guest's
+memory. A restore starts Cloud Hypervisor with `--restore
+source_url=file://<vm dir>/snapshot,memory_restore_mode=copyonwrite`, which
+maps that file as the guest's memory instead of loading it: the guest reads
+a page from the file when it first uses it, and a page it writes becomes a
+private copy in memory. The file is never written through that mapping.
+
+A VM directory holds one saved state, in `snapshot`:
+
+| The record says | `snapshot` is |
+| --- | --- |
+| saved | The state the next wake restores. Nothing writes it. |
+| running, after a wake | The state that wake restored. The guest's memory is mapped from its `memory-ranges` until the monitor ends. |
+| running, never slept | Absent. The guest's memory is shared anonymous memory. |
+
+A save goes in these steps:
+
+1. `Sync`, the wait for free page reporting, and `Sync` again, as above.
+   The second asks a woken guest for its free page frames: the helper
+   reads `/proc/kpageflags` and returns one bit per frame, from frame 0 to
+   the end of the last range of RAM in `/proc/iomem`, set where the page
+   allocator holds the frame free. A list it cannot make comes back as an
+   error in its own field of the reply and fails no `Sync`. The list is 1
+   MiB per 32 GiB of guest addresses, more than any other reply of the
+   helper, so the server allows that `Sync` a reply as large as the list
+   of the memory ranges in `snapshot/state.json`, plus the 1 MiB every
+   reply may take. A VM that never slept has no memory file to punch and
+   is asked for no list.
+2. The punch. On a woken guest the server punches every listed frame out of
+   `snapshot/memory-ranges`, the file the guest is mapped from, so the next
+   state, a clone of that file, takes no disk for memory the guest has
+   freed. It punches only when all of this holds, and otherwise logs
+   `nothing punched out of the memory file before a save, which is larger
+   for it` with the reason and saves as it is:
+   - the record does not say saved;
+   - the Cloud Hypervisor process, the monitor's child in the unit's cgroup,
+     maps all of the file privately, by the device and inode in
+     `/proc/<pid>/maps` against the file the server holds open; the punch
+     goes through that handle;
+   - the ranges of guest memory, read from the memory manager's
+     `memory_ranges` in `snapshot/state.json`, add up to the file's size;
+   - the list is exactly as long as the frames up to the end of the last
+     range need. Frames outside the ranges are ignored.
+
+   A VM that never slept maps no file and is not punched.
+3. The pause, and the unit's memory limit lifted (below).
+4. `vm.snapshot` into `snapshot.next`. For a woken guest Cloud Hypervisor
+   clones the file it restored from, through the handle it kept, and
+   writes the pages the guest changed; for a VM that never slept it writes
+   a sparse file of the memory the host holds. The files and the directory
+   are synced.
+5. `snapshot.next` and `snapshot` change places in one
+   `renameat2(RENAME_EXCHANGE)`, a plain rename when there is no `snapshot`
+   yet, and the VM directory is synced.
+6. The record is written as saved. If that fails, the two change back.
+7. The monitor is shut down, and `snapshot.next`, now the state the guest
+   was mapped from, is removed.
+
+A save that fails before step 5 removes `snapshot.next` and resumes the
+guest, which was mapped from `snapshot` throughout. Until step 6 the record
+says running, so no order of crashes restores a state that is not whole:
+a server that dies between steps 5 and 6 leaves the guest paused on a file
+that is now in `snapshot.next`; the next server resumes it or saves it
+again, and that save, finding another file in `snapshot` than the one
+mapped, skips the punch once.
+
+`snapshot.next`, and the `snapshot.used` a wake of an older release left,
+are leftovers at any other time: every save, wake, start and stop removes
+them. A start, and a stop once the monitor has ended, remove `snapshot`
+too, whatever the record says: the saved state a stop discards, or the
+memory file of a woken guest whose monitor died.
+
+The punch changes a file Cloud Hypervisor's documentation says must not
+change while the VM lives. It is safe because a page the guest wrote is a
+private copy no punch reaches, and nothing reads what a free frame held:
+the guest kernel zeroes every page as it hands it out. The helper checks
+that at boot, in the kernel's own boot line,
+
+```
+mem auto-init: stack:all(zero), heap alloc:on, heap free:off
+```
+
+and that it can read `/proc/kpageflags`. A kernel that fails either, such
+as one set with `vm-kernel` and built without
+`CONFIG_INIT_ON_ALLOC_DEFAULT_ON=y` (or booted with `init_on_alloc=0`) or
+without `CONFIG_PROC_PAGE_MONITOR`, gets a `boot_error` and its session
+does not start. A guest booted by a release before the list, which keeps
+its helper through every sleep, sends none: nothing is punched and its
+memory file only grows until the session next starts from its disks.
+
+If Cloud Hypervisor logs `restore source not cloned` during a save, or
+`snapshots will write all guest memory` during a wake, the server logs a
+warning with the VM: that save wrote, or the next will write, all of the
+guest's memory.
+
+`TestKVMSleepWakeChain` covers this on a 5 GiB VM saved and woken twelve
+times: on three saves it reads all of the paused guest's memory, punches,
+saves and reads the new file from disk, and a page may differ only if the
+guest listed its frame as free and it now reads as zero. A punch from a
+shifted range table must fail that check.
 
 The page cache the snapshot writes is charged to the VM's unit. Held to
 the unit's `MemoryMax`, the save of a VM whose session filled it reached
@@ -673,12 +773,12 @@ unit, so the next unit of that VM, after a wake or a start, has the
 its unit, after a save that failed or one a stopping server cut short,
 keeps no limit until it is resumed. The resume sets the limit from the
 VM's record the same way, once Cloud Hypervisor has answered, which it
-does only when it is done writing a snapshot, and once the files of a
-snapshot that saved nothing are removed: resumed with the limit under
-their page cache, the monitor was killed the same way
+does only when it is done writing a snapshot, and after a failed save has
+removed the files it wrote: resumed with the limit under their page cache,
+the monitor was killed the same way
 (`TestKVMAResumeAfterASnapshotGivesTheUnitItsMemoryLimitBack`).
 
-Cloud Hypervisor can load that memory on demand instead
+Cloud Hypervisor can also load the memory on demand
 (`memory_restore_mode=ondemand`): it resumes at once and copies each page in
 through `userfaultfd` on its first use. That mode is not used. Through v55.0
 it takes a page that is already in the guest's memory as loaded
@@ -688,18 +788,28 @@ saved bytes. Measured with v54.1: on a hosted runner a host process reads each n
 memory through `/proc/<pid>/mem`: of 31 restores of one saved 5 GiB VM
 whose memory file was read from disk, 12 came back with 11 to 419 saved
 pages zeroed at the start of the RAM past 4 GiB, and all 7 such VMs that
-were resumed died by their third wake. `TestKVMSleepWakeChain` wakes a
-5 GiB VM twelve times, every other time with its memory file read from disk.
+were resumed died by their third wake. A mapped file has no such window:
+`TestKVMSleepWakeChain` reads the new monitor's guest memory through
+`/proc/<pid>/mem` during every wake, every other time with the memory file
+out of the page cache.
 
-The load gets 60 seconds plus 1 second per 20 MiB of the VM unit's memory
-cap, and the wake around it 1 second per 20 MiB of saved memory beyond its
-3 minutes. The resume and the answer of the guest's helper then get 90
-seconds.
+A restore first rewrites `memory.shared` to `false` in the saved
+`config.json`, which mapping the file needs and a state saved before its
+first wake, or by an older release, does not say; no other field changes,
+and a file that already says so is not written. With the guest still
+paused it then checks, as the punch does, that Cloud Hypervisor maps all of
+`snapshot/memory-ranges` privately. Cloud Hypervisor copies the memory
+instead when it cannot map it; such a wake is stopped and fails with the
+tail of `monitor.log`, and the saved state stays for the next one.
 
-The engine keeps a saved state until the restored guest's helper answers,
-then renames it to `snapshot.used` and deletes it after the restore has
-returned: unlinking 0.9 GiB of saved memory took 200 ms. The next save
-removes a copy a host that stopped during the delete left.
+The load gets 60 seconds, whatever the VM's size. The resume and the
+answer of the guest's helper then get 90 seconds.
+
+A woken VM keeps `snapshot` for as long as it runs: its memory file takes
+about the disk of the memory the guest holds, disk reclaim cannot free it,
+and an I/O error on the data filesystem, or XFS shutting down, kills the
+monitor of every woken VM
+([failure-handling.md](failure-handling.md#sessions-in-vms)).
 
 A saved state matches the VM's disks only until the guest writes one:
 saved memory restored over newer disks would corrupt them. So before it
