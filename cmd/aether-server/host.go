@@ -264,7 +264,11 @@ func hostStatus(w io.Writer, dataDir string, now time.Time) error {
 	}
 	st, err := hostlink.ReadStatus(dataDir)
 	if errors.Is(err, fs.ErrNotExist) {
-		_, _ = fmt.Fprintf(w, "link: host serve has not run yet (start it with: sudo systemctl start %s)\n", serversetup.HostServiceName)
+		start := "sudo systemctl start " + serversetup.HostServiceName
+		if _, err = os.Stat(serversetup.HostUnitPath); err != nil {
+			start = "sudo cloudfield-server host serve --data-dir " + dataDir
+		}
+		_, _ = fmt.Fprintf(w, "link: host serve has not run yet (start it with: %s)\n", start)
 		return errHostNotLinked
 	}
 	if err != nil {
