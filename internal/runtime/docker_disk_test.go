@@ -246,7 +246,7 @@ func TestDockerStorageRereadsUsageThatRacedAContainerRemoval(t *testing.T) {
 func TestContainerSizesRereadsListThatRacedAContainerRemoval(t *testing.T) {
 	const (
 		measured  = `[{"Id":"c","SizeRw":30,"State":"exited","Labels":{"` + labelCreationKey + `":"k1"}}]`
-		vanished  = `{"message":"failed to retrieve container list: rw layer snapshot not found for container 0123abcd"}`
+		vanished  = `{"message":"rw layer snapshot not found for container 0123abcd"}`
 		otherFail = `{"message":"failed to retrieve container list: database is locked"}`
 	)
 	for _, tc := range []struct {
@@ -270,7 +270,10 @@ func TestContainerSizesRereadsListThatRacedAContainerRemoval(t *testing.T) {
 				}
 				w.Header().Set("Content-Type", "application/json")
 				answer := tc.answers[reads.Add(1)-1]
-				if strings.Contains(answer, `"message"`) {
+				switch answer {
+				case vanished:
+					w.WriteHeader(http.StatusNotFound)
+				case otherFail:
 					w.WriteHeader(http.StatusInternalServerError)
 				}
 				_, _ = io.WriteString(w, answer)
