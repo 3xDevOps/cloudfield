@@ -851,6 +851,60 @@ func TestAStartedLaunchsKeyWithNoReceiptIsRefused(t *testing.T) {
 	}
 }
 
+// Rows an earlier server merged, a started launch's key with no receipt,
+// on either side of a merge under a key the other side used: no request
+// under the key is answered with the other side's session.
+func TestAMergeOfKeysAnEarlierMergeLeftWithoutReceipts(t *testing.T) {
+	env, whois := mergeEnv(t, nil)
+	env.runs.admitInto = env.store
+	env.setRoom(false)
+	e := waitEnv{env, t}
+	tina := addTailnetMember(t, env, "tina@example.com", domain.RoleCollaborator)
+	startedWithoutReceipt := func(member domain.MemberID, key, task string) domain.RunID {
+		in, _, err := e.db.CreateLaunchIntent(t.Context(), &domain.LaunchIntent{
+			MemberID: member, WorkspaceID: e.ws.ID, IdempotencyKey: key, Method: protocol.MethodRunLaunch, Params: json.RawMessage(`{}`),
+			Harness: "claude", Task: task, Refusal: errTestNoRoom.Error(),
+		}, maxWaitingLaunches, maxDailyWaiting)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = e.db.ClaimLaunchIntent(t.Context(), in.ID, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if err = e.db.CreateRunForIntent(t.Context(), &domain.Run{ID: in.ID, WorkspaceID: e.ws.ID, MemberID: member, Task: task, Harness: "claude", Mode: domain.LaunchACP, ACP: true, Status: domain.RunCompleted}); err != nil {
+			t.Fatal(err)
+		}
+		return in.ID
+	}
+	if _, perr := e.launch(e.member.ID, protocol.RunLaunchParams{Task: "task Y", IdempotencyKey: "k-tina-old"}); perr == nil || perr.Code != protocol.CodeUnavailable {
+		t.Fatalf("the survivor's launch with no room = %v, want it refused", perr)
+	}
+	tinas := startedWithoutReceipt(tina.ID, "k-tina-old", "task X")
+	waited, perr := e.launch(tina.ID, protocol.RunLaunchParams{Task: "task X", IdempotencyKey: "k-admin-old", Wait: true})
+	if perr != nil || waited.Waiting == nil {
+		t.Fatalf("a launch that asks to wait = %+v, %v", waited, perr)
+	}
+	if err := e.db.EndLaunchIntent(t.Context(), domain.RunID(waited.Waiting.ID), domain.IntentCancelled, "cancelled", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	admins := startedWithoutReceipt(e.member.ID, "k-admin-old", "task Z")
+	admin := controlClient(t, env)
+	proposal := mustPropose(t, tailnetDial(t, env, whois, tina.TailnetLogin), mergeStart(t, admin), string(e.member.ID))
+	if _, err := mergeAccept(admin, proposal, true); err != nil {
+		t.Fatalf("member.merge.accept: %v", err)
+	}
+	e.setRoom(true)
+
+	own, perr := e.launch(e.member.ID, protocol.RunLaunchParams{Task: "task Y", IdempotencyKey: "k-tina-old"})
+	if perr != nil || own.Run.ID == string(tinas) || own.Run.Task != "task Y" {
+		t.Fatalf("the survivor's retry of its own launch = session %q (%q), %v; want its own new session, not %s", own.Run.ID, own.Run.Task, perr, tinas)
+	}
+	other, perr := e.launch(e.member.ID, protocol.RunLaunchParams{Task: "task X", IdempotencyKey: "k-admin-old"})
+	if perr == nil || perr.Code != protocol.CodeConflict {
+		t.Fatalf("the absorbed member's request under the survivor's key = session %q, error %v; want a conflict, not session %s", other.Run.ID, perr, admins)
+	}
+}
+
 // A request stored by a server that escaped markup is still the same
 // request, and another one is not.
 func TestSameRequestComparesAcrossEncodings(t *testing.T) {

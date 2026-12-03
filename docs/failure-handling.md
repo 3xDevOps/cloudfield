@@ -1324,9 +1324,8 @@ the assistant's turn, could not be checked again when it started.
   under that key is `-32003`. A key the survivor had used for a launch of
   its own stays that launch's: the absorbed member's launch under it moves
   without a key, and one still waiting starts as any other. A started
-  launch merged in by an earlier
-  server, which left the key's record of its request behind, answers every
-  request under the key with `-32003`.
+  launch merged in by an earlier server, which left the key's record of
+  its request behind, answers every request under the key with `-32003`.
 - **Limits.** One member may have 8 launches waiting, and 200 that waited
   in the last 24 hours. Every launch the dashboard's gateway or a
   connector's edge accepts, a request of up to 1 MiB, can wait. The server
