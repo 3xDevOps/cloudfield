@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -75,7 +76,13 @@ func (d *daemon) linkUp() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	if err := d.reattach(ctx, io.Discard); err != nil {
+	f, err := os.OpenFile(filepath.Join(d.p.dir, "reattach.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		slog.Error("spike-primary: reattach log", "error", err)
+		return
+	}
+	defer func() { _ = f.Close() }()
+	if err := d.reattach(ctx, stampWriter{f}); err != nil {
 		slog.Error("spike-primary: reattach", "error", err)
 	}
 }
@@ -398,4 +405,12 @@ func (d *daemon) hold(ctx context.Context, w io.Writer, key string, length time.
 	}
 	printJSON(w, map[string]any{"vm": key, "echoes": dist(times), "worst_ms": worst, "misses": misses})
 	return nil
+}
+
+// stampWriter puts the time before each write, one line each.
+type stampWriter struct{ w io.Writer }
+
+func (s stampWriter) Write(b []byte) (int, error) {
+	_, err := fmt.Fprintf(s.w, "%s %s", time.Now().UTC().Format("15:04:05.000"), b)
+	return len(b), err
 }
