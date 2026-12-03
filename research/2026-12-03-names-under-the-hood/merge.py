@@ -226,10 +226,12 @@ OVERRIDES = {
                   "bypassPermissions (internal/harness/harness.go:454) and Always allow approves any request, so the "
                   "tool runs. PR 5 (R2) keeps the old names for a session whose member-home or checkout Claude "
                   "settings deny or ask on an old name without its new twin, and leaves out of its bridge list a "
-                  "tool such a held session denies only under the new name (review 04 #4); other files need the "
+                  "tool such a held session, or any micro VM session, denies only under the new name, passed to "
+                  "the bridge as an argument (review 04 #4, review 05 #2); other files need the "
                   "manual step before R2, and so does every rule for the remote connector in a person's own Claude "
                   "Code, whose tools become mcp__<registered name>__<tool> (review 04 #3); R1 docs give the twin "
-                  "forms. Risk raised to high.",
+                  "forms. Risk raised to high. The protection waits for the scripted trial on the plan's first "
+                  "page; keeping the names is decision 8 (e).",
     },
     "sessions/Hook and plugin names in agents": {
         "ruling": "Review 02 #3: omp's managed aether.ts stays (module id extension-module:aether): omp honours "

@@ -5,17 +5,21 @@ or using Cloudfield, keep each old name working, and leave alone the names
 only programs read.
 
 **Status.** Draft for the owner's approval. Nothing is built. Three
-adversarial reviews, a fourth on the fixes, and the answers to them are in
-`research/2026-12-03-names-under-the-hood/reviews/`.
+adversarial reviews of the whole plan, two more rounds on the fixes, and the
+answers to them are in `research/2026-12-03-names-under-the-hood/reviews/`.
+The fixes made after the last round are not reviewed.
 
 **What this overturns.** On the owner's statement of 2026-12-03 ("Aether is no
 longer used anywhere"), this plan replaces decisions 1 (depth: it takes
 most of the "Everything" option that decision 1 did not take, release files,
 images, data paths and the Android id, but not the wire names or the desktop
 id), 2 (edge command), 3 (real files; in-container paths, whose new names
-become the real ones with the old ones kept as mounts or links, except
-`/run/aether`, which new containers stop getting in R3; sessions set
-`CLOUDFIELD_*` beside `AETHER_*`, which stay set and read for good), 5 (the
+become the real ones: `aether-internal`, `/opt/aether`, `/aether-cache` and
+`/home/aether` stay as mounts or links, `/run/aether` stays until new
+containers stop getting it in R3, and the other `/run/aether-*` and
+`/tmp/aether-*` session paths are not in new containers from R1, only in
+old ones; sessions set `CLOUDFIELD_*` beside `AETHER_*`, which stay set and
+read for good), 5 (the
 Android id; the desktop id stays), 6 (release files and images), 8 (MCP
 names), 9 (VM names) and the "What stays `aether`" list of
 `docs/plans/2026-11-15-cloudfield-rename.md`, except the names this plan marks
@@ -55,7 +59,7 @@ names), 9 (VM names) and the "What stays `aether`" list of
 | Name (old -> new) | Where a person meets it | Advice | Risk | PRs | Release | Moves with | Core |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | **Server host** | | | | | | | |
-| `/var/lib/aether` -> `/var/lib/cloudfield` | setup question, `server.conf`, `df`, every backup line | rename; old path a link forever; existing hosts move with `sudo cloudfield-server migrate-names`, which also rewrites the stored `/var/lib/aether/` paths, VM `launch.json` files included; the server refuses to start on an unmounted data directory or on an old backup restored over the link, and its refusal names the restore steps (set the data directory aside, extract, `migrate-names`) | high | 5 | R1->R2 | the next six rows | yes |
+| `/var/lib/aether` -> `/var/lib/cloudfield` | setup question, `server.conf`, `df`, every backup line | rename; old path a link forever; existing hosts move with `sudo cloudfield-server migrate-names`, which also rewrites the stored `/var/lib/aether/` paths, VM `launch.json` files included; the server refuses to start on an unmounted data directory or on an old backup restored over the link, and its refusal names the restore steps (set the data directory aside, extract, copy back the host key, edge enrolment and push key if the backup lacks them, `migrate-names`); exact steps wait for a trial (see below the order) | high | 5 | R1->R2 | the next six rows | yes |
 | `aether.db` (+`-wal`, `-shm`, `.pre-update`) -> `cloudfield.db` | `ls`, `sqlite3` lines in docs, the update log | rename; `aether.db` a link | high | in row above | R1->R2 | data directory | yes |
 | `/etc/aether/server.conf`, `aether-server.env` -> `/etc/cloudfield/`, `cloudfield-server.env` | setup output, `config edit`, API keys | rename; links | medium | in row above | R1->R2 | unit, data directory | yes |
 | `aether-server.service`, `journalctl -u aether-server` -> `cloudfield-server.service` | `systemctl status` header, `journalctl -u`, `systemctl enable` | rename; old name an alias | medium | in row above | R1->R2 | binaries, `/etc`, data directory | yes |
@@ -117,7 +121,7 @@ names), 9 (VM names) and the "What stays `aether`" list of
 | `edge.onaether.dev`, `auth.onaether.dev` | `cloudfield-server edge status` on old enrolments | already moved; retirement runbook | none | 0 | outside | - | |
 | `Aether-Edge-Browser` in one consent error; `/var/lib/aether-edge` inside the container | a rare error; `compose.yaml` bind line | leave: wire name forgeable via old edges; installed updaters hard-code the path | none | 0 | - | - | |
 | **Connectors** | | | | | | | |
-| MCP server `aether`, tools `aether_*`, `claude mcp add ... aether` in docs | permission prompts, `/mcp`, ChatGPT and Claude tool lists | rename: server `cloudfield`, tools unprefixed; old names still accepted in calls. Saved deny rules on `mcp__aether…` stop matching, and sessions run with prompts skipped, so a denied tool would run: a session whose Claude settings Cloudfield can read deny or ask on an old name with no new-name twin keeps the old names, and leaves out of its list a tool denied only under its new name. Risk raised from medium: rules in files Cloudfield cannot read, and every rule for the remote connector in a person's own Claude Code (it becomes `mcp__<their server name>__<tool>`), must be copied by hand before R2 | high | 5 | R1->R2 | listings | yes |
+| MCP server `aether`, tools `aether_*`, `claude mcp add ... aether` in docs | permission prompts, `/mcp`, ChatGPT and Claude tool lists | rename: server `cloudfield`, tools unprefixed; old names still accepted in calls. Saved deny rules on `mcp__aether…` stop matching, and sessions run with prompts skipped, so a denied tool would run: a session whose Claude settings Cloudfield can read deny or ask on an old name with no new-name twin keeps the old names, and such a session or a micro VM session leaves out of its list a tool denied only under its new name. The protection waits for a trial (see below the order). Risk raised from medium: rules in files Cloudfield cannot read, and every rule for the remote connector in a person's own Claude Code (it becomes `mcp__<their server name>__<tool>`), must be copied by hand before R2 | high | 5 | R1->R2 | listings | yes |
 | listing packages (`aether` in `plugin.json`, `mcp.json`, dist zips, `aether-demo`) | OpenAI portal, `dist/` | rename before submission | low | 1 | R1 (main) | - | |
 | **Apps** | | | | | | | |
 | `aether://claim`, `aether://join` | setup output, edge join page button | rename; `aether://` read forever | medium | 2 | R1->R2 (button: hosted edge) | onboarding text | |
@@ -278,6 +282,58 @@ Release note for the floor release: *"Releases from <tag> publish only
 `cloudfield-*` files; an install older than R1 updates in two steps, see
 `docs/install.md`."*
 
+## Two migrations that need a trial before their steps are approved
+
+Three review rounds each found new real failures in two migrations: (i) the
+server host move (`migrate-names` with mount points, backups and restores,
+saved micro VMs) and (ii) the MCP rename's handling of deny rules. On paper
+they do not converge, because each depends on behaviour nobody has run:
+systemd with links, aliases and mount units; Cloud Hypervisor reopening a
+saved VM's files through a link; how Claude Code applies deny rules with
+prompts bypassed; what connector clients key on. Round 1 reviewed the whole
+plan; rounds 2 and 3 reviewed only the fixes, and found nothing outside these
+two except the wording of "What this overturns". The fixes after round 3 are
+not reviewed.
+
+What the owner can approve now: the direction and the names of both (the
+Server host rows and the MCP row of the table, decisions 2 and 8). What he should not take as settled: the exact steps of
+either, in "The detail". The first pull request of each is a trial:
+
+- **(i) Server-host PR 4, the systemd test harness**, built before PRs 1
+  and 3 and extended with the cases the reviews found: `StateDirectory=aether`
+  with `/var/lib/aether` a link on systemd 249, 252 and 255; drop-ins under
+  an alias, `journalctl -u` by an alias, a slice aliased by a link;
+  `usermod -l` with a broker running; a data disk with an fstab line,
+  without one, and with a `.mount` unit, a failure at each by-hand line and
+  the undo block, files left under the unmounted `/var/lib/aether`; restores
+  of pre-move and post-move archives, whole and of only the documented
+  list, on a plain directory and on a mount point, with and without the
+  copy-back of `ssh/`, `edge/`, `push/`, `slack/` (same host key after);
+  a VM saved before the move, one running at the move, one cold, each
+  woken after it (Cloud Hypervisor's snapshot, qcow2 backing names and
+  vsock links through the link); an update staged just before the command;
+  the command killed after each step, rerun and `--undo`. The cases that
+  need no new code run against `v0.10.0` first, and PRs 1 and 3 are written
+  from what they show.
+- **(ii) A scripted check on a test server, before MCP PRs 3 to 5 are
+  built**, with a real Enhanced Claude Code session and a ChatGPT and a
+  Claude connector. The script ships in MCP PR 2; the connector part runs
+  against a branch build of PR 3 on the test server. It must answer: does
+  Claude Code apply a `permissions.deny` on an MCP tool in
+  `bypassPermissions`, and an ask rule; which forms match (`mcp__<server>`,
+  `mcp__<server>__*`, one tool) and whether a rule on
+  `mcp__aether__aether_send` matches `mcp__cloudfield__send` (expected no);
+  does the bridge receive `--leave-out` from the ACP config, and does the
+  adapter pass it the container's environment; what an `allow_always`
+  answer writes, and where; how ChatGPT and Claude key Always allow and a
+  per-tool off switch, whether they cache `tools/list`, whether bare tool
+  names collide across connectors; how Codex and opencode store a per-tool
+  deny. If the answers show that deny rules cannot be protected, decision 8
+  turns to keeping the names (its option (e)).
+
+Neither adds a pull request: the harness is server-host PR 4, the script is
+part of MCP PR 2.
+
 ## Size: full B or B-core
 
 **Full B** is the table: 107 pull requests over R1, R2, R3 and the outside
@@ -314,7 +370,12 @@ because B-core's rows do not depend on them.
    one-line reminder until then (5 PRs); (b) the server moves itself at the
    first start after a committed update (same PRs, a data move nobody
    chose the time of); (c) fresh installs only (server-host PRs 1, 2 and 4;
-   existing servers keep every old path). Pick: (a).
+   existing servers keep every old path). Pick: (a). Approve the direction
+   and the names; the steps of `migrate-names`, the mount-point move and the
+   restores drew new failures in each review round and are settled only by
+   the harness trial (server-host PR 4, "Two migrations that need a
+   trial"). If the trial shows the move cannot be made safe, (c) is the
+   fallback.
 3. **Database file name.** (a) `cloudfield.db` with an `aether.db` link (0
    extra PRs, one more exchange in the move); (b) keep `aether.db` inside
    `/var/lib/cloudfield`. Pick: (a).
@@ -349,7 +410,11 @@ because B-core's rows do not depend on them.
 8. **MCP names.** (a) server `cloudfield`, tools unprefixed (14492 of
    15000 budget bytes); (b) `cloudfield_*` (14998 bytes, stutters); (c)
    `cf_*` (reads as Cloudflare); (d) both lists (fails the 40-tool and
-   15000-byte limits). Under any rename, saved allow rules for
+   15000-byte limits); (e) keep server `aether` and the `aether_*` tools, as
+   decision 8 of `docs/plans/2026-11-15-cloudfield-rename.md` chose: no saved
+   rule breaks and 0 pull requests, but people keep meeting `aether` in
+   every permission prompt, `/mcp` list and connector tool list, the
+   opposite of what the owner asked for. Under any rename, saved allow rules for
    `mcp__aether__aether_*` ask again, and saved **deny** rules stop
    applying, silently. Enhanced Claude sessions run with
    `bypassPermissions` (`internal/harness/harness.go:454`) and a run with
@@ -361,10 +426,13 @@ because B-core's rows do not depend on them.
    `.claude/settings.local.json`; an entry naming `mcp__aether` with no
    `mcp__cloudfield` twin keeps that session on the old names and puts a
    timeline line naming the file, the rule and its new text. Cloudfield does
-   not evaluate Claude's rules, so in such a held session a deny written
-   only under the new name would match nothing; the bridge, which is
-   Cloudfield's, leaves that tool out of its list instead, and the timeline
-   line says so. Not covered, so done by hand (R1 docs and both release
+   not evaluate Claude's rules, so in such a held session, and in a micro
+   VM session (VMs keep the old names in R2), a deny written only under the
+   new name would match nothing; the bridge, which is Cloudfield's, leaves
+   that tool out of its list instead, told by an argument in its registered
+   command, and the timeline line says so. Sessions started before the
+   update run an older bridge that cannot, so old rules stay until they
+   end. Not covered, so done by hand (R1 docs and both release
    notes): managed settings inside an image; Codex and opencode permission
    files, whose formats Cloudfield does not read; and the **remote
    connector** in a person's own Claude Code. The connector serves one tool
@@ -376,7 +444,12 @@ because B-core's rows do not depend on them.
    (`internal/connector/token.go:98-103`), so the hold would end silently at
    the next Reconnect or after 30 days unused (`token.go:130`). Pick: (a)
    with that protection, and submit the Claude and ChatGPT listings only
-   after R2.
+   after R2. Approve the names; the protection is not settled: each review
+   round found a new way a deny is lost, and it rests on untried behaviour
+   of Claude Code and the connector clients, which the scripted trial
+   answers before PRs 3 to 5 are built ("Two migrations that need a
+   trial"). Keeping (e) is the better call if the trial shows deny rules
+   cannot be protected.
 9. **Android id.** (a) `ai.cloudfield.android` before the first Play upload:
    each sideloaded phone installs the new app and signs in once; the old
    app shows a move banner and stops at the floor (4 PRs); each app updates
@@ -546,7 +619,8 @@ Settled by the reviews, so no longer open:
   (`internal/runtime/vm/share.go:76-78`), so a new path reaches VMs too.
   VM sessions still keep the old MCP names in R2: the marker is read from a
   Docker container's environment, and carrying it in the VM record is not
-  in this plan's pull requests.
+  in this plan's pull requests. So connectors PR 5 gives every VM session
+  the leave-out list a held session gets.
 
 # The detail
 
@@ -570,7 +644,7 @@ References are to `main` at `204dfacdd`. Seven pull requests:
 | --- | --- | --- |
 | 1 | Readers for both layouts, start guards, one schema step | R1 |
 | 2 | Fresh installs get the Cloudfield layout; `install.sh`, `deploy.sh` write through links; refusal of pre-R1 releases on a moved host | R1 |
-| 4 | Test harness: the server under a real systemd in a container | R1 |
+| 4 | Test harness: the server under a real systemd in a container; built first, as the trial on the first page, and PRs 1 and 3 follow what it shows | R1 |
 | 3 | `migrate-names`, `--undo`, stored-path rewrite, a start-up line naming the command | R2 |
 | 5 | Docs for the moved layout, including the manual rollback, backup and restore, and uninstall blocks | R2 |
 | 6 | Server `CLOUDFIELD_*` names in help and docs | R1 |
@@ -634,20 +708,40 @@ jobs, fstab, `.mount` units, monitors.
    (c) where `/var/lib/aether` is a link, the server never creates a
    database or host key: it refuses and names the missing database and
    `findmnt /var/lib/cloudfield`; (d) where `/var/lib/aether` and
-   `/var/lib/cloudfield` are both real directories, it refuses, says which
-   holds a database, and gives that case's fix: both, a backup was
+   `/var/lib/cloudfield` are both real directories (a mount point is one),
+   it refuses, says which holds a database with its modification time and
+   whether `/var/lib/cloudfield` is a mount point, and gives that case's
+   fix. Both, `/var/lib/cloudfield` not a mount point: a backup was
    extracted into `/var/lib/aether` (`sudo mv /var/lib/cloudfield
-   /var/lib/cloudfield.before-restore`, then `sudo cloudfield-server
-   migrate-names`); only `/var/lib/cloudfield`, a mount-point move stopped
-   after its mount (finish with the last three printed lines, By hand
-   below); neither, the data disk is not mounted (`findmnt`). Each guard stops a start that
-   would otherwise make a new database and host key, which every member's
-   client sees as a host key change. Existing hosts change nothing.
+   /var/lib/cloudfield.before-restore`, then the restore steps from the
+   copy-back line, What breaks below). Both, `/var/lib/cloudfield` a mount
+   point: either a backup was extracted onto the root disk at
+   `/var/lib/aether` (`sudo mv /var/lib/aether /var/lib/aether.on-root-disk`,
+   `sudo ln -s cloudfield /var/lib/aether`, then the mount-point restore
+   steps) or a by-hand move stopped at its `rmdir` over files a start
+   without the disk left (the undo block, By hand below); the modification
+   times tell which. Only `/var/lib/cloudfield`: a by-hand move stopped
+   after its mount (finish with its last three lines, or the undo block).
+   Only `/var/lib/aether`, `/var/lib/cloudfield` empty or a mount point: a
+   by-hand move stopped before or at its mount (the undo block); only
+   `/var/lib/aether`, `/var/lib/cloudfield` a non-empty plain directory:
+   made by something else (`sudo mv /var/lib/cloudfield
+   /var/lib/cloudfield.unused`). Neither: the data disk is not mounted
+   (`findmnt`). (e) It never creates a host key while
+   `/var/lib/cloudfield.before-restore/ssh/host_ed25519_key` or
+   `/var/lib/cloudfield/.before-restore/ssh/host_ed25519_key` exists: it
+   refuses and names the copy-back line of the restore steps. Each guard
+   stops a start that would otherwise make a new database or host key,
+   which every member's client sees as a host key change. Existing hosts
+   change nothing.
 2. R1, PR 2: fresh installs write `/var/lib/cloudfield` and make no
    `/var/lib/aether`; an install with `--version` older than R1 keeps
    today's layout.
 3. R2, PR 3: `migrate-names` refuses unless root. It stops `aether-server`
-   first, then takes `server-update/update.lock` (making the directory if a
+   first; refuses, before anything moves, when the data directory lacks
+   one of `ssh/`, `edge/`, `push/`, `slack/` that a set-aside directory
+   (`/var/lib/cloudfield.before-restore`, `/var/lib/cloudfield/.before-restore`)
+   holds, naming the copy-back line of the restore steps; then takes `server-update/update.lock` (making the directory if a
    restored backup lacks it) and holds it until it exits, then refuses if
    `swap.json` is open (not absent, `applied` or `rolled_back`,
    `trial.go:38-41`): an update the server began before the stop is left
@@ -714,7 +808,8 @@ again. Undo: `sudo cloudfield-server migrate-names --undo`.
 (`findmnt -n /var/lib/aether`; `docs/install.md:184-188` mounts one with a
 bare `mount` and no fstab line), it moves nothing and prints steps built from
 what it found, to run one line at a time, stopping at the first error (a
-planned outage). `umount` comes right after the stop, because it fails
+planned outage). It prints them only while `/var/lib/cloudfield` does not
+exist; otherwise it names it and stops. `umount` comes right after the stop, because it fails
 while a session container or VM, which outlive the stop, holds a file
 there; nothing has changed by then. With an fstab line for
 `/var/lib/aether`:
@@ -736,18 +831,36 @@ The printed text then says, for a failure:
 - `umount` failed: nothing changed; `sudo systemctl start aether-server`,
   and try again once the session containers and VMs that bind paths from
   the disk are stopped.
-- a line after `umount` failed: do not start the server until the disk is
-  mounted again; undo with `sudo mv /etc/fstab.before-cloudfield
-  /etc/fstab`, `sudo mkdir -p /var/lib/aether` and `sudo mount
-  /var/lib/aether`, then start it. Started too early on the empty
-  `/var/lib/aether`, it would make a new database and host key, as it does
-  today when the mount is lost; guard (d) catches the case where
-  `/var/lib/cloudfield` exists, guard (c) every case after the `ln` line.
+- a line after `umount` failed: do not start the server until the undo
+  block has run. Each line checks what is there, so the same block undoes a
+  failure at any later line:
+
+```sh
+sudo cloudfield-server migrate-names --undo   # only if the migrate-names line ran
+if [ -L /var/lib/aether ]; then sudo rm /var/lib/aether; fi
+if findmnt -n /var/lib/cloudfield >/dev/null; then sudo umount /var/lib/cloudfield; fi
+if [ -d /var/lib/cloudfield ]; then sudo rmdir /var/lib/cloudfield; fi
+if [ -f /etc/fstab.before-cloudfield ]; then sudo mv /etc/fstab.before-cloudfield /etc/fstab; fi
+sudo mkdir -p /var/lib/aether
+sudo mount /var/lib/aether
+sudo systemctl start aether-server
+```
+
+  `--undo` reverses only what the command did (files inside the data
+  directory, unit, slice, user); the lines after it reverse the by-hand
+  part. The block ends with `/var/lib/aether` the mount point and no
+  `/var/lib/cloudfield`, which every start guard accepts. Files a start
+  without the disk left under `/var/lib/aether` (the reason `rmdir` fails)
+  are hidden by the mount again, as before the steps. Started too early,
+  before the `mkdir` line, the server makes a new database and host key on
+  the empty `/var/lib/aether`, as it does today when the mount is lost;
+  from the `mkdir` line guard (d) refuses, after the `rmdir` line guard (a),
+  and from the `ln` line the server runs on the disk through the link.
 
 With no fstab line, the `grep` and `sed` lines are left out, the mount line
 names the device `findmnt -n -o SOURCE /var/lib/aether` printed
-(`sudo mount <device> /var/lib/cloudfield`), and the undo mounts the same
-device at `/var/lib/aether`; the printed text says to add an fstab line, as
+(`sudo mount <device> /var/lib/cloudfield`), and the undo block's mount line
+is `sudo mount <device> /var/lib/aether`; the printed text says to add an fstab line, as
 the mount was already lost at every reboot. When a
 `var-lib-aether.mount` unit holds the mount (`systemctl cat
 var-lib-aether.mount`), the command prints no steps: the operator writes
@@ -760,28 +873,72 @@ link does not cover them. Restoring a backup taken before the move with
 `tar xzf b.tgz -C /` replaces the link with a real directory, so guard (d)
 refuses to start; with `--keep-directory-symlink` it writes through the link
 but replaces the `aether.db` link with the backup's file, so guard (b)
-refuses. The restore steps (PR 5 docs; release note), for an archive made
-as `tar czf b.tgz /var/lib/aether` before the move or `tar czf b.tgz
-/var/lib/cloudfield` after it:
+refuses. The restore steps (PR 5 docs; release note), on a moved host, for
+an archive made as `tar czf b.tgz /var/lib/aether` before the move or `tar
+czf b.tgz /var/lib/cloudfield` after it, whole or only the paths
+`docs/install.md` lists. The documented list (`docs/install.md:1365-1372`)
+leaves out `ssh/` (the host key every client pins), `edge/` (the edge
+enrolment), `push/` (the push key) and `slack/` (the bot's tokens), which the
+same page's table names (`:1350`) or the code keeps there
+(`internal/server/server.go:748`, `internal/edge/agent/state.go:25`,
+`internal/server/svc_push.go:29`, `internal/slack/tokens.go:22`); the
+copy-back line carries each over from the directory set aside when the
+archive lacks it, before anything starts. Where `findmnt -n
+/var/lib/cloudfield` prints nothing:
 
 ```sh
 sudo systemctl stop cloudfield-server
 sudo mv /var/lib/cloudfield /var/lib/cloudfield.before-restore
 sudo tar xzf b.tgz -C /
+for d in ssh edge push slack; do if [ -d /var/lib/cloudfield.before-restore/$d ] && [ ! -e /var/lib/aether/$d ]; then sudo cp -a /var/lib/cloudfield.before-restore/$d /var/lib/aether/; fi; done
 sudo cloudfield-server migrate-names
 ```
 
 A pre-move archive recreates `/var/lib/aether` as a real directory in place
-of the now dangling link; `migrate-names` then moves it as on first run,
-brings its schema up to date and rewrites the old prefix it brought back. A
-post-move archive recreates `/var/lib/cloudfield` with its `aether.db`
-link, `/var/lib/aether` still points at it, and `migrate-names` finds
-nothing to move and starts the server. Both were run with GNU tar 1.35 on a
-scratch tree (`/tmp`, not kept); `migrate-names` itself is not built.
-`/var/lib/cloudfield.before-restore` keeps what the backup lacks (the
-documented backup list leaves out `ssh/`, the host key) until the operator
-copies it back or deletes it. On a mount point, `mv` refuses; the operator
-moves the contents aside on the same disk instead. When guard (b) has
+of the now dangling link; a post-move archive recreates
+`/var/lib/cloudfield` with its `aether.db` link, and `/var/lib/aether` still
+points at it. Either way `/var/lib/aether/` is the restored tree, so the
+copy-back line is the same. `migrate-names` then moves a pre-move tree as on
+first run, brings its schema up to date and rewrites the old prefix it
+brought back, or finds a post-move tree moved; it starts the server. Both
+extractions were run with GNU tar 1.35 on a scratch tree (`/tmp`, not
+kept); `migrate-names` itself is not built.
+
+Where `/var/lib/cloudfield` is a mount point, `mv` cannot move it, and a
+pre-move archive extracted at `/` would replace the `/var/lib/aether` link
+with a directory on the root disk. The contents go aside on the same disk
+and the archive is extracted into the mount, whichever name its members
+carry:
+
+```sh
+sudo systemctl stop cloudfield-server
+sudo mkdir /var/lib/cloudfield/.before-restore
+sudo find /var/lib/cloudfield -mindepth 1 -maxdepth 1 ! -name .before-restore ! -name lost+found -exec mv -t /var/lib/cloudfield/.before-restore {} +
+sudo tar xzf b.tgz -C /var/lib/cloudfield --strip-components=3
+for d in ssh edge push slack; do if [ -d /var/lib/cloudfield/.before-restore/$d ] && [ ! -e /var/lib/cloudfield/$d ]; then sudo cp -a /var/lib/cloudfield/.before-restore/$d /var/lib/cloudfield/; fi; done
+sudo cloudfield-server migrate-names
+```
+
+`--strip-components=3` drops `var/lib/aether/` or `var/lib/cloudfield/`.
+After a pre-move archive the mount holds a regular `aether.db` under the
+`/var/lib/aether` link; `migrate-names` finds the directory pair done,
+exchanges the database pair and rewrites the old prefix. The disk needs room
+for the backup beside the set-aside data. The lines up to the copy-back
+were run on a scratch tree with a plain directory in place of the mount
+(`/tmp/nuh/fix3/restoretest.sh`, not kept).
+
+The set-aside directory keeps the rest of the live data (other
+directories the documented list leaves out, such as `invites/`,
+`assistant/`, `evidence/` and `connector/`, come back as the archive has
+them, or not at all; a restore over the live directory today keeps the live
+ones) until the operator deletes it; inside the mount it is also in the
+next whole-directory backup until then. Whether any of those must match the
+live state rather than the restored database: not known; found by PR 4's
+restore cases, which compare a server restored by these steps with one
+restored over the live directory on `v0.10.0`. If the steps are skipped and
+the server is started on a restored tree with no host key, guard (e)
+refuses while a set-aside directory holds one; with none set aside it makes
+a new key, as today. When guard (b) has
 already refused after a `--keep-directory-symlink` restore, the restored
 files are in place but the database is in `aether.db`: `sudo mv
 /var/lib/cloudfield/cloudfield.db /var/lib/cloudfield/cloudfield.db.before-restore`
@@ -808,19 +965,35 @@ woken after it, and one cold-started (each unit's `systemctl show -p
 BindPaths` names no `/var/lib/aether`, the guest's processes and memory
 survive the wake, its disks and home are visible); a mount-point data
 directory with an fstab line, without one, and with a `.mount` unit, each
-with a failed `umount` (the server starts again unchanged) and a failed
-mount (the server refuses, no new host key); a pre-move backup restored
+with a failed `umount` (the server starts again unchanged), and a failure
+injected at each later by-hand line, files left under `/var/lib/aether` by
+a start without the disk included, each followed by the undo block (the
+server starts on the disk, same host key; started before the undo, it
+refuses); a pre-move backup restored
 with plain `tar x` and with `--keep-directory-symlink` (the server refuses
 with guard (d) and (b), naming the fix), and each, and a post-move backup,
-taken through the restore steps (the server starts on the backup's
-database, same host key, stored paths under the new prefix); a pre-move
+taken through the restore steps, on a plain directory and on a mount point,
+from a whole-directory archive and from one of only the documented list
+(the server starts on the backup's database, same host key, edge
+enrolment and push key, stored paths under the new prefix; started without
+the copy-back line, guard (e) refuses); a pre-move archive extracted at `/`
+on a mount-point host (guard (d) names the root-disk case); a pre-move
 backup from `v0.10.0` (`migrate-names` applies the schema steps); an update staged just before the command (it
 refuses after the stop); a self-referencing link at the new name. PR 3
 injects a fault between every step.
 
 **Cost and risk.** 5 PRs (1, 2, 4 in R1; 3, 5 in R2). **High**: data moves on
 hosts with people on them, and backup jobs, restore habits and mount setups
-must follow.
+must follow. Each of three review rounds found new failures in these steps;
+they are not settled until PR 4's harness has run them ("Two migrations
+that need a trial", first page).
+
+Found on the way, same on `main` at `204dfacdd`, for an issue rather than
+this plan: the backup list in `docs/install.md:1365-1372` leaves out `ssh/`,
+`edge/` and `push/`, which the table above it (`:1350`) says clients pin,
+the edge knows the server by, and every device needs; and `slack/`, which
+neither names. A server recovered from that list on a new disk gets a new
+host key.
 
 **Moves with.** The next six rows; the CLI's `cloudfield init` default (client).
 Owner decision 2: (a) operator runs the command, pick; (b) the server moves
@@ -829,9 +1002,12 @@ itself after a committed update; (c) fresh installs only.
 **Release note.** "New servers keep data in `/var/lib/cloudfield`; `sudo
 cloudfield-server migrate-names` moves an existing one and leaves
 `/var/lib/aether` as a link. Point backups at `/var/lib/cloudfield/` first.
-To restore any backup, stop the server, `sudo mv /var/lib/cloudfield
-/var/lib/cloudfield.before-restore`, extract it, and run `sudo
-cloudfield-server migrate-names`, which starts the server."
+On a moved server, restore any backup with the steps in `docs/install.md`
+(set the data directory aside, extract, copy back `ssh/`, `edge/`, `push/`
+and `slack/` if the backup lacks them, run `sudo cloudfield-server
+migrate-names`); a data disk mounted at `/var/lib/cloudfield` has its own
+steps there. Extracting over `/var/lib/aether` as before makes the server
+refuse to start."
 
 ### aether.db (+ -wal, -shm, .pre-update) -> cloudfield.db
 
@@ -2994,7 +3170,9 @@ middleware (`AddReceivingMiddleware`, `mcp/server.go:1770`) rewrites it first.
    (`internal/scheduler/coordination.go:331-342`). For a new container the
    server sends ACP name `cloudfield`, `CLAUDE_CODE_TERMINAL_MCP_TOOLS=mcp__cloudfield__report`
    and text naming new tools; for an old container or a VM session, all as
-   today. Nothing writes a new name yet. `docs/connectors.md` and
+   today. Nothing writes a new name yet; `createContainer` sets
+   `CLOUDFIELD_MCP_LEAVE_OUT` empty in every container, so no later launch
+   passes a flag this release's bridge does not know. `docs/connectors.md` and
    `docs/mcp-bridge.md` gain the paragraph on deny and ask rules, so people
    add the twins while they are still harmless: a session rule
    `mcp__aether__aether_<tool>` gets `mcp__cloudfield__<tool>`; a rule for
@@ -3034,14 +3212,41 @@ middleware (`AddReceivingMiddleware`, `mcp/server.go:1770`) rewrites it first.
    `aether` and `aether_*`, and the timeline says, once per session, "kept the
    aether MCP names: <file> denies <rule>; add <new rule> to switch". A file
    that cannot be read or parsed also keeps the old names. The check also
-   runs the other way: in a held session a `mcp__cloudfield…` deny with no
-   `mcp__aether…` twin would match nothing, and Cloudfield does not evaluate
-   Claude's rules, Claude does. So `createContainer` sets
-   `CLOUDFIELD_MCP_LEAVE_OUT` after workspace variables, as it sets the
-   marker, to the tools such rules name (every tool for `mcp__cloudfield` or
-   `mcp__cloudfield__*`); the bridge, which is Cloudfield's own binary,
-   leaves them out of its list and refuses a call to them by either name,
-   and the same timeline line adds "left out <tool>: <file> denies <rule>".
+   runs the other way: in a session that serves the old names a
+   `mcp__cloudfield…` deny with no `mcp__aether…` twin would match nothing,
+   and Cloudfield does not evaluate Claude's rules, Claude does. Two kinds
+   of session created by PR 5's server serve the old names: a held
+   container, and every micro VM session, because the marker is read only
+   from a Docker container's environment (`containerCLI`,
+   `internal/scheduler/coordination.go:334-343`). For both,
+   `createContainer`, which both runtimes go through
+   (`environment.go:464-473`), records `CLOUDFIELD_MCP_LEAVE_OUT` after
+   workspace variables, as it sets the marker, listing the tools such rules
+   name (every tool for `mcp__cloudfield` or `mcp__cloudfield__*`). For a VM
+   the checkout's files are read from the workspace repository at the
+   commit its checkout disk is made from, as no worktree exists on the host;
+   an untracked `.claude/settings.local.json` written inside a VM is not
+   seen. The bridge gets the list as an argument in its registered command
+   (`mcp --leave-out <tools>` in the ACP config, `acp_driver.go:634-636`),
+   which the launch reads back from the container's recorded environment
+   through `Inspect` (a VM's from its record, `vm/lifecycle.go:585-586`).
+   Not through the bridge's environment: the bridge is registered only as an
+   ACP stdio server with a command, arguments and an explicit `Env` holding
+   `AETHER_ROLE_CARD` (`acp_driver.go:634-636`, `assistant.go:563-564`), the
+   agent's adapter starts it, and whether claude-agent-acp, codex-acp or
+   opencode add the container's environment is in their source, not in this
+   repository (not known); the arguments are what start the bridge today.
+   An older bridge exits on an unknown flag (`flag.ExitOnError`,
+   `cmd/aether-server/mcp.go:18`), so the flag goes only to a container
+   whose recorded value is non-empty, which only PR 5's `createContainer`
+   writes; R1's PR 2 already sets the variable empty in every container it
+   creates. The bridge, which is Cloudfield's own binary, leaves the listed
+   tools out of its list and refuses a call to them by either name, and the
+   same timeline line adds "left out <tool>: <file> denies <rule>".
+   Containers created before PR 5's server run a bridge that cannot leave a
+   tool out: a deny written only under the new name does not reach them, so
+   the R2 release note says to keep each old rule beside its twin until the
+   sessions started before the update have ended.
    A new-name ask rule with no twin cannot be kept by leaving the tool out
    (it asks, it does not refuse); the line names it with the old-name rule
    to add. With every tool left out, the agent reports through
@@ -3137,7 +3342,8 @@ wholly new. A failed update is the trial's rollback. Nothing to finish.
 | --- | --- | --- |
 | Allow rule on `mcp__aether__aether_*` | asks again, once per tool | no |
 | Deny or ask rule on `mcp__aether…` in a file PR 5 reads | the session keeps the old names, with a timeline line | held, not aliased |
-| Deny on `mcp__cloudfield…` with no old twin, in a session held by another rule | the bridge leaves that tool out; an ask rule is only named in the timeline line | deny: yes; ask: no |
+| Deny on `mcp__cloudfield…` with no old twin, in a session held by another rule or a micro VM session created after the update | the bridge leaves that tool out; an ask rule is only named in the timeline line | deny: yes; ask: no |
+| Deny on `mcp__cloudfield…` with no old twin, in a session whose container or VM was created before the update | its older bridge cannot leave the tool out; the deny matches nothing and the tool runs; the R2 release note says to keep the old rule until those sessions end | no |
 | Connector rule `mcp__aether__aether_<tool>` in a person's own Claude Code (connector added as `aether`) | the tool is now `mcp__aether__<tool>`; the deny stops matching and a server-wide allow `mcp__aether` lets it run unprompted, unless the person added the twin | no |
 | Deny or ask rule on `mcp__aether…` elsewhere (image managed settings, Codex, opencode) | stops denying, silently; with `bypassPermissions` or Always allow the tool runs; the release note asks for the manual step before R2 | no |
 | "call aether_report" in CLAUDE.md or a prompt | tool not in the list; agent uses `report` or the CLI | no (clients refuse unlisted names) |
@@ -3161,7 +3367,11 @@ wholly new. A failed update is the trial's rollback. Nothing to finish.
   twin gets `CLOUDFIELD_MCP_LEAVE_OUT=send`, its bridge lists no
   `aether_send` and refuses a call to `aether_send` and `send`, and the line
   names the rule; `mcp__cloudfield` leaves out every tool; a workspace
-  variable `CLOUDFIELD_MCP_LEAVE_OUT` is overwritten.
+  variable `CLOUDFIELD_MCP_LEAVE_OUT` is overwritten; a VM session with the
+  same new-name deny in its member home or in the commit its checkout is
+  made from gets the same list, and its ACP config registers
+  `mcp --leave-out send`; a container whose recorded value is empty gets no
+  flag.
   Upgrade test: a session launched after the switch with that deny saved
   calls `aether_send` and is refused by the agent.
 - Web (`bun run test`): `assistant-actions.test.ts`, `session-rows.test.ts`,
@@ -3184,7 +3394,9 @@ wholly new. A failed update is the trial's rollback. Nothing to finish.
   `internal/assistant/eval/testdata/scenarios.json`.
 - By the owner, once, on a test server: a ChatGPT and a Claude connector added
   before R2 and used after it (list refresh, a call by old name, approval
-  prompts).
+  prompts). This is the connector part of the trial PR 2's script runs
+  before PRs 3 to 5 are built ("Two migrations that need a trial", first
+  page).
 
 **Cost and risk.** 5 PRs, **high** (raised from medium by review 02): nothing
 stored moves, but other people's agent settings do not follow. An allow rule
@@ -3196,10 +3408,10 @@ connector in a person's own Claude Code, depends on the manual step before
 R2.
 
 1. `feat(dashboard)`: read both server names, tool schemes and reminder leads (R1).
-2. `feat(server)`: names table, per-container marker choice, both leads, call alias, the deny-rule twin paragraph in `docs/connectors.md` and `docs/mcp-bridge.md` (R1).
+2. `feat(server)`: names table, per-container marker choice, both leads, call alias, the deny-rule twin paragraph in `docs/connectors.md` and `docs/mcp-bridge.md`, and the script of the trial on the first page, run by hand on a test server before PRs 3 to 5 are built (R1).
 3. `feat(connector)`: new tool names in ops, connector, assistant, `ServerName`, evals, connector docs, `claude mcp add ... cloudfield` (R2).
 4. `feat(scheduler)`: marker behind the gate, bridge names, ACP name, environment value, coordhooks text, schema step, `docs/mcp-bridge.md`, `docs/harnesses.md`, `docs/coordination.md` (R2).
-5. `fix(scheduler)`: keep the aether MCP names for a session whose saved deny or ask rules name them, and leave out a tool it denies only under the new name (R2, merged before PR 4).
+5. `fix(scheduler)`: keep the aether MCP names for a session whose saved deny or ask rules name them, and leave out a tool that such a session or a micro VM session denies only under the new name (R2, merged before PR 4).
 
 PRs 3 and 4 each pass 400 lines with tests and docs; splitting them leaves a
 release where bridge and connector disagree for no reason.
@@ -3214,8 +3426,9 @@ unprefixed is 14492). (b) `cloudfield_*`: 14998, so the next description
 change fails the test, and it reads twice. (c) `cf_*`: 14630, but refused by
 decision 2 of `docs/plans/2026-11-15-cloudfield-rename.md`; reads as
 Cloudflare. (d) both lists: about 70 tools in about 29600 bytes, fails the
-40-tool and 15000-byte limits. Keeping `aether`: no work and no re-approval,
-but the owner asked for no old name a person meets.
+40-tool and 15000-byte limits. Keeping `aether` (decision 8 (e)): no work
+and no re-approval, but the owner asked for no old name a person meets; it
+becomes the pick if the trial shows deny rules cannot be protected.
 
 **Listings.** Submit the Claude and ChatGPT listings only after R2 (decision
 8): a published listing's tool change needs re-review
@@ -3232,9 +3445,12 @@ In your own Claude Code, where you added the remote connector as `aether`,
 name, `mcp__<name>__aether_<tool>` gets `mcp__<name>__<tool>`. Cloudfield
 keeps the old names for a session whose `~/.claude/settings.json` or project
 `.claude/settings*.json` holds an old rule without its twin, and leaves out
-a tool such a session denies only under its new name; a rule in an image's
-managed settings, in Codex or opencode, or for the connector in your own
-Claude Code it cannot see, and without the twin that tool runs unprompted.
+a tool such a session, or a micro VM session, denies only under its new
+name. Keep each old rule until the sessions started before the update have
+ended: they keep the old names and cannot leave a tool out. Cloudfield
+cannot see a rule in an image's managed settings, in Codex or opencode, or
+for the connector in your own Claude Code; without its twin that tool runs
+unprompted.
 Allow rules must be saved again."
 
 ### Listing packages `aether`, `aether-demo` -> `cloudfield`, `cloudfield-demo`
@@ -3340,7 +3556,12 @@ relaunches (`internal/ops/act.go:41`).
   the mount's own target path (`internal/runtime/vm/share.go:76-78`), so a new
   path reaches VMs. VM sessions still keep the old MCP names, as they keep the
   old CLI name (`internal/scheduler/coordination.go:321-342`), because the
-  marker is read from a Docker container's environment.
+  marker is read from a Docker container's environment; PR 5 gives them the
+  leave-out list.
+- Whether an agent's adapter starts the bridge with the container's
+  environment. The code does not show it (the ACP config carries a command,
+  arguments and one variable, `acp_driver.go:634-636`), so PR 5 passes the
+  leave-out list as an argument. Found by the trial on the first page.
 - Whether Claude Code applies `permissions.deny` in `bypassPermissions`
   mode, and how Codex and opencode store a per-tool deny for an MCP server.
   PR 5 assumes deny applies (if it did not, today's rules deny nothing

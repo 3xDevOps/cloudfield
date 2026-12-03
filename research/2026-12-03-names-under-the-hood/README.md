@@ -17,7 +17,7 @@ holds. Counted on `main` at `204dfacdd`, 2026-12-03. Nothing here was built.
 | `inventory/release-history.json` | What the code at `v0.8.7-beta.14`, `v0.9.0` and `v0.10.0` does with each name. |
 | `design/BRIEF.md` | What each migration designer was asked. |
 | `design/<group>.md`, `.json` | Nine migration designs, written in parallel before the rulings. |
-| `reviews/` | Three reviews of the assembled plan and one of the fixes, by reviewers who did not write it, and what was done with each finding. |
+| `reviews/` | Three reviews of the assembled plan and two rounds on the fixes, by reviewers who did not write it, and what was done with each finding. The fixes after the last round are not reviewed. |
 
 ## How it was made
 
@@ -33,8 +33,8 @@ holds. Counted on `main` at `204dfacdd`, 2026-12-03. Nothing here was built.
 4. A lead ruled on the disagreements between designs, made one release
    calendar and wrote the first page; nine writers condensed the designs
    into the plan's sections.
-5. Three reviewers attacked the assembled plan; a fourth reviewed the
-   fixes.
+5. Three reviewers attacked the assembled plan; two more rounds, each by a
+   fresh reviewer, reviewed the fixes.
 
 ## What was not run
 

@@ -153,3 +153,79 @@ data paths, Android id; not wire names or the desktop id). For decision 3,
 the in-container paths are overturned, but `AETHER_*` stays set and read
 for good; what changes is that sessions also set `CLOUDFIELD_*`, which the
 2026-11-15 plan ruled out ("under the old name only", its line 194).
+
+## Round 3
+
+Review 05 checked the round-2 fixes. Each finding was checked against the
+code at `HEAD` (main `204dfacdd` plus the plan commits).
+
+| Report | # | Title | Severity given | Verdict | Where in the plan |
+| --- | --- | --- | --- | --- | --- |
+| 05 | 1 | The restore steps start the server with a new host key for a backup made from the documented list | must fix | fixed (both ways) | `/var/lib/aether`: step 1 guard (e), step 3 refusal, What breaks (copy-back line, both restore blocks), Tests, Cost (found on the way), Release note; first page row |
+| 05 | 2 | VM sessions keep the old MCP names in R2 but get no leave-out | must fix | fixed, mechanism changed | Connectors: steps 2 and 5, What breaks (two rows), Tests, PR 2 and PR 5 titles, Release note, Not known; first page row, decision 8, settled list |
+| 05 | 3 | The mount-point undo leaves `/var/lib/cloudfield` behind, so guard (d) refuses | must fix | fixed | `/var/lib/aether`: step 1 guard (d) cases, By hand (precondition, undo block), Tests |
+| 05 | 4 | A pre-move backup restored on a mount-point host lands on the root disk | must fix | fixed | `/var/lib/aether`: What breaks (mount-point restore block), guard (d) root-disk case, Tests |
+| 05 | 5 | "What this overturns" misstates decision 3's in-container paths | minor | fixed | Status, What this overturns |
+
+Verdicts: 5 fixed, 0 rejected. No pull-request count, risk or release
+changed: the table sums to 103 in 83 rows (one `**c**` row), core 40;
+totals 107 (R1 85, R2 15, R3 3, outside 4), B-core 42; `python3 -I merge.py`
+gives the same, and `names.json` changed only in the MCP ruling text.
+
+### Reasons
+
+**05-1.** Both of the review's fixes were taken. The restore steps gain a
+copy-back line for `ssh/`, `edge/`, `push/` and `slack/` (the last one is in
+neither the documented list nor the data-directory table, and holds the
+Slack bot's tokens, `internal/slack/tokens.go:22`), run only where the
+archive lacks the directory. `/var/lib/aether/` is the restored tree after
+either archive, so one line serves both. `migrate-names` refuses when the
+data directory lacks one of them and a set-aside directory holds it, and a
+new start guard (e) refuses to create a host key while a set-aside one
+exists, which also covers `systemctl start` without `migrate-names`. Other
+directories the list leaves out (`invites/`, `assistant/`, `evidence/`,
+`connector/` and more) are not copied back: whether they must match the
+live state is not known, and PR 4 compares the result with today's restore
+over the live directory. The documented list is the same on `main`
+(`docs/install.md:1365-1372`) and is recorded under found on the way.
+
+**05-2.** VM sessions get the leave-out. The variable is not relied on to
+reach the bridge: the bridge is registered only as an ACP stdio server with
+a command, arguments and an explicit `Env` (`acp_driver.go:634-636`,
+`assistant.go:563-564`), and whether the adapters add the container's
+environment is in their source, not here. The list is recorded in the
+container's or VM record's environment (both returned by `Inspect`,
+`vm/lifecycle.go:585-586`) and passed as `mcp --leave-out <tools>`. An
+older bridge exits on an unknown flag (`cmd/aether-server/mcp.go:18`), so
+only a non-empty recorded value, which only PR 5 writes, adds the flag, and
+R1's PR 2 empties the variable in every container. Found while fixing it:
+sessions created before PR 5's server run a bridge that cannot leave a tool
+out either; the plan now says so in What breaks and in the R2 release note
+(keep old rules until those sessions end).
+
+**05-3.** One undo block whose lines each test what is there, so it undoes
+a failure at any line after `umount`, ending in a state every guard accepts.
+The command prints the steps only while `/var/lib/cloudfield` is absent.
+Guard (d) gains the "only `/var/lib/aether`" cases and a mount-point split
+of the "both" case.
+
+**05-4.** Applied as proposed (extract into the mount with
+`--strip-components=3`, which serves both archive kinds), with the contents
+set aside inside the mount; the lines up to the copy-back were run on a
+scratch tree with a plain directory in place of the mount
+(`/tmp/nuh/fix3/restoretest.sh`, not kept).
+
+**05-5.** Applied, naming which old paths stay as mounts or links, which
+stays until R3, and which new containers do not get from R1.
+
+Also changed, as asked by the coordinator: a first-page section, "Two
+migrations that need a trial before their steps are approved", which says
+that the server-host move and the MCP deny-rule handling drew new findings
+in every round, what the owner can approve now and what he should not take
+as settled, and makes the first pull request of each a trial (server-host
+PR 4, extended with the cases the reviews found; a script shipped in MCP
+PR 2 and run on a test server before MCP PRs 3 to 5). Decisions 2 and 8 say
+the same; decision 8 gains option (e), keeping the names.
+
+No round 4 was run. Everything changed after round 3, listed above, is
+unreviewed.
