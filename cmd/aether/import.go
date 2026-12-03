@@ -40,7 +40,7 @@ func runImport(args []string) error {
 	fs.Var(&leaveOut, "leave-out", "leave out every item the file has in this workspace, named exactly as the file names it (repeatable)")
 	agentFiles := fs.Bool("agent-files", false, "write the file's agent files into your agents' directories in your home")
 	agentMemory := fs.Bool("agent-memory", false, "write the file's agent memory into your agents' directories in your home")
-	overwrite := fs.Bool("overwrite", false, "replace an agent file that is already there and differs")
+	overwrite := fs.Bool("overwrite", false, "replace an agent file that is already there and differs, if it still holds what the preview showed just before the write")
 	dryRun := fs.Bool("dry-run", false, "print the preview and write nothing")
 	yes := fs.Bool("yes", false, "import without asking, after printing the preview")
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -195,7 +195,7 @@ func renderImport(res protocol.MemberImportResult, preview bool) (string, int) {
 		b.WriteString("CLAUDE.md, rules without paths frontmatter, and the first non-empty of AGENTS.override.md and AGENTS.md load into every later session as your own instructions; MEMORY.md, up to its first 200 lines or 25KB, loads into every later session for its project while auto memory is on; the other files load when they apply, and a skill or command can run shell commands then. Read them in the export file first.\n")
 	}
 	if memory && preview {
-		b.WriteString("Agent memory is notes an agent wrote, perhaps another person's agent; yours will follow them in later sessions for that project.\n")
+		b.WriteString("Agent memory is notes an agent wrote, perhaps another person's agent; yours reads MEMORY.md at the start of later sessions for that project while auto memory is on, and the other notes when it needs them.\n")
 	}
 	return b.String(), adds
 }

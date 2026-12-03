@@ -1,6 +1,9 @@
 package sshd
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -8,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
@@ -208,8 +212,15 @@ func TestMemberImportAgentFilesNeedTheirOwnOptIn(t *testing.T) {
 		t.Fatalf("import over an existing file = %q", got)
 	}
 	res = confirmed(t, bobC, protocol.MemberImportParams{Content: exported.Content, AgentFiles: true, Overwrite: true})
-	if res.Items[0].Replaces == "" || read(".claude/CLAUDE.md") != "Prefer small commits.\n" {
+	if sum := sha256.Sum256([]byte("Bob's own.\n")); res.Items[0].Replaces != hex.EncodeToString(sum[:]) || read(".claude/CLAUDE.md") != "Prefer small commits.\n" {
 		t.Fatalf("import with --overwrite = %+v", res.Items[0])
+	}
+
+	writeAt(t, home, ".claude/CLAUDE.md", "caf\xe9\n")
+	var notText protocol.MemberImportResult
+	mustCall(t, bobC, protocol.MethodMemberImport, protocol.MemberImportParams{Content: exported.Content, AgentFiles: true, Overwrite: true, DryRun: true}, &notText)
+	if got := outcomes(notText); got[0] != "file 1 leave the file already there is binary or not valid UTF-8, so import does not replace it" {
+		t.Fatalf("--overwrite of a file that is not text previews as %q", got)
 	}
 
 	writeAt(t, home, ".claude/CLAUDE.md", "Bob's own.\n")
@@ -296,6 +307,15 @@ func TestMemberExportAgentFilesStopAtTheFileLimit(t *testing.T) {
 	err := aliceC.Call(protocol.MethodMemberExport, protocol.MemberExportParams{AgentFiles: true, DryRun: true}, nil)
 	if rpcCode(err) != protocol.CodeInvalidParams || !strings.Contains(err.Error(), "the agent files are over the 4194304-byte limit of an export file") {
 		t.Fatalf("export over the limit = %v", err)
+	}
+
+	writeAt(t, home, ".claude/projects/-workspace/memory/MEMORY.md", "- [Uses bun](bun.md)\n")
+	f := portable.New(time.Now(), "", map[string]bool{portable.SectionFiles: true})
+	for range portable.MaxFileItems {
+		f.Leave("preference", "not a file")
+	}
+	if err := e.srv.exportAgentFiles(context.Background(), alice.ID, f, false, true); err != nil || len(f.Files) != 1 {
+		t.Fatalf("records left out before the walk counted as agent files: %v", err)
 	}
 }
 

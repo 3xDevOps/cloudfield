@@ -24,6 +24,10 @@ var (
 	detectorOnce sync.Once
 	detector     *detect.Detector
 	detectorErr  error
+
+	markedOnce     sync.Once
+	markedDetector *detect.Detector
+	markedErr      error
 )
 
 func secretDetector() (*detect.Detector, error) {
@@ -31,6 +35,16 @@ func secretDetector() (*detect.Detector, error) {
 		detector, detectorErr = detect.NewDetectorDefaultConfig()
 	})
 	return detector, detectorErr
+}
+
+func ignoringAllowDetector() (*detect.Detector, error) {
+	markedOnce.Do(func() {
+		markedDetector, markedErr = detect.NewDetectorDefaultConfig()
+		if markedErr == nil {
+			markedDetector.IgnoreGitleaksAllow = true
+		}
+	})
+	return markedDetector, markedErr
 }
 
 // Version is the gitleaks release this binary was built with, without its
@@ -49,6 +63,17 @@ func Version() string {
 // Scan runs the established gitleaks detector over one file.
 func Scan(rel string, content []byte) []Finding {
 	d, err := secretDetector()
+	return scan(d, err, rel, content)
+}
+
+// ScanIgnoringAllow is Scan for text written by someone else, in which a
+// gitleaks:allow marker does not hide a finding on its line.
+func ScanIgnoringAllow(rel string, content []byte) []Finding {
+	d, err := ignoringAllowDetector()
+	return scan(d, err, rel, content)
+}
+
+func scan(d *detect.Detector, err error, rel string, content []byte) []Finding {
 	if err != nil {
 		return []Finding{{Path: rel, Location: "0:0", Kind: "scanner unavailable"}}
 	}

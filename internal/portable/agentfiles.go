@@ -1,6 +1,8 @@
 package portable
 
 import (
+	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -106,7 +108,7 @@ func plainName(name string) bool {
 // path at all.
 func Label(agent, path string) string {
 	switch s, ok := SlotOf(agent, path); {
-	case Secret(path) == "":
+	case pathSecret(path) == "":
 		return agent + ":" + path
 	case ok:
 		return agent + ":" + s.Pattern
@@ -123,15 +125,26 @@ func NewAgentFile(agent, path string, content []byte) AgentFile {
 // Content is the file's bytes.
 func (a AgentFile) Content() []byte { return []byte(strings.Join(a.Lines, "\n")) }
 
-// Secret is why the scanner leaves a out, its path and text scanned
-// together; empty when it finds nothing.
-func (a AgentFile) Secret() string { return Secret(a.Path + "\n" + string(a.Content())) }
+// Secret is why the scanner leaves a out, for its path or its text; empty
+// when it finds nothing.
+func (a AgentFile) Secret() string { return cmp.Or(pathSecret(a.Path), Secret(string(a.Content()))) }
+
+// pathSecret scans the path whole and each of its names on a line of its
+// own: gitleaks' generic rule needs a delimiter after a value, so a flagged
+// folder name followed by "/SKILL.md" passes when scanned whole.
+func pathSecret(path string) string {
+	return Secret(path + "\n" + strings.ReplaceAll(path, "/", "\n"))
+}
+
+// Binary reports whether content is not text a home editor file may hold:
+// it has a NUL byte or is not valid UTF-8.
+func Binary(content []byte) bool { return bytes.IndexByte(content, 0) >= 0 || !utf8.Valid(content) }
 
 // AddAgentFile adds content as agent's file at path unless it is binary or
 // the scanner finds something in it, which leaves it out by its label.
 func (f *File) AddAgentFile(agent, path string, content []byte) {
 	a := NewAgentFile(agent, path, content)
-	if strings.ContainsRune(string(content), 0) || !utf8.Valid(content) {
+	if Binary(content) {
 		f.Leave(Label(agent, path), "binary file")
 		return
 	}

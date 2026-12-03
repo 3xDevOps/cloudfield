@@ -49,8 +49,15 @@ func TestAgentFiles(t *testing.T) {
 			t.Errorf("a gitleaks:allow marker hid the secret in %q", marked)
 		}
 	}
-	if got := Label("claude", "skills/token="+genericSecret); strings.Contains(got, genericSecret) {
-		t.Errorf("Label shows the secret: %q", got)
+	for _, p := range []string{"skills/token=" + genericSecret, "skills/token=" + genericSecret + "/SKILL.md"} {
+		if got := Label("claude", p); strings.Contains(got, genericSecret) {
+			t.Errorf("Label shows the secret: %q", got)
+		}
+	}
+	flagged := New(time.Now(), "", map[string]bool{SectionFiles: true})
+	flagged.AddAgentFile("claude", "skills/token="+genericSecret+"/SKILL.md", []byte("hello"))
+	if len(flagged.Files) != 0 || len(flagged.LeftOut) != 1 || flagged.LeftOut[0].Item != "claude:skills/*/*.md" {
+		t.Errorf("a file under a flagged folder name = %+v, left out %+v", flagged.Files, flagged.LeftOut)
 	}
 	repeated := strings.Replace(string(b), `"files": [`, `"files": [{"agent":"claude","path":"commands/x.md","sha256":"`+NewAgentFile("claude", "commands/x.md", nil).SHA256+`","lines":[""]},`, 1)
 	if _, _, err := Read([]byte(repeated)); err == nil || !strings.Contains(err.Error(), "repeats an earlier one") {

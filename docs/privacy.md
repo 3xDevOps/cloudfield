@@ -691,11 +691,14 @@ an emoji), other default-ignorables, U+2028, U+2029 and U+2800.
   never through a symlink; a new file gets mode 0644 and the home's owner.
   The preview lists where, the size, and `would write` or `would replace`.
   The same content already there is skipped; different content is left
-  out unless `--overwrite`, and a file that changes between the preview
-  and the write is not replaced. Claude Code loads `CLAUDE.md` and every
-  rule without `paths` frontmatter into every session, and the first 200
-  lines or 25KB of `MEMORY.md` into every session for its project while
-  auto memory is on
+  out unless `--overwrite`, and so is a file already there that is not
+  valid UTF-8. `--overwrite` replaces a file only if it still holds what
+  the preview showed when checked just before the write; an edit saved
+  after that check, in the same instant as the write, is lost. Claude
+  Code loads `CLAUDE.md` and every rule without `paths` frontmatter into
+  every session, and the first 200 lines or 25KB of `MEMORY.md` into
+  every session for its project while auto memory is on; it reads other
+  memory files only when it needs them
   ([Claude Code: memory](https://code.claude.com/docs/en/memory)). Codex
   loads the first non-empty of `AGENTS.override.md` and `AGENTS.md` at the
   start of every run

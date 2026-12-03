@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"path"
@@ -50,7 +52,7 @@ func homeFailure(err error) error {
 // is never followed, and a file the home refuses, that is too large or
 // binary, or in which the scanner finds something is left out by label.
 func (s *Server) exportAgentFiles(ctx context.Context, member domain.MemberID, f *portable.File, files, memory bool) error {
-	w := &slotWalk{s: s, member: member, f: f}
+	w := &slotWalk{s: s, member: member, f: f, before: len(f.LeftOut)}
 	for _, slot := range portable.Slots {
 		if slot.Memory && memory || !slot.Memory && files {
 			if err := w.walk(ctx, slot, "", strings.Split(slot.Pattern, "/")); err != nil {
@@ -63,16 +65,18 @@ func (s *Server) exportAgentFiles(ctx context.Context, member domain.MemberID, f
 
 // slotWalk reads slot files into f, holding at most what one export file
 // can: it stops with an error past MaxFileItems entries or MaxBytes of
-// content, before reading more.
+// content, before reading more. before is how many left_out records f
+// held when the walk began.
 type slotWalk struct {
 	s      *Server
 	member domain.MemberID
 	f      *portable.File
 	bytes  int64
+	before int
 }
 
 func (w *slotWalk) over(size int64) error {
-	if len(w.f.Files)+len(w.f.LeftOut) >= portable.MaxFileItems {
+	if len(w.f.Files)+len(w.f.LeftOut)-w.before >= portable.MaxFileItems {
 		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: fmt.Sprintf("%s: more than %d agent files match the allow list", protocol.MethodMemberExport, portable.MaxFileItems)}
 	}
 	if w.bytes+size > portable.MaxBytes {
@@ -129,10 +133,7 @@ func (w *slotWalk) walk(ctx context.Context, slot portable.Slot, rel string, res
 			w.f.Leave(label, "over the 256 KiB limit")
 			continue
 		}
-		content, err := w.s.cfg.Homes.HomeDownload(w.member, path.Join(root, name))
-		if err == nil && len(content) > portable.MaxAgentFileBytes {
-			err = memberhome.ErrConfigTooLarge
-		}
+		content, err := w.s.cfg.Homes.HomeDownloadAtMost(w.member, path.Join(root, name), portable.MaxAgentFileBytes)
 		if err == nil {
 			if overErr := w.over(int64(len(content))); overErr != nil {
 				return overErr
@@ -175,7 +176,7 @@ func (s *Server) planFiles(member domain.MemberID, list []portable.AgentFile, p 
 			it.Outcome, it.Reason = protocol.ImportLeave, "an agent file; add --agent-files to write it"
 		case len(content) > portable.MaxAgentFileBytes:
 			it.Outcome, it.Reason = protocol.ImportLeave, "over the 256 KiB limit"
-		case bytes.IndexByte(content, 0) >= 0:
+		case portable.Binary(content):
 			it.Outcome, it.Reason = protocol.ImportLeave, "binary file"
 		default:
 			have, err := s.cfg.Homes.HomeDownload(member, it.Path)
@@ -186,10 +187,13 @@ func (s *Server) planFiles(member domain.MemberID, list []portable.AgentFile, p 
 				it.Outcome, it.Reason = protocol.ImportLeave, rpcError(homeFailure(err)).Message
 			case bytes.Equal(have, content):
 				it.Outcome, it.Reason = protocol.ImportSkip, "already there"
+			case portable.Binary(have):
+				it.Outcome, it.Reason = protocol.ImportLeave, "the file already there is binary or not valid UTF-8, so import does not replace it"
 			case !p.Overwrite:
 				it.Outcome, it.Reason = protocol.ImportLeave, "a different file is already there; --overwrite replaces it"
 			default:
-				it.Outcome, it.Replaces = protocol.ImportAdd, portable.NewAgentFile(a.Agent, a.Path, have).SHA256
+				sum := sha256.Sum256(have)
+				it.Outcome, it.Replaces = protocol.ImportAdd, hex.EncodeToString(sum[:])
 			}
 		}
 		if it.Outcome == protocol.ImportAdd {
