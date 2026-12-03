@@ -10,7 +10,16 @@ unwritten code; where a case needs the move, it is done by hand, and where a
 case stands in for a pull request's code, it says which. Cases that need new
 code are listed at the end, not designed.
 
-Nothing in this file has run on systemd, Docker or KVM. Every expectation for
+**Status.** Ran on 2026-12-03 against `v0.10.0` (and `v0.9.0` for U1) on
+throwaway cloud machines with systemd 249, 252 and 255, with the corrections
+to these commands listed there: results in
+[results-01-systemd.md](results-01-systemd.md), scripts in
+[scripts-01/](scripts-01/). No case gave an answer that sends decision 2 to
+(c); the plan's server-host steps now follow the results. The text below is
+the design as written before the run: its **not run** marks and expectations
+are left as they were.
+
+Before the run, nothing in this file had run on systemd, Docker or KVM. Every expectation for
 those is marked **not run**. Results of scratch runs in `/tmp` on an Ubuntu
 24.04 container without systemd (coreutils 9.4, GNU tar 1.35, util-linux
 2.39.3, Python 3) are marked **scratch run**, with the script name; the scripts

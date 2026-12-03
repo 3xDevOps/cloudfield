@@ -5,7 +5,7 @@
   "group": "server-host",
   "release": "R1",
   "title": "test(server): run the server under a real systemd to prove the name move",
-  "does": "Adds the systemd harness (the trial): v0.10.0 binary and data directory under systemd 249/252/255 on the hosts of trials/01-systemd-harness.md section 2 (a systemd container only for its stand-in-unit cases); StateDirectory through a link, alias drop-ins and journalctl, slice alias, usermod with a busy broker, mount-point moves, restores, saved/running/cold VMs, kill-and-rerun. Cases needing no new code run against v0.10.0 first. Changes no name.",
+  "does": "The systemd harness. Its cases that need no new code ran on 2026-12-03 against v0.10.0 on systemd 249/252/255 (trials/results-01-systemd.md, scripts in trials/scripts-01/); no case sent decision 2 to (c). This PR keeps those scripts runnable as the harness and adds what did not run: D1 with sysbox-runc on 252, V cases on 249/252, the dashboard Relaunch of a pre-move session, M5 at the other lines and on 252, F2's mount-point block and F2 on 252, the corrected by-hand, undo and restore lines as the plan prints them, and, once SH-1 and SH-3 exist, migrate-names killed after each step, rerun and --undo. Changes no name.",
   "files": [
    "internal/server/restart_integration_test.go",
    "internal/server/upgrade_release_integration_test.go",
@@ -19,9 +19,10 @@
   "gate": false,
   "switch_gate": false,
   "audit_exception": "",
-  "tests": "Trial cases of research/2026-12-03-names-under-the-hood/trials/01-systemd-harness.md against v0.10.0; results decide SH-1 and SH-3 (and decision 2 (a) or (c)).",
+  "tests": "The cases of trials/01-systemd-harness.md not yet run, and the corrected blocks: the undo after an early start at each line returns the original host key with strays moved aside; a pre-move list archive restores with mkdir /var/lib/aether before tar; no start before migrate-names; a unit exchange without systemctl disable keeps both names' links.",
   "size": "L",
-  "who": "opus"
+  "who": "opus",
+  "state": "trial cases against v0.10.0 ran 2026-12-03; harness pull request not built"
  },
  {
   "id": "SH-1",
@@ -29,7 +30,7 @@
   "group": "server-host",
   "release": "R1",
   "title": "feat(server): read both the aether and cloudfield server layouts",
-  "does": "Every server reads /etc/cloudfield/server.conf else /etc/aether, either database name, either unit name, cloudfield.slice when its unit file exists else aether.slice, cloudfield-omp else aether-omp; start guards (a)-(e) refuse a start that would make a new database or host key; one schema step. Writes no new name on an existing host. The VM half (--slice= in internal/runtime/vm/unit.go:39) waits for the multi-machine VM unit pull request; the container half does not.",
+  "does": "Every server reads /etc/cloudfield/server.conf else /etc/aether, either database name, either unit name, cloudfield.slice when its unit file exists else aether.slice, cloudfield-omp else aether-omp; data-dir is resolved before use, because rootfs.OpenRoot refuses a link component and v0.10.0 refuses every new session while data-dir names /var/lib/aether after a move (trial D1, V1); start guards (a)-(e) refuse a start that would make a new database or host key; one schema step. Writes no new name on an existing host. The VM half (--slice= in internal/runtime/vm/unit.go:39) waits for the multi-machine VM unit pull request; the container half does not.",
   "files": [
    "internal/serversetup/config.go",
    "internal/serversetup/unit.go",
@@ -47,17 +48,18 @@
    "internal/serversetup/omp.go",
    "internal/selfupdate/links.go",
    "internal/store/migrate.go",
-   "cmd/aether-server/main.go"
+   "cmd/aether-server/main.go",
+   "internal/rootfs/rootfs.go"
   ],
   "depends_on": [
    "SH-4"
   ],
-  "blocked_by": "systemd trial",
+  "blocked_by": "nothing (systemd trial against v0.10.0 ran 2026-12-03)",
   "owner": "unassigned",
   "gate": true,
   "switch_gate": false,
   "audit_exception": "",
-  "tests": "Open aether.db through a link, crash before checkpoint, the other name sees every row and the WAL is cloudfield.db-wal; each start guard refuses with its fix; old binary refuses the new schema (migrate.go:2959), preflight refuses the downgrade.",
+  "tests": "Open aether.db through a link, crash before checkpoint, the other name sees every row and the WAL is cloudfield.db-wal; with data-dir naming the link after a move a new session launches (D1 fails on v0.10.0); each start guard refuses with its fix, including a start after a reboot mid by-hand block (M5); old binary refuses the new schema (migrate.go:2959), preflight refuses the downgrade.",
   "size": "L",
   "who": "opus"
  },
@@ -119,7 +121,7 @@
   "group": "server-host",
   "release": "R2",
   "title": "feat(server): move an existing server to the cloudfield names on request",
-  "does": "Adds sudo cloudfield-server migrate-names and --undo: stops the server, takes the update lock, refuses an open swap record, checkpoints, exchanges each pair by renameat2 leaving the old name a link, rewrites stored /var/lib/aether/ paths (runs, run_repos, member_merges, vm.json, launch.json, alternates), renames .prev files and aether-omp, writes new unit and slice, prints mount-point steps. A start-up line names the command. Old names stay links and aliases forever. Steps are written from what SH-4 shows; built only if the trial passes (decision 2).",
+  "does": "Adds sudo cloudfield-server migrate-names and --undo: stops the server, takes the update lock, refuses an open swap record, checkpoints, writes the new unit (StateDirectory=cloudfield) and slice and runs daemon-reload before /var/lib/aether becomes a link (on 249/252 StateDirectory=aether fails there with status=238/STATE_DIRECTORY), exchanges each pair by renameat2 leaving the old name a link, rewrites stored /var/lib/aether/ paths (runs, run_repos, member_merges, vm.json, launch.json, alternates; not the snapshot, backing names or vsock links, trial V2), renames .prev files, moves aether-server.service.d/* into cloudfield-server.service.d/, sets data-dir in the same stop, renames aether-omp only when pgrep -u finds nothing before usermod and again before groupmod, adds the new enable link and removes the old by path (never systemctl disable, which removes the other name's link), prints the mount-point steps (umount after the stop, daemon-reload after the fstab edit; the undo stops the server first, moves strays aside, mounts only where nothing is mounted; .mount hosts remove var-lib-aether.mount after the unit names /var/lib/cloudfield). A rerun takes an empty directory systemd made at a new name as absent. A start-up line names the command. Old names stay links and aliases forever. Built because the trial met decision 2's condition; its open cases run in SH-4.",
   "files": [
    "cmd/aether-server/main.go",
    "internal/serversetup/unit.go",
@@ -134,12 +136,12 @@
    "SH-4",
    "GATE-1"
   ],
-  "blocked_by": "systemd trial",
+  "blocked_by": "SH-1, SH-2, SH-4, GATE-1 (systemd trial against v0.10.0 ran 2026-12-03)",
   "owner": "unassigned",
   "gate": true,
   "switch_gate": true,
   "audit_exception": "",
-  "tests": "PR 4 harness plus a fault injected between every step: move, kill after each step, rerun, --undo, rerun; restores of pre- and post-move archives; VM saved/running/cold woken after; trial rollback restores cloudfield.db.pre-update.",
+  "tests": "PR 4 harness plus a fault injected between every step, including a start between the unit step and the directory exchange: move, kill after each step, rerun, --undo, rerun; drop-ins applied after the move; both unit names' links present after the exchange; aether-omp with a busy broker left with user and group names unsplit; restores of pre- and post-move archives; VM saved/running/cold woken after; trial rollback restores cloudfield.db.pre-update.",
   "size": "L",
   "who": "opus"
  },
@@ -149,7 +151,7 @@
   "group": "server-host",
   "release": "R2",
   "title": "docs(install): document the moved server layout, backup and restore",
-  "does": "docs/install.md, failure-handling.md, slack.md for the moved layout: manual rollback with cloudfield-server.prev, backup list with ssh/, edge/, push/, slack/, the restore steps on a plain directory and on a mount point, uninstall for both layouts, journal filters, pgrep -f cloudfield-server. Old-path lines stay where they describe an unmoved host.",
+  "does": "docs/install.md, failure-handling.md, slack.md for the moved layout: manual rollback with cloudfield-server.prev, backup by the new names (/var/lib/cloudfield/cloudfield.db; a list by the old names stores only the aether.db link), backup list with ssh/, edge/, push/, slack/, the restore steps on a plain directory (rm the dangling link and mkdir /var/lib/aether before tar for a pre-move list archive) and on a mount point, no start before migrate-names, the status=238/STATE_DIRECTORY error of an old unit text in the downgrade, by-hand and restore texts, uninstall for both layouts, journal filters, pgrep -f cloudfield-server. Old-path lines stay where they describe an unmoved host.",
   "files": [
    "docs/install.md",
    "docs/failure-handling.md",
@@ -163,7 +165,7 @@
   "gate": false,
   "switch_gate": false,
   "audit_exception": "PR #1591 stays lines for docs/failure-handling.md and docs/install.md \"'aether-server serve'\" and \"`aether-server (serve|mcp)` process\" (pgrep lines)",
-  "tests": "The restore blocks run by the PR 4 harness (cases F2, M1, M2) exactly as printed, from a sudoer's non-root shell against the 0700 data directory, with an archive that lacks an identity directory; make public-audit.",
+  "tests": "The restore and by-hand blocks run by the PR 4 harness (cases F2, M1, M2, M3, M5) exactly as printed, from a sudoer's non-root shell against the 0700 data directory, with an archive that lacks an identity directory and a pre-move list archive; make public-audit.",
   "size": "M",
   "who": "sonnet"
  },
@@ -647,7 +649,9 @@
   "audit_exception": "",
   "tests": "scripts/install-test.sh and install-test.ps1 already cover both names; help text only.",
   "size": "S",
-  "who": "sonnet"
+  "who": "sonnet",
+  "pr": "#1609",
+  "state": "merged (61ea96244)"
  },
  {
   "id": "UPD-1",
@@ -655,7 +659,7 @@
   "group": "releases",
   "release": "R1",
   "title": "fix(server): tell an outdated client the update command it has",
-  "does": "The -32005 refusal says cloudfield update to a client at v0.8.7-beta.15 or later and aether update to an older or unversioned one; the Android clause becomes \"Update in the app\".",
+  "does": "The -32005 refusal to a client at v0.8.7-beta.15 or later names cloudfield update first and then aether update for when cloudfield is not found (the version does not prove the link: an older updater or an install.sh before v0.9.0-beta.3 made none); an older or unversioned client gets aether update only. data.command is aether update for every client. The Android clause becomes \"Update in the app\".",
   "files": [
    "internal/protocol/protocol.go",
    "internal/sshd/clientgate.go",
@@ -669,9 +673,11 @@
   "gate": false,
   "switch_gate": false,
   "audit_exception": "PR #1591 stays lines for CONTRIBUTING.md/docs/install.md \"update this client first: run `aether update`\" and docs/local-gateway.md \"\\\"command\\\":\\\"aether update\\\"\"; the UpdateCommand = \"aether update\" line stays only if the legacy constant keeps that text",
-  "tests": "internal/protocol and internal/sshd client-gate tests below, at and above v0.8.7-beta.15 and with no version; old server sends aether update, which every client has.",
+  "tests": "internal/protocol and internal/sshd client-gate tests below, at and above v0.8.7-beta.15 and with no version: at and above, both commands with cloudfield update first; data.command aether update for all. The old server sends aether update, which every client has.",
   "size": "S",
-  "who": "sonnet"
+  "who": "sonnet",
+  "pr": "#1622",
+  "state": "draft; must follow the 2026-12-03 threshold decision (see does)"
  },
  {
   "id": "UPD-2",
@@ -1016,7 +1022,9 @@
   "audit_exception": "",
   "tests": "github_integration_test.go:442, gitengine integration_test.go:275; upgrade test: the release's session ends with a commit by cloudfield@localhost.",
   "size": "S",
-  "who": "sonnet"
+  "who": "sonnet",
+  "pr": "#1623",
+  "state": "draft"
  },
  {
   "id": "GIT-5",
@@ -1181,5 +1189,27 @@
   "tests": "make public-audit; docs only.",
   "size": "S",
   "who": "sonnet"
+ },
+ {
+  "id": "A22",
+  "row": "desktop package maintainer and author address aether@users.noreply.github.com (class b, core)",
+  "group": "apps",
+  "release": "R1 (main)",
+  "title": "build(desktop): move the package maintainer address to one the project controls",
+  "does": "First step: find evidence that the project controls an address (who receives its mail, shown by the owner); no address is proposed. Then desktop/package.json author email and desktop/electron-builder.yml linux.maintainer change to it in one pull request. Without that evidence the address stays and the row records why.",
+  "files": [
+   "desktop/package.json",
+   "desktop/electron-builder.yml"
+  ],
+  "depends_on": [],
+  "blocked_by": "evidence of an address the project controls (the owner)",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "make public-audit; dpkg -s on a deb built by hand with electron-builder shows the new address.",
+  "size": "S",
+  "who": "sonnet",
+  "state": "waits for evidence"
  }
 ]
