@@ -2183,9 +2183,9 @@ Map's scope picker (labelled **Lanes workspace scope**), **Mine** and
   any session is working, else 6h. Ctrl/Cmd-scroll zooms around the pointer and
   the control then reads **Custom**.
 - **Show**: which relationships to draw (Agent messages, Overlaps).
+- **Group lanes by**: status or owner.
 - **Show finished**: a switch; off, finished sessions draw no lane at all
   (see Sections). While **Archived** is on, it reads on and is disabled.
-- **Group lanes by**: status or owner.
 - **Legend**: every bar fill, mail mark and link style with its meaning.
 - **Now**, shown only after panning into the past. While the window ends at
   now it follows now.
@@ -2200,7 +2200,7 @@ title, state dot, agent glyph and age. Titles stay in that column while the
 track pans; bars carry the state words, cut with an ellipsis. With a touch
 screen (`coarse` pointer) the time window's buttons are 44px wide. Everything else folds into one **Filters**
 popover: **Workspace** and **Group** selects, **Only mine** (with the line that it filters Working and Finished
-only), **Show finished** and **Archived (n)** switches, the **Show** checkboxes, **Legend** and **Reset**. The
+only) and **Archived (n)** switches, under **Show** a **Finished sessions** switch and the relationship checkboxes, **Legend** and **Reset**. The
 button counts the filters changed from their defaults (this workspace, not
 only mine, finished shown, not archived, every relationship shown, by status) and turns
 accent while any is; Reset restores them. Axis labels that would touch are
@@ -2208,8 +2208,8 @@ dropped. The track keeps the room the live mail arrow needs left of now.
 
 **Sections.** By status, sections follow the sidebar: Needs you (oldest wait
 first), Finished: review and Working (newest start first), then Finished
-(failed first, then latest end). Finished starts folded into one summary lane ("37
-finished · 3 failed") whose strip shows each moment's outcome. By owner, there
+(failed first, then latest end). Finished starts folded into one summary lane ("34
+finished · 3 failed", failed ones counted apart) whose strip shows each moment's outcome. By owner, there
 is one section per owner, yours first; its finished sessions start folded into
 one such lane after the rest, and a folded owner section still lists the
 sessions that need you. A section header counts the sessions that

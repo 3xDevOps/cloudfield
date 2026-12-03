@@ -137,7 +137,7 @@ describe('buildLanes', () => {
     ])
     const { lanes, inWindow, drawn } = buildLanes(input(ctx))
     expect(lanes.map((l) => (l.kind === 'run' ? l.card.run.id : l.kind === 'section' || l.kind === 'summary' ? l.label : l.kind))).toEqual([
-      'Working', 'w2', 'w1', 'Finished', '2 finished · 1 failed',
+      'Working', 'w2', 'w1', 'Finished', '1 finished · 1 failed',
     ])
     expect(inWindow).toBe(4)
     expect(lanes.find((l) => l.kind === 'section' && l.label === 'Finished')).toMatchObject({ before: 1, beforeAtLeast: false, open: false })
@@ -265,7 +265,7 @@ describe('buildLanes', () => {
     ])
     const key = 'section:' + alice.id
     const { lanes, drawn } = buildLanes(input(ctx, { group: 'owner' }))
-    expect(lanes.map((l) => (l.kind === 'run' ? l.card.run.id : l.kind === 'summary' ? l.label : l.kind))).toEqual(['section', 'ask', 'a', '2 finished · 1 failed'])
+    expect(lanes.map((l) => (l.kind === 'run' ? l.card.run.id : l.kind === 'summary' ? l.label : l.kind))).toEqual(['section', 'ask', 'a', '1 finished · 1 failed'])
     expect(drawn.get('d1')).toBe(`${key}:finished`)
     const open = buildLanes(input(ctx, { group: 'owner', open: new Map([[`${key}:finished`, true]]) })).lanes
     expect(open.filter((l): l is RunLane => l.kind === 'run' && l.parentKey === `${key}:finished`).map((l) => [l.card.run.id, l.level])).toEqual([['d2', 3], ['d1', 3]])

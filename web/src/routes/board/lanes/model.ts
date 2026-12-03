@@ -288,8 +288,10 @@ const isFinished = (lane: RunLane) => lane.card.group === 'finished'
 
 function summaryOf(members: RunLane[], label: string, least: number): Pick<SummaryLane, 'label' | 'strip'> {
   const failed = members.filter((lane) => endedBadly(lane.card.state)).length
+  // Counted apart, as a family header counts its subsessions.
+  const rest = members.length - failed
   return {
-    label: [`${members.length} ${label}`, failed > 0 && `${failed} failed`].filter(Boolean).join(' · '),
+    label: [rest > 0 && `${rest} ${label}`, failed > 0 && `${failed} failed`].filter(Boolean).join(' · '),
     strip: strongest(members.map((lane) => ({ start: lane.start, end: Math.max(lane.end, lane.start + least), tone: lane.outcome ? segmentTone('running', lane.outcome) as Tone : stateTone[lane.card.state] })), outcomeRank),
   }
 }

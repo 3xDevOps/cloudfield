@@ -24,7 +24,7 @@ test('a family folds its finished subsessions and each owner folds its finished 
   await expect(lane(runKey('sub-work-1'))).toBeVisible()
   await expect(lane(runKey('sub-work-2'))).toBeVisible()
   await expect(lane(finishedKey)).toHaveAttribute('aria-expanded', 'false')
-  await expect(lane(finishedKey)).toContainText('4 finished · 1 failed')
+  await expect(lane(finishedKey)).toContainText('3 finished · 1 failed')
   for (const id of ['sub-done-1', 'sub-done-2', 'sub-done-3', 'sub-failed']) await expect(lane(runKey(id))).toHaveCount(0)
   await expect(lane('section:review')).toHaveAttribute('aria-expanded', 'true')
   await expect(lane('section:finished')).toHaveAttribute('aria-expanded', 'false')
@@ -34,7 +34,7 @@ test('a family folds its finished subsessions and each owner folds its finished 
     await expect(lane(`section:${owner}:finished`)).toHaveAttribute('aria-expanded', 'false')
   }
   await expect(lane(`section:${owners.alice}:finished`)).toContainText('3 finished')
-  await expect(lane(`section:${owners.bob}:finished`)).toContainText('2 finished · 1 failed')
+  await expect(lane(`section:${owners.bob}:finished`)).toContainText('1 finished · 1 failed')
   for (const id of ['done-1', 'done-2', 'done-3', 'done-failed', 'done-5']) await expect(lane(runKey(id))).toHaveCount(0)
 })
 
@@ -86,7 +86,7 @@ test('a session that needs you stays its own lane beside a folded finished row a
   await expect(lane('section:needs-you')).toBeVisible()
   await expect(lane(runKey('sub-work-2'))).toBeVisible()
   await expect(lane(finishedKey)).toHaveAttribute('aria-expanded', 'false')
-  await expect(lane(finishedKey)).toContainText('4 finished · 1 failed')
+  await expect(lane(finishedKey)).toContainText('3 finished · 1 failed')
 
   await grouping('By owner')
   const section = lane(`section:${owners.alice}`)

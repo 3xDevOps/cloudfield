@@ -378,12 +378,12 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
                 <SwitchRow id="lanes-mine" label="Only mine" checked={mineOnly} onChange={setMineOnly} />
                 <p className="text-ui-sm text-muted">Mine filters Working and Finished. Needs you always includes every workspace.</p>
               </div>
-              <SwitchRow id="lanes-finished" label="Show finished" checked={!hideFinished} disabled={showArchived} onChange={(checked) => setLaneFinishedHidden(scope, !checked)} />
               {(archivedCount > 0 || showArchived) && (
                 <SwitchRow id="lanes-archived" label={`Archived (${archivedCount})`} checked={showArchived} onChange={setShowArchived} />
               )}
               <fieldset className="flex flex-col gap-1">
                 <legend className="mb-1 text-ui-sm text-muted">Show</legend>
+                <SwitchRow id="lanes-finished" label="Finished sessions" checked={!hideFinished} disabled={showArchived} onChange={(checked) => setLaneFinishedHidden(scope, !checked)} />
                 {laneEdgeKinds.map((kind) => (
                   <label key={kind} className="flex min-h-11 cursor-pointer items-center gap-2 text-ui">
                     <Checkbox checked={!hidden.has(kind)} onCheckedChange={(checked) => setLaneHidden(checked === true ? prefs.hidden.filter((k) => k !== kind) : [...prefs.hidden, kind])} />
@@ -400,8 +400,8 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
             {archivedControl}
             <WindowControl value={preset} custom={custom !== null} onChange={choose} />
             {showControl}
-            {finishedControl}
             {groupControl}
+            {finishedControl}
             <Legend />
           </>
         )}
