@@ -110,11 +110,6 @@ func controlCall(t *testing.T, client *ssh.Client, method string, result any) er
 
 func wantUpgradeRequired(t *testing.T, err error, clientVersion string) {
 	t.Helper()
-	wantUpgradeRequiredWith(t, err, clientVersion, "aether update")
-}
-
-func wantUpgradeRequiredWith(t *testing.T, err error, clientVersion, command string) {
-	t.Helper()
 	var perr *protocol.Error
 	if !errors.As(err, &perr) || perr.Code != protocol.CodeUpgradeRequired {
 		t.Fatalf("error = %v, want code %d", err, protocol.CodeUpgradeRequired)
@@ -124,7 +119,7 @@ func wantUpgradeRequiredWith(t *testing.T, err error, clientVersion, command str
 		client = "older than " + gateFloor
 	}
 	wantMessage := "this aether is " + client + " and the server runs " + gateRelease +
-		"; update this client first: run `" + command + "` (desktop or Android: Update in the app; an Android app without it: install the latest aether-android.apk), then retry"
+		"; update this client first: run `aether update` (desktop or Android: Update in the app; an Android app without it: install the latest aether-android.apk), then retry"
 	if perr.Message != wantMessage {
 		t.Errorf("message = %q\nwant      %q", perr.Message, wantMessage)
 	}
@@ -133,7 +128,7 @@ func wantUpgradeRequiredWith(t *testing.T, err error, clientVersion, command str
 		t.Fatalf("data %s: %v", perr.Data, err)
 	}
 	want := protocol.UpgradeRequiredData{
-		ClientVersion: clientVersion, ServerVersion: gateRelease, MinClientVersion: gateFloor, Command: command,
+		ClientVersion: clientVersion, ServerVersion: gateRelease, MinClientVersion: gateFloor, Command: "aether update",
 	}
 	if data != want {
 		t.Errorf("data = %+v, want %+v", data, want)
@@ -457,17 +452,20 @@ func TestClientVersionGateGateway(t *testing.T) {
 	}
 }
 
-// The cloudfield command exists from v0.8.7-beta.15; an older or
-// unversioned client has only aether.
+// The cloudfield command exists from v0.8.7-beta.15, but such a client
+// can still lack it, so its refusal names aether update too.
 func TestUpgradeRefusalNamesTheCommandTheClientHas(t *testing.T) {
 	t.Parallel()
-	const release = "v0.9.0"
+	const release = "v0.11.0"
 	e := newTestEnv(t, func(c *Config) { c.release = release })
-	for _, c := range []struct{ name, banner, version, command string }{
-		{"unversioned", "SSH-2.0-Go", "", "aether update"},
-		{"before the command", "SSH-2.0-Aether v0.8.7-beta.14", "v0.8.7-beta.14", "aether update"},
-		{"at the command", "SSH-2.0-Aether v0.8.7-beta.15", "v0.8.7-beta.15", "cloudfield update"},
-		{"after the command", "SSH-2.0-Aether v0.8.7", "v0.8.7", "cloudfield update"},
+	const both = "run `cloudfield update` (if `cloudfield` is not found, run `aether update`; desktop"
+	const aetherOnly = "run `aether update` (desktop"
+	for _, c := range []struct{ name, banner, version, command, fix string }{
+		{"unversioned has only aether", "SSH-2.0-Go", "", "aether update", aetherOnly},
+		{"before v0.8.7-beta.15 has only aether", "SSH-2.0-Aether v0.8.7-beta.14", "v0.8.7-beta.14", "aether update", aetherOnly},
+		{"v0.8.7-beta.15 installed with cloudfield", "SSH-2.0-Aether v0.8.7-beta.15", "v0.8.7-beta.15", "cloudfield update", both},
+		{"crossed to v0.10.0 by an older updater may lack cloudfield", "SSH-2.0-Aether v0.10.0", "v0.10.0", "cloudfield update", both},
+		{"installed by install.sh before v0.9.0-beta.3 may lack cloudfield", "SSH-2.0-Aether v0.9.0-beta.2", "v0.9.0-beta.2", "cloudfield update", both},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			err := controlCall(t, dialBanner(t, e, c.banner), protocol.MethodWorkspaceList, nil)
@@ -479,8 +477,14 @@ func TestUpgradeRefusalNamesTheCommandTheClientHas(t *testing.T) {
 			if err := json.Unmarshal(perr.Data, &data); err != nil {
 				t.Fatalf("data %s: %v", perr.Data, err)
 			}
-			if data.Command != c.command || !strings.Contains(perr.Message, "run `"+c.command+"`") {
-				t.Errorf("command = %q, message = %q, want %q", data.Command, perr.Message, c.command)
+			client := c.version
+			if client == "" {
+				client = "older than " + release
+			}
+			want := "this aether is " + client + " and the server runs " + release + "; update this client first: " + c.fix +
+				" or Android: Update in the app; an Android app without it: install the latest aether-android.apk), then retry"
+			if data.Command != c.command || perr.Message != want {
+				t.Errorf("command = %q, message = %q\nwant %q, %q", data.Command, perr.Message, c.command, want)
 			}
 		})
 	}

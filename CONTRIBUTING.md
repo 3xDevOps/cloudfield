@@ -245,8 +245,9 @@ client is refused with:
 rpc error -32005: this aether is <client> and the server runs <server>; update this client first: run `aether update` (desktop or Android: Update in the app; an Android app without it: install the latest aether-android.apk), then retry
 ```
 
-The command is `cloudfield update` for a client from v0.8.7-beta.15 on and
-`aether update` for an older or unversioned one.
+A client from v0.8.7-beta.15 on is told to run `cloudfield update`, or
+`aether update` if `cloudfield` is not found; an older or unversioned one
+is told `aether update` alone.
 
 A server stamped `dev` or a bare hash refuses no client. The rule works the
 other way too: a release server refuses a dev CLI built from an older

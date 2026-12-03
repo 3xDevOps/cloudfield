@@ -81,9 +81,9 @@ func (s *Server) upgradeRequired(ctx context.Context) *protocol.Error {
 	return protocol.UpgradeRequired(id.client.Version, s.cfg.release, floor.Version, updateCommandFor(id))
 }
 
-// updateCommandFor is the update command the client behind id has: the
-// cloudfield command exists only from v0.8.7-beta.15, so an older or
-// unversioned client is told aether update.
+// updateCommandFor is the update command the client behind id may have:
+// the cloudfield command exists only from v0.8.7-beta.15, so an older or
+// unversioned client is told aether update alone.
 func updateCommandFor(id connIdentity) string {
 	if id.legacyClient || id.client.Version == "" || selfupdate.Behind(id.client.Version, firstCloudfieldClient) {
 		return protocol.UpdateCommand

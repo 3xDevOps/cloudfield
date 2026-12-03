@@ -209,7 +209,9 @@ func (e *Error) Error() string {
 const UpdateCommand = "aether update"
 
 // CloudfieldUpdateCommand is UpdateCommand under the name clients from
-// v0.8.7-beta.15 on install beside aether.
+// v0.8.7-beta.15 on install beside aether. A refusal naming it also names
+// UpdateCommand: an older updater, or install.sh before v0.9.0-beta.3,
+// leaves such a client with only aether.
 const CloudfieldUpdateCommand = "cloudfield update"
 
 // FirstAdminRefusal opens the SSH banner a fresh server with an edge sends
@@ -240,11 +242,15 @@ func UpgradeRequired(clientVersion, serverVersion, minClientVersion, command str
 		MinClientVersion: minClientVersion,
 		Command:          command,
 	})
+	fallback := ""
+	if command == CloudfieldUpdateCommand {
+		fallback = "if `cloudfield` is not found, run `" + UpdateCommand + "`; "
+	}
 	return &Error{
 		Code: CodeUpgradeRequired,
 		Message: fmt.Sprintf("this aether is %s and the server runs %s; update this client first: run `%s` "+
-			"(desktop or Android: Update in the app; an Android app without it: install the latest aether-android.apk), then retry",
-			client, serverVersion, command),
+			"(%sdesktop or Android: Update in the app; an Android app without it: install the latest aether-android.apk), then retry",
+			client, serverVersion, command, fallback),
 		Data: data,
 	}
 }
