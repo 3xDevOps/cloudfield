@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Code, CodeBlock } from '@/components/ui/code'
+import { CopyButton } from '@/components/ui/copy-button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -12,7 +13,8 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { ApiError, type Api, readFileBase64 } from '@/lib/api'
 import { saveFile } from '@/lib/download'
 import { errorSentence, formatBytes } from '@/lib/format'
-import type { MemberExportResult, MemberImportItem, MemberImportResult, PortableSection } from '@/lib/types'
+import { memberName } from '@/lib/member-name'
+import type { MemberExportResult, MemberImportItem, MemberImportResult, PortableSection, Workspace } from '@/lib/types'
 import { SettingRow, SettingsSection } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 
@@ -20,8 +22,8 @@ import { useStore } from '@/store'
 const maxFileBytes = 4 << 20
 const leaveOut = 'leave'
 const codeConflict = -32003
-/** "Already here" rows past this many fold behind their count. */
-const shownAlready = 3
+/** Rows of a group, and workspace names to choose for, shown before "Show more". */
+const page = 20
 
 // The footer stays at the dialog's bottom edge over a long list; the
 // negative offset and margins reach over the dialog's own bottom padding.
@@ -38,9 +40,18 @@ function today(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-/** Text from a file, its format characters such as bidi overrides written as escapes, as the CLI shows it. */
-function visible(text: string): string {
-  return text.replace(/\p{Cf}/gu, (c) => `\\u${c.codePointAt(0)!.toString(16).padStart(4, '0')}`)
+/** A string from a file or the server as the CLI's visible() shows it: control characters as spaces, format characters such as bidi overrides as escapes. */
+export function visible(text: string): string {
+  return text.replace(/\p{Cc}/gu, ' ').replace(/\p{Cf}/gu, (c) => `\\u${c.codePointAt(0)!.toString(16).padStart(4, '0')}`)
+}
+
+function decodeBase64(b64: string): Uint8Array<ArrayBuffer> {
+  const native = Uint8Array as unknown as { fromBase64?: (s: string) => Uint8Array<ArrayBuffer> }
+  if (native.fromBase64) return native.fromBase64(b64)
+  const text = atob(b64)
+  const bytes = new Uint8Array(text.length)
+  for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i)
+  return bytes
 }
 
 async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
@@ -54,6 +65,7 @@ export function PortableSection({ client, onImported }: { client: Api; onImporte
   const [saved, setSaved] = useState<Saved | null>(null)
   const [file, setFile] = useState<File | null>(null)
   const picker = useRef<HTMLInputElement>(null)
+  const hash = useRef<HTMLElement>(null)
   return (
     <>
       <SettingsSection title="Export and import" id="export-import">
@@ -69,9 +81,14 @@ export function PortableSection({ client, onImported }: { client: Api; onImporte
           )}
         >
           {saved && (
-            <p role="status" className="min-w-0 text-ui-sm break-all text-muted">
-              Saved {saved.name} ({formatBytes(saved.size)}), SHA-256 <Code>{saved.sha256}</Code>. Forgetting a preference here later does not change the file.
-            </p>
+            <div role="status" className="flex min-w-0 flex-col gap-1 text-ui-sm text-muted">
+              <p>Saved {saved.name} ({formatBytes(saved.size)}). Forgetting a preference here later does not change the file.</p>
+              <p className="flex min-w-0 items-center gap-1">
+                <span className="shrink-0">SHA-256</span>
+                <Code ref={hash} className="min-w-0 truncate">{saved.sha256}</Code>
+                <CopyButton text={saved.sha256} label="Copy the SHA-256" source={hash} />
+              </p>
+            </div>
           )}
         </SettingRow>
       </SettingsSection>
@@ -97,13 +114,23 @@ const sectionRows: { section: PortableSection; label: string; help?: string }[] 
   { section: 'notes', label: 'Your team-memory notes', help: 'Notes you typed, in workspaces you reach.' },
 ]
 
+type Counts = Partial<Pick<MemberExportResult, 'preferences' | 'notes' | 'note_workspaces'>>
+
 export function ExportDialog({ client, onClose, onSaved }: { client: Api; onClose: () => void; onSaved: (saved: Saved) => void }) {
   const [only, setOnly] = useState<PortableSection[]>(['preferences', 'notes'])
-  const [counts, setCounts] = useState<MemberExportResult | null>(null)
+  const [counts, setCounts] = useState<Counts>({})
   const [plan, setPlan] = useState<MemberExportResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const open = useRef(true)
   const name = `cloudfield-export-${today()}.json`
+
+  useEffect(() => {
+    open.current = true
+    return () => {
+      open.current = false
+    }
+  }, [])
 
   useEffect(() => {
     setPlan(null)
@@ -114,7 +141,11 @@ export function ExportDialog({ client, onClose, onSaved }: { client: Api; onClos
       (result) => {
         if (!live) return
         setPlan(result)
-        setCounts((first) => first ?? result)
+        setCounts((current) => ({
+          ...current,
+          ...(only.includes('preferences') && { preferences: result.preferences }),
+          ...(only.includes('notes') && { notes: result.notes, note_workspaces: result.note_workspaces }),
+        }))
       },
       (err: unknown) => live && setError(errorSentence(err)),
     )
@@ -128,31 +159,32 @@ export function ExportDialog({ client, onClose, onSaved }: { client: Api; onClos
     setError(null)
     try {
       const result = await client.memberExport({ only })
-      const bytes = Uint8Array.from(atob(result.content_base64 ?? ''), (char) => char.charCodeAt(0))
+      const bytes = decodeBase64(result.content_base64 ?? '')
       const sum = await sha256(bytes)
+      if (!open.current) return
       if (sum !== result.sha256) throw new Error(`the file arrived damaged: its SHA-256 is ${sum}, the server sent ${result.sha256}; nothing was saved`)
       saveFile(new Blob([bytes], { type: 'application/json' }), name)
       onSaved({ name, size: bytes.length, sha256: sum })
     } catch (err) {
-      setError(errorSentence(err))
+      if (open.current) setError(errorSentence(err))
     } finally {
-      setBusy(false)
+      if (open.current) setBusy(false)
     }
   }
 
   const secrets = plan?.left_out.filter((l) => l.reason.startsWith('secret detected at ')).length ?? 0
   const empty = plan !== null && plan.preferences + plan.notes === 0
   const count = (section: PortableSection) => {
-    if (!counts) return ''
-    if (section === 'preferences') return counted(counts.preferences, 'preference')
-    return counts.notes > 0 ? `${counted(counts.notes, 'note')} in ${counted(counts.note_workspaces, 'workspace')}` : '0 notes'
+    if (section === 'preferences') return counts.preferences === undefined ? '' : counted(counts.preferences, 'preference')
+    if (counts.notes === undefined) return ''
+    return counts.notes > 0 ? `${counted(counts.notes, 'note')} in ${counted(counts.note_workspaces ?? 0, 'workspace')}` : '0 notes'
   }
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={(next) => !next && onClose()}>
       <DialogContent className="grid-cols-[minmax(0,1fr)]">
         <DialogHeader>
           <DialogTitle>Export</DialogTitle>
-          <DialogDescription>One readable JSON file. Only you can make it; keep it somewhere you trust.</DialogDescription>
+          <DialogDescription>One readable JSON file. Keep it somewhere you trust.</DialogDescription>
         </DialogHeader>
         <InsetList aria-label="Sections">
           {sectionRows.map(({ section, label, help }) => (
@@ -182,14 +214,13 @@ export function ExportDialog({ client, onClose, onSaved }: { client: Api; onClos
           <div className="flex flex-col gap-1 text-ui-sm text-muted">
             <p>Never included: {plan.never_included.join(', ')}.</p>
             <p>Secret scan: {`${plan.scan.scanner} ${plan.scan.version}`.trim()}, {counted(secrets, 'item')} left out. It finds what its rules find, not every secret.</p>
+            {!empty && <p className="break-all">{name} · {formatBytes(plan.size)}</p>}
           </div>
         )}
         {error && <Callout tone="failed" role="alert">{error}</Callout>}
         <DialogFooter className={stickyFooter}>
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button disabled={busy || !plan || empty} className="max-w-full min-w-0" onClick={() => void download()}>
-            <span className="truncate">{busy ? 'Downloading…' : empty ? 'Nothing to export yet' : `Download ${name}${plan ? ` (${formatBytes(plan.size)})` : ''}`}</span>
-          </Button>
+          <Button disabled={busy || !plan || empty} onClick={() => void download()}>{busy ? 'Downloading…' : empty ? 'Nothing to export yet' : 'Download'}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -202,29 +233,55 @@ const outcomeWords = {
 }
 const order = { leave: 0, add: 1, skip: 2 }
 
-function Outcome({ outcome, done }: { outcome: MemberImportItem['outcome']; done: boolean }) {
+function Outcome({ outcome, done, chosen }: { outcome: MemberImportItem['outcome']; done: boolean; chosen: boolean }) {
   const word = outcomeWords[done ? 'done' : 'preview'][outcome]
-  if (outcome === 'leave') return <span className="inline-flex items-center gap-1 text-ui-sm font-medium whitespace-nowrap text-state-needs-you"><TriangleAlert className="size-3.5" />{word}</span>
+  if (outcome === 'leave' && !(done && chosen)) return <span className="inline-flex items-center gap-1 text-ui-sm font-medium whitespace-nowrap text-state-needs-you"><TriangleAlert className="size-3.5" />{word}</span>
   return <span className={outcome === 'add' ? 'text-ui-sm font-medium whitespace-nowrap text-state-done' : 'text-ui-sm whitespace-nowrap text-muted'}>{word}</span>
 }
 
-export function ImportDialog({ client, file, onClose, onImported }: { client: Api; file: File; onClose: () => void; onImported: () => void }) {
+type Option = { id: string; label: string; description?: string }
+
+/** The reached workspaces as choices; one that shares its name is told apart the way Manage workspaces shows it. */
+function useWorkspaceOptions(): { options: Option[]; named: Map<string, number> } {
   const workspaces = useStore((s) => s.workspaces)
+  const members = useStore((s) => s.members)
+  const mergedInto = useStore((s) => s.mergedInto)
+  const selfID = useStore((s) => s.info?.member.id)
+  return useMemo(() => {
+    const reached: Workspace[] = Object.values(workspaces).sort((a, b) => a.name.localeCompare(b.name))
+    const named = new Map<string, number>()
+    for (const w of reached) named.set(w.name, (named.get(w.name) ?? 0) + 1)
+    const options = reached.map((w): Option => {
+      if (named.get(w.name) === 1) return { id: w.id, label: visible(w.name) }
+      const owner = w.owner_member_id && (w.owner_member_id === selfID ? 'you' : memberName({ members, mergedInto }, w.owner_member_id))
+      return {
+        id: w.id,
+        label: [visible(w.name), visible(w.base_branch), owner && `Owner: ${visible(owner)}`].filter(Boolean).join(' · '),
+        description: [w.origin && visible(w.origin), w.id].filter(Boolean).join(' · '),
+      }
+    })
+    return { options, named }
+  }, [workspaces, members, mergedInto, selfID])
+}
+
+export function ImportDialog({ client, file, onClose, onImported }: { client: Api; file: File; onClose: () => void; onImported: () => void }) {
+  const { options, named } = useWorkspaceOptions()
   const [content, setContent] = useState<string | null>(null)
   const [unmatched, setUnmatched] = useState<string[] | null>(null)
-  const [mapping, setMapping] = useState<Record<string, string>>({})
+  const [mapping, setMapping] = useState<ReadonlyMap<string, string>>(new Map())
   const [attempt, setAttempt] = useState(0)
-  const [preview, setPreview] = useState<{ asked: Record<string, string>; result: MemberImportResult } | null>(null)
+  const [preview, setPreview] = useState<{ asked: Record<string, string>; attempt: number; result: MemberImportResult } | null>(null)
   const [done, setDone] = useState<MemberImportResult | null>(null)
-  const [pinned, setPinned] = useState<Record<string, boolean>>({})
+  const [pinned, setPinned] = useState<ReadonlyMap<string, 'pending' | 'done'>>(new Map())
   const [error, setError] = useState<{ text: string; stale?: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
-  const [unfolded, setUnfolded] = useState<Record<string, boolean>>({})
-  const reached = useMemo(() => Object.values(workspaces).sort((a, b) => a.name.localeCompare(b.name)), [workspaces])
+  const [rows, setRows] = useState<Record<string, number>>({})
+  const [names, setNames] = useState(page)
+  const fileName = visible(file.name)
 
   useEffect(() => {
     if (file.size > maxFileBytes) {
-      setError({ text: `${file.name} is ${formatBytes(file.size)}, over the ${formatBytes(maxFileBytes)} limit of an export file (${maxFileBytes} bytes)` })
+      setError({ text: `${fileName} is ${formatBytes(file.size)}, over the ${formatBytes(maxFileBytes)} limit of an export file (${maxFileBytes} bytes)` })
       return
     }
     let live = true
@@ -232,9 +289,9 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
     return () => {
       live = false
     }
-  }, [file])
+  }, [file, fileName])
 
-  const workspacesParam = useMemo(() => Object.fromEntries(Object.entries(mapping).filter(([, to]) => to !== leaveOut)), [mapping])
+  const workspacesParam = useMemo(() => Object.fromEntries([...mapping].filter(([, to]) => to !== leaveOut)), [mapping])
   useEffect(() => {
     if (content === null || done) return
     let live = true
@@ -242,9 +299,11 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
     client.memberImport({ content_base64: content, workspaces: workspacesParam, dry_run: true }).then(
       (result) => {
         if (!live) return
-        setPreview({ asked: workspacesParam, result })
-        // The first preview has no mapping, so a name with no workspace id there is the file's own and matched none, or several.
-        setUnmatched((first) => first ?? [...new Set(result.items.filter((it) => it.workspace && !it.workspace_id).map((it) => it.workspace!))])
+        setPreview({ asked: workspacesParam, attempt, result })
+        // An item with a workspace name and no id matched none or several; an id mapped earlier and no longer reached comes back as a name too.
+        const ids = new Set(Object.values(workspacesParam))
+        const missed = result.items.filter((it) => it.workspace && !it.workspace_id && !ids.has(it.workspace)).map((it) => it.workspace!)
+        setUnmatched((current) => [...new Set([...(current ?? []), ...missed])])
       },
       (err: unknown) => live && setError({ text: errorSentence(err) }),
     )
@@ -271,34 +330,51 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
   const pin = async (it: MemberImportItem) => {
     if (!it.workspace_id || !it.id) return
     setError(null)
+    setPinned((current) => new Map(current).set(it.item, 'pending'))
     try {
       await client.memoryPin(it.workspace_id, it.id, 'member')
-      setPinned((current) => ({ ...current, [it.item]: true }))
+      setPinned((current) => new Map(current).set(it.item, 'done'))
     } catch (err) {
+      setPinned((current) => {
+        const next = new Map(current)
+        next.delete(it.item)
+        return next
+      })
       setError({ text: errorSentence(err) })
     }
   }
 
   const shown = done ?? preview?.result
-  const fresh = preview?.asked === workspacesParam && !error?.stale
-  const items = preview?.result.items ?? []
+  const fresh = preview !== null && preview.asked === workspacesParam && preview.attempt === attempt && !error?.stale
+  const items = useMemo(() => preview?.result.items ?? [], [preview])
   const adds = items.filter((it) => it.outcome === 'add').length
-  // With a name still to map, mapping it may add something.
-  const nothing = !done && fresh && !error && preview !== null && adds === 0 && (unmatched ?? []).every((name) => mapping[name])
-  const groups = shown
-    ? [
-        { title: 'Preferences', items: shown.items.filter((it) => it.item.startsWith('preference ')) },
-        { title: 'Team-memory notes', items: shown.items.filter((it) => it.item.startsWith('note ')) },
-      ].filter((g) => g.items.length > 0)
-    : []
+  const ids = new Set(Object.values(workspacesParam))
+  const chosenOut = (it: MemberImportItem) => it.workspace !== undefined && !ids.has(it.workspace_id ?? '') && mapping.get(it.workspace) === leaveOut
+  // The server has no way to leave out a name it can match, so a name left out that now matches blocks the write.
+  const overruled = fresh ? [...new Set(items.filter((it) => it.outcome === 'add' && chosenOut(it)).map((it) => it.workspace!))] : []
+  const unchosen = (unmatched ?? []).filter((name) => !mapping.has(name))
+  const refused = error !== null && !preview && !done
+  const nothing = !done && fresh && !error && adds === 0 && unchosen.length === 0
+  const groups = useMemo(() => {
+    if (!shown) return []
+    return [
+      { title: 'Preferences', prefix: 'preference ' },
+      { title: 'Team-memory notes', prefix: 'note ' },
+    ].map(({ title, prefix }) => {
+      const list = shown.items.filter((it) => it.item.startsWith(prefix)).sort((a, b) => order[a.outcome] - order[b.outcome])
+      const tally = { leave: 0, add: 0, skip: 0 }
+      for (const it of list) tally[it.outcome]++
+      return { title, list, tally }
+    }).filter((g) => g.list.length > 0)
+  }, [shown])
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="grid-cols-[minmax(0,1fr)] md:max-w-2xl" showCloseButton={!done && !nothing}>
+    <Dialog open onOpenChange={(next) => !next && !busy && onClose()}>
+      <DialogContent className="grid-cols-[minmax(0,1fr)] md:max-w-2xl" showCloseButton={!done && !nothing && !refused && !busy}>
         <DialogHeader>
           <DialogTitle>{done ? 'Imported' : 'Import'}</DialogTitle>
           <DialogDescription>
-            {shown ? `From ${file.name}, exported ${shown.exported_at.slice(0, 10)}, format ${shown.version}. ` : `From ${file.name}. `}
-            {done ? summary(done) : 'Nothing is saved until you select Import.'}
+            {shown ? `From ${fileName}, exported ${visible(shown.exported_at.slice(0, 10))}, format ${shown.version}.` : `From ${fileName}.`}
+            {done ? ` ${summary(done)}` : refused ? '' : ' Nothing is saved until you select Import.'}
           </DialogDescription>
         </DialogHeader>
         {!shown && !error && <Skeleton className="h-24" />}
@@ -306,34 +382,51 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
           <div className="flex min-w-0 flex-col gap-2">
             <p className="text-ui font-medium text-text">Workspaces in the file</p>
             <InsetList aria-label="Workspaces in the file">
-              {unmatched.map((name) => (
-                <WorkspaceChoice key={name} name={name} reached={reached} value={mapping[name]} onChange={(to) => setMapping((current) => ({ ...current, [name]: to }))} />
+              {unmatched.slice(0, names).map((name) => (
+                <WorkspaceChoice
+                  key={name}
+                  name={name}
+                  count={named.get(name) ?? 0}
+                  options={options}
+                  value={mapping.get(name)}
+                  disabled={busy}
+                  onChange={(to) => setMapping((current) => new Map(current).set(name, to))}
+                />
               ))}
+              {unmatched.length > names && (
+                <InsetListItem onOpen={() => setNames((n) => n + page)}>
+                  <span className="text-ui text-muted">Show {Math.min(page, unmatched.length - names)} more of {unmatched.length - names} names not shown; their items stay left out until you choose</span>
+                </InsetListItem>
+              )}
             </InsetList>
           </div>
         )}
-        {groups.map((group) => {
-          const sorted = [...group.items].sort((a, b) => order[a.outcome] - order[b.outcome])
-          const already = sorted.filter((it) => it.outcome === 'skip')
-          const folded = already.length > shownAlready && !unfolded[group.title]
-          const tally = (['leave', 'add', 'skip'] as const)
-            .map((outcome) => [group.items.filter((it) => it.outcome === outcome).length, outcomeWords[done ? 'done' : 'preview'][outcome]] as const)
-            .filter(([n]) => n > 0)
-            .map(([n, word]) => `${n} ${word.toLowerCase()}`)
-            .join(', ')
+        {groups.map(({ title, list, tally }) => {
+          const limit = rows[title] ?? page
+          const rest = list.length - limit
           return (
-            <div key={group.title} className="flex min-w-0 flex-col gap-2">
+            <div key={title} className="flex min-w-0 flex-col gap-2">
               <p className="flex flex-wrap justify-between gap-x-2 text-ui font-medium text-text">
-                {group.title}
-                <span className="text-ui-sm font-normal text-muted tabular-nums">{tally}</span>
+                {title}
+                <span className="text-ui-sm font-normal text-muted tabular-nums">
+                  {(['leave', 'add', 'skip'] as const).filter((o) => tally[o] > 0).map((o) => `${tally[o]} ${outcomeWords[done ? 'done' : 'preview'][o].toLowerCase()}`).join(', ')}
+                </span>
               </p>
-              <InsetList aria-label={group.title}>
-                {(folded ? sorted.filter((it) => it.outcome !== 'skip') : sorted).map((it) => (
-                  <ImportRow key={it.item} it={it} done={done !== null} pinned={pinned[it.item] === true} onPin={() => void pin(it)} />
+              <InsetList aria-label={title}>
+                {list.slice(0, limit).map((it) => (
+                  <ImportRow
+                    key={it.item}
+                    it={it}
+                    done={done !== null}
+                    chosen={chosenOut(it)}
+                    unchosen={!done && it.outcome === 'leave' && it.workspace !== undefined && !it.workspace_id && unchosen.includes(it.workspace)}
+                    pinned={pinned.get(it.item)}
+                    onPin={() => void pin(it)}
+                  />
                 ))}
-                {folded && (
-                  <InsetListItem onOpen={() => setUnfolded((current) => ({ ...current, [group.title]: true }))}>
-                    <span className="text-ui text-muted">Show {already.length} already here</span>
+                {rest > 0 && (
+                  <InsetListItem onOpen={() => setRows((current) => ({ ...current, [title]: limit + page }))}>
+                    <span className="text-ui text-muted">Show {Math.min(page, rest)} more of {rest} not shown</span>
                   </InsetListItem>
                 )}
               </InsetList>
@@ -357,13 +450,23 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
             {error.text}
           </Callout>
         )}
+        {!done && overruled.length > 0 && (
+          <Callout tone="failed" role="alert">
+            {overruled.map((name) => `"${visible(name)}"`).join(', ')} now {overruled.length === 1 ? 'matches a workspace' : 'match workspaces'} you reach, so this preview adds {overruled.length === 1 ? 'its' : 'their'} items although you chose to leave them out. The server cannot leave out a name it matches: choose a workspace for {overruled.length === 1 ? 'it' : 'each'}, or Cancel.
+          </Callout>
+        )}
+        {!done && !refused && unchosen.length > 0 && (
+          <p className="text-ui-sm text-muted">
+            {unchosen.length === 1 ? `Choose a workspace for "${visible(unchosen[0]!)}" to import its items.` : `Choose a workspace for ${unchosen.length} names under Workspaces in the file to import their items.`}
+          </p>
+        )}
         <DialogFooter className={stickyFooter}>
-          {done || nothing ? (
+          {done || nothing || refused ? (
             <Button variant={done ? 'primary' : 'secondary'} onClick={onClose}>Close</Button>
           ) : (
             <>
-              <Button variant="secondary" onClick={onClose}>Cancel</Button>
-              <Button disabled={busy || adds === 0 || content === null || !fresh} onClick={() => void run()}>{busy ? 'Importing…' : `Import ${counted(adds, 'item')}`}</Button>
+              <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
+              <Button disabled={busy || adds === 0 || content === null || !fresh || overruled.length > 0} onClick={() => void run()}>{busy ? 'Importing…' : `Import ${counted(adds, 'item')}`}</Button>
             </>
           )}
         </DialogFooter>
@@ -372,26 +475,34 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
   )
 }
 
-function ImportRow({ it, done, pinned, onPin }: { it: MemberImportItem; done: boolean; pinned: boolean; onPin: () => void }) {
+function ImportRow({ it, done, chosen, unchosen, pinned, onPin }: {
+  it: MemberImportItem
+  done: boolean
+  chosen: boolean
+  unchosen: boolean
+  pinned: 'pending' | 'done' | undefined
+  onPin: () => void
+}) {
   const note = it.item.startsWith('note ')
+  const reason = it.outcome === 'skip' ? '' : it.reason
   return (
     <InsetListItem className="flex-wrap items-start">
       <div className="flex min-w-0 flex-[1_1_12rem] flex-col gap-1">
         <span className={it.text ? 'text-ui break-words text-text' : 'text-ui text-muted'}>{it.text ? visible(it.text) : `${it.item}, text not shown`}</span>
         {(it.workspace || it.pinned_for_me || it.scope === 'member' || (!note && it.text && !it.enabled)) && (
           <span className="flex flex-wrap gap-1">
-            {it.workspace && <Badge>{note ? `${it.kind} in ${visible(it.workspace)}` : visible(it.workspace)}</Badge>}
+            {it.workspace && <Badge>{note ? `${visible(it.kind ?? '')} in ${visible(it.workspace)}` : visible(it.workspace)}</Badge>}
             {note && it.scope === 'member' && <Badge>Member note</Badge>}
             {!note && it.text && !it.enabled && <Badge>Off</Badge>}
-            {it.pinned_for_me && <Badge>{pinned ? 'Pinned for you' : 'Was pinned for you'}</Badge>}
+            {it.pinned_for_me && <Badge>{pinned === 'done' ? 'Pinned for you' : 'Was pinned for you'}</Badge>}
           </span>
         )}
         {it.files && it.files.length > 0 && <span className="text-ui-sm break-all text-muted">Files: {it.files.map(visible).join(', ')}</span>}
-        {it.reason && <span className="text-ui-sm break-words text-muted">{visible(it.reason)}</span>}
+        {reason && <span className="text-ui-sm break-words text-muted">{unchosen && 'Choose it under Workspaces in the file. '}{visible(reason)}</span>}
       </div>
       <div className="flex shrink-0 items-center gap-2">
-        {done && it.outcome === 'add' && it.pinned_for_me && !pinned && <Button size="sm" variant="secondary" onClick={onPin}>Pin for me</Button>}
-        <Outcome outcome={it.outcome} done={done} />
+        {done && it.outcome === 'add' && it.pinned_for_me && pinned !== 'done' && <Button size="sm" variant="secondary" disabled={pinned === 'pending'} onClick={onPin}>Pin for me</Button>}
+        <Outcome outcome={it.outcome} done={done} chosen={chosen} />
       </div>
     </InsetListItem>
   )
@@ -402,29 +513,28 @@ function summary(result: MemberImportResult): string {
   return `Added ${counted(added('preference '), 'preference')} and ${counted(added('note '), 'note')}.`
 }
 
-function WorkspaceChoice({ name, reached, value, onChange }: {
+function WorkspaceChoice({ name, count, options, value, disabled, onChange }: {
   name: string
-  reached: { id: string; name: string }[]
+  count: number
+  options: Option[]
   value: string | undefined
+  disabled: boolean
   onChange: (to: string) => void
 }) {
   const id = useId()
-  const count = reached.filter((w) => w.name === name).length
   return (
     <InsetListItem className="flex-wrap">
       <label htmlFor={id} className="flex min-w-0 flex-[1_1_10rem] flex-col">
-        <span className="text-ui break-words text-text">“{visible(name)}”</span>
-        <span className="text-ui-sm text-muted">{count === 0 ? 'No workspace you reach has this name.' : `${count} workspaces you reach have this name. Choose one.`}</span>
+        <span className="text-ui break-words text-text">"{visible(name)}"</span>
+        <span className="text-ui-sm text-muted">{count === 0 ? 'No workspace you reach has this name.' : count === 1 ? 'A workspace you reach has this name.' : `${count} workspaces you reach have this name. Choose one.`}</span>
       </label>
-      <Select value={value ?? ''} onValueChange={onChange}>
-        <SelectTrigger id={id} className="w-56 max-w-full">
+      <Select value={value ?? ''} onValueChange={onChange} disabled={disabled}>
+        <SelectTrigger id={id} className="w-64 max-w-full">
           <SelectValue placeholder="Choose a workspace" />
         </SelectTrigger>
         <SelectContent>
           <SelectItem value={leaveOut}>Leave its items out</SelectItem>
-          {reached.map((w) => (
-            <SelectItem key={w.id} value={w.id}>{reached.filter((o) => o.name === w.name).length > 1 ? `${w.name} · ${w.id}` : w.name}</SelectItem>
-          ))}
+          {options.map((o) => <SelectItem key={o.id} value={o.id} description={o.description}>{o.label}</SelectItem>)}
         </SelectContent>
       </Select>
     </InsetListItem>

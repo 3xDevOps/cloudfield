@@ -8090,21 +8090,29 @@ two buttons. **Export…** opens a dialog that calls `member.export` with
 out and why, what is never included and the secret scan; **Download** calls
 it again, checks the file's SHA-256 in the browser and saves
 `cloudfield-export-<YYYY-MM-DD>.json`, or saves nothing and shows the
-mismatch. With nothing to export it reads **Nothing to export yet**.
+mismatch; closing the dialog first discards the download. With nothing to
+export it reads **Nothing to export yet**.
 **Import…** takes a file and shows `member.import`'s dry run item by item,
 in each group **Left out** first (warning text with its reason), then
-**New**, then **Already here**, folded behind **Show N already here** past
-three. A workspace name in the file that matched none, or several, of the
-member's workspaces in the first dry run gets a select that maps it, by id,
-to one of them or leaves its items out; each choice runs the dry run again,
-and **Import** waits for it. Format characters in text from the file show
-as `\u` escapes. **Import** sends the same call without `dry_run` and with
-the preview's `plan`; a `-32003` refusal shows the server's message and
-**Preview again**. A file with nothing new shows only **Close**. After the
-write the dialog lists what was added, with **Pin for me** on an added note
-the file had pinned for its exporter, and the preferences reload. The file
-stays in the dialog's own state: never in the store, local storage or a
-log. An imported preference reads **Imported** in the list.
+**New**, then **Already here**; each group shows 20 rows and **Show N more**
+the next 20, and its tally counts them all. A workspace name in the file
+that matched none, or several, of the member's workspaces in any dry run
+gets a select (20, then **Show N more**) that maps it, by id, to one of
+them or leaves its items out; a name several workspaces share is told apart
+by base branch, owner, origin and id. Each choice runs the dry run again,
+and **Import** waits for it. `member.import` has no way to leave out a name
+it can match, so when a later dry run matches a name left out and would add
+its items, **Import** stays off until the name is mapped. Text from the file
+or the server shows as the CLI's `visible()` shows it: control characters as
+spaces, format characters as `\u` escapes. **Import** sends the same call
+without `dry_run` and with the preview's `plan`, and locks the selects and
+**Cancel** until it answers; a `-32003` refusal shows the server's message
+and **Preview again**, and **Import** stays off until the new dry run
+answers. A refused file, or one with nothing new, shows only **Close**.
+After the write the dialog lists what was added, with **Pin for me** on an
+added note the file had pinned for its exporter, and the preferences
+reload. The file stays in the dialog's own state: never in the store, local
+storage or a log. An imported preference reads **Imported** in the list.
 
 **Addressing.** The route is `{name: "settings", params: {section}}`, and
 the URL is `?page=settings&id=<id>`. A category id opens that category; a

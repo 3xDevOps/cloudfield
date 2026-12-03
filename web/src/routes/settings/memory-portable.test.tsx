@@ -4,11 +4,11 @@ import userEvent from '@testing-library/user-event'
 import { ApiError } from '@/lib/api'
 import { saveFile } from '@/lib/download'
 import type { MemberExportResult, MemberImportItem, MemberImportResult, Preference } from '@/lib/types'
-import { PortableSection } from '@/routes/settings/memory-portable'
+import { PortableSection, visible } from '@/routes/settings/memory-portable'
 import { PreferenceRow } from '@/routes/settings/memory-row'
 import { useStore } from '@/store'
-import { fakeApi, otherWorkspace, workspace } from '@/test/fixtures'
-import { pickOption } from '@/test/select'
+import { alice, bob, fakeApi, otherWorkspace, serverInfo, workspace } from '@/test/fixtures'
+import { openSelect, pickOption } from '@/test/select'
 
 vi.mock('@/lib/download', () => ({ saveFile: vi.fn() }))
 
@@ -38,12 +38,13 @@ function preview(items: MemberImportItem[], plan = 'plan-1'): MemberImportResult
   return { sha256: sum, plan, exported_at: '2026-12-01T10:00:00Z', version: 1, items, left_alone: [] }
 }
 
-const twin = { ...otherWorkspace, id: 'wsp_twin', name: 'api' }
-const api = { ...otherWorkspace, name: 'api' }
+const conflict = new ApiError(409, 'member.import: what this server would do changed since the preview, so nothing was imported; run the import again to see the new preview', -32003)
+const twin = { ...otherWorkspace, id: 'wsp_twin', name: 'api', base_branch: 'release', owner_member_id: bob.id, origin: 'https://git.example.test/team/api.git' }
+const api = { ...otherWorkspace, name: 'api', owner_member_id: alice.id }
 
 beforeEach(() => {
   vi.clearAllMocks()
-  useStore.setState({ ...useStore.getInitialState(), workspaces: { [workspace.id]: workspace, [api.id]: api, [twin.id]: twin } }, true)
+  useStore.setState({ ...useStore.getInitialState(), info: serverInfo, members: { [alice.id]: alice, [bob.id]: bob }, workspaces: { [workspace.id]: workspace, [api.id]: api, [twin.id]: twin } }, true)
 })
 
 describe('export', () => {
@@ -61,7 +62,8 @@ describe('export', () => {
 
     await userEvent.click(within(dialog).getByRole('checkbox', { name: /Preferences/ }))
     expect(memberExport).toHaveBeenLastCalledWith({ only: ['notes'], dry_run: true })
-    await userEvent.click(await within(dialog).findByRole('button', { name: /^Download cloudfield-export-\d{4}-\d{2}-\d{2}\.json/ }))
+    expect(await within(dialog).findByText(/^cloudfield-export-\d{4}-\d{2}-\d{2}\.json · /)).toBeDefined()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Download' }))
     expect(memberExport).toHaveBeenLastCalledWith({ only: ['notes'] })
     await waitFor(() => expect(saveFile).toHaveBeenCalledOnce())
     expect(vi.mocked(saveFile).mock.calls[0]![1]).toMatch(/^cloudfield-export-\d{4}-\d{2}-\d{2}\.json$/)
@@ -92,6 +94,37 @@ describe('export', () => {
     await userEvent.click(screen.getByRole('button', { name: /^Download/ }))
     expect((await screen.findByRole('alert')).textContent).toContain('over the 4194304-byte limit')
   })
+
+  it('saves nothing from a download its dialog was closed during, and leaves a new dialog open', async () => {
+    const write = Promise.withResolvers<MemberExportResult>()
+    const memberExport = vi.fn(async (p: { dry_run?: boolean }) => (p.dry_run ? plan() : write.promise))
+    render(<PortableSection client={fakeApi({ memberExport })} onImported={() => {}} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Export…' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Download' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Export…' }))
+    await screen.findByRole('button', { name: 'Download' })
+    write.resolve(plan({ content_base64: b64, sha256: sum }))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(saveFile).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog', { name: 'Export' })).toBeDefined()
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('counts a section unticked before the first dry run once it is ticked again', async () => {
+    const first = Promise.withResolvers<MemberExportResult>()
+    const memberExport = vi.fn(async (p: { only?: string[] }) => {
+      if (memberExport.mock.calls.length === 1) return first.promise
+      return p.only?.includes('notes') ? plan({ notes: 5, note_workspaces: 2 }) : plan({ notes: 0, note_workspaces: 0 })
+    })
+    render(<PortableSection client={fakeApi({ memberExport })} onImported={() => {}} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Export…' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Export' })
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: /notes/ }))
+    await within(dialog).findByText('3 preferences')
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: /notes/ }))
+    expect(await within(dialog).findByText('5 notes in 2 workspaces')).toBeDefined()
+  })
 })
 
 describe('import', () => {
@@ -121,7 +154,9 @@ describe('import', () => {
     await within(dialog).findByText('Use bun in web/')
     expect(memberImport).toHaveBeenCalledWith({ content_base64: b64, workspaces: {}, dry_run: true })
     expect(dialog.textContent).toContain('From cloudfield-export-2026-12-01.json, exported 2026-12-01, format 1.')
-    expect(dialog.textContent).toContain(ambiguous)
+    expect(dialog.textContent).toContain(`Choose it under Workspaces in the file. ${ambiguous}`)
+    expect(dialog.textContent).not.toContain('already saved')
+    expect(dialog.textContent).toContain('Choose a workspace for "api" to import its items.')
     expect(within(dialog).getByText('Off')).toBeDefined()
     expect(dialog.textContent).toContain('preference 3, text not shown')
     expect(dialog.textContent).toContain('Files: web/package.json')
@@ -135,7 +170,10 @@ describe('import', () => {
     expect(within(dialog).getByText('2 workspaces you reach have this name. Choose one.')).toBeDefined()
     expect(within(dialog).getByRole('button', { name: 'Import 1 item' })).toBeDefined()
 
-    await pickOption(within(dialog).getByRole('combobox', { name: /“api”/ }), `api · ${twin.id}`)
+    await openSelect(within(dialog).getByRole('combobox', { name: /"api"/ }))
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Leave its items out', `api · main · Owner: you${api.id}`, `api · release · Owner: Bob${twin.origin} · ${twin.id}`, 'main-repo'])
+    await userEvent.keyboard('{Escape}')
+    await pickOption(within(dialog).getByRole('combobox', { name: /"api"/ }), /release/)
     await within(dialog).findByRole('button', { name: 'Import 2 items' })
     expect(memberImport).toHaveBeenLastCalledWith({ content_base64: b64, workspaces: { api: twin.id }, dry_run: true })
     expect(dialog.textContent).toContain('Imported notes are yours, unpinned, and readable by everyone in their workspace.')
@@ -170,27 +208,117 @@ describe('import', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  it('folds more than three already-here items behind their count', async () => {
-    const memberImport = vi.fn(async () => preview([item({ item: 'preference 9', text: 'Brand new' }), ...[1, 2, 3, 4, 5].map((n) => item({ item: `preference ${n}`, text: `Kept ${n}`, outcome: 'skip', reason: 'already saved' }))]))
+  it('shows twenty rows a group and twenty names, left out first, with tallies over the whole file', async () => {
+    const left = Array.from({ length: 45 }, (_, n) => item({ item: `preference ${n + 1}`, text: `Scoped ${n + 1}`, workspace: `w${n + 1}`, outcome: 'leave', reason: `no workspace named "w${n + 1}" that you reach` }))
+    const memberImport = vi.fn(async () => preview([item({ item: 'preference 46', text: 'Brand new' }), ...left]))
     const { dialog } = await pick(memberImport)
     const list = await within(dialog).findByRole('list', { name: 'Preferences' })
-    expect(within(list).queryByText('Kept 1')).toBeNull()
-    await userEvent.click(within(list).getByRole('button', { name: 'Show 5 already here' }))
-    expect(within(list).getAllByRole('listitem')).toHaveLength(6)
+    expect(within(dialog).getByText('45 left out, 1 new')).toBeDefined()
+    expect(within(list).getAllByRole('listitem')).toHaveLength(21)
+    expect(within(list).queryByText('Brand new')).toBeNull()
+    const names = within(dialog).getByRole('list', { name: 'Workspaces in the file' })
+    expect(within(names).getAllByRole('combobox')).toHaveLength(20)
+    expect(names.textContent).toContain('Show 20 more of 25 names not shown; their items stay left out until you choose')
+    await userEvent.click(within(list).getByRole('button', { name: 'Show 20 more of 26 not shown' }))
+    await userEvent.click(within(list).getByRole('button', { name: 'Show 6 more of 6 not shown' }))
+    expect(within(list).getAllByRole('listitem')).toHaveLength(46)
+    expect(within(list).getAllByRole('listitem').at(-1)!.textContent).toMatch(/^Brand new.*New$/)
   })
 
-  it('refuses a write whose plan changed and previews again on request', async () => {
+  it('keeps Import off after Preview again until the new preview returns, and while it fails', async () => {
+    let previews = 0
+    const again = Promise.withResolvers<MemberImportResult>()
     const memberImport = vi.fn(async (p: { dry_run?: boolean }) => {
-      if (!p.dry_run) throw new ApiError(409, 'member.import: what this server would do changed since the preview, so nothing was imported; run the import again to see the new preview', -32003)
-      return preview([item({})])
+      if (!p.dry_run) throw conflict
+      return ++previews === 1 ? preview([item({})]) : again.promise
     })
     const { dialog } = await pick(memberImport)
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Import 1 item' }))
     expect((await within(dialog).findByRole('alert')).textContent).toContain('what this server would do changed since the preview, so nothing was imported')
     expect(within(dialog).getByRole('button', { name: 'Import 1 item' }).hasAttribute('disabled')).toBe(true)
     await userEvent.click(within(dialog).getByRole('button', { name: 'Preview again' }))
-    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Import 1 item' }).hasAttribute('disabled')).toBe(false))
-    expect(memberImport).toHaveBeenLastCalledWith(expect.objectContaining({ dry_run: true }))
+    await waitFor(() => expect(memberImport).toHaveBeenCalledTimes(3))
+    expect(within(dialog).getByRole('button', { name: 'Import 1 item' }).hasAttribute('disabled')).toBe(true)
+    again.reject(new Error('member.import: the server is shutting down'))
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('the server is shutting down')
+    expect(within(dialog).getByRole('button', { name: 'Import 1 item' }).hasAttribute('disabled')).toBe(true)
+    expect(memberImport.mock.calls.filter(([p]) => !p.dry_run)).toHaveLength(1)
+  })
+
+  it('offers a name that a later preview no longer resolves', async () => {
+    let previews = 0
+    const memberImport = vi.fn(async (p: { dry_run?: boolean }) => {
+      if (!p.dry_run) throw conflict
+      return ++previews === 1
+        ? preview([item({}), item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'docs-site', workspace_id: otherWorkspace.id })])
+        : preview([item({}), item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'docs-site', outcome: 'leave', reason: 'no workspace named "docs-site" that you reach' })], 'plan-2')
+    })
+    const { dialog } = await pick(memberImport)
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Import 2 items' }))
+    expect(within(dialog).queryByRole('combobox')).toBeNull()
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Preview again' }))
+    expect(await within(dialog).findByRole('combobox', { name: /"docs-site"/ })).toBeDefined()
+  })
+
+  it('refuses to write the items of a name left out once a preview matches it', async () => {
+    const memberImport = vi.fn(async (p: { workspaces?: Record<string, string> }) => {
+      expect(p.workspaces).toEqual({})
+      const note = memberImport.mock.calls.length === 1
+        ? item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'docs', outcome: 'leave', reason: 'no workspace named "docs" that you reach' })
+        : item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'docs', workspace_id: otherWorkspace.id })
+      return preview([item({}), note])
+    })
+    const { dialog } = await pick(memberImport)
+    await pickOption(await within(dialog).findByRole('combobox', { name: /"docs"/ }), 'Leave its items out')
+    await within(dialog).findByRole('button', { name: 'Import 2 items' })
+    expect(within(dialog).getByRole('alert').textContent).toBe('"docs" now matches a workspace you reach, so this preview adds its items although you chose to leave them out. The server cannot leave out a name it matches: choose a workspace for it, or Cancel.')
+    expect(within(dialog).getByRole('button', { name: 'Import 2 items' }).hasAttribute('disabled')).toBe(true)
+  })
+
+  it('reads a workspace named like an object property as a name still to choose for', async () => {
+    const memberImport = vi.fn(async () => preview(['constructor', '__proto__'].map((name, n) => item({ item: `note ${n + 1}`, text: `In ${name}`, kind: 'convention', workspace: name, outcome: 'leave', reason: `no workspace named "${name}" that you reach` }))))
+    const { dialog } = await pick(memberImport)
+    expect(await within(dialog).findByText('Choose a workspace for 2 names under Workspaces in the file to import their items.')).toBeDefined()
+    expect(within(dialog).getAllByRole('combobox').map((c) => c.textContent)).toEqual(['Choose a workspace', 'Choose a workspace'])
+    expect(within(dialog).queryByText(/^Nothing to import/)).toBeNull()
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDefined()
+  })
+
+  it('locks the choices and dismissal while the write runs', async () => {
+    const write = Promise.withResolvers<MemberImportResult>()
+    const memberImport = vi.fn(async (p: { dry_run?: boolean }) => (p.dry_run
+      ? preview([item({}), item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'api', outcome: 'leave', reason: 'two workspaces' })])
+      : write.promise))
+    const { dialog } = await pick(memberImport)
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Import 1 item' }))
+    expect(within(dialog).getByRole('button', { name: 'Cancel' }).hasAttribute('disabled')).toBe(true)
+    expect(within(dialog).getByRole('combobox').hasAttribute('disabled')).toBe(true)
+    await userEvent.keyboard('{Escape}')
+    expect(screen.getByRole('dialog', { name: 'Import' })).toBeDefined()
+    write.resolve(preview([item({ id: 'pref-1' })]))
+    expect(await screen.findByRole('dialog', { name: 'Imported' })).toBeDefined()
+  })
+
+  it('pins once on a double click and offers the button again when pinning fails', async () => {
+    const pinning = Promise.withResolvers<never>()
+    const memberImport = vi.fn(async (p: { dry_run?: boolean }) => preview([item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'docs-site', workspace_id: otherWorkspace.id, pinned_for_me: true, ...(p.dry_run ? {} : { id: 'note-new' }) })]))
+    const { client, dialog } = await pick(memberImport)
+    vi.mocked(client.memoryPin).mockReturnValueOnce(pinning.promise)
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Import 1 item' }))
+    const done = await screen.findByRole('dialog', { name: 'Imported' })
+    await userEvent.dblClick(within(done).getByRole('button', { name: 'Pin for me' }))
+    expect(client.memoryPin).toHaveBeenCalledOnce()
+    pinning.reject(new Error('memory.pin: the note is gone'))
+    expect((await within(done).findByRole('alert')).textContent).toBe('the note is gone')
+    expect(within(done).getByRole('button', { name: 'Pin for me' }).hasAttribute('disabled')).toBe(false)
+  })
+
+  it('shows file text, a note’s kind and its files the way the CLI does', async () => {
+    const memberImport = vi.fn(async () => preview([item({ item: 'note 1', text: 'Use bun in web/.\x1b[2J ‮gnp.', kind: 'con‮vention', workspace: 'docs-site', workspace_id: otherWorkspace.id, files: ['a⁦b'] })]))
+    const { dialog } = await pick(memberImport)
+    await within(dialog).findByText('Use bun in web/. [2J \\u202egnp.')
+    expect(within(dialog).getByText('con\\u202evention in docs-site')).toBeDefined()
+    expect(dialog.textContent).toContain('Files: a\\u2066b')
   })
 
   it('refuses a file over 4 MiB before reading it', async () => {
@@ -201,13 +329,27 @@ describe('import', () => {
     expect(memberImport).not.toHaveBeenCalled()
   })
 
-  it('shows a refused file’s real error and offers no Import', async () => {
+  it('shows a refused file’s real error and offers only Close', async () => {
     const refused = vi.fn(async () => {
       throw new Error('member.import: not a Cloudfield export file: its format is not "cloudfield-export"')
     })
     const { dialog } = await pick(refused)
     expect((await within(dialog).findByRole('alert')).textContent).toBe('not a Cloudfield export file: its format is not "cloudfield-export"')
-    expect(within(dialog).getByRole('button', { name: 'Import 0 items' }).hasAttribute('disabled')).toBe(true)
+    expect(dialog.textContent).not.toContain('Nothing is saved until')
+    expect(within(dialog).getAllByRole('button').map((b) => b.textContent)).toEqual(['Close'])
+  })
+})
+
+describe('visible', () => {
+  // The first two cases are the CLI's, from cmd/aether/control_char_output_test.go and cmd/aether/import_test.go.
+  it.each([
+    ['a\x1bb\x07\x7fc\u009bd', 'a b  c d'],
+    ['Use bun in web/.\x1b[2J ‮gnp.', 'Use bun in web/. [2J \\u202egnp.'],
+    ['line\nbreak\ttab', 'line break tab'],
+    ['soft­hyphen, zero​width, tag\u{e0041}', 'soft\\u00adhyphen, zero\\u200bwidth, tag\\ue0041'],
+    ['plain “quotes” and ü', 'plain “quotes” and ü'],
+  ])('%j shows as %j', (text, want) => {
+    expect(visible(text)).toBe(want)
   })
 })
 

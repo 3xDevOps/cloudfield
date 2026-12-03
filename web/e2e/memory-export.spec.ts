@@ -15,11 +15,13 @@ async function settle(page: Page) {
 }
 
 /** prepare runs after each resize, which closes an open select. */
-async function shot(page: Page, name: string, prepare = async () => {}) {
+async function shot(page: Page, name: string, prepare = async () => {}, narrow = false) {
   const dir = process.env.EXPORT_SHOTS
   if (!dir) return
   const size = page.viewportSize()!
-  for (const [width, height, suffix] of [[size.width, size.height, 'desktop'], [430, 932, 'phone']] as const) {
+  const widths: [number, number, string][] = [[size.width, size.height, 'desktop'], [430, 932, 'phone']]
+  if (narrow) widths.push([360, 780, 'phone-360'])
+  for (const [width, height, suffix] of widths) {
     await page.setViewportSize({ width, height })
     await settle(page)
     await prepare()
@@ -69,9 +71,10 @@ test('a downloaded export imports back on the same server as nothing new', async
   await expect(sections.getByRole('listitem').filter({ hasText: 'Your team-memory notes' })).toContainText('1 note in 1 workspace')
   await expect(dialog).toContainText('Never included: agent logins, tokens, signing keys, workspace secrets, notes other members wrote.')
   await expect(dialog).toContainText(/Secret scan: gitleaks\b.*, 0 items left out\./)
-  await shot(page, 'export')
+  await expect(dialog).toContainText(/cloudfield-export-\d{4}-\d{2}-\d{2}\.json · \d+ B/)
+  await shot(page, 'export', undefined, true)
 
-  const [download] = await Promise.all([page.waitForEvent('download'), dialog.getByRole('button', { name: /^Download cloudfield-export-\d{4}-\d{2}-\d{2}\.json/ }).click()])
+  const [download] = await Promise.all([page.waitForEvent('download'), dialog.getByRole('button', { name: 'Download' }).click()])
   expect(download.suggestedFilename()).toMatch(/^cloudfield-export-\d{4}-\d{2}-\d{2}\.json$/)
   const saved = testInfo.outputPath(download.suggestedFilename())
   await download.saveAs(saved)
@@ -79,12 +82,14 @@ test('a downloaded export imports back on the same server as nothing new', async
   const file = JSON.parse(bytes.toString()) as { format: string; preferences: unknown[]; notes: unknown[] }
   expect([file.format, file.preferences.length, file.notes.length]).toEqual(['cloudfield-export', 2, 1])
   await expect(section.getByRole('status')).toContainText(createHash('sha256').update(bytes).digest('hex'))
+  await shot(page, 'section-saved', () => section.scrollIntoViewIfNeeded())
 
-  await page.getByLabel('Export file to import').setInputFiles(saved)
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), section.getByRole('button', { name: 'Import…' }).click()])
+  await chooser.setFiles(saved)
   const preview = page.getByRole('dialog', { name: 'Import' })
   await expect(preview.getByRole('list', { name: 'Preferences' }).getByRole('listitem')).toHaveCount(2)
-  await expect(preview.getByRole('list', { name: 'Team-memory notes' })).toContainText('already a note')
-  await expect(preview.getByRole('list', { name: 'Preferences' })).toContainText('already saved')
+  await expect(preview.getByRole('list', { name: 'Team-memory notes' })).toContainText('Already here')
+  await expect(preview.getByRole('list', { name: 'Preferences' }).getByRole('listitem').filter({ hasText: 'Already here' })).toHaveCount(2)
   await expect(preview).toContainText('Nothing new: every item is already here.')
   await expect(preview.getByRole('button', { name: /^Import/ })).toHaveCount(0)
   await preview.getByRole('button', { name: 'Close' }).click()
@@ -94,8 +99,9 @@ test('a downloaded export imports back on the same server as nothing new', async
   writeFileSync(other, '{"format":"something-else","version":1}\n')
   await page.getByLabel('Export file to import').setInputFiles(other)
   await expect(preview.getByRole('alert')).toHaveText('not a Cloudfield export file: its format is not "cloudfield-export"')
+  await expect(preview.getByRole('button')).toHaveText(['Close'])
   await shot(page, 'import-error')
-  await preview.getByRole('button', { name: 'Cancel' }).click()
+  await preview.getByRole('button', { name: 'Close' }).click()
   expect(errors).toEqual([])
 })
 
@@ -122,7 +128,8 @@ test('a prepared file adds its items only after Import, into the workspace it is
 
   await input.setInputFiles(prepared)
   await expect(preview).toContainText('No workspace you reach has this name.')
-  await expect(preview).toContainText('no workspace named "old-project" that you reach')
+  await expect(preview).toContainText('Choose it under Workspaces in the file. no workspace named "old-project" that you reach')
+  await expect(preview).toContainText('Choose a workspace for 2 names under Workspaces in the file to import their items.')
   await expect(preview.getByRole('button', { name: 'Import 1 item' })).toBeEnabled()
   await preview.getByRole('button', { name: 'Cancel' }).click()
   await expect(preview).toBeHidden()
@@ -130,9 +137,9 @@ test('a prepared file adds its items only after Import, into the workspace it is
   expect(untouched.preferences).toHaveLength(1)
 
   await input.setInputFiles(prepared)
-  await preview.getByRole('combobox', { name: /“old-project”/ }).click()
+  await preview.getByRole('combobox', { name: /"old-project"/ }).click()
   await page.getByRole('option', { name: 'project', exact: true }).click()
-  await preview.getByRole('combobox', { name: /“docs”/ }).click()
+  await preview.getByRole('combobox', { name: /"docs"/ }).click()
   await page.getByRole('option', { name: 'Leave its items out' }).click()
   await expect(preview.getByRole('button', { name: 'Import 3 items' })).toBeEnabled()
   await expect(preview.getByRole('list', { name: 'Preferences' })).toContainText('Already here')
@@ -165,7 +172,7 @@ test('a prepared file adds its items only after Import, into the workspace it is
 test('a name two of your workspaces share is mapped to one of them by id', async ({ page, aether }, testInfo) => {
   const alice = await aether.member('alice')
   await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
-  const { workspace: twin } = await alice.api.rpc<{ workspace: { id: string } }>('workspace.add', { name: 'project', base_branch: 'main', environment: {} })
+  const { workspace: twin } = await alice.api.rpc<{ workspace: { id: string } }>('workspace.add', { name: 'project', base_branch: 'release', environment: {} })
   const prepared = testInfo.outputPath('cloudfield-export-2026-12-01.json')
   exportFile(prepared, [], [{ workspace: 'project', kind: 'decision', text: 'Releases go out on Tuesdays.', files: [], scope: 'workspace', pinned_for_me: false }])
   const errors: string[] = []
@@ -174,16 +181,18 @@ test('a name two of your workspaces share is mapped to one of them by id', async
   await page.goto(memoryPage(alice.url))
   await page.getByLabel('Export file to import').setInputFiles(prepared)
   const preview = page.getByRole('dialog', { name: 'Import' })
+  const choice = page.getByRole('option', { name: 'project · release · Owner: you', exact: true })
   await expect(preview).toContainText('2 workspaces you reach have this name. Choose one.')
   await expect(preview).toContainText('2 workspaces you reach are named "project"')
   await expect(preview.getByRole('button', { name: 'Import 0 items' })).toBeDisabled()
   const open = async () => {
-    if (await page.getByRole('listbox').count() === 0) await preview.getByRole('combobox', { name: /“project”/ }).click()
-    await expect(page.getByRole('option', { name: `project · ${twin.id}` })).toBeVisible()
+    if (await page.getByRole('listbox').count() === 0) await preview.getByRole('combobox', { name: /"project"/ }).click()
+    await expect(choice).toContainText(twin.id)
   }
   await shot(page, 'mapping-duplicates', open)
   await open()
-  await page.getByRole('option', { name: `project · ${twin.id}` }).click()
+  await choice.click()
+  await expect(preview.getByRole('combobox', { name: /"project"/ })).toHaveText('project · release · Owner: you')
   await preview.getByRole('button', { name: 'Import 1 item' }).click()
   await expect(page.getByRole('dialog', { name: 'Imported' })).toContainText('Added 0 preferences and 1 note.')
   const { items } = await alice.api.rpc<{ items: { body: string }[] }>('memory.search', { workspace_id: twin.id, words: 'Tuesdays' })
