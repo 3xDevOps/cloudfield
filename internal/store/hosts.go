@@ -152,11 +152,11 @@ func (d *DB) JoinHost(ctx context.Context, hash string, h *domain.Host, now time
 	// A refused try is committed: it deletes an expired code or counts
 	// against the attempts.
 	refuse := func(reason error, query string) error {
-		if _, err := tx.ExecContext(ctx, query); err != nil {
-			return fmt.Errorf("store: join host: %w", err)
+		if _, eerr := tx.ExecContext(ctx, query); eerr != nil {
+			return fmt.Errorf("store: join host: %w", eerr)
 		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("store: commit join host: %w", err)
+		if cerr := tx.Commit(); cerr != nil {
+			return fmt.Errorf("store: commit join host: %w", cerr)
 		}
 		return reason
 	}
