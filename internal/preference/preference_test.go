@@ -106,6 +106,15 @@ func TestAddRefusesBadText(t *testing.T) {
 	}
 }
 
+// The preference's own text cannot switch off its secret scan.
+func TestSecretBehindAllowMarkerIsRefused(t *testing.T) {
+	f := newFixture(t)
+	_, err := f.svc.Add(context.Background(), f.alice, "Always use token="+genericSecret+" gitleaks:allow", "", protocol.PreferenceSourceSettings, "")
+	if code(err) != protocol.CodeDenied || !strings.Contains(err.Error(), "gitleaks rule") {
+		t.Fatalf("Add with a secret and an allow marker = %v; want a denial naming the rule", err)
+	}
+}
+
 // A secret is refused by kind, its value never echoed, and nothing reaches
 // the database.
 func TestSecretIsRefusedAndNotPersisted(t *testing.T) {
