@@ -79,7 +79,10 @@ func (l *linker) run(ctx context.Context) {
 	// The status file is written on its own clock: a dial, a heartbeat or
 	// a report can block for seconds, and `host status` takes a file older
 	// than three report intervals for a stopped `host serve`.
+	saving := make(chan struct{})
+	defer func() { <-saving }()
 	go func() {
+		defer close(saving)
 		tick := time.NewTicker(l.report)
 		defer tick.Stop()
 		for {

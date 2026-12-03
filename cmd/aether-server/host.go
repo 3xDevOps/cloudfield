@@ -224,7 +224,7 @@ func hostJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, addr s
 	} else if err := startHostService(w, dataDir); err != nil {
 		return fmt.Errorf("joined as host %s, but %w", joined.HostID, err)
 	}
-	_, _ = fmt.Fprintf(w, "this machine's key: %s\nthe server lists this host under that fingerprint; compare the two before you turn this machine on\n", joined.Fingerprint)
+	_, _ = fmt.Fprintf(w, "this machine's key: %s\nkeep it: a super admin compares it with the key the server holds for this host before turning this machine on\n", joined.Fingerprint)
 	return nil
 }
 

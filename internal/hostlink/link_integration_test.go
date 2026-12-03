@@ -75,7 +75,12 @@ func start(t *testing.T, args ...string) *proc {
 	if err := p.cmd.Start(); err != nil {
 		t.Fatalf("start %v: %v", args, err)
 	}
-	t.Cleanup(func() { p.stop(syscall.SIGKILL) })
+	t.Cleanup(func() {
+		p.stop(syscall.SIGKILL)
+		if t.Failed() {
+			t.Logf("%v printed:\n%s", args, p.out.String())
+		}
+	})
 	return p
 }
 
@@ -128,7 +133,7 @@ type primary struct {
 func (p *primary) start() {
 	p.t.Helper()
 	p.proc = start(p.t, "serve", "--data-dir", p.dataDir, "--addr", p.addr, "--web-port", "0", "--config", p.config)
-	eventually(p.t, "the primary listens on "+p.addr+":\n"+p.proc.out.String(), 60*time.Second, func() bool {
+	eventually(p.t, "the primary listens on "+p.addr, 60*time.Second, func() bool {
 		c, err := net.DialTimeout("tcp", p.addr, time.Second)
 		if err == nil {
 			_ = c.Close()
@@ -215,8 +220,8 @@ func TestHostJoinsAndKeepsItsLink(t *testing.T) {
 	serve := func() *proc { return start(t, "host", "serve", "--data-dir", hostDir) }
 	connected := func() bool { return strings.HasPrefix(hostStatus(t, hostDir), "link: connected") }
 	host := serve()
-	eventually(t, "the host links up:\n"+host.out.String(), 30*time.Second, connected)
-	eventually(t, "the primary logs the host's report:\n"+p.proc.out.String(), 30*time.Second, func() bool {
+	eventually(t, "the host links up", 30*time.Second, connected)
+	eventually(t, "the primary logs the host's report", 30*time.Second, func() bool {
 		return strings.Contains(p.proc.out.String(), "sshd: host reported")
 	})
 
@@ -237,9 +242,10 @@ func TestHostJoinsAndKeepsItsLink(t *testing.T) {
 	proxy.SetDelay(0)
 
 	// A killed host is unreachable on the primary.
+	gone := strings.Count(p.proc.out.String(), "its link is unreachable")
 	host.stop(syscall.SIGKILL)
-	eventually(t, "the primary sees the host gone:\n"+p.proc.out.String(), 30*time.Second, func() bool {
-		return strings.Contains(p.proc.out.String(), "its link is unreachable")
+	eventually(t, "the primary sees the host gone", 30*time.Second, func() bool {
+		return strings.Count(p.proc.out.String(), "its link is unreachable") > gone
 	})
 
 	// The host reconnects by itself after the primary restarts.
@@ -247,7 +253,7 @@ func TestHostJoinsAndKeepsItsLink(t *testing.T) {
 	eventually(t, "the host links up after its restart", 30*time.Second, connected)
 	p.proc.stop(syscall.SIGTERM)
 	p.start()
-	eventually(t, "the host links up to the restarted primary:\n"+host.out.String(), 60*time.Second, func() bool {
+	eventually(t, "the host links up to the restarted primary", 60*time.Second, func() bool {
 		return strings.Contains(p.proc.out.String(), "sshd: host connected") && connected()
 	})
 
