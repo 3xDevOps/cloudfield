@@ -230,7 +230,8 @@ type UpgradeRequiredData struct {
 
 // UpgradeRequired is the refusal of a client older than minClientVersion.
 // Clients from before this code print Message verbatim, so it names the
-// fix on its own; command is the one that client has.
+// fix on its own; command is the one that client has. Data.Command stays
+// UpdateCommand, the one command every client has.
 func UpgradeRequired(clientVersion, serverVersion, minClientVersion, command string) *Error {
 	client := clientVersion
 	if client == "" {
@@ -240,7 +241,7 @@ func UpgradeRequired(clientVersion, serverVersion, minClientVersion, command str
 		ClientVersion:    clientVersion,
 		ServerVersion:    serverVersion,
 		MinClientVersion: minClientVersion,
-		Command:          command,
+		Command:          UpdateCommand,
 	})
 	fallback := ""
 	if command == CloudfieldUpdateCommand {

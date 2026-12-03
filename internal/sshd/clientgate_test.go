@@ -453,19 +453,20 @@ func TestClientVersionGateGateway(t *testing.T) {
 }
 
 // The cloudfield command exists from v0.8.7-beta.15, but such a client
-// can still lack it, so its refusal names aether update too.
+// can still lack it, so its refusal names aether update too, and
+// data.command, which scripts run, is aether update for every client.
 func TestUpgradeRefusalNamesTheCommandTheClientHas(t *testing.T) {
 	t.Parallel()
 	const release = "v0.11.0"
 	e := newTestEnv(t, func(c *Config) { c.release = release })
 	const both = "run `cloudfield update` (if `cloudfield` is not found, run `aether update`; desktop"
 	const aetherOnly = "run `aether update` (desktop"
-	for _, c := range []struct{ name, banner, version, command, fix string }{
-		{"unversioned has only aether", "SSH-2.0-Go", "", "aether update", aetherOnly},
-		{"before v0.8.7-beta.15 has only aether", "SSH-2.0-Aether v0.8.7-beta.14", "v0.8.7-beta.14", "aether update", aetherOnly},
-		{"v0.8.7-beta.15 installed with cloudfield", "SSH-2.0-Aether v0.8.7-beta.15", "v0.8.7-beta.15", "cloudfield update", both},
-		{"crossed to v0.10.0 by an older updater may lack cloudfield", "SSH-2.0-Aether v0.10.0", "v0.10.0", "cloudfield update", both},
-		{"installed by install.sh before v0.9.0-beta.3 may lack cloudfield", "SSH-2.0-Aether v0.9.0-beta.2", "v0.9.0-beta.2", "cloudfield update", both},
+	for _, c := range []struct{ name, banner, version, fix string }{
+		{"unversioned has only aether", "SSH-2.0-Go", "", aetherOnly},
+		{"before v0.8.7-beta.15 has only aether", "SSH-2.0-Aether v0.8.7-beta.14", "v0.8.7-beta.14", aetherOnly},
+		{"v0.8.7-beta.15 installed with cloudfield", "SSH-2.0-Aether v0.8.7-beta.15", "v0.8.7-beta.15", both},
+		{"crossed to v0.10.0 by an older updater may lack cloudfield", "SSH-2.0-Aether v0.10.0", "v0.10.0", both},
+		{"installed by install.sh before v0.9.0-beta.3 may lack cloudfield", "SSH-2.0-Aether v0.9.0-beta.2", "v0.9.0-beta.2", both},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			err := controlCall(t, dialBanner(t, e, c.banner), protocol.MethodWorkspaceList, nil)
@@ -483,8 +484,8 @@ func TestUpgradeRefusalNamesTheCommandTheClientHas(t *testing.T) {
 			}
 			want := "this aether is " + client + " and the server runs " + release + "; update this client first: " + c.fix +
 				" or Android: Update in the app; an Android app without it: install the latest aether-android.apk), then retry"
-			if data.Command != c.command || perr.Message != want {
-				t.Errorf("command = %q, message = %q\nwant %q, %q", data.Command, perr.Message, c.command, want)
+			if data.Command != protocol.UpdateCommand || perr.Message != want {
+				t.Errorf("command = %q, message = %q\nwant %q, %q", data.Command, perr.Message, protocol.UpdateCommand, want)
 			}
 		})
 	}
