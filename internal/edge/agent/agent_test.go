@@ -7,7 +7,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"io"
-	"log/slog"
 	"math"
 	"net"
 	"net/http"
@@ -645,10 +644,7 @@ func TestReconnectsAfterEdgeDropsAndOnDrain(t *testing.T) {
 // the server's synced writes of its state files.
 func drainWaits(t *testing.T) func() []time.Duration {
 	t.Helper()
-	logs := &records{}
-	prev := slog.Default()
-	slog.SetDefault(slog.New(logs))
-	t.Cleanup(func() { slog.SetDefault(prev) })
+	logs := recordLogs(t)
 	return func() []time.Duration {
 		logs.mu.Lock()
 		msgs := slices.Clone(logs.msgs)
