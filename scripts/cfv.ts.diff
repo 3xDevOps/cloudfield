@@ -1,0 +1,45 @@
+--- a/.agents/skills/verify-cloudfield/cfv.ts	2026-12-03 06:08:35.000000000 +0000
++++ b/.agents/skills/verify-cloudfield/cfv.ts	2026-12-03 06:48:03.940775135 +0000
+@@ -35,7 +35,7 @@
+ // The commands the feature map uses. To allow another, add it here and to the feature file that drives it.
+ const allowedCommands = new Set([
+   'status', 'sessions', 'session', 'message', 'interrupt', 'answer', 'close', 'pull', 'reopen',
+-  'memory', 'terminal', 'env', 'wait', 'logs',
++  'memory', 'terminal', 'env', 'wait', 'logs', 'version', 'invite', 'member', 'handoff', 'workspace',
+ ])
+ // Gateway verbs that only read. Every other /local/v1 verb re-links the gateway, pushes, forwards or reaches an outside service.
+ const readOnlyLocal = new Set(['link.status', 'daemon.status', 'edge.status', 'forward.status', 'sync.status', 'update.status', 'git.identity'])
+@@ -458,8 +458,8 @@
+     server = await startServer(run)
+     const started = server
+     flush = setInterval(() => writeFileSync(serverLog, started.output(), { mode: 0o644 }), 2000)
+-    gateway = await startGateway(run, 'alice')
+-    const alice = { name: 'alice', url: gateway.url, home: gateway.home, api: new GatewayClient(gateway.addr, gateway.token) }
++    gateway = await startGateway(run, 'sam')
++    const alice = { name: 'sam', url: gateway.url, home: gateway.home, api: new GatewayClient(gateway.addr, gateway.token) }
+     const repo = await seedRepo(path.join(run, 'repos'), 'project')
+     await seedWorkspace(alice, server.addr, repo)
+     const id = await memberID(alice)
+@@ -481,7 +481,7 @@
+       supervisor_pid: process.pid,
+       server: { pid: serverPid, addr: server.addr, data_dir: server.dataDir },
+       gateway: { pid: gatewayPid, addr: gateway.addr, url: gateway.url, token: gateway.token },
+-      member: { name: 'alice', id },
++      member: { name: 'sam', id },
+       workspace: workspaces[0],
+       repo,
+     }
+@@ -698,11 +698,11 @@
+       + 'To allow another, check it takes no host path or outside address, add it to allowedCommands in cfv.ts and to the feature file that drives it')
+   }
+   if (args[1] === 'message' && args.some((a) => /^--?attach(=|$)/.test(a))) fail('refusing `cloudfield message --attach`: it uploads a file from this host, and no feature uses it')
+-  const home = path.join(run, 'alice', 'home')
++  const home = path.join(run, 'sam', 'home')
+   const env = [
+     `HOME=${home}`,
+     `USERPROFILE=${home}`,
+-    `AETHER_CONFIG_DIR=${path.join(run, 'alice', 'config')}`,
++    `AETHER_CONFIG_DIR=${path.join(run, 'sam', 'config')}`,
+     `GIT_CONFIG_GLOBAL=${path.join(home, '.gitconfig')}`,
+     'GIT_CONFIG_NOSYSTEM=1',
+     'SSH_AUTH_SOCK=',

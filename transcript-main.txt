@@ -1,0 +1,87 @@
+# Private server built from b3207e1d2 (main), started in this sandbox on 127.0.0.1:20000.
+# sam is its first member (super admin), signed in with an SSH key through the dashboard gateway.
+# bob and sue are Unix users of this sandbox who sign in with their own SSH keys and an invite code from sam.
+sam$ cloudfield version
+aether v0.11.0-nightly.5-5-gb3207e1d2 (b3207e1d2)
+[exit 0]
+
+sam$ cloudfield invite --ttl 3600 --workspace project
+<invite code>
+expires 2026-12-03T07:55:09Z
+[exit 0]
+
+bob$ cloudfield link 127.0.0.1:20000 --invite <invite code> --name bob
+aether: trusting new host 127.0.0.1:20000 (SHA256:5OxBiGyKtp8ZNH0+AwdbeqrlY98oJHOU3lhEEFy2Hoo) - added to /home/bob/.ssh/known_hosts
+created /home/bob/.ssh/id_ed25519
+linked to 127.0.0.1:20000 as bob (collaborator)
+[exit 0]
+
+sam$ cloudfield invite --ttl 3600 --workspace project
+<invite code>
+expires 2026-12-03T07:55:09Z
+[exit 0]
+
+sue$ cloudfield link 127.0.0.1:20000 --invite <invite code> --name sue
+aether: trusting new host 127.0.0.1:20000 (SHA256:5OxBiGyKtp8ZNH0+AwdbeqrlY98oJHOU3lhEEFy2Hoo) - added to /home/sue/.ssh/known_hosts
+created /home/sue/.ssh/id_ed25519
+linked to 127.0.0.1:20000 as sue (collaborator)
+[exit 0]
+
+sue$ cloudfield status
+client      v0.11.0-nightly.5-5-gb3207e1d2 (b3207e1d2)
+config      /home/sue/.config/aether/config.json
+edge        not signed in
+link        127.0.0.1:20000
+server      v0.11.0-nightly.5-5-gb3207e1d2
+member      sue (mem-5t78kpxbd2), collaborator
+workspace   project (ws-keayxf0p57)
+repo        none linked
+agent       antigravity: not installed
+agent       claude: not installed
+agent       codex: not installed
+agent       copilot: not installed
+agent       cursor: not installed
+agent       gemini: not installed
+agent       omp: not installed
+agent       opencode: not installed
+agent       pi: not installed
+next        aether agent add <name>
+[exit 0]
+
+sam$ cloudfield member role mem-5t78kpxbd2 super_admin
+set mem-5t78kpxbd2 sue to super_admin
+[exit 0]
+
+# Dashboard, as sam: Settings → Server → Session limits set to 1 CPU, 1 GiB memory, 512 processes and saved;
+# then New session 'big build' on agent mock with Resource limits 2 CPUs, 2 GiB, 1024 processes (screenshots: main-setup).
+sam$ cloudfield member list
+ID              NAME  ROLE          PENDING
+mem-yn000dad70  sam   super_admin   
+mem-dw5zbekw22  bob   collaborator  
+mem-5t78kpxbd2  sue   super_admin   
+[exit 0]
+
+# Step 1. Session S = run-83eh74kvqe, launched by sam above the server's limits.
+sam$ cloudfield sessions --all
+ID              STATUS   AGENT  MODE      MEMBER  ACCOUNT  PARENT  MAIL  OVERLAP  TITLE      TASK
+run-83eh74kvqe  Waiting  mock   enhanced  sam     sam                             big build  big build
+[exit 0]
+
+# docker inspect aether-run-run-83eh74kvqe: NanoCpus=2000000000 Memory=2147483648 PidsLimit=1024
+# Step 2. sam hands S to bob.
+sam$ cloudfield handoff run-83eh74kvqe bob
+handed off run-83eh74kvqe to bob (mem-dw5zbekw22)
+[exit 0]
+
+# Second views: the session list as sam and as bob, and S's container.
+sam$ cloudfield sessions --all
+ID              STATUS   AGENT  MODE      MEMBER  ACCOUNT  PARENT  MAIL  OVERLAP  TITLE      TASK
+run-83eh74kvqe  Waiting  mock   enhanced  bob     sam                             big build  big build
+[exit 0]
+
+bob$ cloudfield sessions --all
+ID              STATUS   AGENT  MODE      MEMBER  ACCOUNT  PARENT  MAIL  OVERLAP  TITLE      TASK
+run-83eh74kvqe  Waiting  mock   enhanced  bob     sam                             big build  big build
+[exit 0]
+
+# docker inspect aether-run-run-83eh74kvqe: NanoCpus=2000000000 Memory=2147483648 PidsLimit=1024
