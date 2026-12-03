@@ -62,7 +62,9 @@ interface SegmentInput {
 /**
  * The run's bar from creation to its end or now. Status history sets each
  * span; the span since the last change shows the viewer's own presentation,
- * which alone knows Needs you, Paused and Finished: review. Spans before the
+ * which alone knows Needs you, Paused and Finished: review. A request's Needs
+ * you starts when it opened, as a request in a running turn changes no
+ * status; the turn is running until then. Spans before the
  * history floor are unloaded: `stateChangedAt` moves on status changes only,
  * so it cannot vouch for activity changes the unread history may hold.
  */
@@ -83,6 +85,11 @@ export function runSegments({ run, shown, changes, now, floor }: SegmentInput): 
   for (const change of inside) points.push({ t: clamp(change.t), state: stateOf(change.to, change.state) })
   const changedAt = clamp(Date.parse(run.stateChangedAt))
   if (live) points.push({ t: Math.max(changedAt, inside.at(-1)?.t ?? created), state: current })
+  if (live && current === 'needs-you' && run.needs_you_since) {
+    const asked = clamp(Date.parse(run.needs_you_since))
+    for (const point of points) if (point.state === 'needs-you' && point.t < asked) point.state = 'running'
+    points.push({ t: asked, state: current })
+  }
   points.sort((a, b) => a.t - b.t)
   const segments: Segment[] = []
   const push = (start: number, stop: number, state: SegmentState) => {

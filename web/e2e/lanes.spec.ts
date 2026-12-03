@@ -292,3 +292,44 @@ test('keyboard focus moves to the lane that draws a session whose own lane leave
   await page.keyboard.press('ArrowUp')
   await expect(page.locator('[role=treeitem]:focus')).toHaveCount(1)
 })
+
+test.describe('a request opened in a running turn', () => {
+  test.use({ timezoneId: 'UTC' })
+  const at = (hhmm: string) => `2026-12-03T${hhmm}:00.000Z`
+
+  for (const [created, started] of [['10:00', '10:00'], ['09:50', '09:51']]) {
+    test(`dates its Needs you segment from the request, the turn started ${started}`, async ({ page, aether }) => {
+      await page.setViewportSize({ width: 1280, height: 800 })
+      const alice = await aether.member('alice')
+      await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('shop'), 'shop')
+      const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
+      const member = await memberID(alice)
+      const run = {
+        id: 'run-turn', workspace_id: workspaces[0].id, member_id: member, account_member_id: member, task: 'Long turn', harness: 'claude', mode: 'acp', acp: true,
+        status: 'running', state: 'working', status_seq: 1, branch: 'aether/run-turn', created_at: at(created), started_at: at(started), finished_at: null,
+        status_changed_at: at('10:00'), pending_inputs: [{ id: 'req-1', session_id: 'run-turn', kind: 'permission' }], needs_you_since: at('11:59'),
+      }
+      await page.clock.setFixedTime(new Date(at('12:00')))
+      await page.route('**/api/v1/run.list', (route) => route.fulfill({ json: { runs: [run] } }))
+      await page.route('**/api/v1/run.get', (route) => route.fulfill({ json: { run } }))
+      await page.route('**/api/v1/workspace.timeline', (route) => route.fulfill({ json: { events: [], next_seq: 1, more: false } }))
+      await page.goto(alice.url)
+      const tree = page.getByRole('tree', { name: 'Session lanes' })
+      await expect(async () => {
+        await page.getByRole('tab', { name: 'Lanes' }).click()
+        await expect(tree.getByRole('treeitem').first()).toBeVisible({ timeout: 2000 })
+      }).toPass()
+      await page.getByRole('radiogroup', { name: 'Time window' }).getByRole('radio', { name: '1h' }).click()
+
+      // The track's right edge is now: 30 seconds before it falls inside the open request, the middle at 11:30.
+      const track = (await tree.getByRole('treeitem', { name: /^Long turn/ }).locator('[data-lane-track]').boundingBox())!
+      const card = page.getByRole('dialog', { name: /^Long turn/ })
+      await page.mouse.click(track.x + track.width * (1 - 0.5 / 60), track.y + track.height / 2)
+      await expect(card).toContainText('Needs you 11:59 AM–12:00 PM')
+      await page.keyboard.press('Escape')
+      await expect(card).toBeHidden()
+      await page.mouse.click(track.x + track.width / 2, track.y + track.height / 2)
+      await expect(card).toContainText(`Running ${started} AM–11:59 AM`)
+    })
+  }
+})
