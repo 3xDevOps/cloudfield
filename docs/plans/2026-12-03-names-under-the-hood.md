@@ -1670,13 +1670,18 @@ file there, returns `ErrNameTaken` and leaves it (`links.go:59,98-110` at
 aether left it unchanged" (`link.go:242`); the value works. No trial rollback.
 **Half-finished.** After the second rename both names are hard links to one
 file; the next start finishes, and `update` finishes a pending swap first. If
-an older updater or `install.sh` ran in that state (both replace `aether` by
-rename: `selfupdate.go:190-193`, `install.sh:711` at `v0.10.0`), the two names are
-regular files with different inodes, which by layout cannot be told from
-someone else's `cloudfield`: the CLI changes neither and says once that both
-exist and which one it runs; which to remove is the person's call.
+an older `install.sh` ran in that state (it replaces `aether`: `install.sh:711`
+at `v0.10.0`) or an older updater did (it replaces the name it was started as,
+which `os.Executable` reports for a hard link: `update.go:121,154`,
+`selfupdate.go:190-193` at `v0.10.0`), the two names are regular files with
+different inodes, which by layout cannot be told from someone else's
+`cloudfield`, and either name may hold the newer release: the CLI changes
+neither and says once that both exist and which one it runs; which to remove
+is the person's call.
 **By hand.** Nothing, unless the directory is root-owned; then, where step 2's
-condition holds, the CLI prints once:
+condition holds, the CLI prints once, with the absolute paths of the directory
+it inspected (`install.sh --bin-dir` can put it anywhere; for
+`/usr/local/bin`):
 `sudo ln -f /usr/local/bin/aether /usr/local/bin/cloudfield && sudo ln -sfn cloudfield /usr/local/bin/aether`.
 **What breaks.** Scripts calling `.../aether`: covered. Not covered: an
 `install.sh` from an older tag, or the older docs' `install -m 0755
@@ -1686,7 +1691,8 @@ start check reports it). Security rules keyed on the path `.../aether`
 **Tests.** `make test-scripts` (`scripts/install-test.sh`): new layout and a
 rerun over the old; `internal/selfupdate` link tests per swap state,
 including a same-inode `cloudfield` (finished) and two regular files with
-different inodes (neither changed);
+different inodes (neither changed), and the printed `sudo` line for a
+directory other than `/usr/local/bin`;
 `internal/cli` `edgessh_test.go`, `runssh_test.go`, `internal/localops`
 `daemon_test.go` for both paths; the client upgrade test. No workflow runs on
 macOS (`grep -l macos .github/workflows/*.yml` finds none).
