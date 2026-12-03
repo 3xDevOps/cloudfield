@@ -1,7 +1,7 @@
 import { dequal } from 'dequal'
 import type { Tone } from '@/components/ui/status-dot'
 import type { StateContext } from '@/lib/needs-you'
-import { endedBadly, groupLabel, outcomeState, runLabel, type PresentationState, type RunGroup } from '@/lib/status'
+import { endedBadly, groupLabel, outcomeState, runLabel, stateTone, type PresentationState, type RunGroup } from '@/lib/status'
 import type { Member } from '@/lib/types'
 import { rootKey, runKey, runParents } from '@/routes/board/map-layout'
 import type { TimeWindow } from '@/routes/board/lanes/axis'
@@ -221,7 +221,7 @@ const familyRank: Record<Tone, number> = {
   held: 2,
   closed: 1,
 }
-const outcomeRank: Partial<Record<Tone, number>> = { failed: 3, done: 2, closed: 1 }
+const outcomeRank: Partial<Record<Tone, number>> = { failed: 3, done: 2, held: 2, closed: 1 }
 
 /** `least` widens short stretches so a brief failure still wins its pixels on the strip. */
 function tonesOf(lane: RunLane, least: number): Stretch[] {
@@ -290,7 +290,7 @@ function summaryOf(members: RunLane[], label: string, least: number): Pick<Summa
   const failed = members.filter((lane) => endedBadly(lane.card.state)).length
   return {
     label: [`${members.length} ${label}`, failed > 0 && `${failed} failed`].filter(Boolean).join(' · '),
-    strip: strongest(members.map((lane) => ({ start: lane.start, end: Math.max(lane.end, lane.start + least), tone: segmentTone('running', lane.outcome) as Tone })), outcomeRank),
+    strip: strongest(members.map((lane) => ({ start: lane.start, end: Math.max(lane.end, lane.start + least), tone: lane.outcome ? segmentTone('running', lane.outcome) as Tone : stateTone[lane.card.state] })), outcomeRank),
   }
 }
 
@@ -340,7 +340,10 @@ export function buildLanes(input: LanesInput): LanesModel {
     hidden += unit.members.filter((lane) => !kept.includes(lane) && reaches(lane, window)).length
     if (kept.length === 0) continue
     const section = sections.get(input.group === 'status' ? unit.group : ownerKey(unit))!
-    const shown = kept.filter((lane) => reaches(lane, window))
+    const reached = kept.filter((lane) => reaches(lane, window))
+    // Kept only to head its family: alone in the window, an ended parent is finished like any other.
+    const shown = hideFinished && reached.every(isFinished) ? [] : reached
+    hidden += reached.length - shown.length
     section.before += kept.filter((lane) => lane.end < window.start).length + (hideFinished ? 0 : unit.root.run.subsessionsLeft?.finished ?? 0)
     inWindow += shown.length
     if (shown.length > 0) section.units.push({ ...unit, members: shown })

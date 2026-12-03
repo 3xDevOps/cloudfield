@@ -155,12 +155,14 @@ export const createLanesSlice: SliceCreator<LanesSlice> = (set, get) => ({
   setLaneGroup: (laneGroup) => set({ laneGroup }),
   setLaneHidden: (laneHidden) => set({ laneHidden }),
   setSessionsLanes: (sessionsLanes) => set({ sessionsLanes }),
-  // Keys name sessions that come and go, so only the latest choices are kept.
+  // Section keys are few and stay; other keys name sessions that come and go, so only the latest are kept.
   setLaneOpen: (scope, key, open) =>
     set((s) => {
       const current = s.laneScopes[scope] ?? { open: {} }
-      const kept = Object.entries(current.open).filter(([k]) => k !== key).slice(1 - foldsKept)
-      return { laneScopes: { ...s.laneScopes, [scope]: { ...current, open: Object.fromEntries([...kept, [key, open]]) } } }
+      const others = Object.entries(current.open).filter(([k]) => k !== key)
+      const sections = others.filter(([k]) => k.startsWith('section:'))
+      const sessions = others.filter(([k]) => !k.startsWith('section:')).slice(1 - foldsKept)
+      return { laneScopes: { ...s.laneScopes, [scope]: { ...current, open: Object.fromEntries([...sections, ...sessions, [key, open]]) } } }
     }),
   setLaneFinishedHidden: (scope, hidden) =>
     set((s) => {

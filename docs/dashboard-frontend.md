@@ -2184,7 +2184,7 @@ Map's scope picker (labelled **Lanes workspace scope**), **Mine** and
   the control then reads **Custom**.
 - **Show**: which relationships to draw (Agent messages, Overlaps).
 - **Show finished**: a switch; off, finished sessions draw no lane at all
-  (see Sections). **Archived** lists them whatever it says.
+  (see Sections). While **Archived** is on, it reads on and is disabled.
 - **Group lanes by**: status or owner.
 - **Legend**: every bar fill, mail mark and link style with its meaning.
 - **Now**, shown only after panning into the past. While the window ends at

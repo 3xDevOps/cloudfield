@@ -4,7 +4,7 @@ import { agoLabel, tickStep, ticks, widerWindow, windowSpan } from '@/routes/boa
 import { laneEdges, mailOf, type LaneEdge } from '@/routes/board/lanes/edges'
 import { addLiveMail, liveMailCap, liveShapes, type Arrival } from '@/routes/board/lanes/live-mail'
 import { bundleWords, conversationWords, conversationsByLane, mailMarks } from '@/routes/board/lanes/mail'
-import { buildLanes, layoutLanes, fineMetrics, type LanesInput, type FamilyLane, type RunLane } from '@/routes/board/lanes/model'
+import { buildLanes, layoutLanes, fineMetrics, type LanesInput, type FamilyLane, type RunLane, type SummaryLane } from '@/routes/board/lanes/model'
 import { runSegments, segmentTone, statusChanges, strongest } from '@/routes/board/lanes/segments'
 import { mapRuns } from '@/routes/board/selectors'
 import { toRecord } from '@/store/runs'
@@ -296,10 +296,19 @@ describe('buildLanes', () => {
       run({ id: 'parent', status: 'completed', state: undefined, created_at: at(0), started_at: at(0), finished_at: at(30) }),
       run({ id: 'c1', parent_run_id: 'parent', created_at: at(20), started_at: at(20) }),
     ])
-    for (const hideFinished of [false, true]) {
-      const { lanes } = buildLanes(input(ctx, { hideFinished, window: { start: t0 - 10 * min, end: t0 + 10 * min } }))
-      expect(lanes.map((l) => (l.kind === 'run' ? l.card.run.id : l.kind))).toEqual(['section', 'parent'])
-    }
+    const window = { start: t0 - 10 * min, end: t0 + 10 * min }
+    expect(buildLanes(input(ctx, { window })).lanes.map((l) => (l.kind === 'run' ? l.card.run.id : l.kind))).toEqual(['section', 'parent'])
+    expect(buildLanes(input(ctx, { window, hideFinished: true }))).toMatchObject({ lanes: [], hidden: 1, inWindow: 0 })
+  })
+
+  it('draws reported subsessions on a family\'s finished strip', () => {
+    const ctx = ctxOf([
+      run({ id: 'parent', created_at: at(0), started_at: at(0) }),
+      run({ id: 'c1', parent_run_id: 'parent', state: 'finished', review: 'ready', created_at: at(10), started_at: at(10) }),
+    ])
+    const summary = buildLanes(input(ctx)).lanes.find((l): l is SummaryLane => l.kind === 'summary')!
+    expect(summary.label).toBe('1 finished')
+    expect(summary.strip.map((s) => s.tone)).toEqual(['held'])
   })
 
   it('lays lanes out from fixed heights', () => {

@@ -333,7 +333,7 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
   )
   const finishedControl = (
     <div className="flex items-center gap-2">
-      <Switch id="lanes-finished" checked={!finishedHidden} onCheckedChange={(checked) => setLaneFinishedHidden(scope, !checked)} />
+      <Switch id="lanes-finished" checked={!hideFinished} disabled={showArchived} onCheckedChange={(checked) => setLaneFinishedHidden(scope, !checked)} />
       <Label htmlFor="lanes-finished" className="text-ui-sm">Show finished</Label>
     </div>
   )
@@ -378,7 +378,7 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
                 <SwitchRow id="lanes-mine" label="Only mine" checked={mineOnly} onChange={setMineOnly} />
                 <p className="text-ui-sm text-muted">Mine filters Working and Finished. Needs you always includes every workspace.</p>
               </div>
-              <SwitchRow id="lanes-finished" label="Show finished" checked={!finishedHidden} onChange={(checked) => setLaneFinishedHidden(scope, !checked)} />
+              <SwitchRow id="lanes-finished" label="Show finished" checked={!hideFinished} disabled={showArchived} onChange={(checked) => setLaneFinishedHidden(scope, !checked)} />
               {(archivedCount > 0 || showArchived) && (
                 <SwitchRow id="lanes-archived" label={`Archived (${archivedCount})`} checked={showArchived} onChange={setShowArchived} />
               )}
@@ -435,11 +435,11 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
   )
 }
 
-function SwitchRow({ id, label, checked, onChange }: { id: string; label: string; checked: boolean; onChange: (checked: boolean) => void }) {
+function SwitchRow({ id, label, checked, disabled, onChange }: { id: string; label: string; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void }) {
   return (
     <div className="flex min-h-11 items-center justify-between gap-3">
       <Label htmlFor={id}>{label}</Label>
-      <Switch id={id} checked={checked} onCheckedChange={onChange} />
+      <Switch id={id} checked={checked} disabled={disabled} onCheckedChange={onChange} />
     </div>
   )
 }
