@@ -85,12 +85,15 @@ func TestCallIsRecordedBeforeItLeaves(t *testing.T) {
 		if got := states(t, db, host); !slices.Equal(got, []string{"create/sent"}) {
 			t.Errorf("records when the call left = %v; want it sent", got)
 		}
+		if req.GetSeq() != 1 || req.GetOpId() == "" {
+			t.Errorf("the call left as %v; want an op id and seq 1", req)
+		}
 	}
 	c := NewCaller(db)
 	req := &hostpb.CallRequest{RunId: "run-a", Generation: 1, Op: "create", Spec: &hostpb.HostSpec{Image: "ubuntu"}}
 	reply, err := c.Call(ctx, host, l, req)
-	if err != nil || reply.GetStatus() != StatusDone || req.GetOpId() == "" || req.GetSeq() != 1 {
-		t.Fatalf("Call = %v, %v with op %s seq %d; want done, an op id and seq 1", reply, err, req.GetOpId(), req.GetSeq())
+	if err != nil || reply.GetStatus() != StatusDone || reply.GetOpId() == "" || req.GetOpId() != "" {
+		t.Fatalf("Call = %v, %v, request now %v; want done with an op id, the request left as it was", reply, err, req)
 	}
 	if got := states(t, db, host); len(got) != 0 {
 		t.Fatalf("open records after the answer = %v; want none", got)
@@ -212,5 +215,80 @@ func TestPruneOnAServerWithNoHost(t *testing.T) {
 	}
 	if n := p.calls.Load(); n != 1 {
 		t.Fatalf("Prune called the store %d times in its first day, want once", n)
+	}
+}
+
+// A resend while the call itself is still on its way sends the whole
+// request, and the one answer is recorded once.
+func TestResendRacingTheCall(t *testing.T) {
+	t.Parallel()
+	db, host, l := setup(t)
+	ctx := context.Background()
+	release, arrived := make(chan struct{}), make(chan *hostpb.CallRequest, 2)
+	l.seen = func(q *hostpb.CallRequest) {
+		arrived <- q
+		<-release
+	}
+	c := NewCaller(db)
+	first := make(chan error)
+	go func() {
+		_, err := c.Call(ctx, host, l, &hostpb.CallRequest{RunId: "run-a", Generation: 1, Op: "create", Spec: &hostpb.HostSpec{Image: "ubuntu"}})
+		first <- err
+	}()
+	<-arrived
+	open, err := db.OpenHostOps(ctx, host)
+	if err != nil || len(open) != 1 {
+		t.Fatalf("open records = %v, %v", states(t, db, host), err)
+	}
+	resent := make(chan error)
+	go func() {
+		reply, err := c.Resend(ctx, l, open[0])
+		if err == nil && reply.GetStatus() != StatusDone {
+			err = errors.New("status " + reply.GetStatus())
+		}
+		resent <- err
+	}()
+	if q := <-arrived; q.GetSpec().GetImage() != "ubuntu" {
+		t.Fatalf("the resend carried %v; want the whole request", q)
+	}
+	close(release)
+	if err = <-first; err != nil {
+		t.Fatalf("Call = %v", err)
+	}
+	if err = <-resent; err != nil {
+		t.Fatalf("Resend = %v; want done", err)
+	}
+	if got := states(t, db, host); len(got) != 0 {
+		t.Fatalf("open records = %v; want none", got)
+	}
+}
+
+// Reusing one request for a second call leaves the first one's resend
+// alone.
+func TestReusedRequestKeepsEachCallApart(t *testing.T) {
+	t.Parallel()
+	db, host, l := setup(t)
+	ctx := context.Background()
+	c := NewCaller(db)
+	req := &hostpb.CallRequest{RunId: "run-a", Generation: 1, Op: "boot"}
+	l.drop = true
+	if _, err := c.Call(ctx, host, l, req); !errors.Is(err, ErrUnknown) {
+		t.Fatal(err)
+	}
+	req.Op = "stop"
+	if _, err := c.Call(ctx, host, l, req); err != nil {
+		t.Fatal(err)
+	}
+	open, err := db.OpenHostOps(ctx, host)
+	if err != nil || len(open) != 1 || open[0].Op != "boot" {
+		t.Fatalf("open records = %v, %v; want the boot", states(t, db, host), err)
+	}
+	var sent *hostpb.CallRequest
+	l.seen = func(q *hostpb.CallRequest) { sent = q }
+	if _, err = c.Resend(ctx, l, open[0]); err != nil {
+		t.Fatal(err)
+	}
+	if sent.GetOp() != "boot" || sent.GetOpId() != open[0].ID || sent.GetSeq() != 1 {
+		t.Fatalf("resent %v; want the boot as first sent", sent)
 	}
 }

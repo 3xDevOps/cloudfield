@@ -55,6 +55,9 @@ type Runner struct {
 	// tail is the done channel of each run's last call taken: the calls of
 	// one run are carried out one at a time, in the order they were taken.
 	tail map[string]chan struct{}
+	// ended is the position of each run's last end taken: a call taken
+	// before it and not yet started is refused.
+	ended map[string]position
 }
 
 type call struct {
@@ -87,7 +90,7 @@ func Open(path string, do Do, now time.Time) (*Runner, error) {
 	if err != nil {
 		return nil, fmt.Errorf("hostcall: open the journal: %w", err)
 	}
-	r := &Runner{do: do, journal: f, calls: map[string]*call{}, last: map[string]position{}, tail: map[string]chan struct{}{}}
+	r := &Runner{do: do, journal: f, calls: map[string]*call{}, last: map[string]position{}, tail: map[string]chan struct{}{}, ended: map[string]position{}}
 	for _, e := range entries {
 		done := make(chan struct{})
 		close(done)
@@ -123,6 +126,11 @@ func (r *Runner) Call(ctx context.Context, req *hostpb.CallRequest) *hostpb.Call
 		reply.Repeat = true
 		return reply
 	}
+	if req.GetOp() == "" && req.GetOpId() != "" {
+		reply := r.unseen(req)
+		r.mu.Unlock()
+		return reply
+	}
 	if err := r.admit(req); err != nil {
 		r.mu.Unlock()
 		return &hostpb.CallReply{OpId: req.GetOpId(), Status: StatusRefused, Error: err.Error()}
@@ -134,21 +142,34 @@ func (r *Runner) Call(ctx context.Context, req *hostpb.CallRequest) *hostpb.Call
 	}
 	r.calls[req.GetOpId()] = c
 	r.advance(req)
-	run := req.GetRunId()
+	run, at := req.GetRunId(), position{req.GetGeneration(), req.GetSeq()}
 	prev := r.tail[run]
 	r.tail[run] = c.done
-	if req.GetOp() == "end" && prev != nil {
-		// An end cuts a stuck VM: it starts at once, and what comes after
-		// it waits for it and for every call before it.
-		r.tail[run] = r.joined(run, prev, c.done)
-		prev = nil
+	if req.GetOp() == "end" {
+		r.ended[run] = at
+		if prev != nil {
+			// An end cuts a stuck VM: it starts at once, and what comes
+			// after it waits for it and for every call before it.
+			r.tail[run] = r.joined(run, prev, c.done)
+			prev = nil
+		}
 	}
 	r.mu.Unlock()
 
 	if prev != nil {
 		<-prev
 	}
-	reply := r.do(context.WithoutCancel(ctx), req)
+	r.mu.Lock()
+	end, ended := r.ended[run]
+	r.mu.Unlock()
+	var reply *hostpb.CallReply
+	if ended && at.before(end) {
+		// Taken before an end and not started: running it now could
+		// start the VM the end stopped.
+		reply = &hostpb.CallReply{Status: StatusRefused, Error: fmt.Sprintf("an end of this VM at generation %d sequence %d came after this call", end.generation, end.seq)}
+	} else {
+		reply = r.do(context.WithoutCancel(ctx), req)
+	}
 	if reply == nil {
 		reply = &hostpb.CallReply{Status: StatusFailed, Error: "hostcall: the call gave no answer"}
 	}
@@ -185,13 +206,24 @@ func (r *Runner) joined(run string, a, b chan struct{}) chan struct{} {
 	return both
 }
 
+// unseen answers a repeat that carries no operation, about a call the
+// runner holds no answer for: one at or before the run's last position
+// may have run before the journal dropped it; any other never arrived.
+// Nothing is written. Called with mu held.
+func (r *Runner) unseen(req *hostpb.CallRequest) *hostpb.CallReply {
+	last := r.last[req.GetRunId()]
+	if req.GetRunId() != "" && !last.before(position{req.GetGeneration(), req.GetSeq()}) {
+		return &hostpb.CallReply{OpId: req.GetOpId(), Status: StatusInterrupted,
+			Error: fmt.Sprintf("the host has no record of op %s any more; it may have run", req.GetOpId())}
+	}
+	return &hostpb.CallReply{OpId: req.GetOpId(), Status: StatusRefused, Error: neverReceived + req.GetOpId()}
+}
+
 // admit refuses a call the runner cannot take. Called with mu held.
 func (r *Runner) admit(req *hostpb.CallRequest) error {
 	switch {
 	case r.broken != nil:
 		return r.broken
-	case req.GetOpId() != "" && req.GetRunId() == "" && req.GetOp() == "":
-		return fmt.Errorf("%s%s", neverReceived, req.GetOpId())
 	case req.GetOpId() == "" || req.GetRunId() == "":
 		return errors.New("hostcall: a call names its op_id and run_id")
 	case !ops[req.GetOp()]:

@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -29,37 +31,43 @@ type Caller struct {
 	now func() time.Time
 
 	mu sync.Mutex
-	// unanswered holds the whole request of each call that got no answer,
-	// for as long as this process lives: the record keeps no spec.
-	unanswered map[string]*hostpb.CallRequest
+	// requests holds the whole request of each call from before it leaves
+	// until its answer is recorded, for as long as this process lives: the
+	// record keeps no spec.
+	requests map[string]*hostpb.CallRequest
 }
 
 func NewCaller(ops store.HostOpStore) *Caller {
-	return &Caller{ops: ops, now: time.Now, unanswered: map[string]*hostpb.CallRequest{}}
+	return &Caller{ops: ops, now: time.Now, requests: map[string]*hostpb.CallRequest{}}
 }
 
-// Call records req as sent to host, sets its op_id and, for a call on a
-// run, its seq, sends it on client and records the answer. A call that
-// got no answer is ErrUnknown.
+// Call records req as sent to host and sends a copy of it with its op_id
+// and seq on client, then records the answer. A call that got no answer
+// is ErrUnknown.
 func (c *Caller) Call(ctx context.Context, host domain.HostID, client hostpb.HostClient, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
 	op := &store.HostOp{HostID: host, RunID: domain.RunID(req.GetRunId()), Generation: req.GetGeneration(), Op: req.GetOp(), SentAt: c.now()}
 	if err := c.ops.RecordHostOp(ctx, op); err != nil {
 		return nil, err
 	}
+	req = proto.CloneOf(req)
 	req.OpId, req.Seq = op.ID, op.Seq
+	c.mu.Lock()
+	c.requests[op.ID] = req
+	c.mu.Unlock()
 	return c.send(ctx, client, req)
 }
 
 // Resend asks the host of op, a call recorded sent or unknown, for its
 // answer: with the whole request while this process has it, else with
-// the op_id alone, which the host answers from its journal or refuses as
-// never received. Either answer is recorded.
+// the op_id and its position alone. The host answers that from its
+// journal, as interrupted when it no longer holds a call at or before its
+// last position, or refuses it as never received. The answer is recorded.
 func (c *Caller) Resend(ctx context.Context, client hostpb.HostClient, op *store.HostOp) (*hostpb.CallReply, error) {
 	c.mu.Lock()
-	req := c.unanswered[op.ID]
+	req := c.requests[op.ID]
 	c.mu.Unlock()
 	if req == nil {
-		req = &hostpb.CallRequest{OpId: op.ID}
+		req = &hostpb.CallRequest{OpId: op.ID, RunId: string(op.RunID), Generation: op.Generation, Seq: op.Seq}
 	}
 	return c.send(ctx, client, req)
 }
@@ -71,26 +79,25 @@ func (c *Caller) send(ctx context.Context, client hostpb.HostClient, req *hostpb
 		err = errors.New("the call is still running on the host")
 	}
 	if err != nil {
-		c.mu.Lock()
-		c.unanswered[id] = req
-		c.mu.Unlock()
 		if rerr := c.ops.AnswerHostOp(context.WithoutCancel(ctx), id, store.HostOpUnknown, err.Error(), c.now()); rerr != nil {
 			return nil, fmt.Errorf("%w: %v; and recording that failed: %w", ErrUnknown, err, rerr)
 		}
 		return nil, fmt.Errorf("%w: %v", ErrUnknown, err)
 	}
-	c.mu.Lock()
-	delete(c.unanswered, id)
-	c.mu.Unlock()
 	state, text := reply.GetStatus(), reply.GetError()
 	switch state {
 	case StatusDone, StatusFailed, StatusRefused, StatusInterrupted:
 	default:
 		state, text = StatusFailed, fmt.Sprintf("the host answered with status %q: %s", state, text)
 	}
-	if err = c.ops.AnswerHostOp(context.WithoutCancel(ctx), id, state, text, c.now()); err != nil {
+	// A resend that raced the call itself gets the same answer, recorded
+	// once.
+	if err = c.ops.AnswerHostOp(context.WithoutCancel(ctx), id, state, text, c.now()); err != nil && !errors.Is(err, store.ErrConflict) {
 		return nil, fmt.Errorf("hostcall: record the answer to %s: %w", id, err)
 	}
+	c.mu.Lock()
+	delete(c.requests, id)
+	c.mu.Unlock()
 	return reply, nil
 }
 
