@@ -91,3 +91,35 @@ test('a card shows its own request age, not its subsession\'s', async ({ page, a
   await expect(page.locator('main [data-run-id="run-parent"] time')).toHaveAttribute('datetime', at('11:59'))
   await expect(page.locator('main [data-run-id="run-child"] time')).toHaveAttribute('datetime', at('11:45'))
 })
+
+// A working parent with two subsessions that need you: its card shows the
+// first-listed child's request and is dated by that request, not by the
+// sibling's older one.
+test('a working parent card is dated by the subsession request it shows', async ({ page, aether }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const alice = await aether.member('alice')
+  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('shop'), 'shop')
+  const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
+  const member = await memberID(alice)
+  const at = (hhmm: string) => `2026-12-03T${hhmm}:00.000Z`
+  const planted = (id: string, task: string, state: string, since: string, kind: string | undefined, extra: object = {}) => ({
+    id, workspace_id: workspaces[0].id, member_id: member, account_member_id: member, task, harness: 'claude', mode: 'acp', acp: true,
+    status: 'running', state, status_seq: 1, branch: `cloudfield/${id}`, created_at: at('11:00'), started_at: at('11:00'), finished_at: null,
+    status_changed_at: at(since), needs_you_since: kind ? at(since) : undefined, pending_inputs: kind ? [{ id: `req-${id}`, session_id: id, kind }] : [], ...extra,
+  })
+  const runs = [
+    planted('run-parent', 'Parent task', 'working', '11:30', undefined),
+    planted('run-first', 'First child', 'needs-you', '11:59', 'permission', { parent_run_id: 'run-parent' }),
+    planted('run-sibling', 'Sibling child', 'needs-you', '11:45', 'question', { parent_run_id: 'run-parent' }),
+  ]
+  await page.clock.install({ time: new Date(at('12:00')) })
+  await page.route('**/api/v1/run.list', (route) => route.fulfill({ json: { runs } }))
+  await page.route('**/api/v1/run.get', (route) => route.fulfill({ json: { run: runs[0] } }))
+  await page.route('**/api/v1/workspace.timeline', (route) => route.fulfill({ json: { events: [], next_seq: 1, more: false } }))
+  await page.goto(alice.url)
+  await page.clock.resume()
+
+  const card = page.locator('main [data-run-id="run-parent"]')
+  await expect(card).toContainText('First child', { timeout: 30_000 })
+  await expect(card.locator('time')).toHaveAttribute('datetime', at('11:59'))
+})
