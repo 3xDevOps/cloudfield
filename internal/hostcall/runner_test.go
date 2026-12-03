@@ -2,8 +2,10 @@ package hostcall
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -286,22 +288,26 @@ func TestCallsOfOneRunRunInOrder(t *testing.T) {
 	}
 }
 
-// An end does not wait behind a stuck call of its run; a call taken
-// before the end that has not started is refused, so nothing starts the
-// VM after the end, and a call after the end waits for both.
-func TestEndDoesNotWaitBehindTheRun(t *testing.T) {
+// An end does not wait behind a stuck call of its run: it cancels that
+// call's context and starts at once. A call taken before the end that has
+// not started is refused, so nothing starts the VM after the end, and a
+// call after the end waits for both.
+func TestEndCutsTheRunShort(t *testing.T) {
 	t.Parallel()
-	stuck := make(chan struct{})
+	cancelled := make(chan error, 1)
 	started := make(chan string, 4)
 	r := openRunner(t, filepath.Join(t.TempDir(), "journal.jsonl"), func(ctx context.Context, q *hostpb.CallRequest) *hostpb.CallReply {
 		started <- q.GetOpId()
 		if q.GetOpId() == "op-1" {
-			<-stuck
+			<-ctx.Done()
+			cancelled <- ctx.Err()
+			return &hostpb.CallReply{Status: StatusFailed, Error: ctx.Err().Error()}
 		}
 		return done(ctx, q)
 	}, time.Now())
 	ctx := context.Background()
-	go r.Call(ctx, req("op-1", "run-a", 1, 1, "create"))
+	stuck := make(chan *hostpb.CallReply)
+	go func() { stuck <- r.Call(ctx, req("op-1", "run-a", 1, 1, "create")) }()
 	if got := <-started; got != "op-1" {
 		t.Fatalf("first call carried out = %s", got)
 	}
@@ -311,30 +317,30 @@ func TestEndDoesNotWaitBehindTheRun(t *testing.T) {
 	if got := r.Call(ctx, req("op-3", "run-a", 1, 3, "end")); got.GetStatus() != StatusDone {
 		t.Fatalf("end while a create is stuck = %v; want done at once", got)
 	}
-	if got := <-started; got != "op-3" {
-		t.Fatalf("carried out %s, want the end", got)
+	if err := <-cancelled; !errors.Is(err, context.Canceled) {
+		t.Fatalf("the stuck create's context = %v; want cancelled by the end", err)
 	}
-	after := make(chan *hostpb.CallReply)
-	go func() { after <- r.Call(ctx, req("op-4", "run-a", 1, 4, "destroy")) }()
-	select {
-	case id := <-started:
-		t.Fatalf("%s began before the stuck call finished", id)
-	case <-time.After(50 * time.Millisecond):
+	if got := <-stuck; got.GetStatus() != StatusFailed {
+		t.Fatalf("the stuck create = %v; want its own answer", got)
 	}
-	close(stuck)
 	if got := <-queued; got.GetStatus() != StatusRefused || got.GetError() != "an end of this VM at generation 1 sequence 3 came after this call" {
 		t.Fatalf("the boot queued before the end = %v; want refused", got)
 	}
-	if got := <-after; got.GetStatus() != StatusDone {
+	if got := r.Call(ctx, req("op-4", "run-a", 1, 4, "destroy")); got.GetStatus() != StatusDone {
 		t.Fatalf("the call after the end = %v; want done", got)
 	}
-	if got := <-started; got != "op-4" {
-		t.Fatalf("then carried out %s, want op-4 only", got)
+	close(started)
+	var order []string
+	for id := range started {
+		order = append(order, id)
+	}
+	if !slices.Equal(order, []string{"op-3", "op-4"}) {
+		t.Fatalf("carried out after the create: %v; want the end, then the destroy", order)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if len(r.tail) != 0 {
-		t.Fatalf("tail after every call finished = %v; want empty", r.tail)
+	if len(r.tail) != 0 || len(r.running) != 0 {
+		t.Fatalf("tail %v and running %v after every call finished; want both empty", r.tail, r.running)
 	}
 }
 

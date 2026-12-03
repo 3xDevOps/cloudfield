@@ -39,7 +39,8 @@ var ops = map[string]bool{
 }
 
 // Do carries out one call on the host and answers it. It runs to the end
-// even when the caller that asked has gone: a repeat waits for it.
+// even when the caller that asked has gone: a repeat waits for it. Its
+// context is cancelled only when an end of its run is taken meanwhile.
 type Do func(ctx context.Context, req *hostpb.CallRequest) *hostpb.CallReply
 
 // Runner answers the calls of one host. Its journal holds every call it
@@ -58,6 +59,9 @@ type Runner struct {
 	// ended is the position of each run's last end taken: a call taken
 	// before it and not yet started is refused.
 	ended map[string]position
+	// running cancels the context of each run's call being carried out,
+	// for an end to cut it short.
+	running map[string]context.CancelFunc
 }
 
 type call struct {
@@ -90,7 +94,7 @@ func Open(path string, do Do, now time.Time) (*Runner, error) {
 	if err != nil {
 		return nil, fmt.Errorf("hostcall: open the journal: %w", err)
 	}
-	r := &Runner{do: do, journal: f, calls: map[string]*call{}, last: map[string]position{}, tail: map[string]chan struct{}{}, ended: map[string]position{}}
+	r := &Runner{do: do, journal: f, calls: map[string]*call{}, last: map[string]position{}, tail: map[string]chan struct{}{}, ended: map[string]position{}, running: map[string]context.CancelFunc{}}
 	for _, e := range entries {
 		done := make(chan struct{})
 		close(done)
@@ -147,6 +151,9 @@ func (r *Runner) Call(ctx context.Context, req *hostpb.CallRequest) *hostpb.Call
 	r.tail[run] = c.done
 	if req.GetOp() == "end" {
 		r.ended[run] = at
+		if cancel := r.running[run]; cancel != nil {
+			cancel()
+		}
 		if prev != nil {
 			// An end cuts a stuck VM: it starts at once, and what comes
 			// after it waits for it and for every call before it.
@@ -159,16 +166,24 @@ func (r *Runner) Call(ctx context.Context, req *hostpb.CallRequest) *hostpb.Call
 	if prev != nil {
 		<-prev
 	}
+	// The call runs to its end after its caller has gone; only an end of
+	// its run cancels it.
+	callCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
 	r.mu.Lock()
 	end, ended := r.ended[run]
+	overtaken := ended && at.before(end)
+	if !overtaken && req.GetOp() != "end" {
+		r.running[run] = cancel
+	}
 	r.mu.Unlock()
 	var reply *hostpb.CallReply
-	if ended && at.before(end) {
+	if overtaken {
 		// Taken before an end and not started: running it now could
 		// start the VM the end stopped.
 		reply = &hostpb.CallReply{Status: StatusRefused, Error: fmt.Sprintf("an end of this VM at generation %d sequence %d came after this call", end.generation, end.seq)}
 	} else {
-		reply = r.do(context.WithoutCancel(ctx), req)
+		reply = r.do(callCtx, req)
 	}
 	if reply == nil {
 		reply = &hostpb.CallReply{Status: StatusFailed, Error: "hostcall: the call gave no answer"}
@@ -181,6 +196,9 @@ func (r *Runner) Call(ctx context.Context, req *hostpb.CallRequest) *hostpb.Call
 	// takes as "do it again"; until then no new call is taken.
 	_ = r.write(phaseEnd, req, reply)
 	c.reply = reply
+	if req.GetOp() != "end" {
+		delete(r.running, run)
+	}
 	if r.tail[run] == c.done {
 		delete(r.tail, run)
 	}
