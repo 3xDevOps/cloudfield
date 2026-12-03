@@ -110,6 +110,11 @@ func controlCall(t *testing.T, client *ssh.Client, method string, result any) er
 
 func wantUpgradeRequired(t *testing.T, err error, clientVersion string) {
 	t.Helper()
+	wantUpgradeRequiredWith(t, err, clientVersion, "aether update")
+}
+
+func wantUpgradeRequiredWith(t *testing.T, err error, clientVersion, command string) {
+	t.Helper()
 	var perr *protocol.Error
 	if !errors.As(err, &perr) || perr.Code != protocol.CodeUpgradeRequired {
 		t.Fatalf("error = %v, want code %d", err, protocol.CodeUpgradeRequired)
@@ -119,7 +124,7 @@ func wantUpgradeRequired(t *testing.T, err error, clientVersion string) {
 		client = "older than " + gateFloor
 	}
 	wantMessage := "this aether is " + client + " and the server runs " + gateRelease +
-		"; update this client first: run `aether update` (desktop: Update in the app; Android: install the latest aether-android.apk), then retry"
+		"; update this client first: run `" + command + "` (desktop or Android: Update in the app), then retry"
 	if perr.Message != wantMessage {
 		t.Errorf("message = %q\nwant      %q", perr.Message, wantMessage)
 	}
@@ -128,7 +133,7 @@ func wantUpgradeRequired(t *testing.T, err error, clientVersion string) {
 		t.Fatalf("data %s: %v", perr.Data, err)
 	}
 	want := protocol.UpgradeRequiredData{
-		ClientVersion: clientVersion, ServerVersion: gateRelease, MinClientVersion: gateFloor, Command: "aether update",
+		ClientVersion: clientVersion, ServerVersion: gateRelease, MinClientVersion: gateFloor, Command: command,
 	}
 	if data != want {
 		t.Errorf("data = %+v, want %+v", data, want)
@@ -449,5 +454,34 @@ func TestClientVersionGateGateway(t *testing.T) {
 
 	if rec = post("/local/v1/update.status"); rec.Code != http.StatusOK {
 		t.Fatalf("update.status status = %d: %s", rec.Code, rec.Body)
+	}
+}
+
+// The cloudfield command exists from v0.8.7-beta.15; an older or
+// unversioned client has only aether.
+func TestUpgradeRefusalNamesTheCommandTheClientHas(t *testing.T) {
+	t.Parallel()
+	const release = "v0.9.0"
+	e := newTestEnv(t, func(c *Config) { c.release = release })
+	for _, c := range []struct{ name, banner, version, command string }{
+		{"unversioned", "SSH-2.0-Go", "", "aether update"},
+		{"before the command", "SSH-2.0-Aether v0.8.7-beta.14", "v0.8.7-beta.14", "aether update"},
+		{"at the command", "SSH-2.0-Aether v0.8.7-beta.15", "v0.8.7-beta.15", "cloudfield update"},
+		{"after the command", "SSH-2.0-Aether v0.8.7", "v0.8.7", "cloudfield update"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			err := controlCall(t, dialBanner(t, e, c.banner), protocol.MethodWorkspaceList, nil)
+			var perr *protocol.Error
+			if !errors.As(err, &perr) || perr.Code != protocol.CodeUpgradeRequired {
+				t.Fatalf("error = %v, want code %d", err, protocol.CodeUpgradeRequired)
+			}
+			var data protocol.UpgradeRequiredData
+			if err := json.Unmarshal(perr.Data, &data); err != nil {
+				t.Fatalf("data %s: %v", perr.Data, err)
+			}
+			if data.Command != c.command || !strings.Contains(perr.Message, "run `"+c.command+"`") {
+				t.Errorf("command = %q, message = %q, want %q", data.Command, perr.Message, c.command)
+			}
+		})
 	}
 }
