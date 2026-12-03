@@ -298,7 +298,8 @@ supervises it (E8 §6).
    its byte offset and marks what the VM no longer holds as a gap; a git
    watch reads the current state again; a repeated home operation is
    answered from its kept result, and with none runs again only when
-   running it twice gives the same result, else fails with EIO
+   running it twice gives the same result or its first attempt never
+   reached the service, else fails with EIO
    ([Homes](#homes-and-agent-logins)).
 3. *One owner of retries per link.* The host agent alone redials. It
    probes a quiet link with a heartbeat before it replaces it, backs off
@@ -459,7 +460,7 @@ scheduler look at the VM's state and may drop its saved memory
   restore timers (90 s and 60 s) keep counting in a frozen group. So
   when the grace period ends while an engine operation runs, the host
   cuts the VMs' network at once and freezes the group when the operation
-  ends, a wait bounded by the operation's own timer; with no operation
+  ends, a wait bounded by the bound that operation declares; with no operation
   running it freezes at once. This leaves the engine's timers as they
   are, and the spike
   did not build a freeze that outlasts an operation (spike, Not shown).
@@ -1115,7 +1116,7 @@ stateDiagram-v2
     grace --> reattaching: the link returns within the grace period
     grace --> frozen: the grace period passes, the group is frozen
     grace --> fenced: an engine operation is running, or the freeze is not confirmed
-    fenced --> frozen: the operation ended, or a retried freeze is confirmed
+    fenced --> frozen: the operation ended or passed its bound, or a retried freeze is confirmed
     fenced --> reattaching: the link returns
     frozen --> reattaching: the link returns
     reattaching --> connected: List with any fence not confirmed, VMs to hold or end handled, egress lists, Group thaw, sessions attached again
@@ -1152,8 +1153,9 @@ never reaches these states.
 - One scheduler issues every `create`, with a generation written first.
 - A placement is never rewritten. A session's disks exist on one machine.
 - Cloudfield never starts a second copy by itself.
-- A host without the primary freezes its VMs after the grace period,
-  or when a running engine operation ends. A timer in systemd that the host agent pushes back while the link is up
+- A host without the primary freezes its VMs after the grace period;
+  while an engine operation runs it cuts their network at once and
+  freezes when the operation ends or passes its bound. A timer in systemd that the host agent pushes back while the link is up
   does the freeze, so it happens when the agent is the part that died; a
   VM lives in its own unit and outlives the agent
   (`internal/runtime/vm/unit.go:20-21`). The timer then checks the
