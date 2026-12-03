@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -712,6 +713,7 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 			}
 		}
 	}
+	active = slices.DeleteFunc(active, elsewhere)
 	if len(active) > 0 {
 		slog.Info("scheduler: recovery: reconnecting sessions", "sessions", len(active), "at_once", runRecoveryConcurrency)
 	}
@@ -821,7 +823,7 @@ func (s *Scheduler) cleanupTerminalSidecars(ctx context.Context) {
 			slog.Warn("scheduler: load sidecar run during recovery", "run", run, "error", err)
 			continue
 		}
-		if !r.Status.Terminal() {
+		if !r.Status.Terminal() || elsewhere(r) {
 			continue
 		}
 		// Hold the same ownership lock as Relaunch through the durable clamp.
@@ -1021,7 +1023,7 @@ func (s *Scheduler) cleanupTerminalCreationKeyContainers(ctx context.Context) {
 			continue
 		}
 		for _, r := range runs {
-			if !r.Status.Terminal() {
+			if !r.Status.Terminal() || elsewhere(r) {
 				continue
 			}
 			if _, err := os.Stat(s.sidecarPath(r.ID)); err == nil || !os.IsNotExist(err) {

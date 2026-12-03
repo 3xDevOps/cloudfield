@@ -802,7 +802,7 @@ func (s *Scheduler) sweepCheckoutsHeld(ctx context.Context, cutoff time.Time) {
 			if r.Worktree != "" {
 				withCheckout[r.ID] = true
 			}
-			if !r.Status.Terminal() || r.Worktree == "" || r.FinishedAt == nil || r.FinishedAt.After(cutoff) {
+			if !r.Status.Terminal() || elsewhere(r) || r.Worktree == "" || r.FinishedAt == nil || r.FinishedAt.After(cutoff) {
 				continue
 			}
 			if inUse[r.Worktree] {
