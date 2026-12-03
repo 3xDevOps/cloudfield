@@ -562,7 +562,7 @@ func TestPRActionsRunsUnreadableCountsCancelledCheck(t *testing.T) {
 func TestPRWatchWithoutGitHubLoginSaysHowToFixIt(t *testing.T) {
 	p := newPRHarness(t)
 	res := p.watchOn(p.bob, prTarget7(), protocol.WatchCI)
-	if res.Watch.State != protocol.WatchError || !strings.Contains(res.Watch.Error, "run aether github connect") ||
+	if res.Watch.State != protocol.WatchError || !strings.Contains(res.Watch.Error, "run cloudfield github connect") ||
 		!strings.Contains(res.Watch.Error, "no native gh login found") {
 		t.Fatalf("watch = %s %q, want the error state with the fix and the real error", res.Watch.State, res.Watch.Error)
 	}
@@ -747,7 +747,7 @@ func TestPRLostAccessStopsTheWatch(t *testing.T) {
 	got := p.watchState(w.ID)
 	if got.State != protocol.WatchError || got.NextCheckAt != nil || !strings.Contains(got.Error, "acme/app#7 is not reachable with your GitHub login") ||
 		!strings.Contains(got.Error, "GitHub answers 404, so the pull request or repository is gone or your login lost access to it") ||
-		!strings.Contains(got.Error, "HTTP 404") || !strings.Contains(got.Error, "aether github connect") {
+		!strings.Contains(got.Error, "HTTP 404") || !strings.Contains(got.Error, "cloudfield github connect") {
 		t.Fatalf("state = %s %q, next_check_at = %v; want a final error with the fix", got.State, got.Error, got.NextCheckAt)
 	}
 	_, before, _ := p.gh.reads()

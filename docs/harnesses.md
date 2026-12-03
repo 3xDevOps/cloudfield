@@ -257,7 +257,7 @@ A new launch, including a sub-session, is refused before anything is created
 when the login file is signed out:
 
 ```text
-Ada's Claude Code login is signed out: ~/.claude/.credentials.json: Claude OAuth access token is missing or invalid. Sign in, then launch again: dashboard Agents page, or aether agent login claude
+Ada's Claude Code login is signed out: ~/.claude/.credentials.json: Claude OAuth access token is missing or invalid. Sign in, then launch again: dashboard Agents page, or cloudfield agent login claude
 ```
 
 A refusal only warns: the refusing agent can hold a stale copy of a sound
@@ -582,7 +582,7 @@ history. Sessions already going keep going. A mode switch, resume, reattach or u
 fallback that needs the removed agent fails until you set it up again, as do
 templates that name it. Removal only touches your own home. It
 is refused while an install or an update runs in the home. A launch of a removed
-agent you defined answers `unknown harness "x"; register it with: aether agent add x`.
+agent you defined answers `unknown harness "x"; register it with: cloudfield agent add x`.
 
 ### Updates before launch
 

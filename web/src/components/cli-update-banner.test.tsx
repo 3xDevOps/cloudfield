@@ -176,7 +176,7 @@ test('the done state names the replaced binaries and the server restart', async 
       version: 'v1.3.0',
       restarting: false,
       rebuilding: false,
-      note: 'rerun aether gui to use the new binary',
+      note: 'rerun cloudfield gui to use the new binary',
       restart_command: 'sudo systemctl restart aether-server',
     })),
   })
@@ -439,7 +439,7 @@ describe('what the banner keeps after the install', () => {
           version: 'v1.3.0',
           restarting: false,
           rebuilding: false,
-          note: 'rerun aether gui to use the new binary',
+          note: 'rerun cloudfield gui to use the new binary',
           restart_command: 'sudo systemctl restart aether-server',
         }
       }),

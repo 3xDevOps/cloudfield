@@ -874,7 +874,7 @@ func TestRunSSHStartRefusalReachesTheClient(t *testing.T) {
 	client := mustDialRunSSH(t, e, e.signer)
 	svc.refuse(scheduler.ErrRunPaused)
 	_, stderr, status := runOverSSH(t, client, "echo unreachable", "")
-	if status != 255 || !strings.Contains(stderr, "aether: scheduler: the session has no live environment: the session is paused") {
+	if status != 255 || !strings.Contains(stderr, "cloudfield: scheduler: the session has no live environment: the session is paused") {
 		t.Fatalf("start refusal = status %d stderr %q", status, stderr)
 	}
 }
