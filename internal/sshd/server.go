@@ -150,6 +150,9 @@ type Config struct {
 	// Services carries the team-feature service seams; see services.go.
 	// Each nil field disables its methods with CodeUnavailable.
 	Services Services
+	// HostStreams takes each tunnel stream a host opens from a VM: it
+	// accepts or rejects nc. Nil refuses them.
+	HostStreams func(ctx context.Context, host domain.HostID, nc ssh.NewChannel)
 
 	// handshakeTimeout bounds the pre-auth SSH handshake; zero means
 	// defaultHandshakeTimeout. Unexported: a knob for tests only.

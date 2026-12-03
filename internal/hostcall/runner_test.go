@@ -2,8 +2,10 @@ package hostcall
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -283,5 +285,109 @@ func TestCallsOfOneRunRunInOrder(t *testing.T) {
 	}
 	if got := <-started; got != "op-2" {
 		t.Fatalf("then carried out %s, want op-2", got)
+	}
+}
+
+// An end does not wait behind a stuck call of its run: it cancels that
+// call's context and starts at once. A call taken before the end that has
+// not started is refused, so nothing starts the VM after the end, and a
+// call after the end waits for both.
+func TestEndCutsTheRunShort(t *testing.T) {
+	t.Parallel()
+	cancelled := make(chan error, 1)
+	cleaned := make(chan struct{})
+	started := make(chan string, 4)
+	r := openRunner(t, filepath.Join(t.TempDir(), "journal.jsonl"), func(ctx context.Context, q *hostpb.CallRequest) *hostpb.CallReply {
+		started <- q.GetOpId()
+		if q.GetOpId() == "op-1" {
+			<-ctx.Done()
+			cancelled <- ctx.Err()
+			// The create cleans up after it was cut short.
+			<-cleaned
+			started <- "op-1 exited"
+			return &hostpb.CallReply{Status: StatusFailed, Error: ctx.Err().Error()}
+		}
+		return done(ctx, q)
+	}, time.Now())
+	ctx := context.Background()
+	stuck := make(chan *hostpb.CallReply)
+	go func() { stuck <- r.Call(ctx, req("op-1", "run-a", 1, 1, "create")) }()
+	if got := <-started; got != "op-1" {
+		t.Fatalf("first call carried out = %s", got)
+	}
+	queued := make(chan *hostpb.CallReply)
+	go func() { queued <- r.Call(ctx, req("op-2", "run-a", 1, 2, "boot")) }()
+	waitTaken(t, r, "op-2")
+	if got := r.Call(ctx, req("op-3", "run-a", 1, 3, "end")); got.GetStatus() != StatusDone {
+		t.Fatalf("end while a create is stuck = %v; want done at once", got)
+	}
+	if err := <-cancelled; !errors.Is(err, context.Canceled) {
+		t.Fatalf("the stuck create's context = %v; want cancelled by the end", err)
+	}
+	destroyed := make(chan *hostpb.CallReply)
+	go func() { destroyed <- r.Call(ctx, req("op-4", "run-a", 1, 4, "destroy")) }()
+	waitTaken(t, r, "op-4")
+	time.Sleep(20 * time.Millisecond)
+	close(cleaned)
+	if got := <-stuck; got.GetStatus() != StatusFailed {
+		t.Fatalf("the stuck create = %v; want its own answer", got)
+	}
+	if got := <-queued; got.GetStatus() != StatusRefused || got.GetError() != "an end of this VM at generation 1 sequence 3 came after this call" {
+		t.Fatalf("the boot queued before the end = %v; want refused", got)
+	}
+	if got := <-destroyed; got.GetStatus() != StatusDone {
+		t.Fatalf("the call after the end = %v; want done", got)
+	}
+	close(started)
+	var order []string
+	for id := range started {
+		order = append(order, id)
+	}
+	if !slices.Equal(order, []string{"op-3", "op-1 exited", "op-4"}) {
+		t.Fatalf("carried out after the create: %v; want the end at once, the destroy once the create exited", order)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.tail) != 0 || len(r.running) != 0 {
+		t.Fatalf("tail %v and running %v after every call finished; want both empty", r.tail, r.running)
+	}
+}
+
+// waitTaken waits until the runner has taken the call id.
+func waitTaken(t *testing.T, r *Runner, id string) {
+	t.Helper()
+	for range 500 {
+		r.mu.Lock()
+		taken := r.calls[id] != nil
+		r.mu.Unlock()
+		if taken {
+			return
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	t.Fatalf("the runner never took %s", id)
+}
+
+// A repeat with no operation, about a call the runner holds nothing for:
+// at or before the run's last position it may have run, after it never
+// arrived. Neither is written down.
+func TestRepeatOfAnUnseenCall(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "journal.jsonl")
+	r := openRunner(t, path, done, time.Now())
+	ctx := context.Background()
+	r.Call(ctx, req("op-1", "run-a", 1, 2, "boot"))
+	forgotten := r.Call(ctx, &hostpb.CallRequest{OpId: "op-0", RunId: "run-a", Generation: 1, Seq: 1})
+	if forgotten.GetStatus() != StatusInterrupted || NeverReceived(forgotten) {
+		t.Errorf("a call before the run's last = %v; want interrupted", forgotten)
+	}
+	never := r.Call(ctx, &hostpb.CallRequest{OpId: "op-9", RunId: "run-a", Generation: 1, Seq: 3})
+	if !NeverReceived(never) {
+		t.Errorf("a call after the run's last = %v; want never received", never)
+	}
+	// The call itself, late on a dead connection, must not run after this
+	// server was told it never arrived.
+	if got := r.Call(ctx, req("op-9", "run-a", 1, 3, "save")); got.GetStatus() != StatusRefused || got.GetError() != "generation 1 sequence 3 is not after 1/3" {
+		t.Errorf("the call itself, arriving later = %v; want refused", got)
 	}
 }
