@@ -133,7 +133,7 @@ func (e *prError) Is(target error) bool {
 // otherwise.
 func (e *prError) RetryAt() time.Time { return e.retryAt }
 
-const connectFix = "run aether github connect on your computer, or use Onboarding → Agent → GitHub → Connect GitHub in the dashboard"
+const connectFix = "run cloudfield github connect on your computer, or use Onboarding → Agent → GitHub → Connect GitHub in the dashboard"
 
 func credentialsError(err error) *prError {
 	var api *github.APIError
@@ -363,7 +363,7 @@ func (p *PRs) read(ctx context.Context, member domain.MemberID, m *prMember, rep
 		if apiErr.Status == http.StatusForbidden {
 			cause = "GitHub answers 403, so your login may no longer read it"
 		}
-		msg := fmt.Sprintf("pull request %s is not reachable with your GitHub login: %s (%v); give that login access, or connect one that has it with aether github connect", ref, cause, err)
+		msg := fmt.Sprintf("pull request %s is not reachable with your GitHub login: %s (%v); give that login access, or connect one that has it with cloudfield github connect", ref, cause, err)
 		if !refusedBefore {
 			firstRefused = p.now()
 		}

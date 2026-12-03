@@ -110,7 +110,7 @@ export function AgentStep({
           )}
           {!canSetUp && (
             <p className="text-ui-sm text-muted">
-              This gateway cannot install agents; run <code className="font-code">aether agent add</code> from a terminal instead.
+              This gateway cannot install agents; run <code className="font-code">cloudfield agent add</code> from a terminal instead.
             </p>
           )}
         </div>

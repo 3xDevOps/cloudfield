@@ -115,7 +115,7 @@ func (s *Service) sharedAccounts(ctx context.Context, member domain.MemberID) ([
 // offDetail names the command that turns harness back on for account: the
 // agent's own entry when it is off everywhere, else the account's.
 func offDetail(off domain.ChildChoicesOff, harness string, account domain.MemberID, accountName string) string {
-	on := "aether subsessions on --agent " + harness
+	on := "cloudfield subsessions on --agent " + harness
 	if !off.Covers(harness, "") {
 		on += " --account " + string(account)
 	}
@@ -150,7 +150,7 @@ func (s *Service) agentChoices(ctx context.Context, owner, account domain.Member
 		switch {
 		case !a.Installed:
 			c.Status = choiceNotInstalled
-			c.Detail = fmt.Sprintf("%s is not installed in %s's environment; they run aether agent add %s", a.Name, name, a.Name)
+			c.Detail = fmt.Sprintf("%s is not installed in %s's environment; they run cloudfield agent add %s", a.Name, name, a.Name)
 		case a.OwnAccountOnly:
 			c.Status = choiceNotInstalled
 			c.Detail = fmt.Sprintf("%s is your own agent definition, which runs only on your own account", a.Name)
@@ -159,7 +159,7 @@ func (s *Service) agentChoices(ctx context.Context, owner, account domain.Member
 			c.Detail = a.Unavailable
 		case a.LoginMissing || (a.LoginFound != nil && !*a.LoginFound):
 			c.Status = choiceNotSignedIn
-			c.Detail = fmt.Sprintf("%s is not signed in to %s; they sign in with aether agent login %s", name, a.Name, a.Name)
+			c.Detail = fmt.Sprintf("%s is not signed in to %s; they sign in with cloudfield agent login %s", name, a.Name, a.Name)
 		case a.LoginProblem != "":
 			c.Detail = fmt.Sprintf("%s's %s login may be signed out: %s", name, a.Name, a.LoginProblem)
 		}

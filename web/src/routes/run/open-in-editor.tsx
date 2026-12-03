@@ -85,7 +85,7 @@ export function useOpenInEditor(run: RunRecord): { item: ExtraItem | null; dialo
         </div>
         <div className="grid min-w-0 gap-1">
           <p className="text-ui-sm text-muted">First time on this computer? Run this once, so ssh and your editor know the host</p>
-          <CopyableCommand command="aether ssh-config" />
+          <CopyableCommand command="cloudfield ssh-config" />
         </div>
       </DialogContent>
     </Dialog>

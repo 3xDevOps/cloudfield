@@ -431,6 +431,34 @@ func TestMemberImportLeavesOutWhatThePersonChose(t *testing.T) {
 	}
 }
 
+// A secret leaves its item out before leave_out is looked at, so leaving
+// out that item's workspace changes no planned item: the plan still binds
+// the list, and a write with another list changes nothing.
+func TestMemberImportPlanBindsLeaveOutAlone(t *testing.T) {
+	t.Parallel()
+	e := portableEnv(t)
+	danaC, dana := memberIn(t, e, "Dana", e.ws.ID)
+	const secret = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
+	file := []byte(`{"format":"cloudfield-export","version":1,"notes":[
+		{"workspace":"a","kind":"gotcha","text":"Run make deps first.","files":[],"scope":"workspace","pinned_for_me":false},
+		{"workspace":"s","kind":"gotcha","text":"Use token=` + secret + ` to deploy.","files":[],"scope":"workspace","pinned_for_me":false}]}`)
+	p := protocol.MemberImportParams{Content: file, Workspaces: map[string]string{"a": string(e.ws.ID)}, DryRun: true}
+	var without, with protocol.MemberImportResult
+	mustCall(t, danaC, protocol.MethodMemberImport, p, &without)
+	p.LeaveOut = []string{"s"}
+	mustCall(t, danaC, protocol.MethodMemberImport, p, &with)
+	if !reflect.DeepEqual(with.Items, without.Items) {
+		t.Fatalf("items with leave_out %q differ from items without: %q", outcomes(with), outcomes(without))
+	}
+	p.DryRun, p.Plan, p.LeaveOut = false, with.Plan, nil
+	if err := danaC.Call(protocol.MethodMemberImport, p, nil); rpcCode(err) != protocol.CodeConflict {
+		t.Fatalf("a write without the preview's leave_out = %v, want a conflict", err)
+	}
+	if prefs, notes := stored(t, e, dana.ID); len(prefs)+len(notes) != 0 {
+		t.Fatalf("after a refused write: preferences %q, notes %q", prefs, notes)
+	}
+}
+
 // A note whose keys differ only in case reads as one workspace to Go and
 // another to a JavaScript reader, so the dialog's leave-out choice could
 // name the wrong one: the file is refused whole and nothing is written.

@@ -42,7 +42,7 @@ type Conflict struct {
 }
 
 func (c *Conflict) Error() string {
-	return fmt.Sprintf("sync conflict on %s: local versions preserved as *%s, sync paused; resolve and rerun `aether sync` to resume",
+	return fmt.Sprintf("sync conflict on %s: local versions preserved as *%s, sync paused; resolve and rerun `cloudfield sync` to resume",
 		strings.Join(c.Files, ", "), ConflictSuffix)
 }
 
