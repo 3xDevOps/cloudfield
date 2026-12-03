@@ -52,7 +52,7 @@ The old names keep working, with no end date.
 The CLI makes its `cloudfield` link each time it starts, when the link is
 missing: an install that an older release updated has only `aether`. It
 never replaces a file that is already at that name. Where it may not write
-the directory it prints the command once:
+the directory it prints the command once, when its error output is a terminal:
 
 ```
 warning: symlink aether /usr/local/bin/cloudfield: permission denied
