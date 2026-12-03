@@ -159,7 +159,7 @@ container starts from such an image. If any file has one, the save fails,
 for example:
 
 ```
-scheduler: save environment: nothing was saved, because the committed image would not start: 3 paths are owned by a uid or gid above 65535, which no container can map (3 owned by 231072:231072; for example /etc, /etc/passwd, /usr). Your environment and its unsaved changes are kept, and new sessions still start from your saved image <tag>. Run aether env save again; if it fails the same way, see "Saved image checks" in docs/environments.md
+scheduler: save environment: nothing was saved, because the committed image would not start: 3 paths are owned by a uid or gid above 65535, which no container can map (3 owned by 231072:231072; for example /etc, /etc/passwd, /usr). Your environment and its unsaved changes are kept, and new sessions still start from your saved image <tag>. Run cloudfield env save again; if it fails the same way, see "Saved image checks" in docs/environments.md
 ```
 
 The rejected image is removed. Your saved image does not change, and your
@@ -232,7 +232,7 @@ Saved images live only in the server's Docker. If an operator removes yours,
 your sessions and terminal fail with an error that names the missing tag:
 
 ```
-scheduler: saved environment image "<tag>" is missing from the runtime; run aether env reset to return to the standard image
+scheduler: saved environment image "<tag>" is missing from the runtime; run cloudfield env reset to return to the standard image
 ```
 
 Cloudfield does not fall back to the standard image silently. Run `cloudfield env reset`.

@@ -510,7 +510,7 @@ A member's own agent definition (`cloudfield agent add`) is refused on a shared
 account:
 
 ```
-scheduler: harness "<name>" is your own agent definition, which runs only on your own account; on a shared account, only a server-wide definition (aether-server --agent-definitions) can declare the login it shares
+scheduler: harness "<name>" is your own agent definition, which runs only on your own account; on a shared account, only a server-wide definition (cloudfield-server serve --agent-definitions) can declare the login it shares
 ```
 
 Sharing needs Docker Engine 26.0 or newer. An older engine refuses every

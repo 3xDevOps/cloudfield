@@ -1593,7 +1593,7 @@ func TestValidateLaunchResolvesTheHarnessForTheAccount(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	err := e.sched.ValidateLaunch(t.Context(), e.member.ID, e.member.ID, "legacy", domain.LaunchTUI, "", "")
-	if want := `scheduler: unknown harness "legacy"; register it with: aether agent add legacy`; err == nil || err.Error() != want {
+	if want := `scheduler: unknown harness "legacy"; register it with: cloudfield agent add legacy`; err == nil || err.Error() != want {
 		t.Fatalf("validate an unknown harness = %v, want %q", err, want)
 	}
 	if err := e.sched.ValidateLaunch(t.Context(), e.member.ID, e.member.ID, "claude", domain.LaunchTUI, "", ""); err != nil {
