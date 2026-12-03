@@ -295,12 +295,16 @@ func TestCallsOfOneRunRunInOrder(t *testing.T) {
 func TestEndCutsTheRunShort(t *testing.T) {
 	t.Parallel()
 	cancelled := make(chan error, 1)
+	cleaned := make(chan struct{})
 	started := make(chan string, 4)
 	r := openRunner(t, filepath.Join(t.TempDir(), "journal.jsonl"), func(ctx context.Context, q *hostpb.CallRequest) *hostpb.CallReply {
 		started <- q.GetOpId()
 		if q.GetOpId() == "op-1" {
 			<-ctx.Done()
 			cancelled <- ctx.Err()
+			// The create cleans up after it was cut short.
+			<-cleaned
+			started <- "op-1 exited"
 			return &hostpb.CallReply{Status: StatusFailed, Error: ctx.Err().Error()}
 		}
 		return done(ctx, q)
@@ -320,13 +324,18 @@ func TestEndCutsTheRunShort(t *testing.T) {
 	if err := <-cancelled; !errors.Is(err, context.Canceled) {
 		t.Fatalf("the stuck create's context = %v; want cancelled by the end", err)
 	}
+	destroyed := make(chan *hostpb.CallReply)
+	go func() { destroyed <- r.Call(ctx, req("op-4", "run-a", 1, 4, "destroy")) }()
+	waitTaken(t, r, "op-4")
+	time.Sleep(20 * time.Millisecond)
+	close(cleaned)
 	if got := <-stuck; got.GetStatus() != StatusFailed {
 		t.Fatalf("the stuck create = %v; want its own answer", got)
 	}
 	if got := <-queued; got.GetStatus() != StatusRefused || got.GetError() != "an end of this VM at generation 1 sequence 3 came after this call" {
 		t.Fatalf("the boot queued before the end = %v; want refused", got)
 	}
-	if got := r.Call(ctx, req("op-4", "run-a", 1, 4, "destroy")); got.GetStatus() != StatusDone {
+	if got := <-destroyed; got.GetStatus() != StatusDone {
 		t.Fatalf("the call after the end = %v; want done", got)
 	}
 	close(started)
@@ -334,8 +343,8 @@ func TestEndCutsTheRunShort(t *testing.T) {
 	for id := range started {
 		order = append(order, id)
 	}
-	if !slices.Equal(order, []string{"op-3", "op-4"}) {
-		t.Fatalf("carried out after the create: %v; want the end, then the destroy", order)
+	if !slices.Equal(order, []string{"op-3", "op-1 exited", "op-4"}) {
+		t.Fatalf("carried out after the create: %v; want the end at once, the destroy once the create exited", order)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -376,7 +385,9 @@ func TestRepeatOfAnUnseenCall(t *testing.T) {
 	if !NeverReceived(never) {
 		t.Errorf("a call after the run's last = %v; want never received", never)
 	}
-	if got := r.Call(ctx, req("op-9", "run-a", 1, 3, "save")); got.GetStatus() != StatusDone || got.GetRepeat() {
-		t.Errorf("the call itself, arriving later = %v; want it run", got)
+	// The call itself, late on a dead connection, must not run after this
+	// server was told it never arrived.
+	if got := r.Call(ctx, req("op-9", "run-a", 1, 3, "save")); got.GetStatus() != StatusRefused || got.GetError() != "generation 1 sequence 3 is not after 1/3" {
+		t.Errorf("the call itself, arriving later = %v; want refused", got)
 	}
 }

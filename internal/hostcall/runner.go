@@ -226,13 +226,18 @@ func (r *Runner) joined(run string, a, b chan struct{}) chan struct{} {
 
 // unseen answers a repeat that carries no operation, about a call the
 // runner holds no answer for: one at or before the run's last position
-// may have run before the journal dropped it; any other never arrived.
-// Nothing is written. Called with mu held.
+// may have run before the journal dropped it; any other never arrived,
+// and its position becomes the run's last, so the call itself, still on
+// its way on a dead connection, is refused if it arrives. Nothing is
+// written: after a restart no such call can arrive. Called with mu held.
 func (r *Runner) unseen(req *hostpb.CallRequest) *hostpb.CallReply {
 	last := r.last[req.GetRunId()]
 	if req.GetRunId() != "" && !last.before(position{req.GetGeneration(), req.GetSeq()}) {
 		return &hostpb.CallReply{OpId: req.GetOpId(), Status: StatusInterrupted,
 			Error: fmt.Sprintf("the host has no record of op %s any more; it may have run", req.GetOpId())}
+	}
+	if req.GetRunId() != "" {
+		r.advance(req)
 	}
 	return &hostpb.CallReply{OpId: req.GetOpId(), Status: StatusRefused, Error: neverReceived + req.GetOpId()}
 }

@@ -123,12 +123,19 @@ func (c *Caller) send(ctx context.Context, client hostpb.HostClient, p *pending)
 	case StatusDone, StatusFailed, StatusRefused, StatusInterrupted:
 	default:
 		state, text = StatusFailed, clip(fmt.Sprintf("the host answered with status %q: %s", state, text))
+		reply.Status, reply.Error = state, text
 	}
 	err = c.ops.AnswerHostOp(context.WithoutCancel(ctx), id, state, text, c.now())
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err != nil {
-		p.sending = false
+		// A conflict is a record answered already, by the call this
+		// resend raced: nothing is left to ask.
+		if errors.Is(err, store.ErrConflict) {
+			delete(c.requests, id)
+		} else {
+			p.sending = false
+		}
 		return nil, fmt.Errorf("hostcall: record the answer to %s: %w", id, err)
 	}
 	delete(c.requests, id)
@@ -168,7 +175,8 @@ func clip(text string) string {
 	if len(text) <= maxErrorText {
 		return text
 	}
-	return strings.ToValidUTF8(text[:maxErrorText], "") + fmt.Sprintf("...(%d more bytes)", len(text)-maxErrorText)
+	cut := strings.ToValidUTF8(text[:maxErrorText], "")
+	return cut + fmt.Sprintf("...(%d more bytes)", len(text)-len(cut))
 }
 
 // NeverReceived says whether reply is the host's refusal of a repeat it

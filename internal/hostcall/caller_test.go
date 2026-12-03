@@ -305,11 +305,15 @@ func TestHostErrorTextIsCut(t *testing.T) {
 	if reply.GetError() != want || rec.text != want {
 		t.Fatalf("answer's error %d bytes, stored %d bytes; want both %d", len(reply.GetError()), len(rec.text), len(want))
 	}
-	if _, err = NewCaller(rec).Call(ctx, host, oddStatus{}, &hostpb.CallRequest{RunId: "run-b", Generation: 1, Op: "boot"}); err != nil {
-		t.Fatal(err)
+	odd, err := NewCaller(rec).Call(ctx, host, oddStatus{}, &hostpb.CallRequest{RunId: "run-b", Generation: 1, Op: "boot"})
+	if err != nil || odd.GetStatus() != StatusFailed || odd.GetError() != rec.text {
+		t.Fatalf("answer with an unknown status = %v, %v; want failed, as recorded", odd.GetStatus(), err)
 	}
 	if !strings.HasSuffix(rec.text, "more bytes)") || len(rec.text) > maxErrorText+32 {
 		t.Fatalf("stored %d bytes for an unknown status; want at most %d and the cut counted", len(rec.text), maxErrorText+32)
+	}
+	if got := clip(strings.Repeat("a", maxErrorText-1) + "é"); got != strings.Repeat("a", maxErrorText-1)+"...(2 more bytes)" {
+		t.Fatalf("cut through a character = %q", got[maxErrorText-8:])
 	}
 }
 
@@ -328,4 +332,37 @@ type recorded struct {
 func (r *recorded) AnswerHostOp(ctx context.Context, id, state, errText string, at time.Time) error {
 	r.text = errText
 	return r.DB.AnswerHostOp(ctx, id, state, errText, at)
+}
+
+// A resend that raced the call's own answer finds the record answered
+// and keeps nothing of the call.
+func TestResendAfterTheAnswerKeepsNothing(t *testing.T) {
+	t.Parallel()
+	db, host, l := setup(t)
+	ctx := context.Background()
+	c := NewCaller(db)
+	seen := &seenRequest{HostClient: l}
+	if _, err := c.Call(ctx, host, seen, &hostpb.CallRequest{RunId: "run-a", Generation: 1, Op: "boot"}); err != nil {
+		t.Fatal(err)
+	}
+	q := seen.req
+	op := &store.HostOp{ID: q.GetOpId(), HostID: host, RunID: domain.RunID(q.GetRunId()), Generation: q.GetGeneration(), Seq: q.GetSeq(), Op: q.GetOp()}
+	if _, err := c.Resend(ctx, l, op); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("resend of an answered call = %v; want the conflict", err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.requests) != 0 {
+		t.Fatalf("requests held after the resend: %d; want none", len(c.requests))
+	}
+}
+
+type seenRequest struct {
+	hostpb.HostClient
+	req *hostpb.CallRequest
+}
+
+func (s *seenRequest) Call(ctx context.Context, q *hostpb.CallRequest, opts ...grpc.CallOption) (*hostpb.CallReply, error) {
+	s.req = q
+	return s.HostClient.Call(ctx, q, opts...)
 }

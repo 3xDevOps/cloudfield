@@ -86,8 +86,8 @@ func TestCallOnAClosedLinkFails(t *testing.T) {
 	c := NewCaller(db)
 	failed := make(chan error)
 	go func() {
-		_, err := c.Call(ctx, host, hostpb.NewHostClient(cc), &hostpb.CallRequest{RunId: "run-a", Generation: 1, Op: "boot"})
-		failed <- err
+		_, cerr := c.Call(ctx, host, hostpb.NewHostClient(cc), &hostpb.CallRequest{RunId: "run-a", Generation: 1, Op: "boot"})
+		failed <- cerr
 	}()
 	<-started
 	open, err := db.OpenHostOps(ctx, host)
