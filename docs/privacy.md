@@ -703,9 +703,13 @@ an emoji), other default-ignorables, U+2028, U+2029 and U+2800.
   loads the first non-empty of `AGENTS.override.md` and `AGENTS.md` at the
   start of every run
   ([Codex: AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md)).
-  The other files load when they apply, and a skill or command can run
-  shell commands when it is used
-  ([Claude Code: skills](https://code.claude.com/docs/en/skills)). Import
+  Every Claude Code session holds each skill's description, and by
+  default Claude can invoke a skill on its own when it is relevant; the
+  skill's full content loads when invoked, and a skill or command can run
+  shell commands then
+  ([Claude Code: skills](https://code.claude.com/docs/en/skills)). Claude
+  delegates to a subagent in `agents/` on its own, from its `description`
+  ([Claude Code: subagents](https://code.claude.com/docs/en/sub-agents)). Import
   runs nothing, but agent memory can be another person's agent's notes:
   read the files in the export file before you import.
 - Every text is scanned with gitleaks again, with the workspace name,
