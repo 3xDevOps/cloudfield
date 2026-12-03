@@ -1,9 +1,9 @@
 name: Nightly
 
-# Builds the newest main commit with green push CI as vX.Y.Z-nightly.N, at
-# most every 4 hours or at once by an admin's "build now", signs it with the
+# Builds the newest main commit with green push CI as vX.Y.Z-nightly.N,
+# about every hour or at once by an admin's "build now", signs it with the
 # nightly key in the nightly environment, moves nightly.json and
-# aether-edge:nightly, and once a day prunes nightlies older than 14 days.
+# aether-edge:nightly, and once a day prunes nightlies older than 3 days.
 # Nothing runs until an admin sets the repository variable NIGHTLY_ENABLED
 # to true; pruning also needs NIGHTLY_PRUNE_ENABLED. CONTRIBUTING.md,
 # Releases, says what must exist first.
@@ -11,7 +11,9 @@ run-name: ${{ github.event_name == 'workflow_dispatch' && 'Nightly, build now' |
 
 on:
   schedule:
-    - cron: '*/30 * * * *'
+    # Every 30 minutes, off the hour and the half hour, where GitHub delays
+    # and drops the most scheduled runs.
+    - cron: '13,43 * * * *'
     # The daily prune.
     - cron: '7 4 * * *'
   workflow_dispatch:
@@ -217,7 +219,7 @@ jobs:
           cache: false
       - name: Build main's nightly-plan
         run: go build -o "$RUNNER_TEMP/nightly-plan" ./scripts/nightly-plan
-      - name: Prune nightlies older than 14 days
+      - name: Prune nightlies older than 3 days
         env:
           GH_TOKEN: ${{ github.token }}
           NIGHTLY_PLAN: ${{ runner.temp }}/nightly-plan
