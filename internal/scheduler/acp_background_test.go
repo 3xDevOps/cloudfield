@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -47,17 +48,11 @@ func newBackgroundEnv(t *testing.T, agent string, installed bool, opts ...func(*
 			}
 		}
 	}
-	// The supervisor exits 0 on SIGUSR1 and 1 on SIGUSR2.
-	e.rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
-		c, err := e.rt.get(id)
-		if err != nil {
-			return 1, "", err
-		}
-		switch strings.Join(argv, " ") {
-		case "/bin/sh -c kill -USR1 1":
-			c.exitNow(0)
-		case "/bin/sh -c kill -USR2 1":
-			c.exitNow(1)
+	// A session VM's exec runs as the session user, who may not signal the
+	// guest's PID 1.
+	e.rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
+		if strings.HasPrefix(strings.Join(argv, " "), "/bin/sh -c kill ") {
+			return 1, "", nil
 		}
 		return 0, "", nil
 	}
@@ -110,8 +105,8 @@ func TestBackgroundRunOverACPFinishesOnEndTurn(t *testing.T) {
 	if !assistantSaid("pong")(items) || !turnEnded("end_turn", 1)(items) {
 		t.Fatalf("the item log does not hold the one turn: %+v", items)
 	}
-	if !slices.ContainsFunc(e.rt.execRuns(), func(call fakeExecCall) bool { return slices.Contains(call.argv, "kill -USR1 1") }) {
-		t.Fatalf("the container was not ended with SIGUSR1: %+v", e.rt.execRuns())
+	if sent := e.rt.sent(); !slices.Equal(sent, []syscall.Signal{syscall.SIGUSR1}) {
+		t.Fatalf("the container was ended with %v, want SIGUSR1", sent)
 	}
 }
 
@@ -148,6 +143,9 @@ func TestBackgroundRunOverACPFailsOnAnotherStop(t *testing.T) {
 	got := e.waitStoreStatus(t, run.ID, domain.RunFailed)
 	if want := exitedFailedReasonPrefix + "1: the agent's turn ended: cancelled"; got.Reason != want {
 		t.Fatalf("reason %q, want %q", got.Reason, want)
+	}
+	if sent := e.rt.sent(); !slices.Equal(sent, []syscall.Signal{syscall.SIGUSR2}) {
+		t.Fatalf("the container was ended with %v, want SIGUSR2", sent)
 	}
 }
 

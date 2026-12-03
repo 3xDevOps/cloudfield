@@ -133,6 +133,22 @@ func (e *engine) stop(ctx context.Context, key string, grace time.Duration) erro
 	return e.shutDown(ctx, rec, true)
 }
 
+// signal has the helper, which runs as root, signal Main: an exec runs as
+// the session user, who may not signal the helper.
+func (e *engine) signal(ctx context.Context, key string, sig syscall.Signal) error {
+	if _, err := e.requireRunning(ctx, key, "signal"); err != nil {
+		return err
+	}
+	h, err := e.helper(key)
+	if err != nil {
+		return err
+	}
+	if err = h.Process(guest.MainID).Signal(ctx, sig); err != nil {
+		return fmt.Errorf("vm runtime: signal the main process of VM %s: %w", key, err)
+	}
+	return nil
+}
+
 // endMain ends Main and reports its exit code, and whether the helper
 // confirmed that it ended.
 func endMain(ctx context.Context, main process, grace time.Duration) (int, bool) {

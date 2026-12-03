@@ -871,16 +871,6 @@ func TestBackgroundRunMovedToAnAccountThatRefusesItsModelEnds(t *testing.T) {
 	e.share(t)
 	writeHomeFiles(t, e.ownerHome, ".codex/auth.json")
 	e.sched.UseUsageFallback(UsageFallback{Usage: codexUsage{}, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
-	e.rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
-		c, err := e.rt.get(id)
-		if err != nil {
-			return 1, "", err
-		}
-		if strings.Join(argv, " ") == "/bin/sh -c kill -USR2 1" {
-			c.exitNow(1)
-		}
-		return 0, "", nil
-	}
 	var creates atomic.Int32
 	e.rt.createHook = func() {
 		if creates.Add(1) == 2 {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"syscall"
 	"time"
 
 	acp "github.com/coder/acp-go-sdk"
@@ -215,14 +216,14 @@ func (d *acpDriver) endOneShot(entry *supervised, ok bool, idle agentstatus.Repo
 			entry.exitDetail = idle.Reason
 		}
 		d.s.mu.Unlock()
-		signal := "USR2"
+		signal := syscall.SIGUSR2
 		if ok {
-			signal = "USR1"
+			signal = syscall.SIGUSR1
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), acpStopGrace+10*time.Second)
 		defer cancel()
-		if code, _, stderr, err := d.s.cfg.Runtime.Exec(ctx, cid, []string{"/bin/sh", "-c", "kill -" + signal + " 1"}, ""); err != nil || code != 0 {
-			slog.Warn("scheduler: end the background run's container", "run", entry.runID, "code", code, "stderr", stderr, "error", err)
+		if err := d.s.cfg.Runtime.Signal(ctx, cid, signal); err != nil {
+			slog.Warn("scheduler: end the background run's container", "run", entry.runID, "signal", signal, "error", err)
 		}
 	}()
 }

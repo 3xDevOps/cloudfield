@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -351,6 +352,13 @@ func (r *e2eRuntime) Exec(_ context.Context, id runtime.ID, _ []string, _ string
 		return 0, "", "", err
 	}
 	return 127, "", "exec: not supported by the e2e runtime", nil
+}
+
+func (r *e2eRuntime) Signal(_ context.Context, id runtime.ID, _ syscall.Signal) error {
+	if _, err := r.get(id); err != nil {
+		return err
+	}
+	return errors.New("signal: not supported by the e2e runtime")
 }
 
 func (r *e2eRuntime) Wait(ctx context.Context, id runtime.ID) (runtime.ExitStatus, error) {
