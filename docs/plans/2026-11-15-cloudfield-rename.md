@@ -617,7 +617,7 @@ servers only through `migrate-names`, if its harness trial passes); in
 containers the new paths become the real ones, with `aether-internal`,
 `/opt/aether`, `/aether-cache` and `/home/aether` kept as mounts or links
 and `/run/aether` mounted in new containers until R3. Not superseded: old
-names keep working with no end date, Windows keeps `aether.exe` as the
+command names keep working with no end date, Windows keeps `aether.exe` as the
 real file, and `AETHER_*` variables stay set and read. Until each rename
 ships, this decision describes the product.
 
@@ -669,7 +669,9 @@ Superseded by [Names under the hood](2026-12-03-names-under-the-hood.md)
 copies until a floor, and images are published under both names.
 `aether-release.json` stays. Only the session images are in the first
 build; release files and the edge image wait for the owner's word, so the
-release page keeps its `aether-*` files until they are built.
+release page keeps its `aether-*` files until they are built. The one
+exception is `cloudfield-android.apk`, which the Android id's pull
+requests publish in R1.
 
 ### 7. Repository names and the old domain
 

@@ -20,9 +20,9 @@ id), 2 (edge command), 3 (real files; in-container paths, whose new names
 become the real ones: `aether-internal`, `/opt/aether`, `/aether-cache` and
 `/home/aether` stay as mounts or links, `/run/aether` stays until new
 containers stop getting it in R3, and the other `/run/aether-*` and
-`/tmp/aether-*` session paths are not in new containers from R1, only in
-old ones; sessions set `CLOUDFIELD_*` beside `AETHER_*`, which stay set and
-read for good), 5 (the
+`/tmp/aether-*` session paths are not in new containers from the release
+that ships their row, which is not in the first build; sessions set
+`CLOUDFIELD_*` beside `AETHER_*`, which stay set and read for good), 5 (the
 Android id; the desktop id stays), 6 (release files and images), 8 (MCP
 names), 9 (VM names) and the "What stays `aether`" list of
 `docs/plans/2026-11-15-cloudfield-rename.md`, except the names this plan marks
@@ -74,7 +74,8 @@ Android id row (marked *now*). Every other row waits for the owner's word.
 
 1. The two trials, before the pull requests that depend on them: the
    systemd harness (server-host PR 4, its cases against `v0.10.0` first)
-   and the MCP deny-rule script (in MCP PR 2). Designs:
+   and the MCP deny-rule script (in MCP PR 2; Part A before PRs 3 to 5 are
+   built, Part B on their branch build before they merge). Designs:
    [trials/](../../research/2026-12-03-names-under-the-hood/trials/README.md).
 2. R1's core rows: everything that is an alias, accept-both,
    new-install-only or text. Each row is its own small pull request through
@@ -97,7 +98,8 @@ Rules for every pull request of the build:
 
 The first build is **46 pull requests**: core 42 (R1 32, R2 8, R3 2, the 2
 copy-sweep pull requests included) and the Android id's 4 (R1). By release:
-R1 36, R2 8, R3 2.
+R1 36, R2 8, R3 2. The Android id also needs releases PR 2, so the
+tracker schedules 47 (R1 37); see below.
 
 Core rows that pull a non-core row with them: none. Each core row whose
 *Moves with* names a non-core row is built without it:
@@ -237,7 +239,7 @@ first build is 46; counting releases PR 2 on its own, it is 47 (R1 37).
 | fallback author `<id>@aether.local` -> `<id>@cloudfield.local` | `git log`, `cloudfield member` | rename | low | 2 | R1->R2 | co-author trailers | |
 | commit subject `aether: ` -> `cloudfield: ` | `git log --oneline`, squash titles | rename | low | 1 | R1 | - | yes |
 | signing key title `aether <id>`, `~/.ssh/aether_signing.pub` | GitHub key settings, `ls ~/.ssh` | rename (new keys) | low | 1 | R1 | - | |
-| `aether:` in push and fetch refusals | `remote: aether: rejected ...` | rename | low | 1 | R1 | CLI error prefix | yes |
+| `aether:` in push and fetch refusals | `remote: aether: rejected ...` | rename; done on `main` by #1577 | low | 1 | done | CLI error prefix | yes |
 | checkout keys `aether.base`, `aether.branch`, `aether.workspace` | `git config --list` in `/workspace` | rename | low | 1 | R1 | - | |
 | legacy branches `aether/run-*` | branch lists, pull requests | leave: open PR heads and stored rows | none | 0 | - | - | |
 | `refs/aether/sessions/<run-id>` and the other `refs/aether/*`; temp names `aether-patch-*` ... | `docs/failure-handling.md:1905` (admin), the uninstall line `rm -rf /tmp/aether-patch-*` | leave: older servers hide only the exact `refs/aether` from fetches (`internal/gitengine/engine.go:341-349`) and evidence refs are long-lived; the uninstall line must remove what released servers made | none | 0 | - | - | |
@@ -284,7 +286,8 @@ The old-name copy floor comes at least 90 days after R1 is stable.
 
 The release sections below describe full B. In the first build each
 release carries only its rows marked *yes* or *now*; the release notes
-name only what shipped (for example, no release files in R1).
+name only what shipped (for example, of the release files only
+`cloudfield-android.apk` in R1).
 
 ### What "a release in between" really buys
 
@@ -308,7 +311,7 @@ group uses the same two rules, adopted here once:
    carries a database schema step. `preflight` already refuses a release
    whose schema is below the database's, even with `--allow-downgrade`
    (`internal/serverupdate/preflight.go:117-119`), and an older binary
-   refuses a newer database (`internal/store/migrate.go:2959`).
+   refuses a newer database (`internal/store/migrate.go:3029`).
 
 **Ruling: no new version floor.** The schema step is the floor (proposed by
 the sessions and server-host designs). One narrow addition: on a server whose
@@ -347,6 +350,10 @@ MCP tools lose their `aether_` prefix: beside each deny or ask rule on a
 Cloudfield tool, add its new form now (`docs/connectors.md` gives each
 form: session settings, the remote connector in your own Claude Code, and
 a claude.ai connector, `mcp__claude_ai_<server>__<tool>`)."*
+
+The note's MCP sentence, from "Next release", ships only if the MCP
+trial's Part A has passed (decision 8); otherwise R1's note ends at "keeps
+working".
 
 ### R2: switches that need R1 in every program that reads them
 
@@ -435,14 +442,16 @@ for (ii). Neither has run.
   need Linux 6.8 or newer, and the stock kernels of Ubuntu 22.04 and Debian
   12, which carry 249 and 252, are older (not checked; the trial records
   `uname -r`).
-- **(ii) A scripted check on a test server, before MCP PRs 3 to 5 are
-  built**, with a real Enhanced Claude Code session and a ChatGPT and a
-  Claude connector. The script ships in MCP PR 2; the connector part runs
-  against a branch build of PR 3 on the test server. Its Part A runs on
+- **(ii) A scripted check on a test server, in two parts**, with a real
+  Enhanced Claude Code session and a ChatGPT and a Claude connector. The
+  script is written in MCP PR 2, and Part A runs from that branch before
+  PR 2 merges and before PRs 3 to 5 are built. Part A runs on
   `v0.11.0-nightly.5`, because Always allow is not in `v0.10.0`; the cases
-  marked "also v0.10.0" are run on the stable release too. It must answer:
+  marked "also v0.10.0" are run on the stable release too. Part B needs
+  the new names served, so it runs on an unmerged branch build of PRs 2 to
+  5 on the test server, before any of PRs 3 to 5 merges. It must answer:
   does Claude Code apply a `permissions.deny` on an MCP tool in
-  `bypassPermissions` (documented yes, confirmed by case A2), and an ask
+  `bypassPermissions` (documented yes, to be checked by case A2), and an ask
   rule; which forms match (`mcp__<server>`,
   `mcp__<server>__*`, one tool) and whether a rule on
   `mcp__aether__aether_send` matches `mcp__cloudfield__send` (expected no);
@@ -453,6 +462,16 @@ for (ii). Neither has run.
   names collide across connectors; how Codex and opencode store a per-tool
   deny. If the answers show that deny rules cannot be protected, decision 8
   turns to keeping the names (its option (e)).
+
+  The twin-rule paragraph of MCP PR 2 (`docs/connectors.md`,
+  `docs/mcp-bridge.md`) and the MCP sentence of R1's release note ship only
+  after Part A passes, so no person is told to add new-name rules for names
+  the owner has not taken. If the names stay (e): PRs 3 to 5 are not built;
+  PR 2 does not merge, and its script and Part A's results stay with the
+  trial; PR 1 is not built, or, if it has merged, stays, as it only reads
+  names nothing serves. If Part B turns decision 8 to (e) after R1 carried
+  the sentence, the paragraph is removed and the next release note says the
+  names stay; the twins people added are harmless (case A11).
 
 Neither adds a pull request: the harness is server-host PR 4, the script is
 part of MCP PR 2.
@@ -555,7 +574,7 @@ among the names left for later.
    opposite of what the owner asked for. Under any rename, saved allow rules for
    `mcp__aether__aether_*` ask again, and saved **deny** rules stop
    applying, silently. Enhanced Claude sessions run with
-   `bypassPermissions` (`internal/harness/harness.go:454`) and a run with
+   `bypassPermissions` (`internal/harness/harness.go:456`) and a run with
    Always allow approves any request whatever the tool (`internal/scheduler/auto_allow.go:25-73`), so a
    deny rule is the only thing that stops such a tool, and after the rename
    the tool runs. Claude Code's documentation says deny rules block in every
@@ -579,7 +598,7 @@ among the names left for later.
    files, whose formats Cloudfield does not read; and the **remote
    connector** in a person's own Claude Code. The connector serves one tool
    list, and the server never learns the name a person registered it under
-   (`aether` per `docs/connectors.md:328`), so after R2 a rule on
+   (`aether` per `docs/connectors.md:335`), so after R2 a rule on
    `mcp__aether__aether_pr_merge` must have the twin `mcp__aether__pr_merge`,
    not `mcp__cloudfield__pr_merge`; a claude.ai connector reaches Claude
    Code as `mcp__claude_ai_<server>__<tool>`, a third form with its own
@@ -591,7 +610,8 @@ among the names left for later.
    after R2. Approve the names; the protection is not settled: each review
    round found a new way a deny is lost, and it rests on untried behaviour
    of Claude Code and the connector clients, which the scripted trial
-   answers before PRs 3 to 5 are built ("Two migrations that need a
+   answers (Part A before PRs 3 to 5 are built, Part B before they merge)
+   ("Two migrations that need a
    trial"). Keeping (e) is the better call if the trial shows deny rules
    cannot be protected.
    **Decided:** (a) only if the scripted trial shows that saved deny and ask
@@ -763,8 +783,8 @@ Documented, to be confirmed by the MCP trial:
 
 - **Deny rules in `bypassPermissions`.** Claude Code's permission-modes
   documentation says deny rules block in every mode, `bypassPermissions`
-  included; the protection in decision 8 rests on it. Confirmed by trial
-  case A2. Decision 8.
+  included; the protection in decision 8 rests on it. To be checked by
+  trial case A2. Decision 8.
 - **Ask rules under Always allow.** An ask rule still prompts in
   `bypassPermissions`, and Always allow answers that prompt with allow
   (`internal/scheduler/auto_allow.go:25-73`), so an ask rule stops nothing
@@ -826,7 +846,7 @@ outlive the process are written only after the trial commits, and PR 1's schema
 step keeps every binary without the readers off a moved host (`preflight`
 refuses a lower schema even with `--allow-downgrade`,
 `internal/serverupdate/preflight.go:117-119`; an older binary refuses a newer
-database, `internal/store/migrate.go:2959`). Here "R1->R2" means readers and
+database, `internal/store/migrate.go:3029`). Here "R1->R2" means readers and
 fresh installs in R1, the move of existing hosts in R2.
 
 ### /var/lib/aether -> /var/lib/cloudfield
@@ -1068,7 +1088,7 @@ archive lacks it, before anything starts. Where `findmnt -n
 sudo systemctl stop cloudfield-server
 sudo mv /var/lib/cloudfield /var/lib/cloudfield.before-restore
 sudo tar xzf b.tgz -C /
-for d in ssh edge push slack; do if [ -d /var/lib/cloudfield.before-restore/$d ] && [ ! -e /var/lib/aether/$d ]; then sudo cp -a /var/lib/cloudfield.before-restore/$d /var/lib/aether/; fi; done
+sudo sh -c 'for d in ssh edge push slack; do if [ -d /var/lib/cloudfield.before-restore/$d ] && [ ! -e /var/lib/aether/$d ]; then cp -a /var/lib/cloudfield.before-restore/$d /var/lib/aether/; fi; done'
 sudo cloudfield-server migrate-names
 ```
 
@@ -1100,11 +1120,16 @@ sudo systemctl stop cloudfield-server
 sudo mkdir /var/lib/cloudfield/.before-restore
 sudo find /var/lib/cloudfield -mindepth 1 -maxdepth 1 ! -name .before-restore ! -name lost+found -exec mv -t /var/lib/cloudfield/.before-restore {} +
 sudo tar xzf b.tgz -C /var/lib/cloudfield --strip-components=3
-for d in ssh edge push slack; do if [ -d /var/lib/cloudfield/.before-restore/$d ] && [ ! -e /var/lib/cloudfield/$d ]; then sudo cp -a /var/lib/cloudfield/.before-restore/$d /var/lib/cloudfield/; fi; done
+sudo sh -c 'for d in ssh edge push slack; do if [ -d /var/lib/cloudfield/.before-restore/$d ] && [ ! -e /var/lib/cloudfield/$d ]; then cp -a /var/lib/cloudfield/.before-restore/$d /var/lib/cloudfield/; fi; done'
 sudo cloudfield-server migrate-names
 ```
 
 `--strip-components=3` drops `var/lib/aether/` or `var/lib/cloudfield/`.
+The copy-back runs whole under `sudo sh -c`, tests included: the data
+directory is root's with mode 0700 (`StateDirectoryMode=0700`,
+`packaging/systemd/aether-server.service`), so from an unprivileged shell
+every `[ -d ... ]` is false and the loop would skip each copy, silently.
+The harness runs both blocks from a sudoer's non-root shell.
 After a pre-move archive the mount holds a regular `aether.db` under the
 `/var/lib/aether` link; `migrate-names` finds the directory pair done,
 exchanges the database pair and rewrites the old prefix. The disk needs room
@@ -1621,11 +1646,16 @@ The `cloudfield` link exists from `v0.8.7-beta.15` (`links.go:22`).
 unit uses it; `aetherEdgeSSH` also accepts `cloudfield`, `cloudfield.exe`. New
 values name `cloudfield`; old values keep working and are rewritten when
 `ssh-config`, `link --repo` or `daemon install` runs again. 2 (R1): where no
-`aether-server` sits beside the CLI, install and update make `cloudfield` the
+`aether-server` sits beside the CLI, and `cloudfield` is absent or the link
+to `aether` that `Link` makes, install and update make `cloudfield` the
 real file and `aether` a relative link, by four renames that each leave both
 names working: hard-link `aether` to `.cloudfield.swap-<random>`, rename it
 over `cloudfield`, symlink `.aether.swap-<random>` -> `cloudfield`, rename it
-over `aether`. 3 (R1, main): `scripts/install.sh` writes that layout. The old
+over `aether`. Anything else at `cloudfield` is someone else's file, which
+`v0.10.0` already leaves alone (`ErrNameTaken`, `links.go:92-109` at
+`v0.10.0`): the swap does not run, both files stay as they are, and the CLI
+says so once. 3 (R1, main): `scripts/install.sh` writes that layout, under
+the same condition. The old
 name is never dropped (decision 5). Server hosts swap only through
 `migrate-names`, and the "refuse a release older than R1" rule is theirs, not
 needed here.
@@ -1640,8 +1670,8 @@ aether left it unchanged" (`link.go:242`); the value works. No trial rollback.
 file; the next start finishes, and `update` finishes a pending swap first. If
 an older updater ran in that state, the new CLI finds two files with different
 inodes and prints the command below.
-**By hand.** Nothing, unless the directory is root-owned; then the CLI prints
-once:
+**By hand.** Nothing, unless the directory is root-owned; then, where step 2's
+condition holds, the CLI prints once:
 `sudo ln -f /usr/local/bin/aether /usr/local/bin/cloudfield && sudo ln -sfn cloudfield /usr/local/bin/aether`.
 **What breaks.** Scripts calling `.../aether`: covered. Not covered: an
 `install.sh` from an older tag, or the older docs' `install -m 0755
@@ -2083,10 +2113,10 @@ After R1, sessions launched by the new server carry `cloudfield` names (R2 for V
 Shared facts for every subsection, stated once:
 
 - **A session outlives the server process.** `systemctl restart aether-server` during an update stops no container or VM; each keeps the mounts, variables and names the server that launched it gave it. A member home is shared by containers of both generations.
-- **Switch gate** (the last subsection): names that live on the host are written only after the update trial commits (`commitWhenServing`, called at `cmd/aether-server/main.go:501`, defined at `:521`), so the trial's automatic rollback (at most `maxTrialBoots = 2` starts or `trialDeadline = 5m`, `internal/serverupdate/trial.go:26,30`) never meets a new name. Each release that starts writing such a name carries a schema step, so `cloudfield server update --version <older> --allow-downgrade` is refused by `preflight` (`internal/serverupdate/preflight.go:117-119`) and an older binary put back by hand refuses the database (`internal/store/migrate.go:2959`).
+- **Switch gate** (the last subsection): names that live on the host are written only after the update trial commits (`commitWhenServing`, called at `cmd/aether-server/main.go:501`, defined at `:521`), so the trial's automatic rollback (at most `maxTrialBoots = 2` starts or `trialDeadline = 5m`, `internal/serverupdate/trial.go:26,30`) never meets a new name. Each release that starts writing such a name carries a schema step, so `cloudfield server update --version <older> --allow-downgrade` is refused by `preflight` (`internal/serverupdate/preflight.go:117-119`) and an older binary put back by hand refuses the database (`internal/store/migrate.go:3029`).
 - **Per container.** The server picks old or new names per container the way `containerCLI` already does for the command (`internal/scheduler/coordination.go:331-342`): Docker by `Inspect().MountTargets`, a VM by its stored `record.Mounts` (`internal/runtime/vm/record.go:81`). Today VM sessions always get old text (`createdCLI`, `coordination.go:324-329`).
 - **After the fingerprint.** A kept terminal is recreated when its spec's fingerprint changes (`internal/scheduler/terminal.go:335-343`, `:351-375`), losing unsaved changes. New mounts and variables go in `createContainer` (`internal/scheduler/environment.go:459-473`), which runs after the fingerprint.
-- **Base tests**, reused below: `TestIntegrationUpgradeFromReleaseMidTurn` (`internal/server/upgrade_release_integration_test.go:34`, run with `CLOUDFIELD_UPGRADE_FROM` (today `AETHER_UPGRADE_FROM`), `docs/testing.md:359`, `:429`) run from the `v0.10.0` server binary instead of the nightly it uses today, with a second session launched after the update: the first keeps old names, the second has new ones; a downgrade case in the same file that starts the old binary on the new data directory and expects the `migrate.go:2959` refusal; `TestIntegrationRestartAcceptance` and `TestIntegrationRestartScaling` (`internal/server/restart_integration_test.go:391`, `:368`, with `CLOUDFIELD_RESTART_FULL=1`, `docs/testing.md:412`) on the release that switches; `TestIntegrationRestartWork` (`internal/server/restart_work_integration_test.go:55`). `make test-edge-upgrade` and `scripts/update-smoke*` do not touch these names.
+- **Base tests**, reused below: `TestIntegrationUpgradeFromReleaseMidTurn` (`internal/server/upgrade_release_integration_test.go:34`, run with `CLOUDFIELD_UPGRADE_FROM` (today `AETHER_UPGRADE_FROM`), `docs/testing.md:359`, `:429`) run from the `v0.10.0` server binary instead of the nightly it uses today, with a second session launched after the update: the first keeps old names, the second has new ones; a downgrade case in the same file that starts the old binary on the new data directory and expects the `migrate.go:3029` refusal; `TestIntegrationRestartAcceptance` and `TestIntegrationRestartScaling` (`internal/server/restart_integration_test.go:391`, `:368`, with `CLOUDFIELD_RESTART_FULL=1`, `docs/testing.md:412`) on the release that switches; `TestIntegrationRestartWork` (`internal/server/restart_work_integration_test.go:55`). `make test-edge-upgrade` and `scripts/update-smoke*` do not touch these names.
 
 ### `aether-internal` -> `cloudfield-internal` (agent text, hook output, `ps`)
 
@@ -2352,7 +2382,7 @@ Members: `CONFIG_LOCALVERSION="-aether"` (`images/kernel/config-x86_64:6`), `KBU
 **Downgrade and trial rollback.** Covered: rollback happens before commit; `--allow-downgrade` and hand-placed binaries meet the schema refusal. Every stable since `v0.8.7` moved the schema (113, 114, 120), so this blocks nothing already allowed.
 **Half-finished.** A crash before commit is a trial boot; the trial's own rules restart or roll back.
 **By hand.** Nothing.
-**What breaks.** An operator who downgrades below a switching release must restore `aether.db.pre-update` with the binary, as for any schema change.
+**What breaks.** An operator who downgrades below a switching release after its update committed must restore a database backup taken before that update with the binary, as for any schema change: `Commit` removes the trial's `aether.db.pre-update` (`internal/serverupdate/trial.go:409-419`), which only the automatic rollback before commit restores.
 **Tests.** `internal/serverupdate/trial_test.go`: the gate stays closed until `Commit`. `TestIntegrationRestartWork` starts builds by hand with no swap record (`internal/server/restart_work_integration_test.go:46-54`), so every start there is not a trial, and the upgrade test skips the staged trial (`upgrade_release_integration_test.go:26-31`); neither can test the gate. A new integration case stages a real update (`serverupdate.Stage`, leaving a `verifying` `swap.json` and a snapshot) so the second build boots as a trial, launches a session before the commit and asserts old host names, kills the build before it commits, lets the rollback run, and asserts the previous binary finds no new name; a second run lets the trial commit and asserts the next session gets new names.
 **Cost and risk.** 1 PR. Medium: it touches the update trial.
 **Moves with.** Every host-side rename.
@@ -2667,7 +2697,7 @@ would silently install the wrong version or into the wrong directory.
 **On a live server**: nothing; the scripts run only when a person runs them.
 **Downgrade and trial rollback**: unaffected. **Half-finished**: not
 possible, help text only. **By hand**: nothing. **What breaks**: nothing;
-`AETHER_VERSION=... curl ... | sh` keeps working. **Tests**:
+`curl ... | AETHER_VERSION=... sh` keeps working. **Tests**:
 `scripts/install-test.sh`, `scripts/install-test.ps1` already cover both
 names; upgrade and restart suites not touched.
 
@@ -3279,7 +3309,7 @@ counted. `scripts/public-audit.sh` checks `Aether` only in docs and templates
 
 Today an agent in a session calls `mcp__aether__aether_report`, Codex titles
 the call `mcp.aether.aether_report`, ChatGPT and Claude list `aether_*` tools
-under the Cloudfield connector, and `docs/connectors.md:328` tells a person to
+under the Cloudfield connector, and `docs/connectors.md:335` tells a person to
 `claude mcp add ... aether`. After R2 new sessions and connector lists show
 the MCP server `cloudfield` with unprefixed tools (`mcp__cloudfield__report`,
 `launch_session`); old names still work in calls and in sessions started
@@ -3363,7 +3393,8 @@ middleware (`AddReceivingMiddleware`, `mcp/server.go:1770`) rewrites it first.
    and text naming new tools; for an old container or a VM session, all as
    today. Nothing writes a new name yet; `createContainer` sets
    `CLOUDFIELD_MCP_LEAVE_OUT` empty in every container, so no later launch
-   passes a flag this release's bridge does not know. `docs/connectors.md` and
+   passes a flag this release's bridge does not know. Only once the trial's
+   Part A has passed, `docs/connectors.md` and
    `docs/mcp-bridge.md` gain the paragraph on deny and ask rules, so people
    add the twins while they are still harmless: a session rule
    `mcp__aether__aether_<tool>` gets `mcp__cloudfield__<tool>`; a rule for
@@ -3376,7 +3407,7 @@ middleware (`AddReceivingMiddleware`, `mcp/server.go:1770`) rewrites it first.
 3. R2 (PR 3, connector): ops names, connector and assistant lists,
    `ServerName = "cloudfield"`, `instructions.md`, evals, `tools_triggered` in
    `packaging/chatgpt-plugin/plugin.json:54-78`, the connector docs, and
-   `docs/connectors.md:328` as
+   `docs/connectors.md:335` as
    `claude mcp add --transport http cloudfield https://edge.cloudfield.ai/mcp`
    with one line: an existing `aether` entry keeps working; to rename it,
    `claude mcp remove aether` first, or Claude Code lists the tools twice.
@@ -3390,7 +3421,7 @@ middleware (`AddReceivingMiddleware`, `mcp/server.go:1770`) rewrites it first.
    The release carries a schema step.
 5. R2 (PR 5, scheduler, merged before PR 4): deny rules keep the old names.
    Enhanced Claude sessions run in `bypassPermissions`
-   (`internal/harness/harness.go:454`), and Always allow approves any
+   (`internal/harness/harness.go:456`), and Always allow approves any
    permission request whatever the tool (`internal/scheduler/auto_allow.go:25-73`),
    so a saved deny is what stops a tool; under the new names
    `mcp__aether__aether_send` no longer matches `mcp__cloudfield__send` and
@@ -3455,7 +3486,7 @@ middleware (`AddReceivingMiddleware`, `mcp/server.go:1770`) rewrites it first.
    person keeps for the **remote connector** in their own Claude Code. The
    connector serves one tool list to every client, and Claude Code names a
    tool by the server name the person registered (`mcp__aether__…` per
-   `docs/connectors.md:328`), which never reaches the server: MCP's
+   `docs/connectors.md:335`), which never reaches the server: MCP's
    `initialize` carries `clientInfo`, not that name. So after R2 a deny on
    `mcp__aether__aether_pr_merge` needs the twin `mcp__aether__pr_merge`
    (or `mcp__cloudfield__pr_merge` once the person re-adds the connector as
@@ -3490,7 +3521,7 @@ their next `tools/list`; old-name calls keep working.
 made during the trial is marked, so `v0.10.0` or R1 sees only old containers.
 `--version` to an older release: refused by `preflight` on the schema step
 (`internal/serverupdate/preflight.go:117-119`) and by the older binary
-(`internal/store/migrate.go:2959`). R2 to R1 with a binary put back by hand
+(`internal/store/migrate.go:3029`). R2 to R1 with a binary put back by hand
 and the old database: R1 reads the marker and keeps new names for marked
 containers. R2 to a release before R1 by hand: marked containers list
 `report` while the old server names `aether_report`; `CoordReportReminder`
@@ -3524,7 +3555,7 @@ wholly new. A failed update is the trial's rollback. Nothing to finish.
     `"mcp__cloudfield"`. Once every rule has its twin, PR 5 stops holding
     the old names.
   - The person's own Claude Code with the remote connector added as
-    `aether` (as `docs/connectors.md:328` says): `"mcp__aether__aether_pr_merge"`
+    `aether` (as `docs/connectors.md:335` says): `"mcp__aether__aether_pr_merge"`
     gets `"mcp__aether__pr_merge"`; `"mcp__aether"` covers both and needs
     nothing. Added under another name `<name>` (`claude mcp list` shows it):
     `"mcp__<name>__aether_pr_merge"` gets `"mcp__<name>__pr_merge"`.
@@ -3597,7 +3628,8 @@ wholly new. A failed update is the trial's rollback. Nothing to finish.
 - By the owner, once, on a test server: a ChatGPT and a Claude connector added
   before R2 and used after it (list refresh, a call by old name, approval
   prompts). This is the connector part of the trial PR 2's script runs
-  before PRs 3 to 5 are built ("Two migrations that need a trial", first
+  (Part A before PRs 3 to 5 are built, Part B on their branch build before
+  they merge) ("Two migrations that need a trial", first
   page).
 
 **Cost and risk.** 5 PRs, **high** (raised from medium by review 02): nothing
@@ -3610,7 +3642,7 @@ connector in a person's own Claude Code, depends on the manual step before
 R2.
 
 1. `feat(dashboard)`: read both server names, tool schemes and reminder leads (R1).
-2. `feat(server)`: names table, per-container marker choice, both leads, call alias, the deny-rule twin paragraph in `docs/connectors.md` and `docs/mcp-bridge.md`, and the script of the trial on the first page, run by hand on a test server before PRs 3 to 5 are built (R1).
+2. `feat(server)`: names table, per-container marker choice, both leads, call alias, the deny-rule twin paragraph in `docs/connectors.md` and `docs/mcp-bridge.md` (only if the trial's Part A passed), and the script of the trial on the first page, whose Part A is run by hand on a test server from this branch before it merges (R1; if the names stay, it does not merge, see the first page).
 3. `feat(connector)`: new tool names in ops, connector, assistant, `ServerName`, evals, connector docs, `claude mcp add ... cloudfield` (R2).
 4. `feat(scheduler)`: marker behind the gate, bridge names, ACP name, environment value, coordhooks text, schema step, `docs/mcp-bridge.md`, `docs/harnesses.md`, `docs/coordination.md` (R2).
 5. `fix(scheduler)`: keep the aether MCP names for a session whose saved deny or ask rules name them, and leave out a tool that such a session or a micro VM session denies only under the new name (R2, merged before PR 4).
