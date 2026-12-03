@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"errors"
 	"io"
 	"maps"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/moby/moby/api/types/build"
 	"github.com/moby/moby/api/types/container"
@@ -178,16 +180,19 @@ func TestDockerStorageRereadsUsageThatRacedAContainerRemoval(t *testing.T) {
 		reads     int32
 		measured  bool
 		wantError string
+		limit     time.Duration
 	}{
-		{"vanished snapshot then success", []string{vanished, measured}, 2, true, ""},
-		{"vanished init snapshot then success", []string{initKey, measured}, 2, true, ""},
-		{"vanished layer snapshot then success", []string{layerGone, measured}, 2, true, ""},
-		{"negative size then success", []string{negative, measured}, 2, true, ""},
-		{"vanished snapshot every time", []string{vanished, vanished, vanished, measured}, dockerUsageReads, false, "rw layer snapshot not found for container 0123abcd"},
-		{"negative size every time", []string{negative, negative, negative, measured}, dockerUsageReads, false, "unknown category sizes"},
-		{"other error", []string{otherFail, measured}, 1, false, "database is locked"},
+		{"vanished snapshot then success", []string{vanished, measured}, 2, true, "", 0},
+		{"vanished init snapshot then success", []string{initKey, measured}, 2, true, "", 0},
+		{"vanished layer snapshot then success", []string{layerGone, measured}, 2, true, "", 0},
+		{"negative size then success", []string{negative, measured}, 2, true, "", 0},
+		{"vanished snapshot every time", []string{vanished, vanished, vanished, measured}, dockerUsageReads, false, "rw layer snapshot not found for container 0123abcd", 0},
+		{"negative size every time", []string{negative, negative, negative, measured}, dockerUsageReads, false, "unknown category sizes", 0},
+		{"other error", []string{otherFail, measured}, 1, false, "database is locked", 0},
+		{"limit ends during the pause", []string{vanished, measured}, 1, false, "rw layer snapshot not found for container 0123abcd", dockerUsageRereadPause / 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			var reads atomic.Int32
 			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
@@ -210,7 +215,13 @@ func TestDockerStorageRereadsUsageThatRacedAContainerRemoval(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { _ = cli.Close() }()
-			u := (&Docker{cli: cli}).StorageUsage(t.Context(), t.TempDir())
+			ctx := t.Context()
+			if tc.limit > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, tc.limit)
+				defer cancel()
+			}
+			u := (&Docker{cli: cli}).StorageUsage(ctx, t.TempDir())
 			if got := reads.Load(); got != tc.reads {
 				t.Fatalf("usage read %d times, want %d", got, tc.reads)
 			}
