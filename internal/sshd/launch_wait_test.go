@@ -787,6 +787,44 @@ func TestAMergedInKeyTheSurvivorUsedStaysTheSurvivors(t *testing.T) {
 	}
 }
 
+// The same while the absorbed member's launch still waits at the merge: it
+// starts as the survivor's without the key, which goes on answering the
+// survivor's own launch.
+func TestAMergedInWaitingLaunchLeavesTheSurvivorsKeyAlone(t *testing.T) {
+	env, whois := mergeEnv(t, nil)
+	env.runs.admitInto = env.store
+	env.setRoom(false)
+	e := waitEnv{env, t}
+	tina := addTailnetMember(t, env, "tina@example.com", domain.RoleCollaborator)
+	if _, perr := e.launch(e.member.ID, protocol.RunLaunchParams{Task: "task Y", IdempotencyKey: "k-both"}); perr == nil || perr.Code != protocol.CodeUnavailable {
+		t.Fatalf("the survivor's launch with no room = %v, want it refused", perr)
+	}
+	waited, perr := e.launch(tina.ID, protocol.RunLaunchParams{Task: "task X", IdempotencyKey: "k-both", Wait: true})
+	if perr != nil || waited.Waiting == nil {
+		t.Fatalf("a launch that asks to wait = %+v, %v", waited, perr)
+	}
+	admin := controlClient(t, env)
+	proposal := mustPropose(t, tailnetDial(t, env, whois, tina.TailnetLogin), mergeStart(t, admin), string(e.member.ID))
+	if _, err := mergeAccept(admin, proposal, true); err != nil {
+		t.Fatalf("member.merge.accept: %v", err)
+	}
+	e.setRoom(true)
+	own, perr := e.launch(e.member.ID, protocol.RunLaunchParams{Task: "task Y", IdempotencyKey: "k-both"})
+	if perr != nil || own.Run.Task != "task Y" {
+		t.Fatalf("the survivor's retry of its own launch = %q, %v; want its session", own.Run.Task, perr)
+	}
+	e.srv.startWaitingLaunches(t.Context(), e.intent(waited.Waiting.ID).CreatedAt.Add(launchRetryEvery))
+	in := e.intent(waited.Waiting.ID)
+	run, err := e.db.GetRun(t.Context(), in.ID)
+	if err != nil || in.State != domain.IntentStarted || in.IdempotencyKey != "" || run.MemberID != e.member.ID || run.Task != "task X" {
+		t.Fatalf("the merged-in launch once tried: %+v, session %+v, %v; want it started as the survivor's, without the key", in, run, err)
+	}
+	again, perr := e.launch(e.member.ID, protocol.RunLaunchParams{Task: "task Y", IdempotencyKey: "k-both"})
+	if perr != nil || again.Run.ID != own.Run.ID || !again.Replayed {
+		t.Fatalf("the survivor's key after that = session %q, %v; want %s, replayed", again.Run.ID, perr, own.Run.ID)
+	}
+}
+
 // A merge by a server that left the receipt behind brought a started
 // launch's key with nothing to compare a request to: a request under it is
 // refused, and takes no receipt that would answer the next one.
