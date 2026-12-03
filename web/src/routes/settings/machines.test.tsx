@@ -319,6 +319,19 @@ describe('Machines with hosts', () => {
     expect(screen.queryByText(noSessionsYet)).toBeNull()
   })
 
+  test('a server without hosts, behind a gateway that lists every method, shows today\u2019s page', async () => {
+    await show(full())
+    const today = page()
+    cleanup()
+    const client = hostsClient([])
+    client.hostList.mockRejectedValue(new Error('host.list: method not found: host.list'))
+    await showHosts(client)
+    useStore.setState({ capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
+    await act(async () => {})
+    expect(client.hostList).toHaveBeenCalled()
+    expect(page()).toBe(today)
+  })
+
   test('a super admin compares the fingerprint, turns a joined host on, sets its cap and workspaces, and removes it', async () => {
     const client = hostsClient([host()])
     await showHosts(client)

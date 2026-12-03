@@ -102,8 +102,10 @@ export function MachinesSection({ client = api }: { client?: CapacityClient }) {
   const listHosts = hosting?.hostList
   const readHosts = useMemo(() => (listHosts ? (signal: AbortSignal) => listHosts(signal).then((r) => r.hosts) : null), [listHosts])
   const hosts = usePolled<Host[]>(readHosts)
-  // With no host, nor a failed read of them, the page is the one machine it always was.
-  const listed = hosting !== null && ((hosts.result?.length ?? 0) > 0 || hosts.error !== '')
+  // With no host, nor a failed read of them, the page is the one machine it always was. A server without hosts
+  // answers method not found, also when the gateway lists every method.
+  const unknown = hosts.error.includes('method not found')
+  const listed = hosting !== null && !unknown && ((hosts.result?.length ?? 0) > 0 || hosts.error !== '')
   const title = listed ? 'This server (primary)' : "The server's machine"
   const hostList = listed && hosting && (
     <Hosts

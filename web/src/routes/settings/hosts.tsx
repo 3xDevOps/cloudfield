@@ -93,13 +93,13 @@ function HostSection({ host: h, client, refresh, patch }: { host: Host; client: 
   return (
     <SettingsSection title={h.name} scope={modeLabel[h.mode]}>
       <LinkRow host={h} />
+      <ReleaseRow host={h} />
       <FingerprintRow host={h} />
       {superAdmin ? <ModeRow host={h} client={client} saved={saved} /> : null}
       <HomeRow host={h} client={client} saved={saved} />
       <CapRow host={h} client={client} saved={saved} superAdmin={superAdmin} />
       {superAdmin && <WorkspacesRow host={h} client={client} saved={saved} />}
       <ReportRows host={h} />
-      <ReleaseRow host={h} />
       {superAdmin && <RemoveRow host={h} client={client} saved={saved} joined={joined} />}
     </SettingsSection>
   )
@@ -146,7 +146,12 @@ function FingerprintRow({ host: h }: { host: Host }) {
       help={h.mode === 'joined'
         ? 'Joined, not taking sessions. Compare this fingerprint with the one the command printed, then turn the machine on.'
         : <>Of this machine&apos;s key, as <Code>cloudfield-server host join</Code> printed it.</>}
-      control={<CopyButton text={h.fingerprint} label={`Copy the fingerprint of ${h.name}`} source={text} />}
+      control={(
+        <>
+          {h.mode === 'joined' && <Badge tone="needs-you" className="bg-transparent ring-1 ring-current ring-inset">Check fingerprint</Badge>}
+          <CopyButton text={h.fingerprint} label={`Copy the fingerprint of ${h.name}`} source={text} />
+        </>
+      )}
     >
       <Code ref={text} className="self-start text-ui-sm [overflow-wrap:anywhere]">{h.fingerprint}</Code>
     </SettingRow>
@@ -215,7 +220,7 @@ function HomeRow({ host: h, client, saved }: { host: Host; client: HostsClient; 
       label="Let this machine serve my home"
       labelFor={id}
       help={joined
-        ? 'A machine that serves your home can read and write your agent logins and your files there. You can allow it once a super admin turns it on.'
+        ? 'A machine that serves your home can read and write your agent logins and your files there. You can allow it once a super admin picks its mode.'
         : 'A machine that serves your home can read and write your agent logins and your files there.'}
       control={(
         <Switch
@@ -248,7 +253,7 @@ function CapRow({ host: h, client, saved, superAdmin }: { host: Host; client: Ho
     <SettingRow
       label="Session cap"
       labelFor={id}
-      help={h.mode === 'joined' ? `${help} You can set it once the machine is turned on.` : help}
+      help={h.mode === 'joined' ? `${help} You can set it once a mode is picked.` : help}
       control={(
         <form
           className="flex items-center gap-2"
@@ -283,7 +288,7 @@ function WorkspacesRow({ host: h, client, saved }: { host: Host; client: HostsCl
     <SettingRow
       label="Workspaces"
       help={joined
-        ? 'Sessions of a ticked workspace may run on this machine. You can tick them once the machine is turned on.'
+        ? 'Sessions of a ticked workspace may run on this machine. You can tick them once a mode is picked.'
         : `Sessions of a ticked workspace may run on this machine. ${allowed.length === 0 ? 'None is ticked, so none may.' : `${allowed.length} of ${rows.length} ticked.`}`}
     >
       {rows.length === 0
@@ -327,7 +332,7 @@ function ReportRows({ host: h }: { host: Host }) {
       </SettingRow>
       <SettingRow
         label="Session VMs"
-        help={r.vm_host_error ? 'This machine cannot run session VMs:' : r.kvm ? 'This machine can run session VMs.' : 'This machine has no KVM, so it cannot run session VMs.'}
+        help={r.vm_host_error ? 'This machine cannot run session VMs:' : r.kvm ? 'This machine has what session VMs need.' : 'This machine has no KVM, so it cannot run session VMs.'}
         control={r.vm_host_error || !r.kvm ? <Badge tone="failed">Cannot run VMs</Badge> : null}
       >
         {r.vm_host_error && <p className={failure}>{r.vm_host_error}</p>}

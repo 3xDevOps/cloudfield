@@ -8328,7 +8328,8 @@ Categories:
     `cloudfield-server host join` to run its session VMs. When the server
     answers `host.list` (`hosts.tsx`), the page reads it on the same
     schedule as `server.capacity`. With no host, and no failed read of
-    them, the page is exactly the one above. With one, the first section is
+    them, the page is exactly the one above; so is it when `host.list`
+    answers `method not found`. With one, the first section is
     titled **This server (primary)**, and each host follows it as its own
     section, titled with its name, its mode as a badge (`Joined, not taking
     sessions`, `Off`, `Only when named`, `On`):
@@ -8336,9 +8337,10 @@ Categories:
       or `Not connected` since the server started; the server's last
       refusal of the host's key (`refusal`) verbatim; and `Another machine
       is connected with this host's key` when `second_connection_at` is set.
+    - **Release**, with `Needs update` when `needs_update` is set.
     - **Fingerprint** of the host's key, with a copy button. A `joined`
-      host says to compare it with the one the join command printed, then
-      turn the machine on.
+      host carries `Check fingerprint` and says to compare it with the one
+      the join command printed, then turn the machine on.
     - **Mode**, for a super admin: **Off**, **Only when named** and **On**
       as pills, each with one line on what it means. A `joined` host has
       none chosen; picking one opens **Is this the machine you joined?**
@@ -8356,7 +8358,6 @@ Categories:
       at what the host keeps free, and **Session VMs** with
       `vm_host_error` verbatim. With no current report the page says when
       the last one arrived, or that none has, and shows no figure.
-    - **Release**, with `Needs update` when `needs_update` is set.
     - **Remove this machine**, for a super admin, behind a confirmation
       that says what removing does not erase (`host.remove`).
 
