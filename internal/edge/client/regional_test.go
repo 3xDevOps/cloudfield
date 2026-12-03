@@ -64,7 +64,7 @@ func newRegionalWorld(t *testing.T) *regionalWorld {
 	w.route = w.toRelay
 	srv := httptest.NewUnstartedServer(nil)
 	w.relay = "http://" + srv.Listener.Addr().String()
-	relay := regional.New(regional.Config{Origin: w.relay, EdgeKey: key.Public().(ed25519.PublicKey)}).Handler()
+	relay := regional.New(regional.Config{Origin: w.relay, EdgeKeys: []ed25519.PublicKey{key.Public().(ed25519.PublicKey)}}).Handler()
 	srv.Config.Handler = http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		dump, _ := httputil.DumpRequest(r, false)
 		w.mu.Lock()
