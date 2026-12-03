@@ -986,6 +986,7 @@ func (d *Docker) Inspect(ctx context.Context, id ID) (ContainerInfo, error) {
 	}
 	out := ContainerInfo{
 		Image:        info.Container.Config.Image,
+		ImageID:      info.Container.Image,
 		User:         info.Container.Config.User,
 		Env:          append([]string(nil), info.Container.Config.Env...),
 		MountTargets: targets,

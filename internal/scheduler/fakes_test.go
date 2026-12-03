@@ -508,9 +508,10 @@ func (r *fakeRuntime) Inspect(_ context.Context, id runtime.ID) (runtime.Contain
 		env = append(env, key+"="+value)
 	}
 	info := runtime.ContainerInfo{
-		Image: c.spec.Image,
-		User:  c.spec.User,
-		Env:   env,
+		Image:   c.spec.Image,
+		ImageID: "id-of-" + c.spec.Image,
+		User:    c.spec.User,
+		Env:     env,
 
 		Fingerprint: c.spec.Fingerprint,
 	}
@@ -553,7 +554,14 @@ func (r *fakeRuntime) Commit(_ context.Context, id runtime.ID, tag string, label
 	if r.imageLabels == nil {
 		r.imageLabels = make(map[string]map[string]string)
 	}
-	r.imageLabels[tag] = maps.Clone(labels)
+	// Like both runtimes, the image keeps the labels of the one the
+	// container started from, labels replacing those of the same keys.
+	inherited := map[string]string{}
+	if c, ok := r.containers[id]; ok {
+		maps.Copy(inherited, r.imageLabels[c.spec.Image])
+	}
+	maps.Copy(inherited, labels)
+	r.imageLabels[tag] = inherited
 	return nil
 }
 

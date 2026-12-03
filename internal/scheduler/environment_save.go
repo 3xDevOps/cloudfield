@@ -62,13 +62,20 @@ func (s *Scheduler) SaveEnvironment(ctx context.Context, member domain.MemberID)
 	if err != nil {
 		return "", fmt.Errorf("scheduler: save environment: inspect the terminal: %w", err)
 	}
-	previous := starting
+	labels := map[string]string{previousImageLabel: starting}
+	// Both runtimes keep the labels of the image a terminal started from,
+	// so a save from a saved image carries its standard-image labels on.
 	if isMemberImage(member, info.Image) {
-		previous = info.Image
+		labels[previousImageLabel] = info.Image
+	} else {
+		labels[standardImageLabel] = info.Image
+		if info.ImageID != "" {
+			labels[standardImageIDLabel] = info.ImageID
+		}
 	}
 	name := strings.ToLower(rand.Text())
 	pending, tag := pendingImageRepo(member)+":"+name, memberImageRepo(member)+":"+name
-	if err := s.cfg.Runtime.Commit(ctx, sup.containerID, pending, map[string]string{previousImageLabel: previous}); err != nil {
+	if err := s.cfg.Runtime.Commit(ctx, sup.containerID, pending, labels); err != nil {
 		return "", fmt.Errorf("scheduler: save environment: %w", err)
 	}
 	// Launches by this member, or on their account, need the cache lock;

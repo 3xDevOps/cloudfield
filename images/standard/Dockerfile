@@ -98,6 +98,14 @@ RUN curl -fsSL https://sh.rustup.rs \
     done \
     && chmod -R a+w "${RUSTUP_HOME}" "${CARGO_HOME}"
 
+# What this image itself holds, so a member's installs can be told from it
+# in every image saved from this one. Keep this step last.
+RUN mkdir -p /usr/share/aether/baseline \
+    && cd /usr/share/aether/baseline \
+    && apt-mark showmanual | LC_ALL=C sort > apt-manual \
+    && ls /etc/apt/sources.list.d | LC_ALL=C sort > apt-sources \
+    && find /usr/local /opt -mindepth 1 -maxdepth 2 | LC_ALL=C sort > paths
+
 WORKDIR /workspace
 
 CMD ["/bin/bash"]
