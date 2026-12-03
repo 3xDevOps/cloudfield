@@ -385,7 +385,7 @@ func TestMemberImportNeverEchoesASecret(t *testing.T) {
 	"preferences":[
 		{"text":"Prefer table output for lists","enabled":true,"workspace":"` + token + `"},
 		{"text":"` + hiddenInText + `","enabled":true,"workspace":""},
-		{"text":"token=Qm​FzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy","enabled":true,"workspace":""},
+		{"text":"token=Qm\u200bFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy","enabled":true,"workspace":""},
 		{"text":"` + hiddenInText + strings.Repeat(" and more", 60) + `","enabled":true,"workspace":""}],
 	"notes":[
 		{"workspace":"` + token + `","kind":"gotcha","text":"Run make deps first.","files":[],"scope":"workspace","pinned_for_me":false},
