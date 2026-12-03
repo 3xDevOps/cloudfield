@@ -18,6 +18,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/localops"
 	"github.com/3xDevOps/cloudfield/internal/overlay"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 	"github.com/3xDevOps/cloudfield/internal/syncd"
 	"github.com/3xDevOps/cloudfield/internal/webgate"
 )
@@ -570,8 +571,19 @@ func (g *Gateway) pickWorkspace(r *http.Request, wsID string) (protocol.Workspac
 	case 1:
 		return wl.Workspaces[0], nil
 	default:
-		return protocol.Workspace{}, &protocol.Error{Code: protocol.CodeInvalidState, Message: "multiple workspaces; link with `cloudfield link <server-address-or-id> --repo <path> --workspace <name-or-id>`"}
+		return protocol.Workspace{}, &protocol.Error{Code: protocol.CodeInvalidState, Message: "multiple workspaces; link with `" + cli.LinkCommand(g.local.snapshot()) + " --repo <path> --workspace <name-or-id>`"}
 	}
+}
+
+func noLinkedRepo(cfg cli.Config) *protocol.Error {
+	return &protocol.Error{Code: protocol.CodeInvalidState, Message: "no linked repo; re-run `" + cli.LinkCommand(cfg) + " --repo <path> --workspace <name-or-id>`"}
+}
+
+// noAetherRemote names the link command that adds the remote for ws to
+// cfg's repository.
+func noAetherRemote(cfg cli.Config, ws protocol.Workspace) *protocol.Error {
+	return &protocol.Error{Code: protocol.CodeInvalidState, Message: cfg.Repo + " has no aether remote yet; add it first with the Add remote button or `" +
+		cli.LinkCommand(cfg) + " --repo " + shellquote.Quote(cfg.Repo) + " --workspace " + ws.ID + "`"}
 }
 
 // repoWorkspace resolves what every repo verb needs before it runs git:
@@ -587,7 +599,7 @@ func (g *Gateway) repoWorkspace(r *http.Request, body []byte) (cli.Config, proto
 	}
 	cfg := g.local.snapshot()
 	if cfg.Repo == "" {
-		return cfg, protocol.Workspace{}, &protocol.Error{Code: protocol.CodeInvalidState, Message: "no linked repo; re-run `cloudfield link <server-address-or-id> --repo <path> --workspace <name-or-id>`"}
+		return cfg, protocol.Workspace{}, noLinkedRepo(cfg)
 	}
 	ws, perr := g.pickWorkspace(r, params.WorkspaceID)
 	if perr != nil {
@@ -629,6 +641,9 @@ func (g *Gateway) localRepoPush(r *http.Request, body []byte) (any, *protocol.Er
 		return nil, perr
 	}
 	comparison, err := localops.CompareBranch(cfg.Repo, ws.BaseBranch)
+	if errors.Is(err, localops.ErrNoAetherRemote) {
+		return nil, noAetherRemote(cfg, ws)
+	}
 	if perr := repoGitError(err); perr != nil {
 		return nil, perr
 	}
@@ -691,6 +706,9 @@ func (g *Gateway) localRepoFastForward(r *http.Request, body []byte) (any, *prot
 		return nil, perr
 	}
 	result, err := localops.FastForward(cfg.Repo, ws.BaseBranch)
+	if errors.Is(err, localops.ErrNoAetherRemote) {
+		return nil, noAetherRemote(cfg, ws)
+	}
 	if perr := repoGitError(err); perr != nil {
 		return nil, perr
 	}
@@ -738,7 +756,7 @@ func (g *Gateway) localPull(r *http.Request, body []byte) (any, *protocol.Error)
 	}
 	cfg := g.local.snapshot()
 	if cfg.Repo == "" {
-		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: "no linked repo; re-run `cloudfield link <server-address-or-id> --repo <path> --workspace <name-or-id>`"}
+		return nil, noLinkedRepo(cfg)
 	}
 	callParams, err := json.Marshal(protocol.RunIDParams{RunID: params.RunID})
 	if err != nil {
@@ -781,7 +799,7 @@ func (g *Gateway) localPullSwitch(r *http.Request, body []byte) (any, *protocol.
 	}
 	cfg := g.local.snapshot()
 	if cfg.Repo == "" {
-		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: "no linked repo; re-run `cloudfield link <server-address-or-id> --repo <path> --workspace <name-or-id>`"}
+		return nil, noLinkedRepo(cfg)
 	}
 	callParams, err := json.Marshal(protocol.RunIDParams{RunID: params.RunID})
 	if err != nil {
@@ -818,7 +836,7 @@ func (g *Gateway) localSyncStart(_ *http.Request, body []byte) (any, *protocol.E
 	defer g.local.switching.RUnlock()
 	cfg := g.local.snapshot()
 	if cfg.Repo == "" {
-		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: "no linked repo; re-run `cloudfield link <server-address-or-id> --repo <path> --workspace <name-or-id>`"}
+		return nil, noLinkedRepo(cfg)
 	}
 	err := g.local.sync.Start(cfg.Repo, params.RunID, params.Force, g.cfg.Backend.Sync, g.reportSyncConflict)
 	if err != nil {

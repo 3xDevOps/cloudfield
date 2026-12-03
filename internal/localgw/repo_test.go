@@ -168,6 +168,34 @@ func TestLocalRepoPushRefusesAnEmptyRepo(t *testing.T) {
 	}
 }
 
+// A clone without the aether remote is told the link command of the
+// profile the gateway serves, with its own repository and workspace.
+func TestLocalRepoPushNamesTheLinkThatAddsTheRemote(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	local := t.TempDir()
+	localGit(t, local, "init", "-b", "main")
+	localGit(t, local, "commit", "--allow-empty", "-m", "first")
+	list, err := json.Marshal(protocol.WorkspaceListResult{
+		Workspaces: []protocol.Workspace{{ID: "wsp_1", Name: "myproject", BaseBranch: "main"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := &verbStubBackend{apiStubBackend: apiStubBackend{
+		results: map[string]json.RawMessage{protocol.MethodWorkspaceList: list},
+	}}
+	g := newVerbGateway(t, backend, cli.Config{Addr: "host:2222", User: "alice", Repo: local, Active: "prod"})
+	for _, verb := range []string{"repo.push", "repo.fast-forward"} {
+		rec := do(g, http.MethodPost, "/local/v1/"+verb, `{}`, true)
+		perr := decodeError(t, rec.Body.Bytes())
+		if want := "`cloudfield link host:2222 --name prod --repo " + local + " --workspace wsp_1`"; perr.Code != protocol.CodeInvalidState || !strings.HasSuffix(perr.Message, want) {
+			t.Errorf("%s: error = %+v, want it to end with %s", verb, perr, want)
+		}
+	}
+}
+
 func TestLocalRepoPushRequiresLinkedRepo(t *testing.T) {
 	g := newVerbGateway(t, &verbStubBackend{}, cli.Config{Addr: "host:2222"})
 	rec := do(g, http.MethodPost, "/local/v1/repo.push", `{}`, true)

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,11 +16,46 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
+	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
+
+// LinkCommand is the `cloudfield link` command that links cfg's server
+// again: with --name for a named profile, whose key the link then uses
+// and which it saves into, and with --edge for an edge link whenever a
+// link by server id alone would pick another edge.
+func LinkCommand(cfg Config) string {
+	command := "cloudfield link " + shellquote.Quote(cmp.Or(cfg.ServerID, cfg.Addr))
+	if cfg.Active != "" {
+		command += " --name " + shellquote.Quote(cfg.Active)
+	}
+	if cfg.ServerID != "" && !SameEdge(defaultEdge(), cfg.EdgeURL) {
+		command += " --edge " + shellquote.Quote(cfg.EdgeURL)
+	}
+	return command
+}
+
+// defaultEdge is the edge `cloudfield link <server-id>` picks without
+// --edge, "" when it cannot be told.
+func defaultEdge() string {
+	dir, err := Dir()
+	if err != nil {
+		return ""
+	}
+	linked, err := LinkedEdges()
+	if err != nil {
+		return ""
+	}
+	client, err := edgeclient.Choose(dir, "", linked)
+	if err != nil {
+		return ""
+	}
+	return client.URL()
+}
 
 // LinkOptions controls one server link operation.
 type LinkOptions struct {
