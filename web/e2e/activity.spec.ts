@@ -38,6 +38,7 @@ test('Activity narrows the log from one filter and switches to agent messages', 
   // failing it shows what the list holds before the new filter's rows arrive.
   let probe: 'pass' | 'hold' | 'fail' = 'pass'
   let probes = 0
+  const reads: number[] = []
   let release = () => {}
   let held = Promise.resolve()
   const hold = () => {
@@ -45,7 +46,9 @@ test('Activity narrows the log from one filter and switches to agent messages', 
     held = new Promise<void>((resolve) => { release = resolve })
   }
   await page.route('**/api/v1/workspace.timeline', async (route) => {
-    if (route.request().postDataJSON().after_seq !== Number.MAX_SAFE_INTEGER) return route.continue()
+    const after = route.request().postDataJSON().after_seq
+    reads.push(after)
+    if (after !== Number.MAX_SAFE_INTEGER) return route.continue()
     probes++
     if (probe === 'fail') return route.fulfill({ status: 500 })
     if (probe === 'hold') await held
@@ -83,6 +86,18 @@ test('Activity narrows the log from one filter and switches to agent messages', 
   await expect.poll(() => probes).toBeGreaterThan(failed)
   await expect(page.getByRole('alert').filter({ hasText: 'workspace.timeline: 500' })).toHaveCount(0)
   await expect(rows.filter({ hasText: runState })).toHaveCount(0)
+
+  // A live event the new filter selects lands in the list before the retry;
+  // the retry still finds the head instead of reading from the log's start.
+  probe = 'fail'
+  await show('Session protection')
+  await expect(page.getByRole('alert').filter({ hasText: 'workspace.timeline: 500' })).toBeVisible()
+  probe = 'pass'
+  const since = reads.length
+  await alice.api.rpc('run.protect', { run_id: run.id, protected: false })
+  await expect(page.getByRole('alert').filter({ hasText: 'workspace.timeline: 500' })).toHaveCount(0)
+  expect(reads[since]).toBe(Number.MAX_SAFE_INTEGER)
+  await expect(rows.first()).toContainText(/removed the session.s protection/)
 
   await show('Session state')
   await expect(rows.first()).toBeVisible()

@@ -149,17 +149,23 @@ export function useLiveFeed(active: boolean, client: Api = api): void {
     return useStore.subscribe((s, prev) => {
       if (s.lastSeq === prev.lastSeq || s.feedLoading) return
       if (!s.feedError && !s.feedTruncated) return
-      // Nothing loaded means the opening probe may never have found the
-      // head; draining from zero would page the log from its start.
-      void (s.feed.length === 0 ? openFeed(useStore, client) : drain(useStore, client))
+      void retry(useStore, client)
     })
   }, [active, client])
 
   useEffect(() => {
     const reconnected = live && !wasLive.current
     wasLive.current = live
-    if (reconnected && active && !useStore.getState().feedLoading) void drain(useStore, client)
+    if (reconnected && active && !useStore.getState().feedLoading) void retry(useStore, client)
   }, [live, active, client])
+}
+
+/**
+ * A cursor still at zero means no opening probe has found the head: live
+ * events may sit in the list, but draining would page the log from its start.
+ */
+function retry(store: RootStore, client: Api): Promise<void> {
+  return store.getState().feedCursor === 0 ? openFeed(store, client) : drain(store, client)
 }
 
 /**
