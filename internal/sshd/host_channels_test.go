@@ -106,6 +106,14 @@ func TestHostChannelsOnThePrimary(t *testing.T) {
 	if reply, lerr := calls.List(ctx, &hostpb.ListRequest{}); lerr != nil || !reply.GetGroupFrozen() {
 		t.Fatalf("List = %v, %v", reply, lerr)
 	}
+	// Calls on the down channel are no heartbeat: the control connection
+	// is still judged silent by heartbeats alone.
+	e.srv.hosts.mu.Lock()
+	control := e.srv.hosts.hosts[h.ID].control
+	e.srv.hosts.mu.Unlock()
+	if now := time.Now(); e.srv.hosts.silent(h.ID, control, now) || !e.srv.hosts.silent(h.ID, control, now.Add(hostproto.Grace+time.Second)) {
+		t.Fatal("silent with the down channel open: want false within grace and true after it")
+	}
 
 	payload := []byte(`{"run_id":"run-a","generation":1,"port":2}`)
 	go func() {
