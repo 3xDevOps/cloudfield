@@ -1,0 +1,56 @@
+diff --git a/web/src/components/shell/app-shell.tsx b/web/src/components/shell/app-shell.tsx
+index ec93a4ffc..e521aaa33 100644
+--- a/web/src/components/shell/app-shell.tsx
++++ b/web/src/components/shell/app-shell.tsx
+@@ -28,6 +28,7 @@ export function AppShell() {
+   const setProfileOpen = useStore((s) => s.setProfileOpen)
+   const mobile = useIsMobile()
+   const badge = useBadging()
++  const mock = localStorage.getItem('mock1296')
+   const stacked = useStore((s) => mobile && s.route.name === 'run')
+   return (
+     <div className={cn('flex h-full min-h-0 flex-col bg-canvas text-ui text-text', stacked && 'pt-[var(--safe-top)]')}>
+@@ -42,9 +43,12 @@ export function AppShell() {
+         Skip to content
+       </a>
+       {!stacked && <TopBar />}
+-      <StaleBanner />
++      {mock === 'reserve' ? (
++        <div className="h-[61px] shrink-0 overflow-hidden border-b border-seam bg-chrome coarse:h-[81px]"><StaleBanner /></div>
++      ) : mock !== 'overlay' && <StaleBanner />}
+       <SignedOutAlert />
+       <div className="relative flex min-h-0 flex-1 overflow-clip">
++        {mock === 'overlay' && <div className="absolute inset-x-0 top-0 z-40 shadow-lg"><StaleBanner /></div>}
+         <Sidebar />
+         <main
+           id="main"
+diff --git a/web/src/components/xterm-host.tsx b/web/src/components/xterm-host.tsx
+index 1ac62ceee..d02c301eb 100644
+--- a/web/src/components/xterm-host.tsx
++++ b/web/src/components/xterm-host.tsx
+@@ -329,6 +329,7 @@ export function useXterm({
+   onBeforeDispose,
+ }: XtermOptions = {}): XtermController {
+   const [host, setHost] = useState<HTMLDivElement | null>(null)
++  const mockFresh = useStore((s) => localStorage.getItem('mock1296') !== 'hold' || (s.hydrated && s.staleSince === null))
+   const onDataRef = useRef(onData)
+   const onBinaryRef = useRef(onBinary)
+   const onResizeRef = useRef(onResize)
+@@ -519,7 +520,7 @@ export function useXterm({
+ 
+ 
+   useEffect(() => {
+-    if (!enabled || !host) return
++    if (!enabled || !host || !mockFresh) return
+     serverSize.current = null
+     requestedSize.current = standardGeometry
+ 
+@@ -739,7 +740,7 @@ export function useXterm({
+         setFindOpen(false)
+       }
+     }
+-  }, [clearModifiers, enabled, host, scrollback, updateModifiers])
++  }, [clearModifiers, enabled, host, mockFresh, scrollback, updateModifiers])
+ 
+   useEffect(() => {
+     resizeRef.current?.()
