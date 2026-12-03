@@ -90,6 +90,12 @@ picks another option alone.
     E2c (admit and reservations). Home: H3a (a renamed-away node answers
     ESTALE) is built; H3b (locks) is a written plan in #1493.
 
+19. **`end` cuts a stuck VM at once (E2d, with the holds):** the engine's
+    End kills by `cgroup.kill` first, without the VM lock, then takes the
+    lock to record; the runner lets `end`, and only `end`, start while a
+    call of the same run is running, after its context was cancelled.
+    Every other engine call is bounded at 30 minutes.
+
 Rule for every pull request, unchanged: a server with no host row behaves
 exactly as today, and its recovery does not wait for anything; a test
 proves it. Nothing reaches a host until L1. Migration numbers are
