@@ -125,9 +125,12 @@ func NewAgentFile(agent, path string, content []byte) AgentFile {
 // Content is the file's bytes.
 func (a AgentFile) Content() []byte { return []byte(strings.Join(a.Lines, "\n")) }
 
-// Secret is why the scanner leaves a out, for its path or its text; empty
-// when it finds nothing.
-func (a AgentFile) Secret() string { return cmp.Or(pathSecret(a.Path), Secret(string(a.Content()))) }
+// Secret is why the scanner leaves a out, for its path or for its path and
+// text scanned together, as rules such as curl-auth-user need; empty when
+// it finds nothing.
+func (a AgentFile) Secret() string {
+	return cmp.Or(pathSecret(a.Path), Secret(a.Path+"\n"+string(a.Content())))
+}
 
 // pathSecret scans the path whole and each of its names on a line of its
 // own: gitleaks' generic rule needs a delimiter after a value, so a flagged

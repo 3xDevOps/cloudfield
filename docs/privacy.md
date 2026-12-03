@@ -694,8 +694,8 @@ an emoji), other default-ignorables, U+2028, U+2029 and U+2800.
   out unless `--overwrite`, and so is a file already there that is not
   valid UTF-8. `--overwrite` replaces a file only if it still holds what
   the preview showed when checked just before the write; an edit saved
-  after that check, in the same instant as the write, is lost. Claude
-  Code loads `CLAUDE.md` and every rule without `paths` frontmatter into
+  after that check, in the same instant as the write, is lost. By default
+  Claude Code loads `CLAUDE.md` and every rule without `paths` frontmatter into
   every session, and the first 200 lines or 25KB of `MEMORY.md` into
   every session for its project while auto memory is on; it reads other
   memory files only when it needs them

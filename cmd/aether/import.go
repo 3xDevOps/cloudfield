@@ -40,7 +40,7 @@ func runImport(args []string) error {
 	fs.Var(&leaveOut, "leave-out", "leave out every item the file has in this workspace, named exactly as the file names it (repeatable)")
 	agentFiles := fs.Bool("agent-files", false, "write the file's agent files into your agents' directories in your home")
 	agentMemory := fs.Bool("agent-memory", false, "write the file's agent memory into your agents' directories in your home")
-	overwrite := fs.Bool("overwrite", false, "replace an agent file that is already there and differs, if it still holds what the preview showed just before the write")
+	overwrite := fs.Bool("overwrite", false, "replace an agent file that is already there and differs, if it still holds what the preview showed just before the write; a save after that check is lost")
 	dryRun := fs.Bool("dry-run", false, "print the preview and write nothing")
 	yes := fs.Bool("yes", false, "import without asking, after printing the preview")
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {

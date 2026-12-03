@@ -37,10 +37,13 @@ func secretDetector() (*detect.Detector, error) {
 	return detector, detectorErr
 }
 
+// ignoringAllowDetector reuses the default detector's config: gitleaks
+// loads it through a package-global Viper that two loads would race on.
 func ignoringAllowDetector() (*detect.Detector, error) {
 	markedOnce.Do(func() {
-		markedDetector, markedErr = detect.NewDetectorDefaultConfig()
-		if markedErr == nil {
+		var d *detect.Detector
+		if d, markedErr = secretDetector(); markedErr == nil {
+			markedDetector = detect.NewDetector(d.Config)
 			markedDetector.IgnoreGitleaksAllow = true
 		}
 	})

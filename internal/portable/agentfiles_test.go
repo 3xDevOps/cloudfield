@@ -59,8 +59,9 @@ func TestAgentFiles(t *testing.T) {
 	}
 	flagged := New(time.Now(), "", map[string]bool{SectionFiles: true})
 	flagged.AddAgentFile("claude", "skills/token="+genericSecret+"/SKILL.md", []byte("hello"))
-	if len(flagged.Files) != 0 || len(flagged.LeftOut) != 1 || flagged.LeftOut[0].Item != "claude:skills/*/*.md" {
-		t.Errorf("a file under a flagged folder name = %+v, left out %+v", flagged.Files, flagged.LeftOut)
+	flagged.AddAgentFile("claude", "commands/curl.md", []byte("-u deploy:Zq8vR2pL7xNw4Kt\n"))
+	if len(flagged.Files) != 0 || len(flagged.LeftOut) != 2 || flagged.LeftOut[0].Item != "claude:skills/*/*.md" {
+		t.Errorf("files flagged by their path = %+v, left out %+v", flagged.Files, flagged.LeftOut)
 	}
 	repeated := strings.Replace(string(b), `"files": [`, `"files": [{"agent":"claude","path":"commands/x.md","sha256":"`+NewAgentFile("claude", "commands/x.md", nil).SHA256+`","lines":[""]},`, 1)
 	if _, _, err := Read([]byte(repeated)); err == nil || !strings.Contains(err.Error(), "repeats an earlier one") {
