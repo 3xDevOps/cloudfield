@@ -136,10 +136,14 @@ function RunLimitsRow({ client }: { client: Api }) {
   const offered = caps.hasMethod('server.run_limits')
   const { limits, error, set, reload } = useServerRunLimits(client, offered)
   const [draft, setDraft] = useState<ReturnType<typeof draftOf> | null>(null)
+  const [memoryTyped, setMemoryTyped] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const identityKey = useStore((s) => s.identityKey)
-  useEffect(() => setDraft(null), [identityKey])
+  useEffect(() => {
+    setDraft(null)
+    setMemoryTyped(false)
+  }, [identityKey])
   if (!offered) return null
   if (!limits) {
     return (
@@ -156,11 +160,12 @@ function RunLimitsRow({ client }: { client: Api }) {
     setSaving(true)
     setSaveError(null)
     const current = () => useStore.getState().identityKey === identityKey
-    client.serverRunLimits({ cpus: parsed.limits.cpus ?? 0, memory_bytes: parsed.limits.memory_bytes ?? 0, pids: parsed.limits.pids ?? 0 }).then(
+    client.serverRunLimits({ cpus: parsed.limits.cpus ?? 0, memory_bytes: (memoryTyped ? parsed.limits.memory_bytes : limits.limits.memory_bytes) ?? 0, pids: parsed.limits.pids ?? 0 }).then(
       (next) => {
         if (!current()) return
         set(next)
         setDraft(null)
+        setMemoryTyped(false)
       },
       (err: unknown) => current() && setSaveError(errorSentence(err)),
     ).finally(() => setSaving(false))
@@ -176,7 +181,10 @@ function RunLimitsRow({ client }: { client: Api }) {
         </Button>
       )}
     >
-      <RunLimitsFields idPrefix="run-limit" value={shown} onChange={setDraft} placeholders={limits.default} disabled={saving} />
+      <RunLimitsFields idPrefix="run-limit" value={shown} onChange={(next) => {
+        if (next.memory !== shown.memory) setMemoryTyped(true)
+        setDraft(next)
+      }} placeholders={limits.default} disabled={saving} />
       {(parsed.error ?? saveError) && <p role="alert" className="text-ui-sm text-state-failed">{parsed.error ?? saveError}</p>}
     </SettingRow>
   )

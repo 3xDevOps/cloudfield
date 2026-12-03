@@ -47,9 +47,9 @@ func memberMerge(args []string) error {
 				return err
 			}
 			fmt.Printf("merge code %s, valid until %s\n", res.Code, res.ExpiresAt)
-			fmt.Printf("on your other sign-in run: aether member merge %s, or open Profile > Sign-ins > Merge in the dashboard\n", res.Code)
+			fmt.Printf("on your other sign-in run: cloudfield member merge %s, or open Profile > Sign-ins > Merge in the dashboard\n", res.Code)
 			fmt.Println("Anyone who enters this code can propose joining their sign-ins to your member; you will be asked to accept.")
-			fmt.Println("then accept here: aether member merge accept")
+			fmt.Println("then accept here: cloudfield member merge accept")
 			return nil
 		})
 	case "cancel":
@@ -81,7 +81,7 @@ func memberMerge(args []string) error {
 			return err
 		}
 		fmt.Printf("proposed merge %s, open until %s\n", res.ID, res.ExpiresAt)
-		fmt.Printf("on the sign-in that minted the code, member %s, run: aether member merge accept\n", res.MintedID)
+		fmt.Printf("on the sign-in that minted the code, member %s, run: cloudfield member merge accept\n", res.MintedID)
 		return nil
 	})
 }
@@ -93,7 +93,7 @@ func mergeProposal(plan protocol.MemberMergePlan, code, keep string, keepAdmin, 
 	params := protocol.MemberMergeProposeParams{Code: code, PlanDigest: plan.PlanDigest, KeepAdmin: keepAdmin}
 	printMergePlan(out, plan)
 	if !interactive && (keep == "" || !yes) {
-		return params, errors.New("aether member merge: no terminal to ask on; pass --keep <member-id> and --yes after reading the plan above")
+		return params, errors.New("cloudfield member merge: no terminal to ask on; pass --keep <member-id> and --yes after reading the plan above")
 	}
 	if keep == "" {
 		_, _ = fmt.Fprint(out, "whose settings prevail, 1 or 2? ")
@@ -103,7 +103,7 @@ func mergeProposal(plan protocol.MemberMergePlan, code, keep string, keepAdmin, 
 		case "2":
 			keep = plan.Proposer.ID
 		default:
-			return params, errors.New("aether member merge: answer 1 or 2; nothing was proposed")
+			return params, errors.New("cloudfield member merge: answer 1 or 2; nothing was proposed")
 		}
 	}
 	params.KeepSettingsOf = keep
@@ -116,7 +116,7 @@ func mergeProposal(plan protocol.MemberMergePlan, code, keep string, keepAdmin, 
 	if !yes {
 		_, _ = fmt.Fprint(out, "discard these settings and merge? [y/N]: ")
 		if !yesAnswer(in) {
-			return params, errors.New("aether member merge: nothing was proposed")
+			return params, errors.New("cloudfield member merge: nothing was proposed")
 		}
 	}
 	params.DiscardAck = true
@@ -150,7 +150,7 @@ func mergeAccept(c *protocol.Client, proposalID string, keepAdmin, yes, interact
 	if res.Merge.ArchivePath != "" {
 		_, _ = fmt.Fprintf(out, "its home was moved to %s on the server\n", res.Merge.ArchivePath)
 	}
-	_, _ = fmt.Fprintln(out, "its discarded settings are kept in: aether member merges")
+	_, _ = fmt.Fprintln(out, "its discarded settings are kept in: cloudfield member merges")
 	return nil
 }
 
@@ -166,19 +166,19 @@ func pickProposal(proposals []protocol.MemberMergeProposal, member, id string) (
 	}
 	switch {
 	case len(mine) == 0 && id != "":
-		return nil, fmt.Errorf("aether member merge accept: no open proposal %s was made with a code from this sign-in", id)
+		return nil, fmt.Errorf("cloudfield member merge accept: no open proposal %s was made with a code from this sign-in", id)
 	case len(mine) == 0:
-		return nil, errors.New("aether member merge accept: no merge was proposed with a code from this sign-in; enter the code on your other sign-in first")
+		return nil, errors.New("cloudfield member merge accept: no merge was proposed with a code from this sign-in; enter the code on your other sign-in first")
 	case len(mine) > 1:
 		ids := make([]string, len(mine))
 		for i, p := range mine {
 			ids[i] = p.ID + " from member " + p.ProposerID
 		}
-		return nil, fmt.Errorf("aether member merge accept: %d proposals are open (%s); name one: aether member merge accept <proposal-id>",
+		return nil, fmt.Errorf("cloudfield member merge accept: %d proposals are open (%s); name one: cloudfield member merge accept <proposal-id>",
 			len(mine), strings.Join(ids, ", "))
 	}
 	if mine[0].Refusal != "" || mine[0].Plan == nil {
-		return nil, fmt.Errorf("aether member merge accept: %s", mine[0].Refusal)
+		return nil, fmt.Errorf("cloudfield member merge accept: %s", mine[0].Refusal)
 	}
 	return mine[0], nil
 }
@@ -192,7 +192,7 @@ func acceptDecision(p protocol.MemberMergeProposal, keepAdmin, yes, interactive 
 		return params, err
 	}
 	if !interactive && !yes {
-		return params, fmt.Errorf("aether member merge accept: no terminal to ask on; pass --yes to accept the plan above: aether member merge accept %s --yes", p.ID)
+		return params, fmt.Errorf("cloudfield member merge accept: no terminal to ask on; pass --yes to accept the plan above: cloudfield member merge accept %s --yes", p.ID)
 	}
 	if domain.Role(plan.Minted.Role).Admin() && !keepAdmin && !yes {
 		params.KeepAdmin = askKeepAdmin(out, in, plan, plan.Minted.Role)
@@ -216,7 +216,7 @@ func acceptDecision(p protocol.MemberMergeProposal, keepAdmin, yes, interactive 
 	if !yes {
 		_, _ = fmt.Fprint(out, "accept this merge? [y/N]: ")
 		if !yesAnswer(in) {
-			return params, errors.New("aether member merge accept: not merged; aether member merge cancel drops the proposal")
+			return params, errors.New("cloudfield member merge accept: not merged; cloudfield member merge cancel drops the proposal")
 		}
 	}
 	return params, nil
@@ -281,7 +281,7 @@ func printMergeChoice(out io.Writer, plan protocol.MemberMergePlan, keep string)
 			return nil
 		}
 	}
-	return fmt.Errorf("aether member merge: --keep %s is neither %s nor %s", keep, plan.Minted.ID, plan.Proposer.ID)
+	return fmt.Errorf("cloudfield member merge: --keep %s is neither %s nor %s", keep, plan.Minted.ID, plan.Proposer.ID)
 }
 
 func printDiscarded(out io.Writer, s protocol.MergeSettings) {

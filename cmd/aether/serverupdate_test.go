@@ -345,7 +345,7 @@ func TestPrintServerUpdateStatusIncapable(t *testing.T) {
 		ServerVersion:  "v0.1.0",
 		Capable:        false,
 		Incapable:      "its binary directory is not writable by the server process",
-		ManualCommands: []string{"sudo aether update", "sudo systemctl restart aether-server"},
+		ManualCommands: []string{"sudo cloudfield update", "sudo systemctl restart aether-server"},
 	})
 	if err != nil {
 		t.Fatalf("print: %v", err)
@@ -353,7 +353,7 @@ func TestPrintServerUpdateStatusIncapable(t *testing.T) {
 	got := out.String()
 	for _, want := range []string{
 		"its binary directory is not writable by the server process",
-		"sudo aether update",
+		"sudo cloudfield update",
 		"sudo systemctl restart aether-server",
 	} {
 		if !strings.Contains(got, want) {

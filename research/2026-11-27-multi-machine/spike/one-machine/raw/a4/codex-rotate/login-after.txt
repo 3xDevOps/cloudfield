@@ -1,0 +1,5 @@
+login: 461 bytes, sha256 9287f5efcdd9, changed
+field tokens.access_token: present
+field tokens.refresh_token: present
+field last_refresh: present
+check exit=0

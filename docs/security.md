@@ -510,7 +510,7 @@ A member's own agent definition (`cloudfield agent add`) is refused on a shared
 account:
 
 ```
-scheduler: harness "<name>" is your own agent definition, which runs only on your own account; on a shared account, only a server-wide definition (aether-server --agent-definitions) can declare the login it shares
+scheduler: harness "<name>" is your own agent definition, which runs only on your own account; on a shared account, only a server-wide definition (cloudfield-server serve --agent-definitions) can declare the login it shares
 ```
 
 Sharing needs Docker Engine 26.0 or newer. An older engine refuses every
@@ -1066,6 +1066,46 @@ is a member.
 The edge operator sees server ids and host names, account identities, device
 labels, client addresses, timing and byte counts
 ([privacy.md](privacy.md#what-an-edge-stores)).
+
+## Hosts
+
+A **host** is a machine that runs session VMs for a Cloudfield server, the
+**primary**. Who may change what, checked by the primary on every call:
+
+| Change | Who | Method |
+| --- | --- | --- |
+| Turn a host on (`named` or `on`) or `off`, rename it, set its session cap | a super admin | `host.set` |
+| Remove a host and close its connections | a super admin; on the primary, `sudo cloudfield-server host remove <host-id>` | `host.remove` |
+| Allow or withdraw one workspace on a host | a super admin | `host.workspace.set` |
+| Let a host serve your home, or withdraw that | each member, for their own home only | `host.member.set` |
+
+- A host joins in mode `joined` and takes nothing until a super admin moves
+  it to `named`, `on` or `off`; it never goes back to `joined`. Before you
+  turn it on, compare the fingerprint `host.list` shows with the one the
+  host printed when it joined.
+- A host that serves your home can read and write your agent logins there.
+  Nobody else, a super admin included, can turn that on for you:
+  `host.member.set` names no member.
+- The built-in assistant and every connector are refused all five host
+  methods, `host.list` included. A connection that signed in with an edge
+  device nobody approved is refused the four changes.
+- Each change through these methods is kept in the
+  [audit history](connectors.md#audit-history) with the host's id, whoever
+  made it. `cloudfield-server host remove` on the primary writes the
+  database directly and is not recorded there.
+- `host.list` is open to every member. A member who is not a super admin
+  does not see the workspaces a host is allowed, and sees a fixed sentence
+  in place of the reason a host cannot run session VMs, which can name a
+  path on the host. Nobody sees a host's address there.
+- A removed host keeps its row, so its key is refused from then on.
+- On the primary, `sudo cloudfield-server host list` prints the hosts from
+  the database, without migrating it. Whether each is connected lives in
+  the running server's memory, so the console prints `unknown from the
+  console` for it. A name or release with a character a terminal would act
+  on is printed quoted. `host list` and `host remove` refuse a database
+  older than the binary: `update the server first`.
+- A host removed on the primary's console is disconnected at its next
+  heartbeat; one removed with `host.remove` is disconnected at once.
 
 ## ChatGPT and Claude connectors
 

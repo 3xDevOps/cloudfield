@@ -80,9 +80,9 @@ part before the `@` becomes the display name.
   server itself, so a port 2222 open beyond the tailnet cannot be used to take
   super admin first.
 - Everyone after that joins as a pending collaborator. `cloudfield link` prints
-  `linked to <server> as <name> (collaborator, pending); an admin runs: aether
+  `linked to <server> as <name> (collaborator, pending); an admin runs: cloudfield
   member approve <member-id>`, and every other command fails with `membership
-  pending admin approval; ask an admin to run: aether member approve
+  pending admin approval; ask an admin to run: cloudfield member approve
   <member-id>` until one does. Roles change with `cloudfield member role`
   ([teams.md](teams.md)).
 - `--tailnet-auto-join` skips approval, for teams whose tailnet already is the
@@ -155,7 +155,7 @@ requests to each relay's host to time it
 side of a connection at the relay it chose, so it needs outbound TCP 443 to
 each relay's host, through `HTTPS_PROXY` when that is set. A relay it cannot
 reach is never chosen, and one it cannot attach at is left until its next
-control connection.
+measurement.
 
 When an edge names a regional relay for a connection, the client also needs
 outbound TCP 443 to that relay's host. If it cannot use the relay, the
