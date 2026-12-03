@@ -384,9 +384,9 @@ python3 -c 'from PIL import Image; d = "desktop/build/icons/"; f = [Image.open(f
 ```
 
 After the set changes, copy, render and build them again. The Play feature
-graphic still shows the Aether mark and name: `python3 scripts/make-icons.py`
-(needs `pillow` and `fonttools[woff]`) draws it from
-`web/public/aether-mark.png`.
+graphic is `web/public/cloudfield-logo-small.svg` on the dark `--canvas`;
+[android/listing/README.md](android/listing/README.md#feature-graphic) has
+the setup and the command that render it again.
 
 The dashboard's icons, favicons and logo are the Cloudfield logo set's files,
 copied unchanged from `public/cloudfield/` of `3xDevOps/aether-web`:
