@@ -293,7 +293,7 @@ func TestIntegrationGitHubConnect(t *testing.T) {
 	}
 	// No gh anywhere means the image is what has to change, and the
 	// member still has to reopen the container it starts.
-	if missing.Remedy != "aether terminal stop" || missing.AdminRemedy == "" {
+	if missing.Remedy != "cloudfield terminal stop" || missing.AdminRemedy == "" {
 		t.Errorf("remedy = (%q, %q), want the reopen and an admin command", missing.Remedy, missing.AdminRemedy)
 	}
 	err = ctrl.Call(protocol.MethodGitHubConnect, struct{}{}, nil)
@@ -398,7 +398,7 @@ func TestIntegrationGitHubConnect(t *testing.T) {
 	wantCalls := []string{
 		"auth status --hostname github.com --json hosts",
 		"auth setup-git --hostname github.com",
-		"ssh-key add .ssh/aether_signing.pub --type signing --title aether " + string(member.ID),
+		"ssh-key add .ssh/aether_signing.pub --type signing --title cloudfield " + string(member.ID),
 		"ssh-key list",
 	}
 	// Every probe and every connect asks the version first; what this

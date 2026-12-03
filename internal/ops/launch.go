@@ -189,9 +189,9 @@ func signedIn(a protocol.AgentInfo) (in *bool, signedOut string) {
 	if a.LoginProblem == "" {
 		return a.LoginFound, ""
 	}
-	signedOut = a.LoginProblem + "; the account's owner signs in again on the dashboard's Agents page or with: aether agent login " + a.Name
+	signedOut = a.LoginProblem + "; the account's owner signs in again on the dashboard's Agents page or with: cloudfield agent login " + a.Name
 	if a.LoginCommand == "" {
-		signedOut = a.LoginProblem + "; the account's owner signs in again from: aether terminal"
+		signedOut = a.LoginProblem + "; the account's owner signs in again from: cloudfield terminal"
 	}
 	if a.LoginBlocksLaunch {
 		signedOut += "; a launch is refused until then, unless a workspace variable signs the agent in"

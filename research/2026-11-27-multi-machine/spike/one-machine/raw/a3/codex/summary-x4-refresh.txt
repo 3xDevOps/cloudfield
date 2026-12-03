@@ -1,0 +1,605 @@
+~/.codex
+   04:45:33.235 mkdir = -1 EEXIST (File exists)
+   04:45:33.358 mkdir = -1 EEXIST (File exists)
+   04:45:33.359 mkdir = -1 EEXIST (File exists)
+   04:45:33.360 mkdir = -1 EEXIST (File exists)
+   04:45:33.467 mkdir = -1 EEXIST (File exists)
+   04:45:33.597 mkdir = -1 EEXIST (File exists)
+   04:45:33.610 mkdir = -1 EEXIST (File exists)
+   04:45:34.109 fsync() = 0
+   04:45:34.158 fsync() = 0
+~/.codex/tmp/arg0-linux
+   04:45:33.236 mkdir = -1 EEXIST (File exists)
+   04:45:33.236 chmod = 0
+~/.codex/tmp/arg0-linux/codex-arg0EArTn7
+   04:45:33.236 mkdir = 0
+   04:45:34.342 unlinkat = 0
+~/.codex/tmp/arg0-linux/codex-arg0EArTn7/.lock
+   04:45:33.236 open O_RDWR|O_CREAT|O_LARGEFILE|O_CLOEXEC = 3
+   04:45:33.236 flock(LOCK_EX|LOCK_NB) = 0
+   04:45:34.341 unlinkat = 0
+~/.codex/tmp/arg0-linux/codex-arg0EArTn7/apply_patch
+   04:45:33.236 symlink ~ -> ~/.codex/tmp/arg0-linux/codex-arg0EArTn7/apply_patch = 0
+   04:45:34.341 unlinkat = 0
+~/.codex/tmp/arg0-linux/codex-arg0EArTn7/applypatch
+   04:45:33.236 symlink ~ -> ~/.codex/tmp/arg0-linux/codex-arg0EArTn7/applypatch = 0
+   04:45:34.342 unlinkat = 0
+~/.codex/tmp/arg0-linux/codex-arg0EArTn7/codex-linux-sandbox
+   04:45:33.236 symlink ~ -> ~/.codex/tmp/arg0-linux/codex-arg0EArTn7/codex-linux-sandbox = 0
+   04:45:34.342 unlinkat = 0
+~/.codex/auth.lock
+   04:45:33.358 open O_RDWR|O_CREAT|O_LARGEFILE|O_CLOEXEC = 10
+   04:45:33.358 flock(LOCK_EX) = 0
+~/.codex/auth.json.lock
+   04:45:33.359 open O_RDWR|O_CREAT|O_LARGEFILE|O_CLOEXEC = 11
+   04:45:33.359 flock(LOCK_EX|LOCK_NB) = 0
+~/.codex/auth.json
+   04:45:33.361 open O_WRONLY|O_LARGEFILE|O_CLOEXEC = 12
+   04:45:33.367 rename ~/.codex/.auth-PPtYRE -> ~/.codex/auth.json = 0
+   04:45:33.367 close
+~/.codex/.auth-PPtYRE
+   04:45:33.361 open O_RDWR|O_CREAT|O_EXCL|O_LARGEFILE|O_CLOEXEC = 12
+   04:45:33.361 write x1 453 bytes (pid 276659)
+   04:45:33.361 fsync() = 0
+   04:45:33.367 rename ~/.codex/.auth-PPtYRE -> ~/.codex/auth.json = 0
+~/.codex/state_5.sqlite
+   04:45:33.469 open O_RDWR|O_CREAT|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC = 10
+   04:45:33.471 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:45:33.471 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:45:33.471 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:45:33.503 open O_RDWR|O_CREAT|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC = 13
+   04:45:34.073 open O_RDWR|O_CREAT|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC = 43
+   04:45:34.140 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:45:34.165 write x75 307200 bytes (pid 276700)
+   04:45:34.179 ftruncate(307200) = 0
+   04:45:34.179 fsync() = 0
+   04:45:34.188 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:45:34.188 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=0, l_le) = 0
+   04:45:34.188 close
+~/.codex/state_5.sqlite-wal
+   04:45:33.472 open O_RDWR|O_CREAT|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC = 11
+   04:45:33.505 open O_RDWR|O_CREAT|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC = 14
+   04:45:33.903 write x86 177160 bytes (pid 276700)
+   04:45:33.951 write x28 57680 bytes (pid 276699)
+   04:45:34.074 open O_RDWR|O_CREAT|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC = 44
+   04:45:34.131 close
+   04:45:34.140 fsync() = 0
+   04:45:34.188 close
+   04:45:34.188 unlink = 0
+~/.codex/state_5.sqlite-shm
+   04:45:33.472 open O_RDWR|O_CREAT|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC = 12
+   04:45:33.473 fcntl(F_GETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:45:33.473 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:45:33.473 ftruncate(3) = 0
+   04:45:33.473 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:45:33.473 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.473 write x8 8 bytes (pid 276699)
+   04:45:33.474 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=121, l_) = 0
+   04:45:33.488 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.488 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.488 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=125, l_) = 0
+   04:45:33.488 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=125, l_) = 0
+   04:45:33.488 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=126, l_) = 0
+   04:45:33.488 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=126, l_) = 0
+   04:45:33.488 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=127, l_) = 0
+   04:45:33.488 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=127, l_) = 0
+   04:45:33.488 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=121, l_) = 0
+   04:45:33.488 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.488 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.489 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.490 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.490 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.492 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.500 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.501 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.501 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.505 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.506 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.507 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.507 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.508 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.510 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.571 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.571 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.571 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.572 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.572 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.572 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.573 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.573 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.733 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.733 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.894 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.894 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.901 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.901 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.905 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.905 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.905 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.905 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.905 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.907 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.945 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.945 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.950 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.950 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.954 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.954 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.954 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.955 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.955 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.955 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.960 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.960 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.963 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.963 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.978 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.978 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.979 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.979 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.981 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.981 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.982 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.982 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.982 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.982 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.989 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.989 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.035 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.035 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.036 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.036 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:34.041 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:34.041 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.042 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.042 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.042 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.043 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.049 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.049 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.051 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.051 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.064 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.064 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.064 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.065 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.066 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.066 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:34.068 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:34.068 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.068 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.068 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.068 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.068 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.069 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.069 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.070 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.070 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.070 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.070 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:34.071 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:34.071 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.071 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.071 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.071 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.072 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:34.072 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:34.072 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.073 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.073 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.073 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.073 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.074 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.077 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.078 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.078 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.087 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.088 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.140 fcntl(F_GETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:45:34.187 unlink = 0
+~/.codex/logs_2.sqlite
+   04:45:33.513 open O_RDWR|O_CREAT|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC = 15
+   04:45:33.514 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:45:33.515 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:45:33.515 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:45:33.575 open O_RDWR|O_CREAT|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC = 27
+   04:45:34.104 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:45:34.107 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:45:34.107 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=0, l_le) = 0
+~/.codex/logs_2.sqlite-wal
+   04:45:33.515 open O_RDWR|O_CREAT|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC = 16
+   04:45:33.577 open O_RDWR|O_CREAT|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC = 28
+   04:45:34.106 unlink = 0
+~/.codex/logs_2.sqlite-shm
+   04:45:33.516 open O_RDWR|O_CREAT|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC = 17
+   04:45:33.516 fcntl(F_GETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:45:33.516 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:45:33.516 ftruncate(3) = 0
+   04:45:33.517 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:45:33.517 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.517 write x8 8 bytes (pid 276701)
+   04:45:33.518 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=121, l_) = 0
+   04:45:33.518 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.518 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.518 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=125, l_) = 0
+   04:45:33.518 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=125, l_) = 0
+   04:45:33.518 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=126, l_) = 0
+   04:45:33.518 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=126, l_) = 0
+   04:45:33.519 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=127, l_) = 0
+   04:45:33.519 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=127, l_) = 0
+   04:45:33.519 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=121, l_) = 0
+   04:45:33.519 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.519 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.519 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.520 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.520 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.522 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.523 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.524 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.526 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.573 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.573 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.573 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.573 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.578 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.578 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.579 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.579 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.580 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=121, l_) = 0
+   04:45:33.580 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=121, l_) = 0
+   04:45:34.104 fcntl(F_GETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:45:34.105 unlink = 0
+   04:45:34.105 close
+~/.codex/goals_1.sqlite
+   04:45:33.528 open O_RDWR|O_CREAT|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC = 18
+   04:45:33.529 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:45:33.530 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:45:33.530 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:45:33.813 open O_RDWR|O_CREAT|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC = 49
+   04:45:34.109 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:45:34.111 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:45:34.111 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=0, l_le) = 0
+~/.codex/goals_1.sqlite-wal
+   04:45:33.530 open O_RDWR|O_CREAT|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC = 19
+   04:45:33.815 open O_RDWR|O_CREAT|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC = 55
+   04:45:34.110 unlink = 0
+~/.codex/goals_1.sqlite-shm
+   04:45:33.531 open O_RDWR|O_CREAT|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC = 20
+   04:45:33.531 fcntl(F_GETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:45:33.531 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:45:33.531 ftruncate(3) = 0
+   04:45:33.532 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:45:33.532 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.532 write x8 8 bytes (pid 276702)
+   04:45:33.533 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=121, l_) = 0
+   04:45:33.533 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.533 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.533 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=125, l_) = 0
+   04:45:33.533 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=125, l_) = 0
+   04:45:33.533 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=126, l_) = 0
+   04:45:33.534 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=126, l_) = 0
+   04:45:33.534 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=127, l_) = 0
+   04:45:33.534 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=127, l_) = 0
+   04:45:33.534 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=121, l_) = 0
+   04:45:33.534 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.534 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.534 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.535 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.536 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.537 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.538 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.539 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.540 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.811 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.811 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.811 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.811 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.815 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.816 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.817 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.817 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:34.061 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:34.061 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:34.066 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:34.067 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:34.067 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:34.067 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:34.109 fcntl(F_GETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:45:34.109 unlink = 0
+   04:45:34.110 close
+~/.codex/memories_1.sqlite
+   04:45:33.543 open O_RDWR|O_CREAT|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC = 21
+   04:45:33.544 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:45:33.544 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:45:33.544 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:45:34.110 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:45:34.114 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:45:34.114 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=0, l_le) = 0
+~/.codex/memories_1.sqlite-wal
+   04:45:33.545 open O_RDWR|O_CREAT|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC = 22
+   04:45:34.112 unlink = 0
+~/.codex/memories_1.sqlite-shm
+   04:45:33.545 open O_RDWR|O_CREAT|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC = 23
+   04:45:33.545 fcntl(F_GETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:45:33.546 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:45:33.546 ftruncate(3) = 0
+   04:45:33.546 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:45:33.546 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.546 write x8 8 bytes (pid 276703)
+   04:45:33.547 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=121, l_) = 0
+   04:45:33.547 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.547 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.547 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=125, l_) = 0
+   04:45:33.548 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=125, l_) = 0
+   04:45:33.548 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=126, l_) = 0
+   04:45:33.548 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=126, l_) = 0
+   04:45:33.548 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=127, l_) = 0
+   04:45:33.548 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=127, l_) = 0
+   04:45:33.548 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=121, l_) = 0
+   04:45:33.548 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.548 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.549 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.549 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.550 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.551 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.553 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.554 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.555 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:34.110 fcntl(F_GETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:45:34.111 unlink = 0
+   04:45:34.112 close
+~/.codex/queue_1.sqlite
+   04:45:33.557 open O_RDWR|O_CREAT|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC = 24
+   04:45:33.558 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:45:33.558 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:45:33.558 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:45:34.062 open O_RDWR|O_CREAT|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC = 41
+   04:45:34.106 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:45:34.108 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:45:34.108 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=0, l_le) = 0
+~/.codex/queue_1.sqlite-wal
+   04:45:33.559 open O_RDWR|O_CREAT|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC = 25
+   04:45:34.063 open O_RDWR|O_CREAT|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC = 42
+   04:45:34.107 unlink = 0
+~/.codex/queue_1.sqlite-shm
+   04:45:33.560 open O_RDWR|O_CREAT|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC = 26
+   04:45:33.560 fcntl(F_GETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:45:33.560 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:45:33.560 ftruncate(3) = 0
+   04:45:33.560 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:45:33.560 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.561 write x8 8 bytes (pid 276704)
+   04:45:33.562 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=121, l_) = 0
+   04:45:33.562 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.562 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.562 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=125, l_) = 0
+   04:45:33.562 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=125, l_) = 0
+   04:45:33.562 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=126, l_) = 0
+   04:45:33.562 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=126, l_) = 0
+   04:45:33.562 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=127, l_) = 0
+   04:45:33.562 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=127, l_) = 0
+   04:45:33.563 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=121, l_) = 0
+   04:45:33.563 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.563 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.564 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.565 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.565 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.567 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.568 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.569 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.570 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.603 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:33.603 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:34.063 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:34.064 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:34.065 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:34.065 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:45:34.106 fcntl(F_GETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:45:34.106 unlink = 0
+   04:45:34.107 close
+~/.codex/installation_id
+   04:45:33.598 open O_RDWR|O_CREAT|O_LARGEFILE|O_CLOEXEC = 29
+   04:45:33.598 flock(LOCK_SH) = 0
+~/.codex/skills
+   04:45:33.600 mkdir = -1 EEXIST (File exists)
+   04:45:33.729 mkdir = -1 EEXIST (File exists)
+   04:45:33.764 mkdir = -1 EEXIST (File exists)
+   04:45:33.764 mkdir = -1 EEXIST (File exists)
+   04:45:33.804 mkdir = -1 EEXIST (File exists)
+~/.codex/models_cache.json
+   04:45:33.610 open O_WRONLY|O_CREAT|O_TRUNC|O_LARGEFILE|O_CLOEXEC = 39
+   04:45:33.610 write x1 181 bytes (pid 276660)
+   04:45:33.610 close
+~/.codex/thread-writer-locks
+   04:45:33.721 mkdir = -1 EEXIST (File exists)
+   04:45:34.088 mkdir = -1 EEXIST (File exists)
+~/.codex/thread-writer-locks/.coordination.lock
+   04:45:33.721 open O_RDWR|O_CREAT|O_LARGEFILE|O_CLOEXEC = 36
+   04:45:33.722 flock(LOCK_EX|LOCK_NB) = 0
+   04:45:34.088 open O_RDWR|O_CREAT|O_LARGEFILE|O_CLOEXEC = 46
+   04:45:34.088 flock(LOCK_EX|LOCK_NB) = 0
+~/.codex/thread-writer-locks/01a23a38-d877-70c1-8f5a-19361759658d.lock
+   04:45:33.722 open O_RDWR|O_CREAT|O_LARGEFILE|O_CLOEXEC = 38
+   04:45:33.722 flock(LOCK_EX|LOCK_NB) = 0
+   04:45:34.089 unlink = 0
+~/.codex/sessions/2026/12/03
+   04:45:33.818 mkdir = -1 EEXIST (File exists)
+~/.codex/sessions/2026/12/03/rollout-2026-12-03T04-45-33-01a23a38-d877-70c1-8f5a-19361759658d.jsonl
+   04:45:33.818 open O_RDWR|O_CREAT|O_APPEND|O_LARGEFILE|O_CLOEXEC = 50
+   04:45:33.874 write x2 23292 bytes (pid 276663)
+   04:45:33.875 write x2 902 bytes (pid 276661)
+   04:45:33.930 write x4 9098 bytes (pid 276737)
+   04:45:33.940 write x2 2491 bytes (pid 276739)
+   04:45:33.964 write x1 766 bytes (pid 276738)
+   04:45:34.024 write x1 785 bytes (pid 276660)
+   04:45:34.029 write x1 697 bytes (pid 276740)
+   04:45:34.052 write x1 343 bytes (pid 276659)
+~/.codex/thread_history_1.sqlite
+   04:45:33.876 open O_RDWR|O_CREAT|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC = 35
+   04:45:33.878 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:45:33.878 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:45:33.878 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:45:33.886 open O_RDWR|O_CREAT|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC = 39
+   04:45:34.095 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:45:34.117 write x13 53248 bytes (pid 276784)
+   04:45:34.119 ftruncate(106496) = 0
+   04:45:34.119 fsync() = 0
+   04:45:34.127 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:45:34.127 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=0, l_le) = 0
+   04:45:34.128 close
+~/.codex/thread_history_1.sqlite-wal
+   04:45:33.878 open O_RDWR|O_CREAT|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC = 36
+   04:45:33.887 open O_RDWR|O_CREAT|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC = 40
+   04:45:33.893 write x36 74160 bytes (pid 276783)
+   04:45:34.016 write x26 53560 bytes (pid 276784)
+   04:45:34.094 close
+   04:45:34.101 fsync() = 0
+   04:45:34.125 close
+   04:45:34.126 unlink = 0
+~/.codex/thread_history_1.sqlite-shm
+   04:45:33.878 open O_RDWR|O_CREAT|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC = 37
+   04:45:33.878 fcntl(F_GETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:45:33.878 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:45:33.879 ftruncate(3) = 0
+   04:45:33.879 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:45:33.879 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.879 write x8 8 bytes (pid 276783)
+   04:45:33.879 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=121, l_) = 0
+   04:45:33.880 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.880 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.880 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=125, l_) = 0
+   04:45:33.880 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=125, l_) = 0
+   04:45:33.880 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=126, l_) = 0
+   04:45:33.880 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=126, l_) = 0
+   04:45:33.881 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=127, l_) = 0
+   04:45:33.881 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=127, l_) = 0
+   04:45:33.881 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=121, l_) = 0
+   04:45:33.881 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.881 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.881 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.882 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.882 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.883 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.884 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.884 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.885 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.887 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.888 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.888 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.888 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.890 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.890 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.893 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.893 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.931 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.931 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.931 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.931 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.934 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.934 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.935 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.935 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.936 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.936 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.936 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.936 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.938 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.938 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.939 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.939 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.941 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.941 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.941 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.941 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.944 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.944 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.944 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.944 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.958 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.958 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.958 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.958 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.961 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.961 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.965 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.965 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.968 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.968 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.968 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.968 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.970 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.970 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.970 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.970 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.974 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.974 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.977 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:33.977 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.985 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.985 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.985 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:33.986 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.011 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.011 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.014 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.014 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:34.017 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:34.017 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.018 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.019 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.019 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.019 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.022 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.022 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:34.023 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:34.023 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.025 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.025 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.025 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.026 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.028 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.028 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:34.029 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:34.029 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.030 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.030 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.030 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.030 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.033 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.033 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:34.034 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:34.035 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.046 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.046 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.046 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.046 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.050 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.050 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.053 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.053 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.056 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.056 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:34.060 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:45:34.060 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.062 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.062 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.063 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.063 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.068 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.068 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.078 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.078 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.084 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.084 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:45:34.095 fcntl(F_GETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:45:34.124 unlink = 0
+~/.codex/shell_snapshots
+   04:45:33.911 mkdir = -1 EEXIST (File exists)
+~/.codex/shell_snapshots/01a23a38-d877-70c1-8f5a-19361759658d.tmp-1796273133729296673
+   04:45:33.911 open O_WRONLY|O_CREAT|O_TRUNC|O_LARGEFILE|O_CLOEXEC = 42
+   04:45:33.911 write x1 3612 bytes (pid 276663)
+   04:45:33.911 close
+   04:45:33.922 rename ~/.codex/shell_snapshots/01a23a38-d877-70c1-8f5a-19361759658d.tmp-1796273133729296673 -> ~/.codex/shell_snapshots/01a23a38-d877-70c1-8f5a-19361759658d.1796273133729296673.sh = 0
+~/.codex/shell_snapshots/01a23a38-d877-70c1-8f5a-19361759658d.1796273133729296673.sh
+   04:45:33.922 rename ~/.codex/shell_snapshots/01a23a38-d877-70c1-8f5a-19361759658d.tmp-1796273133729296673 -> ~/.codex/shell_snapshots/01a23a38-d877-70c1-8f5a-19361759658d.1796273133729296673.sh = 0
+   04:45:34.089 unlink = 0

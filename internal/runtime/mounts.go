@@ -22,6 +22,10 @@ const (
 	reservedSudoPath          = "/usr/local/bin/sudo"
 )
 
+// ReservedPaths are the container paths whose files Cloudfield provides at
+// run time; no image or member puts them there.
+var ReservedPaths = []string{reservedRunPath, reservedOptPath, reservedCLIPath, reservedCloudfieldCLIPath, reservedSudoPath}
+
 // dockerSocketPaths are the host spellings of the Docker control socket.
 // A mount source must never be the socket or a directory containing it.
 // Variable (not const) so tests can substitute a temp path.
@@ -98,9 +102,9 @@ func ValidateMounts(mounts []Mount, policy MountPolicy) error {
 		if target == "/" {
 			return fmt.Errorf("runtime: mount %d: target must not be the container root", i)
 		}
-		for _, reserved := range []string{reservedRunPath, reservedOptPath, reservedCLIPath, reservedCloudfieldCLIPath, reservedSudoPath} {
+		for _, reserved := range ReservedPaths {
 			if target == reserved || underSlash(target, reserved) {
-				return fmt.Errorf("runtime: mount %d: target %q is reserved for aether", i, target)
+				return fmt.Errorf("runtime: mount %d: target %q is reserved for Cloudfield", i, target)
 			}
 		}
 		if worktreeTarget != "" && (target == worktreeTarget ||

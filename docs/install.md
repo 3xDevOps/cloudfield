@@ -343,6 +343,16 @@ its branch published, and cannot be reopened
    Set automatic updates back if you turned them off for the move, for
    example `cloudfield server update --auto idle`.
 
+## More machines
+
+A server can take more machines, each a host that will run session VMs for
+it ([machines.md](machines.md)). A host installs the same `cloudfield-server`
+binary and joins with `sudo cloudfield-server host join <server host:port>`
+and a code from `sudo cloudfield-server host join-code` on the server. It runs
+`aether-host.service`, not `aether-server.service`, and needs neither Docker
+nor a database. Its data directory holds only `ssh/` (its key) and `host/`
+(the link and its status). In this release a host runs no session yet.
+
 ## The install script
 
 On Linux or macOS:
@@ -436,8 +446,8 @@ In Windows PowerShell 5.1 or PowerShell 7, download the installer, review it,
 then run it:
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.ps1 -OutFile "$env:TEMP\aether-install.ps1"
-powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\aether-install.ps1"
+Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.ps1 -OutFile "$env:TEMP\cloudfield-install.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\cloudfield-install.ps1"
 ```
 
 Windows runs only the client, so the script asks nothing. It downloads the
@@ -714,16 +724,16 @@ super admin unless you pass `--tailnet-require-key`.
 With the edge on, install also prints the edge, policy and server id. It
 prints one `warning:` line naming what the host lacks (git, ssh-keygen, a
 running systemd, or the memory and disk above), without failing, and ends on
-`next:` with `sudo aether-server edge claim-code`, then `aether login` and
+`next:` with `sudo cloudfield-server edge claim-code`, then `aether login` and
 `aether link --claim <code>` on your computer.
 
 A rerun that names an option the kept config file sets differently exits 1,
-writes nothing, and prints `aether-server config set <key> <value>` for each
+writes nothing, and prints `cloudfield-server config set <key> <value>` for each
 such option (with `--config <file>` when not the default):
 
 ```
-aether-server: /etc/aether/server.conf exists and sets other values than you named; install keeps an existing config file, so nothing was written. Apply them with:
-  sudo aether-server config set edge-access approved-devices
+cloudfield-server: /etc/aether/server.conf exists and sets other values than you named; install keeps an existing config file, so nothing was written. Apply them with:
+  sudo cloudfield-server config set edge-access approved-devices
 or rewrite the file from these flags alone by adding --force
 ```
 
@@ -964,7 +974,7 @@ it, and restart the service. The old binaries stay as `aether-server.prev` and
 the new server does not finish starting, it restores both and records why.
 Sessions keep going. An attached terminal's stream ends: the dashboard's
 terminals reconnect and `cloudfield attach` exits. `cloudfield sync --live`
-stops with `aether: event stream lost; stopping sync`.
+stops with `cloudfield: event stream lost; stopping sync`.
 
 An update from a client or the dashboard admits no launch, wake or reopen
 from the moment it commits until the new server is up
@@ -1084,7 +1094,7 @@ any pending update and the last update's outcome and error.
 The server refuses a release missing any client binary or the Android app,
 and names the asset. `sudo cloudfield-server update` needs an `aether-server`
 systemd unit that runs as root, and `cloudfield server update` refuses when the
-server cannot replace its own binary. On such hosts, run `sudo cloudfield update`
+server cannot replace its own binary. On such hosts, run `sudo aether update`
 and restart the server yourself.
 
 After a rollback, `sudo journalctl -u aether-server -n 50` shows why. If the
@@ -1262,7 +1272,7 @@ time the new server takes to reconnect its sessions. During it:
   `cloudfield attach` exits. The agent in it keeps running.
 - An SSH connection into a session is cut with `client_loop: send
   disconnect: Broken pipe`, and what ran in it is gone. `cloudfield sync`
-  stops with `aether: event stream lost; stopping sync`.
+  stops with `cloudfield: event stream lost; stopping sync`.
 - The server waits for launches it has admitted, since a restart fails
   them, as it does for a wake or a reopen under way, and looks again once
   the release has downloaded. When one is starting then, the update is put
@@ -1364,7 +1374,7 @@ a server update is already being applied: v0.9.0-nightly.13 is applying now and 
 
 An update whose download could not be undone refuses the next one until
 `cloudfield-server` restarts and puts the previous binaries back. `--when idle`
-cannot go with `--allow-downgrade`; the CLI refuses with `aether server
+cannot go with `--allow-downgrade`; the CLI refuses with `cloudfield server
 update: --allow-downgrade applies now only; drop --when idle`. A release that is not above the running build is refused
 without `--allow-downgrade`:
 
@@ -1392,13 +1402,13 @@ server, it installs the server's release instead. When the server is behind
 and you are a super admin, it refuses unless you pass `--force`:
 
 ```
-aether: update the server first: aether server update (the server runs v0.8.0 and this installs v0.9.0; --force skips this check)
+cloudfield: update the server first: cloudfield server update (the server runs v0.8.0 and this installs v0.9.0; --force skips this check)
 ```
 
 It never asks for privileges. A CLI in a directory you cannot write, such as
 `/usr/local/bin`, fails before anything downloads with
 ``/usr/local/bin is not writable by this user; re-run as `sudo aether update` ``.
-`sudo` resets `HOME`, so `sudo cloudfield update` cannot see your link; pass the
+`sudo` resets `HOME`, so `sudo aether update` cannot see your link; pass the
 server's version (from `cloudfield server update --status`) with `--version`. On a
 server host it also replaces `aether-server` and prints the restart to run;
 with a root unit, `sudo cloudfield update` runs `sudo cloudfield-server update`.
@@ -1425,7 +1435,7 @@ pointer mark is in `update.json` beside `config.json`.
   container uses.
 - The systemd unit. When the release ships a different one, the journal warns
   with the command that applies it:
-  `sudo aether-server install --sysbox=false && sudo systemctl daemon-reload && sudo systemctl restart aether-server`.
+  `sudo cloudfield-server install --sysbox=false && sudo systemctl daemon-reload && sudo systemctl restart aether-server`.
   When only `aether.slice` is missing or differs, and a local Docker uses the
   systemd cgroup driver, the warning leaves out the restart ([Keep the server reachable under load](#keep-the-server-reachable-under-load)).
   Keep your own changes in a drop-in (`sudo systemctl edit aether-server`).

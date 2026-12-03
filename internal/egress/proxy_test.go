@@ -277,7 +277,7 @@ func TestProxyClosesTunnelsToDeniedHosts(t *testing.T) {
 
 func TestProxyDeniesOtherHosts(t *testing.T) {
 	tp := newTestProxy(t, fakeNetwork{netip.MustParseAddr("127.0.0.1"): "run-1"})
-	const denied = "aether: egress to denied.test denied; allow it with aether workspace env egress allow --workspace ws-1 denied.test"
+	const denied = "cloudfield: egress to denied.test denied; allow it with cloudfield workspace env egress allow --workspace ws-1 denied.test"
 
 	for range 2 {
 		resp, body, _, _ := tp.connect(t, "denied.test:443")
@@ -305,7 +305,7 @@ func TestProxyDeniesOtherHosts(t *testing.T) {
 		t.Fatalf("CONNECT wild.test = %s %q; *.wild.test must not match wild.test", resp.Status, body)
 	}
 	resp, body, _, _ = tp.connect(t, "private.wild.test:443")
-	if want := "aether: egress to private.wild.test denied: it resolves to 10.0.0.5"; resp.StatusCode != http.StatusForbidden || !strings.HasPrefix(body, want) {
+	if want := "cloudfield: egress to private.wild.test denied: it resolves to 10.0.0.5"; resp.StatusCode != http.StatusForbidden || !strings.HasPrefix(body, want) {
 		t.Fatalf("CONNECT private.wild.test = %s %q, want 403 starting %q", resp.Status, body, want)
 	}
 
@@ -321,7 +321,7 @@ func TestProxyLimitsAnIsolatedRunToAgentHosts(t *testing.T) {
 	tp := newTestProxy(t, fakeNetwork{netip.MustParseAddr("127.0.0.1"): "run-1"})
 	tp.store.run.Permission = domain.PermissionIsolated
 
-	const denied = "aether: egress to allowed.test denied; an isolated session reaches only the agents' own hosts"
+	const denied = "cloudfield: egress to allowed.test denied; an isolated session reaches only the agents' own hosts"
 	if resp, body, _, _ := tp.connect(t, "allowed.test:"+tp.port); resp.StatusCode != http.StatusForbidden || body != denied+"\n" {
 		t.Fatalf("CONNECT allowed.test from an isolated session = %s %q, want 403 %q", resp.Status, body, denied)
 	}
@@ -333,7 +333,7 @@ func TestProxyLimitsAnIsolatedRunToAgentHosts(t *testing.T) {
 func TestProxyRefusesUnknownSources(t *testing.T) {
 	tp := newTestProxy(t, fakeNetwork{})
 	resp, body, _, _ := tp.connect(t, "allowed.test:"+tp.port)
-	if want := "aether: 127.0.0.1 is not a session with egress control on\n"; resp.StatusCode != http.StatusForbidden || body != want {
+	if want := "cloudfield: 127.0.0.1 is not a session with egress control on\n"; resp.StatusCode != http.StatusForbidden || body != want {
 		t.Fatalf("CONNECT from an unknown source = %s %q, want 403 %q", resp.Status, body, want)
 	}
 }

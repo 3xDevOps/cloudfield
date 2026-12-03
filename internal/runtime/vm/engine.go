@@ -90,11 +90,14 @@ type engine struct {
 	root  string
 	units units
 	dial  func(vsockPath string) (helper, error)
-	run   func(ctx context.Context, name string, args ...string) error
+	// dialGit is guest.DialGit on the machine that runs the VM.
+	dialGit func(vsockPath string) (*guest.Git, error)
+	run     func(ctx context.Context, name string, args ...string) error
 
 	cgroupRoot string
 	procRoot   string
 	reportPoll time.Duration
+	hostCPUs   int
 
 	mu      sync.Mutex
 	locks   map[string]*sync.Mutex
@@ -112,6 +115,7 @@ type engine struct {
 	reserved  map[int]bool
 	dns       *dnsRelay
 	listenDNS func() (*dnsRelay, error)
+	primary   []netip.Addr
 
 	promotions sync.WaitGroup
 	builds     sync.WaitGroup
@@ -119,12 +123,12 @@ type engine struct {
 
 func newEngine(cfg Config, u units, dial func(string) (helper, error)) *engine {
 	return &engine{
-		cfg: cfg, root: filepath.Join(cfg.DataDir, "vm"), units: u, dial: dial, run: runCommand,
+		cfg: cfg, root: filepath.Join(cfg.DataDir, "vm"), units: u, dial: dial, dialGit: guest.DialGit, run: runCommand,
 		locks: map[string]*sync.Mutex{}, helpers: map[string]helper{}, gits: map[string]*guest.Git{}, booting: map[string]bool{},
 		fresh: map[string]bool{}, capture: map[string]bool{}, events: map[string]runtime.MemoryEvents{}, relays: map[string]*relay{}, reserved: map[int]bool{},
 		frozenAt:   map[string]time.Time{},
 		listenDNS:  func() (*dnsRelay, error) { return listenDNS(proxyAddr, vmSubnet, hostResolvers) },
-		cgroupRoot: "/sys/fs/cgroup", procRoot: "/proc", reportPoll: 4 * time.Second,
+		cgroupRoot: "/sys/fs/cgroup", procRoot: "/proc", reportPoll: 4 * time.Second, hostCPUs: goruntime.NumCPU(),
 	}
 }
 
@@ -177,7 +181,7 @@ func (e *engine) gitClient(key string) (*guest.Git, error) {
 	if g := e.gits[key]; g != nil {
 		return g, nil
 	}
-	g, err := guest.DialGit(e.path(key, vsockSocket))
+	g, err := e.dialGit(e.path(key, vsockSocket))
 	if err != nil {
 		return nil, fmt.Errorf("vm runtime: connect to the git service of VM %s: %w", key, err)
 	}
@@ -294,7 +298,7 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 	if err != nil {
 		return "", err
 	}
-	cpus, limit := vcpus(spec.CPULimit)
+	cpus, limit := vcpus(spec.CPULimit, e.hostCPUs)
 	rec := &record{
 		Key: key, CreationKey: spec.CreationKey, Fingerprint: spec.Fingerprint, Image: spec.Image, Base: base, Root: root, Data: data, Cache: cache, State: state,
 		User:       spec.User,
@@ -318,8 +322,7 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 
 // vcpus rounds a fractional CPU limit up to whole vCPUs and keeps the limit
 // itself as the unit's CPU quota; no limit means every host CPU.
-func vcpus(limit float64) (int, float64) {
-	host := goruntime.NumCPU()
+func vcpus(limit float64, host int) (int, float64) {
 	if limit <= 0 {
 		return host, 0
 	}

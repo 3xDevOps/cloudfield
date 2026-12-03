@@ -279,14 +279,14 @@ func (m *Manager) HomeRemove(member domain.MemberID, raw string) error {
 }
 
 // HomeUpload writes one file of arbitrary bytes, creating missing parent
-// directories. An existing file is replaced only with overwrite.
-func (m *Manager) HomeUpload(member domain.MemberID, raw string, content []byte, overwrite bool) error {
+// directories. An existing file is replaced only with overwrite and keeps its
+// mode; a new one gets mode.
+func (m *Manager) HomeUpload(member domain.MemberID, raw string, content []byte, overwrite bool, mode os.FileMode) error {
 	return m.inHome(member, raw, false, func(home *os.Root, rel string) error {
 		if len(content) > ConfigMaxFileBytes {
 			return ErrConfigTooLarge
 		}
 		info, err := configTargetInfo(home, rel)
-		var mode os.FileMode = 0o644
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 		case err != nil:

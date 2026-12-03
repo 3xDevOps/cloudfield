@@ -338,6 +338,13 @@ func TestAWakeThatCannotBeRecordedKeepsWhenTheSleepBegan(t *testing.T) {
 	if since := e.sched.Sleep(run.ID).AsleepSince; since == nil || !since.Equal(*slept) {
 		t.Fatalf("asleep since %v after the failed wake, want the sleep's %v", since, slept)
 	}
+	page, err := e.sched.ACPHistory(run.ID, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if noticed("Woke from sleep", "")(page.Items) {
+		t.Fatal("a wake that failed posted the wake's notice")
+	}
 }
 
 // A wake waits for the session's other operation only as long as the wake

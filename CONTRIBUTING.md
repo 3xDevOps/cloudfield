@@ -92,7 +92,7 @@ and `~/.ssh/known_hosts`. So `./dist/aether link` changes what the installed
 CLI and a running desktop app connect to. Ports do not clash: every
 `cloudfield gui`, the desktop app's included, binds a free port on 127.0.0.1
 unless you pass `--port`, and a taken `--port` fails with
-`aether: localgw: listen: listen tcp 127.0.0.1:8080: bind: address already in use`.
+`cloudfield: localgw: listen: listen tcp 127.0.0.1:8080: bind: address already in use`.
 
 To give the dev CLI its own key and links on Linux or macOS, point `HOME` and
 `CLOUDFIELD_CONFIG_DIR` at an empty directory and unset `SSH_AUTH_SOCK` for every
@@ -167,7 +167,7 @@ Run these before you open a pull request:
 | `make lint-workflows` | Workflow mistakes (actionlint, with ShellCheck on embedded scripts) |
 | `make test` | Go unit tests, with the race detector |
 | `make test-scripts` | Installer, deploy, release and CI script tests, with every outside command stubbed |
-| `make public-audit` | Private data that must not enter the public tree, and the old product name in dashboard copy, edge pages and listings |
+| `make public-audit` | Private data that must not enter the public tree, and the old product name in copy and in strings: the dashboard, edge pages, listings, guides, Go, the desktop and Android apps, scripts and unit files |
 | `cd web && bun run typecheck && bun run test` | Dashboard type errors and component tests (`bun install --frozen-lockfile` first) |
 
 `make fmt-check` uses the `gofmt` on your `PATH`, and a Go newer than the

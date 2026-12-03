@@ -181,8 +181,13 @@ func TestAPromptQueuedBehindATurnSurvivesTheSaveAfterAFailedWake(t *testing.T) {
 			if sess := e.sched.acp.session(run.ID); sess != nil {
 				held.Store(int32(sess.State().Queued))
 			}
+			// The reopened session's report writes the sidecar under mu.
+			e.sched.mu.Lock()
+			defer e.sched.mu.Unlock()
 			_ = os.Remove(sidecar)
-			_ = os.MkdirAll(filepath.Join(sidecar, "in the way"), 0o700)
+			if err := os.MkdirAll(filepath.Join(sidecar, "in the way"), 0o700); err != nil {
+				t.Errorf("put a directory where the sidecar was: %v", err)
+			}
 		}
 	}
 	e.git.mu.Unlock()

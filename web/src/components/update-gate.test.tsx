@@ -37,10 +37,10 @@ test('says the server words once, the minimum and the manual command, and takes 
     within(region).getAllByText(/this aether is v1\.2\.3 and the server runs v1\.3\.0/, { ignore: 'pre' }),
   ).toHaveLength(1)
   expect(within(region).getByText(/It accepts clients from v1\.3\.0\./)).toBeTruthy()
-  expect(screen.getByText('aether update')).toBeTruthy()
+  expect(screen.getByText('cloudfield update')).toBeTruthy()
   // The server's own command is never offered for pasting.
   expect(screen.queryByText(/curl/)).toBeNull()
-  expect(screen.getByText(/and reload this page\./).textContent).toBe('Then restart aether gui and reload this page.')
+  expect(screen.getByText(/and reload this page\./).textContent).toBe('Then restart cloudfield gui and reload this page.')
   expect(screen.getByRole('button', { name: 'Copy details' })).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Reload' })).toBeTruthy()
   // Never dismissible.
@@ -84,7 +84,7 @@ test('a packaged client is told which app updates it, with no button or command'
   render(<UpdateGate client={fakeApi()} />)
   expect(screen.getByText('Updates come from the Android app: install its v1.3.0 release to update Cloudfield.')).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull()
-  expect(screen.queryByText('aether update')).toBeNull()
+  expect(screen.queryByText('cloudfield update')).toBeNull()
 })
 
 test('a cancelled administrator prompt says so with its detail, and the button comes back', async () => {
@@ -118,12 +118,12 @@ test('names the release and its page, never aether update, where the CLI cannot 
     }),
   })
   render(<UpdateGate client={fakeApi()} />)
-  expect(screen.getByText(/This aether cannot update itself\. Install v1\.3\.0 from its release page\./, { ignore: 'pre' })).toBeTruthy()
+  expect(screen.getByText(/This cloudfield cannot update itself\. Install v1\.3\.0 from its release page\./, { ignore: 'pre' })).toBeTruthy()
   expect(screen.getByRole('link', { name: 'Release v1.3.0' }).getAttribute('href')).toBe(
     'https://github.com/3xDevOps/cloudfield/releases/tag/v1.3.0',
   )
   expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull()
-  expect(screen.queryByText('aether update')).toBeNull()
+  expect(screen.queryByText('cloudfield update')).toBeNull()
 })
 
 test('a target that is not a release tag gets no link', () => {
@@ -131,7 +131,7 @@ test('a target that is not a release tag gets no link', () => {
     update: updateStatus({ client_update_required: true, target_version: 'v1.3.0/../../evil', can_self_update: false }),
   })
   render(<UpdateGate client={fakeApi()} />)
-  expect(screen.getByText(/This aether cannot update itself\./, { ignore: 'pre' })).toBeTruthy()
+  expect(screen.getByText(/This cloudfield cannot update itself\./, { ignore: 'pre' })).toBeTruthy()
   expect(screen.queryByRole('link')).toBeNull()
 })
 

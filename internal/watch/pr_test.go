@@ -66,6 +66,8 @@ type fakeGitHub struct {
 	reviews  []fakeReview
 	required []string
 	suites   []map[string]any
+	// statuses are the commit statuses on the head.
+	statuses []map[string]any
 	gone     bool
 	// queued is the last merge queue event GraphQL answers, if any;
 	// queueErr, when set, is the GraphQL error it answers instead.
@@ -75,6 +77,9 @@ type fakeGitHub struct {
 	// draft is what the pull request's own read says; GitHub's answer
 	// about merging is read after it.
 	draft bool
+	// conflict is the REST answer for a head that conflicts with its base;
+	// computing answers mergeable null over REST too.
+	conflict bool
 	// queueHead, when set, is the head GraphQL answers about: a push
 	// between the two reads of one poll.
 	queueHead string
@@ -160,8 +165,16 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		if f.closedAt != "" {
 			closed = f.closedAt
 		}
-		body = map[string]any{"number": 7, "title": "Fix login", "html_url": "https://github.com/acme/app/pull/7",
-			"state": f.state, "draft": f.draft, "merged_at": merged, "closed_at": closed, "head": map[string]string{"sha": f.head}, "base": map[string]string{"ref": "main"}}
+		pull := map[string]any{"number": 7, "title": "Fix login", "html_url": "https://github.com/acme/app/pull/7",
+			"state": f.state, "draft": f.draft, "merged_at": merged, "closed_at": closed, "head": map[string]string{"sha": f.head}, "base": map[string]string{"ref": "main"},
+			"mergeable": true, "mergeable_state": "clean"}
+		switch {
+		case f.computing:
+			pull["mergeable"], pull["mergeable_state"] = nil, "unknown"
+		case f.conflict:
+			pull["mergeable"], pull["mergeable_state"] = false, "dirty"
+		}
+		body = pull
 	case strings.HasPrefix(path, "/repos/acme/app/commits/"+f.head+"/check-runs?"):
 		runs := []map[string]any{}
 		for _, c := range f.checks[f.head] {
@@ -180,7 +193,7 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(path, "/repos/acme/app/commits/"+f.head+"/check-suites?"):
 		body = map[string]any{"total_count": len(f.suites), "check_suites": append([]map[string]any{}, f.suites...)}
 	case strings.HasPrefix(path, "/repos/acme/app/commits/"+f.head+"/status?"):
-		body = map[string]any{"state": "success", "statuses": []any{}}
+		body = map[string]any{"state": "success", "statuses": append([]map[string]any{}, f.statuses...)}
 	case path == "/repos/acme/app/branches/main":
 		checks := []map[string]any{}
 		for _, name := range f.required {
@@ -549,7 +562,7 @@ func TestPRActionsRunsUnreadableCountsCancelledCheck(t *testing.T) {
 func TestPRWatchWithoutGitHubLoginSaysHowToFixIt(t *testing.T) {
 	p := newPRHarness(t)
 	res := p.watchOn(p.bob, prTarget7(), protocol.WatchCI)
-	if res.Watch.State != protocol.WatchError || !strings.Contains(res.Watch.Error, "run aether github connect") ||
+	if res.Watch.State != protocol.WatchError || !strings.Contains(res.Watch.Error, "run cloudfield github connect") ||
 		!strings.Contains(res.Watch.Error, "no native gh login found") {
 		t.Fatalf("watch = %s %q, want the error state with the fix and the real error", res.Watch.State, res.Watch.Error)
 	}
@@ -734,7 +747,7 @@ func TestPRLostAccessStopsTheWatch(t *testing.T) {
 	got := p.watchState(w.ID)
 	if got.State != protocol.WatchError || got.NextCheckAt != nil || !strings.Contains(got.Error, "acme/app#7 is not reachable with your GitHub login") ||
 		!strings.Contains(got.Error, "GitHub answers 404, so the pull request or repository is gone or your login lost access to it") ||
-		!strings.Contains(got.Error, "HTTP 404") || !strings.Contains(got.Error, "aether github connect") {
+		!strings.Contains(got.Error, "HTTP 404") || !strings.Contains(got.Error, "cloudfield github connect") {
 		t.Fatalf("state = %s %q, next_check_at = %v; want a final error with the fix", got.State, got.Error, got.NextCheckAt)
 	}
 	_, before, _ := p.gh.reads()

@@ -86,7 +86,7 @@ A pin costs its title plus 64 bytes. Workspace pins share 1024 bytes, and each
 member's own pins share 512. A pin over budget is refused:
 
 ```
-aether: rpc error -32003: memory.pin: pinned workspace notes use 949 of 1024 bytes; this note needs 119; unpin one first
+cloudfield: rpc error -32003: memory.pin: pinned workspace notes use 949 of 1024 bytes; this note needs 119; unpin one first
 ```
 
 > [!WARNING]
@@ -115,7 +115,7 @@ merged into. Only the owner or an admin may pin, unpin, replace or remove it.
 A refused change names the rule:
 
 ```
-aether: rpc error -32001: memory.pin: permission denied: note-z7c6ep47d5 is a member note of Alice; only they or an admin may pin it
+cloudfield: rpc error -32001: memory.pin: permission denied: note-z7c6ep47d5 is a member note of Alice; only they or an admin may pin it
 ```
 
 ## What is captured automatically
@@ -167,6 +167,7 @@ collaborator or admin role ([teams.md](teams.md#roles)).
 | `cloudfield memory pin [--me] ID` / `unpin ID` | Add a note to briefs or take it out; it stays searchable |
 | `cloudfield memory rm ID` / `rm --run SESSION` | Delete one note, or every note a session wrote |
 | `cloudfield memory brief [--member M]` | The brief your next session would get; `--member` (admin only) shows member M's, which holds their member pins |
+| `cloudfield export [--only notes] [--out FILE] [--dry-run]` | Write the live notes you typed in workspaces you reach, with your preferences unless `--only notes`, to one file ([privacy.md](privacy.md#portable-export)) |
 
 The dashboard's **Memory** page has the same operations. Its **Add note**
 composer takes cited files one per line, and **Replace** on a live note opens
@@ -177,8 +178,8 @@ naming who made it.
 
 ## Limits
 
-The CLI prints errors as `aether: rpc error <code>: <message>`. Agents see
-`<message> [aether error <code>]`.
+The CLI prints errors as `cloudfield: rpc error <code>: <message>`. Agents see
+`<message> [cloudfield error <code>]`.
 
 | Limit | Error |
 | --- | --- |
@@ -188,8 +189,8 @@ The CLI prints errors as `aether: rpc error <code>: <message>`. Agents see
 | 20 cited files | `memory.add: 21 files cited; a note cites at most 20` |
 | 512 bytes per cited file | `memory.add: file 2 is 600 bytes; a cited path holds at most 512` |
 | No secrets | `memory.add: rejected, gitleaks rule github-pat at 0:22; remove the secret and retry` |
-| 20 agent notes per session | `memory.add: session run-7wjaa6aa6k already wrote 20 notes, the most one session may write; ask a member to add more (aether memory add)` |
-| Agents replace only unpinned agent notes | `memory.add: note-n329aazhqn is pinned by Dana; ask a member to replace it (aether memory add --supersedes note-n329aazhqn)` |
+| 20 agent notes per session | `memory.add: session run-7wjaa6aa6k already wrote 20 notes, the most one session may write; ask a member to add more (cloudfield memory add)` |
+| Agents replace only unpinned agent notes | `memory.add: note-n329aazhqn is pinned by Dana; ask a member to replace it (cloudfield memory add --supersedes note-n329aazhqn)` |
 | Only a member note's owner or an admin changes it | `memory.rm: permission denied: note-z7c6ep47d5 is a member note of Alice; only they or an admin may remove it` (also `pin`, `unpin`, `replace`) |
 | Only a workspace note's author or an admin pins it with `--me` | `memory.pin: permission denied: note-hwwtypyr97 is a workspace note by Alice; only they or an admin may pin it for themselves` |
 | Another member's brief is admin only | `memory.brief: another member's brief: permission denied: workspace administration requires the admin role` |

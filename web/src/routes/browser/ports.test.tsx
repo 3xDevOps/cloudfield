@@ -148,16 +148,16 @@ describe('opening a port on this computer', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('localops: listen on 127.0.0.1:8000: bind: address already in use')
   })
 
-  it('shows the aether forward command where the dashboard is served by the server', async () => {
+  it('shows the cloudfield forward command where the dashboard is served by the server', async () => {
     useStore.setState({ capabilities: hosted })
     const writeText = vi.fn(async () => {})
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
     render(<BrowserView {...shared} runID="run_1" />)
     await listed()
     fireEvent.click(screen.getByRole('button', { name: 'Open 8000 on your own computer' }))
-    expect(screen.getByRole('status').textContent).toContain('aether forward run_1 8000')
+    expect(screen.getByRole('status').textContent).toContain('cloudfield forward run_1 8000')
     fireEvent.click(screen.getByRole('button', { name: 'Copy the command' }))
-    expect(writeText).toHaveBeenCalledWith('aether forward run_1 8000')
+    expect(writeText).toHaveBeenCalledWith('cloudfield forward run_1 8000')
     expect(api.localForwardStart).not.toHaveBeenCalled()
   })
 })

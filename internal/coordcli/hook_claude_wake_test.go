@@ -117,6 +117,31 @@ func TestClaudeWakeOnSessionStartAnnouncesWaitingMail(t *testing.T) {
 	}
 }
 
+func TestClaudeWakeAfterCompactionOnlyForMailNotWoken(t *testing.T) {
+	outsideEnhancedRun(t)
+	t.Setenv("TMPDIR", t.TempDir())
+	writeHookNotices(claudeWokenPath("run-1"), hookNotices{Mail: []string{"msg-woken"}})
+	peer := newCLISocket(t, func(req protocol.Request) protocol.Response {
+		var params protocol.CoordHookStatusParams
+		if len(req.Params) > 0 && string(req.Params) != "null" {
+			if err := json.Unmarshal(req.Params, &params); err != nil {
+				return protocol.Response{Error: &protocol.Error{Code: protocol.CodeInvalidParams, Message: err.Error()}}
+			}
+		}
+		if slices.Equal(params.SeenMessageIDs, []string{"msg-woken"}) {
+			return protocol.Response{Result: json.RawMessage(`{"run_id":"run-1","unread":2,"unread_message_ids":["msg-woken","msg-new"],"wait_supported":true,"wake_admitted":true}`)}
+		}
+		return protocol.Response{Result: json.RawMessage(`{"run_id":"run-1","unread":1,"unread_message_ids":["msg-woken"],"wait_supported":true,"wake_admitted":true}`)}
+	})
+	result := waitClaudeWaiter(t, startClaudeWaiter(t.Context(), peer.path, `{"hook_event_name":"SessionStart","source":"compact"}`), 5*time.Second)
+	if result.code != claudeWakeExit || result.stderr != protocol.CoordInboxContext(2)+protocol.CoordReportReminder {
+		t.Fatalf("compaction waiter = %d, %v, %q; want a wake only once new mail arrives beside the woken mail", result.code, result.err, result.stderr)
+	}
+	if woken := readHookNotices(claudeWokenPath("run-1")).Mail; !slices.Equal(woken, []string{"msg-woken", "msg-new"}) {
+		t.Fatalf("woken record = %v; want both messages", woken)
+	}
+}
+
 func TestClaudeWakeAtStopForMailAnnouncedMidTurn(t *testing.T) {
 	service, _, socket, run := hookMailbox(t)
 	var out bytes.Buffer
