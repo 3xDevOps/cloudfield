@@ -103,7 +103,7 @@ RUN curl -fsSL https://sh.rustup.rs \
 RUN mkdir -p /usr/share/aether/baseline \
     && cd /usr/share/aether/baseline \
     && apt-mark showmanual | LC_ALL=C sort > apt-manual \
-    && find /etc/apt/sources.list /etc/apt/sources.list.d -maxdepth 1 -type f -exec sha256sum {} + | LC_ALL=C sort -k 2 > apt-sources \
+    && (cd /etc/apt && find sources.list sources.list.d -maxdepth 1 -type f -exec sha256sum {} +) | LC_ALL=C sort -k 2 > apt-sources \
     && find /usr/local /opt -mindepth 1 -maxdepth 2 | LC_ALL=C sort > paths
 
 WORKDIR /workspace
