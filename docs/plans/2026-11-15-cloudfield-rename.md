@@ -16,7 +16,7 @@ passages that kept the listings at the old address, and keeps the old
 addresses until the owner names a date.
 [Names under the hood](2026-12-03-names-under-the-hood.md), approved by
 the owner on 2026-12-03, supersedes decisions 1, 2, 3, 5 (the Android id
-only), 6, 8 (only if its MCP trial passes) and 9 and the list
+only), 6 and 9 and the list
 [What stays `aether`](#what-stays-aether), each as the line at that
 passage says; each old decision still describes the product until the
 rename of that name ships.
@@ -692,12 +692,9 @@ until the owner names a date; none is named.
   characters on each of 55 names against a tool-description budget that is
   nearly full.
 
-Superseded by [Names under the hood](2026-12-03-names-under-the-hood.md)
-(approved 2026-12-03) for the MCP names only, and only if its scripted
-trial shows that saved deny and ask rules stay protected: then server
-`cloudfield` and unprefixed tools from R2. Otherwise this decision stands.
-The branch prefix stands. Until a rename ships, the names are `aether`
-and `aether_*`.
+Not superseded: [Names under the hood](2026-12-03-names-under-the-hood.md)
+(2026-12-03) keeps the MCP server `aether` and the `aether_*` tools (its
+decision 8, strict reading). The branch prefix stands.
 
 ### 9. Micro VM names
 

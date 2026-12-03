@@ -5,7 +5,7 @@
   "group": "server-host",
   "release": "R1",
   "title": "test(server): run the server under a real systemd to prove the name move",
-  "does": "Adds the systemd harness (the trial): v0.10.0 binary and data directory under systemd 249/252/255 in a container; StateDirectory through a link, alias drop-ins and journalctl, slice alias, usermod with a busy broker, mount-point moves, restores, saved/running/cold VMs, kill-and-rerun. Cases needing no new code run against v0.10.0 first. Changes no name.",
+  "does": "Adds the systemd harness (the trial): v0.10.0 binary and data directory under systemd 249/252/255 on the hosts of trials/01-systemd-harness.md section 2 (a systemd container only for its stand-in-unit cases); StateDirectory through a link, alias drop-ins and journalctl, slice alias, usermod with a busy broker, mount-point moves, restores, saved/running/cold VMs, kill-and-rerun. Cases needing no new code run against v0.10.0 first. Changes no name.",
   "files": [
    "internal/server/restart_integration_test.go",
    "internal/server/upgrade_release_integration_test.go",
@@ -163,7 +163,7 @@
   "gate": false,
   "switch_gate": false,
   "audit_exception": "PR #1591 stays lines for docs/failure-handling.md and docs/install.md \"'aether-server serve'\" and \"`aether-server (serve|mcp)` process\" (pgrep lines)",
-  "tests": "The restore blocks run by the PR 4 harness (cases F2, M1, M2) exactly as printed; make public-audit.",
+  "tests": "The restore blocks run by the PR 4 harness (cases F2, M1, M2) exactly as printed, from a sudoer's non-root shell against the 0700 data directory, with an archive that lacks an identity directory; make public-audit.",
   "size": "M",
   "who": "sonnet"
  },
@@ -197,7 +197,7 @@
   "group": "client",
   "release": "R1",
   "title": "feat(selfupdate): make cloudfield the real CLI file and aether a link",
-  "does": "Where no aether-server sits beside the CLI, install and update swap by four renames so cloudfield is the real file and aether a relative link; each step leaves both names working; a root-owned directory prints the one sudo line. Windows unchanged (decision 5).",
+  "does": "Where no aether-server sits beside the CLI, and cloudfield is absent, the link to aether that Link makes, or a hard link to aether's own file (a swap cut short), install and update swap by four renames so cloudfield is the real file and aether a relative link; each step leaves both names working; a root-owned directory prints the one sudo line. Anything else at cloudfield, including two regular files with different inodes, is left as it is and the CLI says once that both exist. Windows unchanged (decision 5).",
   "files": [
    "internal/selfupdate/update.go",
    "internal/selfupdate/links.go",
@@ -211,7 +211,7 @@
   "gate": false,
   "switch_gate": false,
   "audit_exception": "PR #1591 stays line for internal/selfupdate/update.go \"Cloudfield wants to replace %s with aether %s\" (the macOS dialog then names cloudfield)",
-  "tests": "internal/selfupdate link tests per swap state; client upgrade test, including update --version to an older release and back, and the mv -f installer case.",
+  "tests": "internal/selfupdate link tests per swap state, including a same-inode cloudfield (finished) and a foreign cloudfield or two regular files with different inodes (neither changed); client upgrade test, including update --version to an older release and back, and the mv -f installer case.",
   "size": "M",
   "who": "opus"
  },
@@ -221,7 +221,7 @@
   "group": "client",
   "release": "R1 (main)",
   "title": "feat(install): install the CLI as cloudfield with aether as a link",
-  "does": "scripts/install.sh writes cloudfield as the real file and aether as a link on Linux and macOS; a rerun over the old layout converts it. The old name is never dropped.",
+  "does": "scripts/install.sh writes cloudfield as the real file and aether as a link on Linux and macOS, under CLI-2's condition on what is at cloudfield; a rerun over the old layout converts it. The old name is never dropped.",
   "files": [
    "scripts/install.sh",
    "scripts/install-test.sh"
@@ -234,7 +234,7 @@
   "gate": false,
   "switch_gate": false,
   "audit_exception": "",
-  "tests": "make test-scripts (scripts/install-test.sh): new layout and a rerun over the old.",
+  "tests": "make test-scripts (scripts/install-test.sh): new layout, a rerun over the old, and a foreign regular cloudfield left unchanged.",
   "size": "M",
   "who": "sonnet"
  },
@@ -829,7 +829,7 @@
   "group": "connectors",
   "release": "R2",
   "title": "feat(connector): serve the cloudfield MCP server with unprefixed tools",
-  "does": "New tool names in ops, connector and assistant lists, ServerName = \"cloudfield\", instructions.md, evals, plugin.json tools_triggered, connector docs, claude mcp add ... cloudfield with the remove-aether-first line. Old names still accepted in calls through MCP-2's middleware. Built only if the MCP trial passes (decision 8).",
+  "does": "New tool names in ops, connector and assistant lists, ServerName = \"cloudfield\", instructions.md, evals, plugin.json tools_triggered, connector docs, claude mcp add ... cloudfield with the remove-aether-first line. Old names still accepted in calls through MCP-2's middleware. Not built (decision 8, strict reading).",
   "files": [
    "internal/ops/ops.go",
    "internal/connector/connector.go",

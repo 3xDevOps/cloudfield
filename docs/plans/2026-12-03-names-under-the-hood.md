@@ -479,8 +479,9 @@ settings; the git remote, committer, subject prefix and refusal prefix; the
 whole copy sweep; and the switch gate. The MCP server and tools, also met
 every day, stay `aether` (decision 8).
 
-B-core leaves 52 class a records advised *rename* (70 counting those left or
-aliased) that a person can still meet, less often:
+B-core leaves 52 class a records advised *rename* (72 counting those left or
+aliased and the two MCP records decision 8 keeps) that a person can still
+meet, less often:
 the release page file names, Windows install folder, config and cache
 directories, sync daemon, conflict files, desktop app, claim links, Android
 id, VM units and taps' neighbours (networks, nft table, kernel string, VM
@@ -830,7 +831,7 @@ References are to `main` at `204dfacdd`. Seven pull requests:
 | --- | --- | --- |
 | 1 | Readers for both layouts, start guards, one schema step | R1 |
 | 2 | Fresh installs get the Cloudfield layout; `install.sh`, `deploy.sh` write through links; refusal of pre-R1 releases on a moved host | R1 |
-| 4 | Test harness: the server under a real systemd in a container; built first, as the trial on the first page, and PRs 1 and 3 follow what it shows | R1 |
+| 4 | Test harness: the server under a real systemd on the trial's guests and KVM host (a container only for stand-in units); built first, as the trial on the first page, and PRs 1 and 3 follow what it shows | R1 |
 | 3 | `migrate-names`, `--undo`, stored-path rewrite, a start-up line naming the command | R2 |
 | 5 | Docs for the moved layout, including the manual rollback, backup and restore, and uninstall blocks | R2 |
 | 6 | Server `CLOUDFIELD_*` names in help and docs | R1 |
@@ -1646,8 +1647,9 @@ The `cloudfield` link exists from `v0.8.7-beta.15` (`links.go:22`).
 unit uses it; `aetherEdgeSSH` also accepts `cloudfield`, `cloudfield.exe`. New
 values name `cloudfield`; old values keep working and are rewritten when
 `ssh-config`, `link --repo` or `daemon install` runs again. 2 (R1): where no
-`aether-server` sits beside the CLI, and `cloudfield` is absent or the link
-to `aether` that `Link` makes, install and update make `cloudfield` the
+`aether-server` sits beside the CLI, and `cloudfield` is absent, the link
+to `aether` that `Link` makes, or a hard link to `aether`'s own file (same
+inode: a swap cut short), install and update make `cloudfield` the
 real file and `aether` a relative link, by four renames that each leave both
 names working: hard-link `aether` to `.cloudfield.swap-<random>`, rename it
 over `cloudfield`, symlink `.aether.swap-<random>` -> `cloudfield`, rename it
@@ -1668,8 +1670,11 @@ file there, returns `ErrNameTaken` and leaves it (`links.go:59,98-110` at
 aether left it unchanged" (`link.go:242`); the value works. No trial rollback.
 **Half-finished.** After the second rename both names are hard links to one
 file; the next start finishes, and `update` finishes a pending swap first. If
-an older updater ran in that state, the new CLI finds two files with different
-inodes and prints the command below.
+an older updater or `install.sh` ran in that state (both replace `aether` by
+rename: `selfupdate.go:190-193`, `install.sh:711` at `v0.10.0`), the two names are
+regular files with different inodes, which by layout cannot be told from
+someone else's `cloudfield`: the CLI changes neither and says once that both
+exist and which one it runs; which to remove is the person's call.
 **By hand.** Nothing, unless the directory is root-owned; then, where step 2's
 condition holds, the CLI prints once:
 `sudo ln -f /usr/local/bin/aether /usr/local/bin/cloudfield && sudo ln -sfn cloudfield /usr/local/bin/aether`.
@@ -1679,7 +1684,9 @@ aether-linux-amd64 ~/.local/bin/aether`, replaces the link with a file (the
 start check reports it). Security rules keyed on the path `.../aether`
 (AppArmor, SELinux, EDR) stop matching: plausible, not verified.
 **Tests.** `make test-scripts` (`scripts/install-test.sh`): new layout and a
-rerun over the old; `internal/selfupdate` link tests per swap state;
+rerun over the old; `internal/selfupdate` link tests per swap state,
+including a same-inode `cloudfield` (finished) and two regular files with
+different inodes (neither changed);
 `internal/cli` `edgessh_test.go`, `runssh_test.go`, `internal/localops`
 `daemon_test.go` for both paths; the client upgrade test. No workflow runs on
 macOS (`grep -l macos .github/workflows/*.yml` finds none).
