@@ -25,7 +25,7 @@ pull request sessions are in
 | `cmd/aether-edge`, `internal/edge` | `go test -race ./internal/edge/edgetest/` | Go |
 | `aether-edge relay`, `internal/edge/regional` | `go test -race ./internal/edge/regional/ ./cmd/aether-edge/` | Go |
 | `images/edge/Dockerfile` | [The edge image](#the-edge-image) | Docker, curl |
-| The edge store or `scripts/edge-update.sh` | `make test-edge-upgrade` | root, Docker with Compose and buildx, jq, curl |
+| The edge store or `scripts/edge-update.sh` | `make test-edge-upgrade` | root, Docker Engine 27 or later with Compose 2.19 or later and buildx, jq, curl |
 | `images/browser/` | `make browser-image && make browser-smoke` | Docker |
 | `android/` | `make android` | Docker |
 | `internal/vmimage` | `go test ./internal/vmimage`, then [`make test-kvm`](#vm-tests) | e2fsprogs, qemu-utils; root for the owner test |
@@ -948,12 +948,14 @@ sh scripts/edge-nginx-test.sh
 
 `internal/edge/edgetest` runs real regional relays
 (`internal/edge/regional`) on loopback origins beside its edge, with a proxy
-that makes the path to the edge 300ms long so servers choose a relay. One test,
-`TestRelayedSessionEndsWhenItsServerStaysAway`, waits out the real 30-second
-grace. `cmd/aether-edge` runs `aether-edge serve` and two `aether-edge relay`
-processes with a server's edge agent and the client's dialer, one connection
-through each relay; it needs `127.0.0.2` and `127.0.0.3` as loopback
-addresses and skips without them:
+that makes the path to the edge 300ms long so servers choose a relay.
+`TestRelayedSessionEndsWhenItsServerStaysAway` waits out the real 30-second
+grace, and `TestRelayedSessionOutlivesAFlappingControlChannel` the server's
+real reconnect backoff, about a minute. `cmd/aether-edge` runs
+`aether-edge serve` and two `aether-edge relay` processes with a server's
+edge agent and the client's dialer, one connection through each relay; it
+needs `127.0.0.2` and `127.0.0.3` as loopback addresses and skips without
+them:
 
 ```sh
 go test -race ./internal/edge/relay/ ./internal/edge/agent/ ./internal/edge/edgetest/
@@ -977,6 +979,7 @@ near each, and check:
 | A revocation ends a connection at once | `cloudfield logout` on the client while a connection through the relay is open |
 | A server cut off from the edge closes its connections | Block the server's traffic to the edge's address only: connections through the relay close within about 90 seconds |
 | The edge's own proxy passes the route answer | Connect through the relay with the proxy the edge will run behind in front of it |
+| The updater updates and rolls back a relay | With [the updater](edge.md#updating-a-regional-relay) on a relay's host and `.env` pinned to a release before its channel's, `sudo aether-edge-update` prints `now running <release>`, `curl -fsS https://<regional-relay-host>/v1/relay` shows that `release`, and 20 seconds later `relays list` shows the relay `up`; `sudo aether-edge-update --rollback` does the same for the release before |
 
 ### The edge image
 
@@ -1012,7 +1015,9 @@ edge-go-version-test: images/edge/Dockerfile builds with golang:1.26.8, but go.m
 `TestEdgeUpgrade` updates real edge containers with
 [`scripts/edge-update.sh`](../scripts/edge-update.sh), from the releases
 edge hosts run to builds of this tree. It needs root (the data directory
-belongs to uid 65532), Docker with Compose and buildx, `jq`, `curl`, Go,
+belongs to uid 65532), Docker Engine 27 or later, which gives the regional
+relay's IPv6 network a subnet, with buildx and Compose 2.19 or later, which
+reads the `!reset` tag in the relay's override file, `jq`, `curl`, Go,
 network access to github.com, and git history with tags:
 
 ```sh
@@ -1026,7 +1031,10 @@ names. While no pointer exists it starts from the previous tag
 (`git describe --tags HEAD^`). Each starting release is built in a
 `git worktree` into a local registry, runs from
 `packaging/edge/compose.yaml` behind nginx, has real servers enroll and be
-claimed, and is updated to this tree as `v99.0.1`. From the first starting
+claimed, and is updated to this tree as `v99.0.1`. Beside it a
+[regional relay](edge.md#regional-relays) runs `v99.0.1` from
+`packaging/edge/compose.relay.yaml` with its own updater, on the test network
+with the test's certificate, and the edge lists it. From the first starting
 point the test goes on through three more builds of this tree with an extra
 migration: one that fails, one that raises the compatibility floor and then
 fails, and one that succeeds. It checks that:
@@ -1035,8 +1043,15 @@ fails, and one that succeeds. It checks that:
    time.
 2. A failure after a raised floor restores the pre-update backup.
 3. A good migration applies, with a backup from the edge and the updater.
-4. A server of the starting release still enrolls and relays.
-5. `aether-edge-update --rollback` returns to the old binary.
+4. A server of the starting release still enrolls and relays through the
+   edge.
+5. `aether-edge-update --rollback` returns the edge to the old binary.
+6. The relay's updater takes the build that migrates, with no backup, and
+   `--rollback` returns it to `v99.0.1`, each just before the edge, as
+   [the relay's timer](edge.md#updating-a-regional-relay) has it. Each time
+   the relay answers `GET /v1/relay` with that release and the edge's key,
+   and `aether-edge relays list` on the restarted edge, whose probes all
+   came after the relay's switch, shows it `up`.
 
 After each step the edge must keep its key and its accounts, and each owner
 must reach their server. Stub `cosign` and `docker` commands from
@@ -1463,17 +1478,38 @@ sudo env "PATH=$PATH" "HOME=$HOME" make test-kvm KVM_RUN='^TestKVMHelper$' KVM_S
 | `KVM_KERNEL` | `dist/aether-vmlinux-x86_64` | The guest kernel |
 | `KVM_IMAGE` | `ghcr.io/3xdevops/aether-standard:latest` | The image the store and helper tests boot; the engine tests boot `ubuntu:24.04` |
 | `KVM_RUN` | `^TestKVM` | Passed to `go test -run` |
+| `KVM_SKIP_TESTS` | none | Passed to `go test -skip` |
 | `KVM_SKIP` | none | Packages to leave out |
 | `KVM_DISK` | `48G` | The size of the XFS the tests run on, a sparse file |
-| `KVM_TIMEOUT` | `40m` | Passed to `go test -timeout` |
+| `KVM_SHARD` | none | One shard of the table below; it sets the three above |
+| `KVM_TIMEOUT` | `40m` | Passed to `go test -timeout`; a CI shard uses `25m`, under its job's 30 minutes |
+
+CI's `kvm` job runs the tests in seven shards, each on a runner of its own
+and one package at a time there. A shard is the tests it names, so
+`make test-kvm KVM_SHARD=memory` runs on your host what that runner ran:
+
+| `KVM_SHARD` | Package | Tests, each after `TestKVM` |
+| --- | --- | --- |
+| `sleepwake` | `internal/runtime/vm` | `SleepWakeChain` |
+| `checkout` | `internal/runtime/vm` | `BootForCaptureCommitsAStoppedVMsWork`, `CheckoutLivesOnTheVMDisk`, `GitServiceBesideAFullSession`, `PreparedCheckoutDiskOutlivesItsLastCheckout`, `DockerAnswersRightAfterLaunch` |
+| `memory` | `internal/runtime/vm` | `ColdMemoryReturnsToTheHost`, `BuildCacheReturnsToTheHost`, `SaveWritesOnlyWhatTheSessionUses` |
+| `mid` | `internal/runtime/vm` | `GuestConsoleFloodStaysBounded`, `BrowserInTheSessionVM`, `BrowserPagesSurviveASave`, `Network`, `SaveOfAFullVMNeverReachesTheUnitsMemoryLimit`, `ASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain`, `AResumeAfterASnapshotGivesTheUnitItsMemoryLimitBack` |
+| `state` | `internal/runtime/vm` | `LoginFilesAreCurrentAcrossVMs`, `SavesAVMAnOlderServerLeftPaused`, `DiskUseFollowsWhatTheGuestKeeps`, `ClosedSessionStartsAgainFromItsDisks`, `GuestFullOfMemoryKeepsItsVM`, `HomeReadsFast`, `CacheStartsFromTheMembersLastSession`, `SaveEnvironmentWhileTheTerminalRuns` |
+| `vm-rest` | `internal/runtime/vm` | Every test no row above names, which is where a test with a new name lands |
+| `packages` | Every other package | All of them, which is where a new package lands |
+
+The lists are the `KVM_TESTS_...` variables in `vm.mk`: change both
+together. `make test-scripts` (`scripts/kvm-shards-test.sh`) fails when a
+test is in no shard or in two, when a list names a test that does not
+exist, or when `kvm.yml` runs other shards than `vm.mk` defines.
 
 The target builds the test binaries and `aether-server` with
 `CGO_ENABLED=0`: the binaries also run inside the VMs, where there are no
 libraries. It builds them, and keeps the disks, in a new private directory
 under `$TMPDIR` (default `/tmp`), the mount point of that XFS, and unmounts
 and removes both at the end: root runs that
-server, so no other user may be able to replace it. A VM in the default run gets at most 5 GiB; on a CI runner the tests take
-about 28 minutes.
+server, so no other user may be able to replace it. A VM in the default run gets at most 5 GiB; on one CI runner the tests take
+about 28 minutes, and CI's slowest shard, `sleepwake`, six to seven.
 
 `TestKVMASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain` runs
 `systemctl daemon-reload` during a save only when
@@ -1686,7 +1722,7 @@ for it, prints `df -h /` and fails the job if `rm` failed.
 | `windows`, `windows (Defender scan of the release binaries)`, `windows-install` | [Windows](#windows); the scan job scans `release-build`'s Windows binaries with Defender once that job has ended, and the `windows-install` install (zip) and update legs package and launch the Windows desktop zip on amd64 and arm64 | |
 | `release-build (binaries, desktop, android)` | `make release-binaries`, `cloudfield gui build` on Linux with and without Node on `PATH`, `make android` | `make release-binaries`, [Desktop shell](../CONTRIBUTING.md#desktop-shell), `make android` |
 | `edge-image` | [The edge image](#the-edge-image) and [qualification](#edge-upgrade-qualification) | |
-| `kvm` | [VM tests](#vm-tests) on a hosted runner, which has `/dev/kvm` (`.github/workflows/kvm.yml`) | `make kernel`, then `make test-kvm` as root |
+| `kvm`: `guest kernel`, then `make test-kvm (<shard>)` for each of [seven shards](#vm-tests) | [VM tests](#vm-tests) on hosted runners, which have `/dev/kvm` (`.github/workflows/kvm.yml`) | `make kernel`, then `make test-kvm KVM_SHARD=<shard>` as root |
 
 `.github/workflows/azure-job.yml` runs one Linux amd64 job on the
 organization's own Azure runners when the run is trusted (a push to `main`, a
@@ -1724,9 +1760,13 @@ the VM tests on every pull request. The merge queue classifies the files
 GitHub's compare lists between `main` and the group, because a group also
 carries the entries ahead of it; a push compares with the commit before it;
 past its 300-file limit, or when the lookup fails, `kvm` runs. The guest
-kernel takes up to six minutes to build, so `kvm` restores it from a cache
-keyed by a hash of `images/kernel/` and the `make kernel` recipe, and builds
-it only on a miss; runs on `main` save it.
+kernel takes up to six minutes to build, so `kvm`'s `guest kernel` job gets
+it once for every shard. It is an artifact named by a hash of
+`images/kernel/` and the `make kernel` recipe: the job takes the one an
+earlier push, scheduled or manual run on `main` uploaded, and builds only when
+there is none. A run on `main` keeps its artifact for 30 days and the
+nightly run renews it. It is not in the Actions cache, which is over its
+size limit and evicted it within a day.
 
 The classifier runs from the pull request's (or merge group's) base revision,
 so a pull request cannot change its own classification, and a renamed file

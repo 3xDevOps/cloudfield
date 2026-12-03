@@ -491,7 +491,7 @@ reset "--role server, setup fails"
 SETUP_FAILS=1 AETHER_TTY="$faketty" sh "$script" --role server >"$out" 2>&1 || fail "installer exited non-zero"
 ran "aether-server setup"
 not_ran "aether gui build"
-printed "This machine is your Aether server"
+printed "This machine is your Cloudfield server"
 printed "$quickstart"
 printed "  then, on your computer:"
 printed "  aether link <this-host>        # on a tailnet: the server's tailnet name"
@@ -542,7 +542,7 @@ $guard env AETHER_TTY="$tmp/no-such-tty" sh "$script" --role server >"$out" 2>&1
 not_ran "aether-server setup"
 [ -x "$bindir/aether-server" ] || fail "the server binary was not installed"
 printed "sudo cloudfield-server install --edge-url https://edge.cloudfield.ai --edge-access <account|approved-devices>"
-not_printed "This machine is your Aether server"
+not_printed "This machine is your Cloudfield server"
 
 # --- --role client: aether gui build runs --------------------------------
 

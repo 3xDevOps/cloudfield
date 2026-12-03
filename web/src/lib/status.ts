@@ -245,7 +245,7 @@ const causeWords: Record<string, string> = {
   turn: 'a turn is running',
   report: 'the agent reported it',
   'turn-end': 'the turn ended',
-  stall: 'the session stalled',
+  stall: 'the stall check found no progress',
   'wait-expired': 'its reported wait went stale',
   'wait-fault': 'a condition it waits on resolved or broke, and the agent was not woken',
   workers: 'its subsessions are live',

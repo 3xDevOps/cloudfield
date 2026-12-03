@@ -250,7 +250,10 @@ mounted. It is package `internal/guest/home`, API
 - Every file shows as owned by the session user, and every file the guest
   creates on the host gets that owner, its mode without set-user-ID and
   set-group-ID bits, and no device nodes; `chown` changes nothing. A session
-  needs no ownership pass over the home.
+  needs no ownership pass over the home. Another user cannot open for
+  writing, or set the times of, a file it creates there with mode `0600`,
+  so `/tmp`, where `apt`'s `_apt` user writes, is never served by it: a
+  session's and an environment terminal's `/tmp` are on the data disk.
 - The service trusts nothing from the VM, which any process in it can
   reach: paths are resolved beneath their share without following a
   symlink, only regular files and directories are opened, and a read-only

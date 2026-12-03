@@ -300,7 +300,8 @@ test-e2e: build
 # TestEdgeUpgrade updates real edge containers with scripts/edge-update.sh,
 # from the previous release through failed and migrating test builds of this
 # tree (docs/testing.md, "Edge upgrade qualification"). It needs root,
-# Docker with Compose and buildx, jq, curl, and git history with tags.
+# Docker Engine 27 or later with Compose 2.19 or later and buildx, jq,
+# curl, and git history with tags.
 test-edge-upgrade:
 	go test -count=1 -timeout=25m -tags edgeupgrade -run '^TestEdgeUpgrade$$' -v ./internal/edge/edgetest/
 
@@ -312,6 +313,7 @@ test-scripts:
 	cd desktop && node --test
 	sh scripts/install-test.sh
 	sh scripts/go-test-apart-test.sh
+	sh scripts/kvm-shards-test.sh
 	sh scripts/install-sysbox-test.sh
 	sh scripts/deploy-test.sh
 	sh scripts/publish-release-test.sh

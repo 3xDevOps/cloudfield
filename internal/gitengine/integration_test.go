@@ -257,7 +257,7 @@ func TestCheckoutLifecycle(t *testing.T) {
 		t.Fatalf("clean CommitAll = (%q, %v), want (\"\", nil)", noop, noopErr)
 	}
 
-	// Dirty tree: wip commit authored as the run owner, committed by Aether.
+	// Dirty tree: wip commit authored as the run owner, committed by Cloudfield.
 	if writeErr := os.WriteFile(filepath.Join(checkout, "new.txt"), []byte("hi\n"), 0o644); writeErr != nil {
 		t.Fatal(writeErr)
 	}
@@ -267,12 +267,12 @@ func TestCheckoutLifecycle(t *testing.T) {
 	if err != nil || len(commit) != 40 {
 		t.Fatalf("CommitAll = (%q, %v)", commit, err)
 	}
-	// The run owner is the author; Aether stays the committer, and the
+	// The run owner is the author; Cloudfield stays the committer, and the
 	// trailer rides in the message the scheduler assembled.
 	if author, _ := e.git(ctx, checkout, "log", "-1", "--format=%an <%ae>"); author != owner.String() {
 		t.Errorf("commit author = %q, want %q", author, owner)
 	}
-	if committer, _ := e.git(ctx, checkout, "log", "-1", "--format=%cn <%ce>"); committer != "Aether <aether@localhost>" {
+	if committer, _ := e.git(ctx, checkout, "log", "-1", "--format=%cn <%ce>"); committer != "Cloudfield <aether@localhost>" {
 		t.Errorf("commit committer = %q", committer)
 	}
 	if body, _ := e.git(ctx, checkout, "log", "-1", "--format=%(trailers:key=Co-authored-by,valueonly)"); body != "Bob <bob@example.com>" {
