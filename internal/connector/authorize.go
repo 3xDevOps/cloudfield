@@ -193,7 +193,7 @@ func (h *handler) authorizePage(w http.ResponseWriter, r *http.Request, res reso
 	bound := h.ssh.EdgeBindsSignIn()
 	if bound && r.Method == http.MethodGet && q.Has(edgeproto.ParamAssertion) {
 		h.renderError(w, "The edge put its sign-in in the URL, where logs and browser history keep it, so it is refused. "+
-			"The edge's operator updates it; until then, connect with a code from aether mcp.")
+			"The edge's operator updates it; until then, connect with a code from cloudfield mcp.")
 		return
 	}
 	if signed := q.Get(edgeproto.ParamAssertion); signed != "" && res.universal() && h.ssh.EdgeAccess() == edgeproto.PolicyAccount {
@@ -347,7 +347,7 @@ func (h *handler) authorizeAllow(w http.ResponseWriter, r *http.Request, res res
 	grant, err := h.ssh.RedeemConnectorCode(r.PostFormValue("code"), now)
 	if errors.Is(err, sshd.ErrConnectorCode) {
 		h.recordWrong(from, now)
-		page.Error = "That code is wrong, expired or already used. Get a new one from Settings → ChatGPT and Claude in the Cloudfield app, or aether mcp, and paste it here."
+		page.Error = "That code is wrong, expired or already used. Get a new one from Settings → ChatGPT and Claude in the Cloudfield app, or cloudfield mcp, and paste it here."
 		h.renderConsent(w, http.StatusForbidden, page)
 		return
 	}
@@ -650,7 +650,7 @@ button:hover{background:var(--accent-fill-hover)}
 <p>Allow only if you started connecting {{.Client}} to Cloudfield yourself just now.</p>
 {{if .Member}}<p>You signed in at the edge as {{.Account}}, which this server admits as {{.Member}}.</p>
 <p><button type="submit" autofocus><strong>Allow</strong></button></p>
-{{else}}<p><label for="code">Paste the code from Settings → ChatGPT and Claude in the Cloudfield app, or <code>aether mcp</code>:</label></p>
+{{else}}<p><label for="code">Paste the code from Settings → ChatGPT and Claude in the Cloudfield app, or <code>cloudfield mcp</code>:</label></p>
 <p class="row"><input id="code" name="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" required autofocus><button type="submit"><strong>Allow</strong></button></p>{{end}}
 </form>
 {{end}}

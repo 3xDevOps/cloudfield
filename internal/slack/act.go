@@ -67,7 +67,7 @@ func (s *Service) link(ctx context.Context, cb eventCallback) string {
 		_, err := s.cfg.Store.SlackLinkByUser(ctx, cb.TeamID, ev.User)
 		switch {
 		case errors.Is(err, store.ErrNotFound):
-			return "To link your Cloudfield account, run `aether slack link` and send me the code it prints."
+			return "To link your Cloudfield account, run `cloudfield slack link` and send me the code it prints."
 		case err != nil:
 			return err.Error()
 		}
@@ -76,7 +76,7 @@ func (s *Service) link(ctx context.Context, cb eventCallback) string {
 	now := s.now()
 	grant, ok := s.redeem(ev.Text, now)
 	if !ok {
-		return "That code is wrong, expired or already used. Run `aether slack link` for a new one."
+		return "That code is wrong, expired or already used. Run `cloudfield slack link` for a new one."
 	}
 	link := &store.SlackLink{Member: grant.Member, Device: grant.Device, TeamID: cb.TeamID, UserID: ev.User, Channel: ev.Channel, CreatedAt: now}
 	if _, err := s.local(ctx, link); err != nil {
@@ -89,7 +89,7 @@ func (s *Service) link(ctx context.Context, cb eventCallback) string {
 	if err != nil {
 		return "Linking failed: " + err.Error()
 	}
-	return fmt.Sprintf("Linked to %s on %s. Sessions that need you arrive here; reply in a session's thread to message it. To unlink, run `aether slack unlink`.",
+	return fmt.Sprintf("Linked to %s on %s. Sessions that need you arrive here; reply in a session's thread to message it. To unlink, run `cloudfield slack unlink`.",
 		member.DisplayName, s.cfg.Name)
 }
 
@@ -186,7 +186,7 @@ func (s *Service) press(ctx context.Context, in interaction) string {
 func (s *Service) acting(ctx context.Context, team, user string) (Caller, error) {
 	link, err := s.cfg.Store.SlackLinkByUser(ctx, team, user)
 	if errors.Is(err, store.ErrNotFound) {
-		return nil, errors.New("your Slack account is not linked to Cloudfield; run `aether slack link` and send me the code")
+		return nil, errors.New("your Slack account is not linked to Cloudfield; run `cloudfield slack link` and send me the code")
 	}
 	if err != nil {
 		return nil, err

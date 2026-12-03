@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,6 +27,95 @@ func (s contextStore) TransitionRoomMessage(ctx context.Context, id string, stat
 		return err
 	}
 	return s.collabStore.TransitionRoomMessage(ctx, id, state, deliveredAt, failure)
+}
+
+// sweepOnInsertStore runs the overdue sweep as soon as Post's steer row
+// exists, before Post can take it for delivery.
+type sweepOnInsertStore struct {
+	*collabStore
+	once    sync.Once
+	sweep   func()
+	swept   chan struct{}
+	claimed chan struct{}
+}
+
+func (s *sweepOnInsertStore) CreateRoomMessage(ctx context.Context, m *store.RoomMessage) error {
+	err := s.collabStore.CreateRoomMessage(ctx, m)
+	s.sweepNow()
+	return err
+}
+
+func (s *sweepOnInsertStore) CreateClaimedRoomMessage(ctx context.Context, m *store.RoomMessage) (bool, error) {
+	created, err := s.collabStore.CreateClaimedRoomMessage(ctx, m)
+	s.sweepNow()
+	return created, err
+}
+
+func (s *sweepOnInsertStore) ClaimRoomMessage(ctx context.Context, id string, now time.Time, force bool, by string) (bool, error) {
+	ok, err := s.collabStore.ClaimRoomMessage(ctx, id, now, force, by)
+	if ok {
+		select {
+		case s.claimed <- struct{}{}:
+		default:
+		}
+	}
+	return ok, err
+}
+
+// sweepNow cannot wait for the sweep to finish: a sweep that claimed the row
+// then waits for the run admission that Post holds.
+func (s *sweepOnInsertStore) sweepNow() {
+	s.once.Do(func() {
+		go func() {
+			defer close(s.swept)
+			s.sweep()
+		}()
+		select {
+		case <-s.claimed:
+		case <-s.swept:
+		}
+	})
+}
+
+func TestImmediateSteerIsNeverClaimedByTheOverdueSweep(t *testing.T) {
+	st, clock, ws, owner, _, run := setupCollab(t)
+	controlService := control.New(control.Config{Now: clock.Now})
+	lease, _, err := controlService.Acquire(string(run.ID), string(owner.ID), "tab", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raced := &sweepOnInsertStore{collabStore: st, swept: make(chan struct{}), claimed: make(chan struct{}, 1)}
+	var injects, steers atomic.Int32
+	service, err := New(Config{
+		Store: raced, Runs: st, Workspaces: st, Control: controlService, Now: clock.Now,
+		Inject: func(_ context.Context, _ domain.RunID, _ domain.MemberID, _ domain.AgentPrompt, steer bool, _ func(error)) (string, error) {
+			injects.Add(1)
+			if steer {
+				steers.Add(1)
+			}
+			return "", nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raced.sweep = func() {
+		if _, sweepErr := service.DeliverDue(context.Background(), 0); sweepErr != nil {
+			t.Errorf("DeliverDue: %v", sweepErr)
+		}
+	}
+	result, err := service.Post(context.Background(), MessageInput{
+		WorkspaceID: ws.ID, RunID: run.ID, ActorID: owner.ID, Kind: store.RoomMessageSteerRequest,
+		Body: "ship it", IdempotencyKey: "immediate", Steer: true,
+		ControllerSessionID: lease.SessionID, ControllerGeneration: lease.Generation,
+	})
+	if err != nil {
+		t.Fatalf("Post: %v", err)
+	}
+	<-raced.swept
+	if result.Receipt != ReceiptSent || result.Message.State != store.RoomMessageSent || injects.Load() != 1 || steers.Load() != 1 {
+		t.Fatalf("receipt %q state %q, %d injects of which %d as steer; want sent, delivered once as a steer", result.Receipt, result.Message.State, injects.Load(), steers.Load())
+	}
 }
 
 func TestDeliveredMessageSettlesAfterTheCallerGoesAway(t *testing.T) {
@@ -215,6 +305,12 @@ func (s *lostAfterClaim) ClaimRoomMessage(ctx context.Context, id string, now ti
 	claimed, err := s.collabStore.ClaimRoomMessage(ctx, id, now, force, by)
 	s.lost.Store(true)
 	return claimed, err
+}
+
+func (s *lostAfterClaim) CreateClaimedRoomMessage(ctx context.Context, m *store.RoomMessage) (bool, error) {
+	created, err := s.collabStore.CreateClaimedRoomMessage(ctx, m)
+	s.lost.Store(true)
+	return created, err
 }
 
 func (s *lostAfterClaim) GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error) {

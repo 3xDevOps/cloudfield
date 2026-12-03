@@ -22,7 +22,7 @@ const (
 	fixtureLogin   = `{"claudeAiOauth":{"accessToken":"fixture-access","refreshToken":"fixture-refresh","expiresAt":%d,"scopes":["user:inference"]}}`
 	fixtureNoToken = `{"claudeAiOauth":{"accessToken":"","refreshToken":"","expiresAt":0,"scopes":["user:inference"]}}`
 	noTokenProblem = "~/.claude/.credentials.json: Claude OAuth access token is missing or invalid"
-	claudeSignIn   = "dashboard Agents page, or aether agent login claude"
+	claudeSignIn   = "dashboard Agents page, or cloudfield agent login claude"
 	refused        = acpTurnFailedReason + `acphost: session/prompt: {"code":-32000,"message":"Authentication required"}; `
 	refusedProblem = "the agent refused: Authentication required"
 )
@@ -219,7 +219,7 @@ func TestRefusedTurnIsRememberedForTheAccountUntilATurnWorks(t *testing.T) {
 	e, rt, run := newClaudeACPEnv(t)
 	rt.fixture.RefuseNext.Store(1)
 	refuse(t, e, run.ID)
-	waitReason(t, e, run.ID, refused+"Cloudfield restarted the agent to reread Ada's login: send the message again. Refused again? Sign in: "+claudeSignIn)
+	waitReason(t, e, run.ID, refused+"Cloudfield restarted the agent to reread Ada's login: send it again. Refused again? Sign in: "+claudeSignIn)
 	if problem, blocks := loginProblem(t, e); problem != refusedProblem || blocks {
 		t.Fatalf("after one refusal = %q, %v, want %q without blocking a launch", problem, blocks, refusedProblem)
 	}
@@ -381,7 +381,7 @@ func TestATurnSignedInByTheWorkspaceKeepsTheRefusal(t *testing.T) {
 	rt.fixture.RefuseNext.Store(1)
 	refuse(t, e, run.ID)
 	waitFor(t, "the restarted agent", func() bool { return len(rt.all()) == before+1 && e.sched.acp.session(run.ID) != nil })
-	waitReason(t, e, run.ID, refused+"Cloudfield restarted the agent to reread Ada's login: send the message again. Refused again? Sign in: "+claudeSignIn)
+	waitReason(t, e, run.ID, refused+"Cloudfield restarted the agent to reread Ada's login: send it again. Refused again? Sign in: "+claudeSignIn)
 	e.ws.Environment.Variables["ANTHROPIC_API_KEY"] = "fixture-key"
 	if err := e.db.UpdateWorkspace(t.Context(), e.ws); err != nil {
 		t.Fatal(err)
@@ -419,7 +419,7 @@ func TestBackgroundRefusalSaysHowToSignIn(t *testing.T) {
 	rt.fixture.RefusePrompts = true
 	run := e.launchBackground(t, enhancedAgent, "say pong")
 	got := e.waitStoreStatus(t, run.ID, domain.RunFailed)
-	if want := refused + "Ada's OpenCode login may be signed out. Sign in: dashboard Agents page, or aether agent login opencode"; got.Reason != want {
+	if want := refused + "Ada's OpenCode login may be signed out. Sign in: dashboard Agents page, or cloudfield agent login opencode"; got.Reason != want {
 		t.Fatalf("reason %q, want %q", got.Reason, want)
 	}
 	profile, _ := harness.Lookup(enhancedAgent)
@@ -438,7 +438,7 @@ func TestRefusalAfterSigningInAgainRestartsTheAgent(t *testing.T) {
 	rt.fixture.RefuseNext.Store(1)
 	refuse(t, e, run.ID)
 	waitFor(t, "the restarted agent", func() bool { return len(rt.all()) == before+1 && e.sched.acp.session(run.ID) != nil })
-	waitReason(t, e, run.ID, refused+"Cloudfield restarted the agent to reread Ada's login: send the message again. Refused again? Sign in: "+claudeSignIn)
+	waitReason(t, e, run.ID, refused+"Cloudfield restarted the agent to reread Ada's login: send it again. Refused again? Sign in: "+claudeSignIn)
 
 	writeClaudeLogin(t, e, signedIn())
 	rt.fixture.RefuseNext.Store(1)
@@ -484,7 +484,7 @@ func TestBackgroundRefusedOpenKeepsTheSignInText(t *testing.T) {
 	run := e.launchBackground(t, enhancedAgent, "say pong")
 	got := e.waitStoreStatus(t, run.ID, domain.RunFailed)
 	want := acpFailedReason + `open the agent conversation: acphost: session/new: {"code":-32000,"message":"Authentication required"}; ` +
-		"Ada's OpenCode login may be signed out. Sign in: dashboard Agents page, or aether agent login opencode"
+		"Ada's OpenCode login may be signed out. Sign in: dashboard Agents page, or cloudfield agent login opencode"
 	if got.Reason != want {
 		t.Fatalf("reason %q, want %q", got.Reason, want)
 	}

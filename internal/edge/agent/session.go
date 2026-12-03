@@ -62,8 +62,9 @@ type session struct {
 	// measured wakes it to write a new measurement.
 	beats    chan time.Time
 	measured chan struct{}
-	// homeMu orders the Home messages, so that none sent after
-	// excludeRegional names the relay it left out.
+	// homeMu orders the Home messages and the changes to excluded, so that
+	// none sent after excludeRegional names the relay it left out, until a
+	// measurement that began after it.
 	homeMu sync.Mutex
 
 	mu sync.Mutex
@@ -72,8 +73,8 @@ type session struct {
 	transfers map[string]chan edgeproto.OwnerTransferResult
 	// regional is the latest measurement of the edge and its regional
 	// relays, nil before the first. excluded are the relays the server
-	// could not attach a connection at during the session, each with that
-	// failure.
+	// could not attach a connection at since chooseRegional began its
+	// latest measurement, each with that failure.
 	regional *Regional
 	excluded []Timing
 }
@@ -425,7 +426,7 @@ func (a *Agent) reconcileOwner(s *session, state string) error {
 		}
 		return s.send(edgeproto.OwnerTransferred{ID: edgeproto.NewConnID(), Owner: edgeproto.AccountPrincipal(*owner)})
 	}
-	slog.Warn("edge: the edge records an owner this server does not have for its key; reporting the server ownerless. Claim it with a code from `aether-server edge claim-code`",
+	slog.Warn("edge: the edge records an owner this server does not have for its key; reporting the server ownerless. Claim it with a code from `cloudfield-server edge claim-code`",
 		"edge", a.origin)
 	return s.send(edgeproto.Ownerless{})
 }
@@ -444,7 +445,7 @@ func (a *Agent) forgetOwner() error {
 	if err := a.state.ClearOwner(); err != nil {
 		return err
 	}
-	slog.Warn("edge: the edge does not know this server's owner; claim it again with a code from `aether-server edge claim-code`",
+	slog.Warn("edge: the edge does not know this server's owner; claim it again with a code from `cloudfield-server edge claim-code`",
 		"edge", a.origin, "owner_provider", owner.Provider, "owner_subject", owner.Subject)
 	return nil
 }

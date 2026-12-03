@@ -609,7 +609,7 @@ func ValidMirrorBranch(branch string) bool {
 // MirrorAdoptCommand is the CLI step an admin runs to adopt a pending
 // mirror revision after checking it against the upstream.
 func MirrorAdoptCommand(workspace WorkspaceID, generation int64, commit string) string {
-	return fmt.Sprintf("aether workspace mirror adopt --workspace %s --generation %d --commit %s --yes", workspace, generation, commit)
+	return fmt.Sprintf("cloudfield workspace mirror adopt --workspace %s --generation %d --commit %s --yes", workspace, generation, commit)
 }
 
 // ValidMirrorSHA accepts empty or a full SHA-1 or SHA-256 object ID.
@@ -957,6 +957,11 @@ type Run struct {
 	ArchivedAt *time.Time
 	// Spare is a session made ahead of a launch, hidden from every member until a launch claims it.
 	Spare bool
+	// Machine names the machine the session's VM is on; empty is this
+	// server. It is written when the session is created and never changed.
+	Machine string
+	// VMGeneration grows each time the session's VM is created anew.
+	VMGeneration int64
 	// OutcomeUnseen is true while a run an agent's report finished
 	// (completed or failed) has not been opened by its owner. Any later
 	// status change clears it.

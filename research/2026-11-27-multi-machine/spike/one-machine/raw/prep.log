@@ -1,0 +1,4 @@
+No VM guests are running outdated hypervisor (qemu) binaries on this host.
+xfs    /var/lib/aether
+go version go1.26.11 linux/amd64
+crw-rw---- 1 root kvm 10, 232 Dec  3 02:52 /dev/kvm

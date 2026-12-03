@@ -99,7 +99,7 @@ func VerifyPointer(data, sig []byte, channel string) (Pointer, error) {
 		return Pointer{}, fmt.Errorf("parse channel pointer %s: %w", name, err)
 	}
 	if p.Schema != PointerSchema {
-		return Pointer{}, fmt.Errorf("channel pointer %s has schema %d; this aether reads schema %d", name, p.Schema, PointerSchema)
+		return Pointer{}, fmt.Errorf("channel pointer %s has schema %d; this cloudfield reads schema %d", name, p.Schema, PointerSchema)
 	}
 	if p.Channel != channel {
 		return Pointer{}, fmt.Errorf("channel pointer %s is signed for channel %q; do not follow it", name, p.Channel)

@@ -1,9 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import type { ServerCapacity } from '@/lib/types'
+import type { Api } from '@/lib/api'
+import type { Host, ServerCapacity } from '@/lib/types'
+import { noSessionsYet } from '@/routes/settings/hosts'
 import { MachinesSection } from '@/routes/settings/machines'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
-import { alice, run, serverInfo } from '@/test/fixtures'
+import { alice, bob, otherWorkspace, run, serverInfo, workspace } from '@/test/fixtures'
 
 const gib = 2 ** 30
 const refusalText = 'scheduler: insufficient host memory headroom: 1288490188 available bytes; reserve 1717986918 bytes plus 536870912 bytes for this start and 0 bytes for starts in flight'
@@ -235,5 +237,230 @@ describe('Machines', () => {
       expect(screen.getByText('Nothing counted in 14 days')).toBeDefined()
       expect(screen.queryByText('Awake VM hours')).toBeNull()
     })
+  })
+})
+
+describe('Machines with hosts', () => {
+  afterEach(cleanup)
+
+  const fingerprint = 'SHA256:qcY8vT1cWm2kL0bQ9xYfZp3RjN7uDsE4aHgK6tVwX5o'
+  function host(over: Partial<Host> = {}): Host {
+    return {
+      id: 'host-0123456789',
+      name: 'build-box',
+      fingerprint,
+      mode: 'joined',
+      session_cap: 0,
+      release: 'v0.11.0',
+      protocol: 1,
+      link: 'connected',
+      round_trip_ms: 2.4,
+      report: {
+        mem_total_bytes: 64 * gib, mem_available_bytes: 48 * gib, mem_floor_bytes: 4 * gib, stall_avg60: 0, stall_measured: true,
+        disk_total_bytes: 1000 * gib, disk_free_bytes: 800 * gib, disk_floor_bytes: 50 * gib,
+        cpu_count: 16, load1: 0.5, vms_awake: 0, vms_paused: 0, vms_frozen: 0, vms_saved: 0, kvm: true,
+      },
+      report_at: '2026-11-27T10:00:00Z',
+      joined_at: '2026-11-27T09:00:00Z',
+      home_allowed: false,
+      workspaces: [],
+      ...over,
+    }
+  }
+
+  /** A server that keeps what it was told, so the read after a change returns it. */
+  function hostsClient(start: Host[]) {
+    let hosts = start
+    const change = (id: string, over: Partial<Host>) => {
+      hosts = hosts.map((h) => (h.id === id ? { ...h, ...over } : h))
+      return hosts.find((h) => h.id === id)!
+    }
+    return {
+      serverCapacity: vi.fn(async () => full()),
+      hostList: vi.fn(async () => ({ hosts })),
+      hostSet: vi.fn<Api['hostSet']>(async (id, over) => change(id, over)),
+      hostRemove: vi.fn<Api['hostRemove']>(async (id) => {
+        hosts = hosts.filter((h) => h.id !== id)
+        return {}
+      }),
+      hostWorkspaceSet: vi.fn<Api['hostWorkspaceSet']>(async (id, ws, allowed) => {
+        const now = hosts.find((h) => h.id === id)!.workspaces ?? []
+        return change(id, { workspaces: allowed ? [...now, ws] : now.filter((w) => w !== ws) })
+      }),
+      hostMemberSet: vi.fn<Api['hostMemberSet']>(async (id, allowed) => change(id, { home_allowed: allowed })),
+    }
+  }
+
+  /** The page without what differs between two renders of it: generated ids and the time of the read. */
+  const page = () => document.body.innerHTML.replace(/_r_\w+_/g, 'id').replace(/(datetime|title)="[^"]*"/g, '$1=""')
+
+  async function showHosts(client: ReturnType<typeof hostsClient>, member = alice) {
+    seed()
+    useStore.setState({
+      info: { ...serverInfo, member },
+      capabilities: { gateway: 'remote', methods: ['server.capacity', 'host.list'], ws: [] },
+      workspaces: { [workspace.id]: workspace, [otherWorkspace.id]: otherWorkspace },
+    })
+    render(<MachinesSection client={client} />)
+    await act(async () => {})
+  }
+
+  test('with no host the page is exactly today’s', async () => {
+    await show(full())
+    const today = page()
+    cleanup()
+    const client = hostsClient([])
+    await showHosts(client)
+    expect(client.hostList).toHaveBeenCalled()
+    expect(page()).toBe(today)
+    expect(screen.getByRole('heading', { name: "The server's machine" })).toBeDefined()
+    expect(screen.getByText("Memory is under the launch line and the server's memory stall is at its limit.")).toBeDefined()
+    expect(screen.getByRole('meter', { name: 'Memory available' }).getAttribute('aria-valuetext')).toBe('2.0 GiB free of 16.0 GiB; the launch line is 3.6 GiB')
+    expect(screen.queryByText(noSessionsYet)).toBeNull()
+  })
+
+  test('a server without hosts, behind a gateway that lists every method, shows today\u2019s page', async () => {
+    await show(full())
+    const today = page()
+    cleanup()
+    const client = hostsClient([])
+    client.hostList.mockRejectedValue(new Error('host.list: method not found: host.list'))
+    await showHosts(client)
+    useStore.setState({ capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
+    await act(async () => {})
+    expect(client.hostList).toHaveBeenCalled()
+    expect(page()).toBe(today)
+  })
+
+  test('a super admin compares the fingerprint, turns a joined host on, sets its cap and workspaces, and removes it', async () => {
+    const client = hostsClient([host()])
+    await showHosts(client)
+    expect(screen.getByRole('heading', { name: 'This server (primary)' })).toBeDefined()
+    const card = within(screen.getByRole('region', { name: 'build-box' }))
+    expect(card.getByText('Joined, not taking sessions. Compare this fingerprint with the one the command printed, then turn the machine on.')).toBeDefined()
+    expect(card.getByText(fingerprint)).toBeDefined()
+    // The notice is read before any host card.
+    expect(screen.getByText(noSessionsYet).compareDocumentPosition(screen.getByRole('region', { name: 'build-box' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // Nothing but the mode and Remove acts on a host whose fingerprint nobody compared.
+    expect(card.getByRole('switch', { name: 'Let this machine serve my home' }).hasAttribute('disabled')).toBe(true)
+    expect((card.getByLabelText('Session cap') as HTMLInputElement).disabled).toBe(true)
+    expect(card.getByRole('checkbox', { name: 'main-repo' }).hasAttribute('disabled')).toBe(true)
+
+    fireEvent.click(card.getByRole('radio', { name: 'Only when named' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Is this the machine you joined?' }))
+    expect(dialog.getByText(fingerprint)).toBeDefined()
+    expect(client.hostSet).not.toHaveBeenCalled()
+    fireEvent.click(dialog.getByRole('button', { name: 'They match: set to Only when named' }))
+    await act(async () => {})
+    expect(client.hostSet).toHaveBeenCalledWith('host-0123456789', { mode: 'named' })
+    expect(card.getByRole('radio', { name: 'Only when named' }).getAttribute('aria-checked')).toBe('true')
+
+    // Later changes of mode save at once.
+    fireEvent.click(card.getByRole('radio', { name: 'Off' }))
+    await act(async () => {})
+    expect(client.hostSet).toHaveBeenLastCalledWith('host-0123456789', { mode: 'off' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    fireEvent.change(card.getByLabelText('Session cap'), { target: { value: '3' } })
+    fireEvent.click(card.getByRole('button', { name: 'Save' }))
+    await act(async () => {})
+    expect(client.hostSet).toHaveBeenLastCalledWith('host-0123456789', { session_cap: 3 })
+
+    fireEvent.click(card.getByRole('checkbox', { name: 'main-repo' }))
+    await act(async () => {})
+    expect(client.hostWorkspaceSet).toHaveBeenCalledWith('host-0123456789', workspace.id, true)
+    expect(card.getByRole('checkbox', { name: 'main-repo' }).getAttribute('aria-checked')).toBe('true')
+
+    fireEvent.click(card.getByRole('switch', { name: 'Let this machine serve my home' }))
+    await act(async () => {})
+    expect(client.hostMemberSet).toHaveBeenCalledWith('host-0123456789', true)
+
+    fireEvent.click(card.getByRole('button', { name: 'Remove' }))
+    const remove = within(screen.getByRole('dialog', { name: 'Remove build-box?' }))
+    expect(remove.getByText(/Nothing on that machine is erased/)).toBeDefined()
+    fireEvent.click(remove.getByRole('button', { name: 'Remove machine' }))
+    await act(async () => {})
+    expect(client.hostRemove).toHaveBeenCalledWith('host-0123456789')
+    expect(screen.queryByRole('region', { name: 'build-box' })).toBeNull()
+  })
+
+  test('a member who is not a super admin sees the host and their own switch, no admin control', async () => {
+    const client = hostsClient([host({ mode: 'named', session_cap: 2, workspaces: undefined })])
+    await showHosts(client, bob)
+    const card = within(screen.getByRole('region', { name: 'build-box' }))
+    expect(card.queryByRole('radiogroup')).toBeNull()
+    expect(card.queryByRole('button', { name: 'Remove' })).toBeNull()
+    expect(card.queryByText('Workspaces')).toBeNull()
+    expect(card.queryByRole('spinbutton')).toBeNull()
+    expect(card.getByText('Only when named')).toBeDefined()
+    fireEvent.click(card.getByRole('switch', { name: 'Let this machine serve my home' }))
+    await act(async () => {})
+    expect(client.hostMemberSet).toHaveBeenCalledWith('host-0123456789', true)
+
+    cleanup()
+    await showHosts(hostsClient([host()]), bob)
+    const joined = within(screen.getByRole('region', { name: 'build-box' }))
+    expect(joined.getByText('Joined, not taking sessions. A super admin compares this fingerprint with the one the command printed, then turns the machine on.')).toBeDefined()
+    expect(joined.queryByText('Not checked yet')).toBeNull()
+  })
+
+  test('shows link trouble, a missing report, an old release and why VMs cannot run, as they are', async () => {
+    const client = hostsClient([
+      host({ name: 'gone-box', mode: 'on', link: 'unreachable', link_since: '2026-11-27T09:30:00Z', round_trip_ms: undefined, report: undefined, needs_update: true, refusal: 'host protocol 0 is below this server\'s minimum 1', refusal_at: '2026-11-27T09:31:00Z' }),
+      host({ id: 'host-abcdefghij', name: 'twin-box', mode: 'off', second_connection_at: '2026-11-27T09:59:00Z', report: { ...host().report!, kvm: false, vm_host_error: 'open /dev/kvm: no such file or directory' } }),
+    ])
+    await showHosts(client)
+    const gone = within(screen.getByRole('region', { name: 'gone-box' }))
+    expect(gone.getByText(/Unreachable since/)).toBeDefined()
+    expect(gone.getByText('No report')).toBeDefined()
+    expect(gone.getByText(/Not current: the last report arrived/)).toBeDefined()
+    expect(gone.queryByRole('meter')).toBeNull()
+    expect(gone.getByText('Needs update')).toBeDefined()
+    expect(gone.getByRole('alert').textContent).toBe('host protocol 0 is below this server\'s minimum 1')
+    const twin = within(screen.getByRole('region', { name: 'twin-box' }))
+    expect(twin.getByRole('alert').textContent).toMatch(/^Another machine connected with this host's key .*; this server closed it\.$/)
+    expect(twin.getByText('open /dev/kvm: no such file or directory')).toBeDefined()
+    expect(twin.getByText('Round trip 2.4 ms.')).toBeDefined()
+    expect(twin.getByRole('meter', { name: 'Memory available on twin-box' }).getAttribute('aria-valuetext')).toBe('48.0 GiB free of 64.0 GiB; kept free 4.0 GiB')
+  })
+
+  test('reading the machine after the hosts keeps an open fingerprint check', async () => {
+    const client = hostsClient([host()])
+    let answer: (r: ServerCapacity) => void = () => {}
+    client.serverCapacity.mockImplementation(() => new Promise<ServerCapacity>((resolve) => { answer = resolve }))
+    await showHosts(client)
+    fireEvent.click(screen.getByRole('radio', { name: 'On' }))
+    expect(screen.getByRole('dialog', { name: 'Is this the machine you joined?' })).toBeDefined()
+    await act(async () => answer(full()))
+    expect(screen.getByText("Memory is under the launch line and the server's memory stall is at its limit.")).toBeDefined()
+    expect(screen.getByRole('dialog', { name: 'Is this the machine you joined?' })).toBeDefined()
+  })
+
+  test('a failed read of an empty host list leaves the page as it was', async () => {
+    const client = hostsClient([])
+    await showHosts(client)
+    client.hostList.mockRejectedValue(new Error('host.list: connection reset'))
+    // A reconnect reads again at once.
+    await act(async () => useStore.setState({ connection: 'offline' }))
+    await act(async () => useStore.setState({ connection: 'live' }))
+    expect(client.hostList).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('heading', { name: "The server's machine" })).toBeDefined()
+  })
+
+  test('says the hosts are as last read when the server is not connected', async () => {
+    await showHosts(hostsClient([host({ mode: 'on' })]))
+    await act(async () => useStore.setState({ connection: 'offline' }))
+    expect(screen.getByRole('status').textContent).toMatch(/^Not connected to the server, so the hosts below are as read /)
+    expect(screen.getByRole('region', { name: 'build-box' })).toBeDefined()
+  })
+
+  test('a refused change shows the server’s error', async () => {
+    const client = hostsClient([host({ mode: 'on' })])
+    client.hostWorkspaceSet.mockRejectedValueOnce(new Error('host.workspace.set: permission denied: super admin only'))
+    await showHosts(client)
+    fireEvent.click(screen.getByRole('checkbox', { name: 'docs-site' }))
+    await act(async () => {})
+    expect(screen.getByRole('alert').textContent).toBe('host.workspace.set: permission denied: super admin only')
+    expect(screen.getByRole('checkbox', { name: 'docs-site' }).getAttribute('aria-checked')).toBe('false')
   })
 })

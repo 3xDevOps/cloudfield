@@ -147,8 +147,8 @@ function main() {
   function startSidecar() {
     if (bindingError) {
       fatal(
-        'aether CLI binding unreadable',
-        `${bindingError.message}\n\nRun aether gui build again to reinstall the app.`,
+        'cloudfield CLI binding unreadable',
+        `${bindingError.message}\n\nRun cloudfield gui build again to reinstall the app.`,
       )
       return
     }
@@ -159,7 +159,7 @@ function main() {
         installedBy && !explicitBin
           ? `The CLI that installed this app is no longer executable at ${installedBy}.\n\n` +
             'Restore it or set AETHER_BIN to the intended binary.'
-          : 'The desktop app needs the aether CLI installed.\n\n' +
+          : 'The desktop app needs the cloudfield CLI installed.\n\n' +
             'Install it (see docs/install.md), or set AETHER_BIN to the binary.',
       )
       return
@@ -261,10 +261,10 @@ function main() {
       respawns += 1
       if (respawns > 3) {
         fatal(
-          'aether gui keeps exiting',
+          'cloudfield gui keeps exiting',
           `The gateway sidecar exited (code ${code}, signal ${signal}) ` +
             'and did not survive three restarts.\n\n' +
-            'Run `aether gui` in a terminal to see why.',
+            'Run `cloudfield gui` in a terminal to see why.',
         )
         return
       }
