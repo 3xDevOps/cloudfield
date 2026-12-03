@@ -51,6 +51,9 @@ type Freezer struct {
 	group   string
 	// command runs systemctl and nft; tests replace it.
 	command func(ctx context.Context, stdin string, name string, args ...string) error
+	// fenceTable and taps name the fence and the devices it cuts; root
+	// tests give their own so they never cut a real VM.
+	fenceTable, taps string
 	// confirm and opWait are confirmLimit and opWaitLimit; tests shorten them.
 	confirm, opWait time.Duration
 
@@ -80,7 +83,7 @@ func newFreezer(dataDir, serverUnit, group string) (*Freezer, error) {
 	if _, err := hostlink.ReadLink(dataDir); err != nil {
 		return nil, err
 	}
-	f := &Freezer{dataDir: dataDir, group: group, command: runCommand, confirm: confirmLimit, opWait: opWaitLimit}
+	f := &Freezer{dataDir: dataDir, group: group, command: runCommand, fenceTable: fenceTable, taps: tapPattern, confirm: confirmLimit, opWait: opWaitLimit}
 	if err := f.loadHolds(); err != nil {
 		return nil, err
 	}
@@ -219,7 +222,7 @@ func (f *Freezer) thaw(ctx context.Context) error {
 	if err := writeCgroup(filepath.Join(f.group, "cgroup.freeze"), "0"); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if err := f.command(ctx, "", "nft", "delete", "table", "inet", fenceTable); err != nil && f.fenced(ctx) {
+	if err := f.command(ctx, "", "nft", "delete", "table", "inet", f.fenceTable); err != nil && f.fenced(ctx) {
 		return err
 	}
 	f.log(map[string]any{"event": "thawed", "by": "primary"})
@@ -240,7 +243,7 @@ table inet %[1]s {
 	chain forward { type filter hook forward priority -400; iifname "%[2]s" drop; oifname "%[2]s" drop; }
 	chain output { type filter hook output priority -400; oifname "%[2]s" drop; }
 }
-`, fenceTable, tapPattern)
+`, f.fenceTable, f.taps)
 	if err := f.command(ctx, rules, "nft", "-f", "-"); err != nil {
 		f.log(map[string]any{"event": "fence-failed", "by": by, "error": err.Error()})
 		return err
@@ -250,7 +253,7 @@ table inet %[1]s {
 }
 
 func (f *Freezer) fenced(ctx context.Context) bool {
-	return f.command(ctx, "", "nft", "list", "table", "inet", fenceTable) == nil
+	return f.command(ctx, "", "nft", "list", "table", "inet", f.fenceTable) == nil
 }
 
 // Operation marks an engine operation, one that holds a VM's lock and

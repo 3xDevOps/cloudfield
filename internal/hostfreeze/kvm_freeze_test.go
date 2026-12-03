@@ -32,6 +32,7 @@ func rootHost(t *testing.T) (*Freezer, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.fenceTable, f.taps = "cffreezetest_fence", "cffreezetest*"
 	t.Cleanup(func() {
 		_ = f.thaw(context.Background())
 		_ = exec.Command("systemctl", "stop", testSlice).Run()
@@ -108,14 +109,15 @@ func TestKVMGroupFreezeHoldsThroughAUnitKill(t *testing.T) {
 	}
 }
 
-// The fence is a table nft takes, and the thaw removes it.
+// The fence is a table nft takes, and the thaw removes it. It uses a
+// table and a device pattern of its own, so it cuts no real VM.
 func TestKVMFenceLoadsAndLifts(t *testing.T) {
 	f, _ := rootHost(t)
 	if err := f.fence(t.Context(), "test"); err != nil {
 		t.Fatal(err)
 	}
-	out, err := exec.Command("nft", "list", "table", "inet", fenceTable).CombinedOutput()
-	if err != nil || !strings.Contains(string(out), `iifname "aethervm*" drop`) {
+	out, err := exec.Command("nft", "list", "table", "inet", f.fenceTable).CombinedOutput()
+	if err != nil || !strings.Contains(string(out), `iifname "cffreezetest*" drop`) {
 		t.Fatalf("fence: %v: %s", err, out)
 	}
 	if !f.State(t.Context()).Fenced {
