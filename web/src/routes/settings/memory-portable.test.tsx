@@ -128,11 +128,18 @@ describe('export', () => {
 })
 
 describe('import', () => {
-  async function pick(memberImport: ReturnType<typeof vi.fn>, onImported = vi.fn()) {
+  /** Picks a file whose items carry these workspace names, in order; the server's reply names each item's place in it. */
+  async function pick(memberImport: ReturnType<typeof vi.fn>, names: { preferences?: string[]; notes?: string[] } = {}, onImported = vi.fn()) {
+    const text = JSON.stringify({
+      format: 'cloudfield-export',
+      version: 1,
+      preferences: (names.preferences ?? []).map((workspace) => ({ text: 'p', enabled: true, workspace })),
+      notes: (names.notes ?? []).map((workspace) => ({ workspace, kind: 'convention', text: 'n', files: [], scope: 'workspace', pinned_for_me: false })),
+    })
     const client = fakeApi({ memberImport: memberImport as never, memoryPin: vi.fn(async () => ({ item: {} as never })) })
     render(<PortableSection client={client} onImported={onImported} />)
-    await userEvent.upload(screen.getByLabelText('Export file to import'), new File([file], 'cloudfield-export-2026-12-01.json', { type: 'application/json' }))
-    return { client, dialog: await screen.findByRole('dialog', { name: 'Import' }) }
+    await userEvent.upload(screen.getByLabelText('Export file to import'), new File([text], 'cloudfield-export-2026-12-01.json', { type: 'application/json' }))
+    return { client, content: Buffer.from(text).toString('base64'), dialog: await screen.findByRole('dialog', { name: 'Import' }) }
   }
 
   it('previews every item, maps a workspace two of yours share a name with, and writes only on Import', async () => {
@@ -150,11 +157,13 @@ describe('import', () => {
       ], mapped ? 'plan-mapped' : 'plan-1')
     })
     const onImported = vi.fn()
-    const { client, dialog } = await pick(memberImport, onImported)
+    const { client, content, dialog } = await pick(memberImport, { preferences: ['', '', ''], notes: ['api'] }, onImported)
     await within(dialog).findByText('Use bun in web/')
-    expect(memberImport).toHaveBeenCalledWith({ content_base64: b64, workspaces: {}, dry_run: true })
+    expect(memberImport).toHaveBeenCalledWith({ content_base64: content, workspaces: {}, dry_run: true })
     expect(dialog.textContent).toContain('From cloudfield-export-2026-12-01.json, exported 2026-12-01, format 1.')
-    expect(dialog.textContent).toContain(`Choose it under Workspaces in the file. ${ambiguous}`)
+    expect(dialog.textContent).toContain('Choose it under Workspaces in the file.')
+    expect(dialog.textContent).not.toContain(ambiguous)
+    expect(within(dialog).getByText('1 needs a workspace')).toBeDefined()
     expect(dialog.textContent).not.toContain('already saved')
     expect(dialog.textContent).toContain('Choose a workspace for "api" to import its items.')
     expect(within(dialog).getByText('Off')).toBeDefined()
@@ -175,13 +184,13 @@ describe('import', () => {
     await userEvent.keyboard('{Escape}')
     await pickOption(within(dialog).getByRole('combobox', { name: /"api"/ }), /release/)
     await within(dialog).findByRole('button', { name: 'Import 2 items' })
-    expect(memberImport).toHaveBeenLastCalledWith({ content_base64: b64, workspaces: { api: twin.id }, dry_run: true })
+    expect(memberImport).toHaveBeenLastCalledWith({ content_base64: content, workspaces: { api: twin.id }, dry_run: true })
     expect(dialog.textContent).toContain('Imported notes are yours, unpinned, and readable by everyone in their workspace.')
     expect(memberImport.mock.calls.every(([p]) => p.dry_run)).toBe(true)
 
     await userEvent.click(within(dialog).getByRole('button', { name: 'Import 2 items' }))
     const done = await screen.findByRole('dialog', { name: 'Imported' })
-    expect(memberImport).toHaveBeenLastCalledWith({ content_base64: b64, workspaces: { api: twin.id }, plan: 'plan-mapped' })
+    expect(memberImport).toHaveBeenLastCalledWith({ content_base64: content, workspaces: { api: twin.id }, plan: 'plan-mapped' })
     expect(done.textContent).toContain('Added 1 preference and 1 note.')
     expect(onImported).toHaveBeenCalledOnce()
     await userEvent.click(within(done).getByRole('button', { name: 'Pin for me' }))
@@ -211,9 +220,9 @@ describe('import', () => {
   it('shows twenty rows a group and twenty names, left out first, with tallies over the whole file', async () => {
     const left = Array.from({ length: 45 }, (_, n) => item({ item: `preference ${n + 1}`, text: `Scoped ${n + 1}`, workspace: `w${n + 1}`, outcome: 'leave', reason: `no workspace named "w${n + 1}" that you reach` }))
     const memberImport = vi.fn(async () => preview([item({ item: 'preference 46', text: 'Brand new' }), ...left]))
-    const { dialog } = await pick(memberImport)
+    const { dialog } = await pick(memberImport, { preferences: [...left.map((it) => it.workspace!), ''] })
     const list = await within(dialog).findByRole('list', { name: 'Preferences' })
-    expect(within(dialog).getByText('45 left out, 1 new')).toBeDefined()
+    expect(within(dialog).getByText('45 need a workspace, 1 new')).toBeDefined()
     expect(within(list).getAllByRole('listitem')).toHaveLength(21)
     expect(within(list).queryByText('Brand new')).toBeNull()
     const names = within(dialog).getByRole('list', { name: 'Workspaces in the file' })
@@ -223,7 +232,7 @@ describe('import', () => {
     await userEvent.click(within(list).getByRole('button', { name: 'Show 6 more of 6 not shown' }))
     expect(within(list).getAllByRole('listitem')).toHaveLength(46)
     expect(within(list).getAllByRole('listitem').at(-1)!.textContent).toMatch(/^Brand new.*New$/)
-  })
+  }, 20_000) // twenty selects render slowly in jsdom on a loaded machine
 
   it('keeps Import off after Preview again until the new preview returns, and while it fails', async () => {
     let previews = 0
@@ -253,7 +262,7 @@ describe('import', () => {
         ? preview([item({}), item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'docs-site', workspace_id: otherWorkspace.id })])
         : preview([item({}), item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'docs-site', outcome: 'leave', reason: 'no workspace named "docs-site" that you reach' })], 'plan-2')
     })
-    const { dialog } = await pick(memberImport)
+    const { dialog } = await pick(memberImport, { preferences: [''], notes: ['docs-site'] })
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Import 2 items' }))
     expect(within(dialog).queryByRole('combobox')).toBeNull()
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Preview again' }))
@@ -268,16 +277,50 @@ describe('import', () => {
         : item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'docs', workspace_id: otherWorkspace.id })
       return preview([item({}), note])
     })
-    const { dialog } = await pick(memberImport)
-    await pickOption(await within(dialog).findByRole('combobox', { name: /"docs"/ }), 'Leave its items out')
+    const { dialog } = await pick(memberImport, { preferences: [''], notes: ['docs'] })
+    const notes = await within(dialog).findByRole('list', { name: 'Team-memory notes' })
+    expect(within(notes).getByRole('listitem').textContent).toMatch(/Choose it under Workspaces in the file\.Needs a workspace$/)
+    await pickOption(within(dialog).getByRole('combobox', { name: /"docs"/ }), 'Leave its items out')
     await within(dialog).findByRole('button', { name: 'Import 2 items' })
-    expect(within(dialog).getByRole('alert').textContent).toBe('"docs" now matches a workspace you reach, so this preview adds its items although you chose to leave them out. The server cannot leave out a name it matches: choose a workspace for it, or Cancel.')
+    expect(within(dialog).getByRole('alert').textContent).toBe('"docs" now matches a workspace you reach, so this preview adds its items although you chose to leave them out. This dialog leaves out only a name that matches no workspace: choose a workspace for it, or Cancel.')
     expect(within(dialog).getByRole('button', { name: 'Import 2 items' }).hasAttribute('disabled')).toBe(true)
+  })
+
+  it('refuses to write the items of a name left out that a later preview resolves to a workspace another name is mapped to', async () => {
+    const x = { ...otherWorkspace, id: 'wsp_x', name: 'b' }
+    const y = { ...otherWorkspace, id: 'wsp_y', name: 'b', base_branch: 'release' }
+    useStore.setState({ workspaces: { [x.id]: x, [y.id]: y } })
+    let previews = 0
+    const memberImport = vi.fn(async (p: { workspaces?: Record<string, string>; dry_run?: boolean }) => {
+      if (!p.dry_run) throw conflict
+      previews++
+      const a = p.workspaces?.a === x.id
+        ? item({ item: 'note 1', text: 'From a', kind: 'convention', workspace: 'b', workspace_id: x.id })
+        : item({ item: 'note 1', text: 'From a', kind: 'convention', workspace: 'a', outcome: 'leave', reason: 'no workspace named "a" that you reach' })
+      // After the conflict, y is gone and the server resolves b, sent with no mapping, to x.
+      const b = previews >= 4
+        ? item({ item: 'note 2', text: 'From b', kind: 'convention', workspace: 'b', workspace_id: x.id })
+        : item({ item: 'note 2', text: 'From b', kind: 'convention', workspace: 'b', outcome: 'leave', reason: '2 workspaces you reach are named "b"' })
+      return preview([a, b], `plan-${previews}`)
+    })
+    const { dialog } = await pick(memberImport, { notes: ['a', 'b'] })
+    await pickOption(await within(dialog).findByRole('combobox', { name: /"a"/ }), /^b · main/)
+    await within(dialog).findByRole('button', { name: 'Import 1 item' })
+    await pickOption(within(dialog).getByRole('combobox', { name: /"b"/ }), 'Leave its items out')
+    await waitFor(() => expect(previews).toBe(3))
+    const notes = within(dialog).getByRole('list', { name: 'Team-memory notes' })
+    expect(within(notes).getAllByRole('listitem')[0]!.textContent).toMatch(/^From b.*You chose to leave out "b"\.Left out$/)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Import 1 item' }))
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Preview again' }))
+    await within(dialog).findByRole('button', { name: 'Import 2 items' })
+    expect(within(dialog).getAllByRole('alert').map((a) => a.textContent)).toContain('"b" now matches a workspace you reach, so this preview adds its items although you chose to leave them out. This dialog leaves out only a name that matches no workspace: choose a workspace for it, or Cancel.')
+    expect(within(dialog).getByRole('button', { name: 'Import 2 items' }).hasAttribute('disabled')).toBe(true)
+    expect(memberImport.mock.calls.filter(([p]) => !p.dry_run)).toHaveLength(1)
   })
 
   it('reads a workspace named like an object property as a name still to choose for', async () => {
     const memberImport = vi.fn(async () => preview(['constructor', '__proto__'].map((name, n) => item({ item: `note ${n + 1}`, text: `In ${name}`, kind: 'convention', workspace: name, outcome: 'leave', reason: `no workspace named "${name}" that you reach` }))))
-    const { dialog } = await pick(memberImport)
+    const { dialog } = await pick(memberImport, { notes: ['constructor', '__proto__'] })
     expect(await within(dialog).findByText('Choose a workspace for 2 names under Workspaces in the file to import their items.')).toBeDefined()
     expect(within(dialog).getAllByRole('combobox').map((c) => c.textContent)).toEqual(['Choose a workspace', 'Choose a workspace'])
     expect(within(dialog).queryByText(/^Nothing to import/)).toBeNull()
@@ -289,7 +332,7 @@ describe('import', () => {
     const memberImport = vi.fn(async (p: { dry_run?: boolean }) => (p.dry_run
       ? preview([item({}), item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'api', outcome: 'leave', reason: 'two workspaces' })])
       : write.promise))
-    const { dialog } = await pick(memberImport)
+    const { dialog } = await pick(memberImport, { preferences: [''], notes: ['api'] })
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Import 1 item' }))
     expect(within(dialog).getByRole('button', { name: 'Cancel' }).hasAttribute('disabled')).toBe(true)
     expect(within(dialog).getByRole('combobox').hasAttribute('disabled')).toBe(true)

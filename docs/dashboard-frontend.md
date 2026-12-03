@@ -8128,10 +8128,13 @@ the next 20, and its tally counts them all. A workspace name in the file
 that matched none, or several, of the member's workspaces in any dry run
 gets a select (20, then **Show N more**) that maps it, by id, to one of
 them or leaves its items out; a name several workspaces share is told apart
-by base branch, owner, origin and id. Each choice runs the dry run again,
-and **Import** waits for it. `member.import` has no way to leave out a name
-it can match, so when a later dry run matches a name left out and would add
-its items, **Import** stays off until the name is mapped. Text from the file
+by base branch, owner, origin and id. Until a name is chosen its rows read
+**Needs a workspace**; once left out they read **Left out**, muted, with
+"You chose to leave out". Each choice runs the dry run again, and
+**Import** waits for it. Leaving a name out sends no mapping for it, so the
+server matches it by name; the dialog reads each item's own workspace name
+from the file, and when a later dry run would add the items of a name left
+out, **Import** stays off until the name is mapped. Text from the file
 or the server shows as the CLI's `visible()` shows it: control characters as
 spaces, format characters as `\u` escapes. **Import** sends the same call
 without `dry_run` and with the preview's `plan`, and locks the selects and

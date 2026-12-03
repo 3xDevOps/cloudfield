@@ -57,6 +57,26 @@ function decodeBase64(b64: string): Uint8Array<ArrayBuffer> {
   return bytes
 }
 
+/** Each item's own workspace name in the file, keyed as the server names the item ("preference 3"); the server's reply names the workspace after mapping. */
+function fileWorkspaces(b64: string): Map<string, string> {
+  const names = new Map<string, string>()
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(new TextDecoder().decode(decodeBase64(b64)))
+  } catch {
+    return names
+  }
+  for (const [key, noun] of [['preferences', 'preference'], ['notes', 'note']] as const) {
+    const list = (parsed as Record<string, unknown> | null)?.[key]
+    if (!Array.isArray(list)) continue
+    list.forEach((entry: unknown, i) => {
+      const name = (entry as { workspace?: unknown } | null)?.workspace
+      if (typeof name === 'string' && name) names.set(`${noun} ${i + 1}`, name)
+    })
+  }
+  return names
+}
+
 async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   if (!crypto.subtle) throw new Error('this page is not a secure context, so the browser cannot check the file’s SHA-256; open the dashboard over https or on localhost. Nothing was saved')
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (b) => b.toString(16).padStart(2, '0')).join('')
@@ -236,9 +256,11 @@ const outcomeWords = {
 }
 const order = { leave: 0, add: 1, skip: 2 }
 
-function Outcome({ outcome, done, chosen }: { outcome: MemberImportItem['outcome']; done: boolean; chosen: boolean }) {
-  const word = outcomeWords[done ? 'done' : 'preview'][outcome]
-  if (outcome === 'leave' && !(done && chosen)) return <span className="inline-flex items-center gap-1 text-ui-sm font-medium whitespace-nowrap text-state-needs-you"><TriangleAlert className="size-3.5" />{word}</span>
+type Choice = 'chosen' | 'waiting' | undefined
+
+function Outcome({ outcome, done, choice }: { outcome: MemberImportItem['outcome']; done: boolean; choice: Choice }) {
+  const word = choice === 'waiting' ? 'Needs a workspace' : outcomeWords[done ? 'done' : 'preview'][outcome]
+  if (outcome === 'leave' && choice !== 'chosen') return <span className="inline-flex items-center gap-1 text-ui-sm font-medium whitespace-nowrap text-state-needs-you"><TriangleAlert className="size-3.5" />{word}</span>
   return <span className={outcome === 'add' ? 'text-ui-sm font-medium whitespace-nowrap text-state-done' : 'text-ui-sm whitespace-nowrap text-muted'}>{word}</span>
 }
 
@@ -270,6 +292,7 @@ function useWorkspaceOptions(): { options: Option[]; named: Map<string, number> 
 export function ImportDialog({ client, file, onClose, onImported }: { client: Api; file: File; onClose: () => void; onImported: () => void }) {
   const { options, named } = useWorkspaceOptions()
   const [content, setContent] = useState<string | null>(null)
+  const [origins, setOrigins] = useState<ReadonlyMap<string, string>>(new Map())
   const [unmatched, setUnmatched] = useState<string[] | null>(null)
   const [mapping, setMapping] = useState<ReadonlyMap<string, string>>(new Map())
   const [attempt, setAttempt] = useState(0)
@@ -288,7 +311,11 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
       return
     }
     let live = true
-    readFileBase64(file).then((b64) => live && setContent(b64), (err: unknown) => live && setError({ text: errorSentence(err) }))
+    readFileBase64(file).then((b64) => {
+      if (!live) return
+      setOrigins(fileWorkspaces(b64))
+      setContent(b64)
+    }, (err: unknown) => live && setError({ text: errorSentence(err) }))
     return () => {
       live = false
     }
@@ -303,9 +330,8 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
       (result) => {
         if (!live) return
         setPreview({ asked: workspacesParam, attempt, result })
-        // An item with a workspace name and no id matched none or several; an id mapped earlier and no longer reached comes back as a name too.
-        const ids = new Set(Object.values(workspacesParam))
-        const missed = result.items.filter((it) => it.workspace && !it.workspace_id && !ids.has(it.workspace)).map((it) => it.workspace!)
+        // An item the scanner flagged comes back without its workspace, which then stays unshown.
+        const missed = result.items.filter((it) => it.workspace && !it.workspace_id && origins.has(it.item)).map((it) => origins.get(it.item)!)
         setUnmatched((current) => [...new Set([...(current ?? []), ...missed])])
       },
       // A busy server or a lost connection may answer a second try; a refused file will not.
@@ -314,7 +340,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
     return () => {
       live = false
     }
-  }, [client, content, workspacesParam, done, attempt])
+  }, [client, content, origins, workspacesParam, done, attempt])
 
   const run = async () => {
     if (content === null || !preview) return
@@ -352,11 +378,16 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
   const fresh = preview !== null && preview.asked === workspacesParam && preview.attempt === attempt && !error?.stale
   const items = useMemo(() => preview?.result.items ?? [], [preview])
   const adds = items.filter((it) => it.outcome === 'add').length
-  const ids = new Set(Object.values(workspacesParam))
-  const chosenOut = (it: MemberImportItem) => it.workspace !== undefined && !ids.has(it.workspace_id ?? '') && mapping.get(it.workspace) === leaveOut
-  // The server has no way to leave out a name it can match, so a name left out that now matches blocks the write.
-  const overruled = fresh ? [...new Set(items.filter((it) => it.outcome === 'add' && chosenOut(it)).map((it) => it.workspace!))] : []
   const unchosen = (unmatched ?? []).filter((name) => !mapping.has(name))
+  const choice = (it: MemberImportItem): Choice => {
+    const origin = origins.get(it.item)
+    // An item the scanner flagged comes back without its workspace; its name from the file stays unshown.
+    if (origin === undefined || !it.workspace) return undefined
+    if (mapping.get(origin) === leaveOut) return 'chosen'
+    return !done && it.outcome === 'leave' && !it.workspace_id && unchosen.includes(origin) ? 'waiting' : undefined
+  }
+  // Leaving a name out sends no mapping for it, so the server matches it by name; once it matches, its items would be written.
+  const overruled = fresh ? [...new Set(items.filter((it) => it.outcome === 'add' && choice(it) === 'chosen').map((it) => origins.get(it.item)!))] : []
   const refused = error !== null && !preview && !done
   const nothing = !done && fresh && !error && adds === 0 && unchosen.length === 0
   const groups = useMemo(() => {
@@ -366,9 +397,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
       { title: 'Team-memory notes', prefix: 'note ' },
     ].map(({ title, prefix }) => {
       const list = shown.items.filter((it) => it.item.startsWith(prefix)).sort((a, b) => order[a.outcome] - order[b.outcome])
-      const tally = { leave: 0, add: 0, skip: 0 }
-      for (const it of list) tally[it.outcome]++
-      return { title, list, tally }
+      return { title, list }
     }).filter((g) => g.list.length > 0)
   }, [shown])
   return (
@@ -405,15 +434,18 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
             </InsetList>
           </div>
         )}
-        {groups.map(({ title, list, tally }) => {
+        {groups.map(({ title, list }) => {
           const limit = rows[title] ?? page
           const rest = list.length - limit
+          const tally = { waiting: 0, leave: 0, add: 0, skip: 0 }
+          for (const it of list) tally[choice(it) === 'waiting' ? 'waiting' : it.outcome]++
+          const words = { ...outcomeWords[done ? 'done' : 'preview'], waiting: tally.waiting === 1 ? 'Needs a workspace' : 'Need a workspace' }
           return (
             <div key={title} className="flex min-w-0 flex-col gap-2">
               <p className="flex flex-wrap justify-between gap-x-2 text-ui font-medium text-text">
                 {title}
                 <span className="text-ui-sm font-normal text-muted tabular-nums">
-                  {(['leave', 'add', 'skip'] as const).filter((o) => tally[o] > 0).map((o) => `${tally[o]} ${outcomeWords[done ? 'done' : 'preview'][o].toLowerCase()}`).join(', ')}
+                  {(['waiting', 'leave', 'add', 'skip'] as const).filter((o) => tally[o] > 0).map((o) => `${tally[o]} ${words[o].toLowerCase()}`).join(', ')}
                 </span>
               </p>
               <InsetList aria-label={title}>
@@ -422,8 +454,8 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
                     key={it.item}
                     it={it}
                     done={done !== null}
-                    chosen={chosenOut(it)}
-                    unchosen={!done && it.outcome === 'leave' && it.workspace !== undefined && !it.workspace_id && unchosen.includes(it.workspace)}
+                    choice={choice(it)}
+                    origin={origins.get(it.item)}
                     pinned={pinned.get(it.item)}
                     onPin={() => void pin(it)}
                   />
@@ -456,7 +488,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
         )}
         {!done && overruled.length > 0 && (
           <Callout tone="failed" role="alert">
-            {overruled.map((name) => `"${visible(name)}"`).join(', ')} now {overruled.length === 1 ? 'matches a workspace' : 'match workspaces'} you reach, so this preview adds {overruled.length === 1 ? 'its' : 'their'} items although you chose to leave them out. The server cannot leave out a name it matches: choose a workspace for {overruled.length === 1 ? 'it' : 'each'}, or Cancel.
+            {overruled.map((name) => `"${visible(name)}"`).join(', ')} now {overruled.length === 1 ? 'matches a workspace' : 'match workspaces'} you reach, so this preview adds {overruled.length === 1 ? 'its' : 'their'} items although you chose to leave them out. This dialog leaves out only a name that matches no workspace: choose a workspace for {overruled.length === 1 ? 'it' : 'each'}, or Cancel.
           </Callout>
         )}
         {!done && !refused && unchosen.length > 0 && (
@@ -470,7 +502,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
           ) : (
             <>
               <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
-              <Button disabled={busy || adds === 0 || content === null || !fresh || overruled.length > 0} onClick={() => void run()}>{busy ? 'Importing…' : `Import ${counted(adds, 'item')}`}</Button>
+              <Button disabled={busy || adds === 0 || content === null || !fresh || overruled.length > 0} onClick={() => void run()}>{busy ? 'Importing…' : adds === 0 ? 'Import' : `Import ${counted(adds, 'item')}`}</Button>
             </>
           )}
         </DialogFooter>
@@ -479,16 +511,20 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
   )
 }
 
-function ImportRow({ it, done, chosen, unchosen, pinned, onPin }: {
+function ImportRow({ it, done, choice, origin, pinned, onPin }: {
   it: MemberImportItem
   done: boolean
-  chosen: boolean
-  unchosen: boolean
+  choice: Choice
+  origin: string | undefined
   pinned: 'pending' | 'done' | undefined
   onPin: () => void
 }) {
   const note = it.item.startsWith('note ')
-  const reason = it.outcome === 'skip' ? '' : it.reason
+  const reason = it.outcome === 'skip'
+    ? ''
+    : choice === 'waiting'
+      ? 'Choose it under Workspaces in the file.'
+      : choice === 'chosen' && it.outcome === 'leave' ? `You chose to leave out "${visible(origin ?? '')}".` : it.reason && visible(it.reason)
   return (
     <InsetListItem className="flex-wrap items-start">
       <div className="flex min-w-0 flex-[1_1_12rem] flex-col gap-1">
@@ -502,11 +538,11 @@ function ImportRow({ it, done, chosen, unchosen, pinned, onPin }: {
           </span>
         )}
         {it.files && it.files.length > 0 && <span className="text-ui-sm break-all text-muted">Files: {it.files.map(visible).join(', ')}</span>}
-        {reason && <span className="text-ui-sm break-words text-muted">{unchosen && 'Choose it under Workspaces in the file. '}{visible(reason)}</span>}
+        {reason && <span className="text-ui-sm break-words text-muted">{reason}</span>}
       </div>
       <div className="flex shrink-0 items-center gap-2">
         {done && it.outcome === 'add' && it.pinned_for_me && pinned !== 'done' && <Button size="sm" variant="secondary" disabled={pinned === 'pending'} onClick={onPin}>Pin for me</Button>}
-        <Outcome outcome={it.outcome} done={done} chosen={chosen} />
+        <Outcome outcome={it.outcome} done={done} choice={choice} />
       </div>
     </InsetListItem>
   )

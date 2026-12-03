@@ -128,7 +128,7 @@ test('a prepared file adds its items only after Import, into the workspace it is
 
   await input.setInputFiles(prepared)
   await expect(preview).toContainText('No workspace you reach has this name.')
-  await expect(preview).toContainText('Choose it under Workspaces in the file. no workspace named "old-project" that you reach')
+  await expect(preview.getByRole('list', { name: 'Team-memory notes' }).getByRole('listitem').filter({ hasText: 'Docker' })).toContainText('Choose it under Workspaces in the file.Needs a workspace')
   await expect(preview).toContainText('Choose a workspace for 2 names under Workspaces in the file to import their items.')
   await expect(preview.getByRole('button', { name: 'Import 1 item' })).toBeEnabled()
   await preview.getByRole('button', { name: 'Cancel' }).click()
@@ -143,7 +143,7 @@ test('a prepared file adds its items only after Import, into the workspace it is
   await page.getByRole('option', { name: 'Leave its items out' }).click()
   await expect(preview.getByRole('button', { name: 'Import 3 items' })).toBeEnabled()
   await expect(preview.getByRole('list', { name: 'Preferences' })).toContainText('Already here')
-  await expect(preview.getByRole('list', { name: 'Team-memory notes' })).toContainText('no workspace named "docs" that you reach')
+  await expect(preview.getByRole('list', { name: 'Team-memory notes' })).toContainText('You chose to leave out "docs".')
   await expect(preview).toContainText('Imported notes are yours, unpinned, and readable by everyone in their workspace.')
   await expect(preview.getByRole('list', { name: 'Preferences' })).toContainText('Off')
   await shot(page, 'import-preview')
@@ -183,8 +183,8 @@ test('a name two of your workspaces share is mapped to one of them by id', async
   const preview = page.getByRole('dialog', { name: 'Import' })
   const choice = page.getByRole('option', { name: 'project · release · Owner: you', exact: true })
   await expect(preview).toContainText('2 workspaces you reach have this name. Choose one.')
-  await expect(preview).toContainText('2 workspaces you reach are named "project"')
-  await expect(preview.getByRole('button', { name: 'Import 0 items' })).toBeDisabled()
+  await expect(preview.getByRole('list', { name: 'Team-memory notes' })).toContainText('Needs a workspace')
+  await expect(preview.getByRole('button', { name: 'Import', exact: true })).toBeDisabled()
   const open = async () => {
     if (await page.getByRole('listbox').count() === 0) await preview.getByRole('combobox', { name: /"project"/ }).click()
     await expect(choice).toContainText(twin.id)
