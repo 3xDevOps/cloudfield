@@ -254,7 +254,7 @@ func round(ctx context.Context, m machine, where string, launches, keys int) Rou
 	}
 	for i := range launches {
 		key := "spike-" + newID()
-		opCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		opCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 		l, c, err := launch(opCtx, m, key)
 		if err != nil {
 			fail("launch", err)
