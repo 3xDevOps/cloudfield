@@ -301,14 +301,21 @@ describe('buildLanes', () => {
     expect(buildLanes(input(ctx, { window, hideFinished: true }))).toMatchObject({ lanes: [], hidden: 1, inWindow: 0 })
   })
 
-  it('draws reported subsessions on a family\'s finished strip', () => {
-    const ctx = ctxOf([
+  it('draws reported subsessions on a family\'s finished strip, below Done', () => {
+    const family = [
       run({ id: 'parent', created_at: at(0), started_at: at(0) }),
       run({ id: 'c1', parent_run_id: 'parent', state: 'finished', review: 'ready', created_at: at(10), started_at: at(10) }),
-    ])
+    ]
+    const ctx = ctxOf(family)
     const summary = buildLanes(input(ctx)).lanes.find((l): l is SummaryLane => l.kind === 'summary')!
     expect(summary.label).toBe('1 finished')
     expect(summary.strip.map((s) => s.tone)).toEqual(['held'])
+    const sibling = ctxOf([
+      ...family,
+      run({ id: 'c2', parent_run_id: 'parent', status: 'completed', state: undefined, created_at: at(20), started_at: at(20), finished_at: at(30) }),
+    ])
+    const both = buildLanes(input(sibling)).lanes.find((l): l is SummaryLane => l.kind === 'summary')!
+    expect(both.strip.map((s) => s.tone)).toEqual(['held', 'done', 'held'])
   })
 
   it('lays lanes out from fixed heights', () => {

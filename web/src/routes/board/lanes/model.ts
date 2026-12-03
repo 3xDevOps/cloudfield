@@ -221,7 +221,7 @@ const familyRank: Record<Tone, number> = {
   held: 2,
   closed: 1,
 }
-const outcomeRank: Partial<Record<Tone, number>> = { failed: 3, done: 2, held: 2, closed: 1 }
+const outcomeRank: Partial<Record<Tone, number>> = { failed: 4, done: 3, held: 2, closed: 1 }
 
 /** `least` widens short stretches so a brief failure still wins its pixels on the strip. */
 function tonesOf(lane: RunLane, least: number): Stretch[] {
