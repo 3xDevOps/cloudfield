@@ -41,6 +41,7 @@ func Join(ctx context.Context, dataDir, addr, code string) (*Joined, error) {
 	if err != nil {
 		return nil, err
 	}
+	_, statErr := os.Stat(KeyPath(dataDir))
 	signer, err := sshd.LoadOrCreateHostKey(KeyPath(dataDir))
 	if err != nil {
 		return nil, err
@@ -48,6 +49,11 @@ func Join(ctx context.Context, dataDir, addr, code string) (*Joined, error) {
 	hostname := machineName()
 	client, err := dial(ctx, addr, serverID, user, signer)
 	if err != nil {
+		// A key made for a join the primary refused is no host's: leave the
+		// machine as it was.
+		if errors.Is(statErr, fs.ErrNotExist) {
+			_ = os.Remove(KeyPath(dataDir))
+		}
 		return nil, fmt.Errorf("join %s: %w", addr, err)
 	}
 	defer client.Close() //nolint:errcheck // the join is over either way

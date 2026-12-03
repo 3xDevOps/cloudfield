@@ -21,6 +21,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/hostlink"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/linktest"
+	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -235,6 +236,10 @@ func TestHostJoinsAndKeepsItsLink(t *testing.T) {
 	eventually(t, "the primary logs the host's report", 30*time.Second, func() bool {
 		return strings.Contains(p.proc.out.String(), "sshd: host reported")
 	})
+	// The join's own connection closed, and is not a lost link.
+	if strings.Contains(p.proc.out.String(), "its link is unreachable") {
+		t.Fatalf("the primary called the host unreachable when its join connection closed:\n%s", p.proc.out.String())
+	}
 
 	// A cut link comes back by itself; a slow one stays up.
 	t0 = time.Now()
@@ -250,6 +255,27 @@ func TestHostJoinsAndKeepsItsLink(t *testing.T) {
 		return ms >= 200
 	})
 	proxy.SetDelay(0)
+
+	// A cut with no reset: the host calls the link unreachable 30 s after
+	// the last answered heartbeat, give or take one heartbeat, and the
+	// primary closes the silent control connection without waiting for TCP.
+	cut := time.Now()
+	proxy.SetDrop(true)
+	var st hostlink.Status
+	eventually(t, "the host calls a silent link unreachable", 45*time.Second, func() bool {
+		var serr error
+		st, serr = hostlink.ReadStatus(hostDir)
+		return serr == nil && st.State == hostlink.StateUnreachable && st.Since.After(cut)
+	})
+	if after := st.Since.Sub(cut); after < hostproto.Grace-2*hostproto.HeartbeatInterval || after > hostproto.Grace+hostproto.HeartbeatInterval {
+		t.Fatalf("unreachable %s after a silent cut (%q); want %s, give or take a heartbeat", after, st.Error, hostproto.Grace)
+	}
+	eventually(t, "the primary closes the silent control connection", 15*time.Second, func() bool {
+		return strings.Contains(p.proc.out.String(), "closing a host's control connection that answered no heartbeat")
+	})
+	t0 = time.Now()
+	proxy.SetDrop(false)
+	eventually(t, "the host links up again after a silent cut", 45*time.Second, connectedSince(t0))
 
 	// A killed host is unreachable on the primary.
 	gone := strings.Count(p.proc.out.String(), "its link is unreachable")

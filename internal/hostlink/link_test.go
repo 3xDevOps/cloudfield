@@ -315,3 +315,55 @@ func TestJoinKeepsTheLinkWhenHelloFails(t *testing.T) {
 		t.Fatalf("status = %+v", st)
 	}
 }
+
+// A link cut without a reset is unreachable once grace has passed since
+// the last answered heartbeat, whatever the heartbeat in flight is doing.
+// The last answer comes at most a heartbeat before the cut; the bounds
+// leave a busy machine a second for scheduling and closing, and stay
+// below grace and a heartbeat's own timeout, which the link used to wait
+// out before judging the grace.
+func TestSilentCutIsUnreachableAtGrace(t *testing.T) {
+	t.Parallel()
+	p := startPrimary(t)
+	proxy := linktest.New(t, p.ln.Addr().String())
+	l := &linker{
+		dataDir: t.TempDir(), link: Link{Primary: proxy.Addr(), ServerID: edgeproto.ServerID(p.key.PublicKey()), HostID: "host-test"}, signer: newKey(t),
+		heartbeat: 200 * time.Millisecond, report: 500 * time.Millisecond, grace: 6 * time.Second, refusedRetry: time.Minute,
+	}
+	l.status = Status{State: StateConnecting, Since: time.Now()}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		l.run(ctx)
+		close(done)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	waitStatus(t, l, "connected", func(s Status) bool { return s.State == StateConnected })
+	time.Sleep(time.Second)
+	cut := time.Now()
+	proxy.SetDrop(true)
+	st := waitStatus(t, l, "unreachable", func(s Status) bool { return s.State == StateUnreachable })
+	if after := st.Since.Sub(cut); after < l.grace-time.Second || after > l.grace+time.Second+l.heartbeat {
+		t.Fatalf("unreachable %s after the cut (%q); want about %s", after, st.Error, l.grace)
+	}
+}
+
+// A join the primary refuses before it authenticates leaves no key behind.
+func TestRefusedJoinLeavesNoKey(t *testing.T) {
+	t.Parallel()
+	p := startPrimary(t)
+	code, err := hostproto.NewJoinCode(edgeproto.ServerID(newKey(t).PublicKey()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if _, err = Join(context.Background(), dir, p.ln.Addr().String(), code); err == nil || !strings.Contains(err.Error(), "is not the Cloudfield server the join code named") {
+		t.Fatalf("join with another server's code = %v", err)
+	}
+	if _, err = os.Stat(KeyPath(dir)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("key after a refused join: %v; want none", err)
+	}
+}

@@ -35,7 +35,7 @@ const hostProbeTimeout = 5 * time.Second
 // host opens one control or one bulk channel, and nothing else is served.
 func (s *Server) serveHost(ctx context.Context, id domain.HostID, sconn *ssh.ServerConn,
 	chans <-chan ssh.NewChannel, reqs <-chan *ssh.Request, abort func()) {
-	c := &hostConn{sconn: sconn, abort: abort}
+	c := &hostConn{sconn: sconn, abort: abort, join: sconn.Permissions.Extensions[hostJoinExtension] != ""}
 	ok, evict := s.hosts.add(id, c, time.Now())
 	for _, old := range evict {
 		old.abort()
@@ -45,7 +45,7 @@ func (s *Server) serveHost(ctx context.Context, id domain.HostID, sconn *ssh.Ser
 		s.hosts.refused(id, BannerSecondHostCopy, time.Now())
 		return
 	}
-	s.spawn(func() { s.watchHost(ctx, id, abort) })
+	s.spawn(func() { s.watchHost(ctx, id, c) })
 	s.spawn(func() { ssh.DiscardRequests(reqs) })
 	idle := time.AfterFunc(s.cfg.handshakeTimeout, abort)
 	defer idle.Stop()
@@ -86,15 +86,22 @@ func (s *Server) serveHost(ctx context.Context, id domain.HostID, sconn *ssh.Ser
 
 // watchHost closes the connection of a host that is removed: one removed
 // before the connection was registered, which Close could not find, and
-// one removed by another process, such as a console command.
-func (s *Server) watchHost(ctx context.Context, id domain.HostID, abort func()) {
+// one removed by another process, such as a console command. It closes a
+// control connection that answered no heartbeat within the grace period
+// too, so a link cut without a TCP reset ends then, not when TCP gives up.
+func (s *Server) watchHost(ctx context.Context, id domain.HostID, c *hostConn) {
 	tick := time.NewTicker(s.cfg.revalidateInterval)
 	defer tick.Stop()
 	for {
 		h, err := s.cfg.Store.GetHost(ctx, id)
 		if errors.Is(err, store.ErrNotFound) || err == nil && h.RemovedAt != nil {
 			slog.Info("sshd: closing a removed host's connection", "host", id)
-			abort()
+			c.abort()
+			return
+		}
+		if s.hosts.silent(id, c, time.Now()) {
+			slog.Info("sshd: closing a host's control connection that answered no heartbeat", "host", id, "grace", hostproto.Grace)
+			c.abort()
 			return
 		}
 		select {
@@ -163,7 +170,9 @@ func (s *Server) hostDisconnected(id domain.HostID, c *hostConn) {
 	if !wasUp || heard.IsZero() {
 		return
 	}
-	slog.Info("sshd: host disconnected; its link is unreachable", "host", id, "last_heard", heard)
+	if !c.join {
+		slog.Info("sshd: host disconnected; its link is unreachable", "host", id, "last_heard", heard)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), authTimeout)
 	defer cancel()
 	if err := s.cfg.Store.TouchHost(ctx, id, heard); err != nil {

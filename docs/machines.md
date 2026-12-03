@@ -87,8 +87,11 @@ the server id at every dial:
 - the **bulk** connection is held open for the images and data step 1c
   sends.
 
-The link is up while a heartbeat was answered within 30 seconds. When the
-primary cannot be reached (a refused dial, a timeout, a reset, no answer
+The link is up while a heartbeat was answered within 30 seconds, on both
+sides, without waiting for TCP to notice a cut: 30 seconds after the last
+answer, give or take one heartbeat, the host calls it unreachable; the
+primary calls it unreachable then too, and closes the connection within 3
+seconds more. When the primary cannot be reached (a refused dial, a timeout, a reset, no answer
 for 30 seconds), `host serve` dials again after a wait that grows from 1
 to 30 seconds. When the primary refuses this machine, it keeps the
 primary's words, tries again every 5 minutes and logs each refusal in the
