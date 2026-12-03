@@ -1919,8 +1919,13 @@ OpenSSH reads the files. The binary `ProxyCommand` runs writes the host key
 (`TrustRunHostKey`, `runssh.go:245-251`, from `cmd/aether/ssh.go:111`) under
 its compiled alias and file, while ssh checks what the config names; if they
 differ, a new key fails strict checking.
-**Steps.** 1 (R1): `TrustRunHostKey` writes `cloudfield,aether <key>` into
-both known-hosts files; the block file matches `*.cloudfield *.aether`.
+**Steps.** 1 (R1): `TrustRunHostKey` writes two lines from the one verified
+key: `aether <key>` into `aether_known_hosts`, exactly as `v0.10.0` writes
+and looks for it, so that file stays one `v0.10.0` reads even when it cannot
+write it; then, only after that succeeds, `cloudfield <key>` into
+`cloudfield_known_hosts`, so the new name never holds a key the old pin
+lacks. A key already pinned under one name is not copied to the other. The block file matches
+`*.cloudfield *.aether`.
 Every start of the CLI (beside `selfupdate.RemoveOld`, `cmd/aether/main.go:22`),
 not only `cloudfield update`, rewrites an old-only block file: a
 `~/.ssh/aether_config` that begins with the header `ssh-config` writes and

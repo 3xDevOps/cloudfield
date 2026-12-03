@@ -924,7 +924,7 @@ variables. `<config dir>` is the directory that holds `config.json`.
 | `<config dir>/edge-tokens.json` | The device token for each edge you signed in to with `cloudfield login`, and when a [regional relay](edge.md#regional-relays) that edge named last failed. Do not share or commit it. `cloudfield logout` revokes the token at the edge and deletes it here. |
 | `~/.ssh/id_ed25519` | Your SSH key, which `cloudfield link <host:port>` creates only when you have none. |
 | `~/.ssh/known_hosts` | Where `cloudfield link` pins the server's host key. |
-| `~/.ssh/aether_config`, `~/.ssh/aether_known_hosts`, `~/.ssh/cloudfield_known_hosts` | Written by `cloudfield ssh-config` and `cloudfield ssh` ([terminal.md](terminal.md)): the `<session>.aether` and `<session>.cloudfield` host block and its host key under both names. |
+| `~/.ssh/aether_config`, `~/.ssh/aether_known_hosts`, `~/.ssh/cloudfield_known_hosts` | Written by `cloudfield ssh-config` and `cloudfield ssh` ([terminal.md](terminal.md)): the `<session>.aether` and `<session>.cloudfield` host block, and the host key, under the name `aether` in `aether_known_hosts` and under `cloudfield` in `cloudfield_known_hosts`. |
 | `CLOUDFIELD_CONFIG_DIR` | Replaces the platform config directory above. |
 | `CLOUDFIELD_NO_UPDATE_CHECK` | Any non-empty value turns off release checks. |
 | `CLOUDFIELD_BIN` | Path of the `aether` binary the desktop app starts and `cloudfield gui build` requires. |

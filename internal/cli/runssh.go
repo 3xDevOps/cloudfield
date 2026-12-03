@@ -56,16 +56,15 @@ func RunHostID(host string) (string, error) {
 const runHostKeyAlias = "aether"
 
 // The files Cloudfield keeps in ~/.ssh, beside the user's own config.
-// newRunKnownHostsFile and the alias cloudfield are what a later ssh-config
-// names; the key is recorded under both names in both files, so a block
-// written by either release checks it.
+// newRunKnownHostsFile and newRunHostKeyAlias are what a later ssh-config
+// names. aether_known_hosts keeps only the lines v0.10.0 writes and looks
+// for, so that release still finds its pin in a file it cannot write.
 const (
 	runHostsFile         = "aether_config"
 	runKnownHostsFile    = "aether_known_hosts"
 	newRunKnownHostsFile = "cloudfield_known_hosts"
+	newRunHostKeyAlias   = "cloudfield"
 )
-
-var runHostKeyNames = []string{"cloudfield", runHostKeyAlias}
 
 var errSubsystemRefused = errors.New("request refused")
 
@@ -295,41 +294,30 @@ func replaceFile(path string, content []byte) error {
 // TrustRunHostKey records the host key a run's SSH server presents in the
 // known_hosts files a block file names. RunSSH returns only the key the CLI
 // verified on its own connection, so ssh can check it strictly without ever
-// prompting. Only the file and alias today's block names must hold the key:
-// a write that fails there, when the file already holds the key as v0.10.0
-// recorded it, or a write to cloudfield_known_hosts, is a warning, so a
-// read-only pin keeps working.
+// prompting. The cloudfield line is written only after the aether one, so it
+// never holds a key the aether pin lacks; a failed write to
+// cloudfield_known_hosts, which no block names yet, is a warning.
 func TrustRunHostKey(key ssh.PublicKey, warn io.Writer) error {
 	dir, err := sshDir()
 	if err != nil {
 		return err
 	}
-	line := []byte(knownhosts.Line(runHostKeyNames, key))
-	active := filepath.Join(dir, runKnownHostsFile)
-	if err = addKnownHost(dir, active, line); err != nil {
-		if pinned, _, _ := hasKnownHost(active, []byte(knownhosts.Line([]string{runHostKeyAlias}, key))); !pinned {
-			return err
-		}
-		_, _ = fmt.Fprintln(warn, "cloudfield:", err)
+	if err = addKnownHost(dir, filepath.Join(dir, runKnownHostsFile), []byte(knownhosts.Line([]string{runHostKeyAlias}, key))); err != nil {
+		return err
 	}
-	if err = addKnownHost(dir, filepath.Join(dir, newRunKnownHostsFile), line); err != nil {
+	if err = addKnownHost(dir, filepath.Join(dir, newRunKnownHostsFile), []byte(knownhosts.Line([]string{newRunHostKeyAlias}, key))); err != nil {
 		_, _ = fmt.Fprintln(warn, "cloudfield:", err)
 	}
 	return nil
 }
 
-func hasKnownHost(path string, line []byte) (bool, []byte, error) {
+func addKnownHost(dir, path string, line []byte) error {
 	existing, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
-		return false, nil, fmt.Errorf("cli: read %s: %w", path, err)
+		return fmt.Errorf("cli: read %s: %w", path, err)
 	}
-	return slices.ContainsFunc(bytes.Split(existing, []byte("\n")), func(l []byte) bool { return bytes.Equal(l, line) }), existing, nil
-}
-
-func addKnownHost(dir, path string, line []byte) error {
-	known, existing, err := hasKnownHost(path, line)
-	if err != nil || known {
-		return err
+	if slices.ContainsFunc(bytes.Split(existing, []byte("\n")), func(l []byte) bool { return bytes.Equal(l, line) }) {
+		return nil
 	}
 	record := append(line, '\n')
 	if len(existing) > 0 && existing[len(existing)-1] != '\n' {
