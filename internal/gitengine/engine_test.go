@@ -352,6 +352,34 @@ func TestConfigureWorkspaceRepoHidesAetherRefsForBothPackServices(t *testing.T) 
 	}
 }
 
+func TestAFetchIntoAWorkspaceRepoStartsNoMaintenance(t *testing.T) {
+	e := newUnitEngine(t)
+	e.cfg.GitConfig = []string{"maintenance.auto=true"}
+	repo, err := e.InitWorkspaceRepo(t.Context(), "maintained")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(t.TempDir(), "source")
+	if _, err := e.git(t.Context(), "", "init", "--initial-branch=main", source); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.git(t.Context(), source, "-c", "user.name=Source", "-c", "user.email=source@example.test", "commit", "--allow-empty", "-m", "source"); err != nil {
+		t.Fatal(err)
+	}
+	trace := filepath.Join(t.TempDir(), "trace2.json")
+	env := append(e.gitEnv(), "GIT_TRACE2_EVENT="+trace)
+	if _, err := e.gitIn(t.Context(), repo, env, "fetch", "--quiet", source, "+refs/heads/main:refs/heads/main"); err != nil {
+		t.Fatal(err)
+	}
+	events, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(events), `"maintenance","run"`) {
+		t.Fatalf("the fetch started git maintenance:\n%s", events)
+	}
+}
+
 func TestMirrorFetchDeployKeySkipsDNSResolver(t *testing.T) {
 	e := newUnitEngine(t)
 	git := filepath.Join(t.TempDir(), "git")
