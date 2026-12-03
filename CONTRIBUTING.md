@@ -167,7 +167,7 @@ Run these before you open a pull request:
 | `make lint-workflows` | Workflow mistakes (actionlint, with ShellCheck on embedded scripts) |
 | `make test` | Go unit tests, with the race detector |
 | `make test-scripts` | Installer, deploy, release and CI script tests, with every outside command stubbed |
-| `make public-audit` | Private data that must not enter the public tree, and the old product name in copy and in strings: the dashboard, edge pages, listings, guides, Go, the desktop and Android apps, scripts and unit files; and a hint that tells a person to type `aether` or `aether-server` and a command, which says `cloudfield` or `cloudfield-server` unless a named line in `scripts/public-audit.sh` says why it stays |
+| `make public-audit` | Private data that must not enter the public tree, and the old product name in copy and in strings: the dashboard, edge pages, listings, guides, Go, the desktop and Android apps, scripts and unit files; and a hint that tells a person to type `aether` or `aether-server` and a command, a `<placeholder>` or a format verb, which says `cloudfield` or `cloudfield-server` unless a named line in `scripts/public-audit.sh` says why it stays |
 | `cd web && bun run typecheck && bun run test` | Dashboard type errors and component tests (`bun install --frozen-lockfile` first) |
 
 `make fmt-check` uses the `gofmt` on your `PATH`, and a Go newer than the
