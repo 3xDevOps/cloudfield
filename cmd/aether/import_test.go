@@ -225,14 +225,21 @@ func TestImportPreviewLinesAreOneToOne(t *testing.T) {
 	}
 }
 
-// A reason is server text, shown with its controls escaped and its
-// backslashes doubled, since one reason names a file's workspace unquoted.
+// A reason is server text whose file values the server already quoted,
+// so it is shown with its invisible runes escaped and its backslashes as
+// they are: each file value reads as Go wrote it, escaped once.
 func TestImportPreviewShowsReasonsVisibly(t *testing.T) {
-	res := protocol.MemberImportResult{Items: []protocol.MemberImportItem{
-		{Item: "note 1", Text: "Use bun", Kind: protocol.MemoryKindConvention, Outcome: protocol.ImportLeave, Reason: fmt.Sprintf("no workspace named %q that you reach", `a\b`)},
-	}}
-	want := `note 1         would leave out: no workspace named "a\\\\b" that you reach convention: "Use bun"` + "\n"
-	if got, _ := renderImport(res, true); got != want {
-		t.Errorf("preview =\n%s\nwant\n%s", got, want)
+	for _, c := range []struct{ reason, want string }{
+		{fmt.Sprintf("no workspace named %q that you reach", `a\b`), `no workspace named "a\\b" that you reach`},
+		{fmt.Sprintf("no workspace named %q that you reach", `my "api"`), `no workspace named "my \"api\"" that you reach`},
+		{fmt.Sprintf("no workspace named %q that you reach", "a\u3164b"), `no workspace named "a\u3164b" that you reach`},
+	} {
+		res := protocol.MemberImportResult{Items: []protocol.MemberImportItem{
+			{Item: "note 1", Text: "Use bun", Kind: protocol.MemoryKindConvention, Outcome: protocol.ImportLeave, Reason: c.reason},
+		}}
+		want := "note 1         would leave out: " + c.want + ` convention: "Use bun"` + "\n"
+		if got, _ := renderImport(res, true); got != want {
+			t.Errorf("preview =\n%s\nwant\n%s", got, want)
+		}
 	}
 }

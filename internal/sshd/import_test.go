@@ -341,7 +341,7 @@ func TestMemberImportLeavesAnAmbiguousNameOut(t *testing.T) {
 	file := []byte(`{"format":"cloudfield-export","version":1,"notes":[{"workspace":"dup","kind":"gotcha","text":"Run make deps first.","files":[],"scope":"workspace","pinned_for_me":false}]}`)
 	var res protocol.MemberImportResult
 	mustCall(t, danaC, protocol.MethodMemberImport, protocol.MemberImportParams{Content: file, DryRun: true}, &res)
-	want := `note 1 leave 2 workspaces you reach are named "dup"; pick one by id with --workspace dup=<id> (cloudfield workspace list shows ids)`
+	want := `note 1 leave 2 workspaces you reach are named "dup"; pick one by id with --workspace "dup"=<id> (cloudfield workspace list shows ids)`
 	if got := outcomes(res); len(got) != 1 || got[0] != want {
 		t.Fatalf("import = %q, want %q", got, want)
 	}

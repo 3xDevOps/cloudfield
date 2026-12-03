@@ -84,7 +84,7 @@ func (s *Server) memberImport(ctx context.Context, prefs PreferenceService, memb
 		case 1:
 			return name, ids[0], ""
 		default:
-			return name, "", fmt.Sprintf("%d workspaces you reach are named %q; pick one by id with --workspace %s=<id> (cloudfield workspace list shows ids)",
+			return name, "", fmt.Sprintf("%d workspaces you reach are named %q; pick one by id with --workspace %q=<id> (cloudfield workspace list shows ids)",
 				len(ids), name, old)
 		}
 	}

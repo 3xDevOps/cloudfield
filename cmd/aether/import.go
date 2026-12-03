@@ -137,8 +137,8 @@ func importFile(c *protocol.Client, p protocol.MemberImportParams, dryRun, yes, 
 // name the server matched it to, is a quoted field, so no text can pass
 // for another field: a note line reads `convention: "Use bun" files
 // "web/package.json"`, a scoped preference `"Use tabs" in "api"`. A
-// reason is server text and is shown with visible, since one reason
-// names the file's workspace unquoted in a --workspace command.
+// reason is server text that Go-quotes each file value it names, so it
+// gets escapeInvisible alone, which doubles no backslash.
 func renderImport(res protocol.MemberImportResult, preview bool) (string, int) {
 	labels := map[string]string{protocol.ImportAdd: "added", protocol.ImportSkip: "skipped: ", protocol.ImportLeave: "left out: "}
 	if preview {
@@ -147,7 +147,7 @@ func renderImport(res protocol.MemberImportResult, preview bool) (string, int) {
 	var b strings.Builder
 	adds, notes := 0, false
 	for _, it := range res.Items {
-		status, text := labels[it.Outcome]+visible(it.Reason), ""
+		status, text := labels[it.Outcome]+escapeInvisible(it.Reason), ""
 		note := strings.HasPrefix(it.Item, "note ")
 		switch {
 		case it.Text == "":
@@ -212,16 +212,21 @@ func quoted(s string) string {
 	return `"` + strings.ReplaceAll(visible(s), `"`, `\"`) + `"`
 }
 
-// visible renders s one-to-one, so no two texts preview the same: a rune
-// prints as itself only when a terminal draws it unmistakably, a backslash
-// is doubled, and everything else is an escape. Cf, the variation selectors
-// and Other_Default_Ignorable together are Unicode's default-ignorable set.
+// visible renders s one-to-one, so no two texts preview the same: a
+// backslash is doubled, so every escape escapeInvisible adds is unambiguous.
 func visible(s string) string {
+	return escapeInvisible(strings.ReplaceAll(s, `\`, `\\`))
+}
+
+// escapeInvisible prints a rune as itself only when a terminal draws it
+// unmistakably, and everything else as an escape. Cf, the variation
+// selectors and Other_Default_Ignorable together are Unicode's
+// default-ignorable set. A server reason goes through it alone: each file
+// value in it is already Go-quoted, its backslashes doubled.
+func escapeInvisible(s string) string {
 	var b strings.Builder
 	for _, r := range s {
 		switch {
-		case r == '\\':
-			b.WriteString(`\\`)
 		case r == ' ' || unicode.IsGraphic(r) && !unicode.In(r, unicode.Zs, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point, unicode.Zl, unicode.Zp) && r != '\u2800':
 			b.WriteRune(r)
 		case r > 0xffff:
