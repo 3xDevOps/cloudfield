@@ -653,7 +653,9 @@ characters, such as bidi overrides, written as `\u202e`.
   the reason reads the same whether or not such a workspace exists. A
   preference for all workspaces needs no match.
 - Every text is scanned with gitleaks again, with the workspace name,
-  kind and scope the reply would show; an item it flags is left out and
+  kind and scope the reply would show, and a preference's text once more
+  with invisible characters removed, before any other check; an item it
+  flags is left out and
   named by its place in the file (`note 2`), never its text. The limits
   of `preference add` and `memory add` hold (200 preferences of 500
   characters; a note of 1024 bytes), and each item over one is left out

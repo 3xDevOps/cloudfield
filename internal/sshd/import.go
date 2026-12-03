@@ -188,12 +188,10 @@ func planPreferences(ctx context.Context, prefs PreferenceService, member domain
 			it.Text = text
 		}
 		k := key{string(id), text}
-		reason := cmp.Or(pref.Secret(), portable.Secret(pref.Workspace))
+		reason := cmp.Or(pref.Secret(), portable.Secret(preference.Normalize(pref.Text)), portable.Secret(pref.Workspace))
 		switch {
 		case reason != "":
 			it = hidden(it, reason)
-		case cleanErr != nil && rpcError(cleanErr).Code == protocol.CodeDenied:
-			it = hidden(it, rpcError(cleanErr).Message)
 		case miss != "":
 			it.Outcome, it.Reason = protocol.ImportLeave, miss
 		case cleanErr != nil:

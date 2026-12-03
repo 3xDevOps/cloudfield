@@ -384,7 +384,9 @@ func TestMemberImportNeverEchoesASecret(t *testing.T) {
 	file := `{"format":"cloudfield-export","version":1,"` + token + `":{},
 	"preferences":[
 		{"text":"Prefer table output for lists","enabled":true,"workspace":"` + token + `"},
-		{"text":"` + hiddenInText + `","enabled":true,"workspace":""}],
+		{"text":"` + hiddenInText + `","enabled":true,"workspace":""},
+		{"text":"token=Qm​FzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy","enabled":true,"workspace":""},
+		{"text":"` + hiddenInText + strings.Repeat(" and more", 60) + `","enabled":true,"workspace":""}],
 	"notes":[
 		{"workspace":"` + token + `","kind":"gotcha","text":"Run make deps first.","files":[],"scope":"workspace","pinned_for_me":false},
 		{"workspace":"proj","kind":"` + token + `","text":"Run make deps first.","files":[],"scope":"workspace","pinned_for_me":false},
@@ -397,7 +399,7 @@ func TestMemberImportNeverEchoesASecret(t *testing.T) {
 			t.Errorf("item %+v holds more than its place and reason", it)
 		}
 	}
-	if len(res.Items) != 5 || !slices.Equal(res.LeftAlone, []string{"a section whose name the secret scanner flags"}) {
+	if len(res.Items) != 7 || !slices.Equal(res.LeftAlone, []string{"a section whose name the secret scanner flags"}) {
 		t.Fatalf("import = %+v", res)
 	}
 	raw, err := json.Marshal(res)
