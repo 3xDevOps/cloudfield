@@ -210,6 +210,56 @@ func TestKeptResultsFollowTheHighestDoneBelow(t *testing.T) {
 	}
 }
 
+// The first attempt of a call can reach the service after its repeat, when
+// the dropped connection that carried it is read late; it is answered from
+// the repeat's run.
+func TestLateFirstAttemptIsAnsweredFromItsRepeat(t *testing.T) {
+	dir, s := fixture(t)
+	c := &keptCall{t: t, s: s, k: newKept()}
+	h := handle(1, unix.O_WRONLY|unix.O_APPEND)
+	if errno := c.errno("b1", 1, 1, 1, &guestpb.HomeOpenRequest{Path: "0/a.txt", Handle: h}); errno != 0 {
+		t.Fatalf("open = %v", errno)
+	}
+	write := &guestpb.HomeWriteRequest{Path: "0/a.txt", Handle: h, Data: []byte("x")}
+	for _, attempt := range []int{2, 1} {
+		if errno := c.errno("b1", 2, 2, attempt, write); errno != 0 {
+			t.Fatalf("attempt %d = %v", attempt, errno)
+		}
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, "home/a.txt")); string(data) != "hellox" || c.runs != 2 {
+		t.Errorf("the file = %q after %d runs, want hellox: the append ran once", data, c.runs)
+	}
+}
+
+// A write whose data ends where another's encoded path begins is still
+// another call.
+func TestRepeatWithOtherDataIsRefused(t *testing.T) {
+	_, s := fixture(t)
+	c := &keptCall{t: t, s: s, k: newKept()}
+	if _, err := c.do("b1", 1, 1, 1, &guestpb.HomeWriteRequest{Path: "x", Data: []byte("q")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.do("b1", 1, 1, 2, &guestpb.HomeWriteRequest{Data: []byte("q\x0a\x01x")}); !lost(err) {
+		t.Errorf("a repeat with other data = %v, want its result lost", err)
+	}
+}
+
+// done-below on a call that changes nothing drops results too, so a VM that
+// only reads after a stalled call does not pin them.
+func TestReadsDropFinishedResults(t *testing.T) {
+	k := newKept()
+	handler := func(context.Context, any) (any, error) { return &guestpb.HomeErrnoReply{}, nil }
+	for _, call := range []struct{ method, n, below string }{{"Fsync", "1", "1"}, {"Fsync", "2", "1"}, {"Read", "3", "3"}} {
+		ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(OpIDKey, "b1-"+call.n, AttemptKey, "1", DoneBelowKey, call.below))
+		if _, err := k.intercept(ctx, &guestpb.HomeHandleRequest{}, &grpc.UnaryServerInfo{FullMethod: "/guestpb.Home/" + call.method}, handler); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(k.results) != 0 {
+		t.Errorf("%d results kept after a read reported them finished, want 0", len(k.results))
+	}
+}
+
 func TestRepeatWaitsForItsFirstRun(t *testing.T) {
 	k := newKept()
 	release, started := make(chan struct{}), make(chan struct{})

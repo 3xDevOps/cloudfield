@@ -2,6 +2,7 @@ package home
 
 import (
 	"context"
+	"encoding/binary"
 	"hash/maphash"
 	"log/slog"
 	"path"
@@ -85,7 +86,13 @@ func operationOf(ctx context.Context) (operation, bool) {
 func (k *kept) intercept(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 	method := path.Base(info.FullMethod)
 	op, ok := operationOf(ctx)
-	if !ok || !mutating[method] {
+	if !ok {
+		return handler(ctx, req)
+	}
+	if !mutating[method] {
+		k.mu.Lock()
+		k.follow(op)
+		k.mu.Unlock()
 		return handler(ctx, req)
 	}
 	r, run := k.admit(op, k.sum(method, req))
@@ -113,29 +120,15 @@ func (k *kept) intercept(ctx context.Context, req any, info *grpc.UnaryServerInf
 func (k *kept) admit(op operation, sum uint64) (*result, bool) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if op.boot != k.boot {
-		k.boot, k.below, k.unkeptLow, k.unkeptHigh = op.boot, 0, 0, 0
-		clear(k.results)
-	}
-	if op.below > k.below {
-		k.below = op.below
-		for n := range k.results {
-			if n < k.below {
-				delete(k.results, n)
-			}
-		}
-		if k.below > k.unkeptHigh {
-			k.unkeptLow, k.unkeptHigh = 0, 0
-		}
-	}
+	k.follow(op)
 	r, held := k.results[op.n]
-	if op.attempt > 1 {
-		switch {
-		case held && r.sum == sum:
-			return r, false
-		case held, k.unkeptHigh != 0 && op.n >= k.unkeptLow && op.n <= k.unkeptHigh:
-			return nil, false
-		}
+	switch {
+	// A first attempt can arrive after its repeat, when the connection that
+	// carried it was read late.
+	case held && r.sum == sum:
+		return r, false
+	case op.attempt > 1 && (held || k.unkeptHigh != 0 && op.n >= k.unkeptLow && op.n <= k.unkeptHigh):
+		return nil, false
 	}
 	// A first attempt replaces a result kept under its number: a VM
 	// restored twice from one snapshot numbers its operations again.
@@ -151,6 +144,26 @@ func (k *kept) admit(op operation, sum uint64) (*result, bool) {
 	return r, true
 }
 
+// follow drops what op's boot and done-below say is never asked for again.
+// k.mu is held.
+func (k *kept) follow(op operation) {
+	if op.boot != k.boot {
+		k.boot, k.below, k.unkeptLow, k.unkeptHigh = op.boot, 0, 0, 0
+		clear(k.results)
+	}
+	if op.below > k.below {
+		k.below = op.below
+		for n := range k.results {
+			if n < k.below {
+				delete(k.results, n)
+			}
+		}
+		if k.below > k.unkeptHigh {
+			k.unkeptLow, k.unkeptHigh = 0, 0
+		}
+	}
+}
+
 // sum tells a repeat from another call under the same number. A write's
 // data is hashed where it is, not copied.
 func (k *kept) sum(method string, req any) uint64 {
@@ -159,6 +172,7 @@ func (k *kept) sum(method string, req any) uint64 {
 	_, _ = h.WriteString(method)
 	msg, _ := req.(proto.Message)
 	if w, ok := req.(*guestpb.HomeWriteRequest); ok {
+		_, _ = h.Write(binary.LittleEndian.AppendUint64(nil, uint64(len(w.GetData()))))
 		_, _ = h.Write(w.GetData())
 		msg = &guestpb.HomeWriteRequest{Path: w.GetPath(), Handle: w.GetHandle(), Offset: w.GetOffset()}
 	}
