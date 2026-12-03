@@ -40,17 +40,17 @@ No case gave the answer that sends decision 2 to (c).
 
 | Case | systemd | Observed | Verdict | Plan change |
 | --- | --- | --- | --- | --- |
-| D1 | 249, 252 (runc), 255 | Pre-move containers keep writing through the move, `docker restart` (runc, sysbox-runc) and a server restart; `docker inspect` keeps `/var/lib/aether/...`. With `data-dir` still `/var/lib/aether` (a link) every new session fails: `rootfs: "aether" is not a directory`. With `data-dir /var/lib/cloudfield` new sessions run, all sources `/var/lib/cloudfield/...`. | as designed (binds); differs (new sessions) | Step 3 sets `data-dir` in the same stop, which it does; but "All resolve through a link at the old name" is false for released binaries: any state where `data-dir` names the link (by-hand block's finished state, restore steps, layout H) cannot launch sessions on `v0.10.0`. |
+| D1 | 249, 252 (runc), 255 | Two stand-in containers bound under `/var/lib/aether/` keep writing through the move and a `docker restart` (runc, sysbox-runc); a pre-move session keeps running through the move and a server restart, and a `docker restart` of its container ends it (`agent exited 143`); `docker inspect` keeps `/var/lib/aether/...`. With `data-dir` still `/var/lib/aether` (a link) every new session fails: `rootfs: "aether" is not a directory`. With `data-dir /var/lib/cloudfield` new sessions run, all sources `/var/lib/cloudfield/...`. | as designed (binds); differs (new sessions) | Step 3 sets `data-dir` in the same stop, which it does; but "All resolve through a link at the old name" is false for released binaries: any state where `data-dir` names the link (by-hand block's finished state, restore steps, layout H) cannot launch sessions on `v0.10.0`. |
 | V2 B | 255 | Saved VM, data directory exchanged and linked, `vm.json`, `launch.json`, three columns rewritten, `data-dir` new: `resume` exit 0, `agent-alive`, same guest boot id, uptime continuous. `snapshot/config.json`, backing names, `vsock.sock_*` targets still name `/var/lib/aether/...` and resolve through the link. | as designed | Step 3 stands. B+ not needed. |
 | M1 | 249, 252, 255 (containers); 255 (VM) | Containers: `umount /var/lib/aether` exits 0 under a live session (runc and sysbox-runc); the session keeps writing; the disk mounts again at `/var/lib/cloudfield` with its newest tick; session survives. VM: `umount: /var/lib/aether: target is busy.` (exit 32). | differs | The block's first failure line is wrong for containers: `umount` does not notice them. With VM sessions (even closed ones, see M1) it fails. The block must stop or check sessions itself. |
 | M2 | 249, 252, 255 | Every undo (k=1..8, early start no/yes) returns the disk at `/var/lib/aether`, no `/var/lib/cloudfield`, same host key, same rows. Early start after k=2..7: systemd mounts the disk again at `/var/lib/aether` (stale `var-lib-aether.mount`, `RequiresMountsFor=`), a double mount at k=6, 7; no new key. Early start after k=8: `var-lib-aether.mount: Mount path /var/lib/aether is not canonical (contains a symlink)`, server not started. Finished + `daemon-reload` + start: 255 runs on the disk through the link; 249, 252 fail `status=238/STATE_DIRECTORY`. Undo's `mount` exits 32 after an early start. | differs | "Started too early" text: re-mount, not a new database. Add `daemon-reload` after the `sed`. Undo: stop the server first, `findmnt` before `mount`. The final start needs `StateDirectory=cloudfield` on 249/252 (S1). |
-| M3 | 249, 252, 255 | Early start after k=2..5 makes a new key and an empty database on the root disk; undo mounts over them (original key back, strays hidden). k=6 early: 255 runs through the link; 249/252 fail 238. 255, k=6 early: the undo's `umount /var/lib/cloudfield` fails (server still running), both mounts left. | as designed (k=2..5); differs (undo) | Undo: stop first; list and move aside what sits under the mount point before mounting. |
+| M3 | 249, 252, 255 | Early start after k=2..5 makes a new key and an empty database on the root disk; undo mounts over them (original key back on the disk, strays hidden; the undo has no stop, so its start finds the server running on the new key, and which key it then serves was not checked). k=6 early: 255 runs through the link; 249/252 fail 238. 255, k=6 early: the undo's `umount /var/lib/cloudfield` fails (server still running), both mounts left. | as designed (k=2..5); differs (undo) | Undo: stop first; list and move aside what sits under the mount point before mounting. |
 | M4 | 249, 252, 255 | Old `var-lib-aether.mount` left disabled: the server start pulls it in, `not canonical (contains a symlink)`, `A dependency job for aether-server.service failed.` Removed: 255 starts; 249/252 fail 238 (old unit text). With `StateDirectory=cloudfield` (249): starts. | new | The `.mount` advice: remove `var-lib-aether.mount`, and only after the unit names `/var/lib/cloudfield`. |
-| M5 | 249, 255 | M2 k=4, k=6: boot mounts the disk at `/var/lib/cloudfield`; the server starts on the empty root-disk `/var/lib/aether` with a new key, 0 rows. M2 k=8: 255 runs on the disk through the link, 249 fails 238. M3 k=2: new key. M3 k=6 (no fstab, so nothing mounted after the boot): 255 follows the link into the empty, unmounted `/var/lib/cloudfield` directory and makes a new key and database there; 249 fails 238. Every undo brought the original key back. | as designed | Lines 4-7 are a window where a reboot starts a new server identity (PR 1 guards (a), (c) refuse it). Undo after a boot: stop first, move strays aside. |
+| M5 | 249, 255 | M2 k=4, k=6: boot mounts the disk at `/var/lib/cloudfield`; the server starts on the empty root-disk `/var/lib/aether` with a new key, 0 rows. M2 k=8: 255 runs on the disk through the link, 249 fails 238. M3 k=2: new key. M3 k=6 (no fstab, so nothing mounted after the boot): 255 follows the link into the empty, unmounted `/var/lib/cloudfield` directory and makes a new key and database there; 249 fails 238. Every undo brought the original key back on the disk (`m5-post.sh` has no stop: where the server ran on a new key, which key it served after the undo was not checked). | as designed | Lines 4-7 are a window where a reboot starts a new server identity (PR 1 guards (a), (c) refuse it). Undo after a boot: stop first, move strays aside. |
 | S1 | 249, 252 | Link to a live dir, mode 0755, dangling: `Failed at step STATE_DIRECTORY spawning /usr/local/bin/aether-server: Not a directory` (dangling: `No such file or directory`), `status=238/STATE_DIRECTORY`, restart loop. Link kept, nothing created, mode not changed. | differs | No replacement, no empty directory (not the (c) answer), but every old unit text (`StateDirectory=aether`) fails to start on a moved host: an old `install`, the by-hand block before PR 2's unit, a pre-R1 binary. PR 4 adds the error to the by-hand, restore and downgrade texts. |
 | S1 | 255 | Live and 0755: server starts through the link (target mode stays 755, not set to 700). Dangling: `Failed to set up special execution directory in /var/lib: No such file or directory`, 238; nothing created. | as designed (live); differs (mode) | None beyond 249's. |
 | S2 | 249, 252, 255 | On layout H: `Id=cloudfield-server.service`; `restart`, `show --property=...`, `cat` exit 0 by the old name; `enable aether-server`: `Refusing to operate on alias name or linked unit file: aether-server.service`, exit 1; exe `/usr/local/bin/cloudfield-server`. | as designed | Q2 closes. |
-| S3 | 249, 252, 255 | A drop-in under the alias name is ignored in both layouts (`DropInPaths` lists only the real name's directory). | differs | Step 3 moves `aether-server.service.d/*` into `cloudfield-server.service.d/` (the plan's fallback); a link at the old directory name is not read either. |
+| S3 | 249, 252, 255 | One drop-in under each name, both called `trial.conf`: only the real name's is loaded, in both layouts (`DropInPaths` lists only that one). A drop-in under the alias name with a file name of its own, and a link at the old directory name, were not run. | differs | Step 3 moves `aether-server.service.d/*` into `cloudfield-server.service.d/` (the plan's fallback) and refuses a file name both hold. |
 | S4 | 249, 252, 255 | `_COMM=cloudfield-serv`, `SYSLOG_IDENTIFIER=cloudfield-server` (not cut); through a link both are the link's name. `journalctl -u <alias>` prints `-- No entries --`; on H `-u aether-server` shows only lines from before the swap. `pgrep -x cloudfield-serv` matches. | as designed | Release note and decision 5 name these. |
 | S5 | 249, 252, 255 | `cloudfield.slice -> aether.slice` loads as its own slice ("Slice /cloudfield", `CPUWeight` not set); units land in `/cloudfield.slice/`. | as designed (second slice) | None. |
 | S6 | 249, 252, 255 | Weights 50/50/100/100. Both session slices busy: system .29-.31, user .35-.36, each session slice .17-.18. One: system .34-.37, user .42-.44, aether .21-.22. | as designed | Decision 4's numbers stand. |
@@ -364,9 +364,11 @@ no aether.db.pre-update: database lines skipped, as the doc says
 No question got its (c) answer: systemd never replaced the link or started
 on a new empty directory through it (Q1); the released updater's calls work
 through the alias (Q2, Q19); every filesystem exchanges (Q9); sessions keep
-their files when the disk moves (Q10); every interrupted by-hand block came
-back with the same host key (Q11-Q13); pre-move containers keep running and
-restarting (Q14); a saved VM wakes after PR 3's rewrite (Q16). The host move
+their files when the disk moves (Q10); every interrupted by-hand block's
+undo left the original host key on the disk (Q11-Q13; where the server
+already ran on a new key, the undo had no stop and which key it then served
+was not checked); pre-move sessions keep running across a server restart
+and stand-in containers across a `docker restart` (Q14); a saved VM wakes after PR 3's rewrite (Q16). The host move
 can be made safe with these changes:
 
 1. PR 2's `StateDirectory=cloudfield` must be in the unit before
@@ -378,14 +380,18 @@ can be made safe with these changes:
    (`rootfs.OpenRoot` refuses symlink components). The plan's "All resolve
    through a link at the old name" gets this exception; PR 1's readers
    resolve `data-dir`; the by-hand blocks and restore steps set it.
-3. Drop-ins: move `aether-server.service.d/*`; neither name reads the other's
-   directory on any version.
+3. Drop-ins: move `aether-server.service.d/*`, refusing a file name both
+   directories hold; with the same file name under each name, only the real
+   name's loaded on every version (other file names, and a directory link,
+   not run).
 4. Unit exchange: `systemctl disable` of either name removes the other name's
    link in `/etc/systemd/system` (249, 252, 255).
-5. User rename: check `pgrep -u aether-omp` before `groupmod` as well.
+5. User rename: check `pgrep -u <uid>` before `groupmod` as well (by UID:
+   after `usermod -l` the name `aether-omp` is gone).
 6. By-hand mount block: `umount` is no session check for containers, and is
    blocked by any VM unit, including closed sessions' ones; add
-   `daemon-reload` after the `sed`; the undo stops the server first, mounts
+   `daemon-reload` after the `sed` (the plan puts it after `mkdir`, so a
+   start without the mount always finds both directories); the undo stops the server first, mounts
    only if `findmnt` finds nothing, and moves aside files a start left under
    the mount point; the "started too early" text says systemd re-mounts the
    disk at `/var/lib/aether` (fstab) or a new identity is made (no fstab, or a
@@ -408,7 +414,7 @@ can be made safe with these changes:
 | 3.4 | `vm install` sets the runtime | `cloudfield-server config set session-runtime vm` after `vm install` | `vm install` left `session-runtime docker (default)` |
 | 3.4 quiet agent | `exec sleep 1000000` | report idle (`aether-server report pi --json '{"state":"waiting",...}'` through a link named `aether-server`), then `exec sleep` | the session stays `Working`; a VM never saved in 8 minutes. `aether-internal report answered` and the Claude Stop hook did not end the turn either |
 | 3.4 `v0.sh` | `until [ -d snapshot ]` | wait for `snapshot/config.json` and the unit inactive, 8 minute limit | the design's loop has no limit, and it never ended with its quiet agent |
-| V check | `kill -0` only | plus guest boot id and `/proc/uptime` | proves a restore, not a cold boot |
+| V check | `kill -0` only | plus guest boot id and `/proc/uptime` | to tell a restore from a cold boot; the boot id is compared with `/tmp/boot_id.at-start`, which the agent writes again at each launch, so `same-boot` alone does not; V2's continuous uptime and wake log's `restore_ms` do |
 | 3.5 `layout-h.sh` | `rm /etc/systemd/system/cloudfield-server.service` | `rm -f` | `systemctl disable aether-server` already removed it (all three) |
 | 3.5 `layout-h.sh` | drop-in sets `ExecStart` | adds `StateDirectory=` and `StateDirectory=cloudfield` | the old text fails 238 on 249, 252 |
 | 3.5 `layout-h-undo.sh` | `rm .../aether-server.service` | `rm -f` | `disable cloudfield-server` removes it |

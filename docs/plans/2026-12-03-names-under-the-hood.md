@@ -514,8 +514,11 @@ a design stub that has not run.
   empty directory through it; the calls released updaters make work through
   the unit alias; ext4, xfs and btrfs each exchange a directory and a file
   with a link; container sessions keep their files when the data disk
-  moves; every interrupted by-hand block came back with the same host key;
-  containers made before the move keep running and restarting; a VM saved
+  moves; every interrupted by-hand block's undo left the original host key
+  on the disk (with no stop before it, which key a server already running
+  on a new one then offered was not checked: M3, M5); sessions from before
+  the move keep running across a server restart, and stand-in containers
+  across a `docker restart`; a VM saved
   before the move, one running at it and one cold all wake or start after
   it, with PR 3's rewrite of `vm.json` and `launch.json` and nothing more.
   On 249 and 252 an old unit text fails to start on a moved host
@@ -532,16 +535,18 @@ a design stub that has not run.
      directory` (D1, V1). "Everything resolves through the link" does not
      hold for it.
   3. Drop-ins move from `aether-server.service.d/` to
-     `cloudfield-server.service.d/`: systemd ignores a drop-in under the
-     alias name in both layouts (S3).
+     `cloudfield-server.service.d/`, refusing a file name both hold: of
+     two drop-ins with the same file name, one under each name, systemd
+     loads only the real name's, in both layouts (S3).
   4. The unit exchange never runs `systemctl disable`: on all three
      versions disabling either name also removes the other name's link in
      `/etc/systemd/system`.
-  5. `pgrep -u aether-omp` before `groupmod` as well as `usermod`:
+  5. `pgrep -u <uid>` before `groupmod` as well as `usermod`:
      `groupmod -n` renames a group while a member runs a process (P1).
   6. The by-hand mount block: `umount` is no session check (containers do
      not block it and keep their files; any VM unit blocks it, closed
-     sessions' units included: M1); `daemon-reload` after the fstab edit;
+     sessions' units included: M1); `mkdir /var/lib/cloudfield`, then
+     `daemon-reload` after the fstab edit;
      the undo stops the server first, mounts only where nothing is
      mounted, and moves aside files a start left (M2, M3, M5).
   7. A host with `var-lib-aether.mount` removes it once the unit names
@@ -561,7 +566,11 @@ a design stub that has not run.
   session from before the move (dashboard only); M5 at the lines where the
   mount point does not change, and M5 on 252; F2's mount-point block
   (`--strip-components=3`) and F2 on 252; the corrected by-hand, undo and
-  restore lines as now written; and every case that needs new code
+  restore lines as now written; a drop-in under the alias name with a file
+  name of its own, and through a link at the old directory name (S3 used
+  one file name in both directories); the original client reconnecting
+  after an undo that stops a server already running on a new key; and
+  every case that needs new code
   (`migrate-names`, its faults and `--undo`, PR 1's guards), which PR 4
   runs once PRs 1 and 3 exist.
 - **(ii) A scripted check on a test server, in two parts**, with a real
@@ -1051,7 +1060,14 @@ jobs, fstab, `.mount` units, monitors.
    without the disk left (the undo block, By hand below); the modification
    times tell which. Only `/var/lib/cloudfield`: a by-hand move stopped
    after its mount (finish with its last three lines, or the undo block).
-   Only `/var/lib/aether`, `/var/lib/cloudfield` empty or a mount point: a
+   Only `/var/lib/aether`, `/var/lib/cloudfield` empty and not a mount
+   point, and the server started with `STATE_DIRECTORY=/var/lib/cloudfield`
+   (systemd sets it from the unit's `StateDirectory=`; only `migrate-names`
+   writes that unit while `/var/lib/aether` is a directory): `migrate-names`
+   stopped between its unit step and the directory exchange, and systemd
+   made the empty directory (`sudo cloudfield-server migrate-names` to
+   finish, or `sudo cloudfield-server migrate-names --undo`). Otherwise only
+   `/var/lib/aether`, `/var/lib/cloudfield` empty or a mount point: a
    by-hand move stopped before or at its mount (the undo block); only
    `/var/lib/aether`, `/var/lib/cloudfield` a non-empty plain directory:
    made by something else (`sudo mv /var/lib/cloudfield
@@ -1103,12 +1119,15 @@ jobs, fstab, `.mount` units, monitors.
    `/var/lib/aether/...`: they are opened through the `/var/lib/aether`
    link, which lies outside the unit's tmpfs, into binds that now carry the
    new names (trial V2 on systemd 255: a VM saved before the move woke after
-   this rewrite with the same guest boot and its uptime unbroken). It renames `aether-server.prev` and
+   this rewrite with its guest uptime unbroken and a restore in the wake log). It renames `aether-server.prev` and
    `aether.prev` to `cloudfield-server.prev` and `cloudfield.prev` when
    present; moves the files of `aether-server.service.d/` into
-   `cloudfield-server.service.d/`, naming each (systemd reads no drop-in
-   under the alias name, nor through a link at the old directory name:
-   trial S3); rewrites `data-dir` only if it reads `/var/lib/aether`, in
+   `cloudfield-server.service.d/`, naming each, so they apply under the
+   real name (of two drop-ins with the same file name, one under each
+   name, systemd loaded only the real name's: trial S3), and refuses,
+   before anything moves, when both directories hold a file of the same
+   name, naming both, as the exchange would change which one applies;
+   rewrites `data-dir` only if it reads `/var/lib/aether`, in
    the same stop, so it never names the link when the server starts;
    renames `aether-omp` (below); adds the new enable link and then removes
    the old one by its path, never with `systemctl disable`, which on 249,
@@ -1131,8 +1150,13 @@ only at its next wake or boot. A VM saved before the move, or saved by the
 new server later, is restored from its rewritten `launch.json`, so its unit
 binds only `/var/lib/cloudfield/...`, and the paths Cloud Hypervisor saved
 resolve through the link (trial V2, V3; V4 for a cold start; systemd 255
-only). Containers made before the move keep writing through it, across a
-`docker restart` (runc and sysbox-runc) and a server restart (D1). How long
+only; that V3 woke by a restore and not a cold boot rests on a boot id
+the agent writes again at each launch, so PR 4 checks it by uptime). A session from before the move keeps running and writing through
+it across a server restart; two stand-in containers bound under
+`/var/lib/aether/` kept writing across a `docker restart` (runc and
+sysbox-runc). A `docker restart` of a session's own container ends that
+session (`agent exited 143`): the server takes the stop as the agent
+ending (D1). How long
 the server is down: not measured.
 
 **Downgrade and trial rollback.** A rollback after the move lands on a release
@@ -1153,8 +1177,9 @@ removes. The prefix rewrite changes only paths that still start with the old
 prefix, so a rerun is safe. A start after the unit step and before the
 directory exchange (a reboot after a kill) lets systemd create an empty
 `/var/lib/cloudfield` for `StateDirectory=cloudfield`, which guard (d)
-refuses; a rerun must take an empty directory at the new name as absent
-(not run; PR 3's fault injection covers it). Finish: `sudo cloudfield-server migrate-names`
+refuses and names this fix; a rerun removes an empty directory at the new
+name that is not a mount point and goes on, and refuses one that is not
+empty (not run; PR 3's fault injection covers it). Finish: `sudo cloudfield-server migrate-names`
 again. Undo: `sudo cloudfield-server migrate-names --undo`.
 
 **By hand.** The command, after R2. If `/var/lib/aether` is a mount point
@@ -1170,7 +1195,9 @@ writing to its files, and they are on the disk when it mounts again at
 (`umount: /var/lib/aether: target is busy.`, exit 32), including the units
 of sessions closed minutes earlier that still run (`fuser -vm
 /var/lib/aether` names them). So the steps need not stop container
-sessions, and `umount` failing means VM units. With an fstab line for
+sessions; when `umount` fails, `fuser -vm /var/lib/aether` names what holds
+the disk (on the trial hosts, VM units; a shell or backup job with files
+open there would too). With an fstab line for
 `/var/lib/aether`:
 
 ```sh
@@ -1178,8 +1205,8 @@ sudo systemctl stop aether-server
 sudo umount /var/lib/aether
 grep -q '[[:space:]]/var/lib/aether[[:space:]]' /etc/fstab
 sudo sed -i.before-cloudfield 's#[[:space:]]/var/lib/aether[[:space:]]# /var/lib/cloudfield #' /etc/fstab
-sudo systemctl daemon-reload
 sudo mkdir /var/lib/cloudfield
+sudo systemctl daemon-reload
 sudo mount /var/lib/cloudfield
 sudo rmdir /var/lib/aether
 sudo ln -s cloudfield /var/lib/aether
@@ -1197,9 +1224,10 @@ aether-server.service`), and a start before it mounts the disk again at
 The printed text then says, for a failure:
 
 - `umount` failed: nothing changed; `sudo systemctl start aether-server`.
-  VM units hold the disk, also those of closed sessions that still run
-  (`systemctl list-units 'aether-vm-*'`, `fuser -vm /var/lib/aether`); try
-  again once they have ended or been stopped.
+  `fuser -vm /var/lib/aether` names what holds the disk: VM units, also
+  those of closed sessions that still run (`systemctl list-units
+  'aether-vm-*'`), or any other process with files open there; try again
+  once they have ended or been stopped.
 - a line after `umount` failed: do not start the server until the undo
   block has run. Each line checks what is there, so the same block undoes a
   failure at any later line, and after an early start:
@@ -1241,11 +1269,21 @@ sudo systemctl start aether-server
   `v0.10.0` made a new host key and an empty database on the empty
   `/var/lib/aether` of the root disk (M5); a start after the
   `daemon-reload` line is expected to do the same (not run). In R2, guard
-  (a) or (d) refuses that start (not run). From the `ln` line the old unit
+  (a) or (d) refuses that start (not run): the `mkdir` line comes before
+  `daemon-reload` so that from the moment a start no longer mounts the disk
+  at `/var/lib/aether`, `/var/lib/cloudfield` exists and guard (d) sees two
+  directories (the trial ran `mkdir` right after the `sed` line, with no
+  `daemon-reload`). From the `ln` line the old unit
   text fails on 249 and 252 with `status=238/STATE_DIRECTORY`, creating
   nothing, and on 255 the server runs on the disk through the link (M2);
   the `migrate-names` line writes the unit that starts on all three. Every
-  undo the trial ran brought the original host key back.
+  undo the trial ran left the original host key on the disk at
+  `/var/lib/aether`. Where an early start or a boot had the server already
+  running on a new key (M3, M5), the trial's undo had no stop, so its
+  start found the server active; which key that server then offered, and
+  whether the original client reconnects after a stop and start, was not
+  checked. The block's first line, the stop, is for that case; PR 4 checks
+  it with the original client.
 
 With no fstab line, the `grep`, `sed` and `daemon-reload` lines are left
 out, the mount line names the device `findmnt -n -o SOURCE /var/lib/aether`
@@ -1581,14 +1619,20 @@ goes, so a boot finds one. Rerun or `--undo`. **By hand.** Nothing.
 `SYSLOG_IDENTIFIER=aether-server` stop receiving lines, silently;
 `journalctl -u aether-server` shows the time before the move. `systemctl enable
 aether-server` is refused as an alias, loudly. Unit monitors see the old unit
-gone. systemd ignores a drop-in under the alias name, in both layouts and
-through a link at the old directory name (`DropInPaths` lists only the real
-name's directory: trial S3), so the command moves the files; a drop-in an
-operator writes later under `aether-server.service.d/` has no effect.
+gone. Of two drop-ins with the same file name, one under each name, systemd
+loads only the real name's, in both layouts (`DropInPaths` lists only that
+one: trial S3), so the command moves the files; a drop-in an operator
+writes later under `aether-server.service.d/` with a file name the new
+directory also has does not apply. Whether a drop-in under the alias name
+with a file name of its own, or one through a link at the old directory
+name, is read: not run (`systemd.unit(5)` of 249 says drop-ins for all
+aliases are loaded).
 `journalctl -u` by the alias prints `-- No entries --`, and on a moved host
 `journalctl -u aether-server` shows only lines from before the move (S4).
 
-**Tests.** PR 4: restart by both names, a drop-in under each, `journalctl -u
+**Tests.** PR 4: restart by both names, a drop-in under each, with the same
+file name and with names of their own, one through a link at the old
+directory name, `journalctl -u
 cloudfield-server` after the move, an old `install` after it.
 
 **Cost and risk.** 0 extra. **Medium**: log shippers and monitors must follow.
@@ -1721,10 +1765,12 @@ ID-mapped binds use its UID (`server.go:371-375`); `ps` USER column; docs
 operators' sudoers or audit rules (none documented).
 
 **Steps.** R1, PR 1: look up `cloudfield-omp`, else `aether-omp`. R1, PR 2:
-fresh installs create `cloudfield-omp`. R2, PR 3: rename user and group only
-when `pgrep -u aether-omp` finds nothing, checked before `usermod` and again
-before `groupmod`, and the group only after `usermod` succeeded; otherwise
-skip and print the commands. `usermod -l` refuses a busy user (`usermod:
+fresh installs create `cloudfield-omp`. R2, PR 3: takes the account's UID
+first and renames user and group only when `pgrep -u <uid>` finds nothing
+(exit 1; any other exit is an error that skips), checked before `usermod`
+and again before `groupmod`, by UID because after `usermod -l` the name
+`aether-omp` no longer exists, and the group only after `usermod`
+succeeded; otherwise skip and print the commands. `usermod -l` refuses a busy user (`usermod:
 user trialomp is currently used by process <pid>`, exit 8), but `groupmod
 -n` renames the group of a busy user (exit 0), which splits the user and
 group names (trial P1, 249, 252, 255). UID and GID are kept; the old name is not.
@@ -3022,9 +3068,12 @@ machine that reads it.
    names `aether update` only. `data.command` is `aether update` for every
    client, the one command every client has. The Android clause becomes
    "Android: Update in the app".
-2. A binary naming itself says `cloudfield` when `selfupdate.Beside(self,
-   "cloudfield")` (`links.go:29`) finds the link, else `aether`; the local
-   gateway passes its choice to the dashboard. This check runs on the
+2. A binary naming itself says `cloudfield` when the `cloudfield` beside
+   it is ours: a link that resolves to the running binary (the check
+   `linksTo` makes in `links.go`; `Beside` alone, `links.go:29`, finds any
+   file of that name, and `Link` leaves another program there alone), or
+   on Windows the `cloudfield.cmd` shim `Link` writes; else `aether`. The
+   local gateway passes its choice to the dashboard. This check runs on the
    machine that reads the text, so it needs no fallback.
 3. `register.go` matches "aether server update" and "cloudfield server
    update" before server-host changes that wording.
@@ -3048,7 +3097,8 @@ once it finds the link. No alias covers a grep.
 **Tests.** `internal/protocol` and `internal/sshd` client-gate tests for a
 client below, at and above `v0.8.7-beta.15` and with no version (at and
 above: both commands, `cloudfield update` first; `data.command` `aether
-update` for all); `cmd/aether` tests with and without the link, and
+update` for all); `cmd/aether` tests with the link, without it, and with
+another program at `cloudfield`, and
 register tests for both strings; the dashboard update-gate test. Samples at
 `CONTRIBUTING.md:245` and `docs/install.md:1284` change with it. Upgrade
 and restart suites not touched.

@@ -5,7 +5,7 @@
   "group": "server-host",
   "release": "R1",
   "title": "test(server): run the server under a real systemd to prove the name move",
-  "does": "The systemd harness. Its cases that need no new code ran on 2026-12-03 against v0.10.0 on systemd 249/252/255 (trials/results-01-systemd.md, scripts in trials/scripts-01/); no case sent decision 2 to (c). This PR keeps those scripts runnable as the harness and adds what did not run: D1 with sysbox-runc on 252, V cases on 249/252, the dashboard Relaunch of a pre-move session, M5 at the other lines and on 252, F2's mount-point block and F2 on 252, the corrected by-hand, undo and restore lines as the plan prints them, and, once SH-1 and SH-3 exist, migrate-names killed after each step, rerun and --undo. Changes no name.",
+  "does": "The systemd harness. Its cases that need no new code ran on 2026-12-03 against v0.10.0 on systemd 249/252/255 (trials/results-01-systemd.md, scripts in trials/scripts-01/); no case sent decision 2 to (c). This PR keeps those scripts runnable as the harness and adds what did not run: D1 with sysbox-runc on 252, V cases on 249/252, the dashboard Relaunch of a pre-move session, M5 at the other lines and on 252, F2's mount-point block and F2 on 252, the corrected by-hand, undo and restore lines as the plan prints them. The migrate-names kill, rerun and --undo cases are SH-3's, run on this harness. Changes no name.",
   "files": [
    "internal/server/restart_integration_test.go",
    "internal/server/upgrade_release_integration_test.go",
@@ -19,7 +19,7 @@
   "gate": false,
   "switch_gate": false,
   "audit_exception": "",
-  "tests": "The cases of trials/01-systemd-harness.md not yet run, and the corrected blocks: the undo after an early start at each line returns the original host key with strays moved aside; a pre-move list archive restores with mkdir /var/lib/aether before tar; no start before migrate-names; a unit exchange without systemctl disable keeps both names' links.",
+  "tests": "The cases of trials/01-systemd-harness.md not yet run, and the corrected blocks: the undo after an early start at each line returns the original host key, served to the original client, with strays moved aside; a drop-in under the alias name with a file name of its own and through a link at the old directory name; a pre-move list archive restores with mkdir /var/lib/aether before tar; no start before migrate-names; a unit exchange without systemctl disable keeps both names' links.",
   "size": "L",
   "who": "opus",
   "state": "trial cases against v0.10.0 ran 2026-12-03; harness pull request not built"
@@ -121,7 +121,7 @@
   "group": "server-host",
   "release": "R2",
   "title": "feat(server): move an existing server to the cloudfield names on request",
-  "does": "Adds sudo cloudfield-server migrate-names and --undo: stops the server, takes the update lock, refuses an open swap record, checkpoints, writes the new unit (StateDirectory=cloudfield) and slice and runs daemon-reload before /var/lib/aether becomes a link (on 249/252 StateDirectory=aether fails there with status=238/STATE_DIRECTORY), exchanges each pair by renameat2 leaving the old name a link, rewrites stored /var/lib/aether/ paths (runs, run_repos, member_merges, vm.json, launch.json, alternates; not the snapshot, backing names or vsock links, trial V2), renames .prev files, moves aether-server.service.d/* into cloudfield-server.service.d/, sets data-dir in the same stop, renames aether-omp only when pgrep -u finds nothing before usermod and again before groupmod, adds the new enable link and removes the old by path (never systemctl disable, which removes the other name's link), prints the mount-point steps (umount after the stop, daemon-reload after the fstab edit; the undo stops the server first, moves strays aside, mounts only where nothing is mounted; .mount hosts remove var-lib-aether.mount after the unit names /var/lib/cloudfield). A rerun takes an empty directory systemd made at a new name as absent. A start-up line names the command. Old names stay links and aliases forever. Built because the trial met decision 2's condition; its open cases run in SH-4.",
+  "does": "Adds sudo cloudfield-server migrate-names and --undo: stops the server, takes the update lock, refuses an open swap record, checkpoints, writes the new unit (StateDirectory=cloudfield) and slice and runs daemon-reload before /var/lib/aether becomes a link (on 249/252 StateDirectory=aether fails there with status=238/STATE_DIRECTORY), exchanges each pair by renameat2 leaving the old name a link, rewrites stored /var/lib/aether/ paths (runs, run_repos, member_merges, vm.json, launch.json, alternates; not the snapshot, backing names or vsock links, trial V2), renames .prev files, moves aether-server.service.d/* into cloudfield-server.service.d/ (refusing before anything moves when both hold a file of the same name), sets data-dir in the same stop, renames aether-omp only when pgrep -u <uid> (the UID taken first; the name is gone after usermod -l) exits 1 before usermod and again before groupmod, adds the new enable link and removes the old by path (never systemctl disable, which removes the other name's link), prints the mount-point steps (umount after the stop, mkdir /var/lib/cloudfield then daemon-reload after the fstab edit; the undo stops the server first, moves strays aside, mounts only where nothing is mounted; .mount hosts remove var-lib-aether.mount after the unit names /var/lib/cloudfield). A rerun removes an empty directory systemd made at a new name when it is not a mount point; guard (d) names that rerun when the server started with STATE_DIRECTORY=/var/lib/cloudfield. A start-up line names the command. Old names stay links and aliases forever. Built because the trial met decision 2's condition; its open cases run in SH-4.",
   "files": [
    "cmd/aether-server/main.go",
    "internal/serversetup/unit.go",
@@ -685,7 +685,7 @@
   "group": "releases",
   "release": "R1",
   "title": "fix(cli): print cloudfield update where the cloudfield command exists",
-  "does": "Binaries naming themselves say cloudfield when selfupdate.Beside finds the link, else aether; the local gateway passes its choice to the dashboard; register.go matches both \"aether server update\" and \"cloudfield server update\".",
+  "does": "Binaries naming themselves say cloudfield when the cloudfield beside them is ours (a link resolving to the running binary, as links.go's linksTo checks, or on Windows the cloudfield.cmd shim Link writes; Beside alone finds any file of that name), else aether; the local gateway passes its choice to the dashboard; register.go matches both \"aether server update\" and \"cloudfield server update\".",
   "files": [
    "cmd/aether/update.go",
    "cmd/aether/status.go",
