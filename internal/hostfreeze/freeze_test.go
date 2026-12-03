@@ -155,6 +155,12 @@ func TestFreezerRefusesAServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(proc, "4242", "cmdline"), "/usr/local/bin/aether-server\x00serve\x00--config\x00/etc/aether/config.json\x00")
+	// A user's process named aether-server does not stop the freeze.
+	writeFile(t, filepath.Join(proc, "4242", "status"), "Name:\taether-server\nUid:\t1000\t1000\t1000\t1000\n")
+	if _, err := newFreezer(dataDir, unit, proc, root); err != nil {
+		t.Fatalf("a user's process taken for a server: %v", err)
+	}
+	writeFile(t, filepath.Join(proc, "4242", "status"), "Name:\taether-server\nUid:\t0\t0\t0\t0\n")
 	if _, err := newFreezer(dataDir, unit, proc, root); err == nil || !strings.Contains(err.Error(), "(process 4242)") {
 		t.Fatalf("a machine running aether-server serve: %v", err)
 	}

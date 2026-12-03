@@ -96,7 +96,8 @@ func newFreezer(dataDir, serverUnit, proc, group string) (*Freezer, error) {
 }
 
 // serverProcess finds a running `aether-server serve`: a server started
-// by hand has no unit file.
+// by hand has no unit file. Only root's processes count, so a user who
+// names a process aether-server cannot stop the freeze.
 func serverProcess(proc string) (int, bool) {
 	entries, err := os.ReadDir(proc)
 	if err != nil {
@@ -112,11 +113,26 @@ func serverProcess(proc string) (int, bool) {
 			continue
 		}
 		args := strings.Split(string(b), "\x00")
-		if len(args) > 1 && args[1] == "serve" && slices.Contains([]string{"aether-server", "cloudfield-server"}, filepath.Base(args[0])) {
+		if len(args) > 1 && rootProcess(filepath.Join(proc, e.Name(), "status")) && args[1] == "serve" && slices.Contains([]string{"aether-server", "cloudfield-server"}, filepath.Base(args[0])) {
 			return pid, true
 		}
 	}
 	return 0, false
+}
+
+// rootProcess says whether the process whose /proc/<pid>/status is at
+// path has real and effective uid 0.
+func rootProcess(path string) bool {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	for line := range strings.Lines(string(b)) {
+		if f := strings.Fields(line); len(f) >= 3 && f[0] == "Uid:" {
+			return f[1] == "0" && f[2] == "0"
+		}
+	}
+	return false
 }
 
 func runCommand(ctx context.Context, stdin string, name string, args ...string) error {
