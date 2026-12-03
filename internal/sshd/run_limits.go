@@ -69,7 +69,9 @@ func limitsTexts(a, b domain.RunLimits) (string, string) {
 	}
 	text := func(l domain.RunLimits) string {
 		var parts []string
-		if l.CPUs > 0 {
+		if l.CPUs == 1 {
+			parts = append(parts, "1 CPU")
+		} else if l.CPUs > 0 {
 			parts = append(parts, strconv.FormatFloat(l.CPUs, 'f', -1, 64)+" CPUs")
 		}
 		if l.MemoryBytes > 0 {
