@@ -292,3 +292,43 @@ func TestReusedRequestKeepsEachCallApart(t *testing.T) {
 		t.Fatalf("resent %v; want the boot as first sent", sent)
 	}
 }
+
+// The call fails late on the old link after a resend on the new one got
+// its answer: the call returns that answer, not ErrUnknown.
+func TestLateFailureAfterAResendAnswered(t *testing.T) {
+	t.Parallel()
+	db, host, old := setup(t)
+	ctx := context.Background()
+	release, arrived := make(chan struct{}), make(chan struct{})
+	old.drop = true
+	old.seen = func(*hostpb.CallRequest) {
+		close(arrived)
+		<-release
+	}
+	fresh := &link{runner: old.runner}
+	c := NewCaller(db)
+	type result struct {
+		reply *hostpb.CallReply
+		err   error
+	}
+	first := make(chan result)
+	go func() {
+		reply, err := c.Call(ctx, host, old, &hostpb.CallRequest{RunId: "run-a", Generation: 1, Op: "create"})
+		first <- result{reply, err}
+	}()
+	<-arrived
+	open, err := db.OpenHostOps(ctx, host)
+	if err != nil || len(open) != 1 {
+		t.Fatalf("open records = %v, %v", states(t, db, host), err)
+	}
+	if reply, err := c.Resend(ctx, fresh, open[0]); err != nil || reply.GetStatus() != StatusDone {
+		t.Fatalf("Resend on the new link = %v, %v; want done", reply, err)
+	}
+	close(release)
+	if got := <-first; got.err != nil || got.reply.GetStatus() != StatusDone {
+		t.Fatalf("the call after its link failed late = %v, %v; want the resend's answer", got.reply, got.err)
+	}
+	if got := states(t, db, host); len(got) != 0 {
+		t.Fatalf("open records = %v; want none", got)
+	}
+}

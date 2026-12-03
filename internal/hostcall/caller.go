@@ -34,11 +34,17 @@ type Caller struct {
 	// requests holds the whole request of each call from before it leaves
 	// until its answer is recorded, for as long as this process lives: the
 	// record keeps no spec.
-	requests map[string]*hostpb.CallRequest
+	requests map[string]*pending
+}
+
+// pending is a call this process sent, and the answer recorded for it.
+type pending struct {
+	req   *hostpb.CallRequest
+	reply *hostpb.CallReply
 }
 
 func NewCaller(ops store.HostOpStore) *Caller {
-	return &Caller{ops: ops, now: time.Now, requests: map[string]*hostpb.CallRequest{}}
+	return &Caller{ops: ops, now: time.Now, requests: map[string]*pending{}}
 }
 
 // Call records req as sent to host and sends a copy of it with its op_id
@@ -51,10 +57,11 @@ func (c *Caller) Call(ctx context.Context, host domain.HostID, client hostpb.Hos
 	}
 	req = proto.CloneOf(req)
 	req.OpId, req.Seq = op.ID, op.Seq
+	p := &pending{req: req}
 	c.mu.Lock()
-	c.requests[op.ID] = req
+	c.requests[op.ID] = p
 	c.mu.Unlock()
-	return c.send(ctx, client, req)
+	return c.send(ctx, client, p)
 }
 
 // Resend asks the host of op, a call recorded sent or unknown, for its
@@ -64,22 +71,30 @@ func (c *Caller) Call(ctx context.Context, host domain.HostID, client hostpb.Hos
 // last position, or refuses it as never received. The answer is recorded.
 func (c *Caller) Resend(ctx context.Context, client hostpb.HostClient, op *store.HostOp) (*hostpb.CallReply, error) {
 	c.mu.Lock()
-	req := c.requests[op.ID]
+	p := c.requests[op.ID]
 	c.mu.Unlock()
-	if req == nil {
-		req = &hostpb.CallRequest{OpId: op.ID, RunId: string(op.RunID), Generation: op.Generation, Seq: op.Seq}
+	if p == nil {
+		p = &pending{req: &hostpb.CallRequest{OpId: op.ID, RunId: string(op.RunID), Generation: op.Generation, Seq: op.Seq}}
 	}
-	return c.send(ctx, client, req)
+	return c.send(ctx, client, p)
 }
 
-func (c *Caller) send(ctx context.Context, client hostpb.HostClient, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
-	id := req.GetOpId()
-	reply, err := client.Call(ctx, req)
+func (c *Caller) send(ctx context.Context, client hostpb.HostClient, p *pending) (*hostpb.CallReply, error) {
+	id := p.req.GetOpId()
+	reply, err := client.Call(ctx, p.req)
 	if err == nil && reply.GetStatus() == StatusRunning {
 		err = errors.New("the call is still running on the host")
 	}
 	if err != nil {
-		if rerr := c.ops.AnswerHostOp(context.WithoutCancel(ctx), id, store.HostOpUnknown, err.Error(), c.now()); rerr != nil {
+		rerr := c.ops.AnswerHostOp(context.WithoutCancel(ctx), id, store.HostOpUnknown, err.Error(), c.now())
+		c.mu.Lock()
+		answered := p.reply
+		c.mu.Unlock()
+		if errors.Is(rerr, store.ErrConflict) && answered != nil {
+			// A resend on a newer link got the answer first.
+			return proto.CloneOf(answered), nil
+		}
+		if rerr != nil {
 			return nil, fmt.Errorf("%w: %v; and recording that failed: %w", ErrUnknown, err, rerr)
 		}
 		return nil, fmt.Errorf("%w: %v", ErrUnknown, err)
@@ -96,6 +111,7 @@ func (c *Caller) send(ctx context.Context, client hostpb.HostClient, req *hostpb
 		return nil, fmt.Errorf("hostcall: record the answer to %s: %w", id, err)
 	}
 	c.mu.Lock()
+	p.reply = reply
 	delete(c.requests, id)
 	c.mu.Unlock()
 	return reply, nil
