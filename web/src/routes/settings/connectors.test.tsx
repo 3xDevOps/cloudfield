@@ -163,7 +163,7 @@ it('shows the universal URL without minting a code when signing in replaces it, 
       .mockResolvedValue({ connectors: [{ ...chatgpt, resource: universal }], ...signedIn }),
   })
   expect(await screen.findByText(universal)).toBeTruthy()
-  expect(screen.getByText(/Install Aether from the ChatGPT directory where it is listed, or add it as a custom connector/)).toBeTruthy()
+  expect(screen.getByText(/Install Cloudfield from the ChatGPT directory where it is listed, or add it as a custom connector/)).toBeTruthy()
   expect(screen.getByText(/No code is needed/)).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Get a code' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Watch for the connection' }))
@@ -202,7 +202,7 @@ it('reconnects a connector on the server’s own URL there with a code, even whe
   })
   fireEvent.click(await screen.findByRole('button', { name: 'Reconnect Claude (claude.ai)' }))
   const dialog = await screen.findByRole('alertdialog')
-  expect(dialog.textContent).toContain('This gets a new code. Connect Aether again in Claude and paste the code; you can choose other scopes. Once the new connection calls Cloudfield, this connector is revoked.')
+  expect(dialog.textContent).toContain('This gets a new code. Connect Cloudfield again in Claude and paste the code; you can choose other scopes. Once the new connection calls Cloudfield, this connector is revoked.')
   fireEvent.click(within(dialog).getByRole('button', { name: 'Reconnect' }))
   expect(await screen.findByText('ABCD-EFGH')).toBeTruthy()
   const panel = screen.getByRole('tabpanel', { name: 'Claude' })
@@ -232,7 +232,7 @@ it('treats a connector at the edge’s other address as on the universal URL: no
   expect(screen.queryByRole('button', { name: 'Move Claude (claude.ai) to the universal URL' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Reconnect Claude (claude.ai)' }))
   const dialog = await screen.findByRole('alertdialog')
-  expect(dialog.textContent).toContain('Connect Aether again in Claude and sign in')
+  expect(dialog.textContent).toContain('Connect Cloudfield again in Claude and sign in')
   fireEvent.click(within(dialog).getByRole('button', { name: 'Reconnect' }))
   const panel = await screen.findByRole('tabpanel', { name: 'Claude' })
   expect(await within(panel).findByText(other)).toBeTruthy()
@@ -317,7 +317,7 @@ it('moves a connector on the server’s own URL to the universal URL, revoking i
   expect(await screen.findByText(own)).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Move ChatGPT (chatgpt.com) to the universal URL' }))
   const dialog = await screen.findByRole('alertdialog')
-  expect(dialog.textContent).toContain(`Add Aether again in ChatGPT with ${universal} and sign in. Once the new connection calls Cloudfield, this connector is revoked`)
+  expect(dialog.textContent).toContain(`Add Cloudfield again in ChatGPT with ${universal} and sign in. Once the new connection calls Cloudfield, this connector is revoked`)
   fireEvent.click(within(dialog).getByRole('button', { name: 'Move' }))
   expect(await screen.findByText('Waiting for ChatGPT to connect…')).toBeTruthy()
   await vi.advanceTimersByTimeAsync(6000)
@@ -367,7 +367,7 @@ it('moves a Claude Code connector by its client, whatever loopback port it retur
   await waitFor(() => expect(client.connectorRevoke).toHaveBeenCalledWith('con-claude00001'))
 })
 
-it('takes a replacement that called Aether over an earlier one that never did', async () => {
+it('takes a replacement that called Cloudfield over an earlier one that never did', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.parse('2026-10-25T12:00:00Z') })
   const old = { ...chatgpt, resource: own }
   const lost = { ...chatgpt, id: 'con-universal01', resource: universal }

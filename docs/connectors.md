@@ -215,7 +215,7 @@ Custom MCP servers are added on the web only, at chatgpt.com
 
 1. Open [ChatGPT Plugins](https://chatgpt.com/plugins).
 2. Select the plus button, then **Add custom MCP server**.
-3. Name it `Aether`, paste the URL from `cloudfield mcp` as the server URL
+3. Name it `Cloudfield`, paste the URL from `cloudfield mcp` as the server URL
    (if it starts with `https://edge.onaether.dev`, apply
    [Older edge address](#older-edge-address) first), and choose **OAuth**.
 4. Select **Create as a plugin**, then install it.
@@ -235,7 +235,7 @@ On claude.ai
 ([Anthropic: add a custom connector](https://claude.com/docs/connectors/custom/add-unlisted)):
 
 1. Free, Pro and Max: open **Customize → Connectors**, select **Add custom
-   connector**, name it `Aether`, paste the URL from `cloudfield mcp` (if it
+   connector**, name it `Cloudfield`, paste the URL from `cloudfield mcp` (if it
    starts with `https://edge.onaether.dev`, apply
    [Older edge address](#older-edge-address) first), leave **Advanced
    settings** empty and select **Add**. Free allows one custom connector.
@@ -306,7 +306,7 @@ starts a new connection: add Cloudfield again in the app with the universal URL
 Settings revokes the old connector once a new one from the same client, such as
 ChatGPT or Claude, connects at the universal URL and calls Cloudfield. If none
 calls within 10 minutes, it leaves the old one and says so. Remove the old
-Aether connector in ChatGPT or Claude yourself. From a terminal, connect again at the
+connector in ChatGPT or Claude yourself. From a terminal, connect again at the
 universal URL, then run `cloudfield mcp revoke <old id>`.
 
 ### Self-hosted and custom edges
