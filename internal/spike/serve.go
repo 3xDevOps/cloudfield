@@ -321,6 +321,11 @@ func (d *daemon) exec(ctx context.Context, key, script string) ([]byte, int, err
 		return nil, -1, err
 	}
 	defer func() { _ = c.Close() }()
+	return runScript(ctx, c, script)
+}
+
+// runScript runs script with sh -c on c's VM and returns its output.
+func runScript(ctx context.Context, c *guest.Client, script string) ([]byte, int, error) {
 	p, err := c.Spawn(ctx, guest.ProcessSpec{ID: "exec-" + newID(), Argv: []string{"/bin/sh", "-c", script}, Env: benchEnv, Lossless: true})
 	if err != nil {
 		return nil, -1, err

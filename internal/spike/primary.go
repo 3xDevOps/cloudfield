@@ -317,6 +317,8 @@ func PrimaryMain(args []string) error {
 		return homeServeMain(args[1:])
 	case "bench-local":
 		return benchLocalMain(args[1:])
+	case "refresh-local":
+		return refreshLocalMain(args[1:])
 	case "bench-remote":
 		return benchRemoteMain(args[1:])
 	}
