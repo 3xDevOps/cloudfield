@@ -258,9 +258,9 @@ supervises it (E8 §6).
   its machine, and a call whose reply is lost is handed to the agent as
   "outcome unknown" (E8 §4, §6). The cut does not change.
 - *Placement in the client.* A Cloudfield launch can come from an agent
-  starting a sub-session, with no client involved, and a launch that no
-  machine has room for yet waits in the primary when it asked to wait, as
-  a sub-session does
+  starting a sub-session, with no client involved, and a launch that fits
+  nowhere can wait in the primary's database instead of being refused (a
+  sub-session always does; another launch does when it asks to, unless the assistant made it)
   ([When nothing fits](#when-nothing-fits)). Placement stays in the
   primary.
 - *A login per machine.* It works there and it is this plan's fallback
