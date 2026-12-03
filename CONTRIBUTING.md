@@ -270,9 +270,17 @@ Note the printed path. You need it to restore this copy.
 
 ### Test the latest main
 
-No nightly or main-branch release is published: the installer, `cloudfield
-update` and `cloudfield-server update` install only published releases, by
-default the newest that is not a prerelease. Build `main` yourself:
+A nightly release is the newest `main` commit with green push CI when it was
+built ([Nightlies](#nightlies)), published and signed like any release. A
+server on the `nightly` channel installs it, and its clients follow the
+server ([docs/install.md](docs/install.md#release-channel)):
+
+```sh
+sudo cloudfield-server update --channel nightly --yes
+sudo cloudfield-server update
+```
+
+For a `main` commit that is not in a nightly yet, build it yourself:
 
 ```sh
 git fetch --tags origin
