@@ -19,6 +19,7 @@ measurement ran in a sandbox on loopback.
 | `evidence/07-customer-and-security-asks.md` | What buyers and security reviews ask, what exists; `07-sources-raw.md` holds the quotes |
 | `evidence/COLLECTOR-RULES.md`, `VERIFIER-BRIEF.md` | The rules every collector and checker worked under |
 | `handoff-hosted-edge.md` | Steps 1 and 2 of the plan as a runbook for the operator of the hosted edge |
+| `step4/design.md`, `step4/owner-root-key-steps.md` | Step 4's design, with its threat table, and the owner's steps to create the root key; the plan is [`docs/plans/2026-12-03-edge-signing-key.md`](../../docs/plans/2026-12-03-edge-signing-key.md) |
 | `model/` | `model.py` and `assumptions.json`: rerun with other numbers |
 | `measure/` | The harness and raw output behind `02-measurements.md` |
 | `reviews/` | Three reviews of the plan by readers who did not write it, a re-check of the revision, `RESPONSE.md` on what was done with each finding, and a reviewer's two experiments |
