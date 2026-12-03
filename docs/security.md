@@ -39,6 +39,7 @@ credentials out of the report.
 | [Push notifications](#push-notifications) | The server posts only to public HTTPS endpoints, and the payload is encrypted to your browser. | A notice shows run text (title and reason) on your device. |
 | [Agent configuration and Files](#agent-configuration-and-files) | `cloudfield config push` skips credential files and leaves out files with secrets. Files will not show a known credential file. | Files acts on your whole home. A credential under an unrecognized name is not locked. |
 | [SSH into a session and port forwarding](#ssh-into-a-session) | Same admission as a session shell. Forwards reach only the session's own loopback. | Sessions are not recorded. Attaching an editor lets the session's agent reach your computer through the editor. |
+| [Hosts](#hosts) | A machine joins only with a single-use code printed by root on the server, after proving its key. It pins the server's key, signs in as a reserved user no member can use, and reaches only its heartbeat and report calls. | Whoever is root on a host holds its key. Compare its fingerprint before turning it on. |
 | [Edge](#edge-remote-access) | SSH stays end to end. The server decides membership. By default a person approves every new device. | Under `edge-access account`, a taken-over GitHub account or edge admits a device. The edge sees connection metadata. |
 | [Connectors](#chatgpt-and-claude-connectors) | A connector acts as one member through the tools of the scopes they granted, with that member's permissions. | TLS ends at the edge, so a compromised edge sees connector traffic and tokens. Under `edge-access account` a GitHub sign-in at the edge authorizes one without a code. |
 | [Linear](#linear) | Each member's personal Linear API key stays in a `0600` file on the server, outside the database, and never reaches a container or an agent. Each member's methods use only their own key. | The key has the access you gave it in Linear, usually your whole Linear workspace, and the server administrator can read it. Removing a member deletes the file but does not revoke the key in Linear. |
@@ -48,7 +49,7 @@ credentials out of the report.
 | [Sysbox](#the-agent-container) | Docker inside a session without the host socket. Container root maps to an unprivileged host user. | Installing it from the dashboard runs a root script on the host. |
 | [Release signing](#release-signing) | Updaters install only binaries listed in a signed manifest for that exact tag. | `cloudfield gui build --zip` checks only the app layout of a local zip. |
 | [Self-update](#server-and-client-updates) | Only signed `v*` releases of `3xDevOps/cloudfield`. A failed download replaces nothing. | A super admin chooses which release the server runs. |
-| [Vulnerability scanning](#vulnerability-scanning) | `govulncheck` runs on every pull request that changes code. | It is advisory: a finding does not fail the build. |
+| [Vulnerability scanning](#vulnerability-scanning) | `govulncheck` scans each change in the merge queue, and `main` nightly; pull requests skip it. | It is advisory: a finding does not fail the build. |
 
 ## The agent container
 
@@ -234,7 +235,7 @@ which is deleted with the container. Changes made to your home elsewhere while
 it runs may not show inside it. Its network reaches only the agent hosts in the
 [egress list](environments.md#egress-control), through the egress proxy, and
 everything else is refused with
-`aether: egress to <host> denied; an isolated session reaches only the agents' own hosts`.
+`cloudfield: egress to <host> denied; an isolated session reaches only the agents' own hosts`.
 `sudo` fails with `sudo: an isolated session cannot run commands as root`, in the
 workspace setup script too, which then fails the launch. `cloudfield-internal
 send`, `ask`, `reply` and `memory add` fail with
@@ -486,7 +487,7 @@ instead of your login.
   started, or that was moving onto your account, checks the share once it
   runs and then moves or stops, its agent having started with your login. A
   closed session's paused container cannot reopen on it. Only the
-  launcher's share counts: a session handed to another member (`aether
+  launcher's share counts: a session handed to another member (`cloudfield
   handoff`) stays on the launcher's account.
 - [Usage fallback](teams.md#usage-fallback) can move their session onto your
   account when theirs runs out, without them picking it: your share is the
@@ -510,7 +511,7 @@ A member's own agent definition (`cloudfield agent add`) is refused on a shared
 account:
 
 ```
-scheduler: harness "<name>" is your own agent definition, which runs only on your own account; on a shared account, only a server-wide definition (aether-server --agent-definitions) can declare the login it shares
+scheduler: harness "<name>" is your own agent definition, which runs only on your own account; on a shared account, only a server-wide definition (cloudfield-server serve --agent-definitions) can declare the login it shares
 ```
 
 Sharing needs Docker Engine 26.0 or newer. An older engine refuses every
@@ -691,9 +692,9 @@ someone who can run code in the workspace.
 - Values are stored in `<data-dir>/workspace-secrets/<workspace-id>.json`,
   plain text, mode `0600`. The server administrator can read the file, and a
   backup of it is a credential backup. Deleting the workspace deletes it.
-- Plain variables and the setup script are readable by every member, so keep
-  credentials out of them. A variable marked secret later stays in old
-  database backups: change its value too.
+- Plain variables and the setup script are readable by every member who
+  reaches the workspace, so keep credentials out of them. A variable marked
+  secret later stays in old database backups: change its value too.
 - Every new session sandbox gets the secrets as
   environment variables, readable by every process in it and by anyone with
   Docker access on the host (`docker inspect`). Anyone who can launch or
@@ -1022,6 +1023,38 @@ The desktop app opens only exact editor links to a session, such as
 redirects to a loopback address, the local dashboard binds that port on your
 machine and forwards it only to the terminal the link appeared in.
 
+## Hosts
+
+A [host](machines.md) is a machine that joined this server to run session VMs
+for it. In this release it runs none: it joins and keeps a link.
+
+- It joins only with a code printed by root on the server (`sudo
+  cloudfield-server host join-code`): single use, 30 minutes, 5 attempts,
+  only its hash stored. No dashboard or API call issues one. An attempt is
+  spent only after the joining machine proved it holds its key, so a scan
+  cannot use the code up without one.
+- The host checks the server's SSH host key against the server id in the
+  code at the join and at every reconnection, before it authenticates.
+- It signs in as the reserved SSH user `host`, which no member can use and
+  which never reaches member sign-in, the first-admin bootstrap, invites or
+  tailnet identity. A host's key under any other user name is refused. A
+  host's key signs in no member or device, and a member's or a device's
+  key cannot join as a host.
+- On its connections it may say hello, send heartbeats and report its
+  memory, disk and load, and hold one more connection open. Every other
+  channel, call and request is refused: it cannot open a terminal, reach a
+  workspace or a session, or call a dashboard method.
+- A second machine with a copy of the key is refused while the first is
+  connected, and the server records when.
+- Removing a host marks its row removed and its key stays refused; a
+  connected host is disconnected within a few seconds.
+
+What a host cannot protect yet: a new host is in mode `joined` and the server
+sends it nothing, and a super admin compares the fingerprint `host join`
+printed with the one the server lists before turning it on; the list and
+turning a host on come in a later release. Whoever is root on a host holds
+its key.
+
 ## Edge remote access
 
 The [edge](edge.md) relays SSH for members with no tailnet or direct route to
@@ -1067,6 +1100,46 @@ The edge operator sees server ids and host names, account identities, device
 labels, client addresses, timing and byte counts
 ([privacy.md](privacy.md#what-an-edge-stores)).
 
+## Hosts
+
+A **host** is a machine that runs session VMs for a Cloudfield server, the
+**primary**. Who may change what, checked by the primary on every call:
+
+| Change | Who | Method |
+| --- | --- | --- |
+| Turn a host on (`named` or `on`) or `off`, rename it, set its session cap | a super admin | `host.set` |
+| Remove a host and close its connections | a super admin; on the primary, `sudo cloudfield-server host remove <host-id>` | `host.remove` |
+| Allow or withdraw one workspace on a host | a super admin | `host.workspace.set` |
+| Let a host serve your home, or withdraw that | each member, for their own home only | `host.member.set` |
+
+- A host joins in mode `joined` and takes nothing until a super admin moves
+  it to `named`, `on` or `off`; it never goes back to `joined`. Before you
+  turn it on, compare the fingerprint `host.list` shows with the one the
+  host printed when it joined.
+- A host that serves your home can read and write your agent logins there.
+  Nobody else, a super admin included, can turn that on for you:
+  `host.member.set` names no member.
+- The built-in assistant and every connector are refused all five host
+  methods, `host.list` included. A connection that signed in with an edge
+  device nobody approved is refused the four changes.
+- Each change through these methods is kept in the
+  [audit history](connectors.md#audit-history) with the host's id, whoever
+  made it. `cloudfield-server host remove` on the primary writes the
+  database directly and is not recorded there.
+- `host.list` is open to every member. A member who is not a super admin
+  does not see the workspaces a host is allowed, and sees a fixed sentence
+  in place of the reason a host cannot run session VMs, which can name a
+  path on the host. Nobody sees a host's address there.
+- A removed host keeps its row, so its key is refused from then on.
+- On the primary, `sudo cloudfield-server host list` prints the hosts from
+  the database, without migrating it. Whether each is connected lives in
+  the running server's memory, so the console prints `unknown from the
+  console` for it. A name or release with a character a terminal would act
+  on is printed quoted. `host list` and `host remove` refuse a database
+  older than the binary: `update the server first`.
+- A host removed on the primary's console is disconnected at its next
+  heartbeat; one removed with `host.remove` is disconnected at once.
+
 ## ChatGPT and Claude connectors
 
 A [connector](connectors.md) lets ChatGPT or Claude act as one member through
@@ -1078,8 +1151,10 @@ there is no terminal, file, settings or git-writing tool.
   a registered or pending one, under either `edge-access` policy. Audit
   records name the connector, such as `ChatGPT connector con-7k2m9q4xbd`.
 - Scopes: the member picks them on the consent page, not the client. `read` is
-  always granted, and every member can read every session on the server, so a
-  connector can read all of them. `write` (launch sessions, message,
+  always granted, and a connector reads every session whose workspace, and
+  every extra repository's workspace, its member reaches
+  ([workspace access](teams.md#workspace-access)). `write`
+  (launch sessions, message,
   pause and resume sessions, answer questions, mark sessions reviewed, ask the assistant) is checked by
   default; `control` (decide permission requests, stop and close sessions) is not, because text an agent wrote could talk the assistant into
   approving or ending work. A connector serves only its scopes' tools, and the
@@ -1169,8 +1244,8 @@ there is no terminal, file, settings or git-writing tool.
   minutes, which also lets anyone who knows the login keep it locked, and
   the `429` confirms a guessed login, so keep the login as private as the
   password. A new password stops only new sign-ins; unlinking the login
-  deletes its connectors, and binding it again does not revive them. Bind it to a member of a server kept for the review: every
-  member reads every workspace.
+  deletes its connectors, and binding it again does not revive them. Bind it to a member of a server kept for the review, and
+  grant that member only the workspaces the review needs.
 - Under `edge-access account` the consent page has no code, so an
   authorization link someone started in their own ChatGPT or Claude, opened
   by a member signed in at the edge, is one **Allow** away from connecting
@@ -1440,7 +1515,7 @@ verified before either is replaced.
 only) runs the Sysbox installer built into the server binary as root, the same
 one `sudo cloudfield-server sysbox install` runs; the dashboard sends no script or
 URL. A server that is not root refuses with `the server does not run as root;
-on the host run: sudo aether-server sysbox install`.
+on the host run: sudo cloudfield-server sysbox install`.
 
 ### Client self-update on macOS
 
@@ -1457,10 +1532,13 @@ Where Cloudfield cannot offer the dialog, the banner shows `sudo aether update`
 
 ## Vulnerability scanning
 
-CI runs `govulncheck` (`make vulncheck`) on every pull request that changes
-code. It is advisory: a finding does not fail the build. A reachable
-vulnerability it reports gets a fix, and `go.mod` pins a patched Go
-`toolchain` for release builds.
+CI runs `govulncheck` (`make vulncheck`) in the `lint` job on merge queue runs,
+the nightly run on `main`, pushes to `main` and pushes to `release/X.Y`
+branches. A pull request skips it, and so does a push to `main` whose commit
+passed the merge queue and changed nothing a cache key hashes. It is
+advisory: a finding does not fail the build. A reachable vulnerability it
+reports gets a fix, and `go.mod` pins a patched Go `toolchain` for release
+builds.
 
 ## Limits
 

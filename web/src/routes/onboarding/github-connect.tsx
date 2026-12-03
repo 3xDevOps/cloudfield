@@ -143,7 +143,7 @@ export function GitHubConnect({
           </p>
         </div>
         <code className="block min-w-0 overflow-x-auto border border-seam/70 bg-chrome px-3 py-2 font-code text-ui-sm">
-          aether terminal
+          cloudfield terminal
         </code>
         <pre className="min-w-0 overflow-x-auto whitespace-pre-wrap border border-seam/70 bg-chrome p-3 font-code text-ui-sm">
           {githubLoginCommand}
@@ -153,7 +153,7 @@ export function GitHubConnect({
           connection from a terminal:
         </p>
         <code className="block min-w-0 overflow-x-auto border border-seam/70 bg-chrome px-3 py-2 font-code text-ui-sm">
-          aether github connect
+          cloudfield github connect
         </code>
       </section>
     )

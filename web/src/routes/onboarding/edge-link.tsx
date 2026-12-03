@@ -693,7 +693,7 @@ function ServerPicker({
       <FormField
         className="self-stretch"
         label="Claim or invite link"
-        help={<>The <span className="font-code">aether://claim</span> link <span className="font-code">aether-server setup</span> printed, valid for 30 minutes (<span className="font-code">sudo aether-server edge claim-code</span> prints a new one), or an invite link from an admin. Claiming makes {accountName(account)} the server&apos;s admin.</>}
+        help={<>The <span className="font-code">aether://claim</span> link <span className="font-code">cloudfield-server setup</span> printed, valid for 30 minutes (<span className="font-code">sudo aether-server edge claim-code</span> prints a new one), or an invite link from an admin. Claiming makes {accountName(account)} the server&apos;s admin.</>}
       >
         <Input className="font-code" autoComplete="off" value={code} disabled={busy} onChange={(e) => setCode(e.target.value)} />
       </FormField>
@@ -723,7 +723,7 @@ function ServerPicker({
       {!retired && notice}
       {!retired && servers?.length === 0 && (
         <p className="text-muted">
-          Your account reaches no servers yet. Paste the claim link <span className="font-code">aether-server setup</span>{' '}
+          Your account reaches no servers yet. Paste the claim link <span className="font-code">cloudfield-server setup</span>{' '}
           printed, or the invite link an admin sent {account.login ?? account.email ?? 'your account'}.
         </p>
       )}

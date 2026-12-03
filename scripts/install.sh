@@ -8,13 +8,16 @@
 #   curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --client
 #
 # Flags (or the matching environment variables):
-#   --version <tag>   AETHER_VERSION      release tag; default: the newest
-#                                         complete release
-#   --bin-dir <dir>   AETHER_BIN_DIR      install directory; default: /usr/local/bin,
-#                                         or ~/.local/bin for the client role
-#   --client          AETHER_COMPONENTS=client   CLI only
-#   --server          AETHER_COMPONENTS=server   server only
-#   --role <role>     AETHER_ROLE         server | client | none
+#   --version <tag>   CLOUDFIELD_VERSION      release tag; default: the newest
+#                                             complete release
+#   --bin-dir <dir>   CLOUDFIELD_BIN_DIR      install directory; default: /usr/local/bin,
+#                                             or ~/.local/bin for the client role
+#   --client          CLOUDFIELD_COMPONENTS=client   CLI only
+#   --server          CLOUDFIELD_COMPONENTS=server   server only
+#   --role <role>     CLOUDFIELD_ROLE         server | client | none
+#
+# The AETHER_ form of each variable is still read when the CLOUDFIELD_ one is
+# empty.
 #
 # The server binary is Linux-only by design. On macOS this installs the CLI.
 #
@@ -110,8 +113,10 @@ usage: install.sh [--version <tag>] [--bin-dir <dir>] [--client | --server]
 Without --role the script asks, and answers the question itself when there is
 no terminal to ask on (any non-interactive run behaves like --role none).
 
-Environment equivalents: AETHER_VERSION, AETHER_BIN_DIR, AETHER_COMPONENTS
-(client|server|both), AETHER_ROLE, AETHER_REPO, AETHER_BASE_URL.
+Environment equivalents: CLOUDFIELD_VERSION, CLOUDFIELD_BIN_DIR,
+CLOUDFIELD_COMPONENTS (client|server|both), CLOUDFIELD_ROLE, CLOUDFIELD_REPO,
+CLOUDFIELD_BASE_URL. The AETHER_ form of each is still read when the
+CLOUDFIELD_ one is empty.
 EOF
 		exit 0
 		;;
@@ -765,7 +770,7 @@ run_server_setup() {
 		fi
 	fi
 	if [ "$have_tty" = no ]; then
-		die "installed ${replaced}, but did not set up the server: aether-server setup asks questions and there is no terminal. Set it up with flags instead:
+		die "installed ${replaced}, but did not set up the server: ${server_name} setup asks questions and there is no terminal. Set it up with flags instead:
   ${setup_sudo:+sudo }${server_name} install --edge-url https://edge.cloudfield.ai --edge-access <account|approved-devices>"
 	fi
 	echo
@@ -807,7 +812,7 @@ run_gui_build() {
 		run_interactive "${BIN_DIR}/aether" gui build || build_status=$?
 	fi
 	if [ "$build_status" -ne 0 ]; then
-		gui_failure="\`aether gui build\` exited ${build_status}; its error is above"
+		gui_failure="\`${cli_name} gui build\` exited ${build_status}; its error is above"
 		return 1
 	fi
 }
@@ -833,7 +838,7 @@ open_app() {
 		;;
 	esac
 	if [ ! -f "$tmp/gui-build.out" ]; then
-		open_failure="\`aether gui build\` ran without its output being read: ${fifo_err:-tee did not write $tmp/gui-build.out}"
+		open_failure="\`${cli_name} gui build\` ran without its output being read: ${fifo_err:-tee did not write $tmp/gui-build.out}"
 		return 1
 	fi
 	launcher="$(sed -n "s/^${line} //p" "$tmp/gui-build.out" | tail -n 1)"
@@ -841,7 +846,7 @@ open_app() {
 	linux:/*.desktop) ;;
 	darwin:/*.app) set -- open "$launcher" ;;
 	*)
-		open_failure="\`aether gui build\` printed no launcher"
+		open_failure="\`${cli_name} gui build\` printed no launcher"
 		return 1
 		;;
 	esac

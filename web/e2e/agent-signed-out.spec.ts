@@ -14,7 +14,7 @@ import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
 
 const fileProblem = '~/.claude/.credentials.json: Claude OAuth access token is missing or invalid'
-const signInSteps = 'dashboard Agents page, or aether agent login claude'
+const signInSteps = 'dashboard Agents page, or cloudfield agent login claude'
 
 function credential(accessToken: string): string {
   const expiresAt = Date.now() + 365 * 24 * 60 * 60 * 1000

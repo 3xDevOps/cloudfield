@@ -180,7 +180,7 @@ func TestIntegrationEndToEnd(t *testing.T) {
 	// A clean TUI harness exit leaves the supervisor's login shell alive;
 	// it does not complete the run automatically. Prove the shell is usable
 	// before asking the scheduler to close the run.
-	att.waitOutput(t, "[aether] harness exited with code 0")
+	att.waitOutput(t, "[cloudfield] harness exited with code 0")
 	if err := ctrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
 		RunID: run.ID, Message: "printf 'e2e-login-shell-ready\\n'", IdempotencyKey: "integration-login",
 	}, nil); err != nil {

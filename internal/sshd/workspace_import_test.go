@@ -329,7 +329,7 @@ func TestWorkspaceImportPendingLaunchRefusalNamesAWorkingAdoptCommand(t *testing
 	base, err := e.srv.cfg.Services.Mirrors.Capture(t.Context(), id, "")
 	refusal := rpcError(&scheduler.BaseCaptureError{Capture: base, Err: err})
 	want := fmt.Sprintf(`gitengine: mirror no-candidate for branch "main": revision %s is waiting for an admin to adopt it; `+
-		"check that it is the upstream commit you expect, then run: aether workspace mirror adopt --workspace %s --generation %d --commit %s --yes",
+		"check that it is the upstream commit you expect, then run: cloudfield workspace mirror adopt --workspace %s --generation %d --commit %s --yes",
 		commit, id, imported.Mirror.Generation, commit)
 	if refusal.Code != protocol.CodeInvalidState || refusal.Message != want {
 		t.Fatalf("pending launch refusal = %d %q\nwant %q", refusal.Code, refusal.Message, want)

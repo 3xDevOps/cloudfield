@@ -210,7 +210,7 @@ type RefusedError struct {
 func (e *RefusedError) Error() string {
 	msg := fmt.Sprintf("%s: %s refused: %s (HTTP %d)", e.Op, e.Edge, e.Message, e.Status)
 	if e.Status == http.StatusUnauthorized {
-		msg += "; sign in again with: aether login --edge " + e.URL
+		msg += "; sign in again with: cloudfield login --edge " + e.URL
 	}
 	return msg
 }
@@ -348,7 +348,7 @@ func (c *Client) metadata(ctx context.Context) (edgeproto.EdgeInfo, error) {
 		return edgeproto.EdgeInfo{}, fmt.Errorf("%s: %s speaks edge protocol %d: %w", op, c.host, info.Version, err)
 	}
 	if edgeproto.Version < info.MinVersion {
-		return edgeproto.EdgeInfo{}, fmt.Errorf("%s: %s requires edge protocol %d and this aether speaks %d; upgrade aether",
+		return edgeproto.EdgeInfo{}, fmt.Errorf("%s: %s requires edge protocol %d and this cloudfield speaks %d; upgrade cloudfield",
 			op, c.host, info.MinVersion, edgeproto.Version)
 	}
 	return info, nil

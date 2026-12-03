@@ -515,8 +515,12 @@ it and when. Notes reach the store two ways:
   rewrites it and clears its pin. Nothing is written while the session's
   owner is a viewer.
 
-Every member of the server, viewers included, can read every note, and
-every session in the workspace can search them. The first line of each pinned
+Every member who reaches the workspace, viewers included, can read its
+notes, and every session in the workspace can search them
+([workspace access](teams.md#workspace-access)). A note of a session with an
+extra repository in a workspace the member does not reach is left out, and
+the notes of a deleted session reach only super admins
+([team memory](memory.md)). The first line of each pinned
 note also goes into the brief each new session in the workspace receives at
 launch; a note a member pinned for themselves goes only into their own sessions'
 briefs. That limits whose briefs carry the note, not who reads it: team
@@ -579,7 +583,8 @@ not remove:
   and the agent's session files in `home/` until you start a **New
   conversation**, which deletes both but the sign-in, as it does for a
   temporary conversation;
-- copies a connected app or an agent made elsewhere.
+- copies a connected app or an agent made elsewhere;
+- files you wrote with `cloudfield export` ([Portable export](#portable-export)).
 
 The dashboard keeps, in the browser's `localStorage` under
 `aether.preferences.undone.<member>`, the ids and versions of the last 200
@@ -590,6 +595,40 @@ Removing a member deletes their preferences in the same transaction and
 records each as deleted in the same file before it commits. Merging two members moves all of them to the member that
 remains, even past the 200 limit; new saves are then refused until enough
 are forgotten.
+
+## Portable export
+
+`cloudfield export` writes a portable file of your preferences and the
+team-memory notes you typed: `cloudfield-export-<YYYY-MM-DD>.json` in the
+current directory, or the file `--out` names, with mode 0600. It never
+replaces an existing file. It is not a full copy of your data: it holds no
+transcripts, sessions, messages, files from your home or logins. A full copy
+is the server administrator's, who owns the data directory.
+
+The file is JSON. It holds each preference's text, whether it is on, and the
+name of the workspace it applies to (empty for all), and each live note you
+wrote yourself in a workspace you still reach: the workspace's name, the
+note's kind, text, cited files and scope, and whether you pinned it for
+yourself. It holds no ids, member names, sessions or commits, and never a
+note another member wrote, even one you pinned. A preference for a workspace
+you no longer reach is left out. Every text is scanned with gitleaks first;
+an item it flags is left out and listed under `left_out` with the rule and
+line:col it matched, never its text. `--only preferences` or `--only notes`
+narrows the file; give a teammate only what they may read. `--dry-run`
+prints what the file would hold and writes nothing.
+
+The server builds the file in memory and does not keep it: nothing of it
+is written to the data directory or your home. Only you can export your data: teammates, admins,
+the assistant and connected apps cannot. A session cannot either, unless
+its agent finds a `cloudfield` CLI login in your home: the server cannot
+tell that call from one you made, so keep CLI logins out of the homes your
+sessions mount ([security.md](security.md#always-allow)). Each export is
+recorded in the audit history (`cloudfield audit`), which you and super
+admins read, with the file's SHA-256 as its target and none of its content. A dry run
+and a refused export are recorded too, with no target.
+
+Once written, the file is outside Cloudfield: forgetting a preference or
+removing a note later does not reach it. Delete it yourself.
 
 ## Agent logins
 

@@ -339,7 +339,7 @@ func TestBuildEnvironmentPlanRejectsMissingSavedMemberImage(t *testing.T) {
 		t.Fatalf("UpdateMemberImage: %v", err)
 	}
 	_, err := e.sched.BuildEnvironmentPlan(t.Context(), nil, e.ws, e.member, harness.Profile{}, EnvironmentPurposeRun)
-	if err == nil || !strings.Contains(err.Error(), "aether env reset") || !strings.Contains(err.Error(), saved) {
+	if err == nil || !strings.Contains(err.Error(), "cloudfield env reset") || !strings.Contains(err.Error(), saved) {
 		t.Fatalf("missing image error = %v, want saved tag and reset command", err)
 	}
 }

@@ -78,12 +78,19 @@ func cloneRoomMessage(m *store.RoomMessage) *store.RoomMessage {
 }
 
 func (s *collabStore) CreateRoomMessage(_ context.Context, m *store.RoomMessage) error {
+	s.createRoomMessage(m, store.RoomMessageQueued)
+	return nil
+}
+func (s *collabStore) CreateClaimedRoomMessage(_ context.Context, m *store.RoomMessage) (bool, error) {
+	return s.createRoomMessage(m, store.RoomMessageUncertain), nil
+}
+func (s *collabStore) createRoomMessage(m *store.RoomMessage, steerState store.RoomMessageState) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, prior := range s.messages {
 		if prior.ActorID == m.ActorID && prior.RunID == m.RunID && prior.IdempotencyKey == m.IdempotencyKey {
 			*m = *cloneRoomMessage(prior)
-			return nil
+			return false
 		}
 	}
 	s.next++
@@ -92,7 +99,7 @@ func (s *collabStore) CreateRoomMessage(_ context.Context, m *store.RoomMessage)
 		m.CreatedAt = time.Unix(int64(s.next), 0).UTC()
 	}
 	m.UpdatedAt = m.CreatedAt
-	m.State = store.RoomMessageQueued
+	m.State = steerState
 	if m.Kind != store.RoomMessageSteerRequest {
 		m.State = store.RoomMessageSent
 		if m.DeliveredAt == nil {
@@ -101,7 +108,7 @@ func (s *collabStore) CreateRoomMessage(_ context.Context, m *store.RoomMessage)
 		}
 	}
 	s.messages[m.ID] = cloneRoomMessage(m)
-	return nil
+	return true
 }
 func (s *collabStore) GetRoomMessage(_ context.Context, id string) (*store.RoomMessage, error) {
 	s.mu.Lock()
@@ -423,6 +430,11 @@ type claimHookStore struct {
 func (s *claimHookStore) ClaimRoomMessage(ctx context.Context, id string, now time.Time, force bool, by string) (bool, error) {
 	s.beforeClaim()
 	return s.collabStore.ClaimRoomMessage(ctx, id, now, force, by)
+}
+
+func (s *claimHookStore) CreateClaimedRoomMessage(ctx context.Context, m *store.RoomMessage) (bool, error) {
+	s.beforeClaim()
+	return s.collabStore.CreateClaimedRoomMessage(ctx, m)
 }
 
 type collabPTY struct {
@@ -1539,7 +1551,7 @@ func TestApprovedDeliveryUsesRequestActorAndAttachments(t *testing.T) {
 			t.Fatalf("injected attachment %d=%q, want %q", i, injectedPrompt.Attachments[i], ref)
 		}
 	}
-	wantTerminal := "inspect this\n\n--- AETHER ATTACHMENTS ---\n- home/.aether/image-1.png\n- home/.aether/image-2.png\n--- END AETHER ATTACHMENTS ---"
+	wantTerminal := "inspect this\n\n--- CLOUDFIELD ATTACHMENTS ---\n- home/.aether/image-1.png\n- home/.aether/image-2.png\n--- END CLOUDFIELD ATTACHMENTS ---"
 	if got := injectedPrompt.TextWithAttachments(); got != wantTerminal {
 		t.Fatalf("terminal prompt=%q, want %q", got, wantTerminal)
 	}

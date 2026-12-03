@@ -22,6 +22,7 @@ import (
 	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/secretstore"
@@ -149,6 +150,9 @@ type Config struct {
 	// Services carries the team-feature service seams; see services.go.
 	// Each nil field disables its methods with CodeUnavailable.
 	Services Services
+	// HostStreams takes each tunnel stream a host opens from a VM: it
+	// accepts or rejects nc. Nil refuses them.
+	HostStreams func(ctx context.Context, host domain.HostID, nc ssh.NewChannel)
 
 	// handshakeTimeout bounds the pre-auth SSH handshake; zero means
 	// defaultHandshakeTimeout. Unexported: a knob for tests only.
@@ -284,6 +288,12 @@ type Server struct {
 	// caps claimRunSSH applies.
 	runSSHMu    sync.Mutex
 	runSSHConns map[domain.RunID]map[domain.MemberID]int
+
+	// hosts is what the server knows of its hosts' links.
+	hosts *hostRegistry
+	// tailscaledSocket is where a host check looks for a tailscaled that
+	// started after this server.
+	tailscaledSocket string
 }
 
 // New builds a server, loading (or generating) the host key.
@@ -346,8 +356,10 @@ func New(cfg Config) (*Server, error) {
 		runSSHConns:      make(map[domain.RunID]map[domain.MemberID]int),
 		baseCtx:          context.Background(),
 		launchRoom:       make(chan struct{}, 1),
+		hosts:            newHostRegistry(),
+		tailscaledSocket: DefaultTailscaledSocket,
 	}
-	sc := &ssh.ServerConfig{PublicKeyCallback: s.authenticate}
+	sc := &ssh.ServerConfig{PublicKeyCallback: s.authenticate, VerifiedPublicKeyCallback: s.verifiedKey}
 	if cfg.WhoIs != nil {
 		sc.NoClientAuth = true
 		sc.NoClientAuthCallback = s.authenticateTailnet
@@ -360,11 +372,19 @@ func New(cfg Config) (*Server, error) {
 func (s *Server) authenticate(cm ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 	ctx, cancel := context.WithTimeout(s.authCtx(), authTimeout)
 	defer cancel()
+	if cm != nil {
+		if kind, _ := hostproto.ParseUser(cm.User()); kind != hostproto.UserMember {
+			return s.authenticateHost(ctx, cm, key, kind)
+		}
+	}
 	keyLine := string(ssh.MarshalAuthorizedKey(key))
 	m, err := s.cfg.Store.GetMemberByPublicKey(ctx, keyLine)
 	if err != nil {
 		if !errors.Is(err, store.ErrNotFound) {
 			return nil, fmt.Errorf("sshd: resolve public key: %w", err)
+		}
+		if err := s.refuseHostKey(ctx, keyLine); err != nil {
+			return nil, err
 		}
 		if perms, ok, derr := s.directDevice(ctx, key); derr != nil || ok {
 			return perms, derr
@@ -433,7 +453,7 @@ func firstAdminBanner(origin string, cm ssh.ConnMetadata) string {
 	}
 	_, port, _ := net.SplitHostPort(cm.LocalAddr().String())
 	return fmt.Sprintf("%[3]s, so it takes its first admin by SSH key only from itself or through an SSH tunnel.\n"+
-		"Claim it with a code instead: on the server run `sudo aether-server edge claim-code`; on this machine run `aether login%[1]s`, then `aether link --claim <code>%[1]s`.\n"+
+		"Claim it with a code instead: on the server run `sudo cloudfield-server edge claim-code`; on this machine run `aether login%[1]s`, then `aether link --claim <code>%[1]s`.\n"+
 		"Or tunnel: run `ssh -L %[2]s:127.0.0.1:%[2]s <user>@<server>`, then in another terminal `aether link 127.0.0.1:%[2]s`.\n",
 		edge, port, protocol.FirstAdminRefusal)
 }
@@ -682,6 +702,10 @@ func (s *Server) serveConn(ctx context.Context, c net.Conn, cfg *ssh.ServerConfi
 		cancelConn()
 	})
 
+	if perms := sconn.Permissions; perms != nil && perms.Extensions[hostIDExtension] != "" {
+		s.serveHost(connCtx, domain.HostID(perms.Extensions[hostIDExtension]), sconn, chans, reqs, abortConn)
+		return
+	}
 	id, err := resolve(connCtx, sconn)
 	if err != nil {
 		return

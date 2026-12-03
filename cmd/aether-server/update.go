@@ -65,7 +65,7 @@ func updateCmd(args []string) error {
 		return errors.New("usage: cloudfield-server update [--version <tag>] | --channel <stable|beta|nightly> [--yes]")
 	}
 	if os.Geteuid() != 0 {
-		return errors.New("run it as root: sudo aether-server update")
+		return errors.New("run it as root: sudo cloudfield-server update")
 	}
 	// Progress goes to stdout between stopping and starting the unit: a
 	// reader that goes away, as `| head` does, must not end the update there.
@@ -74,11 +74,11 @@ func updateCmd(args []string) error {
 	// directory with root's ownership.
 	out, err := exec.Command("systemctl", "cat", updateUnit).CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("aether-server update restarts the %s systemd unit, and this host has none (systemctl cat %s: %w: %s); replace the binaries with `sudo aether update` and restart aether-server yourself",
+		return fmt.Errorf("cloudfield-server update restarts the %s systemd unit, and this host has none (systemctl cat %s: %w: %s); replace the binaries with `sudo aether update` and restart aether-server yourself",
 			updateUnit, updateUnit, err, strings.TrimSpace(string(out)))
 	}
 	if user := unitProperty("User"); user != "" && user != "root" {
-		return fmt.Errorf("the %s unit runs as %s: aether-server update needs the root unit that `aether-server install` writes; use `sudo aether update` and restart aether-server instead", updateUnit, user)
+		return fmt.Errorf("the %s unit runs as %s: cloudfield-server update needs the root unit that `cloudfield-server install` writes; use `sudo aether update` and restart aether-server instead", updateUnit, user)
 	}
 	self, err := os.Executable()
 	if err != nil {

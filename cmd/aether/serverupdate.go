@@ -52,9 +52,9 @@ type serverUpdateOptions struct {
 const serverUpdateUsage = "usage: cloudfield server update [--status] [--version <tag>] [--when now|idle] [--allow-downgrade] [--cancel] [--yes] [--auto off|idle|available]"
 
 // autoUpdateMeaning says what each automatic-updates setting does, in the
-// words the dashboard's Settings uses. Nightly cuts a release at most every
-// 4 hours (scripts/nightly-plan.sh), so "available" can restart a nightly
-// server 6 times a day.
+// words the dashboard's Settings uses. Nightly publishes about every hour
+// (scripts/nightly-plan.sh), but the server looks only every 6 hours
+// (internal/serverupdate/check.go) or when someone checks by hand.
 var autoUpdateMeaning = map[string]string{
 	protocol.AutoUpdateOff:  "off: the server never updates itself; it tells its super admins when a release is out",
 	protocol.AutoUpdateIdle: "when idle: the server applies a release once no session is working, no terminal is attached and no ssh connection into a session is open",
@@ -62,8 +62,8 @@ var autoUpdateMeaning = map[string]string{
 		"Agents keep working, except one the server cannot reattach to, such as one in a sandbox from before agent keepers: " +
 		"an Enhanced turn is interrupted and a Background task can be sent again to a new session; " +
 		"attached terminals and ssh connections into sessions are cut, a launch or wake that arrives while the server restarts is refused until it is back, " +
-		"and every older app and CLI must update before it connects again. A scheduled nightly is cut at most every 4 hours, " +
-		"so on nightly that is 6 times a day, more when an admin cuts builds by hand",
+		"and every older app and CLI must update before it connects again. Nightly publishes at most about once an hour and the server checks every 6 hours, " +
+		"so on nightly it installs up to about 4 a day on its own, more when someone checks for updates by hand or a release is rolled back",
 }
 
 // parseServerUpdate parses the flags of "aether server update". --status
@@ -91,36 +91,36 @@ func parseServerUpdate(args []string) (serverUpdateOptions, error) {
 
 	if seen["auto"] {
 		if len(seen) > 2 || len(seen) == 2 && !seen["yes"] {
-			return serverUpdateOptions{}, errors.New("aether server update: --auto combines with --yes only")
+			return serverUpdateOptions{}, errors.New("cloudfield server update: --auto combines with --yes only")
 		}
 		if _, ok := autoUpdateMeaning[*auto]; !ok {
-			return serverUpdateOptions{}, errors.New(`aether server update: --auto must be "off", "idle" or "available"`)
+			return serverUpdateOptions{}, errors.New(`cloudfield server update: --auto must be "off", "idle" or "available"`)
 		}
 		return serverUpdateOptions{auto: *auto, yes: *yes}, nil
 	}
 	if *status {
 		if seen["version"] || seen["when"] || seen["cancel"] || seen["yes"] || seen["allow-downgrade"] {
-			return serverUpdateOptions{}, errors.New("aether server update: --status cannot be combined with other flags")
+			return serverUpdateOptions{}, errors.New("cloudfield server update: --status cannot be combined with other flags")
 		}
 		return serverUpdateOptions{status: true}, nil
 	}
 	if *cancel {
 		if seen["when"] {
-			return serverUpdateOptions{}, errors.New("aether server update: --cancel and --when cannot be used together")
+			return serverUpdateOptions{}, errors.New("cloudfield server update: --cancel and --when cannot be used together")
 		}
 		if seen["version"] {
-			return serverUpdateOptions{}, errors.New("aether server update: --cancel and --version cannot be used together")
+			return serverUpdateOptions{}, errors.New("cloudfield server update: --cancel and --version cannot be used together")
 		}
 		if seen["allow-downgrade"] {
-			return serverUpdateOptions{}, errors.New("aether server update: --cancel and --allow-downgrade cannot be used together")
+			return serverUpdateOptions{}, errors.New("cloudfield server update: --cancel and --allow-downgrade cannot be used together")
 		}
 		return serverUpdateOptions{when: protocol.ServerUpdateCancel}, nil
 	}
 	if *when != protocol.ServerUpdateNow && *when != protocol.ServerUpdateIdle {
-		return serverUpdateOptions{}, errors.New(`aether server update: --when must be "now" or "idle"`)
+		return serverUpdateOptions{}, errors.New(`cloudfield server update: --when must be "now" or "idle"`)
 	}
 	if *allowDowngrade && *when == protocol.ServerUpdateIdle {
-		return serverUpdateOptions{}, errors.New("aether server update: --allow-downgrade applies now only; drop --when idle")
+		return serverUpdateOptions{}, errors.New("cloudfield server update: --allow-downgrade applies now only; drop --when idle")
 	}
 	return serverUpdateOptions{version: *version, when: *when, yes: *yes, allowDowngrade: *allowDowngrade}, nil
 }
@@ -476,7 +476,7 @@ func awaitServerVersion(ctx context.Context, w io.Writer, target string, probe s
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("the server did not come back on %s: %s; check with: aether server update --status", target, last)
+			return fmt.Errorf("the server did not come back on %s: %s; check with: cloudfield server update --status", target, last)
 		case <-time.After(interval):
 		}
 	}

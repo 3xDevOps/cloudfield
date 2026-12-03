@@ -106,7 +106,7 @@ func daemonRun(args []string) error {
 	if cfg.ServerID != "" {
 		server = "server " + cfg.ServerID
 	}
-	fmt.Fprintf(os.Stderr, "aether daemon: syncing %s with %s (remote %q)\n", cfg.RepoPath, server, cfg.Remote)
+	fmt.Fprintf(os.Stderr, "cloudfield daemon: syncing %s with %s (remote %q)\n", cfg.RepoPath, server, cfg.Remote)
 	err = d.Run(ctx)
 	if errors.Is(err, context.Canceled) {
 		return nil

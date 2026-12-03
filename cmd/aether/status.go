@@ -129,9 +129,9 @@ func gatherStatus() (statusReport, error) {
 	}
 	cfg, err := cli.Load()
 	if errors.Is(err, cli.ErrNotLinked) {
-		r.Next = "aether link --claim <code>, or aether link <host:port>"
+		r.Next = "aether link --claim <code>, or cloudfield link <host:port>"
 		if len(r.Edges) == 0 {
-			r.Next = "aether login, then aether link --claim <code>; or aether link <host:port>"
+			r.Next = "cloudfield login, then aether link --claim <code>; or cloudfield link <host:port>"
 		}
 		return r, nil
 	}
@@ -179,7 +179,7 @@ func gatherStatus() (statusReport, error) {
 		return r, perr
 	}
 	if info.Member.Pending {
-		r.Next = "an admin runs: aether member approve " + info.Member.ID
+		r.Next = "an admin runs: cloudfield member approve " + info.Member.ID
 		return r, nil
 	}
 	var workspaces protocol.WorkspaceListResult
@@ -225,13 +225,13 @@ func gatherStatus() (statusReport, error) {
 func nextStep(m protocol.Member, workspaces []protocol.Workspace, agents []protocol.AgentInfo, mirrors map[string]protocol.WorkspaceMirrorResult, unseeded map[string]string) string {
 	if len(workspaces) == 0 {
 		if !domain.Role(m.Role).Admin() {
-			return "an admin runs: aether workspace import <path|url>"
+			return "an admin runs: cloudfield workspace import <path|url>"
 		}
-		return "aether workspace import <path|url>"
+		return "cloudfield workspace import <path|url>"
 	}
 	installed := slices.DeleteFunc(slices.Clone(agents), func(a protocol.AgentInfo) bool { return !a.Installed })
 	if len(installed) == 0 {
-		return "aether agent add <name>"
+		return "cloudfield agent add <name>"
 	}
 	if i := slices.IndexFunc(installed, func(a protocol.AgentInfo) bool { return a.LoginProblem != "" }); i >= 0 {
 		return signInStep(installed[i])
@@ -247,11 +247,11 @@ func nextStep(m protocol.Member, workspaces []protocol.Workspace, agents []proto
 func signInStep(agent protocol.AgentInfo) string {
 	switch {
 	case agent.LoginCommand == "":
-		return "a human runs in a terminal: aether terminal, then " + agent.Name + "'s own sign-in"
+		return "a human runs in a terminal: cloudfield terminal, then " + agent.Name + "'s own sign-in"
 	case agent.LoginKind != "device":
-		return "a human runs in a terminal: aether agent login " + agent.Name
+		return "a human runs in a terminal: cloudfield agent login " + agent.Name
 	}
-	return "aether agent login " + agent.Name
+	return "cloudfield agent login " + agent.Name
 }
 
 // A mirrored workspace cannot launch a run until a human adopts a fetched
@@ -273,15 +273,15 @@ func mirrorStep(self protocol.Member, workspaces []protocol.Workspace, mirrors m
 		case isUnseeded && clone != "":
 			return fmt.Sprintf("git -C %s push aether %s", shellquote.Quote(clone), shellquote.Quote(ws.BaseBranch))
 		case isUnseeded:
-			return who + "aether workspace import <path>"
+			return who + "cloudfield workspace import <path>"
 		case !m.Enabled || m.AcceptedCommit != "":
 		case m.ObservedCommit != "":
 			if admin {
 				who = "a human runs: "
 			}
-			return fmt.Sprintf("%saether workspace mirror adopt --workspace %s --generation %d --commit %s --yes", who, ws.ID, m.Generation, m.ObservedCommit)
+			return fmt.Sprintf("%scloudfield workspace mirror adopt --workspace %s --generation %d --commit %s --yes", who, ws.ID, m.Generation, m.ObservedCommit)
 		default:
-			return who + "aether workspace mirror refresh --workspace " + ws.ID
+			return who + "cloudfield workspace mirror refresh --workspace " + ws.ID
 		}
 	}
 	return ""

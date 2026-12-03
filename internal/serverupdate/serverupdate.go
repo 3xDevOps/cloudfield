@@ -82,7 +82,7 @@ func ManualCommands() []string {
 	if os.Geteuid() != 0 {
 		return []string{"sudo aether update", "sudo systemctl restart aether-server"}
 	}
-	return []string{"sudo aether-server update"}
+	return []string{"sudo cloudfield-server update"}
 }
 
 // Config wires the service. Store, Bus, and StateDir are required;

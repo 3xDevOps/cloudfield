@@ -99,7 +99,7 @@ func TestRebuildDesktopAppReportsAFailedBuild(t *testing.T) {
 	if err == nil {
 		t.Fatal("a failed build reported success")
 	}
-	if !strings.Contains(err.Error(), "aether is updated") {
+	if !strings.Contains(err.Error(), "cloudfield is updated") {
 		t.Fatalf("err = %v, want it to say the CLI update succeeded", err)
 	}
 	if !strings.Contains(err.Error(), "rerun it with:") {

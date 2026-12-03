@@ -177,7 +177,7 @@ func TestConnectGitHubRegistersTheSigningKey(t *testing.T) {
 		{"gh", "--version"},
 		{"gh", "auth", "status", "--hostname", "github.com", "--json", "hosts"},
 		{"gh", "auth", "setup-git", "--hostname", "github.com"},
-		{"gh", "ssh-key", "add", ".ssh/aether_signing.pub", "--type", "signing", "--title", "aether " + string(e.member.ID)},
+		{"gh", "ssh-key", "add", ".ssh/aether_signing.pub", "--type", "signing", "--title", "cloudfield " + string(e.member.ID)},
 		{"gh", "ssh-key", "list"},
 	}
 	calls := e.rt.execRuns()
@@ -384,7 +384,7 @@ func TestConnectGitHubReportsAMissingGh(t *testing.T) {
 	}
 	// Repulling the image does not touch a container that is already up,
 	// so the refusal has to name the reopen as well.
-	for _, want := range []string{"docker pull " + e.cfg.StandardImage, "aether terminal stop"} {
+	for _, want := range []string{"docker pull " + e.cfg.StandardImage, "cloudfield terminal stop"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not name %q", err, want)
 		}

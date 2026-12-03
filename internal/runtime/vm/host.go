@@ -1,0 +1,197 @@
+package vm
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+)
+
+// Host is the engine as the agent of a host drives it: one call per
+// operation on a session VM, named by its key, the session's run ID. The
+// VMs live under DataDir/vm, as on a server; no Docker runtime is needed.
+type Host struct{ e *engine }
+
+// NewHost returns the engine of a host, which ends the VMs a stopped agent
+// left lingering as a server's engine does.
+func NewHost(cfg Config) (*Host, error) {
+	if cfg.Images == nil || len(cfg.Monitor) == 0 || cfg.Helper == "" || cfg.HostCheck == nil {
+		return nil, errors.New("vm runtime: the image store, the monitor command, the helper binary and the host check are required")
+	}
+	e := newEngine(cfg, SystemdUnits{}, dialHelper)
+	go e.settle(context.Background())
+	e.warmBrowser()
+	return &Host{e: e}, nil
+}
+
+// Create makes the VM of a session's spec; a host runs nothing else.
+func (h *Host) Create(ctx context.Context, spec runtime.Spec) error {
+	if !isSession(spec) {
+		return fmt.Errorf("vm runtime: %q is not a session; a host runs session VMs only", spec.CreationKey)
+	}
+	if err := h.e.cfg.HostCheck(); err != nil {
+		return err
+	}
+	_, err := h.e.create(ctx, spec.CreationKey, spec, options{Browser: true})
+	return err
+}
+
+// Start boots the VM, guest calls included: the helper's ping, the user,
+// the checkouts and the setup script.
+func (h *Host) Start(ctx context.Context, key string) error   { return h.e.start(ctx, key) }
+func (h *Host) Save(ctx context.Context, key string) error    { return h.e.save(ctx, key) }
+func (h *Host) Restore(ctx context.Context, key string) error { return h.e.restore(ctx, key) }
+func (h *Host) Pause(ctx context.Context, key string) error   { return h.e.pause(ctx, key) }
+func (h *Host) Resume(ctx context.Context, key string) error  { return h.e.resume(ctx, key) }
+
+// End kills the VM without asking the guest; see engine.end.
+func (h *Host) End(ctx context.Context, key string) error { return h.e.end(ctx, key) }
+
+// ErrGroupFrozen refuses a graceful stop while the machine's VMs are
+// frozen.
+var ErrGroupFrozen = errors.New("the machine's VMs are frozen; a stop now would run the VM")
+
+// Stop ends Main gracefully, which needs the guest to run: it is refused
+// while the machine's VMs are frozen, and End is the way to end one then.
+func (h *Host) Stop(ctx context.Context, key string, grace time.Duration) error {
+	if h.groupFrozen() {
+		return ErrGroupFrozen
+	}
+	return h.e.stop(ctx, key, grace)
+}
+
+// Destroy removes the VM, made or half made. While the machine's VMs are
+// frozen the unit's stop would wait out its timeout, so it is killed first.
+func (h *Host) Destroy(ctx context.Context, key string) error {
+	if h.groupFrozen() {
+		if err := h.e.end(ctx, key); err != nil {
+			return err
+		}
+	}
+	return h.e.destroy(ctx, key)
+}
+
+// VsockPath is the host side of the VM's vsock device, which guest.Dial
+// takes.
+func (h *Host) VsockPath(key string) (string, error) {
+	if err := checkKey(key); err != nil {
+		return "", err
+	}
+	return h.e.path(key, vsockSocket), nil
+}
+
+// Freeze and Thaw are the memory brake's freeze of one VM (freeze.go). The
+// key names a cgroup path, so it is checked first.
+func (h *Host) Freeze(key string) (bool, error) {
+	if err := checkKey(key); err != nil {
+		return false, err
+	}
+	return h.e.freeze(key)
+}
+
+func (h *Host) Thaw(key string) error {
+	if err := checkKey(key); err != nil {
+		return err
+	}
+	return h.e.thaw(key)
+}
+
+// groupFrozen reads the freezer of the slice that holds every VM.
+func (h *Host) groupFrozen() bool {
+	data, err := os.ReadFile(filepath.Join(h.e.cgroupRoot, runtime.SessionSlice, "cgroup.freeze"))
+	return err == nil && strings.TrimSpace(string(data)) == "1"
+}
+
+// VM is what the record and the unit say of one VM. Partial is a directory
+// with no record: a create that stopped half way, which only Destroy and
+// End act on.
+type VM struct {
+	Key          string
+	Partial      bool
+	UnitActive   bool
+	Frozen       bool
+	Booted       bool
+	Booting      bool
+	Boots        int
+	Exited       bool
+	ExitCode     int
+	Saved        bool
+	Snapshot     bool
+	Paused       bool
+	Image        string
+	Fingerprint  string
+	User         string
+	Env          []string
+	WorkingDir   string
+	Sudo         bool
+	MountTargets []string
+}
+
+// State reads key's VM, recording a booted one whose unit is gone as lost,
+// as Inspect does. It returns runtime.ErrNotFound when key has no directory.
+func (h *Host) State(ctx context.Context, key string) (VM, error) {
+	if err := checkKey(key); err != nil {
+		return VM{}, fmt.Errorf("%w: %w", runtime.ErrNotFound, err)
+	}
+	if _, err := os.Stat(h.e.dir(key)); errors.Is(err, fs.ErrNotExist) {
+		return VM{}, fmt.Errorf("vm runtime: VM %q: %w", key, runtime.ErrNotFound)
+	}
+	up, err := h.e.running(ctx, key)
+	if err != nil {
+		return VM{}, err
+	}
+	vm := VM{Key: key, UnitActive: up, Frozen: h.e.frozen(key)}
+	rec, err := h.e.current(ctx, key)
+	if errors.Is(err, runtime.ErrNotFound) {
+		// A destroy may have removed the whole VM since the first look.
+		if _, statErr := os.Stat(h.e.dir(key)); errors.Is(statErr, fs.ErrNotExist) {
+			return VM{}, err
+		}
+		vm.Partial = true
+		return vm, nil
+	}
+	if err != nil {
+		return VM{}, err
+	}
+	_, err = os.Stat(filepath.Join(h.e.path(key, snapshotDir), "config.json"))
+	vm.Snapshot = err == nil
+	vm.Booted, vm.Booting, vm.Boots = rec.Booted, h.e.flag(h.e.booting, key), rec.Boots
+	// A frozen monitor takes the API's connection and never answers.
+	halted := up && !vm.Frozen && !h.groupFrozen() && h.e.halted(ctx, key)
+	vm.Exited, vm.ExitCode, vm.Saved, vm.Paused = rec.Exited, rec.ExitCode, rec.Saved, rec.Frozen || halted
+	vm.Image, vm.Fingerprint, vm.User, vm.Env = rec.Image, rec.Fingerprint, rec.User, rec.Env
+	vm.WorkingDir, vm.Sudo, vm.MountTargets = rec.WorkingDir, rec.Sudo, mountTargets(rec)
+	return vm, nil
+}
+
+// List reads every VM directory, partial ones included.
+func (h *Host) List(ctx context.Context) ([]VM, error) {
+	entries, err := os.ReadDir(h.e.root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("vm runtime: list VMs: %w", err)
+	}
+	var vms []VM
+	for _, entry := range entries {
+		if !entry.IsDir() || checkKey(entry.Name()) != nil {
+			continue
+		}
+		vm, err := h.State(ctx, entry.Name())
+		if errors.Is(err, runtime.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		vms = append(vms, vm)
+	}
+	return vms, nil
+}

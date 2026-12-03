@@ -117,6 +117,7 @@ internal/secretscan: reached only through coordtransport
 internal/events: data types; the gitengine and guest helper unit tests cover how the guest uses them
 internal/overlay: the server side of live sync; only the unit tests of the guest helper use it, without a VM
 internal/linear: a leaf URL parser reached only through protocol
+internal/portable: the export file format, reached only through protocol
 internal/browser: the client of the browser companion, the same over Docker and VMs; the VM engine only relays its socket
 internal/scheduler: the vm list names the files that restart a killed agent and start its keeper, which the KVM tests in it cover; a change elsewhere in it waits for the nightly VM run
 internal/acphost: the ACP client, the same over Docker and VMs

@@ -181,8 +181,9 @@ check passes again.
 
 A server set to apply releases by itself, which is off by default
 ([Automatic updates](#automatic-updates)), declines the build that rolled
-back and tries the next one: on a nightly channel every new build restarts
-the server, fails its first start and rolls back again. Turn that off with
+back and tries the next one: on a nightly channel each newer build its
+check finds restarts the server, fails its first start and rolls back
+again. Turn that off with
 `cloudfield server update --auto off` until the data directory has moved.
 [Moving the data directory to XFS](#moving-the-data-directory-to-xfs)
 describes the move for a server installed on another filesystem.
@@ -352,6 +353,16 @@ its branch published, and cannot be reopened
    Set automatic updates back if you turned them off for the move, for
    example `cloudfield server update --auto idle`.
 
+## More machines
+
+A server can take more machines, each a host that will run session VMs for
+it ([machines.md](machines.md)). A host installs the same `cloudfield-server`
+binary and joins with `sudo cloudfield-server host join <server host:port>`
+and a code from `sudo cloudfield-server host join-code` on the server. It runs
+`aether-host.service`, not `aether-server.service`, and needs neither Docker
+nor a database. Its data directory holds only `ssh/` (its key) and `host/`
+(the link and its status). In this release a host runs no session yet.
+
 ## The install script
 
 On Linux or macOS:
@@ -445,8 +456,8 @@ In Windows PowerShell 5.1 or PowerShell 7, download the installer, review it,
 then run it:
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.ps1 -OutFile "$env:TEMP\aether-install.ps1"
-powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\aether-install.ps1"
+Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.ps1 -OutFile "$env:TEMP\cloudfield-install.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\cloudfield-install.ps1"
 ```
 
 Windows runs only the client, so the script asks nothing. It downloads the
@@ -723,16 +734,16 @@ super admin unless you pass `--tailnet-require-key`.
 With the edge on, install also prints the edge, policy and server id. It
 prints one `warning:` line naming what the host lacks (git, ssh-keygen, a
 running systemd, or the memory and disk above), without failing, and ends on
-`next:` with `sudo aether-server edge claim-code`, then `aether login` and
+`next:` with `sudo cloudfield-server edge claim-code`, then `aether login` and
 `aether link --claim <code>` on your computer.
 
 A rerun that names an option the kept config file sets differently exits 1,
-writes nothing, and prints `aether-server config set <key> <value>` for each
+writes nothing, and prints `cloudfield-server config set <key> <value>` for each
 such option (with `--config <file>` when not the default):
 
 ```
-aether-server: /etc/aether/server.conf exists and sets other values than you named; install keeps an existing config file, so nothing was written. Apply them with:
-  sudo aether-server config set edge-access approved-devices
+cloudfield-server: /etc/aether/server.conf exists and sets other values than you named; install keeps an existing config file, so nothing was written. Apply them with:
+  sudo cloudfield-server config set edge-access approved-devices
 or rewrite the file from these flags alone by adding --force
 ```
 
@@ -973,7 +984,7 @@ it, and restart the service. The old binaries stay as `aether-server.prev` and
 the new server does not finish starting, it restores both and records why.
 Sessions keep going. An attached terminal's stream ends: the dashboard's
 terminals reconnect and `cloudfield attach` exits. `cloudfield sync --live`
-stops with `aether: event stream lost; stopping sync`.
+stops with `cloudfield: event stream lost; stopping sync`.
 
 An update from a client or the dashboard admits no launch, wake or reopen
 from the moment it commits until the new server is up
@@ -1140,7 +1151,7 @@ any pending update and the last update's outcome and error.
 The server refuses a release missing any client binary or the Android app,
 and names the asset. `sudo cloudfield-server update` needs an `aether-server`
 systemd unit that runs as root, and `cloudfield server update` refuses when the
-server cannot replace its own binary. On such hosts, run `sudo cloudfield update`
+server cannot replace its own binary. On such hosts, run `sudo aether update`
 and restart the server yourself.
 
 After a rollback, `sudo journalctl -u aether-server -n 50` shows why. If the
@@ -1166,7 +1177,7 @@ those of every channel above it in stability:
 | --- | --- | --- |
 | `stable` | stable releases | an admin promotes a beta |
 | `beta` | beta and stable | an admin promotes a nightly |
-| `nightly` | all three | the newest `main` commit whose CI is green, built at most every 4 hours |
+| `nightly` | all three | the newest `main` commit whose CI is green, built at most about every hour |
 
 The tag shows the channel (`v0.9.0-nightly.12`, `v0.9.0-beta.2`, `v0.9.0`),
 and the signed manifest carries it too ([Verified
@@ -1318,7 +1329,7 @@ time the new server takes to reconnect its sessions. During it:
   `cloudfield attach` exits. The agent in it keeps running.
 - An SSH connection into a session is cut with `client_loop: send
   disconnect: Broken pipe`, and what ran in it is gone. `cloudfield sync`
-  stops with `aether: event stream lost; stopping sync`.
+  stops with `cloudfield: event stream lost; stopping sync`.
 - The server waits for launches it has admitted, since a restart fails
   them, as it does for a wake or a reopen under way, and looks again once
   the release has downloaded. When one is starting then, the update is put
@@ -1346,9 +1357,11 @@ time the new server takes to reconnect its sessions. During it:
   migration to finish starting; the rollback's error gives the copy's time and how long ago
   that was.
 
-On the nightly channel a scheduled release is cut at most every 4 hours,
-so this setting can restart the server 6 times a day, and once more for
-each nightly an admin cuts by hand.
+On the nightly channel a scheduled release is published at most about every hour,
+but the server checks only every 6 hours, so this setting restarts it
+up to about 4 times a day by itself, and once more for each check someone runs
+by hand (**Check now**, or **Check for Updates…** in the desktop app) that
+finds a newer nightly.
 
 `server.update_status` marks a pending update the server scheduled
 `by_server` with the `rule` it applies under, `idle` or `available`; `last`
@@ -1423,7 +1436,7 @@ a server update is already being applied: v0.9.0-nightly.13 is applying now and 
 
 An update whose download could not be undone refuses the next one until
 `cloudfield-server` restarts and puts the previous binaries back. `--when idle`
-cannot go with `--allow-downgrade`; the CLI refuses with `aether server
+cannot go with `--allow-downgrade`; the CLI refuses with `cloudfield server
 update: --allow-downgrade applies now only; drop --when idle`. A release that is not above the running build is refused
 without `--allow-downgrade`:
 
@@ -1451,13 +1464,13 @@ server, it installs the server's release instead. When the server is behind
 and you are a super admin, it refuses unless you pass `--force`:
 
 ```
-aether: update the server first: aether server update (the server runs v0.8.0 and this installs v0.9.0; --force skips this check)
+cloudfield: update the server first: cloudfield server update (the server runs v0.8.0 and this installs v0.9.0; --force skips this check)
 ```
 
 It never asks for privileges. A CLI in a directory you cannot write, such as
 `/usr/local/bin`, fails before anything downloads with
 ``/usr/local/bin is not writable by this user; re-run as `sudo aether update` ``.
-`sudo` resets `HOME`, so `sudo cloudfield update` cannot see your link; pass the
+`sudo` resets `HOME`, so `sudo aether update` cannot see your link; pass the
 server's version (from `cloudfield server update --status`) with `--version`. On a
 server host it also replaces `aether-server` and prints the restart to run;
 with a root unit, `sudo cloudfield update` runs `sudo cloudfield-server update`.
@@ -1484,7 +1497,7 @@ pointer mark is in `update.json` beside `config.json`.
   container uses.
 - The systemd unit. When the release ships a different one, the journal warns
   with the command that applies it:
-  `sudo aether-server install --sysbox=false && sudo systemctl daemon-reload && sudo systemctl restart aether-server`.
+  `sudo cloudfield-server install --sysbox=false && sudo systemctl daemon-reload && sudo systemctl restart aether-server`.
   When only `aether.slice` is missing or differs, and a local Docker uses the
   systemd cgroup driver, the warning leaves out the restart ([Keep the server reachable under load](#keep-the-server-reachable-under-load)).
   Keep your own changes in a drop-in (`sudo systemctl edit aether-server`).
@@ -1566,7 +1579,11 @@ The server keeps all its state in `/var/lib/aether`, or the `data-dir` you set.
 | Path | Contents |
 | --- | --- |
 | `aether.db` | The SQLite database: members, workspaces, sessions and their history. |
-| `ssh/`, `edge/`, `push/` | The SSH host key, which clients pin and the edge knows the server by; edge enrollment; and the push notification key, without which every device must turn notifications off and on again. |
+| `ssh/` | The server's SSH host key, `host_ed25519_key`. Clients pin it, and the edge knows the server by it. |
+| `edge/` | Edge enrollment: the pinned edge key, the owner and the claim state ([edge.md](edge.md)). |
+| `push/` | The Web Push key, `vapid_key.pem`. Each device's subscription is tied to it. |
+| `slack/` | The Slack bot's `app-token` and `bot-token` ([slack.md](slack.md)). |
+| `preference-tombstones` | A file of deleted preferences, kept beside the database so that restoring an older database does not bring them back. |
 | `repos/` | One bare git repository per workspace. |
 | `checkouts/` | One git worktree per session, and each session's recorded diff history in `<run-id>.diffsnap/`. With `session-runtime vm`, `<run-id>/` holds the session's checkout disk instead of a worktree. |
 | `transcripts/` | Terminal recordings and Enhanced conversation logs, kept until you delete the session. |
@@ -1575,26 +1592,95 @@ The server keeps all its state in `/var/lib/aether`, or the `data-dir` you set.
 | `signing-keys/` | Each member's private commit signing key, which no container mounts. Without a backup, each member runs `cloudfield github connect` again for a new key. |
 | `linear/` | Each member's personal Linear API key, `<member-id>.key`, readable only by the server's user and never mounted into a container ([linear.md](linear.md#where-the-key-is-stored)). Without a backup, each member saves a new key. |
 | `workspace-secrets/` | Secret workspace variables in plain text, readable only by the server's user. |
-| `mirrors/` | Source mirror settings and deploy keys. |
+| `merged/` | The home and signing key of each member a member merge absorbed ([teams.md](teams.md)). |
+| `evidence/` | The terminal transcripts and captures kept with evidence packets, for 30 days. |
+| `assistant/` | Each member's assistant: its conversation (`<member>/items.jsonl`), and its home, which holds its own agent sign-in and the files that resume the conversation ([assistant.md](assistant.md)). |
+| `connector/` | `hmac.key`, which signs the consent form of an MCP connector. |
+| `invites/` | One file per open invite code; a code is valid 24 hours by default. |
+| `scheduler/`, `coord/`, `sign/`, `runtime/`, `omp-broker/` | Per-session supervision records, coordination and signing sockets, the CLI copy containers mount, and (with `session-runtime vm`) each omp login broker's home. |
+| `mirrors/` | Each source mirror's deploy key and `known_hosts`, per workspace. The mirror's settings are in `aether.db`. |
 | `server-update/` | Update state, and the database copy taken before an update that changes its schema. |
 | `home-caches/`, `scratch/` | Package caches and each container's `/tmp`. Rebuildable; no backup needed. |
 | `vm/` | With `session-runtime vm`: each VM's disks, logs and saved memory in `<key>/`, and in `images/` the disks VMs boot from, package caches, and the environments members saved (`images/tags.json` and `images/bases/local-*/`). |
 | `dictation/` | The speech-to-text engine and model `cloudfield-server dictation install` downloaded. Reinstallable; no backup needed. |
 
-The other directories hold internal server state. To recover a server, back
-up `aether.db`, `repos/`, `checkouts/*.diffsnap/`, `transcripts/`, `homes/`, `logins/`,
-`signing-keys/`, `linear/`, `mirrors/` and `workspace-secrets/`. Each
-`<run-id>.diffsnap/` of an ended session reads its fork point from `repos/`,
-so back up and restore the two together. With
-`session-runtime vm`, also back up `vm/images/tags.json` and
-`vm/images/bases/local-*/`, the environments members saved; they are sparse
-disks, so copy them with `tar --sparse` or `cp --sparse=always`. Like
-containers, each VM's own disks and saved memory are left out: a recovered
-server keeps those sessions' branches and history, and cannot reopen them.
+To recover a server, back up `aether.db`, `preference-tombstones`, `ssh/`,
+`edge/`, `push/`, `slack/`, `repos/`, `checkouts/*.diffsnap/`, `transcripts/`,
+`homes/`, `logins/`, `signing-keys/`, `linear/`, `mirrors/`,
+`workspace-secrets/`, `merged/`, `evidence/` and `assistant/`. Stop the server
+first (`sudo systemctl stop aether-server`): the database runs in WAL mode, so
+a copy of `aether.db` taken while it runs can miss committed transactions.
+Each `<run-id>.diffsnap/` of an ended session reads its fork point from
+`repos/`, so back up and restore the two together. While a session's
+checkout still exists, its `.diffsnap/` reads objects from
+`checkouts/<run-id>/.git`, so back up that checkout with it. With `session-runtime vm`, also back
+up `vm/images/tags.json` and `vm/images/bases/local-*/`, the environments
+members saved; they are sparse disks, so copy them with `tar --sparse` or
+`cp --sparse=always`. Like containers, each VM's own disks and saved memory
+are left out: a recovered server keeps those sessions' branches and history,
+and cannot reopen them.
+Outside the data directory, also back up `/etc/aether/server.conf`, the
+server's options, and `/etc/aether/aether-server.env`, the API keys of
+key-based agents.
+
+With the Docker runtime, a saved environment is an image in the Docker daemon
+(`aether/member-<member-id>:<name>`), not in the data directory. With
+`session-runtime vm`, a member whose saved image is still a Docker image has
+the same tag in the daemon, and the VM host builds its base disk from it on
+first use. After a move
+to a new Docker daemon, every session and terminal of a member who saved one
+fails with an error that ends:
+
+```
+scheduler: saved environment image "aether/member-<member-id>:<name>" is missing from the runtime; run cloudfield env reset to return to the standard image
+```
+
+Either carry the images, or each such member runs `cloudfield env reset`,
+which discards the saved image and returns them to the standard image; their
+home stays ([environments.md](environments.md#reset-to-standard)). To carry
+them:
+
+```sh
+# on the old server
+sudo docker save -o member-images.tar $(sudo docker images --filter 'reference=aether/member-*' --format '{{.Repository}}:{{.Tag}}')
+# on the new server
+sudo docker load -i member-images.tar
+```
+
+An image runs only on the CPU architecture it was saved on (`uname -m`);
+between architectures, each member runs `cloudfield env reset`.
+
+What you leave out is recreated on start, with these effects:
+
+- `ssh/`: the server makes a new host key. `cloudfield link` to an
+  address linked before fails with `knownhosts: key mismatch` until each person
+  runs the `ssh-keygen -R ... -f ...` command the error prints, then links
+  again ([Troubleshooting](#troubleshooting)). The server id comes from this key,
+  so the edge sees a new server, which must be claimed and linked again
+  ([edge.md](edge.md#server-id-and-claiming)).
+- `edge/`: the server pins the key its edge presents on the next connection
+  and has no owner until a super admin uses **Connect my GitHub account**, or
+  you run `sudo cloudfield-server edge claim-code --admin <member id>` and
+  that member opens the claim link it prints
+  ([edge.md](edge.md#checking-the-connection)).
+- `push/`: the server makes a new push key. Each device turns notifications
+  off and on again to subscribe with it.
+- `slack/`: the Slack bot stays off until `sudo cloudfield-server slack setup`
+  runs again and the server restarts.
+- `invites/`: an invite code issued before the move is refused with `no
+  Cloudfield member for this key`; mint a new one.
+- `connector/`: a connector consent form open during the move answers `This
+  form was not issued by this server. Start the connection again from ChatGPT
+  or Claude.`
+- `scheduler/`, `coord/`, `sign/`, `runtime/` and `omp-broker/` describe
+  sessions and sockets of the old host. `home-caches/` and `scratch/` are
+  rebuilt; reinstall dictation with `sudo cloudfield-server dictation install`,
+  adding `--gpu` if you installed it that way.
 
 > [!WARNING]
 > These backups hold every member's agent logins, GitHub tokens, Linear keys
-> and signing keys, the mirror deploy keys and the workspace secrets. Encrypt them,
+> and signing keys, the mirror deploy keys, the workspace secrets, the Slack
+> tokens and the agent API keys in `aether-server.env`. Encrypt them,
 > restrict who can read them, and never attach them to an issue
 > ([security.md](security.md#github-credentials-and-signing-keys)).
 

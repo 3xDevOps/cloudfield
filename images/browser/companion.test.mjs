@@ -136,6 +136,7 @@ test('physical input keeps live identity and the last observed title until obser
   assert.equal(navigated.page.url, `${origin}/next`);
   assert.notEqual(navigated.page.page_revision, page.page_revision);
   assert.equal(navigated.page.title, 'Observed title', 'navigation must not retain the previous document title');
+  await assert.rejects(session.execute({ ...page, operation: 'snapshot' }), { code: 'stale_target', message: 'Page navigated; list pages again for the current revision' });
 });
 
 test('physical pointer targeting survives an intervening DOM click elsewhere', { timeout: 120000 }, async (t) => {
@@ -344,6 +345,7 @@ test('inspect describes the element under a point without touching the page or r
   let { page } = await call('/command', { operation: 'open', url: origin, width: 800, height: 600 });
   const native = session.pages.get(page.page_id).page;
   await native.waitForLoadState('load');
+  page = (await call('/command', { operation: 'pages' })).pages.find((entry) => entry.page_id === page.page_id);
   await native.locator('#pass').evaluate((input) => { input.value = 'hunter2-typed'; });
   const before = await native.evaluate(() => document.documentElement.outerHTML);
   const inspect = async (x, y) => (await call('/command', { ...page, operation: 'inspect', x, y })).element;

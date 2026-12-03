@@ -1,0 +1,87 @@
+== 04:14:34 1. agent without restart, two VMs
+active
+{"error":"","launch":{"ms":1079.599,"vm":"b8-a"}}
+1796271288 ok
+{"error":"","launch":{"ms":653.371,"vm":"b8-b"}}
+1796271293 ok
+group: populated 1 frozen 0  freeze=0
+vm: populated 1 frozen 0  freeze=0
+{"vm":"b8-a","answered":true,"ms":3.6}
+fence: off
+== 04:14:59 2. kill the agent; wait for the timer's freeze
+{"last_answer":"2026-12-03T04:15:00.130024867Z","killed":"2026-12-03T04:15:00.696769370Z","frozen_seen":""}
+group: populated 1 frozen 0  freeze=0
+vm: populated 1 frozen 0  freeze=0
+{"vm":"b8-a","answered":true,"ms":7.8}
+fence: off
+== 04:16:09 3. the brake's per-VM thaw on b8-a
+group: populated 1 frozen 0  freeze=0
+vm: populated 1 frozen 0  freeze=0
+{"vm":"b8-a","answered":true,"ms":4.6}
+fence: off
+group: populated 1 frozen 0  freeze=0
+vm: populated 1 frozen 0  freeze=0
+{"vm":"b8-b","answered":true,"ms":4.9}
+fence: off
+== 04:16:12    the primary meanwhile
+{"error":"guest: info: rpc error: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: read unix @-\u003e/var/lib/aether/spike-primary/tunnel/b8-a.sock: read: connection reset by peer\"","ms":3000.546,"vm":"b8-a"}
+== 04:16:26 4. the agent comes back (starts with the group frozen)
+active
+group: populated 1 frozen 0  freeze=0
+vm: populated 1 frozen 0  freeze=0
+{"vm":"b8-a","answered":true,"ms":6.2}
+fence: off
+{"error":"","ms":4.177,"vm":"b8-a"}
+cat: /dev/shm/tick: No such file or directory
+guest now 1796271400.061045572, last tick before this
+exit 0 
+1796271399 ok
+1796271399 ok
+1796271400 ok
+{"error":"","ms":3.242,"vm":"b8-b"}
+cat: /dev/shm/tick: No such file or directory
+guest now 1796271402.228969904, last tick before this
+exit 0 
+1796271401 ok
+1796271401 ok
+1796271402 ok
+== 04:16:42 5. cut the link for 45 s, agent alive
+ok delay_ms=0.0 cut=true stalled=false connections=1
+group: populated 1 frozen 1  freeze=1
+vm: populated 1 frozen 1  freeze=0
+{"vm":"b8-a","answered":false,"waited_ms":3003}
+fence: off
+ok delay_ms=0.0 cut=false stalled=false connections=0
+group: populated 1 frozen 0  freeze=0
+vm: populated 1 frozen 0  freeze=0
+{"vm":"b8-a","answered":true,"ms":2.4}
+fence: off
+{"error":"","ms":2.637,"vm":"b8-a"}
+== 04:17:46 6. fallback: an unconfirmable freeze (stand-in), agent killed
+{"last_answer":"2026-12-03T04:17:51.484212782Z","killed":"2026-12-03T04:17:53.229440963Z","frozen_seen":""}
+group: populated 1 frozen 0  freeze=0
+vm: populated 1 frozen 0  freeze=0
+{"vm":"b8-a","answered":true,"ms":4.8}
+fence: off
+Stopping 'spike-freeze.service', but its triggering units are still active:
+spike-freeze.timer
+active
+group: populated 1 frozen 0  freeze=0
+vm: populated 1 frozen 0  freeze=0
+{"vm":"b8-a","answered":true,"ms":4.9}
+fence: off
+tail: cannot open '/dev/shm/net.log' for reading: No such file or directory
+exit 1 
+== 04:19:37 freeze log
+{"at":"2026-12-03T04:14:36.140390337Z","by":"primary","error":"\u003cnil\u003e","event":"thawed"}
+{"at":"2026-12-03T04:16:27.256115021Z","by":"agent-start","event":"frozen","fake_unconfirmed":false,"frozen_ms_after_answer":87126.085,"last_answer":"2026-12-03T04:15:00.130024867Z","started_ms_after_answer":87125.733,"wrote_ms_after_answer":87126.071}
+{"at":"2026-12-03T04:16:27.285588781Z","by":"primary","error":"\u003cnil\u003e","event":"thawed"}
+{"at":"2026-12-03T04:17:11.341670937Z","by":"timer","event":"frozen","fake_unconfirmed":false,"frozen_ms_after_answer":30074.539,"last_answer":"2026-12-03T04:16:41.267112733Z","started_ms_after_answer":30069.015,"wrote_ms_after_answer":30069.32}
+{"at":"2026-12-03T04:17:35.509986237Z","by":"primary","error":"\u003cnil\u003e","event":"thawed"}
+{"at":"2026-12-03T04:18:26.553039222Z","by":"timer","error":"frozen 1 not seen in 5s","event":"unconfirmed","fake_unconfirmed":true,"last_answer":"2026-12-03T04:17:51.484212782Z","started_ms_after_answer":30066.471,"wrote_ms_after_answer":30066.475}
+{"at":"2026-12-03T04:18:26.556544976Z","by":"timer","error":"nft: exit status 1: /dev/stdin:5:9-11: Error: syntax error, unexpected fwd, expecting string or last\n  chain fwd { type filter hook forward priority -400; iifname \"aethervm*\" drop; oifname \"aethervm*\" drop; }\n        ^^^\n/dev/stdin:5:55-61: Error: syntax error, unexpected iifname\n  chain fwd { type filter hook forward priority -400; iifname \"aethervm*\" drop; oifname \"aethervm*\" drop; }\n                                                      ^^^^^^^\n/dev/stdin:5:81-87: Error: syntax error, unexpected oifname\n  chain fwd { type filter hook forward priority -400; iifname \"aethervm*\" drop; oifname \"aethervm*\" drop; }\n                                                                                ^^^^^^^\n/dev/stdin:6:13-13: Error: syntax error, unexpected '{', expecting string or last\n  chain out { type filter hook output priority -400; oifname \"aethervm*\" drop; }\n            ^\n/dev/stdin:6:54-60: Error: syntax error, unexpected oifname\n  chain out { type filter hook output priority -400; oifname \"aethervm*\" drop; }\n                                                     ^^^^^^^\n/dev/stdin:6:80-80: Error: syntax error, unexpected '}'\n  chain out { type filter hook output priority -400; oifname \"aethervm*\" drop; }\n                                                                               ^\n/dev/stdin:7:1-1: Error: syntax error, unexpected '}'\n}\n^\n","event":"fence-failed"}
+{"at":"2026-12-03T04:19:24.463503029Z","by":"agent-start","event":"frozen","fake_unconfirmed":false,"frozen_ms_after_answer":92979.287,"last_answer":"2026-12-03T04:17:51.484212782Z","started_ms_after_answer":92978.992,"wrote_ms_after_answer":92979.272}
+{"at":"2026-12-03T04:19:24.490678602Z","by":"primary","error":"\u003cnil\u003e","event":"thawed"}
+{"error":"","result":{"op_id":"14c73eab2836e8ab","status":"done","host_ms":53.703,"steps":[{"name":"total","ms":53.7}],"snapshot":false}}
+{"error":"","result":{"op_id":"306bf4760ed753a3","status":"done","host_ms":66.031,"steps":[{"name":"total","ms":66}],"snapshot":false}}
+== 04:19:42 done; the agent is left running WITHOUT restart

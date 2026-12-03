@@ -51,7 +51,7 @@ func runForward(args []string) error {
 	signal.Notify(stopped, terminationSignals...)
 	defer signal.Stop(stopped)
 	<-stopped
-	fmt.Fprintln(os.Stderr, "aether: stopping forward")
+	fmt.Fprintln(os.Stderr, "cloudfield: stopping forward")
 	return manager.Stop(target, localPort)
 }
 

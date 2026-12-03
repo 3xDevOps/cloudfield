@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -77,6 +78,7 @@ type Proxy struct {
 	server   *http.Server
 	addr     netip.AddrPort
 	reported map[domain.RunID]map[string]bool
+	blocked  []netip.Addr
 }
 
 func New(network Network, store Store, bus Publisher) *Proxy {
@@ -95,7 +97,7 @@ func New(network Network, store Store, bus Publisher) *Proxy {
 			DisableKeepAlives: true,
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			http.Error(w, fmt.Sprintf("aether: forward to %s: %v", r.URL.Host, err), http.StatusBadGateway)
+			http.Error(w, fmt.Sprintf("cloudfield: forward to %s: %v", r.URL.Host, err), http.StatusBadGateway)
 		},
 	}
 	return p
@@ -157,6 +159,27 @@ func (p *Proxy) listen(gateway netip.Addr) (netip.AddrPort, error) {
 	return addr, nil
 }
 
+// Block makes the proxy refuse addrs as it refuses this server's own: on a
+// host, the primary's, which its VMs must not reach.
+func (p *Proxy) Block(addrs []netip.Addr) {
+	blocked := make([]netip.Addr, len(addrs))
+	for i, a := range addrs {
+		blocked[i] = a.Unmap()
+	}
+	p.mu.Lock()
+	p.blocked = blocked
+	p.mu.Unlock()
+}
+
+func (p *Proxy) unblocked(addrs []netip.Addr) []netip.Addr {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.blocked) == 0 {
+		return addrs
+	}
+	return slices.DeleteFunc(slices.Clone(addrs), func(a netip.Addr) bool { return slices.Contains(p.blocked, a.Unmap()) })
+}
+
 func (p *Proxy) Close() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -168,7 +191,7 @@ func (p *Proxy) Close() error {
 
 func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 	if (r.Method != http.MethodConnect && r.URL.Scheme != "http") || r.URL.Host == "" {
-		refuse(w, r, http.StatusBadRequest, "aether: the egress proxy takes CONNECT and absolute http:// URLs")
+		refuse(w, r, http.StatusBadRequest, "cloudfield: the egress proxy takes CONNECT and absolute http:// URLs")
 		return
 	}
 	host := strings.TrimSuffix(strings.ToLower(r.URL.Hostname()), ".")
@@ -180,7 +203,7 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if _, err := strconv.ParseUint(port, 10, 16); err != nil {
-		refuse(w, r, http.StatusBadRequest, fmt.Sprintf("aether: %q is not a port", port))
+		refuse(w, r, http.StatusBadRequest, fmt.Sprintf("cloudfield: %q is not a port", port))
 		return
 	}
 	// A client that half-closes after its CONNECT cancels r.Context(); it
@@ -192,24 +215,31 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, errUnknownSource) {
 			status = http.StatusForbidden
 		}
-		refuse(w, r, status, "aether: "+err.Error())
+		refuse(w, r, status, "cloudfield: "+err.Error())
 		return
 	}
 	if !allowed(runHosts(run, ws), host) {
-		msg := fmt.Sprintf("aether: egress to %s denied; allow it with aether workspace env egress allow --workspace %s %s", host, ws.ID, host)
+		msg := fmt.Sprintf("cloudfield: egress to %s denied; allow it with cloudfield workspace env egress allow --workspace %s %s", host, ws.ID, host)
 		if run.Permission == domain.PermissionIsolated {
-			msg = fmt.Sprintf("aether: egress to %s denied; an isolated session reaches only the agents' own hosts", host)
+			msg = fmt.Sprintf("cloudfield: egress to %s denied; an isolated session reaches only the agents' own hosts", host)
 		}
 		p.deny(w, r, run, host, msg)
 		return
 	}
 	resolved, addrs, err := p.lookup(ctx, host)
 	if err != nil {
-		refuse(w, r, http.StatusBadGateway, "aether: "+err.Error())
+		refuse(w, r, http.StatusBadGateway, "cloudfield: "+err.Error())
 		return
 	}
+	if kept := p.unblocked(addrs); len(kept) < len(addrs) {
+		if len(kept) == 0 {
+			p.deny(w, r, run, host, fmt.Sprintf("cloudfield: egress to %s denied: it resolves to %s, and the proxy never connects to the primary this machine runs sessions for", host, joinAddrs(resolved)))
+			return
+		}
+		addrs = kept
+	}
 	if len(addrs) == 0 {
-		p.deny(w, r, run, host, fmt.Sprintf("aether: egress to %s denied: it resolves to %s, and the proxy never connects to loopback, private, link-local or this server's addresses", host, joinAddrs(resolved)))
+		p.deny(w, r, run, host, fmt.Sprintf("cloudfield: egress to %s denied: it resolves to %s, and the proxy never connects to loopback, private, link-local or this server's addresses", host, joinAddrs(resolved)))
 		return
 	}
 	if r.Method == http.MethodConnect {
@@ -281,13 +311,13 @@ func (p *Proxy) deny(w http.ResponseWriter, r *http.Request, run *domain.Run, ho
 func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request, run *domain.Run, host, port string) {
 	upstream, err := dialChecked(r.Context(), "tcp", net.JoinHostPort(r.URL.Hostname(), port))
 	if err != nil {
-		refuse(w, r, http.StatusBadGateway, fmt.Sprintf("aether: connect to %s: %v", r.URL.Host, err))
+		refuse(w, r, http.StatusBadGateway, fmt.Sprintf("cloudfield: connect to %s: %v", r.URL.Host, err))
 		return
 	}
 	defer func() { _ = upstream.Close() }()
 	conn, buffered, err := http.NewResponseController(w).Hijack()
 	if err != nil {
-		http.Error(w, "aether: "+err.Error(), http.StatusInternalServerError)
+		http.Error(w, "cloudfield: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	defer func() { _ = conn.Close() }()

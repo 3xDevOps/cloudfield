@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { RefreshCw } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -6,31 +6,31 @@ import { Callout } from '@/components/ui/callout'
 import { Code } from '@/components/ui/code'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { CopyButton } from '@/components/ui/copy-button'
-import { ProgressBar } from '@/components/ui/progress-bar'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { verbatim } from '@/components/update-banner-shared'
 import { api, type Api } from '@/lib/api'
 import { formatDuration, message } from '@/lib/format'
 import { runLabel } from '@/lib/status'
-import type { ServerCapacity, ServerCapacityCount, ServerCapacityDisk, ServerCapacityRefusal } from '@/lib/types'
+import type { Host, ServerCapacity, ServerCapacityCount, ServerCapacityDisk, ServerCapacityRefusal } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import { Hosts, type HostsClient } from '@/routes/settings/hosts'
 import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
+import { gib, Room } from '@/routes/settings/room'
 import { useStore } from '@/store'
-
-/** GiB, as `cloudfield-server status` prints it. */
-const gib = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)}\u00a0GiB`
+import { useCapability } from '@/store/hooks'
 
 /** The same pace as Insights › System, which polls system.stats every 5 seconds. */
 const readEveryMs = 5000
 
-type CapacityClient = Pick<Api, 'serverCapacity'>
+type CapacityClient = Pick<Api, 'serverCapacity'> & Partial<HostsClient>
 
-function useCapacity(client: CapacityClient) {
+/** Reads with `read` while the page is visible and connected, less often after a failure; null reads nothing. */
+function usePolled<T>(read: ((signal: AbortSignal) => Promise<T>) | null) {
   const connection = useStore((s) => s.connection)
   const identity = useStore((s) => s.identityKey)
   // A super admin's answer names sessions and server errors a demoted member must not keep seeing.
   const role = useStore((s) => s.info?.member.role)
-  const [result, setResult] = useState<ServerCapacity | null>(null)
+  const [result, setResult] = useState<T | null>(null)
   const [readAt, setReadAt] = useState('')
   const [error, setError] = useState('')
   const [asked, setAsked] = useState(false)
@@ -49,14 +49,14 @@ function useCapacity(client: CapacityClient) {
   }, [])
 
   useEffect(() => {
-    if (connection !== 'live' || !shown) return
+    if (!read || connection !== 'live' || !shown) return
     let stopped = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const abort = new AbortController()
     let failures = 0
-    const read = async () => {
+    const once = async () => {
       try {
-        const next = await client.serverCapacity(abort.signal)
+        const next = await read(abort.signal)
         if (stopped) return
         failures = 0
         setResult(next)
@@ -72,73 +72,112 @@ function useCapacity(client: CapacityClient) {
         if (!stopped) setAsked(false)
       }
       // A failing server is asked less often, up to once a minute.
-      timer = setTimeout(() => void read(), Math.min(readEveryMs * 2 ** failures, 60_000))
+      timer = setTimeout(() => void once(), Math.min(readEveryMs * 2 ** failures, 60_000))
     }
-    void read()
+    void once()
     return () => {
       stopped = true
       abort.abort()
       clearTimeout(timer)
     }
-  }, [client, connection, shown, identity, role, reads])
+  }, [read, connection, shown, identity, role, reads])
 
   const refresh = useCallback(() => {
     setAsked(true)
     setReads((n) => n + 1)
   }, [])
-  return { result, readAt, error, reading: asked, refresh, live: connection === 'live' || connection === 'connecting' }
+  return { result, setResult, readAt, error, reading: asked, refresh, live: connection === 'live' || connection === 'connecting' }
+}
+
+function hostsClient(client: CapacityClient): HostsClient | null {
+  const { hostList, hostSet, hostRemove, hostWorkspaceSet, hostMemberSet } = client
+  return hostList && hostSet && hostRemove && hostWorkspaceSet && hostMemberSet ? { hostList, hostSet, hostRemove, hostWorkspaceSet, hostMemberSet } : null
 }
 
 export function MachinesSection({ client = api }: { client?: CapacityClient }) {
-  const { result, readAt, error, reading, refresh, live } = useCapacity(client)
+  const readCapacity = useCallback((signal: AbortSignal) => client.serverCapacity(signal), [client])
+  const { result, readAt, error, reading, refresh, live } = usePolled(readCapacity)
+  const offered = useCapability().hasMethod('host.list')
+  const hosting = offered ? hostsClient(client) : null
+  const listHosts = hosting?.hostList
+  const readHosts = useMemo(() => (listHosts ? (signal: AbortSignal) => listHosts(signal).then((r) => r.hosts) : null), [listHosts])
+  const hosts = usePolled<Host[]>(readHosts)
+  // With no host, nor a failed read of them, the page is the one machine it always was. A server without hosts
+  // answers method not found, also when the gateway lists every method.
+  const unknown = hosts.error.includes('method not found')
+  // A failed read after an empty list keeps the page hostless; one before any list shows the error.
+  const listed = hosting !== null && !unknown && ((hosts.result?.length ?? 0) > 0 || (hosts.error !== '' && hosts.result === null))
+  const title = listed ? 'This server (primary)' : "The server's machine"
+  const hostList = listed && hosting && (
+    <Hosts
+      hosts={hosts.result}
+      error={hosts.error}
+      client={hosting}
+      refresh={hosts.refresh}
+      readAt={hosts.readAt}
+      live={hosts.live}
+      patch={(id, change) => hosts.setResult((list) => list && (change ? list.map((h) => (h.id === id ? { ...h, ...change } : h)) : list.filter((h) => h.id !== id)))}
+    />
+  )
   const failed = error && (
     <Callout tone="failed" role="alert" title={result ? 'Could not read the machine; the figures below are from the last good read' : 'Could not read the machine'} actions={<TryAgain onClick={refresh} />}>
       <p className="font-code text-ui-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{error}</p>
     </Callout>
   )
-  if (!result) {
-    return (
-      <SettingsSection title="The server's machine" id="machine">
-        <SettingRow label="Machine capacity" help={error ? null : live ? 'Reading the machine…' : 'Not connected to the server, so the machine is not read.'}>{failed}</SettingRow>
-      </SettingsSection>
-    )
-  }
-  return <Machine result={result} readAt={readAt} failed={failed} reading={reading} refresh={refresh} live={live} />
+  // One fragment in every state, so the hosts keep their place, and an open dialog or a draft, when the machine is read.
+  return (
+    <>
+      {result
+        ? <Machine title={title} result={result} readAt={readAt} failed={failed} reading={reading} refresh={refresh} live={live} />
+        : (
+            <SettingsSection title={title} id="machine">
+              <SettingRow label="Machine capacity" help={error ? null : live ? 'Reading the machine…' : 'Not connected to the server, so the machine is not read.'}>{failed}</SettingRow>
+            </SettingsSection>
+          )}
+      {hostList}
+      {result && <History r={result} />}
+    </>
+  )
 }
 
-function Machine({ result: r, readAt, failed, reading, refresh, live }: { result: ServerCapacity; readAt: string; failed: ReactNode; reading: boolean; refresh: () => void; live: boolean }) {
+function Machine({ title, result: r, readAt, failed, reading, refresh, live }: { title: string; result: ServerCapacity; readAt: string; failed: ReactNode; reading: boolean; refresh: () => void; live: boolean }) {
   const refused = refusalNow(r)
   // stall_error joins the server's own read, whose failure refuses a launch, with the host's, which does not.
   const unknown = refused === null && r.stall_error !== undefined && r.stall_error !== '' && r.server_stall === undefined
   return (
-    <>
-      <SettingsSection title="The server's machine" id="machine">
-        <SettingRow
-          label="Can a session launch now?"
-          help={live
-            ? <>Read <RelativeTime at={readAt} />, and again every {readEveryMs / 1000} seconds while this page is open, less often after a read fails. The lines below are the least a launch needs, and the server can free room for one.</>
-            : <>Last read <RelativeTime at={readAt} />. Not connected to the server, so this is not read again until it is.</>}
-          control={<Button size="sm" variant="secondary" disabled={reading || !live} onClick={refresh}><RefreshCw />Refresh</Button>}
-        >
-          <p className="flex items-start gap-2 text-ui">
-            {unknown ? <Badge>Not known</Badge> : refused === null ? <Badge tone="done">Fits</Badge> : <Badge tone="failed">Refused</Badge>}
-            <span className="min-w-0 flex-1">
-              {unknown ? 'A memory stall could not be read. If it is the server\u2019s own, every launch is refused; the error is below.' : refused ?? fits(r)}
-            </span>
-          </p>
-          {failed}
+    <SettingsSection title={title} id="machine">
+      <SettingRow
+        label="Can a session launch now?"
+        help={live
+          ? <>Read <RelativeTime at={readAt} />, and again every {readEveryMs / 1000} seconds while this page is open, less often after a read fails. The lines below are the least a launch needs, and the server can free room for one.</>
+          : <>Last read <RelativeTime at={readAt} />. Not connected to the server, so this is not read again until it is.</>}
+        control={<Button size="sm" variant="secondary" disabled={reading || !live} onClick={refresh}><RefreshCw />Refresh</Button>}
+      >
+        <p className="flex items-start gap-2 text-ui">
+          {unknown ? <Badge>Not known</Badge> : refused === null ? <Badge tone="done">Fits</Badge> : <Badge tone="failed">Refused</Badge>}
+          <span className="min-w-0 flex-1">
+            {unknown ? 'A memory stall could not be read. If it is the server\u2019s own, every launch is refused; the error is below.' : refused ?? fits(r)}
+          </span>
+        </p>
+        {failed}
+      </SettingRow>
+      <MemoryRow r={r} />
+      <StallRow r={r} />
+      {r.disk_unchecked && <SettingRow label="Disk" help={<>Not checked: the server was started with <Code className="whitespace-nowrap">--min-free-disk</Code> negative, so no launch is refused for disk.</>} />}
+      {r.disk_error && (
+        <SettingRow label={r.disk_unchecked ? 'Container or VM runtime' : 'Disk and runtime'} help={r.disk_unchecked ? 'Could not be asked, so a launch is refused:' : 'A disk could not be measured or the container or VM runtime could not be asked, so a launch is refused:'} control={<Badge tone="failed">Launch refused</Badge>}>
+          <p className={cn(verbatim, 'max-h-48 text-state-failed')}>{r.disk_error}</p>
         </SettingRow>
-        <MemoryRow r={r} />
-        <StallRow r={r} />
-        {r.disk_unchecked && <SettingRow label="Disk" help={<>Not checked: the server was started with <Code className="whitespace-nowrap">--min-free-disk</Code> negative, so no launch is refused for disk.</>} />}
-        {r.disk_error && (
-          <SettingRow label={r.disk_unchecked ? 'Container or VM runtime' : 'Disk and runtime'} help={r.disk_unchecked ? 'Could not be asked, so a launch is refused:' : 'A disk could not be measured or the container or VM runtime could not be asked, so a launch is refused:'} control={<Badge tone="failed">Launch refused</Badge>}>
-            <p className={cn(verbatim, 'max-h-48 text-state-failed')}>{r.disk_error}</p>
-          </SettingRow>
-        )}
-        {r.disks.map((d) => <DiskRow key={d.name} disk={d} need={r.start_disk_bytes} />)}
-        <VMsRow vms={r.vms} />
-      </SettingsSection>
+      )}
+      {r.disks.map((d) => <DiskRow key={d.name} disk={d} need={r.start_disk_bytes} />)}
+      <VMsRow vms={r.vms} />
+    </SettingsSection>
+  )
+}
+
+function History({ r }: { r: ServerCapacity }) {
+  return (
+    <>
       <SettingsSection title="Last refusals">
         <RefusalRow what="launch" refusal={r.last_launch_refusal} />
         <RefusalRow what="wake" refusal={r.last_wake_refusal} />
@@ -176,31 +215,6 @@ function refusalNow(r: ServerCapacity): string | null {
 
 function joinWords(words: string[]): string {
   return words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`
-}
-
-/** Free space on a track of the total, marked at the launch line: what the server keeps free, what is booked by its writes under way, and what a launch needs. */
-function Room({ label, free, total, keep, booked = 0, need }: { label: string; free: number; total: number; keep: number; booked?: number; need: number }) {
-  const line = keep + booked + need
-  return (
-    <div className="flex min-w-0 flex-col gap-1.5">
-      <div className="relative">
-        <ProgressBar
-          role="meter"
-          aria-label={label}
-          aria-valuetext={`${gib(free)} free of ${gib(total)}; the launch line is ${gib(line)}`}
-          value={free}
-          max={total}
-          className="h-2"
-          fillClassName={free >= line ? 'bg-state-done' : 'bg-state-failed'}
-        />
-        <span aria-hidden className="absolute -top-1 h-4 w-0.5 -translate-x-1/2 rounded-full bg-text ring-1 ring-canvas" style={{ left: `${Math.min(100, (line / Math.max(total, 1)) * 100)}%` }} />
-      </div>
-      <p className="flex items-start gap-1 text-ui-xs text-muted tabular-nums">
-        <span aria-hidden className="mt-0.5 h-3 w-0.5 shrink-0 rounded-full bg-text" />
-        Launch line {gib(line)}: {gib(keep)} kept free{booked > 0 && `, ${gib(booked)} booked by writes under way,`} plus at least {gib(need)} for the launch
-      </p>
-    </div>
-  )
 }
 
 function MemoryRow({ r }: { r: ServerCapacity }) {
