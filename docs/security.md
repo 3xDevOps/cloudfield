@@ -49,7 +49,7 @@ credentials out of the report.
 | [Sysbox](#the-agent-container) | Docker inside a session without the host socket. Container root maps to an unprivileged host user. | Installing it from the dashboard runs a root script on the host. |
 | [Release signing](#release-signing) | Updaters install only binaries listed in a signed manifest for that exact tag. | `cloudfield gui build --zip` checks only the app layout of a local zip. |
 | [Self-update](#server-and-client-updates) | Only signed `v*` releases of `3xDevOps/cloudfield`. A failed download replaces nothing. | A super admin chooses which release the server runs. |
-| [Vulnerability scanning](#vulnerability-scanning) | `govulncheck` runs on every pull request that changes code. | It is advisory: a finding does not fail the build. |
+| [Vulnerability scanning](#vulnerability-scanning) | `govulncheck` runs in the merge queue, on the nightly run and on release branches, not on pull requests. | It is advisory: a finding does not fail the build. |
 
 ## The agent container
 
@@ -1530,10 +1530,12 @@ Where Cloudfield cannot offer the dialog, the banner shows `sudo aether update`
 
 ## Vulnerability scanning
 
-CI runs `govulncheck` (`make vulncheck`) on every pull request that changes
-code. It is advisory: a finding does not fail the build. A reachable
-vulnerability it reports gets a fix, and `go.mod` pins a patched Go
-`toolchain` for release builds.
+CI runs `govulncheck` (`make vulncheck`) in the `lint` job on merge queue runs,
+on the nightly run on `main`, and on pushes to `release/X.Y` branches. A
+pull request skips it. So does a push to `main` whose commit passed the merge
+queue and changed nothing a cache key hashes. It is advisory: a finding does
+not fail the build. A reachable vulnerability it reports gets a fix, and
+`go.mod` pins a patched Go `toolchain` for release builds.
 
 ## Limits
 
