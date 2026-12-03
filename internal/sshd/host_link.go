@@ -163,6 +163,7 @@ func (s *Server) hostDisconnected(id domain.HostID, c *hostConn) {
 	if !wasUp || heard.IsZero() {
 		return
 	}
+	slog.Info("sshd: host disconnected; its link is unreachable", "host", id, "last_heard", heard)
 	ctx, cancel := context.WithTimeout(context.Background(), authTimeout)
 	defer cancel()
 	if err := s.cfg.Store.TouchHost(ctx, id, heard); err != nil {
@@ -188,11 +189,12 @@ func (s *Server) serveHostControl(ctx context.Context, id domain.HostID, c *host
 // primaryService is hostpb.Primary for one control connection.
 type primaryService struct {
 	hostpb.UnimplementedPrimaryServer
-	s     *Server
-	id    domain.HostID
-	conn  *hostConn
-	hello atomic.Bool
-	asked atomic.Bool
+	s        *Server
+	id       domain.HostID
+	conn     *hostConn
+	hello    atomic.Bool
+	asked    atomic.Bool
+	reported atomic.Bool
 }
 
 var errNoHello = status.Error(codes.FailedPrecondition, "say Hello first")
@@ -282,6 +284,9 @@ func (p *primaryService) Report(_ context.Context, r *hostpb.MachineReport) (*ho
 	}
 	if !p.s.hosts.reported(p.id, p.conn, r, time.Now()) {
 		return nil, p.replaced()
+	}
+	if !p.reported.Swap(true) {
+		slog.Info("sshd: host reported", "host", p.id, "memory_bytes", r.GetMemTotalBytes(), "cpus", r.GetCpuCount(), "kvm", r.GetKvm())
 	}
 	return &hostpb.ReportReply{}, nil
 }
