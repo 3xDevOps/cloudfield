@@ -52,7 +52,7 @@ func TestHostJoinCodeCommand(t *testing.T) {
 	}
 	_ = raw.Close()
 
-	for _, bad := range []string{"server.example", ":2222", "server.example:"} {
+	for _, bad := range []string{"server.example", ":2222", "server.example:", "server.example:65536", "server.example:ssh"} {
 		if err = hostJoinCode(ctx, &bytes.Buffer{}, dir, bad, now); err == nil || !strings.Contains(err.Error(), "want the host:port") {
 			t.Fatalf("address %q = %v", bad, err)
 		}

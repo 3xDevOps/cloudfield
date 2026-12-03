@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
@@ -55,12 +56,17 @@ func defaultHostAddress(listen string) (string, error) {
 	return net.JoinHostPort(name, port), nil
 }
 
+func validPort(port string) bool {
+	n, err := strconv.Atoi(port)
+	return err == nil && n > 0 && n < 65536
+}
+
 // hostJoinCode writes a new join code beside a running server, which reads
 // it at each join. It never migrates the database: a server older than
 // this binary must be updated first, or the command would change the
 // schema under it.
 func hostJoinCode(ctx context.Context, w io.Writer, dataDir, address string, now time.Time) error {
-	if host, port, err := net.SplitHostPort(address); err != nil || host == "" || port == "" {
+	if host, port, err := net.SplitHostPort(address); err != nil || host == "" || !validPort(port) {
 		return fmt.Errorf("--address %q: want the host:port a host dials, such as server.example:2222", address)
 	}
 	path := server.StorePath(dataDir)

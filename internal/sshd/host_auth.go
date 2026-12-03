@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"strings"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -74,7 +75,10 @@ func (s *Server) authenticateHost(ctx context.Context, cm ssh.ConnMetadata, key 
 func (s *Server) admitHost(ctx context.Context, cm ssh.ConnMetadata, id domain.HostID) error {
 	now := time.Now()
 	if err := s.checkHostTailnet(ctx, cm); err != nil {
-		s.hosts.refused(id, BannerHostUntagged, now)
+		var r *ssh.BannerError
+		if errors.As(err, &r) {
+			s.hosts.refused(id, strings.TrimSuffix(r.Message, "\n"), now)
+		}
 		return err
 	}
 	if s.hosts.full(id, now) {
@@ -87,10 +91,13 @@ func (s *Server) admitHost(ctx context.Context, cm ssh.ConnMetadata, id domain.H
 // checkHostTailnet refuses a host connection from a tailnet node that is
 // not tagged, at the join and at every connection. An address the
 // resolver does not know is not on the tailnet, unless it is a tailnet
-// address: then the refusal fails closed. With no resolver nothing is
-// checked.
+// address: then the refusal fails closed, as it does with no resolver,
+// which a server that started before tailscaled has.
 func (s *Server) checkHostTailnet(ctx context.Context, cm ssh.ConnMetadata) error {
 	if s.cfg.WhoIs == nil {
+		if tailnetAddress(cm.RemoteAddr()) {
+			return hostRefusal(fmt.Errorf("sshd: host connection from tailnet address %s with no tailscaled resolver", cm.RemoteAddr()), BannerHostUntagged+": this server started without tailscaled, so it cannot tell; restart it")
+		}
 		return nil
 	}
 	id, err := s.cfg.WhoIs.WhoIs(ctx, cm.RemoteAddr().String())

@@ -432,6 +432,9 @@ func TestEdgeRefusesHostUsers(t *testing.T) {
 		if err == nil || banner == "" {
 			t.Fatalf("relayed %s = %v, banner %q; want refused", strings.SplitN(user, ":", 2)[0], err, banner)
 		}
+		if _, secret, ok := strings.Cut(user, "-"); ok && strings.Contains(banner, secret) {
+			t.Fatalf("relayed join's refusal repeats the code's secret: %q", banner)
+		}
 	}
 	if hosts, _ := e.db.ListHosts(context.Background()); len(hosts) != 0 {
 		t.Fatalf("relayed join created hosts %v", hosts)
@@ -526,5 +529,21 @@ func TestHostTailnetOutageFailsClosed(t *testing.T) {
 	lan := fakeConnMeta{addr: &net.TCPAddr{IP: net.IPv4(192, 168, 1, 2), Port: 4000}}
 	if err := e.srv.checkHostTailnet(context.Background(), lan); err != nil {
 		t.Fatalf("LAN address = %v; want admitted", err)
+	}
+	_, h := e.joinHost(t)
+	if err := e.srv.admitHost(context.Background(), tailnet, h.ID); err == nil {
+		t.Fatal("host admitted from a tailnet address tailscaled could not resolve")
+	}
+	if got := e.srv.hosts.State(h.ID).Refusal; !strings.Contains(got, "tailscaled could not say") {
+		t.Fatalf("recorded refusal = %q; want the lookup failure", got)
+	}
+
+	// A server that started before tailscaled has no resolver at all.
+	bare := newTestEnv(t, nil)
+	if err := bare.srv.checkHostTailnet(context.Background(), tailnet); err == nil || !strings.Contains(err.Error(), "no tailscaled resolver") {
+		t.Fatalf("tailnet address with no resolver = %v; want refused", err)
+	}
+	if err := bare.srv.checkHostTailnet(context.Background(), lan); err != nil {
+		t.Fatalf("LAN address with no resolver = %v; want admitted", err)
 	}
 }
