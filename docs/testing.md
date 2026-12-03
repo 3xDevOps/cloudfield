@@ -948,12 +948,14 @@ sh scripts/edge-nginx-test.sh
 
 `internal/edge/edgetest` runs real regional relays
 (`internal/edge/regional`) on loopback origins beside its edge, with a proxy
-that makes the path to the edge 300ms long so servers choose a relay. One test,
-`TestRelayedSessionEndsWhenItsServerStaysAway`, waits out the real 30-second
-grace. `cmd/aether-edge` runs `aether-edge serve` and two `aether-edge relay`
-processes with a server's edge agent and the client's dialer, one connection
-through each relay; it needs `127.0.0.2` and `127.0.0.3` as loopback
-addresses and skips without them:
+that makes the path to the edge 300ms long so servers choose a relay.
+`TestRelayedSessionEndsWhenItsServerStaysAway` waits out the real 30-second
+grace, and `TestRelayedSessionOutlivesAFlappingControlChannel` the server's
+real reconnect backoff, about a minute. `cmd/aether-edge` runs
+`aether-edge serve` and two `aether-edge relay` processes with a server's
+edge agent and the client's dialer, one connection through each relay; it
+needs `127.0.0.2` and `127.0.0.3` as loopback addresses and skips without
+them:
 
 ```sh
 go test -race ./internal/edge/relay/ ./internal/edge/agent/ ./internal/edge/edgetest/
