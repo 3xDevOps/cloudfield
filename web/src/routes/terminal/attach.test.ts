@@ -21,6 +21,7 @@ let denied = false
 let controlLost = false
 let write = false
 let sessionPending = false
+let size = { cols: 120, rows: 40 }
 // Every attachment this file opens, closed in afterEach. A test that fails
 // before its own `close()` would otherwise leave its wake listeners on
 // `document` and open a socket during the next test.
@@ -69,7 +70,7 @@ function attach(
       write = false
     },
     sessionPending: () => sessionPending,
-    geometry: () => ({ cols: 120, rows: 40 }),
+    geometry: () => size,
     wantsWrite: () => write,
   }, seededSessionID)
   attachments.push(attachment)
@@ -122,6 +123,7 @@ beforeEach(() => {
   receivedControl = null
   write = false
   sessionPending = false
+  size = { cols: 120, rows: 40 }
 })
 
 afterEach(() => {
@@ -1561,6 +1563,23 @@ describe('connectAttach', () => {
       { type: 'input', data: 'after ack' },
       { type: 'resize', cols: 92, rows: 32 },
     ])
+    a.close()
+  })
+
+  it('sends the size the pane took while the ack was pending, compared with the header', () => {
+    const a = attach()
+    StubSocket.last().onopen?.()
+    size = { cols: 120, rows: 30 }
+    a.resize(120, 30)
+    ack({ cols: 120, rows: 30 })
+    expect(StubSocket.last().frames().slice(1)).toEqual([
+      { type: 'resize', cols: 120, rows: 30 },
+    ])
+
+    a.reopen()
+    StubSocket.last().onopen?.()
+    ack({ cols: 100, rows: 20 })
+    expect(StubSocket.last().frames()).toHaveLength(1)
     a.close()
   })
 

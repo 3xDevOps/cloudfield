@@ -951,6 +951,7 @@ export function connectAttach(
     // The server closes a refused attach with 1008 too, so the close handler
     // needs to know whether this socket already got its answer.
     let answered = false
+    let sentSize = standardGeometry
 
     ws.onopen = () => {
       if (disposed || refused || socket !== ws) return
@@ -958,7 +959,8 @@ export function connectAttach(
       pendingControl = null
       const queuedTakeover = queued?.takeover === true
       askedWrite = (queued ? queued.write : handlers.wantsWrite()) && !writeDenied
-      const { cols, rows } = handlers.geometry()
+      sentSize = handlers.geometry()
+      const { cols, rows } = sentSize
       // A mirror sends no "write" key at all; every attach still carries
       // its stable control-session identity alongside geometry.
       const header: AttachHeader = {
@@ -1158,6 +1160,11 @@ export function connectAttach(
         // serialized, so replayGate is muted before the first binary frame.
         handlers.onReplayStart?.(replayBytes, replayIsFull)
         if (disposed || refused || socket !== ws) return
+        // A resize asked for before the ack was dropped.
+        const current = handlers.geometry()
+        if (current.cols !== sentSize.cols || current.rows !== sentSize.rows) {
+          sendControlFrame({ type: 'resize', cols: current.cols, rows: current.rows })
+        }
         if (replayReady) {
           if (replayIsFull) replayInvalid = false
           maybeCutover()
